@@ -519,4 +519,19 @@ fn a_host_line_not_later_than_the_group_state_held_or_naming_the_host_itself_cha
     assert_eq!(give(&mut nodes[HOST].core, &anyone(), &to_host), Err(Status::Discarded));
     assert_eq!(discarded_by(&nodes[HOST].core), Rule::Host);
     assert!(poll_record(&mut nodes[HOST].core).is_none());
+    // Whether it names the host is told by the key of its host's line, not by its index: the host
+    // at another line is the host still; another device at the host's line is not.
+    let members = [nodes[HOST].public.clone(), nodes[FIRST].public.clone(), nodes[SECOND].public.clone()];
+    for (host_line, rule) in [(MOVED_HOST_LINE, Rule::Host), (HOST_LINE, Rule::None)] {
+        let later = numbered(TestGroup::new(first_suite(), &members, host_line), LATER);
+        let message = host_line_of_lines(&later, &later.proven_line(host_line), &later.proven_line(MOVED_FIRST_LINE));
+        assert_eq!(give(&mut nodes[HOST].core, &anyone(), &message), Err(Status::Discarded));
+        assert_eq!(discarded_by(&nodes[HOST].core), rule);
+        assert!(poll_record(&mut nodes[HOST].core).is_none());
+    }
 }
+
+/// The line of the host in a later group state whose lines are in another order.
+const MOVED_HOST_LINE: u16 = 0;
+/// The line of the first member in that group state.
+const MOVED_FIRST_LINE: u16 = 1;

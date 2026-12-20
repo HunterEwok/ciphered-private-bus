@@ -302,11 +302,12 @@ impl Core<'_> {
     pub(super) fn take_host_line(&mut self, message: &HostLine<'_>) -> Result<(), Refusal> {
         let discard = |rule, section, location| Refusal::Discard(Discard::new(rule, section, location));
         let held = self.group.ok_or_else(|| Failure::new(Status::Internal, SECTION_HOST_LINE, here!()))?;
-        // A device takes the group state it hosts only from the tool (format 7.4); a host that the
-        // offered group state no longer names goes on as format 11 says, which this version of the
-        // library does not do yet.
+        // A device takes the group state it hosts only from the tool (format 7.4): whether it names
+        // this device as host is told by the key of its host's line, as line indexes differ from
+        // one group state to another. A host that the offered group state no longer names goes on
+        // as format 11 says, which this version of the library does not do yet.
         if held.is_host() {
-            let names_it = self.hosted_line_of_host(message.group_state.host);
+            let names_it = self.device_public_key() == Some(message.host_line.line.member_key);
             let rule = if names_it { Rule::Host } else { Rule::None };
             return Err(discard(rule, SECTION_LATER, here!()));
         }
@@ -393,13 +394,6 @@ impl Core<'_> {
         }
         self.pending_removal = None;
         self.stop(StopReason::Removed)
-    }
-
-    /// Host: whether line `host` of the group state it hosts is its own.
-    fn hosted_line_of_host(&self, host: u16) -> bool {
-        self.device_reference()
-            .and_then(|own| self.hosted_line_of(own.as_bytes()))
-            .is_some_and(|own_index| own_index == host)
     }
 
     /// Host: takes the state request `request` from the session of `device` in slot `slot`: it

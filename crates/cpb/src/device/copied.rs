@@ -58,9 +58,9 @@ use super::store::StoreContent;
 use super::transfers::EndReason;
 use super::transmit::Destination;
 use crate::codec::{
-    AnnouncedSession, Announcement, AnyMessage, CipherSuite, CopiedKeyEvidence, Element, EvidencePacketContent,
-    MESSAGE_HEADER_LENGTH, MessageKind, OWN_MAJOR_VERSION, OWN_MINOR_VERSION, PacketContent, Place,
-    SessionAnnouncement, Sink, SliceWriter, label,
+    AnnouncedSession, Announcement, AnyMessage, CipherSuite, CopiedKeyEvidence, Counter, Element,
+    EvidencePacketContent, MESSAGE_HEADER_LENGTH, MessageKind, OWN_MAJOR_VERSION, OWN_MINOR_VERSION, PacketContent,
+    Place, SessionAnnouncement, Sink, SliceWriter, label,
 };
 use crate::crypto::{Signer, SuiteCrypto, suite_crypto};
 use crate::signed::verify_signed;
@@ -337,6 +337,12 @@ impl Core<'_> {
         let capacity = || Refusal::Discard(Discard::new(Rule::Capacity, SECTION_EVIDENCE, here!()).of(own));
         let slot = self.own_copied_slot();
         let Ok(written) = self.write_own_evidence_start(slot, announcement) else { return Err(capacity()) };
+        // The own half follows once its session is announced: evidence that could not be held
+        // whole is refused now, before anything changes.
+        let whole = written.checked_add(self.own_evidence_rest()?);
+        if whole.is_none_or(|whole| whole > self.areas.evidence_stride) {
+            return Err(capacity());
+        }
         if boot_count > session.boot_count {
             // The boot count is raised to that of the announcement, and a session announced with
             // it (format 7.3).
@@ -385,6 +391,32 @@ impl Core<'_> {
         group.write(suite, &mut writer).map_err(|_| internal(here!()))?;
         received.write(suite, &mut writer).map_err(|_| internal(here!()))?;
         Ok(writer.written())
+    }
+
+    /// The bytes the own half of evidence about the own key takes: the Group held and the own
+    /// announcement, which has no tail (format 7.3).
+    fn own_evidence_rest(&self) -> Result<usize, Failure> {
+        let suite = self.group.ok_or_else(|| internal(here!()))?.suite;
+        let lengths = suite.lengths();
+        let own = self.device_reference().ok_or_else(|| internal(here!()))?;
+        let group = held_group(self.areas.group, self.group_records.group, &self.config)?;
+        let announcement = SessionAnnouncement {
+            minor_version: OWN_MINOR_VERSION,
+            epoch: group.epoch,
+            device: own.as_bytes(),
+            session_key: self.areas.session_public.get(..lengths.session_key).ok_or_else(|| internal(here!()))?,
+            boot_count: 0,
+            tail: &[],
+            device_signature: self
+                .areas
+                .session_signature
+                .get(..lengths.device_signature)
+                .ok_or_else(|| internal(here!()))?,
+        };
+        let mut counter = Counter::new();
+        group.write(suite, &mut counter).map_err(|_| internal(here!()))?;
+        announcement.write(suite, &mut counter).map_err(|_| internal(here!()))?;
+        Ok(counter.total())
     }
 
     /// Completes the record of evidence about the own key in slot `slot`, whose first `written`
@@ -563,6 +595,10 @@ impl Core<'_> {
             None if matches!(state, CopiedState::StoringOwn { .. }) => self.own_copied_slot(),
             None => self.free_copied_slot().ok_or_else(capacity)?,
         };
+        // A member keeps of evidence from the host only the key reference: no tail matters.
+        if state == CopiedState::StoringReference {
+            return self.queue_copied(slot, device, state);
+        }
         // Evidence with a tail longer than the place of a slot holds is not taken.
         let Ok(length) = write_evidence_record(evidence, suite, self.evidence_place_ref(slot)?) else {
             return Err(capacity());
@@ -1048,21 +1084,24 @@ fn check_evidence(
         return Err(Rule::Malformed);
     }
     for announced in [first, second] {
-        if !announced_session_verifies(crypto, scratch, announced, evidence.device_key) {
-            return Err(Rule::Signature);
+        match announced_session_verifies(crypto, scratch, announced, evidence.device_key) {
+            Some(true) => {}
+            Some(false) => return Err(Rule::Signature),
+            None => return Err(Rule::Capacity),
         }
     }
     Ok(())
 }
 
 /// Whether the signature of `announced` verifies with `device_key` over its Group; the content
-/// signed is written into `scratch`.
+/// signed is written into `scratch`. `None` if that content, with a tail of a later minor
+/// version, is longer than `scratch`: the core cannot check it.
 fn announced_session_verifies(
     crypto: &'static dyn SuiteCrypto,
     scratch: &mut [u8],
     announced: &AnnouncedSession<'_>,
     device_key: &[u8],
-) -> bool {
+) -> Option<bool> {
     let suite = crypto.suite();
     let mut writer = SliceWriter::new(scratch);
     let (written, signature) = match &announced.announcement {
@@ -1071,12 +1110,9 @@ fn announced_session_verifies(
             (addressed.write_to_be_signed(suite, &mut writer), addressed.device_signature)
         }
     };
-    // A tail longer than the area of signed content holds: not evidence this core checks.
-    if written.is_err() {
-        return false;
-    }
+    written.ok()?;
     let length = writer.written();
-    scratch.get(..length).is_some_and(|to_be_signed| {
+    Some(scratch.get(..length).is_some_and(|to_be_signed| {
         verify_signed(crypto, Signer::Device, device_key, &announced.group, to_be_signed, signature).is_ok()
-    })
+    }))
 }

@@ -1055,3 +1055,95 @@ fn the_slot_of_the_own_key_takes_evidence_about_no_other_key_and_about_the_own_k
         core::iter::from_fn(|| poll_record(&mut nodes[SECOND].core)).map(|polled| polled.index).collect();
     assert_eq!(indexes, [FIRST_SLOT, ONE_SLOT]);
 }
+
+#[test]
+fn an_announcement_under_the_own_key_too_long_to_hold_as_evidence_changes_nothing() {
+    /// The bytes a slot of evidence holds past evidence without a tail, in this test.
+    const ROOM: usize = 8;
+    let mut memories = memories(&copied_config(), DEVICES);
+    let (mut nodes, group, first_round) = settled_group(&mut memories);
+    let own = from_node(&first_round, SECOND);
+    let session = session_in(&own);
+    let higher = session.boot_count.checked_add(TEST_COPIED_KEYS).unwrap();
+    // The record of evidence of two announcements without a tail. Its slots are made shorter
+    // than the core makes them, so that a tail that passes them still fits the other areas.
+    let whole = RECORD_HEADER_LENGTH + SUITE_LENGTH + evidence_of(&group, &nodes[SECOND].public, &own, &own).len();
+    assert!(nodes[SECOND].core.areas.evidence_stride >= whole + ROOM);
+    nodes[SECOND].core.areas.evidence_stride = whole + ROOM;
+    let room = ROOM;
+    let tailed = |nodes: &[Node<'_>], tail: &[u8]| {
+        let later = SessionAnnouncement { minor_version: OWN_MINOR_VERSION + 1, boot_count: higher, tail, ..session };
+        with_line_of(&own, &signed_again(&nodes[SECOND], &group, &later))
+    };
+    // A tail one byte longer than the room: the evidence would not be held whole.
+    let too_long = tailed(&nodes, &vec![0; room + 1]);
+    let before = nodes[SECOND].core.state().boot_count;
+    assert_eq!(give_to(&mut nodes, SECOND, FIRST, &too_long), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[SECOND].core), Rule::Capacity);
+    assert_eq!(nodes[SECOND].core.state().boot_count, before);
+    assert!(poll_record(&mut nodes[SECOND].core).is_none());
+    // A tail that fills the room is evidence, kept whole, and the device stops.
+    let filling = tailed(&nodes, &vec![0; room]);
+    taken_as_evidence(&mut nodes, SECOND, FIRST, &filling);
+    let boot = poll_record(&mut nodes[SECOND].core).unwrap();
+    written(&mut nodes[SECOND], &boot);
+    let record = poll_record(&mut nodes[SECOND].core).unwrap();
+    assert_eq!(record.kind, RecordKind::CopiedKeyEvidence);
+    written(&mut nodes[SECOND], &record);
+    poll_message(&mut nodes[SECOND].core).unwrap();
+    nodes[SECOND].take_events();
+    let state = nodes[SECOND].core.state();
+    assert_eq!((state.role, state.stop_reason), (Role::Stopped, StopReason::OwnKeyCopied));
+}
+
+#[test]
+fn evidence_whose_signed_content_the_core_cannot_hold_is_refused_for_capacity() {
+    /// The bytes the area of signed content holds past an announcement without a tail, in this
+    /// test.
+    const ROOM: usize = 8;
+    let mut memories = memories(&copied_config(), DEVICES);
+    let (mut nodes, group, first_round) = settled_group(&mut memories);
+    let earlier = from_node(&first_round, SECOND);
+    let session = session_in(&earlier);
+    let key = nodes[SECOND].public.clone();
+    let mut signed = Bytes::default();
+    session.write_to_be_signed(first_suite(), &mut signed).unwrap();
+    let mut session_key = session.session_key.to_vec();
+    *session_key.last_mut().unwrap() ^= FLIPPED_BIT;
+    let tailed = |nodes: &[Node<'_>], tail: &[u8]| {
+        let later =
+            SessionAnnouncement { minor_version: OWN_MINOR_VERSION + 1, session_key: &session_key, tail, ..session };
+        evidence_of(&group, &key, &earlier, &signed_again(&nodes[SECOND], &group, &later))
+    };
+    // The area of signed content is made shorter than the core makes it.
+    let core = &mut nodes[FIRST].core;
+    let area = core::mem::take(&mut core.areas.signature_content);
+    core.areas.signature_content = &mut area[..signed.0.len() + ROOM];
+    let too_long = tailed(&nodes, &[0; ROOM + 1]);
+    assert_eq!(give_to(&mut nodes, FIRST, HOST, &too_long), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[FIRST].core), Rule::Capacity);
+    let filling = tailed(&nodes, &[0; ROOM]);
+    give_to(&mut nodes, FIRST, HOST, &filling).unwrap();
+    assert_evidence_record(&poll_record(&mut nodes[FIRST].core).unwrap(), FIRST_SLOT, &filling);
+}
+
+#[test]
+fn evidence_from_the_host_with_a_tail_past_a_slot_still_writes_the_key_reference() {
+    /// The bytes a slot of evidence holds past evidence without a tail, in this test.
+    const ROOM: usize = 8;
+    let mut memories = memories(&copied_config(), DEVICES);
+    let (mut nodes, group, first_round) = settled_group(&mut memories);
+    let plain = evidence_about_second(&nodes, &group, &first_round);
+    let AnyMessage::CopiedKeyEvidence(read) = AnyMessage::decode(&plain, first_suite()).unwrap() else {
+        panic!("not evidence")
+    };
+    let whole = RECORD_HEADER_LENGTH + SUITE_LENGTH + plain.len();
+    nodes[FIRST].core.areas.evidence_stride = whole + ROOM;
+    let tail = vec![0; ROOM + 1];
+    let tailed = CopiedKeyEvidence { minor_version: OWN_MINOR_VERSION + 1, tail: &tail, ..read };
+    let first = nodes[FIRST].device();
+    let packet =
+        sealed_by(&mut nodes[HOST].core, &first, &PacketContent::Evidence(EvidencePacketContent { evidence: tailed }));
+    give_to(&mut nodes, FIRST, HOST, &packet).unwrap();
+    assert_reference_record(&poll_record(&mut nodes[FIRST].core).unwrap(), FIRST_SLOT, &nodes[SECOND]);
+}

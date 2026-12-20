@@ -14,7 +14,7 @@ use crate::core_api::{
     CoreHandle, KeyReferenceFields, LentBytes, TransportAddressFields, boundary, given_bytes, struct_size_of,
     with_core, with_core_read,
 };
-use crate::fields::{put, write_fields};
+use crate::fields::{given_address, given_reference, put, write_fields};
 
 /// The place in this file, as `cpb` names its own.
 macro_rules! here {
@@ -92,11 +92,6 @@ unsafe fn write_peer(out: *mut PeerStateFields, peer: &PeerState<'_>, struct_siz
     }
 }
 
-/// The address of `fields`; `None` if its length is past the bytes it has.
-fn address_of(fields: &TransportAddressFields) -> Option<TransportAddress> {
-    TransportAddress::new(fields.bytes.get(..usize::from(fields.length))?)
-}
-
 /// `cpb_core_receive`.
 ///
 /// # Safety
@@ -118,10 +113,8 @@ pub unsafe extern "C" fn cpb_core_receive(
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
         with_core(core, |core| {
-            if from.is_null() || !from.is_aligned() {
-                return Err(core.refuse_at(now, boundary(Status::InvalidArgument, here!())));
-            }
-            let address = address_of(&from.read())
+            let address = given_address(from)
+                .and_then(TransportAddress::new)
                 .ok_or_else(|| core.refuse_at(now, boundary(Status::InvalidArgument, here!())))?;
             let part = given_bytes(bytes, length).map_err(|status| core.refuse_at(now, boundary(status, here!())))?;
             core.receive(now, &address, message_length, offset, part)
@@ -168,12 +161,11 @@ pub unsafe extern "C" fn cpb_core_get_peer_address(
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
         with_core_read(core, |core| {
-            let pointers_given = !device.is_null() && !address.is_null() && !last_received.is_null();
-            if !pointers_given || !device.is_aligned() || !address.is_aligned() || !last_received.is_aligned() {
+            let pointers_given = !address.is_null() && !last_received.is_null();
+            if !pointers_given || !address.is_aligned() || !last_received.is_aligned() {
                 return Err(Status::InvalidArgument);
             }
-            let reference = device.read();
-            let hash = reference.bytes.get(..usize::from(reference.length)).ok_or(Status::InvalidArgument)?;
+            let hash = given_reference(device).ok_or(Status::InvalidArgument)?;
             let (found, when) = core.peer_address(hash, position)?;
             put(address, TransportAddressFields { length: found.length(), bytes: *found.padded_bytes() });
             last_received.write(when);

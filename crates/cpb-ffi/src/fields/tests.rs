@@ -8,10 +8,15 @@
 
 use core::mem::MaybeUninit;
 
-use crate::core_api::{KeyReferenceFields, TransferFields};
+use cpb::device::transmit::MAX_TRANSPORT_ADDRESS_LENGTH;
+
+use super::{given_address, given_reference};
+use crate::core_api::{KeyReferenceFields, TransferFields, TransportAddressFields};
 
 /// Bytes a structure of a test holds before the library writes into it.
 const EARLIER_BYTES: [u8; 2] = [0x00, 0xFF];
+/// A transport address of the test.
+const ADDRESS: &[u8] = b"udp 192.0.2.1:4000";
 /// A direction and a transfer number of the test.
 const DIRECTION: u32 = 1;
 const TRANSFER_NUMBER: u32 = 9;
@@ -48,4 +53,25 @@ fn a_structure_with_padding_is_written_with_zeros_in_its_padding() {
     let padding = size_of::<KeyReferenceFields>()..core::mem::offset_of!(TransferFields, direction);
     assert!(!padding.is_empty(), "a transfer has padding after its peer");
     assert!(bytes[padding].iter().all(|byte| *byte == 0));
+}
+
+#[test]
+fn an_address_and_a_reference_are_read_up_to_their_length() {
+    let mut address = TransportAddressFields { length: 0, bytes: [0; MAX_TRANSPORT_ADDRESS_LENGTH] };
+    address.bytes[..ADDRESS.len()].copy_from_slice(ADDRESS);
+    address.length = u8::try_from(ADDRESS.len()).unwrap();
+    // SAFETY: structures of the test.
+    unsafe {
+        assert_eq!(given_address(&raw const address), Some(ADDRESS));
+        address.length = u8::try_from(MAX_TRANSPORT_ADDRESS_LENGTH + 1).unwrap();
+        assert_eq!(given_address(&raw const address), None, "a length past the bytes");
+        assert_eq!(given_address(core::ptr::null()), None);
+        let mut reference = KeyReferenceFields { length: 0, bytes: [u8::MAX; cpb::device::log::MAX_HASH_LENGTH] };
+        assert_eq!(given_reference(&raw const reference), Some(&[][..]));
+        reference.length = u8::try_from(cpb::device::log::MAX_HASH_LENGTH).unwrap();
+        assert_eq!(given_reference(&raw const reference), Some(&reference.bytes[..]));
+        reference.length = reference.length.checked_add(1).unwrap();
+        assert_eq!(given_reference(&raw const reference), None, "a length past the bytes");
+        assert_eq!(given_reference(core::ptr::null()), None);
+    }
 }

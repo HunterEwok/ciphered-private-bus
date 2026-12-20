@@ -27,7 +27,7 @@ use cpb::device::events::Event;
 use cpb::device::failure::{Failure, SECTION_ARGUMENTS, SECTION_STRUCTURE_SIZES};
 use cpb::device::log::{KeyReference, LogRecord, MAX_HASH_LENGTH};
 
-use crate::fields::write_fields;
+use crate::fields::{given_reference, write_fields};
 use cpb::device::names::{DiagnosticsMode, KeyLocation, LogLevel, RecordKind, Rule};
 use cpb::device::transfers::TransferId;
 use cpb::device::{Core, CoreState, StorePart, Tables};
@@ -1316,28 +1316,41 @@ unsafe fn describe(
     }
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe { struct_size_of(record.cast_mut())? };
-    // SAFETY: not null, aligned, and at least the size of the first minor version.
-    let fields = unsafe { record.read() };
+    // Each field by itself, and of the key reference only the bytes it uses: a record the caller
+    // made may hold bytes never written past them.
+    macro_rules! field {
+        ($name:ident) => {
+            // SAFETY: not null, aligned, and at least the size of the first minor version.
+            unsafe { (&raw const (*record).$name).read() }
+        };
+    }
     let invalid = Status::InvalidArgument;
+    // SAFETY: as for each field; the key reference lies inside the record.
+    let device = unsafe { given_reference(&raw const (*record).device) }.ok_or(invalid)?;
     let described = LogRecord {
-        level: LogLevel::from_value(fields.level).ok_or(invalid)?,
-        status: Status::from_value(fields.status).ok_or(invalid)?,
-        rule: Rule::from_value(fields.check).ok_or(invalid)?,
-        // SAFETY: the record was filled by the library, whose pointers are static texts.
-        section: unsafe { static_text(fields.section) },
-        message_kind: fields.message_kind,
-        packet_kind: fields.packet_kind,
-        device: KeyReference::new(fields.device.bytes.get(..usize::from(fields.device.length)).ok_or(invalid)?)
-            .ok_or(invalid)?,
-        transfer_number: fields.transfer_number,
-        packet_number: fields.packet_number,
-        underlying_code: fields.underlying_code,
-        // SAFETY: as for `section`.
-        source_location: unsafe { static_text(fields.source_location) },
-        dropped_before: fields.dropped_before,
-        time: fields.time,
+        level: LogLevel::from_value(field!(level)).ok_or(invalid)?,
+        status: Status::from_value(field!(status)).ok_or(invalid)?,
+        rule: Rule::from_value(field!(check)).ok_or(invalid)?,
+        section: {
+            let text = field!(section);
+            // SAFETY: the record was filled by the library, whose pointers are static texts.
+            unsafe { static_text(text) }
+        },
+        message_kind: field!(message_kind),
+        packet_kind: field!(packet_kind),
+        device: KeyReference::new(device).ok_or(invalid)?,
+        transfer_number: field!(transfer_number),
+        packet_number: field!(packet_number),
+        underlying_code: field!(underlying_code),
+        source_location: {
+            let text = field!(source_location);
+            // SAFETY: the record was filled by the library, whose pointers are static texts.
+            unsafe { static_text(text) }
+        },
+        dropped_before: field!(dropped_before),
+        time: field!(time),
         // A record holds the mode in force when it was made, never the mode that follows the build.
-        diagnostics: DiagnosticsMode::from_value(fields.diagnostics)
+        diagnostics: DiagnosticsMode::from_value(field!(diagnostics))
             .filter(|mode| *mode != DiagnosticsMode::FollowBuild)
             .ok_or(invalid)?,
     };

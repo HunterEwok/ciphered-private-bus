@@ -15,6 +15,7 @@
 #![allow(unsafe_code, reason = "each test calls the exported functions with the pointers it makes")]
 
 use core::ffi::{CStr, c_char, c_void};
+use core::mem::MaybeUninit;
 use core::ptr::{null, null_mut};
 
 use cpb::codec::{CipherSuite, REGISTERED_SUITES};
@@ -27,8 +28,10 @@ use cpb::status::Status;
 use crate::core_api::*;
 use crate::fields::tests::written_whole;
 use crate::host_api::{cpb_core_cancel_suspension, cpb_core_certify_group_state, cpb_core_suspend_member};
-use crate::peer_api::cpb_core_receive;
-use crate::transfer_api::{cpb_core_cancel_transfer, cpb_core_open_transfer, cpb_core_send_data};
+use crate::peer_api::{cpb_core_get_peer_address, cpb_core_receive};
+use crate::transfer_api::{
+    cpb_core_cancel_transfer, cpb_core_forget_transfers, cpb_core_open_transfer, cpb_core_send_data,
+};
 use crate::{SuiteLengths, cpb_get_suite_lengths};
 
 /// Random bytes the application gives: the least a core takes for its first seed.
@@ -307,6 +310,11 @@ fn event_written(event: Event, state_version: u64, struct_size: u32, lent: Event
 
 /// The description of a log record, through the interface.
 fn describe(record: &LogRecordFields) -> String {
+    describe_at(record)
+}
+
+/// The description of the log record `record` points to, through the interface.
+fn describe_at(record: *const LogRecordFields) -> String {
     let mut text = [c_char::default(); DESCRIPTION_CAPACITY];
     let mut length = 0;
     // SAFETY: a record the library filled, a buffer of the test of the capacity given.
@@ -1048,6 +1056,76 @@ fn the_other_structures_are_written_whole_with_zeros_in_their_padding() {
         }
     });
     assert_eq!(state.role, Role::Outside.value());
+    // SAFETY: a live core.
+    assert_eq!(unsafe { cpb_core_wipe(handle) }, Status::Ok.value());
+    drop(memory);
+}
+
+/// A copy of `value` whose bytes from `from` to `to` were never written.
+fn unwritten_between<T>(value: &T, from: usize, to: usize) -> MaybeUninit<T> {
+    let mut copy = MaybeUninit::<T>::uninit();
+    // SAFETY: a structure of the test of the size of `T`; the bytes from `from` to `to`, inside
+    // it, are written as uninitialized, as memory a C caller never wrote.
+    unsafe {
+        copy.as_mut_ptr().copy_from_nonoverlapping(value, 1);
+        let bytes = copy.as_mut_ptr().cast::<MaybeUninit<u8>>();
+        for at in from..to {
+            bytes.add(at).write(MaybeUninit::uninit());
+        }
+    }
+    copy
+}
+
+/// The bytes of a transport address of the test.
+const UNWRITTEN_ADDRESS: &[u8] = b"udp 192.0.2.7:4000";
+
+#[test]
+fn a_reference_an_address_and_a_record_are_read_only_up_to_their_length() {
+    let suites = suite_values();
+    let (memory, handle) = make_core(&config(&suites, KeyLocation::External));
+    let used_hash = first_suite().lengths().hash;
+    let mut reference = KeyReferenceFields { length: 0, bytes: [0; cpb::device::log::MAX_HASH_LENGTH] };
+    reference.length = u8::try_from(used_hash).unwrap();
+    let mut address = TransportAddressFields { length: 0, bytes: [0; MAX_TRANSPORT_ADDRESS_LENGTH] };
+    address.bytes[..UNWRITTEN_ADDRESS.len()].copy_from_slice(UNWRITTEN_ADDRESS);
+    address.length = u8::try_from(UNWRITTEN_ADDRESS.len()).unwrap();
+    let bytes_at = core::mem::offset_of!(KeyReferenceFields, bytes);
+    let partial_reference =
+        unwritten_between(&reference, bytes_at.checked_add(used_hash).unwrap(), size_of::<KeyReferenceFields>());
+    let address_bytes_at = core::mem::offset_of!(TransportAddressFields, bytes);
+    let address_used_end = address_bytes_at.checked_add(UNWRITTEN_ADDRESS.len()).unwrap();
+    let partial_address = unwritten_between(&address, address_used_end, size_of::<TransportAddressFields>());
+    let message = [0_u8; 1];
+    let message_length = u64::try_from(message.len()).unwrap();
+    // Each call gives the same answer for a structure written whole and for one written only up to
+    // its length; under Miri, a read of a byte past it would be found.
+    let (mut found, mut last_received) = (address, 0);
+    let answers = [&raw const reference, partial_reference.as_ptr()].map(|device| {
+        // SAFETY: a live core and structures of the test.
+        let address = unsafe { cpb_core_get_peer_address(handle, device, 0, &raw mut found, &raw mut last_received) };
+        // SAFETY: as above.
+        let forgotten = unsafe { cpb_core_forget_transfers(handle, device, 0) };
+        (address, forgotten)
+    });
+    assert_eq!(answers[0], answers[1]);
+    assert_ne!(answers[0].1, Status::InvalidArgument.value(), "the reference is read");
+    let received = [&raw const address, partial_address.as_ptr()].map(|from| {
+        // SAFETY: a live core, a structure and bytes of the test.
+        unsafe { cpb_core_receive(handle, START_TIME, from, message_length, 0, message.as_ptr(), message.len()) }
+    });
+    assert_eq!(received[0], received[1]);
+    assert_ne!(received[0], Status::InvalidArgument.value(), "the address is read");
+    // A record the library filled, and the same with its key reference written only up to its
+    // length, none here.
+    // SAFETY: a live core; the store names no record.
+    let status = unsafe { cpb_core_confirm_store(handle, NO_SUCH_STORE, Status::Ok.value(), 0) };
+    assert_eq!(status, Status::InvalidArgument.value());
+    let record = last_error(handle);
+    assert_eq!(record.device.length, 0);
+    let device_at = core::mem::offset_of!(LogRecordFields, device);
+    let device_end = device_at.checked_add(size_of::<KeyReferenceFields>()).unwrap();
+    let partial_record = unwritten_between(&record, core::mem::offset_of!(LogRecordFields, device.bytes), device_end);
+    assert_eq!(describe_at(partial_record.as_ptr()), describe(&record));
     // SAFETY: a live core.
     assert_eq!(unsafe { cpb_core_wipe(handle) }, Status::Ok.value());
     drop(memory);

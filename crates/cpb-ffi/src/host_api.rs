@@ -11,7 +11,7 @@ use cpb::device::failure::Failure;
 use cpb::status::Status;
 
 use crate::core_api::{CoreHandle, KeyReferenceFields, boundary, left_out, with_core};
-use crate::transfer_api::{bytes_of, reference_of};
+use crate::fields::given_reference;
 
 /// The place in this file, as `cpb` names its own.
 macro_rules! here {
@@ -47,10 +47,8 @@ unsafe fn on_member(
             return left_out(core, Some(now), Failure::new(Status::NotBuilt, SECTION_HOST, here!()));
         }
         with_core(core, |core| {
-            let reference =
-                reference_of(member).ok_or_else(|| core.refuse_at(now, boundary(Status::InvalidArgument, here!())))?;
-            let device =
-                bytes_of(&reference).ok_or_else(|| core.refuse_at(now, boundary(Status::InvalidArgument, here!())))?;
+            let device = given_reference(member)
+                .ok_or_else(|| core.refuse_at(now, boundary(Status::InvalidArgument, here!())))?;
             function(core, device)
         })
     }

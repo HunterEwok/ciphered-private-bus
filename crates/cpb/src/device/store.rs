@@ -206,9 +206,9 @@ impl StoreQueue {
 
     /// Frees the slots of the queued records that `wanted` picks, none of whose parts was polled:
     /// what they would hold is no longer to be written.
-    pub fn unqueue(&self, table: &mut [StoreSlot], wanted: fn(&StoreContent) -> bool) {
+    pub fn unqueue(&self, table: &mut [StoreSlot], wanted: impl Fn(&StoreContent) -> bool) {
         for slot in table.iter_mut() {
-            if slot.state == SlotState::Queued && slot.content.as_ref().is_some_and(wanted) {
+            if slot.state == SlotState::Queued && slot.content.as_ref().is_some_and(&wanted) {
                 *slot = StoreSlot::default();
             }
         }

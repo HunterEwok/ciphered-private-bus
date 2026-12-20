@@ -1385,7 +1385,27 @@ impl<'m> Core<'m> {
         self.end_own_session();
         self.forget_peers();
         self.transmit = None;
+        self.drop_pending();
         Ok(())
+    }
+
+    /// Drops at a stop what waits for a later step, so that no event, record or signature follows
+    /// it (format 9.8; `api.md` 3.3): a group state or a removal whose records are being written,
+    /// the certificate the host makes, and evidence about other keys not yet stored. The device
+    /// key, the boot count and the evidence about the own key stay to be written.
+    fn drop_pending(&mut self) {
+        self.pending_state = None;
+        self.pending_removal = None;
+        if let Some(hosted) = self.hosted.as_mut() {
+            hosted.draft = None;
+        }
+        let own_slot = self.own_copied_slot();
+        self.store.unqueue(self.store_table, |content| match content {
+            StoreContent::DeviceKey | StoreContent::BootCountAndSeed { .. } => false,
+            StoreContent::CopiedEvidence { slot } => *slot != own_slot,
+            _ => true,
+        });
+        self.drop_unstored_copies();
     }
 
     // ---------------------------------------------------------------------------------------
@@ -1713,8 +1733,10 @@ impl<'m> Core<'m> {
                 None => group.and_then(|group| group.certificate).map_or(0, |certificate| certificate.host_number),
             },
             boot_count: self.boot_count,
-            ready: self.is_ready() && self.phase != Phase::Wiped,
-            suspended: self.certificate.own_suspended && self.phase != Phase::Wiped,
+            // C.1: ready with a group state certificate held in this session, which the host
+            // holds once it issued and stored one; nothing of the kind once stopped.
+            ready: self.certificate.in_session && self.phase == Phase::Started,
+            suspended: self.certificate.own_suspended && self.phase == Phase::Started,
             device: self.device_reference().unwrap_or(KeyReference::NONE),
             state_version: self.state_version,
             peer_count: if self.phase == Phase::Wiped { 0 } else { self.peer_count() },

@@ -261,6 +261,13 @@ impl Core<'_> {
     /// the table has room.
     pub(super) fn advance_certificate(&mut self) -> Result<(), Failure> {
         let Some(hosted) = self.hosted else { return Ok(()) };
+        // The host is ready while it holds a group state certificate it issued for the group
+        // state it hosts and stored (C.1, "Host").
+        let holds_issued = hosted.issued.is_some_and(|issued| issued.stored);
+        if holds_issued && !self.certificate.in_session {
+            self.report(Event::Ready)?;
+            self.certificate.in_session = true;
+        }
         if hosted.record_owed && self.store.has_room(self.store_table, 1) {
             self.queue_issued_record()?;
         }

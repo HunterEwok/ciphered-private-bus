@@ -259,6 +259,15 @@ impl Core<'_> {
         }
     }
 
+    /// At a stop: frees the slots of evidence about other keys whose record is not yet stored.
+    pub(super) fn drop_unstored_copies(&mut self) {
+        for entry in self.copied_table.iter_mut() {
+            if matches!(entry.state, CopiedState::StoringEvidence { .. } | CopiedState::StoringReference) {
+                *entry = CopiedSlot::default();
+            }
+        }
+    }
+
     /// The slot that keeps of `device` its key reference and nothing else.
     fn referenced_slot(&self, device: KeyReference) -> Option<usize> {
         self.copied_table.iter().position(|slot| slot.device == device && slot.state == CopiedState::Reference)
@@ -534,7 +543,7 @@ impl Core<'_> {
     }
 
     /// The slot of evidence about the own key: the last.
-    fn own_copied_slot(&self) -> usize {
+    pub(super) fn own_copied_slot(&self) -> usize {
         self.copied_table.len().saturating_sub(OWN_EVIDENCE_SLOTS)
     }
 

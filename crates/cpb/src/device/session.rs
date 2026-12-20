@@ -339,6 +339,10 @@ impl Core<'_> {
     /// Makes the announcement of the own session if it waits, and logs a failure to make it: the
     /// call that gave the core the chance still did what it was asked.
     pub(super) fn advance_and_log(&mut self) {
+        // A stopped core takes no further step (format 9.8).
+        if matches!(self.phase, Phase::Stopped(_)) {
+            return;
+        }
         let advanced = self
             .advance_own_session()
             .and_then(|()| self.advance_certificate())

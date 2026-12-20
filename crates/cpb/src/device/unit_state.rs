@@ -21,7 +21,7 @@ use super::config::{Config, Limits};
 use super::events::{EVENT_KIND_GROUP_STATE_ACCEPTED, EVENT_KIND_READY, Event};
 use super::group::NEXT_INDEX;
 use super::host::FIRST_HOST_NUMBER;
-use super::names::{KeyLocation, RecordKind, Role, Rule};
+use super::names::{KeyLocation, RecordKind, Role, Rule, StopReason};
 use super::records::ONLY_INDEX;
 use super::transfers::EndReason;
 use super::transmit::TransportAddress;
@@ -182,6 +182,23 @@ fn a_confirmation_erases_the_record_lent_but_not_the_next_one_being_lent() {
     assert_eq!(next, made[..next_length]);
     core.confirm_store(next_id, Status::Ok.value(), 0).unwrap();
     assert!(core.areas.record_out.iter().all(|byte| *byte == 0));
+}
+
+#[test]
+fn a_member_that_stops_takes_no_group_state_whose_records_were_being_written() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, _) = members_behind(&mut memories);
+    settle_apart(&mut nodes);
+    nodes[FIRST].take_events();
+    nodes[FIRST].events.clear();
+    let core = &mut nodes[FIRST].core;
+    let lent = poll_record(core).unwrap();
+    core.stop(StopReason::OwnKeyCopied).unwrap();
+    core.confirm_store(lent.store_id, Status::Ok.value(), 0).unwrap();
+    assert!(poll_record(core).is_none(), "the other records of the generation are not written");
+    let state = core.state();
+    assert_eq!((state.role, state.group_state_number, state.ready), (Role::Stopped, EARLIER, false));
+    assert_eq!(nodes[FIRST].event_kinds(), [super::events::EVENT_KIND_STOPPED]);
 }
 
 #[test]

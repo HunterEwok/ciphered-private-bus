@@ -20,7 +20,7 @@ use super::config::Limits;
 use super::events::Event;
 use super::host::{self, FIRST_HOST_NUMBER};
 use super::log::KeyReference;
-use super::names::{KeyLocation, RecordKind, Role, Rule};
+use super::names::{KeyLocation, RecordKind, Role, Rule, StopReason};
 use super::unit_group_support::*;
 use super::unit_packets_support::{CertificateFields, device_private, issued_record};
 use super::unit_pipes_support::*;
@@ -110,13 +110,32 @@ fn members_ready(nodes: &[Node<'_>], host_number: u32) -> bool {
 }
 
 #[test]
+fn a_host_that_stops_writes_no_certificate_and_is_not_ready() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, _) = host_with_record_waiting(&mut memories);
+    let host = &mut nodes[HOST];
+    records_with(&mut host.core, Status::Ok);
+    assert!(host.core.state().ready);
+    host.take_events();
+    host.events.clear();
+    // A certificate being made, and the record of one issued, when the host stops.
+    host.core.certify_group_state(MESSAGE_TIME).unwrap();
+    host.core.stop(StopReason::OwnKeyCopied).unwrap();
+    assert!(poll_record(&mut host.core).is_none());
+    let state = host.core.state();
+    assert_eq!((state.role, state.ready), (Role::Stopped, false));
+    assert_eq!(host.event_kinds(), [super::events::EVENT_KIND_STOPPED]);
+}
+
+#[test]
 fn the_host_issues_its_first_certificate_at_once_and_sends_it_once_written() {
     let mut memories = memories(&host_config(), DEVICES);
     let (mut nodes, group) = host_with_record_waiting(&mut memories);
     let host_public = nodes[HOST].public.clone();
-    // The host is ready from its start; it sends no certificate before its record is confirmed.
+    // The host is ready once the record of the certificate it issued is confirmed, and sends no
+    // certificate before.
     let state = nodes[HOST].core.state();
-    assert_eq!((state.role, state.ready, state.host_number), (Role::Host, true, FIRST_HOST_NUMBER));
+    assert_eq!((state.role, state.ready, state.host_number), (Role::Host, false, FIRST_HOST_NUMBER));
     let issued = poll_record(&mut nodes[HOST].core).unwrap();
     assert_eq!(issued.kind, RecordKind::GroupStateCertificate);
     assert_eq!(issued.version, host::ISSUED_CERTIFICATE_FORM);
@@ -125,8 +144,11 @@ fn the_host_issues_its_first_certificate_at_once_and_sends_it_once_written() {
     assert_eq!(settle(&mut nodes), []);
     assert!(!members_ready(&nodes, FIRST_HOST_NUMBER), "nothing is sent before the record is written");
 
+    assert!(!nodes[HOST].event_kinds().contains(&super::events::EVENT_KIND_READY));
     nodes[HOST].core.confirm_store(issued.store_id, Status::Ok.value(), 0).unwrap();
+    assert!(nodes[HOST].core.state().ready);
     assert_eq!(settle(&mut nodes), []);
+    assert!(nodes[HOST].event_kinds().contains(&super::events::EVENT_KIND_READY));
     assert!(members_ready(&nodes, FIRST_HOST_NUMBER));
     for member in [FIRST, SECOND] {
         assert!(nodes[member].event_kinds().contains(&super::events::EVENT_KIND_READY));
@@ -193,6 +215,22 @@ fn the_host_suspends_a_member_and_lifts_the_suspension_in_new_certificates() {
     assert_eq!(settle(&mut nodes), []);
     assert!(members_ready(&nodes, THIRD_HOST_NUMBER));
     assert!(!nodes[FIRST].core.state().suspended);
+}
+
+#[test]
+fn a_suspended_member_that_stops_is_neither_ready_nor_suspended() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, _) = hosted_nodes(&mut memories);
+    assert_eq!(settle(&mut nodes), []);
+    let first = nodes[FIRST].device();
+    nodes[HOST].core.suspend_member(LATER, first.as_bytes()).unwrap();
+    records_with(&mut nodes[HOST].core, Status::Ok);
+    assert_eq!(settle(&mut nodes), []);
+    let state = nodes[FIRST].core.state();
+    assert!(state.ready && state.suspended);
+    nodes[FIRST].core.stop(StopReason::OwnKeyCopied).unwrap();
+    let state = nodes[FIRST].core.state();
+    assert_eq!((state.role, state.ready, state.suspended), (Role::Stopped, false, false));
 }
 
 #[test]
@@ -401,6 +439,31 @@ fn an_external_device_key_is_asked_to_sign_the_certificate() {
     assert!(poll_record(&mut core).is_none());
     assert_eq!(core.state().host_number, FIRST_HOST_NUMBER, "the certificate issued before stays");
     assert_eq!(core.supply_signature(second_id, &signature), Err(Status::InvalidArgument));
+}
+
+#[test]
+fn a_host_that_stops_signs_no_certificate_it_asked_to_be_signed() {
+    let config =
+        config_with(Limits { max_hosted_members: TEST_HOSTED_MEMBERS, ..test_limits() }, KeyLocation::External);
+    let mut memory = Memory::new(&config, 0);
+    let (private, public) = key_pair(suite_crypto(first_suite()).unwrap(), Signer::Device);
+    let mut core = external_core(&mut memory, config, &public);
+    let group = group_with_host(&public);
+    for (kind, bytes) in group.host_records() {
+        load(&mut core, kind, &bytes, SESSION_LOAD_PART).unwrap();
+    }
+    core.start_session(START).unwrap();
+    confirm_records(&mut core);
+    let announcement = core.poll_signature_request().unwrap().unwrap();
+    let (id, content) = (announcement.request_id, announcement.signed_content.to_vec());
+    core.supply_signature(id, &sign(group.suite, &private, &content)).unwrap();
+    let request = core.poll_signature_request().unwrap().unwrap();
+    assert_eq!(request.message_kind, MessageKind::GroupStateCertificate);
+    let (id, content) = (request.request_id, request.signed_content.to_vec());
+    core.stop(StopReason::OwnKeyCopied).unwrap();
+    assert!(!matches!(core.poll_signature_request(), Ok(Some(_))), "nothing is asked to be signed");
+    assert!(core.supply_signature(id, &sign(group.suite, &private, &content)).is_err());
+    assert!(poll_record(&mut core).is_none(), "no certificate is written");
 }
 
 #[test]

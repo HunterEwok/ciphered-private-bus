@@ -109,7 +109,8 @@ pub(super) struct CertificateHeld {
     /// Its length in the area of the certificate, once one is taken; the core keeps no copy
     /// across a restart, only its number and hash.
     pub(super) length: Option<usize>,
-    /// One was taken in the current session (format 6.7, 9.13).
+    /// One was taken in the current session (format 6.7, 9.13), or, at the host, one it issued
+    /// is stored: `CPB_EVENT_READY` was reported.
     pub(super) in_session: bool,
     /// It suspends this device (format 6.7).
     pub(super) own_suspended: bool,

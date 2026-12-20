@@ -239,6 +239,54 @@ fn a_second_session_under_one_boot_count_is_evidence_that_goes_to_the_host() {
 }
 
 #[test]
+fn a_device_that_stops_writes_no_evidence_about_another_key_and_reports_none() {
+    let mut memories = memories(&copied_config(), DEVICES);
+    let (mut nodes, group, first_round) = settled_group(&mut memories);
+    let earlier = from_node(&first_round, SECOND);
+    let later = second_session(&nodes[SECOND], &group, &earlier);
+    give_to(&mut nodes, FIRST, SECOND, &later).unwrap_err();
+    nodes[FIRST].take_events();
+    nodes[FIRST].events.clear();
+    nodes[FIRST].core.stop(StopReason::BootCountExhausted).unwrap();
+    assert!(poll_record(&mut nodes[FIRST].core).is_none());
+    assert_eq!(nodes[FIRST].event_kinds(), [super::events::EVENT_KIND_STOPPED]);
+    assert!(nodes[FIRST].core.copied_table.iter().all(|slot| *slot == super::copied::CopiedSlot::default()));
+}
+
+#[test]
+fn a_device_that_stops_while_the_reference_of_evidence_passed_is_written_deletes_nothing_after() {
+    let mut memories = memories(&copied_config(), DEVICES);
+    let (mut nodes, group, first_round) = settled_group(&mut memories);
+    let earlier = from_node(&first_round, SECOND);
+    let later = second_session(&nodes[SECOND], &group, &earlier);
+    give_to(&mut nodes, FIRST, SECOND, &later).unwrap_err();
+    let evidence_record = poll_record(&mut nodes[FIRST].core).unwrap();
+    written(&mut nodes[FIRST], &evidence_record);
+    let _ = poll_message(&mut nodes[FIRST].core).unwrap();
+    let reference = poll_record(&mut nodes[FIRST].core).unwrap();
+    assert_eq!(reference.kind, RecordKind::CopiedKeyReference);
+    nodes[FIRST].take_events();
+    nodes[FIRST].events.clear();
+    nodes[FIRST].core.stop(StopReason::BootCountExhausted).unwrap();
+    written(&mut nodes[FIRST], &reference);
+    assert!(poll_record(&mut nodes[FIRST].core).is_none(), "the record of the evidence passed is not deleted");
+    assert_eq!(nodes[FIRST].event_kinds(), [super::events::EVENT_KIND_STOPPED]);
+}
+
+#[test]
+fn a_device_that_stops_still_writes_the_evidence_about_its_own_key() {
+    let mut memories = memories(&copied_config(), DEVICES);
+    let (mut nodes, group, first_round) = settled_group(&mut memories);
+    let earlier = from_node(&first_round, FIRST);
+    let later = second_session(&nodes[FIRST], &group, &earlier);
+    let evidence = evidence_of(&group, &nodes[FIRST].public, &earlier, &later);
+    give_to(&mut nodes, FIRST, SECOND, &evidence).unwrap();
+    nodes[FIRST].core.stop(StopReason::BootCountExhausted).unwrap();
+    let record = poll_record(&mut nodes[FIRST].core).unwrap();
+    assert_evidence_record(&record, OWN_SLOT, &evidence);
+}
+
+#[test]
 fn evidence_from_any_device_is_checked_before_it_is_kept() {
     let mut memories = memories(&copied_config(), DEVICES);
     let (mut nodes, group, first_round) = settled_group(&mut memories);

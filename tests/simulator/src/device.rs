@@ -62,11 +62,12 @@ pub struct Description {
 }
 
 /// Events whose kind always changes a field of the snapshot (api.md 5.3, A.2): the boot count of a
-/// new session, the number of a newer group state, the epoch, the role of a stopped device. Any
-/// other event, `CPB_EVENT_READY` too, may leave what the snapshot shows as it was, and then carries
-/// the same `state_version` or one more.
-const SNAPSHOT_CHANGING_EVENTS: [cpb_event_kind; 4] = [
+/// new session, `ready`, which `CPB_EVENT_READY` reports only as it turns true, the number of a
+/// newer group state, the epoch, the role of a stopped device. Any other event may leave what the
+/// snapshot shows as it was, and then carries the same `state_version` or one more.
+const SNAPSHOT_CHANGING_EVENTS: [cpb_event_kind; 5] = [
     cpb_event_kind::CPB_EVENT_SESSION_STARTED,
+    cpb_event_kind::CPB_EVENT_READY,
     cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED,
     cpb_event_kind::CPB_EVENT_EPOCH_CHANGED,
     cpb_event_kind::CPB_EVENT_STOPPED,

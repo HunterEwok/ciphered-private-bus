@@ -154,6 +154,37 @@ fn a_member_takes_the_later_group_state_of_the_host_once_its_records_are_written
 }
 
 #[test]
+fn a_confirmation_erases_the_record_lent_but_not_the_next_one_being_lent() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, _) = members_behind(&mut memories);
+    settle_apart(&mut nodes);
+    let core = &mut nodes[FIRST].core;
+    let first = poll_record(core).unwrap();
+    // The first part of the next record is lent before the first record is confirmed.
+    let (next_id, next_kind, next_length, mut next) = {
+        let part = core.poll_store().unwrap().unwrap();
+        (part.store_id, part.record_kind, usize::try_from(part.record_length).unwrap(), part.part.to_vec())
+    };
+    assert!(next.len() < next_length, "lent in more than one part");
+    // Nothing of the longer record lent before stays beside it.
+    assert!(first.bytes.len() > next_length);
+    assert!(core.areas.record_out[next_length..].iter().all(|byte| *byte == 0));
+    core.confirm_store(first.store_id, Status::Ok.value(), 0).unwrap();
+    while next.len() < next_length {
+        next.extend_from_slice(core.poll_store().unwrap().unwrap().part);
+    }
+    let made = match next_kind {
+        RecordKind::GroupState => &core.areas.next_group_state[..],
+        RecordKind::OwnLine => &core.areas.next_own_line[..],
+        RecordKind::HostLine => &core.areas.next_host_line[..],
+        other => panic!("not a record of a generation: {other:?}"),
+    };
+    assert_eq!(next, made[..next_length]);
+    core.confirm_store(next_id, Status::Ok.value(), 0).unwrap();
+    assert!(core.areas.record_out.iter().all(|byte| *byte == 0));
+}
+
+#[test]
 fn a_record_that_fails_drops_the_later_group_state_and_the_next_certificate_brings_it_again() {
     let mut memories = memories(&host_config(), DEVICES);
     let (mut nodes, _) = members_behind(&mut memories);

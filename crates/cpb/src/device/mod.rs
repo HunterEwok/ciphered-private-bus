@@ -1475,6 +1475,8 @@ impl<'m> Core<'m> {
             let Some((slot, content)) = self.store.next_queued(self.store_table) else {
                 return Ok(None);
             };
+            // Nothing of a record lent before stays beside the next one.
+            self.areas.record_out.zeroize();
             let (content, length) = self.write_record(content).map_err(|_| internal(here!()))?;
             self.store.begin(self.store_table, slot, length, content);
         }
@@ -1587,6 +1589,11 @@ impl<'m> Core<'m> {
             .store
             .confirm(self.store_table, store_id)
             .map_err(|status| Failure::new(status, SECTION_RECORDS, here!()))?;
+        // The bytes of the record lent go once it is confirmed, unless the next record is being
+        // lent from the same area.
+        if self.store.lending().is_none() {
+            self.areas.record_out.zeroize();
+        }
         match (content, written) {
             (StoreContent::DeviceKey, true) => {
                 if let Some(key) = &mut self.device_key {

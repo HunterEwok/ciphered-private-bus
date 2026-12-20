@@ -272,12 +272,14 @@ fn a_failed_write_leaves_nothing_that_depended_on_it() {
     let last_error = core.last_error().copied();
     core.confirm_store(first_key.store_id, Status::StorageFailed.value(), PLATFORM_CODE).unwrap();
     assert!(core.device_public_key().is_none(), "a key not stored is erased");
-    let areas = [&core.areas.device_candidate, &core.areas.device_private, &core.areas.device_public];
-    assert!(areas.iter().all(|area| area.iter().all(|byte| *byte == 0)), "its bytes are zero");
+    let areas =
+        [&core.areas.device_candidate, &core.areas.device_private, &core.areas.device_public, &core.areas.record_out];
+    assert!(areas.iter().all(|area| area.iter().all(|byte| *byte == 0)), "its bytes are zero, also those lent");
     assert_eq!(core.last_error().copied(), last_error, "a failed write is no failed call");
     core.generate_device_key(suite).unwrap();
     let second_key = store_next(&mut core);
     assert_ne!(second_key.bytes, first_key.bytes);
+    assert!(core.areas.record_out.iter().all(|byte| *byte == 0), "a record written is not kept lent");
 
     core.start_session(NOW).unwrap();
     let session = poll_record(&mut core).unwrap();

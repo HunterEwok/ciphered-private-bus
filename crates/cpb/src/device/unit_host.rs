@@ -15,9 +15,11 @@
 ))]
 
 use super::Core;
-use super::config::Limits;
+use super::config::{Config, Limits};
+use super::copied;
 use super::host::{self, KeyIndex};
 use super::names::{KeyLocation, RecordKind, Role, Rule};
+use super::records;
 use super::transmit::Destination;
 use super::unit_group_support::*;
 use super::unit_packets_support::{CertificateFields, device_private, issued_record};
@@ -135,7 +137,7 @@ fn the_host_starts_from_its_full_group_state_with_every_line() {
 
 /// Gives back the host's records of `group`, changed by `change`, and checks the refusal.
 fn host_refused_with(
-    config: super::config::Config,
+    config: Config,
     change: impl FnOnce(&mut TestGroup, &[u8]) -> Vec<(RecordKind, Vec<u8>)>,
     rule: Rule,
 ) {
@@ -358,6 +360,19 @@ fn a_certificate_of_the_group_state_not_signed_by_the_host_is_refused() {
         },
         Rule::Signature,
     );
+}
+
+#[test]
+fn the_area_of_records_lent_holds_the_longest_certificate_the_host_issues() {
+    for suite in built_suites() {
+        let limits = Limits { max_hosted_members: TEST_HOSTED_MEMBERS, ..test_limits() };
+        let config = Config::new(&[suite], limits, KeyLocation::InLibrary, 0).unwrap();
+        let hosted = host::hosted_members(&limits);
+        let areas = config.plan().unwrap().areas;
+        assert!(areas.record_out >= host::issued_certificate_record_length(suite, hosted), "{suite:?}");
+        assert!(areas.record_out >= records::largest_record(suite));
+        assert!(areas.record_out >= copied::reference_record_length(suite));
+    }
 }
 
 #[test]

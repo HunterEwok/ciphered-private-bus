@@ -176,7 +176,7 @@ impl Config {
             .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))?;
         let areas = ByteAreas {
             record_in: largest(records::largest_record),
-            record_out: largest(records::largest_record),
+            record_out: largest_hosted(record_out_length),
             device_candidate: largest(device_candidate_length),
             device_private: largest(device_private_length),
             device_public: largest(|suite| suite.lengths().device_key),
@@ -231,6 +231,14 @@ impl Config {
             areas,
         })
     }
+}
+
+/// The area of records lent: the longest record the core writes, a group state certificate the
+/// host issues included, for `suite` and `hosted` hosted members.
+fn record_out_length(suite: CipherSuite, hosted: u16) -> usize {
+    records::largest_record(suite)
+        .max(host::issued_certificate_record_length(suite, hosted))
+        .max(copied::reference_record_length(suite))
 }
 
 /// Bytes of the candidate from which the core makes a device key of `suite`; 0 for a suite this

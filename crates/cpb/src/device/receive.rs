@@ -479,7 +479,16 @@ impl Core<'_> {
             }
             return Err(self.send_back(from, slot, device));
         }
-        // 1. The group state number: a later one is asked of the host (format 9.11).
+        // 1. The epoch and the group state number: a later one is asked of the host (format 7.5,
+        // 9.11); an announcement of an earlier epoch has no Group the receiver keeps (format 7.1).
+        let epoch = message.announcement.epoch();
+        if epoch > held.epoch {
+            self.state_request_owed = true;
+            return Err(discard(Rule::GroupStateNumber, here!()));
+        }
+        if epoch < held.epoch {
+            return Err(discard(Rule::Epoch, here!()));
+        }
         if message.group_state_number > held.group_state_number {
             self.state_request_owed = true;
             return Err(discard(Rule::GroupStateNumber, here!()));

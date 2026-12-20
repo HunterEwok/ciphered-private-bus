@@ -19,7 +19,7 @@ use super::log::KeyReference;
 use super::names::{KeyLocation, Rule};
 use super::pipes::PURPOSE_ADDRESSED_ANNOUNCEMENT;
 use super::transmit::{Destination, TransportAddress};
-use super::unit_group_support::key_pair;
+use super::unit_group_support::{EPOCH_STEP, key_pair};
 use super::unit_pipes_support::*;
 use super::unit_session_support::{START, confirm_records, external_core, poll_message};
 use super::unit_support::*;
@@ -315,14 +315,31 @@ fn a_line_whose_proof_does_not_lead_to_the_root_is_discarded() {
     assert_eq!(rule, (Rule::InclusionProof, false));
 }
 
+fn with_epoch_moved(message: &mut AnnouncementWithLine<'_>, later: bool) {
+    if let Announcement::Session(session) = &mut message.announcement {
+        let moved = if later { session.epoch.checked_add(EPOCH_STEP) } else { session.epoch.checked_sub(EPOCH_STEP) };
+        session.epoch = moved.expect("the test epoch has epochs on both sides");
+    }
+}
+
 #[test]
-fn an_announcement_of_another_epoch_is_discarded() {
+fn an_announcement_of_a_later_epoch_is_discarded_and_the_state_asked_for() {
+    assert_eq!(discard_of_changed(|message, _| with_epoch_moved(message, true)), (Rule::GroupStateNumber, true));
     let rule = discard_of_changed(|message, _| {
-        if let Announcement::Session(session) = &mut message.announcement {
-            session.epoch += 1;
-        }
+        with_epoch_moved(message, true);
+        message.group_state_number -= 1;
     });
-    assert_eq!(rule, (Rule::Epoch, false));
+    assert_eq!(rule, (Rule::GroupStateNumber, true), "a later epoch is asked for whatever its number");
+}
+
+#[test]
+fn an_announcement_of_an_earlier_epoch_is_discarded() {
+    assert_eq!(discard_of_changed(|message, _| with_epoch_moved(message, false)), (Rule::Epoch, false));
+    let rule = discard_of_changed(|message, _| {
+        with_epoch_moved(message, false);
+        message.group_state_number += 1;
+    });
+    assert_eq!(rule, (Rule::Epoch, false), "an earlier epoch is not asked for whatever its number");
 }
 
 #[test]

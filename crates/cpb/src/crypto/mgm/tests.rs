@@ -27,3 +27,33 @@ fn each_half_counts_modulo_two_to_the_64() {
     increment_half(&mut block, 0);
     assert_eq!(block, [0; BLOCK_LENGTH]);
 }
+
+/// Bytes of a Kuznyechik key.
+const KEY_LENGTH: usize = 32;
+/// Bytes of the associated data of the length tests.
+const SOME_DATA: usize = 3;
+
+#[test]
+fn a_seal_or_open_of_nothing_at_all_is_refused_before_any_byte_changes() {
+    use kuznyechik::Kuznyechik;
+    use kuznyechik::cipher::KeyInit;
+    let cipher = Kuznyechik::new_from_slice(&[1; KEY_LENGTH]).unwrap();
+    let nonce = [0; BLOCK_LENGTH];
+    // No associated data and no text: `|A| + |P| = 0` (RFC 9058, Section 4.1).
+    let mut buffer = [0; BLOCK_LENGTH];
+    assert_eq!(seal(&cipher, &nonce, &[], &mut buffer), Err(CryptoError::Length));
+    assert_eq!(buffer, [0; BLOCK_LENGTH]);
+    assert_eq!(open(&cipher, &nonce, &[], &mut buffer), Err(CryptoError::Length));
+    // With associated data only, both work.
+    let data = [0; SOME_DATA];
+    seal(&cipher, &nonce, &data, &mut buffer).unwrap();
+    open(&cipher, &nonce, &data, &mut buffer).unwrap();
+}
+
+#[test]
+fn the_length_block_holds_both_lengths_in_bits() {
+    let lengths = length_block(&[0; SOME_DATA], &[0; BLOCK_LENGTH]).unwrap();
+    let bits = |bytes: usize| u64::try_from(bytes).unwrap() * BITS_PER_BYTE;
+    assert_eq!(lengths[..HALF_BLOCK], bits(SOME_DATA).to_be_bytes());
+    assert_eq!(lengths[HALF_BLOCK..], bits(BLOCK_LENGTH).to_be_bytes());
+}

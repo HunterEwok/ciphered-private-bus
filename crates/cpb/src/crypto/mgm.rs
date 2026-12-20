@@ -12,10 +12,15 @@
 //!   GF(2^128) modulo `x^128 + x^7 + x^2 + x + 1` (RFC 9058, Section 3), in time that does not
 //!   depend on the values.
 //! - `Open` checks the tag before it decrypts, so a packet that fails gives no plaintext.
+//! - The lengths are checked first: `0 < |A| + |P| < 2^64` bits (RFC 9058, Section 4.1).
+//! - The counters, each block of the key stream, each `H_i` and the sum before its encryption are
+//!   erased once used: they come from the secret key.
 
 use kuznyechik::cipher::array::Array;
 use kuznyechik::cipher::consts::U16;
 use kuznyechik::cipher::{BlockCipherEncrypt, BlockSizeUser};
+
+use zeroize::{Zeroize, Zeroizing};
 
 use super::CryptoError;
 
@@ -79,7 +84,7 @@ fn increment_half(block: &mut [u8; BLOCK_LENGTH], start: usize) {
     }
 }
 
-/// The two counters of MGM and the cipher.
+/// The two counters of MGM and the cipher; the counters are erased when dropped.
 struct Counters<'c, C> {
     cipher: &'c C,
     /// `Y_i`: the next counter of the encryption.
@@ -88,42 +93,65 @@ struct Counters<'c, C> {
     authentication: [u8; BLOCK_LENGTH],
 }
 
+impl<C> Drop for Counters<'_, C> {
+    fn drop(&mut self) {
+        self.encryption.zeroize();
+        self.authentication.zeroize();
+    }
+}
+
 impl<'c, C: BlockCipherEncrypt + BlockSizeUser<BlockSize = U16>> Counters<'c, C> {
     /// `Y_1` and `Z_1` of the nonce (RFC 9058, Section 4.1).
     fn new(cipher: &'c C, nonce: &[u8; BLOCK_LENGTH]) -> Self {
-        let mut encryption = *nonce;
-        let mut authentication = *nonce;
-        if let Some(first) = encryption.first_mut() {
+        let mut counters = Self { cipher, encryption: *nonce, authentication: *nonce };
+        if let Some(first) = counters.encryption.first_mut() {
             *first &= !FIRST_BIT;
         }
-        if let Some(first) = authentication.first_mut() {
+        if let Some(first) = counters.authentication.first_mut() {
             *first |= FIRST_BIT;
         }
-        let mut counters = Self { cipher, encryption, authentication };
-        counters.encryption = counters.encrypt(&counters.encryption);
-        counters.authentication = counters.encrypt(&counters.authentication);
+        encrypt_in_place(cipher, &mut counters.encryption);
+        encrypt_in_place(cipher, &mut counters.authentication);
         counters
     }
 
-    fn encrypt(&self, block: &[u8; BLOCK_LENGTH]) -> [u8; BLOCK_LENGTH] {
-        let mut value = Array::from(*block);
-        self.cipher.encrypt_block(&mut value);
-        value.into()
-    }
-
-    /// `E_K(Y_i)`, and `Y_{i+1} = incr_r(Y_i)`.
-    fn next_key_stream(&mut self) -> [u8; BLOCK_LENGTH] {
-        let stream = self.encrypt(&self.encryption);
+    /// `E_K(Y_i)` into `stream`, and `Y_{i+1} = incr_r(Y_i)`.
+    fn next_key_stream(&mut self, stream: &mut [u8; BLOCK_LENGTH]) {
+        stream.copy_from_slice(&self.encryption);
+        encrypt_in_place(self.cipher, stream);
         increment_half(&mut self.encryption, HALF_BLOCK);
-        stream
     }
 
     /// `H_i = E_K(Z_i)`, and `Z_{i+1} = incr_l(Z_i)`.
-    fn next_hash_key(&mut self) -> u128 {
-        let key = element(&self.encrypt(&self.authentication));
+    fn next_hash_key(&mut self) -> Zeroizing<u128> {
+        let mut block = Zeroizing::new(self.authentication);
+        encrypt_in_place(self.cipher, &mut block);
         increment_half(&mut self.authentication, 0);
-        key
+        Zeroizing::new(element(&block))
     }
+}
+
+/// `E_K(block)` in place.
+fn encrypt_in_place<C: BlockCipherEncrypt + BlockSizeUser<BlockSize = U16>>(
+    cipher: &C,
+    block: &mut [u8; BLOCK_LENGTH],
+) {
+    cipher.encrypt_block(<&mut Array<u8, U16>>::from(block));
+}
+
+/// `len(A) || len(C)` in bits, each in half a block, once `0 < |A| + |C| < 2^64` bits (RFC 9058,
+/// Section 4.1).
+fn length_block(associated_data: &[u8], text: &[u8]) -> Result<[u8; BLOCK_LENGTH], CryptoError> {
+    let bits = |bytes: &[u8]| {
+        u64::try_from(bytes.len()).ok().and_then(|length| length.checked_mul(BITS_PER_BYTE)).ok_or(CryptoError::Length)
+    };
+    let (associated_bits, text_bits) = (bits(associated_data)?, bits(text)?);
+    associated_bits.checked_add(text_bits).filter(|total| *total > 0).ok_or(CryptoError::Length)?;
+    let mut lengths = [0; BLOCK_LENGTH];
+    let (associated_half, text_half) = lengths.split_at_mut(HALF_BLOCK);
+    associated_half.copy_from_slice(&associated_bits.to_be_bytes());
+    text_half.copy_from_slice(&text_bits.to_be_bytes());
+    Ok(lengths)
 }
 
 /// The sum of `H_i (x) A_i` over the associated data, `H_{h+j} (x) C_j` over the ciphertext and
@@ -132,22 +160,18 @@ fn tag<C: BlockCipherEncrypt + BlockSizeUser<BlockSize = U16>>(
     counters: &mut Counters<'_, C>,
     associated_data: &[u8],
     ciphertext: &[u8],
-) -> Result<[u8; BLOCK_LENGTH], CryptoError> {
-    let mut sum: u128 = 0;
+    lengths: &[u8; BLOCK_LENGTH],
+) -> [u8; BLOCK_LENGTH] {
+    let mut sum = Zeroizing::new(0_u128);
     for part in [associated_data, ciphertext] {
         for block in part.chunks(BLOCK_LENGTH) {
-            sum ^= multiply(counters.next_hash_key(), element(&padded(block)));
+            *sum ^= multiply(*counters.next_hash_key(), element(&padded(block)));
         }
     }
-    let bits = |bytes: &[u8]| {
-        u64::try_from(bytes.len()).ok().and_then(|length| length.checked_mul(BITS_PER_BYTE)).ok_or(CryptoError::Length)
-    };
-    let mut lengths = [0; BLOCK_LENGTH];
-    let (associated_bits, ciphertext_bits) = lengths.split_at_mut(HALF_BLOCK);
-    associated_bits.copy_from_slice(&bits(associated_data)?.to_be_bytes());
-    ciphertext_bits.copy_from_slice(&bits(ciphertext)?.to_be_bytes());
-    sum ^= multiply(counters.next_hash_key(), element(&lengths));
-    Ok(counters.encrypt(&sum.to_be_bytes()))
+    *sum ^= multiply(*counters.next_hash_key(), element(lengths));
+    let mut tag = sum.to_be_bytes();
+    encrypt_in_place(counters.cipher, &mut tag);
+    tag
 }
 
 /// XORs the key stream of `E_K(Y_i)` into `data`, the last block cut to its length.
@@ -155,9 +179,10 @@ fn apply_key_stream<C: BlockCipherEncrypt + BlockSizeUser<BlockSize = U16>>(
     counters: &mut Counters<'_, C>,
     data: &mut [u8],
 ) {
+    let mut stream = Zeroizing::new([0; BLOCK_LENGTH]);
     for block in data.chunks_mut(BLOCK_LENGTH) {
-        let stream = counters.next_key_stream();
-        for (byte, key) in block.iter_mut().zip(stream) {
+        counters.next_key_stream(&mut stream);
+        for (byte, key) in block.iter_mut().zip(stream.iter()) {
             *byte ^= key;
         }
     }
@@ -179,9 +204,10 @@ pub(super) fn seal<C: BlockCipherEncrypt + BlockSizeUser<BlockSize = U16>>(
     let nonce = nonce_block(nonce)?;
     let plaintext_length = buffer.len().checked_sub(BLOCK_LENGTH).ok_or(CryptoError::Length)?;
     let (text, tag_out) = buffer.split_at_mut(plaintext_length);
+    let lengths = length_block(associated_data, text)?;
     let mut counters = Counters::new(cipher, &nonce);
     apply_key_stream(&mut counters, text);
-    tag_out.copy_from_slice(&tag(&mut counters, associated_data, text)?);
+    tag_out.copy_from_slice(&tag(&mut counters, associated_data, text, &lengths));
     Ok(())
 }
 
@@ -196,8 +222,9 @@ pub(super) fn open<C: BlockCipherEncrypt + BlockSizeUser<BlockSize = U16>>(
     let nonce = nonce_block(nonce)?;
     let ciphertext_length = buffer.len().checked_sub(BLOCK_LENGTH).ok_or(CryptoError::Length)?;
     let (text, received) = buffer.split_at_mut(ciphertext_length);
+    let lengths = length_block(associated_data, text)?;
     let mut counters = Counters::new(cipher, &nonce);
-    let expected = tag(&mut counters, associated_data, text)?;
+    let expected = tag(&mut counters, associated_data, text, &lengths);
     if !super::equal_in_constant_time(&expected, received) {
         return Err(CryptoError::Open);
     }

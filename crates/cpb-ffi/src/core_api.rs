@@ -26,6 +26,8 @@ use cpb::device::config::{Config, Limits, MAX_CONFIGURED_SUITES};
 use cpb::device::events::Event;
 use cpb::device::failure::{Failure, SECTION_ARGUMENTS, SECTION_STRUCTURE_SIZES};
 use cpb::device::log::{KeyReference, LogRecord, MAX_HASH_LENGTH};
+
+use crate::fields::write_fields;
 use cpb::device::names::{DiagnosticsMode, KeyLocation, LogLevel, RecordKind, Rule};
 use cpb::device::transfers::TransferId;
 use cpb::device::{Core, CoreState, StorePart, Tables};
@@ -921,22 +923,30 @@ pub unsafe extern "C" fn cpb_core_start_session(core: *mut CoreHandle, now: u64)
     unsafe { with_core(core, |core| core.start_session(now)) }
 }
 
-/// The fields of a part of a record, with the caller's `struct_size`.
-fn store_fields(part: &StorePart<'_>, struct_size: u32) -> Store {
-    Store {
-        struct_size,
-        store_id: part.store_id,
-        operation: part.operation.value(),
-        secret: part.secret,
-        record_version: part.record_version,
-        record_kind: part.record_kind.value(),
-        record_index: part.record_index,
-        record_length: part.record_length,
-        offset: part.offset,
-        part: LentBytes {
-            bytes: if part.part.is_empty() { core::ptr::null() } else { part.part.as_ptr() },
-            length: part.part.len(),
-        },
+/// Writes a part of a record into `out`, with the caller's `struct_size`.
+///
+/// # Safety
+///
+/// `out` is aligned and valid for writes of a whole `cpb_store` of this version.
+#[allow(unsafe_code, reason = "writes the fields of a structure the caller passes")]
+pub(crate) unsafe fn write_store(out: *mut Store, part: &StorePart<'_>, struct_size: u32) {
+    // SAFETY: the caller keeps the contract of `# Safety`.
+    unsafe {
+        write_fields!(
+            out,
+            Store {
+                struct_size: struct_size,
+                store_id: part.store_id,
+                operation: part.operation.value(),
+                secret: part.secret,
+                record_version: part.record_version,
+                record_kind: part.record_kind.value(),
+                record_index: part.record_index,
+                record_length: part.record_length,
+                offset: part.offset,
+                part: lent(part.part),
+            }
+        );
     }
 }
 
@@ -953,7 +963,7 @@ pub unsafe extern "C" fn cpb_core_poll_store(core: *mut CoreHandle, store: *mut 
         with_core(core, |core| {
             let struct_size = struct_size_of(store).map_err(|status| core.refuse(structure_size(status, here!())))?;
             let part = core.poll_store()?.ok_or(Status::Empty)?;
-            store.write(store_fields(&part, struct_size));
+            write_store(store, &part, struct_size);
             Ok(())
         })
     }
@@ -992,68 +1002,116 @@ fn lent(bytes: &[u8]) -> LentBytes {
     LentBytes { bytes: if bytes.is_empty() { core::ptr::null() } else { bytes.as_ptr() }, length: bytes.len() }
 }
 
-/// The fields of an event, with the caller's `struct_size`: the member its kind names, and zeros
-/// in the bytes of the detail that member leaves.
-pub(crate) fn event_fields(
+/// Writes a transfer into `place`, field by field.
+///
+/// # Safety
+///
+/// `place` is aligned and valid for writes of a `cpb_transfer`.
+#[allow(unsafe_code, reason = "writes the fields of a structure the caller passes")]
+unsafe fn write_transfer(place: *mut TransferFields, transfer: &TransferId) {
+    // SAFETY: the caller keeps the contract of `# Safety`.
+    unsafe {
+        write_fields!(
+            place,
+            TransferFields {
+                peer: KeyReferenceFields::from(&transfer.device),
+                direction: transfer.direction.value(),
+                transfer_number: transfer.transfer_number,
+            }
+        );
+    }
+}
+
+/// Writes an event into `out`, with the caller's `struct_size`: zeros over the whole `cpb_event`,
+/// then each field of the member its kind names, so that the padding of the member and the bytes
+/// of the detail it leaves are zeros.
+///
+/// # Safety
+///
+/// `out` is aligned and valid for writes of a whole `cpb_event` of this version.
+#[allow(unsafe_code, reason = "writes the fields of a structure the caller passes")]
+pub(crate) unsafe fn write_event(
+    out: *mut EventFields,
     event: Event,
     state_version: u64,
     struct_size: u32,
     lent_by_core: EventLent<'_>,
-) -> EventFields {
+) {
     let lent_bytes = lent_by_core.bytes;
-    let mut detail = EventDetail { short_code: EventShortCode { failures: 0, failures_in_a_row: 0, close_reason: 0 } };
-    let about = |device: &KeyReference, name: &[u8], suspended: bool| EventDevice {
-        device: KeyReferenceFields::from(device),
-        display_name: lent(name),
-        suspended,
-    };
-    match event {
-        Event::SessionStarted | Event::Ready => {}
-        Event::GroupStateAccepted { epoch, group_state_number, role, .. } => {
-            detail.group_state = EventGroupState {
-                epoch,
-                group_state_number,
-                role: role.value(),
-                own_display_name: lent(lent_bytes),
-                group_display_name: lent(lent_by_core.group_name),
-            };
+    // SAFETY: the caller keeps the contract of `# Safety`; each member written lies inside `out`,
+    // and it is the one the kind names.
+    unsafe {
+        write_fields!(out, EventFields { struct_size: struct_size, kind: event.kind(), state_version: state_version }
+            then { detail });
+        let detail = &raw mut (*out).detail;
+        let about = |place: *mut EventDevice, device: &KeyReference, name: &[u8], suspended: bool| {
+            write_fields!(
+                place,
+                EventDevice {
+                    device: KeyReferenceFields::from(device),
+                    display_name: lent(name),
+                    suspended: suspended,
+                }
+            );
+        };
+        match event {
+            Event::SessionStarted | Event::Ready => {}
+            Event::GroupStateAccepted { epoch, group_state_number, role, .. } => {
+                write_fields!(
+                    &raw mut (*detail).group_state,
+                    EventGroupState {
+                        epoch: epoch,
+                        group_state_number: group_state_number,
+                        role: role.value(),
+                        own_display_name: lent(lent_bytes),
+                        group_display_name: lent(lent_by_core.group_name),
+                    }
+                );
+            }
+            Event::PeerSessionStarted { device }
+            | Event::KeyDropped { device }
+            | Event::CopiedKeyEvidence { device } => about(&raw mut (*detail).device, &device, &[], false),
+            Event::PeerDisplayName { device, .. } => about(&raw mut (*detail).device, &device, lent_bytes, false),
+            Event::SuspensionChanged { device, suspended } => {
+                about(&raw mut (*detail).device, &device, &[], suspended);
+            }
+            Event::KeyRevocationChanged { device, revoked } => about(&raw mut (*detail).device, &device, &[], revoked),
+            Event::TransferOpened { transfer, max_transfer_length, receive_limit, application_protocol } => {
+                let place = &raw mut (*detail).transfer_opened;
+                write_fields!(place, EventTransferOpened {
+                    max_transfer_length: max_transfer_length,
+                    receive_limit: receive_limit,
+                    application_protocol: application_protocol,
+                } then { transfer });
+                write_transfer(&raw mut (*place).transfer, &transfer);
+            }
+            Event::PacketAccepted { transfer, packet_number, end_of_transfer, payload: _ } => {
+                let place = &raw mut (*detail).packet_accepted;
+                write_fields!(place, EventPacketAccepted {
+                    packet_number: packet_number,
+                    end_of_transfer: end_of_transfer,
+                    payload: lent(lent_bytes),
+                } then { transfer });
+                write_transfer(&raw mut (*place).transfer, &transfer);
+            }
+            Event::TransferWritable { transfer, writable_packets, next_packet_number } => {
+                let place = &raw mut (*detail).transfer_writable;
+                write_fields!(place, EventTransferWritable {
+                    writable_packets: writable_packets,
+                    next_packet_number: next_packet_number,
+                } then { transfer });
+                write_transfer(&raw mut (*place).transfer, &transfer);
+            }
+            Event::TransferEnded { transfer, reason } => {
+                let place = &raw mut (*detail).transfer_ended;
+                write_fields!(place, EventTransferEnded { reason: reason.value() } then { transfer });
+                write_transfer(&raw mut (*place).transfer, &transfer);
+            }
+            Event::Stopped { reason } => {
+                write_fields!(&raw mut (*detail).stopped, EventStopped { reason: reason.value() });
+            }
         }
-        Event::PeerSessionStarted { device } | Event::KeyDropped { device } | Event::CopiedKeyEvidence { device } => {
-            detail.device = about(&device, &[], false);
-        }
-        Event::PeerDisplayName { device, .. } => detail.device = about(&device, lent_bytes, false),
-        Event::SuspensionChanged { device, suspended } => detail.device = about(&device, &[], suspended),
-        Event::KeyRevocationChanged { device, revoked } => detail.device = about(&device, &[], revoked),
-        Event::TransferOpened { transfer, max_transfer_length, receive_limit, application_protocol } => {
-            detail.transfer_opened = EventTransferOpened {
-                transfer: TransferFields::from(&transfer),
-                max_transfer_length,
-                receive_limit,
-                application_protocol,
-            };
-        }
-        Event::PacketAccepted { transfer, packet_number, end_of_transfer, payload: _ } => {
-            detail.packet_accepted = EventPacketAccepted {
-                transfer: TransferFields::from(&transfer),
-                packet_number,
-                end_of_transfer,
-                payload: lent(lent_bytes),
-            };
-        }
-        Event::TransferWritable { transfer, writable_packets, next_packet_number } => {
-            detail.transfer_writable = EventTransferWritable {
-                transfer: TransferFields::from(&transfer),
-                writable_packets,
-                next_packet_number,
-            };
-        }
-        Event::TransferEnded { transfer, reason } => {
-            detail.transfer_ended =
-                EventTransferEnded { transfer: TransferFields::from(&transfer), reason: reason.value() };
-        }
-        Event::Stopped { reason } => detail.stopped = EventStopped { reason: reason.value() },
     }
-    EventFields { struct_size, kind: event.kind(), state_version, detail }
 }
 
 /// `cpb_core_poll_event`.
@@ -1080,30 +1138,41 @@ pub unsafe extern "C" fn cpb_core_poll_event(core: *mut CoreHandle, event: *mut 
                 }
                 _ => EventLent::default(),
             };
-            event.write(event_fields(polled, state_version, struct_size, lent_by_core));
+            write_event(event, polled, state_version, struct_size, lent_by_core);
             Ok(())
         })
     }
 }
 
-/// The fields of a log record, with the caller's `struct_size`.
-fn log_fields(record: &LogRecord, struct_size: u32) -> LogRecordFields {
-    LogRecordFields {
-        struct_size,
-        level: record.level.value(),
-        status: record.status.value(),
-        check: record.rule.value(),
-        section: record.section.as_ptr(),
-        message_kind: record.message_kind,
-        packet_kind: record.packet_kind,
-        device: KeyReferenceFields::from(&record.device),
-        transfer_number: record.transfer_number,
-        packet_number: record.packet_number,
-        underlying_code: record.underlying_code,
-        source_location: record.source_location.as_ptr(),
-        dropped_before: record.dropped_before,
-        time: record.time,
-        diagnostics: record.diagnostics.value(),
+/// Writes a log record into `out`, with the caller's `struct_size`.
+///
+/// # Safety
+///
+/// `out` is aligned and valid for writes of a whole `cpb_log_record` of this version.
+#[allow(unsafe_code, reason = "writes the fields of a structure the caller passes")]
+pub(crate) unsafe fn write_log_record(out: *mut LogRecordFields, record: &LogRecord, struct_size: u32) {
+    // SAFETY: the caller keeps the contract of `# Safety`.
+    unsafe {
+        write_fields!(
+            out,
+            LogRecordFields {
+                struct_size: struct_size,
+                level: record.level.value(),
+                status: record.status.value(),
+                check: record.rule.value(),
+                section: record.section.as_ptr(),
+                message_kind: record.message_kind,
+                packet_kind: record.packet_kind,
+                device: KeyReferenceFields::from(&record.device),
+                transfer_number: record.transfer_number,
+                packet_number: record.packet_number,
+                underlying_code: record.underlying_code,
+                source_location: record.source_location.as_ptr(),
+                dropped_before: record.dropped_before,
+                time: record.time,
+                diagnostics: record.diagnostics.value(),
+            }
+        );
     }
 }
 
@@ -1121,7 +1190,7 @@ pub unsafe extern "C" fn cpb_core_poll_log(core: *mut CoreHandle, record: *mut L
         with_core(core, |core| {
             let struct_size = struct_size_of(record).map_err(|status| core.refuse(structure_size(status, here!())))?;
             let polled = core.poll_log()?.ok_or(Status::Empty)?;
-            record.write(log_fields(&polled, struct_size));
+            write_log_record(record, &polled, struct_size);
             Ok(())
         })
     }
@@ -1140,7 +1209,7 @@ pub unsafe extern "C" fn cpb_core_last_error(core: *const CoreHandle, record: *m
         with_core_read(core, |core| {
             let struct_size = struct_size_of(record)?;
             let last = core.last_error().ok_or(Status::Empty)?;
-            record.write(log_fields(last, struct_size));
+            write_log_record(record, last, struct_size);
             Ok(())
         })
     }
@@ -1159,28 +1228,39 @@ pub unsafe extern "C" fn cpb_core_get_state(core: *const CoreHandle, state: *mut
     unsafe {
         with_core_read(core, |core| {
             let struct_size = struct_size_of(state)?;
-            state.write(state_fields(&core.state(), struct_size));
+            write_state(state, &core.state(), struct_size);
             Ok(())
         })
     }
 }
 
-/// The fields of the state snapshot, with the caller's `struct_size`.
-fn state_fields(snapshot: &CoreState, struct_size: u32) -> CoreStateFields {
-    CoreStateFields {
-        struct_size,
-        role: snapshot.role.value(),
-        stop_reason: snapshot.stop_reason.value(),
-        cipher_suite: snapshot.cipher_suite.map_or(0, |suite| u32::from(suite.value())),
-        epoch: snapshot.epoch,
-        group_state_number: snapshot.group_state_number,
-        host_number: snapshot.host_number,
-        boot_count: snapshot.boot_count,
-        ready: snapshot.ready,
-        suspended: snapshot.suspended,
-        device: KeyReferenceFields::from(&snapshot.device),
-        state_version: snapshot.state_version,
-        peer_count: snapshot.peer_count,
+/// Writes the state snapshot into `out`, with the caller's `struct_size`.
+///
+/// # Safety
+///
+/// `out` is aligned and valid for writes of a whole `cpb_core_state` of this version.
+#[allow(unsafe_code, reason = "writes the fields of a structure the caller passes")]
+pub(crate) unsafe fn write_state(out: *mut CoreStateFields, snapshot: &CoreState, struct_size: u32) {
+    // SAFETY: the caller keeps the contract of `# Safety`.
+    unsafe {
+        write_fields!(
+            out,
+            CoreStateFields {
+                struct_size: struct_size,
+                role: snapshot.role.value(),
+                stop_reason: snapshot.stop_reason.value(),
+                cipher_suite: snapshot.cipher_suite.map_or(0, |suite| u32::from(suite.value())),
+                epoch: snapshot.epoch,
+                group_state_number: snapshot.group_state_number,
+                host_number: snapshot.host_number,
+                boot_count: snapshot.boot_count,
+                ready: snapshot.ready,
+                suspended: snapshot.suspended,
+                device: KeyReferenceFields::from(&snapshot.device),
+                state_version: snapshot.state_version,
+                peer_count: snapshot.peer_count,
+            }
+        );
     }
 }
 

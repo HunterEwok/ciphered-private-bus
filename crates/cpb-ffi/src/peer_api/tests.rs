@@ -3,7 +3,10 @@
 
 //! Unit tests of the module `peer_api`.
 
+#![allow(unsafe_code, reason = "the library writes into a structure of the test through a pointer")]
+
 use super::*;
+use crate::fields::tests::written_whole;
 use cpb::device::log::KeyReference;
 use cpb::device::peers::{PeerLink, PeerMarks};
 
@@ -19,6 +22,12 @@ const BOOT_COUNT: u32 = 7;
 const WHEN: u64 = 12_345;
 /// The addresses of the test's device.
 const ADDRESSES: u32 = 2;
+
+/// A device whose session the core holds, as the library writes it.
+fn peer_fields(peer: &PeerState<'_>, struct_size: u32) -> PeerStateFields {
+    // SAFETY: the check gives a structure of the test, aligned and of its whole size.
+    written_whole(|out| unsafe { write_peer(out, peer, struct_size) }).0
+}
 
 #[test]
 fn a_peer_is_given_field_for_field() {

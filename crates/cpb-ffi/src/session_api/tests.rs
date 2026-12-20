@@ -3,7 +3,10 @@
 
 //! Unit tests of the module `session_api`.
 
+#![allow(unsafe_code, reason = "the library writes into a structure of the test through a pointer")]
+
 use super::*;
+use crate::fields::tests::written_whole;
 use cpb::device::log::KeyReference;
 use cpb::device::transmit::{DESTINATION_ALL_DEVICES, DESTINATION_DEVICE, DESTINATION_REPLY};
 
@@ -19,6 +22,12 @@ const MESSAGE_LENGTH: u64 = 40;
 const OFFSET: u64 = 16;
 /// The `struct_size` of the caller.
 const STRUCT_SIZE: u32 = 1000;
+
+/// A part of a message, as the library writes it.
+fn transmit_fields(part: &TransmitPart<'_>, struct_size: u32) -> Transmit {
+    // SAFETY: the check gives a structure of the test, aligned and of its whole size.
+    written_whole(|out| unsafe { write_transmit(out, part, struct_size) }).0
+}
 
 #[test]
 fn a_part_carries_its_destination_and_bytes_field_for_field() {

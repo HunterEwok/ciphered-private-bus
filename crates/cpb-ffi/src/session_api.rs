@@ -14,6 +14,7 @@ use crate::core_api::{
     CoreHandle, KeyReferenceFields, LentBytes, TransportAddressFields, boundary, given_bytes, struct_size_of,
     structure_size, with_core, with_core_read,
 };
+use crate::fields::write_fields;
 
 /// The place in this file, as `cpb` names its own.
 macro_rules! here {
@@ -88,38 +89,69 @@ const fn address_fields(address: &TransportAddress) -> TransportAddressFields {
 }
 
 /// The fields of a destination: the device and the address its kind uses, and zeros in the rest.
-fn destination_fields(destination: &Destination) -> DestinationFields {
+/// Writes a destination into `out`, field by field.
+///
+/// # Safety
+///
+/// `out` is aligned and valid for writes of a `cpb_destination`.
+#[allow(unsafe_code, reason = "writes the fields of a structure the caller passes")]
+unsafe fn write_destination(out: *mut DestinationFields, destination: &Destination) {
     let none = KeyReferenceFields::from(&cpb::device::log::KeyReference::NONE);
     let (device, address) = match destination {
         Destination::AllDevices => (none, TransportAddress::EMPTY),
         Destination::Device { device, address } => (KeyReferenceFields::from(device), *address),
         Destination::Reply { address } => (none, *address),
     };
-    DestinationFields { kind: destination.kind(), device, transport_address: address_fields(&address) }
-}
-
-/// The fields of a part of a message, with the caller's `struct_size`.
-fn transmit_fields(part: &TransmitPart<'_>, struct_size: u32) -> Transmit {
-    Transmit {
-        struct_size,
-        destination: destination_fields(&part.destination),
-        message_length: part.message_length,
-        offset: part.offset,
-        part: lent(part.part),
+    // SAFETY: the caller keeps the contract of `# Safety`.
+    unsafe {
+        write_fields!(
+            out,
+            DestinationFields { kind: destination.kind(), device: device, transport_address: address_fields(&address) }
+        );
     }
 }
 
-/// The fields of a signature request, with the caller's `struct_size`.
-fn request_fields(request: &SignatureRequest<'_>, struct_size: u32) -> SignatureRequestFields {
-    SignatureRequestFields {
-        struct_size,
-        request_id: request.request_id,
-        cipher_suite: u32::from(request.cipher_suite.value()),
-        signing_key: request.signing_key,
-        public_key: lent(request.public_key),
-        message_kind: u32::from(request.message_kind.value()),
-        purpose: request.purpose.as_ptr(),
-        signed_content: lent(request.signed_content),
+/// Writes a part of a message into `out`, with the caller's `struct_size`.
+///
+/// # Safety
+///
+/// `out` is aligned and valid for writes of a whole `cpb_transmit` of this version.
+#[allow(unsafe_code, reason = "writes the fields of a structure the caller passes")]
+unsafe fn write_transmit(out: *mut Transmit, part: &TransmitPart<'_>, struct_size: u32) {
+    // SAFETY: the caller keeps the contract of `# Safety`.
+    unsafe {
+        write_fields!(out, Transmit {
+            struct_size: struct_size,
+            message_length: part.message_length,
+            offset: part.offset,
+            part: lent(part.part),
+        } then { destination });
+        write_destination(&raw mut (*out).destination, &part.destination);
+    }
+}
+
+/// Writes a signature request into `out`, with the caller's `struct_size`.
+///
+/// # Safety
+///
+/// `out` is aligned and valid for writes of a whole `cpb_signature_request` of this version.
+#[allow(unsafe_code, reason = "writes the fields of a structure the caller passes")]
+pub(crate) unsafe fn write_request(out: *mut SignatureRequestFields, request: &SignatureRequest<'_>, struct_size: u32) {
+    // SAFETY: the caller keeps the contract of `# Safety`.
+    unsafe {
+        write_fields!(
+            out,
+            SignatureRequestFields {
+                struct_size: struct_size,
+                request_id: request.request_id,
+                cipher_suite: u32::from(request.cipher_suite.value()),
+                signing_key: request.signing_key,
+                public_key: lent(request.public_key),
+                message_kind: u32::from(request.message_kind.value()),
+                purpose: request.purpose.as_ptr(),
+                signed_content: lent(request.signed_content),
+            }
+        );
     }
 }
 
@@ -183,7 +215,7 @@ pub unsafe extern "C" fn cpb_core_poll_transmit(core: *mut CoreHandle, transmit:
             let struct_size =
                 struct_size_of(transmit).map_err(|status| core.refuse(structure_size(status, here!())))?;
             let part = core.poll_transmit()?.ok_or(Status::Empty)?;
-            transmit.write(transmit_fields(&part, struct_size));
+            write_transmit(transmit, &part, struct_size);
             Ok(())
         })
     }
@@ -207,7 +239,7 @@ pub unsafe extern "C" fn cpb_core_poll_signature_request(
         with_core(core, |core| {
             let struct_size = struct_size_of(request).map_err(|status| core.refuse(structure_size(status, here!())))?;
             let polled = core.poll_signature_request()?.ok_or(Status::Empty)?;
-            request.write(request_fields(&polled, struct_size));
+            write_request(request, &polled, struct_size);
             Ok(())
         })
     }

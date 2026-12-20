@@ -12,7 +12,8 @@
 //! Unsafe code is denied here as everywhere; each place that needs it allows it alone and says
 //! why it is sound. There are two kinds: the exported names of the header (`no_mangle`), and
 //! reading or writing a structure that the caller passes by pointer, after the pointer is checked
-//! for null and alignment.
+//! for null and alignment. A structure is written as zeros first and then field by field, so that
+//! no byte of its padding carries a byte of the library's stack.
 //!
 //! # Panics
 //!
@@ -39,6 +40,7 @@ use cpb::codec::CipherSuite;
 use cpb::status::{ErrorClass, Status};
 
 pub mod core_api;
+mod fields;
 pub mod host_api;
 pub mod not_built;
 pub mod peer_api;

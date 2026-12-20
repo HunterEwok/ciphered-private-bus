@@ -19,11 +19,13 @@ use core::ptr::{null, null_mut};
 
 use cpb::codec::{CipherSuite, REGISTERED_SUITES};
 use cpb::crypto::suite_crypto;
+use cpb::device::events::Event;
 use cpb::device::names::{KeyLocation, RecordKind, Role, Rule, StopReason};
 use cpb::device::records::RECORD_HEADER_LENGTH;
 use cpb::status::Status;
 
 use crate::core_api::*;
+use crate::fields::tests::written_whole;
 use crate::host_api::{cpb_core_cancel_suspension, cpb_core_certify_group_state, cpb_core_suspend_member};
 use crate::peer_api::cpb_core_receive;
 use crate::transfer_api::{cpb_core_cancel_transfer, cpb_core_open_transfer, cpb_core_send_data};
@@ -290,6 +292,17 @@ fn empty_event() -> EventFields {
         state_version: 0,
         detail: EventDetail { short_code: EventShortCode { failures: 0, failures_in_a_row: 0, close_reason: 0 } },
     }
+}
+
+/// An event as the library writes it, into a structure of the test.
+fn event_fields(event: Event, state_version: u64, struct_size: u32, lent: EventLent<'_>) -> EventFields {
+    event_written(event, state_version, struct_size, lent).0
+}
+
+/// An event as the library writes it, and its bytes, each written.
+fn event_written(event: Event, state_version: u64, struct_size: u32, lent: EventLent<'_>) -> (EventFields, Vec<u8>) {
+    // SAFETY: the check gives a structure of the test, aligned and of its whole size.
+    written_whole(|out| unsafe { write_event(out, event, state_version, struct_size, lent) })
 }
 
 /// The description of a log record, through the interface.
@@ -921,4 +934,121 @@ fn an_event_about_a_transfer_gives_the_transfer_and_the_payload_lent() {
     let detail = unsafe { fields.detail.transfer_ended };
     check(&detail.transfer);
     assert_eq!(detail.reason, EndReason::PeerKeyRevoked.value());
+}
+
+#[test]
+fn an_event_is_written_whole_with_zeros_in_every_byte_its_member_leaves() {
+    use cpb::device::events::PayloadPlace;
+    use cpb::device::log::KeyReference;
+    use cpb::device::transfers::{Direction, EndReason, TransferId};
+    let device = KeyReference::new(&EVENT_REFERENCE).unwrap();
+    let transfer = TransferId { device, direction: Direction::Outgoing, transfer_number: EVENT_TRANSFER };
+    let place = PayloadPlace::new(0, EVENT_NAME.len());
+    let lent = EventLent { bytes: EVENT_NAME, group_name: EVENT_GROUP_NAME };
+    // Each kind of event with the size of the member of the union it fills.
+    let cases = [
+        (Event::SessionStarted, 0),
+        (Event::Ready, 0),
+        (
+            Event::GroupStateAccepted {
+                epoch: EVENT_EPOCH,
+                group_state_number: EVENT_GROUP_STATE_NUMBER,
+                role: Role::Host,
+                own_name: place,
+                group_name: place,
+            },
+            size_of::<EventGroupState>(),
+        ),
+        (Event::PeerSessionStarted { device }, size_of::<EventDevice>()),
+        (Event::PeerDisplayName { device, name: place }, size_of::<EventDevice>()),
+        (Event::SuspensionChanged { device, suspended: true }, size_of::<EventDevice>()),
+        (Event::KeyRevocationChanged { device, revoked: true }, size_of::<EventDevice>()),
+        (Event::KeyDropped { device }, size_of::<EventDevice>()),
+        (Event::CopiedKeyEvidence { device }, size_of::<EventDevice>()),
+        (
+            Event::TransferOpened {
+                transfer,
+                max_transfer_length: EVENT_LENGTH,
+                receive_limit: EVENT_LIMIT,
+                application_protocol: EVENT_PROTOCOL,
+            },
+            size_of::<EventTransferOpened>(),
+        ),
+        (
+            Event::PacketAccepted { transfer, packet_number: EVENT_PACKET, end_of_transfer: true, payload: place },
+            size_of::<EventPacketAccepted>(),
+        ),
+        (
+            Event::TransferWritable { transfer, writable_packets: EVENT_LIMIT, next_packet_number: EVENT_PACKET },
+            size_of::<EventTransferWritable>(),
+        ),
+        (Event::TransferEnded { transfer, reason: EndReason::PeerKeyRevoked }, size_of::<EventTransferEnded>()),
+        (Event::Stopped { reason: StopReason::BootCountExhausted }, size_of::<EventStopped>()),
+    ];
+    let detail_start = core::mem::offset_of!(EventFields, detail);
+    for (event, member_size) in cases {
+        let (_, bytes) = event_written(event, EVENT_VERSION, u32::MAX, lent);
+        let beyond = detail_start.checked_add(member_size).unwrap();
+        assert!(bytes[beyond..].iter().all(|byte| *byte == 0), "the detail of {event:?} is zero past its member");
+    }
+}
+
+/// A store number, a record index and a request number of the test.
+const WRITTEN_STORE_ID: u32 = 5;
+const WRITTEN_RECORD_INDEX: u32 = 2;
+const WRITTEN_REQUEST_ID: u32 = 4;
+
+#[test]
+fn the_other_structures_are_written_whole_with_zeros_in_their_padding() {
+    use cpb::codec::MessageKind;
+    use cpb::device::StorePart;
+    use cpb::device::log::LogRecord;
+    use cpb::device::names::StoreOperation;
+    use cpb::device::session::SignatureRequest;
+    let part = StorePart {
+        store_id: WRITTEN_STORE_ID,
+        operation: StoreOperation::Write,
+        secret: true,
+        record_version: 1,
+        record_kind: RecordKind::DeviceKey,
+        record_index: WRITTEN_RECORD_INDEX,
+        record_length: EVENT_PAYLOAD.len().try_into().unwrap(),
+        offset: 0,
+        part: EVENT_PAYLOAD,
+    };
+    // SAFETY: the check gives a structure of the test, aligned and of its whole size.
+    let (store, _) = written_whole(|out| unsafe { write_store(out, &part, u32::MAX) });
+    assert_eq!((store.store_id, store.record_index, store.secret), (WRITTEN_STORE_ID, WRITTEN_RECORD_INDEX, true));
+    let record = LogRecord::default();
+    // SAFETY: as above.
+    let (written, _) = written_whole(|out| unsafe { write_log_record(out, &record, u32::MAX) });
+    assert_eq!(written.struct_size, u32::MAX);
+    let request = SignatureRequest {
+        request_id: WRITTEN_REQUEST_ID,
+        cipher_suite: first_suite(),
+        signing_key: 0,
+        public_key: EVENT_REFERENCE.as_slice(),
+        message_kind: MessageKind::GroupState,
+        purpose: c"a purpose",
+        signed_content: EVENT_PAYLOAD,
+    };
+    // SAFETY: as above.
+    let (written, _) = written_whole(|out| unsafe { crate::session_api::write_request(out, &request, u32::MAX) });
+    assert_eq!(written.request_id, WRITTEN_REQUEST_ID);
+    // The state of a core, through the interface: the call reads the core only, so it gives the
+    // same structure twice.
+    let suites = suite_values();
+    let (memory, handle) = make_core(&config(&suites, KeyLocation::External));
+    let struct_size = u32::try_from(size_of::<CoreStateFields>()).unwrap();
+    let (state, _) = written_whole(|out: *mut CoreStateFields| {
+        // SAFETY: a live core and a structure of the test, whose size the test sets first.
+        unsafe {
+            (&raw mut (*out).struct_size).write(struct_size);
+            assert_eq!(cpb_core_get_state(handle, out), Status::Ok.value());
+        }
+    });
+    assert_eq!(state.role, Role::Outside.value());
+    // SAFETY: a live core.
+    assert_eq!(unsafe { cpb_core_wipe(handle) }, Status::Ok.value());
+    drop(memory);
 }

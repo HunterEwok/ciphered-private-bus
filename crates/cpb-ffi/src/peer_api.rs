@@ -14,6 +14,7 @@ use crate::core_api::{
     CoreHandle, KeyReferenceFields, LentBytes, TransportAddressFields, boundary, given_bytes, struct_size_of,
     with_core, with_core_read,
 };
+use crate::fields::{put, write_fields};
 
 /// The place in this file, as `cpb` names its own.
 macro_rules! here {
@@ -62,21 +63,32 @@ const fn lent(bytes: &[u8]) -> LentBytes {
     LentBytes { bytes: if bytes.is_empty() { core::ptr::null() } else { bytes.as_ptr() }, length: bytes.len() }
 }
 
-/// The fields of a device whose session the core holds, with the caller's `struct_size`.
-fn peer_fields(peer: &PeerState<'_>, struct_size: u32) -> PeerStateFields {
-    PeerStateFields {
-        struct_size,
-        device: KeyReferenceFields::from(&peer.device),
-        is_host: peer.link.is_host,
-        may_send_to: peer.link.may_send_to,
-        may_receive_from: peer.link.may_receive_from,
-        suspended: peer.marks.suspended,
-        key_revoked: peer.marks.key_revoked,
-        key_copied: peer.marks.key_copied,
-        display_name: lent(peer.display_name),
-        boot_count: peer.boot_count,
-        last_received: peer.last_received,
-        address_count: peer.address_count,
+/// Writes a device whose session the core holds into `out`, with the caller's `struct_size`.
+///
+/// # Safety
+///
+/// `out` is aligned and valid for writes of a whole `cpb_peer_state` of this version.
+#[allow(unsafe_code, reason = "writes the fields of a structure the caller passes")]
+unsafe fn write_peer(out: *mut PeerStateFields, peer: &PeerState<'_>, struct_size: u32) {
+    // SAFETY: the caller keeps the contract of `# Safety`.
+    unsafe {
+        write_fields!(
+            out,
+            PeerStateFields {
+                struct_size: struct_size,
+                device: KeyReferenceFields::from(&peer.device),
+                is_host: peer.link.is_host,
+                may_send_to: peer.link.may_send_to,
+                may_receive_from: peer.link.may_receive_from,
+                suspended: peer.marks.suspended,
+                key_revoked: peer.marks.key_revoked,
+                key_copied: peer.marks.key_copied,
+                display_name: lent(peer.display_name),
+                boot_count: peer.boot_count,
+                last_received: peer.last_received,
+                address_count: peer.address_count,
+            }
+        );
     }
 }
 
@@ -131,7 +143,7 @@ pub unsafe extern "C" fn cpb_core_get_peer(core: *const CoreHandle, position: u3
         with_core_read(core, |core| {
             let struct_size = struct_size_of(peer)?;
             let state = core.peer(position)?;
-            peer.write(peer_fields(&state, struct_size));
+            write_peer(peer, &state, struct_size);
             Ok(())
         })
     }
@@ -163,7 +175,7 @@ pub unsafe extern "C" fn cpb_core_get_peer_address(
             let reference = device.read();
             let hash = reference.bytes.get(..usize::from(reference.length)).ok_or(Status::InvalidArgument)?;
             let (found, when) = core.peer_address(hash, position)?;
-            address.write(TransportAddressFields { length: found.length(), bytes: *found.padded_bytes() });
+            put(address, TransportAddressFields { length: found.length(), bytes: *found.padded_bytes() });
             last_received.write(when);
             Ok(())
         })

@@ -18,8 +18,8 @@
 use zeroize::Zeroizing;
 
 use super::Core;
-use super::events::Event;
-use super::failure::{Failure, here};
+use super::events::{Event, lay_in_event_place};
+use super::failure::{Failure, SECTION_LIMITS, here};
 use super::group::{AcceptedCertificate, LONGEST_SALTED_NAME, decode_host_line, decode_own_line};
 use super::log::{KeyReference, MAX_HASH_LENGTH};
 use super::names::Rule;
@@ -540,7 +540,13 @@ impl Core<'_> {
             if peer.lines_sent > 0 && peer.lines_sent.saturating_add(peer.lines_owed) < MOST_LINE_PACKETS {
                 peer.lines_owed = peer.lines_owed.saturating_add(1);
             }
-            self.report(Event::PeerDisplayName { device })?;
+            let event_slot = self
+                .events
+                .next_slot(self.event_table)
+                .ok_or_else(|| Failure::new(Status::Capacity, SECTION_LIMITS, here!()))?;
+            let [name] =
+                lay_in_event_place(self.areas.event_payloads, event_slot, [name]).ok_or_else(|| internal(here!()))?;
+            self.report(Event::PeerDisplayName { device, name })?;
         }
         Ok(())
     }

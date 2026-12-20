@@ -87,7 +87,12 @@ pub(super) fn host_joins(core: &mut Core<'_>, group: &TestGroup) {
 /// Two group members on the group state [`EARLIER`] and the host on [`LATER`] of the same lines,
 /// their sessions started; and the group of the host.
 pub(super) fn members_behind(memories: &mut [Memory]) -> (Vec<Node<'_>>, TestGroup) {
-    let mut nodes = nodes_in(memories, host_config());
+    members_behind_with(memories, host_config())
+}
+
+/// As [`members_behind`], with the configuration `config` of the host.
+fn members_behind_with(memories: &mut [Memory], config: Config) -> (Vec<Node<'_>>, TestGroup) {
+    let mut nodes = nodes_in(memories, config);
     let earlier = numbered(group_of(&nodes, HOST_LINE), EARLIER);
     for member in [FIRST, SECOND] {
         join(&mut nodes[member].core, &earlier, u16::try_from(member).unwrap());
@@ -510,6 +515,52 @@ fn a_member_takes_a_later_group_state_from_a_host_line_and_asks_the_host_for_its
     assert_eq!(number_and_ready(&nodes, FIRST), (LATER, true));
     let kinds = nodes[FIRST].event_kinds();
     assert!(!kinds.contains(&EVENT_KIND_GROUP_STATE_ACCEPTED), "the names change the group state held in nothing else");
+}
+
+/// The configuration of a host whose tables have room for every output of a test left unpolled.
+fn roomy_host_config() -> Config {
+    config_with(
+        Limits { max_queued_outputs: ROOMY_QUEUED_OUTPUTS, max_hosted_members: TEST_HOSTED_MEMBERS, ..test_limits() },
+        KeyLocation::InLibrary,
+    )
+}
+
+/// The display names each `CPB_EVENT_GROUP_STATE_ACCEPTED` of `node` lends, polled now.
+fn accepted_names(node: &mut Node<'_>) -> Vec<(Vec<u8>, Vec<u8>)> {
+    let mut names = Vec::new();
+    while let Some((event, _)) = node.core.poll_event().unwrap() {
+        if let Event::GroupStateAccepted { own_name, group_name, .. } = event {
+            names.push((node.core.event_bytes(own_name).to_vec(), node.core.event_bytes(group_name).to_vec()));
+        }
+    }
+    names
+}
+
+#[test]
+fn the_event_of_a_group_state_lends_its_names_as_they_were_however_late_it_is_polled() {
+    let mut line_memories = memories(&roomy_host_config(), DEVICES);
+    let (mut nodes, later) = members_behind_with(&mut line_memories, roomy_host_config());
+    let message = host_line_message(&later, u16::try_from(FIRST).unwrap());
+    give(&mut nodes[FIRST].core, &anyone(), &message).unwrap();
+    confirm_with(&mut nodes[FIRST].core, Status::Ok);
+    // The names come and are written before the application polls the acceptance.
+    settle_unpolled(&mut nodes);
+    confirm_with(&mut nodes[FIRST].core, Status::Ok);
+    let (own, group_name) = nodes[FIRST].core.held_names();
+    assert!(!own.is_empty() && !group_name.is_empty());
+    assert_eq!(accepted_names(&mut nodes[FIRST]), [(Vec::new(), Vec::new())], "a HostLine carries no names");
+
+    // An update that brings the names lends them with its acceptance.
+    let mut update_memories = memories(&roomy_host_config(), DEVICES);
+    let (mut nodes, _) = members_behind_with(&mut update_memories, roomy_host_config());
+    settle_apart(&mut nodes);
+    nodes[FIRST].take_events();
+    confirm_with(&mut nodes[FIRST].core, Status::Ok);
+    settle_unpolled(&mut nodes);
+    let (own, group_name) = nodes[FIRST].core.held_names();
+    let held = (own.to_vec(), group_name.to_vec());
+    assert!(!held.0.is_empty() && !held.1.is_empty());
+    assert_eq!(accepted_names(&mut nodes[FIRST]), [held]);
 }
 
 #[test]

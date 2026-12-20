@@ -34,6 +34,8 @@ pub(super) const KIND_LENGTH: usize = 2;
 pub(super) const TEST_MESSAGE_PART: u32 = 16;
 /// Records and events a test's core holds waiting.
 pub(super) const TEST_QUEUED_OUTPUTS: u32 = 4;
+/// Outputs a test core queues when the test leaves them unpolled for a while.
+pub(super) const ROOMY_QUEUED_OUTPUTS: u32 = 32;
 /// Log records a test's core holds waiting.
 pub(super) const TEST_LOG_RECORDS: u32 = 32;
 /// Transport addresses per device.

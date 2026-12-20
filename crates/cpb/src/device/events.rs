@@ -7,6 +7,7 @@
 use super::log::KeyReference;
 use super::names::StopReason;
 use super::transfers::{EndReason, TransferId};
+use crate::codec::MAX_PAYLOAD_LENGTH;
 
 /// `CPB_EVENT_SESSION_STARTED`, the value of `cpb_event_kind` of [`Event::SessionStarted`].
 pub const EVENT_KIND_SESSION_STARTED: u32 = 0;
@@ -38,11 +39,13 @@ pub const EVENT_KIND_TRANSFER_ENDED: u32 = 8;
 /// `CPB_EVENT_TRANSFER_WRITABLE`.
 pub const EVENT_KIND_TRANSFER_WRITABLE: u32 = 17;
 
-/// Where the payload of an accepted data packet lies until the next call into the core: at the
-/// place of its event in the table of events.
+/// Where bytes an event lends lie until the next call into the core: the payload of an accepted
+/// data packet, or a display name as it was when the event happened, at the place of its event in
+/// the table of events.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct PayloadPlace {
     pub(super) event_slot: usize,
+    pub(super) offset: usize,
     pub(super) length: usize,
 }
 
@@ -50,7 +53,13 @@ impl PayloadPlace {
     /// The payload of `length` bytes at the place of entry `event_slot` of the table of events.
     #[must_use]
     pub const fn new(event_slot: usize, length: usize) -> Self {
-        Self { event_slot, length }
+        Self { event_slot, offset: 0, length }
+    }
+
+    /// `length` bytes at `offset` in the place of entry `event_slot` of the table of events.
+    #[must_use]
+    pub const fn at(event_slot: usize, offset: usize, length: usize) -> Self {
+        Self { event_slot, offset, length }
     }
 
     /// Bytes of the payload.
@@ -58,6 +67,31 @@ impl PayloadPlace {
     pub const fn length(&self) -> usize {
         self.length
     }
+
+    /// Its bytes in the area of the bytes events lend, which has `MAX_PAYLOAD_LENGTH` bytes for each
+    /// entry of the table of events; `None` past the place of its entry.
+    pub(super) fn range(&self) -> Option<core::ops::Range<usize>> {
+        let end_in_place = self.offset.checked_add(self.length).filter(|end| *end <= MAX_PAYLOAD_LENGTH)?;
+        let place = self.event_slot.checked_mul(MAX_PAYLOAD_LENGTH)?;
+        Some(place.checked_add(self.offset)?..place.checked_add(end_in_place)?)
+    }
+}
+
+/// Lays `parts` one after another in the place of entry `event_slot` of the table of events, in
+/// `area`, so that the event there lends them as they are now; `None` if they do not fit.
+pub(super) fn lay_in_event_place<const N: usize>(
+    area: &mut [u8],
+    event_slot: usize,
+    parts: [&[u8]; N],
+) -> Option<[PayloadPlace; N]> {
+    let mut places = [PayloadPlace::new(event_slot, 0); N];
+    let mut offset = 0_usize;
+    for (place, part) in places.iter_mut().zip(parts) {
+        *place = PayloadPlace::at(event_slot, offset, part.len());
+        area.get_mut(place.range()?)?.copy_from_slice(part);
+        offset = offset.checked_add(part.len())?;
+    }
+    Some(places)
 }
 
 /// What happened.
@@ -74,8 +108,8 @@ pub enum Event {
     /// `CPB_EVENT_READY`: the core took a group state certificate in this session (format 6.7,
     /// 9.6).
     Ready,
-    /// `CPB_EVENT_GROUP_STATE_ACCEPTED`: the core took a later group state (format 7.4, 9.7). The
-    /// display names come from the records the core holds (`Core::held_names`).
+    /// `CPB_EVENT_GROUP_STATE_ACCEPTED`: the core took a later group state (format 7.4, 9.7), with
+    /// the display names of that group state ([`super::Core::event_bytes`]).
     GroupStateAccepted {
         /// The epoch.
         epoch: u16,
@@ -83,12 +117,18 @@ pub enum Event {
         group_state_number: u32,
         /// What the core is in it.
         role: super::names::Role,
+        /// Its own display name in that group state; empty if the core holds none.
+        own_name: PayloadPlace,
+        /// The group's display name in that group state; empty if the core holds none.
+        group_name: PayloadPlace,
     },
     /// `CPB_EVENT_PEER_DISPLAY_NAME`: the display name of `device` came in its line packet and
     /// matches the hash in its line (format 9.13).
     PeerDisplayName {
         /// The device.
         device: KeyReference,
+        /// The display name ([`super::Core::event_bytes`]).
+        name: PayloadPlace,
     },
     /// `CPB_EVENT_SUSPENSION_CHANGED`: a group state certificate suspended or released `device`,
     /// this device included (format 6.7).
@@ -137,7 +177,7 @@ pub enum Event {
         packet_number: u32,
         /// The sender marked it the last one.
         end_of_transfer: bool,
-        /// Where its payload lies ([`super::Core::accepted_payload`]).
+        /// Where its payload lies ([`super::Core::event_bytes`]).
         payload: PayloadPlace,
     },
     /// `CPB_EVENT_TRANSFER_WRITABLE`: the core takes more data packets of an outgoing transfer

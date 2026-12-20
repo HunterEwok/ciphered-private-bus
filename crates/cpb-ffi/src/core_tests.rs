@@ -728,12 +728,17 @@ const EVENT_VERSION: u64 = 9;
 fn an_event_about_a_device_gives_the_device_its_name_and_its_mark() {
     use cpb::device::events::{
         EVENT_KIND_KEY_DROPPED, EVENT_KIND_KEY_REVOCATION_CHANGED, EVENT_KIND_PEER_DISPLAY_NAME, EVENT_KIND_READY,
-        EVENT_KIND_SUSPENSION_CHANGED, Event,
+        EVENT_KIND_SUSPENSION_CHANGED, Event, PayloadPlace,
     };
     use cpb::device::log::KeyReference;
     let device = KeyReference::new(&EVENT_REFERENCE).unwrap();
     let cases = [
-        (Event::PeerDisplayName { device }, EVENT_KIND_PEER_DISPLAY_NAME, EVENT_NAME, false),
+        (
+            Event::PeerDisplayName { device, name: PayloadPlace::new(0, EVENT_NAME.len()) },
+            EVENT_KIND_PEER_DISPLAY_NAME,
+            EVENT_NAME,
+            false,
+        ),
         (Event::SuspensionChanged { device, suspended: true }, EVENT_KIND_SUSPENSION_CHANGED, &[][..], true),
         (Event::KeyRevocationChanged { device, revoked: true }, EVENT_KIND_KEY_REVOCATION_CHANGED, &[][..], true),
         (Event::KeyDropped { device }, EVENT_KIND_KEY_DROPPED, &[][..], false),
@@ -762,11 +767,13 @@ const EVENT_GROUP_STATE_NUMBER: u32 = 17;
 
 #[test]
 fn an_accepted_group_state_lends_the_own_name_and_the_group_name() {
-    use cpb::device::events::{EVENT_KIND_GROUP_STATE_ACCEPTED, Event};
+    use cpb::device::events::{EVENT_KIND_GROUP_STATE_ACCEPTED, Event, PayloadPlace};
     let event = Event::GroupStateAccepted {
         epoch: EVENT_EPOCH,
         group_state_number: EVENT_GROUP_STATE_NUMBER,
         role: Role::Member,
+        own_name: PayloadPlace::new(0, EVENT_NAME.len()),
+        group_name: PayloadPlace::at(0, EVENT_NAME.len(), EVENT_GROUP_NAME.len()),
     };
     let lent = EventLent { bytes: EVENT_NAME, group_name: EVENT_GROUP_NAME };
     let fields = event_fields(event, EVENT_VERSION, u32::MAX, lent);

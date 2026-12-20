@@ -989,7 +989,7 @@ pub(crate) fn event_fields(
     };
     match event {
         Event::SessionStarted | Event::Ready => {}
-        Event::GroupStateAccepted { epoch, group_state_number, role } => {
+        Event::GroupStateAccepted { epoch, group_state_number, role, .. } => {
             detail.group_state = EventGroupState {
                 epoch,
                 group_state_number,
@@ -1001,7 +1001,7 @@ pub(crate) fn event_fields(
         Event::PeerSessionStarted { device } | Event::KeyDropped { device } | Event::CopiedKeyEvidence { device } => {
             detail.device = about(&device, &[], false);
         }
-        Event::PeerDisplayName { device } => detail.device = about(&device, lent_bytes, false),
+        Event::PeerDisplayName { device, .. } => detail.device = about(&device, lent_bytes, false),
         Event::SuspensionChanged { device, suspended } => detail.device = about(&device, &[], suspended),
         Event::KeyRevocationChanged { device, revoked } => detail.device = about(&device, &[], revoked),
         Event::TransferOpened { transfer, max_transfer_length, receive_limit, application_protocol } => {
@@ -1052,15 +1052,11 @@ pub unsafe extern "C" fn cpb_core_poll_event(core: *mut CoreHandle, event: *mut 
             // The name and the payload lie in the core until the next call into it, as every byte
             // it lends.
             let lent_by_core = match polled {
-                Event::PeerDisplayName { device } => {
-                    EventLent { bytes: core.peer_display_name(&device), group_name: &[] }
+                Event::PeerDisplayName { name: place, .. } | Event::PacketAccepted { payload: place, .. } => {
+                    EventLent { bytes: core.event_bytes(place), group_name: &[] }
                 }
-                Event::PacketAccepted { payload, .. } => {
-                    EventLent { bytes: core.accepted_payload(payload), group_name: &[] }
-                }
-                Event::GroupStateAccepted { .. } => {
-                    let (own, group_name) = core.held_names();
-                    EventLent { bytes: own, group_name }
+                Event::GroupStateAccepted { own_name, group_name, .. } => {
+                    EventLent { bytes: core.event_bytes(own_name), group_name: core.event_bytes(group_name) }
                 }
                 _ => EventLent::default(),
             };

@@ -58,7 +58,7 @@ impl Node<'_> {
     pub(super) fn take_events(&mut self) {
         while let Some((event, _)) = self.core.poll_event().unwrap() {
             if let Event::PacketAccepted { payload, .. } = event {
-                self.payloads.push(self.core.accepted_payload(payload).to_vec());
+                self.payloads.push(self.core.event_bytes(payload).to_vec());
             }
             self.events.push(event);
         }
@@ -150,14 +150,26 @@ pub(super) fn give(core: &mut Core<'_>, from: &TransportAddress, bytes: &[u8]) -
 /// Passes messages among the nodes until none sends; gives the node and the check of each message
 /// discarded.
 pub(super) fn settle(nodes: &mut [Node<'_>]) -> Vec<(usize, Rule)> {
+    pass_until_quiet(nodes, true)
+}
+
+/// As [`settle`], with the events left in the cores, as an application that polls them later.
+pub(super) fn settle_unpolled(nodes: &mut [Node<'_>]) -> Vec<(usize, Rule)> {
+    pass_until_quiet(nodes, false)
+}
+
+/// Passes messages until none is left, taking the events of each core between rounds if `poll`.
+fn pass_until_quiet(nodes: &mut [Node<'_>], poll: bool) -> Vec<(usize, Rule)> {
     let mut discarded = Vec::new();
     loop {
         let passed = collect(nodes);
         if passed.is_empty() {
             return discarded;
         }
-        for node in nodes.iter_mut() {
-            node.take_events();
+        if poll {
+            for node in nodes.iter_mut() {
+                node.take_events();
+            }
         }
         for message in &passed {
             for to in 0..nodes.len() {

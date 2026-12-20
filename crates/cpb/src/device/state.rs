@@ -23,8 +23,8 @@
 use zeroize::Zeroize;
 
 use super::Core;
-use super::events::Event;
-use super::failure::{Failure, here};
+use super::events::{Event, PayloadPlace, lay_in_event_place};
+use super::failure::{Failure, SECTION_LIMITS, here};
 use super::group::{
     self, GroupRecords, encode_group_state_record_with, encode_host_line_record, encode_own_line_record, with_header,
 };
@@ -41,7 +41,8 @@ use super::transfers::EndReason;
 use super::transmit::Destination;
 use crate::codec::{
     AnyMessage, Element, GroupState, GroupStateUpdatePacketContent, HostLine, KeyAbsenceProof, List,
-    MAX_ABSENCE_NEIGHBORS, ProvenLine, SaltedName, SliceWriter, StateRequestPacketContent, label, split_signature,
+    MAX_ABSENCE_NEIGHBORS, MAX_DISPLAY_NAME_LENGTH, ProvenLine, SaltedName, SliceWriter, StateRequestPacketContent,
+    label, split_signature,
 };
 use crate::crypto::{Signer, SuiteCrypto};
 use crate::signed::verify_signed;
@@ -64,6 +65,9 @@ const GENERATION_RECORDS: u8 = 3;
 /// Events the commit of a new group state reports at once: its acceptance. The transfers it ends
 /// are reported as the table of events has room.
 const ACCEPTANCE_EVENTS: usize = 1;
+
+/// The display names a group state gives: the own one and the group's (format 7.4).
+const HELD_NAMES: usize = 2;
 
 /// The records a removal writes: `CPB_RECORD_REMOVED`.
 const REMOVAL_RECORDS: usize = 1;
@@ -633,6 +637,31 @@ impl Core<'_> {
         (own, group_name)
     }
 
+    /// Lays the display names of the group state the core holds in the place of the next event,
+    /// which lends them as they are now (`CPB_EVENT_GROUP_STATE_ACCEPTED`).
+    fn lay_held_names(&mut self) -> Result<[PayloadPlace; HELD_NAMES], Failure> {
+        let internal = |location| Failure::new(Status::Internal, SECTION_STORE, location);
+        let mut names = [[0_u8; MAX_DISPLAY_NAME_LENGTH]; HELD_NAMES];
+        let mut lengths = [0_usize; HELD_NAMES];
+        let (own, group_name) = self.held_names();
+        for ((copy, length), name) in names.iter_mut().zip(lengths.iter_mut()).zip([own, group_name]) {
+            copy.get_mut(..name.len()).ok_or_else(|| internal(here!()))?.copy_from_slice(name);
+            *length = name.len();
+        }
+        let event_slot = self
+            .events
+            .next_slot(self.event_table)
+            .ok_or_else(|| Failure::new(Status::Capacity, SECTION_LIMITS, here!()))?;
+        let [own, group_name] = names;
+        let [own_length, group_length] = lengths;
+        lay_in_event_place(
+            self.areas.event_payloads,
+            event_slot,
+            [own.get(..own_length).unwrap_or(&[]), group_name.get(..group_length).unwrap_or(&[])],
+        )
+        .ok_or_else(|| internal(here!()))
+    }
+
     /// Takes the confirmation of the record of the next generation `generation`: once all are
     /// written, the group state is taken at the next chance; a record that failed drops it.
     pub(super) fn generation_record_stored(&mut self, generation: u32, written: bool) {
@@ -744,8 +773,14 @@ impl Core<'_> {
             self.end_transfers(None, EndReason::GroupStateChanged);
             self.restart_transfer_numbers();
             let role = if held.is_host() { Role::Host } else { Role::Member };
-            let accepted =
-                Event::GroupStateAccepted { epoch: held.epoch, group_state_number: held.group_state_number, role };
+            let [own_name, group_name] = self.lay_held_names()?;
+            let accepted = Event::GroupStateAccepted {
+                epoch: held.epoch,
+                group_state_number: held.group_state_number,
+                role,
+                own_name,
+                group_name,
+            };
             self.report(accepted)?;
             self.place_peers_anew()?;
         }

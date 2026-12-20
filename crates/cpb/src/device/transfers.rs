@@ -23,7 +23,7 @@
 //! forgets it, is reported with `CPB_EVENT_TRANSFER_ENDED` as the table of events has room, and
 //! holds its place until then (goal 3).
 
-use super::events::{Event, PayloadPlace};
+use super::events::{Event, PayloadPlace, lay_in_event_place};
 use super::failure::{Failure, here};
 use super::log::KeyReference;
 use super::names::Rule;
@@ -623,12 +623,11 @@ impl Core<'_> {
         result
     }
 
-    /// The payload of the accepted data packet at `place`, until the next call into the core.
+    /// The bytes an event lends at `place`, a payload or a display name, until the next call into
+    /// the core.
     #[must_use]
-    pub fn accepted_payload(&self, place: PayloadPlace) -> &[u8] {
-        payload_range(place.event_slot, place.length)
-            .and_then(|range| self.areas.event_payloads.get(range))
-            .unwrap_or(&[])
+    pub fn event_bytes(&self, place: PayloadPlace) -> &[u8] {
+        place.range().and_then(|range| self.areas.event_payloads.get(range)).unwrap_or(&[])
     }
 
     // ---------------------------------------------------------------------------------------
@@ -767,9 +766,8 @@ impl Core<'_> {
             }
         }
         let id = transfer.id;
-        let range = payload_range(event_slot, data.payload.len()).ok_or_else(|| internal(here!()))?;
-        self.areas.event_payloads.get_mut(range).ok_or_else(|| internal(here!()))?.copy_from_slice(data.payload);
-        let payload = PayloadPlace { event_slot, length: data.payload.len() };
+        let [payload] = lay_in_event_place(self.areas.event_payloads, event_slot, [data.payload])
+            .ok_or_else(|| internal(here!()))?;
         self.report(Event::PacketAccepted {
             transfer: id,
             packet_number,

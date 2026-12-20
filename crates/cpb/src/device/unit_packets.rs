@@ -15,12 +15,13 @@
 ))]
 
 use super::Core;
+use super::config::Limits;
 use super::events::{
     EVENT_KIND_KEY_DROPPED, EVENT_KIND_KEY_REVOCATION_CHANGED, EVENT_KIND_PEER_DISPLAY_NAME, EVENT_KIND_READY,
     EVENT_KIND_SUSPENSION_CHANGED, Event,
 };
 use super::group::decode_certificate_number;
-use super::names::{RecordKind, Rule};
+use super::names::{KeyLocation, RecordKind, Rule};
 use super::unit_group_support::{TEST_GROUP_STATE_NUMBER, TestGroup};
 use super::unit_packets_support::*;
 use super::unit_pipes_support::*;
@@ -81,6 +82,30 @@ fn records(core: &mut Core<'_>) -> Vec<Polled> {
         Some(polled)
     })
     .collect()
+}
+
+#[test]
+fn the_event_of_a_display_name_lends_the_name_as_it_came_however_late_it_is_polled() {
+    let config =
+        config_with(Limits { max_queued_outputs: ROOMY_QUEUED_OUTPUTS, ..test_limits() }, KeyLocation::InLibrary);
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, group) = started_group(&mut memories, config);
+    nodes[HOST].take_events();
+    assert!(settle_unpolled(&mut nodes).is_empty());
+    // The host forgets its peers, as when it stops, before the application polls the events.
+    nodes[HOST].core.forget_peers();
+    let mut names = Vec::new();
+    while let Some((event, _)) = nodes[HOST].core.poll_event().unwrap() {
+        if let Event::PeerDisplayName { device, name } = event {
+            names.push((device, nodes[HOST].core.event_bytes(name).to_vec()));
+        }
+    }
+    let lines = [(FIRST, FIRST_LINE), (SECOND, SECOND_LINE)];
+    let expected: Vec<_> = lines
+        .iter()
+        .map(|(member, line)| (nodes[*member].device(), group.lines[usize::from(*line)].name.clone()))
+        .collect();
+    assert_eq!(names, expected);
 }
 
 #[test]

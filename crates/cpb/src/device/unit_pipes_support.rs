@@ -168,6 +168,13 @@ pub(super) fn settle(nodes: &mut [Node<'_>]) -> Vec<(usize, Rule)> {
     }
 }
 
+/// Fills the table of events of `core`.
+pub(super) fn fill_events(core: &mut Core<'_>) {
+    while core.events.has_room(core.event_table) {
+        core.report(Event::Ready).unwrap();
+    }
+}
+
 /// The check of the last error of `core`, which must be a discard.
 pub(super) fn discarded_by(core: &Core<'_>) -> Rule {
     let record = core.last_error().unwrap();

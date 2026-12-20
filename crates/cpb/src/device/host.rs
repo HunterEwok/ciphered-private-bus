@@ -223,14 +223,15 @@ pub fn decode_issued_certificate<'a>(
     Ok((suite, message, certificate))
 }
 
-/// The group state certificate the host issued for the group state it hosts (format 6.7).
+/// A group state certificate the host signed for the group state it hosts (format 6.7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct IssuedCertificate {
     /// `host_number`.
     pub host_number: u32,
     /// Bytes of its record in the area of the record.
     pub record_length: usize,
-    /// Its record is confirmed: the host sends it only from then on (format 6.7).
+    /// Its record is confirmed: the host sends it, and acts on its sets, only from then on
+    /// (format 6.7).
     pub stored: bool,
 }
 
@@ -259,12 +260,18 @@ pub struct Draft {
 pub struct Hosted {
     /// Bytes of the record of the full group state in its area.
     pub record_length: usize,
-    /// The last group state certificate issued for this group state, if any.
+    /// The last group state certificate issued for this group state, signed and stored, if any:
+    /// the one the host sends and whose sets are in force.
     pub issued: Option<IssuedCertificate>,
-    /// The group state certificate being made, if any: it takes the place of `issued` once
+    /// The group state certificate signed after it, while its record is written: it takes the
+    /// place of `issued` once its record is confirmed.
+    pub signed: Option<IssuedCertificate>,
+    /// The group state certificate being made, if any: it takes the place of `signed` once
     /// signed.
     pub draft: Option<Draft>,
-    /// The record of `issued` waits for room in the table of records.
+    /// The highest host number drafted for this group state: a number is not used twice.
+    pub last_drafted: Option<u32>,
+    /// The record of `signed` waits for room in the table of records.
     pub record_owed: bool,
 }
 
@@ -613,7 +620,14 @@ pub fn take_hosted_group(
         held,
         group_state_length,
         own_line_length,
-        hosted: Hosted { record_length: records.full_group_state.len(), issued, draft: None, record_owed: false },
+        hosted: Hosted {
+            record_length: records.full_group_state.len(),
+            issued,
+            signed: None,
+            draft: None,
+            last_drafted: None,
+            record_owed: false,
+        },
     })
 }
 

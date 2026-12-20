@@ -165,7 +165,10 @@ struct Areas<'m> {
     full_group_state: &'m mut [u8],
     hosted_keys: &'m mut [u8],
     issued_certificate: &'m mut [u8],
+    signed_certificate: &'m mut [u8],
     hosted_marks: &'m mut [u8],
+    draft_marks: &'m mut [u8],
+    signed_marks: &'m mut [u8],
     session_private: &'m mut [u8],
     session_public: &'m mut [u8],
     session_signature: &'m mut [u8],
@@ -232,7 +235,10 @@ impl<'m> Areas<'m> {
         let (full_group_state, rest) = rest.split_at_mut_checked(areas.full_group_state)?;
         let (hosted_keys, rest) = rest.split_at_mut_checked(areas.hosted_keys)?;
         let (issued_certificate, rest) = rest.split_at_mut_checked(areas.issued_certificate)?;
+        let (signed_certificate, rest) = rest.split_at_mut_checked(areas.signed_certificate)?;
         let (hosted_marks, rest) = rest.split_at_mut_checked(areas.hosted_marks)?;
+        let (draft_marks, rest) = rest.split_at_mut_checked(areas.draft_marks)?;
+        let (signed_marks, rest) = rest.split_at_mut_checked(areas.signed_marks)?;
         let (session_private, rest) = rest.split_at_mut_checked(areas.session_private)?;
         let (session_public, rest) = rest.split_at_mut_checked(areas.session_public)?;
         let (session_signature, rest) = rest.split_at_mut_checked(areas.session_signature)?;
@@ -264,7 +270,10 @@ impl<'m> Areas<'m> {
             full_group_state,
             hosted_keys,
             issued_certificate,
+            signed_certificate,
             hosted_marks,
+            draft_marks,
+            signed_marks,
             session_private,
             session_public,
             session_signature,
@@ -320,7 +329,10 @@ impl<'m> Areas<'m> {
         self.full_group_state.zeroize();
         self.hosted_keys.zeroize();
         self.issued_certificate.zeroize();
+        self.signed_certificate.zeroize();
         self.hosted_marks.zeroize();
+        self.draft_marks.zeroize();
+        self.signed_marks.zeroize();
     }
 
     /// Erases the records of the other generation.
@@ -1089,6 +1101,8 @@ impl<'m> Core<'m> {
             self.group_records.host_line = None;
             self.group_records.certificate_number = None;
             self.hosted = Some(taken.hosted);
+            // The next certificate starts from the sets of the one issued.
+            self.areas.draft_marks.copy_from_slice(self.areas.hosted_marks);
             if taken.hosted.issued.is_none() {
                 // The lines of the keys whose evidence the host keeps are found in the group held.
                 self.group = Some(taken.held);
@@ -1639,15 +1653,15 @@ impl<'m> Core<'m> {
                     self.session = None;
                 }
             }
-            (StoreContent::IssuedCertificate { host_number }, true) => self.issued_record_stored(host_number),
+            (StoreContent::IssuedCertificate { host_number }, written) => {
+                self.issued_record_stored(host_number, written);
+            }
             (StoreContent::Generation { generation, .. }, written) => {
                 self.generation_record_stored(generation, written);
             }
             // The core goes on with the group state certificate it took: a number not stored lets
-            // it take, after a restart, only the certificate stored before or a later one. A
-            // certificate the host issued and could not store is not sent: the host certifies
-            // again with `cpb_core_certify_group_state`, under a higher number (format 6.7).
-            (StoreContent::CertificateNumber | StoreContent::IssuedCertificate { .. }, _) => {}
+            // it take, after a restart, only the certificate stored before or a later one.
+            (StoreContent::CertificateNumber, _) => {}
             (StoreContent::Removed { group_state_number }, written) => {
                 self.removal_record_stored(group_state_number, written);
             }

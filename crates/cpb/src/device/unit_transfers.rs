@@ -165,13 +165,6 @@ fn refused(nodes: &[Node<'_>], to: usize) -> Rule {
     discarded_by(&nodes[to].core)
 }
 
-/// Fills the table of events of `core`.
-fn fill_events(core: &mut Core<'_>) {
-    while core.events.has_room(core.event_table) {
-        core.report(Event::Ready).unwrap();
-    }
-}
-
 /// The statuses of the log records `core` holds, which are taken.
 fn logged_statuses(core: &mut Core<'_>) -> Vec<Status> {
     core::iter::from_fn(|| core.log.pop(core.log_table)).map(|record| record.status).collect()

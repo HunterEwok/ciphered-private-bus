@@ -188,7 +188,10 @@ impl Config {
             full_group_state: largest_hosted(host::longest_full_group_state_record),
             hosted_keys: largest_hosted(host::hosted_keys_length),
             issued_certificate: largest_hosted(host::issued_certificate_record_length),
+            signed_certificate: largest_hosted(host::issued_certificate_record_length),
             hosted_marks: host::hosted_marks_length(hosted),
+            draft_marks: host::hosted_marks_length(hosted),
+            signed_marks: host::hosted_marks_length(hosted),
             session_private: largest(session_private_length),
             session_public: largest(|suite| suite.lengths().session_key),
             session_signature: largest(|suite| suite.lengths().device_signature),
@@ -291,10 +294,16 @@ pub struct ByteAreas {
     pub full_group_state: usize,
     /// Host: the key reference of each line it hosts and the lines in the order of their keys.
     pub hosted_keys: usize,
-    /// Host: the record of the last group state certificate it issued.
+    /// Host: the record of the last group state certificate it issued, signed and stored.
     pub issued_certificate: usize,
-    /// Host: the bitmaps of the lines it suspends and of the lines whose key it revokes.
+    /// Host: the record of the group state certificate it signed, until its record is confirmed.
+    pub signed_certificate: usize,
+    /// Host: the bitmaps of the lines it suspends and of the lines whose key it revokes, in force.
     pub hosted_marks: usize,
+    /// Host: the bitmaps of the group state certificate it makes next.
+    pub draft_marks: usize,
+    /// Host: the bitmaps of the group state certificate it signed, until its record is confirmed.
+    pub signed_marks: usize,
     /// The private key of the session key pair.
     pub session_private: usize,
     /// The public key of the session key pair.
@@ -355,7 +364,10 @@ impl ByteAreas {
             self.full_group_state,
             self.hosted_keys,
             self.issued_certificate,
+            self.signed_certificate,
             self.hosted_marks,
+            self.draft_marks,
+            self.signed_marks,
             self.session_private,
             self.session_public,
             self.session_signature,

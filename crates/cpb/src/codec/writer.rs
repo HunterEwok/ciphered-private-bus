@@ -86,6 +86,32 @@ pub(crate) fn put_u8<S: Sink + ?Sized>(sink: &mut S, value: u8, place: Place) ->
     sink.put(&[value], place)
 }
 
+/// Passes writes through to another sink and counts their bytes: so a writer that wrote a length
+/// from a first pass checks that the second pass wrote as many.
+pub(crate) struct CountingSink<'s, S: Sink + ?Sized> {
+    sink: &'s mut S,
+    total: usize,
+}
+
+impl<'s, S: Sink + ?Sized> CountingSink<'s, S> {
+    /// Counts what is written to `sink` from now on.
+    pub(crate) const fn new(sink: &'s mut S) -> Self {
+        Self { sink, total: 0 }
+    }
+
+    /// The bytes written so far.
+    pub(crate) const fn total(&self) -> usize {
+        self.total
+    }
+}
+
+impl<S: Sink + ?Sized> Sink for CountingSink<'_, S> {
+    fn put(&mut self, bytes: &[u8], place: Place) -> Result<(), EncodeError> {
+        self.total = self.total.checked_add(bytes.len()).ok_or(EncodeError::new(EncodeProblem::TooLong, place))?;
+        self.sink.put(bytes, place)
+    }
+}
+
 /// Writes a `uint16`.
 pub(crate) fn put_u16<S: Sink + ?Sized>(sink: &mut S, value: u16, place: Place) -> Result<(), EncodeError> {
     sink.put(&value.to_be_bytes(), place)

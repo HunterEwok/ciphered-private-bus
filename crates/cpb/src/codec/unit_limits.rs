@@ -1314,3 +1314,62 @@ fn no_message_that_names_a_group_state_carries_the_number_of_closure() {
         }
     }
 }
+
+#[test]
+fn a_certificate_written_from_bitmaps_names_only_lines_of_its_group_state() {
+    const LINES: u16 = 4;
+    /// One byte past what a group state of `max_members` lines holds: its first bit is index 65536.
+    const PAST_THE_LAST_INDEX: usize = 8192;
+    const FIRST_BIT: u8 = 0x80;
+    /// The bit of index `LINES`, the first index that is no line, in the first byte.
+    const BIT_OF_NO_LINE: u8 = FIRST_BIT >> LINES;
+    let suite = CHACHA;
+    let certificate = GroupStateCertificate { host: LINES - 1, ..Samples::new(suite).certificate() };
+    let write = |certificate: &GroupStateCertificate<'_>, suspended: &[u8], revoked: &[u8], line_count| {
+        certificate
+            .write_to_be_signed_with_bitmaps(&mut VecSink::default(), suspended, revoked, line_count)
+            .map_err(|error| error.place.field)
+    };
+    assert_eq!(write(&certificate, &[0], &[0], LINES), Ok(()));
+    let outside = GroupStateCertificate { host: LINES, ..certificate };
+    assert_eq!(write(&outside, &[0], &[0], LINES), Err("host"));
+    let mut far = vec![0; PAST_THE_LAST_INDEX + 1];
+    far[PAST_THE_LAST_INDEX] = FIRST_BIT;
+    assert_eq!(write(&certificate, &far, &[0], MAX_MEMBERS), Err("suspended"));
+    assert_eq!(write(&certificate, &[0], &far, MAX_MEMBERS), Err("revoked"));
+    assert_eq!(write(&certificate, &[BIT_OF_NO_LINE], &[0], LINES), Err("suspended"));
+    assert_eq!(write(&certificate, &[0], &[BIT_OF_NO_LINE], LINES), Err("revoked"));
+}
+
+/// An element that writes one byte more each time it is written.
+struct Growing<'c> {
+    writes: &'c core::cell::Cell<usize>,
+}
+
+impl<'a> Element<'a> for Growing<'_> {
+    fn read(_reader: &mut Reader<'a>, _suite: CipherSuite) -> Result<Self, DecodeError> {
+        Err(DecodeError::malformed(Place::new("Growing", "value", "2.2")))
+    }
+
+    fn write<S: Sink + ?Sized>(&self, _suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+        let writes = self.writes.replace(add(self.writes.get(), 1));
+        sink.put(&vec![0; add(writes, 1)], Place::new("Growing", "value", "2.2"))
+    }
+}
+
+#[test]
+fn a_list_whose_elements_write_otherwise_the_second_time_is_refused() {
+    const MOST_ELEMENTS: usize = 1;
+    let writes = core::cell::Cell::new(0);
+    let place = Place::new("test", "list", "2.2");
+    let error = write_elements(
+        &mut VecSink::default(),
+        CHACHA,
+        &[Growing { writes: &writes }],
+        LengthWidth::Two,
+        MOST_ELEMENTS,
+        place,
+    )
+    .unwrap_err();
+    assert_eq!((error.problem, error.place), (EncodeProblem::FieldLength, place));
+}

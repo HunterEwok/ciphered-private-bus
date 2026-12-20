@@ -10,7 +10,7 @@ use super::frame::{
     Extent, SignatureField, check_suite_for, read_frame, read_suite, read_tail, write_message, write_suite,
 };
 use super::kinds::MessageKind;
-use super::line_set::{LineSet, bitmap_indexes, encode_line_set_of};
+use super::line_set::{LineSet, bitmap_indexes, bitmap_within, encode_line_set_of};
 use super::list::{Element, LengthWidth, List};
 use super::numbers::{CLOSURE_STATE_NUMBER, MAX_MEMBER_LIST_ELEMENTS, MIN_SESSION_LIFETIME};
 use super::reader::Reader;
@@ -528,8 +528,8 @@ impl GroupStateCertificate<'_> {
     ///
     /// # Errors
     ///
-    /// A set holds `host` or an index not below `line_count`, the message has no encoding, or the
-    /// sink is full.
+    /// `host` is not below `line_count`, a set holds `host` or an index not below `line_count`,
+    /// the message has no encoding, or the sink is full.
     pub fn write_to_be_signed_with_bitmaps<S: Sink + ?Sized>(
         &self,
         sink: &mut S,
@@ -537,6 +537,15 @@ impl GroupStateCertificate<'_> {
         revoked: &[u8],
         line_count: u16,
     ) -> Result<(), EncodeError> {
+        if self.host >= line_count {
+            return Err(EncodeError::new(EncodeProblem::ValueOutOfRange, CERTIFICATE_HOST));
+        }
+        if !bitmap_within(suspended, line_count) {
+            return Err(EncodeError::new(EncodeProblem::ValueOutOfRange, CERTIFICATE_SUSPENDED));
+        }
+        if !bitmap_within(revoked, line_count) {
+            return Err(EncodeError::new(EncodeProblem::ValueOutOfRange, CERTIFICATE_REVOKED));
+        }
         if bitmap_indexes(suspended).any(|index| index == self.host) {
             return Err(EncodeError::new(EncodeProblem::ValueOutOfRange, CERTIFICATE_SUSPENDED));
         }

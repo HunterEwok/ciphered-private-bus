@@ -9,7 +9,7 @@ use super::list::{Element, LengthWidth, read_opaque_list, write_opaque_list};
 use super::numbers::{MAX_LINE_LIST_ENTRIES, MAX_LINE_RUNS, MAX_MEMBERS};
 use super::reader::Reader;
 use super::suite::CipherSuite;
-use super::writer::{Sink, put_u16};
+use super::writer::{CountingSink, Sink, put_u16};
 
 const LIST_PLACE: Place = Place::new("LineSet", "list", "5");
 const RUNS_PLACE: Place = Place::new("LineSet", "runs", "5");
@@ -22,6 +22,10 @@ const MAX_WRITTEN_FORMS: usize = 1;
 const LINE_INDEX_BYTES: usize = 2;
 /// Bytes of one `LineRun`: `first` and `count`.
 const LINE_RUN_BYTES: usize = 4;
+/// The fields of a line set: `list`, `runs` and `bitmap` (format 5).
+const LINE_SET_FIELDS: usize = 3;
+/// Bytes of the length of each field of a line set.
+const TWO_BYTE_LENGTH: usize = 2;
 /// Bits in a byte of the bitmap.
 const BITS_PER_BYTE: usize = 8;
 /// The bit of line 0 in the first byte: the most significant bit comes first (format 5).
@@ -375,8 +379,16 @@ pub fn encode_line_set<S: Sink + ?Sized>(sink: &mut S, indexes: &[u16], line_cou
     encode_line_set_of(sink, || indexes.iter().copied(), line_count)
 }
 
+/// Whether every bit set in `bitmap` names a line of a group state of `line_count` lines: none
+/// at an index of `line_count` or above (format 5: bit 0 is the highest bit of the first byte).
+#[must_use]
+pub(super) fn bitmap_within(bitmap: &[u8], line_count: u16) -> bool {
+    !(usize::from(line_count)..bitmap.len().saturating_mul(BITS_PER_BYTE)).any(|bit| bitmap_bit(bitmap, bit))
+}
+
 /// The indexes whose bits are set in `bitmap`, in increasing order (format 5: bit 0 is the
-/// highest bit of the first byte).
+/// highest bit of the first byte). Only the bits below 65536 name line indexes: a caller that may
+/// hold more checks the rest with `bitmap_within` first.
 pub fn bitmap_indexes(bitmap: &[u8]) -> impl Iterator<Item = u16> + '_ {
     (0..bitmap.len().saturating_mul(BITS_PER_BYTE))
         .filter(move |bit| bitmap_bit(bitmap, *bit))
@@ -410,12 +422,73 @@ where
         count = count.saturating_add(1);
     }
     let shape = LineSetShape { indexes: count, runs };
+    let form = shape.form(line_count);
+    // The second pass is checked against the first: a function that gives other indexes the
+    // second time would leave lengths that do not match the set, or a set the form refuses.
+    let mut sink = CountingSink::new(sink);
+    let mut again = SecondPass { indexes: indexes(), line_count, previous: None, given: 0, broken: false };
+    write_line_set_form(&mut sink, &mut again, form, count, runs, line_count)?;
+    let expected = form_length(form, count, runs, line_count);
+    if again.broken || again.given != count || sink.total() != expected {
+        return Err(EncodeError::new(EncodeProblem::FieldLength, FORM_PLACE));
+    }
+    Ok(())
+}
+
+/// The bytes of a line set of `count` indexes in `runs` runs written in `form` in a group state
+/// of `line_count` lines (format 5): three lengths of two bytes and the one field the form fills.
+fn form_length(form: LineSetForm, count: usize, runs: usize, line_count: u16) -> usize {
+    let field = match form {
+        LineSetForm::List => count.saturating_mul(LINE_INDEX_BYTES),
+        LineSetForm::Runs => runs.saturating_mul(LINE_RUN_BYTES),
+        LineSetForm::Bitmap => bitmap_length(line_count),
+    };
+    field.saturating_add(LINE_SET_FIELDS.saturating_mul(TWO_BYTE_LENGTH))
+}
+
+/// The indexes of the second pass of [`encode_line_set_of`]: it stops at the first that is not
+/// above the one before or not below `line_count`, and counts what it gave.
+struct SecondPass<I> {
+    indexes: I,
+    line_count: u16,
+    previous: Option<u16>,
+    given: usize,
+    broken: bool,
+}
+
+impl<I: Iterator<Item = u16>> Iterator for SecondPass<I> {
+    type Item = u16;
+
+    fn next(&mut self) -> Option<u16> {
+        if self.broken {
+            return None;
+        }
+        let index = self.indexes.next()?;
+        if index >= self.line_count || self.previous.is_some_and(|before| index <= before) {
+            self.broken = true;
+            return None;
+        }
+        self.previous = Some(index);
+        self.given = self.given.saturating_add(1);
+        Some(index)
+    }
+}
+
+/// Writes the set `indexes` gives in `form` (format 5).
+fn write_line_set_form<S: Sink + ?Sized>(
+    sink: &mut S,
+    indexes: &mut impl Iterator<Item = u16>,
+    form: LineSetForm,
+    count: usize,
+    runs: usize,
+    line_count: u16,
+) -> Result<(), EncodeError> {
     let empty_field = |sink: &mut S, place| LengthWidth::Two.write(sink, 0, place);
-    match shape.form(line_count) {
+    match form {
         LineSetForm::List => {
             let length = count.saturating_mul(LINE_INDEX_BYTES);
             LengthWidth::Two.write(sink, length, LIST_PLACE)?;
-            for index in indexes() {
+            for index in indexes.by_ref() {
                 put_u16(sink, index, LIST_PLACE)?;
             }
             empty_field(sink, RUNS_PLACE)?;
@@ -425,7 +498,7 @@ where
             empty_field(sink, LIST_PLACE)?;
             LengthWidth::Two.write(sink, runs.saturating_mul(LINE_RUN_BYTES), RUNS_PLACE)?;
             let mut run_start: Option<(u16, u16)> = None;
-            for index in indexes() {
+            for index in indexes.by_ref() {
                 run_start = match run_start {
                     Some((first, count)) if first.checked_add(count) == Some(index) => {
                         Some((first, count.saturating_add(1)))
@@ -449,7 +522,7 @@ where
             empty_field(sink, RUNS_PLACE)?;
             let bytes = bitmap_length(line_count);
             LengthWidth::Two.write(sink, bytes, BITMAP_PLACE)?;
-            let mut pending = indexes().peekable();
+            let mut pending = indexes.peekable();
             for byte_index in 0..bytes {
                 let mut byte: u8 = 0;
                 while let Some(&index) = pending.peek() {

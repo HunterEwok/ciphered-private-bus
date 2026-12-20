@@ -9,7 +9,7 @@ use super::error::{DecodeError, EncodeError, EncodeProblem, Place};
 use super::numbers::{ONE_BYTE_LIST_CEILING, TWO_BYTE_LIST_CEILING};
 use super::reader::Reader;
 use super::suite::CipherSuite;
-use super::writer::{Counter, Sink, put_u8, put_u16, put_u32};
+use super::writer::{Counter, CountingSink, Sink, put_u8, put_u16, put_u32};
 
 /// The width of the length of a list, just wide enough for its ceiling (format 2.2, item 3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -241,10 +241,13 @@ pub fn write_elements<'a, T: Element<'a>, S: Sink + ?Sized>(
         element.write(suite, &mut counter)?;
     }
     width.write(sink, counter.total(), place)?;
+    let mut forward = CountingSink::new(sink);
     for element in elements {
-        element.write(suite, sink)?;
+        element.write(suite, &mut forward)?;
     }
-    Ok(())
+    // An element that writes another number of bytes the second time would leave a length that
+    // does not match the list.
+    if forward.total() == counter.total() { Ok(()) } else { Err(EncodeError::new(EncodeProblem::FieldLength, place)) }
 }
 
 impl<'a, T: Element<'a>> IntoIterator for &List<'a, T> {

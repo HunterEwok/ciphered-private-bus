@@ -130,3 +130,35 @@ fn bits_at_or_above_line_count_are_malformed() {
     let set = LineSet::read(&mut Reader::new(&bytes)).unwrap();
     assert_eq!(set.shape(9), Err(DecodeError::malformed(BITMAP_PLACE)));
 }
+
+#[test]
+fn a_set_given_otherwise_the_second_time_is_refused() {
+    const LINES: u16 = 200;
+    let first_pass = 0;
+    let refused = |first: &[u16], second: &[u16]| {
+        let calls = core::cell::Cell::new(first_pass);
+        let indexes = || {
+            let pass = calls.replace(calls.get() + 1);
+            if pass == first_pass { first.iter().copied() } else { second.iter().copied() }
+        };
+        let mut buffer = [0_u8; 64];
+        encode_line_set_of(&mut SliceWriter::new(&mut buffer), indexes, LINES).map_err(|error| error.problem)
+    };
+    // Given the same twice, the set is written.
+    assert_eq!(refused(&[1, 2, 4], &[1, 2, 4]), Ok(()));
+    // Every other line of the first hundred takes the bitmap, whose length the count leaves alone.
+    let every_other: Vec<u16> = (0..LINES / 2).step_by(2).collect();
+    let one_fewer = &every_other[..every_other.len() - 1];
+    // More, fewer, out of order, outside the group state, or other runs.
+    for (first, second) in [
+        (&every_other[..], one_fewer),
+        (&[1], &[1, 0]),
+        (&[1][..], &[1, 2][..]),
+        (&[1, 2], &[1]),
+        (&[1, 9], &[9, 1]),
+        (&[1], &[LINES]),
+        (&[1, 2, 3, 4, 5, 6, 7], &[1, 2, 3, 4, 5, 6, 8]),
+    ] {
+        assert_eq!(refused(first, second), Err(EncodeProblem::FieldLength), "{first:?} then {second:?}");
+    }
+}

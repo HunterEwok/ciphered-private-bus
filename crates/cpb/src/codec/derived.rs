@@ -16,7 +16,7 @@ use super::kinds::{Exchange, MessageKind};
 use super::list::{Element, LengthWidth, write_opaque_list};
 use super::numbers::{MIN_LABEL_LENGTH, NO_SUITE, ONE_BYTE_LIST_CEILING, TWO_BYTE_LIST_CEILING};
 use super::suite::CipherSuite;
-use super::writer::{Counter, Sink, put_fixed, put_u8, put_u16, put_u32};
+use super::writer::{Counter, CountingSink, Sink, put_fixed, put_u8, put_u16, put_u32};
 
 /// A label of the bus (format A.5): one of the constants of [`label`], each with its prefix
 /// "CPB ". No other value of the type can be made, so no input is written with a label the
@@ -405,30 +405,17 @@ impl RefHashInput<'_> {
                 let length =
                     u32::try_from(counter.total()).map_err(|_| EncodeError::new(EncodeProblem::TooLong, REF_VALUE))?;
                 put_u32(sink, length, REF_VALUE)?;
-                let mut forward = CountingSink { sink, total: 0 };
+                let mut forward = CountingSink::new(sink);
                 write(&mut forward)?;
                 // A function that writes another number of bytes the second time would leave a
                 // length that does not match its value.
-                if forward.total == counter.total() {
+                if forward.total() == counter.total() {
                     Ok(())
                 } else {
                     Err(EncodeError::new(EncodeProblem::FieldLength, REF_VALUE))
                 }
             }
         }
-    }
-}
-
-/// Passes `dyn Sink` writes through to a sink of any type, and counts their bytes.
-struct CountingSink<'s, S: Sink + ?Sized> {
-    sink: &'s mut S,
-    total: usize,
-}
-
-impl<S: Sink + ?Sized> Sink for CountingSink<'_, S> {
-    fn put(&mut self, bytes: &[u8], place: Place) -> Result<(), EncodeError> {
-        self.total = self.total.checked_add(bytes.len()).ok_or(EncodeError::new(EncodeProblem::TooLong, place))?;
-        self.sink.put(bytes, place)
     }
 }
 

@@ -194,3 +194,28 @@ fn the_path_made_is_the_path_of_rfc_9162_and_reads_the_leaves_once_in_order() {
         Err(CryptoError::Length)
     );
 }
+
+#[test]
+fn hashes_of_another_length_than_the_suite_prove_nothing() {
+    let crypto = crypto();
+    let all = leaves(1);
+    let leaf = all[0];
+    let root = mth(&all);
+    assert!(proves_inclusion(crypto, &leaf, 0, 1, &[], root.as_bytes()).unwrap());
+    let empty = TreeHash::from_bytes(&[]).unwrap();
+    assert!(!proves_inclusion(crypto, &empty, 0, 1, &[], &[]).unwrap());
+    // A leaf or a root one byte short of the hash of the suite.
+    let short = TreeHash::from_bytes(&leaf.as_bytes()[1..]).unwrap();
+    assert!(!proves_inclusion(crypto, &short, 0, 1, &[], short.as_bytes()).unwrap());
+    assert!(!proves_inclusion(crypto, &leaf, 0, 1, &[], &root.as_bytes()[1..]).unwrap());
+    // A short leaf with a path of the right hashes is refused before any node is hashed.
+    let pair = leaves(2);
+    let pair_root = mth(&pair);
+    let proof = path(0, &pair);
+    assert!(proves_inclusion(crypto, &pair[0], 0, 2, &proof, pair_root.as_bytes()).unwrap());
+    assert_eq!(proves_inclusion(crypto, &short, 0, 2, &proof, pair_root.as_bytes()), Ok(false));
+    // A node of children of another length is no node.
+    assert_eq!(node_hash(crypto, &short, &leaf), Err(CryptoError::Length));
+    assert_eq!(node_hash(crypto, &leaf, &short), Err(CryptoError::Length));
+    assert!(node_hash(crypto, &leaf, &leaf).is_ok());
+}

@@ -96,12 +96,16 @@ pub fn written_leaf_hash(
     Ok(hash)
 }
 
-/// The hash of a node: `Hash(0x01 || left || right)`.
+/// The hash of a node: `Hash(0x01 || left || right)`, of two hashes of `Nh` bytes.
 ///
 /// # Errors
 ///
-/// [`CryptoError`] if the suite's hash fails.
+/// [`CryptoError::Length`] if a child is not `Nh` bytes; [`CryptoError`] if the suite's hash fails.
 pub fn node_hash(crypto: &dyn SuiteCrypto, left: &TreeHash, right: &TreeHash) -> Result<TreeHash, CryptoError> {
+    let hash_length = crypto.suite().lengths().hash;
+    if left.length != hash_length || right.length != hash_length {
+        return Err(CryptoError::Length);
+    }
     TreeHash::of(crypto, &[&[NODE_PREFIX], left.as_bytes(), right.as_bytes()])
 }
 
@@ -111,7 +115,8 @@ pub fn node_hash(crypto: &dyn SuiteCrypto, left: &TreeHash, right: &TreeHash) ->
 ///
 /// # Errors
 ///
-/// [`CryptoError`] if the suite's hash fails; a proof that does not lead to the root is `Ok(false)`.
+/// [`CryptoError`] if the suite's hash fails; a proof that does not lead to the root is `Ok(false)`,
+/// and so is a leaf that is not `Nh` bytes, or a root that is not (no hash of `Nh` bytes equals it).
 pub fn proves_inclusion(
     crypto: &dyn SuiteCrypto,
     leaf: &TreeHash,
@@ -121,7 +126,11 @@ pub fn proves_inclusion(
     root: &[u8],
 ) -> Result<bool, CryptoError> {
     let hash_length = crypto.suite().lengths().hash;
-    if leaf_index >= tree_size || hash_length == 0 || path.len().checked_rem(hash_length) != Some(0) {
+    if leaf_index >= tree_size
+        || hash_length == 0
+        || leaf.length != hash_length
+        || path.len().checked_rem(hash_length) != Some(0)
+    {
         return Ok(false);
     }
     // Step 2: fn is the index, sn the last index.

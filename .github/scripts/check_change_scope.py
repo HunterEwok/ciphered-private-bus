@@ -32,6 +32,8 @@ COMMIT_NAME_DIGITS = 40
 NO_COMMIT = frozenset({"", "0" * COMMIT_NAME_DIGITS})
 # The digits of a commit name shown in a message, as `git log --abbrev=12` shows them.
 SHOWN_DIGITS = 12
+# The exit codes of `git merge-base --is-ancestor`: any other code is an error of Git.
+IS_ANCESTOR, IS_NOT_ANCESTOR = 0, 1
 
 
 def touched(paths: Iterable[str], prefixes: tuple[str, ...]) -> list[str]:
@@ -55,14 +57,33 @@ def git(*arguments: str) -> list[str]:
     return [line for line in output.splitlines() if line]
 
 
-def commit_paths(commit: str) -> list[str]:
-    return git("diff-tree", "-r", "--name-only", "--no-commit-id", "-m", "--first-parent", "--root", commit)
+def is_ancestor(ancestor: str, descendant: str) -> bool:
+    done = subprocess.run(["git", "merge-base", "--is-ancestor", ancestor, descendant], check=False)
+    if done.returncode not in {IS_ANCESTOR, IS_NOT_ANCESTOR}:
+        raise subprocess.CalledProcessError(done.returncode, done.args)
+    return done.returncode == IS_ANCESTOR
+
+
+def commit_paths(commit: str, base: str) -> list[str]:
+    """The paths a commit changes against its first parent, or none for a merge of the base.
+
+    A merge whose other parents are all in the base only brings the base into the branch, so its
+    changes are not the branch's own. Any other merge is judged by what it adds to its first parent.
+    """
+    names = git("rev-list", "--parents", "--max-count=1", commit)[0].split()
+    _, *parents = names
+    if not parents:
+        return git("diff-tree", "-r", "--name-only", "--no-commit-id", "--root", commit)
+    first_parent, *other_parents = parents
+    if other_parents and all(is_ancestor(parent, base) for parent in other_parents):
+        return []
+    return git("diff-tree", "-r", "--name-only", "--no-commit-id", first_parent, commit)
 
 
 def range_errors(base: str, head: str) -> list[str]:
     errors = []
     for commit in git("rev-list", "--reverse", f"{base}..{head}"):
-        error = scope_error(f"commit {commit[:SHOWN_DIGITS]}", commit_paths(commit))
+        error = scope_error(f"commit {commit[:SHOWN_DIGITS]}", commit_paths(commit, base))
         if error:
             errors.append(error)
     whole = scope_error(

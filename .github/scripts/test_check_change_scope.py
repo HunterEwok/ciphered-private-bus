@@ -67,6 +67,38 @@ class RangeTest(unittest.TestCase):
         self.assertEqual(len(errors), 2)
         self.assertIn("commit", errors[0])
 
+    def merge(self, branch: str) -> str:
+        self.git("merge", "--quiet", "--no-ff", "--no-edit", branch)
+        return self.git("rev-parse", "HEAD")
+
+    def test_merge_of_the_base_passes(self) -> None:
+        self.git("checkout", "--quiet", "-b", "suite")
+        self.commit({"tests/a.rs": "test"})
+        self.git("checkout", "--quiet", "-")
+        self.commit({"crates/cpb/src/lib.rs": "code"})
+        main = self.commit({"Cargo.lock": "lock"})
+        self.git("checkout", "--quiet", "suite")
+        self.commit({"vectors/v.json": "{}"})
+        head = self.merge(main)
+        self.assertEqual(s.commit_paths(head, main), [])
+        self.assertEqual(s.range_errors(main, head), [])
+
+    def test_merge_bringing_both_sides_from_another_branch_is_refused(self) -> None:
+        self.git("checkout", "--quiet", "-b", "other")
+        self.commit({"crates/cpb/src/lib.rs": "code"})
+        other = self.commit({"tests/a.rs": "test"})
+        self.git("checkout", "--quiet", "-")
+        self.git("checkout", "--quiet", "-b", "suite")
+        self.commit({"tools/t.py": "tool"})
+        head = self.merge(other)
+        self.assertEqual(s.commit_paths(head, self.base), ["crates/cpb/src/lib.rs", "tests/a.rs"])
+        errors = s.range_errors(self.base, head)
+        self.assertTrue(any(f"commit {head[: s.SHOWN_DIGITS]}" in error for error in errors))
+        self.assertTrue(any("the range" in error for error in errors))
+
+    def test_root_commit_is_judged_by_all_its_files(self) -> None:
+        self.assertEqual(s.commit_paths(self.base, self.base), ["README.md"])
+
     def test_one_side_passes(self) -> None:
         self.commit({"tests/a.rs": "test"})
         head = self.commit({"vectors/v.json": "{}"})

@@ -93,6 +93,24 @@ impl LineSetShape {
     }
 }
 
+/// The index no group state has: `line_count` is at most `max_members`, 65 535 (format 2.4, 5).
+const NO_LINE_INDEX: u16 = u16::MAX;
+
+/// The number of indexes and of runs of consecutive indexes among `indexes`, given in increasing
+/// order.
+fn runs_of(indexes: impl Iterator<Item = u16>) -> LineSetShape {
+    let mut shape = LineSetShape { indexes: 0, runs: 0 };
+    let mut previous: Option<u16> = None;
+    for index in indexes {
+        if previous.and_then(|before| before.checked_add(1)) != Some(index) {
+            shape.runs = shape.runs.saturating_add(1);
+        }
+        shape.indexes = shape.indexes.saturating_add(1);
+        previous = Some(index);
+    }
+    shape
+}
+
 /// `b = ceil(line_count / 8)`: the length of the bitmap of a group state.
 #[must_use]
 pub fn bitmap_length(line_count: u16) -> usize {
@@ -171,7 +189,41 @@ impl<'a> LineSet<'a> {
             }
             end_of_previous = Some(end);
         }
-        Ok(())
+        self.check_form_of_some_group_state()
+    }
+
+    /// The rules of format 5 that hold whatever the `line_count` of the group state, from 1 to
+    /// `max_members`: no index 65535, which no group state has; no empty set in a non-empty form;
+    /// and a form that some `line_count` chooses for the `k` indexes and `r` runs of the set.
+    fn check_form_of_some_group_state(&self) -> Result<(), DecodeError> {
+        let (place, shape) = if !self.list.is_empty() {
+            if self.list_indexes().any(|index| index == NO_LINE_INDEX) {
+                return Err(DecodeError::malformed(LIST_PLACE));
+            }
+            (LIST_PLACE, runs_of(self.list_indexes()))
+        } else if !self.runs.is_empty() {
+            let indexes = self.run_pairs().map(|(_, count)| usize::from(count)).sum();
+            (RUNS_PLACE, LineSetShape { indexes, runs: self.run_pairs().count() })
+        } else if !self.bitmap.is_empty() {
+            if bitmap_bit(self.bitmap, usize::from(NO_LINE_INDEX)) {
+                return Err(DecodeError::malformed(BITMAP_PLACE));
+            }
+            (BITMAP_PLACE, runs_of(bitmap_indexes(self.bitmap)))
+        } else {
+            return Ok(());
+        };
+        let list_cost = shape.indexes.saturating_mul(LIST_BYTES_PER_INDEX);
+        let runs_cost = shape.runs.saturating_mul(RUNS_BYTES_PER_RUN);
+        let bitmap_bytes = self.bitmap.len();
+        // The empty set in a bitmap is the list form: no group state writes it so.
+        let chosen_by_some = if !self.list.is_empty() {
+            list_cost <= runs_cost
+        } else if !self.runs.is_empty() {
+            list_cost > runs_cost
+        } else {
+            runs_cost >= bitmap_bytes && !(list_cost <= runs_cost && list_cost <= bitmap_bytes)
+        };
+        if chosen_by_some { Ok(()) } else { Err(DecodeError::malformed(place)) }
     }
 
     fn list_indexes(&self) -> impl Iterator<Item = u16> + 'a {

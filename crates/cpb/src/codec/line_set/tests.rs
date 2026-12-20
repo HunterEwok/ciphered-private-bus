@@ -57,13 +57,58 @@ fn a_few_indexes_are_a_list() {
     assert_eq!(read, vec![3, 9, 70]);
 }
 
+/// A group state of the tests in which a scattered set takes the bitmap form.
+const SMALL_GROUP: u16 = 16;
+/// A group state of the tests in which the same set takes the list form.
+const LARGE_GROUP: u16 = 200;
+
 #[test]
 fn another_form_than_the_shortest_is_malformed() {
-    // {0, 1, 2} in 200 lines: 2k = 6 > 4r = 4, and 4r = 4 < b = 25, so its form is runs.
-    // Written as a list it must be refused.
+    // {0, 1, 2}: 2k = 6 > 4r = 4, so no group state writes it as a list: refused when read.
     let bytes = [0, 6, 0, 0, 0, 1, 0, 2, 0, 0, 0, 0];
+    assert_eq!(LineSet::read(&mut Reader::new(&bytes)), Err(DecodeError::malformed(LIST_PLACE)));
+    // {0, 2, 4, 6, 8} as a list: the form in a large group state; in a small one b = 2 < 2k = 10,
+    // and its form is the bitmap.
+    let bytes = [0, 10, 0, 0, 0, 2, 0, 4, 0, 6, 0, 8, 0, 0, 0, 0];
     let set = LineSet::read(&mut Reader::new(&bytes)).unwrap();
-    assert_eq!(set.shape(200), Err(DecodeError::malformed(FORM_PLACE)));
+    assert_eq!(set.shape(SMALL_GROUP), Err(DecodeError::malformed(FORM_PLACE)));
+    assert!(set.shape(LARGE_GROUP).is_ok());
+}
+
+/// The bytes of the bitmap of the largest group state (format 5).
+const LARGEST_BITMAP: usize = 8192;
+/// A byte of a bitmap with every other line, from its first.
+const EVERY_OTHER_LINE: u8 = 0xAA;
+/// The last byte of that bitmap with index 65535 set too.
+const WITH_THE_LAST_INDEX: u8 = 0xAB;
+
+/// The bytes of a `LineSet` written as `bitmap`.
+fn bitmap_set(bitmap: &[u8]) -> Vec<u8> {
+    let mut bytes = vec![0, 0, 0, 0];
+    bytes.extend_from_slice(&u16::try_from(bitmap.len()).unwrap().to_be_bytes());
+    bytes.extend_from_slice(bitmap);
+    bytes
+}
+
+#[test]
+fn what_no_group_state_writes_is_malformed_when_read() {
+    let refused = |bytes: &[u8], place: Place| {
+        assert_eq!(LineSet::read(&mut Reader::new(bytes)), Err(DecodeError::malformed(place)), "{bytes:?}");
+    };
+    // Index 65535, in a list and in a bitmap whose form is right.
+    refused(&[0, 2, 0xFF, 0xFF, 0, 0, 0, 0], LIST_PLACE);
+    let mut largest = vec![EVERY_OTHER_LINE; LARGEST_BITMAP];
+    assert!(LineSet::read(&mut Reader::new(&bitmap_set(&largest))).is_ok());
+    *largest.last_mut().unwrap() = WITH_THE_LAST_INDEX;
+    refused(&bitmap_set(&largest), BITMAP_PLACE);
+    // The empty set in a bitmap.
+    refused(&bitmap_set(&[0]), BITMAP_PLACE);
+    // Runs where 2k <= 4r: {0} is a list in every group state.
+    refused(&[0, 0, 0, 4, 0, 0, 0, 1, 0, 0], RUNS_PLACE);
+    // A bitmap where 4r < b: {0, 1, 2, 3} in 8 bytes is runs.
+    refused(&bitmap_set(&[0xF0, 0, 0, 0, 0, 0, 0, 0]), BITMAP_PLACE);
+    // A bitmap where 2k <= 4r and 2k <= b: {0, 2} in 4 bytes is a list.
+    refused(&bitmap_set(&[0xA0, 0, 0, 0]), BITMAP_PLACE);
 }
 
 #[test]

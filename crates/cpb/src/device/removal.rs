@@ -41,6 +41,8 @@ const SECTION_REMOVAL_NOTICE: &core::ffi::CStr = c"format 7.6";
 
 /// The keys a host answers in one of its sessions, in both steps (format 7.6).
 pub(super) const ANSWERED_KEYS: usize = 4;
+/// The entries given up for a key answered when none is free: the one of the key answered first.
+const OLDEST_ANSWERED: usize = 1;
 
 /// A key the host answered in its session, and in which steps.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -129,8 +131,8 @@ impl Core<'_> {
         Ok(())
     }
 
-    /// Whether the host owes `device` an answer of `step`: not answered in this session, a place
-    /// for it among the keys answered, and no message of the notice waiting.
+    /// Whether the host owes `device` an answer of `step`: not answered in this session as far as
+    /// the keys it keeps tell, and no message of the notice waiting.
     fn check_answer_owed(&self, device: KeyReference, step: Step) -> Result<(), Rule> {
         let entry = self.answered.iter().find(|entry| entry.device == device);
         let answered = entry.is_some_and(|entry| match step {
@@ -140,25 +142,32 @@ impl Core<'_> {
         if answered {
             return Err(Rule::Once);
         }
-        let room = entry.is_some() || self.answered.iter().any(|entry| entry.device == KeyReference::NONE);
-        if !room || self.clear_reply.is_some() {
+        if self.clear_reply.is_some() {
             return Err(Rule::Capacity);
         }
         Ok(())
     }
 
-    /// Notes that `device` was answered in `step` in this session.
+    /// Notes that `device` was answered in `step` in this session. The keys are kept in the order
+    /// they were first answered, the free entries last; when none is free, the key answered first
+    /// gives its entry up: keys sent by anyone never keep the host from answering others.
     fn mark_answered(&mut self, device: KeyReference, step: Step) {
-        let place = match self.answered.iter().position(|entry| entry.device == device) {
-            Some(place) => Some(place),
-            None => self.answered.iter().position(|entry| entry.device == KeyReference::NONE),
-        };
-        if let Some(entry) = place.and_then(|place| self.answered.get_mut(place)) {
-            entry.device = device;
+        if let Some(entry) = self.answered.iter_mut().find(|entry| entry.device == device) {
             match step {
                 Step::NotInGroup => entry.not_in_group = true,
                 Step::Absence => entry.absence = true,
             }
+            return;
+        }
+        let fresh = AnsweredKey { device, not_in_group: step == Step::NotInGroup, absence: step == Step::Absence };
+        let place = if let Some(free) = self.answered.iter().position(|entry| entry.device == KeyReference::NONE) {
+            free
+        } else {
+            self.answered.rotate_left(OLDEST_ANSWERED);
+            self.answered.len().saturating_sub(OLDEST_ANSWERED)
+        };
+        if let Some(entry) = self.answered.get_mut(place) {
+            *entry = fresh;
         }
     }
 

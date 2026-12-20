@@ -20,7 +20,8 @@ use super::copied;
 use super::host::{self, KeyIndex};
 use super::names::{KeyLocation, RecordKind, Role, Rule};
 use super::records;
-use super::transmit::Destination;
+use super::removal;
+use super::transmit::{Destination, TransportAddress};
 use super::unit_group_support::*;
 use super::unit_packets_support::{CertificateFields, device_private, issued_record};
 use super::unit_pipes_support::*;
@@ -28,6 +29,7 @@ use super::unit_session_support::{join, poll_message};
 use super::unit_support::*;
 use crate::codec::{
     AnnouncementWithLine, AnyMessage, CipherSuite, Element, MAX_MEMBERS, REGISTERED_SUITES, SALT_LENGTH,
+    SessionAnnouncement,
 };
 use crate::crypto::{Signer, suite_crypto};
 use crate::status::Status;
@@ -523,6 +525,55 @@ fn the_host_checks_an_announcement_with_the_line_it_holds_whatever_line_comes_be
     // A group member discards it.
     assert_eq!(give_to(&mut nodes, SECOND, FIRST, &earlier), Err(Status::Discarded));
     assert_eq!(discarded_by(&nodes[SECOND].core), Rule::GroupStateNumber);
+}
+
+/// `bytes`, an `AnnouncementWithLine`, as a lone announcement naming `device`: none can tell it
+/// from one of that device without a key to check it with.
+fn alone_naming(bytes: &[u8], device: &[u8]) -> Vec<u8> {
+    let Ok(AnyMessage::AnnouncementWithLine(message)) = AnyMessage::decode(bytes, first_suite()) else {
+        panic!("not an announcement with a line")
+    };
+    let crate::codec::Announcement::Session(announcement) = message.announcement else {
+        panic!("not a session announcement")
+    };
+    let changed = SessionAnnouncement { device, ..announcement };
+    let mut out = Bytes::default();
+    changed.write(first_suite(), &mut out).unwrap();
+    out.0
+}
+
+/// The first byte of the key references the strangers of a test give.
+const FIRST_STRANGER: u8 = 0x70;
+
+#[test]
+fn announcements_of_strangers_never_keep_the_host_from_answering_others() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, _) = hosted_nodes(&mut memories);
+    let passed = announcements(&mut nodes);
+    let sample = from_node(&passed, FIRST);
+    let reference_length = first_suite().lengths().hash;
+    let strangers: Vec<Vec<u8>> = (0..=removal::ANSWERED_KEYS)
+        .map(|index| vec![FIRST_STRANGER.checked_add(u8::try_from(index).unwrap()).unwrap(); reference_length])
+        .collect();
+    let address = TransportAddress::new(b"stranger").unwrap();
+    let host = &mut nodes[HOST].core;
+    let answer = |host: &mut Core<'_>, device: &[u8]| {
+        let given = give(host, &address, &alone_naming(&sample, device));
+        given.map(|()| poll_message(host).is_some())
+    };
+    // One more key than the host keeps: each is answered once.
+    for device in &strangers {
+        assert_eq!(answer(host, device), Ok(true));
+    }
+    assert_eq!(answer(host, strangers.last().unwrap()), Err(Status::Discarded));
+    assert_eq!(host.last_error().unwrap().rule, Rule::Once);
+    // The key answered first gave its entry up: it is answered again, once the answer before is
+    // sent.
+    give(host, &address, &alone_naming(&sample, &strangers[0])).unwrap();
+    assert_eq!(answer(host, &strangers[1]), Err(Status::Discarded));
+    assert_eq!(host.last_error().unwrap().rule, Rule::Capacity);
+    assert!(poll_message(host).is_some());
+    assert_eq!(answer(host, &strangers[1]), Ok(true));
 }
 
 #[test]

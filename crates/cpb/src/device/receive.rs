@@ -165,7 +165,7 @@ impl Core<'_> {
     ///
     /// `CPB_STATUS_DISCARDED` for a whole message the core does not take, with a log record that
     /// names the check; `CPB_STATUS_INVALID_ARGUMENT` for a part out of order or past the length
-    /// given, which changes nothing; `CPB_STATUS_WRONG_STATE` before the first session and after
+    /// given, which changes nothing but the time; `CPB_STATUS_WRONG_STATE` before the first session and after
     /// [`Core::wipe`].
     pub fn receive(
         &mut self,
@@ -175,7 +175,10 @@ impl Core<'_> {
         offset: u64,
         part: &[u8],
     ) -> Result<(), Status> {
-        let result = self.check_not_wiped().and_then(|()| self.take_part(now, from, message_length, offset, part));
+        if self.phase != Phase::Wiped {
+            self.time = now;
+        }
+        let result = self.check_not_wiped().and_then(|()| self.take_part(from, message_length, offset, part));
         match result {
             Ok(None) => {
                 self.advance_and_log();
@@ -207,7 +210,6 @@ impl Core<'_> {
     /// Holds one part; takes the message when it is whole.
     fn take_part(
         &mut self,
-        now: u64,
         from: &TransportAddress,
         message_length: u64,
         offset: u64,
@@ -239,7 +241,6 @@ impl Core<'_> {
                 _ => return Err(invalid(here!())),
             }
         };
-        self.time = now;
         // Past what `usize` counts the part lies beyond the header and the area: only counted.
         let start = usize::try_from(offset).unwrap_or(usize::MAX);
         for (place, byte) in receiving.header.iter_mut().skip(start).zip(part) {

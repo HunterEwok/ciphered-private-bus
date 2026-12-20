@@ -25,6 +25,8 @@ use cpb::status::Status;
 
 use crate::core_api::*;
 use crate::host_api::{cpb_core_cancel_suspension, cpb_core_certify_group_state, cpb_core_suspend_member};
+use crate::peer_api::cpb_core_receive;
+use crate::transfer_api::{cpb_core_cancel_transfer, cpb_core_open_transfer, cpb_core_send_data};
 use crate::{SuiteLengths, cpb_get_suite_lengths};
 
 /// Random bytes the application gives: the least a core takes for its first seed.
@@ -41,6 +43,8 @@ const TEST_LOG_RECORDS: u32 = 8;
 const TEST_ADDRESSES_PER_PEER: u32 = 1;
 /// The time the tests start their sessions at, in milliseconds.
 const START_TIME: u64 = 1_000;
+/// The time between two calls of a test that reads the time of each.
+const TIME_STEP: u64 = 250;
 /// The value of a store that names no record.
 const NO_SUCH_STORE: u32 = 0xFFFF;
 /// A byte of a public key held outside the core: the core checks only its length.
@@ -521,6 +525,104 @@ fn a_failed_call_is_a_log_record_the_last_error_and_a_description() {
 
     // SAFETY: a live core; a null structure is refused and logged.
     assert_eq!(unsafe { cpb_core_poll_log(handle, null_mut()) }, Status::InvalidArgument.value());
+    // SAFETY: a live core.
+    assert_eq!(unsafe { cpb_core_wipe(handle) }, Status::Ok.value());
+    drop(memory);
+}
+
+/// The last error of a live core.
+fn last_error(handle: *mut CoreHandle) -> LogRecordFields {
+    let mut record = empty_log_record();
+    // SAFETY: a live core and a structure of the test.
+    assert_eq!(unsafe { cpb_core_last_error(handle, &raw mut record) }, Status::Ok.value());
+    record
+}
+
+/// The section a log record names.
+fn section_of(record: &LogRecordFields) -> &'static CStr {
+    // SAFETY: the library names a section by a static text with its NUL.
+    unsafe { CStr::from_ptr(record.section) }
+}
+
+#[test]
+fn a_refusal_at_the_boundary_holds_the_time_of_the_call_and_the_section_of_its_argument() {
+    let suites = suite_values();
+    let (memory, handle) = make_core(&config(&suites, KeyLocation::External));
+    add_entropy(handle);
+    set_external_key(handle);
+    // SAFETY: a live core.
+    assert_eq!(unsafe { cpb_core_start_session(handle, START_TIME) }, Status::Ok.value());
+    let message = [0_u8; 1];
+    let length = u64::try_from(message.len()).unwrap();
+    let mut number = 0;
+    let number = &raw mut number;
+    let (mut address, mut reference) = (
+        TransportAddressFields { length: 1, bytes: [0; MAX_TRANSPORT_ADDRESS_LENGTH] },
+        KeyReferenceFields { length: 1, bytes: [0; cpb::device::log::MAX_HASH_LENGTH] },
+    );
+    let (mut past_address, mut past_reference) = (address, reference);
+    (past_address.length, past_reference.length) = (u8::MAX, u8::MAX);
+    let (address, past_address) = (&raw mut address, &raw mut past_address);
+    let (reference, past_reference) = (&raw mut reference, &raw mut past_reference);
+    // Each call fails at one argument; the first calls read none of the core.
+    let calls: [&dyn Fn(u64) -> u32; 10] = [
+        // SAFETY: a live core; the address is null.
+        &|now| unsafe { cpb_core_receive(handle, now, null(), length, 0, message.as_ptr(), message.len()) },
+        // SAFETY: a live core; the address states a length past its bytes.
+        &|now| unsafe { cpb_core_receive(handle, now, past_address, length, 0, message.as_ptr(), message.len()) },
+        // SAFETY: a live core; the bytes are null with a length.
+        &|now| unsafe { cpb_core_receive(handle, now, address, length, 0, null(), message.len()) },
+        // SAFETY: a live core; the key reference is null.
+        &|now| unsafe { cpb_core_open_transfer(handle, now, null(), 1, 0, number) },
+        // SAFETY: a live core; the key reference states a length past its bytes.
+        &|now| unsafe { cpb_core_open_transfer(handle, now, past_reference, 1, 0, number) },
+        // SAFETY: a live core; the key reference is null.
+        &|now| unsafe { cpb_core_send_data(handle, now, null(), 0, 0, false, null(), 0) },
+        // SAFETY: as above, with a key reference past its bytes.
+        &|now| unsafe { cpb_core_send_data(handle, now, past_reference, 0, 0, false, null(), 0) },
+        // SAFETY: a live core; the payload is null with a length.
+        &|now| unsafe { cpb_core_send_data(handle, now, reference, 0, 0, false, null(), message.len()) },
+        // SAFETY: a live core; the key reference is null.
+        &|now| unsafe { cpb_core_cancel_transfer(handle, now, null(), 0) },
+        // SAFETY: as above, with a key reference past its bytes.
+        &|now| unsafe { cpb_core_cancel_transfer(handle, now, past_reference, 0) },
+    ];
+    let mut now = START_TIME;
+    for call in calls {
+        now = now.checked_add(TIME_STEP).unwrap();
+        assert_eq!(call(now), Status::InvalidArgument.value());
+        let record = last_error(handle);
+        assert_eq!((record.status, record.time), (Status::InvalidArgument.value(), now));
+        assert_eq!(section_of(&record), cpb::device::failure::SECTION_ARGUMENTS);
+    }
+    // In a build without the host part each answers NOT_BUILT, also at the time of the call.
+    let member_calls: [&dyn Fn(u64) -> u32; 4] = [
+        // SAFETY: a live core; the key reference is null.
+        &|now| unsafe { cpb_core_suspend_member(handle, now, null()) },
+        // SAFETY: as above, with a key reference past its bytes.
+        &|now| unsafe { cpb_core_suspend_member(handle, now, past_reference) },
+        // SAFETY: a live core; the key reference is null.
+        &|now| unsafe { cpb_core_cancel_suspension(handle, now, null()) },
+        // SAFETY: as above, with a key reference past its bytes.
+        &|now| unsafe { cpb_core_cancel_suspension(handle, now, past_reference) },
+    ];
+    // SAFETY: a live core.
+    let certify: &dyn Fn(u64) -> u32 = &|now| unsafe { cpb_core_certify_group_state(handle, now) };
+    let host_calls = member_calls.iter().map(|call| (*call, cfg!(feature = "host"))).chain([(certify, false)]);
+    for (call, argument_refused) in host_calls {
+        now = now.checked_add(TIME_STEP).unwrap();
+        let status = call(now);
+        assert_ne!(status, Status::Ok.value());
+        let record = last_error(handle);
+        assert_eq!((record.status, record.time), (status, now));
+        assert_eq!(section_of(&record) == cpb::device::failure::SECTION_ARGUMENTS, argument_refused);
+    }
+
+    let mut store = empty_store();
+    store.struct_size = 0;
+    // SAFETY: a live core and a structure of the test that states a smaller size.
+    assert_eq!(unsafe { cpb_core_poll_store(handle, &raw mut store) }, Status::InvalidArgument.value());
+    assert_eq!(section_of(&last_error(handle)), cpb::device::failure::SECTION_STRUCTURE_SIZES);
     // SAFETY: a live core.
     assert_eq!(unsafe { cpb_core_wipe(handle) }, Status::Ok.value());
     drop(memory);

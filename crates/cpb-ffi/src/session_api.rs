@@ -12,7 +12,7 @@ use cpb::status::Status;
 
 use crate::core_api::{
     CoreHandle, KeyReferenceFields, LentBytes, TransportAddressFields, boundary, given_bytes, struct_size_of,
-    with_core, with_core_read,
+    structure_size, with_core, with_core_read,
 };
 
 /// The place in this file, as `cpb` names its own.
@@ -180,7 +180,8 @@ pub unsafe extern "C" fn cpb_core_poll_transmit(core: *mut CoreHandle, transmit:
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
         with_core(core, |core| {
-            let struct_size = struct_size_of(transmit).map_err(|status| core.refuse(boundary(status, here!())))?;
+            let struct_size =
+                struct_size_of(transmit).map_err(|status| core.refuse(structure_size(status, here!())))?;
             let part = core.poll_transmit()?.ok_or(Status::Empty)?;
             transmit.write(transmit_fields(&part, struct_size));
             Ok(())
@@ -204,7 +205,7 @@ pub unsafe extern "C" fn cpb_core_poll_signature_request(
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
         with_core(core, |core| {
-            let struct_size = struct_size_of(request).map_err(|status| core.refuse(boundary(status, here!())))?;
+            let struct_size = struct_size_of(request).map_err(|status| core.refuse(structure_size(status, here!())))?;
             let polled = core.poll_signature_request()?.ok_or(Status::Empty)?;
             request.write(request_fields(&polled, struct_size));
             Ok(())

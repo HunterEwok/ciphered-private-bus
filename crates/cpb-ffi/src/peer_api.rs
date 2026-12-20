@@ -107,11 +107,11 @@ pub unsafe extern "C" fn cpb_core_receive(
     unsafe {
         with_core(core, |core| {
             if from.is_null() || !from.is_aligned() {
-                return Err(core.refuse(boundary(Status::InvalidArgument, here!())));
+                return Err(core.refuse_at(now, boundary(Status::InvalidArgument, here!())));
             }
-            let address =
-                address_of(&from.read()).ok_or_else(|| core.refuse(boundary(Status::InvalidArgument, here!())))?;
-            let part = given_bytes(bytes, length).map_err(|status| core.refuse(boundary(status, here!())))?;
+            let address = address_of(&from.read())
+                .ok_or_else(|| core.refuse_at(now, boundary(Status::InvalidArgument, here!())))?;
+            let part = given_bytes(bytes, length).map_err(|status| core.refuse_at(now, boundary(status, here!())))?;
             core.receive(now, &address, message_length, offset, part)
         })
     }

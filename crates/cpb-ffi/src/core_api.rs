@@ -24,7 +24,7 @@ use core::mem::MaybeUninit;
 use cpb::codec::CipherSuite;
 use cpb::device::config::{Config, Limits, MAX_CONFIGURED_SUITES};
 use cpb::device::events::Event;
-use cpb::device::failure::{Failure, SECTION_STRUCTURE_SIZES};
+use cpb::device::failure::{Failure, SECTION_ARGUMENTS, SECTION_STRUCTURE_SIZES};
 use cpb::device::log::{KeyReference, LogRecord, MAX_HASH_LENGTH};
 use cpb::device::names::{DiagnosticsMode, KeyLocation, LogLevel, Rule};
 use cpb::device::transfers::TransferId;
@@ -427,8 +427,13 @@ pub struct EventFields {
     pub detail: EventDetail,
 }
 
-/// Where a failure at the boundary is found, for its log record.
+/// Where a failure of an argument at the boundary is found, for its log record.
 pub(crate) const fn boundary(status: Status, location: &'static CStr) -> Failure {
+    Failure::new(status, SECTION_ARGUMENTS, location)
+}
+
+/// Where a failure of the `struct_size` of a structure is found, for its log record.
+pub(crate) const fn structure_size(status: Status, location: &'static CStr) -> Failure {
     Failure::new(status, SECTION_STRUCTURE_SIZES, location)
 }
 
@@ -492,8 +497,9 @@ unsafe fn read_config(config: *const CoreConfig) -> Result<Config, Failure> {
     }
     // SAFETY: not null and aligned; its first field is a `uint32_t` in every version.
     let struct_size = unsafe { config.cast::<u32>().read() };
-    if usize::try_from(struct_size).map_err(|_| invalid(here!()))? < size_of::<CoreConfig>() {
-        return Err(invalid(here!()));
+    let too_small = |location| structure_size(Status::InvalidArgument, location);
+    if usize::try_from(struct_size).map_err(|_| too_small(here!()))? < size_of::<CoreConfig>() {
+        return Err(too_small(here!()));
     }
     // SAFETY: the caller states by `struct_size` that the structure has at least these bytes.
     let given = unsafe { config.read() };
@@ -695,11 +701,19 @@ pub(crate) unsafe fn with_core(
 ///
 /// As [`with_core`].
 #[allow(unsafe_code, reason = "uses the core behind a handle for one call")]
-pub(crate) unsafe fn left_out(handle: *mut CoreHandle, failure: Failure) -> u32 {
+pub(crate) unsafe fn left_out(handle: *mut CoreHandle, now: Option<u64>, failure: Failure) -> u32 {
     // SAFETY: the caller keeps the contract of `# Safety`.
     match unsafe { live_object(handle) } {
-        // SAFETY: a live object holds a core, and no other reference to it exists during the call.
-        Ok(object) => unsafe { (*object).core.refuse(failure) }.value(),
+        Ok(object) => {
+            // SAFETY: a live object holds a core, and no other reference to it exists during the
+            // call.
+            let core = unsafe { &mut (*object).core };
+            match now {
+                Some(now) => core.refuse_at(now, failure),
+                None => core.refuse(failure),
+            }
+            .value()
+        }
         Err(_) => Status::NotBuilt.value(),
     }
 }
@@ -816,7 +830,7 @@ pub unsafe extern "C" fn cpb_core_generate_device_key(core: *mut CoreHandle, cip
         if cfg!(feature = "key-in-library") {
             with_core(core, |core| core.generate_device_key(cipher_suite))
         } else {
-            left_out(core, Failure::new(Status::NotBuilt, cpb::device::failure::SECTION_START, here!()))
+            left_out(core, None, Failure::new(Status::NotBuilt, cpb::device::failure::SECTION_START, here!()))
         }
     }
 }
@@ -917,7 +931,7 @@ pub unsafe extern "C" fn cpb_core_poll_store(core: *mut CoreHandle, store: *mut 
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
         with_core(core, |core| {
-            let struct_size = struct_size_of(store).map_err(|status| core.refuse(boundary(status, here!())))?;
+            let struct_size = struct_size_of(store).map_err(|status| core.refuse(structure_size(status, here!())))?;
             let part = core.poll_store()?.ok_or(Status::Empty)?;
             store.write(store_fields(&part, struct_size));
             Ok(())
@@ -1033,7 +1047,7 @@ pub unsafe extern "C" fn cpb_core_poll_event(core: *mut CoreHandle, event: *mut 
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
         with_core(core, |core| {
-            let struct_size = struct_size_of(event).map_err(|status| core.refuse(boundary(status, here!())))?;
+            let struct_size = struct_size_of(event).map_err(|status| core.refuse(structure_size(status, here!())))?;
             let (polled, state_version) = core.poll_event()?.ok_or(Status::Empty)?;
             // The name and the payload lie in the core until the next call into it, as every byte
             // it lends.
@@ -1089,7 +1103,7 @@ pub unsafe extern "C" fn cpb_core_poll_log(core: *mut CoreHandle, record: *mut L
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
         with_core(core, |core| {
-            let struct_size = struct_size_of(record).map_err(|status| core.refuse(boundary(status, here!())))?;
+            let struct_size = struct_size_of(record).map_err(|status| core.refuse(structure_size(status, here!())))?;
             let polled = core.poll_log()?.ok_or(Status::Empty)?;
             record.write(log_fields(&polled, struct_size));
             Ok(())

@@ -29,6 +29,8 @@ pub(crate) use here;
 pub const SECTION_MEMORY: &CStr = c"api 2.2";
 /// `api.md` 2.3: structure sizes.
 pub const SECTION_STRUCTURE_SIZES: &CStr = c"api 2.3";
+/// `api.md` A.5: the status of an argument out of its range or a pointer that must not be NULL.
+pub const SECTION_ARGUMENTS: &CStr = c"api A.5";
 /// `api.md` 2.5: randomness.
 pub const SECTION_RANDOMNESS: &CStr = c"api 2.5";
 /// `api.md` 2.6: bytes given and lent in parts.

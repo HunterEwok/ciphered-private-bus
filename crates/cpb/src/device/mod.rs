@@ -732,6 +732,16 @@ impl<'m> Core<'m> {
         }
     }
 
+    /// As [`Self::refuse`], for a call that gives the time: the core takes `now` first, as each of
+    /// its functions that take the time, so the record holds the time of the call (`api.md` 4.2,
+    /// 9.2).
+    pub fn refuse_at(&mut self, now: u64, failure: Failure) -> Status {
+        if self.phase != Phase::Wiped {
+            self.time = now;
+        }
+        self.refuse(failure)
+    }
+
     /// Queues a record of a step at `CPB_LOG_DEBUG`, in debug mode only (`api.md` 9.3).
     fn step(&mut self, section: &'static core::ffi::CStr, source_location: &'static core::ffi::CStr) {
         if self.effective_diagnostics() == DiagnosticsMode::Debug {

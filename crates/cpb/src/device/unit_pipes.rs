@@ -502,6 +502,9 @@ fn a_full_table_of_peers_discards_the_next_device() {
     assert!(nodes.iter().all(|node| node.core.state().peer_count == 1));
 }
 
+/// The time of a part the core refuses, before [`MESSAGE_TIME`].
+const REFUSED_PART_TIME: u64 = MESSAGE_TIME - 1;
+
 #[test]
 fn a_message_comes_in_parts_in_order() {
     let config = test_config();
@@ -514,11 +517,12 @@ fn a_message_comes_in_parts_in_order() {
     let length = u64::try_from(bytes.len()).unwrap();
     let core = &mut nodes[FIRST].core;
     let parts: Vec<&[u8]> = bytes.chunks(RECEIVE_PART).collect();
-    // A part out of order, or past the length, changes nothing.
+    // A part out of order, or past the length, changes nothing but the time, which its record holds.
     assert_eq!(
-        core.receive(MESSAGE_TIME, &from, length, u64::try_from(RECEIVE_PART).unwrap(), parts[1]),
+        core.receive(REFUSED_PART_TIME, &from, length, u64::try_from(RECEIVE_PART).unwrap(), parts[1]),
         Err(Status::InvalidArgument)
     );
+    assert_eq!(core.last_error().map(|record| record.time), Some(REFUSED_PART_TIME));
     assert_eq!(core.receive(MESSAGE_TIME, &from, length, length, parts[0]), Err(Status::InvalidArgument));
     let mut offset = 0_u64;
     for (index, part) in parts.iter().enumerate() {

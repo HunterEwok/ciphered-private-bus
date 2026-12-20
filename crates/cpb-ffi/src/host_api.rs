@@ -37,18 +37,20 @@ const SECTION_HOST: &CStr = c"api 7.1";
 #[allow(unsafe_code, reason = "reads caller memory")]
 unsafe fn on_member(
     core: *mut CoreHandle,
+    now: u64,
     member: *const KeyReferenceFields,
     function: impl FnOnce(&mut Core<'static>, &[u8]) -> Result<(), Status>,
 ) -> u32 {
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
         if !cfg!(feature = "host") {
-            return left_out(core, Failure::new(Status::NotBuilt, SECTION_HOST, here!()));
+            return left_out(core, Some(now), Failure::new(Status::NotBuilt, SECTION_HOST, here!()));
         }
         with_core(core, |core| {
             let reference =
-                reference_of(member).ok_or_else(|| core.refuse(boundary(Status::InvalidArgument, here!())))?;
-            let device = bytes_of(&reference).ok_or_else(|| core.refuse(boundary(Status::InvalidArgument, here!())))?;
+                reference_of(member).ok_or_else(|| core.refuse_at(now, boundary(Status::InvalidArgument, here!())))?;
+            let device =
+                bytes_of(&reference).ok_or_else(|| core.refuse_at(now, boundary(Status::InvalidArgument, here!())))?;
             function(core, device)
         })
     }
@@ -68,7 +70,7 @@ pub unsafe extern "C" fn cpb_core_suspend_member(
     member: *const KeyReferenceFields,
 ) -> u32 {
     // SAFETY: the caller keeps the contract of `# Safety`.
-    unsafe { on_member(core, member, |core, device| core.suspend_member(now, device)) }
+    unsafe { on_member(core, now, member, |core, device| core.suspend_member(now, device)) }
 }
 
 /// `cpb_core_cancel_suspension`.
@@ -85,7 +87,7 @@ pub unsafe extern "C" fn cpb_core_cancel_suspension(
     member: *const KeyReferenceFields,
 ) -> u32 {
     // SAFETY: the caller keeps the contract of `# Safety`.
-    unsafe { on_member(core, member, |core, device| core.cancel_suspension(now, device)) }
+    unsafe { on_member(core, now, member, |core, device| core.cancel_suspension(now, device)) }
 }
 
 /// `cpb_core_certify_group_state`.
@@ -101,7 +103,7 @@ pub unsafe extern "C" fn cpb_core_certify_group_state(core: *mut CoreHandle, now
         if cfg!(feature = "host") {
             with_core(core, |core| core.certify_group_state(now))
         } else {
-            left_out(core, Failure::new(Status::NotBuilt, SECTION_HOST, here!()))
+            left_out(core, Some(now), Failure::new(Status::NotBuilt, SECTION_HOST, here!()))
         }
     }
 }

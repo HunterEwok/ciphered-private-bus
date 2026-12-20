@@ -281,32 +281,29 @@ impl Core<'_> {
 
     /// Makes copied key evidence from the announcement held of the session in peer slot `slot`
     /// and `announcement`, of the same device and boot count with another `session_key`, both
-    /// checked with the key `member_key` over the Group held (format 7.3), and keeps it. The
-    /// announcement is not taken.
+    /// checked with the key `member_key` over the Group held (format 7.3), and keeps it: the
+    /// message is taken as the evidence it makes, not as a session.
     pub(super) fn evidence_from_sessions(
         &mut self,
         slot: usize,
         device: KeyReference,
         announcement: &Announcement<'_>,
         member_key: MemberKey<'_>,
-    ) -> Refusal {
-        let made = self.make_evidence(slot, device, announcement, member_key);
-        match made {
-            Ok(()) => Refusal::Discard(Discard::new(Rule::CopiedKey, SECTION_EVIDENCE, here!()).of(device)),
-            Err(refusal) => refusal,
-        }
+    ) -> Result<(), Refusal> {
+        self.make_evidence(slot, device, announcement, member_key)
     }
 
     /// Takes `announcement`, which names the own device `own` (format 7.3): one of the own
     /// session or an earlier one is discarded; one that verifies with the own device key and has
     /// the boot count of the own session with another `session_key`, or a higher boot count, is
     /// held as the first half of evidence about the own key, and a higher boot count raises the
-    /// own one to it with a new session. The announcement is not taken.
-    pub(super) fn take_own_announcement(&mut self, announcement: &Announcement<'_>, own: KeyReference) -> Refusal {
-        match self.hold_own_announcement(announcement, own) {
-            Ok(()) => Refusal::Discard(Discard::new(Rule::CopiedKey, SECTION_EVIDENCE, here!()).of(own)),
-            Err(refusal) => refusal,
-        }
+    /// own one to it with a new session: the message is taken as that evidence.
+    pub(super) fn take_own_announcement(
+        &mut self,
+        announcement: &Announcement<'_>,
+        own: KeyReference,
+    ) -> Result<(), Refusal> {
+        self.hold_own_announcement(announcement, own)
     }
 
     /// The work of [`Self::take_own_announcement`].

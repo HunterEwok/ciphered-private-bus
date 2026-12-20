@@ -303,10 +303,13 @@ impl Core<'_> {
         if let Some(announcement) = &announced
             && let Some(device) = KeyReference::new(announcement.device())
         {
+            // An announcement addressed to another device or session is discarded before anything
+            // answers it (format 7.2).
+            self.check_addressee(announcement, device)?;
             // An announcement under the own device key is evidence that it is copied, unless it
             // is of the own session or an earlier one (format 7.3).
             if self.device_reference() == Some(device) {
-                return Err(self.take_own_announcement(announcement, device));
+                return self.take_own_announcement(announcement, device);
             }
             // Nothing is taken from a device whose key the core keeps as copied, not even an
             // earlier announcement, which gets nothing back (format 7.3).
@@ -359,6 +362,20 @@ impl Core<'_> {
             .ok_or_else(|| internal(here!()))?;
         let line = group::decode_own_line(bytes, &self.config).map_err(|_| internal(here!()))?.line;
         Ok((line, held.line_count))
+    }
+
+    /// An `AddressedSessionAnnouncement`, alone or beside a line, is for this device's own session
+    /// only (format 7.2).
+    fn check_addressee(&self, announcement: &Announcement<'_>, device: KeyReference) -> Result<(), Refusal> {
+        let Announcement::Addressed(addressed) = announcement else { return Ok(()) };
+        let own_session = self.session.map(|session| session.reference);
+        let own_device = self.device_reference();
+        let to_this_session = own_session
+            .is_some_and(|session| session != KeyReference::NONE && session.as_bytes() == addressed.addressee_session);
+        if !to_this_session || own_device.is_none_or(|own| own.as_bytes() != addressed.addressee) {
+            return Err(Discard::new(Rule::Addressee, SECTION_ADDRESSED, here!()).of(device).into());
+        }
+        Ok(())
     }
 
     /// Takes an announcement that came alone: a group member takes only the host's, checked with
@@ -528,16 +545,6 @@ impl Core<'_> {
         if announcement.epoch() != held.epoch {
             return Err(discard(Rule::Epoch, c"format 7.1", here!()));
         }
-        if let Announcement::Addressed(addressed) = announcement {
-            let own_session = self.session.map(|session| session.reference);
-            let own_device = self.device_reference();
-            let to_this_session = own_session.is_some_and(|session| {
-                session != KeyReference::NONE && session.as_bytes() == addressed.addressee_session
-            });
-            if !to_this_session || own_device.is_none_or(|own| own.as_bytes() != addressed.addressee) {
-                return Err(discard(Rule::Addressee, SECTION_ADDRESSED, here!()));
-            }
-        }
         // 5. The signature, the costliest check, last.
         if !self.announcement_verifies(announcement, member_key)? {
             return Err(discard(Rule::Signature, c"format 3.4", here!()));
@@ -556,7 +563,7 @@ impl Core<'_> {
                     core::cmp::Ordering::Equal if held_session == session => (slot, false),
                     // Another key with the same boot count is copied key evidence (format 7.3).
                     core::cmp::Ordering::Equal => {
-                        return Err(self.evidence_from_sessions(slot, device, announcement, member_key));
+                        return self.evidence_from_sessions(slot, device, announcement, member_key);
                     }
                     // A lower boot count is answered with the announcement held (format 7.3).
                     core::cmp::Ordering::Less => return Err(self.send_back(from, slot, device)),

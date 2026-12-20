@@ -25,8 +25,8 @@ use super::unit_session_support::{START, confirm_records, external_core, poll_me
 use super::unit_support::*;
 use super::{Core, Phase};
 use crate::codec::{
-    Announcement, AnnouncementWithLine, AnyMessage, Element, MESSAGE_HEADER_LENGTH, MessageKind, OWN_MAJOR_VERSION,
-    OWN_MINOR_VERSION, SliceWriter, read_message_header,
+    AddressedSessionAnnouncement, Announcement, AnnouncementWithLine, AnyMessage, Element, MESSAGE_HEADER_LENGTH,
+    MessageKind, OWN_MAJOR_VERSION, OWN_MINOR_VERSION, SliceWriter, read_message_header,
 };
 use crate::crypto::{Signer, suite_crypto};
 use crate::status::Status;
@@ -375,6 +375,11 @@ fn a_permission_in_one_line_links_the_two_one_way() {
     assert!(!seen.link.may_send_to && seen.link.may_receive_from);
 }
 
+/// The bit flipped to make another value of a field.
+const FLIPPED_BIT: u8 = 1;
+/// A byte of the key reference of a device the group does not hold.
+const STRANGER_BYTE: u8 = 0x5C;
+
 #[test]
 fn an_answer_to_another_session_is_discarded() {
     let config = test_config();
@@ -400,11 +405,51 @@ fn an_answer_to_another_session_is_discarded() {
     // To the host, which is not its addressee.
     assert_eq!(give_to(&mut nodes, HOST, SECOND, &to_first.bytes), Err(Status::Discarded));
     assert_eq!(discarded_by(&nodes[HOST].core), Rule::Addressee);
+    // Of a key the group state does not name, or the host's own key: still no answer of any kind.
+    let (AnyMessage::AddressedSessionAnnouncement(addressed)
+    | AnyMessage::AnnouncementWithLine(AnnouncementWithLine {
+        announcement: Announcement::Addressed(addressed),
+        ..
+    })) = AnyMessage::decode(&to_first.bytes, first_suite()).unwrap()
+    else {
+        panic!("not an addressed announcement")
+    };
+    let stranger = vec![STRANGER_BYTE; addressed.device.len()];
+    let host_device = nodes[HOST].device();
+    for device in [stranger.as_slice(), host_device.as_bytes()] {
+        let mut bytes = super::unit_group_support::Bytes::default();
+        AddressedSessionAnnouncement { device, ..addressed }.write(first_suite(), &mut bytes).unwrap();
+        assert_eq!(give_to(&mut nodes, HOST, SECOND, &bytes.0), Err(Status::Discarded));
+        assert_eq!(discarded_by(&nodes[HOST].core), Rule::Addressee);
+        assert!(poll_message(&mut nodes[HOST].core).is_none(), "nothing answers it");
+    }
+    // To the session of the first member, but to another device.
+    let mut other_device = addressed.addressee.to_vec();
+    *other_device.last_mut().unwrap() ^= FLIPPED_BIT;
+    let mut bytes = super::unit_group_support::Bytes::default();
+    AddressedSessionAnnouncement { addressee: &other_device, ..addressed }.write(first_suite(), &mut bytes).unwrap();
+    assert_eq!(give_to(&mut nodes, FIRST, SECOND, &bytes.0), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[FIRST].core), Rule::Addressee);
     // To the first member after it began another session.
     nodes[FIRST].core.start_session(START + 1).unwrap();
     confirm_records(&mut nodes[FIRST].core);
     assert_eq!(give_to(&mut nodes, FIRST, SECOND, &to_first.bytes), Err(Status::Discarded));
     assert_eq!(discarded_by(&nodes[FIRST].core), Rule::Addressee);
+    // Of an earlier session of the second member than the one held: the one held is not sent back.
+    nodes[SECOND].core.start_session(START + 1).unwrap();
+    confirm_records(&mut nodes[SECOND].core);
+    for message in collect(&mut nodes) {
+        if message.from == SECOND && reaches(&nodes, &message, FIRST) {
+            let _ = give_to(&mut nodes, FIRST, SECOND, &message.bytes);
+        }
+    }
+    let _ = collect(&mut nodes);
+    let second = nodes[SECOND].device();
+    let held = nodes[FIRST].core.peer(u32::try_from(slot_of(&nodes[FIRST].core, &second)).unwrap()).unwrap();
+    assert!(held.boot_count > addressed.boot_count, "a later session of it is held");
+    assert_eq!(give_to(&mut nodes, FIRST, SECOND, &to_first.bytes), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[FIRST].core), Rule::Addressee);
+    assert!(poll_message(&mut nodes[FIRST].core).is_none(), "nothing is sent back");
 }
 
 #[test]

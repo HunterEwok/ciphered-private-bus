@@ -157,6 +157,14 @@ fn events_of(node: &mut Node<'_>) -> Vec<Event> {
     core::mem::take(&mut node.events)
 }
 
+/// Gives `bytes` from node `from` to node `to`, which takes them as copied key evidence: the call
+/// succeeds and records no discard (format 7.3).
+fn taken_as_evidence(nodes: &mut [Node<'_>], to: usize, from: usize, bytes: &[u8]) {
+    let before = nodes[to].core.last_error().copied();
+    assert_eq!(give_to(nodes, to, from, bytes), Ok(()));
+    assert_eq!(nodes[to].core.last_error().copied(), before, "no record of a discard");
+}
+
 /// Checks that `polled` is the record of evidence of slot `index` holding `evidence`.
 fn assert_evidence_record(polled: &Polled, index: u32, evidence: &[u8]) {
     assert_eq!((polled.kind, polled.index, polled.version), (RecordKind::CopiedKeyEvidence, index, EVIDENCE_FORM));
@@ -207,8 +215,7 @@ fn a_second_session_under_one_boot_count_is_evidence_that_goes_to_the_host() {
     let (mut nodes, group, first_round) = settled_group(&mut memories);
     let earlier = from_node(&first_round, SECOND);
     let later = second_session(&nodes[SECOND], &group, &earlier);
-    assert_eq!(give_to(&mut nodes, FIRST, SECOND, &later), Err(Status::Discarded));
-    assert_eq!(discarded_by(&nodes[FIRST].core), Rule::CopiedKey);
+    taken_as_evidence(&mut nodes, FIRST, SECOND, &later);
     // The record of the evidence first; nothing is acted on before it is stored.
     let expected = evidence_of(&group, &nodes[SECOND].public, &earlier, &later);
     let record = poll_record(&mut nodes[FIRST].core).unwrap();
@@ -244,7 +251,7 @@ fn a_device_that_stops_writes_no_evidence_about_another_key_and_reports_none() {
     let (mut nodes, group, first_round) = settled_group(&mut memories);
     let earlier = from_node(&first_round, SECOND);
     let later = second_session(&nodes[SECOND], &group, &earlier);
-    give_to(&mut nodes, FIRST, SECOND, &later).unwrap_err();
+    taken_as_evidence(&mut nodes, FIRST, SECOND, &later);
     nodes[FIRST].take_events();
     nodes[FIRST].events.clear();
     nodes[FIRST].core.stop(StopReason::BootCountExhausted).unwrap();
@@ -259,7 +266,7 @@ fn a_device_that_stops_while_the_reference_of_evidence_passed_is_written_deletes
     let (mut nodes, group, first_round) = settled_group(&mut memories);
     let earlier = from_node(&first_round, SECOND);
     let later = second_session(&nodes[SECOND], &group, &earlier);
-    give_to(&mut nodes, FIRST, SECOND, &later).unwrap_err();
+    taken_as_evidence(&mut nodes, FIRST, SECOND, &later);
     let evidence_record = poll_record(&mut nodes[FIRST].core).unwrap();
     written(&mut nodes[FIRST], &evidence_record);
     let _ = poll_message(&mut nodes[FIRST].core).unwrap();
@@ -472,7 +479,7 @@ fn records_of_copied_keys_given_back_are_kept_and_a_stale_evidence_is_deleted() 
     let (mut nodes, group, first_round) = settled_group(&mut memories);
     let earlier = from_node(&first_round, SECOND);
     let later = second_session(&nodes[SECOND], &group, &earlier);
-    give_to(&mut nodes, FIRST, SECOND, &later).unwrap_err();
+    taken_as_evidence(&mut nodes, FIRST, SECOND, &later);
     let evidence_record = poll_record(&mut nodes[FIRST].core).unwrap();
     written(&mut nodes[FIRST], &evidence_record);
     let _ = poll_message(&mut nodes[FIRST].core).unwrap();
@@ -571,8 +578,7 @@ fn an_announcement_of_its_own_session_under_another_key_stops_the_device() {
     assert_eq!(discarded_by(&nodes[SECOND].core), Rule::Signature);
     assert!(poll_record(&mut nodes[SECOND].core).is_none());
     // Another session under the own boot count: the two are the evidence.
-    assert_eq!(give_to(&mut nodes, SECOND, FIRST, &copy), Err(Status::Discarded));
-    assert_eq!(discarded_by(&nodes[SECOND].core), Rule::CopiedKey);
+    taken_as_evidence(&mut nodes, SECOND, FIRST, &copy);
     let record = poll_record(&mut nodes[SECOND].core).unwrap();
     assert_evidence_record(&record, OWN_SLOT, &evidence_of(&group, &nodes[SECOND].public, &copy, &own));
     assert_eq!(nodes[SECOND].core.state().role, Role::Member, "nothing is acted on before it is stored");
@@ -589,8 +595,7 @@ fn an_announcement_under_the_own_key_with_a_higher_boot_count_is_answered_and_th
     let own_boot_count = session_in(&own).boot_count;
     let higher = own_boot_count.checked_add(TEST_COPIED_KEYS).unwrap();
     let copy = with_boot_count(&nodes[SECOND], &group, &own, higher);
-    assert_eq!(give_to(&mut nodes, SECOND, FIRST, &copy), Err(Status::Discarded));
-    assert_eq!(discarded_by(&nodes[SECOND].core), Rule::CopiedKey);
+    taken_as_evidence(&mut nodes, SECOND, FIRST, &copy);
     // The boot count is raised to that of the copy, and a session announced with it.
     let boot = poll_record(&mut nodes[SECOND].core).unwrap();
     assert_eq!(boot.kind, RecordKind::BootCountAndSeed);
@@ -608,8 +613,7 @@ fn an_announcement_under_the_own_key_with_a_higher_boot_count_is_answered_and_th
     assert_eq!((state.role, state.stop_reason), (Role::Stopped, StopReason::OwnKeyCopied));
     // Another device holds the copy: the announcement of the same boot count is evidence there.
     give_to(&mut nodes, FIRST, SECOND, &copy).unwrap();
-    assert_eq!(give_to(&mut nodes, FIRST, SECOND, &announced.bytes), Err(Status::Discarded));
-    assert_eq!(discarded_by(&nodes[FIRST].core), Rule::CopiedKey);
+    taken_as_evidence(&mut nodes, FIRST, SECOND, &announced.bytes);
 }
 
 #[test]
@@ -646,7 +650,7 @@ fn evidence_about_the_own_key_goes_when_its_session_ends_unannounced() {
     let own = from_node(&first_round, SECOND);
     let higher = session_in(&own).boot_count.checked_add(1).unwrap();
     let copy = with_boot_count(&nodes[SECOND], &group, &own, higher);
-    assert_eq!(give_to(&mut nodes, SECOND, FIRST, &copy), Err(Status::Discarded));
+    taken_as_evidence(&mut nodes, SECOND, FIRST, &copy);
     // The session of the raised boot count ends before it is announced.
     nodes[SECOND].core.start_session(MESSAGE_TIME).unwrap();
     super::unit_session_support::confirm_records(&mut nodes[SECOND].core);
@@ -655,8 +659,7 @@ fn evidence_about_the_own_key_goes_when_its_session_ends_unannounced() {
     // A later copy is held again.
     let latest = higher.checked_add(TEST_COPIED_KEYS).unwrap();
     let again = with_boot_count(&nodes[SECOND], &group, &own, latest);
-    assert_eq!(give_to(&mut nodes, SECOND, FIRST, &again), Err(Status::Discarded));
-    assert_eq!(discarded_by(&nodes[SECOND].core), Rule::CopiedKey);
+    taken_as_evidence(&mut nodes, SECOND, FIRST, &again);
     assert_eq!(nodes[SECOND].core.state().boot_count, latest);
 }
 
@@ -678,8 +681,7 @@ fn the_host_keeps_evidence_revokes_the_line_and_passes_the_evidence_to_the_membe
     let (mut nodes, group, first_round) = settled_hosted_group(&mut memories);
     let earlier = from_node(&first_round, FIRST);
     let later = second_session(&nodes[FIRST], &group, &earlier);
-    assert_eq!(give_to(&mut nodes, HOST, FIRST, &later), Err(Status::Discarded));
-    assert_eq!(discarded_by(&nodes[HOST].core), Rule::CopiedKey);
+    taken_as_evidence(&mut nodes, HOST, FIRST, &later);
     let record = poll_record(&mut nodes[HOST].core).unwrap();
     let evidence = evidence_of(&group, &nodes[FIRST].public, &earlier, &later);
     assert_evidence_record(&record, FIRST_SLOT, &evidence);
@@ -885,7 +887,7 @@ fn the_host_sends_evidence_only_to_members_that_exchange_packets_with_the_copied
     }
     let earlier = from_node(&first_round, FIRST);
     let later = second_session(&nodes[FIRST], &group, &earlier);
-    assert_eq!(give_to(&mut nodes, EVIDENCE_HOST, FIRST, &later), Err(Status::Discarded));
+    taken_as_evidence(&mut nodes, EVIDENCE_HOST, FIRST, &later);
     let record = poll_record(&mut nodes[EVIDENCE_HOST].core).unwrap();
     written(&mut nodes[EVIDENCE_HOST], &record);
     let first = nodes[FIRST].device();
@@ -943,8 +945,7 @@ fn evidence_about_the_own_key_stops_a_device_with_no_room_for_copied_keys() {
     let (mut nodes, group, first_round) = settle_first_round(nodes, group);
     let own = from_node(&first_round, SECOND);
     let copy = second_session(&nodes[SECOND], &group, &own);
-    assert_eq!(give_to(&mut nodes, SECOND, FIRST, &copy), Err(Status::Discarded));
-    assert_eq!(discarded_by(&nodes[SECOND].core), Rule::CopiedKey);
+    taken_as_evidence(&mut nodes, SECOND, FIRST, &copy);
     let record = poll_record(&mut nodes[SECOND].core).unwrap();
     // With no slot for other keys, the own key's is the first.
     assert_evidence_record(&record, FIRST_SLOT, &evidence_of(&group, &nodes[SECOND].public, &copy, &own));
@@ -990,8 +991,7 @@ fn whole_evidence_about_the_own_key_is_taken_while_its_slot_waits_for_the_own_an
     let copy = second_session(&nodes[SECOND], &group, &own);
     let higher = SessionAnnouncement { boot_count: own_boot_count + 1, ..session_in(&copy) };
     let higher = signed_again(&nodes[SECOND], &group, &higher);
-    assert_eq!(give_to(&mut nodes, SECOND, FIRST, &higher), Err(Status::Discarded));
-    assert_eq!(discarded_by(&nodes[SECOND].core), Rule::CopiedKey);
+    taken_as_evidence(&mut nodes, SECOND, FIRST, &higher);
     // Whole evidence about the own key comes meanwhile: it is taken, and stops the device.
     let evidence = evidence_about_second(&nodes, &group, &first_round);
     give_to(&mut nodes, SECOND, HOST, &evidence).unwrap();

@@ -24,7 +24,7 @@ use super::numbers::{
 use super::reader::Reader;
 use super::session::{CopiedKeyEvidence, check_own_line_and_absence};
 use super::suite::CipherSuite;
-use super::writer::{Sink, put_u8, put_u16, put_u32};
+use super::writer::{Sink, put_state_number, put_u8, put_u16, put_u32};
 
 /// Bytes of `sequence_number` (format 9.1).
 const SEQUENCE_NUMBER_LENGTH: usize = 8;
@@ -214,12 +214,12 @@ impl<'a> PacketContent<'a> {
                 proposed_display_name: DisplayName::read(&mut reader, suite)?,
             }),
             PacketKind::UpdateUnavailable => Self::UpdateUnavailable(UpdateUnavailablePacketContent),
-            PacketKind::StateRequest => {
-                Self::StateRequest(StateRequestPacketContent { group_state_number: reader.u32(STATE_REQUEST_NUMBER)? })
-            }
+            PacketKind::StateRequest => Self::StateRequest(StateRequestPacketContent {
+                group_state_number: reader.state_number(STATE_REQUEST_NUMBER)?,
+            }),
             PacketKind::Line => {
                 let content = LinePacketContent {
-                    group_state_number: reader.u32(LINE_NUMBER)?,
+                    group_state_number: reader.state_number(LINE_NUMBER)?,
                     named_line: NamedLine::read(&mut reader, suite)?,
                 };
                 // The packet does not carry the group state of the line.
@@ -273,14 +273,14 @@ impl<'a> PacketContent<'a> {
             }
             Self::BootstrapAck(content) => content.proposed_display_name.write(suite, sink),
             Self::UpdateUnavailable(_) => Ok(()),
-            Self::StateRequest(content) => put_u32(sink, content.group_state_number, STATE_REQUEST_NUMBER),
+            Self::StateRequest(content) => put_state_number(sink, content.group_state_number, STATE_REQUEST_NUMBER),
             Self::Line(content) => {
                 content
                     .named_line
                     .line
                     .check_permissions(None)
                     .map_err(|error| EncodeError::new(EncodeProblem::ValueOutOfRange, error.place))?;
-                put_u32(sink, content.group_state_number, LINE_NUMBER)?;
+                put_state_number(sink, content.group_state_number, LINE_NUMBER)?;
                 content.named_line.write(suite, sink)
             }
             Self::Evidence(content) => content.evidence.write(suite, sink),
@@ -309,7 +309,7 @@ pub struct SetupPacketContent {
 impl SetupPacketContent {
     fn read_fields(reader: &mut Reader<'_>) -> Result<Self, DecodeError> {
         let content = Self {
-            group_state_number: reader.u32(SETUP_NUMBER)?,
+            group_state_number: reader.state_number(SETUP_NUMBER)?,
             transfer_number: reader.u32(SETUP_TRANSFER)?,
             max_transfer_length: reader.u32(SETUP_LENGTH)?,
             application_protocol: reader.u16(SETUP_PROTOCOL)?,
@@ -330,7 +330,7 @@ impl SetupPacketContent {
 
     fn write_fields<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
         self.check_values().map_err(|place| EncodeError::new(EncodeProblem::ValueOutOfRange, place))?;
-        put_u32(sink, self.group_state_number, SETUP_NUMBER)?;
+        put_state_number(sink, self.group_state_number, SETUP_NUMBER)?;
         put_u32(sink, self.transfer_number, SETUP_TRANSFER)?;
         put_u32(sink, self.max_transfer_length, SETUP_LENGTH)?;
         put_u16(sink, self.application_protocol, SETUP_PROTOCOL)
@@ -360,7 +360,7 @@ pub struct DataPacketContent<'a> {
 
 impl<'a> DataPacketContent<'a> {
     fn read_fields(reader: &mut Reader<'a>) -> Result<Self, DecodeError> {
-        let group_state_number = reader.u32(DATA_NUMBER)?;
+        let group_state_number = reader.state_number(DATA_NUMBER)?;
         let transfer_number = reader.u32(DATA_TRANSFER)?;
         let packet_number = reader.u32(DATA_PACKET_NUMBER)?;
         let end_of_transfer = match reader.u8(DATA_END)? {
@@ -389,7 +389,7 @@ impl<'a> DataPacketContent<'a> {
 
     fn write_fields<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
         self.check_values().map_err(|place| EncodeError::new(EncodeProblem::ValueOutOfRange, place))?;
-        put_u32(sink, self.group_state_number, DATA_NUMBER)?;
+        put_state_number(sink, self.group_state_number, DATA_NUMBER)?;
         put_u32(sink, self.transfer_number, DATA_TRANSFER)?;
         put_u32(sink, self.packet_number, DATA_PACKET_NUMBER)?;
         put_u8(sink, if self.end_of_transfer { END_OF_TRANSFER } else { NOT_END_OF_TRANSFER }, DATA_END)?;
@@ -434,7 +434,7 @@ const UPDATE_REPEATED_KEY: Place = Place::new("GroupStateUpdatePacketContent", "
 impl<'a> GroupStateUpdatePacketContent<'a> {
     fn read_fields(reader: &mut Reader<'a>, suite: CipherSuite) -> Result<Self, DecodeError> {
         let content = Self {
-            group_state_number: reader.u32(UPDATE_NUMBER)?,
+            group_state_number: reader.state_number(UPDATE_NUMBER)?,
             owner_key_updates: List::read(
                 reader,
                 suite,
@@ -499,7 +499,7 @@ impl<'a> GroupStateUpdatePacketContent<'a> {
         self.check_shape_with(own_line)
             .map_err(|error| EncodeError::new(EncodeProblem::ValueOutOfRange, error.place))?;
         put_u8(sink, PacketKind::GroupStateUpdate.value(), CONTENT_KIND)?;
-        put_u32(sink, self.group_state_number, UPDATE_NUMBER)?;
+        put_state_number(sink, self.group_state_number, UPDATE_NUMBER)?;
         self.owner_key_updates.write(sink, suite, LengthWidth::Four, MAX_OWNER_KEY_UPDATE_ELEMENTS, UPDATE_UPDATES)?;
         self.group_state.write(suite, sink)?;
         self.group_name.write(suite, sink)?;
@@ -534,7 +534,7 @@ impl<'a> GroupStateUpdatePacketContent<'a> {
         self.host_line.check_permissions(Some(line_count)).map_err(out_of_range)?;
         self.group_state_certificate.check_against(line_count).map_err(out_of_range)?;
         put_u8(sink, PacketKind::GroupStateUpdate.value(), CONTENT_KIND)?;
-        put_u32(sink, self.group_state_number, UPDATE_NUMBER)?;
+        put_state_number(sink, self.group_state_number, UPDATE_NUMBER)?;
         self.owner_key_updates.write(sink, suite, LengthWidth::Four, MAX_OWNER_KEY_UPDATE_ELEMENTS, UPDATE_UPDATES)?;
         self.group_state.write(suite, sink)?;
         self.group_name.write(suite, sink)?;
@@ -546,7 +546,7 @@ impl<'a> GroupStateUpdatePacketContent<'a> {
 
     fn write_fields<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
         self.check_shape().map_err(|error| EncodeError::new(EncodeProblem::ValueOutOfRange, error.place))?;
-        put_u32(sink, self.group_state_number, UPDATE_NUMBER)?;
+        put_state_number(sink, self.group_state_number, UPDATE_NUMBER)?;
         self.owner_key_updates.write(sink, suite, LengthWidth::Four, MAX_OWNER_KEY_UPDATE_ELEMENTS, UPDATE_UPDATES)?;
         self.group_state.write(suite, sink)?;
         self.group_name.write(suite, sink)?;

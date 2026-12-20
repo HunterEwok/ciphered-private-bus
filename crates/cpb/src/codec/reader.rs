@@ -4,6 +4,7 @@
 //! Reading fields from bytes in network byte order (format 2.1), without reading past the end.
 
 use super::error::{DecodeError, Place};
+use super::numbers::CLOSURE_STATE_NUMBER;
 
 const U16_BYTES: usize = 2;
 const U24_BYTES: usize = 3;
@@ -106,6 +107,21 @@ impl<'a> Reader<'a> {
     /// A malformed value at `place` if fewer than 4 bytes remain.
     pub fn u32(&mut self, place: Place) -> Result<u32, DecodeError> {
         self.array::<U32_BYTES>(place).map(u32::from_be_bytes)
+    }
+
+    /// Reads the `group_state_number` of a group state: a `uint32` below `closure_state_number`,
+    /// which names the closure of a group and never a group state (format 6.1, 6.6).
+    ///
+    /// # Errors
+    ///
+    /// A malformed value at `place` if fewer than 4 bytes remain or the number is
+    /// `closure_state_number`.
+    pub fn state_number(&mut self, place: Place) -> Result<u32, DecodeError> {
+        let number = self.u32(place)?;
+        if number == CLOSURE_STATE_NUMBER {
+            return Err(DecodeError::malformed(place));
+        }
+        Ok(number)
     }
 
     /// Reads a `uint64`.

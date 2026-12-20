@@ -5,6 +5,7 @@
 //! of the length, or later a hash or a signature that reads its input as a stream.
 
 use super::error::{EncodeError, EncodeProblem, Place};
+use super::numbers::CLOSURE_STATE_NUMBER;
 
 /// Where written bytes go.
 pub trait Sink {
@@ -93,6 +94,15 @@ pub(crate) fn put_u16<S: Sink + ?Sized>(sink: &mut S, value: u16, place: Place) 
 /// Writes a `uint32`.
 pub(crate) fn put_u32<S: Sink + ?Sized>(sink: &mut S, value: u32, place: Place) -> Result<(), EncodeError> {
     sink.put(&value.to_be_bytes(), place)
+}
+
+/// Writes the `group_state_number` of a group state; `closure_state_number` names the closure of
+/// a group and has no encoding there (format 6.1, 6.6).
+pub(crate) fn put_state_number<S: Sink + ?Sized>(sink: &mut S, value: u32, place: Place) -> Result<(), EncodeError> {
+    if value == CLOSURE_STATE_NUMBER {
+        return Err(EncodeError::new(EncodeProblem::ValueOutOfRange, place));
+    }
+    put_u32(sink, value, place)
 }
 
 /// Writes a byte string of a fixed length (format 2.2, item 2); a string of another length has

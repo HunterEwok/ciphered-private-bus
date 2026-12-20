@@ -1595,19 +1595,19 @@
    "read_as": "message",
    "type": "OwnerRequest",
    "receiver_minor_version": 0,
-   "bytes": "01001300000091f4b4c4d849235f1d040740bbe6c6cf2c9d56d0234777a72b4d710c47b0db26c07c03317589d4396a81e975351b76ff2ba8f0bf0959079b1e8834b0673e50311ec288f8d1056a7d592e9e77241c12a55b40eec8f5b91c613bf46f44c1f905b559debec939e8b24a0d5c0ea455bba2b7f92631e49acf4b81cafd6c42bf735c5cf204500fad63444a2e677cded04717df99bc",
+   "bytes": "010013000000a1f4b4c4d849235f1d040740bbe6c6cf2c9d56d0234777a72b4d710c47b0db26c07c03317589d4396a81e975351b76ff2ba8f0bf0959079b1e8834b0673e50311ec288f8d1056a7d592e9e77241c12a55b40eec8f5b91c613bf46f44c1f905b559debec939e8b24a0d5c0ea455bba2b7f92631e49acf4b81cafd6c42bf735c5cf204500fad63444a2e677cded04717df99bc3457893e55f465a7b7aca4a4d45451f3",
    "outcome": "accept",
    "value": {
     "header": {
      "major_version": 1,
      "minor_version": 0,
      "kind": "owner_request",
-     "length": 145
+     "length": 161
     },
     "recipient": "f4b4c4d849235f1d040740bbe6c6cf2c9d56d0234777a72b4d710c47b0db26c0",
     "recipient_session": "7c03317589d4396a81e975351b76ff2ba8f0bf0959079b1e8834b0673e50311e",
     "enc": "c288f8d1056a7d592e9e77241c12a55b40eec8f5b91c613bf46f44c1f905b559debec939e8b24a0d5c0ea455bba2b7f92631e49acf4b81cafd6c42bf735c5cf204",
-    "ciphertext": "500fad63444a2e677cded04717df99bc"
+    "ciphertext": "500fad63444a2e677cded04717df99bc3457893e55f465a7b7aca4a4d45451f3"
    },
    "section": "11.3",
    "requirements": [],
@@ -1679,18 +1679,18 @@
    "read_as": "message",
    "type": "HostResponse",
    "receiver_minor_version": 0,
-   "bytes": "010014000000407715b8060191ba66f1e12107074a4edcfb5480947bc7bfe38e9c28f3f483206ea13b91776ea551aabcde0e84cdfe86faeba6b7f8c2e9de7a1bdb9348a4eb19b4",
+   "bytes": "010014000000507715b8060191ba66f1e12107074a4edcfb5480947bc7bfe38e9c28f3f483206ea13b91776ea551aabcde0e84cdfe86faeba6b7f8c2e9de7a1bdb9348a4eb19b48d1b4ddc2dfcab2f894855d4a5a70a5a",
    "outcome": "accept",
    "value": {
     "header": {
      "major_version": 1,
      "minor_version": 0,
      "kind": "host_response",
-     "length": 64
+     "length": 80
     },
     "request_ref": "7715b8060191ba66f1e12107074a4edcfb5480947bc7bfe38e9c28f3f483206e",
     "response_nonce": "a13b91776ea551aabcde0e84cdfe86fa",
-    "ciphertext": "eba6b7f8c2e9de7a1bdb9348a4eb19b4"
+    "ciphertext": "eba6b7f8c2e9de7a1bdb9348a4eb19b48d1b4ddc2dfcab2f894855d4a5a70a5a"
    },
    "section": "11.4",
    "requirements": [],
@@ -2917,10 +2917,10 @@
    "receiver_minor_version": 0,
    "bytes": "01001a00000228000503428f85160c140f3d9c79a55ec73398b9112ab6998298ba06b82ce6e1a264c1b3746836f794a5b40c3dacaa0983963e90d7578f510634d8e7a21479b51519fc9fc982ac8449a53234fafa97b476338089df1b7ecbe46c133008f575be469437cf111c9c5ce13d47b2fb9fdd8e0886f0b76ef1414e86ff64df878d6c4b37e0060001a95f18bc89e7150281178174b95fdd1e3358a9708b4f16583f0d9f967a2fb249353625c85d1f21c3cc2717b7751f2c6e983763b8581bfdb820e8fa49643b32cc0567450360bea929a0e0eeea5ebc46479245fef8c4ce41f613058c4f93b3d51bec251d1f241471ca291aa98fadbd705001e6d12d9d89d26a0fba663f094355a89b2e8eb5e691c28e5187b1664c6b78d56c4b9bc312f0b354eb56be5db174cef60000000168535f1eafea206a4cd3088cc52293c67dd74c6bff31c60c4ecb9e997130e7ff94cb9f5f3e67261fe993a7d66e2b5a49fa6dd6c62a14a7afbdd8b0cef9c20512c66b804c6b205ebc96efe1444f5d92d2a118127bda3d3507993b6ad93371b19fa0fc918af03783645d5c6237d6ca78842726de5bb0377d692121073507ec490e189533a389c461abfcaf03f386c76e09bb9ea26f21aeecffe1a53a91ca5e19979c013ef7de241bc9e529b930df45001632668deacbace82ebd86a6be2ee4165b4ed9b45385e53d1a142825039c946f4db6024a4e1c1f02aaae0fd34d1d6adddf6a1f56cf3bc52d8d4d6ca1e1b0e63105a1492883c841f7f624e0936e2e9c673d",
    "outcome": "discard",
-   "check": "CPB_CHECK_UNKNOWN_KIND",
+   "check": null,
    "section": "4.2",
    "requirements": [],
-   "description": "a ShortCodeHostAnnouncement as suite 0x0005 writes it, which suite 0x0006 does not define: a group member or a host names CPB_CHECK_UNKNOWN_KIND; a device without a group names no check that is asserted"
+   "description": "a ShortCodeHostAnnouncement as suite 0x0005 writes it, which suite 0x0006 does not define: a group member or a host names CPB_CHECK_UNKNOWN_KIND or CPB_CHECK_CIPHER_SUITE for the suite it carries, which of the two is not asserted; a device without a group names no check that is asserted"
   },
   {
    "id": "ShortCodeHostAnnouncement/not-defined-in-suite-and-length",

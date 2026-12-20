@@ -16,7 +16,7 @@ use super::list::{Element, LengthWidth, List};
 use super::numbers::{MAX_OWN_LINE_ELEMENTS, MAX_OWNER_KEY_UPDATE_ELEMENTS};
 use super::reader::Reader;
 use super::suite::CipherSuite;
-use super::writer::{Sink, put_fixed, put_u16, put_u32};
+use super::writer::{Sink, put_fixed, put_state_number, put_u16, put_u32};
 
 const ANNOUNCEMENT: Place = Place::new("SessionAnnouncement", "header", "7.1");
 const ANNOUNCEMENT_EPOCH: Place = Place::new("SessionAnnouncement", "epoch", "7.1");
@@ -525,7 +525,7 @@ impl<'a> Element<'a> for AnnouncementWithLine<'a> {
         let mut fields = frame.fields();
         let message = Self {
             minor_version: frame.minor_version,
-            group_state_number: fields.u32(WITH_LINE_NUMBER)?,
+            group_state_number: fields.state_number(WITH_LINE_NUMBER)?,
             line: ProvenLine::read(&mut fields, suite)?,
             announcement: Announcement::read(&mut fields, suite)?,
             tail: read_tail(&mut fields, frame.minor_version)?,
@@ -547,7 +547,7 @@ impl<'a> Element<'a> for AnnouncementWithLine<'a> {
             None,
             Extent::Whole,
             &|sink| {
-                put_u32(sink, self.group_state_number, WITH_LINE_NUMBER)?;
+                put_state_number(sink, self.group_state_number, WITH_LINE_NUMBER)?;
                 self.line.write(suite, sink)?;
                 self.announcement.write(suite, sink)
             },

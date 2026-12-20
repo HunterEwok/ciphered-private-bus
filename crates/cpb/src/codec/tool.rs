@@ -27,10 +27,15 @@ const OWNER_REQUEST_SESSION: Place = Place::new("OwnerRequest", "recipient_sessi
 const OWNER_REQUEST_ENC: Place = Place::new("OwnerRequest", "enc", "11.3");
 const OWNER_REQUEST_CIPHERTEXT: Place = Place::new("OwnerRequest", "ciphertext", "11.3");
 
-/// The fewest bytes of a ciphertext: its tag, without which it cannot be opened (format 11.3,
-/// 11.4). A content too short for its own fields is found when it is read after opening.
+/// The length field of the list of messages that opens `OwnerRequestContent` and
+/// `HostResponseContent` (format 11.3, 11.4).
+const CONTENT_LIST_LENGTH: usize = 4;
+
+/// The fewest bytes of a ciphertext: the tag and a content that holds at least the length of its
+/// list (format 11.3, 11.4, 13.4); a shorter one is discarded before it is opened. A content too
+/// short for the rest of its fields is found when it is read after opening.
 fn shortest_ciphertext(suite: CipherSuite) -> usize {
-    suite.lengths().aead_tag
+    suite.lengths().aead_tag.saturating_add(CONTENT_LIST_LENGTH)
 }
 
 /// `OwnerRequest` (format 11.3): a request of the tool, sealed to a session of the recipient.

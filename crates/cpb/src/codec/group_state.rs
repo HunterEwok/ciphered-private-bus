@@ -15,7 +15,7 @@ use super::list::{Element, LengthWidth, List};
 use super::numbers::{CLOSURE_STATE_NUMBER, MAX_MEMBER_LIST_ELEMENTS, MIN_SESSION_LIFETIME};
 use super::reader::Reader;
 use super::suite::CipherSuite;
-use super::writer::{Sink, put_fixed, put_u16, put_u32};
+use super::writer::{Sink, put_fixed, put_state_number, put_u16, put_u32};
 
 const GROUP_STATE: Place = Place::new("GroupState", "header", "6.1");
 const GROUP_STATE_NUMBER: Place = Place::new("GroupState", "group_state_number", "6.1");
@@ -559,7 +559,7 @@ impl GroupStateCertificate<'_> {
             &|sink| {
                 write_suite(sink, suite)?;
                 self.group.write(suite, sink)?;
-                put_u32(sink, self.group_state_number, CERTIFICATE_NUMBER)?;
+                put_state_number(sink, self.group_state_number, CERTIFICATE_NUMBER)?;
                 put_u16(sink, self.host, CERTIFICATE_HOST)?;
                 put_u32(sink, self.host_number, CERTIFICATE_HOST_NUMBER)?;
                 encode_line_set_of(sink, || bitmap_indexes(suspended), line_count)?;
@@ -586,7 +586,7 @@ impl GroupStateCertificate<'_> {
             &|sink| {
                 write_suite(sink, suite)?;
                 self.group.write(suite, sink)?;
-                put_u32(sink, self.group_state_number, CERTIFICATE_NUMBER)?;
+                put_state_number(sink, self.group_state_number, CERTIFICATE_NUMBER)?;
                 put_u16(sink, self.host, CERTIFICATE_HOST)?;
                 put_u32(sink, self.host_number, CERTIFICATE_HOST_NUMBER)?;
                 self.suspended.write(sink)?;
@@ -605,7 +605,7 @@ impl<'a> Element<'a> for GroupStateCertificate<'a> {
             minor_version: frame.minor_version,
             cipher_suite: read_suite(&mut fields, suite)?,
             group: Group::read(&mut fields, suite)?,
-            group_state_number: fields.u32(CERTIFICATE_NUMBER)?,
+            group_state_number: fields.state_number(CERTIFICATE_NUMBER)?,
             host: fields.u16(CERTIFICATE_HOST)?,
             host_number: fields.u32(CERTIFICATE_HOST_NUMBER)?,
             suspended: LineSet::read(&mut fields)?,

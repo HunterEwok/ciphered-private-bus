@@ -2,7 +2,7 @@
 // Copyright (C) 2026 HunterEwok
 
 //! The provider of suite 0x0005 against the examples of its primary sources, in
-//! `crates/cpb/testdata/vectors-d6ce969/sources/`: GOST R 34.11-2012 (`rfc6986.json`), Kuznyechik
+//! `crates/cpb/testdata/vectors-a79b218/sources/`: GOST R 34.11-2012 (`rfc6986.json`), Kuznyechik
 //! (`rfc7801.json`), HMAC, `KDF_GOSTR3411_2012_256` and the parameter sets of the curves
 //! (`rfc7836.json`), MGM (`rfc9058.json`), the signature of GOST R 34.10-2012 (`rfc7091.json`), and
 //! TLSTREE, the records, the key schedule, ECDHE and a signature of the TLS 1.3 GOST suite
@@ -88,11 +88,11 @@ fn cases(text: &str) -> Vec<Value> {
 }
 
 fn rfc7836() -> Vec<Value> {
-    cases(include_str!("../../testdata/vectors-d6ce969/sources/rfc7836.json"))
+    cases(include_str!("../../testdata/vectors-a79b218/sources/rfc7836.json"))
 }
 
 fn rfc9367() -> Vec<Value> {
-    cases(include_str!("../../testdata/vectors-d6ce969/sources/rfc9367.json"))
+    cases(include_str!("../../testdata/vectors-a79b218/sources/rfc9367.json"))
 }
 
 fn of_kind<'c>(cases: &'c [Value], kind: &str) -> Vec<&'c Value> {
@@ -149,7 +149,7 @@ fn values(numbers: &[String; CURVE_NUMBERS], cofactor_doublings: u32) -> CurveVa
 #[test]
 fn hashes_of_rfc_6986() {
     let crypto = crypto();
-    for case in cases(include_str!("../../testdata/vectors-d6ce969/sources/rfc6986.json")) {
+    for case in cases(include_str!("../../testdata/vectors-a79b218/sources/rfc6986.json")) {
         let message = reversed(&case["message"]);
         let expected = reversed(&case["digest"]);
         match case["bits"].as_u64().unwrap() {
@@ -173,7 +173,7 @@ fn hashes_of_rfc_6986() {
 /// The example of Kuznyechik in RFC 7801, Section 5.5.
 #[test]
 fn kuznyechik_of_rfc_7801() {
-    for case in cases(include_str!("../../testdata/vectors-d6ce969/sources/rfc7801.json")) {
+    for case in cases(include_str!("../../testdata/vectors-a79b218/sources/rfc7801.json")) {
         let cipher = Kuznyechik::new_from_slice(&hex_value(&case["key"])).unwrap();
         let mut block = Array::try_from(hex_value(&case["plaintext"]).as_slice()).unwrap();
         cipher.encrypt_block(&mut block);
@@ -185,7 +185,7 @@ fn kuznyechik_of_rfc_7801() {
 #[test]
 fn mgm_of_rfc_9058() {
     let crypto = crypto();
-    for case in cases(include_str!("../../testdata/vectors-d6ce969/sources/rfc9058.json")) {
+    for case in cases(include_str!("../../testdata/vectors-a79b218/sources/rfc9058.json")) {
         let (key, nonce, aad) =
             (hex_value(&case["key"]), hex_value(&case["nonce"]), hex_value(&case["associated_data"]));
         let plaintext = hex_value(&case["plaintext"]);
@@ -257,7 +257,7 @@ fn curves_are_those_of_rfc_7836() {
 /// and `k`, and its verification.
 #[test]
 fn signature_of_rfc_7091() {
-    for case in cases(include_str!("../../testdata/vectors-d6ce969/sources/rfc7091.json")) {
+    for case in cases(include_str!("../../testdata/vectors-a79b218/sources/rfc7091.json")) {
         let numbers = ["p", "a", "b", "q", "x_p", "y_p"].map(|field| number_text(&case[field], DIGITS_256));
         assert_eq!(case["m"], case["q"], "a curve of cofactor 1");
         let curve = Curve::<LIMBS_256>::new(&values(&numbers, COFACTOR_ONE_DOUBLINGS));

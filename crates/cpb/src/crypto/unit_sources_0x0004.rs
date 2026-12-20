@@ -3,7 +3,7 @@
 
 //! The provider of suite 0x0004 against the vectors of its primary sources: Appendix A.3 of the
 //! HPKE-PQ draft for ML-KEM-1024 in HPKE with HKDF-SHA384 and AES-256-GCM
-//! (`crates/cpb/testdata/vectors-d6ce969/sources/hpke_pq.json`), and, built with the cfg
+//! (`crates/cpb/testdata/vectors-a79b218/sources/hpke_pq.json`), and, built with the cfg
 //! `cpb_published_vectors`, ACVP of NIST and Project Wycheproof for ML-DSA-87 and Project
 //! Wycheproof for ML-KEM-1024, AES-256-GCM, HMAC-SHA384 and HKDF-SHA384
 //! (`crates/cpb/testdata/sources.txt`).
@@ -63,7 +63,7 @@ fn both_signers_are_mldsa_87_and_hedged() {
 /// key schedule, every encryption in order and every export.
 #[test]
 fn hpke_of_the_pq_draft() {
-    let file = source(include_str!("../../testdata/vectors-d6ce969/sources/hpke_pq.json"));
+    let file = source(include_str!("../../testdata/vectors-a79b218/sources/hpke_pq.json"));
     let cases: Vec<_> = file["cases"]
         .as_array()
         .unwrap()

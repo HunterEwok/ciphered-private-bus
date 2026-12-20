@@ -6,7 +6,7 @@
 //! 6, 8, 9, 11, 13.1).
 
 use super::frame::{Extent, write_message};
-use super::unit_samples::{Samples, VecSink, add, encode, keep, list_of, mul};
+use super::unit_samples::{FOUR_BYTE_LENGTH, Samples, VecSink, add, encode, keep, list_of, mul};
 use super::writer::put_u32;
 use super::*;
 
@@ -650,21 +650,21 @@ fn sealed_bytes_hold_more_than_the_tag() {
 /// The ciphertext of an owner request and of a host response holds at least the tag (format
 /// 11.3, 11.4); a content too short for its fields is found after opening.
 #[test]
-fn tool_ciphertexts_hold_at_least_the_tag() {
+fn tool_ciphertexts_hold_at_least_the_tag_and_the_length_of_the_list() {
     for suite in REGISTERED_SUITES {
         let samples = Samples::new(suite);
-        let tag = suite.lengths().aead_tag;
+        let shortest = add(suite.lengths().aead_tag, FOUR_BYTE_LENGTH);
         let mut request = samples.owner_request(0);
-        request.ciphertext = Samples::bytes(tag);
+        request.ciphertext = Samples::bytes(shortest);
         let bytes = encode(suite, &request);
         assert_eq!(AnyMessage::decode(&bytes, suite), Ok(AnyMessage::OwnerRequest(request)));
-        request.ciphertext = Samples::bytes(tag - 1);
+        request.ciphertext = Samples::bytes(shortest - 1);
         assert!(AnyMessage::encode(&AnyMessage::OwnerRequest(request), suite, &mut VecSink::default()).is_err());
         let mut response = samples.host_response(0);
-        response.ciphertext = Samples::bytes(tag);
+        response.ciphertext = Samples::bytes(shortest);
         let bytes = encode(suite, &response);
         assert_eq!(AnyMessage::decode(&bytes, suite), Ok(AnyMessage::HostResponse(response)));
-        response.ciphertext = Samples::bytes(tag - 1);
+        response.ciphertext = Samples::bytes(shortest - 1);
         assert!(AnyMessage::encode(&AnyMessage::HostResponse(response), suite, &mut VecSink::default()).is_err());
     }
 }
@@ -1260,4 +1260,57 @@ fn a_kind_the_suite_does_not_define_is_named_before_its_cipher_suite_and_length(
         }
     }
     assert!(refused > 0, "some suite defines no short code message");
+}
+
+#[test]
+fn no_message_that_names_a_group_state_carries_the_number_of_closure() {
+    const LAST_STATE_NUMBER: u32 = CLOSURE_STATE_NUMBER - 1;
+    let last = LAST_STATE_NUMBER.to_be_bytes();
+    let closure = CLOSURE_STATE_NUMBER.to_be_bytes();
+    for suite in REGISTERED_SUITES {
+        let samples = Samples::new(suite);
+        let setup = |group_state_number| {
+            PacketContent::Setup(SetupPacketContent {
+                group_state_number,
+                transfer_number: 1,
+                max_transfer_length: 1,
+                application_protocol: 1,
+            })
+        };
+        let data = |group_state_number| {
+            PacketContent::Data(DataPacketContent {
+                group_state_number,
+                transfer_number: 1,
+                packet_number: 1,
+                end_of_transfer: true,
+                payload: Samples::bytes(1),
+            })
+        };
+        let state_request =
+            |group_state_number| PacketContent::StateRequest(StateRequestPacketContent { group_state_number });
+        let line = |group_state_number| {
+            PacketContent::Line(LinePacketContent { group_state_number, named_line: samples.receivers_line() })
+        };
+        let contents: [&dyn Fn(u32) -> PacketContent<'static>; 4] = [&setup, &data, &state_request, &line];
+        for content in contents {
+            let bytes = content_bytes(suite, &content(LAST_STATE_NUMBER));
+            assert_content_refused(&patch(&bytes, &last, &closure), suite, Check::Malformed, "group_state_number");
+            assert!(content(CLOSURE_STATE_NUMBER).encode(suite, &mut Counter::new()).is_err());
+        }
+        let certificate = |group_state_number| {
+            AnyMessage::GroupStateCertificate(GroupStateCertificate { group_state_number, ..samples.certificate() })
+        };
+        let announcement = |group_state_number| {
+            AnyMessage::AnnouncementWithLine(AnnouncementWithLine {
+                group_state_number,
+                ..samples.announcement_with_line(0)
+            })
+        };
+        let messages: [&dyn Fn(u32) -> AnyMessage<'static>; 2] = [&certificate, &announcement];
+        for message in messages {
+            let bytes = message_bytes(suite, &message(LAST_STATE_NUMBER));
+            assert_refused(&patch(&bytes, &last, &closure), suite, Check::Malformed, "group_state_number");
+            assert!(encode_any(suite, &message(CLOSURE_STATE_NUMBER)).is_err());
+        }
+    }
 }

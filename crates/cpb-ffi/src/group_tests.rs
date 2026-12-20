@@ -499,6 +499,11 @@ fn suspend_and_lift_the_first_member(devices: &[Device]) {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "four cores sign and check P-256 signatures, about an hour under Miri; the same group runs \
+              under ASan and UBSan in crates/cpb-ffi/c/link_check.c"
+)]
 fn a_group_lives_through_the_exported_functions() {
     let devices = group();
     cancel_the_signature_request(&devices);

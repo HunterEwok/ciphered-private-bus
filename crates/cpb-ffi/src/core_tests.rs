@@ -1130,3 +1130,54 @@ fn a_reference_an_address_and_a_record_are_read_only_up_to_their_length() {
     assert_eq!(unsafe { cpb_core_wipe(handle) }, Status::Ok.value());
     drop(memory);
 }
+
+#[test]
+fn no_length_or_size_passes_the_largest_object_of_the_platform() {
+    use cpb::device::config::{ByteAreas, MAX_OBJECT_SIZE, MemoryPlan};
+    let plan = |bytes| MemoryPlan {
+        store_slots: 0,
+        event_slots: 0,
+        log_slots: 0,
+        peer_slots: 0,
+        address_slots: 0,
+        copied_slots: 0,
+        transfer_slots: 0,
+        queue_slots: 0,
+        areas: ByteAreas { evidence: bytes, ..ByteAreas::default() },
+    };
+    assert_eq!(plan(MAX_OBJECT_SIZE).layout(0).map(|layout| layout.size), Ok(MAX_OBJECT_SIZE));
+    let past = MAX_OBJECT_SIZE.checked_add(1).unwrap();
+    assert_eq!(plan(past).layout(0).err().map(|failure| failure.status), Some(Status::InvalidArgument));
+
+    let suites = suite_values();
+    let config = config(&suites, KeyLocation::External);
+    let size = memory_size(&config).unwrap();
+    let mut memory = Memory::new(size);
+    let mut handle = null_mut();
+    for claimed in [past, usize::MAX] {
+        // SAFETY: the memory has `size` bytes; a larger size claimed is refused before it is used.
+        let status = unsafe { cpb_core_init(&raw mut handle, memory.start(), claimed, &raw const config) };
+        assert_eq!(status, Status::InvalidArgument.value());
+    }
+    drop(memory);
+
+    let (memory, handle) = make_core(&config);
+    let entropy = [0_u8; 1];
+    // SAFETY: a live core; the length claimed is past any object and refused before it is used.
+    assert_eq!(unsafe { cpb_core_add_entropy(handle, entropy.as_ptr(), usize::MAX) }, Status::InvalidArgument.value());
+    // SAFETY: a live core; the store names no record.
+    let status = unsafe { cpb_core_confirm_store(handle, NO_SUCH_STORE, Status::Ok.value(), 0) };
+    assert_eq!(status, Status::InvalidArgument.value());
+    let record = last_error(handle);
+    let mut text = [c_char::default(); DESCRIPTION_CAPACITY];
+    let mut length = 0;
+    // SAFETY: a record the library filled; the capacity claimed is past the buffer, of which the
+    // library writes only the bytes of the description.
+    let status = unsafe { cpb_describe_log_record(&raw const record, text.as_mut_ptr(), usize::MAX, &raw mut length) };
+    assert_eq!(status, Status::Ok.value());
+    // SAFETY: the library wrote a NUL-terminated text into the buffer.
+    assert_eq!(unsafe { CStr::from_ptr(text.as_ptr()) }.to_str().unwrap(), describe(&record));
+    // SAFETY: a live core.
+    assert_eq!(unsafe { cpb_core_wipe(handle) }, Status::Ok.value());
+    drop(memory);
+}

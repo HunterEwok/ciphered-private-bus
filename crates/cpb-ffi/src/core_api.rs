@@ -22,7 +22,7 @@ use core::ffi::{CStr, c_char, c_void};
 use core::mem::MaybeUninit;
 
 use cpb::codec::CipherSuite;
-use cpb::device::config::{Config, Limits, MAX_CONFIGURED_SUITES};
+use cpb::device::config::{Config, Limits, MAX_CONFIGURED_SUITES, MAX_OBJECT_SIZE};
 use cpb::device::events::Event;
 use cpb::device::failure::{Failure, SECTION_ARGUMENTS, SECTION_STRUCTURE_SIZES};
 use cpb::device::log::{KeyReference, LogRecord, MAX_HASH_LENGTH};
@@ -461,6 +461,10 @@ pub(crate) unsafe fn given_bytes<'a>(bytes: *const u8, length: usize) -> Result<
     if bytes.is_null() {
         return if length == 0 { Ok(&[]) } else { Err(Status::InvalidArgument) };
     }
+    // No object spans more bytes, so such a length is no argument.
+    if length > MAX_OBJECT_SIZE {
+        return Err(Status::InvalidArgument);
+    }
     // SAFETY: the caller keeps the contract above; a `u8` has no alignment to check.
     Ok(unsafe { core::slice::from_raw_parts(bytes, length) })
 }
@@ -507,6 +511,10 @@ unsafe fn read_config(config: *const CoreConfig) -> Result<Config, Failure> {
     let given = unsafe { config.read() };
     let count = usize::try_from(given.cipher_suite_count).map_err(|_| invalid(here!()))?;
     if given.cipher_suites.is_null() && count != 0 || !given.cipher_suites.is_aligned() {
+        return Err(invalid(here!()));
+    }
+    // No object spans more bytes than the values would.
+    if count.checked_mul(size_of::<u32>()).is_none_or(|bytes| bytes > MAX_OBJECT_SIZE) {
         return Err(invalid(here!()));
     }
     let values: &[u32] = if count == 0 {
@@ -625,6 +633,10 @@ pub unsafe extern "C" fn cpb_core_init(
     };
     if memory_size < layout.size {
         return Status::MemoryTooSmall.value();
+    }
+    // The wipe erases the whole memory as one object, which spans no more bytes.
+    if memory_size > MAX_OBJECT_SIZE {
+        return Status::InvalidArgument.value();
     }
     // SAFETY: the memory is aligned to `MEMORY_ALIGNMENT`, which every entry's alignment divides,
     // and each table's offset is a multiple of its entry's alignment; the layout ends within
@@ -1362,8 +1374,10 @@ unsafe fn describe(
         unsafe { length.write(needed) };
         return Err(Status::BufferTooSmall);
     }
-    // SAFETY: `text` is not null (capacity is at least 1) and points to `capacity` bytes.
-    let buffer = unsafe { core::slice::from_raw_parts_mut(text.cast::<u8>(), capacity) };
+    // Only the bytes written, not the whole capacity, which may be any number.
+    // SAFETY: `text` is not null (capacity is at least 1) and points to `capacity` bytes, of
+    // which these are the first.
+    let buffer = unsafe { core::slice::from_raw_parts_mut(text.cast::<u8>(), needed) };
     let (body, rest) = buffer.split_at_mut(counted.0);
     let mut writer = cpb::device::log::TextBuffer::new(body);
     described.describe(&mut writer).map_err(|_| Status::Internal)?;

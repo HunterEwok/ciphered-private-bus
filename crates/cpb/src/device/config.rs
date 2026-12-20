@@ -80,6 +80,9 @@ pub const MIN_MESSAGE_PART: u32 = 1;
 
 /// The most cipher suites a configuration names: each registered suite once.
 pub const MAX_CONFIGURED_SUITES: usize = REGISTERED_SUITES.len();
+/// The most bytes one object may span on this platform, `isize::MAX`: no offset or slice in Rust
+/// goes past it.
+pub const MAX_OBJECT_SIZE: usize = isize::MAX.unsigned_abs();
 
 /// The configuration a core is made with (`cpb_core_config`), checked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -450,13 +453,18 @@ impl MemoryPlan {
     ///
     /// # Errors
     ///
-    /// `CPB_STATUS_INVALID_ARGUMENT` if the memory does not fit the addresses of this platform.
+    /// `CPB_STATUS_INVALID_ARGUMENT` if the memory does not fit the addresses of this platform: past
+    /// [`MAX_OBJECT_SIZE`].
     pub fn layout(&self, header: usize) -> Result<Layout, Failure> {
         let too_large = || Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!());
         let mut end = header;
         let mut place = |count: usize, size: usize, align: usize| -> Result<Placement, Failure> {
             let offset = end.checked_next_multiple_of(align).ok_or_else(too_large)?;
-            end = count.checked_mul(size).and_then(|bytes| offset.checked_add(bytes)).ok_or_else(too_large)?;
+            end = count
+                .checked_mul(size)
+                .and_then(|bytes| offset.checked_add(bytes))
+                .filter(|end| *end <= MAX_OBJECT_SIZE)
+                .ok_or_else(too_large)?;
             Ok(Placement { offset, count })
         };
         let store = place(self.store_slots, size_of::<StoreSlot>(), align_of::<StoreSlot>())?;

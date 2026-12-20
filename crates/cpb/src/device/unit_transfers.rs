@@ -907,6 +907,84 @@ fn a_last_packet_the_key_cannot_seal_ends_its_transfer_with_the_session() {
     assert!(events.contains(&Event::TransferEnded { transfer: outgoing, reason: EndReason::SessionEnded }));
 }
 
+/// The own line packets owed in a test of a spent key.
+const ONE_LINE_OWED: u8 = 1;
+
+/// What waits to be sent in a test of a spent key.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Waiting {
+    /// The state request to the host.
+    StateRequest,
+    /// The own line packet to the second member.
+    LinePacket,
+    /// The setup packet of a transfer to the second member.
+    Setup,
+    /// A data packet to the host.
+    Data,
+}
+
+#[test]
+fn a_spent_key_without_room_for_the_record_of_a_new_session_leaves_what_waits() {
+    for waiting in [Waiting::StateRequest, Waiting::LinePacket, Waiting::Setup, Waiting::Data] {
+        let mut memories = memories(&transfer_config(), DEVICES);
+        let (mut nodes, _) = ready(&mut memories);
+        let second = nodes[SECOND].device();
+        let to_host = open(&mut nodes, FIRST, HOST).unwrap();
+        assert_eq!(settle(&mut nodes), []);
+        let mut to_second = None;
+        match waiting {
+            Waiting::StateRequest => nodes[FIRST].core.state_request_owed = true,
+            Waiting::LinePacket => {
+                let slot = slot_of(&nodes[FIRST].core, &second);
+                nodes[FIRST].core.peer_table[slot].peer.as_mut().unwrap().lines_owed = ONE_LINE_OWED;
+            }
+            Waiting::Setup => to_second = Some(open(&mut nodes, FIRST, SECOND).unwrap()),
+            Waiting::Data => send(&mut nodes, (FIRST, HOST, to_host), FIRST_PACKET, false, PAYLOAD).unwrap(),
+        }
+        spend_key(&mut nodes, FIRST, SECOND);
+        spend_key(&mut nodes, FIRST, HOST);
+        let boot_count = nodes[FIRST].core.state().boot_count;
+        fill_records(&mut nodes[FIRST].core);
+        let core = &mut nodes[FIRST].core;
+        assert_eq!(core.poll_transmit().map(|part| part.is_some()), Err(Status::Capacity));
+        // The session stays, and what waits waits as it was.
+        assert_eq!(core.state().boot_count, boot_count);
+        match waiting {
+            Waiting::StateRequest => assert!(core.state_request_owed),
+            Waiting::LinePacket => {
+                let slot = slot_of(core, &second);
+                assert_eq!(core.peer_table[slot].peer.as_ref().unwrap().lines_owed, ONE_LINE_OWED);
+            }
+            Waiting::Setup => {
+                let waits = core.transfer_table.iter().filter_map(|entry| entry.transfer.as_ref()).any(|transfer| {
+                    Some(transfer.id.transfer_number) == to_second
+                        && matches!(transfer.side, super::transfers::Side::Outgoing { setup_sent: false, .. })
+                });
+                assert!(waits, "the setup packet stays owed");
+            }
+            Waiting::Data => {
+                let queued = core.areas.queued_payloads.windows(PAYLOAD.len()).any(|bytes| bytes == PAYLOAD);
+                assert!(queued, "the data packet stays queued");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_device_whose_spent_key_ends_its_last_session_stops_and_has_nothing_to_send() {
+    let mut memories = memories(&transfer_config(), DEVICES);
+    let (mut nodes, _) = ready(&mut memories);
+    let number = open(&mut nodes, FIRST, HOST).unwrap();
+    assert_eq!(settle(&mut nodes), []);
+    send(&mut nodes, (FIRST, HOST, number), FIRST_PACKET, false, PAYLOAD).unwrap();
+    spend_key(&mut nodes, FIRST, HOST);
+    // Its session is the one under the largest boot count.
+    nodes[FIRST].core.boot_count = u32::MAX;
+    let core = &mut nodes[FIRST].core;
+    assert_eq!(core.poll_transmit().map(|part| part.is_some()), Ok(false));
+    assert_eq!(core.state().role, super::names::Role::Stopped);
+}
+
 #[test]
 fn the_queued_packets_of_an_ended_transfer_are_not_sent() {
     let mut memories = memories(&transfer_config(), DEVICES);

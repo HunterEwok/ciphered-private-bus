@@ -501,9 +501,6 @@ impl Core<'_> {
         let address = self.latest_address(slot);
         let peer =
             self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()).ok_or_else(|| internal(here!()))?;
-        peer.certificate_owed = false;
-        // The evidence about the keys it revokes follows (format 9.14).
-        peer.evidence_from = Some(0);
         let device = peer.device;
         let keys = peer.pipe.keys.as_mut().ok_or_else(|| internal(here!()))?;
         let record = self.areas.issued_certificate.get(..issued.record_length).ok_or_else(|| internal(here!()))?;
@@ -514,6 +511,13 @@ impl Core<'_> {
         let content = PacketContent::Certificate(CertificatePacketContent { group_state_certificate: certificate });
         let sealed = super::packets::seal_into(crypto, suite, keys, &content, self.areas.message_out)
             .map_err(|_| internal(here!()))?;
+        if sealed.is_some()
+            && let Some(peer) = self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut())
+        {
+            peer.certificate_owed = false;
+            // The evidence about the keys it revokes follows (format 9.14).
+            peer.evidence_from = Some(0);
+        }
         self.sent_or_renewed(sealed, device, address, SECTION_CERTIFICATE_PACKET)
     }
 }

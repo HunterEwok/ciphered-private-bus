@@ -181,6 +181,21 @@ pub(super) fn fill_events(core: &mut Core<'_>) {
     }
 }
 
+/// Fills the table of records of `core` with records waiting to be written.
+pub(super) fn fill_records(core: &mut Core<'_>) {
+    while core.store.has_room(core.store_table, 1) {
+        core.store.queue(core.store_table, super::store::StoreContent::CertificateNumber).unwrap();
+    }
+}
+
+/// Spends the key `node` seals with for `other`: it seals no further packet.
+pub(super) fn spend_key(nodes: &mut [Node<'_>], node: usize, other: usize) {
+    let device = nodes[other].device();
+    let slot = slot_of(&nodes[node].core, &device);
+    nodes[node].core.peer_table[slot].peer.as_mut().unwrap().pipe.keys.as_mut().unwrap().sealed =
+        crate::limits::SealCounter::at(first_suite(), None, 0);
+}
+
 /// The check of the last error of `core`, which must be a discard.
 pub(super) fn discarded_by(core: &Core<'_>) -> Rule {
     let record = core.last_error().unwrap();

@@ -602,11 +602,14 @@ impl Core<'_> {
             && !held.is_host()
             && let Some(slot) = self.sending_slot(|peer| peer.link.is_host)
         {
-            self.state_request_owed = false;
             let content =
                 PacketContent::StateRequest(StateRequestPacketContent { group_state_number: held.group_state_number });
             let address = self.latest_address(slot);
             let (device, sealed) = self.seal_for(slot, |keys, out| seal_into(crypto, suite, keys, &content, out))?;
+            // Owed until it is sent: a key that seals no further packet leaves it to the next session.
+            if sealed.is_some() {
+                self.state_request_owed = false;
+            }
             return self.sent_or_renewed(sealed, device, address, SECTION_STATE_REQUEST);
         }
         if held.is_host()
@@ -633,8 +636,6 @@ impl Core<'_> {
         let address = self.latest_address(slot);
         let peer =
             self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()).ok_or_else(|| internal(here!()))?;
-        peer.lines_owed = peer.lines_owed.saturating_sub(1);
-        peer.lines_sent = peer.lines_sent.saturating_add(1);
         let device = peer.device;
         let keys = peer.pipe.keys.as_mut().ok_or_else(|| internal(here!()))?;
         // The line is read from its record while the packet is written into the area of messages
@@ -652,6 +653,12 @@ impl Core<'_> {
             named_line: NamedLine { line: line.line, name },
         });
         let sealed = seal_into(crypto, suite, keys, &content, self.areas.message_out).map_err(|_| internal(here!()))?;
+        if sealed.is_some()
+            && let Some(peer) = self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut())
+        {
+            peer.lines_owed = peer.lines_owed.saturating_sub(1);
+            peer.lines_sent = peer.lines_sent.saturating_add(1);
+        }
         self.sent_or_renewed(sealed, device, address, SECTION_LINE)
     }
 
@@ -682,10 +689,15 @@ impl Core<'_> {
         section: &'static core::ffi::CStr,
     ) -> Result<Option<(Destination, usize)>, Failure> {
         let Some(length) = length else {
-            // The new session ends the one whose key this is, once nothing can fail.
+            // The new session ends the one whose key this is, once nothing can fail; without room
+            // for its record nothing changes, and the packet waits. A device whose session was under
+            // the largest boot count stops instead, and a stopped core has nothing to send (format
+            // 13.2; `api.md` 3.3).
             self.step(SECTION_SEQUENCE, here!());
-            self.begin_session()?;
-            return Ok(None);
+            match self.begin_session() {
+                Err(failure) if failure.status != Status::Stopped => return Err(failure),
+                _ => return Ok(None),
+            }
         };
         self.step(section, here!());
         Ok(Some((Destination::Device { device, address }, length)))

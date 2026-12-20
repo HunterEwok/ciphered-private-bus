@@ -720,7 +720,6 @@ impl Core<'_> {
                 peer.evidence_from = None;
                 continue;
             };
-            peer.evidence_from = slot.checked_add(1);
             let device = peer.device;
             let address = self.latest_address(peer_slot);
             let peer = self.peer_table.get_mut(peer_slot).and_then(|entry| entry.peer.as_mut());
@@ -736,6 +735,11 @@ impl Core<'_> {
             let content = PacketContent::Evidence(EvidencePacketContent { evidence });
             let sealed = super::packets::seal_into(crypto, suite, keys, &content, self.areas.message_out)
                 .map_err(|_| internal(here!()))?;
+            if sealed.is_some()
+                && let Some(peer) = self.peer_table.get_mut(peer_slot).and_then(|entry| entry.peer.as_mut())
+            {
+                peer.evidence_from = slot.checked_add(1);
+            }
             return self.sent_or_renewed(sealed, device, address, c"format 9.14");
         }
         Ok(None)

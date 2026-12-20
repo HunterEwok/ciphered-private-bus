@@ -792,9 +792,6 @@ impl Core<'_> {
                 .get_mut(slot)
                 .and_then(|entry| entry.transfer.as_mut())
                 .ok_or_else(|| internal(here!()))?;
-            if let Side::Outgoing { setup_sent, .. } = &mut transfer.side {
-                *setup_sent = true;
-            }
             let content = PacketContent::Setup(SetupPacketContent {
                 group_state_number: held.group_state_number,
                 transfer_number: transfer.id.transfer_number,
@@ -804,6 +801,16 @@ impl Core<'_> {
             let address = self.latest_address(peer_slot);
             let (device, sealed) =
                 self.seal_for(peer_slot, |keys, out| seal_into(crypto, suite, keys, &content, out))?;
+            // Sent once sealed: a key that seals no further packet leaves it waiting.
+            if sealed.is_some()
+                && let Some(Side::Outgoing { setup_sent, .. }) = self
+                    .transfer_table
+                    .get_mut(slot)
+                    .and_then(|entry| entry.transfer.as_mut())
+                    .map(|transfer| &mut transfer.side)
+            {
+                *setup_sent = true;
+            }
             return self.sent_or_renewed(sealed, device, address, SECTION_TRANSFERS);
         }
         let Some((index, peer_slot)) = self.next_queued() else { return Ok(None) };
@@ -834,13 +841,16 @@ impl Core<'_> {
         let device = peer.device;
         let keys = peer.pipe.keys.as_mut().ok_or_else(|| internal(here!()))?;
         let sealed = seal_into(crypto, suite, keys, &content, self.areas.message_out).map_err(|_| internal(here!()))?;
-        self.areas.queued_payloads.get_mut(range).ok_or_else(|| internal(here!()))?.fill(0);
-        if let Some(entry) = self.queue_table.get_mut(index) {
-            entry.entry = None;
-        }
-        // The packet marked last is sent: the transfer ends for the sender (`api.md` 6.1).
-        if queued.end_of_transfer && sealed.is_some() {
-            self.free_transfer(queued.transfer_slot);
+        // Sent once sealed: a key that seals no further packet leaves it queued.
+        if sealed.is_some() {
+            self.areas.queued_payloads.get_mut(range).ok_or_else(|| internal(here!()))?.fill(0);
+            if let Some(entry) = self.queue_table.get_mut(index) {
+                entry.entry = None;
+            }
+            // The packet marked last is sent: the transfer ends for the sender (`api.md` 6.1).
+            if queued.end_of_transfer {
+                self.free_transfer(queued.transfer_slot);
+            }
         }
         self.sent_or_renewed(sealed, device, address, SECTION_TRANSFERS)
     }

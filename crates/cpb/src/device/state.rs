@@ -439,9 +439,7 @@ impl Core<'_> {
         let address = self.latest_address(slot);
         let peer =
             self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()).ok_or_else(|| internal(here!()))?;
-        let group_state_number = peer.update_owed.take().ok_or_else(|| internal(here!()))?;
-        // The evidence about the keys its certificate revokes follows (format 9.14).
-        peer.evidence_from = Some(0);
+        let group_state_number = peer.update_owed.ok_or_else(|| internal(here!()))?;
         let device = peer.device;
         let keys = peer.pipe.keys.as_mut().ok_or_else(|| internal(here!()))?;
         // The group state, its lines and the certificate are read from their areas while the
@@ -492,6 +490,13 @@ impl Core<'_> {
             self.areas.message_out,
         )
         .map_err(|_| internal(here!()))?;
+        if sealed.is_some()
+            && let Some(peer) = self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut())
+        {
+            peer.update_owed = None;
+            // The evidence about the keys its certificate revokes follows (format 9.14).
+            peer.evidence_from = Some(0);
+        }
         self.sent_or_renewed(sealed, device, address, SECTION_UPDATE)
     }
 

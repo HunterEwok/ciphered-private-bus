@@ -548,8 +548,12 @@ fn records_of_copied_keys_given_back_are_kept_and_a_stale_evidence_is_deleted() 
         [vec![other_suite.clone()], vec![other_suite.clone(), reference.clone()], vec![reference, other_suite]]
     {
         let mut memory = Memory::new(&copied_config(), PIPE_FILL_BYTE);
-        let (_, refused) = restarted_with(&mut memory, &group, &records);
+        let (mut node, refused) = restarted_with(&mut memory, &group, &records);
         assert_eq!(refused.unwrap_err(), Status::InvalidRecord);
+        // The core goes no further.
+        assert_eq!(node.core.start_session(START), Err(Status::WrongState));
+        let (kind, index, bytes) = &records[0];
+        assert_eq!(load_at(&mut node.core, *kind, *index, bytes, SESSION_LOAD_PART), Err(Status::WrongState));
     }
 }
 

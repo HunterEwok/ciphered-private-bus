@@ -1314,7 +1314,10 @@ impl<'m> Core<'m> {
     /// - `CPB_STATUS_STOPPED` once the core has stopped, also when this call stops it because the
     ///   boot count has reached its largest value (format 13.2).
     /// - `CPB_STATUS_WRONG_STATE` without a device key, while a record is being given back, after
-    ///   a refused record, or after [`Self::wipe`].
+    ///   a refused record, or after [`Self::wipe`]; and for a device in a group while the record of
+    ///   its device key is not confirmed: what the session sends depends on it (`api.md` 5.2).
+    /// - `CPB_STATUS_INVALID_RECORD` for records given back that do not agree with each other; the
+    ///   core then goes no further (`api.md` 5.2).
     /// - `CPB_STATUS_NEEDS_ENTROPY` without a random seed and enough bytes of the application.
     /// - `CPB_STATUS_CAPACITY` if the table of records, or of events when it stops, is full.
     pub fn start_session(&mut self, now: u64) -> Result<(), Status> {
@@ -1353,11 +1356,23 @@ impl<'m> Core<'m> {
             }
             _ => self.group,
         };
+        // A device in a group sends what depends on its device key: not before its record is
+        // confirmed (`api.md` 5.2).
+        if group.is_some() && !key.stored {
+            return Err(Failure::new(Status::WrongState, SECTION_START, here!()));
+        }
         // Evidence that the own key is copied, stored before a restart, stops the device again
-        // (format 7.3, 9.8).
-        if self.phase == Phase::Loading && self.check_copied_records(group.map(|held| held.suite))? {
-            self.stop(StopReason::OwnKeyCopied)?;
-            return Err(Failure::new(Status::Stopped, SECTION_START, here!()));
+        // (format 7.3, 9.8); records of copies that do not agree with the group are refused, and
+        // the core goes no further.
+        if self.phase == Phase::Loading {
+            let copied = self.check_copied_records(group.map(|held| held.suite));
+            if copied.as_ref().is_err_and(|failure| failure.status != Status::Internal) {
+                self.phase = Phase::RecordRefused;
+            }
+            if copied? {
+                self.stop(StopReason::OwnKeyCopied)?;
+                return Err(Failure::new(Status::Stopped, SECTION_START, here!()));
+            }
         }
         let Some(boot_count) = self.boot_count.checked_add(1) else {
             // The session with the largest boot count has ended: the device stops (format 13.2).

@@ -297,6 +297,50 @@ fn a_host_with_fewer_lines_than_the_group_state_refuses_it() {
     }
 }
 
+#[test]
+fn a_host_holds_no_more_lines_than_it_hosts_in_a_suite_of_shorter_hashes() {
+    // Beside the suite of the group, a suite whose hashes are the longest of the build: the index of
+    // keys is sized for it and holds more lines of the shorter hashes than the core hosts.
+    let suite = first_suite();
+    let Some(longest) = built_suites().into_iter().max_by_key(|other| other.lengths().hash) else {
+        return;
+    };
+    if longest.lengths().hash <= suite.lengths().hash {
+        return;
+    }
+    let config = Config::new(&[suite, longest], test_limits(), KeyLocation::InLibrary, 0).unwrap();
+    let mut memory = Memory::new(&config, 0);
+    let (mut core, public) = super::unit_session_support::keyed_core(&mut memory, config);
+    let hosted = u8::try_from(TEST_HOSTED_MEMBERS).unwrap();
+    // The host and as many other lines as the core hosts: one line more than it holds.
+    let mut members = vec![public.clone()];
+    members.extend((1..=hosted).map(|byte| other_key(suite, byte)));
+    let records = TestGroup::new(suite, &members, HOST_INDEX).host_records();
+    let full = records.iter().find(|(kind, _)| *kind == RecordKind::FullGroupState).unwrap();
+    if full.1.len() > core.areas.full_group_state.len() {
+        return;
+    }
+    load_all(&mut core, &records);
+    assert_eq!(core.start_session(NOW), Err(Status::InvalidRecord));
+    assert_eq!(core.last_error().unwrap().rule, Rule::Capacity);
+}
+
+/// The fields of a later minor version at the end of a group state: one byte more than the core
+/// holds (`group::TAIL_ALLOWANCE`).
+const ONE_BYTE_TAIL: &[u8] = &[0];
+
+#[test]
+fn a_full_group_state_whose_group_state_is_longer_than_the_core_holds_is_refused_when_given_back() {
+    let config = host_config();
+    let mut memory = Memory::new(&config, 0);
+    let (mut core, public) = super::unit_session_support::keyed_core(&mut memory, config);
+    let mut group = hosted_group(&public);
+    group.sign_with_tail(super::unit_packets_support::LATER_MINOR_VERSION, ONE_BYTE_TAIL);
+    let record = group.full_group_state_record();
+    assert!(record.len() <= core.areas.full_group_state.len(), "the whole record fits its area");
+    assert_eq!(load(&mut core, RecordKind::FullGroupState, &record, LOAD_PART), Err(Status::InvalidRecord));
+}
+
 /// `max_hosted_members` of a device that never hosts.
 const NEVER_HOSTS: u32 = 0;
 

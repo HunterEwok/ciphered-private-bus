@@ -186,7 +186,8 @@ pub fn hosted_keys_length(suite: CipherSuite, members: u16) -> usize {
 /// # Errors
 ///
 /// `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE` for a suite the configuration does not name;
-/// `CPB_STATUS_INVALID_RECORD` for a full group state that is malformed or followed by other bytes.
+/// `CPB_STATUS_INVALID_RECORD` for a full group state that is malformed, whose group state is longer
+/// than the core holds, or followed by other bytes.
 pub fn decode_full_group_state<'a>(
     bytes: &'a [u8],
     config: &Config,
@@ -201,6 +202,11 @@ pub fn decode_full_group_state<'a>(
     let mut state_reader = Reader::new(inner);
     GroupState::read(&mut state_reader, suite).map_err(refused)?;
     let state_length = inner.len().saturating_sub(state_reader.remaining());
+    // The host keeps the group state as a group member does: no longer than the core holds
+    // (format 3.3).
+    if state_length > group_state_length(suite).saturating_add(TAIL_ALLOWANCE) {
+        return Err(RecordRefusal::invalid("group_state"));
+    }
     let state = inner.get(..state_length).ok_or(RecordRefusal::invalid("group_state"))?;
     Ok((suite, full, state))
 }
@@ -575,10 +581,9 @@ pub fn take_hosted_group(
     verify_signed(crypto, Signer::Owner, group.owner_key, &group, to_be_signed, signature)
         .map_err(|_| refused_set(Rule::Signature, here!()))?;
 
-    // No more lines than the core hosts: it never stores a group state it cannot hold (format 6.7).
-    let entry = lengths.hash.saturating_add(ORDER_ENTRY);
-    let capacity = areas.keys.len().checked_div(entry).unwrap_or(0);
-    if usize::from(state.line_count) > capacity {
+    // No more lines than the core hosts, whatever the suite: the areas of the host are sized for
+    // `max_hosted_members` lines, and it never stores a group state it cannot hold (format 6.7).
+    if state.line_count > hosted_members(config.limits()) {
         return Err(refused_set(Rule::Capacity, here!()));
     }
     check_lines(crypto, &full, areas.keys)?;

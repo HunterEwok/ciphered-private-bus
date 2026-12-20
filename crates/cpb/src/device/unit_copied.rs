@@ -681,7 +681,9 @@ fn the_host_keeps_evidence_revokes_the_line_and_passes_the_evidence_to_the_membe
             revoked.push(revoked_in(&polled.bytes));
         }
     }
-    assert_eq!(revoked.last().unwrap(), &[FIRST_LINE]);
+    // Each certificate, the first included, revokes it: none issued without it.
+    assert!(!revoked.is_empty());
+    assert!(revoked.iter().all(|lines| lines == &[FIRST_LINE]), "{revoked:?}");
     let address = nodes[FIRST].address;
     assert_eq!(give(&mut restarted.core, &address, &earlier), Err(Status::Discarded));
     assert_eq!(discarded_by(&restarted.core), Rule::CopiedKey);

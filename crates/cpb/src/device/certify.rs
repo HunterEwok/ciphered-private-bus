@@ -153,12 +153,23 @@ impl Core<'_> {
     // Drafting and signing (format 6.7; `api.md` 5.4).
 
     /// Begins the first group state certificate of the group state just taken, with no line
-    /// suspended and the key revocations the host keeps (format 6.7).
-    pub(super) fn draft_first_certificate(&mut self) {
-        if let Some((suspended, _)) = split_marks(self.areas.hosted_marks) {
-            suspended.fill(0);
+    /// suspended and in `revoked` the line of each device about whose key the host keeps copied
+    /// key evidence (format 6.7, 7.3).
+    pub(super) fn draft_first_certificate(&mut self) -> Result<(), Failure> {
+        let internal = |location| Failure::new(Status::Internal, SECTION_CERTIFICATE, location);
+        let (suspended, revoked) = split_marks(self.areas.hosted_marks).ok_or_else(|| internal(here!()))?;
+        suspended.fill(0);
+        revoked.fill(0);
+        for slot in 0..self.copied_table.len() {
+            let Some(line_index) = self.evidence_device(slot).and_then(|device| self.hosted_line_of(device.as_bytes()))
+            else {
+                continue;
+            };
+            let (_, revoked) = split_marks(self.areas.hosted_marks).ok_or_else(|| internal(here!()))?;
+            set_bit(revoked, line_index, true).ok_or_else(|| internal(here!()))?;
         }
         self.draft_certificate(FIRST_HOST_NUMBER);
+        Ok(())
     }
 
     /// Makes the certificate of `host_number` the next to sign, in place of any draft before it.

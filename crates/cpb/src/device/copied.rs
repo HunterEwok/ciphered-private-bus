@@ -502,6 +502,20 @@ impl Core<'_> {
         self.copied_table.iter().take(own).position(|slot| slot.state == CopiedState::Free)
     }
 
+    /// The device about whose key slot `slot` holds evidence, if it holds any.
+    pub(super) fn evidence_device(&self, slot: usize) -> Option<KeyReference> {
+        let entry = self.copied_table.get(slot)?;
+        matches!(
+            entry.state,
+            CopiedState::StoringEvidence { .. }
+                | CopiedState::Acting { .. }
+                | CopiedState::ToHost { .. }
+                | CopiedState::Passing { .. }
+                | CopiedState::HostKept { .. }
+        )
+        .then_some(entry.device)
+    }
+
     /// The slot of evidence about the own key: the last.
     fn own_copied_slot(&self) -> usize {
         self.copied_table.len().saturating_sub(OWN_EVIDENCE_SLOTS)

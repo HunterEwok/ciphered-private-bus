@@ -1070,7 +1070,9 @@ impl<'m> Core<'m> {
             self.group_records.certificate_number = None;
             self.hosted = Some(taken.hosted);
             if taken.hosted.issued.is_none() {
-                self.draft_first_certificate();
+                // The lines of the keys whose evidence the host keeps are found in the group held.
+                self.group = Some(taken.held);
+                self.draft_first_certificate()?;
             }
             return Ok(Some(taken.held));
         }

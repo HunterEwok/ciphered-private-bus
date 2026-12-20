@@ -18,7 +18,7 @@ use std::collections::BTreeMap;
 
 use cpb_conformance::catalog::rename_group;
 use cpb_conformance::group::{
-    Group, Member, SETTLE_STEPS, begin_member_sessions, group_with_members, settle_network, state_of, step,
+    Group, Member, SETTLE_STEPS, begin_member_sessions, group_with_members, reported, settle_network, state_of, step,
 };
 use cpb_conformance::observe::{
     AnnouncedSession, announced_session, asks_to_store, require_suites, required, suite_lengths, supported_suites,
@@ -26,15 +26,17 @@ use cpb_conformance::observe::{
 use cpb_conformance::states::message_kind;
 use cpb_conformance::{Failure, check, fail_if_any, record};
 use cpb_simulator::interface::Destination;
+use cpb_simulator::results::Outcome;
 use cpb_simulator::storage::{AfterPowerLoss, Pending, Record, RecordName};
 use cpb_simulator::world::Happening;
 use cpb_simulator::{Envelope, Participant, Start, World};
-use cpb_sys::{cpb_message_kind, cpb_record_kind};
+use cpb_sys::{cpb_event_kind, cpb_message_kind, cpb_record_kind};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x504F_5745_524C_4F53;
 
 const PACKET: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_PACKET;
+const SUSPENSION_CHANGED: cpb_event_kind = cpb_event_kind::CPB_EVENT_SUSPENSION_CHANGED;
 
 /// Where the key pointer begins in a packet header (format 9.1).
 const KEY_POINTER_OFFSET: usize = 3;
@@ -452,4 +454,137 @@ fn messages_to(world: &World, sender: Participant, mark: usize, reference: &[u8]
         })
         .cloned()
         .collect()
+}
+
+/// What the host and one group member show of the suspension of that group member since `mark`.
+#[derive(Debug, PartialEq, Eq)]
+struct SuspensionShown {
+    /// The host number of the group state certificate the host holds.
+    host_number: u32,
+    /// Whether `cpb_core_get_peer` of the host marks the group member suspended.
+    marked: bool,
+    /// Whether the host reported `CPB_EVENT_SUSPENSION_CHANGED`.
+    host_reported: bool,
+    /// Whether the group member reported it.
+    member_reported: bool,
+}
+
+fn suspension_shown(
+    world: &mut World,
+    group: &Group,
+    member: &Member,
+    mark: usize,
+) -> Result<SuspensionShown, Failure> {
+    let host = group.host.device;
+    let host_number = state_of(world, host)?.host_number;
+    let peer = world.devices.get_mut(host).ok_or("no host")?.peer_named(&member.reference)?;
+    Ok(SuspensionShown {
+        host_number,
+        marked: peer.is_some_and(|peer| peer.suspended),
+        host_reported: reported(world, Participant::Device(host), mark, SUSPENSION_CHANGED),
+        member_reported: reported(world, Participant::Device(member.device), mark, SUSPENSION_CHANGED),
+    })
+}
+
+/// Answers every write the devices ask for but the group state certificate of the host, and
+/// delivers the messages, until nothing else is left; gives whether the host asked to write it.
+fn confirm_all_but_the_certificate(world: &mut World, host: usize) -> Result<bool, Failure> {
+    for _ in 0..SETTLE_STEPS {
+        let others = world.devices.iter().enumerate().any(|(device, holder)| {
+            holder.store.pending().iter().any(|pending| device != host || !names_kind(pending, CERTIFICATE))
+        });
+        if !others && world.network.is_empty() {
+            break;
+        }
+        for device in 0..world.devices.len() {
+            world.answer_picked_stores(device, |pending| device != host || !names_kind(pending, CERTIFICATE))?;
+        }
+        let _ = world.run_messages(SETTLE_STEPS)?;
+    }
+    Ok(asks_to_store(world, host, CERTIFICATE))
+}
+
+/// The host suspends a group member and lifts the suspension; each takes effect when the group
+/// state certificate that carries it is issued, that is signed and written. While its write is not
+/// confirmed the host keeps the host number and the mark of the last certificate it issued, reports
+/// no `CPB_EVENT_SUSPENSION_CHANGED`, and the group member, given only the certificate the host
+/// issued before, reports none either; once the write is confirmed both report the change under the
+/// next host number. A write that fails leaves the host number and the mark as they were.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_suspension_takes_effect_when_its_certificate_is_written() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/power_loss.rs::a_suspension_takes_effect_when_its_certificate_is_written";
+    const SECTION: &str = "format 6.7, 9.6, C.3; api.md 5.2, 7.1, A.2";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    let mut failed = Vec::new();
+    for suite in suites {
+        let mut world = World::new(SEED);
+        let group = group_with_members(&mut world, TEST, suite, 2)?;
+        begin_member_sessions(&mut world, TEST, &group)?;
+        let member = group.members.first().cloned().ok_or("the group has no member")?;
+        let host = group.host.device;
+        let now = world.mark();
+        let before = suspension_shown(&mut world, &group, &member, now)?;
+        world.store_policy.hold = true;
+        let mark = world.mark();
+        let call = world.suspend_member(host, &member.reference)?;
+        let asked = confirm_all_but_the_certificate(&mut world, host)?;
+        let held = suspension_shown(&mut world, &group, &member, mark)?;
+        let claim = required(
+            TEST,
+            &[],
+            SECTION,
+            "cpb_core_suspend_member returns CPB_STATUS_OK and the host asks to write the next group state \
+             certificate; until that write is confirmed the host keeps its host number, does not mark the group \
+             member suspended and reports no CPB_EVENT_SUSPENSION_CHANGED, and the group member reports none",
+        );
+        let observed = format!("{:?}; asked to write the certificate {asked}; {held:?}", call.status);
+        if record(&world, claim, &observed, call.is_ok() && asked && held == before)? == Outcome::Failed {
+            failed.push(format!("{suite:?} suspension unwritten: {observed}"));
+        }
+        world.store_policy.hold = false;
+        world.answer_held_stores(host)?;
+        settle_network(&mut world, TEST)?;
+        let issued = suspension_shown(&mut world, &group, &member, mark)?;
+        let expected = SuspensionShown {
+            host_number: before.host_number.saturating_add(1),
+            marked: true,
+            host_reported: true,
+            member_reported: true,
+        };
+        let claim = required(
+            TEST,
+            &[],
+            SECTION,
+            "once the certificate is written, the host holds the next host number, marks the group member \
+             suspended and reports CPB_EVENT_SUSPENSION_CHANGED, and so does the group member",
+        );
+        let observed = format!("{issued:?}");
+        if record(&world, claim, &observed, issued == expected)? == Outcome::Failed {
+            failed.push(format!("{suite:?} suspension written: {observed}"));
+        }
+        world.store_policy.failure_one_in = 1;
+        let mark = world.mark();
+        let call = world.cancel_suspension(host, &member.reference)?;
+        world.settle(Participant::Device(host))?;
+        world.store_policy.failure_one_in = 0;
+        settle_network(&mut world, TEST)?;
+        let failed_write = suspension_shown(&mut world, &group, &member, mark)?;
+        let kept = SuspensionShown { host_reported: false, member_reported: false, ..expected };
+        let claim = required(
+            TEST,
+            &[],
+            SECTION,
+            "cpb_core_cancel_suspension returns CPB_STATUS_OK; the write of its certificate fails, and the host \
+             keeps the host number and the mark of the certificate it issued last: neither it nor the group \
+             member reports CPB_EVENT_SUSPENSION_CHANGED",
+        );
+        let observed = format!("{:?}; {failed_write:?}", call.status);
+        if record(&world, claim, &observed, call.is_ok() && failed_write == kept)? == Outcome::Failed {
+            failed.push(format!("{suite:?} failed write: {observed}"));
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
 }

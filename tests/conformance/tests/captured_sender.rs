@@ -24,19 +24,19 @@
 
 use cpb_conformance::captured::{
     BOOTSTRAPPING, Captured, CapturedDevice, Content, PAIR, bootstrap_captured, bootstrap_with_captured_code,
-    bytes_change, bytes_of, captured_host_group, captured_host_with_members, device_with_held_key, group_value, join,
-    sealed, supported_suites,
+    bytes_change, bytes_of, captured_host_group, captured_host_with_members, device_with_held_key, flip, group_value,
+    join, sealed, supported_suites,
 };
 use cpb_conformance::group::{
     Member, admit_held_devices, approve_held_devices, bootstrap_with_host_code, event_kinds, group_with_members,
     hosted_group, hosted_group_with, new_device, reported, settle_network, state_of, step, step_ok,
 };
 use cpb_conformance::json::{self, Value};
-use cpb_conformance::states::{TOO_FEW_HOSTED_MEMBERS, discard_claim, discards};
+use cpb_conformance::states::{TOO_FEW_HOSTED_MEMBERS, discard_claim, discards, discards_naming};
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
 use cpb_simulator::results::Outcome;
 use cpb_simulator::{DeviceConfig, Participant, Start, World};
-use cpb_sys::{cpb_cipher_suite, cpb_event_kind, cpb_role};
+use cpb_sys::{cpb_check, cpb_cipher_suite, cpb_event_kind, cpb_role};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x0043_4150_5455_5245;
@@ -319,7 +319,8 @@ const SUITES_WHOSE_DECAP_REJECTS_IMPLICITLY: [cpb_cipher_suite; 3] = [
 
 /// A group member discards a session announcement whose session public key `Encap` of the suite rejects
 /// (format 4.9: in ML-KEM, a key that fails the check of FIPS 203, 7.2; on a curve, a point that
-/// is not on it), and an addressed session announcement whose encapsulation `Decap` rejects; in
+/// is not on it), when it receives it and naming `CPB_CHECK_MALFORMED`, keeping the session of the
+/// sender it held, and an addressed session announcement whose encapsulation `Decap` rejects; in
 /// the suites whose `Decap` rejects none of the right length (ML-KEM and X-Wing reject
 /// implicitly), only the first. An honest addressed announcement after them it takes.
 /// Requirement: R-009
@@ -346,14 +347,35 @@ fn member_discards_announcements_whose_key_or_encapsulation_the_kem_rejects() ->
         step_ok(&world, TEST, "api.md 3.1, 4.3", call)?;
         settle_network(&mut world, TEST)?;
 
+        let members = [("peer", json::hex(&reference)), ("changes", json::object([]))];
+        let honest = captured.command(&mut world, &sender, "announcement", members)?;
+        let call = world.inject(Participant::Device(member), &sender.address, bytes_of(&honest, "bytes")?)?;
+        step_ok(&world, TEST, "format 7.2, 10.2", call)?;
+        let held_before = held_session(&mut world, member, &sender.reference)?;
+        let _ = captured.quietly(&mut world, &sender, "start_session", [])?;
         let rejected = captured.command(&mut world, &sender, "rejected_session_key", [])?;
         let changes = json::object([("session_key", bytes_change(&bytes_of(&rejected, "key")?))]);
         let announcement = captured.command(&mut world, &sender, "announcement", [("changes", changes)])?;
-        let expected = "a group member discards a session announcement whose session public key Encap rejects: \
-                        CPB_STATUS_DISCARDED, nothing sent, stored or reported";
+        let expected = "a group member discards a session announcement whose session public key Encap rejects, \
+                        when it receives it: CPB_STATUS_DISCARDED, the log names CPB_CHECK_MALFORMED, nothing sent, \
+                        stored or reported";
         let claim = discard_claim(TEST, &["R-011"], "format 4.9, 3.5", expected);
-        if !discards(&mut world, claim, member, &sender.address, bytes_of(&announcement, "bytes")?)? {
-            failed.push(format!("R-011 {suite:?}: not discarded, or something changed"));
+        let bytes = bytes_of(&announcement, "bytes")?;
+        if !discards_naming(&mut world, claim, member, &sender.address, bytes, cpb_check::CPB_CHECK_MALFORMED)? {
+            failed.push(format!("R-011 {suite:?}: not discarded naming CPB_CHECK_MALFORMED, or something changed"));
+        }
+        let held_after = held_session(&mut world, member, &sender.reference)?;
+        let claim = Claim {
+            test: TEST,
+            requirements: &["R-011"],
+            section: "format 4.9, 7.2, 7.3; api.md 5.3",
+            expected: "the group member keeps the session of the sender it held before: cpb_core_get_peer gives the \
+                       same boot count",
+            strength: Strength::Required,
+        };
+        let observed = format!("boot count held before {held_before:?}, after {held_after:?}");
+        if record(&world, claim, &observed, held_before.is_some() && held_after == held_before)? == Outcome::Failed {
+            failed.push(format!("R-011 {suite:?}: {observed}"));
         }
 
         let rejected = captured.command(&mut world, &sender, "rejected_encapsulation", [])?;
@@ -381,6 +403,12 @@ fn member_discards_announcements_whose_key_or_encapsulation_the_kem_rejects() ->
         step_ok(&world, TEST, "format 7.2, 10.2", call)?;
     }
     fail_if_any(TEST, SEED, &failed)
+}
+
+/// The boot count of the session of `peer` that `device` holds, if it holds one (api.md 5.3).
+fn held_session(world: &mut World, device: usize, peer: &[u8]) -> Result<Option<u32>, Failure> {
+    let holder = world.devices.get_mut(device).ok_or("no such device")?;
+    Ok(holder.peer_named(peer)?.map(|state| state.boot_count))
 }
 
 /// The boot counts of the session announcements a device sent since `mark`, alone or with a line
@@ -518,4 +546,73 @@ fn one_addressed_announcement_for_each_pipe(
     );
     let held = first_taken && !second_taken;
     Ok((record(world, claim, &observed, held)? == Outcome::Failed).then_some(observed))
+}
+
+/// A group member discards an addressed session announcement addressed to another device or to
+/// another session of its own before anything that answers it, naming `CPB_CHECK_ADDRESSEE`
+/// (format 7.2): it sends nothing, neither the announcement of the sender it holds, which a lower
+/// boot count would call for (format 7.3), nor `KeyNotInGroup` for a key not in the group (format
+/// 7.6).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn member_discards_announcements_addressed_elsewhere_before_answering() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/captured_sender.rs::member_discards_announcements_addressed_elsewhere_before_answering";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let mut group = group_with_members(&mut world, TEST, suite, 2)?;
+        let (Some(member), Some(other)) = (group.members.first().cloned(), group.members.get(1).cloned()) else {
+            return Err(Failure::from("the group has fewer than two group members"));
+        };
+        let sender = join(&mut world, TEST, &captured, &mut group, "captured member")?;
+        let reference = world.key_reference_of(member.device)?;
+        captured.command(
+            &mut world,
+            &sender,
+            "set",
+            [("name", Value::Text("answer_announcements".to_owned())), ("value", Value::Bool(false))],
+        )?;
+        let call = world.start_session(member.device)?;
+        step_ok(&world, TEST, "api.md 3.1, 4.3", call)?;
+        settle_network(&mut world, TEST)?;
+        let _ = captured.quietly(&mut world, &sender, "start_session", [])?;
+        let members = [("peer", json::hex(&reference)), ("changes", json::object([]))];
+        let honest = captured.command(&mut world, &sender, "announcement", members)?;
+        let call = world.inject(Participant::Device(member.device), &sender.address, bytes_of(&honest, "bytes")?)?;
+        step_ok(&world, TEST, "format 7.2, 10.2", call)?;
+        let held = held_session(&mut world, member.device, &sender.reference)?.ok_or("the member holds no session")?;
+        let lower = Value::Number(i128::from(held.saturating_sub(1)));
+        let elsewhere = || ("addressee", bytes_change(&other.reference));
+        let cases = [
+            ("to another device", json::object([elsewhere()])),
+            ("to another session of the receiver", json::object([("addressee_session", flip())])),
+            (
+                "to another device, with a boot count below the one held",
+                json::object([elsewhere(), ("boot_count", lower)]),
+            ),
+            ("to another device, from a key not in the group", json::object([elsewhere(), ("device", flip())])),
+        ];
+        for (what, changes) in cases {
+            let members = [("peer", json::hex(&reference)), ("changes", changes)];
+            let announcement = captured.command(&mut world, &sender, "announcement", members)?;
+            let expected = format!(
+                "a group member discards an addressed session announcement {what}: CPB_STATUS_DISCARDED, the log \
+                 names CPB_CHECK_ADDRESSEE, nothing sent, stored or reported"
+            );
+            let claim = discard_claim(TEST, &[], "format 7.2, 7.3, 7.6; api.md A.6", &expected);
+            let bytes = bytes_of(&announcement, "bytes")?;
+            if !discards_naming(
+                &mut world,
+                claim,
+                member.device,
+                &sender.address,
+                bytes,
+                cpb_check::CPB_CHECK_ADDRESSEE,
+            )? {
+                failed.push(format!("{suite:?} {what}: not discarded naming CPB_CHECK_ADDRESSEE, or answered"));
+            }
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
 }

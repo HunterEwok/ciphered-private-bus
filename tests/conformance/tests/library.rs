@@ -16,16 +16,20 @@ use cpb_conformance::group::{GROUP_NAME, HOST_NAME, hosted_group, new_device};
 use cpb_conformance::observe::{require_suites, supported_suites};
 use cpb_conformance::{Claim, Failure, Strength, build_features, check, library_version, status_class, status_text};
 use cpb_simulator::device::Call;
+use cpb_simulator::storage::RecordName;
 use cpb_simulator::world::Happening;
 use cpb_simulator::{DeviceConfig, Participant, Start, World};
 use cpb_sys::{
     CPB_API_VERSION, CPB_API_VERSION_MAJOR, CPB_API_VERSION_MAJOR_SHIFT, CPB_API_VERSION_MINOR,
     CPB_API_VERSION_MINOR_SHIFT, cpb_build_feature, cpb_cipher_suite, cpb_diagnostics_mode, cpb_error_class,
-    cpb_status,
+    cpb_record_kind, cpb_status,
 };
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x4c49_4252_4152_5931;
+/// A value of `cpb_diagnostics_mode` the header does not name, one above the last it names.
+const UNASSIGNED_DIAGNOSTICS_MODE: cpb_diagnostics_mode =
+    cpb_diagnostics_mode(cpb_diagnostics_mode::CPB_DIAGNOSTICS_DEBUG.0 + 1);
 /// A buffer with no room at all.
 const NO_ROOM: usize = 0;
 /// The platform code of a store confirmation that reports no failure.
@@ -119,7 +123,73 @@ fn a_function_of_a_part_the_build_left_out_says_so() -> Result<(), Failure> {
     let held = as_built(tool_built, started)
         && bound.is_none_or(|call| as_built(host_built, call))
         && as_built(key_built, generated);
-    check(&world, claim, &observed, held)
+    check(&world, claim, &observed, held)?;
+    left_out_on_a_wiped_core_too(&mut world, TEST, device, (host_built, key_built))
+}
+
+/// The records only a host keeps (api.md 2.7, 5.2).
+const HOST_RECORDS: [cpb_record_kind; 6] = [
+    cpb_record_kind::CPB_RECORD_FULL_GROUP_STATE,
+    cpb_record_kind::CPB_RECORD_GROUP_STATE_CERTIFICATE,
+    cpb_record_kind::CPB_RECORD_OWNER_KEY_UPDATE,
+    cpb_record_kind::CPB_RECORD_OLDEST_KEPT_EPOCH,
+    cpb_record_kind::CPB_RECORD_HOSTED_GROUP,
+    cpb_record_kind::CPB_RECORD_ADMISSION_REQUEST,
+];
+/// The one byte of a record given to a build that cannot keep it.
+const ONE_BYTE_RECORD: [u8; 1] = [0];
+
+/// Gives `device` the first part of each record only a host keeps; gives the statuses.
+fn host_record_loads(world: &mut World, device: usize) -> Result<Vec<cpb_status>, Failure> {
+    let holder = world.devices.get_mut(device).ok_or("no such device")?;
+    let mut statuses = Vec::new();
+    for kind in HOST_RECORDS {
+        let name = RecordName { kind: kind.0, index: 0 };
+        let length = u64::try_from(ONE_BYTE_RECORD.len()).map_err(|error| error.to_string())?;
+        statuses.push(holder.load_record_part(name, length, 0, &ONE_BYTE_RECORD)?.status);
+    }
+    Ok(statuses)
+}
+
+/// In a build without the host part, `cpb_core_load_record` of a record only a host keeps returns
+/// `CPB_STATUS_NOT_BUILT`; and a function of a part the build left out returns it on a wiped core
+/// too (api.md 2.7, 3.4).
+fn left_out_on_a_wiped_core_too(
+    world: &mut World,
+    test: &str,
+    device: usize,
+    (host_built, key_built): (bool, bool),
+) -> Result<(), Failure> {
+    let not_built = |statuses: &[cpb_status]| statuses.iter().all(|status| *status == cpb_status::CPB_STATUS_NOT_BUILT);
+    let loaded = if host_built { Vec::new() } else { host_record_loads(world, device)? };
+    let (wiped, _) = world.wipe_device(device)?;
+    let loaded_wiped = if host_built { Vec::new() } else { host_record_loads(world, device)? };
+    let generated = if key_built {
+        None
+    } else {
+        let holder = world.devices.get_mut(device).ok_or("no such device")?;
+        let suite = holder.config.cipher_suites.first().copied().ok_or("the device has no suite")?;
+        Some(holder.generate_device_key(suite)?.status)
+    };
+    let claim = Claim {
+        test,
+        requirements: &[],
+        section: "api.md 2.7, 3.4, 5.2",
+        expected: "in a build without the host part, cpb_core_load_record of each record only a host keeps returns \
+                   CPB_STATUS_NOT_BUILT; after cpb_core_wipe, a function of a part the build left out still returns \
+                   CPB_STATUS_NOT_BUILT",
+        strength: Strength::Required,
+    };
+    let observed = format!(
+        "host part built {host_built}, key in the library built {key_built}; host records {loaded:?}; \
+         cpb_core_wipe {:?}; host records after it {loaded_wiped:?}; cpb_core_generate_device_key after it \
+         {generated:?}",
+        wiped.status
+    );
+    let held = not_built(&loaded)
+        && not_built(&loaded_wiped)
+        && generated.is_none_or(|status| status == cpb_status::CPB_STATUS_NOT_BUILT);
+    check(world, claim, &observed, held)
 }
 
 /// A buffer too small for the device key gives `CPB_STATUS_BUFFER_TOO_SMALL` and the length needed
@@ -127,8 +197,9 @@ fn a_function_of_a_part_the_build_left_out_says_so() -> Result<(), Failure> {
 /// through `const cpb_core *`, so the last error stays as it was. A refused call that can change the
 /// core, `cpb_core_confirm_store` of a store request already confirmed, sets the last error, whose
 /// record is described in release mode by the short message of its status, `cpb_status_text`, and
-/// in debug mode by that message with the cause under it (api.md 9.1 to 9.3). The tool takes the
-/// diagnostics mode too.
+/// in debug mode by that message with the cause under it (api.md 9.1 to 9.3); a record whose
+/// `diagnostics` is neither release nor debug is refused with `CPB_STATUS_INVALID_ARGUMENT`. The
+/// tool takes the diagnostics mode too.
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_refused_call_is_described_as_the_mode_says() -> Result<(), Failure> {
@@ -189,6 +260,13 @@ fn a_refused_call_is_described_as_the_mode_says() -> Result<(), Failure> {
             set.status, refused.status, description.status, description.text
         ));
     }
+    for mode in [cpb_diagnostics_mode::CPB_DIAGNOSTICS_FOLLOW_BUILD, UNASSIGNED_DIAGNOSTICS_MODE] {
+        let core = world.devices.get_mut(device).ok_or("no such device")?;
+        let (_, description) = core.describe_last_error_as(Some(mode))?;
+        let status = description.map(|description| description.status);
+        held &= status == Some(cpb_status::CPB_STATUS_INVALID_ARGUMENT);
+        seen.push(format!("a record with diagnostics {mode:?} described {status:?}"));
+    }
     let group = hosted_group(&mut world, TEST, suite)?;
     let tool_mode = world
         .tools
@@ -204,8 +282,9 @@ fn a_refused_call_is_described_as_the_mode_says() -> Result<(), Failure> {
                    status of class CPB_ERROR_CLASS_UNRECOVERABLE, and leaves the last error as it was; \
                    cpb_core_confirm_store of a store request already confirmed returns CPB_STATUS_INVALID_ARGUMENT \
                    and becomes the last error, which cpb_describe_log_record describes as cpb_status_text in \
-                   release mode and as that text with the cause under it in debug mode; \
-                   cpb_core_set_diagnostics_mode and cpb_tool_set_diagnostics_mode return CPB_STATUS_OK",
+                   release mode and as that text with the cause under it in debug mode, and a record whose \
+                   diagnostics is neither CPB_DIAGNOSTICS_RELEASE nor CPB_DIAGNOSTICS_DEBUG it refuses with \
+                   CPB_STATUS_INVALID_ARGUMENT; cpb_core_set_diagnostics_mode and cpb_tool_set_diagnostics_mode return CPB_STATUS_OK",
         strength: Strength::Required,
     };
     let observed = format!("text {text:?}; {}; tool mode {:?}", seen.join("; "), tool_mode.status);

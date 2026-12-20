@@ -30,9 +30,11 @@ The vectors read each case with no state, so none of them fails at a check of st
 
 `check` is `null` where the format leaves open which of two checks names the discard: a cipher
 suite the receiver does not implement together with a wrong `length`, and a kind the cipher suite
-does not define together with a wrong `length`. The bytes are discarded all the same. A kind the
-cipher suite does not define is named `CPB_CHECK_UNKNOWN_KIND` by a group member and a host; a device
-that holds no group may name another check.
+does not define together with a wrong `length`, and a kind the cipher suite does not define in a
+message that carries another cipher suite. The bytes are discarded all the same. A kind the cipher
+suite does not define is named `CPB_CHECK_UNKNOWN_KIND` by a group member and a host, or, in a message
+that carries another cipher suite, `CPB_CHECK_CIPHER_SUITE`; a device that holds no group may name
+another check.
 
 A vector too long to write out, a packet of suite 0x0005 of about 30 MB, gives its first bytes in
 `bytes` and the rest in `then_repeated`: the receiver is given `bytes` followed by `count` copies of
@@ -40,7 +42,13 @@ A vector too long to write out, a packet of suite 0x0005 of about 30 MB, gives i
 
 A few cases follow from sentences of the format that the structures alone do not show: the permissions of
 a line beside a GroupState in the same structure are checked against its `line_count` (Section 5),
-and hold no index of the line itself (Section 6.2); a DisplayNames has at least one member name
+and hold no index of the line itself (Section 6.2); a LineSet read before its group state is known is
+checked by what holds at every `line_count` up to `max_members`: no index above `max_members - 1`, no
+empty set in a form that is not empty, and no form that Section 5 would not choose for its indexes
+and runs at any `line_count`; a `group_state_number` of `closure_state_number` makes every message
+and packet content that names a group state malformed, the group closure aside (Section 13.1); the
+`ciphertext` of an OwnerRequest or a HostResponse shorter than Nt + 4 bytes, which cannot hold the
+length of the list it seals, is malformed before it is opened (Section 13.4); a DisplayNames has at least one member name
 (Sections 6.1 and 6.3); a message of a kind that Section 11.3 does not allow in an
 OwnerRequestContent, known or not, makes it malformed, and the log record of the discarded request
 names `CPB_CHECK_OWNER_REQUEST`; a packet whose `sealed` holds no more than its tag, with no byte of

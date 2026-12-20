@@ -52,6 +52,9 @@ const ONE_STEP: u32 = 1;
 const LINE_BEYOND_THE_GROUP: i128 = 7;
 /// A display name other than the one whose hash the line holds.
 const ANOTHER_NAME: &[u8] = b"another name";
+/// The host number a group member holds for a group state without a certificate, which no issued
+/// certificate has (format 6.7).
+const NO_CERTIFICATE_HOST_NUMBER: u32 = 0;
 /// An event reported once.
 const ONCE: usize = 1;
 /// An event not reported.
@@ -710,7 +713,8 @@ fn a_new_group_state_waits_for_its_certificate() -> Result<(), Failure> {
     fail_if_any(TEST, SEED, &failed)
 }
 
-/// The certificate of the new group state makes the member ready with one `CPB_EVENT_READY`; then
+/// A certificate of the new group state with host number 0 is discarded naming
+/// `CPB_CHECK_GROUP_STATE_NUMBER`; the certificate of the new group state makes the member ready with one `CPB_EVENT_READY`; then
 /// a next group state reaches it in a group state update packet, after its state request, and it
 /// reports `CPB_EVENT_GROUP_STATE_ACCEPTED` before `CPB_EVENT_READY`. Gives the observation if a
 /// check failed.
@@ -722,6 +726,27 @@ fn ready_with_the_certificate(
     group: &Group,
     member: &Member,
 ) -> Result<Option<String>, Failure> {
+    let unnumbered = json::object([("host_number", Value::Number(i128::from(NO_CERTIFICATE_HOST_NUMBER)))]);
+    let (result, _) = captured.quietly(
+        world,
+        host,
+        "certificate_to",
+        [("peer", json::hex(&member.reference)), ("changes", unnumbered)],
+    )?;
+    let given = give(world, member.device, &host.address, bytes_of(&result, "packet")?)?;
+    let claim = required(
+        test,
+        &[],
+        "format 6.7, 9.6; api.md 5.3, A.6",
+        "a certificate of the group state the group member holds without one, with host_number 0, the number it \
+         holds for a group state without a certificate: CPB_STATUS_DISCARDED, the log names \
+         CPB_CHECK_GROUP_STATE_NUMBER, nothing sent, no event, the snapshot and records as before",
+    );
+    let observed = given.observed();
+    let held = given.discarded_naming(cpb_check::CPB_CHECK_GROUP_STATE_NUMBER, false);
+    if record(world, claim, &observed, held)? == Outcome::Failed {
+        return Ok(Some(format!("with host number 0: {observed}")));
+    }
     let (result, _) = captured.quietly(
         world,
         host,

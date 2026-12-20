@@ -16,20 +16,30 @@
 
 use cpb_conformance::catalog::{remove_member, start_from_older_records};
 use cpb_conformance::group::{
-    Group, Member, begin_member_sessions, bootstrap_with_host_code, event_kinds, group_with_members, new_device,
-    state_of, step_ok,
+    Group, Member, admit_held_devices, begin_member_sessions, bootstrap_with_host_code, event_kinds,
+    group_with_members, hosted_group_with, new_device, state_of, step_ok,
 };
 use cpb_conformance::observe::{
     holds_record, reported_kind, require_suites, required, sent_by_device, sent_kinds, supported_suites,
 };
 use cpb_conformance::states::{DeviceState, discard_claim, discards, message_kind, reach, snapshot};
 use cpb_conformance::{Failure, check};
-use cpb_simulator::{Envelope, Participant, World};
-use cpb_sys::{cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_stop_reason};
+use cpb_simulator::world::Happening;
+use cpb_simulator::{DeviceConfig, Envelope, Participant, World};
+use cpb_sys::{
+    cpb_check, cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_status,
+    cpb_stop_reason,
+};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x4556_4944_454E_4345;
 
+/// The group members of the group whose host is copied.
+const TWO_MEMBERS: usize = 2;
+/// The room for copied keys of others the host has: the default of the simulator, and none.
+const COPIED_KEY_TABLES: [u32; 2] = [cpb_simulator::device::DEFAULT_MAX_COPIED_KEYS, NO_ROOM_FOR_COPIED_KEYS];
+/// No room for a copied key of another device (format 7.3; api.md 3.1, `max_copied_keys`).
+const NO_ROOM_FOR_COPIED_KEYS: u32 = 0;
 const COPIED_KEY_EVIDENCE: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_COPIED_KEY_EVIDENCE;
 const KEY_NOT_IN_GROUP: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_KEY_NOT_IN_GROUP;
 const ANNOUNCEMENT_WITH_STATE: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_ANNOUNCEMENT_WITH_STATE;
@@ -154,6 +164,32 @@ fn an_announcement_of_a_copied_key_is_discarded() -> Result<(), Failure> {
     Ok(())
 }
 
+/// The status of the first message given to `device` since `mark` after which it reported an
+/// event of `kind`, with the status and check of each log record that followed that message.
+fn delivery_reporting(
+    world: &World,
+    device: usize,
+    mark: usize,
+    kind: cpb_event_kind,
+) -> Option<(cpb_status, Vec<(cpb_status, cpb_check)>)> {
+    let mut current: Option<(cpb_status, Vec<(cpb_status, cpb_check)>)> = None;
+    let mut found = false;
+    for entry in world.history.iter().skip(mark).filter(|entry| entry.participant == Participant::Device(device)) {
+        match &entry.happening {
+            Happening::Delivered { .. } if found => return current,
+            Happening::Delivered { call, .. } => current = Some((call.status, Vec::new())),
+            Happening::Log(log) => {
+                if let Some((_, logs)) = current.as_mut() {
+                    logs.push((log.status, log.check));
+                }
+            }
+            Happening::Event(event) if event.kind == kind && current.is_some() => found = true,
+            _ => {}
+        }
+    }
+    current.filter(|_| found)
+}
+
 fn passed_to_the_host(
     world: &mut World,
     test: &str,
@@ -163,6 +199,24 @@ fn passed_to_the_host(
     mark: usize,
 ) -> Result<(), Failure> {
     let host = group.host.device;
+    let taken = delivery_reporting(world, witness.device, mark, cpb_event_kind::CPB_EVENT_COPIED_KEY_EVIDENCE);
+    check(
+        world,
+        required(
+            test,
+            &["T-022"],
+            "format 7.3; api.md 4.1, 9.2, A.6",
+            "the group member takes the message it composes the copied key evidence from: cpb_core_receive returns \
+             CPB_STATUS_OK, and no log record of that message reports a discard or names CPB_CHECK_COPIED_KEY",
+        ),
+        &format!("{taken:?}"),
+        taken.as_ref().is_some_and(|(status, logs)| {
+            *status == cpb_status::CPB_STATUS_OK
+                && logs.iter().all(|(status, check)| {
+                    *status != cpb_status::CPB_STATUS_DISCARDED && *check != cpb_check::CPB_CHECK_COPIED_KEY
+                })
+        }),
+    )?;
     let reported = reported_kind(world, witness.device, mark, cpb_event_kind::CPB_EVENT_COPIED_KEY_EVIDENCE);
     let reference = holds_record(world, witness.device, cpb_record_kind::CPB_RECORD_COPIED_KEY_REFERENCE);
     let sent = sent_kinds(world, witness.device, mark);
@@ -205,7 +259,8 @@ fn passed_to_the_host(
 }
 
 /// The host starts again from an older copy of its records; the group members hold the evidence and
-/// pass it to the host, which stops, its own key copied.
+/// pass it to the host, which stops, its own key copied, whatever room it has for copied keys of
+/// others: the default and none.
 ///
 /// Requirement: T-023
 #[test]
@@ -214,9 +269,17 @@ fn a_host_shown_its_own_key_copied_stops() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/evidence_and_removal.rs::a_host_shown_its_own_key_copied_stops";
     let suites = supported_suites();
     require_suites(TEST, &suites)?;
-    for suite in suites {
+    for (suite, max_copied_keys) in suites.into_iter().flat_map(|suite| COPIED_KEY_TABLES.map(|keys| (suite, keys))) {
         let mut world = World::new(SEED);
-        let group = group_with_members(&mut world, TEST, suite, 2)?;
+        let mut config = DeviceConfig::new(suite);
+        config.limits.max_copied_keys = max_copied_keys;
+        let mut group = hosted_group_with(&mut world, TEST, config)?;
+        for number in 1..=TWO_MEMBERS {
+            let name = format!("member {number}");
+            let device = new_device(&mut world, TEST, &name, suite)?;
+            bootstrap_with_host_code(&mut world, TEST, &group, device, name.as_bytes())?;
+        }
+        admit_held_devices(&mut world, TEST, &mut group)?;
         begin_member_sessions(&mut world, TEST, &group)?;
         let mark = world.mark();
         start_from_older_records(&mut world, TEST, group.host.device)?;
@@ -227,10 +290,11 @@ fn a_host_shown_its_own_key_copied_stops() -> Result<(), Failure> {
                 TEST,
                 &["T-023"],
                 "format C.3, 6.7, 7.3",
-                "a host given valid evidence that its own key is copied stops with CPB_STOP_OWN_KEY_COPIED",
+                "a host given valid evidence that its own key is copied stops with CPB_STOP_OWN_KEY_COPIED, also \
+                 with room for no copied key of others (max_copied_keys 0)",
             ),
             &format!(
-                "host events: {}; role {:?}, stop reason {:?}",
+                "max_copied_keys {max_copied_keys}; host events: {}; role {:?}, stop reason {:?}",
                 event_kinds(&world, Participant::Device(group.host.device), mark),
                 after.role,
                 after.stop_reason

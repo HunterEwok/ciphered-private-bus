@@ -111,6 +111,10 @@ WEIGHT_BLOCK_LENGTH = 16
 # heavier packet of that suite is malformed and is not opened (Sections 9.1 and 9.10).
 LONGEST_PACKET_WEIGHT_SESPAKE = 1_889_921
 SESPAKE_ITERATIONS = 2000
+# The sealed content of an OwnerRequest and a HostResponse opens with the 4-byte length of its list:
+# a ciphertext shorter than Nt + 4 bytes holds no content (Sections 11.3, 11.4 and 13.4).
+SEALED_LIST_LENGTH_BYTES = 4
+SEALED_CONTENT_TYPES = ("OwnerRequest", "HostResponse")
 # A proof of absence between two leaves (Section 6.8).
 TWO_NEIGHBORS = 2
 # A bitmap of a LineSet: line i is bit 7 - (i mod 8) of byte floor(i / 8) (Section 5).
@@ -154,8 +158,9 @@ def line_set_members(line_set: dict[str, Any]) -> list[int]:
     ]
 
 
-def check_line_set_alone(line_set: dict[str, Any]) -> None:
-    """What Section 5 says of a LineSet without the `line_count` of its group state."""
+def check_line_set_alone(line_set: dict[str, Any], line_limit: int) -> None:
+    """What Section 5 says of a LineSet of a group state with at most `line_limit` lines, whatever its
+    `line_count`: `max_members` where the group state is not known yet, its `line_count` where it is."""
     written = [name for name in ("list", "runs", "bitmap") if line_set[name]]
     if len(written) > 1:
         raise _malformed("5", f"a LineSet with {' and '.join(written)} both written")
@@ -167,14 +172,36 @@ def check_line_set_alone(line_set: dict[str, Any]) -> None:
         if run["count"] < FIRST_NUMBER or run["first"] <= end:
             raise _malformed("5", "a run of a LineSet is empty, out of order or next to the one before it")
         end = run["first"] + run["count"]
+        if end > line_limit:
+            raise _malformed("5", f"a run of a LineSet reaches above line {line_limit - 1}")
+    members = line_set_members(line_set)
+    if any(index >= line_limit for index in members):
+        raise _malformed("5", f"a LineSet names a line above line {line_limit - 1}")
+    if written and not members:
+        raise _malformed("5", f"an empty LineSet written as {written[0]}")
+    if written:
+        _check_form_ever_chosen(written[0], members, len(line_set["bitmap"]))
+
+
+def _check_form_ever_chosen(written: str, members: list[int], bitmap_bytes: int) -> None:
+    """A form that Section 5 chooses for these indexes at some `line_count`: a list only when 2k <= 4r,
+    runs only when 2k > 4r, a bitmap of b bytes only when 4r >= b and not both 2k <= 4r and 2k <= b."""
+    present = set(members)
+    runs = sum(1 for index in present if index - 1 not in present)
+    list_bytes, runs_bytes = LIST_BYTES_PER_INDEX * len(present), RUNS_BYTES_PER_RUN * runs
+    never = {
+        "list": list_bytes > runs_bytes,
+        "runs": list_bytes <= runs_bytes,
+        "bitmap": runs_bytes < bitmap_bytes or (list_bytes <= runs_bytes and list_bytes <= bitmap_bytes),
+    }
+    if never[written]:
+        raise _malformed("5", f"a LineSet of {len(members)} lines in {runs} runs written as {written}")
 
 
 def check_line_set_form(line_set: dict[str, Any], line_count: int) -> None:
     """The one encoding of a set of lines of a group state with `line_count` lines (Section 5)."""
-    check_line_set_alone(line_set)
-    members = line_set_members(line_set)
-    if any(index >= line_count for index in members):
-        raise _malformed("5", "a LineSet names a line at or above line_count")
+    check_line_set_alone(line_set, line_count)
+    members = set(line_set_members(line_set))
     bitmap_bytes = -(-line_count // BITS_PER_BYTE)
     if line_set["bitmap"] and len(line_set["bitmap"]) != bitmap_bytes:
         raise _malformed("5", f"a bitmap of {len(line_set['bitmap'])} bytes, not {bitmap_bytes}")
@@ -228,7 +255,7 @@ def check_values(schema: Schema, type_name: str, value: dict[str, Any], suite: i
     checks = {
         "GroupState": _check_group_state,
         PACKET_TYPE: _check_packet,
-        "LineSet": lambda: check_line_set_alone(value),
+        "LineSet": lambda: check_line_set_alone(value, schema.numbers["max_members"]),
         "GroupStateCertificate": _check_certificate,
         "DataPacketContent": _check_data_packet,
         "ShortCodeAnnouncement": _check_short_code_announcement,
@@ -240,6 +267,7 @@ def check_values(schema: Schema, type_name: str, value: dict[str, Any], suite: i
         "FullGroupState": _check_full_group_state,
         "OwnerKeyUpdate": _check_owner_key_update,
         "GroupClosure": _check_group_closure,
+        **dict.fromkeys(SEALED_CONTENT_TYPES, _check_sealed_content),
     }
     check = checks.get(type_name)
     if check is None:
@@ -264,6 +292,12 @@ def _check_packet(schema: Schema, value: dict[str, Any], suite: int) -> None:
     weight = packet_weight(len(value["sealed"]), tag_length)
     if weight > LONGEST_PACKET_WEIGHT_SESPAKE:
         raise _malformed("9.1", f"a packet of weight {weight}, above the longest of the suite")
+
+
+def _check_sealed_content(schema: Schema, value: dict[str, Any], suite: int) -> None:
+    smallest = int(schema.suites[suite]["Nt"] or 0) + SEALED_LIST_LENGTH_BYTES
+    if len(value["ciphertext"]) < smallest:
+        raise _malformed("13.4", f"a ciphertext of {len(value['ciphertext'])} bytes, shorter than Nt + 4")
 
 
 def _check_group_state(schema: Schema, value: dict[str, Any], _suite: int) -> None:

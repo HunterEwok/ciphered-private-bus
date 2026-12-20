@@ -94,6 +94,21 @@ RUN_LINES = 10
 SET_FOR_RUNS = tuple(range(RUN_FIRST_LINE, RUN_FIRST_LINE + RUN_LINES))
 SET_FOR_BITMAP = (1, 3, 5)
 BIT_ABOVE_LINE_COUNT = 13
+# Every message and packet content that names a group state by its group_state_number (Section 13.1).
+GROUP_STATE_NUMBER_TYPES = (
+    "GroupState",
+    "GroupStateCertificate",
+    "AnnouncementWithLine",
+    "SetupPacketContent",
+    "DataPacketContent",
+    "GroupStateUpdatePacketContent",
+    "StateRequestPacketContent",
+    "LinePacketContent",
+)
+# A bitmap of one byte with no line in it: an empty set in a form that is not empty (Section 5).
+EMPTY_BITMAP = bytes(1)
+# Every second line, from line 1 on: a set whose one encoding is a bitmap at any line_count.
+EVERY_SECOND_LINE = 2
 ONE_TOO_MANY = 1
 SHORT_HASH_BY = 1
 # The kinds of a code the host issues, which a new device announcement signs with the Group the code
@@ -866,14 +881,15 @@ class Cases:
     def value_cases(self) -> None:
         numbers = self.schema.numbers
         closure = numbers[rules.LAST_GROUP_STATE_NUMBER_NAME]
-        self.malformed(
-            "GroupState",
-            "group-state-number-of-closure",
-            lambda value: value.update(group_state_number=closure),
-            section="13.1",
-            requirements=("R-006",),
-            description="group_state_number closure_state_number, which only the group closure has",
-        )
+        for type_name in GROUP_STATE_NUMBER_TYPES:
+            self.malformed(
+                type_name,
+                "group-state-number-of-closure",
+                lambda value: value.update(group_state_number=closure),
+                section="13.1",
+                requirements=("R-006",),
+                description="group_state_number closure_state_number, which only the group closure has",
+            )
         self.malformed(
             "GroupState",
             "line-count-0",
@@ -957,6 +973,68 @@ class Cases:
             requirements=("R-012",),
             description="two LineSet runs with no index between them",
         )
+        self.line_set_reading_cases()
+
+    def line_set_reading_cases(self) -> None:
+        """The rules of Section 5 that hold at every `line_count` from 1 to `max_members`, which a
+        receiver applies when it reads a LineSet, before it knows the group state of the set."""
+        lines = self.schema.numbers["max_members"]
+        last_run_first = lines - RUN_LINES
+        every_second = tuple(range(MEMBER_LINE, lines + 1, EVERY_SECOND_LINE))
+        cases = (
+            ("line-set-list-holds-line-max-members", {"list": [lines]}, "a LineSet list with index max_members"),
+            (
+                "line-set-bitmap-holds-line-max-members",
+                {"bitmap": bitmap_of(every_second, lines)},
+                "a LineSet bitmap of every second line, index max_members with them",
+            ),
+            (
+                "line-set-run-above-last-line",
+                {"runs": [{"first": last_run_first + 1, "count": RUN_LINES}]},
+                "a LineSet run that reaches index max_members",
+            ),
+            ("line-set-empty-bitmap", {"bitmap": EMPTY_BITMAP}, "an empty LineSet written as a bitmap of one byte"),
+            (
+                "line-set-list-of-one-run",
+                {"list": list(SET_FOR_RUNS)},
+                "a LineSet list of consecutive lines, which runs are shorter than at any line_count",
+            ),
+            (
+                "line-set-run-of-one-line",
+                {"runs": [{"first": SET_FOR_LIST[0], "count": 1}]},
+                "a LineSet run of one line, which a list is no longer than at any line_count",
+            ),
+            (
+                "line-set-bitmap-longer-than-runs",
+                {"bitmap": bitmap_of(SET_FOR_RUNS, LINES_FOR_LIST_AND_RUNS)},
+                "a LineSet bitmap of one run, which runs are shorter than",
+            ),
+            (
+                "line-set-bitmap-not-shorter-than-list",
+                {"bitmap": bitmap_of(SET_FOR_LIST, LINES_WITH_SPARE_BITS)},
+                "a LineSet bitmap of one line, which a list is no longer than",
+            ),
+        )
+        for name, form, description in cases:
+            self.malformed(
+                "GroupStateCertificate",
+                name,
+                lambda value, form=form: value["suspended"].update(form),
+                section="5",
+                requirements=("R-012",),
+                description=description,
+            )
+        last_run = {"runs": [{"first": last_run_first, "count": RUN_LINES}]}
+        if self.defined("GroupStateCertificate"):
+            self.out.accept(
+                "GroupStateCertificate/line-set-run-to-last-line",
+                read_as_of("GroupStateCertificate"),
+                "GroupStateCertificate",
+                self.changed("GroupStateCertificate", lambda value: value["suspended"].update(last_run)),
+                section="5",
+                requirements=("R-012",),
+                description="a LineSet run that ends at index max_members - 1, the last line of a group state",
+            )
 
     def full_group_state(self, line_count: int, permissions: dict[str, Any] | None = None) -> dict[str, Any]:
         """A FullGroupState of `line_count` lines; the last line gets `permissions` and the host line 0
@@ -1310,6 +1388,27 @@ class Cases:
             requirements=("R-065",),
             description="messages holds a GroupState",
         )
+        tag_length = int(self.schema.suites[self.suite]["Nt"] or 0)
+        shortest = tag_length + rules.SEALED_LIST_LENGTH_BYTES
+        for type_name in rules.SEALED_CONTENT_TYPES:
+            self.malformed(
+                type_name,
+                "ciphertext-shorter-than-its-list-length",
+                lambda value, length=shortest - 1: value.update(ciphertext=bytes(length)),
+                section="13.4",
+                requirements=("R-006",),
+                description="a ciphertext of Nt + 3 bytes, which holds no length of the list it seals",
+            )
+            if self.defined(type_name):
+                self.out.accept(
+                    f"{type_name}/ciphertext-of-its-list-length",
+                    read_as_of(type_name),
+                    type_name,
+                    self.changed(type_name, lambda value, length=shortest: value.update(ciphertext=bytes(length))),
+                    section="13.4",
+                    requirements=(),
+                    description="a ciphertext of Nt + 4 bytes, read before it is opened",
+                )
 
     def announcement_cases(self) -> None:
         addressed = self.write("AddressedSessionAnnouncement", self.sample("AddressedSessionAnnouncement"))
@@ -1563,17 +1662,24 @@ class Cases:
                 continue
             value = samples.sample(type_name, rules.SESPAKE_SUITE, type_name, self.schema)
             data = codec.write(type_name, value, codec.Context(rules.SESPAKE_SUITE), self.schema)
+            carries_suite = rules.SUITE_FIELD in value
+            named = (
+                "CPB_CHECK_UNKNOWN_KIND or CPB_CHECK_CIPHER_SUITE for the suite it carries, which of the two "
+                "is not asserted"
+                if carries_suite
+                else "CPB_CHECK_UNKNOWN_KIND"
+            )
             self.out.discard(
                 f"{type_name}/not-defined-in-suite",
                 READ_AS_MESSAGE,
                 None,
                 data,
-                check=rules.CHECK_UNKNOWN_KIND,
+                check=None if carries_suite else rules.CHECK_UNKNOWN_KIND,
                 section="4.2",
                 requirements=(),
                 description=f"a {type_name} as suite {suite_name(rules.SESPAKE_SUITE)} writes it, "
                 f"which suite {suite_name(self.suite)} does not define: a group member or a host names "
-                "CPB_CHECK_UNKNOWN_KIND; a device without a group names no check that is asserted",
+                f"{named}; a device without a group names no check that is asserted",
             )
             self.out.discard(
                 f"{type_name}/not-defined-in-suite-and-length",

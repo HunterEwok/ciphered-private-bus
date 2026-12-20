@@ -1754,19 +1754,19 @@
    "read_as": "message",
    "type": "OwnerRequest",
    "receiver_minor_version": 0,
-   "bytes": "01001300000090cf613df62e9ba168efdabe1a5a5480e2faf53188cbd9ef974df136d519e06b016e824e24088ad392268be27c5a4990ceecb37007bfdb071e1c5b84c210a6da4b9033726fdc8370c097704fe9bf900930d26eca32fc9b7fe70737e7a4a28b963bd4ebbd6a3bf8ed4f18fa849d58822f927d9786a87609e89e4f2190061a4993d0073a7ec58a30ae885f079203a241e474",
+   "bytes": "010013000000a0cf613df62e9ba168efdabe1a5a5480e2faf53188cbd9ef974df136d519e06b016e824e24088ad392268be27c5a4990ceecb37007bfdb071e1c5b84c210a6da4b9033726fdc8370c097704fe9bf900930d26eca32fc9b7fe70737e7a4a28b963bd4ebbd6a3bf8ed4f18fa849d58822f927d9786a87609e89e4f2190061a4993d0073a7ec58a30ae885f079203a241e4746aebf4634b89d5c6e49cf6e392a9ca74",
    "outcome": "accept",
    "value": {
     "header": {
      "major_version": 1,
      "minor_version": 0,
      "kind": "owner_request",
-     "length": 144
+     "length": 160
     },
     "recipient": "cf613df62e9ba168efdabe1a5a5480e2faf53188cbd9ef974df136d519e06b01",
     "recipient_session": "6e824e24088ad392268be27c5a4990ceecb37007bfdb071e1c5b84c210a6da4b",
     "enc": "9033726fdc8370c097704fe9bf900930d26eca32fc9b7fe70737e7a4a28b963bd4ebbd6a3bf8ed4f18fa849d58822f927d9786a87609e89e4f2190061a4993d0",
-    "ciphertext": "073a7ec58a30ae885f079203a241e474"
+    "ciphertext": "073a7ec58a30ae885f079203a241e4746aebf4634b89d5c6e49cf6e392a9ca74"
    },
    "section": "11.3",
    "requirements": [],
@@ -1838,18 +1838,18 @@
    "read_as": "message",
    "type": "HostResponse",
    "receiver_minor_version": 0,
-   "bytes": "01001400000050b9fb7935ee745f43022a7f7f95e20ab1a47c771a9390cd6e8df69bec1ef4d3195c84aed7cd805493de99e1433cf0b618c8db467713932cbe1e375156c8cc938b503ac6d951e9576f048ed9058b1de5a8",
+   "bytes": "01001400000060b9fb7935ee745f43022a7f7f95e20ab1a47c771a9390cd6e8df69bec1ef4d3195c84aed7cd805493de99e1433cf0b618c8db467713932cbe1e375156c8cc938b503ac6d951e9576f048ed9058b1de5a808175446cdfd9bb008d07262c478c13c",
    "outcome": "accept",
    "value": {
     "header": {
      "major_version": 1,
      "minor_version": 0,
      "kind": "host_response",
-     "length": 80
+     "length": 96
     },
     "request_ref": "b9fb7935ee745f43022a7f7f95e20ab1a47c771a9390cd6e8df69bec1ef4d319",
     "response_nonce": "5c84aed7cd805493de99e1433cf0b618c8db467713932cbe1e375156c8cc938b",
-    "ciphertext": "503ac6d951e9576f048ed9058b1de5a8"
+    "ciphertext": "503ac6d951e9576f048ed9058b1de5a808175446cdfd9bb008d07262c478c13c"
    },
    "section": "11.4",
    "requirements": [],

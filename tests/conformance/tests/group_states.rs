@@ -364,3 +364,71 @@ fn a_host_line_is_taken_only_when_later_and_not_by_its_host() -> Result<(), Fail
     }
     Ok(())
 }
+
+/// The lines the next host may hold (api.md 8, `cpb_tool_draft_set_host`).
+const NEW_HOST_MAX_MEMBERS: u32 = 8;
+
+/// What one device shows of another through `cpb_core_get_peer`: whether it holds its session,
+/// and then whether it is the host.
+fn shown_as_host(world: &mut World, device: usize, peer: &[u8]) -> Result<Option<bool>, Failure> {
+    let holder = world.devices.get_mut(device).ok_or("no such device")?;
+    Ok(holder.peer_named(peer)?.map(|state| state.is_host))
+}
+
+/// The group owner names a group member as the next host. A group member takes the host of the new
+/// group state from the host line of that group state, not from the channel it held: the new host
+/// shows as host, the former host, which the new group state makes an ordinary group member, does
+/// not; a transfer to the new host opens (format 7.2, 7.5, 9.13).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn the_host_of_a_new_group_state_is_its_host_line() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/group_states.rs::the_host_of_a_new_group_state_is_its_host_line";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    for suite in suites {
+        let mut world = World::new(SEED);
+        let group = group_with_members(&mut world, TEST, suite, 2)?;
+        begin_member_sessions(&mut world, TEST, &group)?;
+        let (Some(new_host), Some(member)) = (group.members.first().cloned(), group.members.get(1).cloned()) else {
+            return Err(Failure::from("the group has fewer than two group members"));
+        };
+        let call = world.draft_begin(group.tool, cpb_draft_kind::CPB_DRAFT_NEXT)?;
+        step_ok(&world, TEST, "api.md 8", call)?;
+        let call = world.draft_set_host(group.tool, new_host.line, NEW_HOST_MAX_MEMBERS)?;
+        step_ok(&world, TEST, "api.md 8", call)?;
+        let call = world.approve_draft(group.tool)?;
+        step_ok(&world, TEST, "api.md 8, format 6.1", call)?;
+        settle_network(&mut world, TEST)?;
+        let roles = (state_of(&mut world, new_host.device)?.role, state_of(&mut world, group.host.device)?.role);
+        let new_host_shown = shown_as_host(&mut world, member.device, &new_host.reference)?;
+        let former_host_shown = shown_as_host(&mut world, member.device, &group.host.reference)?;
+        let mark = world.mark();
+        let (opened, _) =
+            world.open_transfer(member.device, &new_host.reference, TRANSFER_LENGTH, TRANSFER_PROTOCOL)?;
+        settle_network(&mut world, TEST)?;
+        let taken = reported_kind(&world, new_host.device, mark, cpb_event_kind::CPB_EVENT_TRANSFER_OPENED);
+        check(
+            &world,
+            required(
+                TEST,
+                &[],
+                "format 6.1, 7.2, 7.5, 9.13; api.md 5.3",
+                "after a group state that names a group member as host, the new host shows CPB_ROLE_HOST and the \
+                 former host CPB_ROLE_MEMBER; another group member's cpb_core_get_peer gives the new host with \
+                 is_host and the former host, if it holds its session, without it; a transfer from that group \
+                 member to the new host opens",
+            ),
+            &format!(
+                "roles (new host, former host) {roles:?}; is_host of the new host {new_host_shown:?}, of the former \
+                 host {former_host_shown:?}; open_transfer {:?}, taken {taken}",
+                opened.status
+            ),
+            roles == (cpb_role::CPB_ROLE_HOST, cpb_role::CPB_ROLE_MEMBER)
+                && new_host_shown == Some(true)
+                && former_host_shown != Some(true)
+                && opened.is_ok()
+                && taken,
+        )?;
+    }
+    Ok(())
+}

@@ -25,6 +25,11 @@ FIRST_OF_RUN = 1
 LINES_IN_RUN = 10
 ODD_LINES = (1, 3, 5)
 ODD_LINES_BITMAP = bytes([0b01010100, 0])
+# The most lines a group state has (format 13.1), and the line index no group state has.
+MAX_MEMBERS = 65535
+NO_LINE = MAX_MEMBERS
+# Bytes that make a bitmap of one run longer than the 4 bytes of the run (format Section 5).
+LONGER_THAN_ONE_RUN = 6
 HEX_BASE = 16
 
 # The sizes of format.md Section 13.4 for the messages of a fixed size, in suites 0x0001 to 0x0006;
@@ -155,6 +160,32 @@ class LineSetTest(unittest.TestCase):
             with self.subTest(form=form), self.assertRaises(FormatError) as raised:
                 rules.check_line_set_form(form, line_count)
             self.assertEqual(raised.exception.check, rules.CHECK_MALFORMED)
+
+    def test_rules_without_line_count(self) -> None:
+        """What holds at every line_count up to max_members is malformed before the group state is
+        known; a set that some line_count encodes so is read."""
+        run = list(range(FIRST_OF_RUN, FIRST_OF_RUN + LINES_IN_RUN))
+        for form in (
+            self.form(list=[NO_LINE]),
+            self.form(runs=[{"first": NO_LINE - LINES_IN_RUN + 1, "count": LINES_IN_RUN}]),
+            self.form(bitmap=bytes(1)),
+            self.form(list=run),
+            self.form(runs=[{"first": SINGLE_LINE, "count": 1}]),
+            self.form(bitmap=bytes([0b01111111, 0b11100000]) + bytes(LONGER_THAN_ONE_RUN)),
+            self.form(bitmap=bytes([0b00000100, 0])),
+        ):
+            with self.subTest(form=form), self.assertRaises(FormatError) as raised:
+                rules.check_line_set_alone(form, MAX_MEMBERS)
+            self.assertEqual(raised.exception.check, rules.CHECK_MALFORMED)
+        for form in (
+            self.form(list=[NO_LINE - 1]),
+            self.form(runs=[{"first": NO_LINE - LINES_IN_RUN, "count": LINES_IN_RUN}]),
+            self.form(bitmap=ODD_LINES_BITMAP),
+            self.form(list=[SINGLE_LINE]),
+        ):
+            with self.subTest(form=form):
+                rules.check_line_set_alone(form, MAX_MEMBERS)
+        self.assertEqual(load().numbers["max_members"], MAX_MEMBERS)
 
 
 class PacketWeightTest(unittest.TestCase):

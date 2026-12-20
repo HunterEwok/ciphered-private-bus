@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 
 use cpb_sys::{
     CPB_DEFAULT_KEPT_OWNER_KEY_UPDATES, cpb_cipher_suite, cpb_core, cpb_core_config, cpb_core_limits, cpb_core_state,
-    cpb_diagnostics_mode, cpb_event, cpb_event_kind, cpb_key_location, cpb_log_record, cpb_peer_state,
+    cpb_diagnostics_mode, cpb_event, cpb_event_kind, cpb_key_location, cpb_log_record, cpb_peer_state, cpb_role,
     cpb_signature_request, cpb_status, cpb_store, cpb_store_operation, cpb_transmit, cpb_transport_address,
 };
 
@@ -61,15 +61,31 @@ pub struct Description {
     pub text: String,
 }
 
-/// Events whose kind changes a field of the snapshot (api.md 5.3, A.2): the boot count, the
-/// readiness, the group state number, the epoch, the role.
-const SNAPSHOT_CHANGING_EVENTS: [cpb_event_kind; 5] = [
+/// Events whose kind always changes a field of the snapshot (api.md 5.3, A.2): the boot count of a
+/// new session, the number of a newer group state, the epoch, the role of a stopped device. Any
+/// other event, `CPB_EVENT_READY` too, may leave what the snapshot shows as it was, and then carries
+/// the same `state_version` or one more.
+const SNAPSHOT_CHANGING_EVENTS: [cpb_event_kind; 4] = [
     cpb_event_kind::CPB_EVENT_SESSION_STARTED,
-    cpb_event_kind::CPB_EVENT_READY,
     cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED,
     cpb_event_kind::CPB_EVENT_EPOCH_CHANGED,
     cpb_event_kind::CPB_EVENT_STOPPED,
 ];
+
+/// What a snapshot cannot show together (api.md 5.3; format C.1, 6.7): a stopped device of any
+/// former role is neither ready nor suspended, and a ready device holds a group state certificate,
+/// whose host number is at least 1.
+fn state_contradiction(state: &cpb_core_state) -> Option<String> {
+    if state.role == cpb_role::CPB_ROLE_STOPPED && (state.ready || state.suspended) {
+        return Some(format!("a stopped device shows ready {} and suspended {}", state.ready, state.suspended));
+    }
+    if state.ready && state.host_number == 0 {
+        return Some(
+            "a ready device shows host_number 0, the number of a group state without a certificate".to_owned(),
+        );
+    }
+    None
+}
 
 /// How a core is made.
 #[derive(Clone, Debug)]
@@ -787,7 +803,13 @@ impl Device {
         let mut state = cpb_core_state { struct_size: struct_size::<cpb_core_state>(), ..Default::default() };
         // SAFETY: the core is live and the structure is valid for writing.
         let status = unsafe { cpb_sys::cpb_core_get_state(core, &raw mut state) };
-        if status == cpb_status::CPB_STATUS_OK { Ok(state) } else { Err(self.unexpected("cpb_core_get_state", status)) }
+        if status != cpb_status::CPB_STATUS_OK {
+            return Err(self.unexpected("cpb_core_get_state", status));
+        }
+        match state_contradiction(&state) {
+            None => Ok(state),
+            Some(detail) => Err(self.record(Violation { function: "cpb_core_get_state", detail })),
+        }
     }
 
     /// The key reference of the device, from its state snapshot.
@@ -867,12 +889,28 @@ impl Device {
     ///
     /// The device has no power, or the text is not UTF-8.
     pub fn describe_last_error(&mut self) -> Result<(Call, Option<Description>), String> {
+        self.describe_last_error_as(None)
+    }
+
+    /// As `describe_last_error`, with the `diagnostics` field of the record set to `diagnostics`
+    /// when it is given, as an application that changed the record would pass it.
+    ///
+    /// # Errors
+    ///
+    /// As `describe_last_error`.
+    pub fn describe_last_error_as(
+        &mut self,
+        diagnostics: Option<cpb_diagnostics_mode>,
+    ) -> Result<(Call, Option<Description>), String> {
         let core = self.core()?;
         let mut record = cpb_log_record { struct_size: struct_size::<cpb_log_record>(), ..Default::default() };
         // SAFETY: the core is live and the structure is valid for writing.
         let status = unsafe { cpb_sys::cpb_core_last_error(core, &raw mut record) };
         if status != cpb_status::CPB_STATUS_OK {
             return Ok((call("cpb_core_last_error", status), None));
+        }
+        if let Some(diagnostics) = diagnostics {
+            record.diagnostics = diagnostics;
         }
         let mut text = vec![0u8; DESCRIPTION_CAPACITY];
         let mut length = 0usize;

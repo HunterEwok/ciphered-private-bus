@@ -20,8 +20,9 @@ from cpb_format.schema import Schema, load
 
 # One element in a list whose floor allows none, so that every element type is written once.
 ONE_ELEMENT = 1
-# The bytes of a sample payload and ciphertext, and of the plaintext a sample packet seals before its
-# tag: the plaintext of a packet is at least 1 byte (Section 9.1).
+# The bytes of a sample payload, and of the plaintext a sample packet, owner request or host response
+# seals before its tag: the plaintext of a packet is at least 1 byte (Section 9.1), and that of an
+# owner request or a host response at least the length of its list (Section 13.4).
 SAMPLE_OPAQUE_LENGTH = 16
 SEALED_FIELD = "sealed"
 TAG_LENGTH_NAME = "Nt"
@@ -181,7 +182,7 @@ class SampleMaker:
     def rest(self, owner: str, field: dict[str, Any]) -> bytes:
         if (owner, field["name"]) in rules.REST_HOLDS_MESSAGE:
             return codec.write(ANNOUNCEMENT_TYPE, self.structure(ANNOUNCEMENT_TYPE), self.context(), self.schema)
-        if (owner, field["name"]) == (rules.PACKET_TYPE, SEALED_FIELD):
+        if (owner, field["name"]) == (rules.PACKET_TYPE, SEALED_FIELD) or owner in rules.SEALED_CONTENT_TYPES:
             return self.filler(SAMPLE_OPAQUE_LENGTH + int(self.schema.suites[self.suite][TAG_LENGTH_NAME] or 0))
         return self.filler(SAMPLE_OPAQUE_LENGTH)
 

@@ -204,7 +204,9 @@ fn expected_role(state: DeviceState) -> (cpb_sys::cpb_role, Option<bool>) {
         DeviceState::HostWithoutCertificate => (cpb_role::CPB_ROLE_HOST, Some(false)),
         DeviceState::Host => (cpb_role::CPB_ROLE_HOST, Some(true)),
         DeviceState::HostAfterClosure => (cpb_role::CPB_ROLE_HOST_AFTER_CLOSURE, None),
-        DeviceState::Stopped => (cpb_role::CPB_ROLE_STOPPED, None),
+        // A stopped device of any former role is not ready (and not suspended, which the
+        // simulator holds of every snapshot).
+        DeviceState::Stopped => (cpb_role::CPB_ROLE_STOPPED, Some(false)),
     }
 }
 

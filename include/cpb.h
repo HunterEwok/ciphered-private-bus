@@ -2648,10 +2648,10 @@ cpb_status cpb_core_open_transfer(
 
 /**
  * Sends one data packet of a transfer the core opened. The application chooses the packet number,
- * so it can send a lost packet again; the core refuses a number beyond the declared length and
- * anything after the packet marked last. When its queue is full it returns CPB_STATUS_BLOCKED and
- * later reports CPB_EVENT_TRANSFER_WRITABLE. Not thread-safe: call it for one object from one
- * thread at a time.
+ * so it can send a lost packet again; the core refuses a number beyond the declared length and,
+ * once the packet marked last is sent, every further packet of the transfer, a repeated one
+ * included. When its queue is full it returns CPB_STATUS_BLOCKED and later reports
+ * CPB_EVENT_TRANSFER_WRITABLE. Not thread-safe: call it for one object from one thread at a time.
  *
  * @param core The core.
  * @param now The monotonic time in milliseconds.

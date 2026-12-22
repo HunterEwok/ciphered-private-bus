@@ -17,20 +17,20 @@
 
 use super::Core;
 use super::config::{Config, Limits};
-use super::events::Event;
+use super::events::{EVENT_KIND_PACKET_ACCEPTED, EVENT_KIND_TRANSFER_OPENED, Event};
 use super::host::{self, FIRST_HOST_NUMBER};
 use super::log::KeyReference;
 use super::names::{KeyLocation, RecordKind, Role, Rule, StopReason};
 use super::unit_group_support::*;
-use super::unit_packets_support::{CertificateFields, device_private, issued_record};
+use super::unit_packets_support::{CertificateFields, device_private, issued_record, sealed_by};
 use super::unit_pipes_support::*;
 use super::unit_session_support::{
-    SESSION_ENTROPY_BYTE, SESSION_LOAD_PART, START, confirm_records, external_core, join, keyed_core,
+    SESSION_ENTROPY_BYTE, SESSION_LOAD_PART, START, confirm_records, external_core, join, keyed_core, poll_message,
 };
 use super::unit_support::*;
 use crate::codec::{
-    CipherSuite, GroupStateCertificate, LineSet, MAX_MEMBERS, MessageKind, OWN_MINOR_VERSION, Reader, bitmap_length,
-    encode_line_set, label, split_signature,
+    CipherSuite, GroupStateCertificate, LineSet, MAX_MEMBERS, MIN_PACKET_NUMBER, MessageKind, OWN_MINOR_VERSION,
+    PacketContent, Reader, StateRequestPacketContent, bitmap_length, encode_line_set, label, split_signature,
 };
 use crate::crypto::{Signer, suite_crypto};
 use crate::signed::verify_signed;
@@ -52,6 +52,12 @@ const SECOND_LINE: u16 = 1;
 const TRANSFER_LENGTH: u32 = 4;
 /// Its application protocol.
 const PROTOCOL: u16 = 0x0D12;
+/// The transfers a host that takes one holds, and the data packets it queues.
+const OPEN_TRANSFERS: u32 = 1;
+/// The packet numbers it remembers of a transfer.
+const RECEIVE_WINDOW: u32 = 8;
+/// The payload of the only packet of a transfer.
+const PAYLOAD: &[u8] = b"whole";
 
 /// The certificate of a record of a certificate issued: its host number, its sets, and whether
 /// it verifies with `public` over the group of `group`.
@@ -97,7 +103,12 @@ fn host_starts(core: &mut Core<'_>, group: &TestGroup) {
 /// Two group members and the host, whose record of its first certificate waits; the members'
 /// sessions started.
 fn host_with_record_waiting(memories: &mut [Memory]) -> (Vec<Node<'_>>, TestGroup) {
-    let mut nodes = nodes_in(memories, host_config());
+    host_with_record_waiting_of(memories, host_config())
+}
+
+/// [`host_with_record_waiting`] with cores of `config`.
+fn host_with_record_waiting_of(memories: &mut [Memory], config: Config) -> (Vec<Node<'_>>, TestGroup) {
+    let mut nodes = nodes_in(memories, config);
     let group = group_of(&nodes, HOST_LINE);
     for (index, node) in nodes.iter_mut().enumerate() {
         if index == HOST {
@@ -572,6 +583,36 @@ fn a_host_opens_no_transfer_before_it_issues_a_certificate() {
     records_with(&mut nodes[HOST].core, Status::Ok);
     // Then it lacks only the room: the cores of these tests hold no transfer.
     assert_eq!(open(&mut nodes[HOST].core), Err(Status::Capacity));
+}
+
+#[test]
+fn a_host_takes_a_transfer_and_answers_no_state_request_before_it_issues_a_certificate() {
+    let limits = Limits {
+        max_open_transfers: OPEN_TRANSFERS,
+        max_queued_packets: OPEN_TRANSFERS,
+        receive_window: RECEIVE_WINDOW,
+        ..*host_config().limits()
+    };
+    let config = Config::new(&built_suites(), limits, KeyLocation::InLibrary, TRANSFER_LENGTH).unwrap();
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, _) = host_with_record_waiting_of(&mut memories, config);
+    assert_eq!(settle(&mut nodes), []);
+    nodes[HOST].event_kinds();
+    let host = nodes[HOST].device();
+    let first = &mut nodes[FIRST].core;
+    let number = first.open_transfer(LATER, host.as_bytes(), TRANSFER_LENGTH, PROTOCOL).unwrap();
+    first.send_data(LATER, host.as_bytes(), number, MIN_PACKET_NUMBER, true, PAYLOAD).unwrap();
+    assert_eq!(settle(&mut nodes), []);
+    let events = nodes[HOST].event_kinds();
+    assert!(!nodes[HOST].core.state().ready);
+    assert_eq!(events, [EVENT_KIND_TRANSFER_OPENED, EVENT_KIND_PACKET_ACCEPTED]);
+    // It has no certificate to put in a group state update packet (C.3).
+    let request =
+        PacketContent::StateRequest(StateRequestPacketContent { group_state_number: TEST_GROUP_STATE_NUMBER });
+    let request = sealed_by(&mut nodes[FIRST].core, &host, &request);
+    assert_eq!(give_to(&mut nodes, HOST, FIRST, &request), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[HOST].core), Rule::None);
+    assert!(poll_message(&mut nodes[HOST].core).is_none());
 }
 
 #[test]

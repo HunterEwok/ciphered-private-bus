@@ -186,7 +186,11 @@ fn a_full_group_state_whose_group_state_does_not_verify_or_is_of_another_group_i
             // The Group of the epoch before that of the group state.
             let full = group.full_group_state_record();
             group.epoch = group.epoch.checked_sub(1).unwrap();
-            vec![(RecordKind::Group, group.group_record()), (RecordKind::FullGroupState, full)]
+            vec![
+                (RecordKind::Group, group.group_record()),
+                (RecordKind::HostedGroup, group.hosted_group_record()),
+                (RecordKind::FullGroupState, full),
+            ]
         },
         Rule::Epoch,
     );
@@ -196,7 +200,11 @@ fn a_full_group_state_whose_group_state_does_not_verify_or_is_of_another_group_i
             // The next epoch under an owner key the Group before does not name.
             let full = group.full_group_state_record();
             group.epoch = group.epoch.checked_add(1).unwrap();
-            vec![(RecordKind::Group, group.group_record()), (RecordKind::FullGroupState, full)]
+            vec![
+                (RecordKind::Group, group.group_record()),
+                (RecordKind::HostedGroup, group.hosted_group_record()),
+                (RecordKind::FullGroupState, full),
+            ]
         },
         Rule::NextOwnerKey,
     );
@@ -246,7 +254,7 @@ fn names_whose_hashes_differ_are_refused() {
         host_config(),
         |group, _| {
             let mut records = group.host_records();
-            *records[1].1.last_mut().unwrap() ^= FLIPPED_BIT;
+            *records.last_mut().unwrap().1.last_mut().unwrap() ^= FLIPPED_BIT;
             records
         },
         Rule::Malformed,
@@ -258,7 +266,7 @@ fn names_whose_hashes_differ_are_refused() {
             let names: usize = (0..group.line_count()).map(|index| group.salted_name(index).len()).sum();
             let group_name = SALT_LENGTH + 1 + b"test group".len();
             let mut records = group.host_records();
-            let record = &mut records[1].1;
+            let record = &mut records.last_mut().unwrap().1;
             let offset = record.len() - names - LIST_LENGTH - group_name;
             record[offset] ^= FLIPPED_BIT;
             records
@@ -437,28 +445,26 @@ fn the_area_of_records_lent_holds_the_longest_certificate_the_host_issues() {
 }
 
 #[test]
-fn the_records_of_the_later_group_state_are_taken_when_both_sets_are_given() {
-    // A host that became a group member of a later group state, and a group member that became
-    // the host of a later one.
-    for member_is_later in [true, false] {
+fn a_device_is_the_host_only_with_the_record_that_it_is_the_host_in_the_epoch_it_holds() {
+    // A group member of the epoch before that became the host, with and without that record.
+    for hosts in [true, false] {
         let mut memory = Memory::new(&host_config(), 0);
         let (mut core, public) = host_core(&mut memory);
-        let mut hosting = hosted_group(&public);
         let mut member = hosted_group(&public);
         member.host = MEMBER_INDEX;
         member.lines.iter_mut().for_each(|line| line.permissions.clear());
-        let (later, earlier) = if member_is_later { (&mut member, &mut hosting) } else { (&mut hosting, &mut member) };
-        later.group_state_number = TEST_GROUP_STATE_NUMBER.checked_add(1).unwrap();
-        later.sign();
-        earlier.sign();
+        let member = member.naming_next_owner();
+        let hosting = hosted_group(&public).naming_next_owner().in_next_epoch(TEST_GROUP_STATE_NUMBER);
         let mut records = member.member_records(HOST_INDEX);
-        records.push((RecordKind::FullGroupState, hosting.full_group_state_record()));
+        records.retain(|(kind, _)| *kind != RecordKind::Group);
+        records
+            .extend(hosting.host_records().into_iter().filter(|(kind, _)| hosts || *kind != RecordKind::HostedGroup));
         load_all(&mut core, &records);
         core.start_session(NOW).unwrap();
-        let role = if member_is_later { Role::Member } else { Role::Host };
-        assert_eq!(core.state().role, role);
-        assert_eq!(core.hosted.is_some(), !member_is_later);
-        assert_eq!(core.group.unwrap().group_state_number, TEST_GROUP_STATE_NUMBER.checked_add(1).unwrap());
+        let state = core.state();
+        assert_eq!((state.epoch, state.role), (hosting.epoch, if hosts { Role::Host } else { Role::Member }));
+        assert_eq!(core.hosted.is_some(), hosts);
+        assert_eq!(core.group.unwrap().state_epoch, if hosts { hosting.epoch } else { member.epoch });
     }
 }
 
@@ -517,12 +523,18 @@ fn the_host_takes_the_announcement_of_a_member_that_comes_alone() {
     give_to(&mut nodes, HOST, FIRST, &lone).unwrap();
     let first = nodes[FIRST].device();
     assert!(nodes[HOST].core.peer_slot(first.as_bytes()).is_some(), "the host holds the session");
-    let answer = poll_message(&mut nodes[HOST].core).unwrap();
-    assert!(matches!(answer.destination, Destination::Device { device, .. } if device == first));
-    assert!(matches!(
-        AnyMessage::decode(&answer.bytes, first_suite()),
-        Ok(AnyMessage::AddressedSessionAnnouncement(_))
-    ));
+    // Without a line it may be a former host that does not know this one: the HostLine goes first.
+    let answers = [0, 1].map(|_| poll_message(&mut nodes[HOST].core).unwrap());
+    for answer in &answers {
+        assert!(matches!(answer.destination, Destination::Device { device, .. } if device == first));
+    }
+    let [host_line, addressed] = answers.each_ref().map(|answer| AnyMessage::decode(&answer.bytes, first_suite()));
+    assert!(matches!(host_line, Ok(AnyMessage::HostLine(_))));
+    assert!(matches!(addressed, Ok(AnyMessage::AddressedSessionAnnouncement(_))));
+    assert!(poll_message(&mut nodes[HOST].core).is_none());
+    // Once in the session.
+    give_to(&mut nodes, HOST, FIRST, &lone).unwrap();
+    assert!(poll_message(&mut nodes[HOST].core).is_none());
 }
 
 #[test]

@@ -175,35 +175,6 @@ fn a_pipe_carries_only_line_packets_until_the_line_in_the_new_group_state_ends_o
 }
 
 #[test]
-fn the_former_host_is_an_ordinary_device_of_the_group_state_that_names_another_host() {
-    let mut memories = memories(&state_config(), DEVICES);
-    let mut nodes = on_earlier(&mut memories);
-    // The later group state names the second member host, at the line the first held before;
-    // the first stands at the line of the second.
-    let members = [nodes[SECOND].public.clone(), nodes[FIRST].public.clone(), nodes[HOST].public.clone()];
-    let later = numbered(TestGroup::new(first_suite(), &members, FIRST_LINE), LATER);
-    let message = host_line_of_lines(&later, &later.proven_line(FIRST_LINE), &later.proven_line(SECOND_LINE));
-    give(&mut nodes[FIRST].core, &anyone(), &message).unwrap();
-    confirm_with(&mut nodes[FIRST].core, Status::Ok);
-    assert_eq!(number_and_ready(&nodes, FIRST), (LATER, false));
-    assert!(peer_of(&nodes, SECOND).link.is_host);
-    assert!(!peer_of(&nodes, SECOND).place_unknown);
-    assert_eq!(peer_of(&nodes, SECOND).line_index, FIRST_LINE);
-    assert!(!peer_of(&nodes, HOST).link.is_host);
-    assert!(peer_of(&nodes, HOST).place_unknown);
-    // What only a host sends is not taken from the former one, nor a setup before its line.
-    let host_private = device_private(&nodes[HOST].core);
-    let issued = certificate(&later, &fields_of(&later), &host_private);
-    let first = nodes[FIRST].device();
-    let packet = certificate_packet(&mut nodes[HOST].core, &first, &issued);
-    assert_eq!(give_to(&mut nodes, FIRST, HOST, &packet), Err(Status::Discarded));
-    assert_eq!(discarded_by(&nodes[FIRST].core), Rule::PacketKindForKey);
-    let setup = setup_packet(&mut nodes, HOST);
-    assert_eq!(give_to(&mut nodes, FIRST, HOST, &setup), Err(Status::Discarded));
-    assert_eq!(discarded_by(&nodes[FIRST].core), Rule::LineNotHeld);
-}
-
-#[test]
 fn a_new_group_state_restarts_the_transfer_numbers_of_both_sides() {
     let mut memories = memories(&state_config(), DEVICES);
     let mut nodes = on_earlier(&mut memories);

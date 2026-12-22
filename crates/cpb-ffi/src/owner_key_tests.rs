@@ -13,10 +13,13 @@
 ))]
 #![allow(unsafe_code, reason = "each test calls the exported functions with the pointers it makes")]
 
+#[cfg(feature = "key-in-library")]
 use core::ptr::{null, null_mut};
 
 use cpb::codec::{CipherSuite, REGISTERED_SUITES};
-use cpb::crypto::{Signer, suite_crypto};
+#[cfg(feature = "key-in-library")]
+use cpb::crypto::Signer;
+use cpb::crypto::suite_crypto;
 use cpb::status::Status;
 
 use crate::owner_key_api::{cpb_make_owner_key_pair, cpb_sign_with_owner_key};
@@ -32,6 +35,7 @@ const ROOM: usize = 20_000;
 /// A length no call writes.
 const UNWRITTEN: usize = usize::MAX;
 /// A cipher suite no text defines.
+#[cfg(feature = "key-in-library")]
 const UNKNOWN_SUITE: u32 = 0xFFFF;
 
 /// The first suite of this build.

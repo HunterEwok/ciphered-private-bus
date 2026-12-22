@@ -319,8 +319,8 @@ pub struct ByteAreas {
     /// Host: the owner key updates it keeps, `kept_owner_key_updates` + 1 times the longest
     /// [`kept::longest_update_record`] and its length.
     pub kept_updates: usize,
-    /// Host: the Groups of the earlier epochs it serves, `max_hosted_epochs` times the longest
-    /// [`kept::hosted_group_record_length`] and its length.
+    /// Host: the Groups of the epoch it is the host in and of the earlier ones it serves,
+    /// `max_hosted_epochs` + 1 times the longest [`kept::hosted_group_record_length`] and its length.
     pub hosted_groups: usize,
     /// Host: the key reference of each line it hosts and the lines in the order of their keys.
     pub hosted_keys: usize,

@@ -16,6 +16,7 @@
 
 use super::ending::GROUP_CLOSURE_FORM;
 use super::group::{self, CertificateNumber};
+use super::kept::HOSTED_GROUP_FORM;
 use super::names::RecordKind;
 use crate::codec::{
     CipherSuite, DisplayNames, EncodeError, FullGroupState, Group, GroupClosure, GroupState, List,
@@ -603,10 +604,22 @@ impl TestGroup {
         self.record(RecordKind::FullGroupState, &self.full_group_state())
     }
 
-    /// The records the host keeps when it holds the full group state: its Group and the full group
-    /// state.
+    /// `CPB_RECORD_HOSTED_GROUP`: the Group of an epoch in which the device is or was the host.
+    pub(super) fn hosted_group_record(&self) -> Vec<u8> {
+        let whole = self.group_record();
+        let kind = u16::try_from(RecordKind::HostedGroup.value()).unwrap();
+        let start = [kind.to_be_bytes(), HOSTED_GROUP_FORM.to_be_bytes()].concat();
+        [&start[..], &whole[start.len()..]].concat()
+    }
+
+    /// The records the host keeps when it holds the full group state: its Group, that it is the host in
+    /// its epoch, and the full group state.
     pub(super) fn host_records(&self) -> Vec<(RecordKind, Vec<u8>)> {
-        vec![(RecordKind::Group, self.group_record()), (RecordKind::FullGroupState, self.full_group_state_record())]
+        vec![
+            (RecordKind::Group, self.group_record()),
+            (RecordKind::HostedGroup, self.hosted_group_record()),
+            (RecordKind::FullGroupState, self.full_group_state_record()),
+        ]
     }
 
     /// The records a group member at `index` keeps: its Group, the group state, its own line and,

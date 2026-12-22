@@ -15,9 +15,11 @@
 ))]
 
 use super::names::Rule;
+use super::unit_chain::host_line_with;
 use super::unit_group_support::EPOCH_STEP;
 use super::unit_packets_support::device_private;
 use super::unit_pipes_support::*;
+use super::unit_session_support::join;
 use super::unit_state::{
     EARLIER, LATER, anyone, confirm_with, host_line_of_lines, members_behind, number_and_ready, numbered,
     sealed_between, settle_apart, update_with,
@@ -89,11 +91,12 @@ fn a_host_line_whose_lines_do_not_lead_to_its_group_state_is_refused() {
     let message = host_line_of_lines(&bare, &bare.proven_line(second), &bare.proven_line(own));
     assert_host_line_refused(&mut nodes, &message, Rule::Host);
 
-    // A group state that names the member itself host, offered by its own line twice.
-    let own_host = numbered(group_of(&nodes, own), LATER);
-    let own_line = own_host.proven_line(own);
-    let message = host_line_of_lines(&own_host, &own_line, &own_line);
-    assert_host_line_refused(&mut nodes, &message, Rule::Host);
+    // Another device as the host of the epoch, the member itself or a third one.
+    for host in [own, second] {
+        let other_host = numbered(group_of(&nodes, host), LATER);
+        let message = host_line_of_lines(&other_host, &other_host.proven_line(host), &other_host.proven_line(own));
+        assert_host_line_refused(&mut nodes, &message, Rule::OtherHostInEpoch);
+    }
 
     // The host's line or the own line with a path that does not lead to the root.
     let message = host_line_of_lines(&later, &last_flipped(&host_bytes), &own_bytes);
@@ -106,6 +109,26 @@ fn a_host_line_whose_lines_do_not_lead_to_its_group_state_is_refused() {
     give(&mut nodes[FIRST].core, &anyone(), &message).unwrap();
     confirm_with(&mut nodes[FIRST].core, Status::Ok);
     assert_eq!(number_and_ready(&nodes, FIRST).0, LATER);
+}
+
+#[test]
+fn a_host_line_that_makes_the_member_itself_the_host_of_the_next_epoch_is_refused() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let mut nodes = nodes_in(&mut memories, host_config());
+    let own = u16::try_from(FIRST).unwrap();
+    let held = numbered(group_of(&nodes, HOST_LINE), EARLIER).naming_next_owner();
+    join(&mut nodes[FIRST].core, &held, own);
+    // It is a group state of its own epoch that a third device may be the host of then.
+    for (host, refused) in [(own, true), (u16::try_from(SECOND).unwrap(), false)] {
+        let next = group_of(&nodes, host).in_next_epoch(LATER);
+        let message = host_line_of_lines(&next, &next.proven_line(host), &next.proven_line(own));
+        let message = host_line_with(&message, &[held.owner_key_update(&next)]);
+        if refused {
+            assert_host_line_refused(&mut nodes, &message, Rule::Host);
+        } else {
+            give(&mut nodes[FIRST].core, &anyone(), &message).unwrap();
+        }
+    }
 }
 
 #[test]

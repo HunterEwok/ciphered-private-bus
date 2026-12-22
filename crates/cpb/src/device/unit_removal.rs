@@ -286,8 +286,7 @@ fn a_member_the_host_no_longer_names_learns_from_the_host_that_it_is_removed() {
     // naming another session it does not answer.
     assert_refused(&mut nodes, FIRST, HOST, &last_flipped(&not_in_group), Rule::Addressee);
     give_to(&mut nodes, FIRST, HOST, &not_in_group).unwrap();
-    let host = Destination::Device { device: nodes[HOST].device(), address: host_address };
-    let with_state = the_message(&mut nodes, FIRST, host);
+    let with_state = the_message(&mut nodes, FIRST, Destination::Reply { address: host_address });
     assert_refused(&mut nodes, FIRST, HOST, &not_in_group, Rule::Once);
     assert_eq!(nodes[FIRST].core.state().role, Role::Member);
 

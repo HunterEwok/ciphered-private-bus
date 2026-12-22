@@ -633,15 +633,19 @@ fn the_names_of_the_group_state_held_wait_for_room_only_for_what_their_certifica
 fn a_host_line_not_later_than_the_group_state_held_or_naming_the_host_itself_changes_nothing() {
     let mut memories = memories(&host_config(), DEVICES);
     let (mut nodes, later) = members_behind(&mut memories);
+    let ahead = numbered(later.clone(), LATER + 1);
     let earlier = numbered(group_of(&nodes, HOST_LINE), EARLIER);
     let same = host_line_message(&earlier, u16::try_from(FIRST).unwrap());
     assert_eq!(give(&mut nodes[FIRST].core, &anyone(), &same), Err(Status::Discarded));
     assert_eq!(discarded_by(&nodes[FIRST].core), Rule::GroupStateNumber);
     assert!(poll_record(&mut nodes[FIRST].core).is_none());
-    let to_host = host_line_message(&later, u16::try_from(FIRST).unwrap());
-    assert_eq!(give(&mut nodes[HOST].core, &anyone(), &to_host), Err(Status::Discarded));
-    assert_eq!(discarded_by(&nodes[HOST].core), Rule::Host);
-    assert!(poll_record(&mut nodes[HOST].core).is_none());
+    // Nor does the group state the host itself serves, and a later one that names it is not taken so.
+    for (offered, rule) in [(later, Rule::GroupStateNumber), (ahead, Rule::Host)] {
+        let to_host = host_line_message(&offered, u16::try_from(FIRST).unwrap());
+        assert_eq!(give(&mut nodes[HOST].core, &anyone(), &to_host), Err(Status::Discarded));
+        assert_eq!(discarded_by(&nodes[HOST].core), rule);
+        assert!(poll_record(&mut nodes[HOST].core).is_none());
+    }
     // Whether it names the host is told by the key of its host's line, not by its index: the host
     // at another line is the host still.
     let members = [nodes[HOST].public.clone(), nodes[FIRST].public.clone(), nodes[SECOND].public.clone()];

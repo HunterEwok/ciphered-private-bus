@@ -22,7 +22,7 @@ use super::peers::{AddressSlot, PeerSlot};
 use super::records::RECORD_HEADER_LENGTH;
 use super::store::StoreSlot;
 use super::transfers::{QueueSlot, TransferSlot};
-use super::{Core, Tables};
+use super::{Core, ONLY_INDEX, Tables};
 use crate::codec::{CipherSuite, REGISTERED_SUITES};
 use crate::crypto::suite_crypto;
 use crate::status::Status;
@@ -186,9 +186,22 @@ pub(super) fn store_next(core: &mut Core<'_>) -> Polled {
     polled
 }
 
-/// Gives back `bytes` as the record `kind` with index 0, in parts of `part` bytes.
+/// The index of the record `bytes` of `kind`: 0 or, of what a host keeps of an epoch, that epoch.
+pub(super) fn index_of(kind: RecordKind, bytes: &[u8], config: &Config) -> u32 {
+    let epoch = match kind {
+        RecordKind::HostedGroup => super::group::decode_group(bytes, config).map(|(_, group)| group.epoch).ok(),
+        RecordKind::OwnerKeyUpdate => {
+            super::kept::decode_kept_update(bytes, config).map(|kept| kept.update.group.epoch).ok()
+        }
+        _ => None,
+    };
+    epoch.map_or(ONLY_INDEX, u32::from)
+}
+
+/// Gives back `bytes` as the record `kind` in parts of `part` bytes, under the index of [`index_of`].
 pub(super) fn load(core: &mut Core<'_>, kind: RecordKind, bytes: &[u8], part: usize) -> Result<(), Status> {
-    load_at(core, kind, 0, bytes, part)
+    let index = index_of(kind, bytes, core.config());
+    load_at(core, kind, index, bytes, part)
 }
 
 /// Gives back the record `bytes` of `kind` under `index` in parts of `part` bytes.

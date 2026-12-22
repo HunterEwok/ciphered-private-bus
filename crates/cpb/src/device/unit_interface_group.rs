@@ -78,7 +78,8 @@ fn group_of_four() -> Vec<u8> {
         }
         let records = if device == HOST { group.host_records() } else { group.member_records(u16::from(device)) };
         for (kind, bytes) in records {
-            entry(&mut out, device, ENTRY_RECORD, kind_of(kind), 0, &bytes);
+            let index = if kind == RecordKind::HostedGroup { u32::from(group.epoch) } else { 0 };
+            entry(&mut out, device, ENTRY_RECORD, kind_of(kind), index, &bytes);
         }
     }
     out

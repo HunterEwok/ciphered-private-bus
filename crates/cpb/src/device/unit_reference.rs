@@ -176,6 +176,10 @@ fn a_host_restarted_with_a_certificate_that_does_not_revoke_a_key_it_keeps_as_co
 /// what it holds of copied keys as it is.
 fn becomes_the_host_of(core: &mut super::Core<'_>, group: &TestGroup) {
     core.forget_peers();
+    let hosted = group.hosted_group_record();
+    let (length, place) = core.areas.hosted_groups.split_at_mut(size_of::<u32>());
+    length.copy_from_slice(&u32::try_from(hosted.len()).unwrap().to_be_bytes());
+    place[..hosted.len()].copy_from_slice(&hosted);
     let record = group.full_group_state_record();
     core.areas.full_group_state[..record.len()].copy_from_slice(&record);
     core.group_records.full_group_state = Some(record.len());

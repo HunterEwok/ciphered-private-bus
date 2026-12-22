@@ -252,7 +252,9 @@ impl Oracle {
         let Some(envelope) = world.seen.iter().find(|envelope| envelope.id == id) else {
             return;
         };
-        let packet = envelope.bytes.get(KIND_OFFSET) == Some(&cpb_message_kind::CPB_MESSAGE_PACKET.0.to_le_bytes()[0]);
+        let is_kind = |kind: cpb_message_kind| envelope.bytes.get(KIND_OFFSET) == Some(&kind.0.to_le_bytes()[0]);
+        let packet = is_kind(cpb_message_kind::CPB_MESSAGE_PACKET);
+        let for_its_group = packet || is_kind(cpb_message_kind::CPB_MESSAGE_HOST_LINE);
         if let Destination::Device { key_reference, .. } = &envelope.destination {
             if packet && key_reference.as_slice() == view.reference.as_slice() {
                 broken.push(Broken {
@@ -261,18 +263,19 @@ impl Oracle {
                     observed: format!("device {device} sent packet {id} to its own key"),
                 });
             }
-            if packet && view.revoked.contains(key_reference) {
+            if for_its_group && view.revoked.contains(key_reference) {
                 broken.push(Broken {
                     property: "mark_kept",
-                    expected: "a device sends no packet to a device whose key the group state certificate it holds revokes",
-                    observed: format!("device {device} sent packet {id} to a device whose key is revoked"),
+                    expected: "a device sends no packet and no HostLine to a device whose key the group state certificate it \
+                               holds revokes",
+                    observed: format!("device {device} sent message {id} to a device whose key is revoked"),
                 });
             }
-            if packet && view.copied.contains(key_reference) {
+            if for_its_group && view.copied.contains(key_reference) {
                 broken.push(Broken {
                     property: "nothing_to_copied",
-                    expected: "a device sends no packet to a device whose key it holds evidence is copied",
-                    observed: format!("device {device} sent packet {id} to a device whose key it knows copied"),
+                    expected: "a device sends no packet and no HostLine to a device whose key it holds evidence is copied",
+                    observed: format!("device {device} sent message {id} to a device whose key it knows copied"),
                 });
             }
         }
@@ -754,10 +757,10 @@ pub fn ensure_oracle(world: &mut World, test: &str) {
 #[cfg(test)]
 mod tests {
     use cpb_simulator::device::Call;
-    use cpb_simulator::interface::{Event, EventDetail};
+    use cpb_simulator::interface::{Destination, Event, EventDetail};
     use cpb_simulator::world::{Entry, Happening};
-    use cpb_simulator::{Participant, World};
-    use cpb_sys::{cpb_core_state, cpb_event_kind, cpb_role, cpb_status, cpb_transfer_direction};
+    use cpb_simulator::{Envelope, Participant, World};
+    use cpb_sys::{cpb_core_state, cpb_event_kind, cpb_message_kind, cpb_role, cpb_status, cpb_transfer_direction};
 
     use super::{Broken, Oracle, Sending, WIPE, snapshot};
 
@@ -923,6 +926,41 @@ mod tests {
             let mut oracle = oracle();
             oracle.view(DEVICE).sending = sending;
             assert_eq!(broken_by(&mut oracle, [call("cpb_core_open_transfer")]), broken);
+        }
+    }
+
+    #[test]
+    fn a_host_line_to_a_device_whose_key_is_copied_or_revoked_is_seen() {
+        const MESSAGE: u64 = 1;
+        let kind = |kind: cpb_message_kind| kind.0.to_le_bytes()[0];
+        let host_line = kind(cpb_message_kind::CPB_MESSAGE_HOST_LINE);
+        let announcement = kind(cpb_message_kind::CPB_MESSAGE_ADDRESSED_SESSION_ANNOUNCEMENT);
+        for (sent, copied, revoked, broken) in [
+            (host_line, false, false, &[][..]),
+            (host_line, true, false, &["nothing_to_copied"][..]),
+            (host_line, false, true, &["mark_kept"][..]),
+            (announcement, false, true, &[][..]),
+        ] {
+            let mut oracle = oracle();
+            let view = oracle.view(DEVICE);
+            if copied {
+                view.copied.insert(OTHER_MEMBER.to_vec());
+            }
+            if revoked {
+                view.revoked.insert(OTHER_MEMBER.to_vec());
+            }
+            let mut world = World::new(0);
+            world.seen.push(Envelope {
+                id: MESSAGE,
+                from: Participant::Device(DEVICE),
+                from_address: Vec::new(),
+                destination: Destination::Device { key_reference: OTHER_MEMBER.to_vec(), address: Vec::new() },
+                bytes: vec![0, 0, sent],
+                sent_at: 0,
+            });
+            let mut found = Vec::new();
+            oracle.sent(&world, DEVICE, MESSAGE, &mut found);
+            assert_eq!(named(&found), broken);
         }
     }
 

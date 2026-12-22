@@ -14,6 +14,9 @@ tests/model.toml has one row for each of:
   * [[keys_variant]]: each variant the header of models/keys/keys.spthy lists, with the lemma it
     falsifies and its description.
 
+A [[keys_restriction]] row names a restriction of models/keys/keys.spthy that states what a device
+does, and which no lemma or variant checks; only those the tests check have a row.
+
 The program checks that every one of them has exactly one row and no row names anything else, and
 that each row has exactly one status:
 
@@ -60,6 +63,7 @@ TRACE_START = re.compile(r"^(?:un)?sat trace \{")
 # Lines of the comment above a trace that are not its description.
 TRACE_NOTE = re.compile(r"^(?:guard|free|init):")
 EXECUTABLE = re.compile(r"^lemma (executable_\w+)", re.MULTILINE)
+RESTRICTION = re.compile(r"^restriction (\w+):", re.MULTILINE)
 VARIANT_HEADER = " * Variants with one defect each"
 VARIANT_END = " * Variants that drop one of two lines"
 VARIANT_LINE = re.compile(r"^ \*   ([A-Z_]+)\s+(.*?)\s+-> (\w+)\s*$")
@@ -212,6 +216,7 @@ class Context:
     traces: dict[str, list[Trace]]
     executable: list[str]
     variants: list[tuple[str, str, str]]
+    restrictions: set[str]
     oracle_text: str
     tests: set[str]
 
@@ -230,6 +235,7 @@ def load_context(root: Path) -> Context:
         traces=traces,
         executable=EXECUTABLE.findall(keys),
         variants=read_variants(keys),
+        restrictions=set(RESTRICTION.findall(keys)),
         oracle_text=(root / ORACLE.relative_to(ROOT)).read_text(encoding="utf-8"),
         tests=defined_tests(root),
     )
@@ -290,6 +296,12 @@ def check_table(table: dict[str, Any], context: Context) -> Result:
         if key in listed and row.get("says") != listed[key]:
             result.errors.append(f"{where}: `says` is not the description of the header: {listed[key]!r}")
         check_status(row, where, context, result)
+
+    restricted = table.get("keys_restriction", [])
+    names = [row.get("name") for row in restricted]
+    one_row_each("keys_restriction", names, context.restrictions & set(names), result)
+    for row in restricted:
+        check_status(row, f"keys_restriction {row.get('name')}", context, result)
     return result
 
 

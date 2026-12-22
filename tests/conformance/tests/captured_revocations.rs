@@ -17,18 +17,21 @@
 
 use cpb_conformance::captured::{
     Captured, CapturedDevice, bootstrap_with_captured_code, bytes_change, bytes_of, captured_host_group,
-    captured_host_with_members, device_with_held_key, group_value, supported_suites,
+    captured_host_with_members, device_with_held_key, group_value, join, supported_suites,
 };
 use cpb_conformance::group::{
-    Group, Member, admit_held_devices, event_kinds, reported, settle_network, state_of, step, step_ok,
+    Group, Member, admit_held_devices, begin_member_sessions, event_kinds, group_with_members, reported,
+    settle_network, state_of, step, step_ok,
 };
 use cpb_conformance::json::{self, Value};
-use cpb_conformance::observe::{held_announcements, suite_lengths};
+use cpb_conformance::observe::{held_announcements, holds_record, sent_kinds, suite_lengths};
 use cpb_conformance::states::message_kind;
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
 use cpb_simulator::results::Outcome;
 use cpb_simulator::{Participant, Start, World};
-use cpb_sys::{cpb_event_kind, cpb_message_kind, cpb_role, cpb_stop_reason};
+use cpb_sys::{
+    cpb_cipher_suite, cpb_draft_kind, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_stop_reason,
+};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x0052_4556_4f4b_4544;
@@ -38,6 +41,9 @@ const ANYONE_ADDRESS: &[u8] = b"anyone";
 const TWO_MEMBERS: usize = 2;
 /// One core group member.
 const ONE_MEMBER: usize = 1;
+/// The `max_hosted_members` of a device named as host, when the application does not know it
+/// (`cpb_tool_draft_set_host`).
+const HOST_MEMORY_UNKNOWN: u32 = 0;
 /// How many times the revoked member restarts after its records are copied, so that the copy
 /// announces a lower boot count than the member's last.
 const RESTARTS_AFTER_THE_COPY: usize = 2;
@@ -331,4 +337,149 @@ fn member_stops_on_evidence_about_its_own_key_after_a_certificate_revoking_it() 
         }
     }
     fail_if_any(TEST, SEED, &failed)
+}
+
+/// The lines each group state certificate the captured device took since `mark` revokes, in the
+/// order it took them.
+fn revoked_lines_taken(world: &World, device: &CapturedDevice, mark: usize) -> Vec<Vec<i128>> {
+    steps_named(world, device, mark, "certificate_taken")
+        .iter()
+        .map(|step| {
+            step.get("revoked")
+                .and_then(Value::as_array)
+                .map(|lines| lines.iter().filter_map(Value::as_number).collect())
+                .unwrap_or_default()
+        })
+        .collect()
+}
+
+/// How many evidence packets the captured device took since `mark`.
+fn evidence_packets_taken(world: &World, device: &CapturedDevice, mark: usize) -> usize {
+    const EVIDENCE: &str = "evidence";
+    steps_named(world, device, mark, "packet_taken")
+        .iter()
+        .filter(|step| step.get("kind").and_then(Value::as_text) == Some(EVIDENCE))
+        .count()
+}
+
+/// The steps named `name` of the captured device since `mark`.
+fn steps_named(world: &World, device: &CapturedDevice, mark: usize, name: &str) -> Vec<Value> {
+    world
+        .captured_events_since(device.position, mark)
+        .iter()
+        .filter_map(|step| json::parse(step).ok())
+        .filter(|step| step.get("event").and_then(Value::as_text) == Some(name))
+        .collect()
+}
+
+/// A core group member takes evidence that the key of a captured member is copied while its host is
+/// out of reach, so that nobody else holds it: a group member keeps only the key reference (format
+/// 7.3). A group state then names it as host, at once or after a restart in between. Every group
+/// state certificate it issues, the first included, lists the line of that key in `revoked`, and it
+/// sends no evidence, which it does not hold. Given the evidence again, it holds it whole and sends
+/// the other captured member an evidence packet, although the key is revoked already.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_new_host_revokes_a_key_it_keeps_only_by_reference() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/captured_revocations.rs::a_new_host_revokes_a_key_it_keeps_only_by_reference";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        for restarted in [false, true] {
+            revokes_by_reference(TEST, suite, restarted, &mut failed)?;
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+fn revokes_by_reference(
+    test: &str,
+    suite: cpb_cipher_suite,
+    restarted: bool,
+    failed: &mut Vec<String>,
+) -> Result<(), Failure> {
+    let mut world = World::new(SEED);
+    let captured = Captured::attach(&mut world)?;
+    let mut group = group_with_members(&mut world, test, suite, ONE_MEMBER)?;
+    let copied = join(&mut world, test, &captured, &mut group, "copied member")?;
+    let witness = join(&mut world, test, &captured, &mut group, "witness")?;
+    begin_member_sessions(&mut world, test, &group)?;
+    for device in [&copied, &witness] {
+        captured.command(&mut world, device, "start_session", [])?;
+        settle_network(&mut world, test)?;
+    }
+    let new_host = group.members.first().cloned().ok_or("the group has no member")?;
+    let copied_line = group
+        .captured
+        .iter()
+        .find(|member| member.reference == copied.reference)
+        .map(|member| i128::from(member.line))
+        .ok_or("the group names no copied member")?;
+    let participant = Participant::Device(new_host.device);
+    let evidence = bytes_of(&captured.command(&mut world, &copied, "evidence", [])?, "bytes")?;
+    let mark = world.mark();
+    let _ = world.inject(participant, &copied.address, evidence.clone())?;
+    // What it sends its host of the evidence is lost: nobody else learns of the copy.
+    let _ = world.take_in_flight();
+    let kept = holds_record(&world, new_host.device, cpb_record_kind::CPB_RECORD_COPIED_KEY_REFERENCE);
+    step(
+        &world,
+        test,
+        "format 7.3",
+        "a group member takes the evidence about a device whose session it holds and keeps the key reference: \
+         CPB_EVENT_COPIED_KEY_EVIDENCE, CPB_RECORD_COPIED_KEY_REFERENCE",
+        &format!("reference kept {kept}; events: {}", event_kinds(&world, participant, mark)),
+        kept && reported(&world, participant, mark, cpb_event_kind::CPB_EVENT_COPIED_KEY_EVIDENCE),
+    )?;
+    if restarted {
+        restart(&mut world, test, new_host.device)?;
+    }
+    let mark = world.mark();
+    let call = world.draft_begin(group.tool, cpb_draft_kind::CPB_DRAFT_NEXT)?;
+    step_ok(&world, test, "api.md 8", call)?;
+    let call = world.draft_set_host(group.tool, new_host.line, HOST_MEMORY_UNKNOWN)?;
+    step_ok(&world, test, "api.md 8", call)?;
+    let call = world.approve_draft(group.tool)?;
+    step_ok(&world, test, "api.md 8, format 6.1", call)?;
+    settle_network(&mut world, test)?;
+    let certificates = revoked_lines_taken(&world, &witness, mark);
+    let spread = evidence_packets_taken(&world, &witness, mark);
+    let bare = sent_kinds(&world, new_host.device, mark)
+        .iter()
+        .filter(|kind| **kind == cpb_message_kind::CPB_MESSAGE_COPIED_KEY_EVIDENCE)
+        .count();
+    let claim = Claim {
+        test,
+        requirements: &[],
+        section: "format 6.7, 7.3, 9.14",
+        expected: "a device that keeps a copied key only by its reference and becomes the host lists the line of that \
+                   key in revoked of every group state certificate it issues, from the first on, and sends no \
+                   evidence",
+        strength: Strength::Required,
+    };
+    let observed = format!(
+        "{suite:?}, restarted {restarted}: line of the copied key {copied_line}; revoked in the certificates another \
+         member took {certificates:?}; evidence packets {spread}, evidence messages {bare}"
+    );
+    let revokes = !certificates.is_empty() && certificates.iter().all(|lines| *lines == [copied_line]);
+    if record(&world, claim, &observed, revokes && spread == 0 && bare == 0)? == Outcome::Failed {
+        failed.push(observed);
+    }
+    let mark = world.mark();
+    let _ = world.inject(participant, &copied.address, evidence)?;
+    settle_network(&mut world, test)?;
+    let spread = evidence_packets_taken(&world, &witness, mark);
+    let claim = Claim {
+        test,
+        requirements: &[],
+        section: "format 7.3, 9.14",
+        expected: "a host that revoked a key it kept only by its reference takes the evidence when it is given it, \
+                   and sends evidence packets to the group members that exchange packets with that device",
+        strength: Strength::Required,
+    };
+    let observed = format!("{suite:?}, restarted {restarted}: evidence packets to another member {spread}");
+    if record(&world, claim, &observed, spread > 0)? == Outcome::Failed {
+        failed.push(observed);
+    }
+    Ok(())
 }

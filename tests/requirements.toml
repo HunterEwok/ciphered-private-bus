@@ -879,7 +879,7 @@ tests = ["tests/conformance/tests/captured_certificates.rs::member_names_the_che
 id = "R-060"
 section = "9.13"
 phrase = "When a device takes the first line packet of a session in a group state and has already sent that session its own line packet of that group state, it sends it once more, under the conditions above: the first one may have reached the receiver while the receiver held an earlier group state, which discards it."
-tests = ["tests/conformance/tests/packets.rs::a_line_packet_that_came_too_early_is_sent_once_more"]
+tests = ["tests/conformance/tests/packets.rs::a_line_packet_waits_for_the_line_of_its_receiver_and_is_sent_once_more"]
 
 [[receiver_check]]
 id = "R-061"

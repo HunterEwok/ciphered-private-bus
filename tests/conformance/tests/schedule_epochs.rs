@@ -25,7 +25,7 @@ use cpb_conformance::group::{
     hosted_group_with, new_device, reported, settle_network, state_of, step, step_ok,
 };
 use cpb_conformance::json::{self, Value};
-use cpb_conformance::observe::{holds_record, required, sent_by_device};
+use cpb_conformance::observe::{deliver_holding, holds_record, required, sent_by_device};
 use cpb_conformance::runs::{
     RUN_TRANSFER_LENGTH, member_at, open_run_transfer, run_suite, transfer_goes_through, transfers_taken,
 };
@@ -274,8 +274,9 @@ fn nothing_before_a_group_state_of_its_epoch(
 }
 
 /// A group member is cut off while the tool moves the group to the next owner key twice; it then
-/// begins a new session in its old epoch, and the host brings it two epochs on with one group state
-/// update packet that carries both owner key updates (run 33).
+/// begins a new session in its old epoch. The host answers with a `HostLine`, which the network loses
+/// here, and with one group state update packet that carries both owner key updates and brings the
+/// member two epochs on (run 33).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_member_passes_two_epochs_by_one_group_state_update() -> Result<(), Failure> {
@@ -295,6 +296,9 @@ fn a_member_passes_two_epochs_by_one_group_state_update() -> Result<(), Failure>
     let mark = world.mark();
     let call = world.start_session(member.device)?;
     step_ok(&world, TEST, "api.md 3.1", call)?;
+    let _ = deliver_holding(&mut world, |envelope| {
+        message_kind(&envelope.bytes) == Some(cpb_message_kind::CPB_MESSAGE_HOST_LINE)
+    })?;
     settle_network(&mut world, TEST)?;
     let after = state_of(&mut world, member.device)?;
     let observed = format!(

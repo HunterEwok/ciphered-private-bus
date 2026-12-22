@@ -871,7 +871,11 @@ class Device:
     def take_certificate(self, certificate: dict[str, Any]) -> None:
         self.certificate = certificate
         self.certificate_in_session = True
-        self.tell("certificate_taken", host_number=certificate["host_number"])
+        self.tell(
+            "certificate_taken",
+            host_number=certificate["host_number"],
+            revoked=rules.line_set_members(certificate["revoked"]),
+        )
         for pipe in self.pipes.values():
             self.offer_line(pipe)
 

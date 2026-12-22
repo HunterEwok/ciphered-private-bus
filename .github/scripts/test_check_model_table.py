@@ -38,6 +38,11 @@ KEYS_HEADER = """/*
  */
 """
 
+RESTRICTIONS = """
+restriction Once:
+  "All x #i #j. Took(x) @ i & Took(x) @ j ==> #i = #j"
+"""
+
 TEST = "tests/conformance/tests/runs.rs::a_run"
 
 
@@ -51,6 +56,7 @@ def context() -> checker.Context:
         },
         executable=["executable_group"],
         variants=checker.read_variants(KEYS_HEADER),
+        restrictions=set(checker.RESTRICTION.findall(RESTRICTIONS)),
         oracle_text='property: "only_owner"',
         tests={TEST},
     )
@@ -167,6 +173,14 @@ class CheckTest(unittest.TestCase):
         rows["keys_variant"][0]["name"] = "STATE_OPEN"
         errors = checker.check_table(rows, context()).errors
         self.assertTrue(any("the model has none such" in error for error in errors))
+
+    def test_a_restriction_has_a_row_only_where_the_tests_check_it(self) -> None:
+        rows = table()
+        rows["keys_restriction"] = [{"name": "Once", "tests": [TEST]}]
+        self.assertEqual(checker.check_table(rows, context()).errors, [])
+        rows["keys_restriction"].append({"name": "Twice", "tests": [TEST]})
+        errors = checker.check_table(rows, context()).errors
+        self.assertEqual(errors, ["keys_restriction Twice: the model has none such"])
 
 
 class NamedTest(unittest.TestCase):

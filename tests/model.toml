@@ -15,7 +15,8 @@
 # try it, and refused_by says how the core refuses it). Its status is tests, awaits or outside.
 # A [[keys_run]] row is an `executable_` lemma of models/keys/keys.spthy, a run the tests reproduce;
 # a [[keys_variant]] row is a variant listed in its header: the check the variant leaves out, which
-# the tests named make sure the core does.
+# the tests named make sure the core does. A [[keys_restriction]] row is a restriction of that model
+# that states what a device does and that no lemma or variant checks: the tests named do.
 # tools/check_model_table.py checks that every property, run, lemma and variant has its row.
 
 [[property]]
@@ -2213,3 +2214,8 @@ name = "PROPOSED_NAME_OPEN"
 falsifies = "proposed_name_secret"
 says = "the name a new device proposes is sent beside its acknowledgment"
 tests = ["tests/conformance/tests/captured_group_states.rs::new_device_discards_bootstrap_packets_that_do_not_match_the_host"]
+
+[[keys_restriction]]
+name = "PipeOnce"
+says = "a device answers a session once for each pipe and takes its answer once: a second time only after the pipe ended"
+tests = ["tests/conformance/tests/captured_sender.rs::member_discards_announcements_changed_after_their_signature"]

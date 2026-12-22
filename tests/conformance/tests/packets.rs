@@ -678,18 +678,19 @@ fn hand_packets(world: &mut World, sender: usize, mark: usize, device: &Member) 
     Ok(())
 }
 
-/// A group member out of reach while the group takes a next group state: the line packet of the
-/// other group member reaches it before the host's group state update packet, while it still holds
-/// the earlier group state, and it discards it. Once it takes the next group state and sends its own
-/// line packet, the other group member, which had sent its line packet to that session already,
-/// sends it once more, and no more than that: two line packets of one group state in one pipe
-/// (format 9.13); a transfer between them then goes through.
+/// A group member is out of reach while the group takes a next group state. The other group member
+/// sends it nothing over their pipe, for it does not know its line in the new group state. Once the
+/// late one takes the group state it announces its session again with its new line: the other sends
+/// it its line packet, takes the first line packet of the late one in that group state, and sends its
+/// own once more, and no more than that: two line packets of one group state in one pipe (format
+/// 9.13). A transfer between them then goes through.
 ///
 /// Requirement: R-060
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
-fn a_line_packet_that_came_too_early_is_sent_once_more() -> Result<(), Failure> {
-    const TEST: &str = "tests/conformance/tests/packets.rs::a_line_packet_that_came_too_early_is_sent_once_more";
+fn a_line_packet_waits_for_the_line_of_its_receiver_and_is_sent_once_more() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/packets.rs::a_line_packet_waits_for_the_line_of_its_receiver_and_is_sent_once_more";
     let suites = supported_suites();
     require_suites(TEST, &suites)?;
     for suite in suites {
@@ -704,7 +705,7 @@ fn a_line_packet_that_came_too_early_is_sent_once_more() -> Result<(), Failure> 
         let mark = world.mark();
         rename_group(&mut world, TEST, &group, NEW_GROUP_NAME)?;
         world.isolated.retain(|isolated| *isolated != late_participant);
-        hand_packets(&mut world, sender.device, mark, &late)?;
+        let too_early = packets_to(&world, sender.device, mark, &late.reference).len();
         hand_packets(&mut world, group.host.device, mark, &late)?;
         settle_network(&mut world, TEST)?;
         let after = world.mark();
@@ -717,16 +718,19 @@ fn a_line_packet_that_came_too_early_is_sent_once_more() -> Result<(), Failure> 
                 TEST,
                 &["R-060"],
                 "format 9.13, 9.5",
-                "the group member whose line packet came too early sends it once more when it takes the other's line \
-                 packet of the next group state, two line packets in all: the other then opens its transfer and \
-                 accepts every data packet",
+                "a group member sends another no packet in a next group state before it holds the other's line in \
+                 it; then it sends its line packet, and once more when it takes the other's first line packet of \
+                 that group state, two line packets in all: the other then opens its transfer and accepts every data \
+                 packet",
             ),
             &format!(
-                "line packets from the group member before the transfer {line_packets}; open returned {opened:?}; \
+                "packets before the late group member took the group state {too_early}, line packets before the \
+                 transfer {line_packets}; open returned {opened:?}; \
                  transfer opened: {}; data packets accepted {accepted} of {TRANSFER_LENGTH}",
                 opened_from(&world, late.device, after, &sender.reference)
             ),
-            line_packets == LINE_PACKETS_OF_ONE_GROUP_STATE
+            too_early == 0
+                && line_packets == LINE_PACKETS_OF_ONE_GROUP_STATE
                 && opened == cpb_status::CPB_STATUS_OK
                 && opened_from(&world, late.device, after, &sender.reference)
                 && u32::try_from(accepted).ok() == Some(TRANSFER_LENGTH),

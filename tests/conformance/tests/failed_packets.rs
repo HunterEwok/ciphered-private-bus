@@ -31,6 +31,7 @@ use cpb_sys::{cpb_check, cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb
 const SEED: u64 = 0x4641_494C_4544_5041;
 
 const PACKET: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_PACKET;
+const HOST_LINE: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_HOST_LINE;
 /// The suite whose failed packets count one each and whose packets have a longest weight.
 const KUZNYECHIK_MGM_SUITE: cpb_cipher_suite = cpb_cipher_suite::CPB_CIPHER_SUITE_GOST256_GOST512_KUZNYECHIKMGM;
 
@@ -267,8 +268,9 @@ fn the_longest_failed_packet_leaves_the_key() -> Result<(), Failure> {
     fail_if_any(TEST, SEED, &failed)
 }
 
-/// A group member misses an owner key update and begins a new session in its old epoch; the
-/// host's group state update packet, with a valid list of owner key updates, reaches it with its
+/// A group member misses an owner key update and begins a new session in its old epoch. The network
+/// loses the `HostLine` with which the host answers first (format 7.4); the host's group state update
+/// packet, with a valid list of owner key updates, reaches it with its
 /// tag broken: the member discards it and stays as it was, epoch, owner key, records and state
 /// alike. The unbroken packet then brings it to the new epoch.
 ///
@@ -292,11 +294,12 @@ fn an_update_packet_with_a_broken_tag_leaves_the_epoch() -> Result<(), Failure> 
         step_ok(&world, TEST, "api.md 3.1", call)?;
         let host = Participant::Device(group.host.device);
         let reference = member.reference.clone();
-        let held = deliver_holding(&mut world, |envelope| {
+        let mut held = deliver_holding(&mut world, |envelope| {
             envelope.from == host
-                && message_kind(&envelope.bytes) == Some(PACKET)
+                && [Some(PACKET), Some(HOST_LINE)].contains(&message_kind(&envelope.bytes))
                 && matches!(&envelope.destination, Destination::Device { key_reference, .. } if *key_reference == reference)
         })?;
+        held.retain(|envelope| message_kind(&envelope.bytes) == Some(PACKET));
         let update = held
             .iter()
             .max_by_key(|envelope| envelope.bytes.len())

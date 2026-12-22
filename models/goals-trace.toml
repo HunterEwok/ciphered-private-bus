@@ -885,9 +885,9 @@ event = true
 [[sentence]]
 section = "10. Recovery, Owner Key Update and Group Closure"
 phrase = "To a group member that fell further behind, the host reports that it"
-status = "proven"
+status = "open"
 properties = ["unavailable_from_host", "unavailable_by_host", "unavailable_authentic", "unavailable_only_behind", "unavailable_only_below", "unavailable_to_signed", "no_update_kept", "stopped_is_silent", "state_packet_from_host"]
-note = "the report to the application is in docs/spec/api.md"
+note = "who sends the report, to whom and when is proven by the properties named; that the group member then waits and takes the missing records later is not: in the bus model it stops, and the keys model, where the packet changes nothing it holds, has no run in which it goes on; the report to the application is in docs/spec/api.md"
 runs = ["executable_unavailable", "the owner key changes and the host moves to the new epoch; it keeps the owner key update records only from the new epoch on"]
 event = true
 

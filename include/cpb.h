@@ -579,7 +579,7 @@ typedef enum cpb_check {
      */
     CPB_CHECK_GROUP_CLOSED = 23,
     /**
-     * The core takes no step in its group (goals 8, 10; format 9.8).
+     * The core takes no step in its group (goals 2, 8 and 10; format 6.6, 7.3, 7.6).
      */
     CPB_CHECK_STOPPED = 24,
     /**
@@ -921,10 +921,6 @@ typedef enum cpb_stop_reason {
      */
     CPB_STOP_OWN_KEY_COPIED = 1,
     /**
-     * The host reported that it cannot bring the device to the current epoch (goal 10, format 9.8).
-     */
-    CPB_STOP_UPDATE_UNAVAILABLE = 2,
-    /**
      * The core took the group closure as a group member or as a device that has been bootstrapped
      * (goal 10). The host does not stop: it reports CPB_EVENT_GROUP_CLOSED (format 6.6).
      */
@@ -1143,10 +1139,6 @@ typedef enum cpb_record_kind {
      */
     CPB_RECORD_COPIED_KEY_REFERENCE = 10,
     /**
-     * That the device took an update unavailable packet (assumption 5, format 9.8).
-     */
-    CPB_RECORD_UPDATE_UNAVAILABLE = 11,
-    /**
      * That the group owner removed the device (assumption 5: that it has stopped; format 7.4, 9.7).
      */
     CPB_RECORD_REMOVED = 26,
@@ -1293,6 +1285,13 @@ typedef enum cpb_event_kind {
      * owner removed it (goals 2, 8 and 10).
      */
     CPB_EVENT_STOPPED = 11,
+    /**
+     * Group member: the host reported that it cannot bring the device to the current epoch, and the
+     * core waits for the missing owner key updates, from anyone. It goes on otherwise;
+     * cpb_core_state shows that it waits. Reported once until the core moves to a later epoch,
+     * takes a later group state or restarts (goal 10, format 9.8).
+     */
+    CPB_EVENT_UPDATE_UNAVAILABLE = 23,
     /**
      * A packet key reached its limit of failed packets and was dropped (format 9.10).
      */
@@ -1750,6 +1749,11 @@ typedef struct cpb_core_state {
      * The host suspended this device's outgoing transfers (goal 9).
      */
     bool suspended;
+    /**
+     * The host reported that it no longer keeps the owner key updates this device needs to reach
+     * the current epoch; the core waits for them (goal 10, format 9.8).
+     */
+    bool waits_for_owner_key_updates;
     /**
      * This device.
      */

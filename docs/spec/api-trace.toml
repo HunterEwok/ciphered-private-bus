@@ -113,7 +113,7 @@ elements = ["cpb_core_receive", "cpb_core_poll_transmit", "CPB_RECORD_HOSTED_GRO
 
 [[bus_step]]
 step = "take_unavailable"
-elements = ["cpb_core_receive", "CPB_EVENT_STOPPED", "CPB_RECORD_UPDATE_UNAVAILABLE"]
+elements = ["cpb_core_receive", "CPB_EVENT_UPDATE_UNAVAILABLE", "cpb_core_state.waits_for_owner_key_updates"]
 
 [[bus_step]]
 step = "host_send_evidence"
@@ -376,7 +376,7 @@ elements = ["cpb_core_receive", "cpb_core_poll_transmit"]
 
 [[keys_rule]]
 rule = "ReceiveUnavailable"
-elements = ["cpb_core_receive", "CPB_EVENT_STOPPED", "CPB_STOP_UPDATE_UNAVAILABLE", "CPB_RECORD_UPDATE_UNAVAILABLE"]
+elements = ["cpb_core_receive", "CPB_EVENT_UPDATE_UNAVAILABLE", "cpb_core_state.waits_for_owner_key_updates"]
 
 [[keys_rule]]
 rule = "CloseWindow"
@@ -808,7 +808,7 @@ elements = ["CPB_EVENT_READY", "CPB_STATUS_NOT_READY"]
 [[goal]]
 section = "10. Recovery, Owner Key Update and Group Closure"
 phrase = "To a group member that fell further behind, the host reports that it cannot bring it to the current epoch"
-elements = ["CPB_EVENT_STOPPED", "CPB_RECORD_UPDATE_UNAVAILABLE"]
+elements = ["CPB_EVENT_UPDATE_UNAVAILABLE", "cpb_core_state.waits_for_owner_key_updates"]
 
 [[goal]]
 section = "10. Recovery, Owner Key Update and Group Closure"
@@ -868,7 +868,7 @@ elements = ["cpb_core_poll_store", "cpb_core_confirm_store", "CPB_RECORD_GROUP_S
 [[goal]]
 section = "Attacker and Assumptions"
 phrase = "by a group member: the last group state it accepted (at first, the one it was shown during bootstrapping); the host number and the hash of the last group state certificate it accepted; the evidence of a copied key until it has passed it to the host, and from then on a reference to the copied key; that it has stopped."
-elements = ["cpb_core_poll_store", "cpb_core_confirm_store", "cpb_core_load_record", "CPB_RECORD_GROUP_STATE", "CPB_RECORD_CERTIFICATE_NUMBER", "CPB_RECORD_SHOWN_GROUP_STATE", "CPB_RECORD_COPIED_KEY_EVIDENCE", "CPB_RECORD_COPIED_KEY_REFERENCE", "CPB_RECORD_UPDATE_UNAVAILABLE", "CPB_RECORD_REMOVED", "CPB_STATUS_STORAGE_FAILED"]
+elements = ["cpb_core_poll_store", "cpb_core_confirm_store", "cpb_core_load_record", "CPB_RECORD_GROUP_STATE", "CPB_RECORD_CERTIFICATE_NUMBER", "CPB_RECORD_SHOWN_GROUP_STATE", "CPB_RECORD_COPIED_KEY_EVIDENCE", "CPB_RECORD_COPIED_KEY_REFERENCE", "CPB_RECORD_REMOVED", "CPB_STATUS_STORAGE_FAILED"]
 
 [[format_rule]]
 section = "6.1"

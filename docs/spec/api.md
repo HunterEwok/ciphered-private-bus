@@ -339,12 +339,21 @@ breaks the rule that a record is stored before what depends on it is sent (Secti
 ### 3.3. Stop
 
 A core stops taking steps in its group when it holds evidence that its own key is copied, when the
-host reports that it cannot bring the device to the current epoch, when the group owner has removed
-it (Section 7.4), when it takes the group closure as a group member, or when its boot count can grow
-no more ([GOALS], goals 2, 8 and 10; [FORMAT], Sections 9.8 and 13.2).
-It then reports `CPB_EVENT_STOPPED` with the reason, every command gives `CPB_STATUS_STOPPED`, and
-the role in the state snapshot is `CPB_ROLE_STOPPED`. To take part in a group again the device is
-bootstrapped as a new device with a new device key, in a new core.
+group owner has removed it (Section 7.4), when it takes the group closure as a group member, or when
+its boot count can grow no more ([GOALS], goals 2, 8 and 10; [FORMAT], Sections 6.6, 7.3, 7.6 and
+13.2). It then reports `CPB_EVENT_STOPPED` with the reason, every command gives
+`CPB_STATUS_STOPPED`, and the role in the state snapshot is `CPB_ROLE_STOPPED`. To take part in a
+group again the device is bootstrapped as a new device with a new device key, in a new core.
+
+A group member does not stop when the host reports that it cannot bring the device to the current
+epoch: it waits for the missing owner key updates and otherwise goes on with what it holds ([GOALS],
+goal 10; [FORMAT], Section 9.8). The core reports `CPB_EVENT_UPDATE_UNAVAILABLE` once and sets
+`waits_for_owner_key_updates` in the state snapshot until it moves to a later epoch or takes a later
+group state. The host says the same again in every session of the device; the core does not report
+it again before a restart, so an application shows it as a state and not as a new error. The core
+takes the missing updates from any message given to `cpb_core_receive`, whoever delivers it. Without
+them the device takes part in the group again only as a new device with a new device key, in a new
+core.
 
 The host of the group state does not stop when it takes the group closure: from then on it only
 brings group members that fell behind (Section 7.1).
@@ -429,12 +438,11 @@ record whole and atomically, replacing the record of the same kind and index, an
 `CPB_STATUS_STORAGE_FAILED` and the code of the platform.
 
 The core sends nothing that depends on a record before the application confirms it ([GOALS],
-assumptions 4 to 6). The boot count and the random seed are stored before the session is
-announced, and the random seed before any key or random value is made (Section 2.5); a group state, a
-group state certificate, the evidence of a copied key, the report that an update is unavailable,
-the removal of the device and the group closure are stored before the core acts on them or passes
-them on, and the count of failed
-attempts with a short bootstrapping code before each attempt (Section 7.3). After a failed write, or a restart before the
+assumptions 4 to 6). The boot count and the random seed are stored before the session is announced,
+and the random seed before any key or random value is made (Section 2.5); a group state, a group
+state certificate, the evidence of a copied key, the removal of the device and the group closure are
+stored before the core acts on them or passes them on, and the count of failed attempts with a short
+bootstrapping code before each attempt (Section 7.3). After a failed write, or a restart before the
 confirmation, the application gives back the record it holds, old or new; both are whole, and the
 core continues from either without sending anything twice under one number. A failed write of the
 boot count and the random seed leaves the session unannounced and the core without random values.
@@ -479,10 +487,11 @@ while it holds the session of the device.
 ### 5.3. Events and the State Snapshot
 
 `cpb_core_get_state` gives one snapshot of what the core holds: its role, the epoch, the group state
-number, the host number, the boot count, whether it is ready and whether it is suspended, and the
-number of devices whose sessions it holds. `cpb_core_get_peer` gives each of those devices: whether
-it is the host, which way the group state permits transfers, whether it is suspended, its display
-name once checked, its boot count, and when the core last accepted a message from it.
+number, the host number, the boot count, whether it is ready, whether it is suspended, whether it
+waits for owner key updates (Section 3.3), and the number of devices whose sessions it holds.
+`cpb_core_get_peer` gives each of those devices: whether it is the host, which way the group state
+permits transfers, whether it is suspended, its display name once checked, its boot count, and when
+the core last accepted a message from it.
 
 The snapshot has a version, `state_version`, that grows by one with every event that changes it,
 and every event carries the `state_version` after it. An application that shows the state reads
@@ -1127,6 +1136,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `CPB_EVENT_SUSPENSION_CHANGED` | 9 | A group state certificate suspended or released a group member, this device included (goal 9). |
 | `CPB_EVENT_COPIED_KEY_EVIDENCE` | 10 | The core took and checked evidence that the key of its host or of a device it exchanges packets with is copied, passed it to the host and keeps only a reference: it deals with that device no more (goal 8, format 7.3). |
 | `CPB_EVENT_STOPPED` | 11 | The core takes no further step in this group; the reason says why, among them that the group owner removed it (goals 2, 8 and 10). |
+| `CPB_EVENT_UPDATE_UNAVAILABLE` | 23 | Group member: the host reported that it cannot bring the device to the current epoch, and the core waits for the missing owner key updates, from anyone. It goes on otherwise; cpb_core_state shows that it waits. Reported once until the core moves to a later epoch, takes a later group state or restarts (goal 10, format 9.8). |
 | `CPB_EVENT_KEY_DROPPED` | 12 | A packet key reached its limit of failed packets and was dropped (format 9.10). |
 | `CPB_EVENT_BOOTSTRAPPED` | 13 | New device: bootstrapping succeeded; the device knows the group and waits for a group state that names it (goal 2). |
 | `CPB_EVENT_ADMISSION_REQUEST_HELD` | 14 | Host: a new device was bootstrapped and its admission request waits for the decision of the group owner (format 8.5). |
@@ -1152,7 +1162,6 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `CPB_RECORD_SHOWN_GROUP_STATE` | 8 | The number of the group state the device was shown in bootstrapping (goal 2). |
 | `CPB_RECORD_COPIED_KEY_EVIDENCE` | 9 | Copied key evidence about one device, held until it is passed to the host; the host keeps it while the device is in the group (goal 8). The index is the slot. |
 | `CPB_RECORD_COPIED_KEY_REFERENCE` | 10 | The key reference of a device whose key is copied, kept after the evidence is passed to the host (goal 8). The index is the slot. |
-| `CPB_RECORD_UPDATE_UNAVAILABLE` | 11 | That the device took an update unavailable packet (assumption 5, format 9.8). |
 | `CPB_RECORD_REMOVED` | 26 | That the group owner removed the device (assumption 5: that it has stopped; format 7.4, 9.7). |
 | `CPB_RECORD_SHORT_CODE_REGISTRATION` | 27 | New device: the registration of its short bootstrapping code, the salt and iterations and w0 and L, or Q_PW with SESPAKE; not the code (format 8.6). |
 | `CPB_RECORD_SHORT_CODE_FAILURES` | 28 | New device: its counts of failed attempts with the short bootstrapping code, written before each attempt (format 8.6). |
@@ -1233,7 +1242,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `CPB_CHECK_ONCE` | 21 | A packet taken before (goal 7, format 9.12). |
 | `CPB_CHECK_COPIED_KEY` | 22 | The device holds evidence or a reference that the sender's key is copied (goal 8). |
 | `CPB_CHECK_GROUP_CLOSED` | 23 | The core holds the group closure: a group member takes nothing further, and the host takes no group state, HostLine or packet (goal 10, format 6.6). |
-| `CPB_CHECK_STOPPED` | 24 | The core takes no step in its group (goals 8, 10; format 9.8). |
+| `CPB_CHECK_STOPPED` | 24 | The core takes no step in its group (goals 2, 8 and 10; format 6.6, 7.3, 7.6). |
 | `CPB_CHECK_INCLUSION_PROOF` | 25 | A line does not lead to the signed root (format 6.2). |
 | `CPB_CHECK_LINE_NOT_HELD` | 26 | A message about a device whose line the core does not hold (format 7.1, 7.3). |
 | `CPB_CHECK_BOOTSTRAPPING_CODE` | 27 | A wrong binder, an unknown or closed bootstrapping code, or a key the code does not name (format 8.2, 8.3). |

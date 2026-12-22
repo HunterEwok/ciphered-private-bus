@@ -567,11 +567,10 @@ pub fn discards_group_copy(
 ) -> Result<bool, Failure> {
     let (next_owner_key, _) = next_owner_keys(world, group)?;
     let given = GivenCopy { bytes: copy.to_vec(), next_owner_key };
-    refuses_group_copy(world, claim, device, &given, (&[cpb_status::CPB_STATUS_DISCARDED], allowed))
+    refuses_group_copy(world, claim, device, &given, allowed)
 }
 
-/// As `discards_group_copy`, with the public next owner key of `given` and the call returning one of
-/// `statuses`.
+/// As `discards_group_copy`, with the public next owner key of `given`.
 ///
 /// # Errors
 ///
@@ -581,7 +580,7 @@ pub fn refuses_group_copy(
     claim: Claim<'_>,
     device: usize,
     given: &GivenCopy,
-    (statuses, allowed): (&[cpb_status], &[cpb_check]),
+    allowed: &[cpb_check],
 ) -> Result<bool, Failure> {
     let before = snapshot(world, device)?;
     let mark = world.mark();
@@ -594,7 +593,7 @@ pub fn refuses_group_copy(
     let checks: Vec<cpb_check> = world.logs_since(participant, mark).iter().map(|log| log.check).collect();
     let named = !checks.is_empty() && (allowed.is_empty() || allowed.iter().any(|check| checks.contains(check)));
     let quiet = sent == 0 && signatures == 0 && world.events_since(participant, mark).is_empty();
-    let held = statuses.contains(&call.status) && quiet && before == after && named;
+    let held = call.status == cpb_status::CPB_STATUS_DISCARDED && quiet && before == after && named;
     let observed = format!(
         "{} returned {:?}; checks {checks:?}; sent {sent}; signature requests {signatures}; events: {events}; \
          snapshot and records unchanged: {}",

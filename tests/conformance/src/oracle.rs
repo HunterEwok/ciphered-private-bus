@@ -17,6 +17,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use cpb_simulator::interface::{Destination, EventDetail};
+use cpb_simulator::owner::GroupStateOrder;
 use cpb_simulator::world::{Happening, Observer};
 use cpb_simulator::{Participant, World};
 use cpb_sys::{
@@ -38,6 +39,9 @@ const OPENED_LIMIT: usize = 1;
 /// In the numbers of `CPB_EVENT_PACKET_ACCEPTED`: the packet number, then the end-of-transfer flag.
 const ACCEPTED_NUMBER: usize = 0;
 const ACCEPTED_END: usize = 1;
+/// The one property the oracle takes from the format and not from the bus model, which lets the host change
+/// within an epoch: an epoch has one host (format 6.1).
+const ONE_HOST: &str = "one_host_in_an_epoch";
 /// The number of the setup packet of a transfer: its data packets are numbered from the next one
 /// (format 9.5).
 const SETUP_PACKET_NUMBER: u64 = 0;
@@ -130,6 +134,8 @@ struct View {
     snapshot_given: bool,
     /// The last group state number it reported accepting.
     accepted_number: u32,
+    /// The host of the group states it held in each epoch, by its own snapshots.
+    host_of_epoch: BTreeMap<u16, Vec<u8>>,
 }
 
 /// One broken property: its name in the model and what was seen.
@@ -145,9 +151,8 @@ pub struct Oracle {
     test: String,
     position: usize,
     views: BTreeMap<usize, View>,
-    /// Group state numbers the group owner signed, for a core that asked or with a key store the test
-    /// holds.
-    approved: BTreeSet<u32>,
+    /// The group states the group owner signed, for a core that asked or with a key store the test holds.
+    approved: BTreeSet<GroupStateOrder>,
     /// Key references of devices whose records the adversary holds.
     captured_keys: BTreeSet<Vec<u8>>,
 }
@@ -182,8 +187,8 @@ impl Oracle {
                 self.view(device);
             }
             match (entry.participant, entry.happening) {
-                (_, Happening::OwnerSignedGroupState { group_state_number }) => {
-                    self.approved.insert(group_state_number);
+                (_, Happening::OwnerSignedGroupState { order }) => {
+                    self.approved.insert(order);
                 }
                 (Participant::Device(device), Happening::RecordsRestored) => {
                     let view = self.view(device);
@@ -407,6 +412,7 @@ impl Oracle {
             let honest = self.honest(device);
             let view = self.view(device);
             if honest {
+                same_host_in_epoch(view, device, &state, &mut broken);
                 snapshot(view, device, &state, &mut broken);
                 evidence_kept(view, device, &shown_uncopied, &mut broken);
                 copied_has_no_session(device, &shown_copied, &mut broken);
@@ -501,7 +507,7 @@ fn group_state_accepted(
     view: &mut View,
     device: usize,
     accepted: (u16, u32),
-    approved: &BTreeSet<u32>,
+    approved: &BTreeSet<GroupStateOrder>,
     broken: &mut Vec<Broken>,
 ) {
     let (epoch, number) = accepted;
@@ -517,11 +523,13 @@ fn group_state_accepted(
     }
     view.state_epoch = epoch;
     view.accepted_number = number;
-    if !approved.contains(&number) {
+    if !approved.contains(&GroupStateOrder { epoch, number }) {
         broken.push(Broken {
             property: "only_owner",
             expected: "a device accepts only a group state the group owner approved",
-            observed: format!("device {device} accepted group state {number}, which the group owner did not approve"),
+            observed: format!(
+                "device {device} accepted group state {number} of epoch {epoch}, which the group owner did not approve"
+            ),
         });
     }
 }
@@ -704,6 +712,27 @@ fn setup_accepted(view: &mut View, device: usize, key: (Vec<u8>, u32, u32), numb
     view.incoming.insert(key, Incoming { length, limit, ..Incoming::default() });
 }
 
+/// The host of the group state a device holds, itself or the one its snapshot names, is the host of
+/// every group state of that epoch it held: the host changes only with the epoch (format 6.1). The
+/// epoch is that of the group state it accepted last, which an owner key update alone does not move.
+fn same_host_in_epoch(view: &mut View, device: usize, state: &cpb_core_state, broken: &mut Vec<Broken>) {
+    if view.accepted_number == 0 || state.group_state_number != view.accepted_number {
+        return;
+    }
+    let host = if state.role == cpb_role::CPB_ROLE_HOST { Some(view.reference.clone()) } else { view.host.clone() };
+    let Some(host) = host else {
+        return;
+    };
+    let before = view.host_of_epoch.entry(view.state_epoch).or_insert_with(|| host.clone());
+    if *before != host {
+        broken.push(Broken {
+            property: ONE_HOST,
+            expected: "the group states a device holds in one epoch name one host",
+            observed: format!("device {device} held group states of epoch {} with two hosts", view.state_epoch),
+        });
+    }
+}
+
 /// The checks of one snapshot against the one before and the events reported until it.
 fn snapshot(view: &View, device: usize, state: &cpb_core_state, broken: &mut Vec<Broken>) {
     let host_revoked = view.host.as_ref().is_some_and(|host| view.revoked.contains(host));
@@ -792,7 +821,11 @@ impl Observer for Oracle {
         let Some(first) = broken.into_iter().next() else {
             return Ok(());
         };
-        let section = format!("models/bus/bus.pyv, safety [{}]", first.property);
+        let section = if first.property == ONE_HOST {
+            "format 6.1, 7.4".to_owned()
+        } else {
+            format!("models/bus/bus.pyv, safety [{}]", first.property)
+        };
         let claim = Claim {
             test: &self.test,
             requirements: &[],
@@ -801,7 +834,7 @@ impl Observer for Oracle {
             strength: Strength::Required,
         };
         record(world, claim, &first.observed, false).map_err(|failure| failure.0)?;
-        Err(format!("{}: the bus model's property {} does not hold: {}", self.test, first.property, first.observed))
+        Err(format!("{}: the property {} of the bus does not hold: {}", self.test, first.property, first.observed))
     }
 }
 
@@ -820,7 +853,10 @@ mod tests {
     use cpb_simulator::{Envelope, Participant, World};
     use cpb_sys::{cpb_core_state, cpb_event_kind, cpb_message_kind, cpb_role, cpb_status, cpb_transfer_direction};
 
-    use super::{Broken, Oracle, Sending, SessionFields, WIPE, copied_has_no_session, evidence_kept, snapshot};
+    use super::{
+        Broken, GroupStateOrder, ONE_HOST, Oracle, Sending, SessionFields, WIPE, copied_has_no_session, evidence_kept,
+        same_host_in_epoch, snapshot,
+    };
 
     /// The device under the oracle.
     const DEVICE: usize = 0;
@@ -835,6 +871,9 @@ mod tests {
     const LIMIT: u64 = 5;
     /// The number of the group state the device takes, approved where a test says so.
     const GROUP_STATE: u32 = 2;
+    /// It in the first epoch of the test and in the next.
+    const IN_FIRST_EPOCH: GroupStateOrder = GroupStateOrder { epoch: 0, number: GROUP_STATE };
+    const IN_NEXT_EPOCH: GroupStateOrder = GroupStateOrder { epoch: 1, number: GROUP_STATE };
     /// The end-of-transfer flag of a data packet.
     const LAST: u64 = 1;
     const NOT_LAST: u64 = 0;
@@ -959,14 +998,15 @@ mod tests {
     fn a_group_state_nobody_approved_is_seen_before_any_approval() {
         assert_eq!(broken_by(&mut oracle(), [accepted_state(0)]), ["only_owner"]);
         let mut oracle = oracle();
-        oracle.approved.insert(GROUP_STATE);
-        assert!(broken_by(&mut oracle, [accepted_state(0)]).is_empty());
+        oracle.approved.insert(IN_NEXT_EPOCH);
+        assert_eq!(broken_by(&mut oracle, [accepted_state(0)]), ["only_owner"]);
+        assert!(broken_by(&mut oracle, [accepted_state(1)]).is_empty());
     }
 
     #[test]
     fn the_snapshot_of_a_step_is_held_against_the_events_of_that_step() {
         let mut oracle = oracle();
-        oracle.approved.insert(GROUP_STATE);
+        oracle.approved.insert(IN_NEXT_EPOCH);
         assert!(broken_by(&mut oracle, [accepted_state(1)]).is_empty());
         let state =
             cpb_core_state { role: cpb_role::CPB_ROLE_MEMBER, group_state_number: GROUP_STATE, ..Default::default() };
@@ -976,9 +1016,27 @@ mod tests {
     }
 
     #[test]
+    fn another_host_is_seen_within_an_epoch_and_not_after_it() {
+        let mut oracle = oracle();
+        let held =
+            cpb_core_state { role: cpb_role::CPB_ROLE_MEMBER, group_state_number: GROUP_STATE, ..Default::default() };
+        let mut found = Vec::new();
+        let view = oracle.view(DEVICE);
+        view.accepted_number = GROUP_STATE;
+        for (epoch, host) in [(0, CAPTURED_HOST), (0, CAPTURED_HOST), (1, OTHER_MEMBER)] {
+            (view.state_epoch, view.host) = (epoch, Some(host.to_vec()));
+            same_host_in_epoch(view, DEVICE, &held, &mut found);
+        }
+        assert!(found.is_empty());
+        let as_host = cpb_core_state { role: cpb_role::CPB_ROLE_HOST, ..held };
+        same_host_in_epoch(view, DEVICE, &as_host, &mut found);
+        assert_eq!(named(&found), [ONE_HOST]);
+    }
+
+    #[test]
     fn group_states_are_ordered_by_epoch_before_number() {
         let mut oracle = oracle();
-        oracle.approved.insert(GROUP_STATE);
+        oracle.approved.extend([IN_FIRST_EPOCH, IN_NEXT_EPOCH]);
         oracle.view(DEVICE).accepted_number = GROUP_STATE + 1;
         assert!(broken_by(&mut oracle, [accepted_state(1)]).is_empty());
         assert_eq!(broken_by(&mut oracle, [accepted_state(1)]), ["no_rollback"]);

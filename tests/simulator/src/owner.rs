@@ -104,10 +104,21 @@ const TWO_BYTES: usize = 2;
 /// The bytes of a message header (format 3.1).
 const MESSAGE_HEADER_LENGTH: usize = 7;
 
-/// The group state number in the content of a request to sign a group state with the owner key: behind
-/// the cipher suite and the Group of the signature content, and behind the header, the cipher suite
-/// and the Group of the group state (format 3.4, 6.1). None for any other request.
-pub(crate) fn group_state_number_of(request: &SignatureRequest) -> Option<u32> {
+/// The place of a group state among the group states of its group: they are ordered by epoch, then by
+/// number (format 6.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct GroupStateOrder {
+    /// The epoch of its Group.
+    pub epoch: u16,
+    /// Its group state number.
+    pub number: u32,
+}
+
+/// The order of the group state in the content of a request to sign it with the owner key: its Group
+/// stands behind the cipher suite and the Group of the signature content, and behind the header and
+/// the cipher suite of the group state, and its number behind that (format 3.4, 6.1). None for any
+/// other request.
+pub(crate) fn group_state_to_sign(request: &SignatureRequest) -> Option<GroupStateOrder> {
     if request.message_kind != cpb_message_kind::CPB_MESSAGE_GROUP_STATE {
         return None;
     }
@@ -123,9 +134,15 @@ pub(crate) fn group_state_number_of(request: &SignatureRequest) -> Option<u32> {
     let owner_key = usize::try_from(lengths.owner_public_key).ok()?;
     let hash = usize::try_from(lengths.hash).ok()?;
     let suite_and_group = owner_key.checked_add(hash)?.checked_add(TWO_BYTES)?.checked_add(TWO_BYTES)?;
-    let start = suite_and_group.checked_mul(2)?.checked_add(MESSAGE_HEADER_LENGTH)?;
-    let number = request.signed_content.get(start..start.checked_add(size_of::<u32>())?)?;
-    Some(u32::from_be_bytes(number.try_into().ok()?))
+    let number_at = suite_and_group.checked_mul(2)?.checked_add(MESSAGE_HEADER_LENGTH)?;
+    let number = request.signed_content.get(number_at..number_at.checked_add(size_of::<u32>())?)?;
+    // The epoch is followed by the hash of the next owner key alone (format 5).
+    let epoch_at = number_at.checked_sub(hash)?.checked_sub(TWO_BYTES)?;
+    let epoch = request.signed_content.get(epoch_at..epoch_at.checked_add(TWO_BYTES)?)?;
+    Some(GroupStateOrder {
+        epoch: u16::from_be_bytes(epoch.try_into().ok()?),
+        number: u32::from_be_bytes(number.try_into().ok()?),
+    })
 }
 
 /// How the group owner answers the signature requests for the keys it holds (api.md 5.4).

@@ -18,6 +18,7 @@ use std::rc::Rc;
 use std::thread::{self, JoinHandle};
 
 use cpb_simulator::interface::{Destination, SignatureRequest};
+use cpb_simulator::owner::GroupStateOrder;
 use cpb_simulator::world::{Answer as SignerAnswer, Signer};
 use cpb_simulator::{CapturedDevices, CapturedOutputs, World};
 use cpb_sys::cpb_cipher_suite;
@@ -334,6 +335,17 @@ impl Captured {
         Ok(())
     }
 
+    /// Notes for the oracle that the key store `owner` signed a group state under `number` in the epoch
+    /// it is in.
+    ///
+    /// # Errors
+    ///
+    /// The process failed.
+    pub fn owner_signed(&self, world: &mut World, owner: &OwnerKeys, number: u32) -> Result<(), Failure> {
+        world.owner_signed_group_state(GroupStateOrder { epoch: self.owner_epoch(owner)?, number });
+        Ok(())
+    }
+
     /// The Group that `group` is in, as the captured devices take it.
     ///
     /// # Errors
@@ -370,7 +382,7 @@ impl Captured {
     ) -> Result<Vec<u8>, Failure> {
         let result = self.owner_command(owner, "owner_next_group_state", members)?;
         let number = result.get("number").and_then(Value::as_number).ok_or("a group state without a number")?;
-        world.owner_signed_group_state(u32::try_from(number).map_err(|_| "a number beyond its field")?);
+        self.owner_signed(world, owner, u32::try_from(number).map_err(|_| "a number beyond its field")?)?;
         Ok(bytes_of(&result, "bytes")?)
     }
 
@@ -839,7 +851,7 @@ impl Captured {
         members: &[&Member],
         number: u32,
     ) -> Result<Vec<u8>, Failure> {
-        world.owner_signed_group_state(number);
+        self.owner_signed(world, owner, number)?;
         let lines = members
             .iter()
             .map(|member| json::object([("key", json::hex(&member.key)), ("name", json::hex(&member.name))]))
@@ -1089,7 +1101,7 @@ pub fn captured_host_group(
             ("state_changes", json::object([("max_session_lifetime", lifetime)])),
         ],
     )?;
-    world.owner_signed_group_state(FIRST_GROUP_STATE_NUMBER);
+    captured.owner_signed(world, &store.keys, FIRST_GROUP_STATE_NUMBER)?;
     let mark = world.mark();
     captured.command(world, &host, "start_session", [])?;
     captured.command(world, &host, "take_from_owner", [("messages", Value::Array(vec![json::hex(&state)]))])?;

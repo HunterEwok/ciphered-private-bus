@@ -1131,7 +1131,7 @@ fn changed_group_state(
     number: u32,
     full_changes: Value,
 ) -> Result<Vec<u8>, Failure> {
-    world.owner_signed_group_state(number);
+    captured.owner_signed(world, owner, number)?;
     let line = |member: &&Member| json::object([("key", json::hex(&member.key)), ("name", json::hex(&member.name))]);
     let fields = [
         ("members", Value::Array(members.iter().map(line).collect())),

@@ -173,26 +173,22 @@ fn a_sender_gives_nothing_after_the_packet_marked_last() -> Result<(), Failure> 
     settle_network(&mut world, TEST)?;
     let mark = world.mark();
     let mut give = |packet, last| send_run_packet(&mut world, &sender, &receiver, transfer, packet, last);
-    let after = [
+    let refused = [
         give(LONGER_TRANSFER_LENGTH, false)?,
         give(LONGER_TRANSFER_LENGTH, true)?,
         give(FIRST_DATA_PACKET, false)?,
         give(LAST_DATA_PACKET, false)?,
+        give(LAST_DATA_PACKET, true)?,
     ];
-    // The mark on a number no larger than one given before is an error of its own (api.md 6.1).
-    let marked_again = give(LAST_DATA_PACKET, true)?;
     let sent = world.sent_since(Participant::Device(sender.device), mark).len();
     let limit = cpb_status::CPB_STATUS_TRANSFER_LIMIT;
     let expected = "the sender gives a data packet again before the one marked last (CPB_STATUS_OK), and after that one \
-                    no data packet of the transfer, larger, smaller or the same: CPB_STATUS_TRANSFER_LIMIT, or \
-                    CPB_STATUS_INVALID_ARGUMENT for the marked one again; nothing is sent";
-    let observed = format!(
-        "open {opened:?}; before the last and the last {before:?}; after it {after:?}, marked again {marked_again:?}, \
-         messages sent {sent}"
-    );
+                    no data packet of the transfer, larger, smaller or the same: CPB_STATUS_TRANSFER_LIMIT, \
+                    nothing is sent";
+    let observed =
+        format!("open {opened:?}; before the last and the last {before:?}; after it {refused:?}, messages sent {sent}");
     let held = before.iter().all(|status| *status == cpb_status::CPB_STATUS_OK)
-        && after.iter().all(|status| *status == limit)
-        && [limit, cpb_status::CPB_STATUS_INVALID_ARGUMENT].contains(&marked_again)
+        && refused.iter().all(|status| *status == limit)
         && sent == 0;
     check(&world, required(TEST, &[], "format 9.5; api.md 6.1", expected), &observed, held)
 }

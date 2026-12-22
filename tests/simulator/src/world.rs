@@ -16,7 +16,7 @@ use crate::captured::{CapturedDevices, CapturedOutputs, CapturedSlot};
 use crate::device::{Call, Device, DeviceConfig, Outputs, StoreRequest};
 use crate::interface::{Destination, Event, LogRecord, SignatureRequest, Violation};
 use crate::network::{Envelope, Network, Participant};
-use crate::owner::{GroupOwner, OwnerAnswer, OwnerKeyPair};
+use crate::owner::{GroupOwner, GroupStateOrder, OwnerAnswer, OwnerKeyPair};
 use crate::random::Random;
 use crate::storage::{AfterPowerLoss, Pending, RecordName};
 
@@ -102,11 +102,11 @@ pub enum Happening {
     /// The device was given an older copy of its records, or the records of another device: its
     /// key is in the adversary's hands from then on.
     RecordsRestored,
-    /// The group owner signed a group state with this number: a device took the owner signature it had
+    /// The group owner signed a group state: a device took the owner signature it had
     /// asked for, or the test signed with a key store it holds.
     OwnerSignedGroupState {
-        /// Its group state number.
-        group_state_number: u32,
+        /// Its epoch and number.
+        order: GroupStateOrder,
     },
 }
 
@@ -260,8 +260,9 @@ pub struct World {
     pub given_to_application: Vec<(usize, Vec<u8>)>,
     /// Signature requests that wait for the test: those a key store holds.
     pub held_signatures: Vec<(Participant, SignatureRequest)>,
-    /// The requests to sign a group state so far: who asked, the request and the group state number.
-    group_states_to_sign: Vec<(Participant, u32, u32)>,
+    /// The requests to sign a group state so far: who asked, the request and the epoch and
+    /// number of the group state.
+    group_states_to_sign: Vec<(Participant, u32, GroupStateOrder)>,
     /// The next deadline of each device, by position.
     pub deadlines: Vec<Option<u64>>,
     /// Every message put in flight, in order, as the attacker who owns the network saw it, to
@@ -341,11 +342,11 @@ impl World {
         Ok(())
     }
 
-    /// Notes that the group owner signed the group state numbered `group_state_number` with a key
+    /// Notes that the group owner signed the group state of the epoch and number `order` with a key
     /// store outside the devices of the world (`Happening::OwnerSignedGroupState`). The entry stands
     /// under the attacker, the place of the test itself, which holds the key store.
-    pub fn owner_signed_group_state(&mut self, group_state_number: u32) {
-        self.log(Participant::Attacker, Happening::OwnerSignedGroupState { group_state_number });
+    pub fn owner_signed_group_state(&mut self, order: GroupStateOrder) {
+        self.log(Participant::Attacker, Happening::OwnerSignedGroupState { order });
     }
 
     /// The generator of the run, for choices a test makes itself.
@@ -728,8 +729,8 @@ impl World {
                 public_key: request.public_key.clone(),
             },
         );
-        if let Some(number) = crate::owner::group_state_number_of(&request) {
-            self.group_states_to_sign.push((participant, request_id, number));
+        if let Some(order) = crate::owner::group_state_to_sign(&request) {
+            self.group_states_to_sign.push((participant, request_id, order));
         }
         let answer = match self.answer_of_an_owner(&request)? {
             Some(answer) => answer,
@@ -803,9 +804,9 @@ impl World {
             .group_states_to_sign
             .iter()
             .rev()
-            .find_map(|(asked_by, id, number)| ((*asked_by, *id) == (participant, request_id)).then_some(*number));
-        if let (true, Some(group_state_number)) = (call.is_ok(), signed) {
-            self.log(participant, Happening::OwnerSignedGroupState { group_state_number });
+            .find_map(|(asked_by, id, order)| ((*asked_by, *id) == (participant, request_id)).then_some(*order));
+        if let (true, Some(order)) = (call.is_ok(), signed) {
+            self.log(participant, Happening::OwnerSignedGroupState { order });
         }
         self.settle(participant)
     }

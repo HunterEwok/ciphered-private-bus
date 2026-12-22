@@ -21,7 +21,7 @@ use cpb_conformance::group::{
 use cpb_conformance::json::{self, Value};
 use cpb_conformance::manage::{Change, GROUP_COPY_PART, approve, last_group_copy, next_owner_keys};
 use cpb_conformance::observe::{required, suite_lengths};
-use cpb_conformance::states::{GivenCopy, TOO_FEW_HOSTED_MEMBERS, discard_claim, refuses_group_copy};
+use cpb_conformance::states::{GivenCopy, TOO_FEW_HOSTED_MEMBERS, discard_claim, refuses_group_copy, snapshot};
 use cpb_conformance::{Failure, SUITES, fail_if_any, life_cycle_suite, record};
 use cpb_simulator::device::DeviceConfig;
 use cpb_simulator::results::Outcome;
@@ -34,11 +34,6 @@ const SEED: u64 = 0x434f_5059_4348_4b53;
 const MEMBERS: usize = 1;
 /// The display name of the group in the group state approved after a copy was saved.
 const NEW_GROUP_NAME: &[u8] = b"renamed group";
-
-const DISCARDED: &[cpb_status] = &[cpb_status::CPB_STATUS_DISCARDED];
-/// Another public next owner key than the group's: api.md 8.1 gives a status for the argument, 8.5 one
-/// for the copy that fails the check.
-const NOT_THE_NEXT_KEY: &[cpb_status] = &[cpb_status::CPB_STATUS_DISCARDED, cpb_status::CPB_STATUS_INVALID_ARGUMENT];
 
 const CIPHER_SUITE: &[cpb_check] = &[cpb_check::CPB_CHECK_CIPHER_SUITE];
 const SIGNATURE: &[cpb_check] = &[cpb_check::CPB_CHECK_SIGNATURE];
@@ -61,7 +56,6 @@ struct WrongCopy {
     requirements: &'static [&'static str],
     wrong_for: WrongFor,
     given: GivenCopy,
-    statuses: &'static [cpb_status],
     checks: &'static [cpb_check],
 }
 
@@ -155,7 +149,7 @@ fn wrong(
     given: GivenCopy,
     checks: &'static [cpb_check],
 ) -> WrongCopy {
-    WrongCopy { what, requirements, wrong_for: WrongFor::Every, given, statuses: DISCARDED, checks }
+    WrongCopy { what, requirements, wrong_for: WrongFor::Every, given, checks }
 }
 
 /// A cipher suite the library supports whose owner keys, owner signatures and hashes are as long as those
@@ -196,10 +190,12 @@ fn without_links(
         copies.push(wrong("a proof that names another cipher suite", &["R-070", "R-080"], given, ANY));
     }
     let given = GivenCopy { next_owner_key: maker.captured.new_owner_key(&maker.owner)?, ..right.clone() };
-    copies.push(WrongCopy {
-        statuses: NOT_THE_NEXT_KEY,
-        ..wrong("another public next owner key given with it", &["R-070", "R-080"], given, NEXT_OWNER_KEY)
-    });
+    let another_key = given.next_owner_key.clone();
+    copies.push(wrong("another public next owner key given with it", &["R-070", "R-080"], given, NEXT_OWNER_KEY));
+    let given = maker.copy(&full, &[], None, vec![state_signature_broken()])?;
+    let given = GivenCopy { next_owner_key: another_key.clone(), ..given };
+    let first = "a broken group state, before another public next owner key given with it";
+    copies.push(wrong(first, &["R-076"], given, SIGNATURE));
     let without_the_member = maker.state(world, &[lines.host, lines.other], lines.later)?;
     let given = maker.copy(&without_the_member, &[], None, Vec::new())?;
     let of_a_member = |copy| WrongCopy { wrong_for: WrongFor::Member, ..copy };
@@ -208,6 +204,10 @@ fn without_links(
     let given = maker.copy(&without_the_member, &[], None, vec![proof_signature_broken()])?;
     let first = "a broken proof, before a group state without a line of the device";
     copies.push(of_a_member(wrong(first, &["R-076"], given, SIGNATURE)));
+    let given = maker.copy(&without_the_member, &[], None, Vec::new())?;
+    let given = GivenCopy { next_owner_key: another_key, ..given };
+    let first = "another public next owner key given with it, before a group state without a line of the device";
+    copies.push(of_a_member(wrong(first, &["R-076"], given, NEXT_OWNER_KEY)));
     Ok((right, copies))
 }
 
@@ -293,9 +293,13 @@ fn copies(
     let (right, mut wrong_copies) = without_links(world, &maker, lines, suite)?;
     let (right_with_a_link, more) = with_links(world, &maker, lines)?;
     wrong_copies.extend(more);
-    let given = of_another_group(world, captured, other_suite, Vec::new())?;
+    // The next owner key of the group itself goes with these copies: it has the length of the owner keys of
+    // the device's own suite, so the suite of the copy is all that is wrong until the first check.
+    let next_owner_key = &right.next_owner_key;
+    let with_the_key = |given| GivenCopy { next_owner_key: next_owner_key.clone(), ..given };
+    let given = with_the_key(of_another_group(world, captured, other_suite, Vec::new())?);
     wrong_copies.push(wrong("a group of another cipher suite", &["R-077"], given, CIPHER_SUITE));
-    let given = of_another_group(world, captured, other_suite, vec![state_signature_broken()])?;
+    let given = with_the_key(of_another_group(world, captured, other_suite, vec![state_signature_broken()])?);
     let what = "a group of another cipher suite, before a broken group state";
     wrong_copies.push(wrong(what, &["R-076"], given, CIPHER_SUITE));
     let given = of_another_group(world, captured, suite, Vec::new())?;
@@ -305,6 +309,26 @@ fn copies(
     let another = wrong("a broken group state, before another group", &["R-076"], given, SIGNATURE);
     wrong_copies.push(WrongCopy { wrong_for: WrongFor::Member, ..another });
     Ok(Copies { right, right_with_a_link, wrong: wrong_copies })
+}
+
+/// Gives `device` the right group copy with a public next owner key that has another length than the owner
+/// keys of the suite: a wrong argument, not a copy that fails a check.
+fn refuses_a_key_of_another_length(
+    world: &mut World,
+    test: &str,
+    device: usize,
+    copy: &[u8],
+    next_owner_key: &[u8],
+) -> Result<bool, Failure> {
+    let before = snapshot(world, device)?;
+    let mark = world.mark();
+    let call = world.take_group_copy(device, copy, GROUP_COPY_PART, next_owner_key)?;
+    let same = snapshot(world, device)? == before && world.sent_since(Participant::Device(device), mark).is_empty();
+    let expected = "cpb_core_take_group_copy returns CPB_STATUS_INVALID_ARGUMENT for a public next owner key that has \
+                    not the length of an owner key of the suite, and changes nothing";
+    let observed = format!("{:?}, nothing changed or sent {same}", call.status);
+    let held = call.status == cpb_status::CPB_STATUS_INVALID_ARGUMENT && same;
+    Ok(record(world, required(test, &[], "api.md 8.5, A.5", expected), &observed, held)? != Outcome::Failed)
 }
 
 /// Gives `device` every copy of `copies` that is wrong for it; notes in `failed` those it did not refuse.
@@ -318,13 +342,13 @@ fn refuses_each(
     for copy in copies.wrong.iter().filter(|copy| copy.wrong_for == WrongFor::Every || who == WrongFor::Member) {
         let holder = if who == WrongFor::Member { "a group member" } else { "a new device" };
         let expected = format!(
-            "{holder} takes nothing of a group copy with {}: cpb_core_take_group_copy returns one of {:?}, the log \
-             names one of {:?} (any if none is given), nothing sent, stored or reported",
-            copy.what, copy.statuses, copy.checks
+            "{holder} takes nothing of a group copy with {}: cpb_core_take_group_copy returns CPB_STATUS_DISCARDED, the \
+             log names one of {:?} (any if none is given), nothing sent, stored or reported",
+            copy.what, copy.checks
         );
         let requirements: Vec<&str> = copy.requirements.iter().copied().chain(["T-119", "T-122"]).collect();
         let claim = discard_claim(test, &requirements, "format 6.5, 6.9, 11.5, C.3; api.md 8.5", &expected);
-        if !refuses_group_copy(world, claim, device, &copy.given, (copy.statuses, copy.checks))? {
+        if !refuses_group_copy(world, claim, device, &copy.given, copy.checks)? {
             failed.push(format!("{holder}: a group copy with {} was not refused", copy.what));
         }
     }
@@ -369,6 +393,10 @@ fn a_group_copy_that_fails_a_check_is_not_taken() -> Result<(), Failure> {
         let copies = copies(&mut world, &captured, &owner, suite, &lines)?;
         for who in [(member.device, WrongFor::Member), (outside, WrongFor::Every)] {
             refuses_each(&mut world, TEST, &copies, who, &mut failed)?;
+            let short = copies.right.next_owner_key.split_last().map(|(_, rest)| rest).unwrap_or_default();
+            if !refuses_a_key_of_another_length(&mut world, TEST, who.0, &copies.right.bytes, short)? {
+                failed.push(format!("{suite:?}, {:?}: a next owner key a byte too short was not refused", who.1));
+            }
         }
         let mut taken = Vec::new();
         for (device, copy) in [
@@ -418,7 +446,7 @@ fn a_group_copy_of_an_earlier_epoch_is_not_taken() -> Result<(), Failure> {
     let expected = "a group member takes nothing of a group copy whose latest Group is of an epoch before its own: \
                     CPB_STATUS_DISCARDED, nothing sent, stored or reported";
     let claim = discard_claim(TEST, &["R-081"], "format 11.5; api.md 8.5", expected);
-    let refused = refuses_group_copy(&mut world, claim, member, &earlier, (DISCARDED, ANY))?;
+    let refused = refuses_group_copy(&mut world, claim, member, &earlier, ANY)?;
     let copy = last_group_copy(&world, &group)?;
     let (next, _) = next_owner_keys(&mut world, &group)?;
     let call = world.take_group_copy(member, &copy, GROUP_COPY_PART, &next)?;
@@ -458,11 +486,11 @@ fn a_group_copy_beyond_the_limits_of_the_core_is_not_taken() -> Result<(), Failu
         let expected = "a core with max_hosted_members of 1 gives CPB_STATUS_CAPACITY for a group copy of a group state \
                         with two lines, and changes nothing";
         let claim = required(TEST, &[], "api.md 8.5, A.3; include/cpb.h, cpb_core_take_group_copy", expected);
-        let before = cpb_conformance::states::snapshot(&mut world, device)?;
+        let before = snapshot(&mut world, device)?;
         let mark = world.mark();
         let call = world.take_group_copy(device, &two_lines.bytes, GROUP_COPY_PART, &two_lines.next_owner_key)?;
-        let same = cpb_conformance::states::snapshot(&mut world, device)? == before
-            && world.sent_since(Participant::Device(device), mark).is_empty();
+        let same =
+            snapshot(&mut world, device)? == before && world.sent_since(Participant::Device(device), mark).is_empty();
         let fits = world.take_group_copy(device, &one_line.bytes, GROUP_COPY_PART, &one_line.next_owner_key)?;
         let observed = format!(
             "device {device}: {:?}, nothing changed or sent {same}; the copy with one line {:?}",

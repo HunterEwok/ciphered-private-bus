@@ -30,6 +30,9 @@ use crate::status::Status;
 /// Bytes of `kind` at the start of a record.
 pub(super) const KIND_LENGTH: usize = 2;
 
+/// The version of a record that has none in its bytes.
+const NO_VERSION: u16 = 0;
+
 /// The longest part of a record the tests' cores lend: short, so that a record comes in parts.
 pub(super) const TEST_MESSAGE_PART: u32 = 16;
 /// Records and events a test's core holds waiting.
@@ -171,6 +174,11 @@ pub(super) fn poll_record(core: &mut Core<'_>) -> Option<Polled> {
     // A deletion has no bytes.
     if polled.operation == StoreOperation::Delete {
         assert_eq!(length, 0);
+        return Some(polled);
+    }
+    // A group copy is the message alone, with no header of a record before it.
+    if polled.kind == RecordKind::GroupCopy {
+        assert_eq!(polled.version, NO_VERSION);
         return Some(polled);
     }
     let (kind, form) = polled.bytes[..RECORD_HEADER_LENGTH].split_at(KIND_LENGTH);

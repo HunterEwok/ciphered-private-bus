@@ -137,7 +137,8 @@ pub(super) fn reaches(nodes: &[Node<'_>], message: &Passed, to: usize) -> bool {
         && match message.destination {
             Destination::AllDevices => true,
             Destination::Device { device, .. } => device == nodes[to].device(),
-            Destination::Reply { .. } | Destination::Application => false,
+            Destination::Reply { address } => address == nodes[to].address,
+            Destination::Application => false,
         }
 }
 

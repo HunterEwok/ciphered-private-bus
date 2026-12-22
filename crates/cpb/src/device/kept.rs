@@ -884,13 +884,23 @@ impl Core<'_> {
                 }
                 let count = group_places(self.config.limits()).ok_or(RecordRefusal::invalid("length"))?;
                 let free = free_place(areas.hosted_groups, count);
-                // Of more Groups than the configuration keeps, the latest are kept.
+                // Of more Groups than the configuration keeps, the latest are kept, and the record of one that
+                // is not is deleted: a loss of power left it.
                 let earliest = hosted_groups(areas.hosted_groups, &self.config)
                     .map(|(at, _, group)| (at, group.epoch))
                     .min_by_key(|(_, epoch)| *epoch)
-                    .filter(|(_, epoch)| *epoch < group.epoch)
-                    .map(|(at, _)| at);
-                let Some(place) = free.or(earliest) else { return Ok(()) };
+                    .filter(|(_, epoch)| *epoch < group.epoch);
+                let place = match (free, earliest) {
+                    (Some(free), _) => free,
+                    (None, Some((at, epoch))) => {
+                        self.kept.group_dropped = Some(u32::from(epoch));
+                        at
+                    }
+                    (None, None) => {
+                        self.kept.group_dropped = Some(index);
+                        return Ok(());
+                    }
+                };
                 copy_record(areas.hosted_groups, count, place, bytes)
             }
             _ => {

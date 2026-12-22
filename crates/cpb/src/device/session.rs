@@ -586,7 +586,7 @@ impl Core<'_> {
         let result = self.check_going(SECTION_TIME).and_then(|()| {
             self.time = now;
             // Records that failed are tried again now.
-            self.management.waits = false;
+            self.retry_managed_records();
             self.retry_kept_records();
             self.take_records_without_state()?;
             self.advance_and_log();

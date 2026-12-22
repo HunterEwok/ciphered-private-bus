@@ -297,7 +297,8 @@ impl Core<'_> {
             })?;
         }
         self.forget_peers();
-        self.management.update_to_send = Some(left);
+        // Those before it that were not sent yet go first.
+        self.management.update_to_send = self.management.update_to_send.or(Some(left));
         self.step(SECTION_UPDATE, here!());
         self.begin_session_of_change()
     }

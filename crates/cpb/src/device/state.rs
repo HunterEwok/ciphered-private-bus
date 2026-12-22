@@ -368,7 +368,9 @@ impl Core<'_> {
     /// Host: takes the state request `request` from the session of `device` in slot `slot`: it
     /// owes that session a group state update packet from the number named to the group state it
     /// hosts, also when the two are the same (format 9.7, 9.11). That group state names the device:
-    /// the host holds sessions only of the devices it names (format 7.2).
+    /// the host holds sessions only of the devices it names (format 7.2). The number may be above that of
+    /// the host: a member that took an owner key update by itself still holds the group state of the epoch
+    /// before that of its session (format 6.5).
     pub(super) fn take_state_request(
         &mut self,
         slot: usize,
@@ -376,12 +378,10 @@ impl Core<'_> {
         request: StateRequestPacketContent,
     ) -> Result<(), Refusal> {
         let discard = |rule, section, location| Refusal::Discard(Discard::new(rule, section, location).of(device));
+        // The group state hosted is of the epoch before that of the session: no owner key update leads back
+        // to it (format 9.7).
         let held = self.group.ok_or_else(|| Failure::new(Status::Internal, SECTION_STATE_REQUEST, here!()))?;
-        // The group state the member names is of the epoch of its session (format 9.11): it holds none
-        // later than the host's.
-        let epoch =
-            self.peer_epoch(slot).ok_or_else(|| Failure::new(Status::Internal, SECTION_STATE_REQUEST, here!()))?;
-        if (epoch, request.group_state_number) > (held.state_epoch, held.group_state_number) {
+        if self.peer_epoch(slot).is_none_or(|epoch| epoch > held.state_epoch) {
             return Err(discard(Rule::GroupStateNumber, SECTION_STATE_REQUEST, here!()));
         }
         // Without a group state certificate of its group state it has none to answer with (C.3).

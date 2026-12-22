@@ -1,0 +1,543 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! Unit tests of a group copy taken on a device that is to become the host (format 11.5), and of the
+//! whole change of the host from there (format 11.6): on a new device and on a group member, with the
+//! former host at work and as a group member afterwards.
+
+#![cfg(any(
+    feature = "suite-0x0001",
+    feature = "suite-0x0002",
+    feature = "suite-0x0003",
+    feature = "suite-0x0004",
+    feature = "suite-0x0005",
+    feature = "suite-0x0006"
+))]
+
+use super::Core;
+use super::config::{Config, Limits};
+use super::events::{EVENT_KIND_EPOCH_CHANGED, EVENT_KIND_SESSION_STARTED};
+use super::names::{KeyLocation, RecordKind, Role, Rule, StopReason};
+use super::transmit::Destination;
+use super::unit_group_support::{TEST_EPOCH, TestGroup};
+use super::unit_manage_support::*;
+use super::unit_pipes_support::*;
+use super::unit_session_support::{START, poll_message};
+use super::unit_state::{EARLIER, LATER};
+use super::unit_support::*;
+use crate::codec::{Element, FIRST_GROUP_STATE_NUMBER, GroupCopy, Reader};
+use crate::status::Status;
+
+/// The epoch after the first of the tests.
+const NEXT_EPOCH: u16 = TEST_EPOCH + 1;
+/// The epoch after it.
+const THIRD_EPOCH: u16 = NEXT_EPOCH + 1;
+/// The position of a new device in a test.
+const NEW_DEVICE: usize = 3;
+/// The display name of a new device.
+const NEW_NAME: &[u8] = b"new host";
+/// The parts a copy is given in, in bytes: of one byte, in the middle of messages, and whole.
+const PARTS: [usize; 3] = [1, 100, usize::MAX];
+/// A length of a part that ends in the middle of the first message of a copy.
+const FIRST_PART: usize = 20;
+/// The bits a test changes of a byte.
+const CHANGED: u8 = 1;
+/// The bytes from one the test changes to the next.
+const STRIDE: usize = 37;
+/// The records of a new device that has taken a group copy without owner key updates.
+const TAKEN: [(RecordKind, u32); 5] = [
+    (RecordKind::DeviceKey, 0),
+    (RecordKind::BootCountAndSeed, 0),
+    (RecordKind::Group, 0),
+    (RecordKind::FullGroupState, 0),
+    (RecordKind::NextOwnerKeyProof, 0),
+];
+
+/// Gives `core` the group copy `copy` in parts of `part` bytes with the public next owner key `next`.
+fn give_copy(core: &mut Core<'_>, copy: &[u8], next: &[u8], part: usize) -> Result<(), Status> {
+    let length = u64::try_from(copy.len()).unwrap();
+    let mut offset = 0_u64;
+    for bytes in copy.chunks(part.min(copy.len())) {
+        core.take_group_copy(START, length, offset, bytes, next)?;
+        offset = offset.checked_add(u64::try_from(bytes.len()).unwrap()).unwrap();
+    }
+    Ok(())
+}
+
+/// The rule by which `core` refused the copy it was given last.
+fn refused_by(core: &Core<'_>) -> Rule {
+    core.last_error().unwrap().rule
+}
+
+/// The devices of a group whose host has approved a group state after `updates` owner key updates and then
+/// `further` more, with their storages; what the application saved last is with the host's.
+fn devices_with_copy<'m>(
+    memories: &'m mut [Memory],
+    config: Config,
+    keys: &OwnerKeys,
+    [updates, further]: [usize; 2],
+) -> (Vec<Node<'m>>, Vec<Storage>, TestGroup) {
+    let (mut nodes, mut storages, group) = started_devices(memories, config);
+    let mut after = 0;
+    let mut move_on = |nodes: &mut [Node<'_>], storages: &mut [Storage]| {
+        update(&mut nodes[HOST], keys, after);
+        storages[HOST].store_all(&mut nodes[HOST]);
+        after = after.checked_add(1).unwrap();
+        settle_stored(nodes, storages);
+    };
+    (0..updates).for_each(|_| move_on(&mut nodes, &mut storages));
+    approve_state(&mut nodes[HOST], &mut storages[HOST], keys);
+    settle_stored(&mut nodes, &mut storages);
+    (0..further).for_each(|_| move_on(&mut nodes, &mut storages));
+    (nodes, storages, group)
+}
+
+/// The group copy saved last with `storage`.
+fn copy_of(storage: &Storage) -> Vec<u8> {
+    storage.copy.clone().unwrap()
+}
+
+#[test]
+fn a_new_device_takes_a_copy_in_any_parts_and_is_a_host_without_a_group_state() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let mut memories = memories(&config, DEVICES);
+    let (_, storages, _) = devices_with_copy(&mut memories, config, &keys, [0, 0]);
+    let copy = copy_of(&storages[HOST]);
+    for part in PARTS {
+        let mut memory = Memory::new(&config, 0);
+        let (mut node, mut storage) = new_device(&mut memory, config, NEW_DEVICE);
+        give_copy(&mut node.core, &copy, keys.next(0), part).unwrap();
+        assert_eq!(node.core.state().role, Role::Outside);
+        let written = [RecordKind::FullGroupState, RecordKind::NextOwnerKeyProof, RecordKind::Group];
+        assert_eq!(storage.store_all(&mut node), written.map(|kind| (kind, 0, false)));
+        assert_eq!(storage.kept(), TAKEN);
+        let state = node.core.state();
+        assert_eq!((state.role, state.epoch, state.group_state_number), (Role::HostWithoutGroupState, TEST_EPOCH, 0));
+        assert!(node.event_kinds().is_empty());
+        // Until the owner key is updated on it, it begins no draft; it takes no other copy.
+        assert_eq!(node.core.draft_begin(), Err(Status::WrongState));
+        assert_eq!(give_copy(&mut node.core, &copy, keys.next(0), part), Err(Status::WrongState));
+        // It holds no session, and takes nothing from the network.
+        assert!(poll_message(&mut node.core).is_none());
+        assert_eq!(node.core.start_session(START), Err(Status::WrongState));
+    }
+}
+
+#[test]
+fn a_new_device_becomes_the_host_and_the_former_one_is_removed() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let mut restarted = Memory::new(&config, 0);
+    let mut memory = Memory::new(&config, 0);
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, mut storages, _) = devices_with_copy(&mut memories, config, &keys, [0, 0]);
+    let copy = copy_of(&storages[HOST]);
+    let (mut new_host, mut storage) = new_device(&mut memory, config, NEW_DEVICE);
+    give_copy(&mut new_host.core, &copy, keys.next(0), copy.len()).unwrap();
+    storage.store_all(&mut new_host);
+    update(&mut new_host, &keys, 0);
+    storage.store_all(&mut new_host);
+    let state = new_host.core.state();
+    assert_eq!((state.role, state.epoch), (Role::HostWithoutGroupState, NEXT_EPOCH));
+    assert_eq!(new_host.event_kinds(), [EVENT_KIND_EPOCH_CHANGED]);
+    assert!(poll_message(&mut new_host.core).is_none(), "it sends nothing of the update");
+
+    // The draft begins as the group state of the copy, which does not name the device.
+    let former = nodes[HOST].device();
+    new_host.core.draft_begin().unwrap();
+    assert_eq!(new_host.core.draft_find_member(former.as_bytes()), Ok(HOST_LINE));
+    assert_eq!(new_host.core.approve_draft(START), Err(Status::WrongState), "it has no line of the device");
+    let line = new_host.core.draft_add_member(None, NEW_NAME).unwrap();
+    new_host.core.draft_remove_member(former.as_bytes()).unwrap();
+    let own = new_host.device();
+    assert_eq!(new_host.core.draft_find_member(own.as_bytes()), Ok(line.checked_sub(1).unwrap()));
+    approve_drafted(&mut new_host, &mut storage, &keys);
+    let state = new_host.core.state();
+    assert_eq!((state.role, state.epoch, state.group_state_number), (Role::Host, NEXT_EPOCH, FIRST_GROUP_STATE_NUMBER));
+
+    nodes.push(new_host);
+    storages.push(storage);
+    settle_stored(&mut nodes, &mut storages);
+    for node in [FIRST, SECOND, NEW_DEVICE] {
+        let state = nodes[node].core.state();
+        assert_eq!((state.epoch, state.group_state_number, state.ready), (NEXT_EPOCH, FIRST_GROUP_STATE_NUMBER, true));
+    }
+    // The former host learns of it once it announces a session.
+    nodes[HOST] = storages[HOST].start(&mut restarted, config);
+    settle_stored(&mut nodes, &mut storages);
+    let state = nodes[HOST].core.state();
+    assert_eq!((state.role, state.stop_reason), (Role::Stopped, StopReason::Removed));
+}
+
+#[test]
+fn a_group_member_becomes_the_host_and_the_former_one_a_group_member() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, mut storages, _) = devices_with_copy(&mut memories, config, &keys, [0, 0]);
+    let copy = copy_of(&storages[HOST]);
+    nodes[FIRST].event_kinds();
+    give_copy(&mut nodes[FIRST].core, &copy, keys.next(0), copy.len()).unwrap();
+    storages[FIRST].store_all(&mut nodes[FIRST]);
+    // It goes on as the group member it is, with its session.
+    let state = nodes[FIRST].core.state();
+    assert_eq!(
+        (state.role, state.epoch, state.group_state_number, state.ready),
+        (Role::Member, TEST_EPOCH, LATER, true)
+    );
+    assert!(nodes[FIRST].event_kinds().is_empty());
+    assert_eq!(nodes[FIRST].core.draft_begin(), Err(Status::WrongState));
+    // A later group state of the epoch changes nothing of the copy.
+    approve_state(&mut nodes[HOST], &mut storages[HOST], &keys);
+    bring_up(&mut nodes, &mut storages);
+    assert_eq!(nodes[FIRST].core.state().group_state_number, LATER + 1);
+    assert!(storages[FIRST].has(RecordKind::FullGroupState));
+
+    update(&mut nodes[FIRST], &keys, 0);
+    storages[FIRST].store_all(&mut nodes[FIRST]);
+    let state = nodes[FIRST].core.state();
+    assert_eq!((state.role, state.epoch, state.peer_count), (Role::HostWithoutGroupState, NEXT_EPOCH, 0));
+    for kind in [RecordKind::OwnLine, RecordKind::HostLine, RecordKind::GroupState, RecordKind::CertificateNumber] {
+        assert!(!storages[FIRST].has(kind), "{kind:?}");
+    }
+    approve_state(&mut nodes[FIRST], &mut storages[FIRST], &keys);
+    settle_stored(&mut nodes, &mut storages);
+    for (node, role) in [(FIRST, Role::Host), (SECOND, Role::Member), (HOST, Role::Member)] {
+        let state = nodes[node].core.state();
+        assert_eq!((state.role, state.epoch), (role, NEXT_EPOCH));
+        assert_eq!((state.group_state_number, state.ready), (FIRST_GROUP_STATE_NUMBER, true));
+    }
+    // The former host keeps nothing of what it managed the group with.
+    for kind in [RecordKind::FullGroupState, RecordKind::NextOwnerKeyProof, RecordKind::GroupStateCertificate] {
+        assert!(!storages[HOST].has(kind), "{kind:?}");
+    }
+    assert_eq!(nodes[HOST].core.draft_begin(), Err(Status::NotHost));
+}
+
+#[test]
+fn a_copy_whose_updates_lead_on_moves_a_member_and_is_kept() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let mut memory = Memory::new(&config, 0);
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, mut storages, group) = managed_group(&mut memories, config);
+    member_starts(&mut nodes[FIRST], &mut storages[FIRST], &group, u16::try_from(FIRST).unwrap());
+    host_starts(&mut nodes[HOST], &mut storages[HOST], &group);
+    let host = &mut nodes[HOST];
+    update(host, &keys, 0);
+    storages[HOST].store_all(host);
+    approve_state(host, &mut storages[HOST], &keys);
+    update(host, &keys, 1);
+    storages[HOST].store_all(host);
+    let copy = copy_of(&storages[HOST]);
+    let read = GroupCopy::read(&mut Reader::new(&copy), first_suite()).unwrap();
+    assert_eq!(read.owner_key_updates.iter().count(), 2);
+
+    // A new device takes every update of it.
+    let (mut new, mut storage) = new_device(&mut memory, config, NEW_DEVICE);
+    give_copy(&mut new.core, &copy, keys.next(2), copy.len()).unwrap();
+    storage.store_all(&mut new);
+    assert_eq!((new.core.state().role, new.core.state().epoch), (Role::HostWithoutGroupState, THIRD_EPOCH));
+    let kept = |storage: &Storage| {
+        let updates = storage.kept().into_iter().filter(|(kind, _)| *kind == RecordKind::OwnerKeyUpdate);
+        updates.map(|(_, epoch)| epoch).collect::<Vec<_>>()
+    };
+    assert_eq!(kept(&storage), [TEST_EPOCH, NEXT_EPOCH].map(u32::from));
+
+    // A member two epochs behind moves to the last one, with the group state it holds.
+    let (late, late_storage) = (&mut nodes[FIRST], &mut storages[FIRST]);
+    late.event_kinds();
+    give_copy(&mut late.core, &copy, keys.next(2), copy.len()).unwrap();
+    assert_eq!(late.core.state().epoch, TEST_EPOCH);
+    late_storage.store_all(late);
+    let state = late.core.state();
+    // The later group state of the copy names it, but it holds that only for its draft.
+    assert_eq!((state.role, state.epoch, state.group_state_number), (Role::Member, THIRD_EPOCH, EARLIER));
+    assert_eq!(late.event_kinds(), [EVENT_KIND_EPOCH_CHANGED, EVENT_KIND_SESSION_STARTED]);
+    assert_eq!(kept(late_storage), kept(&storage));
+    // It still becomes the host from it, also after a restart.
+    let mut restarted = Memory::new(&config, 0);
+    let mut late = late_storage.start(&mut restarted, config);
+    late_storage.store_all(&mut late);
+    update(&mut late, &keys, 2);
+    late_storage.store_all(&mut late);
+    approve_state(&mut late, late_storage, &keys);
+    assert_eq!(late.core.state().role, Role::Host);
+}
+
+#[test]
+fn a_part_out_of_order_or_of_another_copy_is_refused_and_the_copy_goes_on() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let mut memory = Memory::new(&config, 0);
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, storages, _) = devices_with_copy(&mut memories, config, &keys, [0, 0]);
+    let copy = copy_of(&storages[HOST]);
+    let (mut node, mut storage) = new_device(&mut memory, config, NEW_DEVICE);
+    let core = &mut node.core;
+    let length = u64::try_from(copy.len()).unwrap();
+    let (first, rest) = copy.split_at(FIRST_PART);
+    let place = u64::try_from(FIRST_PART).unwrap();
+    let (next, short) = (keys.next(0), keys.next(0).split_last().unwrap().1);
+    assert_eq!(core.take_group_copy(START, length, place, rest, next), Err(Status::InvalidArgument), "no first part");
+    assert_eq!(core.take_group_copy(START, length, 0, first, short), Err(Status::InvalidArgument));
+    core.take_group_copy(START, length, 0, first, next).unwrap();
+    let mut refused = |length, offset, bytes: &[u8], key: &[u8]| {
+        assert_eq!(core.take_group_copy(START, length, offset, bytes, key), Err(Status::InvalidArgument));
+    };
+    refused(length, place + 1, &rest[1..], next);
+    refused(length, place - 1, rest, next);
+    refused(length + 1, place, rest, next);
+    refused(length, place, rest, keys.next(1));
+    refused(length, place, &[rest, &[0]].concat(), next);
+    refused(length, u64::MAX, rest, next);
+    core.take_group_copy(START, length, place, &[], next).unwrap();
+    core.take_group_copy(START, length, place, rest, next).unwrap();
+    storage.store_all(&mut node);
+    assert_eq!(node.core.state().role, Role::HostWithoutGroupState);
+
+    // A first part begins anew, and the devices of the group that host it take none.
+    let mut memory = Memory::new(&config, 0);
+    let (mut node, _) = new_device(&mut memory, config, NEW_DEVICE);
+    node.core.take_group_copy(START, length + 1, 0, first, keys.next(1)).unwrap();
+    give_copy(&mut node.core, &copy, next, copy.len()).unwrap();
+    assert_eq!(give_copy(&mut nodes[HOST].core, &copy, next, copy.len()), Err(Status::WrongState));
+}
+
+#[test]
+fn a_copy_that_is_changed_anywhere_is_refused_whole() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let mut memory = Memory::new(&config, 0);
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, mut storages, _) = devices_with_copy(&mut memories, config, &keys, [1, 1]);
+    let copy = copy_of(&storages[HOST]);
+    let (mut new, mut storage) = new_device(&mut memory, config, NEW_DEVICE);
+    let next = keys.next(2);
+    let changed = |place: usize| {
+        let mut copy = copy.clone();
+        copy[place] ^= CHANGED;
+        copy
+    };
+    let ends = [copy.len() - 1, copy.len() / 2, 0];
+    let shorter = ends.map(|length| copy[..length].to_vec());
+    let longer = [[copy.as_slice(), &[0]].concat()];
+    let wrong =
+        (0..copy.len()).step_by(STRIDE).map(changed).chain(shorter).chain(longer).filter(|bytes| !bytes.is_empty());
+    for bytes in wrong {
+        for (core, part) in [(&mut new.core, FIRST_PART), (&mut nodes[FIRST].core, bytes.len())] {
+            let before = core.state();
+            assert_eq!(give_copy(core, &bytes, next, part), Err(Status::Discarded));
+            assert_ne!(refused_by(core), Rule::None);
+            assert_eq!(core.state(), before);
+            assert!(poll_record(core).is_none());
+        }
+    }
+    // An empty one, and one with the next owner key of another epoch.
+    assert_eq!(new.core.take_group_copy(START, 0, 0, &[], next), Err(Status::Discarded));
+    assert_eq!(give_copy(&mut new.core, &copy, keys.next(1), copy.len()), Err(Status::Discarded));
+    assert_eq!(refused_by(&new.core), Rule::NextOwnerKey);
+    for (node, storage) in [(&mut new, &mut storage), (&mut nodes[FIRST], &mut storages[FIRST])] {
+        give_copy(&mut node.core, &copy, next, copy.len()).unwrap();
+        storage.store_all(node);
+        assert_eq!(node.core.state().epoch, THIRD_EPOCH);
+        assert!(storage.has(RecordKind::NextOwnerKeyProof));
+    }
+}
+
+#[test]
+fn a_copy_beyond_the_limits_of_the_device_or_without_its_line_is_refused() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, mut storages, _) = devices_with_copy(&mut memories, config, &keys, [0, 1]);
+    let copy = copy_of(&storages[HOST]);
+    let fewer = [
+        Limits { max_hosted_members: 0, ..managing_limits() },
+        Limits { max_hosted_members: 2, ..managing_limits() },
+        // The update after the group state of the copy is not kept, so nothing would lead on from it.
+        Limits { kept_owner_key_updates: 0, ..managing_limits() },
+    ];
+    for limits in fewer {
+        let config = config_with(limits, KeyLocation::InLibrary);
+        let mut memory = Memory::new(&config, 0);
+        let (mut node, _) = new_device(&mut memory, config, NEW_DEVICE);
+        assert_eq!(give_copy(&mut node.core, &copy, keys.next(1), copy.len()), Err(Status::Capacity), "{limits:?}");
+        assert!(poll_record(&mut node.core).is_none());
+    }
+    // A later group state without a line of the device: the group owner removed it.
+    let removed = nodes[FIRST].device();
+    let host = &mut nodes[HOST];
+    host.core.draft_begin().unwrap();
+    host.core.draft_remove_member(removed.as_bytes()).unwrap();
+    approve_drafted(host, &mut storages[HOST], &keys);
+    let copy = copy_of(&storages[HOST]);
+    assert_eq!(give_copy(&mut nodes[FIRST].core, &copy, keys.next(1), copy.len()), Err(Status::Discarded));
+    assert_eq!(refused_by(&nodes[FIRST].core), Rule::LineNotHeld);
+}
+
+#[test]
+fn a_later_copy_replaces_the_one_before_and_an_update_from_the_network_ends_it() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, mut storages, _) = devices_with_copy(&mut memories, config, &keys, [1, 0]);
+    let copy = copy_of(&storages[HOST]);
+    give_copy(&mut nodes[FIRST].core, &copy, keys.next(1), copy.len()).unwrap();
+    storages[FIRST].store_all(&mut nodes[FIRST]);
+    let with_copy = storages[FIRST].kept();
+    approve_state(&mut nodes[HOST], &mut storages[HOST], &keys);
+    let later = copy_of(&storages[HOST]);
+    give_copy(&mut nodes[FIRST].core, &later, keys.next(1), later.len()).unwrap();
+    let written = storages[FIRST].store_all(&mut nodes[FIRST]);
+    // What is left of the one before is deleted first.
+    let deleted = |kind| written.iter().position(|(one, _, deleted)| *one == kind && *deleted).unwrap();
+    let put = |kind| written.iter().position(|(one, _, deleted)| *one == kind && !*deleted).unwrap();
+    for kind in [RecordKind::FullGroupState, RecordKind::NextOwnerKeyProof] {
+        assert!(deleted(kind) < put(kind), "{written:?}");
+    }
+    assert_eq!(storages[FIRST].kept(), with_copy);
+    bring_up(&mut nodes, &mut storages);
+
+    // Another device makes the update: the copy leads nowhere any more.
+    update(&mut nodes[HOST], &keys, 1);
+    storages[HOST].store_all(&mut nodes[HOST]);
+    settle_stored(&mut nodes, &mut storages);
+    assert_eq!(nodes[FIRST].core.state().epoch, THIRD_EPOCH);
+    for kind in [RecordKind::FullGroupState, RecordKind::NextOwnerKeyProof, RecordKind::OwnerKeyUpdate] {
+        assert!(!storages[FIRST].has(kind), "{kind:?}");
+    }
+    assert_eq!(nodes[FIRST].core.draft_begin(), Err(Status::NotHost));
+    assert_eq!(nodes[FIRST].core.update_owner_key(START, keys.next(2), keys.next(3)), Err(Status::NotHost));
+}
+
+#[test]
+fn a_loss_of_power_or_a_failed_record_leaves_a_copy_taken_or_not() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let mut memories = memories(&config, DEVICES);
+    let (_, storages, _) = devices_with_copy(&mut memories, config, &keys, [1, 1]);
+    let copy = copy_of(&storages[HOST]);
+    let mut memory = Memory::new(&config, 0);
+    let (_, new) = new_device(&mut memory, config, NEW_DEVICE);
+    let take = |node: &mut Node<'_>| give_copy(&mut node.core, &copy, keys.next(2), copy.len()).unwrap();
+    for (storage, role) in [(&new, Role::HostWithoutGroupState), (&storages[FIRST], Role::Member)] {
+        let reached = lose_power_at_every_record(&config, &keys, storage, &take);
+        let before = &reached[0];
+        let after = reached.last().unwrap();
+        assert_eq!((after.0, after.1), (role, THIRD_EPOCH));
+        assert!(after.3.contains(&(RecordKind::NextOwnerKeyProof, 0)));
+        for held in &reached {
+            // What was written of a copy not taken is deleted at the next start.
+            assert!(held == before || held == after, "{held:?} is neither {before:?} nor {after:?}");
+        }
+        let failed = fail_every_record(&config, &keys, storage, &take);
+        assert!(!failed.is_empty());
+        assert!(failed.iter().all(|(_, held)| held == after), "{failed:?}");
+    }
+}
+
+#[test]
+fn a_loss_of_power_leaves_a_group_member_as_it_was_or_a_host_without_a_group_state() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, mut storages, _) = devices_with_copy(&mut memories, config, &keys, [0, 0]);
+    let copy = copy_of(&storages[HOST]);
+    give_copy(&mut nodes[FIRST].core, &copy, keys.next(0), copy.len()).unwrap();
+    storages[FIRST].store_all(&mut nodes[FIRST]);
+    let begin = |node: &mut Node<'_>| {
+        node.core.update_owner_key(START, keys.next(0), keys.next(1)).unwrap();
+    };
+    let reached = lose_power_at_every_record(&config, &keys, &storages[FIRST], &begin);
+    let (before, after) = (&reached[0], reached.last().unwrap());
+    assert_eq!((before.0, before.1, before.2), (Role::Member, TEST_EPOCH, LATER));
+    assert_eq!((after.0, after.1, after.2), (Role::HostWithoutGroupState, NEXT_EPOCH, 0));
+    assert!(reached.iter().skip(1).all(|held| held == after), "{reached:?}");
+    let failed = fail_every_record(&config, &keys, &storages[FIRST], &begin);
+    assert!(failed.iter().all(|(kind, held)| held == after || *kind == RecordKind::ApprovedChange), "{failed:?}");
+}
+
+#[test]
+fn a_group_closure_is_made_with_a_copy_too_and_by_a_host_without_a_group_state() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let mut memory = Memory::new(&config, 0);
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, mut storages, _) = devices_with_copy(&mut memories, config, &keys, [0, 0]);
+    let copy = copy_of(&storages[HOST]);
+    let (mut new, mut storage) = new_device(&mut memory, config, NEW_DEVICE);
+    let mut closures = Vec::new();
+    for (node, storage) in [(&mut new, &mut storage), (&mut nodes[FIRST], &mut storages[FIRST])] {
+        give_copy(&mut node.core, &copy, keys.next(0), copy.len()).unwrap();
+        storage.store_all(node);
+        node.core.sign_group_closure(keys.next(0)).unwrap();
+        assert_eq!(keys.answer(&mut node.core).len(), 1);
+        let closure = poll_message(&mut node.core).unwrap();
+        assert_eq!(closure.destination, Destination::Application);
+        closures.push(closure.bytes);
+    }
+    // Both are the closure of the epoch, which any device of the group takes.
+    for (member, closure) in [SECOND, HOST].into_iter().zip(&closures) {
+        give(&mut nodes[member].core, &super::unit_state::anyone(), closure).unwrap();
+        storages[member].store_all(&mut nodes[member]);
+    }
+    assert_eq!(nodes[SECOND].core.state().stop_reason, StopReason::GroupClosed);
+    assert_eq!(nodes[HOST].core.draft_begin(), Err(Status::GroupClosed));
+}
+
+#[test]
+fn a_host_that_made_the_same_update_follows_the_device_that_approved_the_first_group_state() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let mut memory = Memory::new(&config, 0);
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, mut storages, _) = devices_with_copy(&mut memories, config, &keys, [0, 0]);
+    let copy = copy_of(&storages[HOST]);
+    // The host updates the owner key, and nothing of it is heard of: neither the update nor the copy.
+    update(&mut nodes[HOST], &keys, 0);
+    storages[HOST].store_all(&mut nodes[HOST]);
+    // The group owner makes the same update on a new device from the copy before.
+    let (mut new_host, mut storage) = new_device(&mut memory, config, NEW_DEVICE);
+    give_copy(&mut new_host.core, &copy, keys.next(0), copy.len()).unwrap();
+    storage.store_all(&mut new_host);
+    update(&mut new_host, &keys, 0);
+    storage.store_all(&mut new_host);
+    new_host.core.draft_begin().unwrap();
+    new_host.core.draft_add_member(None, NEW_NAME).unwrap();
+    approve_drafted(&mut new_host, &mut storage, &keys);
+    assert_eq!((nodes[HOST].core.state().role, nodes[HOST].core.state().epoch), (Role::Host, NEXT_EPOCH));
+    nodes.push(new_host);
+    storages.push(storage);
+    settle_stored(&mut nodes, &mut storages);
+    for (node, role) in [(FIRST, Role::Member), (SECOND, Role::Member), (HOST, Role::Member), (NEW_DEVICE, Role::Host)]
+    {
+        let state = nodes[node].core.state();
+        assert_eq!((state.role, state.epoch), (role, NEXT_EPOCH), "{node}");
+        assert_eq!((state.group_state_number, state.ready), (FIRST_GROUP_STATE_NUMBER, true), "{node}");
+    }
+}
+
+#[test]
+fn a_draft_from_a_copy_has_no_more_lines_than_the_device_hosts() {
+    let keys = OwnerKeys::new();
+    let limits = Limits { max_hosted_members: u32::from(HOST_LINE) + 1, ..managing_limits() };
+    let config = config_with(limits, KeyLocation::InLibrary);
+    let mut memory = Memory::new(&config, 0);
+    let mut memories = memories(&config, DEVICES);
+    let (nodes, storages, _) = devices_with_copy(&mut memories, config, &keys, [0, 0]);
+    let copy = copy_of(&storages[HOST]);
+    let (mut new_host, mut storage) = new_device(&mut memory, config, NEW_DEVICE);
+    give_copy(&mut new_host.core, &copy, keys.next(0), copy.len()).unwrap();
+    storage.store_all(&mut new_host);
+    update(&mut new_host, &keys, 0);
+    storage.store_all(&mut new_host);
+    let core = &mut new_host.core;
+    core.draft_begin().unwrap();
+    assert_eq!(core.draft_add_member(None, NEW_NAME), Err(Status::Capacity));
+    core.draft_remove_member(nodes[HOST].device().as_bytes()).unwrap();
+    assert_eq!(core.draft_add_member(None, NEW_NAME), Ok(HOST_LINE));
+    approve_drafted(&mut new_host, &mut storage, &keys);
+    assert_eq!(new_host.core.state().role, Role::Host);
+}

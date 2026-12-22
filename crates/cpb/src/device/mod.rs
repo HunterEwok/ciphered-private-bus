@@ -80,6 +80,8 @@ mod unit_copied;
 #[cfg(test)]
 mod unit_core;
 #[cfg(test)]
+mod unit_drafts;
+#[cfg(test)]
 mod unit_ending;
 #[cfg(test)]
 mod unit_epoch;
@@ -98,6 +100,10 @@ mod unit_kept;
 #[cfg(test)]
 mod unit_long_message;
 #[cfg(test)]
+mod unit_manage;
+#[cfg(test)]
+mod unit_manage_support;
+#[cfg(test)]
 mod unit_new_host;
 #[cfg(test)]
 mod unit_new_state;
@@ -105,6 +111,8 @@ mod unit_new_state;
 mod unit_no_suite;
 #[cfg(test)]
 mod unit_offer;
+#[cfg(test)]
+mod unit_owner_update;
 #[cfg(test)]
 mod unit_packets;
 #[cfg(test)]
@@ -131,6 +139,8 @@ mod unit_session_support;
 mod unit_state;
 #[cfg(test)]
 mod unit_support;
+#[cfg(test)]
+mod unit_take_copy;
 #[cfg(test)]
 mod unit_transfers;
 #[cfg(test)]

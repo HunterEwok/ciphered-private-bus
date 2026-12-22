@@ -366,15 +366,20 @@ fn an_update_is_taken_only_as_format_7_4_and_9_7_allow() {
 }
 
 #[test]
-fn the_host_answers_a_state_request_only_from_a_number_it_does_not_pass() {
+fn the_host_answers_a_state_request_whatever_number_it_names() {
+    // The number may be of the epoch before, whose group states are numbered on their own.
     let mut memories = memories(&host_config(), DEVICES);
     let (mut nodes, _) = members_behind(&mut memories);
     settle_apart(&mut nodes);
-    let ahead = PacketContent::StateRequest(StateRequestPacketContent { group_state_number: LATER + 1 });
     let host = nodes[HOST].device();
-    let packet = sealed_by(&mut nodes[FIRST].core, &host, &ahead);
-    assert_eq!(give_to(&mut nodes, HOST, FIRST, &packet), Err(Status::Discarded));
-    assert_eq!(discarded_by(&nodes[HOST].core), Rule::GroupStateNumber);
+    for number in [LATER + 1, LATER, EARLIER] {
+        let request = PacketContent::StateRequest(StateRequestPacketContent { group_state_number: number });
+        let packet = sealed_by(&mut nodes[FIRST].core, &host, &request);
+        give_to(&mut nodes, HOST, FIRST, &packet).unwrap();
+        let slot = nodes[HOST].core.peer_slot(nodes[FIRST].device().as_bytes()).unwrap();
+        let owed = nodes[HOST].core.peer_table[slot].peer.as_ref().and_then(|peer| peer.update_owed);
+        assert_eq!(owed, Some(number));
+    }
 }
 
 /// The fields of the first certificate of the group state of `group`.

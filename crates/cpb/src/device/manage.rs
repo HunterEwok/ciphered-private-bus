@@ -197,7 +197,8 @@ pub(super) struct Management {
     /// The change being made.
     pub(super) change: Option<Change>,
     closure: Option<ClosureMade>,
-    /// The epoch left by the owner key update that is to be sent to all devices.
+    /// The earliest epoch left by an owner key update that is still to be sent to all devices: it and those
+    /// after it are.
     pub(super) update_to_send: Option<u16>,
     /// The records to be deleted.
     pub(super) leftovers: Leftovers,
@@ -856,18 +857,22 @@ impl Core<'_> {
         Ok(Some(closure.length))
     }
 
-    /// Writes the owner key update taken on this device, which goes to all devices, into the area of
-    /// messages lent; its length (format 6.5).
+    /// Writes the next owner key update taken on this device that has not gone to all devices into the area
+    /// of messages lent; its length (format 6.5).
     pub(super) fn write_made_update(&mut self) -> Result<Option<usize>, Failure> {
         let Some(epoch) = self.management.update_to_send.take() else { return Ok(None) };
+        let held = self.managed_group()?.epoch;
         let served = self.served_epochs().among(
             self.areas.group,
             self.areas.kept_updates,
             self.areas.hosted_groups,
             &self.config,
         );
-        // It is dropped at once by a host that keeps none.
-        let Some(message) = served.lent_update(u32::from(epoch)) else { return Ok(None) };
+        // Its place holds it also on a host that keeps none; one whose place a later one took by now is as
+        // one the transport lost.
+        let mut unsent = (epoch..held).filter_map(|epoch| Some((epoch, served.lent_update(u32::from(epoch))?)));
+        let Some((sent, message)) = unsent.next() else { return Ok(None) };
+        self.management.update_to_send = next_epoch(sent).ok().filter(|next| *next < held);
         self.areas.message_out.get_mut(..message.len()).ok_or_else(|| internal(here!()))?.copy_from_slice(message);
         let length = message.len();
         self.step(SECTION_OWNER_KEY_UPDATE, here!());

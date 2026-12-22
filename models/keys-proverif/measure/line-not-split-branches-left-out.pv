@@ -1,14 +1,14 @@
 (* SPDX-License-Identifier: MPL-2.0 *)
 (* SPDX-FileCopyrightText: 2026 HunterEwok *)
 
-(* Measuring variant packet-not-selected-branches-left-out. Narrow code of the breakage of
+(* Measuring variant line-not-split-branches-left-out. Narrow code of the breakage of
    transfer_needs_permission_in_approved_group_state: the receiver accepts only from a sender whose
-   line lists no device. The transfer packet is not selected. A hint changes only which fact the
-   resolution takes first; a false answer still comes with a trace of the process. Left out: the
-   sending branch of the pipe, the capture of a session state and of a device, phase 1, the honest
-   pair and the signatures of other kinds. A process without some of its parallel branches has only
-   traces of the whole process, so an attack found here is an attack on the full model with the
-   same defect. *)
+   line lists no device. The predicate line_among_first_two is not resolved while the rules are
+   built. A hint changes only how the rules are searched; a false answer still comes with a trace
+   of the process. Left out: the sending branch of the pipe, the capture of a session state and of
+   a device, phase 1, the honest pair and the signatures of other kinds. A process without some of
+   its parallel branches has only traces of the whole process, so an attack found here is an attack
+   on the full model with the same defect. *)
 
 (* Sessions and pipes: the session announcement and the addressed session announcement with the
    line of the sender (format, Sections 7.1, 7.2 and 7.5), the keys of a pipe (format, Section 10.2)
@@ -352,8 +352,8 @@ query receiver: verification_key, receiver_index: line_index, receiver_session: 
       && (sender_index = host || index_in_list(receiver_index, sender_permissions)))
     || event(OwnerKeyStolen(held_group)).
 
-nounif pointer: key_pointer, sequence: sequence_number, sealed: bitstring;
-  attacker(( *pointer, *sequence, *sealed )).
+nounif line: bitstring, lines: line_list;
+  line_among_first_two( *line, *lines ).
 
 process
   ! new seed: group_seed;

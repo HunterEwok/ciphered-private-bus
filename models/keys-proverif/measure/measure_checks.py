@@ -8,14 +8,15 @@ first rows of the list first. Every minute a line per running variant says its t
 the last numbers of rules that ProVerif printed, and how far it has come: building the rules,
 solving the query, looking for a trace. At the end of a variant a line gives its answer, its
 seconds, its peak memory and the earlier answer that the list names. Ctrl-C stops every variant
-and prints the answers so far.
+and prints the answers so far. A variant without an answer after NO_ANSWER_SECONDS is stopped and
+gives "no answer in N s" with its last numbers of rules, so the block ends by itself.
 
 A variant whose file has "set verboseRules = true." prints every rule it makes. Those rules are
 not written to its output: they are counted as they come, by the head of the conclusion, by the
 head of the selected fact and by size, and the alive lines and the last lines give the counts.
 
-Environment: PROVERIF (the program), MEASURE_WORK_DIR (where the outputs go), CHECKS_AT_ONCE and
-ALIVE_SECONDS (the seconds between alive lines).
+Environment: PROVERIF (the program), MEASURE_WORK_DIR (where the outputs go), CHECKS_AT_ONCE,
+ALIVE_SECONDS (the seconds between alive lines) and NO_ANSWER_SECONDS.
 """
 import os
 import re
@@ -33,6 +34,7 @@ bytes_per_kibibyte = 1024
 kibibytes_per_mebibyte = 1024
 mebibytes_per_gibibyte = 1024
 default_seconds_between_alive_lines = 60
+default_no_answer_seconds = 180
 seconds_between_looks = 1
 longest_printed_line = 240
 most_hypothesis_lines = 12
@@ -50,6 +52,7 @@ proverif = os.environ["PROVERIF"]
 work_dir = os.environ["MEASURE_WORK_DIR"]
 checks_at_once = int(os.environ.get("CHECKS_AT_ONCE", default_checks_at_once))
 seconds_between_alive_lines = int(os.environ.get("ALIVE_SECONDS", default_seconds_between_alive_lines))
+no_answer_seconds = int(os.environ.get("NO_ANSWER_SECONDS", default_no_answer_seconds))
 memory_limit_bytes = memory_per_check_gib * mebibytes_per_gibibyte * kibibytes_per_mebibyte * bytes_per_kibibyte
 
 rules_line = re.compile(rb"(\d+) rules inserted\. Base: (\d+) rules \((\d+) with conclusion selected\)\. Queue: (\d+) rules\.")
@@ -78,6 +81,7 @@ class Variant:
         self.rules = None
         self.counts = {marker: 0 for marker in markers}
         self.answer = None
+        self.stopped_without_answer = False
         with open(os.path.join(folder, name + ".pv"), "rb") as model:
             self.counting = rules_shown_setting in model.read()
         self.reader = None
@@ -208,7 +212,11 @@ class Variant:
                     hypothesis, left = [], most_hypothesis_lines
                 if line.startswith("RESULT "):
                     results.append(line)
-        if os.WIFSIGNALED(status):
+        if self.stopped_without_answer:
+            rules = ("no rules line" if self.rules is None else
+                     "last: rules inserted {}, base {} ({} selected), queue {}".format(*(int(v) for v in self.rules)))
+            self.answer = f"no answer in {no_answer_seconds} s, {rules}"
+        elif os.WIFSIGNALED(status):
             self.answer = "nothing: ended by " + signal.Signals(os.WTERMSIG(status)).name
         elif not results:
             self.answer = "nothing: ProVerif ended with status " + str(os.WEXITSTATUS(status))
@@ -250,8 +258,8 @@ def main():
     waiting = [Variant(*row) for row in rows]
     total = len(waiting)
     running, verdicts = {}, []
-    say(f"{total} variants, {checks_at_once} at once, {memory_per_check_gib} GiB of memory each; "
-        f"outputs in {work_dir}")
+    say(f"{total} variants, {checks_at_once} at once, {memory_per_check_gib} GiB of memory each; each without "
+        f"an answer is stopped after {no_answer_seconds} s; outputs in {work_dir}")
     last_alive = time.monotonic()
     try:
         while waiting or running:
@@ -259,6 +267,10 @@ def main():
                 variant = waiting.pop(0)
                 variant.start()
                 running[variant.process.pid] = variant
+            for pid, variant in running.items():
+                if not variant.stopped_without_answer and variant.seconds() >= no_answer_seconds:
+                    variant.stopped_without_answer = True
+                    os.kill(pid, signal.SIGKILL)
             for pid in list(running):
                 ended, status, usage = os.wait4(pid, os.WNOHANG)
                 if ended:

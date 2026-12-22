@@ -1,8 +1,6 @@
 name	expected answer	earlier answer
-rules-counted-branches-left-out	any	none; the same file without counting: transfer-3 of block 8b
-selection-term	false	none; without the hint: transfer-1 of block 8b
-packet-not-selected	false	none; without the hint: transfer-1 of block 8b
-announcement-not-selected	false	none; without the hint: transfer-1 of block 8b
-selection-term-branches-left-out	false	none; without the hint: transfer-3 of block 8b
-packet-not-selected-branches-left-out	false	none; without the hint: transfer-3 of block 8b
-announcement-not-selected-branches-left-out	false	none; without the hint: transfer-3 of block 8b
+rules-counted-branches-left-out	any	none; without the hint: transfer-3 of block 8b, no answer in 1129 s
+line-not-split	false	none; without the hint: transfer-1 of block 8b, no answer in 1129 s
+wide-line-predicate	false	none; without the hint: transfer-1 of block 8b, no answer in 1129 s
+line-not-split-branches-left-out	false	none; without the hint: transfer-3 of block 8b, no answer in 1129 s
+wide-line-predicate-branches-left-out	false	none; without the hint: transfer-3 of block 8b, no answer in 1129 s

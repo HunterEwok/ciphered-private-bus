@@ -27,10 +27,30 @@ invariant [aux_dup] !dup
 safety [aux_other] !dup
 """
 
-KEYS = """lemma packet_authentic:
-lemma packet_authentic [heuristic={p}]:
-lemma executable_run: exists-trace
-lemma exception_run: exists-trace
+KEYS = """/*
+ *   WITHOUT_ORIGIN breaks packet_is_authentic
+ *     when a packet names no sender
+ *   WITHOUT_ORIGIN breaks key_is_secret
+ *     when a packet names no sender
+ *   WITHOUT_ONE_OF_TWO keeps packet_is_authentic
+ *     when one of two names is left out
+ */
+
+// property (Scope): a packet comes from its sender.
+//   "trusts no network"
+lemma packet_is_authentic:
+lemma packet_is_authentic [heuristic={p}]:
+
+// helper of packet_is_authentic: nobody learns the key.
+lemma key_is_secret:
+
+// run (goal 1): a packet is taken.
+//   "accepts a packet at most once"
+lemma member_takes_a_packet: exists-trace
+
+// exception (goal 1): a packet is lost.
+//   "at most once"
+lemma packet_is_lost: exists-trace
 """
 
 TRACES = """# a member sends a packet; the host
@@ -49,13 +69,13 @@ README = "The check prints them. 1 of the 4 sentences of the goals are\nopen; it
 TRACE = {
     "sentence": [
         {"section": "Scope", "phrase": "The bus connects devices.", "status": "text"},
-        {"section": "Scope", "phrase": "trusts no network", "status": "proven", "properties": ["packet_authentic"]},
+        {"section": "Scope", "phrase": "trusts no network", "status": "proven", "properties": ["packet_is_authentic"]},
         {
             "section": "1. Integrity",
             "phrase": "at most once",
             "status": "proven",
             "properties": ["at_most_once"],
-            "runs": ["executable_run", "the host accepts it"],
+            "runs": ["member_takes_a_packet", "packet_is_lost", "the host accepts it"],
             "event": True,
         },
         {"section": "1. Integrity", "phrase": "The host certifies", "status": "open", "note": "not yet"},
@@ -129,7 +149,21 @@ class GoalsTraceTest(unittest.TestCase):
 
     def test_invariants_and_runs_need_no_row(self):
         errors, _ = run()
-        self.assertFalse(any("aux_" in e or "executable_" in e or "exception_" in e for e in errors))
+        self.assertFalse(any("aux_" in e or "key_is_secret" in e or "packet_is_lost" in e for e in errors))
+
+    def test_the_sentence_a_lemma_quotes_names_the_lemma(self):
+        errors, _ = run(changed(2, runs=["packet_is_lost", "the host accepts it"]))
+        said = "runs of this sentence does not name member_takes_a_packet: A member accepts a packet at most once."
+        self.assertIn(f"goals-trace.toml: {said}", errors)
+
+    def test_a_lemma_without_words_of_the_goals(self):
+        errors, _ = run(keys=KEYS.replace('"at most once"', '"at most twice"'))
+        self.assertIn("keys.spthy: the lemma packet_is_lost: goal 1 of the goals does not say: at most twice", errors)
+
+    def test_a_property_is_no_run(self):
+        errors, _ = run(changed(2, runs=["packet_is_authentic"]))
+        said = "the run packet_is_authentic is no exists-trace lemma of keys.spthy"
+        self.assertIn(f"goals-trace.toml row 3: {said}", errors)
 
     def test_name_in_both_models(self):
         errors, _ = run(keys=KEYS + "lemma at_most_once:\n")
@@ -151,8 +185,8 @@ class GoalsTraceTest(unittest.TestCase):
         self.assertEqual(g.bus_runs(TRACES), joined)
 
     def test_unknown_keys_run(self):
-        errors, _ = run(changed(2, runs=["executable_walk"]))
-        self.assertIn("goals-trace.toml row 3: the run executable_walk is no lemma of keys.spthy", errors)
+        errors, _ = run(changed(2, runs=["member_walks"]))
+        self.assertIn("goals-trace.toml row 3: the run member_walks is no exists-trace lemma of keys.spthy", errors)
 
     def test_bus_run_in_no_comment_or_in_two(self):
         for phrase, hits in (("the host drops it", 0), ("a member sends a packet", 2)):
@@ -161,7 +195,7 @@ class GoalsTraceTest(unittest.TestCase):
             self.assertIn(f"goals-trace.toml row 3: {said}", errors)
 
     def test_runs_must_be_a_list_of_names(self):
-        for runs in ("executable_run", [""], [1]):
+        for runs in ("member_takes_a_packet", [""], [1]):
             errors, _ = run(changed(2, runs=runs))
             self.assertIn("goals-trace.toml row 3: runs is not a list of names", errors, runs)
 

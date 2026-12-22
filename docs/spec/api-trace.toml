@@ -235,6 +235,14 @@ rule = "ApproveClosure"
 elements = ["cpb_core_sign_group_closure"]
 
 [[keys_rule]]
+rule = "ProveNextKey"
+elements = ["cpb_core_create_group", "cpb_core_update_owner_key", "cpb_core_poll_signature_request", "CPB_SIGNING_KEY_NEXT_OWNER"]
+
+[[keys_rule]]
+rule = "TakeCopy"
+elements = ["cpb_core_take_group_copy"]
+
+[[keys_rule]]
 rule = "PassEpoch"
 elements = ["cpb_core_receive", "CPB_EVENT_EPOCH_CHANGED", "CPB_RECORD_OWNER_KEY_UPDATE"]
 

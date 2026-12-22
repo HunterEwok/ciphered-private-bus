@@ -198,8 +198,8 @@ cd tests && CPB_PYTHON=/tmp/cpb-crypto/bin/python CPB_LIBRARY_DIR=/tmp/cpb-stub 
 `tests/model.toml` ties the [bus model](../models/bus/) and the [keys model](../models/keys/) to
 the tests. It has a row for each `safety` line of `models/bus/bus.pyv`, for each run of
 `bus_traces.pyv.part`, which a core can take, and of `bus_impossible.pyv.part`, which no core may
-take, for each `executable_` lemma of `models/keys/keys.spthy` and for each variant its header
-lists. A row names the tests that reproduce the run or check the property, or says what the tests
+take, for each lemma of `models/keys/keys.spthy` that its comment calls a run and for each variant
+its header lists that breaks a lemma. A row names the tests that reproduce the run or check the property, or says what the tests
 still need (`awaits`) or why the interface does not show it (`outside`); a row of an impossible run
 with tests also says how the core refuses it (`refused_by`), and a row of a run the format allows
 only in part says which part a core does not reach and why (`narrowed_by`). A test named by a run passes through

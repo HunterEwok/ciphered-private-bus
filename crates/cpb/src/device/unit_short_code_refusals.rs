@@ -269,9 +269,11 @@ fn a_new_device_discards_an_answer_for_another_device_or_with_another_signature(
             AnyMessage::ShortCodeHostAnnouncement(read) => read.encapsulation,
             _ => panic!(),
         };
-        let other = with_field(suite, &good, encapsulation, no_point);
-        let other = signed_again(&nodes[HOST], suite, Some(&group), &other);
-        assert_discards(&mut nodes, &mut disk, &[(other, Rule::Decapsulation)]);
+        if refuses_encapsulations(&nodes[NEW], suite) {
+            let other = with_field(suite, &good, encapsulation, no_point);
+            let other = signed_again(&nodes[HOST], suite, Some(&group), &other);
+            assert_discards(&mut nodes, &mut disk, &[(other, Rule::Decapsulation)]);
+        }
         assert!(nodes[NEW].core.exchange(OWN_EXCHANGE).is_none());
         assert!(nodes[NEW].core.group_records.next_group.is_none());
 
@@ -339,7 +341,8 @@ fn a_host_discards_an_answer_that_is_not_for_its_exchange() {
             ),
         ];
         let mut changed = vec![(changed_at_end(&good), Rule::Signature)];
-        for (field, change, rule) in fields {
+        let refuses = refuses_encapsulations(&nodes[HOST], suite);
+        for (field, change, rule) in fields.into_iter().filter(|(_, _, rule)| refuses || *rule != Rule::Decapsulation) {
             let other = with_field(suite, &good, field, change);
             changed.push((signed_again(&nodes[NEW], suite, Some(&group), &other), rule));
         }

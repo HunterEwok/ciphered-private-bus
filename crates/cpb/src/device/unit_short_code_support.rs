@@ -268,6 +268,17 @@ pub(super) fn no_point(bytes: &mut [u8]) {
     bytes.fill(u8::MAX);
 }
 
+/// Whether an encapsulation that is no point is refused by `node`: some mechanisms take every one of the
+/// right length and derive another secret.
+pub(super) fn refuses_encapsulations(node: &Node<'_>, suite: CipherSuite) -> bool {
+    let (crypto, lengths, own) = (suite_crypto(suite).unwrap(), suite.lengths(), &node.core.areas);
+    let mut encapsulation = vec![0; lengths.encapsulation];
+    no_point(&mut encapsulation);
+    let private_key = &own.session_private[..crypto.private_lengths().kem_private_key];
+    let public_key = &own.session_public[..lengths.session_key];
+    crypto.kem_decap(&encapsulation, private_key, public_key, &mut vec![0; lengths.shared_secret]).is_err()
+}
+
 /// `message` of `node` with the signature of its bytes, over `group` or, without one, as that of an
 /// announcement which names no group.
 pub(super) fn signed_again(node: &Node<'_>, suite: CipherSuite, group: Option<&TestGroup>, message: &Passed) -> Passed {

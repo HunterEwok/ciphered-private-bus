@@ -44,12 +44,16 @@ pub use derived::{
     RefHashValue, ShortCodeContext, SignatureContentPrefix, label,
 };
 pub use error::{Check, DecodeError, EncodeError, EncodeProblem, Place};
-pub(crate) use frame::read_whole;
 pub use frame::{
-    AnyMessage, MESSAGE_HEADER_LENGTH, MessageHeader, named_cipher_suite, read_message_header, split_signature,
+    AnyMessage, MESSAGE_HEADER_LENGTH, MessageHeader, message_header_bytes, named_cipher_suite, read_message_header,
+    split_signature,
 };
+pub(crate) use frame::{is_later_minor_version, read_whole};
 pub use group_copy::{GroupCopy, NextOwnerKeyProof};
-pub use group_state::{DisplayNames, FullGroupState, GroupClosure, GroupState, GroupStateCertificate, OwnerKeyUpdate};
+pub use group_state::{
+    DisplayNames, FullGroupState, GroupClosure, GroupState, GroupStateCertificate, NewLine, OwnerKeyUpdate,
+    write_new_full_group_state,
+};
 pub use kinds::{Exchange, MessageKind, PacketKind};
 pub use line_set::{
     LineRun, LineSet, LineSetForm, LineSetShape, bitmap_indexes, bitmap_length, encode_line_set, encode_line_set_of,

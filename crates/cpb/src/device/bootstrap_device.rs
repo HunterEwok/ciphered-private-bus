@@ -144,6 +144,8 @@ impl Core<'_> {
     fn check_new_device_state(&mut self) -> Result<(CipherSuite, KeyReference), Failure> {
         let refuse = |status, location| Failure::new(status, SECTION_FUNCTIONS, location);
         self.check_going(SECTION_FUNCTIONS)?;
+        self.take_records_without_state()?;
+        self.check_going(SECTION_FUNCTIONS)?;
         let Some(key) = self.device_key.filter(|_| self.loading.is_none()) else {
             return Err(refuse(Status::WrongState, here!()));
         };
@@ -160,7 +162,8 @@ impl Core<'_> {
             (Phase::Loading, TakenGroup::Taken(taken)) => taken.is_some(),
             _ => self.group.is_some(),
         };
-        if holds_group {
+        // A host without a group state holds the Group it continues (format 11.2, 11.6).
+        if holds_group || self.management.without_state.is_some() {
             return Err(refuse(Status::WrongState, here!()));
         }
         let device = self.device_reference().ok_or_else(|| internal(here!()))?;
@@ -234,8 +237,9 @@ impl Core<'_> {
     fn begin_bootstrapping(&mut self, code: &[u8], name: &[u8]) -> Result<(), Failure> {
         let invalid = |location| Failure::new(Status::InvalidArgument, SECTION_ARGUMENTS, location);
         let (suite, device) = self.check_new_device_state()?;
-        // What the session sends depends on the device key (`api.md` 5.2).
-        if !self.device_key.is_some_and(|key| key.stored) {
+        // What the session sends depends on the device key (`api.md` 5.2). A device that creates a group or
+        // takes a group copy gets its group so.
+        if !self.device_key.is_some_and(|key| key.stored) || self.management.has_change() {
             return Err(Failure::new(Status::WrongState, SECTION_START, here!()));
         }
         if name.is_empty() || name.len() > MAX_DISPLAY_NAME_LENGTH {
@@ -261,6 +265,22 @@ impl Core<'_> {
         });
         self.step(SECTION_BOOTSTRAPPING, here!());
         Ok(())
+    }
+
+    /// Ends the bootstrapping of a device whose group owner creates a group on it or gives it a group copy:
+    /// that is its group once the records are written (format 11.2, 11.5). Whether no record of a group
+    /// shown is being written any more.
+    pub(super) fn end_bootstrapping_for_change(&mut self) -> bool {
+        if self.group.is_none() && self.management.without_state.is_none() {
+            self.end_exchange(OWN_EXCHANGE);
+            self.end_own_bootstrapping();
+        }
+        !self.store.holds(self.store_table, |content| {
+            matches!(
+                content,
+                StoreContent::ShownGroupState { .. } | StoreContent::Generation { .. } | StoreContent::NextGroup
+            )
+        })
     }
 
     /// Ends the bootstrapping the device began, if any: the code and what was not written whole of the
@@ -566,6 +586,10 @@ impl Core<'_> {
     /// Holds the group whose records are all written: the device is bootstrapped, reports it, and
     /// acknowledges (format 9.9).
     fn hold_group_shown(&mut self) -> Result<(), Failure> {
+        // A group being created on the device, or a group copy it was being given, is of a device without one.
+        if self.management.has_change() || self.management.incoming.is_some() {
+            self.drop_management();
+        }
         self.take_next_group();
         self.areas.swap_generations();
         self.group_records.swap_generations();

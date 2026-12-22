@@ -29,7 +29,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   packet of any length, the owner key updates a host keeps to bring group members to its epoch, the
   update unavailable packet when it no longer holds them, after which the group member waits for
   them and goes on, the group closure at a group member and at the host, and the one host of each
-  epoch, which an owner key update made elsewhere or a group state with another host replaces; and
+  epoch, which an owner key update made elsewhere or a group state with another host replaces;
+  and the work of the group owner on the host: a group created on a new device, drafts of a group
+  state and their approval, the owner key update and the group closure, each signed through
+  a signature request, the group copy the application saves with every change, and a
+  device that takes a group copy and becomes the host; and
   owner keys kept as bytes, a key pair made from random bytes and a
   signature with it. `crates/cpb-ffi` exports the
   functions of `include/cpb.h` for these; a function not yet written returns

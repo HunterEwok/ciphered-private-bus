@@ -56,7 +56,7 @@ pub const EVENT_KIND_TRANSFER_WRITABLE: u32 = 17;
 /// Where bytes an event lends lie until the next call into the core: the payload of an accepted
 /// data packet, or a display name as it was when the event happened, at the place of its event in
 /// the table of events.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PayloadPlace {
     pub(super) event_slot: usize,
     pub(super) offset: usize,

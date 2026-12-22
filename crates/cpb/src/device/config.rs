@@ -21,6 +21,7 @@
 //!
 //! A table that is full gives `CPB_STATUS_CAPACITY` (`api.md` 2.2).
 
+use super::approved;
 use super::bootstrap_admission::RequestSlot;
 use super::bootstrap_codes::CodeSlot;
 use super::bootstrap_exchange::{self, ExchangeSlot};
@@ -176,6 +177,9 @@ impl Config {
         let count = |limit: u32| {
             usize::try_from(limit).map_err(|_| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))
         };
+        let product = |slots: usize, length: usize| {
+            slots.checked_mul(length).ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))
+        };
         let largest = |length: fn(CipherSuite) -> usize| self.suites().map(length).max().unwrap_or(0);
         let hosted = host::hosted_members(&self.limits);
         let largest_hosted =
@@ -207,6 +211,14 @@ impl Config {
             hosted_groups: kept::hosted_groups_length(&self.limits, largest_hosted(kept::hosted_group_record_length))
                 .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))?,
             hosted_keys: largest_hosted(host::hosted_keys_length),
+            approved: largest_hosted(approved::approved_length),
+            next_owner_key_proof: largest_hosted(approved::next_owner_key_proof_record_length),
+            next_owner_key: largest_hosted(super::manage::next_owner_key_length),
+            owner_closure: largest_hosted(super::manage::owner_closure_length),
+            draft: largest_hosted(super::drafts::draft_length),
+            owner_scratch: largest_hosted(super::manage::owner_scratch_length),
+            copy_updates: kept::kept_updates_length(&self.limits, largest_hosted(kept::longest_update_record))
+                .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))?,
             issued_certificate: largest_hosted(host::issued_certificate_record_length),
             signed_certificate: largest_hosted(host::issued_certificate_record_length),
             hosted_marks: host::hosted_marks_length(hosted),
@@ -217,7 +229,8 @@ impl Config {
             session_signature: largest(|suite| suite.lengths().device_signature),
             signature_content: largest(session::longest_signature_content)
                 .max(largest(bootstrap_exchange::longest_exchange_signature_content))
-                .max(largest_hosted(host::longest_certificate_signature_content)),
+                .max(largest_hosted(host::longest_certificate_signature_content))
+                .max(largest_hosted(super::manage::longest_owner_signature_content)),
             message_out: largest(messages::longest_message_sent)
                 .max(largest_hosted(messages::longest_host_message_sent))
                 .max(largest_hosted(super::closure::longest_closing_message)),
@@ -231,37 +244,19 @@ impl Config {
                 .unwrap_or(0),
             message_in: largest(messages::longest_message_taken),
             answer_signature: largest(|suite| suite.lengths().device_signature),
-            kept_signatures: largest_hosted(host::kept_signature_length)
-                .checked_mul(count(self.limits.max_peers)?)
-                .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))?,
-            evidence: copied_slots
-                .checked_mul(largest(copied::held_evidence_room))
-                .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))?,
-            peer_bytes: count(self.limits.max_peers)?
-                .checked_mul(largest(peers::peer_bytes_length))
-                .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))?,
+            kept_signatures: product(count(self.limits.max_peers)?, largest_hosted(host::kept_signature_length))?,
+            evidence: product(copied_slots, largest(copied::held_evidence_room))?,
+            peer_bytes: product(count(self.limits.max_peers)?, largest(peers::peer_bytes_length))?,
             certificate: generations(largest(messages::longest_certificate).saturating_add(group::TAIL_ALLOWANCE)),
-            windows: count(self.limits.max_open_transfers)?
-                .checked_mul(window::bits_length(self.limits.receive_window))
-                .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))?,
-            queued_payloads: count(self.limits.max_queued_packets)?
-                .checked_mul(MAX_PAYLOAD_LENGTH)
-                .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))?,
-            event_payloads: count(self.limits.max_queued_outputs)?
-                .checked_mul(MAX_PAYLOAD_LENGTH)
-                .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))?,
-            exchange_bytes: exchange_slots
-                .checked_mul(largest(bootstrap_exchange::exchange_bytes_length))
-                .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))?,
+            windows: product(count(self.limits.max_open_transfers)?, window::bits_length(self.limits.receive_window))?,
+            queued_payloads: product(count(self.limits.max_queued_packets)?, MAX_PAYLOAD_LENGTH)?,
+            event_payloads: product(count(self.limits.max_queued_outputs)?, MAX_PAYLOAD_LENGTH)?,
+            exchange_bytes: product(exchange_slots, largest(bootstrap_exchange::exchange_bytes_length))?,
             own_code: largest(bootstrap_exchange::own_code_length),
-            admission_requests: request_slots
-                .checked_mul(largest(bootstrap_requests::longest_admission_request_record))
-                .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))?,
+            admission_requests: product(request_slots, largest(bootstrap_requests::longest_admission_request_record))?,
         };
         let peer_slots = count(self.limits.max_peers)?;
-        let address_slots = peer_slots
-            .checked_mul(count(self.limits.max_addresses_per_peer)?)
-            .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))?;
+        let address_slots = product(peer_slots, count(self.limits.max_addresses_per_peer)?)?;
         Ok(MemoryPlan {
             store_slots: count(self.limits.max_queued_outputs)?,
             event_slots: count(self.limits.max_queued_outputs)?,
@@ -287,6 +282,7 @@ fn record_out_length(suite: CipherSuite, hosted: u16) -> usize {
         .max(host::issued_certificate_record_length(suite, hosted))
         .max(copied::reference_record_length(suite))
         .max(kept::longest_update_record(suite, hosted))
+        .max(approved::next_owner_key_proof_record_length(suite, hosted))
 }
 
 /// Bytes of the candidate from which the core makes a device key of `suite`; 0 for a suite this
@@ -347,6 +343,21 @@ pub struct ByteAreas {
     pub hosted_groups: usize,
     /// Host: the key reference of each line it hosts and the lines in the order of their keys.
     pub hosted_keys: usize,
+    /// Host: what the group owner approved, or the full group state and the next owner key proof of a group
+    /// copy being taken, the longest [`approved::approved_length`].
+    pub approved: usize,
+    /// Host: the record of the next owner key proof of the Group it holds.
+    pub next_owner_key_proof: usize,
+    /// Host: the public next owner key whose signature it asks for.
+    pub next_owner_key: usize,
+    /// Host: a group closure made for the application, until it is lent.
+    pub owner_closure: usize,
+    /// Host: the draft of the next group state.
+    pub draft: usize,
+    /// Host: what it puts together for the group owner only for a while.
+    pub owner_scratch: usize,
+    /// Host: the owner key updates of a group copy being taken, as `kept_updates`.
+    pub copy_updates: usize,
     /// Host: the record of the last group state certificate it issued, signed and stored.
     pub issued_certificate: usize,
     /// Host: the record of the group state certificate it signed, until its record is confirmed.
@@ -433,6 +444,13 @@ impl ByteAreas {
             self.kept_updates,
             self.hosted_groups,
             self.hosted_keys,
+            self.approved,
+            self.next_owner_key_proof,
+            self.next_owner_key,
+            self.owner_closure,
+            self.draft,
+            self.owner_scratch,
+            self.copy_updates,
             self.issued_certificate,
             self.signed_certificate,
             self.hosted_marks,

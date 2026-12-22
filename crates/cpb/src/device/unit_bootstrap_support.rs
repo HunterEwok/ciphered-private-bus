@@ -161,6 +161,7 @@ pub(super) fn comes_to(nodes: &[Node<'_>], message: &Passed, to: usize) -> bool 
             Destination::AllDevices => true,
             Destination::Device { device, .. } => device == nodes[to].device(),
             Destination::Reply { address } => address == nodes[to].address,
+            Destination::Application => false,
         }
 }
 

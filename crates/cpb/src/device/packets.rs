@@ -575,6 +575,7 @@ impl Core<'_> {
             self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()).ok_or_else(|| internal(here!()))?;
         peer.display_name = Some(name.len());
         peer.line_held = true;
+        peer.unnamed_from = None;
         if !line_was_held {
             // The own line packet sent before may have come while the other device held an
             // earlier group state, which discarded it: it goes once more.

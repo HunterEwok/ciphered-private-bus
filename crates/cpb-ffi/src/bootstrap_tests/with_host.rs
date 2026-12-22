@@ -11,16 +11,15 @@ use cpb::device::log::MAX_HASH_LENGTH;
 use cpb::device::names::Role;
 
 use super::*;
-use crate::bootstrap_api::AdmissionRequestFields;
 use crate::core_api::{
     CoreLimits, EventFields, KeyReferenceFields, LentBytes, cpb_core_get_device_key, cpb_core_last_error,
     cpb_core_poll_event,
 };
-use crate::fields::tests::written_whole;
 use crate::group_tests::{
     Device, GROUP_LIMITS, HOST, LATER_TIME, SUITE, device_of_group, device_outside, same_device, settle, state_of,
     store_all,
 };
+use crate::manage_api::AdmissionRequestFields;
 
 /// More bytes than a bootstrapping code has.
 const ROOM: usize = 1_024;
@@ -379,20 +378,4 @@ fn a_core_of_another_role_refuses_the_functions() {
         ]
     };
     assert_eq!(refused.map(status), [Status::NotHost; 2]);
-}
-
-#[test]
-fn an_admission_request_is_written_whole_with_zeros_in_its_padding() {
-    use cpb::device::bootstrap_admission::AdmissionRequestState;
-    let request = AdmissionRequestState {
-        device: cpb::device::log::KeyReference::new(&[0xFF; MAX_HASH_LENGTH]).unwrap(),
-        device_key: NAME,
-        proposed_display_name: NAME,
-        code_number: NAME,
-    };
-    // SAFETY: the check gives a structure of the test, aligned and of its whole size.
-    let (written, _) =
-        written_whole(|out| unsafe { crate::bootstrap_api::write_admission_request(out, &request, u32::MAX) });
-    assert_eq!((written.struct_size, written.device.length), (u32::MAX, u8::try_from(MAX_HASH_LENGTH).unwrap()));
-    assert_eq!(copied(written.code_number), NAME);
 }

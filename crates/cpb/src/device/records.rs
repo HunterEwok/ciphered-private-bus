@@ -23,7 +23,11 @@
 //! | `CPB_RECORD_UPDATE_UNAVAILABLE` (11) | 0 | 1 | none (format 9.8) | 4 | no |
 //! | `CPB_RECORD_GROUP_CLOSURE` (12) | 0 | 1 | `cipher_suite` (u16); the `GroupClosure` (format 6.6) as it came, its tail included | 6 + the group closure | no |
 //! | `CPB_RECORD_ADMISSION_REQUEST` (19) | the slot | 1 | as [`super::bootstrap_requests`] says | see [`super::bootstrap_requests`] | no |
+//! | `CPB_RECORD_NEXT_OWNER_KEY_PROOF` (31), `CPB_RECORD_APPROVED_CHANGE` (32) | 0 | 1 | as [`super::approved`] says | see [`super::approved`] | no |
 //! | `CPB_RECORD_REMOVED` (26) | 0 | 1 | `group_state_number` (u32) of the group state that removed the device (format 7.6, 9.7) | 8 | no |
+//!
+//! `CPB_RECORD_GROUP_COPY` (33) has no kind and form before it: its bytes are the `GroupCopy` message of
+//! format 11.5, which another device takes, and the core gives 0 as its version.
 //!
 //! A record the application gives back is untrusted input: the application must keep it, but
 //! seals it only where it should (`api.md` 5.2), so its bytes may have been changed or cut. It is
@@ -144,6 +148,8 @@ pub const fn current_form(kind: RecordKind) -> Option<u16> {
         RecordKind::OwnerKeyUpdate => Some(super::kept::OWNER_KEY_UPDATE_FORM),
         RecordKind::OldestKeptEpoch => Some(super::kept::OLDEST_KEPT_EPOCH_FORM),
         RecordKind::HostedGroup => Some(super::kept::HOSTED_GROUP_FORM),
+        RecordKind::NextOwnerKeyProof => Some(super::approved::NEXT_OWNER_KEY_PROOF_FORM),
+        RecordKind::ApprovedChange => Some(super::approved::APPROVED_CHANGE_FORM),
         RecordKind::CopiedKeyEvidence => Some(super::copied::EVIDENCE_FORM),
         RecordKind::CopiedKeyReference => Some(super::copied::REFERENCE_FORM),
         RecordKind::AdmissionRequest => Some(super::bootstrap_requests::ADMISSION_REQUEST_FORM),

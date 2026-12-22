@@ -377,10 +377,15 @@ fn a_device_that_never_hosts_takes_no_full_group_state() {
 }
 
 #[test]
-fn a_full_group_state_without_its_group_is_refused() {
+fn host_records_without_the_group_are_refused() {
     host_refused_with(
         host_config(),
-        |group, _| vec![(RecordKind::FullGroupState, group.full_group_state_record())],
+        |group, _| {
+            vec![
+                (RecordKind::FullGroupState, group.full_group_state_record()),
+                (RecordKind::HostedGroup, group.hosted_group_record()),
+            ]
+        },
         Rule::None,
     );
 }

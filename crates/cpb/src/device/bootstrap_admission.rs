@@ -21,12 +21,13 @@
 
 use zeroize::Zeroize;
 
+use super::Core;
 use super::bootstrap::NO_LINE;
 use super::bootstrap_codes::{CodeCloseReason, OpenCodes};
 use super::bootstrap_exchange::{exchange_view, internal};
 use super::bootstrap_requests::{AdmissionRequest, decode_admission_request, encode_admission_request};
 use super::events::{Event, lay_in_event_place};
-use super::failure::{Failure, SECTION_ARGUMENTS, SECTION_RECORDS, here};
+use super::failure::{Failure, SECTION_RECORDS, here};
 use super::log::KeyReference;
 use super::names::Rule;
 use super::peers::PeerLink;
@@ -34,14 +35,11 @@ use super::receive::{Discard, LineFacts, MemberKey, Refusal};
 use super::records::RecordRefusal;
 use super::store::StoreContent;
 use super::transmit::TransportAddress;
-use super::{Core, Phase};
 use crate::codec::{Announcement, CipherSuite, DisplayName, OWN_MINOR_VERSION, SessionAnnouncement};
 use crate::status::Status;
 
 /// The section of the admission requests.
 const SECTION_REQUESTS: &core::ffi::CStr = c"format 8.5";
-/// The section of the functions of the admission requests.
-const SECTION_FUNCTIONS: &core::ffi::CStr = c"api 8.3";
 
 /// Where a request is on its way into nonvolatile memory and to the application.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -110,19 +108,6 @@ impl RequestSlot {
     fn stored(&self) -> Option<&HeldRequest> {
         self.request.as_ref().filter(|request| request.is_stored())
     }
-}
-
-/// One admission request, as `cpb_core_get_admission_request` gives it (`cpb_admission_request`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct AdmissionRequestState<'a> {
-    /// The key reference of the device.
-    pub device: KeyReference,
-    /// The public key of the device.
-    pub device_key: &'a [u8],
-    /// The display name it proposed.
-    pub proposed_display_name: &'a [u8],
-    /// The code number of its bootstrapping code.
-    pub code_number: &'a [u8],
 }
 
 /// The place of slot `slot` in `area`, whose places are of `stride` bytes.
@@ -467,55 +452,30 @@ impl Core<'_> {
     }
 
     // ---------------------------------------------------------------------------------------
-    // The decision of the group owner (`api.md` 8.3).
+    // What the group owner decides on (`api.md` 8.3; see [`super::requests`]).
 
-    /// Refuses a function of the admission requests on a core that is no host.
-    fn check_holds_requests(&self) -> Result<(), Failure> {
-        let refuse = |status, location| Failure::new(status, SECTION_FUNCTIONS, location);
-        self.check_not_wiped()?;
-        match self.phase {
-            Phase::Started => {}
-            Phase::Stopped(_) => return Err(refuse(Status::Stopped, here!())),
-            _ => return Err(refuse(Status::WrongState, here!())),
-        }
-        if self.group.is_none() || !self.is_group_host() {
-            return Err(refuse(Status::NotHost, here!()));
-        }
-        Ok(())
-    }
-
-    /// The admission request at `position` in the order of bootstrapping, from 0
-    /// (`cpb_core_get_admission_request`): one whose record is written.
-    ///
-    /// # Errors
-    ///
-    /// `CPB_STATUS_EMPTY` past the last; `CPB_STATUS_NOT_HOST`, `CPB_STATUS_STOPPED` or
-    /// `CPB_STATUS_WRONG_STATE` on a core that holds none.
-    pub fn admission_request(&self, position: u32) -> Result<AdmissionRequestState<'_>, Status> {
-        self.check_holds_requests().map_err(|failure| failure.status)?;
-        let position = usize::try_from(position).map_err(|_| Status::Empty)?;
-        let mut after = None;
-        let mut found = None;
+    /// The slot of the stored request at `position` in the order of bootstrapping, from 0.
+    pub(super) fn request_at(&self, position: u32) -> Option<usize> {
+        let position = usize::try_from(position).ok()?;
+        let mut last: Option<(u32, usize)> = None;
         for _ in 0..=position.min(self.request_table.len()) {
-            found = self
+            let next = self
                 .request_table
                 .iter()
                 .enumerate()
                 .filter_map(|(slot, entry)| entry.stored().map(|request| (request.order, slot)))
-                .filter(|(order, _)| after.is_none_or(|after| *order > after))
+                .filter(|(order, _)| last.is_none_or(|(last, _)| *order > last))
                 .min();
-            let Some((order, _)) = found else { return Err(Status::Empty) };
-            after = Some(order);
+            last = Some(next?);
         }
-        let (_, slot) = found.ok_or(Status::Empty)?;
-        self.request_state(slot).ok_or(Status::Internal)
+        last.map(|(_, slot)| slot)
     }
 
     /// What the application is given of the request of slot `slot`.
-    fn request_state(&self, slot: usize) -> Option<AdmissionRequestState<'_>> {
+    pub(super) fn request_state(&self, slot: usize) -> Option<super::requests::AdmissionRequest<'_>> {
         let device = self.held_request(slot)?.device;
         let request = self.read_request(slot)?;
-        Some(AdmissionRequestState {
+        Some(super::requests::AdmissionRequest {
             device,
             device_key: request.device_key,
             proposed_display_name: request.proposed_display_name.0,
@@ -525,48 +485,15 @@ impl Core<'_> {
 
     /// The slot of the stored request whose code number is `code_number`; of two with one code
     /// number, the first.
-    fn request_by_number(&self, code_number: &[u8]) -> Option<usize> {
+    pub(super) fn request_by_number(&self, code_number: &[u8]) -> Option<usize> {
         self.request_slots()
             .filter(|slot| self.request_table.get(*slot).is_some_and(|entry| entry.stored().is_some()))
             .find(|slot| self.read_request(*slot).is_some_and(|request| request.code_number == code_number))
     }
 
-    /// The admission request made with the bootstrapping code of `code_number`, whose device a draft
-    /// adds (format 11.3).
-    #[must_use]
-    pub fn admission_request_of(&self, code_number: &[u8]) -> Option<AdmissionRequestState<'_>> {
-        self.request_state(self.request_by_number(code_number)?)
-    }
-
-    /// Refuses the device whose admission request was made with the bootstrapping code of
-    /// `code_number`: the core deletes the request and forgets the session of the device
-    /// (`cpb_core_drop_admission_request`).
-    ///
-    /// # Errors
-    ///
-    /// `CPB_STATUS_INVALID_ARGUMENT` if the core holds no such request; `CPB_STATUS_GROUP_CLOSED`,
-    /// `CPB_STATUS_NOT_HOST`, `CPB_STATUS_STOPPED` or `CPB_STATUS_WRONG_STATE` on a core that takes no
-    /// decision of the group owner.
-    pub fn drop_admission_request(&mut self, code_number: &[u8]) -> Result<(), Status> {
-        let result = self.check_holds_requests().and_then(|()| {
-            if self.is_closed() {
-                return Err(Failure::new(Status::GroupClosed, SECTION_FUNCTIONS, here!()));
-            }
-            let slot = self
-                .request_by_number(code_number)
-                .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_ARGUMENTS, here!()))?;
-            self.delete_request(slot, true);
-            self.step(SECTION_REQUESTS, here!());
-            Ok(())
-        });
-        let result = self.finish(result);
-        self.advance_and_log();
-        result
-    }
-
     /// Ends the request of slot `slot`: its record is deleted, and the session of its device forgotten
     /// if `forgets_session`.
-    fn delete_request(&mut self, slot: usize, forgets_session: bool) {
+    pub(super) fn delete_request(&mut self, slot: usize, forgets_session: bool) {
         let Some(entry) = self.request_table.get_mut(slot) else { return };
         let Some(request) = entry.request.take() else { return };
         entry.deletion = Deletion::Owed;

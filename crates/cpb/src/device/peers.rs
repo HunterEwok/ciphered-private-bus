@@ -332,6 +332,10 @@ pub(super) struct Peer {
     /// Host: a group state update packet is owed to it, from the group state number it named in
     /// its state request (format 9.7, 9.11).
     pub(super) update_owed: Option<u32>,
+    /// Host: the device was bootstrapped, and no line of it shows yet that it holds a group state that
+    /// names it. It is given one in a group state update packet in place of the certificate (format 9.9),
+    /// as from the group state of this number.
+    pub(super) unnamed_from: Option<u32>,
     /// Host: evidence packets are owed to it after the certificate it was sent, about the copied
     /// keys from this slot of the table of copied keys on (format 9.14).
     pub(super) evidence_from: Option<usize>,

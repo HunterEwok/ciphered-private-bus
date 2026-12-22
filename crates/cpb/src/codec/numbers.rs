@@ -17,6 +17,8 @@ pub const CODE_SECRET_LENGTH: usize = 32;
 pub const KEY_POINTER_LENGTH: usize = 8;
 /// `max_members`: the most lines of a group state (format 2.4).
 pub const MAX_MEMBERS: u16 = 65_535;
+/// The epoch a new group is created with (format 11.2).
+pub const FIRST_EPOCH: u16 = 0;
 /// `max_epoch`: the greatest epoch number (format 2.4).
 pub const MAX_EPOCH: u16 = 65_535;
 /// `min_session_lifetime`: the smallest `max_session_lifetime`, in seconds (format 2.4).

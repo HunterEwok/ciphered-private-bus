@@ -1,0 +1,340 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! The functions of the group owner, called as a C program calls them: with null pointers, on a wiped core
+//! and on one outside any group, and from the creation of a group to a change of its host.
+
+#![cfg(any(
+    feature = "suite-0x0001",
+    feature = "suite-0x0002",
+    feature = "suite-0x0003",
+    feature = "suite-0x0004",
+    feature = "suite-0x0005",
+    feature = "suite-0x0006"
+))]
+#![allow(unsafe_code, reason = "each test calls the exported functions with the pointers it makes")]
+
+use core::ptr::{null, null_mut};
+
+use cpb::device::log::MAX_HASH_LENGTH;
+use cpb::device::names::KeyLocation;
+use cpb::status::Status;
+
+use crate::core_api::*;
+use crate::core_tests::{START_TIME, add_entropy, config, make_core, set_external_key, store_all, suite_values};
+use crate::manage_api::*;
+
+/// A number of bytes that a null pointer cannot have.
+const SOME_LENGTH: usize = 4;
+/// A line index before a call writes it.
+const UNWRITTEN: u16 = 0x5A5A;
+
+/// An empty `cpb_admission_request` of the first minor version.
+fn empty_request() -> AdmissionRequestFields {
+    let none = LentBytes { bytes: null(), length: 0 };
+    AdmissionRequestFields {
+        struct_size: u32::try_from(size_of::<AdmissionRequestFields>()).unwrap(),
+        device: KeyReferenceFields { length: 0, bytes: [0; MAX_HASH_LENGTH] },
+        device_key: none,
+        proposed_display_name: none,
+        code_number: none,
+    }
+}
+
+/// A reference of a device no group names.
+fn unknown_device() -> KeyReferenceFields {
+    let length = u8::try_from(MAX_HASH_LENGTH).unwrap();
+    KeyReferenceFields { length, bytes: [1; MAX_HASH_LENGTH] }
+}
+
+/// What each function of the group owner answers on `core`, in the order of the header: with arguments
+/// that are null where a pointer may not be, and with ones that are not.
+fn answers(core: *mut CoreHandle) -> [Vec<Status>; 2] {
+    let suite = suite_values()[0];
+    let (bytes, name) = ([1_u8; SOME_LENGTH], b"name");
+    let (mut request, device) = (empty_request(), unknown_device());
+    let mut index = UNWRITTEN;
+    let index = &raw mut index;
+    let (at, few) = (bytes.as_ptr(), bytes.len());
+    // SAFETY: a core of the test or null, and pointers that are null or to values of the test.
+    let (refused, given) = unsafe {
+        (
+            vec![
+                cpb_core_create_group(core, suite, null(), few, at, few),
+                cpb_core_create_group(core, suite, at, few, null(), few),
+                cpb_core_take_group_copy(core, START_TIME, 1, 0, null(), few, at, few),
+                cpb_core_take_group_copy(core, START_TIME, 1, 0, at, few, null(), few),
+                cpb_core_get_admission_request(core, 0, null_mut()),
+                cpb_core_drop_admission_request(core, null(), few),
+                cpb_core_draft_add_member(core, null(), few, name.as_ptr(), name.len(), index),
+                cpb_core_draft_add_member(core, null(), 0, null(), few, index),
+                cpb_core_draft_add_member(core, null(), 0, name.as_ptr(), name.len(), null_mut()),
+                cpb_core_draft_remove_member(core, null()),
+                cpb_core_draft_find_member(core, null(), index),
+                cpb_core_draft_find_member(core, &raw const device, null_mut()),
+                cpb_core_draft_set_group_name(core, null(), few),
+                cpb_core_update_owner_key(core, START_TIME, null(), few, at, few),
+                cpb_core_update_owner_key(core, START_TIME, at, few, null(), few),
+                cpb_core_sign_group_closure(core, null(), few),
+            ],
+            vec![
+                cpb_core_get_admission_request(core, 0, &raw mut request),
+                cpb_core_drop_admission_request(core, at, few),
+                cpb_core_draft_begin(core),
+                cpb_core_draft_add_member(core, null(), 0, name.as_ptr(), name.len(), index),
+                cpb_core_draft_remove_member(core, &raw const device),
+                cpb_core_draft_find_member(core, &raw const device, index),
+                cpb_core_draft_set_permissions(core, 0, 0, 1, true),
+                cpb_core_draft_set_session_lifetime(core, 1),
+                cpb_core_draft_set_group_name(core, name.as_ptr(), name.len()),
+                cpb_core_approve_draft(core, START_TIME),
+                cpb_core_update_owner_key(core, START_TIME, at, few, at, few),
+                cpb_core_sign_group_closure(core, at, few),
+            ],
+        )
+    };
+    // SAFETY: the index of the test, which outlives the calls.
+    assert_eq!(unsafe { index.read() }, UNWRITTEN, "no call that fails writes a line index");
+    [refused, given].map(|values| values.into_iter().map(|value| Status::from_value(value).unwrap()).collect())
+}
+
+/// `status` in a build with the host part, and else `CPB_STATUS_NOT_BUILT`.
+fn built(status: Status) -> Status {
+    if cfg!(feature = "host") { status } else { Status::NotBuilt }
+}
+
+/// Checks that every one of `statuses` is `expected`.
+fn assert_all(statuses: &[Status], expected: Status) {
+    assert!(statuses.iter().all(|status| *status == expected), "not {expected:?}: {statuses:?}");
+}
+
+#[test]
+fn each_function_refuses_a_null_core_a_null_argument_and_a_device_that_does_not_manage_the_group() {
+    for statuses in answers(null_mut()) {
+        assert_all(&statuses, built(Status::InvalidArgument));
+    }
+    let suites = suite_values();
+    let (memory, handle) = make_core(&config(&suites, KeyLocation::External));
+    add_entropy(handle);
+    set_external_key(handle);
+    // SAFETY: a live core.
+    assert_eq!(unsafe { cpb_core_start_session(handle, START_TIME) }, Status::Ok.value());
+    store_all(handle);
+    let [refused, given] = answers(handle);
+    assert_all(&refused, built(Status::InvalidArgument));
+    assert_all(&given, built(Status::NotHost));
+    // SAFETY: a live core.
+    assert_eq!(unsafe { cpb_core_wipe(handle) }, Status::Ok.value());
+    for statuses in answers(handle) {
+        assert_all(&statuses, built(Status::WrongState));
+    }
+    drop(memory);
+}
+
+#[cfg(all(feature = "host", feature = "key-in-library"))]
+mod life {
+    use core::ffi::CStr;
+    use core::slice;
+
+    use cpb::codec::{MESSAGE_HEADER_LENGTH, MessageKind};
+    use cpb::crypto::{Signer, SuiteCrypto, suite_crypto};
+    use cpb::device::names::{RecordKind, Role};
+    use cpb::device::transmit::DESTINATION_APPLICATION;
+
+    use super::*;
+    use crate::core_tests::{ENTROPY_LENGTH, Memory, empty_state, first_suite};
+    use crate::session_api::{
+        SignatureRequestFields, Transmit, cpb_core_poll_signature_request, cpb_core_poll_transmit,
+        cpb_core_supply_signature,
+    };
+
+    /// The devices a host of these tests holds lines of.
+    const LINES: u32 = 2;
+    /// The owner key updates it keeps.
+    const UPDATES: u32 = 1;
+    /// The parts a group copy is given in.
+    const COPY_PART: usize = 100;
+    /// The byte of the randomness of the owner signatures.
+    const SIGNING_BYTE: u8 = 0x6B;
+    /// The first bytes of the candidates of the owner keys: another key for each.
+    const OWNER_KEYS: [u8; 3] = [0x20, 0x28, 0x30];
+    /// The session lifetime of the group, in seconds.
+    const LIFETIME: u32 = 600;
+    /// A line no group of these tests has.
+    const NO_LINE: u16 = 9;
+    /// The random bytes of the two devices: another device key for each.
+    const ENTROPY: [u8; 2] = [0x11, 0x22];
+
+    /// The key pair whose candidate is of the bytes from `first` on.
+    fn owner_key(crypto: &dyn SuiteCrypto, first: u8) -> (Vec<u8>, Vec<u8>) {
+        let lengths = crypto.private_lengths().signature(Signer::Owner);
+        let mut private = vec![0; lengths.private_key];
+        let mut public = vec![0; crypto.suite().lengths().owner_key];
+        let made = (first..=u8::MAX).any(|byte| {
+            let candidate = vec![byte; lengths.candidate];
+            crypto.signature_key_pair(Signer::Owner, &candidate, &mut private, &mut public).is_ok()
+        });
+        assert!(made);
+        (private, public)
+    }
+
+    /// Checks that a call answered `CPB_STATUS_OK`.
+    #[track_caller]
+    fn ok(status: u32) {
+        assert_eq!(Status::from_value(status), Some(Status::Ok));
+    }
+
+    /// A core that hosts, with a device key made in it from random bytes `entropy`.
+    fn device(entropy: u8) -> (Memory, *mut CoreHandle) {
+        let suites = suite_values();
+        let mut config = config(&suites, KeyLocation::InLibrary);
+        config.limits.max_hosted_members = LINES;
+        config.limits.kept_owner_key_updates = UPDATES;
+        config.limits.max_hosted_epochs = UPDATES;
+        let (memory, handle) = make_core(&config);
+        let entropy = [entropy; ENTROPY_LENGTH];
+        // SAFETY: a live core and bytes of the test.
+        ok(unsafe { cpb_core_add_entropy(handle, entropy.as_ptr(), entropy.len()) });
+        // SAFETY: a live core.
+        let waits = unsafe { cpb_core_generate_device_key(handle, suites[0]) };
+        assert_eq!(waits, Status::SeedNotStored.value());
+        store_all(handle);
+        // SAFETY: a live core.
+        ok(unsafe { cpb_core_generate_device_key(handle, suites[0]) });
+        store_all(handle);
+        (memory, handle)
+    }
+
+    /// Answers every owner signature request of `core` with the key of `keys` it names; their purposes.
+    fn sign(core: *mut CoreHandle, keys: &[(Vec<u8>, Vec<u8>)]) -> Vec<String> {
+        let crypto = suite_crypto(first_suite()).unwrap();
+        let mut purposes = Vec::new();
+        loop {
+            // SAFETY: integers and pointers, for which zeros are values.
+            let mut request: SignatureRequestFields = unsafe { core::mem::zeroed() };
+            request.struct_size = u32::try_from(size_of::<SignatureRequestFields>()).unwrap();
+            // SAFETY: a live core and a structure of the test of the size it states.
+            let status = unsafe { cpb_core_poll_signature_request(core, &raw mut request) };
+            if status == Status::Empty.value() {
+                return purposes;
+            }
+            ok(status);
+            // SAFETY: the core lends both until the next call into it.
+            let [public, content] = [request.public_key, request.signed_content]
+                .map(|lent| unsafe { slice::from_raw_parts(lent.bytes, lent.length) }.to_vec());
+            // SAFETY: a text of the library that ends with a zero.
+            purposes.push(unsafe { CStr::from_ptr(request.purpose) }.to_str().unwrap().to_owned());
+            let (private, _) = keys.iter().find(|(_, key)| *key == public).unwrap();
+            let lengths = crypto.private_lengths().signature(Signer::Owner);
+            let mut signature = vec![0; first_suite().lengths().owner_signature];
+            crypto
+                .sign(Signer::Owner, private, &[&content], &vec![SIGNING_BYTE; lengths.randomness], &mut signature)
+                .unwrap();
+            // SAFETY: a live core and bytes of the test.
+            ok(unsafe { cpb_core_supply_signature(core, request.request_id, signature.as_ptr(), signature.len()) });
+        }
+    }
+
+    /// The role, epoch and group state number of `core`.
+    fn state_of(core: *mut CoreHandle) -> (Role, u16, u32) {
+        let mut state = empty_state();
+        // SAFETY: a live core and a structure of the test of the size it states.
+        ok(unsafe { cpb_core_get_state(core, &raw mut state) });
+        (Role::from_value(state.role).unwrap(), state.epoch, state.group_state_number)
+    }
+
+    /// Adds a line for the device of `core` itself to its draft, approves the draft and writes its records;
+    /// the group copy among them.
+    fn approve_with_own_line(core: *mut CoreHandle, keys: &[(Vec<u8>, Vec<u8>)], name: &[u8], line: u16) -> Vec<u8> {
+        let mut index = UNWRITTEN;
+        // SAFETY: a live core and values of the test.
+        unsafe {
+            ok(cpb_core_draft_add_member(core, null(), 0, name.as_ptr(), name.len(), &raw mut index));
+            assert_eq!(index, line);
+            let mut device = unknown_device();
+            assert_eq!(
+                cpb_core_draft_find_member(core, &raw const device, &raw mut index),
+                Status::InvalidArgument.value()
+            );
+            let mut state = empty_state();
+            ok(cpb_core_get_state(core, &raw mut state));
+            device = state.device;
+            index = UNWRITTEN;
+            ok(cpb_core_draft_find_member(core, &raw const device, &raw mut index));
+            assert_eq!(index, line);
+            ok(cpb_core_draft_set_session_lifetime(core, LIFETIME));
+            ok(cpb_core_draft_set_group_name(core, name.as_ptr(), name.len()));
+            assert_eq!(cpb_core_draft_set_permissions(core, NO_LINE, 0, 1, true), Status::InvalidArgument.value());
+            ok(cpb_core_approve_draft(core, START_TIME));
+        }
+        // The random seed of the salts is written before the group owner is asked to sign.
+        let mut records = store_all(core);
+        assert_eq!(sign(core, keys).len(), 1);
+        records.append(&mut store_all(core));
+        records.into_iter().find(|record| record.kind == RecordKind::GroupCopy.value()).unwrap().bytes
+    }
+
+    #[test]
+    fn a_group_is_created_and_moved_to_another_host_through_the_exported_functions() {
+        let crypto = suite_crypto(first_suite()).unwrap();
+        let keys = OWNER_KEYS.map(|first| owner_key(crypto, first));
+        let [(_, owner), (_, next), (_, after)] = &keys;
+        let suite = suite_values()[0];
+
+        let (memory, first) = device(ENTROPY[0]);
+        // SAFETY: a live core and bytes of the test, here and below.
+        ok(unsafe { cpb_core_create_group(first, suite, owner.as_ptr(), owner.len(), next.as_ptr(), next.len()) });
+        assert_eq!(sign(first, &keys).len(), 1);
+        store_all(first);
+        assert_eq!(state_of(first), (Role::HostWithoutGroupState, 0, 0));
+        // SAFETY: as above.
+        ok(unsafe { cpb_core_draft_begin(first) });
+        let copy = approve_with_own_line(first, &keys, b"first", 0);
+        assert_eq!(state_of(first), (Role::Host, 0, 1));
+
+        // The other device takes the copy in parts.
+        let (other_memory, second) = device(ENTROPY[1]);
+        let mut offset = 0_u64;
+        let length = u64::try_from(copy.len()).unwrap();
+        for part in copy.chunks(COPY_PART) {
+            let (bytes, count) = (part.as_ptr(), part.len());
+            // SAFETY: as above.
+            ok(unsafe {
+                cpb_core_take_group_copy(second, START_TIME, length, offset, bytes, count, next.as_ptr(), next.len())
+            });
+            offset = offset.checked_add(u64::try_from(count).unwrap()).unwrap();
+        }
+        store_all(second);
+        assert_eq!(state_of(second), (Role::HostWithoutGroupState, 0, 0));
+        let (from, to) = ((next.as_ptr(), next.len()), (after.as_ptr(), after.len()));
+        // SAFETY: as above.
+        ok(unsafe { cpb_core_update_owner_key(second, START_TIME, from.0, from.1, to.0, to.1) });
+        assert_eq!(sign(second, &keys).len(), 2);
+        store_all(second);
+        assert_eq!(state_of(second), (Role::HostWithoutGroupState, 1, 0));
+        // SAFETY: as above.
+        ok(unsafe { cpb_core_draft_begin(second) });
+        approve_with_own_line(second, &keys, b"second", 1);
+        assert_eq!(state_of(second), (Role::Host, 1, 1));
+
+        close(first, &keys, next);
+        drop((memory, other_memory));
+    }
+
+    /// Has `core` make the group closure, which goes to the application.
+    fn close(core: *mut CoreHandle, keys: &[(Vec<u8>, Vec<u8>)], next: &[u8]) {
+        // SAFETY: a live core and bytes of the test.
+        ok(unsafe { cpb_core_sign_group_closure(core, next.as_ptr(), next.len()) });
+        assert_eq!(sign(core, keys), ["close the group"]);
+        // SAFETY: integers and pointers, for which zeros are values.
+        let mut sent: Transmit = unsafe { core::mem::zeroed() };
+        sent.struct_size = u32::try_from(size_of::<Transmit>()).unwrap();
+        // SAFETY: a live core and a structure of the test of the size it states.
+        ok(unsafe { cpb_core_poll_transmit(core, &raw mut sent) });
+        assert_eq!(sent.destination.kind, DESTINATION_APPLICATION);
+        // SAFETY: the core lends the part until the next call into it.
+        let part = unsafe { slice::from_raw_parts(sent.part.bytes, sent.part.length) };
+        assert!(part.len() > MESSAGE_HEADER_LENGTH);
+        assert!(part[..MESSAGE_HEADER_LENGTH].contains(&MessageKind::GroupClosure.value()));
+    }
+}

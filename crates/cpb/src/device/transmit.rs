@@ -138,11 +138,6 @@ impl Lending {
         Self { destination, length, offset: 0, chain }
     }
 
-    /// Whether it still needs the owner key update that leaves `epoch`.
-    pub(super) fn lends(&self, epoch: u32) -> bool {
-        self.chain.as_ref().is_some_and(|chain| chain.has(epoch))
-    }
-
     /// Whether it is a packet to the session of slot `slot` that is sealed as it is lent.
     pub(super) fn is_sealed_for(&self, slot: usize) -> bool {
         self.chain.as_ref().is_some_and(|chain| chain.is_packet_of(slot))
@@ -287,7 +282,7 @@ impl Core<'_> {
         let areas = &mut self.areas;
         let peer =
             self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()).ok_or_else(|| internal(here!()))?;
-        if peer.shown == GroupStateShown::Earlier {
+        if peer.shown == GroupStateShown::Other {
             let signature =
                 areas.answer_signature.get(..suite.lengths().device_signature).ok_or_else(|| internal(here!()))?;
             kept_signature(areas.kept_signatures, suite, slot)

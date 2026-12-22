@@ -65,8 +65,6 @@ const SECTION_HOST_LINE: &core::ffi::CStr = c"format 7.4";
 const SECTION_UPDATE: &core::ffi::CStr = c"format 9.7";
 /// The section of the records and their confirmation.
 const SECTION_STORE: &core::ffi::CStr = c"api 5.2";
-/// The section of the parts this version of the library does not take yet.
-const SECTION_LATER: &core::ffi::CStr = c"api 7.4";
 
 /// The records of a group state and its lines, written together.
 const GENERATION_RECORDS: u8 = 3;
@@ -188,9 +186,10 @@ impl Core<'_> {
     }
 
     /// Checks the lines of an offer against its group state (format 7.4, checks 4 and 5): the host's
-    /// line at `host` leading to the root, and the own line with the device's key leading to the
-    /// root, or the proof that the device's key is absent. A group state that names the device as
-    /// host is not taken from an offer (format 7.4).
+    /// line at `host` leading to the root, that of the host of the group state held if both are of one
+    /// epoch, and the own line with the device's key leading to the root, or the proof that the
+    /// device's key is absent. A group state that names the device as host is not taken from an offer
+    /// (format 7.4).
     fn check_offered_lines(&self, offered: &Offered<'_, '_>) -> Result<(), Rule> {
         let (_, crypto) = self.group_crypto().map_err(|_| Rule::None)?;
         let state = offered.group_state;
@@ -200,8 +199,14 @@ impl Core<'_> {
         if !group::proven_line_leads_to_root(crypto, offered.host_line, state).map_err(|_| Rule::None)? {
             return Err(Rule::InclusionProof);
         }
+        // An epoch has one host (format 6.1).
+        let held = self.group.ok_or(Rule::None)?;
+        let host_key = offered.host_line.line.member_key;
+        if state.group.epoch == held.state_epoch && !self.is_host_key(host_key).map_err(|_| Rule::None)? {
+            return Err(Rule::OtherHostInEpoch);
+        }
         let own_public = self.device_public_key().ok_or(Rule::None)?;
-        if offered.host_line.line.member_key == own_public {
+        if host_key == own_public {
             return Err(Rule::Host);
         }
         if let Some(own) = offered.own_line {
@@ -323,19 +328,20 @@ impl Core<'_> {
             own_absence: &message.own_absence,
         };
         let checked = self.check_offered_state(&offered, None).and_then(|(offer, length)| {
+            // A group state not later than the one held changes nothing (format 7.4, check 3).
+            if matches!(offer, Offer::Earlier | Offer::Same) {
+                return Err(Rule::GroupStateNumber);
+            }
             self.check_offered_lines(&offered)?;
             Ok((offer, length))
         });
-        let refused = |core: &mut Self, rule, location| {
-            core.drop_next_generation();
-            Err(discard(rule, SECTION_HOST_LINE, location))
-        };
         match checked {
-            Err(rule) => refused(self, rule, here!()),
-            // A group state not later than the one held changes nothing.
-            Ok((Offer::Earlier | Offer::Same, _)) => refused(self, Rule::GroupStateNumber, here!()),
+            Err(rule) => {
+                self.drop_next_generation();
+                Err(discard(rule, SECTION_HOST_LINE, here!()))
+            }
             Ok((Offer::Removed, _)) => self.take_removal(message.group_state.group_state_number, None),
-            Ok((Offer::Later, state_length)) => {
+            Ok((_, state_length)) => {
                 let own = own_line.ok_or_else(|| Failure::new(Status::Internal, SECTION_HOST_LINE, here!()))?;
                 self.write_offered_lines(&own, None, &message.host_line, state_length)
                     .map_err(|rule| discard(rule, SECTION_STORE, here!()))?;
@@ -378,10 +384,9 @@ impl Core<'_> {
         if (epoch, request.group_state_number) > (held.state_epoch, held.group_state_number) {
             return Err(discard(Rule::GroupStateNumber, SECTION_STATE_REQUEST, here!()));
         }
-        // A core its group state names host that holds no full group state to host has nothing to
-        // answer from: in this version of the library that state comes only with its records.
-        if self.hosted_key_index().is_none() {
-            return Err(discard(Rule::None, SECTION_LATER, here!()));
+        // Without a group state certificate of its group state it has none to answer with (C.3).
+        if !self.has_issued() {
+            return Err(discard(Rule::None, SECTION_STATE_REQUEST, here!()));
         }
         let peer = self
             .peer_table
@@ -636,7 +641,7 @@ impl Core<'_> {
     /// written, the group state is taken at the next chance; a record that failed drops it.
     pub(super) fn generation_record_stored(&mut self, generation: u32, written: bool) {
         let Some(pending) = self.pending_state.as_mut().filter(|pending| pending.generation == generation) else {
-            return;
+            return self.member_record_stored(written);
         };
         if written {
             pending.unconfirmed = pending.unconfirmed.saturating_sub(1);
@@ -650,7 +655,7 @@ impl Core<'_> {
 
     /// Erases the records of the next generation, the certificate that came with them and the Group
     /// that the owner key updates before them reached.
-    fn drop_next_generation(&mut self) {
+    pub(super) fn drop_next_generation(&mut self) {
         self.store.unqueue(self.store_table, |content| matches!(content, StoreContent::Generation { .. }));
         self.areas.erase_next_generation();
         self.areas.next_certificate.zeroize();
@@ -725,7 +730,7 @@ impl Core<'_> {
         let later_epoch = before.is_some_and(|before| before.epoch != pending.epoch);
         self.pending_state = None;
         if later_epoch {
-            self.take_next_group(pending.epoch);
+            self.take_next_group();
         }
         self.areas.swap_generations();
         self.group_records.swap_generations();

@@ -100,11 +100,6 @@ pub(super) struct SendingChain {
 }
 
 impl SendingChain {
-    /// Whether the update that leaves `epoch` is one of the message.
-    pub(super) const fn has(&self, epoch: u32) -> bool {
-        self.epochs.has(epoch)
-    }
-
     /// Whether it is a packet to the session of slot `slot`.
     pub(super) fn is_packet_of(&self, slot: usize) -> bool {
         self.sealing.as_ref().is_some_and(|sealing| sealing.slot == slot)

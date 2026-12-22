@@ -7,13 +7,14 @@
 //! 1. A device that was not the host before the group state it hosts sends each other group member
 //!    one `HostLine` with that member's line, once the first group state certificate it issues for
 //!    the group state is written. A loss of power ends this: it is not begun again.
-//! 2. A host answers the announcement of a session beside a line of an earlier group state with a
-//!    `HostLine`, once for each session, and with its addressed session announcement as ever. The
-//!    `HostLine` goes first; while the host has issued no certificate for its group state, it is
-//!    owed to the session and goes once the certificate is written, unless the member shows its
-//!    line in the host's group state before. The member may discard the addressed announcement, as
-//!    it does not know its host yet; once it announces the same session beside its line in the
-//!    host's group state, the host sends it the same bytes again.
+//! 2. A host answers the announcement of a session beside a line of an earlier group state, without a
+//!    line, which may be that of a former host, or of an earlier epoch with a `HostLine`, once for each
+//!    session, and with its addressed session announcement as ever. The `HostLine` goes first; while
+//!    the host has issued no certificate for its group state, it is owed to the session and goes once
+//!    the certificate is written, unless the member shows its line in the host's group state before.
+//!    The member may discard the addressed announcement, as it does not know its host yet; once it
+//!    announces the same session beside its line in the host's group state, the host sends it the
+//!    same bytes again.
 //!
 //! What is owed is kept in memory alone. A member owed or sent a `HostLine` for its session is not
 //! told a second time as one of the other group members of a new host. A device whose key the host
@@ -26,7 +27,7 @@ use super::host::{LONGEST_PATH, LinePath, decode_full_group_state, proven_line_a
 use super::log::KeyReference;
 use super::peers::{GroupStateShown, HostLineAnswer, KeptAnswer, PeerSlot};
 use super::transmit::{Destination, Lending, TransportAddress};
-use crate::codec::{HostLine, KeyAbsenceProof, List, OWN_MINOR_VERSION, SliceWriter};
+use crate::codec::{HostLine, KeyAbsenceProof, List, OWN_MINOR_VERSION, ProvenLine, SliceWriter};
 use crate::status::Status;
 
 /// The section of the `HostLine`.
@@ -35,39 +36,48 @@ const SECTION_HOST_LINE: &core::ffi::CStr = c"format 7.4";
 impl Core<'_> {
     /// Whether the host may tell others of the group state it hosts: it issued a group state
     /// certificate for it, whose record is written (format 6.7).
-    fn has_issued(&self) -> bool {
+    pub(super) fn has_issued(&self) -> bool {
         self.hosted.is_some_and(|hosted| hosted.issued.is_some())
     }
 
-    /// Host: the session held of `device` was announced beside a line of the group state `number`:
-    /// for an earlier one a `HostLine` is owed, once for the session; the host's own ends what is
-    /// owed and makes the host send again the addressed session announcement the device may have
-    /// discarded.
-    pub(super) fn note_group_state_shown(&mut self, device: KeyReference, number: u32) {
-        let Some(held) = self.group else { return };
+    /// Host: whether `line`, beside an announcement of `epoch`, is one of the group state the host holds,
+    /// as `number` says. The numbers of the group states of every epoch begin anew: a group member that
+    /// waits for the first one of its epoch shows a number of the epoch before (format 6.1, 7.5).
+    pub(super) fn is_line_of_hosted(&self, epoch: u16, number: u32, line: &ProvenLine<'_>) -> Result<bool, Failure> {
+        let held = self.group.ok_or_else(|| internal(here!()))?;
+        // A group member of an epoch of which the host holds no group state yet waits for one as it does.
+        Ok(epoch > held.state_epoch
+            || (epoch == held.state_epoch && number == held.group_state_number && self.leads_to_root(line)?))
+    }
+
+    /// Host: the session held of `device` was announced: beside a line of the group state the host
+    /// holds if `shows_hosted`, which ends what is owed and makes the host send again the addressed
+    /// session announcement the device may have discarded. Otherwise a `HostLine` is owed, once for the
+    /// session.
+    pub(super) fn note_group_state_shown(&mut self, device: KeyReference, shows_hosted: bool) {
         let Some(slot) = self.peer_slot(device.as_bytes()) else { return };
         let Some(peer) = self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()) else { return };
-        // Group states are ordered by epoch, then by number (format 5).
-        let shown = (peer.epoch, number);
-        let hosted = (held.state_epoch, held.group_state_number);
-        if shown < hosted {
-            peer.shown = GroupStateShown::Earlier;
-            if peer.host_line == HostLineAnswer::NotOwed {
-                peer.host_line = HostLineAnswer::Owed;
-            }
-        } else if shown == hosted {
-            peer.shown = GroupStateShown::NotEarlier;
+        if shows_hosted {
+            peer.shown = GroupStateShown::Hosted;
             if peer.host_line == HostLineAnswer::Owed {
                 peer.host_line = HostLineAnswer::NotOwed;
             }
             if peer.pipe.kept_answer == KeptAnswer::Kept {
                 peer.pipe.kept_answer = KeptAnswer::Again;
             }
+            return;
+        }
+        // The same announcement may come without its line after it: the device holds what it showed.
+        if peer.shown != GroupStateShown::Hosted {
+            peer.shown = GroupStateShown::Other;
+        }
+        if peer.host_line == HostLineAnswer::NotOwed {
+            peer.host_line = HostLineAnswer::Owed;
         }
     }
 
-    /// Host: writes the `HostLine` owed to a session announced beside a line of an earlier group
-    /// state, if one is and the host issued its certificate, into the area of messages lent.
+    /// Host: writes the `HostLine` owed to a session that did not show the group state of the host, if
+    /// one is and the host issued its certificate, into the area of messages lent.
     pub(super) fn write_owed_host_line(&mut self) -> Result<Option<Lending>, Failure> {
         if !self.has_issued() {
             return Ok(None);
@@ -128,14 +138,15 @@ impl Core<'_> {
     /// Writes the `HostLine` of the group state the host holds with line `line` of it, that of
     /// `device`, into the area of messages lent: to that device, at the address of its last message
     /// if the host holds a session of it. The owner key updates from the epoch of its session go with
-    /// it; a device of an epoch from which the host no longer holds them gets nothing (format 7.4).
+    /// it, or else those made on this device since the group copy it became the host from; a device of an
+    /// epoch from which the host no longer holds them gets nothing (format 7.4).
     fn write_host_line_to(&mut self, line: u16, device: KeyReference) -> Result<Option<Lending>, Failure> {
         let held = self.group.ok_or_else(|| internal(here!()))?;
         let hosted = self.hosted.ok_or_else(|| internal(here!()))?;
         let (suite, crypto) = self.group_crypto()?;
         let (address, epoch) = match self.peer_slot(device.as_bytes()) {
             Some(slot) => (self.latest_address(slot), self.peer_epoch(slot).ok_or_else(|| internal(here!()))?),
-            None => (TransportAddress::EMPTY, held.state_epoch),
+            None => (TransportAddress::EMPTY, self.last_epoch_not_hosted().unwrap_or(held.state_epoch)),
         };
         let Some(links) = self.links_from(epoch)? else { return Ok(None) };
         let full_record = self.areas.full_group_state.get(..hosted.record_length).ok_or_else(|| internal(here!()))?;

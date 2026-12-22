@@ -444,7 +444,10 @@ impl Core<'_> {
         let held = self.group.ok_or_else(|| internal(here!()))?;
         let device = KeyReference::new(announcement.device()).ok_or_else(|| internal(here!()))?;
         if held.is_host() {
-            return self.take_hosted_announcement(from, announcement, device);
+            // Without a line it may be that of a former host that does not know this one yet (format 7.4).
+            self.take_hosted_announcement(from, announcement, device)?;
+            self.note_group_state_shown(device, false);
+            return Ok(());
         }
         if self.held_host_reference()? != device {
             return Err(Discard::new(Rule::LineNotHeld, SECTION_ANNOUNCEMENT, here!()).of(device).into());
@@ -458,7 +461,9 @@ impl Core<'_> {
                 may_receive_from: true,
             },
         };
-        self.take_checked_announcement(from, announcement, MemberKey::HostLine, facts, device)
+        self.take_checked_announcement(from, announcement, MemberKey::HostLine, facts, device)?;
+        self.owe_evidence_to_host(device);
+        Ok(())
     }
 
     /// Takes the announcement of a group member at the host, alone or beside a line: checked with
@@ -509,8 +514,10 @@ impl Core<'_> {
         // it holds; the line beside it is not needed (format 7.5). Its group state number tells
         // whether the member knows this host.
         if self.hosted.is_some() {
+            let shows_hosted =
+                self.is_line_of_hosted(message.announcement.epoch(), message.group_state_number, &message.line)?;
             self.take_hosted_announcement(from, &message.announcement, device)?;
-            self.note_group_state_shown(device, message.group_state_number);
+            self.note_group_state_shown(device, shows_hosted);
             return Ok(());
         }
         // The host's announcement is checked with the host's line held, whatever line comes beside
@@ -777,7 +784,7 @@ impl Core<'_> {
             certificate_owed: false,
             evidence_from: None,
             closing_from,
-            shown: GroupStateShown::NotEarlier,
+            shown: GroupStateShown::None,
             host_line: HostLineAnswer::NotOwed,
             update_owed: None,
             marks,

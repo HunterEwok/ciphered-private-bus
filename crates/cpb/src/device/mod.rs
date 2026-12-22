@@ -1195,7 +1195,7 @@ impl<'m> Core<'m> {
             if let Some(held) = &taken {
                 self.take_kept_epochs(held)?;
                 if self.former_host.deletes() {
-                    self.drop_updates_before(u32::from(held.epoch));
+                    self.kept.drop_before(u32::from(held.epoch));
                 }
             }
             Ok(taken)
@@ -1213,9 +1213,10 @@ impl<'m> Core<'m> {
     }
 
     /// Takes the set of records of the group given back: as the host of the full group state it
-    /// keeps, or as a group member. A group member that became the host, or a host that became a
-    /// group member, may give back records of both: the set of the later group state is taken, and
-    /// the records of the other are left as they are until the core writes them again.
+    /// keeps, or as a group member. The core is the host only with the record that it is the host in
+    /// the epoch it holds, and not once it has the records of a group member of a later group state
+    /// (format 11.6). The records of the other are left as they are until the core writes them again
+    /// or deletes them.
     fn take_group_set(&mut self, key: DeviceKey) -> Result<Option<HeldGroup>, Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_RECORDS, location);
         let generation = self.choose_generation();
@@ -1225,6 +1226,7 @@ impl<'m> Core<'m> {
         self.hosted = None;
         if let (Some(full_length), Some(group_length)) = (lengths.full_group_state, lengths.group)
             && !self.member_set_is_later()?
+            && self.hosts_epoch_given()?
         {
             let areas = &mut self.areas;
             let records = host::HostRecords {
@@ -1250,7 +1252,7 @@ impl<'m> Core<'m> {
             self.group_records.host_line = None;
             self.group_records.certificate_number = None;
             self.hosted = Some(host::Hosted { became_host, ..taken.hosted });
-            self.former_host = former_host::FormerHost::given(lengths.issued_certificate.is_some(), false);
+            self.former_host = former_host::FormerHost::host(lengths.issued_certificate.is_some());
             // The next certificate starts from the sets of the one issued.
             self.areas.draft_marks.copy_from_slice(self.areas.hosted_marks);
             if taken.hosted.issued.is_none() {
@@ -1263,10 +1265,12 @@ impl<'m> Core<'m> {
         if lengths.group.is_none() && (lengths.full_group_state.is_some() || lengths.issued_certificate.is_some()) {
             return Err(Failure::new(Status::InvalidRecord, SECTION_RECORDS, here!()).with_rule(names::Rule::None));
         }
-        // A full group state beside the records of a later one is that of a former host.
-        self.former_host =
-            former_host::FormerHost::given(lengths.issued_certificate.is_some(), lengths.full_group_state.is_some());
-        if self.former_host.deletes() {
+        // A device that was the host in an epoch and is no longer is a former host.
+        if self.has_hosted() {
+            self.former_host = former_host::FormerHost::former(
+                lengths.issued_certificate.is_some(),
+                lengths.full_group_state.is_some(),
+            );
             self.areas.erase_hosted();
         }
         self.adopt_group_of_state()?;
@@ -1351,21 +1355,35 @@ impl<'m> Core<'m> {
         }
     }
 
+    /// Whether the Group given back is of an epoch in which the device is the host.
+    fn hosts_epoch_given(&self) -> Result<bool, Failure> {
+        let group = session::held_group(self.areas.group, self.group_records.group, &self.config)?;
+        Ok(self.hosts_epoch(group.epoch))
+    }
+
     /// Whether the full group state given back makes this device a host that was none before it:
-    /// the records of a group member given back beside it are of a group state after that of the
-    /// last group state certificate the device issued, or it issued none.
+    /// the records of a group member given back beside it are of an earlier group state, which is
+    /// after that of the last group state certificate the device issued, if it issued one.
     fn became_host(&self) -> Result<bool, Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_RECORDS, location);
         let lengths = self.group_records;
-        let Some(state_length) = lengths.group_state else { return Ok(false) };
-        let Some(certificate_length) = lengths.issued_certificate else { return Ok(true) };
+        let (Some(state_length), Some(full_length)) = (lengths.group_state, lengths.full_group_state) else {
+            return Ok(false);
+        };
         let state = self.areas.group_state.get(..state_length).ok_or_else(|| internal(here!()))?;
-        let certificate = self.areas.issued_certificate.get(..certificate_length).ok_or_else(|| internal(here!()))?;
-        // Both were read alone when they were given back.
+        let full = self.areas.full_group_state.get(..full_length).ok_or_else(|| internal(here!()))?;
+        // The records were read alone when they were given back.
         let member = group::decode_group_state(state, &self.config).map_err(|_| internal(here!()))?.state;
+        let (_, full, _) = host::decode_full_group_state(full, &self.config).map_err(|_| internal(here!()))?;
+        let member = (member.group.epoch, member.group_state_number);
+        if member >= (full.group_state.group.epoch, full.group_state.group_state_number) {
+            return Ok(false);
+        }
+        let Some(certificate_length) = lengths.issued_certificate else { return Ok(true) };
+        let certificate = self.areas.issued_certificate.get(..certificate_length).ok_or_else(|| internal(here!()))?;
         let (_, _, certificate) =
             host::decode_issued_certificate(certificate, &self.config).map_err(|_| internal(here!()))?;
-        Ok((member.group.epoch, member.group_state_number) > (certificate.group.epoch, certificate.group_state_number))
+        Ok(member > (certificate.group.epoch, certificate.group_state_number))
     }
 
     /// Whether the records of a group member name a later group state than the full group state
@@ -1715,7 +1733,7 @@ impl<'m> Core<'m> {
                     StoreContent::Generation { kind, .. } => {
                         (kind, records::current_form(kind).ok_or(Status::Internal)?, false)
                     }
-                    StoreContent::KeptUpdate { .. } | StoreContent::DeleteKeptUpdate { .. } => {
+                    StoreContent::DeleteKeptUpdate { .. } => {
                         (RecordKind::OwnerKeyUpdate, kept::OWNER_KEY_UPDATE_FORM, false)
                     }
                     StoreContent::DeleteFullGroupState => {
@@ -1735,8 +1753,7 @@ impl<'m> Core<'m> {
                     | StoreContent::DeleteCopiedEvidence { slot } => {
                         u32::try_from(slot).map_err(|_| Status::Internal)?
                     }
-                    StoreContent::KeptUpdate { epoch }
-                    | StoreContent::HostedGroup { epoch }
+                    StoreContent::HostedGroup { epoch }
                     | StoreContent::DeleteKeptUpdate { epoch }
                     | StoreContent::DeleteHostedGroup { epoch } => u32::from(epoch),
                     _ => ONLY_INDEX,
@@ -1856,8 +1873,7 @@ impl<'m> Core<'m> {
             | StoreContent::DeleteOldestKeptEpoch
             | StoreContent::DeleteIssuedCertificate
             | StoreContent::DeleteFullGroupState => Ok((content, 0)),
-            StoreContent::KeptUpdate { .. }
-            | StoreContent::OldestKeptEpoch { .. }
+            StoreContent::OldestKeptEpoch { .. }
             | StoreContent::HostedGroup { .. }
             | StoreContent::DeleteKeptUpdate { .. }
             | StoreContent::DeleteHostedGroup { .. } => Ok((content, self.write_kept_record(content)?)),
@@ -1958,8 +1974,7 @@ impl<'m> Core<'m> {
             }
             (StoreContent::NextGroup, written) => self.next_group_stored(written),
             (
-                StoreContent::KeptUpdate { .. }
-                | StoreContent::OldestKeptEpoch { .. }
+                StoreContent::OldestKeptEpoch { .. }
                 | StoreContent::HostedGroup { .. }
                 | StoreContent::DeleteKeptUpdate { .. }
                 | StoreContent::DeleteHostedGroup { .. }

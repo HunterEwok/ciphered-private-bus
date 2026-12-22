@@ -62,12 +62,7 @@ pub enum StoreContent {
         /// The slot.
         slot: usize,
     },
-    /// `CPB_RECORD_OWNER_KEY_UPDATE` of the update that leaves this epoch (see [`super::kept`]).
-    KeptUpdate {
-        /// The epoch.
-        epoch: u16,
-    },
-    /// `CPB_RECORD_OLDEST_KEPT_EPOCH`: the epoch the oldest update kept leaves.
+    /// `CPB_RECORD_OLDEST_KEPT_EPOCH`: the epoch the oldest update kept leaves (see [`super::kept`]).
     OldestKeptEpoch {
         /// The epoch.
         epoch: u16,

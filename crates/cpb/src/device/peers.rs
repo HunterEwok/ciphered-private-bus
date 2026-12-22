@@ -175,19 +175,20 @@ pub(super) enum KeptAnswer {
 /// Which group state a device showed its host with the line beside its announcement (format 7.5).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum GroupStateShown {
-    /// Not an earlier one.
+    /// It announced no session to a host yet.
     #[default]
-    NotEarlier,
-    /// One before the host's: it may not know this device as its host yet (format 7.4).
-    Earlier,
+    None,
+    /// That of the host.
+    Hosted,
+    /// An earlier one, or none: it may not know this device as its host yet (format 7.4).
+    Other,
 }
 
-/// Where the `HostLine` of a host to a session announced beside the line of an earlier group
-/// state stands: one for each session (format 7.4, 11.6).
+/// Where the `HostLine` of a host to a session that did not show the group state of the host stands:
+/// one for each session (format 7.4, 11.6).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum HostLineAnswer {
-    /// The session was not announced beside such a line, or beside a line of the host's group
-    /// state since.
+    /// The session showed the group state of the host.
     #[default]
     NotOwed,
     /// To be sent, once the host has issued its group state certificate.

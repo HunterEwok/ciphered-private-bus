@@ -692,12 +692,21 @@ pub struct HeldGroup {
     pub generation: u32,
     /// Whether the core holds the group's display name and its own (format 9.7).
     pub names: bool,
+    /// Whether the device is the host of its group. The group state of the epoch before may name a
+    /// device as host that is no longer (format 11.6).
+    pub hosts: bool,
 }
 
 impl HeldGroup {
-    /// Whether the device is the host of the group state it holds.
+    /// Whether the device is the host of its group.
     #[must_use]
     pub const fn is_host(&self) -> bool {
+        self.hosts
+    }
+
+    /// Whether the group state held names the device itself as host.
+    #[must_use]
+    pub const fn names_itself_host(&self) -> bool {
         self.own_index == self.host
     }
 
@@ -782,8 +791,7 @@ pub fn take_group(
     if records.is_empty() {
         return Ok(None);
     }
-    // A group member holds its Group, its group state and its own line (C.1); the host's line too
-    // unless it is the host.
+    // A group member holds its Group, its group state, its own line and the host's line (C.1).
     let (Some(group), Some(group_state), Some(own_line)) = (records.group, records.group_state, records.own_line)
     else {
         return Err(refused_set(Rule::None, here!()));
@@ -824,26 +832,26 @@ pub fn take_group(
     }
 
     // The host's line (format 6.2). A host keeps the full group state it hosts (C.1): records of
-    // a group member that name the device as host are not a set the core takes.
-    match (own_index == state.host, records.host_line) {
-        (false, Some(host_line)) => {
-            let host_record = decode_host_line(host_line, config).map_err(refusal)?;
-            if host_record.suite != suite {
-                return Err(refused_set(Rule::CipherSuite, here!()));
-            }
-            if host_record.generation != state_record.generation {
-                return Err(refused_set(Rule::None, here!()));
-            }
-            let host = host_record.line;
-            if host.line.proof.line_index != state.host {
-                return Err(refused_set(Rule::Host, here!()));
-            }
-            host.line.line.check_host_line().map_err(|_| refused_set(Rule::Malformed, here!()))?;
-            if !line_leads_to_root(crypto, &host, &state)? {
-                return Err(refused_set(Rule::InclusionProof, here!()));
-            }
-        }
-        (true, _) | (false, None) => return Err(refused_set(Rule::Host, here!())),
+    // a group member that name the device as host are a set the core takes only once it has left the
+    // epoch of that group state, and with it the place of the host (format 11.6).
+    let waits_for_state = state.group.epoch != group.epoch;
+    let Some(host_line) = records.host_line.filter(|_| own_index != state.host || waits_for_state) else {
+        return Err(refused_set(Rule::Host, here!()));
+    };
+    let host_record = decode_host_line(host_line, config).map_err(refusal)?;
+    if host_record.suite != suite {
+        return Err(refused_set(Rule::CipherSuite, here!()));
+    }
+    if host_record.generation != state_record.generation {
+        return Err(refused_set(Rule::None, here!()));
+    }
+    let host = host_record.line;
+    if host.line.proof.line_index != state.host {
+        return Err(refused_set(Rule::Host, here!()));
+    }
+    host.line.line.check_host_line().map_err(|_| refused_set(Rule::Malformed, here!()))?;
+    if !line_leads_to_root(crypto, &host, &state)? {
+        return Err(refused_set(Rule::InclusionProof, here!()));
     }
 
     // The last group state certificate accepted, if it certifies this group state (format 6.7).
@@ -875,6 +883,7 @@ pub fn take_group(
         certificate,
         generation: state_record.generation,
         names: state_record.group_name.is_some() && own_record.name.is_some(),
+        hosts: false,
     }))
 }
 

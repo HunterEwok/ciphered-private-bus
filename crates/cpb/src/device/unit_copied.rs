@@ -585,14 +585,23 @@ fn records_of_copied_keys_given_back_are_kept_and_a_stale_evidence_is_deleted() 
         Err(Status::PeerKeyCopied)
     );
 
-    // The evidence alone was not passed yet: it goes to the host after the start.
+    // The evidence alone was not passed yet: it goes to the host once it announces itself.
     let mut memory = Memory::new(&copied_config(), PIPE_FILL_BYTE);
     let (mut restarted, stored) = restarted_with(&mut memory, &group, core::slice::from_ref(&evidence));
     assert!(stored.unwrap().iter().all(|polled| polled.kind != RecordKind::CopiedKeyReference));
-    let to_host = Destination::Device { device: nodes[HOST].device(), address: TransportAddress::EMPTY };
-    let sent: Vec<(Destination, Vec<u8>)> =
-        core::iter::from_fn(|| poll_message(&mut restarted.core)).map(|sent| (sent.destination, sent.bytes)).collect();
-    assert!(sent.contains(&(to_host, evidence.2[RECORD_HEADER_LENGTH + SUITE_LENGTH..].to_vec())));
+    let sent_by = |core: &mut super::Core<'_>| -> Vec<(Destination, Vec<u8>)> {
+        core::iter::from_fn(|| poll_message(core)).map(|sent| (sent.destination, sent.bytes)).collect()
+    };
+    let message = &evidence.2[RECORD_HEADER_LENGTH + SUITE_LENGTH..];
+    assert!(sent_by(&mut restarted.core).iter().all(|(_, bytes)| bytes != message), "no address to send it to");
+    let address = nodes[HOST].address;
+    give(&mut restarted.core, &address, &from_node(&first_round, HOST)).unwrap();
+    let to_host = Destination::Device { device: nodes[HOST].device(), address };
+    let sent = sent_by(&mut restarted.core);
+    assert_eq!(sent.iter().filter(|(to, bytes)| *to == to_host && bytes == message).count(), 1);
+    // The same announcement again brings it no second time.
+    let _ = give(&mut restarted.core, &address, &from_node(&first_round, HOST));
+    assert!(sent_by(&mut restarted.core).iter().all(|(_, bytes)| bytes != message));
     let reference_again = poll_record(&mut restarted.core).unwrap();
     assert_reference_record(&reference_again, FIRST_SLOT, &nodes[SECOND]);
 

@@ -28,8 +28,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   taken on their own or, for a group member several epochs behind, in a host line or an update
   packet of any length, the owner key updates a host keeps to bring group members to its epoch, the
   update unavailable packet when it no longer holds them, after which the group member waits for
-  them and goes on, the group closure at a group member and at the host, and the host that a later
-  group state replaces; and owner keys kept as bytes, a key pair made from random bytes and a
+  them and goes on, the group closure at a group member and at the host, and the one host of each
+  epoch, which an owner key update made elsewhere or a group state with another host replaces; and
+  owner keys kept as bytes, a key pair made from random bytes and a
   signature with it. `crates/cpb-ffi` exports the
   functions of `include/cpb.h` for these; a function not yet written returns
   `CPB_STATUS_NOT_BUILT`. CI

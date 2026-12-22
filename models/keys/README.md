@@ -294,7 +294,9 @@ after the others with the heap `MEM2` (no limit when it is not set), `JOBS2` suc
 time (one when it is not set). `TIMES` names the output
 of an earlier run of the check: the checks are then started from the longest to the shortest by the
 seconds printed there, and a check with no time there is started first. The order changes no answer;
-it shortens the whole run, since the long checks do not end alone after the others. The tools: Tamarin 1.12.0, and Maude 3.5.1, which Tamarin
+it shortens the whole run, since the long checks do not end alone after the others. `PREPARE_JOBS` sets how many
+runs of the prover go at the same time before the first check. `ONLY` names a file with the checks to
+make, and the last line is then `PART PASS`. The tools: Tamarin 1.12.0, and Maude 3.5.1, which Tamarin
 starts itself. The programs, the methods and the literature are listed in
 [`../README.md`](../README.md#tools-methods-and-references).
 

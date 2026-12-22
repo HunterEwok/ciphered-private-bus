@@ -2492,26 +2492,30 @@ lemma group_member_takes_a_setup_packet: exists-trace
 // Two members make a pipe of their sessions and use it, end it on both sides and make it again in the same
 // sessions: each answers the other, each takes the answer of the other, the host sends a setup packet and the
 // other member takes it; each ends the pipe; each answers again, each takes the new answer of the other, and a
-// setup packet is sent and taken under the new pipe. Every honest step of the run is named.
+// setup packet is sent and taken under the new pipe. Every honest step of the run is named, in the order in which
+// it is taken: only the host announces its session to nobody in particular, the other member answers it, and the
+// host answers that answer, both times.
 // run (axiom 6): a pipe ends, a new one is made in the same sessions and carries a packet.
 //   "A device accepts a packet only if it belongs to its current pipe with the sender, and at most once."
-lemma two_group_members_make_a_new_pipe_after_the_first_ended: exists-trace
-  "Ex O1 w1 e H ekH B ekB ssB1 ssH1 ssB2 ssH2 e3 t3 q3 m3 e4 t4 q4 m4
-      #f1 #f2 #o1 #r1 #a #a2 #b1 #b2 #b3 #b4 #i1 #j1 #x1 #x2 #d1 #d2 #d3 #d4 #i2 #j2.
-      Founded(B, <O1, w1>) @ f1 & Founded(H, <O1, w1>) @ f2 & not (B = H)
-    & Owner(O1) @ o1 & ApprovedRoot(<O1, w1>, e, H) @ r1
-    & Learned(B, <O1, w1>, e, H, H) @ a & Learned(H, <O1, w1>, e, H, B) @ a2
+lemma two_group_members_make_a_new_pipe_after_the_first_ended [heuristic={packets}]: exists-trace
+  "Ex O1 w1 Q e H ekH B ekB ssB1 ssH1 ssB2 ssH2 e3 t3 q3 m3 e4 t4 q4 m4
+      #f1 #f2 #o1 #o2 #r1 #p1 #p2 #y #a #a2 #b1 #b2 #b3 #b4 #i1 #j1 #x1 #x2 #d1 #d2 #d3 #d4 #i2 #j2.
+      Founded(B, <O1, w1, h(Q)>) @ f1 & Founded(H, <O1, w1, h(Q)>) @ f2 & not (B = H)
+    & Owner(O1) @ o1 & Owner(Q) @ o2 & ApprovedRoot(<O1, w1, h(Q)>, e, H) @ r1
+    & Learned(B, <O1, w1, h(Q)>, e, H, H) @ a & Learned(H, <O1, w1, h(Q)>, e, H, B) @ a2
+    & Approved(<O1, w1, h(Q)>, e, H, H) @ p1 & Approved(<O1, w1, h(Q)>, e, H, B) @ p2
+    & Acts(H, <O1, w1, h(Q)>) @ y & #a < #y & #a2 < #y
     & Answered(B, ekB, H, ekH, ssB1) @ b1 & Answered(H, ekH, B, ekB, ssH1) @ b2
     & Accepted(B, ekB, H, ekH, ssH1) @ b3 & Accepted(H, ekH, B, ekB, ssB1) @ b4
-    & Sent(<O1, w1>, 'setup', <e3, H, ekH, B, ekB, t3, q3>, m3) @ i1
-    & Received(<O1, w1>, 'setup', <e3, H, ekH, B, ekB, t3, q3>, m3) @ j1
+    & Sent(<O1, w1, h(Q)>, 'setup', <e3, H, ekH, B, ekB, t3, q3>, m3) @ i1
+    & Received(<O1, w1, h(Q)>, 'setup', <e3, H, ekH, B, ekB, t3, q3>, m3) @ j1
     & UsePipe(H, ekH, B, ekB, ssH1, ssB1) @ i1 & UsePipe(B, ekB, H, ekH, ssB1, ssH1) @ j1
     & PipeEnded(B, ekB, H, ekH) @ x1 & PipeEnded(H, ekH, B, ekB) @ x2 & #j1 < #x1 & #j1 < #x2
     & Answered(B, ekB, H, ekH, ssB2) @ d1 & Answered(H, ekH, B, ekB, ssH2) @ d2
     & Accepted(B, ekB, H, ekH, ssH2) @ d3 & Accepted(H, ekH, B, ekB, ssB2) @ d4
     & #x1 < #d1 & #x1 < #d3 & #x2 < #d2 & #x2 < #d4
-    & Sent(<O1, w1>, 'setup', <e4, H, ekH, B, ekB, t4, q4>, m4) @ i2
-    & Received(<O1, w1>, 'setup', <e4, H, ekH, B, ekB, t4, q4>, m4) @ j2
+    & Sent(<O1, w1, h(Q)>, 'setup', <e4, H, ekH, B, ekB, t4, q4>, m4) @ i2
+    & Received(<O1, w1, h(Q)>, 'setup', <e4, H, ekH, B, ekB, t4, q4>, m4) @ j2
     & UsePipe(H, ekH, B, ekB, ssH2, ssB2) @ i2 & UsePipe(B, ekB, H, ekH, ssB2, ssH2) @ j2
     & (All v0 v1 v2 v3 v4 v5 #z. UsePipe(v0, v1, v2, v3, v4, v5) @ z ==> #z = #i1 | #z = #j1 | #z = #i2 | #z = #j2)
     & (All O3 k1 h1 m1 #z. Sent(O3, k1, h1, m1) @ z ==> #z = #i1 | #z = #i2)
@@ -2525,6 +2529,13 @@ lemma two_group_members_make_a_new_pipe_after_the_first_ended: exists-trace
     & (All v0 v1 v2 v3 #z. PipeEnded(v0, v1, v2, v3) @ z ==> #z = #x1 | #z = #x2)
     & (All D ek #z. Start(D, ek) @ z ==> (D = B & ek = ekB) | (D = H & ek = ekH))
     & (All D ek1 ek2 #z #z2. Start(D, ek1) @ z & Start(D, ek2) @ z2 ==> #z = #z2)
+    & #y < #b1 & #b1 < #b2 & #b2 < #b4 & #b4 < #b3 & #b3 < #i1 & #i1 < #j1 & #j1 < #x1
+    & #x1 < #x2 & #x2 < #d1 & #d1 < #d2 & #d2 < #d4 & #d4 < #d3 & #d3 < #i2 & #i2 < #j2
+    & (All D G #z. Acts(D, G) @ z ==> #z = #a | #z = #a2 | #z = #y | #z = #i1 | #z = #j1 | #z = #i2 | #z = #j2)
+    & (All D #z. Owner(D) @ z ==> #z = #o1 | #z = #o2)
+    & (All v0 v1 v2 v3 #z. Approved(v0, v1, v2, v3) @ z ==> #z = #p1 | #z = #p2)
+    & not (Ex v0 v1 v2 v3 v4 v5 #z. Listed(v0, v1, v2, v3, v4, v5) @ z)
+    & not (Ex v0 v1 #z. KeyOut(v0, v1) @ z)
     & not (Ex D #z. Captured(D) @ z)
     & not (Ex D ek #z. CapturedSess(D, ek) @ z)
     & not (Ex O #z. RevealOwner(O) @ z)
@@ -2831,22 +2842,22 @@ lemma absent_group_member_passes_two_epochs_in_order: exists-trace
     & not (Ex D c #x. Raised(D, c) @ x)"
 
 // The host has a session in the group it holds; it passes to the next epoch, ends the session it had and starts
-// a new one, which it announces in the group it moved to, and a member created in that group, which holds no
-// other group, learns the new session from the announcement.
+// a new one, which it announces in the group it moved to. A member of the same group passes to the next epoch by
+// the same record and learns the new session of the host from the announcement.
 // run (Group Life Cycle, 8): the host announces a new session in the new epoch and a group member takes it.
 //   "A group member verifies the record of the update and passes into the new epoch without going through
 //   bootstrapping again."
 lemma host_begins_a_new_session_after_an_owner_key_update: exists-trace
-  "Ex D O1 w1 O2 w2 s e2 A ek ekA c sk0 #f1 #f #i #o1 #o2 #c1 #r #st #sa #l #j #s0 #en.
-      Founded(D, <O1, w1>) @ f1 & Founded(A, <O2, w2>) @ f & not (A = D)
-    & Moved(D, <O1, w1>, <O2, w2>, s) @ i & not (O1 = O2)
+  "Ex D O1 w1 O2 w2 s e2 A ek ekA c sk0 #f1 #f #i #i2 #o1 #o2 #c1 #r #st #sa #l #j #s0 #en.
+      Founded(D, <O1, w1>) @ f1 & Founded(A, <O1, w1>) @ f & not (A = D)
+    & Moved(D, <O1, w1>, <O2, w2>, s) @ i & Moved(A, <O1, w1>, <O2, w2>, s) @ i2 & not (O1 = O2)
     & Owner(O1) @ o1 & Owner(O2) @ o2
     & ApprovedUpdate(<O1, w1>, <O2, w2>, s) @ c1
     & ApprovedRoot(<O2, w2>, e2, D) @ r
     & Start(D, pk(sk0)) @ s0 & #s0 < #i & Ended(sk0) @ en & #i < #en & #en < #st
-    & Start(D, ek) @ st & #i < #st & Start(A, ekA) @ sa
+    & Start(D, ek) @ st & #i < #st & Start(A, ekA) @ sa & #i2 < #sa
     & Learned(A, <O2, w2>, e2, D, D) @ l & Learn(A, D, ek, c) @ j
-    & (All z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x ==> #x = #i)
+    & (All z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x ==> #x = #i | #x = #i2)
     & (All D1 Ga #x. Founded(D1, Ga) @ x ==> #x = #f | #x = #f1)
     & (All Ga e1 H1 #x. ApprovedRoot(Ga, e1, H1) @ x ==> #x = #r)
     & (All v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x ==> #x = #l)

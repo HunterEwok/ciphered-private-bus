@@ -14,7 +14,7 @@
 #   PASS run NAME ... (goal 2: ...)               a run that the prover builds
 #   PASS breakage NAME ... (goal 7), when ...     a variant that must falsify the lemma, and what it changes
 #   PASS holds NAME ... (goal 7), when ...        a variant that must keep the lemma, and what it changes
-# After them come the seconds of each part, and the last line is ALL PASS or SOME FAILED.
+# After them come the seconds of each part, and the last line is ALL PASS or SOME FAILED (PART PASS with ONLY).
 # TAMARIN is a folder with tamarin-prover 1.12.0 and maude 3.5.1; it is put first on PATH.
 # JOBS is the number of checks run at the same time (default 1), CORES the cores of one prover (default 2),
 # MEM the largest heap of one prover (default: no limit). A check that ends with no answer under MEM is asked
@@ -24,6 +24,12 @@
 # TIMES=/path/to/file names the output of an earlier run of this check: the checks are then started from the
 # longest to the shortest by the seconds printed there (longest processing time first: the long checks do not
 # end alone after the others), and a check that file gives no time for is started before them.
+# PREPARE_JOBS (default JOBS) is the number of runs of the prover at the same time before the first check: one reads
+# the sources of the model, and one for each variant that keeps a lemma reads the order of its lemmas. None proves
+# anything, and each step before the checks prints a line when it begins.
+# ONLY=/path/to/file names the checks to make, one a line, as `lemma model`, `lemma VARIANT` or `lemma VARIANT keeps`:
+# all that stands before the checks is done as in the whole check, the other checks are left out, and the last line
+# is PART PASS with the number of checks made, never ALL PASS.
 # LONG_JOBS (default JOBS), with TIMES: at most this many long checks run at the same time, the other places go to
 # the short ones. A check is long when that file gives it LONG_SECONDS or more (default 300), or no time. The long
 # checks each hold a large heap, so with all of them started first the heaps of one wave together could exceed the
@@ -40,6 +46,7 @@ PIPE_FLAG=NO_PIPE_END; PIPE_WORDS='PipeEnded|PipeErased|PipeOnce|EndPipe'; PIPE_
 COPY_FLAG=NO_GROUP_COPY; COPY_WORDS='TookCopy|ProvedNextKey|TakeCopy|ProveNextKey|OwnGroupProved|NextProofSigned|nextproof'
 COPY_KEY=WITHOUT_CHECK_OF_NEXT_OWNER_KEY_IN_GROUP_COPY
 J=${JOBS:-1}
+PREPARE_JOBS=${PREPARE_JOBS:-$J}
 LONG_JOBS=${LONG_JOBS:-$J}
 LONG_SECONDS=${LONG_SECONDS:-300}
 
@@ -106,6 +113,7 @@ echo "tool  $(tamarin-prover --version 2>/dev/null | grep -o 'tamarin-prover [0-
 # what each lemma states and where the goals ask for it, and the variants of the header with the lemma each breaks or
 # keeps: read by keys_names.py, which fails on a lemma with no place in the goals, on a lemma that no variant breaks and
 # on a line of the header in another form, that is on every line of this output that could not say what it is about
+echo "before the checks, 1 of 3: what each lemma and variant says, against the goals (keys_names.py)"
 python3 keys_names.py $T > $T/names.out 2>&1 || { cat $T/names.out; bad "the lemmas and the variants do not say what they are (keys_names.py)"; }
 awk -F '\t' '$3 == "breaks" { print $1 " " $2 }' $T/names.variants > $T/variants
 [ -s $T/variants ] || bad "no variants found"
@@ -132,12 +140,31 @@ done
 # every step a device takes as a member or the host of a group names that group (`Acts`), as its premises say: the
 # restrictions on a device that holds the group closure, has moved or was removed speak of that note, so a step
 # without it would be left to such a device
+echo "before the checks, 2 of 3: the steps of a device in a group (keys_acts.py)"
 python3 keys_acts.py > $T/acts.out 2>&1 || { cat $T/acts.out; bad "the note Acts of a step does not follow its premises (keys_acts.py)"; }
+# the runs of the prover before the checks, PREPARE_JOBS at the same time: the sources of the model, and the order of
+# the lemmas in the model built with each variant that keeps a lemma
+cut -d' ' -f2 $T/kept | sort -u > $T/keeping
+runs=$(($(wc -l < $T/keeping) + 1))
+echo "before the checks, 3 of 3: the sources of the model and the order of its lemmas under each variant that keeps one, $runs runs of the prover, $PREPARE_JOBS at the same time"
+: > $T/prepared
+prepared() { echo "$1" >> $T/prepared; echo "  read $(grep -nxF "$1" $T/prepared | cut -d: -f1) of $runs: $1"; }
+sources() {
+  tamarin-prover keys.spthy --derivcheck-timeout=0 --precompute-only 2>&1 | grep '^Refined sources: ' > $T/sources
+  prepared "the sources of the model"; }
+order() {
+  tamarin-prover keys.spthy --derivcheck-timeout=0 "-D$1" 2> /dev/null | grep -E '^lemma [a-z_0-9]+' > "$T/order.$1"
+  prepared "$1"; }
+sources & started=1
+for v in $(cat $T/keeping); do
+  [ $((started % PREPARE_JOBS)) -ne 0 ] || wait
+  order "$v" & started=$((started + 1))
+done
+wait
 # a variant that keeps a lemma is checked with the lemma alone, and the prover takes every lemma marked `reuse`
 # above it as given: each of those must be one the variant is checked to keep as well
 for k in $(cut -d' ' -f1,2 $T/kept | tr ' ' ':'); do
   l=${k%%:*}; v=${k#*:}
-  tamarin-prover keys.spthy --derivcheck-timeout=0 -D$v 2> /dev/null | grep -E '^lemma [a-z_0-9]+' > $T/order.$v
   grep -qE "^lemma $l[ :]" $T/order.$v || { bad "the variant $v keeps $l, and the model built with it has no such lemma"; continue; }
   for u in $(sed -n "/^lemma $l[ :]/q;p" $T/order.$v | grep -E '^lemma [a-z_0-9]+ \[[^]]*reuse' | cut -d' ' -f2); do
     grep -qx "$u $v keeps" $T/kept || bad "the variant $v keeps $l, and the lemma $u above it is used as given (reuse) and not checked to be kept"
@@ -145,7 +172,7 @@ for k in $(cut -d' ' -f1,2 $T/kept | tr ' ' ':'); do
 done
 # the sources the prover computes for the model leave no message half taken apart: one left over makes every
 # search that meets it grow without end, so the checks do not start
-tamarin-prover keys.spthy --derivcheck-timeout=0 --precompute-only 2>&1 | grep -q '^Refined sources: .*deconstructions complete' \
+grep -q 'deconstructions complete' $T/sources \
   || { bad "partial deconstructions are left in the sources of the model"; exit 1; }
 
 # 2. every lemma of the model is verified (an `exists-trace` lemma by a run the prover builds),
@@ -232,6 +259,13 @@ if [ -e $T/flag.bad ]; then for f in $PIPE_FLAG $COPY_FLAG; do : > $T/search.$f;
 # the runs to be built go last: they are the longest checks and must not hold the places of the others
 awk -F '\t' '$2 == "run" { print $1 " model" }' $T/names.lemmas > $T/runs
 { cat $T/wf; grep -vxFf $T/runs $T/lemmas; cat $T/variants $T/kept $T/runs; } > $T/jobs
+whole=$(wc -l < $T/jobs | tr -d ' ')
+if [ -n "$ONLY" ]; then
+  [ -s "$ONLY" ] || { bad "no checks are named in $ONLY"; exit 1; }
+  grep -vxFf $T/jobs "$ONLY" > $T/unknown && { bad "not a check of this model: $(tr '\n' ';' < $T/unknown)"; exit 1; }
+  grep -xFf "$ONLY" $T/jobs > $T/jobs.only; mv $T/jobs.only $T/jobs
+  echo "a part of the whole check: $(wc -l < $T/jobs | tr -d ' ') of $whole checks"
+fi
 if [ -n "$TIMES" ]; then
   [ -s "$TIMES" ] || bad "no times in $TIMES"
   # the seconds of each check in the earlier output; a check with none there counts as the longest
@@ -278,4 +312,4 @@ want=$(wc -l < $T/jobs | tr -d ' '); got=$(grep -cE '^(PASS|FAIL) ' $T/all.out)
 [ "$got" -ge "$want" ] || bad "$want checks were started and only $got gave an answer"
 echo "checks: $(wc -l < $T/lemmas | tr -d ' ') lemmas ($(for k in property helper run exception; do echo "$(cut -f2 $T/names.lemmas | grep -cx $k) $k"; done | paste -sd, | sed 's/,/, /g')), $(wc -l < $T/variants | tr -d ' ') breakages, $(wc -l < $T/kept | tr -d ' ') variants that keep a lemma, the well-formedness of each, and the derivations of the model"
 if grep -q '^FAIL' $T/all.out; then echo "SOME FAILED: $(grep -c '^FAIL' $T/all.out)"; grep '^FAIL' $T/all.out; exit 1; fi
-echo "ALL PASS"
+if [ -n "$ONLY" ]; then echo "PART PASS: $want of $whole checks"; else echo "ALL PASS"; fi

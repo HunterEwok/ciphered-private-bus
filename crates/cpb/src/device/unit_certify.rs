@@ -840,6 +840,30 @@ fn the_first_certificate_is_issued_once_the_table_of_events_has_room_for_ready()
 }
 
 #[test]
+fn ready_in_a_new_session_waits_for_room_in_the_table_of_events_and_nothing_fails() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, _) = hosted_nodes(&mut memories);
+    assert_eq!(settle(&mut nodes), []);
+    nodes[HOST].take_events();
+    let core = &mut nodes[HOST].core;
+    while core.events.has_room(core.event_table) {
+        core.report(Event::HostLost).unwrap();
+    }
+    while core.poll_log().unwrap().is_some() {}
+    core.start_session(LATER).unwrap();
+    records_with(core, Status::Ok);
+    while let Some(record) = core.poll_log().unwrap() {
+        assert_eq!(record.status, Status::Ok);
+    }
+    assert!(!core.certificate.in_session);
+    let mut ready = 0;
+    while let Some((event, _)) = core.poll_event().unwrap() {
+        ready += u32::from(event == Event::Ready);
+    }
+    assert_eq!((ready, core.certificate.in_session), (1, true));
+}
+
+#[test]
 fn a_certificate_is_issued_once_the_table_of_events_has_room_for_what_it_changes() {
     let mut memories = memories(&host_config(), DEVICES);
     let (mut nodes, _) = hosted_nodes(&mut memories);

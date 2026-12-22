@@ -312,7 +312,7 @@ impl Core<'_> {
         let Some(hosted) = self.hosted else { return Ok(()) };
         // The host is ready while it holds a group state certificate it issued for the group
         // state it hosts (C.1, "Host").
-        if hosted.issued.is_some() && !self.certificate.in_session {
+        if hosted.issued.is_some() && !self.certificate.in_session && self.events.room(self.event_table) > 0 {
             self.report(Event::Ready)?;
             self.certificate.in_session = true;
         }

@@ -50,7 +50,7 @@ use cpb_conformance::group::{
 };
 use cpb_conformance::judge::{
     CodeReader, Genuine, Given, Lengths, code_fault, header_fault, lawful_answer, must_discard, named_key,
-    names_a_check,
+    names_a_check, owes_a_check,
 };
 use cpb_conformance::manage::{GROUP_COPY_PART, last_group_copy, next_owner_keys};
 use cpb_conformance::observe::{suite_lengths, supported_suites};
@@ -304,11 +304,11 @@ impl FuzzedDevice {
                 ),
             );
         }
-        if !names_a_check(&delivery.checks) {
+        if owes_a_check(bytes, self.subject.state) && !names_a_check(&delivery.checks) {
             judged.breaks(
                 "api.md 4.1, 9.2, A.5",
                 "the log record of a discarded message names the check that failed",
-                format!("discarded, checks {:?}", delivery.checks),
+                format!("discarded, checks {:?}; {:?} of {} bytes", delivery.checks, message_kind(bytes), bytes.len()),
             );
         }
         for answer in &delivery.transmits {

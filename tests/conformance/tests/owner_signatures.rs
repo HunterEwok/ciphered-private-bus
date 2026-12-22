@@ -303,6 +303,7 @@ fn a_cancelled_owner_signature_undoes_the_call() -> Result<(), Failure> {
         let given = scene.world.given_to_application.len();
         let before = snapshot(&mut scene.world, scene.device)?;
         let first = scene.call(signed)?;
+        step_ok(&scene.world, TEST, "api.md 8", first)?;
         let request = scene.request_for(signed)?;
         let mark = scene.world.mark();
         scene.world.cancel_signature(Participant::Device(scene.device), request.request_id)?;

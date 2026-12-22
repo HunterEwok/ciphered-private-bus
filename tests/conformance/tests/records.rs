@@ -321,7 +321,8 @@ fn a_refused_record_leaves_the_core_able_only_to_report_and_be_wiped() -> Result
     let cases = [
         (kind_of_a_later_library(), cpb_status::CPB_STATUS_RECORD_TOO_NEW, "of a kind a later library names"),
         (
-            cpb_record_kind::CPB_RECORD_APPROVED_CHANGE.0,
+            // A record that every build keeps: one of a host alone is not built without the host part.
+            cpb_record_kind::CPB_RECORD_GROUP.0,
             cpb_status::CPB_STATUS_INVALID_RECORD,
             "whose bytes are a record of another kind",
         ),

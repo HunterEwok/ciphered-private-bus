@@ -44,6 +44,28 @@ const UNUSED_KINDS: [u32; 6] = [6, 17, 19, 20, 21, 22];
 const NEVER_ON_THE_NETWORK: [cpb_message_kind; 2] =
     [cpb_message_kind::CPB_MESSAGE_GROUP_COPY, cpb_message_kind::CPB_MESSAGE_NEXT_OWNER_KEY_PROOF];
 
+/// The kinds that only a group member or the host takes, and a bootstrapped device does not (format C.3).
+const FOR_A_GROUP_MEMBER: [cpb_message_kind; 3] = [
+    cpb_message_kind::CPB_MESSAGE_ANNOUNCEMENT_WITH_LINE,
+    cpb_message_kind::CPB_MESSAGE_COPIED_KEY_EVIDENCE,
+    cpb_message_kind::CPB_MESSAGE_KEY_NOT_IN_GROUP,
+];
+/// The kinds that only the host takes (format C.3).
+const FOR_THE_HOST: [cpb_message_kind; 6] = [
+    cpb_message_kind::CPB_MESSAGE_ANNOUNCEMENT_WITH_STATE,
+    cpb_message_kind::CPB_MESSAGE_NEW_DEVICE_ANNOUNCEMENT,
+    cpb_message_kind::CPB_MESSAGE_BOOTSTRAP_DEVICE_ANNOUNCEMENT,
+    cpb_message_kind::CPB_MESSAGE_SHORT_CODE_ANNOUNCEMENT,
+    cpb_message_kind::CPB_MESSAGE_SHORT_CODE_DEVICE_ANNOUNCEMENT,
+    cpb_message_kind::CPB_MESSAGE_SHORT_CODE_DEVICE_CONFIRMATION,
+];
+/// The kinds that only a device in a bootstrapping of its own takes (format C.3).
+const FOR_A_NEW_DEVICE: [cpb_message_kind; 3] = [
+    cpb_message_kind::CPB_MESSAGE_BOOTSTRAP_HOST_ANNOUNCEMENT,
+    cpb_message_kind::CPB_MESSAGE_SHORT_CODE_HOST_ANNOUNCEMENT,
+    cpb_message_kind::CPB_MESSAGE_SHORT_CODE_CONFIRMATION,
+];
+
 /// The message kinds whose every byte a signature or an authentication tag covers.
 const WHOLLY_AUTHENTICATED: [cpb_message_kind; 11] = [
     cpb_message_kind::CPB_MESSAGE_GROUP_STATE,
@@ -440,6 +462,32 @@ fn asks_the_host_for_a_later_state(answer: &Transmit, given: &Given<'_>) -> bool
     to_the_host && names_a_later_state && given.checks.contains(&cpb_check::CPB_CHECK_GROUP_STATE_NUMBER)
 }
 
+/// Whether the text has a check for the log to name when a device in `state` discards `bytes`. The checks
+/// of its header hold in every state (format 3.5). After them a device without a group, a bootstrapped
+/// device or one that is not bootstrapping may discard a message for its state alone, since it is not one
+/// to take its kind (format C.3), and A.5 of api.md has no name for that: the log may give
+/// `CPB_CHECK_NONE`.
+#[must_use]
+pub fn owes_a_check(bytes: &[u8], state: DeviceState) -> bool {
+    if header_fault(bytes).is_some() {
+        return true;
+    }
+    let Some(kind) = message_kind(bytes) else {
+        return true;
+    };
+    match state {
+        DeviceState::NewDevice | DeviceState::HostWithoutGroupState => false,
+        DeviceState::Stopped | DeviceState::HostAfterClosure => true,
+        DeviceState::Bootstrapped => {
+            !(FOR_A_GROUP_MEMBER.contains(&kind) || FOR_THE_HOST.contains(&kind) || FOR_A_NEW_DEVICE.contains(&kind))
+        }
+        DeviceState::MemberWithoutCertificate | DeviceState::Member => {
+            !(FOR_THE_HOST.contains(&kind) || FOR_A_NEW_DEVICE.contains(&kind))
+        }
+        DeviceState::HostWithoutCertificate | DeviceState::Host => !FOR_A_NEW_DEVICE.contains(&kind),
+    }
+}
+
 /// Whether the log records of a discard name the check that failed (api.md 4.1, 9.2).
 #[must_use]
 pub fn names_a_check(checks: &[cpb_check]) -> bool {
@@ -543,7 +591,7 @@ pub fn code_fault(
 mod tests {
     use super::{
         Announcement, CodeReader, Genuine, Given, Lengths, MESSAGE_HEADER_LENGTH, MINOR_VERSION_OFFSET,
-        a_running_group_admits, code_fault, header_fault, lawful_answer, must_discard, names_a_check,
+        a_running_group_admits, code_fault, header_fault, lawful_answer, must_discard, names_a_check, owes_a_check,
     };
     use crate::states::DeviceState;
     use cpb_simulator::interface::{Destination, Transmit};
@@ -818,6 +866,22 @@ mod tests {
         assert!(!names_a_check(&[]));
         assert!(!names_a_check(&[cpb_check::CPB_CHECK_NONE]));
         assert!(names_a_check(&[cpb_check::CPB_CHECK_NONE, cpb_check::CPB_CHECK_SIGNATURE]));
+    }
+
+    #[test]
+    fn a_check_is_owed_for_the_header_in_every_state_and_for_the_state_only_where_it_has_a_name() {
+        let update = message(cpb_message_kind::CPB_MESSAGE_OWNER_KEY_UPDATE, &[]);
+        let of_a_later_version = with_byte(&update, 0, u8::MAX);
+        for state in DeviceState::ALL {
+            assert!(owes_a_check(&of_a_later_version, state));
+        }
+        assert!(!owes_a_check(&update, DeviceState::NewDevice));
+        assert!(!owes_a_check(&update, DeviceState::HostWithoutGroupState));
+        assert!(owes_a_check(&update, DeviceState::Stopped));
+        assert!(owes_a_check(&update, DeviceState::Member));
+        let for_the_host = message(cpb_message_kind::CPB_MESSAGE_ANNOUNCEMENT_WITH_STATE, &[]);
+        assert!(!owes_a_check(&for_the_host, DeviceState::Member));
+        assert!(owes_a_check(&for_the_host, DeviceState::Host));
     }
 
     #[test]

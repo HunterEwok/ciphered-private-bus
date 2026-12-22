@@ -19,7 +19,7 @@ use cpb_conformance::group::{
     Group, Member, admit_held_devices, begin_member_sessions, bootstrap_with_host_code, event_kinds,
     group_with_members, hosted_group, new_device, reported, settle_network, state_of, step_ok,
 };
-use cpb_conformance::manage::close_group;
+use cpb_conformance::manage::{close_group, saved_group_copy};
 use cpb_conformance::observe::is_of_the_bootstrapping;
 use cpb_conformance::{Claim, Failure, Strength, check, life_cycle_suite};
 use cpb_simulator::interface::EventDetail;
@@ -51,17 +51,18 @@ fn holds_record(world: &World, device: usize, kind: cpb_record_kind) -> bool {
 fn the_creator_hosts_the_first_group_state_and_certifies_it() -> Result<(), Failure> {
     const TEST: &str =
         "tests/conformance/tests/life_cycle.rs::the_creator_hosts_the_first_group_state_and_certifies_it";
-    const KEPT: [cpb_record_kind; 4] = [
+    const KEPT: [cpb_record_kind; 3] = [
         cpb_record_kind::CPB_RECORD_FULL_GROUP_STATE,
         cpb_record_kind::CPB_RECORD_GROUP_STATE_CERTIFICATE,
         cpb_record_kind::CPB_RECORD_HOSTED_GROUP,
-        cpb_record_kind::CPB_RECORD_GROUP_COPY,
     ];
     let mut world = World::new(SEED);
     let mark = world.mark();
     let group = hosted_group(&mut world, TEST, life_cycle_suite())?;
     let host = group.host.device;
     let kept = KEPT.map(|kind| holds_record(&world, host, kind));
+    // The application saves the group copy outside the device, apart from the other records.
+    let copy_saved = saved_group_copy(&world, host).is_ok();
     let accepted = reported(&world, Participant::Device(host), mark, cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED);
     let number = state_of(&mut world, host)?.group_state_number;
     let claim = Claim {
@@ -74,8 +75,11 @@ fn the_creator_hosts_the_first_group_state_and_certifies_it() -> Result<(), Fail
                    and CPB_RECORD_GROUP_COPY",
         strength: Strength::Required,
     };
-    let observed = format!("accepted: {accepted}; group state number {number}; records of {KEPT:?} kept: {kept:?}");
-    let held = accepted && number == CPB_FIRST_GROUP_STATE_NUMBER && kept.iter().all(|is_kept| *is_kept);
+    let observed = format!(
+        "accepted: {accepted}; group state number {number}; records of {KEPT:?} kept: {kept:?}; group copy saved: \
+         {copy_saved}"
+    );
+    let held = accepted && number == CPB_FIRST_GROUP_STATE_NUMBER && kept.iter().all(|is_kept| *is_kept) && copy_saved;
     check(&world, claim, &observed, held)
 }
 

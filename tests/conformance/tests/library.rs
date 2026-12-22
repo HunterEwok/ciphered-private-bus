@@ -214,6 +214,8 @@ fn left_out_on_a_wiped_core_too(
     let all_are = |statuses: &[cpb_status], wanted: cpb_status| statuses.iter().all(|status| *status == wanted);
     let loaded = if host_built { Vec::new() } else { host_record_loads(world, device)? };
     let (wiped, _) = world.wipe_device(device)?;
+    // A wiped core has nothing to give: every poll of it is refused too (api.md 3.4).
+    world.unpolled.push(Participant::Device(device));
     let loaded_wiped = host_record_loads(world, device)?;
     let suite = *world
         .devices

@@ -799,7 +799,11 @@ fn snapshot(view: &View, device: usize, state: &cpb_core_state, broken: &mut Vec
             observed: format!("device {device}: epoch {} then {}", before.epoch, state.epoch),
         });
     }
-    let same_state = same_state_epoch && state.group_state_number == before.group_state_number;
+    // A host that moves to the next epoch by an owner key update not made on it deletes what it held as host,
+    // the group state certificate it issued last with it, and takes no other of that group state (format 6.5,
+    // 11.6): it holds none from then on.
+    let was_the_host = before.role == cpb_role::CPB_ROLE_HOST && state.role == cpb_role::CPB_ROLE_MEMBER;
+    let same_state = same_state_epoch && state.group_state_number == before.group_state_number && !was_the_host;
     if same_state && state.group_state_number != 0 && state.host_number < before.host_number {
         broken.push(Broken {
             property: "cstate_no_rollback",

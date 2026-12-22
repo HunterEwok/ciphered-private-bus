@@ -305,7 +305,7 @@ stop_checks() {
     if [ "$(readlink "/proc/$process/cwd" 2>/dev/null)" = "$work_dir" ]; then
       kill "$process" 2>/dev/null || true
     fi
-  done
+  done || true
 }
 trap 'say "stopped by the user"; stop_checks; summary; exit 130' INT TERM
 

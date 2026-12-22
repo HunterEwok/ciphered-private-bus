@@ -13,6 +13,7 @@
     feature = "suite-0x0006"
 ))]
 
+use super::Core;
 use super::bootstrap_codes::CodeCloseReason;
 use super::bootstrap_exchange::{
     device_answer_length, host_answer_length, longest_bootstrap_ack, longest_bootstrap_packet,
@@ -32,10 +33,6 @@ use crate::status::Status;
 
 /// A host and one new device.
 const PAIR: usize = 2;
-/// The first byte of the candidates for the device keys held outside the library, one for each side.
-const FIRST_KEY_BYTES: [u8; PAIR] = [0x20, 0x21];
-/// A byte of the random input of the signatures made outside the library.
-const RANDOMNESS_BYTE: u8 = 0x5C;
 
 #[test]
 fn a_new_device_is_bootstrapped_with_a_code_of_the_host() {
@@ -162,21 +159,6 @@ fn a_group_goes_on_beside_a_bootstrapping() {
     assert!(nodes[HOST].core.admission_request(0).is_ok());
 }
 
-/// Signs what the core of `node` asks for with the device key `private`; what each signature is for.
-fn sign_requests(node: &mut Node<'_>, private: &[u8]) -> Vec<MessageKind> {
-    let crypto = suite_crypto(first_suite()).unwrap();
-    let mut kinds = Vec::new();
-    while let Some(request) = node.core.poll_signature_request().unwrap() {
-        let randomness = vec![RANDOMNESS_BYTE; crypto.private_lengths().signature(Signer::Device).randomness];
-        let mut signature = vec![0; first_suite().lengths().device_signature];
-        crypto.sign(Signer::Device, private, &[request.signed_content], &randomness, &mut signature).unwrap();
-        kinds.push(request.message_kind);
-        let request_id = request.request_id;
-        node.core.supply_signature(request_id, &signature).unwrap();
-    }
-    kinds
-}
-
 #[test]
 fn keys_held_outside_the_library_sign_the_bootstrapping() {
     let config = external_bootstrap_config();
@@ -230,24 +212,10 @@ fn keys_held_outside_the_library_sign_the_bootstrapping() {
 
 #[test]
 fn a_cancelled_signature_answers_that_session_no_more_and_the_code_stays_open() {
-    let config = external_bootstrap_config();
     let mut memories = memories(&bootstrap_config(), PAIR);
-    let mut host_memory = Memory::new(&config, 0);
+    let mut host_memory = Memory::new(&external_bootstrap_config(), 0);
     let mut nodes = bootstrap_nodes(&mut memories);
-    let crypto = suite_crypto(first_suite()).unwrap();
-    let (private, public) = key_pair_from(crypto, Signer::Device, FIRST_KEY_BYTES[HOST]);
-    nodes[HOST] = Node {
-        core: external_core(&mut host_memory, config, &public),
-        public: public.clone(),
-        address: nodes[HOST].address,
-        events: Vec::new(),
-        payloads: Vec::new(),
-    };
-    let group = TestGroup::new(first_suite(), &[public], HOST_LINE);
-    join_as_host(&mut nodes[HOST].core, &group);
-    sign_requests(&mut nodes[HOST], &private);
-    store_all(&mut nodes[HOST]);
-    settle_all(&mut nodes);
+    let private = host_with_external_key(&mut nodes, &mut host_memory);
     let (code, code_id) = issue(&mut nodes[HOST], None);
     start(&mut nodes[NEW], &code);
     let announcement = message_of_bootstrapping(&mut nodes, NEW, MessageKind::NewDeviceAnnouncement);
@@ -255,7 +223,13 @@ fn a_cancelled_signature_answers_that_session_no_more_and_the_code_stays_open() 
     let request = nodes[HOST].core.poll_signature_request().unwrap().unwrap();
     assert_eq!(request.message_kind, MessageKind::BootstrapHostAnnouncement);
     let request_id = request.request_id;
+    let new = nodes[NEW].device();
+    while nodes[HOST].core.poll_log().unwrap().is_some() {}
     nodes[HOST].core.cancel_signature_request(request_id).unwrap();
+    let mut records = core::iter::from_fn(|| nodes[HOST].core.poll_log().unwrap());
+    assert!(records.any(|record| record.status == Status::SignatureCancelled && record.device == new));
+    assert_eq!(nodes[HOST].core.cancel_signature_request(request_id), Err(Status::InvalidArgument), "once");
+    assert!(nodes[HOST].core.areas.signature_content.iter().all(|byte| *byte == 0));
     assert!(sent(&mut nodes).is_empty());
     assert_eq!(closed_codes(&mut nodes[HOST]), []);
     // The signature is not asked for again: the application refused it.
@@ -265,7 +239,19 @@ fn a_cancelled_signature_answers_that_session_no_more_and_the_code_stays_open() 
     start(&mut nodes[NEW], &code);
     let announcement = message_of_bootstrapping(&mut nodes, NEW, MessageKind::NewDeviceAnnouncement);
     assert_eq!(deliver(&mut nodes, HOST, NEW, &announcement.bytes), Ok(()));
-    assert_eq!(sign_requests(&mut nodes[HOST], &private), [MessageKind::BootstrapHostAnnouncement]);
+    let request = nodes[HOST].core.poll_signature_request().unwrap().unwrap();
+    assert_ne!(request.request_id, request_id);
+    let request_id = request.request_id;
+    let content = request.signed_content.to_vec();
+    // The request stays open until a whole signature that verifies comes.
+    let mut signature = vec![0; first_suite().lengths().device_signature];
+    let supplied = |core: &mut Core<'_>, signature: &[u8]| core.supply_signature(request_id, signature);
+    assert_eq!(supplied(&mut nodes[HOST].core, &signature[1..]), Err(Status::InvalidArgument));
+    assert_eq!(supplied(&mut nodes[HOST].core, &signature), Err(Status::InvalidArgument));
+    assert_eq!(nodes[HOST].core.last_error().unwrap().rule, Rule::Signature);
+    sign_with(&private, &content, &mut signature);
+    assert_eq!(supplied(&mut nodes[HOST].core, &signature), Ok(()));
+    assert!(nodes[HOST].core.areas.signature_content.iter().all(|byte| *byte == 0));
     nodes[HOST].core.revoke_bootstrapping_code(START, code_id).unwrap();
 }
 

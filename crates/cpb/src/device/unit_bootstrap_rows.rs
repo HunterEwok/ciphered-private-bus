@@ -22,11 +22,9 @@ use super::events::{EVENT_KIND_GROUP_STATE_ACCEPTED, Event};
 use super::names::{RecordKind, Role, Rule, StopReason};
 use super::packets::seal_into;
 use super::unit_bootstrap_support::*;
-use super::unit_group_support::TestGroup;
 use super::unit_packets_support::{device_private, sealed_by};
 use super::unit_pipes_support::{Node, assert_sent_back, memories, session_in, signed_with};
 use super::unit_session_support::{START, poll_message};
-use super::unit_state::numbered;
 use super::unit_support::{Memory, first_suite};
 use crate::codec::{
     Element, LinePacketContent, MessageKind, NamedLine, PACKET_HEADER_LENGTH, PacketContent, PacketKind, Reader,
@@ -317,8 +315,7 @@ fn a_host_that_comes_to_name_the_device_makes_it_a_group_member() {
     let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
     bootstrap_on(&mut nodes, &mut disks);
     nodes[NEW].event_kinds();
-    let members = [nodes[HOST].public.clone(), nodes[NEW].public.clone()];
-    let naming = numbered(TestGroup::new(first_suite(), &members, HOST_LINE).naming_next_owner(), NAMING);
+    let naming = naming_new_device(&nodes, NAMING);
     disks[HOST].put(naming.host_records(), &bootstrap_config());
     nodes[HOST] = disks[HOST].restart(&mut again, &nodes[HOST]);
     start_on(&mut nodes[HOST], &mut disks[HOST]).unwrap();
@@ -346,7 +343,7 @@ fn a_host_after_the_group_closure_bootstraps_no_device_and_reports_its_codes_clo
     assert_eq!(host.issue_bootstrapping_code(START, VALID_SECONDS, None, &mut out), Err(Status::GroupClosed));
     assert_eq!(host.accept_bootstrapping_code(START, VALID_SECONDS, &code), Err(Status::GroupClosed));
     let number = host.admission_request(0).unwrap().code_number.to_vec();
-    assert_eq!(host.drop_admission_request(&number), Err(Status::WrongState));
+    assert_eq!(host.drop_admission_request(&number), Err(Status::GroupClosed));
     // A new device with its open code, and the one it bootstrapped before.
     start(&mut nodes[OTHER], &code);
     store_on(&mut nodes[OTHER], &mut disks[OTHER]);

@@ -448,10 +448,8 @@ impl Core<'_> {
 
     /// The same of every exchange.
     pub(super) fn forget_unrequested_peers(&mut self) {
-        if self.group.is_some_and(|held| held.is_host()) {
-            for slot in self.exchange_slots() {
-                self.forget_unrequested_peer(slot);
-            }
+        for slot in self.exchange_slots() {
+            self.forget_unrequested_peer(slot);
         }
     }
 
@@ -546,13 +544,13 @@ impl Core<'_> {
     ///
     /// # Errors
     ///
-    /// `CPB_STATUS_INVALID_ARGUMENT` if the core holds no such request; `CPB_STATUS_NOT_HOST`,
-    /// `CPB_STATUS_STOPPED` or `CPB_STATUS_WRONG_STATE` on a core that takes no decision of the
-    /// group owner, also after the group closure.
+    /// `CPB_STATUS_INVALID_ARGUMENT` if the core holds no such request; `CPB_STATUS_GROUP_CLOSED`,
+    /// `CPB_STATUS_NOT_HOST`, `CPB_STATUS_STOPPED` or `CPB_STATUS_WRONG_STATE` on a core that takes no
+    /// decision of the group owner.
     pub fn drop_admission_request(&mut self, code_number: &[u8]) -> Result<(), Status> {
         let result = self.check_holds_requests().and_then(|()| {
             if self.is_closed() {
-                return Err(Failure::new(Status::WrongState, SECTION_FUNCTIONS, here!()));
+                return Err(Failure::new(Status::GroupClosed, SECTION_FUNCTIONS, here!()));
             }
             let slot = self
                 .request_by_number(code_number)

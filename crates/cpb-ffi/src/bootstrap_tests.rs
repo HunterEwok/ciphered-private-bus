@@ -16,9 +16,9 @@ use core::ptr::{null, null_mut};
 use cpb::status::Status;
 
 use crate::bootstrap_api::{
-    AdmissionRequestFields, cpb_core_accept_bootstrapping_code, cpb_core_drop_admission_request,
-    cpb_core_get_admission_request, cpb_core_issue_bootstrapping_code, cpb_core_issue_device_bootstrapping_code,
-    cpb_core_revoke_bootstrapping_code, cpb_core_start_bootstrapping,
+    cpb_core_accept_bootstrapping_code, cpb_core_drop_admission_request, cpb_core_get_admission_request,
+    cpb_core_issue_bootstrapping_code, cpb_core_issue_device_bootstrapping_code, cpb_core_revoke_bootstrapping_code,
+    cpb_core_start_bootstrapping,
 };
 use crate::core_api::CoreHandle;
 
@@ -64,12 +64,4 @@ fn a_function_of_a_new_device_refuses_a_null_core() {
         ]
     };
     assert_eq!(answers.map(status), [Status::InvalidArgument; 2]);
-}
-
-/// An admission request to be filled.
-fn empty_request() -> AdmissionRequestFields {
-    // SAFETY: plain data, whose size is set as the caller sets it.
-    let mut request: AdmissionRequestFields = unsafe { core::mem::zeroed() };
-    request.struct_size = u32::try_from(size_of::<AdmissionRequestFields>()).unwrap();
-    request
 }

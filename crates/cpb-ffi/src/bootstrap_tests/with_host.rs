@@ -11,6 +11,7 @@ use cpb::device::log::MAX_HASH_LENGTH;
 use cpb::device::names::Role;
 
 use super::*;
+use crate::bootstrap_api::AdmissionRequestFields;
 use crate::core_api::{
     CoreLimits, EventFields, KeyReferenceFields, LentBytes, cpb_core_get_device_key, cpb_core_last_error,
     cpb_core_poll_event,
@@ -31,6 +32,14 @@ const NAME: &[u8] = b"kitchen lamp";
 const ONE_AT_A_TIME: CoreLimits = CoreLimits { max_admission_requests: 1, max_bootstrapping_codes: 1, ..GROUP_LIMITS };
 /// The time by which a code issued at [`TIME`] is closed.
 const PAST_THE_CODE: u64 = TIME + 60_000;
+
+/// An admission request to be filled.
+fn empty_request() -> AdmissionRequestFields {
+    // SAFETY: plain data, whose size is set as the caller sets it.
+    let mut request: AdmissionRequestFields = unsafe { core::mem::zeroed() };
+    request.struct_size = u32::try_from(size_of::<AdmissionRequestFields>()).unwrap();
+    request
+}
 
 /// What the call that issues a code gave.
 #[derive(Debug)]

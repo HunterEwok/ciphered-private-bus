@@ -18,14 +18,15 @@ use super::events::Event;
 use super::log::KeyReference;
 use super::names::{KeyLocation, RecordKind, Role, Rule, StoreOperation};
 use super::transmit::{Destination, TransportAddress};
-use super::unit_group_support::TestGroup;
+use super::unit_group_support::{TestGroup, key_pair_from};
 use super::unit_pipes_support::{Node, Passed, collect, device_core, discarded_by};
-use super::unit_session_support::{SESSION_LOAD_PART, START, join, join_as_host};
+use super::unit_session_support::{SESSION_LOAD_PART, START, external_core, join, join_as_host};
 use super::unit_state::numbered;
 use super::unit_support::{
     Memory, Polled, config_with, entropy, first_suite, index_of, load, load_at, poll_record, store_next, test_limits,
 };
 use crate::codec::{MessageKind, read_message_header};
+use crate::crypto::{Signer, suite_crypto};
 use crate::status::Status;
 
 /// The host.
@@ -56,6 +57,11 @@ const RESTART_ENTROPY_BYTE: u8 = 0x6D;
 const MOST_RECORDS: usize = 32;
 /// Rounds of messages of a bootstrapping, at most.
 pub(super) const MOST_ROUNDS: usize = 32;
+
+/// The first byte of the candidates for the device keys held outside the library, one for each side.
+pub(super) const FIRST_KEY_BYTES: [u8; 2] = [0x20, 0x21];
+/// A byte of the random input of the signatures made outside the library.
+const RANDOMNESS_BYTE: u8 = 0x5C;
 
 /// The configuration of a core that bootstraps, on either side.
 pub(super) fn bootstrap_config() -> Config {
@@ -402,4 +408,52 @@ pub(super) fn bootstrap_on(nodes: &mut [Node<'_>], disks: &mut [Disk]) {
     start(&mut nodes[NEW], &code);
     assert_eq!(settle_on(nodes, disks).1, []);
     assert_eq!(nodes[NEW].core.state().role, Role::NewDevice);
+}
+
+/// The group of the host of `nodes` and the new device in the group state `number`, which names both.
+pub(super) fn naming_new_device(nodes: &[Node<'_>], number: u32) -> TestGroup {
+    let members = [nodes[HOST].public.clone(), nodes[NEW].public.clone()];
+    numbered(TestGroup::new(first_suite(), &members, HOST_LINE).naming_next_owner(), number)
+}
+
+/// Signs `content` with the device key `private`, as the application does outside the library.
+pub(super) fn sign_with(private: &[u8], content: &[u8], signature: &mut [u8]) {
+    let crypto = suite_crypto(first_suite()).unwrap();
+    let randomness = vec![RANDOMNESS_BYTE; crypto.private_lengths().signature(Signer::Device).randomness];
+    crypto.sign(Signer::Device, private, &[content], &randomness, signature).unwrap();
+}
+
+/// Signs what the core of `node` asks for with the device key `private`; what each signature is for.
+pub(super) fn sign_requests(node: &mut Node<'_>, private: &[u8]) -> Vec<MessageKind> {
+    let mut kinds = Vec::new();
+    while let Some(request) = node.core.poll_signature_request().unwrap() {
+        let mut signature = vec![0; first_suite().lengths().device_signature];
+        sign_with(private, request.signed_content, &mut signature);
+        kinds.push(request.message_kind);
+        let request_id = request.request_id;
+        node.core.supply_signature(request_id, &signature).unwrap();
+    }
+    kinds
+}
+
+/// Gives the host of `nodes`, new devices till now, a core in `memory` whose device key is outside the
+/// library, and has it begin its session; the private key.
+pub(super) fn host_with_external_key<'m>(nodes: &mut [Node<'m>], memory: &'m mut Memory) -> Vec<u8> {
+    let crypto = suite_crypto(first_suite()).unwrap();
+    let (private, public) = key_pair_from(crypto, Signer::Device, FIRST_KEY_BYTES[HOST]);
+    let group = TestGroup::new(first_suite(), core::slice::from_ref(&public), HOST_LINE);
+    nodes[HOST].core = external_core(memory, external_bootstrap_config(), &public);
+    nodes[HOST].public = public;
+    join_as_host(&mut nodes[HOST].core, &group);
+    sign_requests(&mut nodes[HOST], &private);
+    store_all(&mut nodes[HOST]);
+    settle_all(nodes);
+    private
+}
+
+/// Has the new device take its next timeout; the messages it sends then.
+pub(super) fn repeated(nodes: &mut [Node<'_>]) -> Vec<Passed> {
+    let at = nodes[NEW].core.poll_deadline().unwrap().unwrap();
+    nodes[NEW].core.handle_timeout(at).unwrap();
+    sent(nodes)
 }

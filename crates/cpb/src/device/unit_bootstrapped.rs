@@ -16,14 +16,15 @@
 use super::events::{EVENT_KIND_GROUP_STATE_ACCEPTED, EVENT_KIND_HOST_LOST};
 use super::names::{RecordKind, Role, Rule, StopReason};
 use super::unit_bootstrap_support::*;
-use super::unit_group_support::TestGroup;
+use super::unit_group_support::{TestGroup, key_pair_from};
 use super::unit_packets_support::{device_private, sealed_by};
 use super::unit_pipes_support::{Node, memories, signed_with};
 use super::unit_removal::absence_host_line;
 use super::unit_session_support::{START, poll_message};
 use super::unit_state::{decoded, host_line_message, numbered, update_with};
-use super::unit_support::{Memory, first_suite};
-use crate::codec::{Announcement, AnyMessage, MessageKind, OWN_MINOR_VERSION, SessionAnnouncement};
+use super::unit_support::{Memory, built_suites, first_suite};
+use crate::codec::{Announcement, AnyMessage, CipherSuite, MessageKind, OWN_MINOR_VERSION, SessionAnnouncement};
+use crate::crypto::{Signer, suite_crypto};
 use crate::status::Status;
 
 /// A host and one new device.
@@ -34,15 +35,11 @@ const SHOWN: u32 = 2;
 const NAMING: u32 = 3;
 /// The line of the device in it.
 const NEW_LINE: u16 = 1;
+/// The generation of the records of the group state a new device is shown.
+const SHOWN_GENERATION: u32 = 1;
 /// The records of a group state shown, in the order in which they are written.
 const SHOWN_KINDS: [RecordKind; 4] =
     [RecordKind::ShownGroupState, RecordKind::HostLine, RecordKind::GroupState, RecordKind::Group];
-
-/// The group of `nodes` in the group state `number`, which names the new device.
-fn with_new_device(nodes: &[Node<'_>], number: u32) -> TestGroup {
-    let members = [nodes[HOST].public.clone(), nodes[NEW].public.clone()];
-    numbered(TestGroup::new(first_suite(), &members, HOST_LINE).naming_next_owner(), number)
-}
 
 /// Gives `bytes` to the new device as from anyone; the check, if it was discarded.
 fn give_new(nodes: &mut [Node<'_>], bytes: &[u8]) -> Result<(), Rule> {
@@ -121,6 +118,101 @@ fn a_changed_record_of_a_bootstrapped_device_is_refused() {
     }
 }
 
+/// The records of a device that was shown `group` with its line `line`, that line of the generation
+/// `generation`.
+fn shown_records(group: &TestGroup, line: u16, generation: u32) -> Vec<(RecordKind, Vec<u8>)> {
+    vec![
+        (RecordKind::Group, group.group_record()),
+        (RecordKind::GroupState, group.group_state_record_of(SHOWN_GENERATION, false)),
+        (RecordKind::HostLine, group.host_line_record_of(line, generation)),
+    ]
+}
+
+/// The group in which `host` is the host of a second member of the suite `suite`, in the group state shown.
+fn group_of_two(suite: CipherSuite, host: Option<&[u8]>) -> TestGroup {
+    let crypto = suite_crypto(suite).unwrap();
+    let keys =
+        [FIRST_KEY_BYTES[HOST], FIRST_KEY_BYTES[NEW]].map(|first| key_pair_from(crypto, Signer::Device, first).1);
+    let [first, second] = keys;
+    let host = host.map_or(first, <[u8]>::to_vec);
+    numbered(TestGroup::new(suite, &[host, second], HOST_LINE).naming_next_owner(), SHOWN)
+}
+
+#[test]
+fn the_records_of_a_bootstrapped_device_are_checked_together() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let (mut nodes, mut disks, alone) = pair_on_disks(&mut memories, SHOWN);
+    bootstrap_on(&mut nodes, &mut disks);
+    let group = group_of_two(first_suite(), Some(&nodes[HOST].public));
+    let mut cases = vec![
+        (shown_records(&group, HOST_LINE, SHOWN_GENERATION), None),
+        (shown_records(&group, NEW_LINE, SHOWN_GENERATION), Some(Rule::Host)),
+        // The line of the host in another group state.
+        (
+            [
+                shown_records(&group, HOST_LINE, SHOWN_GENERATION),
+                vec![(RecordKind::HostLine, alone.host_line_record_of(HOST_LINE, SHOWN_GENERATION))],
+            ]
+            .concat(),
+            Some(Rule::InclusionProof),
+        ),
+    ];
+    // A device key of one suite and the group of another.
+    let others = built_suites().into_iter().filter(|suite| *suite != first_suite());
+    cases.extend(others.map(|suite| {
+        let other = group_of_two(suite, None);
+        (shown_records(&other, HOST_LINE, SHOWN_GENERATION), Some(Rule::CipherSuite))
+    }));
+    for (records, refused) in cases {
+        let mut again = Memory::new(&bootstrap_config(), 0);
+        let mut disk = disks[NEW].clone();
+        for (kind, bytes) in records {
+            *disk.bytes_mut(kind) = bytes;
+        }
+        let mut node = disk.restart(&mut again, &nodes[NEW]);
+        let started = node.core.start_session(START);
+        match refused {
+            None => {
+                assert_eq!(started, Ok(()));
+                assert_eq!(node.core.state().role, Role::NewDevice);
+            }
+            Some(rule) => {
+                assert_eq!(started, Err(Status::InvalidRecord));
+                assert_eq!(node.core.last_error().unwrap().rule, rule);
+            }
+        }
+    }
+}
+
+#[test]
+fn records_of_different_bootstrappings_are_no_group() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
+    let (code, _) = issue(&mut nodes[HOST], None);
+    bootstrap_on(&mut nodes, &mut disks);
+    let group = group_of_two(first_suite(), Some(&nodes[HOST].public));
+    let next = group.in_next_epoch(SHOWN);
+    let earlier_group =
+        [shown_records(&next, HOST_LINE, SHOWN_GENERATION), vec![(RecordKind::Group, group.group_record())]];
+    for records in [shown_records(&group, HOST_LINE, SHOWN_GENERATION + 1), earlier_group.concat()] {
+        let mut again = Memory::new(&bootstrap_config(), 0);
+        let mut disk = disks[NEW].clone();
+        for (kind, bytes) in records {
+            *disk.bytes_mut(kind) = bytes;
+        }
+        let mut node = disk.restart(&mut again, &nodes[NEW]);
+        node.core.start_bootstrapping(START, &code, PROPOSED_NAME).unwrap();
+        let new = &node.core;
+        assert_eq!(new.state().role, Role::Outside);
+        // Nothing of those records stays.
+        assert_eq!(new.held_index, super::records::ONLY_INDEX);
+        let lengths = [new.group_records.group, new.group_records.group_state, new.group_records.host_line];
+        assert_eq!(lengths, [None; 3]);
+        let areas = [&*new.areas.group, &*new.areas.group_state, &*new.areas.host_line];
+        assert!(areas.iter().all(|area| area.iter().all(|byte| *byte == 0)));
+    }
+}
+
 /// How the group state that names the device comes to it.
 #[derive(Clone, Copy, Debug)]
 enum Naming {
@@ -151,7 +243,7 @@ fn a_group_state_that_names_the_device_makes_it_a_group_member() {
         let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
         bootstrap_on(&mut nodes, &mut disks);
         nodes[NEW].event_kinds();
-        let group = with_new_device(&nodes, NAMING);
+        let group = naming_new_device(&nodes, NAMING);
         let message = naming_message(&mut nodes, &group, naming);
         assert_eq!(give_new(&mut nodes, &message), Ok(()), "{naming:?}");
         assert_eq!(nodes[NEW].core.state().role, Role::NewDevice, "not before its records are written");
@@ -173,7 +265,7 @@ fn a_restart_while_the_records_of_a_member_are_written_loses_nothing() {
     let mut memories = memories(&bootstrap_config(), PAIR);
     let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
     bootstrap_on(&mut nodes, &mut disks);
-    let group = with_new_device(&nodes, NAMING);
+    let group = naming_new_device(&nodes, NAMING);
     let message = host_line_message(&group, NEW_LINE);
     assert_eq!(give_new(&mut nodes, &message), Ok(()));
     let mut records = store_all(&mut nodes[NEW]);
@@ -297,7 +389,7 @@ fn a_request_that_ended_while_the_host_was_off_is_deleted() {
         let mut again = Memory::new(&bootstrap_config(), 0);
         let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
         bootstrap_on(&mut nodes, &mut disks);
-        let mut group = with_new_device(&nodes, NAMING);
+        let mut group = naming_new_device(&nodes, NAMING);
         let mut disk = disks[HOST].clone();
         if hosts {
             disk.put(group.host_records(), &bootstrap_config());

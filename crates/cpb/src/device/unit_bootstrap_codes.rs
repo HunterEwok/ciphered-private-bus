@@ -162,12 +162,12 @@ fn the_time_of_a_code_does_not_pass_the_end_of_time() {
 #[test]
 fn a_number_is_never_zero_and_never_that_of_an_open_code() {
     let mut table = table();
-    let mut codes = OpenCodes::numbering_from(u32::MAX - 1);
+    let mut codes = OpenCodes { last_code_id: u32::MAX - 1 };
     assert_eq!(codes.open(&mut table, new_code(1), OPENED, VALID_SECONDS), Ok(u32::MAX));
     assert_eq!(codes.open(&mut table, new_code(2), OPENED, VALID_SECONDS), Ok(1));
     // The numbers begin again while both are open: the next one passes over them.
     assert!(OpenCodes::close(&mut table, 0, CodeCloseReason::Revoked, KeyReference::default()));
     assert!(OpenCodes::take_closed(&mut table).is_some());
-    let mut codes = OpenCodes::numbering_from(u32::MAX);
+    let mut codes = OpenCodes { last_code_id: u32::MAX };
     assert_eq!(codes.open(&mut table, new_code(3), OPENED, VALID_SECONDS), Ok(2));
 }

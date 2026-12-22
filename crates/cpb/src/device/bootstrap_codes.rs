@@ -351,7 +351,7 @@ impl CodeSlot {
     }
 
     /// Whether it holds nothing.
-    const fn is_free(&self) -> bool {
+    pub(super) const fn is_free(&self) -> bool {
         matches!(self.entry, CodeEntry::Free)
     }
 }
@@ -382,16 +382,10 @@ pub enum CodeRefusal {
 /// The open codes over their table, `max_bootstrapping_codes` entries.
 #[derive(Debug, Default)]
 pub struct OpenCodes {
-    last_code_id: u32,
+    pub(super) last_code_id: u32,
 }
 
 impl OpenCodes {
-    /// Codes whose last number was `last_code_id`: for tests of numbers that begin again.
-    #[cfg(test)]
-    pub(super) const fn numbering_from(last_code_id: u32) -> Self {
-        Self { last_code_id }
-    }
-
     /// Whether the table has room for one more code.
     #[must_use]
     pub fn has_room(table: &[CodeSlot]) -> bool {

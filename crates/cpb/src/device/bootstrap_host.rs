@@ -329,6 +329,12 @@ impl Core<'_> {
                 .map_err(|refused| refusal(refused, SECTION_NEW_DEVICE, here!()))?
         };
         let discard = |rule, section, location| Refusal::Discard(Discard::new(rule, section, location).of(device));
+        // After an owner key update the host has nothing to show a new device before the first group state
+        // of the epoch: that of the epoch before is not signed over the Group of its answer (format
+        // 9.9). The code stays open.
+        if self.group.is_some_and(|held| held.state_epoch != held.epoch) {
+            return Err(discard(Rule::Epoch, SECTION_NEW_DEVICE, here!()));
+        }
         // 2. What only the host knows: it holds as many admission requests as its build allows, it keeps
         // the key as copied, or its group state names the key, whose device is no new one.
         if !self.has_room_for_request() {

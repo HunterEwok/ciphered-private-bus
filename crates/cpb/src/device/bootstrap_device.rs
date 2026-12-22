@@ -530,10 +530,7 @@ impl Core<'_> {
     /// it is of another writer.
     pub(super) fn shown_record_stored(&mut self, content: &StoreContent, written: bool) -> bool {
         let marks = matches!(content, StoreContent::ShownGroupState { .. });
-        // A bootstrapped device or a group member writes the others for itself.
-        if !marks && self.group.is_some() {
-            return false;
-        }
+        // A bootstrapped device or a group member writes the others for itself, and none is shown to it.
         let Some(shown) = self.bootstrapping.as_mut().and_then(|bootstrapping| bootstrapping.shown.as_mut()) else {
             return self.group.is_none() || marks;
         };
@@ -588,7 +585,6 @@ impl Core<'_> {
         if let Some(exchange) = self.exchange_mut(OWN_EXCHANGE) {
             exchange.packet = OwnPacket::Owed;
         }
-        self.restart_repeats();
         self.step(SECTION_SHOWN, here!());
         Ok(())
     }

@@ -30,13 +30,6 @@ const REPEAT_FACTOR: u64 = 2;
 /// Messages sent again in the test of the intervals: the last ones at the longest interval.
 const REPEATS: usize = 9;
 
-/// Has the new device take its next timeout; the messages it sends then.
-fn repeated(nodes: &mut [Node<'_>]) -> Vec<Passed> {
-    let at = nodes[NEW].core.poll_deadline().unwrap().unwrap();
-    nodes[NEW].core.handle_timeout(at).unwrap();
-    sent(nodes)
-}
-
 #[test]
 fn the_new_device_announces_itself_again_at_longer_and_longer_intervals() {
     let mut memories = memories(&bootstrap_config(), PAIR);

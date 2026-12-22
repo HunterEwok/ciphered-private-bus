@@ -225,6 +225,14 @@ pub struct PeerLink {
     pub may_receive_from: bool,
 }
 
+impl PeerLink {
+    /// Whether the two devices exchange packets: one of them is the host, or a permission links
+    /// them (format 7.2).
+    pub(super) const fn lets_packets_pass(self) -> bool {
+        self.is_host || self.may_send_to || self.may_receive_from
+    }
+}
+
 /// What keeps this device from another (`api.md` 5.3; goals 8, 9).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PeerMarks {

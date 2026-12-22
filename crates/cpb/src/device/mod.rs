@@ -78,6 +78,8 @@ mod unit_pipes;
 #[cfg(test)]
 mod unit_pipes_support;
 #[cfg(test)]
+mod unit_reannounced;
+#[cfg(test)]
 mod unit_record_input;
 #[cfg(test)]
 mod unit_records;

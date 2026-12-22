@@ -462,7 +462,7 @@ const FIRST_INDEX: u16 = 0;
 const SECOND_INDEX: u16 = 1;
 
 /// A `HostLine` of `group` for line `own` of it, in the clear.
-fn host_line_message(group: &TestGroup, own: u16) -> Vec<u8> {
+pub(super) fn host_line_message(group: &TestGroup, own: u16) -> Vec<u8> {
     host_line_of_lines(group, &group.proven_line(group.host), &group.proven_line(own))
 }
 

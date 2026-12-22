@@ -34,7 +34,7 @@ use super::names::{RecordKind, Role, Rule, StopReason};
 use super::packets::{CertificateHeld, seal_written};
 use super::peers::PeerLink;
 use super::receive::{Discard, Refusal};
-use super::session::held_group;
+use super::session::{Announcing, held_group};
 use super::store::StoreContent;
 use super::transfers::EndReason;
 use super::transmit::Destination;
@@ -78,6 +78,8 @@ const ONE_NEIGHBOR: usize = 1;
 /// and the group state certificate that came with it in the area of the next certificate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct PendingState {
+    /// The number of the group state, of the epoch held.
+    pub(super) group_state_number: u32,
     /// The generation of its records.
     pub(super) generation: u32,
     /// Its records not yet confirmed.
@@ -567,6 +569,9 @@ impl Core<'_> {
     ) -> Result<(), Rule> {
         let held = self.group.ok_or(Rule::None)?;
         let suite = held.suite;
+        let offered = self.areas.next_group_state.get(..state_length).ok_or(Rule::None)?;
+        let offered = group::decode_group_state(offered, &self.config).map_err(|_| Rule::None)?;
+        let group_state_number = offered.state.group_state_number;
         let generation = held.generation.checked_add(1).ok_or(Rule::Capacity)?;
         if !self.store.has_room(self.store_table, usize::from(GENERATION_RECORDS)) {
             self.drop_next_generation();
@@ -588,6 +593,7 @@ impl Core<'_> {
             self.queue_record(StoreContent::Generation { kind, generation }).map_err(|_| Rule::Capacity)?;
         }
         self.pending_state = Some(PendingState {
+            group_state_number,
             generation,
             unconfirmed: GENERATION_RECORDS,
             certificate: None,
@@ -646,6 +652,16 @@ impl Core<'_> {
             [own.get(..own_length).unwrap_or(&[]), group_name.get(..group_length).unwrap_or(&[])],
         )
         .ok_or_else(|| internal(here!()))
+    }
+
+    /// A message named the group state `number` of the epoch `epoch`, later than the one held: it is
+    /// asked of the host (format 9.11), unless it is the one whose records are being written.
+    pub(super) fn owe_state_request(&mut self, epoch: u16, number: u32) {
+        let being_written = self.group.is_some_and(|held| held.epoch == epoch)
+            && self.pending_state.is_some_and(|pending| pending.group_state_number >= number);
+        if !being_written {
+            self.state_request_owed = true;
+        }
     }
 
     /// Takes the confirmation of the record of the next generation `generation`: once all are
@@ -769,10 +785,19 @@ impl Core<'_> {
             };
             self.report(accepted)?;
             self.place_peers_anew()?;
+            // The line in the new group state goes to every device beside the session announcement
+            // made, the same bytes (format 7.5): each device that stays in the group takes it and
+            // answers with its own. The offer is of the epoch held, so the session goes on.
+            if let Some(session) = self.session.as_mut()
+                && matches!(session.announcing, Announcing::Made { .. })
+            {
+                session.announcing = Announcing::Made { queued: true };
+            }
         }
         for entry in self.peer_table.iter_mut() {
             let Some(peer) = entry.peer.as_mut() else { continue };
-            // The own line goes again on every pipe, once the core holds its name (format 9.13).
+            // The own line goes again on every pipe, once the core holds its name and the line of
+            // the other device, unless that is the host (format 9.13).
             peer.lines_sent = 0;
             peer.lines_owed = u8::from(peer.pipe.keys.is_some());
         }

@@ -87,8 +87,13 @@ impl Core<'_> {
             return Ok(());
         }
         let Some(slot) = self.peer_table.iter().position(|entry| {
-            // No pipe is made with a device whose key is copied (format 7.3).
-            entry.peer.as_ref().is_some_and(|peer| peer.pipe.answer == Answer::Owed && !peer.marks.key_copied)
+            // No pipe is made with a device whose key is copied (format 7.3), nor with one that no
+            // permission of the group state held links to this one any longer (format 7.2).
+            entry.peer.as_ref().is_some_and(|peer| {
+                peer.pipe.answer == Answer::Owed
+                    && !peer.marks.key_copied
+                    && (peer.place_unknown || peer.link.lets_packets_pass())
+            })
         }) else {
             return Ok(());
         };

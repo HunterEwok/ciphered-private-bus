@@ -500,14 +500,14 @@ impl Core<'_> {
         // 9.11); an announcement of an earlier epoch has no Group the receiver keeps (format 7.1).
         let epoch = message.announcement.epoch();
         if epoch > held.epoch {
-            self.state_request_owed = true;
+            self.owe_state_request(epoch, message.group_state_number);
             return Err(discard(Rule::GroupStateNumber, here!()));
         }
         if epoch < held.epoch {
             return Err(discard(Rule::Epoch, here!()));
         }
         if message.group_state_number > held.group_state_number {
-            self.state_request_owed = true;
+            self.owe_state_request(epoch, message.group_state_number);
             return Err(discard(Rule::GroupStateNumber, here!()));
         }
         if message.group_state_number < held.group_state_number {
@@ -530,6 +530,12 @@ impl Core<'_> {
         let own_permits = own.line.line.permissions.contains(their_index);
         let their_permits = line.line.permissions.contains(held.own_index);
         if !held.is_host() && !own_permits && !their_permits {
+            // The line of a device whose place in a later group state was not known yet: no
+            // permission links the two any longer, so their pipe ends (format 7.2).
+            if let Some(slot) = self.peer_slot(device.as_bytes()).filter(|slot| self.place_unknown(*slot)) {
+                self.take_place(slot, their_index, PeerLink::default(), NO_MORE_EVENTS)?;
+                self.step(SECTION_ANNOUNCEMENT, here!());
+            }
             return Err(discard(Rule::Permission, here!()));
         }
         // 4. Keys the group state certificate held revokes (format 6.7); copied keys were refused
@@ -633,9 +639,10 @@ impl Core<'_> {
         };
         // The line of a session held, which came in the announcement, gives the place of the
         // device in a later group state held (format 9.13).
-        let place_unknown =
-            self.peer_table.get(slot).and_then(|entry| entry.peer.as_ref()).is_some_and(|peer| peer.place_unknown);
-        if !new_session && place_unknown && !self.take_place(slot, facts.line_index, facts.link, NO_MORE_EVENTS)? {
+        if !new_session
+            && self.place_unknown(slot)
+            && !self.take_place(slot, facts.line_index, facts.link, NO_MORE_EVENTS)?
+        {
             self.step(SECTION_ANNOUNCEMENT, here!());
             return Ok(());
         }
@@ -668,6 +675,12 @@ impl Core<'_> {
             .get(slot)
             .and_then(|entry| entry.peer.as_ref())
             .is_some_and(|peer| !peer.pipe.their_secret && peer.pipe.keys.is_none())
+    }
+
+    /// Whether a later group state is held in which the place of the device of slot `slot` is not
+    /// known yet (format 7.2, 9.13).
+    fn place_unknown(&self, slot: usize) -> bool {
+        self.peer_table.get(slot).and_then(|entry| entry.peer.as_ref()).is_some_and(|peer| peer.place_unknown)
     }
 
     /// Keeps a new session of a device in slot `slot`: its line facts, its boot count, its session

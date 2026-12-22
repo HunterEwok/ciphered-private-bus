@@ -68,7 +68,7 @@ const SECTION_TABLES: &core::ffi::CStr = c"api 10";
 /// Bytes of the kind at the start of the content of a packet (format 9.4).
 const PACKET_KIND_LENGTH: usize = 1;
 /// The line packets one device sends in one pipe in one group state, at most (format 9.13).
-const MOST_LINE_PACKETS: u8 = 2;
+pub(super) const MOST_LINE_PACKETS: u8 = 2;
 
 /// Whether a packet of `kind` may come under the key of a pipe from a sender that is the host
 /// or not, to a receiver that is the host or not (format 9.4).
@@ -308,7 +308,7 @@ impl Core<'_> {
         let named = (certificate.group.epoch, certificate.group_state_number);
         let holds = (held.epoch, held.group_state_number);
         if named > holds {
-            self.state_request_owed = true;
+            self.owe_state_request(certificate.group.epoch, certificate.group_state_number);
             return Err(discard(Rule::GroupStateNumber, SECTION_CERTIFICATE_PACKET, here!()));
         }
         if named < holds {
@@ -573,7 +573,7 @@ impl Core<'_> {
         if self.events.room(self.event_table) < changes.saturating_add(more_events) {
             return Err(Discard::new(Rule::Capacity, SECTION_TABLES, here!()).of(device).into());
         }
-        let goes_on = link.is_host || link.may_send_to || link.may_receive_from;
+        let goes_on = link.lets_packets_pass();
         if !goes_on {
             self.end_pipe(slot);
         }
@@ -601,7 +601,9 @@ impl Core<'_> {
     /// Writes the next packet the core owes into the area of messages lent: a state request to the
     /// host; at the host, the certificate packets and then the group state update packets owed;
     /// then the own line packets owed, to the host at once and to any other device once the core
-    /// holds a group state certificate in this session (format 9.6, 9.7, 9.11, 9.13).
+    /// holds a group state certificate in this session and the line of that device in the group
+    /// state held (format 9.6, 9.7, 9.11, 9.13): the packet gives a display name, and a device the
+    /// new group state may have removed gets none.
     pub(super) fn write_next_packet(&mut self) -> Result<Option<(Destination, usize)>, Failure> {
         let Some(held) = self.group else { return Ok(None) };
         let (suite, crypto) = self.group_crypto()?;
@@ -636,7 +638,9 @@ impl Core<'_> {
         }
         let ready = self.is_ready();
         let names = held.names;
-        let Some(slot) = self.sending_slot(|peer| peer.lines_owed > 0 && names && (peer.link.is_host || ready)) else {
+        let wanted =
+            |peer: &Peer| peer.lines_owed > 0 && names && (peer.link.is_host || (ready && !peer.place_unknown));
+        let Some(slot) = self.sending_slot(wanted) else {
             return self.write_next_transfer_packet();
         };
         let internal = |location| Failure::new(Status::Internal, SECTION_LINE, location);

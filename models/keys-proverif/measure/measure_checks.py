@@ -188,11 +188,16 @@ def main():
                     variant.alive_line()
             time.sleep(seconds_between_looks)
     except KeyboardInterrupt:
-        for variant in running.values():
-            variant.process.kill()
+        # os.kill, not Popen.kill: Popen.kill would reap a variant that Ctrl-C has ended already,
+        # and its status and peak memory would be lost.
+        for pid in running:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
         for pid, variant in running.items():
             _, status, usage = os.wait4(pid, 0)
-            variant.finish(status, usage)
+            verdicts.append(variant.finish(status, usage))
         say(f"stopped by the user: {len(verdicts)} of {total} done")
         return 1
     say(f"{len(verdicts)} of {total} done")

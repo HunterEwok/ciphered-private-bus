@@ -10,7 +10,7 @@
 //! | `cpb_core_open_short_code_window` | begins a session and sends a `ShortCodeAnnouncement` |
 //! | `ShortCodeHostAnnouncement` | raises the count of failed attempts; once that is stored, sends a `ShortCodeDeviceAnnouncement` |
 //! | `ShortCodeConfirmation` | checks the tag of the host, lowers the count and derives the keys; with SESPAKE it then sends a `ShortCodeDeviceConfirmation` |
-//! | bootstrap packet | as with any code (see [`super::bootstrap_device`]); the window closes |
+//! | bootstrap packet | as with any code (see `bootstrap_device.rs`); the window closes |
 //!
 //! | Held in volatile memory | Until | Secret |
 //! | --- | --- | --- |

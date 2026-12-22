@@ -53,6 +53,7 @@ use crate::status::Status;
 use crate::tree::{leaf_hash, proves_inclusion, written_leaf_hash};
 
 use super::config::Config;
+use super::epoch::is_next_owner_key;
 use super::failure::{Failure, SECTION_RECORDS, here};
 use super::log::MAX_HASH_LENGTH;
 use super::names::{RecordKind, Rule};
@@ -640,8 +641,11 @@ pub struct AcceptedCertificate {
 pub struct HeldGroup {
     /// The cipher suite of the group.
     pub suite: CipherSuite,
-    /// The epoch of the group state.
+    /// The epoch of the Group held.
     pub epoch: u16,
+    /// The epoch of the group state: that of the Group held, or the one before it after an owner
+    /// key update taken on its own, until the group state of the new epoch comes (format 6.5).
+    pub state_epoch: u16,
     /// `group_state_number`.
     pub group_state_number: u32,
     /// `host`: the line index of the host.
@@ -667,6 +671,13 @@ impl HeldGroup {
     #[must_use]
     pub const fn is_host(&self) -> bool {
         self.own_index == self.host
+    }
+
+    /// Whether the device is a group member that moved into the next epoch by an owner key update alone and
+    /// holds no group state of it yet (format 6.5, 9.6).
+    #[must_use]
+    pub const fn waits_for_state(&self) -> bool {
+        !self.is_host() && self.state_epoch != self.epoch
     }
 }
 
@@ -763,14 +774,20 @@ pub fn take_group(
     let (message, state, own) = (state_record.message, state_record.state, own_record.line);
     let crypto = suite_crypto(suite).ok_or_else(|| internal(here!()))?;
 
-    // The group state: of the Group the device holds, signed with its owner key (format 3.4, 6.1).
+    // The group state: of the Group the device holds, or of the one before it, which names the owner
+    // key of the Group held (format 6.5), signed with the owner key of its Group (format 3.4, 6.1).
     if state.group != group {
-        return Err(refused_set(Rule::Epoch, here!()));
+        if state.group.epoch.checked_add(1) != Some(group.epoch) {
+            return Err(refused_set(Rule::Epoch, here!()));
+        }
+        if !is_next_owner_key(crypto, &state.group, group.owner_key)? {
+            return Err(refused_set(Rule::NextOwnerKey, here!()));
+        }
     }
     let lengths = suite.lengths();
     let (to_be_signed, signature) =
         split_signature(message, lengths.owner_signature).map_err(|_| refused_set(Rule::Length, here!()))?;
-    verify_signed(crypto, Signer::Owner, group.owner_key, &group, to_be_signed, signature)
+    verify_signed(crypto, Signer::Owner, state.group.owner_key, &state.group, to_be_signed, signature)
         .map_err(|_| refused_set(Rule::Signature, here!()))?;
 
     // The own line: the device's key, its name, its permissions, its proof (format 5, 6.2).
@@ -828,6 +845,7 @@ pub fn take_group(
     Ok(Some(HeldGroup {
         suite,
         epoch: group.epoch,
+        state_epoch: state.group.epoch,
         group_state_number: state.group_state_number,
         host: state.host,
         line_count: state.line_count,

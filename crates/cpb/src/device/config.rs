@@ -183,7 +183,7 @@ impl Config {
             device_candidate: largest(device_candidate_length),
             device_private: largest(device_private_length),
             device_public: largest(|suite| suite.lengths().device_key),
-            group: largest(group::group_record_length),
+            group: generations(largest(group::group_record_length)),
             group_state: generations(largest(group::longest_group_state_record)),
             own_line: generations(largest(group::longest_own_line_record)),
             host_line: generations(largest(group::longest_host_line_record)),

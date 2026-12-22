@@ -1003,9 +1003,10 @@ pub unsafe extern "C" fn cpb_core_confirm_store(
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct EventLent<'a> {
     /// The display name of the device or the payload the event names; the own display name for
-    /// `CPB_EVENT_GROUP_STATE_ACCEPTED`.
+    /// `CPB_EVENT_GROUP_STATE_ACCEPTED` and `CPB_EVENT_EPOCH_CHANGED`.
     pub(crate) bytes: &'a [u8],
-    /// The group's display name, for `CPB_EVENT_GROUP_STATE_ACCEPTED`.
+    /// The group's display name, for `CPB_EVENT_GROUP_STATE_ACCEPTED` and
+    /// `CPB_EVENT_EPOCH_CHANGED`.
     pub(crate) group_name: &'a [u8],
 }
 
@@ -1068,7 +1069,8 @@ pub(crate) unsafe fn write_event(
         };
         match event {
             Event::SessionStarted | Event::Ready => {}
-            Event::GroupStateAccepted { epoch, group_state_number, role, .. } => {
+            Event::GroupStateAccepted { epoch, group_state_number, role, .. }
+            | Event::EpochChanged { epoch, group_state_number, role, .. } => {
                 write_fields!(
                     &raw mut (*detail).group_state,
                     EventGroupState {
@@ -1145,7 +1147,8 @@ pub unsafe extern "C" fn cpb_core_poll_event(core: *mut CoreHandle, event: *mut 
                 Event::PeerDisplayName { name: place, .. } | Event::PacketAccepted { payload: place, .. } => {
                     EventLent { bytes: core.event_bytes(place), group_name: &[] }
                 }
-                Event::GroupStateAccepted { own_name, group_name, .. } => {
+                Event::GroupStateAccepted { own_name, group_name, .. }
+                | Event::EpochChanged { own_name, group_name, .. } => {
                     EventLent { bytes: core.event_bytes(own_name), group_name: core.event_bytes(group_name) }
                 }
                 _ => EventLent::default(),

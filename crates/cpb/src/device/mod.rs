@@ -26,6 +26,7 @@
 mod certify;
 pub mod config;
 pub mod copied;
+mod epoch;
 pub mod events;
 pub mod failure;
 pub mod group;
@@ -56,6 +57,8 @@ mod unit_certify;
 mod unit_copied;
 #[cfg(test)]
 mod unit_core;
+#[cfg(test)]
+mod unit_epoch;
 #[cfg(test)]
 mod unit_group;
 #[cfg(test)]
@@ -161,6 +164,8 @@ struct Areas<'m> {
     device_private: &'m mut [u8],
     device_public: &'m mut [u8],
     group: &'m mut [u8],
+    /// The record of the Group of the next epoch, while it is being written.
+    next_group: &'m mut [u8],
     group_state: &'m mut [u8],
     own_line: &'m mut [u8],
     host_line: &'m mut [u8],
@@ -231,6 +236,7 @@ impl<'m> Areas<'m> {
         let (device_private, rest) = rest.split_at_mut_checked(areas.device_private)?;
         let (device_public, rest) = rest.split_at_mut_checked(areas.device_public)?;
         let (group, rest) = rest.split_at_mut_checked(areas.group)?;
+        let (group, next_group) = halves(group)?;
         let (group_state, rest) = rest.split_at_mut_checked(areas.group_state)?;
         let (group_state, next_group_state) = halves(group_state)?;
         let (own_line, rest) = rest.split_at_mut_checked(areas.own_line)?;
@@ -267,6 +273,7 @@ impl<'m> Areas<'m> {
             device_private,
             device_public,
             group,
+            next_group,
             group_state,
             own_line,
             host_line,
@@ -328,6 +335,7 @@ impl<'m> Areas<'m> {
 
     fn erase_group(&mut self) {
         self.group.zeroize();
+        self.next_group.zeroize();
         self.group_state.zeroize();
         self.own_line.zeroize();
         self.host_line.zeroize();
@@ -406,6 +414,8 @@ impl<'m> Areas<'m> {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct GroupRecordLengths {
     group: Option<usize>,
+    /// Of the Group of the next epoch, while its record is being written; never given back.
+    next_group: Option<usize>,
     group_state: Option<usize>,
     own_line: Option<usize>,
     host_line: Option<usize>,
@@ -599,6 +609,8 @@ pub struct Core<'m> {
     pending_state: Option<state::PendingState>,
     /// A removal whose record is being written (format 7.6).
     pending_removal: Option<state::PendingRemoval>,
+    /// The Group of the next epoch whose record is being written (format 6.5).
+    pending_epoch: Option<epoch::PendingEpoch>,
     /// The message of the removal notice waiting to be sent (format 7.6).
     clear_reply: Option<removal::ClearReply>,
     /// Host: the keys it answered in the removal notice in its session (format 7.6).
@@ -685,6 +697,7 @@ impl<'m> Core<'m> {
             state_request_owed: false,
             pending_state: None,
             pending_removal: None,
+            pending_epoch: None,
             clear_reply: None,
             answered: [removal::NO_ANSWER; removal::ANSWERED_KEYS],
             next_certificate_length: None,
@@ -1476,6 +1489,7 @@ impl<'m> Core<'m> {
     fn drop_pending(&mut self) {
         self.pending_state = None;
         self.pending_removal = None;
+        self.drop_next_group();
         if let Some(hosted) = self.hosted.as_mut() {
             hosted.draft = None;
         }
@@ -1519,6 +1533,9 @@ impl<'m> Core<'m> {
                     ),
                     StoreContent::BootCountAndSeed { .. } => {
                         (RecordKind::BootCountAndSeed, records::BOOT_COUNT_AND_SEED_FORM, true)
+                    }
+                    StoreContent::NextGroup => {
+                        (RecordKind::Group, records::current_form(RecordKind::Group).ok_or(Status::Internal)?, false)
                     }
                     StoreContent::CertificateNumber => {
                         (RecordKind::CertificateNumber, group::CERTIFICATE_NUMBER_FORM, false)
@@ -1643,6 +1660,13 @@ impl<'m> Core<'m> {
             StoreContent::CopiedReference { slot } => Ok((content, self.write_reference_record(slot)?)),
             // A deletion has no bytes.
             StoreContent::DeleteCopiedEvidence { .. } => Ok((content, 0)),
+            StoreContent::NextGroup => {
+                // Made when the owner key update was taken; unchanged while it is being written.
+                let length = self.group_records.next_group.ok_or(Status::Internal)?;
+                let out = self.areas.record_out.get_mut(..length).ok_or(Status::Internal)?;
+                out.copy_from_slice(self.areas.next_group.get(..length).ok_or(Status::Internal)?);
+                Ok((content, length))
+            }
             StoreContent::Generation { kind, .. } => {
                 // Made when the group state was offered; unchanged while it is being written.
                 let areas = &mut self.areas;
@@ -1725,6 +1749,7 @@ impl<'m> Core<'m> {
             (StoreContent::Generation { generation, .. }, written) => {
                 self.generation_record_stored(generation, written);
             }
+            (StoreContent::NextGroup, written) => self.next_group_stored(written),
             // The core goes on with the group state certificate it took: a number not stored lets
             // it take, after a restart, only the certificate stored before or a later one.
             (StoreContent::CertificateNumber, _) => {}
@@ -1886,6 +1911,7 @@ impl<'m> Core<'m> {
         self.state_request_owed = false;
         self.pending_state = None;
         self.pending_removal = None;
+        self.drop_next_group();
         self.clear_reply = None;
         self.answered = [removal::NO_ANSWER; removal::ANSWERED_KEYS];
         self.next_certificate_length = None;

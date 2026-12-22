@@ -304,10 +304,11 @@ impl Core<'_> {
             return Err(internal(here!()).into());
         };
         // A later group state or epoch is asked of the host (format 9.11); an earlier one is kept
-        // from (format 9.6).
+        // from (format 9.6). A member that holds no group state of its epoch yet asks for whatever the
+        // certificate names of that epoch, and takes no certificate of the epoch before.
         let named = (certificate.group.epoch, certificate.group_state_number);
         let holds = (held.epoch, held.group_state_number);
-        if named > holds {
+        if named > holds || (named.0 == held.epoch && held.waits_for_state()) {
             self.owe_state_request(certificate.group.epoch, certificate.group_state_number);
             return Err(discard(Rule::GroupStateNumber, SECTION_CERTIFICATE_PACKET, here!()));
         }

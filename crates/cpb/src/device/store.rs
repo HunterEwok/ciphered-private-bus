@@ -36,6 +36,8 @@ pub enum StoreContent {
         /// The generation.
         generation: u32,
     },
+    /// `CPB_RECORD_GROUP` of the next epoch, from the area that holds it (format 6.5).
+    NextGroup,
     /// `CPB_RECORD_GROUP_STATE_CERTIFICATE`, from the group state certificate the host issued last
     /// when it is written, whose `host_number` this is; 0 until its first part is polled.
     IssuedCertificate {

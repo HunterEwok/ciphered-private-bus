@@ -327,6 +327,9 @@ impl Core<'_> {
         // Before a group state certificate is taken in the session, a member sends only to the
         // host (format 9.5; goal 9); the host is known by its line before its session is. The host
         // sends once it issued one.
+        if self.group.is_some_and(|held| held.waits_for_state()) {
+            return Err(refuse(Status::NotReady, here!()));
+        }
         if !self.is_ready() {
             let to_host = match peer {
                 Some(peer) => peer.link.is_host,
@@ -650,7 +653,9 @@ impl Core<'_> {
         let held = self.group.ok_or_else(|| internal(here!()))?;
         let peer =
             self.peer_table.get(peer_slot).and_then(|entry| entry.peer.as_ref()).ok_or_else(|| internal(here!()))?;
-        if setup.group_state_number != held.group_state_number {
+        // A member between two epochs holds no group state of its epoch, which every transfer needs,
+        // also one with the host (format 6.5, 9.6).
+        if setup.group_state_number != held.group_state_number || held.waits_for_state() {
             return Err(discard(Rule::GroupStateNumber, SECTION_TRANSFERS, here!()));
         }
         // A group member takes it from a device other than the host only once a group state

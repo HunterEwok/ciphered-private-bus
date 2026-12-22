@@ -168,7 +168,9 @@ impl Core<'_> {
             return Err(Rule::Signature);
         }
         let number = offered.group_state.group_state_number;
-        let offer = match number.cmp(&held.group_state_number) {
+        // Group states are ordered by epoch, then by number (format 5): any of the epoch held is later
+        // than one of the epoch before.
+        let offer = match (group.epoch, number).cmp(&(held.state_epoch, held.group_state_number)) {
             core::cmp::Ordering::Less => Offer::Earlier,
             core::cmp::Ordering::Greater if offered.own_line.is_none() => Offer::Removed,
             core::cmp::Ordering::Greater => Offer::Later,
@@ -231,11 +233,8 @@ impl Core<'_> {
         if content.group_state_number != held.group_state_number {
             return Err(discard(Rule::GroupStateNumber, SECTION_UPDATE, here!()));
         }
-        // One group state is written at a time; a record of one dropped may still wait for its
-        // confirmation, which must not count for the next.
-        let generation_held =
-            self.store.holds(self.store_table, |content| matches!(content, StoreContent::Generation { .. }));
-        if self.pending_state.is_some() || self.pending_removal.is_some() || generation_held {
+        // One change of the group held is written at a time.
+        if self.changes_group() {
             return Err(discard(Rule::Capacity, SECTION_STORE, here!()));
         }
         let own_line = content
@@ -315,9 +314,7 @@ impl Core<'_> {
             let rule = if names_it { Rule::Host } else { Rule::None };
             return Err(discard(rule, SECTION_LATER, here!()));
         }
-        let generation_held =
-            self.store.holds(self.store_table, |content| matches!(content, StoreContent::Generation { .. }));
-        if self.pending_state.is_some() || self.pending_removal.is_some() || generation_held {
+        if self.changes_group() {
             return Err(discard(Rule::Capacity, SECTION_STORE, here!()));
         }
         let own_line = message
@@ -631,7 +628,7 @@ impl Core<'_> {
 
     /// Lays the display names of the group state the core holds in the place of the next event,
     /// which lends them as they are now (`CPB_EVENT_GROUP_STATE_ACCEPTED`).
-    fn lay_held_names(&mut self) -> Result<[PayloadPlace; HELD_NAMES], Failure> {
+    pub(super) fn lay_held_names(&mut self) -> Result<[PayloadPlace; HELD_NAMES], Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_STORE, location);
         let mut names = [[0_u8; MAX_DISPLAY_NAME_LENGTH]; HELD_NAMES];
         let mut lengths = [0_usize; HELD_NAMES];

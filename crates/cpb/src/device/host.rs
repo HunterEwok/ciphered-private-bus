@@ -626,6 +626,7 @@ pub fn take_hosted_group(
     let held = HeldGroup {
         suite,
         epoch: group.epoch,
+        state_epoch: group.epoch,
         group_state_number: state.group_state_number,
         host: state.host,
         line_count: state.line_count,

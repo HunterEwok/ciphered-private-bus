@@ -18,8 +18,8 @@ use super::group::{self, CertificateNumber};
 use super::names::RecordKind;
 use crate::codec::{
     CipherSuite, DisplayNames, EncodeError, FullGroupState, Group, GroupState, List, MAX_MEMBER_LIST_ELEMENTS,
-    OWN_MINOR_VERSION, Place, Reader, RefHashInput, RefHashValue, SALT_LENGTH, SaltedName, Sink, encode_line_set,
-    label,
+    NextOwnerKey, OWN_MINOR_VERSION, OwnerKeyUpdate, Place, Reader, RefHashInput, RefHashValue, SALT_LENGTH,
+    SaltedName, Sink, encode_line_set, label,
 };
 use crate::crypto::schedule::ref_hash;
 use crate::crypto::{Signer, SuiteCrypto, suite_crypto};
@@ -40,6 +40,11 @@ const UNCHECKED_HASH_BYTE: u8 = 0x5A;
 const GROUP_NAME_SALT: u8 = 0x47;
 /// The name of the group.
 const GROUP_NAME: &[u8] = b"test group";
+/// The first byte of the candidates of the owner key of [`TEST_EPOCH`].
+const OWNER_CANDIDATE_BYTE: u8 = 1;
+/// The distance between the first bytes of the candidates of the owner keys of two epochs: more than
+/// the candidates in a row that are no key.
+const OWNER_CANDIDATE_GAP: u8 = 0x10;
 /// A record of the group is written into a buffer this long, longer than any.
 const RECORD_BUFFER: usize = 1 << 16;
 /// The factor between the sizes of two levels of the tree.
@@ -90,9 +95,11 @@ pub(super) fn key_pair_from(crypto: &dyn SuiteCrypto, signer: Signer, first: u8)
     (private, public)
 }
 
-/// A key pair of the group owner.
-fn owner_key_pair(crypto: &dyn SuiteCrypto) -> (Vec<u8>, Vec<u8>) {
-    key_pair(crypto, Signer::Owner)
+/// The key pair of the group owner in `epoch`, [`TEST_EPOCH`] or later.
+pub(super) fn owner_key_pair(crypto: &dyn SuiteCrypto, epoch: u16) -> (Vec<u8>, Vec<u8>) {
+    let after = u8::try_from(epoch.checked_sub(TEST_EPOCH).unwrap()).unwrap();
+    let first = OWNER_CANDIDATE_BYTE.checked_add(after.checked_mul(OWNER_CANDIDATE_GAP).unwrap()).unwrap();
+    key_pair_from(crypto, Signer::Owner, first)
 }
 
 /// One line of the test group.
@@ -109,6 +116,7 @@ pub(super) struct TestLine {
 }
 
 /// A group of one epoch with one signed group state.
+#[derive(Clone)]
 pub(super) struct TestGroup {
     pub(super) suite: CipherSuite,
     pub(super) owner_private: Vec<u8>,
@@ -130,7 +138,7 @@ impl TestGroup {
     /// the host's may send to every other line; the host's has no permission (format 6.2).
     pub(super) fn new(suite: CipherSuite, members: &[Vec<u8>], host: u16) -> Self {
         let crypto = suite_crypto(suite).unwrap();
-        let (owner_private, owner_public) = owner_key_pair(crypto);
+        let (owner_private, owner_public) = owner_key_pair(crypto, TEST_EPOCH);
         let count = u16::try_from(members.len()).unwrap();
         let lines = members
             .iter()
@@ -165,6 +173,70 @@ impl TestGroup {
 
     fn crypto(&self) -> &'static dyn SuiteCrypto {
         suite_crypto(self.suite).unwrap()
+    }
+
+    /// The same group, whose Group names the owner key the tests use in the next epoch (format 6.5).
+    pub(super) fn naming_next_owner(mut self) -> Self {
+        let next = self.epoch.checked_add(EPOCH_STEP).unwrap();
+        self.next_owner_key_hash = self.next_hash_of(&owner_key_pair(self.crypto(), next).1);
+        self.sign();
+        self
+    }
+
+    /// `RefHash("CPB next owner key", next)` of the owner key `owner_key`.
+    fn next_hash_of(&self, owner_key: &[u8]) -> Vec<u8> {
+        let mut encoded = Bytes::default();
+        let next = NextOwnerKey { cipher_suite: self.suite, owner_key };
+        crate::codec::Element::write(&next, self.suite, &mut encoded).unwrap();
+        let mut hash = vec![0; self.suite.lengths().hash];
+        let input = RefHashInput { label: label::NEXT_OWNER_KEY, value: RefHashValue::Bytes(&encoded.0) };
+        ref_hash(self.crypto(), &input, &mut hash).unwrap();
+        hash
+    }
+
+    /// The group in the next epoch, which names the owner key of the epoch after it, with the group
+    /// state of the same lines under `group_state_number`.
+    pub(super) fn in_next_epoch(&self, group_state_number: u32) -> Self {
+        let epoch = self.epoch.checked_add(EPOCH_STEP).unwrap();
+        let (owner_private, owner_public) = owner_key_pair(self.crypto(), epoch);
+        Self { owner_private, owner_public, epoch, group_state_number, ..self.clone() }.naming_next_owner()
+    }
+
+    /// The owner key update from this epoch to that of `next`, signed with the owner key of `next`.
+    pub(super) fn owner_key_update(&self, next: &Self) -> Vec<u8> {
+        self.owner_key_update_signed(&next.owner_public, &next.next_owner_key_hash, &next.owner_private)
+    }
+
+    /// The owner key update from the Group of this epoch that reveals `owner_public`, names
+    /// `next_owner_key_hash` and is signed with `owner_private`.
+    pub(super) fn owner_key_update_signed(
+        &self,
+        owner_public: &[u8],
+        next_owner_key_hash: &[u8],
+        owner_private: &[u8],
+    ) -> Vec<u8> {
+        let crypto = self.crypto();
+        let placeholder = vec![0; self.suite.lengths().owner_signature];
+        let mut update = OwnerKeyUpdate {
+            minor_version: OWN_MINOR_VERSION,
+            cipher_suite: self.suite,
+            group: self.group(),
+            new_owner_key: NextOwnerKey { cipher_suite: self.suite, owner_key: owner_public },
+            next_owner_key_hash,
+            tail: &[],
+            owner_signature: &placeholder,
+        };
+        let mut to_be_signed = Bytes::default();
+        update.write_to_be_signed(&mut to_be_signed).unwrap();
+        let randomness = vec![UNCHECKED_HASH_BYTE; crypto.private_lengths().signature(Signer::Owner).randomness];
+        let mut signature = placeholder.clone();
+        let group = self.group();
+        sign_signed(crypto, Signer::Owner, owner_private, &group, &to_be_signed.0, &randomness, &mut signature)
+            .unwrap();
+        update.owner_signature = &signature;
+        let mut whole = Bytes::default();
+        crate::codec::Element::write(&update, self.suite, &mut whole).unwrap();
+        whole.0
     }
 
     /// The `Group` of the epoch.

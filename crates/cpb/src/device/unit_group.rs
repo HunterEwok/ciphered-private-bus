@@ -392,7 +392,7 @@ fn a_group_state_whose_signature_does_not_verify_is_refused() {
 fn a_group_state_of_another_group_is_refused() {
     refused_with(
         |group, records| {
-            group.epoch = group.epoch.checked_add(1).unwrap();
+            group.epoch = group.epoch.checked_sub(1).unwrap();
             *record_of(records, RecordKind::Group) = group.group_record();
         },
         Rule::Epoch,

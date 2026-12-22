@@ -275,5 +275,29 @@ fn constants_of_the_core_are_those_of_the_header() {
         usize::try_from(defined("CPB_MAX_TRANSPORT_ADDRESS_LENGTH")).unwrap()
     );
     assert_eq!(cpb::device::random::MIN_ENTROPY_LENGTH, usize::try_from(defined("CPB_MIN_ENTROPY_LENGTH")).unwrap());
-    assert_eq!(cpb::device::events::EVENT_KIND_STOPPED, enumerated("CPB_EVENT_STOPPED"));
+}
+
+#[test]
+fn event_kinds_of_the_core_are_those_of_the_header() {
+    use cpb::device::events as kinds;
+    let cases = [
+        (kinds::EVENT_KIND_SESSION_STARTED, "CPB_EVENT_SESSION_STARTED"),
+        (kinds::EVENT_KIND_READY, "CPB_EVENT_READY"),
+        (kinds::EVENT_KIND_GROUP_STATE_ACCEPTED, "CPB_EVENT_GROUP_STATE_ACCEPTED"),
+        (kinds::EVENT_KIND_EPOCH_CHANGED, "CPB_EVENT_EPOCH_CHANGED"),
+        (kinds::EVENT_KIND_PEER_SESSION_STARTED, "CPB_EVENT_PEER_SESSION_STARTED"),
+        (kinds::EVENT_KIND_PEER_DISPLAY_NAME, "CPB_EVENT_PEER_DISPLAY_NAME"),
+        (kinds::EVENT_KIND_TRANSFER_OPENED, "CPB_EVENT_TRANSFER_OPENED"),
+        (kinds::EVENT_KIND_PACKET_ACCEPTED, "CPB_EVENT_PACKET_ACCEPTED"),
+        (kinds::EVENT_KIND_TRANSFER_ENDED, "CPB_EVENT_TRANSFER_ENDED"),
+        (kinds::EVENT_KIND_SUSPENSION_CHANGED, "CPB_EVENT_SUSPENSION_CHANGED"),
+        (kinds::EVENT_KIND_COPIED_KEY_EVIDENCE, "CPB_EVENT_COPIED_KEY_EVIDENCE"),
+        (kinds::EVENT_KIND_STOPPED, "CPB_EVENT_STOPPED"),
+        (kinds::EVENT_KIND_KEY_DROPPED, "CPB_EVENT_KEY_DROPPED"),
+        (kinds::EVENT_KIND_TRANSFER_WRITABLE, "CPB_EVENT_TRANSFER_WRITABLE"),
+        (kinds::EVENT_KIND_KEY_REVOCATION_CHANGED, "CPB_EVENT_KEY_REVOCATION_CHANGED"),
+    ];
+    for (kind, name) in cases {
+        assert_eq!(kind, enumerated(name), "{name}");
+    }
 }

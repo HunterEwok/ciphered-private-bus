@@ -342,8 +342,7 @@ document = "format"
 section = "11.1"
 phrase = "The device MUST verify each signature it asked for before it stores or sends anything made with it; a signature that does not verify, or that the group owner does not give, changes nothing."
 party = "core"
-tests = []
-awaits = "a test that gives a wrong owner signature, and none, for each thing the group owner signs on the host"
+tests = ["tests/conformance/tests/owner_signatures.rs::a_cancelled_owner_signature_undoes_the_call", "tests/conformance/tests/owner_signatures.rs::a_wrong_owner_signature_changes_nothing"]
 
 [[keyword]]
 id = "A-001"
@@ -933,8 +932,7 @@ tests = ["tests/conformance/tests/new_group_states.rs::a_member_that_missed_a_gr
 id = "R-073"
 section = "11.1"
 phrase = "The application gives the public next owner key each time one is needed, and the device takes it only if `RefHash(\"CPB next owner key\", next)` over the NextOwnerKey equals `next_owner_key_hash` of the Group it holds (Section 6.5)."
-tests = []
-awaits = "a test that gives the host another public next owner key than the group has"
+tests = ["tests/conformance/tests/owner_signatures.rs::another_next_owner_key_than_the_group_names_is_refused"]
 
 [[receiver_check]]
 id = "R-074"
@@ -1677,13 +1675,13 @@ tests = ["tests/conformance/tests/life_cycle.rs::the_creator_hosts_the_first_gro
 id = "T-124"
 state = "Host without a group state certificate, Host"
 input = "`cpb_core_draft_begin`, `cpb_core_draft_add_member`, `cpb_core_draft_remove_member`, `cpb_core_draft_set_permissions`, `cpb_core_draft_set_session_lifetime`, `cpb_core_draft_set_group_name`"
-tests = ["tests/conformance/tests/life_cycle.rs::a_draft_takes_no_second_line_of_one_key", "tests/conformance/tests/life_cycle.rs::bootstrapped_device_becomes_a_group_member"]
+tests = ["tests/conformance/tests/drafts.rs::a_draft_keeps_the_line_of_the_host_and_the_limit_of_the_core", "tests/conformance/tests/life_cycle.rs::a_draft_takes_no_second_line_of_one_key", "tests/conformance/tests/life_cycle.rs::bootstrapped_device_becomes_a_group_member"]
 
 [[transition]]
 id = "T-125"
 state = "Host without a group state"
 input = "`cpb_core_approve_draft`"
-tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take", "tests/conformance/tests/life_cycle.rs::the_creator_hosts_the_first_group_state_and_certifies_it"]
+tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take", "tests/conformance/tests/drafts.rs::the_first_draft_needs_the_device_a_lifetime_and_a_name", "tests/conformance/tests/life_cycle.rs::the_creator_hosts_the_first_group_state_and_certifies_it"]
 
 [[transition]]
 id = "T-126"
@@ -1713,8 +1711,7 @@ tests = ["tests/conformance/tests/life_cycle.rs::the_whole_life_of_a_group"]
 id = "T-130"
 state = "Host without a group state certificate, Host"
 input = "`cpb_core_drop_admission_request`"
-tests = []
-awaits = "a test of the admission request the host drops and of its record"
+tests = ["tests/conformance/tests/drafts.rs::the_host_drops_the_admission_request_of_a_refused_device"]
 
 [[transition]]
 id = "T-131"

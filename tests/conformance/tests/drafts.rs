@@ -1,0 +1,340 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! The draft of a group state and the admission requests it takes devices from (format 8.5, 11.3;
+//! api.md 8.3): a request stays until the group owner refuses the device or the host takes a group
+//! state that names it; a draft keeps the line of the host, has no more lines than the core can
+//! host, and is only in the memory of the core.
+
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
+)]
+
+use cpb_conformance::core_commands::{Arguments, Command, Refusal, refuses};
+use cpb_conformance::group::{
+    GROUP_NAME, GROUP_SESSION_LIFETIME_SECONDS, Group, HOST_NAME, NEXT_SESSION_LIFETIME_SECONDS,
+    bootstrap_with_host_code, created_group, hosted_group, hosted_group_with, new_device, next_group_state,
+    settle_network, state_of, step_ok,
+};
+use cpb_conformance::observe::{CERTIFICATE, group_states_taken, names_kind, required};
+use cpb_conformance::states::{Snapshot, snapshot};
+use cpb_conformance::{Failure, check, fail_if_any, life_cycle_suite, record};
+use cpb_simulator::device::Call;
+use cpb_simulator::results::Outcome;
+use cpb_simulator::{DeviceConfig, Start, World};
+use cpb_sys::{cpb_record_kind, cpb_role, cpb_status};
+
+/// The seed of every run in this file.
+const SEED: u64 = 0x0044_5241_4654_5331;
+/// The display names of two new devices.
+const NAMES: [&[u8]; 2] = [b"first new device", b"second new device"];
+/// A display name of the group that a draft gives it and that no approval takes.
+const DROPPED_GROUP_NAME: &[u8] = b"name of a dropped draft";
+/// The lines of a group with its host and one group member.
+const TWO_LINES: u32 = 2;
+
+const APPROVED_CHANGE: cpb_record_kind = cpb_record_kind::CPB_RECORD_APPROVED_CHANGE;
+const INVALID_ARGUMENT: cpb_status = cpb_status::CPB_STATUS_INVALID_ARGUMENT;
+
+/// Bootstraps the two new devices of `NAMES`; gives their code numbers, in that order.
+fn two_requests(world: &mut World, test: &str, group: &Group) -> Result<[Vec<u8>; 2], Failure> {
+    for name in NAMES {
+        let device = new_device(world, test, "new device", group.suite)?;
+        bootstrap_with_host_code(world, test, group, device, name)?;
+    }
+    let (_, requests) = world.admission_requests(group.host.device)?;
+    let number_of = |name: &[u8]| {
+        requests.iter().find(|request| request.proposed_display_name == name).map(|request| request.code_number.clone())
+    };
+    let [first, second] = NAMES.map(number_of);
+    Ok([first.ok_or("no request of the first new device")?, second.ok_or("no request of the second new device")?])
+}
+
+/// The display names of the admission requests the host gives, in order.
+fn names_held(world: &mut World, host: usize) -> Result<Vec<Vec<u8>>, Failure> {
+    let (_, requests) = world.admission_requests(host)?;
+    Ok(requests.into_iter().map(|request| request.proposed_display_name).collect())
+}
+
+/// How many records of an admission request a device holds.
+fn request_records(world: &World, device: usize) -> usize {
+    let kind = cpb_record_kind::CPB_RECORD_ADMISSION_REQUEST.0;
+    world.devices.get(device).map_or(0, |holder| holder.store.records().filter(|(name, _)| name.kind == kind).count())
+}
+
+/// The power of `device` fails and it starts again from its records.
+fn restart(world: &mut World, test: &str, device: usize) -> Result<(), Failure> {
+    world.lose_power(device)?;
+    let call = world.start_device(device, Start::default())?;
+    step_ok(world, test, "api.md 3.1", call)?;
+    settle_network(world, test)
+}
+
+/// Whether a refused call changed nothing the device shows and asks to write nothing.
+fn unchanged(world: &mut World, device: usize, before: &Snapshot) -> Result<bool, Failure> {
+    let writes_asked = world.devices.get(device).is_some_and(|holder| !holder.store.pending().is_empty());
+    Ok(!writes_asked && snapshot(world, device)? == *before)
+}
+
+/// The group owner refuses a new device on the host, ready or without a group state certificate:
+/// `cpb_core_drop_admission_request` deletes its admission request and the record of it, and leaves the
+/// other. The code number is then unknown to the core: it is refused with
+/// `CPB_STATUS_INVALID_ARGUMENT`, and no draft takes the device. Admission requests outlast a restart,
+/// and a refused one does not come back.
+///
+/// Requirement: T-130
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn the_host_drops_the_admission_request_of_a_refused_device() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/drafts.rs::the_host_drops_the_admission_request_of_a_refused_device";
+    let mut failed = Vec::new();
+    for ready in [true, false] {
+        let mut world = World::new(SEED);
+        let group = hosted_group(&mut world, TEST, life_cycle_suite())?;
+        let host = group.host.device;
+        let [refused, _] = two_requests(&mut world, TEST, &group)?;
+        restart(&mut world, TEST, host)?;
+        if !ready {
+            world.left_unconfirmed.push((host, CERTIFICATE));
+            next_group_state(&mut world, TEST, &group)?;
+        }
+        let as_said = state_of(&mut world, host)?.ready == ready;
+        let held = names_held(&mut world, host)?;
+        let records = request_records(&world, host);
+        let dropped = world.drop_admission_request(host, &refused)?.status;
+        let left = names_held(&mut world, host)?;
+        let records_left = request_records(&world, host);
+        let again = world.drop_admission_request(host, &refused)?.status;
+        let begun = world.draft_begin(host)?;
+        step_ok(&world, TEST, "api.md 8.3", begun)?;
+        let added = world.draft_add_member(host, Some(&refused), NAMES[0])?.0.status;
+        world.left_unconfirmed.clear();
+        world.answer_held_stores(host)?;
+        settle_network(&mut world, TEST)?;
+        restart(&mut world, TEST, host)?;
+        let after_restart = names_held(&mut world, host)?;
+        let observed = format!(
+            "ready {ready} (reached {as_said}): held after a restart {}, {records} records; \
+             cpb_core_drop_admission_request {dropped:?}, left {}, {records_left} records; again {again:?}; \
+             cpb_core_draft_add_member with its code number {added:?}; after another restart {}",
+            held.len(),
+            left.len(),
+            after_restart.len()
+        );
+        let both = held == NAMES && records == NAMES.len();
+        let only_second = [NAMES[1]];
+        let one_left = left == only_second && records_left == only_second.len() && after_restart == only_second;
+        let answers = dropped == cpb_status::CPB_STATUS_OK && again == INVALID_ARGUMENT && added == INVALID_ARGUMENT;
+        let expected = "after a restart the host gives both admission requests; cpb_core_drop_admission_request \
+                        returns CPB_STATUS_OK and deletes the one with that code number and its \
+                        CPB_RECORD_ADMISSION_REQUEST, not the other; the same call again and \
+                        cpb_core_draft_add_member with that code number return CPB_STATUS_INVALID_ARGUMENT; the \
+                        request does not come back at a restart";
+        let claim = required(TEST, &["T-130"], "format C.3, 8.5; api.md 8.3, A.1", expected);
+        if record(&world, claim, &observed, as_said && both && one_left && answers)? == Outcome::Failed {
+            failed.push(observed);
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// The host keeps the admission request of a device in a draft until it takes the group state that
+/// names the device: also while that group state is approved and its group copy not yet saved. Then it
+/// deletes that request, and keeps the one of the device the group state does not name (format 8.5,
+/// 11.3).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn an_admission_request_stays_until_a_group_state_names_the_device() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/drafts.rs::an_admission_request_stays_until_a_group_state_names_the_device";
+    let mut world = World::new(SEED);
+    let group = hosted_group(&mut world, TEST, life_cycle_suite())?;
+    let host = group.host.device;
+    let [admitted, _] = two_requests(&mut world, TEST, &group)?;
+    let begun = world.draft_begin(host)?;
+    step_ok(&world, TEST, "api.md 8.3", begun)?;
+    let (added, _) = world.draft_add_member(host, Some(&admitted), NAMES[0])?;
+    step_ok(&world, TEST, "api.md 8.3", added)?;
+    let mut held = vec![names_held(&mut world, host)?];
+    world.store_policy.hold = true;
+    let approved = world.approve_draft(host)?;
+    step_ok(&world, TEST, "api.md 8.3", approved)?;
+    held.push(names_held(&mut world, host)?);
+    world.answer_picked_stores(host, |pending| names_kind(pending, APPROVED_CHANGE))?;
+    held.push(names_held(&mut world, host)?);
+    let records = request_records(&world, host);
+    world.store_policy.hold = false;
+    world.answer_held_stores(host)?;
+    settle_network(&mut world, TEST)?;
+    let left = names_held(&mut world, host)?;
+    let records_left = request_records(&world, host);
+    let kept = held.iter().all(|names| names == &NAMES) && records == NAMES.len();
+    let claim = required(
+        TEST,
+        &[],
+        "format 8.5, 11.3; api.md 8.3",
+        "the host gives both admission requests while one of the devices is in the draft, while the group state that \
+         names it is being stored and while its group copy is being saved; once the copy is confirmed only the \
+         request of the other device is left, and one CPB_RECORD_ADMISSION_REQUEST",
+    );
+    let counts: Vec<usize> = held.iter().map(Vec::len).collect();
+    let observed = format!(
+        "requests given before the copy was saved {counts:?}, {records} records; after it {}, {records_left} records",
+        left.len()
+    );
+    check(&world, claim, &observed, kept && left == [NAMES[1]] && records_left == left.len())
+}
+
+/// A draft has no more lines than the core can host, that of the host included, and the host's own line
+/// stays in it: with room for two lines, `cpb_core_draft_add_member` gives `CPB_STATUS_CAPACITY` for the
+/// third and `cpb_core_draft_remove_member` of the host `CPB_STATUS_INVALID_ARGUMENT`. A device added
+/// stands after the last line, and the lines after a removed one move up.
+///
+/// Requirement: T-124
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_draft_keeps_the_line_of_the_host_and_the_limit_of_the_core() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/drafts.rs::a_draft_keeps_the_line_of_the_host_and_the_limit_of_the_core";
+    let suite = life_cycle_suite();
+    let mut world = World::new(SEED);
+    let mut config = DeviceConfig::new(suite);
+    config.limits.max_hosted_members = TWO_LINES;
+    let group = hosted_group_with(&mut world, TEST, config)?;
+    let host = group.host.device;
+    let [first, second] = two_requests(&mut world, TEST, &group)?;
+    let (_, requests) = world.admission_requests(host)?;
+    let first_device = requests.first().map(|request| request.device.clone()).ok_or("no admission request")?;
+    let begun = world.draft_begin(host)?;
+    step_ok(&world, TEST, "api.md 8.3", begun)?;
+    let (added, line) = world.draft_add_member(host, Some(&first), NAMES[0])?;
+    let (beyond, _) = world.draft_add_member(host, Some(&second), NAMES[1])?;
+    let own = world.draft_remove_member(host, &group.host.reference)?;
+    let removed = world.draft_remove_member(host, &first_device)?;
+    let (instead, line_instead) = world.draft_add_member(host, Some(&second), NAMES[1])?;
+    let (_, host_line) = world.draft_find_member(host, &group.host.reference)?;
+    let statuses = [added, beyond, own, removed, instead].map(|call| call.status);
+    let lines = [host_line, line, line_instead];
+    let claim = required(
+        TEST,
+        &["T-124"],
+        "format 11.3; api.md 8.3, A.1",
+        "on a core with max_hosted_members of 2, in a draft with the line of the host: a new device is added as line \
+         1; cpb_core_draft_add_member of another returns CPB_STATUS_CAPACITY; cpb_core_draft_remove_member of the \
+         host itself returns CPB_STATUS_INVALID_ARGUMENT; the new device is removed, the other added as line 1; the \
+         host has line 0",
+    );
+    let expected = [
+        cpb_status::CPB_STATUS_OK,
+        cpb_status::CPB_STATUS_CAPACITY,
+        INVALID_ARGUMENT,
+        cpb_status::CPB_STATUS_OK,
+        cpb_status::CPB_STATUS_OK,
+    ];
+    check(&world, claim, &format!("{statuses:?}; lines {lines:?}"), statuses == expected && lines == [0, 1, 1])
+}
+
+/// A call that puts one part into a draft.
+type DraftCall<'a> = &'a dyn Fn(&mut World) -> Result<Call, String>;
+
+/// The first draft of a group just created is empty, and `cpb_core_approve_draft` takes it only with
+/// the line of the device itself, a session lifetime and the display name of the group: without any one
+/// of them it gives `CPB_STATUS_WRONG_STATE` and changes nothing; with all of them it is approved.
+///
+/// Requirement: T-125
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn the_first_draft_needs_the_device_a_lifetime_and_a_name() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/drafts.rs::the_first_draft_needs_the_device_a_lifetime_and_a_name";
+    let mut world = World::new(SEED);
+    let group = created_group(&mut world, TEST, life_cycle_suite())?;
+    let host = group.host.device;
+    let own_line = |world: &mut World| world.draft_add_member(host, None, HOST_NAME).map(|(call, _)| call);
+    let lifetime = |world: &mut World| world.draft_set_session_lifetime(host, GROUP_SESSION_LIFETIME_SECONDS);
+    let name = |world: &mut World| world.draft_set_group_name(host, GROUP_NAME);
+    let parts: [(&str, DraftCall<'_>); 3] =
+        [("its own line", &own_line), ("a session lifetime", &lifetime), ("a group name", &name)];
+    let given = Arguments::of_no_device(group.suite);
+    let mut failed = Vec::new();
+    for (missing, _) in parts {
+        let begun = world.draft_begin(host)?;
+        step_ok(&world, TEST, "api.md 8.2", begun)?;
+        for (_, set) in parts.iter().filter(|(part, _)| *part != missing) {
+            let call = set(&mut world)?;
+            step_ok(&world, TEST, "api.md 8.2", call)?;
+        }
+        let expected = format!(
+            "cpb_core_approve_draft of the first draft without {missing} returns CPB_STATUS_WRONG_STATE and changes \
+             nothing"
+        );
+        let claim = required(TEST, &["T-125"], "format 11.2; api.md 8.2, A.1", &expected);
+        let refusal = Refusal::Status(cpb_status::CPB_STATUS_WRONG_STATE);
+        if !refuses(&mut world, claim, host, Command::ApproveDraft, &given, refusal)? {
+            failed.push(format!("{expected}: it did not"));
+        }
+    }
+    // The last draft lacks only the group name, and stays as it is.
+    let call = name(&mut world)?;
+    step_ok(&world, TEST, "api.md 8.2", call)?;
+    let approved = world.approve_draft(host)?;
+    let role = state_of(&mut world, host)?.role;
+    let observed = format!("with the missing part {:?}, role {role:?}", approved.status);
+    let expected = "a draft refused for want of the group name stays: given it, it is approved, and the device takes \
+                    the group state as its host";
+    let claim = required(TEST, &["T-125"], "format 11.2, 11.3; api.md 8.2, 8.3", expected);
+    if record(&world, claim, &observed, approved.is_ok() && role == cpb_role::CPB_ROLE_HOST)? == Outcome::Failed {
+        failed.push(observed);
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// A draft is only in the memory of the core: a restart loses it, and beginning a draft drops the one
+/// before. A group state approved afterwards has nothing of the lost one (api.md 8.3, A.1).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_restart_or_a_new_draft_drops_the_draft() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/drafts.rs::a_restart_or_a_new_draft_drops_the_draft";
+    let mut failed = Vec::new();
+    for by_restart in [true, false] {
+        let mut world = World::new(SEED);
+        let group = hosted_group(&mut world, TEST, life_cycle_suite())?;
+        let host = group.host.device;
+        let begun = world.draft_begin(host)?;
+        step_ok(&world, TEST, "api.md 8.3", begun)?;
+        let changed = world.draft_set_group_name(host, DROPPED_GROUP_NAME)?;
+        step_ok(&world, TEST, "api.md 8.3", changed)?;
+        let mut gone = true;
+        if by_restart {
+            restart(&mut world, TEST, host)?;
+            let before = snapshot(&mut world, host)?;
+            gone = world.approve_draft(host)?.status == cpb_status::CPB_STATUS_WRONG_STATE
+                && unchanged(&mut world, host, &before)?;
+        }
+        let begun = world.draft_begin(host)?;
+        step_ok(&world, TEST, "api.md 8.3", begun)?;
+        let changed = world.draft_set_session_lifetime(host, NEXT_SESSION_LIFETIME_SECONDS)?;
+        step_ok(&world, TEST, "api.md 8.3", changed)?;
+        let mark = world.mark();
+        let approved = world.approve_draft(host)?;
+        settle_network(&mut world, TEST)?;
+        let taken = group_states_taken(&world, host, mark);
+        let names: Vec<_> = taken.iter().map(|(_, name)| String::from_utf8_lossy(name).into_owned()).collect();
+        let observed = format!(
+            "dropped by a restart {by_restart}: no draft to approve {gone}; the draft begun after it {:?}; group names \
+             taken {names:?}",
+            approved.status
+        );
+        let expected = "after a restart cpb_core_approve_draft returns CPB_STATUS_WRONG_STATE for want of a draft; a \
+                        draft begun after a restart, or after another draft, is that of the group state the host \
+                        holds: approved, it leaves the group its display name";
+        let one = matches!(taken.as_slice(), [(_, name)] if name == GROUP_NAME);
+        let claim = required(TEST, &[], "api.md 8.3, A.1", expected);
+        if record(&world, claim, &observed, gone && approved.is_ok() && one)? == Outcome::Failed {
+            failed.push(observed);
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}

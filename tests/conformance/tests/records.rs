@@ -16,14 +16,15 @@
 
 use cpb_conformance::group::{group_with_members, hosted_group, settle_network, state_of, step_ok};
 use cpb_conformance::manage::{Change, approve_in_flight, last_group_copy};
-use cpb_conformance::observe::{announced_session, names_kind, suite_lengths, supported_suites};
+use cpb_conformance::observe::{
+    announced_session, asked_to_write, group_states_taken, names_kind, suite_lengths, supported_suites,
+};
 use cpb_conformance::states::snapshot;
 use cpb_conformance::{Claim, Failure, Strength, check, life_cycle_suite};
 use cpb_simulator::device::Call;
-use cpb_simulator::interface::EventDetail;
-use cpb_simulator::storage::{Operation, Record, RecordName};
+use cpb_simulator::storage::{Record, RecordName};
 use cpb_simulator::{DeviceConfig, Participant, RecordOrder, Start, World};
-use cpb_sys::{CPB_MIN_ENTROPY_LENGTH, cpb_event_kind, cpb_log_level, cpb_record_kind, cpb_status, cpb_suite_lengths};
+use cpb_sys::{CPB_MIN_ENTROPY_LENGTH, cpb_log_level, cpb_record_kind, cpb_status, cpb_suite_lengths};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x0052_4543_4f52_4453;
@@ -619,30 +620,6 @@ const NEXT_GROUP_STATE: u32 = 1;
 /// The records of an approval, in the order the host asks for them (api.md 8.3, format 11.3).
 const APPROVAL_RECORDS: [cpb_record_kind; 2] =
     [cpb_record_kind::CPB_RECORD_APPROVED_CHANGE, cpb_record_kind::CPB_RECORD_GROUP_COPY];
-
-/// The group states a device accepted since `mark`: number and display name of the group.
-fn group_states_taken(world: &World, device: usize, mark: usize) -> Vec<(u32, Vec<u8>)> {
-    world
-        .events_since(Participant::Device(device), mark)
-        .iter()
-        .filter(|event| event.kind == cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED)
-        .filter_map(|event| match &event.detail {
-            EventDetail::GroupState { group_state_number, group_display_name, .. } => {
-                Some((*group_state_number, group_display_name.clone()))
-            }
-            _ => None,
-        })
-        .collect()
-}
-
-/// The bytes of the record of `kind` that `device` asks to write and that is not answered yet.
-fn asked_to_write(world: &World, device: usize, kind: cpb_record_kind) -> Option<Vec<u8>> {
-    let pending = world.devices.get(device)?.store.pending();
-    pending.iter().filter(|pending| names_kind(pending, kind)).find_map(|pending| match &pending.operation {
-        Operation::Write(record) => Some(record.bytes.clone()),
-        Operation::Delete => None,
-    })
-}
 
 /// The host takes a group state the group owner approved on it only once the application has
 /// confirmed the records of the approval, one after the other (format 11.3; api.md 5.2, 8.3): it asks

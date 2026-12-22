@@ -3,9 +3,10 @@
 
 //! What a device takes it writes before it acts on it or passes it on (api.md 5.2): a group state, a
 //! group state certificate, the evidence of a copied key, the removal of the device, the group
-//! closure, an owner key update, the Group and the group state shown in bootstrapping. The power that
-//! fails at any write of such a step, whatever the write left, keeps the device from none of them:
-//! started again from the records it has, it ends where the step leads.
+//! closure, an owner key update, what the group owner approved on the host and its group copy, the Group
+//! and the group state shown in bootstrapping. The power that fails at any write of such a step,
+//! whatever the write left, keeps the device from none of them: started again from the records it has,
+//! it ends where the step leads.
 
 #![deny(
     clippy::unwrap_used,
@@ -93,10 +94,17 @@ impl Step {
             Self::Removal => &[cpb_record_kind::CPB_RECORD_REMOVED],
             Self::Closure | Self::HostedClosure => &[cpb_record_kind::CPB_RECORD_GROUP_CLOSURE],
             Self::CopiedKey => &[cpb_record_kind::CPB_RECORD_COPIED_KEY_EVIDENCE],
-            Self::HostedGroupState => &[cpb_record_kind::CPB_RECORD_FULL_GROUP_STATE],
-            Self::HostedOwnerKeyUpdate => {
-                &[cpb_record_kind::CPB_RECORD_OWNER_KEY_UPDATE, cpb_record_kind::CPB_RECORD_GROUP]
-            }
+            Self::HostedGroupState => &[
+                cpb_record_kind::CPB_RECORD_APPROVED_CHANGE,
+                cpb_record_kind::CPB_RECORD_GROUP_COPY,
+                cpb_record_kind::CPB_RECORD_FULL_GROUP_STATE,
+            ],
+            Self::HostedOwnerKeyUpdate => &[
+                cpb_record_kind::CPB_RECORD_APPROVED_CHANGE,
+                cpb_record_kind::CPB_RECORD_GROUP_COPY,
+                cpb_record_kind::CPB_RECORD_OWNER_KEY_UPDATE,
+                cpb_record_kind::CPB_RECORD_GROUP,
+            ],
         }
     }
 

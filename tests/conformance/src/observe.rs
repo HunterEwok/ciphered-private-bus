@@ -5,7 +5,7 @@
 //! messages, records and events of a device, and the time.
 
 use cpb_simulator::interface::EventDetail;
-use cpb_simulator::storage::Pending;
+use cpb_simulator::storage::{Operation, Pending};
 use cpb_simulator::{AdmissionRequest, Envelope, Participant, World};
 use cpb_sys::{CPB_MILLISECONDS_PER_SECOND, cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_record_kind};
 
@@ -148,6 +148,32 @@ pub fn asks_to_store(world: &World, device: usize, kind: cpb_record_kind) -> boo
 #[must_use]
 pub fn names_kind(pending: &Pending, kind: cpb_record_kind) -> bool {
     pending.name.kind == kind.0
+}
+
+/// The group states a device accepted since `mark`: number and display name of the group.
+#[must_use]
+pub fn group_states_taken(world: &World, device: usize, mark: usize) -> Vec<(u32, Vec<u8>)> {
+    world
+        .events_since(Participant::Device(device), mark)
+        .iter()
+        .filter(|event| event.kind == cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED)
+        .filter_map(|event| match &event.detail {
+            EventDetail::GroupState { group_state_number, group_display_name, .. } => {
+                Some((*group_state_number, group_display_name.clone()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// The bytes of the record of `kind` that `device` asks to write and that is not answered yet.
+#[must_use]
+pub fn asked_to_write(world: &World, device: usize, kind: cpb_record_kind) -> Option<Vec<u8>> {
+    let pending = world.devices.get(device)?.store.pending();
+    pending.iter().filter(|pending| names_kind(pending, kind)).find_map(|pending| match &pending.operation {
+        Operation::Write(record) => Some(record.bytes.clone()),
+        Operation::Delete => None,
+    })
 }
 
 /// As `confirm_all_but`, for the group state certificate of the host.

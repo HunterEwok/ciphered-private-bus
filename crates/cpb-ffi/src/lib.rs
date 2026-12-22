@@ -42,6 +42,7 @@ use cpb::status::{ErrorClass, Status};
 pub mod core_api;
 mod fields;
 pub mod host_api;
+pub mod manage_api;
 pub mod not_built;
 pub mod owner_key_api;
 pub mod peer_api;

@@ -566,6 +566,8 @@ fn a_build_without_the_host_takes_no_record_of_a_host() {
         RecordKind::OldestKeptEpoch,
         RecordKind::HostedGroup,
         RecordKind::AdmissionRequest,
+        RecordKind::NextOwnerKeyProof,
+        RecordKind::ApprovedChange,
     ];
     let record = [0_u8; LOAD_PART];
     for kind in RecordKind::ALL {

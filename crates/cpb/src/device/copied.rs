@@ -38,6 +38,12 @@
 //! state update packet sends the evidence to the receiver if it exchanges packets with that device
 //! (format 9.14). After a restart the record given back revokes the line again.
 //!
+//! A host that keeps of a copied key only its key reference, from the time it was a group member,
+//! revokes the line all the same, from its first certificate on, and sends no evidence: it has
+//! none. Evidence about that key that comes later takes the slot of the reference and goes to the
+//! members it concerns, though the line is revoked already; if its record fails to be written, the
+//! reference stays.
+//!
 //! | Kind | Index | Form | Fields after `kind` (u16) and `form` (u16) | Length | Secret |
 //! | --- | --- | --- | --- | --- | --- |
 //! | `CPB_RECORD_COPIED_KEY_EVIDENCE` (9) | the slot | 1 | `cipher_suite` (u16) of the group; the `CopiedKeyEvidence` (format 7.3) as the core took or made it, its tail included | 6 + the evidence | no |
@@ -129,6 +135,8 @@ enum CopiedState {
     StoringEvidence {
         /// The length of the record.
         length: usize,
+        /// Whether the slot keeps the key reference already, which stays if the record fails.
+        referenced: bool,
     },
     /// The record of the key reference of evidence from the host is being written.
     StoringReference,
@@ -257,15 +265,23 @@ impl Core<'_> {
         match about {
             About::Own => self.keep_evidence(device, evidence, CopiedState::StoringOwn { length: 0 }, None),
             About::Held if from_host => self.keep_evidence(device, evidence, CopiedState::StoringReference, None),
-            About::Held => self.keep_evidence(device, evidence, CopiedState::StoringEvidence { length: 0 }, referenced),
+            About::Held => self.keep_evidence(
+                device,
+                evidence,
+                CopiedState::StoringEvidence { length: 0, referenced: referenced.is_some() },
+                referenced,
+            ),
         }
     }
 
-    /// At a stop: frees the slots of evidence about other keys whose record is not yet stored.
+    /// At a stop: frees the slots of evidence about other keys whose record is not yet stored, but
+    /// for the key reference one of them keeps.
     pub(super) fn drop_unstored_copies(&mut self) {
         for entry in self.copied_table.iter_mut() {
-            if matches!(entry.state, CopiedState::StoringEvidence { .. } | CopiedState::StoringReference) {
-                *entry = CopiedSlot::default();
+            match entry.state {
+                CopiedState::StoringEvidence { referenced: true, .. } => entry.state = CopiedState::Reference,
+                CopiedState::StoringEvidence { .. } | CopiedState::StoringReference => *entry = CopiedSlot::default(),
+                _ => {}
             }
         }
     }
@@ -544,7 +560,7 @@ impl Core<'_> {
             .and_then(|start| areas.evidence.get_mut(start..start.checked_add(stride)?))
             .ok_or_else(|| internal(here!()))?;
         let Ok(length) = write_evidence_record(&evidence, suite, target) else { return Err(capacity()) };
-        self.queue_copied(place, device, CopiedState::StoringEvidence { length })
+        self.queue_copied(place, device, CopiedState::StoringEvidence { length, referenced: false })
     }
 
     /// The place of slot `slot`, which the plan of the memory always gives.
@@ -558,19 +574,11 @@ impl Core<'_> {
         self.copied_table.iter().take(own).position(|slot| slot.state == CopiedState::Free)
     }
 
-    /// The device about whose key slot `slot` holds evidence, if it holds any.
-    pub(super) fn evidence_device(&self, slot: usize) -> Option<KeyReference> {
-        let entry = self.copied_table.get(slot)?;
-        matches!(
-            entry.state,
-            CopiedState::StoringEvidence { .. }
-                | CopiedState::Acting { .. }
-                | CopiedState::ToHost { .. }
-                | CopiedState::Passing { .. }
-                | CopiedState::HostKept { .. }
-                | CopiedState::StaleEvidence { .. }
-        )
-        .then_some(entry.device)
+    /// The other device whose key slot `slot` keeps as copied, by evidence or by its key reference
+    /// alone; none in a free slot and in that of the own key.
+    pub(super) fn copied_device(&self, slot: usize) -> Option<KeyReference> {
+        let entry = self.copied_table.get(slot).filter(|_| slot != self.own_copied_slot())?;
+        (entry.state != CopiedState::Free).then_some(entry.device)
     }
 
     /// The slot of evidence about the own key: the last.
@@ -604,7 +612,7 @@ impl Core<'_> {
             return Err(capacity());
         };
         let state = match state {
-            CopiedState::StoringEvidence { .. } => CopiedState::StoringEvidence { length },
+            CopiedState::StoringEvidence { referenced, .. } => CopiedState::StoringEvidence { length, referenced },
             CopiedState::StoringOwn { .. } => CopiedState::StoringOwn { length },
             other => other,
         };
@@ -636,9 +644,14 @@ impl Core<'_> {
         };
         let Some(entry) = self.copied_table.get_mut(slot) else { return };
         entry.state = match (entry.state, written) {
-            (CopiedState::StoringEvidence { length }, true) => CopiedState::Acting { length, to_host: true },
+            (CopiedState::StoringEvidence { length, .. }, true) => CopiedState::Acting { length, to_host: true },
             (CopiedState::StoringReference, true) => CopiedState::Acting { length: 0, to_host: false },
             (CopiedState::StoringOwn { .. }, true) => CopiedState::Own,
+            // The key reference kept before the evidence stays; a record of the evidence that is not
+            // deleted is deleted again after the next restart.
+            (CopiedState::StoringEvidence { referenced: true, .. }, false) | (CopiedState::Deleting, _) => {
+                CopiedState::Reference
+            }
             (
                 CopiedState::StoringEvidence { .. } | CopiedState::StoringReference | CopiedState::StoringOwn { .. },
                 false,
@@ -647,8 +660,6 @@ impl Core<'_> {
             (CopiedState::Passing { length }, true) => CopiedState::StaleEvidence { length },
             // The evidence is sent again, and its key reference written again after it.
             (CopiedState::Passing { length }, false) => CopiedState::ToHost { length },
-            // A record of the evidence that stays is deleted again after the next restart.
-            (CopiedState::Deleting, _) => CopiedState::Reference,
             (state, _) => state,
         };
         if entry.state == CopiedState::Free {
@@ -698,6 +709,13 @@ impl Core<'_> {
                 {
                     self.host_keeps(slot, entry.device, length)?;
                 }
+                // The host revokes the line of a key it keeps as copied also when it has the key
+                // reference alone.
+                CopiedState::Reference if self.hosted.is_some() => {
+                    if let Some(line) = self.hosted_line_of(entry.device.as_bytes()) {
+                        self.revoke_copied_line(line)?;
+                    }
+                }
                 CopiedState::StaleEvidence { .. }
                     if self.queue_record(StoreContent::DeleteCopiedEvidence { slot }).is_ok() =>
                 {
@@ -712,13 +730,20 @@ impl Core<'_> {
     }
 
     /// Host: keeps the evidence of slot `slot` about `device`, `length` bytes: ends the pipe and the
-    /// transfers with that device and revokes its line; the record of a device the group state no
-    /// longer names is deleted.
+    /// transfers with that device and revokes its line, and owes the evidence to the sessions it
+    /// holds: those that have the certificate that revokes the line already get it at once, the
+    /// others after that certificate (format 9.14); the record of a device the group state no longer
+    /// names is deleted.
     fn host_keeps(&mut self, slot: usize, device: KeyReference, length: usize) -> Result<(), Failure> {
         self.drop_copied_session(device);
         // The host keeps the evidence while the device is in the group (`api.md` A.4).
         let state = if let Some(line) = self.hosted_line_of(device.as_bytes()) {
             self.revoke_copied_line(line)?;
+            for entry in self.peer_table.iter_mut() {
+                if let Some(peer) = entry.peer.as_mut().filter(|peer| peer.pipe.keys.is_some()) {
+                    peer.evidence_from = Some(peer.evidence_from.map_or(slot, |from| from.min(slot)));
+                }
+            }
             CopiedState::HostKept { length }
         } else {
             CopiedState::StaleEvidence { length }
@@ -900,7 +925,7 @@ impl Core<'_> {
 
     /// The record of the evidence of slot `slot`, in its place: its bytes.
     pub(super) fn evidence_record(&self, slot: usize) -> Option<&[u8]> {
-        let (CopiedState::StoringEvidence { length } | CopiedState::StoringOwn { length }) =
+        let (CopiedState::StoringEvidence { length, .. } | CopiedState::StoringOwn { length }) =
             self.copied_table.get(slot)?.state
         else {
             return None;

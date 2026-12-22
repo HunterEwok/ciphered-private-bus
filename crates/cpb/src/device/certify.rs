@@ -14,9 +14,9 @@
 //! once its record is confirmed: only then does the host send it, so that after a restart it
 //! certifies only under a higher number (format 6.7), and only then are its suspensions in force
 //! and reported. Until then, the host sends the one issued before, and a signature cancelled or a
-//! record not stored leaves the sets of the one issued before. A key revoked on evidence of a copy
-//! is revoked at once, in force and in the next certificate: the evidence was stored before
-//! (format 7.3).
+//! record not stored leaves the sets of the one issued before. A key the host keeps as copied, by
+//! evidence or by its key reference alone, is revoked at once, in force and in every certificate
+//! from the next on: what the host keeps of it was stored before (format 7.3).
 //!
 //! The host issues the first certificate of a group state it takes at once, with no line suspended
 //! (format 6.7). Later ones follow `cpb_core_suspend_member`, `cpb_core_cancel_suspension` and
@@ -155,15 +155,15 @@ impl Core<'_> {
     // Drafting and signing (format 6.7; `api.md` 5.4).
 
     /// Begins the first group state certificate of the group state just taken, with no line
-    /// suspended and in `revoked` the line of each device about whose key the host keeps copied
-    /// key evidence (format 6.7, 7.3).
+    /// suspended and in `revoked` the line of each device whose key the host keeps as copied, by
+    /// evidence or by its key reference alone (format 6.7, 7.3).
     pub(super) fn draft_first_certificate(&mut self) -> Result<(), Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_CERTIFICATE, location);
         let (suspended, revoked) = split_marks(self.areas.hosted_marks).ok_or_else(|| internal(here!()))?;
         suspended.fill(0);
         revoked.fill(0);
         for slot in 0..self.copied_table.len() {
-            let Some(line_index) = self.evidence_device(slot).and_then(|device| self.hosted_line_of(device.as_bytes()))
+            let Some(line_index) = self.copied_device(slot).and_then(|device| self.hosted_line_of(device.as_bytes()))
             else {
                 continue;
             };
@@ -365,13 +365,17 @@ impl Core<'_> {
 
     /// Drops the draft whose request `request_id` the application cancelled: the certificate is not
     /// issued, the one issued before stays the latest (`api.md` 5.4), and the next starts again
-    /// from the sets of the last one signed. `None` if that request is not open.
+    /// from the suspensions of the last one signed and the key revocations in force: a key revoked
+    /// since stays revoked (format 7.3). `None` if that request is not open.
     pub(super) fn drop_certificate_request(&mut self, request_id: u32) -> Option<()> {
         let hosted = self.hosted.as_mut()?;
         hosted.draft.filter(|draft| draft.signing == Signing::Requested(request_id))?;
         hosted.draft = None;
         let base = if hosted.signed.is_some() { &*self.areas.signed_marks } else { &*self.areas.hosted_marks };
         self.areas.draft_marks.copy_from_slice(base);
+        let (_, in_force) = split_marks(self.areas.hosted_marks)?;
+        let (_, revoked) = split_marks(self.areas.draft_marks)?;
+        revoked.copy_from_slice(in_force);
         self.areas.signature_content.zeroize();
         let failure = Failure::new(Status::SignatureCancelled, SECTION_SIGNATURES, here!());
         let record = LogRecord::of_failure(&failure, LogLevel::Warning, self.time, self.effective_diagnostics());

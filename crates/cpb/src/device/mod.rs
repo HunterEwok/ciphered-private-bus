@@ -82,6 +82,8 @@ mod unit_record_input;
 #[cfg(test)]
 mod unit_records;
 #[cfg(test)]
+mod unit_reference;
+#[cfg(test)]
 mod unit_removal;
 #[cfg(test)]
 mod unit_session;
@@ -1124,7 +1126,7 @@ impl<'m> Core<'m> {
             // The next certificate starts from the sets of the one issued.
             self.areas.draft_marks.copy_from_slice(self.areas.hosted_marks);
             if taken.hosted.issued.is_none() {
-                // The lines of the keys whose evidence the host keeps are found in the group held.
+                // The lines of the keys the host keeps as copied are found in the group held.
                 self.group = Some(taken.held);
                 self.draft_first_certificate()?;
             }

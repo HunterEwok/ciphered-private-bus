@@ -16,7 +16,7 @@
 ))]
 
 use super::Core;
-use super::config::Limits;
+use super::config::{Config, Limits};
 use super::events::Event;
 use super::host::{self, FIRST_HOST_NUMBER};
 use super::log::KeyReference;
@@ -313,22 +313,8 @@ fn while_the_record_of_a_new_certificate_is_written_the_host_sends_the_one_issue
 
 #[test]
 fn a_suspension_whose_signature_is_cancelled_is_not_in_force_nor_certified_after() {
-    let config =
-        config_with(Limits { max_hosted_members: TEST_HOSTED_MEMBERS, ..test_limits() }, KeyLocation::External);
-    let mut memory = Memory::new(&config, 0);
-    let (private, public) = key_pair(suite_crypto(first_suite()).unwrap(), Signer::Device);
-    let mut core = external_core(&mut memory, config, &public);
-    let group = group_with_host(&public);
-    for (kind, bytes) in group.host_records() {
-        load(&mut core, kind, &bytes, SESSION_LOAD_PART).unwrap();
-    }
-    core.start_session(START).unwrap();
-    confirm_records(&mut core);
-    for _ in [MessageKind::SessionAnnouncement, MessageKind::GroupStateCertificate] {
-        let request = core.poll_signature_request().unwrap().unwrap();
-        let (id, content) = (request.request_id, request.signed_content.to_vec());
-        core.supply_signature(id, &sign(group.suite, &private, &content)).unwrap();
-    }
+    let mut memory = Memory::new(&external_host_config(), 0);
+    let (mut core, private, public, group) = external_host(&mut memory);
     records_with(&mut core, Status::Ok);
     while core.poll_event().unwrap().is_some() {}
     let member = reference(label::KEY_REFERENCE, &group.lines[usize::from(FIRST_LINE)].member_key);
@@ -365,6 +351,24 @@ fn a_suspension_whose_signature_is_cancelled_is_not_in_force_nor_certified_after
     let written = sign_next(&mut core);
     let (_, suspended, revoked, _) = read_issued(&group, &written[0].bytes, &public);
     assert_eq!((suspended, revoked), (vec![FIRST_LINE], vec![]));
+}
+
+#[test]
+fn a_cancelled_signature_leaves_a_key_revoked_since_the_last_certificate_signed_revoked() {
+    let mut memory = Memory::new(&external_host_config(), 0);
+    let (mut core, private, public, group) = external_host(&mut memory);
+    // The first certificate is signed and its record waits when a key is found copied.
+    core.revoke_copied_line(FIRST_LINE).unwrap();
+    let cancelled = core.poll_signature_request().unwrap().unwrap().request_id;
+    core.cancel_signature_request(cancelled).unwrap();
+    assert_eq!(read_issued(&group, &records_with(&mut core, Status::Ok)[0].bytes, &public).0, FIRST_HOST_NUMBER);
+    core.certify_group_state(LATER).unwrap();
+    let request = core.poll_signature_request().unwrap().unwrap();
+    let (id, content) = (request.request_id, request.signed_content.to_vec());
+    core.supply_signature(id, &sign(group.suite, &private, &content)).unwrap();
+    let written = records_with(&mut core, Status::Ok);
+    let certified = read_issued(&group, &written[0].bytes, &public);
+    assert_eq!(certified, (THIRD_HOST_NUMBER, vec![], vec![FIRST_LINE], true));
 }
 
 #[test]
@@ -742,6 +746,30 @@ fn group_with_host(public: &[u8]) -> TestGroup {
         })
         .collect();
     TestGroup::new(suite, &members, HOST_LINE)
+}
+
+/// The configuration of a host whose device key is held outside the library.
+fn external_host_config() -> Config {
+    config_with(Limits { max_hosted_members: TEST_HOSTED_MEMBERS, ..test_limits() }, KeyLocation::External)
+}
+
+/// A host whose device key is held outside the library, with its announcement and its first
+/// certificate signed and the record of that certificate waiting; its device key and its group.
+fn external_host(memory: &mut Memory) -> (Core<'_>, Vec<u8>, Vec<u8>, TestGroup) {
+    let (private, public) = key_pair(suite_crypto(first_suite()).unwrap(), Signer::Device);
+    let mut core = external_core(memory, external_host_config(), &public);
+    let group = group_with_host(&public);
+    for (kind, bytes) in group.host_records() {
+        load(&mut core, kind, &bytes, SESSION_LOAD_PART).unwrap();
+    }
+    core.start_session(START).unwrap();
+    confirm_records(&mut core);
+    for _ in [MessageKind::SessionAnnouncement, MessageKind::GroupStateCertificate] {
+        let request = core.poll_signature_request().unwrap().unwrap();
+        let (id, content) = (request.request_id, request.signed_content.to_vec());
+        core.supply_signature(id, &sign(group.suite, &private, &content)).unwrap();
+    }
+    (core, private, public, group)
 }
 
 /// Signs `content` with the device key `private`.

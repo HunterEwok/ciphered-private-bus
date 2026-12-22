@@ -824,9 +824,9 @@ note = "how the copy reaches the new host is not in the models; its checks are i
 
 [[sentence]]
 section = "10. Recovery, Owner Key Update and Group Closure"
-phrase = "After the loss of the former host, the group owner, on the new device,"
+phrase = "After the loss of the former host, the group owner, on a group member or a new device,"
 status = "outside"
-note = "the steps on the new device are in docs/spec/format.md, Section 11.7"
+note = "the steps on that device are in docs/spec/format.md, Section 11.7"
 
 [[sentence]]
 section = "10. Recovery, Owner Key Update and Group Closure"

@@ -32,20 +32,22 @@ use super::Core;
 use super::Phase;
 use super::events::Event;
 use super::failure::{Failure, SECTION_NUMBERS, SECTION_SIGNATURES, here};
-use super::group::{encode_group_record, with_header};
+use super::group::{encode_group_record, state_group, with_header};
 use super::host::{Draft, FIRST_HOST_NUMBER, Hosted, IssuedCertificate, Signing, bit_of, set_bit, split_marks};
 use super::log::{KeyReference, LogRecord};
 use super::names::{KeyLocation, LogLevel, RecordKind};
-use super::session::{held_group, sign_in_library, write_signature_content};
+use super::session::{sign_in_library, write_signature_content};
 use super::store::StoreContent;
 use super::transmit::Destination;
 use crate::codec::{
     AnyMessage, CertificatePacketContent, GroupStateCertificate, LineSet, OWN_MINOR_VERSION, PacketContent, Sink,
-    bitmap_length,
+    UpdateUnavailablePacketContent, bitmap_length,
 };
 use crate::crypto::Signer;
 use crate::status::Status;
 
+/// The section of the update unavailable packet.
+const SECTION_UNAVAILABLE: &core::ffi::CStr = c"format 9.8";
 /// The section of the group state certificate.
 const SECTION_CERTIFICATE: &core::ffi::CStr = c"format 6.7";
 /// The section of the certificate packet.
@@ -131,8 +133,11 @@ impl Core<'_> {
             _ => return Err(refuse(Status::WrongState, here!())),
         }
         let held = self.group.ok_or_else(|| refuse(Status::NotHost, here!()))?;
-        if !held.is_host() {
+        if !self.is_group_host() {
             return Err(refuse(Status::NotHost, here!()));
+        }
+        if self.is_closed() {
+            return Err(refuse(Status::GroupClosed, here!()));
         }
         // A host that does not hold the whole group state issues no certificate (format 6.7).
         let hosted = self.hosted.ok_or_else(|| refuse(Status::Capacity, here!()))?;
@@ -261,7 +266,7 @@ impl Core<'_> {
     fn write_draft_record(&mut self, host_number: u32) -> Result<usize, Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_CERTIFICATE, location);
         let held = self.group.ok_or_else(|| internal(here!()))?;
-        let group = held_group(self.areas.group, self.group_records.group, &self.config)?;
+        let group = state_group(self.areas.group_state, self.group_records.group_state, &self.config)?;
         let certificate = draft_fields(held.suite, group, held.group_state_number, held.host, host_number);
         let (suspended, revoked) =
             draft_bitmaps(self.areas.draft_marks, self.areas.hosted_marks, self.hosted, held.line_count)?;
@@ -281,7 +286,7 @@ impl Core<'_> {
     fn write_draft_content(&mut self, host_number: u32) -> Result<usize, Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_CERTIFICATE, location);
         let held = self.group.ok_or_else(|| internal(here!()))?;
-        let group = held_group(self.areas.group, self.group_records.group, &self.config)?;
+        let group = state_group(self.areas.group_state, self.group_records.group_state, &self.config)?;
         let certificate = draft_fields(held.suite, group, held.group_state_number, held.host, host_number);
         let (suspended, revoked) =
             draft_bitmaps(self.areas.draft_marks, self.areas.hosted_marks, self.hosted, held.line_count)?;
@@ -297,6 +302,10 @@ impl Core<'_> {
     /// the library the draft waits for its request (`api.md` 5.4). A record owed is queued once
     /// the table has room.
     pub(super) fn advance_certificate(&mut self) -> Result<(), Failure> {
+        // None is issued after the group closure (format 6.6).
+        if self.is_closed() {
+            return Ok(());
+        }
         if self.hosted.and_then(|hosted| hosted.signed).is_some_and(|signed| signed.stored) {
             self.issue_signed()?;
         }
@@ -335,8 +344,8 @@ impl Core<'_> {
     /// Opens the signature request of the draft, if one waits for it: its number and the length of
     /// its content.
     pub(super) fn next_certificate_request(&mut self) -> Result<Option<(u32, usize)>, Failure> {
-        let Some(draft) = self.hosted.and_then(|hosted| hosted.draft).filter(|draft| draft.signing == Signing::Needed)
-        else {
+        let draft = self.hosted.and_then(|hosted| hosted.draft);
+        let Some(draft) = draft.filter(|draft| draft.signing == Signing::Needed) else {
             return Ok(None);
         };
         let content_length = self.write_draft_content(draft.host_number)?;
@@ -457,6 +466,9 @@ impl Core<'_> {
     /// unless one is drafted already, starts again from the sets in force (format 6.7): with a
     /// first certificate, what waited for it goes too.
     pub(super) fn issued_record_stored(&mut self, host_number: u32, written: bool) {
+        if written {
+            self.former_host.certificate_written();
+        }
         let Some(hosted) = self.hosted.as_mut() else { return };
         let Some(signed) = hosted.signed.as_mut().filter(|signed| signed.host_number == host_number) else {
             return;
@@ -555,6 +567,11 @@ impl Core<'_> {
             return Ok(None);
         };
         let Some(slot) = self.sending_slot(|peer| peer.certificate_owed) else { return Ok(None) };
+        // A session of an epoch from which the host no longer holds the updates learns that instead (format
+        // 9.6, 9.8).
+        if self.peer_epoch(slot).is_some_and(|epoch| !self.can_bring_from(epoch)) {
+            return self.write_update_unavailable(slot);
+        }
         let (suite, crypto) = self.group_crypto()?;
         let address = self.latest_address(slot);
         let peer =
@@ -577,6 +594,23 @@ impl Core<'_> {
             peer.evidence_from = Some(0);
         }
         self.sent_or_renewed(sealed, device, address, SECTION_CERTIFICATE_PACKET)
+    }
+
+    /// Writes an update unavailable packet to the session of slot `slot` into the area of messages
+    /// lent: it answers whatever the host owed it (format 9.8).
+    pub(super) fn write_update_unavailable(&mut self, slot: usize) -> Result<Option<(Destination, usize)>, Failure> {
+        let (suite, crypto) = self.group_crypto()?;
+        let address = self.latest_address(slot);
+        let content = PacketContent::UpdateUnavailable(UpdateUnavailablePacketContent);
+        let (device, sealed) =
+            self.seal_for(slot, |keys, out| super::packets::seal_into(crypto, suite, keys, &content, out))?;
+        if sealed.is_some()
+            && let Some(peer) = self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut())
+        {
+            peer.certificate_owed = false;
+            peer.update_owed = None;
+        }
+        self.sent_or_renewed(sealed, device, address, SECTION_UNAVAILABLE)
     }
 }
 

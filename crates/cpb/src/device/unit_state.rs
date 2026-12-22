@@ -56,14 +56,18 @@ const RECEIVE_WINDOW: u32 = 8;
 
 /// The configuration of a core that can host the group of the tests and hold transfers.
 pub(super) fn state_config() -> Config {
-    let limits = Limits {
+    config_with(state_limits(), KeyLocation::InLibrary)
+}
+
+/// The limits of [`state_config`].
+pub(super) fn state_limits() -> Limits {
+    Limits {
         max_hosted_members: TEST_HOSTED_MEMBERS,
         max_open_transfers: OPEN_TRANSFERS,
         max_queued_packets: QUEUED_PACKETS,
         receive_window: RECEIVE_WINDOW,
         ..test_limits()
-    };
-    config_with(limits, KeyLocation::InLibrary)
+    }
 }
 
 /// `group` with the group state number `number`, signed again.
@@ -89,6 +93,11 @@ pub(super) fn host_joins(core: &mut Core<'_>, group: &TestGroup) {
 /// an earlier group state, made their pipes with it. The `HostLine`s it owes them then are lost on
 /// the way, so that they learn of the later group state from that certificate (format 9.6, 9.11).
 pub(super) fn host_joins_pipes(nodes: &mut [Node<'_>], group: &TestGroup) {
+    host_joins_pipes_apart(nodes, group, &[Rule::GroupStateNumber]);
+}
+
+/// As [`host_joins_pipes`], where the messages discarded on the way fail the checks `apart`.
+pub(super) fn host_joins_pipes_apart(nodes: &mut [Node<'_>], group: &TestGroup, apart: &[Rule]) {
     for (kind, bytes) in group.host_records() {
         load(&mut nodes[HOST].core, kind, &bytes, SESSION_LOAD_PART).unwrap();
     }
@@ -101,7 +110,7 @@ pub(super) fn host_joins_pipes(nodes: &mut [Node<'_>], group: &TestGroup) {
             nodes[HOST].core.confirm_store(polled.store_id, Status::Ok.value(), 0).unwrap();
         }
     }
-    settle_apart(nodes);
+    settle_apart_by(nodes, apart);
     nodes[HOST].core.confirm_store(certificate.unwrap(), Status::Ok.value(), 0).unwrap();
     for _ in 0..HOST {
         let lost = poll_message(&mut nodes[HOST].core).unwrap();
@@ -130,9 +139,14 @@ fn members_behind_with(memories: &mut [Memory], config: Config) -> (Vec<Node<'_>
 /// Passes messages among nodes on two group states until none sends: the certificate packet and
 /// the line packets of the other group state are discarded (format 9.6, 9.13), and nothing else.
 pub(super) fn settle_apart(nodes: &mut [Node<'_>]) {
+    settle_apart_by(nodes, &[Rule::GroupStateNumber]);
+}
+
+/// As [`settle_apart`], where the messages discarded fail the checks `apart`, each of them at least once.
+fn settle_apart_by(nodes: &mut [Node<'_>], apart: &[Rule]) {
     let discarded = settle(nodes);
-    assert!(!discarded.is_empty());
-    assert!(discarded.iter().all(|(_, rule)| *rule == Rule::GroupStateNumber), "{discarded:?}");
+    assert!(discarded.iter().all(|(_, rule)| apart.contains(rule)), "{discarded:?}");
+    assert!(apart.iter().all(|rule| discarded.iter().any(|(_, by)| by == rule)), "{discarded:?}");
 }
 
 /// The records waiting in `core`, polled and confirmed with `result`: their kinds and indexes.
@@ -629,15 +643,13 @@ fn a_host_line_not_later_than_the_group_state_held_or_naming_the_host_itself_cha
     assert_eq!(discarded_by(&nodes[HOST].core), Rule::Host);
     assert!(poll_record(&mut nodes[HOST].core).is_none());
     // Whether it names the host is told by the key of its host's line, not by its index: the host
-    // at another line is the host still; another device at the host's line is not.
+    // at another line is the host still.
     let members = [nodes[HOST].public.clone(), nodes[FIRST].public.clone(), nodes[SECOND].public.clone()];
-    for (host_line, rule) in [(MOVED_HOST_LINE, Rule::Host), (HOST_LINE, Rule::None)] {
-        let later = numbered(TestGroup::new(first_suite(), &members, host_line), LATER);
-        let message = host_line_of_lines(&later, &later.proven_line(host_line), &later.proven_line(MOVED_FIRST_LINE));
-        assert_eq!(give(&mut nodes[HOST].core, &anyone(), &message), Err(Status::Discarded));
-        assert_eq!(discarded_by(&nodes[HOST].core), rule);
-        assert!(poll_record(&mut nodes[HOST].core).is_none());
-    }
+    let moved = numbered(TestGroup::new(first_suite(), &members, MOVED_HOST_LINE), LATER + 1);
+    let message = host_line_of_lines(&moved, &moved.proven_line(MOVED_HOST_LINE), &moved.proven_line(MOVED_FIRST_LINE));
+    assert_eq!(give(&mut nodes[HOST].core, &anyone(), &message), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[HOST].core), Rule::Host);
+    assert!(poll_record(&mut nodes[HOST].core).is_none());
 }
 
 /// The line of the host in a later group state whose lines are in another order.

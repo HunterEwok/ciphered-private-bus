@@ -528,9 +528,26 @@
   },
   {
    "section": "4.9",
+   "operation": "Decap",
+   "description": "x of the point is p more than x of a point on the curve",
+   "private_key": "3ea49e32cee77b13b28b6d29795ab4bac6f937715363a0badd47c7b6b6ae8a7c",
+   "public_key": "04e418170252436587c168e46cc9d5fb0e407ab90a86979d630bf184ae350d938fb168e94ead9eb57804f6dc71a7b2e42bdb145bcb7b5af22a30fca2108f0f770f",
+   "encapsulation": "04fffffffeffffffffffffffffffffffffffffffff00000000fffffffffffffffffd4511e81736a60f07e88a83d6cf5a167fae6d1a9c9330e76e232e00f5cdc154",
+   "shared_secret": null,
+   "result": "invalid"
+  },
+  {
+   "section": "4.9",
    "operation": "Encap",
    "description": "a point not on the curve",
    "public_key": "04e418170252436587c168e46cc9d5fb0e407ab90a86979d630bf184ae350d938fb168e94ead9eb57804f6dc71a7b2e42bdb145bcb7b5af22a30fca2108f0f770e",
+   "result": "invalid"
+  },
+  {
+   "section": "4.9",
+   "operation": "Encap",
+   "description": "x of the point is p more than x of a point on the curve",
+   "public_key": "04fffffffeffffffffffffffffffffffffffffffff00000000fffffffffffffffffd4511e81736a60f07e88a83d6cf5a167fae6d1a9c9330e76e232e00f5cdc154",
    "result": "invalid"
   }
  ],

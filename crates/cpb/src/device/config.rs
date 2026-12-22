@@ -23,6 +23,7 @@ use super::events::EventSlot;
 use super::failure::{Failure, SECTION_LIMITS, SECTION_MEMORY, SECTION_SUITES, here};
 use super::group;
 use super::host;
+use super::kept;
 use super::log::LogRecord;
 use super::messages;
 use super::names::KeyLocation;
@@ -178,17 +179,22 @@ impl Config {
             .checked_add(copied::OWN_EVIDENCE_SLOTS)
             .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))?;
         let areas = ByteAreas {
-            record_in: largest(records::largest_record),
+            record_in: largest(records::largest_record).max(largest_hosted(kept::longest_update_record)),
             record_out: largest_hosted(record_out_length),
             device_candidate: largest(device_candidate_length),
             device_private: largest(device_private_length),
             device_public: largest(|suite| suite.lengths().device_key),
-            group: largest(group::group_record_length),
+            group: generations(largest(group::group_record_length)),
             group_state: generations(largest(group::longest_group_state_record)),
             own_line: generations(largest(group::longest_own_line_record)),
             host_line: generations(largest(group::longest_host_line_record)),
             certificate_number: largest(group::certificate_number_record_length),
+            group_closure: largest(super::ending::longest_group_closure_record),
             full_group_state: largest_hosted(host::longest_full_group_state_record),
+            kept_updates: kept::kept_updates_length(&self.limits, largest_hosted(kept::longest_update_record))
+                .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))?,
+            hosted_groups: kept::hosted_groups_length(&self.limits, largest_hosted(kept::hosted_group_record_length))
+                .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))?,
             hosted_keys: largest_hosted(host::hosted_keys_length),
             issued_certificate: largest_hosted(host::issued_certificate_record_length),
             signed_certificate: largest_hosted(host::issued_certificate_record_length),
@@ -201,7 +207,16 @@ impl Config {
             signature_content: largest(session::longest_signature_content)
                 .max(largest_hosted(host::longest_certificate_signature_content)),
             message_out: largest(messages::longest_message_sent)
-                .max(largest_hosted(messages::longest_host_message_sent)),
+                .max(largest_hosted(messages::longest_host_message_sent))
+                .max(largest_hosted(super::closure::longest_closing_message)),
+            message_part: self
+                .suites()
+                .map(|suite| {
+                    let longest = messages::longest_host_message_sent(suite, hosted);
+                    kept::message_part_length(suite, &self.limits, hosted, longest)
+                })
+                .max()
+                .unwrap_or(0),
             message_in: largest(messages::longest_message_taken),
             answer_signature: largest(|suite| suite.lengths().device_signature),
             kept_signatures: largest_hosted(host::kept_signature_length)
@@ -248,6 +263,7 @@ fn record_out_length(suite: CipherSuite, hosted: u16) -> usize {
     records::largest_record(suite)
         .max(host::issued_certificate_record_length(suite, hosted))
         .max(copied::reference_record_length(suite))
+        .max(kept::longest_update_record(suite, hosted))
 }
 
 /// Bytes of the candidate from which the core makes a device key of `suite`; 0 for a suite this
@@ -295,9 +311,17 @@ pub struct ByteAreas {
     pub host_line: usize,
     /// The record of the host number and the hash of the last group state certificate.
     pub certificate_number: usize,
+    /// The record of the group closure, once the device takes it.
+    pub group_closure: usize,
     /// Host: the record of the full group state it hosts, every line and name of it; none for a
     /// device that never hosts.
     pub full_group_state: usize,
+    /// Host: the owner key updates it keeps, `kept_owner_key_updates` + 1 times the longest
+    /// [`kept::longest_update_record`] and its length.
+    pub kept_updates: usize,
+    /// Host: the Groups of the earlier epochs it serves, `max_hosted_epochs` times the longest
+    /// [`kept::hosted_group_record_length`] and its length.
+    pub hosted_groups: usize,
     /// Host: the key reference of each line it hosts and the lines in the order of their keys.
     pub hosted_keys: usize,
     /// Host: the record of the last group state certificate it issued, signed and stored.
@@ -320,6 +344,9 @@ pub struct ByteAreas {
     pub signature_content: usize,
     /// The message the core lends in parts.
     pub message_out: usize,
+    /// Host: a part of a message with owner key updates, put together as it is lent, at most
+    /// [`kept::message_part_length`].
+    pub message_part: usize,
     /// A message the application gives in parts, held whole until its last part.
     pub message_in: usize,
     /// The signature of the addressed session announcement being made.
@@ -370,7 +397,10 @@ impl ByteAreas {
             self.own_line,
             self.host_line,
             self.certificate_number,
+            self.group_closure,
             self.full_group_state,
+            self.kept_updates,
+            self.hosted_groups,
             self.hosted_keys,
             self.issued_certificate,
             self.signed_certificate,
@@ -382,6 +412,7 @@ impl ByteAreas {
             self.session_signature,
             self.signature_content,
             self.message_out,
+            self.message_part,
             self.message_in,
             self.answer_signature,
             self.kept_signatures,

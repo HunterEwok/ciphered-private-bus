@@ -22,8 +22,8 @@ use super::unit_group_support::{Bytes, TEST_GROUP_STATE_NUMBER, TestGroup};
 use super::unit_pipes_support::RANDOMNESS_BYTE;
 use super::unit_support::first_suite;
 use crate::codec::{
-    CertificatePacketContent, Element, Group, GroupStateCertificate, LineSet, OWN_MINOR_VERSION, PacketContent, Reader,
-    encode_line_set,
+    CertificatePacketContent, Element, Group, GroupStateCertificate, LineSet, OWN_MINOR_VERSION, PACKET_HEADER_LENGTH,
+    PacketContent, Reader, encode_line_set,
 };
 use crate::crypto::{Signer, suite_crypto};
 use crate::signed::sign_signed;
@@ -122,8 +122,10 @@ pub(super) fn sealed_by(sender: &mut Core<'_>, to: &KeyReference, content: &Pack
     let crypto = suite_crypto(suite).unwrap();
     let slot = sender.peer_slot(to.as_bytes()).unwrap();
     let keys = sender.peer_table[slot].peer.as_mut().unwrap().pipe.keys.as_mut().unwrap();
-    // As long as any message a core takes, of any suite built.
-    let mut out = vec![0; sender.areas.message_in.len()];
+    // As long as the packet, which may be longer than the areas of the core.
+    let mut encoded = Bytes::default();
+    content.encode(suite, &mut encoded).unwrap();
+    let mut out = [&[0; PACKET_HEADER_LENGTH][..], &encoded.0, &vec![0; suite.lengths().aead_tag]].concat();
     let length = seal_into(crypto, suite, keys, content, &mut out).unwrap().unwrap();
     out.truncate(length);
     out

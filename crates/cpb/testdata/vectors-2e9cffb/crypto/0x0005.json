@@ -569,6 +569,16 @@
   },
   {
    "section": "4.9",
+   "operation": "Decap",
+   "description": "x of the point is p more than x of a point on the curve",
+   "private_key": "1bc7a8fc6c8b004d314d1e652b748e93354cfb5344c388d06cadb8f6eae3bc30",
+   "public_key": "cd94cc6532f38d53cb42c18eaee0595548a2056a17e163982a12bb074e41e08badbb996ec80ebe12a325ce364f85c48d0b063fc2253a133e15292a63df883038",
+   "encapsulation": "9dfdffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff62510d2db962d2e85b02375ebb59388860869bbb1a74706e89c5620cc03242c5",
+   "shared_secret": null,
+   "result": "invalid"
+  },
+  {
+   "section": "4.9",
    "operation": "Encap",
    "description": "a point not on the curve",
    "public_key": "cd94cc6532f38d53cb42c18eaee0595548a2056a17e163982a12bb074e41e08badbb996ec80ebe12a325ce364f85c48d0b063fc2253a133e15292a63df883039",
@@ -579,6 +589,13 @@
    "operation": "Encap",
    "description": "a point of small order: the shared point is the point at infinity",
    "public_key": "aa4aa1e7dc7530a67ec42a195cfe448758d978d4444b978e15ff95f573fe00010000000000000000000000000000000000000000000000000000000000000000",
+   "result": "invalid"
+  },
+  {
+   "section": "4.9",
+   "operation": "Encap",
+   "description": "x of the point is p more than x of a point on the curve",
+   "public_key": "9dfdffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff62510d2db962d2e85b02375ebb59388860869bbb1a74706e89c5620cc03242c5",
    "result": "invalid"
   }
  ],
@@ -907,6 +924,14 @@
     "result": "invalid"
    },
    {
+    "description": "x of u_1 is p more than x of a point on the curve: the new device refuses it (Step 10)",
+    "refused_by": "new device",
+    "case": {
+     "u_1": "9dfdffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff62510d2db962d2e85b02375ebb59388860869bbb1a74706e89c5620cc03242c5"
+    },
+    "result": "invalid"
+   },
+   {
     "description": "u_1 + Q_PW has small order: the new device takes z_B = 1 and refuses at Step 24",
     "refused_by": "new device",
     "case": {
@@ -920,6 +945,14 @@
     "refused_by": "host",
     "case": {
      "u_2": "8532dda6ac010e4fa90b12a52ebe96a7a4dcbe6686c782cf452af863dedf56b77ee30618bd0444c8f3e69db69e79bd63d564ba9a9faad166028ff4af3bf4a169"
+    },
+    "result": "invalid"
+   },
+   {
+    "description": "x of u_2 is p more than x of a point on the curve: the host refuses it (Step 15)",
+    "refused_by": "host",
+    "case": {
+     "u_2": "9dfdffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff62510d2db962d2e85b02375ebb59388860869bbb1a74706e89c5620cc03242c5"
     },
     "result": "invalid"
    },

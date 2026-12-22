@@ -13,8 +13,14 @@ use crate::codec::MAX_PAYLOAD_LENGTH;
 pub const EVENT_KIND_SESSION_STARTED: u32 = 0;
 /// `CPB_EVENT_STOPPED`, the value of `cpb_event_kind` of [`Event::Stopped`].
 pub const EVENT_KIND_STOPPED: u32 = 11;
+/// `CPB_EVENT_HOST_LOST`.
+pub const EVENT_KIND_HOST_LOST: u32 = 21;
+/// `CPB_EVENT_GROUP_CLOSED`.
+pub const EVENT_KIND_GROUP_CLOSED: u32 = 22;
 /// `CPB_EVENT_PEER_SESSION_STARTED`.
 pub const EVENT_KIND_PEER_SESSION_STARTED: u32 = 4;
+/// `CPB_EVENT_EPOCH_CHANGED`.
+pub const EVENT_KIND_EPOCH_CHANGED: u32 = 3;
 /// `CPB_EVENT_READY`.
 pub const EVENT_KIND_READY: u32 = 1;
 /// `CPB_EVENT_GROUP_STATE_ACCEPTED`.
@@ -122,6 +128,21 @@ pub enum Event {
         /// The group's display name in that group state; empty if the core holds none.
         group_name: PayloadPlace,
     },
+    /// `CPB_EVENT_EPOCH_CHANGED`: the core moved to the next epoch by an owner key update taken on its
+    /// own and keeps the group state of the epoch before (format 6.5), with its display names
+    /// ([`super::Core::event_bytes`]).
+    EpochChanged {
+        /// The epoch it holds now.
+        epoch: u16,
+        /// The number of the group state it keeps.
+        group_state_number: u32,
+        /// What the core is in it.
+        role: super::names::Role,
+        /// Its own display name in that group state; empty if the core holds none.
+        own_name: PayloadPlace,
+        /// The group's display name in that group state; empty if the core holds none.
+        group_name: PayloadPlace,
+    },
     /// `CPB_EVENT_PEER_DISPLAY_NAME`: the display name of `device` came in its line packet and
     /// matches the hash in its line (format 9.13).
     PeerDisplayName {
@@ -197,6 +218,12 @@ pub enum Event {
         /// Why.
         reason: EndReason,
     },
+    /// `CPB_EVENT_HOST_LOST`: the core took a group state that names another host and is the host no
+    /// longer (format 7.4, 11).
+    HostLost,
+    /// `CPB_EVENT_GROUP_CLOSED`: the host took the group closure and goes on only for the group
+    /// members behind (format 6.6).
+    GroupClosed,
     /// `CPB_EVENT_STOPPED`: the core takes no step in its group from now on (`api.md` 3.3).
     Stopped {
         /// Why.
@@ -213,6 +240,7 @@ impl Event {
             Self::PeerSessionStarted { .. } => EVENT_KIND_PEER_SESSION_STARTED,
             Self::Ready => EVENT_KIND_READY,
             Self::GroupStateAccepted { .. } => EVENT_KIND_GROUP_STATE_ACCEPTED,
+            Self::EpochChanged { .. } => EVENT_KIND_EPOCH_CHANGED,
             Self::PeerDisplayName { .. } => EVENT_KIND_PEER_DISPLAY_NAME,
             Self::SuspensionChanged { .. } => EVENT_KIND_SUSPENSION_CHANGED,
             Self::KeyRevocationChanged { .. } => EVENT_KIND_KEY_REVOCATION_CHANGED,
@@ -222,6 +250,8 @@ impl Event {
             Self::PacketAccepted { .. } => EVENT_KIND_PACKET_ACCEPTED,
             Self::TransferWritable { .. } => EVENT_KIND_TRANSFER_WRITABLE,
             Self::TransferEnded { .. } => EVENT_KIND_TRANSFER_ENDED,
+            Self::HostLost => EVENT_KIND_HOST_LOST,
+            Self::GroupClosed => EVENT_KIND_GROUP_CLOSED,
             Self::Stopped { .. } => EVENT_KIND_STOPPED,
         }
     }

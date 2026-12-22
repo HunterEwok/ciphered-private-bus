@@ -578,9 +578,26 @@
   },
   {
    "section": "4.9",
+   "operation": "Decap",
+   "description": "x of the point is p more than x of a point on the curve",
+   "private_key": "73bd0fd768ef753d9d65b35821b0bd2c543c43540a950a03db8150fc0b1917ea",
+   "public_key": "0457ab4892aabf35aecbcc057172bd760990b73c23e9736c46326540f6a5b2df3a237c34ae316e64327e0b5cacf44b35b58a06cee79e8722aae899a893c5d75706",
+   "encapsulation": "04ffffffff00000001000000000000000000000000ffffffffffffffffffffffff66485c780e2f83d72433bd5d84a06bb6541c2af31dae871728bf856a174f93f4",
+   "shared_secret": null,
+   "result": "invalid"
+  },
+  {
+   "section": "4.9",
    "operation": "Encap",
    "description": "a point not on the curve",
    "public_key": "0457ab4892aabf35aecbcc057172bd760990b73c23e9736c46326540f6a5b2df3a237c34ae316e64327e0b5cacf44b35b58a06cee79e8722aae899a893c5d75707",
+   "result": "invalid"
+  },
+  {
+   "section": "4.9",
+   "operation": "Encap",
+   "description": "x of the point is p more than x of a point on the curve",
+   "public_key": "04ffffffff00000001000000000000000000000000ffffffffffffffffffffffff66485c780e2f83d72433bd5d84a06bb6541c2af31dae871728bf856a174f93f4",
    "result": "invalid"
   }
  ],
@@ -903,6 +920,38 @@
     "refused_by": "new device",
     "case": {
      "share_p": "04c04c8c05d4a3f5cbbdb98df083e3cb3971d394139462096619632eff61fdc8c4bf3fb2d890051d04cea54a851831001fd7a9442919590bfebd9e10f1f2b4b6d5"
+    },
+    "result": "invalid"
+   },
+   {
+    "description": "x of shareP is p more than x of a point on the curve: the new device refuses it",
+    "refused_by": "new device",
+    "case": {
+     "share_p": "04ffffffff00000001000000000000000000000000ffffffffffffffffffffffff66485c780e2f83d72433bd5d84a06bb6541c2af31dae871728bf856a174f93f4"
+    },
+    "result": "invalid"
+   },
+   {
+    "description": "x of shareV is p more than x of a point on the curve: the host refuses it",
+    "refused_by": "host",
+    "case": {
+     "share_v": "04ffffffff00000001000000000000000000000000ffffffffffffffffffffffff66485c780e2f83d72433bd5d84a06bb6541c2af31dae871728bf856a174f93f4"
+    },
+    "result": "invalid"
+   },
+   {
+    "description": "shareP is w0 * M, so Z is the point at infinity: the new device refuses it",
+    "refused_by": "new device",
+    "case": {
+     "share_p": "0488e07983d2be9372372c696e57dc3581945c70e0b9db59356a7d91e6414c129380d09d15df364309c2ef352aab8b2eee33c0442df703a3a112316674a937fb99"
+    },
+    "result": "invalid"
+   },
+   {
+    "description": "shareV is w0 * N, so Z and V are the point at infinity: the host refuses it",
+    "refused_by": "host",
+    "case": {
+     "share_v": "04c429abb043f8ce1346aa375540faadcd3a9a60db5d2042a771aa4c88320e746682764671b28792597b87fd8b7846bcbcbde16935efe1fb0ffa112666046d9a3e"
     },
     "result": "invalid"
    },

@@ -69,9 +69,13 @@ python3 models/bus-ivy/bus_ivy_reachability.py
 This script shows that what the properties speak about does happen: it asks the tool for runs from
 the creation of the group on, among them a transfer between two group members, a new host on a new
 device, on a bootstrapped device and on a group member, a former host that learns of the change, a
-group member that passes through the epochs it missed, a copied key that the host revokes, a
+group member that passes through the epochs it missed, one that waits for owner key updates the host
+no longer keeps, a copied key that the host revokes, a
 suspension that is lifted, the group closure, and what the thief of an owner key can do. Every
 step of the model is in at least one run.
+
+The last two scripts check several variants at a time, half as many as there are processors;
+`--jobs` sets another number.
 
 ## What it does not have yet
 

@@ -177,6 +177,11 @@ relation ready(D:device)                    # holds a certificate of its state i
 relation peer_session(D:device, N:session)  # the session D holds of another device
 relation pipe(D:device, N:session, G:group) # D holds the keys of its pipe with N, over G
 
+# D was told that the host lacks the owner key updates it needs, and waits for them (Format 9.8). No
+# step depends on it: such a device acts as any group member. It stays over start_session, which is
+# also a restart; there the device forgets it and learns it again from the host.
+relation waits_for_updates(D:device)
+
 relation transfer_number_used(D:device, T:transfer_number)
 relation transfer_opened(D:device, N:session, T:transfer_number, L:packet_number)
 relation packet_sent(D:device, N:session, T:transfer_number, P:packet_number)
@@ -227,6 +232,8 @@ relation was_stopped(D:device)
 relation took_closure(D:device, G:group)
 relation begun_by_device(M:session)
 relation ended_unexposed(M:session)         # ended while the attacker did not know its keys
+relation made_update_unavailable(M:session, N:session, G:group)
+relation took_update_unavailable(M:session, N:session, G:group)
 relation made_setup(M:session, N:session, G:group, I:group_state_number,
                     T:transfer_number, L:packet_number)
 relation made_data(M:session, N:session, G:group, I:group_state_number,
@@ -340,6 +347,7 @@ after init {
     ready(D) := false;
     peer_session(D, N) := false;
     pipe(D, N, G) := false;
+    waits_for_updates(D) := false;
     transfer_number_used(D, T) := false;
     transfer_opened(D, N, T, L) := false;
     packet_sent(D, N, T, P) := false;
@@ -378,6 +386,8 @@ after init {
     took_closure(D, G) := false;
     begun_by_device(M) := false;
     ended_unexposed(M) := false;
+    made_update_unavailable(M, N, G) := false;
+    took_update_unavailable(M, N, G) := false;
     made_setup(M, N, G, I, T, L) := false;
     made_data(M, N, G, I, T, P, F) := false;
     accepted_setup(M, N, S, T, L) := false;
@@ -434,18 +444,20 @@ action drop_approved(d:device) = {
     copy_is_behind(d) := false
 }
 
-# The device stops: it takes no further step in the group (Format 6.6, 7.6, 9.8).
+# The device stops: it takes no further step in the group (Format 6.6, 7.3, 7.6).
 action stop(d:device) = {
     call end_session(d);
     call drop_approved(d);
     role(d) := stopped;
     ready(d) := false;
+    waits_for_updates(d) := false;
     was_stopped(d) := true
 }
 
 # The device holds a Group.
 action hold_group(d:device, g:group) = {
     held_group(d, G) := G = g;
+    waits_for_updates(d) := false;
     was_held_group(d, g) := true
 }
 
@@ -453,6 +465,7 @@ action hold_group(d:device, g:group) = {
 action hold_state(d:device, s:group_state) = {
     held_state(d, S) := S = s;
     was_held_state(d, s) := true;
+    waits_for_updates(d) := false;
     stored_certificate(d, C) := false;
     holds_certificate(d) := false;
     ready(d) := false;
@@ -926,9 +939,11 @@ action take_evidence(d:device, s:group_state, x:device, n1:session, g1:group, n2
     pipe(d, N, G) := pipe(d, N, G) & session_device(N) ~= x
 }
 
-# A former host has given the evidence to the new host and keeps the reference (Format 7.3, 11.6).
-action pass_evidence(d:device, x:device) = {
+# A group member that still holds evidence, as a former host does, gives it to the host of its group
+# state once it has taken an announcement of that host, and keeps the reference (Format 7.3, 11.6).
+action pass_evidence(d:device, x:device, s:group_state, n:session) = {
     require role(d) = group_member & keeps_evidence(d, x);
+    require held_state(d, s) & peer_session(d, n) & session_device(n) = state_host(s);
     keeps_as_copied(d, x) := true;
     keeps_evidence(d, x) := false
 }
@@ -1072,16 +1087,20 @@ action drop_owner_key_updates(d:device, e:epoch) = {
 action send_update_unavailable(d:device, m:session, n:session, g:group) = {
     require current_session(d, m) & pipe(d, n, g);
     require serves_group(d, g) & ~brings_from(d, g);
-    update_unavailable_packet(m, n, g) := true
+    update_unavailable_packet(m, n, g) := true;
+    made_update_unavailable(m, n, g) := true
 }
 
-# A group member takes it from the host of its group state, over its own Group, and stops
-# (Format 9.8).
+# A group member takes it from the host of its group state, over its own Group. It waits for the
+# missing owner key updates, which it takes from anyone, and the packet changes nothing else: its
+# session, its certificate and its transfers stay. It waits until a later epoch or a later group
+# state (Format 9.8; Goals, goal 10).
 action take_update_unavailable(d:device, m:session, s:group_state, n:session, g:group) = {
     require role(d) = group_member & current_session(d, m) & held_state(d, s) & held_group(d, g);
     require pipe(d, n, g) & update_unavailable_packet(n, m, g);
     require session_device(n) = state_host(s);
-    call stop(d)
+    waits_for_updates(d) := true;
+    took_update_unavailable(m, n, g) := true
 }
 
 # The group closure of the epoch the device holds: the host goes on only to bring group members
@@ -1295,6 +1314,12 @@ invariant [accepted_setup_is_made_by_the_sender]
     accepted_setup(M, N, S, T, L) & ~attacker_knows_session(M) & ~attacker_knows_session(N)
     -> made_setup(N, M, state_group(S), state_number(S), T, L)
 
+# axiom 6: an update unavailable packet is one that the sender made. The sender is the host of the
+# group state that the receiver holds (Format 9.8).
+invariant [taken_update_unavailable_is_made_by_the_sender]
+    took_update_unavailable(M, N, G) & ~attacker_knows_session(M) & ~attacker_knows_session(N)
+    -> made_update_unavailable(N, M, G)
+
 ################################################################################
 # Properties: goal 2, Group Integrity
 ################################################################################
@@ -1492,6 +1517,12 @@ invariant [state_is_saved_before_it_spreads]
 invariant [update_is_saved_before_it_spreads]
     update_signed(G, H) & ~attacker_knows_owner_key(group_next_owner_key(G))
     -> update_saved(H) | update_obtained(H)
+
+# goal 10: a device that waits for owner key updates is a group member. "the group member reports
+# this to the application and waits for the missing records": the host cannot stop it by saying that
+# it lacks them.
+invariant [waiting_device_is_a_group_member]
+    waits_for_updates(D) -> role(D) = group_member
 
 # goal 10: only the group owner closes the group. "The group owner can close the group"; nobody else
 # can without the next owner key.
@@ -1795,6 +1826,11 @@ invariant [pipe_is_with_the_peer] pipe(D, N, G) -> peer_session(D, N)
 invariant [peer_is_another_device] peer_session(D, N) -> session_device(N) ~= D
 
 # Packets.
+
+# helps taken_update_unavailable_is_made_by_the_sender
+invariant [update_unavailable_is_made_by_sender_or_thief]
+    update_unavailable_packet(M, N, G) & ~attacker_knows_session(M) & ~attacker_knows_session(N)
+    -> made_update_unavailable(M, N, G)
 
 # helps accepted_setup_is_made_by_the_sender
 invariant [setup_is_made_by_sender_or_thief]

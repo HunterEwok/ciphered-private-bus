@@ -11,10 +11,13 @@ condition or a step that has none.
 
 from __future__ import annotations
 
+import os
 import re
+import resource
 import subprocess
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -43,6 +46,7 @@ INITIALIZATION = "Initialization must establish the invariant"
 STEP_LINE = re.compile(r"^\s*\(internal\) (?:ext:)?(\w+)\s*$")
 ASSERTIONS_OF_STEP = re.compile(r"^\s*in action (\w+) when called from ")
 RESULT_LINE = re.compile(r": line (\d+): (\w+).* (PASS|FAIL)\s*$")
+KIB_IN_A_MIB = 1024
 TOOL_ERROR = re.compile(r"error: (?!failed checks)")
 
 
@@ -138,6 +142,27 @@ def run_ivy(variant: str, name: str, folder: Path, step: str | None = None) -> d
     return {(check.step, check.condition): check.result for check in checks}
 
 
+def default_jobs() -> int:
+    """Half of the processors, so that the machine stays free for other work."""
+    return max(1, (os.cpu_count() or 1) // 2)
+
+
+def run_together(jobs: int, run: Callable, items: Iterable) -> Iterator[tuple]:
+    """Runs a check for several items at a time and gives each with its result, in their order."""
+    items = list(items)
+    pool = ThreadPoolExecutor(jobs)
+    try:
+        yield from zip(items, pool.map(run, items), strict=True)
+    finally:
+        # After an interrupt no further check begins.
+        pool.shutdown(cancel_futures=True)
+
+
+def print_memory() -> None:
+    largest = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss // KIB_IN_A_MIB
+    print(f"memory of the largest process of the tool: {largest} MiB")
+
+
 class Report:
     """Prints one line for each result and counts them."""
 
@@ -160,6 +185,7 @@ class Report:
 
     def end(self, counted: str) -> int:
         """Prints the last lines and gives the exit status."""
+        print_memory()
         print(f"{counted}: {self.passed + self.failed}, as they must be: {self.passed}")
         print("SOME FAILED" if self.failed else "ALL PASS")
         return 1 if self.failed else 0

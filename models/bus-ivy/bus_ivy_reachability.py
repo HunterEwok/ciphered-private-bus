@@ -13,7 +13,7 @@ Prints one PASS or FAIL line for each run, PASS meaning that the run is possible
 ALL PASS or SOME FAILED. For a run that is not possible it says which step stops it and which
 guards of that step do.
 
-Run: python3 models/bus-ivy/bus_ivy_reachability.py [--model FILE] [--keep DIRECTORY]
+Run: python3 models/bus-ivy/bus_ivy_reachability.py [--jobs N] [--model FILE] [--keep DIRECTORY]
 It needs ivy_check of the package ms-ivy on the PATH.
 """
 
@@ -37,8 +37,10 @@ from bus_ivy_model import (
     START,
     ModelError,
     Report,
+    default_jobs,
     part_of,
     run_ivy,
+    run_together,
     time_part,
 )
 
@@ -126,6 +128,18 @@ LAMP_TAKES_COPY = """
     take_copy_as_member(lamp, first_group, first_group, second_state, first_group, first_group,
                         lamp_session)
 """
+
+# The host has moved to the second epoch and no longer keeps the update that leads there.
+LAMP_WAITS = (
+    ADMIT_LAMP
+    + update_key_on_the_host("hub", "first_group", "second_group", "next_hub_session")
+    + "drop_owner_key_updates(hub, oldest_kept_epoch)"
+    + link("next_hub", "lamp", "second_state").replace("(next_hub,", "(hub,")
+    + """
+        send_update_unavailable(hub, next_hub_session, lamp_session, first_group)
+        take_update_unavailable(lamp, lamp_session, second_state, next_hub_session, first_group)
+    """
+)
 
 # The attacker has the keys of the hub and a pipe with the lamp under them.
 CAPTURE_HUB = """
@@ -272,6 +286,18 @@ RUNS = (
         then="role(hub) = group_member & held_state(hub, forged_state) & ~approved_state(hub, third_state)",
     ),
     Run(
+        name="thief_removes_the_host",
+        address="Residual risk: a stolen key of the epoch removes a host that has no state of it yet",
+        steps=ADMIT_LAMP
+        + update_key_on_the_host("hub", "first_group", "second_group", "next_hub_session")
+        + """
+            attacker_steals_owner_key(second_group)
+            attacker_approves_state(forged_state)
+            take_removal(hub, second_group, forged_state)
+        """,
+        then="was_stopped(hub) & ~owner_approved_state(forged_state)",
+    ),
+    Run(
         name="compromised_host_gives_an_unsaved_update_away",
         address="Assumption 5: only a compromise spreads an update before its copy is saved",
         steps=ADMIT_LAMP
@@ -296,7 +322,9 @@ RUNS = (
         + become_host("lamp", "third_state", "next_lamp_session")
         + """
             take_owner_key_update(hub, first_group, second_group, next_hub_session)
-            pass_evidence(hub, switch)
+            take_state_as_member(hub, second_group, third_state, next_hub_session)
+            take_session(hub, third_state, next_lamp_session, second_group)
+            pass_evidence(hub, switch, third_state, next_lamp_session)
             take_evidence(lamp, third_state, switch, switch_session, first_group,
                           copied_session, first_group)
             issue_certificate(lamp, third_state, revoking_certificate)
@@ -393,28 +421,37 @@ RUNS = (
         then="certificate_revokes(revoking_certificate, lamp) & was_stopped(lamp)",
     ),
     Run(
-        name="lagging_member_cannot_be_brought_on",
-        address="goal 10: the host no longer keeps the updates that a group member needs",
-        steps=ADMIT_LAMP
-        + update_key_on_the_host("hub", "first_group", "second_group", "next_hub_session")
-        + "drop_owner_key_updates(hub, oldest_kept_epoch)"
-        + link("next_hub", "lamp", "second_state").replace("(next_hub,", "(hub,")
-        + """
-            send_update_unavailable(hub, next_hub_session, lamp_session, first_group)
-            take_update_unavailable(lamp, lamp_session, second_state, next_hub_session, first_group)
-        """,
-        then="was_stopped(lamp) & role(hub) = host",
+        name="lagging_member_waits_for_updates",
+        address="goal 10: a group member waits for the updates that the host no longer keeps",
+        steps=LAMP_WAITS,
+        then="waits_for_updates(lamp) & role(lamp) = group_member"
+        " & current_session(lamp, lamp_session) & role(hub) = host",
     ),
     Run(
-        name="compromised_host_stops_a_member",
-        address="goal 8: a compromised host can tell a group member that it cannot be brought on",
+        name="waiting_member_takes_the_updates_from_another",
+        address="goal 10: the missing update from anyone brings a waiting group member on",
+        steps=LAMP_WAITS
+        + approve_state("hub", "second_group", "third_state", "next_hub_session")
+        + """
+            take_owner_key_update(lamp, first_group, second_group, next_lamp_session)
+            take_state_as_member(lamp, second_group, third_state, next_lamp_session)
+        """,
+        then="held_state(lamp, third_state) & held_group(lamp, second_group)"
+        " & role(lamp) = group_member & ~waits_for_updates(lamp)"
+        " & took_update_unavailable(lamp_session, next_hub_session, first_group)",
+    ),
+    Run(
+        name="compromised_host_makes_a_member_wait",
+        address="goal 10: a compromised host that says it lacks the updates only delays a group member",
         steps=ADMIT_LAMP
         + CAPTURE_HUB
         + """
             attacker_seals_update_unavailable(hub_session, lamp_session, first_group)
             take_update_unavailable(lamp, lamp_session, second_state, hub_session, first_group)
         """,
-        then="was_stopped(lamp)",
+        then="waits_for_updates(lamp) & role(lamp) = group_member"
+        " & current_session(lamp, lamp_session)"
+        " & ~made_update_unavailable(hub_session, lamp_session, first_group)",
     ),
     Run(
         name="compromised_host_sends_as_the_host",
@@ -602,15 +639,17 @@ def check_table_of_runs(model: str) -> None:
         raise ModelError(f"no place in the goals: {', '.join(without)}")
 
 
-def check_runs(model: str, folder: Path, report: Report) -> None:
+def check_runs(model: str, jobs: int, folder: Path, report: Report) -> None:
     check_table_of_runs(model)
-    for run in RUNS:
+
+    def result_of(run: Run) -> tuple[bool, float]:
         begin = time.monotonic()
         possible = is_possible(variant_of(model, run), run.name, folder)
-        length = len(calls_of(run.steps))
-        seconds = time.monotonic() - begin
+        return possible, time.monotonic() - begin
+
+    for run, (possible, seconds) in run_together(jobs, result_of, RUNS):
         report.add(
-            f"run {run.name}, {length} steps, {seconds:.0f} s",
+            f"run {run.name}, {len(calls_of(run.steps))} steps, {seconds:.0f} s",
             run.address,
             "possible" if possible else "impossible",
             "possible",
@@ -622,6 +661,7 @@ def check_runs(model: str, folder: Path, report: Report) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", maxsplit=1)[0])
     parser.add_argument("--model", type=Path, default=MODEL)
+    parser.add_argument("--jobs", type=int, default=default_jobs(), help="runs at a time")
     parser.add_argument("--keep", type=Path, help="keep the variants and the output here")
     arguments = parser.parse_args()
     model = arguments.model.read_text(encoding="utf-8")
@@ -629,7 +669,7 @@ def main() -> int:
     with tempfile.TemporaryDirectory() as temporary:
         folder = arguments.keep or Path(temporary)
         folder.mkdir(parents=True, exist_ok=True)
-        time_part(report, "reachability", partial(check_runs, model, folder, report))
+        time_part(report, "reachability", partial(check_runs, model, arguments.jobs, folder, report))
     return report.end("runs")
 
 

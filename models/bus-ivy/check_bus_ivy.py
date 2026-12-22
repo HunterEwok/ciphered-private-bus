@@ -38,6 +38,7 @@ from bus_ivy_model import (
     Check,
     ModelError,
     addresses_of,
+    print_memory,
     properties_of,
     read_checks,
 )
@@ -171,6 +172,7 @@ def check_model(path: Path, folder: Path | None) -> bool:
     failed = sum(check.result == "FAIL" for check in checks)
     print(f"passed {len(checks) - failed}, failed {failed}, expected {expected}")
     print(f"time of proof: {seconds:.0f} s", flush=True)
+    print_memory()
 
     if folder is not None:
         folder.mkdir(parents=True, exist_ok=True)

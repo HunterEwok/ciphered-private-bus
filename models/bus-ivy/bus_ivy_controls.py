@@ -16,7 +16,10 @@ Every control is a variant of bus.ivy made here by one named change. Prints one 
 for each control with the address of what it is about, PASS meaning that it failed as it must, and
 at the end ALL PASS or SOME FAILED.
 
-Run: python3 models/bus-ivy/bus_ivy_controls.py [--model FILE] [--keep DIRECTORY]
+Several variants are checked at a time, half as many as there are processors unless --jobs says
+otherwise; the lines come in the order of the model all the same.
+
+Run: python3 models/bus-ivy/bus_ivy_controls.py [--jobs N] [--model FILE] [--keep DIRECTORY]
 It needs ivy_check of the package ms-ivy on the PATH.
 """
 
@@ -37,9 +40,11 @@ from bus_ivy_model import (
     ModelError,
     Report,
     addresses_of,
+    default_jobs,
     part_of,
     properties_of,
     run_ivy,
+    run_together,
     time_part,
 )
 
@@ -144,6 +149,14 @@ BREAKAGES = (
         rule="    require setup_packet(n, m, state_group(s), state_number(s), t, l);\n",
         without="",
         step="take_setup",
+    ),
+    Breakage(
+        condition="taken_update_unavailable_is_made_by_the_sender",
+        left_out="the update unavailable packet itself",
+        part="action take_update_unavailable(",
+        rule=" & update_unavailable_packet(n, m, g)",
+        without="",
+        step="take_update_unavailable",
     ),
     Breakage(
         condition="members_are_named_by_the_state",
@@ -394,6 +407,14 @@ BREAKAGES = (
         step="approve_owner_key_update",
     ),
     Breakage(
+        condition="waiting_device_is_a_group_member",
+        left_out="that the device goes on in its session",
+        part="action take_update_unavailable(",
+        rule="    waits_for_updates(d) := true;\n",
+        without="    call stop(d);\n    waits_for_updates(d) := true;\n",
+        step="take_update_unavailable",
+    ),
+    Breakage(
         condition="closure_is_approved_by_the_owner",
         left_out="the signature of the group closure",
         part="action take_closure(",
@@ -591,30 +612,36 @@ def check_start_and_order(model: str, folder: Path, report: Report) -> None:
         report.add(f"start {name}", says, results.get((START, name)), expected)
 
 
-def check_steps(model: str, addresses: dict[str, str], folder: Path, report: Report) -> None:
-    for kind, change in (("end", with_false_at_the_end), ("branches", with_false_in_branches)):
-        variant = model
-        controls = []
-        for step in EXPORTED_STEP.findall(model):
-            variant, names = change(variant, step)
-            controls += [(step, name) for name in names]
-        if controls:
-            results = run_ivy(variant, f"control_steps_{kind}", folder)
-            for step, name in controls:
-                report.add(f"step {name}", addresses[step], results.get((step, name)))
+def check_steps(model: str, addresses: dict[str, str], jobs: int, folder: Path, report: Report) -> None:
+    def results_of(step: str) -> list[tuple[str, str | None]]:
+        results = []
+        for change in (with_false_at_the_end, with_false_in_branches):
+            variant, names = change(model, step)
+            if names:
+                found = run_ivy(variant, names[0], folder, step)
+                results += [(name, found.get((step, name))) for name in names]
+        return results
+
+    for step, results in run_together(jobs, results_of, EXPORTED_STEP.findall(model)):
+        for name, result in results:
+            report.add(f"step {name}", addresses[step], result)
 
 
-def check_breakages(model: str, addresses: dict[str, str], folder: Path, report: Report) -> None:
+def check_breakages(model: str, addresses: dict[str, str], jobs: int, folder: Path, report: Report) -> None:
     broken = {breakage.condition for breakage in BREAKAGES}
     if missed := set(properties_of(model)) ^ broken:
         raise ModelError(f"not one breakage for each property: {', '.join(sorted(missed))}")
-    for breakage in BREAKAGES:
+
+    def result_of(breakage: Breakage) -> str | None:
         name = f"breakage_{breakage.condition}"
         results = run_ivy(break_rule(model, breakage), name, folder, breakage.step)
+        return results.get((breakage.step, breakage.condition))
+
+    for breakage, result in run_together(jobs, result_of, BREAKAGES):
         report.add(
             f"breakage {breakage.condition}",
             addresses[breakage.condition],
-            results.get((breakage.step, breakage.condition)),
+            result,
             when=f"the model leaves out {breakage.left_out}",
         )
 
@@ -622,6 +649,7 @@ def check_breakages(model: str, addresses: dict[str, str], folder: Path, report:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n", maxsplit=1)[0])
     parser.add_argument("--model", type=Path, default=MODEL)
+    parser.add_argument("--jobs", type=int, default=default_jobs(), help="checks at a time")
     parser.add_argument("--keep", type=Path, help="keep the variants and the output here")
     arguments = parser.parse_args()
     model = arguments.model.read_text(encoding="utf-8")
@@ -636,8 +664,8 @@ def main() -> int:
         folder.mkdir(parents=True, exist_ok=True)
         for part, check in (
             ("start and order", partial(check_start_and_order, model, folder, report)),
-            ("steps", partial(check_steps, model, addresses, folder, report)),
-            ("breakages", partial(check_breakages, model, addresses, folder, report)),
+            ("steps", partial(check_steps, model, addresses, arguments.jobs, folder, report)),
+            ("breakages", partial(check_breakages, model, addresses, arguments.jobs, folder, report)),
         ):
             time_part(report, part, check)
     return report.end("controls")

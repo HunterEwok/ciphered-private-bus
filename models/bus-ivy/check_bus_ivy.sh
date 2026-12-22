@@ -50,38 +50,42 @@ start_states=1
 expected=$(((steps + start_states) * invariants + assertions))
 echo "conditions: $invariants, at the start and after each of $steps steps; assertions: $assertions"
 
-# Reads the output of the tool as it comes: "STEP: CONDITION PASS" for each check. An assertion has
-# only its line in the output, so its name is read from the model.
+# Reads the output of the tool line by line, so that a check is shown as soon as it is done, and
+# prints "PASS STEP CONDITION". The tool gives an assertion by its line alone, so its name is read
+# from the model. The line of each condition goes to the file of checks too.
 print_checks() {
-    awk '
-        FNR == NR {
-            if (match($0, /assert \[[a-z_0-9]+\]/)) {
-                name = substr($0, RSTART, RLENGTH)
-                gsub(/assert \[|\]/, "", name)
-                assertion[FNR] = name
-            }
-            next
-        }
-        /Initialization must establish the invariant/ { step = "start"; next }
-        /^ *\(internal\) / { step = $2; next }
-        /^ *in action .* when called from / { step = $3; next }
-        / (PASS|FAIL)$/ {
-            for (field = 1; field <= NF; field++)
-                if ($field == "line") { line = $(field + 1); name = $(field + 2) }
-            sub(/:$/, "", line)
-            if (name == "guarantee" && line in assertion) name = assertion[line]
-            print $NF, step, name, line
-            fflush()
-        }
-    ' "$model" -
+    step=
+    while IFS= read -r text; do
+        case $text in
+            *'Initialization must establish the invariant'*) step=start ;;
+            *'(internal) '*) step=${text##*'(internal) '} ;;
+            *'in action '*' when called from '*)
+                step=${text#*'in action '}
+                step=${step%%' when called from '*}
+                ;;
+            *': line '*' PASS' | *': line '*' FAIL')
+                result=${text##* }
+                line=${text#*': line '}
+                name=${line#*': '}
+                name=${name%% *}
+                line=${line%%:*}
+                if [ "$name" = guarantee ]; then
+                    name=$(sed -n "${line}s/.*assert \\[\\([a-z_0-9]*\\)\\].*/\\1/p" "$model")
+                fi
+                echo "$result $step $name $line" >>"$check_lines"
+                echo "$result $step $name"
+                ;;
+        esac
+    done
 }
 
 cd "$(dirname "$model")"
+: >"$check_lines"
 {
     status=0
     PYTHONUNBUFFERED=1 ivy_check "$model_name.ivy" 2>&1 || status=$?
     echo "$status" >"$tool_status"
-} | tee "$tool_output" | print_checks | tee "$check_lines" | cut -d ' ' -f 1-3
+} | tee "$tool_output" | print_checks
 
 passed=$(grep -c '^PASS ' "$check_lines" || true)
 failed=$(grep -c '^FAIL ' "$check_lines" || true)

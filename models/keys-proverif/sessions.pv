@@ -107,21 +107,12 @@ query receiver: verification_key, receiver_index: line_index, receiver_session: 
       && (sender_index = host || index_in_list(receiver_index, sender_permissions)))
     || event(OwnerKeyStolen(held_group)).
 
-(* The host is a device the attacker may capture. The sender of an accepted transfer has a line in
-   a group state that the group owner approved. *)
-(* property captured_host_admits_no_device_outside_group
-   goal 8: "A compromised host can send to any group member but cannot grant permissions to a device outside the group" *)
-query receiver: verification_key, receiver_index: line_index, receiver_session: bitstring,
-    sender: verification_key, sender_session: bitstring, payload: bitstring, held_group: group,
-    state: bitstring, sender_line: bitstring, lines: line_list;
-  event(TransferPacketAccepted(receiver, receiver_index, receiver_session, sender, sender_session,
-      payload, held_group, state, sender_line)) ==>
-    (event(OwnerApprovedGroupState(held_group, state, lines)) && line_in_list(sender_line, lines))
-    || event(OwnerKeyStolen(held_group)).
-
-(* A device that bootstrapping gave nothing but a key and a session has no line in a group state
-   the group owner approved, so nothing it sends is accepted as a transfer. *)
-(* property bootstrapping_grants_no_permissions
+(* The sender of an accepted transfer has a line in a group state that the group owner approved.
+   The host is a device the attacker may capture, so a captured host cannot admit a device outside
+   the group; and a device that bootstrapping gave nothing but a key and a session has no such line,
+   so nothing it sends is accepted as a transfer. *)
+(* property transfer_sender_has_a_line_in_the_group_state
+   goal 8: "A compromised host can send to any group member but cannot grant permissions to a device outside the group"
    goal 2: "Bootstrapping grants the device no permissions" *)
 query receiver: verification_key, receiver_index: line_index, receiver_session: bitstring,
     sender: verification_key, sender_session: bitstring, payload: bitstring, held_group: group,
@@ -401,10 +392,8 @@ let Device(seed: group_seed, device_signing_key: signing_key, partner: verificat
         ! in(network, peer_message: bitstring);
           let announcement_with_line(=number, peer_line, peer_lines, peer_announcement,
             peer_signature) = peer_message in
-          (* breakage of captured_host_admits_no_device_outside_group: the peer's line is not
+          (* breakage of transfer_sender_has_a_line_in_the_group_state: the peer's line is not
              checked against the root of the group state *)
-          (* breakage of bootstrapping_grants_no_permissions: the peer's line is not checked
-             against the root of the group state *)
           if lines_root(peer_lines) = root && line_in_list(peer_line, peer_lines) then
           let group_state_line(peer_index, peer_key, peer_permissions, peer_name_hash) =
             peer_line in

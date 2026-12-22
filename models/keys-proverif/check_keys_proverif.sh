@@ -9,7 +9,8 @@
 #
 #   (* property NAME
 #      ADDRESS: "the sentence of the goals it proves" *)
-#   query ...            ProVerif must answer true (a weaksecret statement too).
+#   query ...            ProVerif must answer true (a weaksecret statement too). A statement that
+#                        proves sentences of several places has one ADDRESS line for each.
 #
 #   (* run NAME
 #      ADDRESS: "the sentence of the goals it is about" *)
@@ -234,7 +235,8 @@ for file_name in sorted(os.listdir(model_dir)):
         if len(name) > longest_name:
             errors.append(f"{file_name}: name longer than {longest_name} characters: {name}")
         query = query_after(text, found.end())
-        statement = f"{address.strip()}: {sentence}"
+        # A property may prove sentences of several places: each is a line ADDRESS: "SENTENCE".
+        statement = " ".join(f"{address.strip()}: {sentence}".split())
         if kind == "property":
             properties.setdefault(name, []).append((query, statement))
         checks.append((part, kind, name, statement, query, None))

@@ -462,3 +462,40 @@ fn a_group_state_update_packet_lost_goes_again_with_the_next_certificate() {
     let peer = nodes[HOST].core.peer_table.iter().find_map(|entry| entry.peer.as_ref()).unwrap();
     assert_eq!((peer.unnamed_from, peer.update_owed), (None, None));
 }
+
+#[test]
+fn a_device_admitted_whose_first_line_packet_is_lost_goes_on_with_the_group() {
+    let keys = OwnerKeys::new();
+    let mut memories = memories(&config(), DEVICES);
+    let (mut nodes, mut storages) = created_group(&mut memories, &keys);
+    for new in [NEW, OTHER] {
+        bootstrap(&mut nodes, &mut storages, new);
+    }
+    admit(&mut nodes, &mut storages, &keys, NEW);
+    storages[HOST].store_all(&mut nodes[HOST]);
+    let messages = sent(&mut nodes);
+    deliver_all(&mut nodes, &messages);
+    storages[NEW].store_all(&mut nodes[NEW]);
+    assert_eq!(stands(&nodes[NEW]), (Role::Member, FIRST_EPOCH, NEXT_STATE_NUMBER));
+    // What it sends from then on is lost: nothing shows the host that it holds the group state.
+    assert!(sent(&mut nodes).iter().any(|message| message.from == NEW));
+    let accepted = |node: &Node<'_>| node.core.group.unwrap().certificate;
+    let before = accepted(&nodes[NEW]);
+    nodes[HOST].core.certify_group_state(START).unwrap();
+    settle(&mut nodes, &mut storages);
+    assert_ne!(accepted(&nodes[NEW]), before);
+    // It learns of the next group state and asks for it.
+    admit(&mut nodes, &mut storages, &keys, OTHER);
+    settle(&mut nodes, &mut storages);
+    for new in [NEW, OTHER] {
+        assert_eq!(stands(&nodes[new]), (Role::Member, FIRST_EPOCH, NEXT_STATE_NUMBER + 1));
+    }
+    assert!(
+        nodes[HOST]
+            .core
+            .peer_table
+            .iter()
+            .filter_map(|entry| entry.peer.as_ref())
+            .all(|peer| peer.unnamed_from.is_none())
+    );
+}

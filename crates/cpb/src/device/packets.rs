@@ -274,6 +274,10 @@ impl Core<'_> {
         let kind = content.kind();
         self.receiving_packet_kind = Some(kind);
         self.check_packet_for_bootstrapped(&content, device, sender_is_bootstrapped)?;
+        // A device sends no packet of a pipe before it holds a group state that names it (format 9.4).
+        if let Some(peer) = self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()) {
+            peer.unnamed_from = None;
+        }
         if !kind_fits_key(kind, sender_is_host, held.is_host()) {
             return Err(discard(Rule::PacketKindForKey, SECTION_KINDS, here!()));
         }
@@ -575,7 +579,6 @@ impl Core<'_> {
             self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()).ok_or_else(|| internal(here!()))?;
         peer.display_name = Some(name.len());
         peer.line_held = true;
-        peer.unnamed_from = None;
         if !line_was_held {
             // The own line packet sent before may have come while the other device held an
             // earlier group state, which discarded it: it goes once more.

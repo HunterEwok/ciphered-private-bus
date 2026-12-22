@@ -49,10 +49,11 @@ impl Peer {
         self.line_index == NO_LINE
     }
 
-    /// Host: owes the device its latest group state certificate; a device that no line shows to hold a
-    /// group state that names it takes none, and gets the group state with it (format 9.6, 9.9).
+    /// Host: owes the device its latest group state certificate; one that nothing shows yet to hold a group
+    /// state that names it gets the group state with it (format 9.6, 9.9). Once that packet went, either it
+    /// was lost or what the device sent after it: it gets both, of which it takes the one it needs.
     pub(super) fn owe_certificate(&mut self) {
-        self.certificate_owed = self.unnamed_from.is_none();
+        self.certificate_owed = self.unnamed_from.is_none() || self.update_owed.is_none();
         if self.unnamed_from.is_some() {
             self.update_owed = self.unnamed_from;
         }

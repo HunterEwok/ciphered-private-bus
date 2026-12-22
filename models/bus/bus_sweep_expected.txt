@@ -1,27 +1,30 @@
 # SPDX-License-Identifier: MPL-2.0
 # SPDX-FileCopyrightText: 2026 HunterEwok
 # Removals that do not break the proof, each with the reason it is accepted.
-# "witness N": the removal makes the bus do less; run N of bus_traces.pyv.part must become impossible without it.
-# "memory": the update only drops what a forgetting step frees, or clears memory that is never read again (its key
-# names a session or a group state the device has left) or is set anew before it is read again; a device that keeps
-# it is as safe and refuses the same. Only a change of `seen`, `threshold_t`, `next_t` or `held_l` may be listed so.
+# "witness R": the removal makes the bus do less; the run R of bus_traces.pyv.part must become impossible with it.
+# "memory P": the property P holds all the same; the update only drops what a forgetting step frees, or clears memory
+# that is never read again (its key names a session or a group state the device has left) or is set anew before it is
+# read again; a device that keeps it is as safe and refuses the same. Only a change of `seen`, `threshold_t`, `next_t`
+# or `held_l` may be listed so.
 # "again X": the condition follows from the other conditions of the step and the proved properties, save where X
 # holds; without it the step is only taken once more there (`false`: nowhere, the condition follows everywhere).
 # The step with the condition turned round and X denied never fires in a state where the proved properties hold.
-owner_decide__u_host witness 1
-bind__u_bound witness 1
-take_cstate__u_has_l witness 4
-take_state__u_next_t witness 77
-take_state__u_threshold_t witness 78
-take_state__u_held_l witness 32
-restart__u_next_t witness 13
-take_announce__u_threshold_t witness 18
-host_trim__u_hlow witness 61
-host_evidence__u_held_ev witness 69
-forget_t__u_seen memory
-forget_q__u_seen memory
-restart__u_seen memory
-take_announce__u_seen memory
-take_state__u_seen memory
-restart__u_threshold_t memory
-recv_setup__u_threshold_t witness 91
+owner_decide__u_host witness member_sends_data_to_the_host
+bind__u_bound witness member_sends_data_to_the_host
+create_group__u_hlow witness new_device_becomes_the_host_from_a_signed_copy
+continue_group__u_hlow witness new_host_brings_a_member_with_the_updates_of_its_copy
+take_cstate__u_has_l witness member_sends_again_after_a_restart
+take_state__u_next_t witness transfer_numbers_of_the_host_start_anew_after_a_new_group_state
+take_state__u_threshold_t witness threshold_of_the_host_ends_with_its_group_state
+take_state__u_held_l witness member_takes_the_first_certificate_of_a_new_epoch
+restart__u_next_t witness transfer_numbers_start_anew_after_a_restart
+take_announce__u_threshold_t witness threshold_ends_with_the_session_of_the_sender
+host_trim__u_hlow witness member_that_fell_behind_the_kept_updates_waits
+host_evidence__u_held_ev witness host_sends_evidence_of_a_copied_key
+forget_t__u_seen memory packet_is_accepted_at_most_once
+forget_q__u_seen memory packet_is_accepted_at_most_once
+restart__u_seen memory packet_is_accepted_at_most_once
+take_announce__u_seen memory packet_is_accepted_at_most_once
+take_state__u_seen memory packet_is_accepted_at_most_once
+restart__u_threshold_t memory packet_is_accepted_at_most_once
+recv_setup__u_threshold_t witness threshold_makes_room_and_open_transfers_go_on

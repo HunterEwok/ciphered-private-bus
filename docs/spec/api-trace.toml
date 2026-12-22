@@ -37,7 +37,19 @@ elements = ["cpb_core_update_owner_key", "CPB_RECORD_APPROVED_CHANGE", "CPB_RECO
 
 [[bus_step]]
 step = "bind"
+elements = ["CPB_RECORD_GROUP"]
+
+[[bus_step]]
+step = "create_group"
 elements = ["cpb_core_create_group", "cpb_core_take_group_copy", "CPB_RECORD_GROUP", "CPB_RECORD_NEXT_OWNER_KEY_PROOF", "CPB_ROLE_HOST_WITHOUT_GROUP_STATE"]
+
+[[bus_step]]
+step = "continue_group"
+elements = ["cpb_core_take_group_copy", "cpb_core_update_owner_key", "CPB_RECORD_GROUP", "CPB_RECORD_OWNER_KEY_UPDATE", "CPB_ROLE_HOST_WITHOUT_GROUP_STATE", "CPB_EVENT_EPOCH_CHANGED", "CPB_EVENT_TRANSFER_ENDED"]
+
+[[bus_step]]
+step = "host_update"
+elements = ["cpb_core_update_owner_key", "CPB_RECORD_OWNER_KEY_UPDATE", "CPB_EVENT_EPOCH_CHANGED", "CPB_EVENT_TRANSFER_ENDED"]
 
 [[bus_step]]
 step = "bootstrap"
@@ -49,7 +61,7 @@ elements = ["cpb_core_receive", "CPB_EVENT_STOPPED", "CPB_STOP_REMOVED", "CPB_RE
 
 [[bus_step]]
 step = "pass_epoch"
-elements = ["cpb_core_receive", "cpb_core_update_owner_key", "cpb_core_take_group_copy", "CPB_EVENT_EPOCH_CHANGED", "CPB_EVENT_HOST_LOST", "CPB_RECORD_OWNER_KEY_UPDATE", "CPB_EVENT_TRANSFER_ENDED"]
+elements = ["cpb_core_receive", "cpb_core_take_group_copy", "CPB_EVENT_EPOCH_CHANGED", "CPB_EVENT_HOST_LOST", "CPB_RECORD_OWNER_KEY_UPDATE", "CPB_EVENT_TRANSFER_ENDED"]
 
 [[bus_step]]
 step = "expire"

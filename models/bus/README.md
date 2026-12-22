@@ -30,16 +30,26 @@
   a device keeps the group closure it took in persistent memory;
 - the owner key update records the host keeps, from an epoch on, and the update unavailable packet
   that only the host of the group state sends, to a member of an epoch earlier than every record it
-  keeps, after which the member takes no step in its group and comes back only by bootstrapping, as
-  another device; the host that took group closure keeps its records and goes on bringing members
+  keeps; the member that takes it keeps its session, its epoch and its group state and waits for the
+  missing records, which it takes from anybody, and without them it comes back only by bootstrapping,
+  as another device; the host that took group closure keeps its records and goes on bringing members
   that fell behind, and takes no other step; every other device that takes group closure stops;
 - removal by a newer group state, approved by the group owner, that leaves the key of a device out:
-  the device takes that state from anybody who brings it, the host of that state, any member or, as
-  the former host, the tool of the group owner; a device that no group state has named yet is not
+  the device takes that state from anybody who brings it, the host of that state, any member or anybody else; a device that no group state has named yet is not
   removed by it; after it the device takes no step in its group;
-- the change of the host: the group owner names another host in a newer group state and its tool
-  sends that state to the former host as well, which is the host no more and stays as a member or
-  stops as a removed device;
+- the one way to become the host: the group owner creates the group on a device, or brings a copy of
+  the group to it, a new device or a member, and updates the owner key on it, which begins the next
+  epoch there; the device is then a host without a group state and takes nothing but the first group
+  state of that epoch that the group owner approves on it and that names it the host; the group owner
+  also updates the owner key on the present host, which stays the host;
+- the ways to be the host no more: an owner key update made elsewhere, by its record or by a group
+  state of a later epoch, and, for a host that began an epoch and holds no group state of it yet, the
+  first group state of that epoch that names another host; the former host goes on as a member, or
+  stops if that state does not name it. A host that holds a group state of its epoch takes none that
+  names another host, so a second host in one epoch needs the same owner key update made on two
+  devices, and the group states of the epoch are then approved on one of them (assumption 1 of
+  `bus.pyv`). A former host here keeps the evidence that keys are copied, which it held as the host:
+  the model lets it keep more than it needs;
 - device sessions and their order, the session lifetime, after which a device starts a new session
   before any other step, session announcements, which the host answers only when they are signed with
   the key of the device, and the one session of each other device a device holds; packets pass only
@@ -49,7 +59,7 @@
   most once; in one session of its own it takes nothing of a session of a sender older than one whose
   announcement it took, also after a group state that does not name the sender dropped the session it
   held (the keys of a pipe are erased when the pipe ends); a stop by the group closure of the epoch a
-  device holds, an update unavailable packet or a removal ends the session as well; evidence that its
+  device holds or a removal ends the session as well; evidence that its
   own key is copied stops a device without a step that ends its session, since such evidence exists
   only when the key is copied and the sessions of the device are the adversary's already; a device
   that has stopped takes no further step: it comes back only by bootstrapping, with a new device key;
@@ -86,24 +96,38 @@ sorts. The proof therefore holds for any number of each.
 ## What is checked
 
 `sh check_bus.sh` prints the hash of the model (comments and blank lines do not count), the versions
-of mypyvy and Z3 it runs with, one `PASS` or `FAIL` line per check, the number of checks, and ends with
-`ALL PASS`. `JOBS` sets how many checks run at the
-same time; every check is a separate run of the solver on its own file, so it changes no answer.
+of mypyvy and Z3 it runs with, one `PASS` or `FAIL` line per check, the seconds the proof of each step
+took each solver, the seconds of the proof, the runs and the breakages, the number of checks, and ends
+with `ALL PASS`. A line names what was checked and, in brackets, the place in
+[the goals](../../docs/spec/goals.md) that asks for it, with the sentence. Where a rule was taken away, the
+line says what is lost "when" the change is made. The names, the places and the sentences are read from
+the comments of the model and of the runs by `bus_names.py`, which fails if a property or a run has no
+place in the goals, if its sentence is not there word for word, or if a name is no plain words or is
+longer than 64 characters.
+
+`JOBS` sets how many solvers run at the same time (`bus_slot.py`). Every check asks the solver about a
+file of its own, so it changes no answer. All checks wait in one queue, whatever their kind, half as
+many of them under way at once as there are solvers, since a question is asked under two seeds.
 `TIMES_OUT` names a file that keeps the seconds of each check, and `TIMES` such a file of an earlier
 run: the longest checks then start first. Neither changes any answer.
 
 1. **Proof.** Every `safety` and `invariant` line of `bus.pyv` holds in the initial state and is
    preserved by every step. The `safety` lines are the properties of the bus; the `invariant` lines
-   (`aux_...`) are auxiliary facts the induction needs. Each step is proved in a run of the solver of
-   its own, so that what the solver learns on one step does not change its search on another; the
-   line of the proof counts the obligations of the initial state once and those of every step.
+   are auxiliary facts the induction needs, each with the property it helps. The initial state and each
+   step are proved in a run of the solver of their own, so that what the solver learns on one step does
+   not change its search on another. A long step is asked in cases (`bus_cases.py`): the step with one
+   condition more, once for each case. Each case denies the conditions of the cases before it and the
+   last one has no condition of its own, so together they are the whole step; the model has one step
+   all the same. The line of the proof counts the obligations of the initial state once and those of
+   every step or case.
 2. **The expected situations are reachable.** `bus_traces.pyv.part` holds the runs the solver must
    build from the initial state. A long run may also state what holds part of the way; the solver
    must then build a run that passes through such states, which shortens its search. The runs are
    asked with the axioms of `bus_traces_axioms.pyv.part` as well: facts of the bus the proof does
-   without, such as that every two adjacent epochs are linked. Such a fact only narrows the worlds a
-   run is looked for in, so a run is found in a world where it holds, as it does on the bus; the proof
-   and every other check are asked without it and so hold also where it does not.
+   without. The group has three epochs, each right after the one before, and no run needs more. Such a
+   fact only narrows the worlds a run is looked for in, so a run is found in a world where it holds, as
+   it does on the bus; the proof and every other check are asked without it and so hold also where it
+   does not.
 3. **The forbidden situations are not.** `bus_impossible.pyv.part` holds runs the solver must show
    impossible, and one of them is also claimed to exist, to see the search report it as absent.
 4. **Every step can be taken.** A step of a reachable run found in check 2 is taken in a reachable
@@ -117,7 +141,7 @@ run: the longest checks then start first. Neither changes any answer.
    on the variant and be absent on the model. Every `safety` line of `bus.pyv` must be named by at
    least one removal; the check fails otherwise. Some of the removals lift an assumption on the
    environment instead of a rule of the bus: they show which property rests on it.
-   Twenty properties have the form "this flag is never raised" (nothing sent or accepted against a
+   Many properties have the form "this flag is never raised" (nothing sent or accepted against a
    suspension, nothing taken, sent or accepted against a key revocation, nothing sent but to the host,
    and nothing but packets of the host accepted, before the group state certificate, this session,
    this group state, at most once, only the session of a sender that the receiver holds, no older
@@ -132,12 +156,12 @@ run: the longest checks then start first. Neither changes any answer.
    Such a property says nothing at a step that does not raise its flag. For every step that sends or
    accepts a packet, a message of the host or an announcement and every flag it must carry,
    `bus_mutants.py` names the removal that lets that step do the forbidden thing; the property must
-   then fail at that very step. Three more properties say that no device takes a step it must not
+   then fail at that very step. More properties say that no device takes a step it must not
    take: before it has started a new session where it has to, after it has stopped (evidence of a
-   copied key of its own, group closure, an update unavailable packet, or a group state that does not
-   name it), and, for the host that took group closure, any step but those that bring members that
-   fell behind (one table of `bus_axioms.py`). `bus_flags.py` writes the flag of each of the three
-   into every step of a device that it covers, for every device that takes it, and checks that every
+   copied key of its own, group closure, or a group state that does not name it), for the host that
+   took group closure, any step but those that bring members that fell behind (one table of
+   `bus_axioms.py`), and, for a device that is not the host, any step of the host. `bus_flags.py`
+   writes the flag of each of them into every step of a device that it covers, for every device that takes it, and checks that every
    such step holds the condition that the device has not stopped and, outside that table, that it is
    not that host; the check compares the text of the model with what it writes; no list of steps says
    where a flag is not needed. It also checks that every flag of the model starts down (`init !flag`). `bus_axioms.py` checks, from one table each, that every step that makes or
@@ -147,7 +171,8 @@ run: the longest checks then start first. Neither changes any answer.
    device itself, and nothing else, so that it takes a current signature of the group owner whoever
    delivers it and one of the host from the session of the host it holds, and that no other step
    writes what these steps take, that every step that takes a packet
-   holds the conditions of its pipe, and the conditions of goal 8 on copied keys and key
+   holds the conditions of its pipe (the step that takes an update unavailable packet changes nothing the
+   device keeps, so nothing depends on how often it is taken), and the conditions of goal 8 on copied keys and key
    revocations; no other step may do what a table covers. The removals of the conditions of the
    pipe, and the properties each must break, come from its table. A step that does not hold the condition
    itself leaves the proof to show that the condition never holds when the step is taken. Every
@@ -184,12 +209,12 @@ passed by one solver would have to be wrongly passed by the other too. The two p
 apart: `cvc4` is on `PATH` only for the commands that ask CVC4, because mypyvy asks a `cvc4` it
 finds there by itself where Z3 ends with "unknown". A question on which Z3 ends so has no answer
 from Z3 and is put to Z3 again with a new seed. A run of checks 2 to 6 is
-asked of Z3 under its seeds in the way described below for a question about a proof, and, if Z3 has
-not answered in twenty seconds, of CVC4 beside it (`bus_race.py`). The
-first answer is taken, a run found or a run shown to be absent; neither solver is stopped for the
-time it takes, and the check names at its end every run answered by CVC4. Without `CVC4` every run
-is asked of Z3 alone, under its seeds. A solver that gives no answer on a run is reported as such,
-not as a run that does not exist.
+asked of Z3 under its seeds in the way described below for a question about a proof, and of CVC4
+beside it (`bus_race.py`): at once for a run that is looked for, which CVC4 finds by finite model
+finding, and after twenty seconds for a run that must not exist. The first answer is taken, a run
+found or a run shown to be absent; neither solver is stopped for the time it takes, and the check
+counts at its end the runs answered by CVC4. Without `CVC4` every run is asked of Z3 alone, under its
+seeds. A solver that gives no answer on a run is reported as such, not as a run that does not exist.
 
 A run is asked on the cone of influence of the run (`bus_slice.py`): the copy of the model given to
 the solver leaves out the memory cells that nothing in the run reads, that is no condition of a step,
@@ -204,7 +229,7 @@ mypyvy does not check that the verification conditions lie in a decidable fragme
 one seed and no answer in minutes under another, on the same property of the same step. No question
 about a proof is therefore left to one seed; the method and its sources are under "Restarts and a
 portfolio of solvers" in [`../README.md`](../README.md#tools-methods-and-references). In check 1 Z3 is given the whole step for a minute; the
-properties it has not answered by then are asked one at a time, each in a solver run of its own, with
+properties it has not answered by then are asked each in a solver run of its own, a few at a time, with
 the seeds 0 and 1 at once and then 2 and 3 at once, a short time each, then a longer time each, then
 with a new seed and twice the time each time, until there is an answer or Z3 has ended with
 "unknown" under eight new seeds, which leaves the question without an answer: a run that answers

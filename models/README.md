@@ -24,7 +24,7 @@ prover builds. A sentence that says that a device or the group owner does someth
 `runs`, a run of a model in which it does it: a run the keys prover builds or a satisfiable trace of
 the bus model. `python3 .github/scripts/check_goals_trace.py` checks the table in both directions,
 and a sentence that changes leaves its row stale and fails the check. That a property says what
-its sentence says is a judgment the check cannot make. 1 of the 225 sentences of the goals are
+its sentence says is a judgment the check cannot make. 0 of the 225 sentences of the goals are
 open; the check prints them on every run.
 
 ## Names in the models
@@ -37,7 +37,7 @@ files stay as they were checked:
 |---|---|---|
 | group state certificate | `cstate` (sort), `l`, `the_l`, `has_l`, `take_cstate`; "certified group state" in comments | `cstate`, `CStateSigned`, `CStateTaken`; "certified group state" in comments |
 | certificate packet | `state_packet`, `hstate_packet`, `acc_state`, `host_send_state`; "state packet" in comments | `SendStatePacket`, `ReceiveStatePacket`, `StatePacketSent`, `StatePacketTaken`; "state packet" in comments |
-| key revocation | `l_copied`; a device held back by it is `marked`, `mark_kept` | the same term |
+| key revocation | `l_copied`; a device held back by it is `marked`, `no_packet_to_or_from_a_device_with_a_revoked_key` | the same term |
 
 ## Tools, methods and references
 
@@ -46,7 +46,7 @@ files stay as they were checked:
 | Program | Version | What it does here |
 |---|---|---|
 | mypyvy [7] | commit cd80557 | Reads `bus.pyv`, writes the proof obligations and the queries for runs, and gives them to a solver. |
-| Z3 [6] | 5.5.0 | The solver mypyvy starts: answers every obligation of the proof; a run and a variant are asked of it first, and of CVC4 as well if Z3 has not answered in twenty seconds. |
+| Z3 [6] | 5.5.0 | The solver mypyvy starts: answers every obligation of the proof; a run and a variant are asked of it as well, with CVC4 beside it: at once for a run that is looked for, otherwise if Z3 has not answered in twenty seconds. |
 | CVC4 [10] | 1.8 | A second solver, asked the obligations of the proof once more. mypyvy starts it with finite model finding [11]. |
 | Tamarin prover [1] | 1.12.0 | Reads `keys.spthy` and proves or refutes each lemma. |
 | Maude [5] | 3.5.1 | Started by Tamarin itself for unification of terms modulo the equations of the model. |
@@ -77,9 +77,9 @@ The bus model:
   pairs of seeds, then two minutes for the same pairs, then four minutes for a new seed and twice the
   time for each new seed after it; they are not taken from the sequence of [13], because some
   questions are answered surely but slowly, and many short tries would only cut them off. A question
-  about a run, or about a variant of the model, is put to Z3, and if Z3 has not answered in twenty
-  seconds to CVC4 beside it, and the first answer is taken, a portfolio of two solvers [15]; without
-  CVC4 it is put to Z3 alone.
+  about a run, or about a variant of the model, is put to Z3 and to CVC4 beside it, at once for a run
+  that is looked for and otherwise if Z3 has not answered in twenty seconds, and the first answer is
+  taken, a portfolio of two solvers [15]; without CVC4 it is put to Z3 alone.
   The proof of the model itself is not shared so: each solver proves every obligation.
 
 The keys model:

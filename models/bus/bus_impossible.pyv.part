@@ -3,7 +3,10 @@
 
 # ---------- the situations that must be impossible ----------
 
-# a setup packet nobody sent is accepted
+# no_setup_packet_is_accepted_that_nobody_sent
+#   goal 7: "A group member accepts a packet only if it has not been modified, and a transfer only if the group state
+#   it has accepted gives the sender permission for it."
+#   a setup packet nobody sent is accepted
 #   guard: recv_setup__g1
 unsat trace {
   owner_decide
@@ -14,14 +17,17 @@ unsat trace {
   recv_setup
   assert exists K, L. acc_setup(K, L)
 }
-# a device that is not the host of a group state takes a group state certificate of that state with no certificate
+# no_certificate_is_taken_without_a_packet_of_the_host
+#   life cycle, step 4: "In response, it obtains the group state certificate from the host."
+#   a device that is not the host of a group state takes a group state certificate of that state with no certificate
 #   packet of its host
 #   guard: take_cstate__g1
 unsat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   announce
   take_announce
@@ -29,53 +35,72 @@ unsat trace {
   take_cstate
   assert exists D. has_l(D) & !host(known(D), D)
 }
-# a new device, bootstrapped before any group state names it, takes a group state that does not name it as its removal
+# new_device_is_not_removed_before_it_is_named
+#   goal 2: "A group member is removed if a new group state that the group owner approved does not name its key."
+#   a new device, bootstrapped before any group state names it, takes a group state that does not name it as its
+#   removal
 #   guard: take_state__g6
 unsat trace {
   owner_decide
-  bind
+  create_group
   take_state
+  restart
   bootstrap
   owner_decide
   take_state
   assert exists D, E. rm_by(D, E) & known(D) = zero
 }
-# the host suspends itself
+# host_does_not_suspend_itself
+#   goal 9: "Without involving the group owner, the host can suspend another group member's outgoing transfers and
+#   cancel the suspension."
+#   the host suspends itself
 #   guard: host_suspend__g2
 unsat trace {
   owner_decide
-  bind
+  create_group
   take_state
+  restart
   host_certify
   host_suspend
   assert exists E, H. susp(E, H) & host(E, H)
 }
-# the host suspends a device that is not a member
+# host_does_not_suspend_a_device_outside_the_group
+#   goal 9: "Without involving the group owner, the host can suspend another group member's outgoing transfers and
+#   cancel the suspension."
+#   the host suspends a device that is not a member
 #   guard: host_suspend__g3
 unsat trace {
   owner_decide
-  bind
+  create_group
   take_state
+  restart
   host_certify
   host_suspend
   assert exists E, R. susp(E, R) & !member(E, R)
 }
-# the host has a suspension in force and has certified no state
+# no_suspension_before_the_first_certificate
+#   goal 9: "A new group state approved by the group owner starts with no suspensions."
+#   the host has a suspension in force and has certified no state
 #   guard: host_suspend__g5
 unsat trace {
   owner_decide
-  bind
+  create_group
   take_state
+  restart
   host_certify
   host_suspend
   assert exists E, R. susp(E, R) & ltop(E) = zero_l
 }
-# the honest host suspended a member and still accepts a setup packet of that member
+# host_accepts_no_transfer_of_a_member_it_suspended
+#   goal 9: "Without involving the group owner, the host can suspend another group member's outgoing transfers and
+#   cancel the suspension."
+#   the honest host suspended a member and still accepts a setup packet of that member
 #   guard: recv_setup__g8
 unsat trace {
   owner_decide
-  bind
+  create_group
   take_state
+  restart
   host_certify
   host_suspend
   compromise
@@ -85,13 +110,17 @@ unsat trace {
   recv_setup
   assert exists K, L. acc_setup(K, L) & host(k_gstate(K), k_to(K)) & susp(k_gstate(K), k_from(K))
 }
-# a member holds a group state certificate that suspends a sender and still accepts a setup packet of that sender
+# member_accepts_no_transfer_of_a_suspended_member
+#   goal 9: "Without involving the group owner, the host can suspend another group member's outgoing transfers and
+#   cancel the suspension."
+#   a member holds a group state certificate that suspends a sender and still accepts a setup packet of that sender
 #   guard: recv_setup__g8
 unsat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   announce
   announce
@@ -109,13 +138,17 @@ unsat trace {
   recv_setup
   assert exists K, L. acc_setup(K, L) & !bad(k_to(K)) & !host(k_gstate(K), k_to(K)) & has_l(k_to(K)) & l_susp(the_l(k_to(K)), k_from(K))
 }
-# a member that holds a group state certificate that suspends it opens a transfer
+# suspended_member_opens_no_transfer
+#   goal 9: "Without involving the group owner, the host can suspend another group member's outgoing transfers and
+#   cancel the suspension."
+#   a member that holds a group state certificate that suspends it opens a transfer
 #   guard: setup__g7
 unsat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   announce
   announce
@@ -129,13 +162,17 @@ unsat trace {
   setup
   assert exists K, L. sent_setup(K, L) & !host(k_gstate(K), k_from(K)) & has_l(k_from(K)) & l_susp(the_l(k_from(K)), k_from(K))
 }
-# a member that holds a group state certificate that suspends it sends data in a transfer it opened before
+# suspended_member_sends_no_data_in_an_open_transfer
+#   goal 9: "Without involving the group owner, the host can suspend another group member's outgoing transfers and
+#   cancel the suspension."
+#   a member that holds a group state certificate that suspends it sends data in a transfer it opened before
 #   guard: send__g7
 unsat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   announce
   announce
@@ -150,15 +187,18 @@ unsat trace {
   send
   assert exists K, Q. sent_d(K, Q) & !host(k_gstate(K), k_from(K)) & has_l(k_from(K)) & l_susp(the_l(k_from(K)), k_from(K))
 }
-# a member holds a group state certificate of the honest host that suspends the host or a device outside the
-#   group
+# no_certificate_suspends_the_host_or_a_device_outside
+#   goal 9: "Without involving the group owner, the host can suspend another group member's outgoing transfers and
+#   cancel the suspension."
+#   a member holds a group state certificate of the honest host that suspends the host or a device outside the group
 #   guard: host_suspend__g2
 #   guard: take_cstate__g10
 unsat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   announce
   announce
@@ -171,14 +211,18 @@ unsat trace {
   take_cstate
   assert exists D, R. has_l(D) & !bad(D) & l_honest(the_l(D)) & l_susp(the_l(D), R) & (!member(known(D), R) | host(known(D), R))
 }
-# after a restart a member accepts a setup packet of a device that is not the host before it holds a group state
+# restarted_member_accepts_no_member_before_its_certificate
+#   goal 9: "After each startup, update of the group state and expiry of the session lifetime, a group member begins
+#   an exchange with devices other than the host only once it has obtained the group state certificate from the host."
+#   after a restart a member accepts a setup packet of a device that is not the host before it holds a group state
 #   certificate
 #   guard: recv_setup__g7
 unsat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   announce
   announce
@@ -194,13 +238,18 @@ unsat trace {
   recv_setup
   assert exists K, L, S. acc_setup(K, L) & gone(k_to(K), S) & !has_l(k_to(K)) & !host(k_gstate(K), k_from(K)) & !host(k_gstate(K), k_to(K))
 }
-# after a restart a member opens a transfer to a device other than the host before it holds a group state certificate
+# restarted_member_sends_to_no_member_before_its_certificate
+#   goal 9: "After each startup, update of the group state and expiry of the session lifetime, a group member begins
+#   an exchange with devices other than the host only once it has obtained the group state certificate from the host."
+#   after a restart a member opens a transfer to a device other than the host before it holds a group state
+#   certificate
 #   guard: setup__g5
 unsat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   announce
   announce
@@ -212,7 +261,9 @@ unsat trace {
   setup
   assert exists K, L, S. sent_setup(K, L) & gone(k_from(K), S) & k_ss(K) = boot(k_from(K)) & !host(k_gstate(K), k_from(K)) & !host(k_gstate(K), k_to(K))
 }
-# two setup packets of one transfer (all fields equal) are both accepted
+# setup_packet_is_not_accepted_twice
+#   axiom 6: "A device accepts a packet only if it belongs to its current pipe with the sender, and at most once."
+#   two setup packets of one transfer (all fields equal) are both accepted
 #   guard: recv_setup__g11
 unsat trace {
   owner_decide
@@ -227,7 +278,10 @@ unsat trace {
   recv_setup
   assert exists K1, K2, L1, L2. (K1 != K2 | L1 != L2) & acc_setup(K1, L1) & acc_setup(K2, L2) & k_gstate(K1) = k_gstate(K2) & k_from(K1) = k_from(K2) & k_to(K1) = k_to(K2) & k_ss(K1) = k_ss(K2) & k_rs(K1) = k_rs(K2) & k_tid(K1) = k_tid(K2)
 }
-# the setup packet of a transfer the receiver has forgotten is accepted again
+# forgotten_transfer_is_not_accepted_again
+#   goal 4: "It then remembers a threshold, the highest number it has forgotten, and does not accept a packet or
+#   transfer whose number is at or below that threshold."
+#   the setup packet of a transfer the receiver has forgotten is accepted again
 #   guard: recv_setup__g12
 unsat trace {
   owner_decide
@@ -242,7 +296,10 @@ unsat trace {
   recv_setup
   assert dup
 }
-# a data packet the receiver has forgotten is accepted again
+# forgotten_packet_is_not_accepted_again
+#   goal 4: "It then remembers a threshold, the highest number it has forgotten, and does not accept a packet or
+#   transfer whose number is at or below that threshold."
+#   a data packet the receiver has forgotten is accepted again
 #   guard: recv_d__g3
 unsat trace {
   owner_decide
@@ -259,7 +316,10 @@ unsat trace {
   recv_d
   assert dup
 }
-# a data packet of a transfer the receiver has forgotten is accepted
+# no_data_is_accepted_in_a_forgotten_transfer
+#   goal 4: "It then remembers a threshold, the highest number it has forgotten, and does not accept a packet or
+#   transfer whose number is at or below that threshold."
+#   a data packet of a transfer the receiver has forgotten is accepted
 #   guard: recv_d__g2
 unsat trace {
   owner_decide
@@ -275,14 +335,18 @@ unsat trace {
   recv_d
   assert exists K, Q, C. acc_d(K, Q, C) & le_t(k_tid(K), forgot_t(k_to(K), k_from(K)))
 }
-# a device restarts and is captured later; data it never sent is accepted in the transfer it opened before the
+# attacker_sends_nothing_in_a_transfer_ended_before_the_compromise
+#   goal 8: "Compromising a device does not expose sessions it ended before the compromise, and the attacker cannot
+#   create or read packets for those sessions."
+#   a device restarts and is captured later; data it never sent is accepted in the transfer it opened before the
 #   restart
 #   guard: adv_send_d__g1
 unsat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   announce
   announce
@@ -298,7 +362,10 @@ unsat trace {
   recv_d
   assert exists K, L, Q, C. acc_d(K, Q, C) & sent_setup(K, L) & !sent_d(K, Q) & k_ss(K) != boot(k_from(K)) & !bad(k_to(K))
 }
-# an uncaptured sender sends a packet numbered above the last packet of its transfer
+# sender_sends_nothing_above_the_last_packet
+#   life cycle, step 5: "The sender begins the transfer with a setup packet that states the maximum transfer length,
+#   then sends the packets and marks the last one."
+#   an uncaptured sender sends a packet numbered above the last packet of its transfer
 #   guard: send__g4
 unsat trace {
   owner_decide
@@ -309,13 +376,17 @@ unsat trace {
   send
   assert exists K, Q, Q2. sent_end(K, Q) & sent_d(K, Q2) & !le_q(Q2, Q)
 }
-# the last packet of an uncaptured sender is accepted without its end mark
+# end_of_transfer_flag_is_not_removed
+#   Attacker and Assumptions: "The receiver can detect that a transfer has been cut short by checking the
+#   end-of-transfer flag."
+#   the last packet of an uncaptured sender is accepted without its end mark
 #   guard: recv_d__g1
 unsat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   announce
   announce
@@ -329,13 +400,17 @@ unsat trace {
   recv_d
   assert exists K, Q. acc_plain(K, Q) & sent_end(K, Q)
 }
-# a packet of an uncaptured sender is accepted with an end mark the sender did not make
+# end_of_transfer_flag_is_not_added
+#   Attacker and Assumptions: "The receiver can detect that a transfer has been cut short by checking the
+#   end-of-transfer flag."
+#   a packet of an uncaptured sender is accepted with an end mark the sender did not make
 #   guard: recv_d__g1
 unsat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   announce
   announce
@@ -349,15 +424,18 @@ unsat trace {
   recv_d
   assert exists K, Q. acc_end(K, Q) & !sent_end(K, Q)
 }
-# the receiver took the announcement of a newer session of a sender and still accepts a setup packet of its older
+# no_transfer_is_accepted_from_a_replaced_session
+#   axiom 6: "A device accepts a packet only if it belongs to its current pipe with the sender, and at most once."
+#   the receiver took the announcement of a newer session of a sender and still accepts a setup packet of its older
 #   session
 #   guard: recv_setup__g4
 #   guard: recv_setup__g5
 unsat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   announce
   announce
@@ -372,7 +450,9 @@ unsat trace {
   recv_setup
   assert exists K, L, X. acc_setup(K, L) & adopted(k_to(K), k_from(K), X) & !le_s(X, k_ss(K))
 }
-# a setup packet is accepted again after the receiver took the announcement of a newer session of its sender
+# setup_packet_is_not_accepted_again_after_a_newer_session
+#   axiom 6: "A device accepts a packet only if it belongs to its current pipe with the sender, and at most once."
+#   a setup packet is accepted again after the receiver took the announcement of a newer session of its sender
 #   guard: recv_setup__g4
 #   guard: recv_setup__g5
 unsat trace {
@@ -389,21 +469,27 @@ unsat trace {
   recv_setup
   assert dup
 }
-# a group state other than the group closure takes the greatest number
+# no_other_group_state_takes_the_number_of_group_closure
+#   goal 10: "Group closure ends the group: a group member that takes it stops, and from then on the host only brings
+#   group members that fell behind to the epoch of the group closure and gives them the group closure."
+#   a group state other than the group closure takes the greatest number
 #   guard: owner_decide__g2
 unsat trace {
   owner_decide
   assert exists D, E. is_top(E) & (host(E, D) | member(E, D))
 }
-# a device took the announcement of a newer session of the host and still accepts a certificate packet made in the
+# no_certificate_is_taken_from_a_replaced_session_of_the_host
+#   axiom 6: "A device accepts a packet only if it belongs to its current pipe with the sender, and at most once."
+#   a device took the announcement of a newer session of the host and still accepts a certificate packet made in the
 #   session the host ended
 #   guard: take_cstate__g7
 #   guard: take_cstate__g8
 unsat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   announce
   announce
@@ -420,13 +506,16 @@ unsat trace {
   take_cstate
   assert exists D, H, S, X. has_l(D) & !bad(D) & gone(D, S) & host(known(D), H) & gone(H, X) & peer(D, H, boot(H))
 }
-# a device accepts a certificate packet of the host and holds no session of the host
+# no_certificate_is_taken_without_a_session_of_the_host
+#   axiom 6: "A device accepts a packet only if it belongs to its current pipe with the sender, and at most once."
+#   a device accepts a certificate packet of the host and holds no session of the host
 #   guard: take_cstate__g7
 unsat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   announce
   host_send_state
@@ -434,14 +523,17 @@ unsat trace {
   take_cstate
   assert exists D. has_l(D)
 }
-# a sender took the announcement of a newer session of a receiver and still sends in a transfer it opened to the
+# sender_sends_nothing_to_a_replaced_session
+#   axiom 6: "A device accepts a packet only if it belongs to its current pipe with the sender, and at most once."
+#   a sender took the announcement of a newer session of a receiver and still sends in a transfer it opened to the
 #   older session
 #   guard: send__g6
 unsat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   announce
   announce
@@ -457,7 +549,9 @@ unsat trace {
   send
   assert exists K, Q, S. sent_d(K, Q) & !bad(k_from(K)) & peer(k_from(K), k_to(K), S) & !le_s(S, k_rs(K))
 }
-# a sender holds a session of a receiver and opens a transfer to an older session of that receiver
+# sender_opens_no_transfer_to_a_replaced_session
+#   axiom 6: "A device accepts a packet only if it belongs to its current pipe with the sender, and at most once."
+#   a sender holds a session of a receiver and opens a transfer to an older session of that receiver
 #   guard: setup__g4
 unsat trace {
   owner_decide
@@ -469,54 +563,68 @@ unsat trace {
   setup
   assert exists K, L, S. sent_setup(K, L) & !bad(k_from(K)) & peer(k_from(K), k_to(K), S) & !le_s(S, k_rs(K))
 }
-# a device takes its own announcement
+# device_takes_no_announcement_of_its_own
+#   goal 3: "A group member does not exchange data with itself."
+#   a device takes its own announcement
 #   guard: take_announce__g3
 unsat trace {
   announce
   take_announce
   assert exists D, S. peer(D, D, S)
 }
-# the host makes a certificate packet for itself
+# host_makes_no_certificate_packet_for_itself
+#   goal 3: "A group member does not exchange data with itself."
+#   the host makes a certificate packet for itself
 #   guard: host_send_state__g3
 unsat trace {
   owner_decide
-  bind
+  create_group
   take_state
+  restart
   announce
   host_certify
   host_send_state
   assert exists H, N, M, B. host(l_gstate(B), H) & hstate_packet(H, N, M, B)
 }
-# an uncaptured host answers a session with a group state certificate that is not its last
+# host_answers_only_with_its_last_certificate
+#   goal 9: "The host records suspensions in the group state certificate under a host number."
+#   an uncaptured host answers a session with a group state certificate that is not its last
 #   guard: host_send_state__g7
 unsat trace {
   owner_decide
-  bind
+  create_group
   take_state
+  restart
   announce
   host_certify
   host_certify
   host_send_state
   assert exists D, N, M, B, H. hstate_packet(D, N, M, B) & host(l_gstate(B), H) & !bad(H) & !le_l(ltop(l_gstate(B)), l_num(B))
 }
-# the host certifies two states of one group state under one number
+# no_two_certificates_under_one_host_number
+#   goal 9: "The host records suspensions in the group state certificate under a host number."
+#   the host certifies two states of one group state under one number
 #   guard: host_certify__g3
 unsat trace {
   owner_decide
-  bind
+  create_group
   take_state
+  restart
   host_certify
   host_certify
   assert exists B1, B2. B1 != B2 & l_honest(B1) & l_honest(B2) & l_gstate(B1) = l_gstate(B2) & l_num(B1) = l_num(B2)
 }
-# after a restart a member takes a group state certificate numbered below the last one it took in its group state
+# restarted_member_takes_no_earlier_certificate
+#   axiom 5: "A device never replaces what it has accepted with anything new under a lower or the same number."
+#   after a restart a member takes a group state certificate numbered below the last one it took in its group state
 #   guard: take_cstate__g4
 #   guard: take_cstate__g6
 unsat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   announce
   announce
@@ -535,13 +643,16 @@ unsat trace {
   take_cstate
   assert exists D, V. ever_l(D, V) & !le_l(V, held_l(D)) & !bad(D)
 }
-# a member holds a group state certificate for a group state other than the one it holds
+# no_certificate_of_another_group_state_is_held
+#   axiom 4: "A device accepts a signature of one above it if and only if the signature is current."
+#   a member holds a group state certificate for a group state other than the one it holds
 #   guard: take_cstate__g3
 unsat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   announce
   announce
@@ -556,7 +667,9 @@ unsat trace {
   take_cstate
   assert exists D. has_l(D) & !bad(D) & l_gstate(the_l(D)) != known(D)
 }
-# a device that moved to a later epoch takes the closure of the epoch it left
+# closure_of_an_epoch_the_device_left_is_not_taken
+#   axiom 5: "A device never replaces what it has accepted with anything new under a lower or the same number."
+#   a device that moved to a later epoch takes the closure of the epoch it left
 #   guard: take_state__g1
 #   guard: take_state__g4
 unsat trace {
@@ -571,12 +684,16 @@ unsat trace {
   take_state
   assert exists D, W. left(D, W) & closed_at(known(D)) & g_epoch(known(D)) = W
 }
-# a device that took the closure of its epoch takes a group state of a later epoch, also after a restart
+# no_group_state_is_taken_after_group_closure
+#   goal 10: "Group closure ends the group: a group member that takes it stops, and from then on the host only brings
+#   group members that fell behind to the epoch of the group closure and gives them the group closure."
+#   a host that took the group closure of its epoch takes a group state of a later epoch, also after a restart
 #   guard: take_state__g8
 unsat trace {
   owner_decide
-  bind
+  create_group
   take_state
+  restart
   owner_close
   take_state
   restart
@@ -585,7 +702,9 @@ unsat trace {
   take_state
   assert exists D, W1, W2. moved(D, W1, W2) & ended(D)
 }
-# a device moves to a later epoch with no owner key update record
+# no_epoch_is_entered_without_an_owner_key_update
+#   goal 10: "The group owner can move the group to a new owner key through an owner key update."
+#   a device moves to a later epoch with no owner key update record
 #   guard: take_state__g4
 unsat trace {
   owner_decide
@@ -593,7 +712,10 @@ unsat trace {
   take_state
   assert exists D, W1, W2. moved(D, W1, W2)
 }
-# a device moves by a record that names another suite than the group's
+# no_epoch_is_entered_with_another_cipher_suite
+#   goal 1: "Any two independent implementations of the same major specification version and the same cipher suite can
+#   exchange data over a transport they share, and the entire group uses one cipher suite."
+#   a device moves by a record that names another suite than the group's
 #   guard: take_state__g4
 unsat trace {
   owner_update
@@ -602,7 +724,11 @@ unsat trace {
   take_state
   assert exists D, W1, W2. moved(D, W1, W2) & upd_suite(W1) != g_suite
 }
-# a device passes an epoch without the record of that epoch
+# no_epoch_is_skipped
+#   goal 10: "A group member that was absent passes through the epochs it missed in order, using the records of the
+#   owner key updates that the host keeps; the host keeps only the latest of those it has taken, as many as the
+#   implementation allows."
+#   a device passes an epoch without the record of that epoch
 #   guard: take_state__g4
 unsat trace {
   owner_update
@@ -611,7 +737,9 @@ unsat trace {
   take_state
   assert exists D, W1, W2, W. moved(D, W1, W2) & le_e(W1, W) & W != W1 & W != W2 & le_e(W, W2)
 }
-# a device moves to an epoch that is not above its own
+# no_epoch_is_entered_again
+#   axiom 5: "A device never replaces what it has accepted with anything new under a lower or the same number."
+#   a device moves to an epoch that is not above its own
 #   guard: take_state__g4
 unsat trace {
   owner_update
@@ -620,7 +748,10 @@ unsat trace {
   take_state
   assert exists D, W. left(D, W) & le_e(oepoch(D), W)
 }
-# an uncaptured device opens a transfer for a group state of a later epoch in a session it drew in the earlier epoch
+# session_of_an_earlier_epoch_opens_no_transfer
+#   goal 3: "If the group state changes or the sender or receiver restarts, the transfer ends and the application
+#   starts it again."
+#   an uncaptured device opens a transfer for a group state of a later epoch in a session it drew in the earlier epoch
 #   guard: setup__g12
 unsat trace {
   owner_decide
@@ -633,7 +764,10 @@ unsat trace {
   setup
   assert exists K, L. sent_setup(K, L) & s_epoch(k_from(K), k_ss(K)) != g_epoch(k_gstate(K))
 }
-# a device that moved to a later epoch opens a transfer before it starts a new session
+# device_sends_nothing_before_its_session_in_the_new_epoch
+#   goal 3: "If the group state changes or the sender or receiver restarts, the transfer ends and the application
+#   starts it again."
+#   a device that moved to a later epoch opens a transfer before it starts a new session
 #   guard: setup__g12
 unsat trace {
   owner_decide
@@ -645,7 +779,10 @@ unsat trace {
   setup
   assert exists K, L. sent_setup(K, L) & pending(k_from(K))
 }
-# a device that moved to a later epoch accepts a setup packet made for a group state of the epoch it left
+# no_setup_packet_of_an_epoch_the_device_left_is_accepted
+#   goal 3: "If the group state changes or the sender or receiver restarts, the transfer ends and the application
+#   starts it again."
+#   a device that moved to a later epoch accepts a setup packet made for a group state of the epoch it left
 #   guard: recv_setup__g2
 unsat trace {
   owner_decide
@@ -663,14 +800,18 @@ unsat trace {
   recv_setup
   assert exists K, L. acc_setup(K, L) & left(k_to(K), g_epoch(k_gstate(K)))
 }
-# a device moves and is captured before it starts a new session; a setup packet it never sent is accepted in the
-#   session it was in
+# attacker_sends_nothing_in_a_session_ended_by_an_owner_key_update
+#   goal 8: "Compromising a device does not expose sessions it ended before the compromise, and the attacker cannot
+#   create or read packets for those sessions."
+#   the group owner updates the owner key on the host, which is captured before it starts a new session; a setup
+#   packet it never sent is accepted in the session it was in
 #   guard: adv_send_setup__g1
 unsat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   announce
   announce
@@ -679,21 +820,24 @@ unsat trace {
   take_state
   take_cstate
   owner_update
-  owner_decide
-  take_state
+  host_update
   compromise
   adv_send_setup
   recv_setup
   assert exists K, L. acc_setup(K, L) & !sent_setup(K, L) & pending(k_from(K)) & k_ss(K) = boot(k_from(K)) & !bad(k_to(K))
 }
-# a host moves and is captured before it starts a new session; a certificate packet it did not make in the session it
-#   was in is taken
+# attacker_certifies_nothing_in_a_session_the_host_ended
+#   goal 8: "Compromising a device does not expose sessions it ended before the compromise, and the attacker cannot
+#   create or read packets for those sessions."
+#   the group owner updates the owner key on the host, which is captured before it starts a new session; a certificate
+#   packet it did not make in the session it was in is taken
 #   guard: adv_send_state__g3
 unsat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   announce
   announce
@@ -702,36 +846,40 @@ unsat trace {
   take_state
   take_cstate
   owner_update
-  owner_decide
-  take_state
+  host_update
   compromise
   adv_certify
   adv_send_state
   take_cstate
   assert exists D, H. has_l(D) & host(known(D), H) & pending(H) & peer(D, H, boot(H)) & !hstate_packet(D, boot(D), boot(H), the_l(D))
 }
-# a device that took the group closure of its group, other than the host of the state it held, announces its session,
-#   also after a restart
+# device_stopped_by_group_closure_announces_no_session
+#   goal 10: "Group closure ends the group: a group member that takes it stops, and from then on the host only brings
+#   group members that fell behind to the epoch of the group closure and gives them the group closure."
+#   a device that took the group closure of its group, other than the host of the state it held, announces its
+#   session, also after a restart
 #   guard: announce__g1
 unsat trace {
   owner_decide
   bind
-  bind
-  take_state
   take_state
   owner_close
-  take_state
   take_state
   restart
   announce
   assert exists D. closed_at(known(D)) & !closing(D) & !bad(D) & announced(D, boot(D))
 }
-# a device that took the group closure of its group takes the announcement of a session of another device, also after a restart
+# device_stopped_by_group_closure_takes_no_announcement
+#   goal 10: "Group closure ends the group: a group member that takes it stops, and from then on the host only brings
+#   group members that fell behind to the epoch of the group closure and gives them the group closure."
+#   a host that took the group closure of its group takes the announcement of a session of another device, also after
+#   a restart
 #   guard: take_announce__g6
 unsat trace {
   owner_decide
-  bind
+  create_group
   take_state
+  restart
   owner_close
   take_state
   restart
@@ -739,13 +887,19 @@ unsat trace {
   take_announce
   assert exists D, F, S. closed_at(known(D)) & !bad(D) & adopted(D, F, S)
 }
-# a device that is not the host of the group state it holds bootstraps a new device
+# member_that_is_not_the_host_bootstraps_nobody
+#   System Components, host: "It keeps the full group state, performs bootstrapping with new devices for the group and
+#   shows them to the group owner, suspends group members, informs group members of suspensions, brings group members
+#   of earlier epochs to the current one with the owner key updates it keeps, and shows a device that the group owner
+#   has removed that it is no longer a group member."
+#   a device that is not the host of the group state it holds bootstraps a new device
 #   guard: bootstrap__g1
 unsat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   announce
   announce
@@ -756,44 +910,57 @@ unsat trace {
   bootstrap
   assert exists D, H, E. bootstrapped(D, H, E) & !host(E, H)
 }
-# a host that took the group closure of its group bootstraps a new device, also after a restart
+# host_after_group_closure_bootstraps_nobody
+#   goal 10: "Group closure ends the group: a group member that takes it stops, and from then on the host only brings
+#   group members that fell behind to the epoch of the group closure and gives them the group closure."
+#   a host that took the group closure of its group bootstraps a new device, also after a restart
 #   guard: bootstrap__g1
 #   guard: bootstrap__g6
 unsat trace {
   owner_decide
-  bind
+  create_group
   take_state
+  restart
   owner_close
   take_state
   restart
   bootstrap
   assert exists D, H, E. bootstrapped(D, H, E) & closed_at(E)
 }
-# a device that moved to a later epoch bootstraps a new device into the epoch it left
+# nobody_is_bootstrapped_into_an_epoch_the_host_left
+#   life cycle, step 2: "The host performs bootstrapping with the new device using a bootstrapping code."
+#   the host, after an owner key update on it, bootstraps a new device into the epoch it left
 #   guard: bootstrap__g3
 unsat trace {
   owner_decide
-  bind
+  create_group
   take_state
+  restart
   owner_update
-  owner_decide
-  take_state
+  host_update
   restart
   bootstrap
   assert exists D, H, E, W. bootstrapped(D, H, E) & left(H, W) & oepoch(D) = W
 }
-# a new device accepts a group state earlier than the one it was shown
+# new_device_takes_no_state_earlier_than_the_one_shown
+#   goal 2: "During bootstrapping, the new device learns the group state the host holds and afterward accepts no
+#   earlier group state."
+#   a new device accepts a group state earlier than the one it was shown
 #   guard: take_state__g5
 unsat trace {
   owner_decide
   owner_decide
-  bind
+  create_group
   take_state
+  restart
   bootstrap
   take_state
   assert exists D, H, E. bootstrapped(D, H, E) & known(D) != zero & !le_g(E, known(D))
 }
-# a device that holds evidence that the key of a device is copied takes an announcement of that device
+# no_announcement_is_taken_of_a_device_with_a_copied_key
+#   goal 8: "Evidence of a copied key that the group member has checked itself closes the exchange for good, if the
+#   group member holds that device's entry."
+#   a device that holds evidence that the key of a device is copied takes an announcement of that device
 #   guard: take_announce__g4
 unsat trace {
   compromise
@@ -805,13 +972,17 @@ unsat trace {
   take_announce
   assert exists D, F, S. copied(D, F) & peer(D, F, S)
 }
-# a device takes the announcement of a session of a device and then evidence that its key is copied; it accepts
-#   a setup packet from that device
+# no_transfer_is_accepted_from_a_device_with_a_copied_key
+#   goal 8: "Evidence of a copied key that the group member has checked itself closes the exchange for good, if the
+#   group member holds that device's entry."
+#   a device takes the announcement of a session of a device and then evidence that its key is copied; it accepts a
+#   setup packet from that device
 #   guard: recv_setup__g4
 unsat trace {
   owner_decide
-  bind
+  create_group
   take_state
+  restart
   compromise
   adv_announce
   take_announce
@@ -821,25 +992,33 @@ unsat trace {
   recv_setup
   assert exists K, L. acc_setup(K, L) & copied(k_to(K), k_from(K))
 }
-# a device that holds evidence that the key of a device is copied opens a transfer to that device
+# no_transfer_is_opened_to_a_device_with_a_copied_key
+#   goal 8: "Evidence of a copied key that the group member has checked itself closes the exchange for good, if the
+#   group member holds that device's entry."
+#   a device that holds evidence that the key of a device is copied opens a transfer to that device
 #   guard: setup__g4
 unsat trace {
   owner_decide
-  bind
+  create_group
   take_state
+  restart
   compromise
   adv_evidence
   host_evidence
   setup
   assert exists K, L. sent_setup(K, L) & copied(k_from(K), k_to(K))
 }
-# the host holds evidence that the key of a device is copied and answers a session of that device with a
-#   certificate packet
+# host_sends_no_certificate_to_a_device_with_a_copied_key
+#   goal 8: "Evidence of a copied key that the group member has checked itself closes the exchange for good, if the
+#   group member holds that device's entry."
+#   the host holds evidence that the key of a device is copied and answers a session of that device with a certificate
+#   packet
 #   guard: host_send_state__g9
 unsat trace {
   owner_decide
-  bind
+  create_group
   take_state
+  restart
   compromise
   adv_announce
   adv_evidence
@@ -847,8 +1026,11 @@ unsat trace {
   host_send_state
   assert exists D, N, M, B, H. hstate_packet(D, N, M, B) & host(l_gstate(B), H) & copied(H, D)
 }
-# a captured host certifies a state that names an uncaptured device as one whose key is copied; a device
-#   takes it, and then the evidence the adversary makes of that key, and refuses that device
+# compromised_host_makes_nobody_refuse_an_uncompromised_device
+#   goal 8: "Two session announcements from the same device with the same boot count but different session key pairs
+#   are evidence that the device's key has been copied: an uncompromised device does not make them."
+#   a captured host certifies a state that names an uncaptured device as one whose key is copied; a device takes it,
+#   and then the evidence the adversary makes of that key, and refuses that device
 #   guard: adv_evidence__g1
 unsat trace {
   owner_decide
@@ -865,7 +1047,10 @@ unsat trace {
   take_evidence
   assert exists D, F. copied(D, F) & !bad(F)
 }
-# the adversary holds a device; a setup packet that an uncaptured device never sent is accepted by another
+# attacker_sends_nothing_as_an_uncompromised_device
+#   goal 7: "A group member accepts a packet only if it has not been modified, and a transfer only if the group state
+#   it has accepted gives the sender permission for it."
+#   the adversary holds a device; a setup packet that an uncaptured device never sent is accepted by another
 #   uncaptured device
 #   guard: adv_send_setup__g1
 unsat trace {
@@ -879,7 +1064,9 @@ unsat trace {
   recv_setup
   assert exists K, L. acc_setup(K, L) & !bad(k_from(K)) & !bad(k_to(K)) & !sent_setup(K, L)
 }
-# a device holds evidence that its own key is copied and announces its session
+# device_with_its_own_key_copied_announces_no_session
+#   goal 8: "A device that holds evidence that its own key is copied stops."
+#   a device holds evidence that its own key is copied and announces its session
 #   guard: announce__g1
 unsat trace {
   compromise
@@ -888,7 +1075,9 @@ unsat trace {
   announce
   assert exists D. copied(D, D) & announced(D, boot(D))
 }
-# a device holds evidence that its own key is copied, restarts and announces its new session
+# device_with_its_own_key_copied_stays_silent_after_a_restart
+#   goal 8: "A device that holds evidence that its own key is copied stops."
+#   a device holds evidence that its own key is copied, restarts and announces its new session
 #   guard: announce__g1
 unsat trace {
   compromise
@@ -898,24 +1087,30 @@ unsat trace {
   announce
   assert exists D. copied(D, D) & announced(D, boot(D))
 }
-# a device holds evidence that its own key is copied and opens a transfer
+# device_with_its_own_key_copied_opens_no_transfer
+#   goal 8: "A device that holds evidence that its own key is copied stops."
+#   a device holds evidence that its own key is copied and opens a transfer
 #   guard: setup__g10
 unsat trace {
   owner_decide
-  bind
+  create_group
   take_state
+  restart
   compromise
   adv_evidence
   host_evidence
   setup
   assert exists K, L. sent_setup(K, L) & copied(k_from(K), k_from(K))
 }
-# a device holds evidence that its own key is copied and accepts a setup packet
+# device_with_its_own_key_copied_accepts_no_transfer
+#   goal 8: "A device that holds evidence that its own key is copied stops."
+#   a device holds evidence that its own key is copied and accepts a setup packet
 #   guard: recv_setup__g13
 unsat trace {
   owner_decide
-  bind
+  create_group
   take_state
+  restart
   compromise
   adv_announce
   take_announce
@@ -925,12 +1120,15 @@ unsat trace {
   recv_setup
   assert exists K, L. acc_setup(K, L) & copied(k_to(K), k_to(K))
 }
-# the host holds evidence that its own key is copied and answers a session with a certificate packet
+# host_with_its_own_key_copied_sends_no_certificate
+#   goal 8: "A device that holds evidence that its own key is copied stops."
+#   the host holds evidence that its own key is copied and answers a session with a certificate packet
 #   guard: host_send_state__g10
 unsat trace {
   owner_decide
-  bind
+  create_group
   take_state
+  restart
   announce
   compromise
   adv_evidence
@@ -938,7 +1136,9 @@ unsat trace {
   host_send_state
   assert exists D, N, M, B, H. hstate_packet(D, N, M, B) & host(l_gstate(B), H) & copied(H, H)
 }
-# a device holds evidence that its own key is copied and takes a group state
+# device_with_its_own_key_copied_takes_no_group_state
+#   goal 8: "A device that holds evidence that its own key is copied stops."
+#   a device holds evidence that its own key is copied and takes a group state
 #   guard: take_state__g7
 unsat trace {
   owner_decide
@@ -949,17 +1149,17 @@ unsat trace {
   take_state
   assert exists D. copied(D, D) & known(D) != zero
 }
-# a device that took the group closure of its group, other than the host of the state it held, takes evidence that a
+# device_stopped_by_group_closure_takes_no_evidence
+#   goal 10: "Group closure ends the group: a group member that takes it stops, and from then on the host only brings
+#   group members that fell behind to the epoch of the group closure and gives them the group closure."
+#   a device that took the group closure of its group, other than the host of the state it held, takes evidence that a
 #   key is copied, also after a restart
 #   guard: take_evidence__g4
 unsat trace {
   owner_decide
   bind
-  bind
-  take_state
   take_state
   owner_close
-  take_state
   take_state
   restart
   compromise
@@ -967,12 +1167,16 @@ unsat trace {
   take_evidence
   assert exists D, F. copied(D, F) & closed_at(known(D)) & !closing(D)
 }
-# a device that took the closure of its epoch takes the group closure of a later epoch, also after a restart
+# no_other_group_closure_is_taken_after_the_first
+#   goal 10: "Group closure ends the group: a group member that takes it stops, and from then on the host only brings
+#   group members that fell behind to the epoch of the group closure and gives them the group closure."
+#   a host that took the group closure of its epoch takes the group closure of a later epoch, also after a restart
 #   guard: take_state__g8
 unsat trace {
   owner_decide
-  bind
+  create_group
   take_state
+  restart
   owner_close
   take_state
   restart
@@ -981,7 +1185,11 @@ unsat trace {
   take_state
   assert exists D, W1, W2. ended(D) & moved(D, W1, W2)
 }
-# a device takes the group closure of a later epoch with no owner key update record
+# no_group_closure_is_taken_across_an_epoch_without_its_update
+#   goal 10: "A group member that was absent passes through the epochs it missed in order, using the records of the
+#   owner key updates that the host keeps; the host keeps only the latest of those it has taken, as many as the
+#   implementation allows."
+#   a device takes the group closure of a later epoch with no owner key update record
 #   guard: take_state__g4
 unsat trace {
   owner_decide
@@ -991,7 +1199,9 @@ unsat trace {
   take_state
   assert exists D, W. closed_at(known(D)) & left(D, W)
 }
-# a device whose session ran out opens a transfer before it starts a new session
+# device_sends_nothing_after_its_session_lifetime
+#   goal 8: "The session lifetime cannot exceed the maximum that the group owner sets in the group state."
+#   a device whose session ran out opens a transfer before it starts a new session
 #   guard: setup__g12
 unsat trace {
   owner_decide
@@ -1001,14 +1211,18 @@ unsat trace {
   setup
   assert exists K, L. sent_setup(K, L) & pending(k_from(K))
 }
-# the session of a device runs out and the device is captured before it starts a new one; a setup packet it never
+# attacker_sends_nothing_in_a_session_past_its_lifetime
+#   goal 8: "Compromising a device does not expose sessions it ended before the compromise, and the attacker cannot
+#   create or read packets for those sessions."
+#   the session of a device runs out and the device is captured before it starts a new one; a setup packet it never
 #   sent is accepted in the session that ran out
 #   guard: adv_send_setup__g1
 unsat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   announce
   announce
@@ -1022,24 +1236,31 @@ unsat trace {
   recv_setup
   assert exists K, L. acc_setup(K, L) & !sent_setup(K, L) & pending(k_from(K)) & k_ss(K) = boot(k_from(K)) & !bad(k_to(K))
 }
-# a new device that holds evidence that its own key is copied is bootstrapped
+# new_device_with_its_own_key_copied_is_not_bootstrapped
+#   goal 8: "A device that holds evidence that its own key is copied stops."
+#   a new device that holds evidence that its own key is copied is bootstrapped
 #   guard: bootstrap__g8
 unsat trace {
   owner_decide
-  bind
+  create_group
   take_state
+  restart
   compromise
   adv_evidence
   take_evidence
   bootstrap
   assert exists D, H, E. bootstrapped(D, H, E) & copied(D, D)
 }
-# a new device that holds evidence that the key of a host is copied is bootstrapped by that host
+# host_with_a_copied_key_bootstraps_nobody_who_knows_it
+#   goal 8: "Evidence of a copied key that the group member has checked itself closes the exchange for good, if the
+#   group member holds that device's entry."
+#   a new device that holds evidence that the key of a host is copied is bootstrapped by that host
 #   guard: bootstrap__g10
 unsat trace {
   owner_decide
-  bind
+  create_group
   take_state
+  restart
   announce
   take_announce
   compromise
@@ -1048,7 +1269,9 @@ unsat trace {
   bootstrap
   assert exists D, H, E. bootstrapped(D, H, E) & copied(D, H)
 }
-# a device that holds evidence that its own key is copied joins a group
+# device_with_its_own_key_copied_enters_no_group
+#   goal 8: "A device that holds evidence that its own key is copied stops."
+#   a device that holds evidence that its own key is copied joins a group
 #   guard: bind__g1
 unsat trace {
   compromise
@@ -1057,7 +1280,10 @@ unsat trace {
   bind
   assert exists D. copied(D, D) & bound(D)
 }
-# the adversary holds a device other than the host and signs a group state certificate with the key of the host
+# attacker_without_the_host_signs_no_certificate
+#   goal 2: "The host issues a group state certificate for it with the suspensions and key revocations, signs it with
+#   its key and distributes it to group members."
+#   the adversary holds a device other than the host and signs a group state certificate with the key of the host
 #   guard: adv_certify__g2
 unsat trace {
   owner_decide
@@ -1067,25 +1293,36 @@ unsat trace {
   adv_certify
   assert exists B, H. l_legit(B) & host(l_gstate(B), H) & !bad(H)
 }
-# the host of a group state takes a removal notice of a newer state and goes on as the host: it certifies its state
+# removed_host_certifies_nothing
+#   goal 2: "The host shows the device the new group state, and the device reports the removal to the application and
+#   stops."
+#   the former host takes a group state of the next epoch as its removal notice and goes on as the host: it certifies
+#   the state it holds
+#   guard: host_certify__g1
 #   guard: host_certify__g6
 unsat trace {
   owner_decide
-  bind
+  create_group
   take_state
+  restart
+  owner_update
   owner_decide
   take_state
   restart
   host_certify
   assert exists H, E, B. rm_by(H, E) & l_honest(B) & host(l_gstate(B), H)
 }
-# a device takes a newer group state that does not name it and goes on: it announces its session after a restart
+# removed_member_announces_no_session
+#   goal 2: "The host shows the device the new group state, and the device reports the removal to the application and
+#   stops."
+#   a device takes a newer group state that does not name it and goes on: it announces its session after a restart
 #   guard: announce__g1
 unsat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   announce
   announce
@@ -1095,32 +1332,38 @@ unsat trace {
   take_cstate
   owner_decide
   take_state
-  take_state
   restart
   announce
   assert exists D, E, X. rm_by(D, E) & gone(D, X) & X != boot(D) & announced(D, boot(D))
 }
-# a new device, bootstrapped into a group state, takes a removal notice of an earlier one: before it, it took a group
-#   state earlier than the one it was shown, which names it
+# new_device_is_not_removed_by_a_state_earlier_than_the_one_shown
+#   goal 2: "During bootstrapping, the new device learns the group state the host holds and afterward accepts no
+#   earlier group state."
+#   a new device, bootstrapped into a group state, takes a removal notice of an earlier one: before it, it took a
+#   group state earlier than the one it was shown, which names it
 #   guard: take_state__g5
 unsat trace {
   owner_decide
   owner_decide
   owner_decide
-  bind
+  create_group
   take_state
+  restart
   bootstrap
   take_state
   take_state
   assert exists D, E. rm_by(D, E) & !le_g(shown(D), E)
 }
-# a device takes the group closure as a removal notice
+# group_closure_does_not_count_as_a_removal
+#   goal 2: "A group member is removed if a new group state that the group owner approved does not name its key."
+#   a device takes the group closure as a removal notice
 #   free: take_state rm_by
 unsat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   announce
   announce
@@ -1132,13 +1375,15 @@ unsat trace {
   take_state
   assert exists D, E. rm_by(D, E) & closed_at(E)
 }
-# a device that took the group closure of its epoch, other than the host of the state it held, takes, after a
+# no_removal_after_group_closure
+#   goal 10: "Group closure ends the group: a group member that takes it stops, and from then on the host only brings
+#   group members that fell behind to the epoch of the group closure and gives them the group closure."
+#   a device that took the group closure of its epoch, other than the host of the state it held, takes, after a
 #   restart, a removal notice of a later epoch
 #   guard: take_state__g6
 #   guard: take_state__g7
 unsat trace {
   owner_decide
-  bind
   bind
   take_state
   owner_close
@@ -1149,23 +1394,31 @@ unsat trace {
   take_state
   assert exists D, E. ended(D) & rm_by(D, E) & !closing(D)
 }
-# the host takes evidence that the key of a device outside its group state is copied
+# host_takes_no_evidence_about_a_device_outside_the_group
+#   goal 8: "The host keeps the evidence, revokes the device's key in every group state certificate it issues while
+#   the device is in the group, and sends the evidence to those that exchange packets with that device."
+#   the host takes evidence that the key of a device outside its group state is copied
 #   guard: host_evidence__g3
 unsat trace {
   owner_decide
-  bind
+  create_group
   take_state
+  restart
   compromise
   adv_evidence
   host_evidence
   assert exists H, F. copied(H, F) & host(known(H), H) & !member(known(H), F)
 }
-# the host sends evidence to itself, or to a device of whose key it holds evidence that it is copied
+# host_sends_no_evidence_to_itself_or_to_a_copied_key
+#   goal 8: "The host keeps the evidence, revokes the device's key in every group state certificate it issues while
+#   the device is in the group, and sends the evidence to those that exchange packets with that device."
+#   the host sends evidence to itself, or to a device of whose key it holds evidence that it is copied
 #   guard: host_send_evidence__g3
 unsat trace {
   owner_decide
-  bind
+  create_group
   take_state
+  restart
   compromise
   adv_evidence
   host_evidence
@@ -1175,13 +1428,16 @@ unsat trace {
   host_send_evidence
   assert exists D, H, E, F. hev_sent(D, H, E, F) & (D = H | copied(H, D))
 }
-# after a restart a device takes another group state certificate under the number it accepted in its group state
+# restarted_member_takes_no_other_certificate_under_one_number
+#   axiom 5: "A device never replaces what it has accepted with anything new under a lower or the same number."
+#   after a restart a device takes another group state certificate under the number it accepted in its group state
 #   guard: take_cstate__g6
 unsat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   announce
   announce
@@ -1197,20 +1453,28 @@ unsat trace {
   take_cstate
   assert exists D, X1, X2, M1, M2, B1, B2. acc_state(D, X1, M1, B1) & acc_state(D, X2, M2, B2) & B1 != B2 & l_gstate(B1) = l_gstate(B2) & l_num(B1) = l_num(B2)
 }
-# a device bound to the group keeps owner key update records from an epoch before its own
+# new_member_keeps_no_updates_of_earlier_epochs
+#   goal 10: "A group member that was absent passes through the epochs it missed in order, using the records of the
+#   owner key updates that the host keeps; the host keeps only the latest of those it has taken, as many as the
+#   implementation allows."
+#   a device bound to the group keeps owner key update records from an epoch before its own
 #   init: hlow(D) = oepoch(D)
 unsat trace {
   owner_decide
   bind
   assert exists D. bound(D) & hlow(D) != oepoch(D)
 }
-# a member sends to a device whose key the group state certificate it holds revokes
+# member_sends_nothing_to_a_device_with_a_revoked_key
+#   goal 8: "A key revocation by the current host closes the exchange of packets with a device for as long as the host
+#   keeps the revocation."
+#   a member sends to a device whose key the group state certificate it holds revokes
 #   guard: setup__g8
 unsat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   compromise
   adv_evidence
   host_evidence
@@ -1223,13 +1487,17 @@ unsat trace {
   setup
   assert exists K, L. sent_setup(K, L) & has_l(k_from(K)) & l_copied(the_l(k_from(K)), k_to(K))
 }
-# a member takes the announcement of a device whose key the group state certificate it holds revokes
+# member_takes_no_announcement_of_a_device_with_a_revoked_key
+#   goal 8: "A key revocation by the current host closes the exchange of packets with a device for as long as the host
+#   keeps the revocation."
+#   a member takes the announcement of a device whose key the group state certificate it holds revokes
 #   guard: take_announce__g8
 unsat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   compromise
   adv_evidence
   host_evidence
@@ -1243,50 +1511,67 @@ unsat trace {
   take_announce
   assert exists D, F, S. has_l(D) & l_copied(the_l(D), F) & peer(D, F, S) & !copied(D, F)
 }
-# the former host certifies its old group state after it took a newer one that names another host
+# former_host_certifies_its_old_group_state_no_more
+#   goal 10: "The former host takes no part in this: it learns from the new host that it is no longer the host."
+#   the former host certifies its old group state after it took a group state of the next epoch that names another
+#   host
 #   guard: host_certify__g1
 unsat trace {
   owner_decide
-  bind
+  create_group
   take_state
+  restart
+  owner_update
   owner_decide
   take_state
   restart
   host_certify
   assert exists H, B. l_honest(B) & host(l_gstate(B), H) & !host(known(H), H)
 }
-# the former host, removed by a newer group state that names another host, bootstraps a new device after a restart
+# removed_former_host_bootstraps_nobody
+#   goal 10: "The former host takes no part in this: it learns from the new host that it is no longer the host."
+#   the former host, removed by a group state of the next epoch, bootstraps a new device after a restart
+#   guard: bootstrap__g1
 #   guard: bootstrap__g5
 unsat trace {
   owner_decide
-  bind
+  create_group
   take_state
+  restart
+  owner_update
   owner_decide
   take_state
   restart
   bootstrap
   assert exists D, H, E, E2. bootstrapped(D, H, E) & rm_by(H, E2)
 }
-# the host sends a certificate packet to a device its group state does not name
+# host_sends_no_certificate_to_a_device_outside_the_group
+#   axiom 2: "Only group members exchange packets."
+#   the host sends a certificate packet to a device its group state does not name
 #   guard: host_send_state__g4
 unsat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   announce
   host_send_state
   assert exists D, X, M, B. hstate_packet(D, X, M, B) & !member(l_gstate(B), D)
 }
-# a member takes a newer group state and opens a transfer to a device other than the host before it takes the group
+# member_sends_to_no_member_before_the_certificate_of_a_new_state
+#   goal 9: "After each startup, update of the group state and expiry of the session lifetime, a group member begins
+#   an exchange with devices other than the host only once it has obtained the group state certificate from the host."
+#   a member takes a newer group state and opens a transfer to a device other than the host before it takes the group
 #   state certificate of its host
 #   guard: setup__g5
 unsat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   announce
   announce
@@ -1300,13 +1585,17 @@ unsat trace {
   setup
   assert exists K, L. sent_setup(K, L) & !host(k_gstate(K), k_from(K)) & !host(k_gstate(K), k_to(K)) & !has_l(k_from(K)) & !bad(k_from(K))
 }
-# a device takes the group state certificate of a host of whose key it holds evidence that it is copied
+# no_certificate_is_taken_from_a_host_with_a_copied_key
+#   goal 8: "Evidence of a copied key that the group member has checked itself closes the exchange for good, if the
+#   group member holds that device's entry."
+#   a device takes the group state certificate of a host of whose key it holds evidence that it is copied
 #   guard: take_cstate__g7
 unsat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   announce
   announce
@@ -1319,13 +1608,17 @@ unsat trace {
   take_cstate
   assert exists D, H. has_l(D) & host(known(D), H) & copied(D, H)
 }
-# the host that took the group closure of its group takes evidence that the key of another device is copied, also
+# host_after_group_closure_takes_no_evidence_about_others
+#   goal 10: "Group closure ends the group: a group member that takes it stops, and from then on the host only brings
+#   group members that fell behind to the epoch of the group closure and gives them the group closure."
+#   the host that took the group closure of its group takes evidence that the key of another device is copied, also
 #   after a restart
 #   guard: take_announce__g6
 unsat trace {
   owner_decide
-  bind
+  create_group
   take_state
+  restart
   owner_close
   take_state
   restart
@@ -1336,17 +1629,22 @@ unsat trace {
   take_evidence
   assert exists D, F. copied(D, F) & closing(D) & F != D
 }
-# a receiver takes the announcement of a later session of a captured sender, a group state that does not name the
-#   sender and a later one that does, takes the announcement of the earlier session again and accepts a setup packet of
-#   that earlier session
+# no_transfer_of_an_old_session_after_the_sender_is_named_again
+#   axiom 6: "A device accepts a packet only if it belongs to its current pipe with the sender, and at most once."
+#   the host takes the announcement of a later session of a captured sender, a group state that does not name the
+#   sender and a later one that does, takes the announcement of the earlier session again and accepts a setup packet
+#   of that earlier session
 #   guard: recv_setup__g5
 unsat trace {
   owner_decide
   owner_decide
-  bind
+  owner_decide
+  create_group
   compromise
   adv_announce
   adv_announce
+  take_state
+  restart
   take_announce
   take_state
   take_state
@@ -1355,14 +1653,18 @@ unsat trace {
   recv_setup
   assert exists K, L, X. acc_setup(K, L) & ann_taken(k_to(K), k_rs(K), k_from(K), X) & !le_s(X, k_ss(K))
 }
-# a member that passed into the next epoch by the owner key update record alone takes the group state certificate of
+# no_certificate_of_the_left_epoch_is_taken
+#   life cycle, step 8: "A group member verifies the record of the update and passes into the new epoch without going
+#   through bootstrapping again."
+#   a member that passed into the next epoch by the owner key update record alone takes the group state certificate of
 #   the group state it holds, of the epoch it left
 #   guard: take_cstate__g11
 unsat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   take_state
   host_certify
   owner_update
@@ -1375,14 +1677,15 @@ unsat trace {
   take_cstate
   assert exists D. has_l(D) & g_epoch(known(D)) != oepoch(D)
 }
-# a member that passed into the next epoch by the owner key update record alone opens a transfer before it holds a
+# no_transfer_is_opened_before_a_state_of_the_new_epoch
+#   life cycle, step 8: "A group member verifies the record of the update and passes into the new epoch without going
+#   through bootstrapping again."
+#   a member that passed into the next epoch by the owner key update record alone opens a transfer before it holds a
 #   group state of its epoch
 #   guard: setup__g6
 unsat trace {
   owner_decide
   bind
-  bind
-  take_state
   take_state
   owner_update
   pass_epoch
@@ -1390,26 +1693,33 @@ unsat trace {
   setup
   assert exists K, L. sent_setup(K, L) & g_epoch(k_gstate(K)) != oepoch(k_from(K))
 }
-# a member that passed into the next epoch by the owner key update record alone accepts a setup packet of its host
+# no_transfer_is_accepted_before_a_state_of_the_new_epoch
+#   life cycle, step 8: "A group member verifies the record of the update and passes into the new epoch without going
+#   through bootstrapping again."
+#   a member that passed into the next epoch by the owner key update record alone accepts a setup packet of its host
 #   before it holds a group state of its epoch
 #   guard: recv_setup__g6
 unsat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   take_state
   owner_update
   pass_epoch
   restart
   announce
   take_announce
+  host_certify
   setup
   recv_setup
   assert exists K, L. acc_setup(K, L) & g_epoch(known(k_to(K))) != oepoch(k_to(K))
 }
-# a member that passed into the next epoch by the owner key update record alone takes a later group state of the epoch
-#   it left
+# no_group_state_of_the_left_epoch_is_taken
+#   axiom 5: "A device never replaces what it has accepted with anything new under a lower or the same number."
+#   a member that passed into the next epoch by the owner key update record alone takes a later group state of the
+#   epoch it left
 #   guard: take_state__g4
 unsat trace {
   owner_decide
@@ -1422,7 +1732,9 @@ unsat trace {
   take_state
   assert back_state
 }
-# a member that passed into the next epoch by the owner key update record alone takes the group closure of the epoch
+# no_group_closure_of_the_left_epoch_is_taken
+#   axiom 5: "A device never replaces what it has accepted with anything new under a lower or the same number."
+#   a member that passed into the next epoch by the owner key update record alone takes the group closure of the epoch
 #   it left, approved before it passed
 #   guard: take_state__g4
 unsat trace {
@@ -1436,7 +1748,10 @@ unsat trace {
   take_state
   assert back_state
 }
-# a captured host signs a group state certificate that revokes its own key, and a member takes it
+# certificate_that_revokes_its_own_host_is_not_taken
+#   goal 8: "A key revocation by the current host closes the exchange of packets with a device for as long as the host
+#   keeps the revocation."
+#   a captured host signs a group state certificate that revokes its own key, and a member takes it
 #   guard: take_cstate__g9
 unsat trace {
   owner_decide
@@ -1450,7 +1765,10 @@ unsat trace {
   take_cstate
   assert exists D, H. has_l(D) & host(known(D), H) & l_copied(the_l(D), H)
 }
-# a data packet numbered above the receiver's own limit for its transfer is accepted
+# no_packet_above_the_limit_of_the_receiver_is_accepted
+#   goal 4: "The receiver sets the maximum number of packets it will accept for that transfer and does not accept any
+#   packet beyond the transfer length or its own limit."
+#   a data packet numbered above the receiver's own limit for its transfer is accepted
 #   guard: recv_d__g8
 unsat trace {
   owner_decide
@@ -1465,16 +1783,22 @@ unsat trace {
   recv_d
   assert exists K, Q, C. acc_d(K, Q, C) & !le_q(Q, lim(K))
 }
-# the first certified group state the honest host signs for its group state suspends a member
+# first_certificate_suspends_no_member
+#   goal 9: "A new group state approved by the group owner starts with no suspensions."
+#   the first certified group state the honest host signs for its group state suspends a member
 #   guard: host_suspend__g8
 unsat trace {
   owner_decide
-  bind
+  create_group
   take_state
+  restart
   host_suspend
   assert exists B, R. first_l(B) & l_susp(B, R)
 }
-# a captured host signs a group state certificate that suspends the host itself, and a member takes it
+# certificate_that_suspends_its_own_host_is_not_taken
+#   goal 9: "Without involving the group owner, the host can suspend another group member's outgoing transfers and
+#   cancel the suspension."
+#   a captured host signs a group state certificate that suspends the host itself, and a member takes it
 #   guard: take_cstate__g10
 unsat trace {
   owner_decide
@@ -1487,4 +1811,222 @@ unsat trace {
   adv_send_state
   take_cstate
   assert exists D, H. has_l(D) & host(known(D), H) & l_susp(the_l(D), H)
+}
+# member_takes_no_other_host_within_an_epoch
+#   life cycle, step 7: "The host changes only together with an owner key update, on the device that becomes the host
+#   (goal 10)."
+#   a member holds a group state and takes a newer one of the same epoch that names another host
+#   guard: take_state__g13
+unsat trace {
+  owner_decide
+  owner_decide
+  bind
+  take_state
+  take_state
+  assert exists D, W, H1, H2. held_host(D, W, H1) & held_host(D, W, H2) & H1 != H2
+}
+# new_device_takes_no_other_host_than_the_one_shown_in_its_epoch
+#   life cycle, step 7: "The host changes only together with an owner key update, on the device that becomes the host
+#   (goal 10)."
+#   a new device takes a group state of the epoch of the one it was shown when it was bootstrapped, and that state
+#   names another host
+#   guard: take_state__g14
+unsat trace {
+  owner_decide
+  create_group
+  take_state
+  restart
+  bootstrap
+  owner_decide
+  take_state
+  assert exists D, H, E, H1. bootstrapped(D, H, E) & g_epoch(known(D)) = g_epoch(E) & host(known(D), H1) & H1 != H
+}
+# host_with_a_group_state_of_its_epoch_takes_no_other_host
+#   life cycle, step 7: "The host changes only together with an owner key update, on the device that becomes the host
+#   (goal 10)."
+#   the host holds a group state of the epoch begun on it and takes a newer one of that epoch that names another host
+#   guard: take_state__g13
+unsat trace {
+  owner_decide
+  create_group
+  take_state
+  restart
+  owner_decide
+  take_state
+  assert exists D, H. D != H & begun_on(D, oepoch(D)) & known(D) != zero & g_epoch(known(D)) = oepoch(D) & host(known(D), H)
+}
+# device_does_not_become_the_host_from_the_network
+#   goal 10: "On that device the group owner moves the group to a new epoch with the next owner key and approves a
+#   group state that names it as host."
+#   a group member takes a group state that names it the host with no owner key update on it
+#   guard: take_state__g11
+unsat trace {
+  owner_decide
+  bind
+  take_state
+  assert exists D. known(D) != zero & host(known(D), D)
+}
+# host_without_a_group_state_begins_no_session
+#   axiom 2: "Only group members exchange packets."
+#   a device on which the group owner created the group begins a session before it takes a group state
+#   guard: restart__g2
+unsat trace {
+  create_group
+  restart
+  assert exists D. stateless(D) & !pending(D)
+}
+# host_without_a_group_state_takes_no_state_with_another_host
+#   goal 10: "On that device the group owner moves the group to a new epoch with the next owner key and approves a
+#   group state that names it as host."
+#   a device on which the group owner created the group takes a group state that names another host
+#   guard: take_state__g10
+unsat trace {
+  owner_decide
+  create_group
+  take_state
+  assert exists D. begun_on(D, oepoch(D)) & known(D) != zero & !host(known(D), D)
+}
+# host_without_a_group_state_takes_no_state_of_another_epoch
+#   goal 10: "On that device the group owner moves the group to a new epoch with the next owner key and approves a
+#   group state that names it as host."
+#   a device on which the group owner created the group takes a group state of a later epoch that names it the host
+#   guard: take_state__g12
+unsat trace {
+  owner_update
+  owner_decide
+  create_group
+  take_state
+  assert exists D, W1, W2. hosting(D) & moved(D, W1, W2)
+}
+# working_host_begins_no_new_epoch_as_a_new_host
+#   goal 10: "The former host takes no part in this: it learns from the new host that it is no longer the host."
+#   the host begins the next epoch from a group copy, as a device that is not the host does
+#   guard: continue_group__g2
+unsat trace {
+  owner_decide
+  create_group
+  take_state
+  restart
+  owner_update
+  continue_group
+  assert exists D, W. updated_on(D, W) & begun_on(D, W) & known(D) != zero
+}
+# new_host_begins_no_epoch_without_an_owner_key_update
+#   goal 10: "On that device the group owner moves the group to a new epoch with the next owner key and approves a
+#   group state that names it as host."
+#   a group member begins the next epoch as a new host though the group owner did not update the owner key
+#   guard: continue_group__g5
+unsat trace {
+  bind
+  continue_group
+  assert exists D, W. updated_on(D, W)
+}
+# former_host_certifies_nothing_after_an_owner_key_update
+#   goal 10: "The former host takes no part in this: it learns from the new host that it is no longer the host."
+#   the host takes an owner key update made elsewhere and still certifies the group state it holds
+#   guard: host_certify__g1
+unsat trace {
+  owner_decide
+  create_group
+  take_state
+  restart
+  owner_update
+  pass_epoch
+  restart
+  host_certify
+  assert exists D, W1, W2, B. moved(D, W1, W2) & l_honest(B) & host(l_gstate(B), D)
+}
+# host_is_not_kept_by_an_update_made_elsewhere
+#   goal 10: "The former host takes no part in this: it learns from the new host that it is no longer the host."
+#   the host takes an owner key update made elsewhere and is still the host
+#   free: pass_epoch hosting
+unsat trace {
+  owner_decide
+  create_group
+  take_state
+  restart
+  owner_update
+  pass_epoch
+  assert exists D, W1, W2. hosting(D) & moved(D, W1, W2)
+}
+# stopped_device_does_not_become_the_host
+#   goal 2: "The host shows the device the new group state, and the device reports the removal to the application and
+#   stops."
+#   a device that holds evidence that its own key is copied begins the next epoch as a new host
+#   guard: continue_group__g7
+unsat trace {
+  bind
+  compromise
+  adv_evidence
+  take_evidence
+  owner_update
+  continue_group
+  assert exists D. copied(D, D) & stateless(D)
+}
+# no_packet_is_accepted_above_the_end_of_a_transfer
+#   Attacker and Assumptions: "The receiver can detect that a transfer has been cut short by checking the
+#   end-of-transfer flag."
+#   a captured sender ends a transfer and goes on: a packet numbered above the one with the end mark is accepted
+#   guard: recv_d__g13
+unsat trace {
+  owner_decide
+  bind
+  take_state
+  compromise
+  adv_send_setup
+  adv_announce
+  take_announce
+  recv_setup
+  adv_send_dl
+  recv_d
+  adv_send_d
+  recv_d
+  assert exists K, Q, Q2, C. acc_end(K, Q) & acc_d(K, Q2, C) & !le_q(Q2, Q)
+}
+# no_end_of_a_transfer_is_accepted_below_an_accepted_packet
+#   Attacker and Assumptions: "The receiver can detect that a transfer has been cut short by checking the
+#   end-of-transfer flag."
+#   a captured sender puts the end mark on a packet numbered below one the receiver has accepted, and it is accepted
+#   guard: recv_d__g14
+unsat trace {
+  owner_decide
+  bind
+  take_state
+  compromise
+  adv_send_setup
+  adv_announce
+  take_announce
+  recv_setup
+  adv_send_d
+  recv_d
+  adv_send_dl
+  recv_d
+  assert exists K, Q, Q2, C. acc_end(K, Q) & acc_d(K, Q2, C) & !le_q(Q2, Q)
+}
+# host_opens_no_transfer_before_its_first_certificate
+#   goal 9: "After each startup, update of the group state and expiry of the session lifetime, a group member begins
+#   an exchange with devices other than the host only once it has obtained the group state certificate from the host."
+#   the host opens a transfer under a group state it has not certified yet
+#   guard: setup__g5
+unsat trace {
+  owner_decide
+  create_group
+  take_state
+  restart
+  setup
+  assert exists K, L. sent_setup(K, L) & host(k_gstate(K), k_from(K)) & ltop(k_gstate(K)) = zero_l
+}
+# new_device_takes_no_state_it_was_shown
+#   goal 2: "During bootstrapping, the new device learns the group state the host holds and afterward accepts no
+#   earlier group state."
+#   a new device takes the group state it was shown when it was bootstrapped, which names it
+#   guard: take_state__g5
+unsat trace {
+  owner_decide
+  create_group
+  take_state
+  restart
+  bootstrap
+  take_state
+  assert exists D, H, E. bootstrapped(D, H, E) & known(D) = E
 }

@@ -646,6 +646,13 @@ fn the_sender_gives_nothing_while_suspended_and_marks_last_above_every_number_gi
     suspending.suspended = vec![FIRST_LINE];
     certify(&mut nodes, &group, &suspending, FIRST);
     assert_eq!(send(&mut nodes, to_second, highest + 1, true, PAYLOAD), Err(Status::Suspended));
+    // The suspension comes before what the transfer or a session not held would refuse.
+    assert_eq!(send(&mut nodes, to_second, LENGTH + 1, false, PAYLOAD), Err(Status::Suspended));
+    let unknown = (FIRST, SECOND, number + 1);
+    assert_eq!(send(&mut nodes, unknown, FIRST_PACKET, false, PAYLOAD), Err(Status::Suspended));
+    let own = nodes[FIRST].device();
+    let opened = nodes[FIRST].core.open_transfer(MESSAGE_TIME, own.as_bytes(), LENGTH, PROTOCOL);
+    assert_eq!(opened, Err(Status::Suspended));
     assert_eq!(settle(&mut nodes), []);
     let (events, _) = events_of(&mut nodes, SECOND);
     assert!(events.is_empty(), "{events:?}");

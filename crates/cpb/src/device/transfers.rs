@@ -428,6 +428,10 @@ impl Core<'_> {
             return Err(refuse(Status::InvalidArgument, here!()));
         }
         let device = self.reference_given(receiver).ok_or_else(|| refuse(Status::InvalidArgument, here!()))?;
+        // What the state of this device refuses comes before what the transfer does.
+        if self.sends_suspended() {
+            return Err(refuse(Status::Suspended, here!()));
+        }
         let slot = self
             .find_transfer(&device, Direction::Outgoing, transfer_number)
             .ok_or_else(|| refuse(Status::UnknownTransfer, here!()))?;
@@ -444,9 +448,6 @@ impl Core<'_> {
         }
         if end_of_transfer && packet_number <= highest_given {
             return Err(refuse(Status::InvalidArgument, here!()));
-        }
-        if self.sends_suspended() {
-            return Err(refuse(Status::Suspended, here!()));
         }
         let Some(index) = self.queue_table.iter().position(|entry| entry.entry.is_none()) else {
             if let Some(Transfer { side: Side::Outgoing { blocked, .. }, .. }) =

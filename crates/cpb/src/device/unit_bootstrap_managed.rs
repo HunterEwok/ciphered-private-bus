@@ -44,6 +44,8 @@ const OTHER_LINE: u16 = NEW_LINE + 1;
 const GIVEN_NAME: &[u8] = b"lamp";
 /// How long the codes of new devices stay open, in seconds.
 const VALID_SECONDS: u32 = 600;
+/// The exchange of the first code of a host.
+const FIRST_EXCHANGE: usize = 0;
 /// The parts a group copy is given in.
 const COPY_PART: usize = 512;
 /// The index of the record with the number of the group state shown.
@@ -359,6 +361,27 @@ fn a_copy_given_to_a_device_whose_group_shown_is_not_whole_is_deleted_with_it() 
     storages[NEW].store_all(&mut node);
     assert_eq!(node.core.state().role, Role::Outside);
     assert!(!of_copy.iter().any(|record| storages[NEW].kept().contains(record)));
+}
+
+#[test]
+fn a_draft_approved_on_the_host_leaves_the_exchange_with_a_new_device() {
+    let keys = OwnerKeys::new();
+    let mut memories = memories(&config(), PAIR);
+    let (mut nodes, mut storages) = created_group(&mut memories, &keys);
+    let (code, _) = issue(&mut nodes[HOST], None);
+    start(&mut nodes[NEW], &code);
+    let begun = |node: &Node<'_>| node.core.exchange(FIRST_EXCHANGE).is_some();
+    for _ in 0..MOST_ROUNDS {
+        if begun(&nodes[HOST]) {
+            break;
+        }
+        let messages = sent(&mut nodes);
+        deliver_all(&mut nodes, &messages);
+    }
+    assert!(begun(&nodes[HOST]));
+    approve_state(&mut nodes[HOST], &mut storages[HOST], &keys);
+    assert_eq!(stands(&nodes[HOST]), (Role::Host, FIRST_EPOCH, NEXT_STATE_NUMBER));
+    assert!(begun(&nodes[HOST]));
 }
 
 #[test]

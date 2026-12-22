@@ -20,7 +20,7 @@ use super::events::{
     EVENT_KIND_KEY_DROPPED, EVENT_KIND_KEY_REVOCATION_CHANGED, EVENT_KIND_PEER_DISPLAY_NAME, EVENT_KIND_READY,
     EVENT_KIND_SUSPENSION_CHANGED, Event,
 };
-use super::group::decode_certificate_number;
+use super::group::{NO_HOST_NUMBER, decode_certificate_number};
 use super::names::{KeyLocation, RecordKind, Rule};
 use super::unit_group_support::{TEST_GROUP_STATE_NUMBER, TestGroup};
 use super::unit_packets_support::*;
@@ -187,6 +187,13 @@ fn a_certificate_is_taken_only_as_format_6_7_says() {
     assert_eq!(certify(&mut nodes, &group, &earlier, FIRST), Err(Status::Discarded));
     assert_eq!(refused(&nodes, FIRST), Rule::GroupStateNumber);
     assert!(!nodes[FIRST].core.state_request_owed);
+    // The number held while none was taken.
+    assert_eq!(
+        certify(&mut nodes, &group, &CertificateFields::of(&group, NO_HOST_NUMBER), FIRST),
+        Err(Status::Discarded)
+    );
+    assert_eq!(refused(&nodes, FIRST), Rule::GroupStateNumber);
+    assert!(!nodes[FIRST].core.state().ready);
     // Taken; the same again in this session, and an earlier number, are not.
     certify(&mut nodes, &group, &fields, FIRST).unwrap();
     assert_eq!(certify(&mut nodes, &group, &fields, FIRST), Err(Status::Discarded));

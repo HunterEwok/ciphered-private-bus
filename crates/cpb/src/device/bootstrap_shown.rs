@@ -159,6 +159,7 @@ impl Core<'_> {
             certificate: None,
             generation: record.generation,
             names: false,
+            own_name: false,
             hosts: false,
         })
     }

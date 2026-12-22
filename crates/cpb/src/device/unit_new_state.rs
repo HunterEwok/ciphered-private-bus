@@ -376,3 +376,66 @@ fn a_certificate_that_came_with_a_group_state_is_not_taken_in_a_later_own_sessio
     confirm_with(&mut nodes[FIRST].core, Status::Ok);
     assert_eq!(number_and_ready(&nodes, FIRST), (LATER, false));
 }
+
+#[test]
+fn a_certificate_after_a_host_line_brings_the_line_packets_without_the_names_of_the_host() {
+    let mut memories = memories(&state_config(), DEVICES);
+    let mut nodes = on_earlier(&mut memories);
+    let later = numbered(group_of(&nodes, HOST_LINE), LATER);
+    for member in [FIRST, SECOND] {
+        let index = u16::try_from(member).unwrap();
+        give(&mut nodes[member].core, &anyone(), &host_line_message(&later, index)).unwrap();
+        confirm_with(&mut nodes[member].core, Status::Ok);
+        assert_eq!(number_and_ready(&nodes, member), (LATER, false));
+    }
+    // The host, which stays on the earlier group state here, gives them no names: what they ask is lost.
+    let between_members = |nodes: &mut [Node<'_>]| {
+        let mut sealed = Vec::new();
+        loop {
+            let messages = collect(nodes);
+            if messages.is_empty() {
+                return sealed;
+            }
+            for message in messages {
+                for to in [FIRST, SECOND] {
+                    if reaches(nodes, &message, to) && message.from != HOST {
+                        let given = give_to(nodes, to, message.from, &message.bytes);
+                        assert_eq!(given, Ok(()), "{:?}", discarded_by(&nodes[to].core));
+                        sealed.push((message.from, message.bytes.clone()));
+                    }
+                }
+            }
+        }
+    };
+    // Each announces its session beside its line; nothing else goes before the certificate.
+    assert_eq!(between_members(&mut nodes).iter().map(|(from, _)| *from).collect::<Vec<_>>(), [FIRST, SECOND]);
+    let host_private = device_private(&nodes[HOST].core);
+    for member in [FIRST, SECOND] {
+        let device = nodes[member].device();
+        let issued = certificate(&later, &fields_of(&later), &host_private);
+        let packet = certificate_packet(&mut nodes[HOST].core, &device, &issued);
+        give_to(&mut nodes, member, HOST, &packet).unwrap();
+        assert_eq!(number_and_ready(&nodes, member), (LATER, true));
+        assert!(!nodes[member].core.group.unwrap().names);
+    }
+    between_members(&mut nodes);
+    // Each holds the line of the other now: a transfer between them is taken.
+    let device = nodes[SECOND].device();
+    nodes[FIRST].core.open_transfer(MESSAGE_TIME, device.as_bytes(), TRANSFER_LENGTH, PROTOCOL).unwrap();
+    nodes[SECOND].core.set_receive_limit(PROTOCOL, TRANSFER_LENGTH).unwrap();
+    assert_eq!(between_members(&mut nodes).len(), 1);
+    let sent = |nodes: &[Node<'_>]| peer_of(nodes, SECOND).lines_sent;
+    let lines_sent = sent(&nodes);
+    assert!(lines_sent > 0);
+    // The names that come later begin the line packets of this group state no second time.
+    confirm_with(&mut nodes[FIRST].core, Status::Ok);
+    nodes[FIRST].take_events();
+    let update = update_with(&host_private, &later, FIRST, |parts| parts.number = LATER);
+    let packet = sealed_between(&mut nodes, HOST, FIRST, &update);
+    let given = give_to(&mut nodes, FIRST, HOST, &packet);
+    assert_eq!(given, Ok(()), "{:?}", discarded_by(&nodes[FIRST].core));
+    confirm_with(&mut nodes[FIRST].core, Status::Ok);
+    assert!(nodes[FIRST].core.group.unwrap().names);
+    between_members(&mut nodes);
+    assert_eq!(sent(&nodes), lines_sent);
+}

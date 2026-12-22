@@ -21,7 +21,7 @@ use super::Core;
 use super::bootstrap::names_no_own_line;
 use super::events::{Event, lay_in_event_place};
 use super::failure::{Failure, SECTION_LIMITS, here};
-use super::group::{AcceptedCertificate, LONGEST_SALTED_NAME, decode_host_line, decode_own_line};
+use super::group::{AcceptedCertificate, LONGEST_SALTED_NAME, NO_HOST_NUMBER, decode_host_line, decode_own_line};
 use super::log::{KeyReference, MAX_HASH_LENGTH};
 use super::names::Rule;
 use super::peers::{ONCE_KINDS, Peer, PeerLink, PeerMarks, PipeKeys, peer_bytes};
@@ -382,7 +382,7 @@ impl Core<'_> {
         }
         let hash = self.reference(label::GROUP_STATE_CERTIFICATE, to_be_signed)?;
         let takes = match held.certificate {
-            None => true,
+            None => certificate.host_number != NO_HOST_NUMBER,
             Some(accepted) => {
                 certificate.host_number > accepted.host_number
                     || (certificate.host_number == accepted.host_number
@@ -684,10 +684,9 @@ impl Core<'_> {
             return Ok(Some(Lending::whole(sent)));
         }
         let ready = self.sends_to_any_member();
-        let names = held.names;
         let wanted = |peer: &Peer| {
             peer.lines_owed > 0
-                && names
+                && held.own_name
                 // The packet is of the group state of its number in the epoch of its key (format 9.13).
                 && peer.epoch == held.state_epoch
                 && (peer.link.is_host || (ready && !peer.place_unknown))
@@ -709,7 +708,7 @@ impl Core<'_> {
             .and_then(|length| self.areas.own_line.get(..length))
             .ok_or_else(|| internal(here!()))?;
         let record = decode_own_line(own_line, &self.config).map_err(|_| internal(here!()))?;
-        // Line packets are owed only once the core holds its own display name.
+        // Line packets are sent only once the core holds its own display name.
         let (line, name) = (record.line, record.name.ok_or_else(|| internal(here!()))?);
         let content = PacketContent::Line(LinePacketContent {
             group_state_number: held.group_state_number,

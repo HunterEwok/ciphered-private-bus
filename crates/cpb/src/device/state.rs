@@ -33,8 +33,8 @@ use super::epoch::SESSION_RECORDS;
 use super::events::{Event, PayloadPlace, lay_in_event_place};
 use super::failure::{Failure, SECTION_LIMITS, here};
 use super::group::{
-    self, AcceptedCertificate, GroupRecords, HeldGroup, encode_group_state_record_with, encode_host_line_record,
-    encode_own_line_record, with_header,
+    self, AcceptedCertificate, GroupRecords, HeldGroup, NO_HOST_NUMBER, encode_group_state_record_with,
+    encode_host_line_record, encode_own_line_record, with_header,
 };
 use super::host::{KeyIndex, LONGEST_PATH, LinePath, decode_full_group_state, named_line_at, proven_line_at};
 use super::log::{KeyReference, MAX_HASH_LENGTH};
@@ -52,7 +52,7 @@ use crate::codec::{
     MAX_ABSENCE_NEIGHBORS, MAX_DISPLAY_NAME_LENGTH, OwnerKeyUpdate, ProvenLine, SaltedName, SliceWriter,
     StateRequestPacketContent, label, split_signature,
 };
-use crate::crypto::{Signer, SuiteCrypto};
+use crate::crypto::{Signer, SuiteCrypto, suite_crypto};
 use crate::signed::verify_signed;
 use crate::status::Status;
 use crate::tree::{leaf_hash, proves_inclusion};
@@ -546,12 +546,27 @@ impl Core<'_> {
         let offered = group::decode_group_state(offered, &self.config).map_err(|_| Rule::None)?;
         let (epoch, group_state_number) = (offered.state.group.epoch, offered.state.group_state_number);
         let generation = held.generation.checked_add(1).ok_or(Rule::Capacity)?;
+        // A `HostLine` brings no display name (format 7.4), but the line of a device whose name stays
+        // carries the hash of the name held: with it the device sends its line packets as soon as it
+        // holds the group state certificate, whether or not the host's answer has come (format 9.13).
+        let own_record = self
+            .group_records
+            .own_line
+            .and_then(|length| self.areas.own_line.get(..length))
+            .and_then(|record| group::decode_own_line(record, &self.config).ok());
+        let own_name = match (own_name, own_record.and_then(|record| record.name)) {
+            (None, Some(name)) => {
+                let crypto = suite_crypto(suite).ok_or(Rule::None)?;
+                names_hash_to(crypto, label::DISPLAY_NAME, &name, own.line.display_name_hash)?.then_some(name)
+            }
+            (own_name, _) => own_name.copied(),
+        };
         if !self.store.has_room(self.store_table, usize::from(GENERATION_RECORDS)) {
             self.drop_next_generation();
             return Err(Rule::Capacity);
         }
-        let written =
-            encode_own_line_record(suite, generation, own, own_name, self.areas.next_own_line).and_then(|own_length| {
+        let written = encode_own_line_record(suite, generation, own, own_name.as_ref(), self.areas.next_own_line)
+            .and_then(|own_length| {
                 let host_length = encode_host_line_record(suite, generation, host, self.areas.next_host_line)?;
                 Ok((own_length, host_length))
             });
@@ -586,6 +601,10 @@ impl Core<'_> {
     /// while the core holds none (format 7.4); lent for `CPB_EVENT_GROUP_STATE_ACCEPTED`.
     #[must_use]
     pub fn held_names(&self) -> (&[u8], &[u8]) {
+        // Of a group state from a `HostLine` they come together, from the host (format 7.4, 9.11).
+        if self.group.is_none_or(|held| !held.names) {
+            return (&[], &[]);
+        }
         let own = self
             .group_records
             .own_line
@@ -793,7 +812,9 @@ impl Core<'_> {
                 session.announcing = Announcing::Made { queued: true };
             }
         }
-        for entry in self.peer_table.iter_mut() {
+        // Not again when only the group's name was missing: the line packets of this group state go on.
+        let had_own_name = pending.names_only && before.is_some_and(|before| before.own_name);
+        for entry in self.peer_table.iter_mut().filter(|_| !had_own_name) {
             let Some(peer) = entry.peer.as_mut() else { continue };
             // The own line goes again on every pipe, once the core holds its name and the line of
             // the other device, unless that is the host (format 9.13).
@@ -834,7 +855,7 @@ impl Core<'_> {
     /// kept, and the session begun takes it again from the host, which makes the core ready.
     fn enter_epoch(&mut self, pending: PendingState, mut held: HeldGroup) -> Result<(), Failure> {
         held.certificate = match pending.certificate {
-            Some(length) => Some(self.next_certificate_accepted(length)?),
+            Some(length) => self.next_certificate_accepted(length)?,
             None => None,
         };
         self.areas.next_certificate.zeroize();
@@ -863,19 +884,22 @@ impl Core<'_> {
 
     /// The number and the hash of the group state certificate of `length` bytes in the area of the
     /// next certificate (format 6.7).
-    fn next_certificate_accepted(&self, length: usize) -> Result<AcceptedCertificate, Failure> {
+    fn next_certificate_accepted(&self, length: usize) -> Result<Option<AcceptedCertificate>, Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_UPDATE, location);
         let (suite, _) = self.group_crypto()?;
         let message = self.areas.next_certificate.get(..length).ok_or_else(|| internal(here!()))?;
         let Ok(AnyMessage::GroupStateCertificate(certificate)) = AnyMessage::decode(message, suite) else {
             return Err(internal(here!()));
         };
+        if certificate.host_number == NO_HOST_NUMBER {
+            return Ok(None);
+        }
         let (to_be_signed, _) =
             split_signature(message, suite.lengths().device_signature).map_err(|_| internal(here!()))?;
         let reference = self.reference(label::GROUP_STATE_CERTIFICATE, to_be_signed)?;
         let mut hash = [0; MAX_HASH_LENGTH];
         hash.get_mut(..suite.lengths().hash).ok_or_else(|| internal(here!()))?.copy_from_slice(reference.as_bytes());
-        Ok(AcceptedCertificate { host_number: certificate.host_number, hash })
+        Ok(Some(AcceptedCertificate { host_number: certificate.host_number, hash }))
     }
 
     /// After a new group state, the place of every other device in it is decided anew (format

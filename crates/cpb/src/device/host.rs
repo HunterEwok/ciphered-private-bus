@@ -650,6 +650,7 @@ pub fn take_hosted_group(
         certificate: None,
         generation: HOSTED_GENERATION,
         names: true,
+        own_name: true,
         hosts: true,
     };
     Ok(TakenHostGroup {

@@ -17,10 +17,11 @@
 
 use super::config::Config;
 use super::events::{EVENT_KIND_GROUP_STATE_ACCEPTED, EVENT_KIND_READY, EVENT_KIND_STOPPED, Event};
+use super::group::NO_HOST_NUMBER;
 use super::names::{RecordKind, Role, Rule, StopReason};
 use super::unit_epoch::ONE;
 use super::unit_group_support::{TEST_EPOCH, TestGroup};
-use super::unit_packets_support::{certificate, device_private};
+use super::unit_packets_support::{CertificateFields, certificate, device_private};
 use super::unit_pipes_support::*;
 use super::unit_removal::absence_host_line;
 use super::unit_session_support::{SESSION_LOAD_PART, START, join};
@@ -179,6 +180,23 @@ fn a_host_line_brings_a_member_through_the_epochs_it_missed() {
     // The same message again leads from an epoch the member no longer holds.
     give(&mut nodes[FIRST].core, &anyone(), &message).unwrap_err();
     assert_eq!(discarded_by(&nodes[FIRST].core), Rule::Epoch);
+}
+
+#[test]
+fn a_certificate_without_a_host_number_beside_a_group_state_of_a_later_epoch_is_not_accepted() {
+    let mut memories = memories(&state_config(), DEVICES);
+    let (mut nodes, groups) = ready_nodes(&mut memories, LINKS);
+    let reached = &groups[LINKS];
+    let host_private = device_private(&nodes[HOST].core);
+    let update = update_with(&host_private, reached, FIRST, |parts| {
+        parts.certificate = CertificateFields { host_number: NO_HOST_NUMBER, ..fields_of(reached) };
+    });
+    let packet = sealed_between(&mut nodes, HOST, FIRST, &with_links(&update, UPDATE_LIST, &links_of(&groups)));
+    give_to(&mut nodes, FIRST, HOST, &packet).unwrap();
+    let written = write_records(&mut nodes[FIRST].core);
+    assert!(!kinds_of(&written).contains(&RecordKind::CertificateNumber));
+    assert_moved(&mut nodes[FIRST], reached);
+    assert_eq!(nodes[FIRST].core.group.unwrap().certificate, None);
 }
 
 #[test]

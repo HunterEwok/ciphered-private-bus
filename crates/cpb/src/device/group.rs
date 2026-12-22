@@ -669,6 +669,10 @@ impl GroupRecords<'_> {
     }
 }
 
+/// The `host_number` a group member holds while it has accepted no group state certificate of its
+/// group state: a certificate under it is never taken, since it is not above (format 6.7).
+pub(super) const NO_HOST_NUMBER: u32 = 0;
+
 /// The host number and the hash of the last group state certificate a group member accepted for
 /// the group state it holds (format 6.7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -708,6 +712,8 @@ pub struct HeldGroup {
     pub generation: u32,
     /// Whether the core holds the group's display name and its own (format 9.7).
     pub names: bool,
+    /// Whether it holds its own, with which it sends its line packets (format 9.13).
+    pub own_name: bool,
     /// Whether the device is the host of its group. The group state of the epoch before may name a
     /// device as host that is no longer (format 11.6).
     pub hosts: bool,
@@ -899,6 +905,7 @@ pub fn take_group(
         certificate,
         generation: state_record.generation,
         names: state_record.group_name.is_some() && own_record.name.is_some(),
+        own_name: own_record.name.is_some(),
         hosts: false,
     }))
 }

@@ -296,7 +296,25 @@ fn owner_request_carries_at_most_one_authorization_and_only_four_kinds() {
     let mut unknown = other;
     unknown[KIND_FIELD] = UNASSIGNED_KIND;
     let error = OwnerRequestContent::from_messages(&unknown, CHACHA).unwrap_err();
-    assert_eq!((error.check, error.place.field), (Check::Malformed, "messages"));
+    assert_eq!(error.check, Check::Malformed);
+}
+
+#[test]
+fn a_message_of_an_owner_request_that_is_not_read_makes_the_request_malformed() {
+    const MAJOR_VERSION_FIELD: usize = 0;
+    const OTHER_MAJOR_VERSION: u8 = 2;
+    let samples = Samples::new(CHACHA);
+    let whole = encode(CHACHA, &samples.authorization());
+    let mut of_other_version = whole.clone();
+    of_other_version[MAJOR_VERSION_FIELD] = OTHER_MAJOR_VERSION;
+    let cut = &whole[..whole.len() - 1];
+    for (message, own_check) in [(&of_other_version[..], Check::MajorVersion), (cut, Check::Length)] {
+        // On its own the message names the rule it breaks; the request names the place of it.
+        let own = AnyMessage::decode(message, CHACHA).unwrap_err();
+        assert_eq!(own.check, own_check);
+        let error = OwnerRequestContent::from_messages(message, CHACHA).unwrap_err();
+        assert_eq!((error.check, error.place), (Check::Malformed, own.place));
+    }
 }
 
 // Format 3.5, 4.1: one suite per group.

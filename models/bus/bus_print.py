@@ -36,7 +36,8 @@ def main():
         line = line.rstrip('\n')
         if len(line) > LINE_LIMIT:
             if not any_cut:
-                print('a line longer than %d characters is printed without its middle; in full: %s' % (LINE_LIMIT, path))
+                print('a line longer than %d characters is printed without its middle; in full: %s'
+                      % (LINE_LIMIT, path))
             any_cut = True
             with open(path, 'a') as full:
                 full.write(line + '\n')

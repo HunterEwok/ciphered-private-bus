@@ -28,7 +28,7 @@
 # No printed line is longer than a terminal shows well, and the lines of one run have a limit too (`bus_print.py`).
 # FULL_OUT=/path/to/folder gets the whole of each line and run that was cut; without it, a folder of the check does.
 # TIMES_OUT=/path/to/file keeps the seconds of each check; TIMES=/path/to/file, such a file of an earlier run, starts
-# the longest checks first. Neither changes any answer.
+# the longest checks first. The same names with ".other" at the end are the files of the second answers. Neither changes any answer.
 # Needs python3 with z3-solver, typing_extensions, networkx; mypyvy from https://github.com/wilcoxjay/mypyvy
 # CVC4=/path/to/dir names a folder with a `cvc4` program (CVC4 1.8): the proof is then asked of that solver too, the
 # same obligations, as a check of the answers of the first one. The proof is asked one step at a time, a long step in
@@ -116,8 +116,8 @@ pair() {   # $1 = a limit in seconds, $2 and $3 = two seeds, the rest = a questi
            # `seek`, which sets $Q): Z3 is asked it under both seeds at once, each run within the limit. The first
            # answer is printed and the other run stopped; the status is 1 if neither run answers.
   _lim=$1; _s1=$2; _s2=$3; shift 3; _d=$(mktemp -d)
-  ( $SLOT timeout $_lim ${Q:-$V} --seed $_s1 "$@" > $_d/o1 2>&1 & echo $! > $_d/p1; wait $!; echo $? > $_d/r1 ) &
-  ( $SLOT timeout $_lim ${Q:-$V} --seed $_s2 "$@" > $_d/o2 2>&1 & echo $! > $_d/p2; wait $!; echo $? > $_d/r2 ) &
+  ( $SLOT timeout $_lim ${Q:-$V} --seed $_s1 "$@" > $_d/o1 2>&1 & echo $! > $_d/p1; wait $!; echo $? > $_d/r1 ) 2> $_d/e1 &
+  ( $SLOT timeout $_lim ${Q:-$V} --seed $_s2 "$@" > $_d/o2 2>&1 & echo $! > $_d/p2; wait $!; echo $? > $_d/r2 ) 2> $_d/e2 &
   _got=
   while [ -z "$_got" ] && { [ ! -f $_d/r1 ] || [ ! -f $_d/r2 ]; }; do
     sleep 0.2
@@ -131,6 +131,8 @@ pair() {   # $1 = a limit in seconds, $2 and $3 = two seeds, the rest = a questi
   wait
   if [ -z "$_got" ]; then for _i in 1 2; do o=$(cat $_d/o$_i); answered "$(cat $_d/r$_i)" && _got=$_i; done; fi
   [ -n "$_got" ] && o=$(cat $_d/o$_got)
+  # what the shell itself says of the two runs: only that the one stopped above was stopped is no news
+  cat $_d/e1 $_d/e2 | grep -v '^Terminated *$' >&2
   rm -rf $_d
   [ -n "$_got" ] && { printf '%s\n' "$o"; return 0; }
   return 1
@@ -619,7 +621,7 @@ if [ -n "$CVC4" ]; then
   if [ $k = 0 ]; then echo "result by the first answer of either solver: every check passes"
   else echo "result by the first answer of either solver: $k failed"; grep '^FAIL' $T/all.out | sed 's/^FAIL/failed/'; fi
   trap : INT TERM; _asked=$(date +%s)   # stopped by hand, `bus_other.py` prints its table and the check ends
-  TRACE=$R VERIFY=$V python3 bus_other.py $T $J "$CVC4" "$FULL" ${TIMES_OUT:+"$TIMES_OUT.other"}; r=$?
+  TRACE=$R VERIFY=$V EARLIER=${TIMES:+$TIMES.other} python3 bus_other.py $T $J "$CVC4" "$FULL" ${TIMES_OUT:+"$TIMES_OUT.other"}; r=$?
   echo "time  second answers: $(( $(date +%s) - _asked )) s by the clock"
   [ $r != 130 ] || { echo "STOPPED: not every question has an answer of both solvers"; exit $r; }
   if [ -s $T/other.fail ]; then cat $T/other.fail >> $T/all.out; elif [ $r != 0 ]; then bad "bus_other.py"

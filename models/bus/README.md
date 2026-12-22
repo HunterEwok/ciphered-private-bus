@@ -222,9 +222,17 @@ seeds in the way described below for a question about a proof, and of CVC4 besid
 after twenty seconds for a run that must not exist. In the second pass `bus_other.py` puts each of
 these questions to the solver whose answer was not taken, from nothing. The check passes only if
 both solvers have answered every question and their answers are the same: a run found or absent, a
-property lost or kept. A solver that has not answered is stopped after a while and asked again with
-twice the time, with no limit on the whole, so that a question it needs long for does not hold up
-the others; every minute the check names the questions open for longest. Stopped by hand, the check prints
+property lost or kept. No question has a limit of time. Every question first has a short attempt,
+the longest questions of an earlier check first (`TIMES`), and then, where the solver has not
+answered, longer ones. Once no question waits for a place, no attempt is stopped, and the free
+places go to more attempts on the questions still open, beside each other: the first of them to
+answer answers the question. The questions that took long in the earlier check are asked so from the
+start, on at most half of the places. The attempts on one question differ in the order of the
+search: Z3 has another random seed in each; CVC4 is asked with finite model finding, then once with
+enumerative instantiation in its place ([18] in
+[`../README.md`](../README.md#tools-methods-and-references)), and then with finite model finding and
+random decisions of its SAT solver. Every minute the check says how many questions are not asked yet
+and names those open for longest, with the attempts under way. Stopped by hand, the check prints
 what both solvers have confirmed, the questions with no second answer and the answers that differ.
 For a single removal the second solver is asked on the property the first one found lost. Three
 kinds of lines have no second answer: a step that a run of check 2 takes, a single removal that

@@ -47,7 +47,7 @@ files stay as they were checked:
 |---|---|---|
 | mypyvy [7] | commit cd80557 | Reads `bus.pyv`, writes the proof obligations and the queries for runs, and gives them to a solver. |
 | Z3 [6] | 5.5.0 | The solver mypyvy starts: answers every obligation of the proof; a run and a variant are asked of it as well. |
-| CVC4 [10] | 1.8 | A second solver, asked every obligation of the proof and every question about a run or a variant once more. mypyvy starts it with finite model finding [11]. |
+| CVC4 [10] | 1.8 | A second solver, asked every obligation of the proof and every question about a run or a variant once more. mypyvy starts it with finite model finding [11]; a question it does not answer so is also put to it with enumerative instantiation [18]. |
 | Tamarin prover [1] | 1.12.0 | Reads `keys.spthy` and proves or refutes each lemma. |
 | Maude [5] | 3.5.1 | Started by Tamarin itself for unification of terms modulo the equations of the model. |
 | Ivy [8] | 1.8.26 | Reads the skeleton of `bus-ivy/bus.ivy`; the model is in development. |
@@ -81,7 +81,7 @@ The bus model:
   about a run, or about a variant of the model, is put to Z3 and to CVC4 beside it, at once for a run
   that is looked for and otherwise if Z3 has not answered in twenty seconds, and the first answer
   gives a first result, a portfolio of two solvers [15]; the other solver is then asked the same
-  question from nothing. Without CVC4 it is put to Z3 alone. The proof of the model itself is not
+  question from nothing, by several differing attempts at once where one gives no answer. Without CVC4 it is put to Z3 alone. The proof of the model itself is not
   shared so: each solver proves every obligation.
 
 The keys model:
@@ -146,3 +146,6 @@ The keys model:
 17. B. Blanchet. Modeling and Verifying Security Protocols with the Applied Pi Calculus and
     ProVerif. Foundations and Trends in Privacy and Security 1(1-2), pp. 1-135, 2016.
     doi:10.1561/3300000004
+18. A. Reynolds, H. Barbosa, P. Fontaine. Revisiting Enumerative Instantiation. Tools and Algorithms
+    for the Construction and Analysis of Systems (TACAS 2018), Lecture Notes in Computer Science,
+    pp. 112-131. doi:10.1007/978-3-319-89963-3_7

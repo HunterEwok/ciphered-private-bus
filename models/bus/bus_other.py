@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: MPL-2.0
 # SPDX-FileCopyrightText: 2026 HunterEwok
 
-"""Asks of the other solver every question on a run and on a breakage that one solver has answered.
+r"""Asks of the other solver every question on a run and on a breakage that one solver has answered.
 
-usage: TRACE=COMMAND VERIFY=COMMAND python3 bus_other.py FOLDER PLACES CVC4_FOLDER FULL_FOLDER [TIMES_FILE]
+usage: TRACE=COMMAND VERIFY=COMMAND [EARLIER=TIMES_FILE] \
+           python3 bus_other.py FOLDER PLACES CVC4_FOLDER FULL_FOLDER [TIMES_FILE]
 
 check_bus.sh takes the first answer of Z3 and CVC4 on a run (checks 2 and 3), on a step no run names
 (check 4) and on a breakage (checks 3, 5 and 6), and writes each answer it takes as a line of
@@ -13,12 +14,26 @@ question itself, with tabs between them. The answers are `found` and `absent` fo
 not taken, PLACES solvers at a time, so that every such question is answered by each of the two by
 itself. It starts from nothing: the solver is told neither the first answer nor that there is one.
 
-No question has a limit. A solver that has not answered is stopped after a while and asked anew, with
-twice the time and, for Z3, another seed, so a question it needs long for leaves its place to the others
-between two attempts. The first attempts go in the order of the seconds the check took, the longest
-first. Every minute the check says how many questions are still open and names those open for longest, each
-with its solver and the minutes. At the end, or when stopped by hand, a table counts the questions both solvers confirm and names those that
-have no second answer and those on which the two differ.
+No question has a limit. While questions wait for a place, an attempt has one: the solver is stopped and
+the question waits again, for a longer attempt. The first attempt is short, and every question has its
+first attempt before any has a second one, so what a solver answers quickly is answered first. Attempts
+that are equal in this go in the order of the seconds the question took in an earlier check (EARLIER is
+the TIMES_FILE of one), or else of the seconds its check took in this one, the longest first. Once no
+question waits, no attempt is stopped, and a free place goes to one more attempt on a question that is
+still open, beside those under way: the first of them to answer answers the question, and the others are
+stopped. The questions that took long in the earlier check, or had no answer there, are asked so from the
+start, on at most half of the places.
+
+The attempts on one question differ. Z3 has another random seed in each. CVC4 is asked first as mypyvy
+starts it, with finite model finding, then once with enumerative instantiation in its place
+(`--full-saturate-quant`), which finds no run but may show one to be absent, and then with finite model
+finding and a part of the decisions of its SAT solver made at random, under another seed each time. An
+answer is an answer under each of these: they change the order of the search and not what is asked.
+
+Every minute the check says how many questions are still open and names those open for longest, each with
+its solver, the minutes and the attempts under way. At the end, or when stopped by hand, a table counts
+the questions both solvers confirm and names those that have no second answer and those on which the two
+differ.
 
 The lines of the failures are written to FOLDER/other.fail as well. FULL_FOLDER gets the names of all
 questions not asked yet (`not_asked.txt`) and each run that is found. TIMES_FILE keeps the seconds of each
@@ -47,14 +62,24 @@ PART_OF_CHECK = {'reachable': REACHABLE, 'fire': REACHABLE, 'impossible': FORBID
                  'removal': BREAKAGES, 'harm': BREAKAGES, 'alarm': BREAKAGES, 'single': BREAKAGES}
 TRACE = 'trace'
 FOUND, ABSENT, LOST, KEPT = 'found', 'absent', 'lost', 'kept'
-# Z3 is asked as check_bus.sh asks it: four seeds briefly, the same seeds longer, then a new seed each time
-Z3_SEEDS, Z3_LIMITS = 4, (20, 120)
-FIRST_LIMIT = {Z3: 240, CVC4: 120}   # the seconds of the attempt from which on each has twice the time of the last
-UNKNOWN_ENDS = 8                     # Z3 has no answer once it has ended by itself without one under so many seeds
+# as check_bus.sh asks Z3: under each of the first seeds briefly, under the same seeds longer, then with twice the time
+# of the last attempt each time and a new seed; CVC4 has one attempt of each length as mypyvy starts it, then the others
+FIRST_SEEDS = {Z3: 4, CVC4: 1}
+FIRST_LIMITS = (20, 120)             # in seconds
+DOUBLED_FROM = 240
+LONG_SECONDS = 60                    # a question that took so long in an earlier check is asked by several at once
+SHARE_OF_LONG = 2                    # one place of so many is theirs while other questions wait
+ATTEMPTS_AT_ONCE = 8                 # on one question
+INSTANTIATION = '--no-finite-model-find --full-saturate-quant'
+RANDOM_DECISIONS = '--random-freq=0.05 --random-seed=%d'
+UNKNOWN_ENDS = 8                     # a solver has no answer once so many attempts have ended by themselves without one
 ALIVE_SECONDS, PAUSE_SECONDS, MINUTE = 60, 0.1, 60
 NAMED_WHILE_WAITING = 5              # of the open questions, those named every minute
 STOPPED_BY_HAND = 130
+NOT_ANSWERED = '-'                   # in a times file
+NEVER_ANSWERED_FIRST = 10 ** 6       # seconds: a question with no answer goes before all that had one
 
+Attempt = collections.namedtuple('Attempt', 'question proc out began until')
 Taken = collections.namedtuple('Taken', 'check solver kind answer question')
 
 
@@ -64,13 +89,19 @@ class Question:
         self.said = {answer.solver: answer.answer for answer in taken}
         self.twofold = len({(answer.solver, answer.answer) for answer in taken}) > len(self.said)
         self.solver = OTHER_SOLVER[taken[0].solver] if len(self.said) == 1 else None
-        self.seconds = seconds       # of the longest check that asks it
+        self.seconds = seconds       # of the longest check that asks it, or of the question in an earlier check
+        self.long = False            # it took long in an earlier check, or had no answer there
         self.attempts, self.unknown_ends, self.spent, self.since, self.ended = 0, 0, 0.0, None, False
+        self.under_way = 0           # attempts at this moment
+        self.given = 0               # the seconds of all its attempts so far, by their limits
         self.output = ''
         self.part = PART_OF_CHECK[self.checks[0].split()[0]]
 
     def name(self):
-        return '%s [%s]' % (self.checks[0], '/'.join(sorted(set(self.said.values()))))
+        asked_of = re.search(r'--check-invariant (\w+)', self.text)
+        # a single removal does not name the property in its check, and may ask about each of them
+        of_property = ' ' + asked_of[1] if asked_of and asked_of[1] not in self.checks[0].split() else ''
+        return '%s%s [%s]' % (self.checks[0], of_property, '/'.join(sorted(set(self.said.values()))))
 
     def differs(self):
         return self.twofold or len(set(self.said.values())) > 1
@@ -79,14 +110,19 @@ class Question:
         return len(self.said) == len(OTHER_SOLVER) and not self.differs()
 
     def attempt(self):
-        """The limit in seconds and the seed of the next attempt."""
-        n = self.attempts
+        """The limit in seconds of the next attempt, and what makes it differ from the others."""
+        seeds = FIRST_SEEDS[self.solver]
+        # a question that took long needs no short attempts
+        number = self.attempts + (seeds * (len(FIRST_LIMITS) - 1) if self.long else 0)
+        later = number - seeds * len(FIRST_LIMITS)
+        limit = FIRST_LIMITS[number // seeds] if later < 0 else DOUBLED_FROM * 2 ** later
         if self.solver == Z3:
-            if n < Z3_SEEDS * len(Z3_LIMITS):
-                return Z3_LIMITS[n // Z3_SEEDS], n % Z3_SEEDS
-            n -= Z3_SEEDS * len(Z3_LIMITS)
-            return FIRST_LIMIT[Z3] * 2 ** n, Z3_SEEDS + n
-        return FIRST_LIMIT[CVC4] * 2 ** n, None
+            return limit, str(number % seeds if later < 0 else seeds + later)
+        return limit, '' if later < 0 else RANDOM_DECISIONS % later if later else INSTANTIATION
+
+    def place(self):
+        """Its place among the questions that wait: the one that was given least time so far goes first."""
+        return self.given, self.attempt()[0], -self.seconds
 
     def answer_in(self, output):
         """The answer a solver printed, or None: the words of mypyvy, read as check_bus.sh reads them."""
@@ -121,6 +157,25 @@ def seconds_of_checks(folder):
     return spent
 
 
+def earlier_times(path):
+    """The questions of an earlier check: (solver, name) -> its seconds and whether it had an answer."""
+    found = {}
+    for line in lines_of(path):
+        seconds, solver, answer, name = line.split(' ', 3)
+        found[solver, name] = int(seconds), answer != NOT_ANSWERED
+    return found
+
+
+def order_by(earlier, asked):
+    """Puts the seconds of an earlier check in place of those of this one, and marks the long questions."""
+    for question in asked:
+        seconds, answered = earlier.get((question.solver, question.name()), (None, True))
+        if seconds is None:
+            continue
+        question.seconds = seconds if answered else seconds + NEVER_ANSWERED_FIRST
+        question.long = seconds >= LONG_SECONDS or not answered
+
+
 def questions(folder, spent):
     by_check = collections.defaultdict(list)
     for line in lines_of(os.path.join(folder, 'asked')):
@@ -146,22 +201,37 @@ def without_question(everything, spent):
 
 
 def start(question, cvc4_folder):
-    limit, seed = question.attempt()
+    limit, variant = question.attempt()
     command = shlex.split(os.environ[question.kind.upper()])
     environment = dict(os.environ)
     if question.solver == CVC4:
         command.append('--cvc4')
-        environment['PATH'] = cvc4_folder + os.pathsep + environment['PATH']
+        environment.update(PATH=cvc4_folder + os.pathsep + environment['PATH'], CVC4_MORE=variant)
     else:
-        command += ['--seed', str(seed)]
+        command += ['--seed', variant]
     out = tempfile.TemporaryFile()
     # a session of its own, so that the solver and the programs it starts are stopped together
     proc = subprocess.Popen(command + question.text.split(), stdout=out, stderr=subprocess.STDOUT,
                             env=environment, start_new_session=True)
     question.attempts += 1
+    question.under_way += 1
+    question.given += limit
     now = time.time()
     question.since = question.since or now
-    return proc, out, now, now + limit
+    return Attempt(question, proc, out, now, now + limit)
+
+
+def with_options(folder, cvc4_folder):
+    """A folder with a `cvc4` that starts the one of `cvc4_folder` with the options of the attempt as well:
+    mypyvy starts the `cvc4` it finds on PATH and has no option to pass them on."""
+    path = os.path.join(folder, 'cvc4_with_options')
+    os.makedirs(path, exist_ok=True)
+    program = os.path.join(path, 'cvc4')
+    with open(program, 'w') as script:
+        real = shlex.quote(os.path.join(os.path.abspath(cvc4_folder), 'cvc4'))
+        script.write('#!/bin/sh\nexec %s "$@" $CVC4_MORE\n' % real)
+    os.chmod(program, 0o755)
+    return path
 
 
 def stop(proc):
@@ -179,53 +249,118 @@ def ended(question, output):
         question.said[question.solver], question.output = answer, output
         return True
     question.unknown_ends += 1
-    question.ended = question.solver == CVC4 or question.unknown_ends == UNKNOWN_ENDS
+    question.ended = question.unknown_ends == UNKNOWN_ENDS
     return question.ended
 
 
 def minutes(question):
-    return '%s %s, %d min' % (question.solver, question.name(), (time.time() - question.since) // MINUTE)
+    return ('%s %s, %d min, attempts at this moment: %d'
+            % (question.solver, question.name(), (time.time() - question.since) // MINUTE, question.under_way))
+
+
+class Asking:
+    """The questions that wait, the attempts under way and the places they take."""
+
+    def __init__(self, asked, places, cvc4_folder):
+        self.asked, self.places, self.cvc4_folder = asked, places, cvc4_folder
+        self.order, self.under_way = itertools.count(), []
+        by_length = sorted((one for one in asked if one.long), key=lambda one: -one.seconds)
+        self.share = places // SHARE_OF_LONG
+        self.long = by_length[:self.share]
+        for question in by_length[self.share:]:
+            question.long = False
+        self.waiting = []
+        for question in asked:
+            if not question.long:
+                self.wait(question)
+
+    def wait(self, question):
+        heapq.heappush(self.waiting, (question.place(), next(self.order), question))
+
+    def begin(self, question):
+        self.under_way.append(start(question, self.cvc4_folder))
+
+    def one_more(self, among):
+        """One more attempt on the open question that has fewest under way, the longest first; False if none."""
+        able = [question for question in among if is_open(question) and question.under_way < ATTEMPTS_AT_ONCE]
+        if not able:
+            return False
+        self.begin(min(able, key=lambda one: (one.under_way, -one.seconds)))
+        return True
+
+    def fill(self):
+        """Gives the free places away."""
+        while sum(question.under_way for question in self.long) < self.share and self.one_more(self.long):
+            pass
+        while len(self.under_way) < self.places:
+            if self.waiting:
+                self.begin(heapq.heappop(self.waiting)[-1])
+            elif not self.one_more(self.asked):
+                break
+
+    def end(self, attempt):
+        stop(attempt.proc)
+        self.under_way.remove(attempt)
+        attempt.question.under_way -= 1
+        attempt.question.spent += time.time() - attempt.began
+
+    def look(self):
+        """Takes the answers that have come, and the places of the attempts at their limit while others wait."""
+        for attempt in list(self.under_way):
+            question = attempt.question
+            if attempt not in self.under_way:
+                continue   # another attempt has answered its question meanwhile
+            if attempt.proc.poll() is not None:
+                self.end(attempt)
+                attempt.out.seek(0)
+                if ended(question, attempt.out.read().decode('utf-8', 'replace')):
+                    for other in [one for one in self.under_way if one.question is question]:
+                        self.end(other)
+                elif not question.under_way and not question.long:
+                    self.wait(question)
+            elif self.waiting and not question.long and time.time() >= attempt.until:
+                self.end(attempt)
+                if not question.under_way:
+                    self.wait(question)
+
+
+def is_open(question):
+    return len(question.said) == 1 and not question.ended
+
+
+def say_alive(asked):
+    now = time.time()
+    still = sorted((question for question in asked if question.since and now - question.since >= MINUTE
+                    and is_open(question)), key=lambda question: question.since)
+    of_each = ', '.join('%s %d' % (solver, sum(one.solver == solver for one in still)) for solver in OTHER_SOLVER)
+    answered, not_asked = sum(len(one.said) > 1 for one in asked), sum(not one.since for one in asked)
+    print('alive %d of %d questions answered by the other solver; not asked yet: %d; '
+          'open for a minute or more: %d (%s)%s'
+          % (answered, len(asked), not_asked, len(still), of_each, ', the longest:' if still else ''))
+    for question in still[:NAMED_WHILE_WAITING]:
+        print('alive   ' + minutes(question))
 
 
 def ask_all(asked, places, cvc4_folder):
-    order = itertools.count()
-    waiting = [(question.attempt()[0], -question.seconds, next(order), question) for question in asked]
-    heapq.heapify(waiting)
-    under_way, done, alive = {}, 0, time.time() + ALIVE_SECONDS
+    """Asks until every question is answered; True if it was stopped by hand before that."""
+    # only noted here, and seen between two looks, so that no solver is left without its program
+    signals = []
+    for by_hand in (signal.SIGINT, signal.SIGTERM):
+        signal.signal(by_hand, lambda number, _: signals.append(number))
+    asking, alive = Asking(asked, places, cvc4_folder), time.time() + ALIVE_SECONDS
     try:
-        while waiting or under_way:
-            while waiting and len(under_way) < places:
-                question = heapq.heappop(waiting)[-1]
-                under_way[question] = start(question, cvc4_folder)
+        asking.fill()
+        while asking.under_way and not signals:
             time.sleep(PAUSE_SECONDS)
-            now = time.time()
-            for question, (proc, out, began, until) in list(under_way.items()):
-                over = proc.poll() is not None
-                if not over and now < until:
-                    continue
-                stop(proc)
-                question.spent += now - began
-                del under_way[question]
-                out.seek(0)
-                if over and ended(question, out.read().decode('utf-8', 'replace')):
-                    done += 1
-                else:
-                    heapq.heappush(waiting, (question.attempt()[0], -question.seconds, next(order), question))
-                out.close()
-            if now >= alive:
-                alive = now + ALIVE_SECONDS
-                still = [question for question in asked if question.since and now - question.since >= MINUTE
-                         and len(question.said) == 1 and not question.ended]
-                still.sort(key=lambda question: question.since)
-                more = len(still) - NAMED_WHILE_WAITING
-                print('alive %d of %d questions answered by the other solver; open for a minute or more: %d%s'
-                      % (done, len(asked), len(still), ', %d of them not named here' % more if more > 0 else ''))
-                for question in still[:NAMED_WHILE_WAITING]:
-                    print('alive   ' + minutes(question))
+            asking.look()
+            asking.fill()
+            if time.time() >= alive:
+                alive += ALIVE_SECONDS
+                say_alive(asked)
     finally:
-        for question, (proc, _, began, _) in under_way.items():
-            stop(proc)
-            question.spent += time.time() - began
+        for attempt in list(asking.under_way):
+            asking.end(attempt)
+    return bool(signals)
 
 
 def table(everything, full_folder):
@@ -243,9 +378,10 @@ def table(everything, full_folder):
                 names.writelines('%s %s\n' % (question.solver, question.name()) for question in not_asked)
             print('both  not asked yet: %d, named in %s' % (len(not_asked), never_asked))
         for question in sorted(open_ones, key=lambda one: -one.spent):
-            why = 'ended without an answer' if question.ended else 'no answer yet' if question.since else 'not asked yet'
+            why = ('ended without an answer' if question.ended else
+                   'no answer yet' if question.since else 'not asked yet')
             if question.since:
-                print('both  no second answer: %s %s: %s, %d s in %d attempts'
+                print('both  no second answer: %s %s: %s, %d s of the solver in %d attempts'
                       % (question.solver, question.name(), why, question.spent, question.attempts))
             failures.append('FAIL second answer of %s on %s: %s' % (question.solver, question.name(), why))
     for question in everything:
@@ -269,14 +405,12 @@ def main():
     print('second answers: %d questions, %d of them for CVC4 and %d for Z3, %d solvers at a time'
           % (len(asked), sum(question.solver == CVC4 for question in asked),
              sum(question.solver == Z3 for question in asked), places))
-    for by_hand in (signal.SIGINT, signal.SIGTERM):
-        signal.signal(by_hand, signal.default_int_handler)
-    stopped = False
-    try:
-        ask_all(asked, places, cvc4_folder)
-    except KeyboardInterrupt:
-        signal.signal(signal.SIGINT, signal.SIG_IGN)
-        stopped = True
+    order_by(earlier_times(os.environ.get('EARLIER', '')), asked)
+    if any(question.long for question in asked):
+        print('second answers: %d of these took long in the earlier check: asked from the start, several at once'
+              % sum(question.long for question in asked))
+    stopped = ask_all(asked, places, with_options(folder, cvc4_folder))
+    if stopped:
         print('stopped by hand before every question had its second answer')
     failures = table(everything, full_folder)
     failures += ['FAIL no answer of the first solver to compare on ' + check
@@ -284,8 +418,8 @@ def main():
     if len(sys.argv) > 5:
         with open(sys.argv[5], 'w') as times:
             for question in sorted(asked, key=lambda one: -one.spent):
-                times.write('%d %s %s %s\n' % (question.spent, question.solver, question.said.get(question.solver, '-'),
-                                               question.name()))
+                said = question.said.get(question.solver, NOT_ANSWERED)
+                times.write('%d %s %s %s\n' % (question.spent, question.solver, said, question.name()))
     with open(os.path.join(folder, 'other.fail'), 'w') as failed:
         failed.writelines(line + '\n' for line in failures)
     if stopped:

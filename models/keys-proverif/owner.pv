@@ -206,14 +206,15 @@ query device: verification_key, latest: group, new_group: group, state: bitstrin
 (* ---------------------------------------------------------------------------------------------- *)
 (* The group owner (format, Sections 11.1 to 11.4). It approves any group state shown to it on the
    host ([GOALS], Assumptions, 9), makes the owner key update of any epoch, the group closure of any
-   epoch, in advance or not, and the next owner key proof of each Group. The application gives a
-   device the public next owner key of the group ([GOALS], System Components). The attacker may
-   steal the owner key of any epoch. *)
+   epoch, in advance or not, and the next owner key proof of each Group. Each group state gets a new
+   number, since the group owner "does not approve two group states with the same number"
+   ([GOALS], Assumptions, 1). The application gives a device the public next owner key of the group
+   ([GOALS], System Components). The attacker may steal the owner key of any epoch. *)
 
 let GroupOwner(seed: group_seed) =
   ( ! in(network, epoch: nat); event OwnerKey(owner_key_of_epoch(seed, epoch)) )
-  | ( ! in(network, (epoch: nat, number: bitstring, host: line_index, root: bitstring,
-        keys: key_reference_list));
+  | ( ! in(network, (epoch: nat, host: line_index, root: bitstring, keys: key_reference_list));
+      new number: bitstring;
       let owner_group = group_in_epoch(seed, epoch) in
       let state = group_state_content(number, host, root, key_tree_root(keys)) in
       event OwnerApprovedGroupState(owner_group, state, keys);

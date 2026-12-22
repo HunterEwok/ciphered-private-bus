@@ -45,6 +45,14 @@ relation next_epoch(E:epoch, F:epoch)
 axiom [next_epoch_is_later] next_epoch(E, F) -> E < F
 axiom [next_epoch_skips_none] next_epoch(E, F) & E < X -> F <= X
 
+# The group states of an epoch are numbered one after another from a fixed first number
+# (Format 2.4, 6.1).
+individual first_group_state_number : group_state_number
+axiom [first_group_state_number_is_least] first_group_state_number <= I
+relation next_state_number(I:group_state_number, J:group_state_number)
+axiom [next_state_number_is_later] next_state_number(I, J) -> I < J
+axiom [next_state_number_skips_none] next_state_number(I, J) & I < X -> J <= X
+
 # After the largest boot count a device begins no session (Format 13.2).
 individual largest_boot_count : boot_count
 axiom [boot_counts_end] B:boot_count <= largest_boot_count
@@ -116,17 +124,23 @@ definition may_send(S, A, B) =
 
 individual first_group : group                  # the Group of the creation of the group
 relation owner_made_group(G:group)              # Groups the group owner made
-relation owner_current_group(G:group)           # the one of the current epoch
 relation owner_approved_state(S:group_state)
+relation owner_approved_update(G:group, H:group)
+relation owner_updated(G:group)                 # and whether there is one from G
 relation owner_approved_closure(G:group)
+# The group owner approved the first group state of G on the device D (Format 11.3).
+relation first_state_approved_on(G:group, D:device)
 
 axiom [first_owner_keys_differ] group_owner_key(first_group) ~= group_next_owner_key(first_group)
 
 relation attacker_knows_owner_key(K:owner_key)
 
-relation state_signed(S:group_state)            # a valid owner signature exists (Format 6.1)
+# What the group owner signs stays on the device until the application has a copy of it
+# (Format 11.3, 11.4); from then on, or once the device is compromised, anyone may have it.
+relation state_signed(S:group_state)            # a valid owner signature is out (Format 6.1)
 relation update_signed(G:group, H:group)        # an owner key update from G to H (Format 6.5)
 relation closure_signed(G:group)                # a group closure of G (Format 6.6)
+relation proof_signed(G:group)                  # a next owner key proof of G (Format 6.9)
 relation updates_lead(G:group, H:group)         # a list of signed updates, perhaps empty
 
 ################################################################################
@@ -136,7 +150,7 @@ relation updates_lead(G:group, H:group)         # a list of signed updates, perh
 # The states of Format C.1. Whether a group member or the host has a group state certificate in
 # force is in `ready`.
 type device_role = {
-    new_device, first_host, bootstrapped, group_member, host, host_after_closure, stopped
+    new_device, host_without_state, bootstrapped, group_member, host, host_after_closure, stopped
 }
 
 # In nonvolatile memory (Assumption 5; Format C.1).
@@ -151,6 +165,11 @@ relation keeps_evidence(D:device, X:device)             # the evidence itself, a
 relation bootstrapped_by_host(D:device, X:device)       # new devices the host D has bootstrapped
 relation hosted_group(D:device, G:group)                # Groups in which D has been the host
 relation brings_from(D:device, G:group)                 # D holds every owner key update from G on
+relation holds_copy(D:device)                           # a group copy to become the host with
+relation copy_is_behind(D:device)                       # and no owner key update made on D since
+relation approved_state(D:device, S:group_state)        # approved on D and not yet taken
+relation approved_update(D:device, H:group)             # the same, from the Group D holds to H
+relation copy_is_saved(D:device)                        # the application has the copy with it
 
 # In volatile memory.
 relation current_session(D:device, M:session)
@@ -193,6 +212,11 @@ relation attacker_knows_session(N:session)      # its private key and the keys o
 # History: what the properties speak about; no step depends on it
 ################################################################################
 
+relation approved_on(D:device, S:group_state)       # the owner approved the group state on D
+relation state_saved(S:group_state)          # a group copy with S was saved
+relation update_saved(H:group)               # a group copy with the update to H was saved
+relation update_obtained(H:group)            # the attacker took the update to H from a device
+relation updated_on(D:device, G:group, H:group)     # the owner approved the update on D
 relation was_held_group(D:device, G:group)
 relation was_held_state(D:device, S:group_state)
 relation was_accepted_certificate(D:device, C:certificate)
@@ -218,9 +242,17 @@ relation accepted_data(M:session, N:session, S:group_state, T:transfer_number, P
 relation in_group(D:device)
 definition in_group(D) = role(D) = group_member | role(D) = host
 
-# A device that has entered a group and has not stopped.
+# A device that has entered a group, has a session there and has not stopped.
 relation active(D:device)
-definition active(D) = role(D) ~= new_device & role(D) ~= stopped
+definition active(D) = role(D) ~= new_device & role(D) ~= host_without_state & role(D) ~= stopped
+
+# A device on which the group owner can use the next owner key (Format 11.4, 6.6): the host, or a
+# device that is to become the host and has a group copy.
+relation owner_can_sign_on(D:device)
+definition owner_can_sign_on(D) =
+    role(D) = host
+    | holds_copy(D)
+      & (role(D) = host_without_state | role(D) = group_member | role(D) = bootstrapped)
 
 # Two devices exchange packets (Format 7.2).
 relation exchanges(D:device, S:group_state, X:device)
@@ -256,11 +288,9 @@ definition certified_to_open(D, S, X) =
 relation certified_to_take(D:device, S:group_state, X:device)
 definition certified_to_take(D, S, X) = ready(D) | role(D) = host | X = state_host(S)
 
-# Whether S is later than what D holds; the first host holds no group state before it takes one
-# (Format 7.4).
+# Whether S is later than the group state D holds (Format 7.4).
 relation later_than_held(D:device, S:group_state)
-definition later_than_held(D, S) =
-    role(D) = first_host | exists T. held_state(D, T) & later_state(S, T)
+definition later_than_held(D, S) = exists T. held_state(D, T) & later_state(S, T)
 
 # D can begin the session M (Format 7.1, 13.2).
 relation fresh_session(D:device, M:session)
@@ -273,9 +303,11 @@ definition fresh_session(D, M) =
 
 after init {
     owner_made_group(G) := G = first_group;
-    owner_current_group(G) := G = first_group;
     owner_approved_state(S) := false;
+    owner_approved_update(G, H) := false;
+    owner_updated(G) := false;
     owner_approved_closure(G) := false;
+    first_state_approved_on(G, D) := false;
 
     # The attacker may hold keys of its own, and not those of the group owner (Assumption 1).
     attacker_knows_owner_key(K) := *;
@@ -285,6 +317,7 @@ after init {
     state_signed(S) := false;
     update_signed(G, H) := false;
     closure_signed(G) := false;
+    proof_signed(G) := false;
     updates_lead(G, H) := G = H;
 
     role(D) := new_device;
@@ -297,6 +330,11 @@ after init {
     bootstrapped_by_host(D, X) := false;
     hosted_group(D, G) := false;
     brings_from(D, G) := false;
+    holds_copy(D) := false;
+    copy_is_behind(D) := false;
+    approved_state(D, S) := false;
+    approved_update(D, H) := false;
+    copy_is_saved(D) := false;
 
     current_session(D, M) := false;
     ready(D) := false;
@@ -325,6 +363,11 @@ after init {
     attacker_knows_device_key(D) := false;
     attacker_knows_session(N) := false;
 
+    approved_on(D, S) := false;
+    state_saved(S) := false;
+    update_saved(H) := false;
+    update_obtained(H) := false;
+    updated_on(D, G, H) := false;
     was_held_group(D, G) := false;
     was_held_state(D, S) := false;
     was_accepted_certificate(D, C) := false;
@@ -381,9 +424,20 @@ action begin_session(d:device, m:session) = {
     announced(m, G) := announced(m, G) | checks_over(d, G)
 }
 
+# What the group owner approved on the device and it has not taken goes, and the group copy with it
+# (Format 11.3, 11.5).
+action drop_approved(d:device) = {
+    approved_state(d, S) := false;
+    approved_update(d, H) := false;
+    copy_is_saved(d) := false;
+    holds_copy(d) := false;
+    copy_is_behind(d) := false
+}
+
 # The device stops: it takes no further step in the group (Format 6.6, 7.6, 9.8).
 action stop(d:device) = {
     call end_session(d);
+    call drop_approved(d);
     role(d) := stopped;
     ready(d) := false;
     was_stopped(d) := true
@@ -406,14 +460,27 @@ action hold_state(d:device, s:group_state) = {
 }
 
 # The device has taken the owner key updates from g to h one by one: it holds the Group of the last
-# one, may keep them all, and begins a session in the epoch it reached (Format 6.5, 7.4, 13.3).
+# one and begins a session in the epoch it reached (Format 6.5, 7.4).
 action enter_epoch(d:device, g:group, h:group, m:session) = {
     was_held_group(d, G) := was_held_group(d, G) | updates_lead(g, G) & updates_lead(G, h);
-    brings_from(d, G) := brings_from(d, G) | updates_lead(g, G) & updates_lead(G, h);
-    hosted_group(d, h) := hosted_group(d, h) | role(d) = host;
     call hold_group(d, h);
     call end_session(d);
     call begin_session(d, m)
+}
+
+# The epoch it reached was not opened on it: a host is the host no more (Format 6.5, 11.5, 11.6).
+action enter_epoch_of_another(d:device, g:group, h:group, m:session) = {
+    call leave_host_role(d);
+    call drop_approved(d);
+    call enter_epoch(d, g, h, m)
+}
+
+# The owner key update from g to h was made on the device, which keeps it (Format 11.4, 13.3).
+action keep_own_update(d:device, g:group, h:group) = {
+    brings_from(d, G) := brings_from(d, G) | G = g | G = h;
+    copy_is_behind(d) := false;
+    approved_update(d, H) := false;
+    copy_is_saved(d) := false
 }
 
 # What the new group state no longer lets the device exchange packets with goes (Format 7.2).
@@ -422,47 +489,184 @@ action drop_unlinked_pipes(d:device, s:group_state) = {
     pipe(d, N, G) := pipe(d, N, G) & exchanges(d, s, session_device(N))
 }
 
-# What a device held as host goes when it stops being the host; of the evidence it has checked
-# it keeps the references (Format 11 and C.3; Goals, goal 8).
+# What a device held as host goes when it stops being the host; what it knows of copied keys stays
+# (Format 11.6; Goals, goal 8).
 action leave_host_role(d:device) = {
-    keeps_as_copied(d, X) := keeps_as_copied(d, X) | keeps_evidence(d, X);
-    keeps_evidence(d, X) := false;
+    if role(d) = host {
+        role(d) := group_member
+    };
     bootstrapped_by_host(d, X) := false;
-    hosted_group(d, G) := false
+    hosted_group(d, G) := false;
+    brings_from(d, G) := false
 }
 
-################################################################################
-# Steps of the group owner
-################################################################################
-
-# The group owner approves a group state under a number it has not used in the epoch
-# (Format 6.1; Assumption 1).
-action owner_approves_state(s:group_state) = {
-    require owner_current_group(state_group(s));
-    require owner_approved_state(S) & state_group(S) = state_group(s)
-            -> state_number(S) ~= state_number(s);
-    owner_approved_state(s) := true;
-    state_signed(s) := true
-}
-
-# The group owner makes the owner key update into the next epoch and with it a next owner key that
-# is new and that nobody else knows (Format 6.5; Assumption 1).
-action owner_updates_key(g:group, h:group) = {
-    require owner_current_group(g);
-    require next_epoch(group_epoch(g), group_epoch(h));
-    require group_owner_key(h) = group_next_owner_key(g);
-    require ~attacker_knows_owner_key(group_next_owner_key(h));
-    require owner_made_group(G) -> group_owner_key(G) ~= group_next_owner_key(h)
-                                   & group_next_owner_key(G) ~= group_next_owner_key(h);
-    owner_made_group(h) := true;
-    owner_current_group(G) := G = h;
+# A list of owner key updates can go on with the one from g to h.
+action add_update(g:group, h:group) = {
     update_signed(g, h) := true;
     updates_lead(X, Y) := updates_lead(X, Y) | updates_lead(X, g) & updates_lead(h, Y)
 }
 
-# The group owner approves the closure of the current epoch, perhaps in advance (Format 6.6).
-action owner_approves_closure(g:group) = {
-    require owner_current_group(g);
+# A device checks a group copy with the latest Group g and the group state s: every signature in it,
+# and the next owner key proof with the public next owner key that the group owner gives, which is
+# that of a Group it made and has not been stolen (Format 11.5; Assumption 1). Anyone can put a copy
+# together from what is signed.
+action check_copy(g:group, s:group_state, oldest:group, owned:group) = {
+    assume state_signed(s) & updates_lead(state_group(s), g) & updates_lead(oldest, state_group(s));
+    assume proof_signed(g) & group_next_owner_key(g) = group_next_owner_key(owned);
+    assume owner_made_group(owned) & ~attacker_knows_owner_key(group_next_owner_key(owned))
+}
+
+# It keeps the copy, with the owner key updates in it from the oldest on.
+action keep_copy(d:device, g:group, oldest:group) = {
+    holds_copy(d) := true;
+    copy_is_behind(d) := true;
+    brings_from(d, G) := updates_lead(oldest, G) & updates_lead(G, g)
+}
+
+################################################################################
+# Steps of the group owner, each on a device (Format 11; Goals, System Components)
+################################################################################
+
+# The group owner creates the group on a new device, the first host to be (Format 11.2).
+action create_group(d:device) = {
+    require role(d) = new_device;
+    role(d) := host_without_state;
+    proof_signed(first_group) := true;
+    call hold_group(d, first_group);
+    brings_from(d, G) := G = first_group
+}
+
+# The group owner approves the first group state of an epoch that was opened on the device, and
+# approves the first number of an epoch on no other device (Format 6.1, 11.3, 11.6; Assumption 1).
+action approve_first_state(d:device, g:group, s:group_state) = {
+    require role(d) = host & (exists T. held_state(d, T) & state_group(T) ~= g)
+            | role(d) = host_without_state & ~copy_is_behind(d);
+    require held_group(d, g) & ~approved_state(d, S) & ~approved_update(d, H);
+    require state_group(s) = g & state_host(s) = d & state_number(s) = first_group_state_number;
+    require first_state_approved_on(g, X) -> X = d;
+    # Assumption 1: a device asks once for the first number of an epoch.
+    assert [first_number_is_approved_once_on_a_device]
+        approved_on(d, S) & state_group(S) = g -> state_number(S) ~= state_number(s);
+    first_state_approved_on(g, d) := true;
+    owner_approved_state(s) := true;
+    approved_on(d, s) := true;
+    approved_state(d, s) := true;
+    copy_is_saved(d) := false
+}
+
+# The group owner approves the group state after the one that the host holds (Format 6.1, 11.3).
+action approve_next_state(d:device, g:group, t:group_state, s:group_state) = {
+    require role(d) = host & held_group(d, g) & held_state(d, t) & state_group(t) = g;
+    require ~approved_state(d, S) & ~approved_update(d, H);
+    require state_group(s) = g & state_host(s) = d;
+    require next_state_number(state_number(t), state_number(s));
+    # Assumption 1: a device asks once for each later number.
+    assert [next_number_is_approved_once_on_a_device]
+        approved_on(d, S) & state_group(S) = g -> state_number(S) ~= state_number(s);
+    owner_approved_state(s) := true;
+    approved_on(d, s) := true;
+    approved_state(d, s) := true;
+    copy_is_saved(d) := false
+}
+
+# The group owner approves the owner key update from the Group that the device holds. It gives the
+# public next owner key of a Group it made, and makes a next owner key that is new and that nobody
+# else knows. If it has signed an update with that key before, on a device that was lost, it names
+# the same key again: it is the same update (Format 6.5, 11.4, 11.6; Assumption 1).
+action approve_owner_key_update(d:device, g:group, h:group, owned:group) = {
+    require owner_can_sign_on(d) & held_group(d, g);
+    require ~approved_state(d, S) & ~approved_update(d, H);
+    require owner_made_group(owned) & group_next_owner_key(g) = group_next_owner_key(owned);
+    require next_epoch(group_epoch(g), group_epoch(h));
+    require group_owner_key(h) = group_next_owner_key(g);
+    require owner_updated(owned) -> owner_approved_update(owned, h);
+    require ~owner_updated(owned)
+            -> ~attacker_knows_owner_key(group_next_owner_key(h))
+               & (owner_made_group(G) -> group_owner_key(G) ~= group_next_owner_key(h)
+                                         & group_next_owner_key(G) ~= group_next_owner_key(h));
+    # goal 10: the owner updates the key only of its own group, whatever copy the device took.
+    assert [update_is_signed_for_a_group_of_the_owner] g = owned;
+    # Assumption 1: the host asks for one owner key update from a Group (Format 11.4). A device that
+    # stopped being the host before it took the update may ask again, and the update is the same.
+    assert [group_is_updated_once_on_the_host]
+        role(d) = host | role(d) = host_without_state -> ~updated_on(d, g, H);
+    owner_made_group(h) := true;
+    owner_updated(g) := true;
+    owner_approved_update(g, h) := true;
+    updated_on(d, g, h) := true;
+    approved_update(d, h) := true;
+    copy_is_saved(d) := false
+}
+
+# The application has saved the group copy with the group state that the group owner approved
+# (Format 11.3, step 2). The device gives the copy again after a restart.
+action save_state_copy(d:device, s:group_state) = {
+    require approved_state(d, s);
+    state_signed(s) := true;
+    state_saved(s) := true;
+    copy_is_saved(d) := true
+}
+
+# The same with the owner key update and the proof of the new next owner key (Format 11.4).
+action save_update_copy(d:device, g:group, h:group) = {
+    require held_group(d, g) & approved_update(d, h);
+    call add_update(g, h);
+    proof_signed(h) := true;
+    update_saved(h) := true;
+    copy_is_saved(d) := true
+}
+
+# The device takes the group state that was approved on it: it is the host (Format 11.3, step 3).
+# New devices that the group state names are group members from then on.
+action take_approved_state(d:device, s:group_state, m:session) = {
+    require role(d) = host | role(d) = host_without_state & fresh_session(d, m);
+    require approved_state(d, s) & copy_is_saved(d);
+    call drop_approved(d);
+    hosted_group(d, state_group(s)) := true;
+    bootstrapped_by_host(d, X) := bootstrapped_by_host(d, X) & ~state_names(s, X);
+    if role(d) = host {
+        call hold_state(d, s);
+        call drop_unlinked_pipes(d, s)
+    } else {
+        role(d) := host;
+        call hold_state(d, s);
+        call begin_session(d, m)
+    }
+}
+
+# The host takes the owner key update that was approved on it and stays the host (Format 11.4).
+action take_approved_update_as_host(d:device, g:group, h:group, m:session) = {
+    require role(d) = host & held_group(d, g) & approved_update(d, h) & copy_is_saved(d);
+    require fresh_session(d, m);
+    call keep_own_update(d, g, h);
+    hosted_group(d, h) := true;
+    call enter_epoch(d, g, h, m)
+}
+
+# Another device takes the owner key update that was approved on it: it drops the session and the
+# group state it had, not what it knows of copied keys, and waits for the approval of the first
+# group state of the new epoch (Format 11.6, step 2).
+action take_approved_update_without_state(d:device, g:group, h:group) = {
+    require role(d) = host_without_state | role(d) = group_member | role(d) = bootstrapped;
+    require held_group(d, g) & approved_update(d, h) & copy_is_saved(d);
+    call keep_own_update(d, g, h);
+    call end_session(d);
+    role(d) := host_without_state;
+    held_state(d, S) := false;
+    stored_certificate(d, C) := false;
+    holds_certificate(d) := false;
+    call hold_group(d, h)
+}
+
+# The group owner approves the closure of the epoch, perhaps in advance; the device does not take it
+# by that (Format 6.6).
+action sign_group_closure(d:device, g:group, owned:group) = {
+    require owner_can_sign_on(d) | role(d) = host_without_state;
+    require held_group(d, g);
+    require ~approved_state(d, S) & ~approved_update(d, H);
+    require owner_made_group(owned) & group_next_owner_key(g) = group_next_owner_key(owned);
+    # goal 10: the owner closes only its own group, whatever copy the device took.
+    assert [closure_is_signed_for_a_group_of_the_owner] g = owned;
     owner_approved_closure(g) := true;
     closure_signed(g) := true
 }
@@ -471,38 +675,59 @@ action owner_approves_closure(g:group) = {
 # Steps of the attacker (Goals, Attacker and Assumptions)
 ################################################################################
 
-# The owner key of an epoch the group has reached is stolen; a next owner key is not (Assumption 1).
+# The owner key of an epoch that the group owner has opened is stolen, perhaps before any device
+# reached it; a next owner key is not (Assumption 1).
 action attacker_steals_owner_key(g:group) = {
     require owner_made_group(g);
     attacker_knows_owner_key(group_owner_key(g)) := true
 }
 
+# With a stolen owner key it approves group states of that epoch (Format 6.1).
 action attacker_approves_state(s:group_state) = {
     require attacker_knows_owner_key(group_owner_key(state_group(s)));
     state_signed(s) := true
 }
 
+# With the owner key of an epoch it leads the epoch before there (Format 6.5, 15).
 action attacker_updates_key(g:group, h:group) = {
     require attacker_knows_owner_key(group_owner_key(h));
     require next_epoch(group_epoch(g), group_epoch(h));
     require group_owner_key(h) = group_next_owner_key(g);
-    update_signed(g, h) := true;
-    updates_lead(X, Y) := updates_lead(X, Y) | updates_lead(X, g) & updates_lead(h, Y)
+    call add_update(g, h)
 }
 
+# It proves a next owner key that it has (Format 6.9).
+action attacker_proves_next_owner_key(g:group) = {
+    require attacker_knows_owner_key(group_next_owner_key(g));
+    proof_signed(g) := true
+}
+
+# It closes a group whose next owner key it has (Format 6.6, 15).
 action attacker_approves_closure(g:group) = {
     require attacker_knows_owner_key(group_next_owner_key(g));
     closure_signed(g) := true
 }
 
-# A device is compromised: the attacker obtains everything it stores, its device key and its
-# current session included, at any time and as often as it likes. The device goes on by its rules
-# beside the attacker, which acts on its behalf.
+# A device is compromised: the attacker obtains everything it stores (Goals, Attacker and
+# Assumptions): its device key, its current session, the group state approved on it. This can happen
+# at any time and as often as the attacker likes. The device goes on by its rules beside the
+# attacker, which acts on its behalf.
 action attacker_compromises_device(d:device) = {
+    state_signed(S) := state_signed(S) | approved_state(d, S);
     attacker_knows_device_key(d) := true;
     attacker_knows_session(M) := attacker_knows_session(M) | current_session(d, M)
 }
 
+# The same with the owner key update approved on it (Format 11.4), a step of its own because it
+# extends the lists of updates.
+action attacker_obtains_approved_update(d:device, g:group, h:group) = {
+    require attacker_knows_device_key(d) & held_group(d, g) & approved_update(d, h);
+    call add_update(g, h);
+    proof_signed(h) := true;
+    update_obtained(h) := true
+}
+
+# On behalf of a compromised device it begins a session, under any boot count (Format 7.1),
 action attacker_begins_session(n:session) = {
     require attacker_knows_device_key(session_device(n));
     require ~session_begun(n);
@@ -510,12 +735,14 @@ action attacker_begins_session(n:session) = {
     attacker_knows_session(n) := true
 }
 
+# announces it over any Group (Format 7.1),
 action attacker_announces(n:session, g:group) = {
     require attacker_knows_device_key(session_device(n));
     require session_begun(n);
     announced(n, g) := true
 }
 
+# addresses it to any session (Format 7.2),
 action attacker_addresses(m:session, n:session, g:group) = {
     require attacker_knows_device_key(session_device(m));
     require session_begun(m) & session_begun(n);
@@ -523,29 +750,33 @@ action attacker_addresses(m:session, n:session, g:group) = {
     addressed(m, n, g) := true
 }
 
+# and signs any certificate, if the device is the host that the group state names (Format 6.7).
 action attacker_signs_certificate(c:certificate) = {
     require attacker_knows_device_key(state_host(certificate_state(c)));
     certificate_signed(c) := true
 }
 
-# Whoever knows either session of a pipe has its keys (Format 10.2).
+# Whoever knows either session of a pipe has its keys (Format 10.2) and puts into a packet what it
+# likes, a certificate that nobody signed included.
 action attacker_seals_certificate(m:session, n:session, g:group, c:certificate) = {
     require attacker_knows_session(m) | attacker_knows_session(n);
-    require certificate_signed(c);
     certificate_packet(m, n, g, c) := true
 }
 
+# The same for an update unavailable packet (Format 9.8),
 action attacker_seals_update_unavailable(m:session, n:session, g:group) = {
     require attacker_knows_session(m) | attacker_knows_session(n);
     update_unavailable_packet(m, n, g) := true
 }
 
+# a setup packet (Format 9.5),
 action attacker_seals_setup(m:session, n:session, g:group, i:group_state_number,
                             t:transfer_number, l:packet_number) = {
     require attacker_knows_session(m) | attacker_knows_session(n);
     setup_packet(m, n, g, i, t, l) := true
 }
 
+# and a data packet (Format 9.5).
 action attacker_seals_data(m:session, n:session, g:group, i:group_state_number,
                            t:transfer_number, p:packet_number, f:end_flag) = {
     require attacker_knows_session(m) | attacker_knows_session(n);
@@ -563,23 +794,12 @@ action attacker_bootstraps_device(d:device, s:group_state, m:session) = {
     role(d) := bootstrapped;
     call hold_group(d, state_group(s));
     call hold_state(d, s);
-    brings_from(d, G) := G = state_group(s);
     call begin_session(d, m)
 }
 
 ################################################################################
 # Steps of a device: entering a group
 ################################################################################
-
-# The group owner gives the first host the Group outside the bus (Format 11.1; Assumption 9).
-action bind_first_host(d:device, m:session) = {
-    require role(d) = new_device;
-    require fresh_session(d, m);
-    role(d) := first_host;
-    call hold_group(d, first_group);
-    brings_from(d, G) := G = first_group;
-    call begin_session(d, m)
-}
 
 # The host bootstraps a new device with the group state it holds, which verifies over the Group of
 # its epoch (Format 9.9). The exchange itself is one step.
@@ -591,8 +811,33 @@ action bootstrap_device(h:device, d:device, s:group_state, m:session) = {
     role(d) := bootstrapped;
     call hold_group(d, state_group(s));
     call hold_state(d, s);
-    brings_from(d, G) := G = state_group(s);
     call begin_session(d, m)
+}
+
+# A new device takes a group copy to become the host (Format 11.5, 11.6).
+action take_copy_as_new_device(d:device, g:group, s:group_state, oldest:group, owned:group) = {
+    require role(d) = new_device;
+    call check_copy(g, s, oldest, owned);
+    role(d) := host_without_state;
+    call hold_group(d, g);
+    call keep_copy(d, g, oldest)
+}
+
+# A group member or a bootstrapped device takes one: its own Group is in the copy or leads to it,
+# and a later group state that no longer names it has removed it. It goes on as before
+# (Format 11.5).
+action take_copy_as_member(d:device, own:group, g:group, s:group_state, oldest:group,
+                           owned:group, m:session) = {
+    require role(d) = group_member | role(d) = bootstrapped;
+    require ~approved_state(d, S) & ~approved_update(d, H);
+    require held_group(d, own) & updates_lead(own, g);
+    require held_state(d, T) & state_names(T, d) & later_state(s, T) -> state_names(s, d);
+    require own ~= g -> fresh_session(d, m);
+    call check_copy(g, s, oldest, owned);
+    if own ~= g {
+        call enter_epoch(d, own, g, m)
+    };
+    call keep_copy(d, g, oldest)
 }
 
 ################################################################################
@@ -681,6 +926,13 @@ action take_evidence(d:device, s:group_state, x:device, n1:session, g1:group, n2
     pipe(d, N, G) := pipe(d, N, G) & session_device(N) ~= x
 }
 
+# A former host has given the evidence to the new host and keeps the reference (Format 7.3, 11.6).
+action pass_evidence(d:device, x:device) = {
+    require role(d) = group_member & keeps_evidence(d, x);
+    keeps_as_copied(d, x) := true;
+    keeps_evidence(d, x) := false
+}
+
 # Evidence that its own key is copied stops a device (Format 7.3).
 action take_evidence_about_itself(d:device, n1:session, g1:group, n2:session, g2:group) = {
     require in_group(d);
@@ -694,70 +946,51 @@ action take_evidence_about_itself(d:device, n1:session, g1:group, n2:session, g2
 # Steps of a device: group states
 ################################################################################
 
+# Within an epoch the host stays the same (Format 6.1, 7.4, 9.7): a device takes no group state of
+# the epoch of the one it holds that names another host.
+relation keeps_the_host(D:device, S:group_state)
+definition keeps_the_host(D, S) = forall T.
+    held_state(D, T) & group_epoch(state_group(T)) = group_epoch(state_group(S))
+    -> state_host(T) = state_host(S)
+
 # A later group state that names the device and another host, whoever delivers it, with the owner
-# key updates from the Group the device holds (Format 7.4, 9.7). A host stops being the host. A new
-# session begins only in a later epoch.
+# key updates from the Group the device holds (Format 7.4, 9.7). A new session begins only in a
+# later epoch. A host that opened its epoch and holds no group state of it yet takes one as any
+# group member does, stops being the host at once and drops what was approved on it (Format 7.4,
+# 11.3, 11.6). A list that begins with the update approved on the device may pass here too, which
+# only allows more.
 action take_state_as_member(d:device, g:group, s:group_state, m:session) = {
-    require in_group(d) | role(d) = bootstrapped | role(d) = first_host;
+    require in_group(d) | role(d) = bootstrapped;
     require held_group(d, g) & updates_lead(g, state_group(s)) & state_signed(s);
-    require later_than_held(d, s);
+    require later_than_held(d, s) & keeps_the_host(d, s);
     require state_names(s, d) & state_host(s) ~= d;
     require state_group(s) ~= g -> fresh_session(d, m);
-    call leave_host_role(d);
-    role(d) := group_member;
-    call hold_state(d, s);
     if state_group(s) = g {
+        if role(d) = host {
+            call leave_host_role(d);
+            call drop_approved(d)
+        };
+        role(d) := group_member;
+        call hold_state(d, s);
         call drop_unlinked_pipes(d, s)
     } else {
-        call enter_epoch(d, g, state_group(s), m)
+        call enter_epoch_of_another(d, g, state_group(s), m);
+        role(d) := group_member;
+        call hold_state(d, s)
     }
 }
 
-# A later group state that does not name a group member or a host removes it (Format 7.6, 9.7).
+# A later group state that does not name a group member removes it, and a host in the same way
+# (Format 7.6, 9.7, 11.6).
 action take_removal(d:device, g:group, s:group_state) = {
     require in_group(d);
     require held_group(d, g) & updates_lead(g, state_group(s)) & state_signed(s);
-    require later_than_held(d, s);
+    require later_than_held(d, s) & keeps_the_host(d, s);
     require ~state_names(s, d);
     call leave_host_role(d);
     call hold_group(d, state_group(s));
     call hold_state(d, s);
     call stop(d)
-}
-
-# A later group state that names the device as host, which it takes from the group owner
-# (Format 6.4, 7.4; Goals, goal 10: "any device named as a group member in that state"). New devices
-# that the group state names are group members from then on.
-action take_state_as_host(d:device, g:group, s:group_state, m:session) = {
-    require in_group(d) | role(d) = first_host | role(d) = bootstrapped;
-    require held_group(d, g) & updates_lead(g, state_group(s)) & state_signed(s);
-    require later_than_held(d, s);
-    require state_host(s) = d;
-    require state_group(s) ~= g -> fresh_session(d, m);
-    role(d) := host;
-    hosted_group(d, state_group(s)) := true;
-    bootstrapped_by_host(d, X) := bootstrapped_by_host(d, X) & ~state_names(s, X);
-    call hold_state(d, s);
-    if state_group(s) = g {
-        call drop_unlinked_pipes(d, s)
-    } else {
-        call enter_epoch(d, g, state_group(s), m)
-    }
-}
-
-# A device outside the group that a group state names as host: the group owner gives it the Group
-# and that group state outside the bus, as it gives them to the first host (Goals, goal 10; an
-# assumption of the kind of Assumption 9). The former host may go on.
-action enter_as_host(d:device, s:group_state, m:session) = {
-    require role(d) = new_device;
-    require owner_made_group(state_group(s)) & state_signed(s) & state_host(s) = d;
-    require fresh_session(d, m);
-    role(d) := host;
-    call hold_group(d, state_group(s));
-    call hold_state(d, s);
-    hosted_group(d, state_group(s)) := true;
-    brings_from(d, G) := G = state_group(s);
-    call begin_session(d, m)
 }
 
 ################################################################################
@@ -773,8 +1006,10 @@ action issue_certificate(d:device, s:group_state, c:certificate) = {
                                     & certificate_number(C) < certificate_number(c);
     require ~holds_certificate(d) -> ~certificate_suspends(c, X);
     require certificate_revokes(c, X) <-> refuses(d, X) & state_names(s, X);
+    # goal 8: the host revokes every copied key, by a reference too.
     assert [copied_keys_are_revoked]
         was_refused(d, X) & state_names(s, X) -> certificate_revokes(c, X);
+    # goal 9: a new group state starts without suspensions.
     assert [new_state_starts_without_suspensions]
         (forall C. issued_certificate(d, C) -> certificate_state(C) ~= s)
         -> ~certificate_suspends(c, X);
@@ -816,13 +1051,15 @@ action take_certificate(d:device, m:session, s:group_state, n:session, g:group, 
 # Steps of a device: epochs and group closure
 ################################################################################
 
-# An owner key update taken on its own, from anyone: a new session in the next epoch; the group
-# state stays (Format 6.5; Goals, Group Life Cycle, 8).
+# An owner key update that was not made on the device, taken on its own from anyone: a new session
+# in the next epoch; the group state stays, and a host is the host no more. The one that was
+# approved on the device it takes only as such (Format 6.5, 11.4, 11.6; Goals, Group Life Cycle,
+# 8).
 action take_owner_key_update(d:device, g:group, h:group, m:session) = {
-    require in_group(d) | role(d) = bootstrapped | role(d) = first_host;
-    require held_group(d, g) & update_signed(g, h);
+    require in_group(d) | role(d) = bootstrapped;
+    require held_group(d, g) & update_signed(g, h) & ~approved_update(d, h);
     require fresh_session(d, m);
-    call enter_epoch(d, g, h, m)
+    call enter_epoch_of_another(d, g, h, m)
 }
 
 # The earliest owner key updates go when the build keeps no more (Format 13.3).
@@ -850,11 +1087,12 @@ action take_update_unavailable(d:device, m:session, s:group_state, n:session, g:
 # The group closure of the epoch the device holds: the host goes on only to bring group members
 # that fell behind, in a session it begins with start_session; any other device stops (Format 6.6).
 action take_closure(d:device, g:group) = {
-    require in_group(d) | role(d) = bootstrapped | role(d) = first_host;
+    require in_group(d) | role(d) = bootstrapped;
     require held_group(d, g) & closure_signed(g);
     took_closure(d, g) := true;
     if role(d) = host {
         call end_session(d);
+        call drop_approved(d);
         role(d) := host_after_closure;
         ready(d) := false
     } else {
@@ -878,6 +1116,7 @@ action open_transfer(d:device, m:session, s:group_state, n:session, t:transfer_n
             -> ~certificate_suspends(C, d) & ~certificate_revokes(C, session_device(n));
     require ~refuses(d, session_device(n));
     require transfer_number_used(d, T) -> T < t;
+    # goal 9: a suspended member opens no transfer.
     assert [no_transfer_while_suspended] in_force(d, C) -> ~certificate_suspends(C, d);
     transfer_number_used(d, t) := true;
     transfer_opened(d, n, t, l) := true;
@@ -897,6 +1136,7 @@ action send_data(d:device, m:session, s:group_state, n:session, t:transfer_numbe
     require in_force(d, C)
             -> ~certificate_suspends(C, d) & ~certificate_revokes(C, session_device(n));
     require ~refuses(d, session_device(n));
+    # goal 9: a suspended member sends no packet.
     assert [no_packet_while_suspended] in_force(d, C) -> ~certificate_suspends(C, d);
     packet_sent(d, n, t, p) := true;
     end_sent(d, n, t, p) := end_sent(d, n, t, p) | f = end_of_transfer;
@@ -922,9 +1162,12 @@ action take_setup(d:device, m:session, s:group_state, n:session, t:transfer_numb
                               & ~certificate_revokes(C, session_device(n));
     require ~refuses(d, session_device(n));
     require ~transfer_taken(d, n, t) & ~transfer_forgotten(d, n, t);
+    # axiom 6: a transfer is taken at most once.
     assert [transfer_taken_at_most_once] ~accepted_setup(m, n, s, t, L);
+    # goal 9: no transfer from a suspended sender.
     assert [no_transfer_from_a_suspended_sender]
         in_force(d, C) -> ~certificate_suspends(C, session_device(n));
+    # goal 8: no transfer from a revoked sender.
     assert [no_transfer_from_a_revoked_sender]
         in_force(d, C) -> ~certificate_revokes(C, session_device(n));
     transfer_taken(d, n, t) := true;
@@ -950,9 +1193,12 @@ action take_data(d:device, m:session, s:group_state, n:session, t:transfer_numbe
                               & ~certificate_revokes(C, session_device(n));
     require ~refuses(d, session_device(n));
     require ~packet_taken(d, n, t, p) & ~packet_forgotten(d, n, t, p);
+    # axiom 6: a packet is taken at most once.
     assert [packet_taken_at_most_once] ~accepted_data(m, n, s, t, p, F);
+    # goal 9: no packet from a suspended sender.
     assert [no_packet_from_a_suspended_sender]
         in_force(d, C) -> ~certificate_suspends(C, session_device(n));
+    # goal 8: no packet from a revoked sender.
     assert [no_packet_from_a_revoked_sender]
         in_force(d, C) -> ~certificate_revokes(C, session_device(n));
     packet_taken(d, n, t, p) := true;
@@ -973,7 +1219,7 @@ action forget_transfers(d:device, n:session, t:transfer_number) = {
     packet_forgotten(d, n, T, P) := packet_forgotten(d, n, T, P) & t < T
 }
 
-# The same for the packet numbers of one transfer.
+# The same for the packet numbers of one transfer (Goals, goal 4; Format 9.5).
 action forget_packets(d:device, n:session, t:transfer_number, p:packet_number) = {
     require in_group(d) & transfer_taken(d, n, t);
     packet_forgotten(d, n, t, P) := packet_forgotten(d, n, t, P) | P <= p;
@@ -984,44 +1230,67 @@ action forget_packets(d:device, n:session, t:transfer_number, p:packet_number) =
 # Properties: the axioms (Goals, Axioms)
 ################################################################################
 
-# 1: "performs only permitted actions"; goal 7: "sends transfers only to group members to which the
-# group state gives it permission to send".
+# The comment above a condition begins with its address, up to the colon, and what it says there.
+# The scripts print both. More on it follows, with the words of the text in quotes. The address of
+# an assertion stands above it, inside its step.
+
+# axiom 1: a transfer goes only to a permitted receiver. A device "performs only permitted actions";
+# goal 7: "sends transfers only to group members to which the group state gives it permission to
+# send".
 invariant [sends_only_as_permitted]
     transfer_opened(D, N, T, L) & held_state(D, S) -> may_send(S, D, session_device(N))
+
+# axiom 1: a packet is taken only from a sender with permission.
 invariant [takes_only_as_permitted]
     accepted_setup(M, N, S, T, L) -> may_send(S, session_device(N), session_device(M))
 
-# 2: "Only group members exchange packets. The one exception is the host".
+# axiom 1: the host opens no transfer before it has a certificate. Until then the core refuses it
+# with `CPB_STATUS_NOT_READY` (API A.1).
+invariant [host_opens_no_transfer_before_ready]
+    role(D) = host & transfer_opened(D, N, T, L) -> ready(D)
+
+# axiom 2: only group members exchange packets, and the host with a device it bootstraps. "Only
+# group members exchange packets. The one exception is the host".
 invariant [only_members_exchange_packets]
     pipe(D, N, G) & held_state(D, S)
     -> state_names(S, D) & state_names(S, session_device(N))
        | role(D) = host & bootstrapped_by_host(D, session_device(N))
        | role(D) = bootstrapped & session_device(N) = state_host(S)
 
-# 3 and 4: the group owner above the host above the group members; "accepts a signature of one above
-# it if and only if the signature is current".
+# axiom 3: the group owner approves the group state. A device "accepts a signature of one above it
+# if and only if the signature is current".
 invariant [held_state_is_approved_by_the_owner]
     held_state(D, S) & owner_made_group(state_group(S))
     & ~attacker_knows_owner_key(group_owner_key(state_group(S)))
     -> owner_approved_state(S)
+
+# axiom 3: the host issues the certificate.
 invariant [certificate_is_issued_by_the_host]
     was_accepted_certificate(D, C) & ~attacker_knows_device_key(state_host(certificate_state(C)))
     -> issued_certificate(state_host(certificate_state(C)), C)
+
+# axiom 4: the certificate is of the current group state.
 invariant [certificate_is_of_the_held_state]
     stored_certificate(D, C) & held_state(D, S) -> certificate_state(C) = S
 
-# 5: "never replaces what it has accepted with anything new under a lower or the same number".
+# axiom 5: an epoch never goes back. A device "never replaces what it has accepted with anything new
+# under a lower or the same number".
 invariant [no_group_rollback]
     was_held_group(D, G) & held_group(D, H) -> G = H | group_epoch(G) < group_epoch(H)
+
+# axiom 5: a group state never goes back.
 invariant [no_state_rollback]
     was_held_state(D, T) & held_state(D, S) -> S = T | later_state(S, T)
+
+# axiom 5: a certificate never goes back.
 invariant [no_certificate_rollback]
     was_accepted_certificate(D, B) & stored_certificate(D, C)
     & certificate_state(B) = certificate_state(C)
     -> B = C | certificate_number(B) < certificate_number(C)
 
-# 6: "accepts a packet only if it belongs to its current pipe with the sender, and at most once":
-# the assertions of take_setup and take_data, and that the sender made the packet for that pipe.
+# axiom 6: a setup packet is one that the sender made. A device "accepts a packet only if it belongs
+# to its current pipe with the sender, and at most once"; "at most once" is in the assertions of
+# take_setup and take_data.
 invariant [accepted_setup_is_made_by_the_sender]
     accepted_setup(M, N, S, T, L) & ~attacker_knows_session(M) & ~attacker_knows_session(N)
     -> made_setup(N, M, state_group(S), state_number(S), T, L)
@@ -1030,16 +1299,30 @@ invariant [accepted_setup_is_made_by_the_sender]
 # Properties: goal 2, Group Integrity
 ################################################################################
 
-# "Only a group state that the group owner approves makes the new device a group member", and "a
-# group member is removed if a new group state [...] does not name its key".
+# goal 2: a group member is named by its group state. "Only a group state that the group owner
+# approves makes the new device a group member", and "A group member is removed if a new group state
+# [...] does not name its key".
 invariant [members_are_named_by_the_state]
     in_group(D) & held_state(D, S) -> state_names(S, D)
+
+# goal 2: the host is the one that the group state names.
 invariant [host_is_named_as_host]
     role(D) = host & held_state(D, S) -> state_host(S) = D
-# "Bootstrapping grants the device no permissions".
+
+# Group Life Cycle, step 7: a device never sees two hosts in one epoch. "The host changes only
+# together with an owner key update": the thief of an owner key names no other host to a device that
+# holds a group state of the epoch (Format 6.1, 7.4).
+invariant [host_stays_within_an_epoch]
+    was_held_state(D, S) & was_held_state(D, T)
+    & group_epoch(state_group(S)) = group_epoch(state_group(T))
+    -> state_host(S) = state_host(T)
+
+# goal 2: bootstrapping grants no permissions. "Bootstrapping grants the device no permissions".
 invariant [bootstrapping_grants_no_transfers]
     role(D) = bootstrapped -> ~transfer_opened(D, N, T, L) & ~transfer_taken(D, N, T)
-# "the device reports the removal to the application and stops"; also goal 8 and goal 10.
+
+# goal 2: a stopped device takes no further step. "the device reports the removal to the application
+# and stops"; also goal 8 and goal 10.
 invariant [stopped_for_good]
     was_stopped(D) -> role(D) = stopped & ~current_session(D, M) & ~pipe(D, N, G)
 
@@ -1047,16 +1330,22 @@ invariant [stopped_for_good]
 # Properties: goal 3, Direct Exchange and Transfer Independence
 ################################################################################
 
-# "A group member does not exchange data with itself."
+# goal 3: no exchange with itself. "A group member does not exchange data with itself."
 invariant [no_exchange_with_itself] pipe(D, N, G) -> session_device(N) ~= D
-# "If the group state changes or the sender or receiver restarts, the transfer ends".
+
+# goal 3: transfers end with the group state. "If the group state changes or the sender or receiver
+# restarts, the transfer ends".
 invariant [receiver_transfer_is_of_this_session_and_state]
     transfer_taken(D, N, T) & taken_length(D, N, T, L) & current_session(D, M) & held_state(D, S)
     -> accepted_setup(M, N, S, T, L)
+
+# goal 3: transfers end with the session.
 invariant [sender_transfer_is_of_this_session_and_state]
     transfer_opened(D, N, T, L) & current_session(D, M) & held_state(D, S)
     -> made_setup(M, N, state_group(S), state_number(S), T, L)
-# "it reports the packet number and the end-of-transfer flag": those the sender gave the packet.
+
+# goal 3: a packet is one that the sender made. The receiver "reports the packet number and the
+# end-of-transfer flag": those the sender gave the packet.
 invariant [accepted_data_is_made_by_the_sender]
     accepted_data(M, N, S, T, P, F) & ~attacker_knows_session(M) & ~attacker_knows_session(N)
     -> made_data(N, M, state_group(S), state_number(S), T, P, F)
@@ -1065,13 +1354,18 @@ invariant [accepted_data_is_made_by_the_sender]
 # Properties: goal 4, Flow Control
 ################################################################################
 
-# "does not accept any packet beyond the transfer length or its own limit".
+# goal 4: nothing beyond the limit of the receiver. It "does not accept any packet beyond the
+# transfer length or its own limit".
 invariant [within_length_and_limit]
     packet_taken(D, N, T, P)
     -> (taken_length(D, N, T, L) -> P <= L) & (taken_limit(D, N, T, K) -> P <= K)
-# "does not accept a packet or transfer whose number is at or below that threshold".
+
+# goal 4: no transfer below the threshold. The receiver "does not accept a packet or transfer whose
+# number is at or below that threshold".
 invariant [no_transfer_below_the_threshold]
     transfer_taken(D, N, T) -> ~transfer_forgotten(D, N, T)
+
+# goal 4: no packet below the threshold.
 invariant [no_packet_below_the_threshold]
     packet_taken(D, N, T, P) -> ~packet_forgotten(D, N, T, P)
 
@@ -1079,24 +1373,30 @@ invariant [no_packet_below_the_threshold]
 # Properties: goal 8, Limiting Damage
 ################################################################################
 
-# "Compromising a device does not expose sessions it ended before the compromise".
+# goal 8: a compromise does not expose ended sessions. "Compromising a device does not expose
+# sessions it ended before the compromise".
 invariant [ended_sessions_stay_unexposed] ended_unexposed(M) -> ~attacker_knows_session(M)
-# "its boot count, which only increases" and "an uncompromised device does not make them".
+
+# goal 8: the boot count grows with each session. "its boot count, which only increases".
 invariant [boot_count_is_the_highest_used]
     begun_by_device(M) -> session_boot_count(M) <= own_boot_count(session_device(M))
+
+# goal 8: one session for each boot count. "an uncompromised device does not make them".
 invariant [uncompromised_device_makes_no_evidence]
     session_begun(M) & session_begun(N) & session_device(M) = session_device(N)
     & session_boot_count(M) = session_boot_count(N)
     & ~attacker_knows_device_key(session_device(M))
     -> M = N
+
+# goal 8: evidence is two different announcements.
 invariant [only_copied_keys_are_refused] was_refused(D, X) -> attacker_knows_device_key(X)
-# "closes the exchange for good".
+
+# goal 8: a copied key is refused for good. A device "closes the exchange for good".
 invariant [refused_for_good]
     was_refused(D, X) -> refuses(D, X) & (peer_session(D, N) -> session_device(N) ~= X)
-# "revokes the device's key in every group state certificate it issues while the device is in the
-# group": the assertion copied_keys_are_revoked of issue_certificate, and nothing else is revoked.
-# "closes the exchange of packets with a device for as long as the host keeps the revocation": the
-# assertions of take_setup and take_data.
+
+# goal 8: the host revokes copied keys alone. That it revokes each of them, and that this closes the
+# exchange, is in the assertions of issue_certificate, take_setup and take_data.
 invariant [only_copied_keys_are_revoked]
     issued_certificate(D, C) & certificate_revokes(C, X) -> attacker_knows_device_key(X)
 
@@ -1105,16 +1405,21 @@ invariant [only_copied_keys_are_revoked]
 ################################################################################
 
 # "the host can suspend another group member's outgoing transfers" and "a new group state [...]
-# starts with no suspensions": the assertions of open_transfer, send_data, take_setup, take_data
-# and issue_certificate.
-# "begins an exchange with devices other than the host only once it has obtained the group state
-# certificate from the host", after each startup and each update of the group state.
+# starts with no suspensions": the assertions of open_transfer, send_data, take_setup, take_data and
+# issue_certificate. "begins an exchange with devices other than the host only once it has obtained
+# the group state certificate from the host", after each startup and each update of the group state:
+
+# goal 9: a new session waits for a certificate.
 invariant [ready_only_with_a_certificate_of_this_session]
     role(D) = group_member & current_session(D, M) & in_force(D, C) -> accepted_in_session(M, C)
+
+# goal 9: no transfer to a member without a certificate.
 invariant [no_transfer_to_a_member_before_ready]
     role(D) = group_member & transfer_opened(D, N, T, L) & held_state(D, S)
     & session_device(N) ~= state_host(S)
     -> ready(D)
+
+# goal 9: no transfer from a member without a certificate.
 invariant [no_transfer_from_a_member_before_ready]
     role(D) = group_member & transfer_taken(D, N, T) & held_state(D, S)
     & session_device(N) ~= state_host(S)
@@ -1124,138 +1429,406 @@ invariant [no_transfer_from_a_member_before_ready]
 # Properties: goal 10, Recovery, Owner Key Update and Group Closure
 ################################################################################
 
-# "Each epoch names, by its hash, the owner key of the next epoch": without that key nobody moves a
-# device to another epoch.
+# goal 10: the next owner key signs the update. "Each epoch names, by its hash, the owner key of the
+# next epoch": without that key nobody moves a device to another epoch.
 invariant [next_epoch_is_made_by_the_owner]
     update_signed(G, H) & owner_made_group(G)
     & ~attacker_knows_owner_key(group_next_owner_key(G))
     -> owner_made_group(H)
-# "passes through the epochs it missed in order".
+
+# goal 10: epochs are passed in order. A device "passes through the epochs it missed in order".
 invariant [epochs_are_passed_in_order]
     was_held_group(D, G) & held_group(D, H) -> updates_lead(G, H)
-# "The group owner can close the group"; nobody else can without the next owner key.
+
+# Group Life Cycle, step 3: a group state waits only on the host that it was approved on. "The group
+# owner, on the host, approves a new group state": a host stops being the host only with what waits
+# on it dropped (Format 11.3).
+invariant [approved_state_waits_on_the_host]
+    approved_state(D, S) -> role(D) = host | role(D) = host_without_state
+
+# goal 10: the host is a device on which the group owner approved its group state. "On that device
+# the group owner moves the group to a new epoch with the next owner key and approves a group state
+# that names it as host."
+invariant [host_is_made_by_approval_on_it]
+    role(D) = host & held_state(D, S) -> approved_on(D, S)
+
+# goal 10: the host is in a group of the owner, whoever put the group copy together. The next owner
+# key signs "the confirmation that it is the next owner key of this group" (Format 6.9, 11.5).
+invariant [host_group_is_made_by_the_owner]
+    (role(D) = host | role(D) = host_without_state) & held_group(D, G) -> owner_made_group(G)
+
+# Assumption 1: the group owner approves one group state under a number. "The group owner does not
+# approve two group states with the same number": it follows here from the numbering on each device
+# and from one device for the first number of an epoch (Format 6.1, 11.3).
+invariant [owner_approves_one_state_under_a_number]
+    owner_approved_state(S) & owner_approved_state(T) & state_group(S) = state_group(T)
+    & state_number(S) = state_number(T)
+    -> S = T
+
+# Group Life Cycle, step 7: the group owner names one host in an epoch. "The host changes only
+# together with an owner key update, on the device that becomes the host" (Format 6.1).
+invariant [owner_names_one_host_in_an_epoch]
+    owner_approved_state(S) & owner_approved_state(T)
+    & group_epoch(state_group(S)) = group_epoch(state_group(T))
+    -> state_host(S) = state_host(T)
+
+# axiom 2: a host without a group state exchanges no packets. "Only group members exchange packets",
+# and it "holds no session, announces nothing and takes nothing from the network" (Format 11.2).
+invariant [host_without_state_has_no_session]
+    role(D) = host_without_state
+    -> ~current_session(D, M) & ~peer_session(D, N) & ~pipe(D, N, G)
+       & ~transfer_opened(D, N, T, L) & ~transfer_taken(D, N, T)
+
+# Assumption 5: a group state is in a saved copy before others have it. "the full group state, a
+# copy of which is saved before an owner key update or a new group state goes to group members",
+# unless the owner key was stolen or the host was compromised (Format 11.3).
+invariant [state_is_saved_before_it_spreads]
+    state_signed(S) & ~attacker_knows_owner_key(group_owner_key(state_group(S)))
+    & ~attacker_knows_device_key(state_host(S))
+    -> state_saved(S)
+
+# Assumption 5: an owner key update is in a saved copy before others have it. The exceptions are the
+# same (Format 11.4).
+invariant [update_is_saved_before_it_spreads]
+    update_signed(G, H) & ~attacker_knows_owner_key(group_next_owner_key(G))
+    -> update_saved(H) | update_obtained(H)
+
+# goal 10: only the group owner closes the group. "The group owner can close the group"; nobody else
+# can without the next owner key.
 invariant [closure_is_approved_by_the_owner]
     took_closure(D, G) & owner_made_group(G)
     & ~attacker_knows_owner_key(group_next_owner_key(G))
     -> owner_approved_closure(G)
-# "a group member that takes it stops, and from then on the host only brings group members that fell
-# behind".
+
+# goal 10: the group closure ends the group. "a group member that takes it stops, and from then on
+# the host only brings group members that fell behind".
 invariant [closure_ends_the_group]
     took_closure(D, G) -> role(D) = stopped | role(D) = host_after_closure
+
+# goal 10: no transfers after the group closure.
 invariant [host_after_closure_has_no_transfers]
     role(D) = host_after_closure -> ~transfer_opened(D, N, T, L) & ~transfer_taken(D, N, T)
 
 ################################################################################
 # Auxiliary conditions of the inductive invariant: not properties of the goals, but what holds in
-# every state the steps reach and what the properties follow from
+# every state the steps reach and what the properties follow from; the address names a property that
+# needs the condition
 ################################################################################
 
-# The group owner: its next owner key is new and unknown to the attacker (Assumption 1).
-invariant [owner_current_group_is_its_own] owner_current_group(G) -> owner_made_group(G)
-invariant [next_owner_key_is_unused]
-    owner_made_group(G) & owner_current_group(H) -> group_owner_key(G) ~= group_next_owner_key(H)
+# The Groups of the group owner: one in each epoch, each with a next owner key of its own, which
+# nobody else knows until the update that reveals it (Assumption 1).
+
+# helps host_group_is_made_by_the_owner
+invariant [first_group_is_of_the_owner] owner_made_group(first_group)
+
+# helps host_group_is_made_by_the_owner
+invariant [proof_is_signed_by_owner_or_thief]
+    proof_signed(G) & ~attacker_knows_owner_key(group_next_owner_key(G)) -> owner_made_group(G)
+
+# helps host_group_is_made_by_the_owner
+invariant [copy_is_of_the_owner] holds_copy(D) & held_group(D, G) -> owner_made_group(G)
+
+# helps host_group_is_made_by_the_owner
+invariant [approved_update_joins_groups_of_the_owner]
+    owner_approved_update(G, H)
+    -> owner_updated(G) & owner_made_group(G) & owner_made_group(H)
+       & next_epoch(group_epoch(G), group_epoch(H)) & group_owner_key(H) = group_next_owner_key(G)
+
+# helps update_is_signed_for_a_group_of_the_owner
+invariant [next_owner_key_is_of_one_group]
+    owner_made_group(G) & owner_made_group(H) & group_next_owner_key(G) = group_next_owner_key(H)
+    -> G = H
+
+# helps owner_names_one_host_in_an_epoch
+invariant [owner_has_one_group_in_an_epoch]
+    owner_made_group(G) & owner_made_group(H) & group_epoch(G) = group_epoch(H) -> G = H
+
+# helps owner_names_one_host_in_an_epoch
+invariant [owner_updated_every_earlier_group]
+    owner_made_group(G) & owner_made_group(H) & group_epoch(G) < group_epoch(H)
+    -> owner_updated(G)
+
+# helps next_epoch_is_made_by_the_owner
 invariant [next_owner_key_is_secret]
-    owner_current_group(G) -> ~attacker_knows_owner_key(group_next_owner_key(G))
+    owner_made_group(G) & ~owner_updated(G) -> ~attacker_knows_owner_key(group_next_owner_key(G))
+
+# helps next_epoch_is_made_by_the_owner
+invariant [next_owner_key_is_unused]
+    owner_made_group(G) & owner_made_group(H) & group_owner_key(H) = group_next_owner_key(G)
+    -> owner_updated(G)
+
+# helps next_epoch_is_made_by_the_owner
+invariant [one_update_from_a_group]
+    owner_approved_update(G, H) & owner_approved_update(G, K) -> H = K
+
+# What the group owner approved, and on which device.
+
+# helps owner_names_one_host_in_an_epoch
+invariant [approved_state_is_approved_on_its_host]
+    owner_approved_state(S) -> approved_on(state_host(S), S) & owner_made_group(state_group(S))
+
+# helps owner_names_one_host_in_an_epoch
+invariant [approval_is_on_the_host_it_names]
+    approved_on(D, S) -> owner_approved_state(S) & state_host(S) = D
+
+# helps owner_names_one_host_in_an_epoch
+invariant [approval_follows_the_first_one]
+    approved_on(D, S) -> first_state_approved_on(state_group(S), D)
+
+# helps owner_names_one_host_in_an_epoch
+invariant [first_state_is_approved_on_one_device]
+    first_state_approved_on(G, D) & first_state_approved_on(G, E) -> D = E
+
+# helps first_number_is_approved_once_on_a_device
+invariant [approval_is_of_a_held_group]
+    approved_on(D, S) -> was_held_group(D, state_group(S))
+
+# helps first_number_is_approved_once_on_a_device
+invariant [approved_state_waits_or_was_taken]
+    (role(D) = host | role(D) = host_without_state) & held_group(D, G)
+    & approved_on(D, S) & state_group(S) = G
+    -> approved_state(D, S) | was_held_state(D, S)
+
+# helps group_is_updated_once_on_the_host
+invariant [update_on_a_device_is_of_a_held_group]
+    updated_on(D, G, H) -> was_held_group(D, G) & owner_approved_update(G, H)
+
+# helps group_is_updated_once_on_the_host
+invariant [approved_update_waits_or_was_taken]
+    (role(D) = host | role(D) = host_without_state) & updated_on(D, G, H) & held_group(D, G)
+    -> approved_update(D, H)
+
+# What was approved on a device and it has not taken: at most one thing, of the Group it holds.
+
+# helps host_is_made_by_approval_on_it
+invariant [one_approved_state] approved_state(D, S) & approved_state(D, T) -> S = T
+
+# helps host_is_made_by_approval_on_it
+invariant [waiting_state_is_of_the_held_group]
+    approved_state(D, S) -> approved_on(D, S) & held_group(D, state_group(S))
+
+# helps epochs_are_passed_in_order
+invariant [one_approved_update] approved_update(D, G) & approved_update(D, H) -> G = H
+
+# helps epochs_are_passed_in_order
+invariant [approved_state_or_update] ~(approved_state(D, S) & approved_update(D, H))
+
+# helps epochs_are_passed_in_order
+invariant [waiting_update_is_from_the_held_group]
+    approved_update(D, H) & held_group(D, G) -> owner_approved_update(G, H)
+
+# helps epochs_are_passed_in_order
+invariant [saved_update_is_signed]
+    approved_update(D, H) & copy_is_saved(D) & held_group(D, G) -> update_signed(G, H)
+
+# helps held_state_is_approved_by_the_owner
+invariant [saved_state_is_signed]
+    approved_state(D, S) & copy_is_saved(D) -> state_signed(S)
+
+# helps no_state_rollback
+invariant [waiting_state_is_later]
+    (role(D) = host | role(D) = host_without_state) & approved_state(D, S) & was_held_state(D, T)
+    -> later_state(S, T)
+
+# helps no_state_rollback
+invariant [held_state_is_of_a_held_group]
+    was_held_state(D, S) -> was_held_group(D, state_group(S))
+
+# helps no_state_rollback
+invariant [host_without_state_held_none_of_its_group]
+    role(D) = host_without_state & held_group(D, G) & was_held_state(D, S) -> state_group(S) ~= G
+
+# helps host_stays_within_an_epoch
+invariant [host_held_no_state_of_another_in_its_epoch]
+    role(D) = host & held_group(D, G) & was_held_state(D, S) & state_group(S) = G
+    -> state_host(S) = D
 
 # Whose signature stands on what.
+
+# helps held_state_is_approved_by_the_owner
 invariant [state_is_signed_by_owner_or_thief]
     state_signed(S) & ~attacker_knows_owner_key(group_owner_key(state_group(S)))
     -> owner_approved_state(S)
+
+# helps held_state_is_approved_by_the_owner
+invariant [held_state_is_signed] held_state(D, S) -> state_signed(S)
+
+# helps next_epoch_is_made_by_the_owner
 invariant [update_is_signed_by_owner_or_thief]
     update_signed(G, H) & ~attacker_knows_owner_key(group_next_owner_key(G)) -> owner_made_group(H)
+
+# helps closure_is_approved_by_the_owner
 invariant [closure_is_signed_by_owner_or_thief]
     closure_signed(G) & ~attacker_knows_owner_key(group_next_owner_key(G))
     -> owner_approved_closure(G)
+
+# helps closure_is_approved_by_the_owner
+invariant [taken_closure_is_signed] took_closure(D, G) -> closure_signed(G)
+
+# helps certificate_is_issued_by_the_host
 invariant [certificate_is_signed_by_host_or_thief]
     certificate_signed(C) & ~attacker_knows_device_key(state_host(certificate_state(C)))
     -> issued_certificate(state_host(certificate_state(C)), C)
-invariant [held_state_is_signed] held_state(D, S) -> state_signed(S)
+
+# helps certificate_is_issued_by_the_host
 invariant [accepted_certificate_is_signed]
     was_accepted_certificate(D, C) -> certificate_signed(C)
-invariant [taken_closure_is_signed] took_closure(D, G) -> closure_signed(G)
 
 # Lists of owner key updates.
+
+# helps epochs_are_passed_in_order
 invariant [update_leads] update_signed(G, H) -> updates_lead(G, H)
+
+# helps epochs_are_passed_in_order
 invariant [empty_list_leads] updates_lead(G, G)
+
+# helps epochs_are_passed_in_order
 invariant [lists_join] updates_lead(G, H) & updates_lead(H, K) -> updates_lead(G, K)
+
+# helps no_group_rollback
 invariant [lists_lead_forward] updates_lead(G, H) -> G = H | group_epoch(G) < group_epoch(H)
 
 # A device holds at most one thing of each kind.
+
+# helps no_group_rollback
 invariant [one_group] held_group(D, G) & held_group(D, H) -> G = H
+
+# helps no_state_rollback
 invariant [one_state] held_state(D, S) & held_state(D, T) -> S = T
+
+# helps certificate_is_of_the_held_state
 invariant [one_certificate] stored_certificate(D, B) & stored_certificate(D, C) -> B = C
+
+# helps receiver_transfer_is_of_this_session_and_state
 invariant [one_session] current_session(D, M) & current_session(D, N) -> M = N
+
+# helps refused_for_good
 invariant [one_session_of_each_peer]
     peer_session(D, M) & peer_session(D, N) & session_device(M) = session_device(N) -> M = N
 
 # What a device holds in each role.
+
+# helps host_without_state_has_no_session
 invariant [new_device_holds_nothing]
     role(D) = new_device
     -> ~held_group(D, G) & ~held_state(D, S) & ~current_session(D, M) & ~peer_session(D, N)
        & ~ready(D) & ~holds_certificate(D)
+       & ~holds_copy(D) & ~approved_state(D, S) & ~approved_update(D, H)
+
+# helps host_without_state_has_no_session
+invariant [host_without_state_holds_no_state]
+    role(D) = host_without_state
+    -> ~held_state(D, S) & ~ready(D) & ~holds_certificate(D)
+
+# helps no_group_rollback
 invariant [new_device_has_no_history]
     role(D) = new_device
     -> ~was_held_group(D, G) & ~was_held_state(D, S) & ~was_accepted_certificate(D, C)
        & ~was_refused(D, X) & ~took_closure(D, K)
-invariant [first_host_holds_no_state]
-    role(D) = first_host
-    -> ~held_state(D, S) & ~was_held_state(D, S) & ~peer_session(D, N) & ~ready(D)
-       & ~holds_certificate(D) & ~was_accepted_certificate(D, C)
+
+# helps no_group_rollback
+invariant [held_group_was_held] held_group(D, G) -> was_held_group(D, G)
+
+# helps host_after_closure_has_no_transfers
 invariant [transfers_only_in_the_group]
     transfer_opened(D, N, T, L) | transfer_taken(D, N, T) -> in_group(D)
+
+# helps only_members_exchange_packets
 invariant [former_host_keeps_its_state]
     role(D) = host_after_closure & held_state(D, S) -> state_host(S) = D
-invariant [held_group_was_held] held_group(D, G) -> was_held_group(D, G)
+
+# helps no_state_rollback
 invariant [held_state_was_held] held_state(D, S) -> was_held_state(D, S)
 
 # Certificates.
+
+# helps no_certificate_rollback
 invariant [stored_certificate_is_held] stored_certificate(D, C) -> holds_certificate(D)
+
+# helps no_certificate_rollback
 invariant [stored_certificate_was_accepted]
     stored_certificate(D, C) -> was_accepted_certificate(D, C)
+
+# helps no_certificate_rollback
 invariant [accepted_certificate_is_of_a_held_state]
     was_accepted_certificate(D, C) -> was_held_state(D, certificate_state(C))
+
+# helps no_certificate_rollback
 invariant [certificate_of_the_held_state_is_kept]
     was_accepted_certificate(D, C) & held_state(D, certificate_state(C)) -> holds_certificate(D)
+
+# helps new_state_starts_without_suspensions
 invariant [host_issued_its_certificate]
     role(D) = host & stored_certificate(D, C) -> issued_certificate(D, C)
+
+# helps copied_keys_are_revoked
 invariant [refused_was_refused] refuses(D, X) -> was_refused(D, X)
-# Goal 9 in the words of API A.1, `CPB_STATUS_NOT_READY`: without a certificate the host sends none.
-invariant [host_opens_no_transfer_before_ready]
-    role(D) = host & transfer_opened(D, N, T, L) -> ready(D)
 
 # Sessions.
+
+# helps stopped_for_good
 invariant [current_session_is_its_own]
     current_session(D, M) -> session_device(M) = D & session_begun(M) & begun_by_device(M)
+
+# helps uncompromised_device_makes_no_evidence
 invariant [session_is_begun_by_device_or_thief]
     session_begun(M) & ~attacker_knows_device_key(session_device(M)) -> begun_by_device(M)
+
+# helps uncompromised_device_makes_no_evidence
 invariant [announced_session_is_begun] announced(M, G) -> session_begun(M)
+
+# helps ended_sessions_stay_unexposed
 invariant [known_session_is_begun] attacker_knows_session(M) -> session_begun(M)
+
+# helps ended_sessions_stay_unexposed
 invariant [ended_session_is_over]
     ended_unexposed(M) -> session_begun(M) & ~current_session(D, M)
+
+# helps only_members_exchange_packets
 invariant [peer_is_linked]
     peer_session(D, N) & held_state(D, S) -> exchanges(D, S, session_device(N))
-invariant [peer_is_another_device] peer_session(D, N) -> session_device(N) ~= D
+
+# helps only_members_exchange_packets
 invariant [pipe_is_with_the_peer] pipe(D, N, G) -> peer_session(D, N)
 
+# helps no_exchange_with_itself
+invariant [peer_is_another_device] peer_session(D, N) -> session_device(N) ~= D
+
 # Packets.
+
+# helps accepted_setup_is_made_by_the_sender
 invariant [setup_is_made_by_sender_or_thief]
     setup_packet(M, N, G, I, T, L) & ~attacker_knows_session(M) & ~attacker_knows_session(N)
     -> made_setup(M, N, G, I, T, L)
+
+# helps accepted_data_is_made_by_the_sender
 invariant [data_is_made_by_sender_or_thief]
     data_packet(M, N, G, I, T, P, F) & ~attacker_knows_session(M) & ~attacker_knows_session(N)
     -> made_data(M, N, G, I, T, P, F)
+
+# helps transfer_taken_at_most_once
 invariant [accepted_setup_is_of_a_held_state]
     accepted_setup(M, N, S, T, L) -> session_begun(M) & was_held_state(session_device(M), S)
-invariant [accepted_data_is_of_a_held_state]
-    accepted_data(M, N, S, T, P, F) -> session_begun(M) & was_held_state(session_device(M), S)
+
+# helps transfer_taken_at_most_once
 invariant [accepted_setup_is_remembered]
     accepted_setup(M, N, S, T, L) & current_session(D, M) & held_state(D, S)
     -> transfer_taken(D, N, T) | transfer_forgotten(D, N, T)
+
+# helps packet_taken_at_most_once
+invariant [accepted_data_is_of_a_held_state]
+    accepted_data(M, N, S, T, P, F) -> session_begun(M) & was_held_state(session_device(M), S)
+
+# helps packet_taken_at_most_once
 invariant [accepted_data_is_remembered]
     accepted_data(M, N, S, T, P, F) & current_session(D, M) & held_state(D, S)
     -> packet_taken(D, N, T, P) | packet_forgotten(D, N, T, P) | transfer_forgotten(D, N, T)
+
+# helps no_packet_below_the_threshold
 invariant [packets_only_of_a_taken_transfer]
     packet_taken(D, N, T, P) | end_taken(D, N, T, P) -> transfer_taken(D, N, T)
+
+# helps packet_taken_at_most_once
 invariant [no_packet_after_the_end]
     end_taken(D, N, T, P) & packet_taken(D, N, T, Q) -> Q <= P
 
@@ -1263,14 +1836,23 @@ invariant [no_packet_after_the_end]
 # Any step can follow any other
 ################################################################################
 
-export owner_approves_state
-export owner_updates_key
-export owner_approves_closure
+export create_group
+export approve_first_state
+export approve_next_state
+export approve_owner_key_update
+export save_state_copy
+export save_update_copy
+export take_approved_state
+export take_approved_update_as_host
+export take_approved_update_without_state
+export sign_group_closure
 export attacker_steals_owner_key
 export attacker_approves_state
 export attacker_updates_key
+export attacker_proves_next_owner_key
 export attacker_approves_closure
 export attacker_compromises_device
+export attacker_obtains_approved_update
 export attacker_begins_session
 export attacker_announces
 export attacker_addresses
@@ -1280,8 +1862,9 @@ export attacker_seals_update_unavailable
 export attacker_seals_setup
 export attacker_seals_data
 export attacker_bootstraps_device
-export bind_first_host
 export bootstrap_device
+export take_copy_as_new_device
+export take_copy_as_member
 export start_session
 export end_last_session
 export raise_boot_count
@@ -1289,11 +1872,10 @@ export take_session
 export address_session
 export hold_pipe
 export take_evidence
+export pass_evidence
 export take_evidence_about_itself
 export take_state_as_member
 export take_removal
-export take_state_as_host
-export enter_as_host
 export issue_certificate
 export send_certificate
 export take_certificate

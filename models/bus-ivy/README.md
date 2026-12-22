@@ -41,13 +41,16 @@ The goals that bear on the rules of the bus:
 [`requirements.txt`](requirements.txt) pins the packages by version and hash.
 
 ```sh
-sh models/bus-ivy/check_bus_ivy.sh
+python3 models/bus-ivy/check_bus_ivy.py
 ```
 
 The script proves every condition of the invariant at the start and after each step, and every
-assertion inside a step. It prints one line for each check and at the end `ALL PASS` or
-`SOME FAILED`. `ivy_check summary=true bus.ivy` only reads the model: it checks that the conditions
-are in the decidable fragment of the tool and lists what is assumed and what is to be proved.
+assertion inside a step. It prints a line for each step as soon as it is done, then one line for
+each condition with its address, the sentence of the goals that it states or the property that it
+helps to prove, and at the end `ALL PASS` or `SOME FAILED`. The address comes from the comment
+above the condition in the model; a condition without one is an error. `ivy_check summary=true
+bus.ivy` only reads the model: it checks that the conditions are in the decidable fragment of the
+tool and lists what is assumed and what is to be proved.
 
 ```sh
 python3 models/bus-ivy/bus_ivy_controls.py
@@ -56,16 +59,19 @@ python3 models/bus-ivy/bus_ivy_controls.py
 This script shows that the proof is not an empty one: it changes the model in one named place at a
 time and expects the tool to refuse each variant. The start exists and the axioms hold together,
 every step and every branch of a step can happen where all conditions hold, and each property fails
-when the rule it rests on is taken away.
+when a rule it rests on is taken away. The last shows that the induction breaks without the rule,
+not that the violation is reachable from the start.
 
 ```sh
 python3 models/bus-ivy/bus_ivy_reachability.py
 ```
 
 This script shows that what the properties speak about does happen: it asks the tool for runs from
-the creation of the group on, among them a transfer between two group members, a change of the host,
-a group member that passes through the epochs it missed, a copied key that the host revokes, a
-suspension that is lifted and the group closure. Every step of the model is in at least one run.
+the creation of the group on, among them a transfer between two group members, a new host on a new
+device, on a bootstrapped device and on a group member, a former host that learns of the change, a
+group member that passes through the epochs it missed, a copied key that the host revokes, a
+suspension that is lifted, the group closure, and what the thief of an owner key can do. Every
+step of the model is in at least one run.
 
 ## What it does not have yet
 

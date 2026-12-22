@@ -121,13 +121,10 @@ pub enum OwnerRequestMessage<'a> {
     Authorization(OwnerRequestAuthorization<'a>),
 }
 
-impl<'a> Element<'a> for OwnerRequestMessage<'a> {
-    fn read(reader: &mut Reader<'a>, suite: CipherSuite) -> Result<Self, DecodeError> {
-        // Inside an opened request a message of a kind the content may not hold is malformed,
-        // whether the kind is known or not (format 11.3).
-        let header = read_message_header(reader.peek_rest()).map_err(|error| {
-            if error.check == Check::UnknownKind { DecodeError::malformed(CONTENT_MESSAGES) } else { error }
-        })?;
+impl<'a> OwnerRequestMessage<'a> {
+    /// Reads the next message by its own header, naming the rule that message itself breaks.
+    fn read_by_kind(reader: &mut Reader<'a>, suite: CipherSuite) -> Result<Self, DecodeError> {
+        let header = read_message_header(reader.peek_rest())?;
         match header.kind {
             MessageKind::FullGroupState => FullGroupState::read(reader, suite).map(Self::FullGroupState),
             MessageKind::OwnerKeyUpdate => OwnerKeyUpdate::read(reader, suite).map(Self::OwnerKeyUpdate),
@@ -137,6 +134,15 @@ impl<'a> Element<'a> for OwnerRequestMessage<'a> {
             }
             _ => Err(DecodeError::malformed(CONTENT_MESSAGES)),
         }
+    }
+}
+
+impl<'a> Element<'a> for OwnerRequestMessage<'a> {
+    fn read(reader: &mut Reader<'a>, suite: CipherSuite) -> Result<Self, DecodeError> {
+        // Inside an opened request a message that breaks any rule of format 3.5, or of a kind the
+        // content may not hold, known or not, makes the whole request malformed (format 11.3). The
+        // place stays that of the rule broken.
+        Self::read_by_kind(reader, suite).map_err(|error| DecodeError::malformed(error.place))
     }
 
     fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
@@ -185,8 +191,8 @@ impl<'a> OwnerRequestContent<'a> {
     ///
     /// # Errors
     ///
-    /// A message of another kind, a second authorization, a message that breaks a rule of format
-    /// 3.5, or bytes beyond the `messages` field.
+    /// [`Check::Malformed`] for a message of another kind, a second authorization, a message that
+    /// breaks any rule of format 3.5, or bytes beyond the `messages` field.
     pub fn decode(plaintext: &'a [u8], suite: CipherSuite) -> Result<Self, DecodeError> {
         let mut reader = Reader::new(plaintext);
         let messages = read_opaque_list(&mut reader, LengthWidth::Four, 0, four_byte_ceiling(), CONTENT_MESSAGES)?;

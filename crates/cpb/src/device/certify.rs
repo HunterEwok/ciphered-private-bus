@@ -14,14 +14,17 @@
 //! once its record is confirmed: only then does the host send it, so that after a restart it
 //! certifies only under a higher number (format 6.7), and only then are its suspensions in force
 //! and reported. Until then, the host sends the one issued before, and a signature cancelled or a
-//! record not stored leaves the sets of the one issued before. A key revoked on evidence of a copy
-//! is revoked at once, in force and in the next certificate: the evidence was stored before
-//! (format 7.3).
+//! record not stored leaves the sets of the one issued before. A key the host keeps as copied, by
+//! evidence or by its key reference alone, is revoked at once, in force and in every certificate
+//! from the next on: what the host keeps of it was stored before (format 7.3).
 //!
 //! The host issues the first certificate of a group state it takes at once, with no line suspended
 //! (format 6.7). Later ones follow `cpb_core_suspend_member`, `cpb_core_cancel_suspension` and
 //! `cpb_core_certify_group_state`; a draft not yet signed when another is made is dropped, with the
-//! request that asked its signature, and its number is not used again.
+//! request that asked its signature, and its number is not used again. The first is dropped for
+//! none of these functions: what they ask for waits until it is issued and goes into the next one.
+//! If the first is not issued, its signature cancelled or its record not stored, the suspensions
+//! that waited go with it, and the next function begins with a first certificate again.
 
 use zeroize::Zeroize;
 
@@ -146,7 +149,7 @@ impl Core<'_> {
             let (bitmap, _) = split_marks(self.areas.draft_marks).ok_or_else(|| internal(here!()))?;
             set_bit(bitmap, line, suspended).ok_or_else(|| internal(here!()))?;
         }
-        self.draft_certificate(host_number);
+        self.draft_after_first(host_number, change != Change::None);
         self.step(SECTION_CERTIFICATE, here!());
         Ok(())
     }
@@ -155,15 +158,15 @@ impl Core<'_> {
     // Drafting and signing (format 6.7; `api.md` 5.4).
 
     /// Begins the first group state certificate of the group state just taken, with no line
-    /// suspended and in `revoked` the line of each device about whose key the host keeps copied
-    /// key evidence (format 6.7, 7.3).
+    /// suspended and in `revoked` the line of each device whose key the host keeps as copied, by
+    /// evidence or by its key reference alone (format 6.7, 7.3).
     pub(super) fn draft_first_certificate(&mut self) -> Result<(), Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_CERTIFICATE, location);
         let (suspended, revoked) = split_marks(self.areas.hosted_marks).ok_or_else(|| internal(here!()))?;
         suspended.fill(0);
         revoked.fill(0);
         for slot in 0..self.copied_table.len() {
-            let Some(line_index) = self.evidence_device(slot).and_then(|device| self.hosted_line_of(device.as_bytes()))
+            let Some(line_index) = self.copied_device(slot).and_then(|device| self.hosted_line_of(device.as_bytes()))
             else {
                 continue;
             };
@@ -187,6 +190,23 @@ impl Core<'_> {
             hosted.draft = Some(Draft { host_number, signing: Signing::Needed });
             hosted.last_drafted = Some(host_number);
         }
+    }
+
+    /// Makes the certificate of `host_number` the next to sign; but while the first certificate of
+    /// the group state is still to be issued, that one goes first and the next is owed after it, and
+    /// if none is being made, this one is the first, with one more owed for the suspensions
+    /// `changed` (format 6.7).
+    fn draft_after_first(&mut self, host_number: u32, changed: bool) {
+        let Some(hosted) = self.hosted.as_mut() else { return };
+        if hosted.issued.is_some() {
+            return self.draft_certificate(host_number);
+        }
+        if hosted.draft.is_some() || hosted.signed.is_some() {
+            hosted.next_owed = true;
+            return;
+        }
+        hosted.next_owed = changed;
+        self.draft_certificate(host_number);
     }
 
     /// What the bitmaps in force say of line `line_index`: suspended, revoked.
@@ -225,7 +245,11 @@ impl Core<'_> {
                 peer.marks.key_revoked = true;
             }
         }
-        if let Some(host_number) = self.hosted.and_then(next_host_number) {
+        // The first certificate, once signed, is issued before the next is drafted; one not yet
+        // signed is drafted again with the revocation (format 6.7).
+        if let Some(hosted) = self.hosted.as_mut().filter(|hosted| hosted.issued.is_none() && hosted.signed.is_some()) {
+            hosted.next_owed = true;
+        } else if let Some(host_number) = self.hosted.and_then(next_host_number) {
             self.draft_certificate(host_number);
         }
         Ok(())
@@ -239,7 +263,8 @@ impl Core<'_> {
         let held = self.group.ok_or_else(|| internal(here!()))?;
         let group = held_group(self.areas.group, self.group_records.group, &self.config)?;
         let certificate = draft_fields(held.suite, group, held.group_state_number, held.host, host_number);
-        let (suspended, revoked) = held_bitmaps(self.areas.draft_marks, held.line_count)?;
+        let (suspended, revoked) =
+            draft_bitmaps(self.areas.draft_marks, self.areas.hosted_marks, self.hosted, held.line_count)?;
         encode_group_record(
             RecordKind::GroupStateCertificate,
             held.suite,
@@ -258,7 +283,8 @@ impl Core<'_> {
         let held = self.group.ok_or_else(|| internal(here!()))?;
         let group = held_group(self.areas.group, self.group_records.group, &self.config)?;
         let certificate = draft_fields(held.suite, group, held.group_state_number, held.host, host_number);
-        let (suspended, revoked) = held_bitmaps(self.areas.draft_marks, held.line_count)?;
+        let (suspended, revoked) =
+            draft_bitmaps(self.areas.draft_marks, self.areas.hosted_marks, self.hosted, held.line_count)?;
         write_signature_content(
             held.suite,
             &group,
@@ -365,13 +391,18 @@ impl Core<'_> {
 
     /// Drops the draft whose request `request_id` the application cancelled: the certificate is not
     /// issued, the one issued before stays the latest (`api.md` 5.4), and the next starts again
-    /// from the sets of the last one signed. `None` if that request is not open.
+    /// from the suspensions of the last one signed and the key revocations in force: a key revoked
+    /// since stays revoked (format 7.3). `None` if that request is not open.
     pub(super) fn drop_certificate_request(&mut self, request_id: u32) -> Option<()> {
         let hosted = self.hosted.as_mut()?;
         hosted.draft.filter(|draft| draft.signing == Signing::Requested(request_id))?;
         hosted.draft = None;
+        hosted.next_owed = false;
         let base = if hosted.signed.is_some() { &*self.areas.signed_marks } else { &*self.areas.hosted_marks };
         self.areas.draft_marks.copy_from_slice(base);
+        let (_, in_force) = split_marks(self.areas.hosted_marks)?;
+        let (_, revoked) = split_marks(self.areas.draft_marks)?;
+        revoked.copy_from_slice(in_force);
         self.areas.signature_content.zeroize();
         let failure = Failure::new(Status::SignatureCancelled, SECTION_SIGNATURES, here!());
         let record = LogRecord::of_failure(&failure, LogLevel::Warning, self.time, self.effective_diagnostics());
@@ -386,7 +417,12 @@ impl Core<'_> {
         hosted.draft = None;
         hosted.signed = Some(IssuedCertificate { host_number, record_length, stored: false });
         hosted.record_owed = true;
+        let first = hosted.issued.is_none();
         self.areas.signed_marks.copy_from_slice(self.areas.draft_marks);
+        if first && let Some((suspended, _)) = split_marks(self.areas.signed_marks) {
+            // What was asked meanwhile stays among the sets of the next (format 6.7).
+            suspended.fill(0);
+        }
         self.step(SECTION_CERTIFICATE, here!());
         if self.store.has_room(self.store_table, 1) {
             self.queue_issued_record()?;
@@ -418,7 +454,8 @@ impl Core<'_> {
 
     /// The record of the certificate of `host_number` is written, or not: if it is still the one
     /// signed, it is issued at the next step; one not written is dropped, and the next certificate,
-    /// unless one is drafted already, starts again from the sets in force (format 6.7).
+    /// unless one is drafted already, starts again from the sets in force (format 6.7): with a
+    /// first certificate, what waited for it goes too.
     pub(super) fn issued_record_stored(&mut self, host_number: u32, written: bool) {
         let Some(hosted) = self.hosted.as_mut() else { return };
         let Some(signed) = hosted.signed.as_mut().filter(|signed| signed.host_number == host_number) else {
@@ -429,8 +466,19 @@ impl Core<'_> {
             return;
         }
         hosted.signed = None;
+        hosted.next_owed = false;
+        let first = hosted.issued.is_none();
+        let next_number = next_host_number(*hosted);
         if hosted.draft.is_none() {
             self.areas.draft_marks.copy_from_slice(self.areas.hosted_marks);
+        }
+        // A key revoked while the first certificate was being written waits for no function: a first
+        // one is drafted again (format 7.3).
+        let revoked_since = split_marks(self.areas.hosted_marks)
+            .zip(split_marks(self.areas.signed_marks))
+            .is_some_and(|((_, in_force), (_, signed))| in_force != signed);
+        if let Some(host_number) = next_number.filter(|_| first && revoked_since) {
+            self.draft_certificate(host_number);
         }
         self.areas.signed_certificate.zeroize();
         self.areas.signed_marks.zeroize();
@@ -460,6 +508,9 @@ impl Core<'_> {
             .copy_from_slice(record);
         self.areas.signed_certificate.zeroize();
         if let Some(hosted) = self.hosted.as_mut() {
+            if hosted.became_host && hosted.issued.is_none() {
+                hosted.untold_from = Some(0);
+            }
             hosted.issued = Some(signed);
             hosted.signed = None;
         }
@@ -483,6 +534,13 @@ impl Core<'_> {
             }
         }
         self.step(SECTION_CERTIFICATE, here!());
+        // What was asked for while the first certificate was being made goes into the next one.
+        if let Some(hosted) = self.hosted.as_mut().filter(|hosted| hosted.next_owed) {
+            hosted.next_owed = false;
+            if let Some(host_number) = next_host_number(*hosted) {
+                self.draft_certificate(host_number);
+            }
+        }
         Ok(())
     }
 
@@ -558,6 +616,22 @@ fn held_bitmaps(marks: &[u8], line_count: u16) -> Result<(&[u8], &[u8]), Failure
         suspended.get(..bitmap).ok_or_else(|| internal(here!()))?,
         revoked.get(..bitmap).ok_or_else(|| internal(here!()))?,
     ))
+}
+
+/// The bitmaps of the suspended and of the revoked lines of the certificate to sign next, of a group
+/// state of `line_count` lines: the first one of the group state suspends nobody, as the sets in
+/// force before it do (format 6.7).
+fn draft_bitmaps<'a>(
+    draft_marks: &'a [u8],
+    marks_in_force: &'a [u8],
+    hosted: Option<Hosted>,
+    line_count: u16,
+) -> Result<(&'a [u8], &'a [u8]), Failure> {
+    let (suspended, revoked) = held_bitmaps(draft_marks, line_count)?;
+    if hosted.is_some_and(|hosted| hosted.issued.is_none()) {
+        return Ok((held_bitmaps(marks_in_force, line_count)?.0, revoked));
+    }
+    Ok((suspended, revoked))
 }
 
 /// The number of the next certificate: one above the highest drafted, or above the issued one's.

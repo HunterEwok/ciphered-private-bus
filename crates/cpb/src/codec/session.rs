@@ -12,7 +12,7 @@ use super::frame::{
 };
 use super::group_state::{GroupState, OwnerKeyUpdate};
 use super::kinds::MessageKind;
-use super::list::{Element, LengthWidth, List};
+use super::list::{Element, LengthWidth, List, write_elements};
 use super::numbers::{MAX_OWN_LINE_ELEMENTS, MAX_OWNER_KEY_UPDATE_ELEMENTS};
 use super::reader::Reader;
 use super::suite::CipherSuite;
@@ -453,6 +453,46 @@ impl HostLine<'_> {
             self.host_line.write(suite, sink)?;
             self.own_line.write(sink, suite, LengthWidth::Two, MAX_OWN_LINE_ELEMENTS, HOST_LINE_OWN_LINE)?;
             KeyAbsenceProof::write_neighbors(neighbors, self.group_state.line_count, suite, sink)
+        })
+    }
+}
+
+impl HostLine<'_> {
+    /// Writes the message with `own_line` as the receiver's line, written from the line itself
+    /// rather than read as a list (format 7.4, 11). The fields `own_line` and `own_absence` of
+    /// `self` are empty.
+    ///
+    /// # Errors
+    ///
+    /// `self.own_line` or `self.own_absence` is not empty, a line has permissions the group state
+    /// does not allow, a field has no encoding, or the sink is full.
+    pub fn encode_with_own_line<S: Sink + ?Sized>(
+        &self,
+        own_line: &ProvenLine<'_>,
+        suite: CipherSuite,
+        sink: &mut S,
+    ) -> Result<(), EncodeError> {
+        if !self.own_line.is_empty() || !self.own_absence.neighbors.is_empty() {
+            return Err(EncodeError::new(EncodeProblem::ValueOutOfRange, HOST_LINE_OWN_LINE));
+        }
+        self.host_line
+            .line
+            .check_host_line()
+            .and_then(|()| own_line.check_permissions(Some(self.group_state.line_count)))
+            .map_err(|error| EncodeError::new(EncodeProblem::ValueOutOfRange, error.place))?;
+        write_message(sink, MessageKind::HostLine, self.minor_version, self.tail, None, Extent::Whole, &|sink| {
+            self.owner_key_updates.write(
+                sink,
+                suite,
+                LengthWidth::Four,
+                MAX_OWNER_KEY_UPDATE_ELEMENTS,
+                HOST_LINE_UPDATES,
+            )?;
+            self.group_state.write(suite, sink)?;
+            self.host_line.write(suite, sink)?;
+            let own = core::slice::from_ref(own_line);
+            write_elements(sink, suite, own, LengthWidth::Two, MAX_OWN_LINE_ELEMENTS, HOST_LINE_OWN_LINE)?;
+            self.own_absence.write(suite, sink)
         })
     }
 }

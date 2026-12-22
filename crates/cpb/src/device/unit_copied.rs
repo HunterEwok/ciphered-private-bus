@@ -37,7 +37,7 @@ use crate::status::Status;
 /// The copied keys a core of these tests keeps.
 const TEST_COPIED_KEYS: u32 = 2;
 /// The slot the first evidence takes.
-const FIRST_SLOT: u32 = 0;
+pub(super) const FIRST_SLOT: u32 = 0;
 /// One slot for the keys of other devices.
 const ONE_SLOT: u32 = 1;
 /// The slot of evidence about the own key: after the `max_copied_keys` slots for other keys.
@@ -64,7 +64,7 @@ fn copied_config() -> Config {
 }
 
 /// The configuration of a host of these tests.
-fn copied_host_config() -> Config {
+pub(super) fn copied_host_config() -> Config {
     config_with(
         Limits { max_copied_keys: TEST_COPIED_KEYS, max_hosted_members: TEST_HOSTED_MEMBERS, ..test_limits() },
         KeyLocation::InLibrary,
@@ -114,7 +114,7 @@ fn settle_first_round(mut nodes: Vec<Node<'_>>, group: TestGroup) -> (Vec<Node<'
 
 /// The announcement of `earlier` with another `session_key` and the same boot count, signed by the
 /// device of `node`: a second session of the device under one boot count.
-fn second_session(node: &Node<'_>, group: &TestGroup, earlier: &[u8]) -> Vec<u8> {
+pub(super) fn second_session(node: &Node<'_>, group: &TestGroup, earlier: &[u8]) -> Vec<u8> {
     let session = session_in(earlier);
     let mut session_key = session.session_key.to_vec();
     *session_key.last_mut().unwrap() ^= FLIPPED_BIT;
@@ -136,7 +136,7 @@ fn with_line_of(earlier: &[u8], announcement: &[u8]) -> Vec<u8> {
 
 /// A `CopiedKeyEvidence` about `device_key` of the announcements in `first` and `second`, each
 /// with the Group of `group`.
-fn evidence_of(group: &TestGroup, device_key: &[u8], first: &[u8], second: &[u8]) -> Vec<u8> {
+pub(super) fn evidence_of(group: &TestGroup, device_key: &[u8], first: &[u8], second: &[u8]) -> Vec<u8> {
     let suite = first_suite();
     let evidence = CopiedKeyEvidence {
         minor_version: OWN_MINOR_VERSION,
@@ -174,7 +174,7 @@ fn evidence_about_second(nodes: &[Node<'_>], group: &TestGroup, first_round: &[P
 }
 
 /// The events `node` reported since this was last asked.
-fn events_of(node: &mut Node<'_>) -> Vec<Event> {
+pub(super) fn events_of(node: &mut Node<'_>) -> Vec<Event> {
     node.take_events();
     core::mem::take(&mut node.events)
 }
@@ -188,7 +188,7 @@ fn taken_as_evidence(nodes: &mut [Node<'_>], to: usize, from: usize, bytes: &[u8
 }
 
 /// Checks that `polled` is the record of evidence of slot `index` holding `evidence`.
-fn assert_evidence_record(polled: &Polled, index: u32, evidence: &[u8]) {
+pub(super) fn assert_evidence_record(polled: &Polled, index: u32, evidence: &[u8]) {
     assert_eq!((polled.kind, polled.index, polled.version), (RecordKind::CopiedKeyEvidence, index, EVIDENCE_FORM));
     assert_eq!((polled.operation, polled.secret), (StoreOperation::Write, false));
     let (suite, body) = polled.bytes[RECORD_HEADER_LENGTH..].split_at(SUITE_LENGTH);
@@ -197,7 +197,7 @@ fn assert_evidence_record(polled: &Polled, index: u32, evidence: &[u8]) {
 }
 
 /// Checks that `polled` is the record of the key reference of `node` in slot `index`.
-fn assert_reference_record(polled: &Polled, index: u32, node: &Node<'_>) {
+pub(super) fn assert_reference_record(polled: &Polled, index: u32, node: &Node<'_>) {
     assert_eq!((polled.kind, polled.index, polled.version), (RecordKind::CopiedKeyReference, index, REFERENCE_FORM));
     assert_eq!(polled.bytes.len(), reference_record_length(first_suite()));
     let (suite, device) = polled.bytes[RECORD_HEADER_LENGTH..].split_at(SUITE_LENGTH);
@@ -206,7 +206,7 @@ fn assert_reference_record(polled: &Polled, index: u32, node: &Node<'_>) {
 }
 
 /// Confirms `polled` as written.
-fn written(node: &mut Node<'_>, polled: &Polled) {
+pub(super) fn written(node: &mut Node<'_>, polled: &Polled) {
     node.core.confirm_store(polled.store_id, Status::Ok.value(), 0).unwrap();
 }
 
@@ -265,6 +265,52 @@ fn a_second_session_under_one_boot_count_is_evidence_that_goes_to_the_host() {
     // The same evidence again is not kept twice.
     assert_eq!(give_to(&mut nodes, FIRST, HOST, &expected), Err(Status::Discarded));
     assert_eq!(discarded_by(&nodes[FIRST].core), Rule::CopiedKey);
+}
+
+#[test]
+fn a_copied_device_stays_in_the_list_with_nothing_of_its_session_and_its_marks_are_reported() {
+    let mut memories = memories(&copied_host_config(), DEVICES);
+    let (mut nodes, group, first_round) = settled_hosted_group(&mut memories);
+    let second = nodes[SECOND].device();
+    let seen = |nodes: &[Node<'_>]| {
+        let slot = u32::try_from(slot_of(&nodes[FIRST].core, &second)).unwrap();
+        let peer = nodes[FIRST].core.peer(slot).unwrap();
+        let shown = (peer.boot_count, peer.last_received, peer.address_count, peer.display_name.to_vec());
+        (peer.device, peer.marks, shown)
+    };
+    let (_, marks, (boot_count, last_received, address_count, name)) = seen(&nodes);
+    assert!(!marks.key_copied && boot_count > 0 && last_received > 0 && address_count > 0 && !name.is_empty());
+    let count = nodes[FIRST].core.state().peer_count;
+    let earlier = from_node(&first_round, SECOND);
+    let later = second_session(&nodes[SECOND], &group, &earlier);
+    taken_as_evidence(&mut nodes, FIRST, SECOND, &later);
+    while let Some(polled) = poll_record(&mut nodes[FIRST].core) {
+        written(&mut nodes[FIRST], &polled);
+    }
+    assert!(events_of(&mut nodes[FIRST]).contains(&Event::CopiedKeyEvidence { device: second }));
+    assert_eq!(nodes[FIRST].core.state().peer_count, count);
+    let (device, marks, session) = seen(&nodes);
+    assert_eq!(device, second);
+    assert!(marks.key_copied && !marks.key_revoked);
+    assert_eq!(session, (0, 0, 0, vec![]));
+    assert_eq!(nodes[FIRST].core.peer_address(second.as_bytes(), 0), Err(Status::InvalidArgument));
+    let slot = slot_of(&nodes[FIRST].core, &second);
+    assert_eq!(nodes[FIRST].core.latest_address(slot), TransportAddress::EMPTY);
+    let part = super::peers::PeerPart::DisplayName { length: crate::codec::MAX_DISPLAY_NAME_LENGTH };
+    let held = super::peers::peer_part(nodes[FIRST].core.areas.peer_bytes, first_suite(), slot, part).unwrap();
+    assert!(held.iter().all(|byte| *byte == 0), "the display name is erased");
+    // Its announcement is held still.
+    assert!(nodes[FIRST].core.peer_table[slot].peer.as_ref().unwrap().announcement_length > 0);
+    // The host revokes the key once it has the evidence: the member reports the mark.
+    let evidence = evidence_sent_to_host(&mut nodes, FIRST);
+    give_to(&mut nodes, HOST, FIRST, &evidence).unwrap();
+    while let Some(polled) = poll_record(&mut nodes[HOST].core) {
+        written(&mut nodes[HOST], &polled);
+        events_of(&mut nodes[HOST]);
+    }
+    settle(&mut nodes);
+    assert!(events_of(&mut nodes[FIRST]).contains(&Event::KeyRevocationChanged { device: second, revoked: true }));
+    assert_eq!(seen(&nodes).2, (0, 0, 0, vec![]));
 }
 
 #[test]
@@ -696,8 +742,19 @@ fn evidence_about_the_own_key_goes_when_its_session_ends_unannounced() {
     assert_eq!(nodes[SECOND].core.state().boot_count, latest);
 }
 
+/// The record of the key reference of `node`, as a device that keeps its key as copied writes it.
+pub(super) fn reference_record(node: &Node<'_>) -> Vec<u8> {
+    let kind = u16::try_from(RecordKind::CopiedKeyReference.value()).unwrap();
+    let mut record = Vec::new();
+    for value in [kind, REFERENCE_FORM, first_suite().value()] {
+        record.extend_from_slice(&value.to_be_bytes());
+    }
+    record.extend_from_slice(node.device().as_bytes());
+    record
+}
+
 /// The lines a group state certificate in `record` revokes.
-fn revoked_in(record: &[u8]) -> Vec<u16> {
+pub(super) fn revoked_in(record: &[u8]) -> Vec<u16> {
     let message = &record[super::group::with_header(0)..];
     let AnyMessage::GroupStateCertificate(certificate) = AnyMessage::decode(message, first_suite()).unwrap() else {
         panic!("not a certificate")
@@ -706,7 +763,7 @@ fn revoked_in(record: &[u8]) -> Vec<u16> {
 }
 
 /// The line of the first group member.
-const FIRST_LINE: u16 = 0;
+pub(super) const FIRST_LINE: u16 = 0;
 
 #[test]
 fn the_host_keeps_evidence_revokes_the_line_and_passes_the_evidence_to_the_members_it_concerns() {
@@ -790,18 +847,13 @@ fn the_host_takes_evidence_only_about_a_line_of_its_group_state() {
 }
 
 #[test]
-fn a_host_that_keeps_only_the_key_reference_of_a_line_takes_evidence_about_it_and_revokes_the_line() {
+fn a_host_that_keeps_only_the_key_reference_of_a_line_takes_evidence_about_it_in_its_slot() {
     let mut memories = memories(&copied_host_config(), DEVICES);
     let (nodes, group, first_round) = settled_hosted_group(&mut memories);
     let earlier = from_node(&first_round, FIRST);
     let later = second_session(&nodes[FIRST], &group, &earlier);
     // The record of the key reference the host kept as a group member, before it became the host.
-    let mut reference = Vec::new();
-    for value in [u16::try_from(RecordKind::CopiedKeyReference.value()).unwrap(), REFERENCE_FORM, first_suite().value()]
-    {
-        reference.extend_from_slice(&value.to_be_bytes());
-    }
-    reference.extend_from_slice(nodes[FIRST].device().as_bytes());
+    let reference = reference_record(&nodes[FIRST]);
     let mut memory = Memory::new(&copied_host_config(), PIPE_FILL_BYTE);
     let mut host = device_core(&mut memory, copied_host_config(), HOST);
     for (kind, bytes) in group.host_records() {
@@ -815,15 +867,13 @@ fn a_host_that_keeps_only_the_key_reference_of_a_line_takes_evidence_about_it_an
     let address = nodes[SECOND].address;
     let evidence = evidence_of(&group, &nodes[FIRST].public, &earlier, &later);
     give(&mut host.core, &address, &evidence).unwrap();
-    // The evidence takes the slot of the reference, and the line is revoked.
+    // The evidence takes the slot of the reference; the line was revoked for the reference.
     let record = poll_record(&mut host.core).unwrap();
     assert_evidence_record(&record, FIRST_SLOT, &evidence);
     written(&mut host, &record);
     let first = nodes[FIRST].device();
     assert!(events_of(&mut host).contains(&Event::CopiedKeyEvidence { device: first }));
-    let certificate = poll_record(&mut host.core).unwrap();
-    assert_eq!(certificate.kind, RecordKind::GroupStateCertificate);
-    assert_eq!(revoked_in(&certificate.bytes), [FIRST_LINE]);
+    assert!(poll_record(&mut host.core).is_none());
     // Kept once: the same evidence again is discarded.
     assert_eq!(give(&mut host.core, &address, &evidence), Err(Status::Discarded));
     assert_eq!(discarded_by(&host.core), Rule::CopiedKey);

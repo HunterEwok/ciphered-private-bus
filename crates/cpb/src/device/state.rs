@@ -34,8 +34,7 @@ use super::names::{RecordKind, Role, Rule, StopReason};
 use super::packets::{CertificateHeld, seal_written};
 use super::peers::PeerLink;
 use super::receive::{Discard, Refusal};
-use super::removal::absence_neighbors;
-use super::session::held_group;
+use super::session::{Announcing, held_group};
 use super::store::StoreContent;
 use super::transfers::EndReason;
 use super::transmit::Destination;
@@ -79,6 +78,8 @@ const ONE_NEIGHBOR: usize = 1;
 /// and the group state certificate that came with it in the area of the next certificate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct PendingState {
+    /// The number of the group state, of the epoch held.
+    pub(super) group_state_number: u32,
     /// The generation of its records.
     pub(super) generation: u32,
     /// Its records not yet confirmed.
@@ -401,8 +402,8 @@ impl Core<'_> {
 
     /// Host: takes the state request `request` from the session of `device` in slot `slot`: it
     /// owes that session a group state update packet from the number named to the group state it
-    /// hosts, also when the two are the same, and also when that group state no longer names the
-    /// device (format 9.7, 9.11).
+    /// hosts, also when the two are the same (format 9.7, 9.11). That group state names the device:
+    /// the host holds sessions only of the devices it names (format 7.2).
     pub(super) fn take_state_request(
         &mut self,
         slot: usize,
@@ -420,8 +421,6 @@ impl Core<'_> {
         if self.hosted_key_index().is_none() {
             return Err(discard(Rule::None, SECTION_LATER, here!()));
         }
-        // A device the group state hosted no longer names is answered too: its update carries the
-        // proof that its key is absent, by which it learns of its removal (format 9.7).
         let peer = self
             .peer_table
             .get_mut(slot)
@@ -460,18 +459,10 @@ impl Core<'_> {
         };
         let mut host_path: LinePath = [0; LONGEST_PATH];
         let mut own_path: LinePath = [0; LONGEST_PATH];
-        let mut absence_paths: [LinePath; MAX_ABSENCE_NEIGHBORS] = [[0; LONGEST_PATH]; MAX_ABSENCE_NEIGHBORS];
         let host_line = proven_line_at(crypto, &full, held.host, &mut host_path)?;
-        // The receiver's line, or, for a device the group state no longer names, the proof that
-        // its key is absent (format 6.8, 9.7).
-        let (own_line, absence) = match index.find(device.as_bytes()) {
-            Ok(own_index) => (Some(named_line_at(crypto, &full, own_index, &mut own_path)?), None),
-            Err(_) => (None, Some(absence_neighbors(crypto, &index, device.as_bytes(), &mut absence_paths)?)),
-        };
-        let neighbors = match &absence {
-            Some((neighbors, taken)) => neighbors.get(..*taken).ok_or_else(|| internal(here!()))?,
-            None => &[],
-        };
+        // The host holds a session of no device that the group state hosted does not name.
+        let own_index = index.find(device.as_bytes()).map_err(|_| internal(here!()))?;
+        let own_line = named_line_at(crypto, &full, own_index, &mut own_path)?;
         let content = GroupStateUpdatePacketContent {
             group_state_number,
             // Within one epoch the list is empty (format 9.7).
@@ -487,10 +478,7 @@ impl Core<'_> {
             crypto,
             suite,
             keys,
-            |writer| match &own_line {
-                Some(own) => content.encode_with_own_line(Some(own), suite, writer),
-                None => content.encode_with_absence(neighbors, suite, writer),
-            },
+            |writer| content.encode_with_own_line(Some(&own_line), suite, writer),
             self.areas.message_out,
         )
         .map_err(|_| internal(here!()))?;
@@ -581,6 +569,9 @@ impl Core<'_> {
     ) -> Result<(), Rule> {
         let held = self.group.ok_or(Rule::None)?;
         let suite = held.suite;
+        let offered = self.areas.next_group_state.get(..state_length).ok_or(Rule::None)?;
+        let offered = group::decode_group_state(offered, &self.config).map_err(|_| Rule::None)?;
+        let group_state_number = offered.state.group_state_number;
         let generation = held.generation.checked_add(1).ok_or(Rule::Capacity)?;
         if !self.store.has_room(self.store_table, usize::from(GENERATION_RECORDS)) {
             self.drop_next_generation();
@@ -602,6 +593,7 @@ impl Core<'_> {
             self.queue_record(StoreContent::Generation { kind, generation }).map_err(|_| Rule::Capacity)?;
         }
         self.pending_state = Some(PendingState {
+            group_state_number,
             generation,
             unconfirmed: GENERATION_RECORDS,
             certificate: None,
@@ -660,6 +652,16 @@ impl Core<'_> {
             [own.get(..own_length).unwrap_or(&[]), group_name.get(..group_length).unwrap_or(&[])],
         )
         .ok_or_else(|| internal(here!()))
+    }
+
+    /// A message named the group state `number` of the epoch `epoch`, later than the one held: it is
+    /// asked of the host (format 9.11), unless it is the one whose records are being written.
+    pub(super) fn owe_state_request(&mut self, epoch: u16, number: u32) {
+        let being_written = self.group.is_some_and(|held| held.epoch == epoch)
+            && self.pending_state.is_some_and(|pending| pending.group_state_number >= number);
+        if !being_written {
+            self.state_request_owed = true;
+        }
     }
 
     /// Takes the confirmation of the record of the next generation `generation`: once all are
@@ -770,6 +772,9 @@ impl Core<'_> {
             // reports the marks it sets (format 6.7).
             self.certificate = CertificateHeld::default();
             self.areas.certificate.zeroize();
+            // The number of a certificate taken while the records were written is of the group state
+            // before: none is held to write any more.
+            self.store.unqueue(self.store_table, |content| *content == StoreContent::CertificateNumber);
             self.end_transfers(None, EndReason::GroupStateChanged);
             self.restart_transfer_numbers();
             let role = if held.is_host() { Role::Host } else { Role::Member };
@@ -783,10 +788,22 @@ impl Core<'_> {
             };
             self.report(accepted)?;
             self.place_peers_anew()?;
+            // The line in the new group state goes to every device beside the session announcement
+            // made, the same bytes (format 7.5): each device that stays in the group takes it and
+            // answers with its own. The offer is of the epoch held, so the session goes on. So does
+            // every device this group state makes a group member, whatever it was before: a host
+            // made its announcement without a line. These records are of a group member only: the
+            // host of a group state holds the full group state.
+            if let Some(session) = self.session.as_mut()
+                && matches!(session.announcing, Announcing::Made { .. })
+            {
+                session.announcing = Announcing::Made { queued: true };
+            }
         }
         for entry in self.peer_table.iter_mut() {
             let Some(peer) = entry.peer.as_mut() else { continue };
-            // The own line goes again on every pipe, once the core holds its name (format 9.13).
+            // The own line goes again on every pipe, once the core holds its name and the line of
+            // the other device, unless that is the host (format 9.13).
             peer.lines_sent = 0;
             peer.lines_owed = u8::from(peer.pipe.keys.is_some());
         }

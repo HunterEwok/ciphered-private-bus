@@ -52,8 +52,10 @@ const LAST: u32 = LATER + 1;
 /// Rounds of messages and records within which a member comes to the group state of its host: the
 /// records of the group state, those of its names, and a round to spare.
 const ROUNDS: usize = 4;
-/// The first byte of the candidates of the keys of group members that are no node of a test.
-const OTHER_KEYS: u8 = 0x40;
+/// The first byte of the candidates of the keys of group members that are no node of a test, low
+/// enough that each is a key in every cipher suite: a private key of cipher suite 0x0005 is below
+/// an order whose first byte is 0x40.
+const OTHER_KEYS: u8 = 0x20;
 
 /// The group state `number` of the keys of `nodes` whose host is the second member.
 fn with_new_host(nodes: &[Node<'_>], number: u32) -> TestGroup {

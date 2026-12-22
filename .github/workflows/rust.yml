@@ -102,8 +102,13 @@ jobs:
           for feature in host tool key-in-library suite-0x0001 suite-0x0002 suite-0x0003 suite-0x0004 suite-0x0005 suite-0x0006; do
             cargo test -p cpb-ffi --locked --no-default-features --features "$feature"
           done
-      # No cipher suite may build or pass only because another suite is switched on.
+      # No cipher suite may build or pass only because another suite is switched on. The owner
+      # signature of suite 0x0002 is generic code, compiled with the core and not with its
+      # dependencies, and takes seconds unoptimized; so the core is optimized here. Debug assertions
+      # and overflow checks stay on.
       - name: Test the core without any suite and with each suite alone
+        env:
+          CARGO_PROFILE_DEV_OPT_LEVEL: 2
         run: |
           cargo test -p cpb --locked --no-default-features
           for feature in suite-0x0001 suite-0x0002 suite-0x0003 suite-0x0004 suite-0x0005 suite-0x0006; do

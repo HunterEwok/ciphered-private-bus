@@ -4,7 +4,7 @@
 //! The rows of format Appendix C.3 whose input is a packet that an honest device sends: line
 //! packets (format 9.13), setup and data packets to the host and from a group member to one without
 //! a group state certificate (9.5), a certificate of a later group state and the state request it
-//! brings (9.6, 9.11, 9.7), a group state update that removes the receiver (7.6), an update
+//! brings (9.6, 9.11, 9.7), a group state update that leaves another device out (7.2, 7.6), an update
 //! unavailable packet (9.8), an evidence packet (9.14) and the bootstrap acknowledgement (9.9).
 //! Packets of kinds that no honest device sends to the receiver are not made here: the test has no
 //! session private key under which to seal them.
@@ -386,15 +386,18 @@ fn a_certificate_of_a_later_group_state_brings_the_member_forward() -> Result<()
     Ok(())
 }
 
-/// The group owner removes a group member in its session: the host's group state update packet
-/// stops the removed member, which keeps that it was removed, and brings the other group member to
-/// the new group state with its certificate.
+/// The group owner removes a group member in its session: the host's group state update packet brings
+/// the other group member to the new group state with its certificate. The removed one gets no packet
+/// from either, since a pipe ends with the group state that leaves one of its devices out (format
+/// 7.2); it is still a group member until its next session, in which the host shows it its key
+/// absent, and it keeps that it was removed and stops.
 ///
 /// Requirement: T-062
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
-fn a_group_state_update_removes_its_absent_member() -> Result<(), Failure> {
-    const TEST: &str = "tests/conformance/tests/packets.rs::a_group_state_update_removes_its_absent_member";
+fn a_removed_member_gets_no_packet_and_learns_it_in_its_next_session() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/packets.rs::a_removed_member_gets_no_packet_and_learns_it_in_its_next_session";
     let suites = supported_suites();
     require_suites(TEST, &suites)?;
     for suite in suites {
@@ -407,27 +410,20 @@ fn a_group_state_update_removes_its_absent_member() -> Result<(), Failure> {
         let before = state_of(&mut world, kept.device)?;
         let mark = world.mark();
         remove_member(&mut world, TEST, &mut group, &removed)?;
-        let gone = state_of(&mut world, removed.device)?;
+        let unaware = state_of(&mut world, removed.device)?;
+        let to_the_removed = packets_to(&world, group.host.device, mark, &removed.reference).len()
+            + packets_to(&world, kept.device, mark, &removed.reference).len();
         check(
             &world,
             required(
                 TEST,
                 &["T-062"],
-                "format C.3, 7.6, 9.7",
-                "a group member given a group state update packet with own_absence keeps in nonvolatile memory that it \
-                 was removed (CPB_RECORD_REMOVED), reports CPB_EVENT_STOPPED and stops with CPB_STOP_REMOVED",
+                "format 7.2, 7.6, 9.7",
+                "the host and the other group member end their pipes with the removed one when they take the group \
+                 state without it: neither sends it a packet, and it stays a group member",
             ),
-            &format!(
-                "role {:?}, stop reason {:?}; removal kept: {}; events: {}",
-                gone.role,
-                gone.stop_reason,
-                holds_record(&world, removed.device, cpb_record_kind::CPB_RECORD_REMOVED),
-                event_kinds(&world, Participant::Device(removed.device), mark)
-            ),
-            gone.role == cpb_role::CPB_ROLE_STOPPED
-                && gone.stop_reason == cpb_stop_reason::CPB_STOP_REMOVED
-                && holds_record(&world, removed.device, cpb_record_kind::CPB_RECORD_REMOVED)
-                && reported_kind(&world, removed.device, mark, cpb_event_kind::CPB_EVENT_STOPPED),
+            &format!("packets to the removed group member {to_the_removed}; its role {:?}", unaware.role),
+            to_the_removed == 0 && unaware.role == cpb_role::CPB_ROLE_MEMBER,
         )?;
         let after = state_of(&mut world, kept.device)?;
         check(
@@ -450,6 +446,33 @@ fn a_group_state_update_removes_its_absent_member() -> Result<(), Failure> {
             after.group_state_number > before.group_state_number
                 && after.ready
                 && reported_kind(&world, kept.device, mark, cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED),
+        )?;
+        let session = world.mark();
+        let call = world.start_session(removed.device)?;
+        step_ok(&world, TEST, "api.md 3.1, 7.6", call)?;
+        settle_network(&mut world, TEST)?;
+        let gone = state_of(&mut world, removed.device)?;
+        check(
+            &world,
+            required(
+                TEST,
+                &["T-062"],
+                "format C.3, 7.4, 7.6",
+                "a removed group member that begins a session gets from the host the proof that its key is absent: it \
+                 keeps in nonvolatile memory that it was removed (CPB_RECORD_REMOVED), reports CPB_EVENT_STOPPED and \
+                 stops with CPB_STOP_REMOVED",
+            ),
+            &format!(
+                "role {:?}, stop reason {:?}; removal kept: {}; events: {}",
+                gone.role,
+                gone.stop_reason,
+                holds_record(&world, removed.device, cpb_record_kind::CPB_RECORD_REMOVED),
+                event_kinds(&world, Participant::Device(removed.device), session)
+            ),
+            gone.role == cpb_role::CPB_ROLE_STOPPED
+                && gone.stop_reason == cpb_stop_reason::CPB_STOP_REMOVED
+                && holds_record(&world, removed.device, cpb_record_kind::CPB_RECORD_REMOVED)
+                && reported_kind(&world, removed.device, session, cpb_event_kind::CPB_EVENT_STOPPED),
         )?;
     }
     Ok(())

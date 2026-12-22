@@ -66,6 +66,8 @@ fn ask_for_admission_requests(world: &mut World, test: &str, tool: usize) -> Res
 /// request exported, and takes an admission request only under the host's signature (format 11.1,
 /// 11.4). After a forged announcement and three such responses it still holds its request to the
 /// host's real session, and the honest response gives it the admission request.
+///
+/// Requirement: R-067
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn tool_takes_only_what_the_host_session_signs_and_seals() -> Result<(), Failure> {
@@ -95,7 +97,7 @@ fn tool_takes_only_what_the_host_session_signs_and_seals() -> Result<(), Failure
             let reported = ask_for_admission_requests(&mut world, TEST, group.tool)?;
             let claim = Claim {
                 test: TEST,
-                requirements: &[],
+                requirements: &["R-067"],
                 section: "format 11.4",
                 expected: "the tool takes nothing of a host response keyed without the secret its request exported \
                            or with the keys of another request, nor an admission request whose host signature does \
@@ -126,6 +128,8 @@ fn tool_takes_only_what_the_host_session_signs_and_seals() -> Result<(), Failure
 /// A core host puts its admission requests into a host response only when the request carries an
 /// authorization whose owner signature verifies, and discards a request whose secret is not
 /// encapsulated to its session (format 11.3, 11.4); the honest authorized request gets them.
+///
+/// Requirement: R-066
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn host_answers_admission_requests_only_to_the_owner_key() -> Result<(), Failure> {
@@ -145,7 +149,7 @@ fn host_answers_admission_requests_only_to_the_owner_key() -> Result<(), Failure
             world.logs_since(Participant::Device(host), mark).iter().map(|log| log.check).collect();
         let claim = Claim {
             test: TEST,
-            requirements: &[],
+            requirements: &["R-066"],
             section: "format 11.3, 11.4; api.md 7.1",
             expected: "the host discards an authorization that does not verify with the owner key of its epoch \
                        naming CPB_CHECK_OWNER_REQUEST and answers the request with an empty list of admission \

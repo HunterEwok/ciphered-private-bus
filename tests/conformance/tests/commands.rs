@@ -20,10 +20,10 @@ use cpb_conformance::core_commands::{
 use cpb_conformance::group::Member as GroupMember;
 use cpb_conformance::group::{
     CODE_VALID_SECONDS, Group, SETTLE_STEPS, begin_member_sessions, event_kinds, group_with_members, new_device,
-    reported, settle_network, state_of, step, step_ok,
+    reported, set_first_draft, settle_network, state_of, step, step_ok,
 };
-use cpb_conformance::observe::{holds_record, require_suites, required, sent_kinds, supported_suites};
-use cpb_conformance::states::{DeviceState, reach, snapshot};
+use cpb_conformance::observe::{deliver_holding, holds_record, require_suites, required, sent_kinds, supported_suites};
+use cpb_conformance::states::{DeviceState, message_kind, reach, snapshot};
 use cpb_conformance::{Failure, check, fail_if_any, record};
 use cpb_simulator::interface::EventDetail;
 use cpb_simulator::{Participant, World};
@@ -247,6 +247,7 @@ fn new_device_takes_the_group_given_at_its_creation() -> Result<(), Failure> {
         let key = world.device_key(host)?;
         let call = world.create_group(tool, &key, b"host")?;
         step_ok(&world, TEST, "api.md 8, format 11.1", call)?;
+        set_first_draft(&mut world, TEST, tool)?;
         let call = world.approve_draft(tool)?;
         step_ok(&world, TEST, "api.md 8", call)?;
         let binding = world.group_of_tool(tool)?;
@@ -750,6 +751,21 @@ fn member_without_certificate_sends_to_host(
 ) -> Result<(), Failure> {
     let call = world.start_session(sender.device)?;
     step_ok(world, test, "api.md 3.1", call)?;
+    // The pipe with the host stands once both sent addressed session announcements (format 7.2,
+    // 10.2); the host's certificate packet, the first it seals in the pipe, is held.
+    let from_host = Participant::Device(host.device);
+    let held = deliver_holding(world, |envelope| {
+        envelope.from == from_host && message_kind(&envelope.bytes) == Some(cpb_message_kind::CPB_MESSAGE_PACKET)
+    })?;
+    step(
+        world,
+        test,
+        "format 7.2, 9.6, 10.2",
+        "once the group member that began a session and the host have exchanged addressed session announcements, the \
+         host sends its certificate packet to the member",
+        &format!("{} packets of the host held", held.len()),
+        !held.is_empty(),
+    )?;
     let ready = state_of(world, sender.device)?.ready;
     let mark = world.mark();
     let (call, to_host) = world.open_transfer(sender.device, &host.reference, THREE_PACKETS, UNLIMITED_PROTOCOL)?;

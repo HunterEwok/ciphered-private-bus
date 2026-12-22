@@ -33,6 +33,7 @@ SETTABLE = frozenset(
         "answer_everyone",
         "answer_announcements",
         "send_certificates",
+        "send_host_lines",
         "send_updates",
         "send_bootstrap",
         "send_bootstrap_ack",
@@ -227,6 +228,8 @@ class Server:
                 changes=from_changes(request.get("changes", {})),
                 signed_changes=from_changes(request.get("signed_changes", {})),
                 advance=request.get("advance", False),
+                next_suite=request.get("next_suite"),
+                foreign_suite=request.get("foreign_suite"),
             )
         if command == "owner_closure":
             return owner.closure(
@@ -339,6 +342,7 @@ class Server:
         ]
         return {
             "boot_count": device.boot_count,
+            "epoch": device.epoch,
             "group_state_number": device.group_state["group_state_number"] if device.group_state else None,
             "host": device.is_host,
             "named": device.own_line is not None,

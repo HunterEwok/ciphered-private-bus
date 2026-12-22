@@ -10,7 +10,7 @@ use cpb_simulator::storage::{Record, RecordName};
 use cpb_simulator::{DeviceConfig, Envelope, Participant, World};
 use cpb_sys::{cpb_check, cpb_cipher_suite, cpb_core_state, cpb_event_kind, cpb_status};
 
-use crate::catalog::remove_member;
+use crate::catalog::remove_member_and_tell_it;
 use crate::group::{
     Group, approve_held_devices, bootstrap_with_host_code, bound_first_host, event_kinds, group_with_members,
     hosted_group, hosted_group_with, new_device, reported, settle_network, state_of, step, step_ok,
@@ -158,7 +158,7 @@ pub fn reach(world: &mut World, test: &str, state: DeviceState, suite: cpb_ciphe
         DeviceState::Stopped => {
             let mut group = group_with_members(world, test, suite, 2)?;
             let member = group.members.first().cloned().ok_or("the group has no member")?;
-            remove_member(world, test, &mut group, &member)?;
+            remove_member_and_tell_it(world, test, &mut group, &member)?;
             Subject { group, device: member.device, state, held: Vec::new() }
         }
     };
@@ -360,8 +360,45 @@ pub fn takes_nothing(
     Ok(held)
 }
 
-/// Gives a host an owner request it opens but takes nothing from (format 11.4 and the rows
-/// "Host" and "Host after the group closure" of C.3): it sends exactly one message, a
+/// Gives a device an announcement of a session before the one it holds, and records whether it sends back
+/// the announcement it holds and does nothing else: one message, alone and byte for byte one of
+/// `held`, of whatever kind; no signature request, no event, no write, and its snapshot and records
+/// stay as they were (format 7.3, 7.5).
+///
+/// # Errors
+///
+/// The device does not exist or broke a rule of the interface, or the result line cannot be written.
+pub fn sends_back(
+    world: &mut World,
+    claim: Claim<'_>,
+    device: usize,
+    older: &Envelope,
+    held: &[Vec<u8>],
+) -> Result<bool, Failure> {
+    let before = snapshot(world, device)?;
+    let mark = world.mark();
+    let participant = Participant::Device(device);
+    world.inject(participant, &older.from_address, older.bytes.clone())?;
+    let after = snapshot(world, device)?;
+    let sent: Vec<Vec<u8>> =
+        world.sent_since(participant, mark).iter().map(|envelope| envelope.bytes.clone()).collect();
+    let kinds: Vec<_> = sent.iter().map(|bytes| message_kind(bytes)).collect();
+    let returned = matches!(sent.as_slice(), [only] if held.contains(only));
+    let signatures = world.signature_requests_since(participant, mark).len();
+    let quiet = signatures == 0 && world.events_since(participant, mark).is_empty() && before == after;
+    let observed = format!(
+        "sent {kinds:?}, one of the {} announcements it may hold alone: {returned}; signature requests {signatures}; \
+         events: {}; snapshot and records unchanged: {}",
+        held.len(),
+        event_kinds(world, participant, mark),
+        before == after
+    );
+    record(world, claim, &observed, returned && quiet)?;
+    Ok(returned && quiet)
+}
+
+/// Gives a host an owner request it opens but takes nothing from (format 11.4 and the row
+/// "Host" of C.3): it sends exactly one message, a
 /// `HostResponse`, reports no new epoch, group state or closure, and its snapshot and records stay
 /// as they were. Records whether that held.
 ///

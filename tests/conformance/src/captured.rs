@@ -27,8 +27,8 @@ use cpb_sys::{cpb_event_kind, cpb_key_location};
 
 use crate::Failure;
 use crate::group::{
-    CODE_VALID_SECONDS, GROUP_NAME, Group, HOST_NAME, Member, admit_held_devices, approve_held_devices, event_kinds,
-    new_device, reported, settle_network, step, step_ok,
+    CODE_VALID_SECONDS, Group, HOST_NAME, Member, admit_held_devices, approve_held_devices, begin_member_sessions,
+    event_kinds, new_device, reported, set_first_draft, settle_network, step, step_ok,
 };
 use crate::json::{self, Value};
 use crate::oracle::ensure_oracle;
@@ -617,8 +617,7 @@ pub fn owner_held_group(
     let reference = world.key_reference_of(host)?;
     let call = world.create_group(tool, &host_key, HOST_NAME)?;
     step_ok(world, test, "api.md 8, format 11.1", call)?;
-    let call = world.draft_set_group_name(tool, GROUP_NAME)?;
-    step_ok(world, test, "api.md 8", call)?;
+    set_first_draft(world, test, tool)?;
     let call = world.approve_draft(tool)?;
     step_ok(world, test, "api.md 8", call)?;
     let binding: GroupBinding = world.group_of_tool(tool)?;
@@ -717,6 +716,9 @@ pub const OTHER_GROUP: &str = "other_group";
 pub const HEADER_OPEN: &str = "header_open";
 /// See `CLEAR`.
 pub const SIGNED_BY_SENDER: &str = "signed_by_sender";
+/// The packet keys that a second addressed session announcement to the same session would give, which
+/// a device that keeps its pipe never derives (format 7.2).
+pub const SECOND_ANNOUNCEMENT: &str = "second_announcement";
 
 /// The exchange of the keys between two group members, or a group member and its host.
 pub const PAIR: &str = "pair";
@@ -847,8 +849,7 @@ pub fn captured_host_group(
     let host = captured.add(world, "captured host", suite)?;
     let call = world.create_group(tool, &host.key, HOST_NAME)?;
     step_ok(world, test, "api.md 8, format 11.1", call)?;
-    let call = world.draft_set_group_name(tool, GROUP_NAME)?;
-    step_ok(world, test, "api.md 8", call)?;
+    set_first_draft(world, test, tool)?;
     let call = world.approve_draft(tool)?;
     step_ok(world, test, "api.md 8", call)?;
     let binding: GroupBinding = world.group_of_tool(tool)?;
@@ -913,7 +914,8 @@ pub fn bootstrap_with_captured_code(
 }
 
 /// A group with a captured host and `count` core group members, each bootstrapped with a code the
-/// captured host issued and admitted by the tool, all ready.
+/// captured host issued and admitted by the tool, all ready, each in a session in which it holds the
+/// lines of the others (format 7.5, 9.13).
 ///
 /// # Errors
 ///
@@ -933,6 +935,7 @@ pub fn captured_host_with_members(
     }
     if count > 0 {
         admit_held_devices(world, test, &mut group)?;
+        begin_member_sessions(world, test, &group)?;
     }
     Ok((group, host))
 }

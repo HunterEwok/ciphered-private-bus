@@ -14,7 +14,7 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
-use cpb_conformance::group::{Group, group_with_members, hosted_group, settle_network, state_of};
+use cpb_conformance::group::{Group, group_with_members, hosted_group, settle_network, state_of, step_ok};
 use cpb_conformance::states::{message_kind, snapshot};
 use cpb_conformance::{Claim, Failure, Strength, check, life_cycle_suite};
 use cpb_simulator::device::{Call, StoreRequest};
@@ -106,7 +106,7 @@ fn started_then_off(world: &mut World, test: &str) -> Result<usize, Failure> {
 fn started_then_off_at(world: &mut World, test: &str) -> Result<(usize, u32), Failure> {
     let device = world.add_device("device", DeviceConfig::new(life_cycle_suite()));
     let call = world.start_device(device, Start { generate_key: Some(life_cycle_suite()), ..Start::default() })?;
-    cpb_conformance::group::step_ok(world, test, "api.md 3.1", call)?;
+    step_ok(world, test, "api.md 3.1", call)?;
     let boot_count = state_of(world, device)?.boot_count;
     world.lose_power(device)?;
     Ok((device, boot_count))
@@ -126,7 +126,7 @@ fn a_failed_write_is_confirmed_and_logged_as_a_warning() -> Result<(), Failure> 
     let participant = Participant::Device(device);
     let code = world.store_policy.underlying_code;
     let prepared = world.prepare_device(device, Start::default())?;
-    cpb_conformance::group::step_ok(&world, TEST, "api.md 3.1", prepared)?;
+    step_ok(&world, TEST, "api.md 3.1", prepared)?;
     let first = world.devices.get_mut(device).ok_or("no such device")?.generate_device_key(life_cycle_suite())?;
     world.settle(participant)?;
     let seeded = Claim {
@@ -347,7 +347,7 @@ fn a_failed_const_call_logs_nothing() -> Result<(), Failure> {
     let mut world = World::new(SEED);
     let device = world.add_device("device", DeviceConfig::new(life_cycle_suite()));
     let call = world.start_device(device, Start { generate_key: Some(life_cycle_suite()), ..Start::default() })?;
-    cpb_conformance::group::step_ok(&world, TEST, "api.md 3.1", call)?;
+    step_ok(&world, TEST, "api.md 3.1", call)?;
     let before = last_error(&mut world, device)?;
     let holder = world.devices.get_mut(device).ok_or("no such device")?;
     let _ = holder.poll_logs()?;
@@ -368,13 +368,23 @@ fn a_failed_const_call_logs_nothing() -> Result<(), Failure> {
     check(&world, claim, &observed, held)
 }
 
-/// The tool of `group` approves a group state that renames the group; the calls are made but their
-/// statuses are left to the test, which looks at what follows them.
-fn approve_a_new_name(world: &mut World, group: &Group) -> Result<(), Failure> {
-    world.draft_begin(group.tool, cpb_draft_kind::CPB_DRAFT_NEXT)?;
-    world.draft_set_group_name(group.tool, NEW_GROUP_NAME)?;
-    world.approve_draft(group.tool)?;
-    Ok(())
+/// The next group state stands two above the one it follows: the number between them belongs to the
+/// alternate group state (format 6.1).
+const NEXT_STATE_STEP: u32 = 2;
+
+/// The records that hold a group state the tool approves: the last number it approved, and the group
+/// state (api.md 8, A.4).
+const APPROVED_RECORDS: [cpb_record_kind; 2] =
+    [cpb_record_kind::CPB_RECORD_TOOL_GROUP, cpb_record_kind::CPB_RECORD_TOOL_GROUP_STATE];
+
+/// The tool of `group` approves a group state that renames the group.
+fn approve_a_new_name(world: &mut World, test: &str, group: &Group) -> Result<(), Failure> {
+    let call = world.draft_begin(group.tool, cpb_draft_kind::CPB_DRAFT_NEXT)?;
+    step_ok(world, test, "api.md 8", call)?;
+    let call = world.draft_set_group_name(group.tool, NEW_GROUP_NAME)?;
+    step_ok(world, test, "api.md 8", call)?;
+    let call = world.approve_draft(group.tool)?;
+    step_ok(world, test, "api.md 8, format 6.1", call)
 }
 
 /// The tool keeps its records as the core does: the group state it approves is sent to the host only
@@ -382,7 +392,8 @@ fn approve_a_new_name(world: &mut World, group: &Group) -> Result<(), Failure> {
 /// the tool's store requests one at a time, oldest first: until the record of the last group state
 /// number it approved (`CPB_RECORD_TOOL_GROUP`) and the record of its group state
 /// (`CPB_RECORD_TOOL_GROUP_STATE`) are confirmed it sends nothing; once they are, it sends owner
-/// requests only, and the host takes the group state the tool approved: the next number, the new name.
+/// requests only, and the host takes the group state the tool approved: number N + 2 after N, the new
+/// name.
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn the_tool_sends_a_group_state_only_after_its_records_are_confirmed() -> Result<(), Failure> {
@@ -395,16 +406,14 @@ fn the_tool_sends_a_group_state_only_after_its_records_are_confirmed() -> Result
     let number_before = state_of(&mut world, host)?.group_state_number;
     world.store_policy.hold = true;
     let mark = world.mark();
-    approve_a_new_name(&mut world, &group)?;
+    approve_a_new_name(&mut world, TEST, &group)?;
     let mut confirmed = Vec::new();
     let mut sent_too_early = Vec::new();
     while let Some(oldest) = oldest_held_tool_store(&mut world, group.tool)? {
         world.answer_store(tool, &oldest)?;
         world.settle(tool)?;
         confirmed.push(oldest.name.kind);
-        let both = [cpb_record_kind::CPB_RECORD_TOOL_GROUP, cpb_record_kind::CPB_RECORD_TOOL_GROUP_STATE]
-            .iter()
-            .all(|kind| confirmed.contains(&kind.0));
+        let both = APPROVED_RECORDS.iter().all(|kind| confirmed.contains(&kind.0));
         let sent = world.sent_since(tool, mark).len();
         if !both && sent > 0 {
             sent_too_early.push(format!("{sent} after confirming kinds {confirmed:?}"));
@@ -427,21 +436,22 @@ fn the_tool_sends_a_group_state_only_after_its_records_are_confirmed() -> Result
             _ => None,
         })
         .collect();
-    let approved = [(number_before.saturating_add(1), NEW_GROUP_NAME.to_vec())];
+    let written = APPROVED_RECORDS.iter().all(|kind| confirmed.contains(&kind.0));
+    let approved = [(number_before.saturating_add(NEXT_STATE_STEP), NEW_GROUP_NAME.to_vec())];
     let claim = Claim {
         test: TEST,
         requirements: &[],
-        section: "api.md 5.2, 8, A.5",
-        expected: "confirming the tool's store requests one at a time, the tool sends nothing until the records \
-                   CPB_RECORD_TOOL_GROUP and CPB_RECORD_TOOL_GROUP_STATE are confirmed; then it sends owner requests \
-                   only, and the host accepts the group state the tool approved: the next number, the new group name",
+        section: "api.md 5.2, 8, A.4; format 6.1",
+        expected: "the tool asks to store CPB_RECORD_TOOL_GROUP and CPB_RECORD_TOOL_GROUP_STATE, and, its requests \
+                   confirmed one at a time, sends nothing until both are confirmed; then it sends owner requests only, \
+                   and the host accepts the group state the tool approved: number N + 2 after N, the new group name",
         strength: Strength::Required,
     };
     let observed = format!(
         "record kinds confirmed in order {confirmed:?}; sent before both were confirmed: {sent_too_early:?}; sent in \
          all {sent:?}; group states the host accepted (number, group name) {taken:?}, approved {approved:?}"
     );
-    let held = sent_too_early.is_empty() && only_requests && taken == approved;
+    let held = written && sent_too_early.is_empty() && only_requests && taken == approved;
     check(&world, claim, &observed, held)
 }
 
@@ -470,7 +480,7 @@ fn a_failed_write_of_the_tool_is_confirmed_and_what_hung_on_it_is_not_sent() -> 
     let code = world.store_policy.underlying_code;
     world.store_policy.failure_one_in = 1;
     let mark = world.mark();
-    approve_a_new_name(&mut world, &group)?;
+    approve_a_new_name(&mut world, TEST, &group)?;
     settle_network(&mut world, TEST)?;
     world.store_policy.failure_one_in = 0;
     let confirmations: Vec<cpb_status> =

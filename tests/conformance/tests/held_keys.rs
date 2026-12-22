@@ -83,13 +83,14 @@ fn a_cancelled_signature_of_the_device_key_sends_nothing() -> Result<(), Failure
     let held = held_of(&world, participant);
     let request = held.first().cloned().ok_or("the device asked for no signature")?;
     let (cancelled, logged, sent) = cancel(&mut world, participant, &request, mark)?;
+    let started = began.status == cpb_status::CPB_STATUS_OK;
     check(
         &world,
         required(
             TEST,
             &[],
             "api.md 5.4, A.1, A.5",
-            "the device asks CPB_SIGNING_KEY_DEVICE to sign; cpb_core_cancel_signature_request returns \
+            "cpb_core_start_bootstrapping returns CPB_STATUS_OK and the device asks CPB_SIGNING_KEY_DEVICE to sign; cpb_core_cancel_signature_request returns \
              CPB_STATUS_OK, the core logs CPB_STATUS_SIGNATURE_CANCELLED and sends nothing",
         ),
         &format!(
@@ -97,7 +98,8 @@ fn a_cancelled_signature_of_the_device_key_sends_nothing() -> Result<(), Failure
             began.status,
             held.iter().map(|request| request.signing_key).collect::<Vec<_>>()
         ),
-        request.signing_key == cpb_signing_key::CPB_SIGNING_KEY_DEVICE
+        started
+            && request.signing_key == cpb_signing_key::CPB_SIGNING_KEY_DEVICE
             && cancelled == Some(cpb_status::CPB_STATUS_OK)
             && logged
             && sent == 0,
@@ -116,12 +118,14 @@ fn the_owner_keys_sign_on_request_and_a_cancel_sends_nothing() -> Result<(), Fai
     let suite = run_suite(TEST)?;
     let mut world = World::new(SEED);
     let captured = Captured::attach(&mut world)?;
-    let (group, _) = owner_held_group(&mut world, TEST, &captured, suite)?;
+    let (group, owner) = owner_held_group(&mut world, TEST, &captured, suite)?;
     let tool = Participant::Tool(group.tool);
     world.signer = Box::new(HoldingSigner);
     let mark = world.mark();
-    world.draft_begin(group.tool, cpb_draft_kind::CPB_DRAFT_NEXT)?;
-    world.draft_set_group_name(group.tool, HELD_GROUP_NAME)?;
+    let call = world.draft_begin(group.tool, cpb_draft_kind::CPB_DRAFT_NEXT)?;
+    step_ok(&world, TEST, "api.md 8, A.1", call)?;
+    let call = world.draft_set_group_name(group.tool, HELD_GROUP_NAME)?;
+    step_ok(&world, TEST, "api.md 8, A.1", call)?;
     let approved = world.approve_draft(group.tool)?;
     let held = held_of(&world, tool);
     let request = held.first().cloned().ok_or("the tool asked for no signature")?;
@@ -132,7 +136,8 @@ fn the_owner_keys_sign_on_request_and_a_cancel_sends_nothing() -> Result<(), Fai
             TEST,
             &[],
             "api.md 5.4, 8, A.4, A.5",
-            "the tool asks CPB_SIGNING_KEY_OWNER to sign the group state; cpb_tool_cancel_signature_request returns \
+            "cpb_tool_approve_draft returns CPB_STATUS_OK and the tool asks CPB_SIGNING_KEY_OWNER to sign the group \
+             state; cpb_tool_cancel_signature_request returns \
              CPB_STATUS_OK, the tool logs CPB_STATUS_SIGNATURE_CANCELLED and sends nothing",
         ),
         &format!(
@@ -140,12 +145,16 @@ fn the_owner_keys_sign_on_request_and_a_cancel_sends_nothing() -> Result<(), Fai
             approved.status,
             held.iter().map(|request| request.signing_key).collect::<Vec<_>>()
         ),
-        request.signing_key == cpb_signing_key::CPB_SIGNING_KEY_OWNER
+        approved.status == cpb_status::CPB_STATUS_OK
+            && request.signing_key == cpb_signing_key::CPB_SIGNING_KEY_OWNER
             && cancelled == Some(cpb_status::CPB_STATUS_OK)
             && logged
             && sent == 0,
     )?;
     world.held_signatures.clear();
+    let after_next = captured.new_owner_key(&owner)?;
+    let call = world.set_external_next_owner_key(group.tool, &after_next)?;
+    step_ok(&world, TEST, "api.md 5.4, 8", call)?;
     let updated = world.update_owner_key(group.tool)?;
     let keys: Vec<cpb_signing_key> = held_of(&world, tool).iter().map(|request| request.signing_key).collect();
     check(
@@ -154,10 +163,11 @@ fn the_owner_keys_sign_on_request_and_a_cancel_sends_nothing() -> Result<(), Fai
             TEST,
             &[],
             "api.md 5.4, 8; format 6.5",
-            "moving the group to the next owner key, the tool asks CPB_SIGNING_KEY_NEXT_OWNER to sign the owner key \
+            "with the public key of the owner key after the next one given, cpb_tool_update_owner_key returns \
+             CPB_STATUS_OK and the tool asks CPB_SIGNING_KEY_NEXT_OWNER to sign the owner key \
              update",
         ),
         &format!("update {:?}; keys asked {keys:?}", updated.status),
-        keys.contains(&cpb_signing_key::CPB_SIGNING_KEY_NEXT_OWNER),
+        updated.status == cpb_status::CPB_STATUS_OK && keys.contains(&cpb_signing_key::CPB_SIGNING_KEY_NEXT_OWNER),
     )
 }

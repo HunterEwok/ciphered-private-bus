@@ -13,11 +13,11 @@
 )]
 
 use cpb_conformance::catalog::{
-    bootstrap_with_short_code, remove_member, rename_group, short_code_digits, update_owner_key,
+    bootstrap_with_short_code, remove_member_and_tell_it, rename_group, short_code_digits, update_owner_key,
 };
 use cpb_conformance::group::{
-    Member, admit_held_devices, begin_member_sessions, bootstrap_with_host_code, event_kinds, group_with_members,
-    hosted_group, new_device, reported, settle_network, state_of, step_ok,
+    Group, Member, admit_held_devices, begin_member_sessions, bootstrap_with_host_code, event_kinds,
+    group_with_members, hosted_group, new_device, reported, settle_network, state_of, step_ok,
 };
 use cpb_conformance::observe::sent_kinds;
 use cpb_conformance::{Claim, Failure, Strength, check, life_cycle_suite};
@@ -433,6 +433,24 @@ fn stage_transfer(
     check(world, claim, &observed, arrived)
 }
 
+/// Records whether every group member holds the epoch its host holds.
+fn in_the_epoch_of_the_host(world: &mut World, test: &str, group: &Group) -> Result<(), Failure> {
+    let host_epoch = state_of(world, group.host.device)?.epoch;
+    let mut epochs = Vec::new();
+    for member in &group.members {
+        epochs.push(state_of(world, member.device)?.epoch);
+    }
+    let claim = Claim {
+        test,
+        requirements: &[],
+        section: "format 6.5, 7.1, 9.7",
+        expected: "a group member that began a session after the owner key update holds the epoch of its host",
+        strength: Strength::Required,
+    };
+    let observed = format!("host epoch {host_epoch}; group members {epochs:?}");
+    check(world, claim, &observed, epochs.iter().all(|epoch| *epoch == host_epoch))
+}
+
 /// A group from its creation to its closure: the tool creates it with a first host; two devices
 /// bootstrap with codes the host issues and are admitted; they send each other transfers after each
 /// change of the group: a next group state, an owner key update, the removal of a third group
@@ -456,16 +474,19 @@ fn the_whole_life_of_a_group() -> Result<(), Failure> {
     stage_transfer(&mut world, TEST, "in the next group state", &second, &first)?;
 
     update_owner_key(&mut world, TEST, &group)?;
-    settle_network(&mut world, TEST)?;
+    // The tool sends the update to the host alone; each group member learns of it from the host in its
+    // next session (format 7.1, 9.7).
+    begin_member_sessions(&mut world, TEST, &group)?;
+    in_the_epoch_of_the_host(&mut world, TEST, &group)?;
     stage_transfer(&mut world, TEST, "in the next epoch", &first, &second)?;
 
-    remove_member(&mut world, TEST, &mut group, &third)?;
+    remove_member_and_tell_it(&mut world, TEST, &mut group, &third)?;
     let removed = state_of(&mut world, third.device)?;
     let claim = Claim {
         test: TEST,
         requirements: &[],
-        section: "format 7.6, 9.7",
-        expected: "the removed group member stops: role CPB_ROLE_STOPPED, CPB_STOP_REMOVED",
+        section: "format 7.2, 7.6",
+        expected: "the removed group member stops in its next session: role CPB_ROLE_STOPPED, CPB_STOP_REMOVED",
         strength: Strength::Required,
     };
     let observed = format!("role {:?}, stop reason {:?}", removed.role, removed.stop_reason);

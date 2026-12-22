@@ -278,7 +278,7 @@ document = "format"
 section = "11.4"
 phrase = "The recipient MUST answer each OwnerRequest that it opens and that is not malformed with exactly one HostResponse; a request that fails to open, or is malformed (Section 11.3), is discarded without an answer (Section 3.5)."
 party = "core"
-tests = ["tests/conformance/tests/owner_requests.rs::a_bootstrapped_device_answers_with_an_empty_list", "tests/conformance/tests/owner_requests.rs::a_request_sealed_to_an_ended_session_is_discarded", "tests/conformance/tests/owner_requests.rs::an_alternate_group_state_makes_its_member_the_host", "tests/conformance/tests/owner_requests.rs::host_after_the_closure_answers_and_takes_no_group_state", "tests/conformance/tests/owner_requests.rs::the_former_host_takes_the_group_state_that_names_another_host"]
+tests = ["tests/conformance/tests/owner_requests.rs::a_bootstrapped_device_named_as_host_becomes_the_host", "tests/conformance/tests/owner_requests.rs::a_request_sealed_to_an_ended_session_is_discarded", "tests/conformance/tests/owner_requests.rs::an_alternate_group_state_makes_its_member_the_host", "tests/conformance/tests/owner_requests.rs::host_after_the_closure_discards_owner_requests", "tests/conformance/tests/owner_requests.rs::the_former_host_takes_the_group_state_that_names_another_host"]
 
 [[keyword]]
 id = "F-033"
@@ -916,13 +916,13 @@ tests = ["tests/conformance/tests/captured_group_states.rs::host_discards_owner_
 id = "R-066"
 section = "11.3"
 phrase = "The recipient takes the authorization only if the signature verifies with the owner key of the Group in OwnerRequestInfo, the epoch it held when it opened the request, and the three fields equal `recipient` and `recipient_session` of this OwnerRequest and `RefHash(\"CPB request reference\", enc)` of its `enc`."
-tests = ["tests/conformance/tests/owner_requests.rs::host_after_the_closure_answers_and_takes_no_group_state"]
+tests = ["tests/conformance/tests/captured_owner_requests.rs::host_answers_admission_requests_only_to_the_owner_key"]
 
 [[receiver_check]]
 id = "R-067"
 section = "11.4"
 phrase = "It takes an AdmissionRequest from the response only if `cipher_suite` and `group` are those of `OwnerRequestInfo` of its request, `host` is the `recipient` of the request, and `host_signature` verifies with the `member_key` of the recipient's line over its `SignatureContent` (Section 3.4); it discards any other."
-tests = ["tests/conformance/tests/owner_requests.rs::host_after_the_closure_answers_and_takes_no_group_state"]
+tests = ["tests/conformance/tests/captured_owner_requests.rs::tool_takes_only_what_the_host_session_signs_and_seals"]
 
 [[receiver_check]]
 id = "R-068"
@@ -1204,7 +1204,7 @@ tests = ["tests/conformance/tests/life_cycle.rs::first_host_takes_full_group_sta
 id = "T-046"
 state = "Bootstrapped"
 input = "`owner_request`"
-tests = ["tests/conformance/tests/owner_requests.rs::a_bootstrapped_device_answers_with_an_empty_list"]
+tests = ["tests/conformance/tests/owner_requests.rs::a_bootstrapped_device_named_as_host_becomes_the_host"]
 
 [[transition]]
 id = "T-047"
@@ -1222,7 +1222,7 @@ tests = ["tests/conformance/tests/life_cycle.rs::bootstrapped_device_becomes_a_g
 id = "T-049"
 state = "Host after the group closure"
 input = "`owner_request`"
-tests = ["tests/conformance/tests/owner_requests.rs::host_after_the_closure_answers_and_takes_no_group_state"]
+tests = ["tests/conformance/tests/owner_requests.rs::host_after_the_closure_discards_owner_requests"]
 
 [[transition]]
 id = "T-050"
@@ -1246,7 +1246,7 @@ tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_
 id = "T-053"
 state = "Bootstrapped"
 input = "`setup`, `data`, `certificate`, `update_unavailable`, `state_request`, `evidence`, `bootstrap`, `bootstrap_ack`"
-tests = ["tests/conformance/tests/captured_sender.rs::bootstrapped_device_discards_every_packet_but_its_group_state_update", "tests/conformance/tests/captured_sender.rs::device_raised_to_the_largest_boot_count_starts_no_other_session", "tests/conformance/tests/captured_sender.rs::host_discards_packets_that_only_a_host_sends", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_addressed_elsewhere_before_answering", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_changed_after_their_signature", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_whose_key_or_encapsulation_the_kem_rejects", "tests/conformance/tests/captured_sender.rs::member_discards_bootstrap_and_state_request_packets_of_its_host"]
+tests = ["tests/conformance/tests/captured_sender.rs::bootstrapped_device_discards_every_packet_but_its_group_state_update", "tests/conformance/tests/captured_sender.rs::device_raised_to_the_largest_boot_count_starts_no_other_session", "tests/conformance/tests/captured_sender.rs::host_discards_announcements_of_strangers_addressed_elsewhere_before_answering", "tests/conformance/tests/captured_sender.rs::host_discards_packets_that_only_a_host_sends", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_addressed_elsewhere_before_answering", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_changed_after_their_signature", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_whose_key_or_encapsulation_the_kem_rejects", "tests/conformance/tests/captured_sender.rs::member_discards_bootstrap_and_state_request_packets_of_its_host"]
 
 [[transition]]
 id = "T-054"
@@ -1300,7 +1300,7 @@ tests = ["tests/conformance/tests/packets.rs::a_certificate_of_a_later_group_sta
 id = "T-062"
 state = "Group member without a group state certificate, Group member"
 input = "`group_state_update`"
-tests = ["tests/conformance/tests/packets.rs::a_group_state_update_removes_its_absent_member"]
+tests = ["tests/conformance/tests/packets.rs::a_removed_member_gets_no_packet_and_learns_it_in_its_next_session"]
 
 [[transition]]
 id = "T-063"
@@ -1312,13 +1312,13 @@ tests = ["tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_for
 id = "T-064"
 state = "Group member without a group state certificate, Group member"
 input = "`bootstrap`, `bootstrap_ack`"
-tests = ["tests/conformance/tests/captured_sender.rs::bootstrapped_device_discards_every_packet_but_its_group_state_update", "tests/conformance/tests/captured_sender.rs::device_raised_to_the_largest_boot_count_starts_no_other_session", "tests/conformance/tests/captured_sender.rs::host_discards_packets_that_only_a_host_sends", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_addressed_elsewhere_before_answering", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_changed_after_their_signature", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_whose_key_or_encapsulation_the_kem_rejects", "tests/conformance/tests/captured_sender.rs::member_discards_bootstrap_and_state_request_packets_of_its_host"]
+tests = ["tests/conformance/tests/captured_sender.rs::bootstrapped_device_discards_every_packet_but_its_group_state_update", "tests/conformance/tests/captured_sender.rs::device_raised_to_the_largest_boot_count_starts_no_other_session", "tests/conformance/tests/captured_sender.rs::host_discards_announcements_of_strangers_addressed_elsewhere_before_answering", "tests/conformance/tests/captured_sender.rs::host_discards_packets_that_only_a_host_sends", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_addressed_elsewhere_before_answering", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_changed_after_their_signature", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_whose_key_or_encapsulation_the_kem_rejects", "tests/conformance/tests/captured_sender.rs::member_discards_bootstrap_and_state_request_packets_of_its_host"]
 
 [[transition]]
 id = "T-065"
 state = "Group member without a group state certificate, Group member"
 input = "`state_request`"
-tests = ["tests/conformance/tests/captured_sender.rs::bootstrapped_device_discards_every_packet_but_its_group_state_update", "tests/conformance/tests/captured_sender.rs::device_raised_to_the_largest_boot_count_starts_no_other_session", "tests/conformance/tests/captured_sender.rs::host_discards_packets_that_only_a_host_sends", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_addressed_elsewhere_before_answering", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_changed_after_their_signature", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_whose_key_or_encapsulation_the_kem_rejects", "tests/conformance/tests/captured_sender.rs::member_discards_bootstrap_and_state_request_packets_of_its_host"]
+tests = ["tests/conformance/tests/captured_sender.rs::bootstrapped_device_discards_every_packet_but_its_group_state_update", "tests/conformance/tests/captured_sender.rs::device_raised_to_the_largest_boot_count_starts_no_other_session", "tests/conformance/tests/captured_sender.rs::host_discards_announcements_of_strangers_addressed_elsewhere_before_answering", "tests/conformance/tests/captured_sender.rs::host_discards_packets_that_only_a_host_sends", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_addressed_elsewhere_before_answering", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_changed_after_their_signature", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_whose_key_or_encapsulation_the_kem_rejects", "tests/conformance/tests/captured_sender.rs::member_discards_bootstrap_and_state_request_packets_of_its_host"]
 
 [[transition]]
 id = "T-066"
@@ -1336,7 +1336,7 @@ tests = ["tests/conformance/tests/packets.rs::a_member_takes_evidence_from_the_h
 id = "T-068"
 state = "Host without a group state certificate, Host"
 input = "`certificate`, `group_state_update`, `update_unavailable`, `evidence`"
-tests = ["tests/conformance/tests/captured_sender.rs::bootstrapped_device_discards_every_packet_but_its_group_state_update", "tests/conformance/tests/captured_sender.rs::device_raised_to_the_largest_boot_count_starts_no_other_session", "tests/conformance/tests/captured_sender.rs::host_discards_packets_that_only_a_host_sends", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_addressed_elsewhere_before_answering", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_changed_after_their_signature", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_whose_key_or_encapsulation_the_kem_rejects", "tests/conformance/tests/captured_sender.rs::member_discards_bootstrap_and_state_request_packets_of_its_host"]
+tests = ["tests/conformance/tests/captured_sender.rs::bootstrapped_device_discards_every_packet_but_its_group_state_update", "tests/conformance/tests/captured_sender.rs::device_raised_to_the_largest_boot_count_starts_no_other_session", "tests/conformance/tests/captured_sender.rs::host_discards_announcements_of_strangers_addressed_elsewhere_before_answering", "tests/conformance/tests/captured_sender.rs::host_discards_packets_that_only_a_host_sends", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_addressed_elsewhere_before_answering", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_changed_after_their_signature", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_whose_key_or_encapsulation_the_kem_rejects", "tests/conformance/tests/captured_sender.rs::member_discards_bootstrap_and_state_request_packets_of_its_host"]
 
 [[transition]]
 id = "T-069"
@@ -1348,7 +1348,7 @@ tests = ["tests/conformance/tests/packets.rs::a_certificate_of_a_later_group_sta
 id = "T-070"
 state = "Host without a group state certificate"
 input = "`state_request`"
-tests = ["tests/conformance/tests/captured_sender.rs::bootstrapped_device_discards_every_packet_but_its_group_state_update", "tests/conformance/tests/captured_sender.rs::device_raised_to_the_largest_boot_count_starts_no_other_session", "tests/conformance/tests/captured_sender.rs::host_discards_packets_that_only_a_host_sends", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_addressed_elsewhere_before_answering", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_changed_after_their_signature", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_whose_key_or_encapsulation_the_kem_rejects", "tests/conformance/tests/captured_sender.rs::member_discards_bootstrap_and_state_request_packets_of_its_host"]
+tests = ["tests/conformance/tests/captured_sender.rs::bootstrapped_device_discards_every_packet_but_its_group_state_update", "tests/conformance/tests/captured_sender.rs::device_raised_to_the_largest_boot_count_starts_no_other_session", "tests/conformance/tests/captured_sender.rs::host_discards_announcements_of_strangers_addressed_elsewhere_before_answering", "tests/conformance/tests/captured_sender.rs::host_discards_packets_that_only_a_host_sends", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_addressed_elsewhere_before_answering", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_changed_after_their_signature", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_whose_key_or_encapsulation_the_kem_rejects", "tests/conformance/tests/captured_sender.rs::member_discards_bootstrap_and_state_request_packets_of_its_host"]
 
 [[transition]]
 id = "T-071"
@@ -1372,7 +1372,7 @@ tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_
 id = "T-074"
 state = "Host without a group state certificate, Host"
 input = "`bootstrap`"
-tests = ["tests/conformance/tests/captured_sender.rs::bootstrapped_device_discards_every_packet_but_its_group_state_update", "tests/conformance/tests/captured_sender.rs::device_raised_to_the_largest_boot_count_starts_no_other_session", "tests/conformance/tests/captured_sender.rs::host_discards_packets_that_only_a_host_sends", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_addressed_elsewhere_before_answering", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_changed_after_their_signature", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_whose_key_or_encapsulation_the_kem_rejects", "tests/conformance/tests/captured_sender.rs::member_discards_bootstrap_and_state_request_packets_of_its_host"]
+tests = ["tests/conformance/tests/captured_sender.rs::bootstrapped_device_discards_every_packet_but_its_group_state_update", "tests/conformance/tests/captured_sender.rs::device_raised_to_the_largest_boot_count_starts_no_other_session", "tests/conformance/tests/captured_sender.rs::host_discards_announcements_of_strangers_addressed_elsewhere_before_answering", "tests/conformance/tests/captured_sender.rs::host_discards_packets_that_only_a_host_sends", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_addressed_elsewhere_before_answering", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_changed_after_their_signature", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_whose_key_or_encapsulation_the_kem_rejects", "tests/conformance/tests/captured_sender.rs::member_discards_bootstrap_and_state_request_packets_of_its_host"]
 
 [[transition]]
 id = "T-075"

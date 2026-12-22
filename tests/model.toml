@@ -316,11 +316,11 @@ tests = ["tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_for
 
 [[property]]
 name = "removed_by_owner"
-tests = ["tests/conformance/tests/packets.rs::a_group_state_update_removes_its_absent_member", "tests/conformance/tests/group_states.rs::a_state_without_a_bootstrapped_device_does_not_remove_it", "tests/conformance/tests/evidence_and_removal.rs::a_removed_member_learns_its_removal_from_the_host"]
+tests = ["tests/conformance/tests/packets.rs::a_removed_member_gets_no_packet_and_learns_it_in_its_next_session", "tests/conformance/tests/group_states.rs::a_state_without_a_bootstrapped_device_does_not_remove_it", "tests/conformance/tests/evidence_and_removal.rs::a_removed_member_learns_its_removal_from_the_host"]
 
 [[property]]
 name = "removed_stops"
-tests = ["tests/conformance/tests/packets.rs::a_group_state_update_removes_its_absent_member", "tests/conformance/tests/evidence_and_removal.rs::a_removed_member_learns_its_removal_from_the_host"]
+tests = ["tests/conformance/tests/packets.rs::a_removed_member_gets_no_packet_and_learns_it_in_its_next_session", "tests/conformance/tests/evidence_and_removal.rs::a_removed_member_learns_its_removal_from_the_host"]
 
 [[property]]
 name = "cstate_names_copied"
@@ -424,11 +424,11 @@ oracle = true
 
 [[property]]
 name = "limit_one_rank_one_packet"
-outside = "the rank a receiver gives a packet under its limit is its memory; the interface shows the count of packets accepted, which the oracle checks against the limit (limit_below) and against packets taken twice (at_most_once)"
+outside = "the rank a receiver gives a packet under its limit is its memory; the interface shows the numbers of the packets accepted, which the oracle checks against the limit (limit_below) and against packets taken twice (at_most_once)"
 
 [[property]]
 name = "limit_one_packet_one_rank"
-outside = "the rank a receiver gives a packet under its limit is its memory; the interface shows the count of packets accepted, which the oracle checks against the limit (limit_below) and against packets taken twice (at_most_once)"
+outside = "the rank a receiver gives a packet under its limit is its memory; the interface shows the numbers of the packets accepted, which the oracle checks against the limit (limit_below) and against packets taken twice (at_most_once)"
 
 [[run]]
 file = "bus_traces.pyv.part"
@@ -728,7 +728,7 @@ outside = "every step of the run that matters is the captured device's own: it i
 file = "bus_traces.pyv.part"
 number = 50
 says = "the group owner approves a new group state without a member; the member, which holds a group state certificate, takes that state, keeps the state it held, drops its group state certificate and stops"
-tests = ["tests/conformance/tests/packets.rs::a_group_state_update_removes_its_absent_member"]
+tests = ["tests/conformance/tests/packets.rs::a_removed_member_gets_no_packet_and_learns_it_in_its_next_session"]
 
 [[run]]
 file = "bus_traces.pyv.part"
@@ -1762,7 +1762,7 @@ tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_update
 name = "SUITE_ANY"
 falsifies = "move_suite"
 says = "the suite in the record is not compared"
-tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_discards_an_update_whose_next_owner_key_names_another_suite", "tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
 
 [[keys_variant]]
 name = "LINE_NOT_INCLUDED"
@@ -2134,7 +2134,7 @@ tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_update
 name = "REMOVED_ACTS"
 falsifies = "stopped_acts_nothing"
 says = "a device that was removed still acts in the group"
-tests = ["tests/conformance/tests/evidence_and_removal.rs::a_removed_member_learns_its_removal_from_the_host", "tests/conformance/tests/packets.rs::a_group_state_update_removes_its_absent_member"]
+tests = ["tests/conformance/tests/evidence_and_removal.rs::a_removed_member_learns_its_removal_from_the_host", "tests/conformance/tests/packets.rs::a_removed_member_gets_no_packet_and_learns_it_in_its_next_session"]
 
 [[keys_variant]]
 name = "UNAVAILABLE_ACTS"

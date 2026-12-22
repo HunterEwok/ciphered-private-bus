@@ -23,6 +23,7 @@ use cpb_conformance::group::{
     Group, Member, admit_held_devices, event_kinds, reported, settle_network, state_of, step, step_ok,
 };
 use cpb_conformance::json::{self, Value};
+use cpb_conformance::observe::{held_announcements, suite_lengths};
 use cpb_conformance::states::message_kind;
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
 use cpb_simulator::results::Outcome;
@@ -127,6 +128,8 @@ fn member_sends_back_the_newer_announcement_of_a_member_whose_key_is_revoked() -
             mark,
             cpb_event_kind::CPB_EVENT_KEY_REVOCATION_CHANGED,
         )?;
+        let lengths = suite_lengths(suite).ok_or("the library gives no lengths of the suite")?;
+        let held_of_revoked = held_announcements(&mut world, revoked.device, holder.device, &lengths);
         world.isolated.push(Participant::Device(revoked.device));
         let copy = world.add_device("copy of the revoked member", config);
         world.restore_records(copy, &records)?;
@@ -134,10 +137,21 @@ fn member_sends_back_the_newer_announcement_of_a_member_whose_key_is_revoked() -
         let call = world.start_device(copy, Start::default())?;
         step_ok(&world, TEST, "api.md 3.1", call)?;
         settle_network(&mut world, TEST)?;
-        let sent_back = world
+        let announced: Vec<Vec<u8>> = world
             .sent_since(Participant::Device(holder.device), mark)
             .iter()
-            .any(|envelope| message_kind(&envelope.bytes) == Some(cpb_message_kind::CPB_MESSAGE_SESSION_ANNOUNCEMENT));
+            .map(|envelope| envelope.bytes.clone())
+            .filter(|bytes| {
+                matches!(
+                    message_kind(bytes),
+                    Some(
+                        cpb_message_kind::CPB_MESSAGE_SESSION_ANNOUNCEMENT
+                            | cpb_message_kind::CPB_MESSAGE_ADDRESSED_SESSION_ANNOUNCEMENT
+                    )
+                )
+            })
+            .collect();
+        let sent_back = matches!(announced.as_slice(), [only] if held_of_revoked.contains(only));
         let taken =
             reported(&world, Participant::Device(holder.device), mark, cpb_event_kind::CPB_EVENT_PEER_SESSION_STARTED);
         let after = state_of(&mut world, copy)?;
@@ -146,13 +160,13 @@ fn member_sends_back_the_newer_announcement_of_a_member_whose_key_is_revoked() -
             requirements: &[],
             section: "format 7.3, 7.5, 6.7",
             expected: "a group member that holds a revocation of the key of a device, but no evidence about it, takes \
-                       no announcement of that device and sends it the newer session announcement it holds when the \
-                       device announces a lower boot count; the copy that takes it stops with \
+                       no announcement of that device and sends it the announcement of the newer session it holds, \
+                       as it is and once, when the device announces a lower boot count; the copy that takes it stops with \
                        CPB_STOP_OWN_KEY_COPIED",
             strength: Strength::Required,
         };
         let observed = format!(
-            "the group member took the copy's announcement: {taken}; sent a session announcement: {sent_back}; the \
+            "the group member took the copy's announcement: {taken}; sent back the announcement it holds: {sent_back}; the \
              copy: role {:?}, stop reason {:?}, boot count {} (the member's last {last_boot_count})",
             after.role, after.stop_reason, after.boot_count
         );

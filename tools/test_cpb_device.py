@@ -30,6 +30,7 @@ from cpb_device.device import (
     RESPONSE_NOT_EXPORTED,
     RESPONSE_OTHER_REQUEST,
     SAME_SESSION_KEY,
+    SECOND_ANNOUNCEMENT,
     SECOND_SIGNER,
     SENDER_ONLY,
     SIGNED_BY_SENDER,
@@ -40,6 +41,7 @@ from cpb_device.device import (
 from cpb_device.owner import CURRENT_KEY, FRESH_KEY, Owner
 from cpb_device.server import Server, serve, to_json
 from cpb_device.wire import CODE_NUMBER, NEXT_OWNER_KEY, Wire
+from cpb_format import rules
 from cpb_format.errors import FormatError
 
 SUITES = (0x0001, 0x0002, 0x0003, 0x0004, 0x0005, 0x0006)
@@ -53,6 +55,12 @@ LARGEST_TREE_TRIED = 11
 # Changes every bit of the first byte of a key reference: a key the group does not hold.
 FIRST_BYTE_FLIP = 0xFF
 SHA256_LENGTH = 32
+CIPHER_SUITE_LENGTH = 2
+# The cipher suite whose groups go through the steps between group states, and the names of its members.
+STATE_SUITE = 0x0001
+FIRST_NAME = b"first"
+SECOND_NAME = b"second"
+THIRD_NAME = b"third"
 
 
 class Network:
@@ -63,6 +71,24 @@ class Network:
         self.devices = devices
         self.to_owner: list[bytes] = []
         self.sent: list[tuple[bytes, bytes]] = []
+        # What each device was given, in order; the addresses whose messages wait, with what waits, and
+        # those of devices that are gone.
+        self.given: list[tuple[bytes, bytes, bytes]] = []
+        self.waiting: dict[bytes, list[tuple[bytes, bytes]]] = {}
+        self.gone: set[bytes] = set()
+
+    def release(self, address: bytes) -> None:
+        """Delivers what waited for the device at `address`, and whatever follows from it."""
+        for sender, data in self.waiting.pop(address):
+            self.give(sender, address, data)
+        self.run()
+
+    def give(self, sender: bytes, recipient: bytes, data: bytes) -> None:
+        if recipient in self.waiting:
+            self.waiting[recipient].append((sender, data))
+        elif recipient not in self.gone and sender not in self.gone:
+            self.given.append((sender, recipient, data))
+            self.devices[recipient].receive(sender, data)
 
     def recipients(self, sender: bytes, destination: dict[str, Any]) -> list[bytes]:
         if destination["kind"] == "all":
@@ -83,7 +109,7 @@ class Network:
                         if recipient == OWNER_ADDRESS:
                             self.to_owner.append(data)
                         elif recipient in self.devices:
-                            self.devices[recipient].receive(sender, data)
+                            self.give(sender, recipient, data)
         raise AssertionError("the exchange does not end")
 
 
@@ -329,7 +355,6 @@ class OwnerKeyMessagesTest(unittest.TestCase):
 
     def test_each_owner_key_update_fails_one_check(self) -> None:
         owner = Owner(1)
-        other_suite = {"cipher_suite": 6}
         cases = (
             ({"signed_changes": {"owner_signature": FLIP}}, "signature"),
             ({"signed_changes": {"next_owner_key_hash": FLIP}}, "signature"),
@@ -340,8 +365,6 @@ class OwnerKeyMessagesTest(unittest.TestCase):
         for arguments, failing in cases:
             checks = link_checks(owner.wire, owner.group, owner.key_update(**arguments))
             self.assertEqual([name for name, passed in checks.items() if not passed], [failing], arguments)
-        with self.assertRaises(FormatError):
-            owner.wire.read("OwnerKeyUpdate", owner.key_update(changes=other_suite))
         before = owner.group
         honest = owner.key_update(advance=True)
         self.assertTrue(all(link_checks(owner.wire, before, honest).values()))
@@ -349,6 +372,28 @@ class OwnerKeyMessagesTest(unittest.TestCase):
         later = owner.key_update(advance=True)
         self.assertFalse(link_checks(owner.wire, before, later)["group"])
         self.assertTrue(all(link_checks(owner.wire, owner.previous[0], later).values()))
+
+    def test_updates_of_another_suite_differ_only_in_the_suite(self) -> None:
+        """An update of a group of another cipher suite is right in that suite; one that reveals a
+        next owner key named for another suite has the hash its Group names and, where the lengths of
+        the owner keys are equal, a signature that verifies: only the suite tells it from an honest one."""
+        for suite, other, equal_lengths in ((1, 6, True), (2, 5, False), (3, 4, True)):
+            foreign = Owner(suite).key_update(foreign_suite=other)
+            in_that_suite = Wire(other)
+            value = in_that_suite.read("OwnerKeyUpdate", foreign)
+            revealed = value["new_owner_key"]["owner_key"]
+            self.assertTrue(in_that_suite.verifies("OwnerKeyUpdate", foreign, revealed, value["group"], by_owner=True))
+            owner = Owner(suite)
+            owner.key_update(advance=True, next_suite=other)
+            data = owner.key_update()
+            with self.assertRaises(FormatError):
+                owner.wire.read("OwnerKeyUpdate", data)
+            if not equal_lengths:
+                continue
+            named = other.to_bytes(CIPHER_SUITE_LENGTH, "big") + owner.next_key
+            self.assertIn(named, data)
+            self.assertEqual(owner.wire.ref(NEXT_OWNER_KEY, named), owner.group["next_owner_key_hash"])
+            self.assertTrue(owner.wire.verifies("OwnerKeyUpdate", data, owner.next_key, owner.group, by_owner=True))
 
     def test_each_group_closure_fails_one_check(self) -> None:
         owner = Owner(1)
@@ -390,6 +435,221 @@ class EvidenceTest(unittest.TestCase):
         real = device.evidence_of(device.public_key, [first, device.announcement(None, {})])
         checks = evidence_checks(device.wire, real)
         self.assertEqual([name for name, passed in checks.items() if not passed], ["boot_counts"])
+
+
+class JoinedGroup:
+    """A host and group members of the captured device that have joined it and hold pipes with one
+    another, with the group owner's tool that writes their group states."""
+
+    def __init__(self, names: tuple[bytes, ...]) -> None:
+        self.owner = Owner(STATE_SUITE)
+        self.host = Device(STATE_SUITE, HOST_ADDRESS, HOST_ADDRESS)
+        self.members = [Device(STATE_SUITE, name, name) for name in names]
+        self.devices = [self.host, *self.members]
+        self.network = Network({device.name: device for device in self.devices})
+        self.number = FIRST_STATE
+        self.host.bind_group(self.owner.group)
+        self.host.start_session()
+        self.give_state(self.host, self.owner.full_group_state(self.number, self.lines([self.host])))
+        for member in self.members:
+            member.accept_code(self.host.issue_code(), member.name)
+            self.network.run()
+        self.next_state()
+        for member in self.members:
+            member.start_session()
+            self.network.run()
+
+    @staticmethod
+    def lines(devices: list[Device]) -> list[tuple[bytes, bytes]]:
+        return [(device.public_key, device.name) for device in devices]
+
+    def give_state(self, host: Device, *messages: bytes) -> None:
+        """Gives `host` an owner request with `messages`, and lets the devices finish."""
+        request = self.owner.request(host.session_announcement(), host.public_key, list(messages))
+        host.receive(OWNER_ADDRESS, request)
+        self.network.run()
+
+    def next_state(self, named: list[Device] | None = None, host: Device | None = None) -> bytes:
+        """The next full group state, which names `named`, or every device, and gives it to `host`."""
+        devices, chosen = named or self.devices, host or self.host
+        self.number += NEXT_STATE_STEP
+        state = self.owner.full_group_state(self.number, self.lines(devices), host=devices.index(chosen))
+        self.give_state(chosen, state)
+        return state
+
+    def marked(self) -> int:
+        """Forgets the steps so far; gives how many messages were given so far."""
+        for device in self.devices:
+            device.take_events()
+        return len(self.network.given)
+
+    def messages(self, since: int, sender: Device, recipient: Device, type_name: str) -> list[bytes]:
+        """The messages of `type_name` that `sender` had delivered to `recipient` since `since`."""
+        return [
+            data
+            for source, target, data in self.network.given[since:]
+            if (source, target) == (sender.name, recipient.name) and self.owner.wire.read_any(data)[0] == type_name
+        ]
+
+    def announced(self, message: bytes) -> bytes:
+        return self.owner.wire.read("AnnouncementWithLine", message)["announcement"]
+
+
+class NewGroupStateTest(unittest.TestCase):
+    """How the captured devices go from one group state to the next (format.md, Sections 7.4, 7.5, 9.7,
+    9.11 and 9.13)."""
+
+    def holds_line(self, holder: Device, other: Device) -> bool:
+        return holder.peers[other.reference].line_of_state == holder.state_order
+
+    def test_members_learn_lines_whoever_takes_the_state_first(self) -> None:
+        for later in (FIRST_NAME, SECOND_NAME, None):
+            with self.subTest(later=later):
+                group = JoinedGroup((FIRST_NAME, SECOND_NAME))
+                first, second = group.members
+                announced = {device.name: device.session_announcement() for device in group.members}
+                mark = group.marked()
+                if later is not None:
+                    group.network.waiting[later] = []
+                group.next_state()
+                if later is not None:
+                    group.network.release(later)
+                for sender, receiver in ((first, second), (second, first)):
+                    again = group.messages(mark, sender, receiver, "AnnouncementWithLine")
+                    self.assertEqual([group.announced(message) for message in again], [announced[sender.name]])
+                    self.assertTrue(self.holds_line(sender, receiver))
+                    pipe = sender.pipes[(receiver.reference, "pair")]
+                    self.assertIn(pipe.line_packets_sent[sender.state_order], (1, NEXT_STATE_STEP))
+                    self.assertEqual(kinds(sender).count("session_announced_again"), 1)
+
+    def test_a_removed_member_gets_nothing_sealed(self) -> None:
+        group = JoinedGroup((FIRST_NAME, SECOND_NAME, THIRD_NAME))
+        first, second, removed = group.members
+        mark = group.marked()
+        group.next_state([group.host, first, second])
+        for sender in (group.host, first, second):
+            self.assertEqual(group.messages(mark, sender, removed, rules.PACKET_TYPE), [])
+        self.assertTrue(self.holds_line(first, second))
+        self.assertTrue(self.holds_line(second, first))
+
+    def test_a_new_host_brings_the_members_to_its_group_state(self) -> None:
+        group = JoinedGroup((FIRST_NAME, SECOND_NAME))
+        member, new_host = group.members
+        group.network.gone.add(HOST_ADDRESS)
+        mark = group.marked()
+        group.next_state(host=new_host)
+        self.assertEqual(len(group.messages(mark, new_host, member, "HostLine")), 1)
+        self.check_member_of(member, new_host)
+
+    def check_member_of(self, member: Device, host: Device) -> None:
+        """`member` holds the group state of `host`, its names and its certificate."""
+        self.assertEqual(member.state_order, host.state_order)
+        self.assertTrue(member.certificate_in_session)
+        self.assertEqual(member.certificate["host_number"], host.host.host_number)
+        self.assertEqual(member.own_name["name"], member.name)
+        self.assertIsNotNone(member.host_pipe())
+
+    def test_a_member_that_missed_it_is_brought_by_its_next_session(self) -> None:
+        group = JoinedGroup((FIRST_NAME, SECOND_NAME))
+        member, new_host = group.members
+        group.network.gone.update((HOST_ADDRESS, FIRST_NAME))
+        group.next_state(host=new_host)
+        group.network.gone.remove(FIRST_NAME)
+        mark = group.marked()
+        member.start_session()
+        group.network.run()
+        self.assertEqual(len(group.messages(mark, new_host, member, "HostLine")), 1)
+        addressed = group.messages(mark, new_host, member, "AddressedSessionAnnouncement")
+        self.assertEqual(addressed, [addressed[0]] * NEXT_STATE_STEP)
+        self.check_member_of(member, new_host)
+        # A device whose key the host revokes gets no HostLine.
+        group.network.gone.add(FIRST_NAME)
+        group.next_state(host=new_host)
+        new_host.certify_with({"revoked": {"devices": [member.reference]}})
+        group.network.gone.remove(FIRST_NAME)
+        mark = group.marked()
+        member.start_session()
+        group.network.run()
+        self.assertEqual(group.messages(mark, new_host, member, "HostLine"), [])
+
+    def test_owner_key_updates_bring_host_and_members_to_the_next_epoch(self) -> None:
+        for change_host in (False, True):
+            with self.subTest(change_host=change_host):
+                group = JoinedGroup((FIRST_NAME, SECOND_NAME))
+                member, other = group.members
+                host = other if change_host else group.host
+                before = group.owner.group
+                update = group.owner.key_update(advance=True)
+                devices = group.devices
+                state = group.owner.full_group_state(
+                    group.number + NEXT_STATE_STEP, group.lines(devices), host=devices.index(host)
+                )
+                after, group.owner.group = group.owner.group, before
+                sessions = host.boot_count
+                group.give_state(host, update, state)
+                group.owner.group = after
+                self.assertEqual((host.epoch, host.boot_count), (1, sessions + 1))
+                mark = group.marked()
+                member.start_session()
+                group.network.run()
+                brought = group.messages(mark, host, member, "HostLine")
+                self.assertEqual(len(brought), 1)
+                carried = member.wire.read("HostLine", brought[0])["owner_key_updates"]
+                self.assertEqual([link["group"] for link in carried], [before])
+                self.check_member_of(member, host)
+
+    def test_the_host_answers_no_state_request_when_a_test_says_so(self) -> None:
+        group = JoinedGroup((FIRST_NAME,))
+        (member,) = group.members
+        group.host.send_updates = False
+        group.next_state()
+        self.assertIn("state_request_taken", kinds(group.host))
+        self.assertLess(member.state_order, group.host.state_order)
+        group.host.send_updates = True
+        member.send_content(group.host.reference, "StateRequestPacketContent", {})
+        group.network.run()
+        self.check_member_of(member, group.host)
+
+    def test_the_host_takes_only_what_the_group_owner_signed(self) -> None:
+        group = JoinedGroup((FIRST_NAME,))
+        host, owner = group.host, group.owner
+        lines, number = group.lines(group.devices), group.number + NEXT_STATE_STEP
+        held = host.state_order
+        names = {"group_name": {"salt": FLIP}}
+        first_line = [{"display_name_hash": FLIP}, {}]
+        changed = (
+            {"full_changes": {"group_state": {"owner_signature": FLIP}}},
+            {"full_changes": {"display_names": names}},
+            {"full_changes": {"lines": first_line}},
+            {"state_changes": {"root": FLIP}},
+            {"state_changes": {"key_root": FLIP}},
+        )
+        for changes in changed:
+            with self.subTest(changes=changes):
+                group.give_state(host, owner.full_group_state(number, lines, **changes))
+                self.assertEqual(host.state_order, held)
+                self.assertIn("owner_message_refused", kinds(host))
+        for changes in ({"request_ref": FLIP}, {"recipient_session": FLIP}, {"owner_signature": FLIP}, {}):
+            with self.subTest(changes=changes):
+                group.marked()
+                announcement = host.session_announcement()
+                request = owner.request(
+                    announcement, host.public_key, [], authorized=True, authorization_changes=changes
+                )
+                host.receive(OWNER_ADDRESS, request)
+                self.assertEqual("owner_message_refused" in kinds(host), bool(changes))
+                self.assertIn("host_response_sent", kinds(host))
+        group.give_state(host, owner.full_group_state(number, lines))
+        self.assertGreater(host.state_order, held)
+
+    def test_a_second_addressed_announcement_gives_other_keys(self) -> None:
+        group = JoinedGroup((FIRST_NAME, SECOND_NAME))
+        sender, receiver = group.members
+        sender.announcement(receiver.reference, {})
+        for variant, step in ((SECOND_ANNOUNCEMENT, "packet_not_opened"), ("", "content")):
+            packet = sender.send_content(receiver.reference, "SetupPacketContent", {}, variant=variant)
+            receiver.receive(sender.name, packet)
+            self.assertEqual(kinds(receiver)[-1], step)
 
 
 def evidence_checks(wire: Wire, data: bytes) -> dict[str, bool]:

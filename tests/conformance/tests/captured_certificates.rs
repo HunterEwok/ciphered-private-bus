@@ -663,8 +663,10 @@ fn a_new_group_state_waits_for_its_certificate() -> Result<(), Failure> {
         captured.set(&mut world, &host, "send_certificates", Value::Bool(false))?;
         captured.set(&mut world, &host, "send_updates", Value::Bool(false))?;
         rename_group(&mut world, TEST, &group, NEW_GROUP_NAME)?;
-        let taken = give_host_line(&mut world, TEST, &captured, &host, &member)?;
+        // The other takes the new group state first, so that it takes the line the member announces in
+        // it (format 7.5) and may send to it.
         give_host_line(&mut world, TEST, &captured, &host, &other)?;
+        let taken = give_host_line(&mut world, TEST, &captured, &host, &member)?;
         let (result, _) = captured.quietly(
             &mut world,
             &host,
@@ -845,6 +847,9 @@ fn a_new_group_state_lifts_the_marks_without_their_events() -> Result<(), Failur
         if record(&world, claim, &observed, held)? == Outcome::Failed {
             failed.push(format!("{suite:?} new group state: {observed}"));
         }
+        // A certificate names devices by their lines: the member learns whose line it marks from the
+        // announcement of the other in the new group state (format 7.5).
+        give_host_line(&mut world, TEST, &captured, &host, &other)?;
         let changes = json::object([("suspended", other_set())]);
         let (result, _) = captured.quietly(
             &mut world,

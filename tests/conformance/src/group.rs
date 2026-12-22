@@ -18,6 +18,9 @@ use crate::{Claim, Failure, Strength, check};
 pub const SETTLE_STEPS: usize = 10_000;
 /// How long a bootstrapping code of the setup stays open, in seconds.
 pub const CODE_VALID_SECONDS: u32 = 600;
+/// The greatest session lifetime of the first group state, in seconds: above every lifetime a test
+/// sets a device to and every time a test lets pass within one session.
+pub const GROUP_SESSION_LIFETIME_SECONDS: u32 = 86_400;
 /// The display name the tool gives the host.
 pub const HOST_NAME: &[u8] = b"host";
 /// The display name of the group.
@@ -171,6 +174,19 @@ pub fn settle_network(world: &mut World, test: &str) -> Result<(), Failure> {
     )
 }
 
+/// Gives the draft of a new group what the tool has no default for (api.md 8): the name of the group
+/// and the greatest session lifetime.
+///
+/// # Errors
+///
+/// A step did not give what the text says.
+pub fn set_first_draft(world: &mut World, test: &str, tool: usize) -> Result<(), Failure> {
+    let call = world.draft_set_group_name(tool, GROUP_NAME)?;
+    step_ok(world, test, "api.md 8", call)?;
+    let call = world.draft_set_session_lifetime(tool, GROUP_SESSION_LIFETIME_SECONDS)?;
+    step_ok(world, test, "api.md 8", call)
+}
+
 /// The first host up to the full group state: the tool exists and has created the group, the
 /// device took the cipher suite and the Group with `cpb_core_bind_group` and announced a session;
 /// the tool's owner request is in flight, not delivered. The host is then a first host without a
@@ -199,8 +215,7 @@ pub fn bound_first_host_with(world: &mut World, test: &str, config: DeviceConfig
     let reference = world.key_reference_of(host)?;
     let call = world.create_group(tool, &key, HOST_NAME)?;
     step_ok(world, test, "api.md 8, format 11.1", call)?;
-    let call = world.draft_set_group_name(tool, GROUP_NAME)?;
-    step_ok(world, test, "api.md 8", call)?;
+    set_first_draft(world, test, tool)?;
     let call = world.approve_draft(tool)?;
     step_ok(world, test, "api.md 8", call)?;
     let binding: GroupBinding = world.group_of_tool(tool)?;

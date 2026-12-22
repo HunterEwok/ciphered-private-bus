@@ -58,15 +58,24 @@ fn startup_row(state: DeviceState) -> (&'static str, Option<cpb_message_kind>) {
     }
 }
 
-/// The records a state keeps across a restart, that the test can name without reading them.
-fn kept_records(state: DeviceState) -> &'static [cpb_record_kind] {
+/// The records a state keeps across a restart, that the test can name without reading them: of each
+/// entry at least one. A bootstrapped device keeps the group state of its bootstrap packet (format
+/// C.1), under the record of the last group state it accepted or of the one it was shown (api.md
+/// A.4); the device the group owner removed keeps that it was removed.
+fn kept_records(state: DeviceState) -> &'static [&'static [cpb_record_kind]] {
     match state {
-        NewDevice => &[cpb_record_kind::CPB_RECORD_DEVICE_KEY],
-        FirstHostWithoutGroupState => &[cpb_record_kind::CPB_RECORD_DEVICE_KEY, cpb_record_kind::CPB_RECORD_GROUP],
-        HostWithoutCertificate => &[cpb_record_kind::CPB_RECORD_FULL_GROUP_STATE],
-        Host => &[cpb_record_kind::CPB_RECORD_FULL_GROUP_STATE, cpb_record_kind::CPB_RECORD_GROUP_STATE_CERTIFICATE],
-        HostAfterClosure => &[cpb_record_kind::CPB_RECORD_GROUP_CLOSURE],
-        Bootstrapped | MemberWithoutCertificate | Member | Stopped => &[cpb_record_kind::CPB_RECORD_GROUP_STATE],
+        NewDevice => &[&[cpb_record_kind::CPB_RECORD_DEVICE_KEY]],
+        FirstHostWithoutGroupState => {
+            &[&[cpb_record_kind::CPB_RECORD_DEVICE_KEY], &[cpb_record_kind::CPB_RECORD_GROUP]]
+        }
+        HostWithoutCertificate => &[&[cpb_record_kind::CPB_RECORD_FULL_GROUP_STATE]],
+        Host => {
+            &[&[cpb_record_kind::CPB_RECORD_FULL_GROUP_STATE], &[cpb_record_kind::CPB_RECORD_GROUP_STATE_CERTIFICATE]]
+        }
+        HostAfterClosure => &[&[cpb_record_kind::CPB_RECORD_GROUP_CLOSURE]],
+        Bootstrapped => &[&[cpb_record_kind::CPB_RECORD_GROUP_STATE, cpb_record_kind::CPB_RECORD_SHOWN_GROUP_STATE]],
+        MemberWithoutCertificate | Member => &[&[cpb_record_kind::CPB_RECORD_GROUP_STATE]],
+        Stopped => &[&[cpb_record_kind::CPB_RECORD_REMOVED]],
     }
 }
 
@@ -108,8 +117,11 @@ fn startup_in_state(
     world.answer_held_stores(device)?;
     let after = state_of(&mut world, device)?;
     let sent = sent_kinds(&world, device, mark);
-    let kept: Vec<cpb_record_kind> =
-        kept_records(state).iter().copied().filter(|kind| !holds_record(&world, device, *kind)).collect();
+    let missing: Vec<&[cpb_record_kind]> = kept_records(state)
+        .iter()
+        .copied()
+        .filter(|kinds| !kinds.iter().any(|kind| holds_record(&world, device, *kind)))
+        .collect();
     let same_key = state == Stopped || world.device_key(device)? == key;
     let announced = match announcement {
         None => sent.is_empty(),
@@ -118,9 +130,9 @@ fn startup_in_state(
     let raised = state == Stopped || after.boot_count == before.boot_count.saturating_add(1);
     let role_kept = after.role == before.role && after.stop_reason == before.stop_reason;
     let not_ready = row != "T-079" || !after.ready;
-    let held = kept.is_empty() && same_key && announced && raised && role_kept && not_ready;
+    let held = missing.is_empty() && same_key && announced && raised && role_kept && not_ready;
     let expected = format!(
-        "after a restart in the state {} the device keeps its device key and records {:?}, its role, and {}; it \
+        "after a restart in the state {} the device keeps its device key and one record of each of {:?}, its role, and {}; it \
          announces {}{}",
         state.name(),
         kept_records(state),
@@ -129,7 +141,7 @@ fn startup_in_state(
         if row == "T-079" { ", and holds no group state certificate in it yet" } else { "" }
     );
     let observed = format!(
-        "records missing {kept:?}; same key {same_key}; boot count {} then {}; role {:?} then {:?}; ready {}; sent \
+        "records missing {missing:?}; same key {same_key}; boot count {} then {}; role {:?} then {:?}; ready {}; sent \
          {sent:?}",
         before.boot_count, after.boot_count, before.role, after.role, after.ready
     );

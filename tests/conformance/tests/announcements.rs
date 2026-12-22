@@ -18,10 +18,10 @@ use cpb_conformance::group::{
     Group, begin_member_sessions, event_kinds, group_with_members, hosted_group, settle_network, state_of, step_ok,
 };
 use cpb_conformance::observe::{
-    AnnouncedSession, announced_session, require_suites, required, sent_by_device, sent_kinds, suite_lengths,
-    supported_suites,
+    AnnouncedSession, announced_session, held_announcements, require_suites, required, sent_by_device, sent_kinds,
+    suite_lengths, supported_suites,
 };
-use cpb_conformance::states::{DeviceState, Subject, discard_claim, discards, reach};
+use cpb_conformance::states::{DeviceState, Subject, discard_claim, discards, reach, sends_back};
 use cpb_conformance::{Failure, check, fail_if_any, record};
 use cpb_simulator::interface::EventDetail;
 use cpb_simulator::results::Outcome;
@@ -240,7 +240,6 @@ fn answers_host_in_state(test: &str, suite: cpb_cipher_suite, state: DeviceState
     let call = world.start_session(host)?;
     step_ok(&world, test, "api.md 3.1", call)?;
     settle_network(&mut world, test)?;
-    let newer = sent_by_device(&world, host, SESSION_ANNOUNCEMENT).pop().ok_or("the host announced no session")?;
     let sent = sent_kinds(&world, device, mark);
     check(
         &world,
@@ -256,25 +255,21 @@ fn answers_host_in_state(test: &str, suite: cpb_cipher_suite, state: DeviceState
         &format!("sent {sent:?}"),
         sent.contains(&answer),
     )?;
-    let mark = world.mark();
-    let _ = world.inject(Participant::Device(device), &older.from_address, older.bytes)?;
-    let sent_back =
-        world.sent_since(Participant::Device(device), mark).iter().any(|envelope| envelope.bytes == newer.bytes);
-    check(
-        &world,
-        required(
-            test,
-            &[row],
-            "format C.3, 7.3",
-            &format!(
-                "in the state {} the device given the host's announcement of a lower boot count sends back the \
-                 announcement it holds",
-                state.name()
-            ),
-        ),
-        &format!("sent back the newer one: {sent_back}; sent {:?}", sent_kinds(&world, device, mark)),
-        sent_back,
-    )
+    let lengths = suite_lengths(suite).ok_or("the library gives no lengths of the suite")?;
+    let held = held_announcements(&mut world, host, device, &lengths);
+    let expected = format!(
+        "in the state {} the device given the host's announcement of a lower boot count sends back the announcement \
+         of the host's session it holds, whichever kind it is, in one message, and changes nothing",
+        state.name()
+    );
+    let claim = required(test, std::slice::from_ref(&row), "format C.3, 7.3", &expected);
+    if !sends_back(&mut world, claim, device, &older, &held)? {
+        return Err(Failure::from(format!(
+            "{test}: {row} {} did not send back the announcement it holds, or did more",
+            state.name()
+        )));
+    }
+    Ok(())
 }
 
 /// A bootstrapped device and a group member take the new session of their host and answer it, send

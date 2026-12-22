@@ -178,8 +178,6 @@ pub fn suite_lengths(suite: cpb_cipher_suite) -> Option<cpb_sys::cpb_suite_lengt
 
 /// The bytes of a message header (format 3.1).
 const MESSAGE_HEADER_LENGTH: usize = 7;
-/// Where the message kind is in a message header.
-const KIND_OFFSET: usize = 2;
 /// Where `length` is in a message header.
 const LENGTH_OFFSET: usize = 3;
 /// The bytes of `epoch` in a session announcement (format 7.1).
@@ -198,22 +196,64 @@ pub struct AnnouncedSession {
     pub boot_count: u32,
 }
 
+/// The kinds of the two session announcements (format 7.1, 7.2).
+const ANNOUNCEMENT_KINDS: [cpb_message_kind; 2] =
+    [cpb_message_kind::CPB_MESSAGE_SESSION_ANNOUNCEMENT, cpb_message_kind::CPB_MESSAGE_ADDRESSED_SESSION_ANNOUNCEMENT];
+
+/// The announcement of one of `kinds` inside `bytes`: the message itself, or the one an announcement
+/// with line ends with (format 7.5); none for other messages.
+fn announcement_of<'a>(bytes: &'a [u8], kinds: &[cpb_message_kind]) -> Option<&'a [u8]> {
+    let is_wanted = |message: &[u8]| message_kind(message).is_some_and(|kind| kinds.contains(&kind));
+    if is_wanted(bytes) {
+        return Some(bytes);
+    }
+    if message_kind(bytes) != Some(cpb_message_kind::CPB_MESSAGE_ANNOUNCEMENT_WITH_LINE) {
+        return None;
+    }
+    (MESSAGE_HEADER_LENGTH..bytes.len()).find_map(|start| {
+        let inner = bytes.get(start..)?;
+        let length = u32::from_be_bytes(inner.get(LENGTH_OFFSET..MESSAGE_HEADER_LENGTH)?.try_into().ok()?);
+        let whole = usize::try_from(length).ok()?.checked_add(MESSAGE_HEADER_LENGTH)?;
+        (is_wanted(inner) && whole == inner.len()).then_some(inner)
+    })
+}
+
 /// The session announcement inside `bytes`: the message itself, or the one an announcement with
 /// line ends with (format 7.5); none for other messages.
 #[must_use]
 pub fn session_announcement(bytes: &[u8]) -> Option<&[u8]> {
-    let alone = u8::try_from(cpb_message_kind::CPB_MESSAGE_SESSION_ANNOUNCEMENT.0).ok()?;
-    let with_line = u8::try_from(cpb_message_kind::CPB_MESSAGE_ANNOUNCEMENT_WITH_LINE.0).ok()?;
-    match bytes.get(KIND_OFFSET).copied() {
-        Some(kind) if kind == alone => Some(bytes),
-        Some(kind) if kind == with_line => (MESSAGE_HEADER_LENGTH..bytes.len()).find_map(|start| {
-            let inner = bytes.get(start..)?;
-            let length = u32::from_be_bytes(inner.get(LENGTH_OFFSET..MESSAGE_HEADER_LENGTH)?.try_into().ok()?);
-            let whole = usize::try_from(length).ok()?.checked_add(MESSAGE_HEADER_LENGTH)?;
-            (inner.get(KIND_OFFSET) == Some(&alone) && whole == inner.len()).then_some(inner)
-        }),
-        _ => None,
+    announcement_of(bytes, &[cpb_message_kind::CPB_MESSAGE_SESSION_ANNOUNCEMENT])
+}
+
+/// Every announcement of its latest session that device `holder` may hold of device `sender`: its
+/// session announcement and its addressed ones to `holder`, each as it is without the line around it
+/// (format 7.1, 7.2, 7.5). Both kinds begin with the same epoch, device, session public key and
+/// boot count, which tell one session from another.
+#[must_use]
+pub fn held_announcements(
+    world: &mut World,
+    sender: usize,
+    holder: usize,
+    lengths: &cpb_sys::cpb_suite_lengths,
+) -> Vec<Vec<u8>> {
+    let sent: Vec<Envelope> =
+        world.seen.iter().filter(|envelope| envelope.from == Participant::Device(sender)).cloned().collect();
+    let Some(session) = sent.iter().rev().find_map(|envelope| {
+        let announcement = session_announcement(&envelope.bytes)?;
+        let signature = usize::try_from(lengths.device_signature).ok()?;
+        announcement.get(MESSAGE_HEADER_LENGTH..announcement.len().checked_sub(signature)?).map(<[u8]>::to_vec)
+    }) else {
+        return Vec::new();
+    };
+    let mut held = Vec::new();
+    for envelope in sent {
+        let Some(announcement) = announcement_of(&envelope.bytes, &ANNOUNCEMENT_KINDS) else { continue };
+        let of_session = announcement.get(MESSAGE_HEADER_LENGTH..).is_some_and(|body| body.starts_with(&session));
+        if of_session && world.recipients(&envelope).contains(&Participant::Device(holder)) {
+            held.push(announcement.to_vec());
+        }
     }
+    held
 }
 
 /// The session a message announces, alone or with a line around it, read with the lengths of its

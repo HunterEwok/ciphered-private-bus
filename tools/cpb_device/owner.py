@@ -56,6 +56,9 @@ class Owner:
             "epoch": 0,
             "next_owner_key_hash": self.wire.ref(NEXT_OWNER_KEY, next_owner),
         }
+        # The cipher suite its next owner key names (Section 6.5): the one of the group, unless an
+        # update was made to name another.
+        self.next_suite = suite_number
         self.requests: dict[bytes, Any] = {}
         # The Group of the epoch before the current one, and its next owner key, once an update moved it.
         self.previous: tuple[dict[str, Any], bytes] | None = None
@@ -82,8 +85,16 @@ class Owner:
             return self.new_key()
         return self.next_key
 
-    def next_owner_key(self, owner_key: bytes) -> dict[str, Any]:
-        return {"cipher_suite": self.wire.suite_number, "owner_key": owner_key}
+    def next_owner_key(self, owner_key: bytes, suite_number: int | None = None) -> dict[str, Any]:
+        return {"cipher_suite": suite_number or self.wire.suite_number, "owner_key": owner_key}
+
+    def key_named_for(self, suite_number: int) -> bytes:
+        """A new owner key that can stand in a NextOwnerKey of `suite_number`, whose suite sets the
+        length of the key: a key of the group where the lengths are equal, a key of that suite
+        otherwise."""
+        key = self.new_key()
+        other = Owner(suite_number, b"key of another suite")
+        return key if len(key) == len(other.public_key) else other.public_key
 
     def resigned(self, type_name: str, data: bytes, signed_changes: dict[str, Any] | None) -> bytes:
         """`data` with `signed_changes` made after its signature."""
@@ -98,24 +109,35 @@ class Owner:
         changes: dict[str, Any] | None = None,
         signed_changes: dict[str, Any] | None = None,
         advance: bool = False,
+        next_suite: int | None = None,
+        foreign_suite: int | None = None,
     ) -> bytes:
         """An owner key update of the Group it holds (Section 6.5) that reveals the key `revealed`
         names, signed with that key over the Group the update names, with `changes` made before the
         signature and `signed_changes` after it. With `advance` the store then holds the Group of the
-        next epoch, as a device that takes the update does."""
+        next epoch, as a device that takes the update does. With `next_suite` the hash of the key after
+        the revealed one covers that cipher suite in place of the suite of the group, so the next
+        update reveals a NextOwnerKey of that suite. With `foreign_suite` it is the update of a group
+        of that cipher suite in the same epoch, right in every field."""
+        if foreign_suite is not None:
+            foreign = Owner(foreign_suite, b"group of another suite")
+            foreign.group["epoch"] = self.group["epoch"]
+            return foreign.key_update()
         new_owner_key = self.owner_key(revealed)
-        after = self.new_key()
-        next_after = self.wire.write("NextOwnerKey", self.next_owner_key(after))
+        suite_after = next_suite or self.wire.suite_number
+        after = self.new_key() if next_suite is None else self.key_named_for(next_suite)
+        next_after = self.wire.write("NextOwnerKey", self.next_owner_key(after, suite_after))
         update = {
             "header": {},
             "cipher_suite": self.wire.suite_number,
             "group": self.group,
-            "new_owner_key": self.next_owner_key(new_owner_key),
+            "new_owner_key": self.next_owner_key(new_owner_key, self.next_suite if revealed == NEXT_KEY else None),
             "next_owner_key_hash": self.wire.ref(NEXT_OWNER_KEY, next_after),
             "owner_signature": b"",
         }
         update = merge(update, changes or {})
-        private_key = self.private_keys[new_owner_key]
+        # A key of another cipher suite signs nothing in this one: its owner key stands in for it.
+        private_key = self.private_keys.get(new_owner_key, self.private_key)
         signed = self.wire.signed("OwnerKeyUpdate", update, private_key, update["group"], by_owner=True)
         if advance:
             self.previous = (self.group, self.next_key)
@@ -125,6 +147,7 @@ class Owner:
                 "next_owner_key_hash": update["next_owner_key_hash"],
             }
             self.public_key, self.private_key, self.next_key = new_owner_key, private_key, after
+            self.next_suite = suite_after
         return self.resigned("OwnerKeyUpdate", signed, signed_changes)
 
     def closure(
@@ -164,15 +187,16 @@ class Owner:
         number: int,
         members: list[tuple[bytes, bytes]],
         *,
+        host: int = 0,
         state_changes: dict[str, Any] | None = None,
         full_changes: dict[str, Any] | None = None,
     ) -> bytes:
-        """The first key is the host's; every other line may send to every line but its own."""
+        """The line `host` is the host's; every other line may send to every line but its own."""
         names = [self.salted(name) for _, name in members]
         lines = []
         for index, (key, _) in enumerate(members):
             others = [other for other in range(len(members)) if other != index]
-            permissions = rules.line_set_of(others if index else [], len(members))
+            permissions = rules.line_set_of([] if index == host else others, len(members))
             lines.append(
                 {
                     "member_key": key,
@@ -188,7 +212,7 @@ class Owner:
             "cipher_suite": self.wire.suite_number,
             "group": self.group,
             "group_state_number": number,
-            "host": 0,
+            "host": host,
             "max_session_lifetime": SESSION_LIFETIME,
             "group_name_hash": self.wire.ref(GROUP_NAME, self.wire.write("SaltedName", group_name)),
             "line_count": len(lines),

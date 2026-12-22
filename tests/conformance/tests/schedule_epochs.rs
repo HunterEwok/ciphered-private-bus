@@ -624,12 +624,11 @@ fn a_closure_made_public_early_ends_the_group_after_the_later_group_state() -> R
         if !discards(&mut world, claim, host, OWNER_ADDRESS, update)? {
             failed.push(format!("{suite:?}: the host after the closure took an owner key update"));
         }
-        let expected = "the host after the group closure, also after a restart, answers an owner request with an \
-                        owner key update and a group state of a later epoch with exactly one HostResponse and takes \
-                        neither: no event of a new epoch or group state, its epoch and group state stay";
-        let claim =
-            discard_claim(TEST, &[], "models/bus/bus_impossible.pyv.part, run 36; format 6.6, 11.4, C.3", expected);
-        if !answers_and_takes_nothing(&mut world, claim, host, OWNER_ADDRESS, request)? {
+        let expected = "the host after the group closure, also after a restart, discards an owner request with an \
+                        owner key update and a group state of a later epoch: CPB_STATUS_DISCARDED, no HostResponse, \
+                        nothing stored or reported";
+        let claim = discard_claim(TEST, &[], "models/bus/bus_impossible.pyv.part, run 36; format 6.6", expected);
+        if !discards(&mut world, claim, host, OWNER_ADDRESS, request)? {
             failed.push(format!("{suite:?}: the host after the closure took a group state of a later epoch"));
         }
     }
@@ -657,6 +656,9 @@ fn a_closure_of_an_epoch_reaches_only_the_devices_still_in_it() -> Result<(), Fa
         bootstrap_with_host_code(&mut world, TEST, &group, device, b"member")?;
         admit_held_devices(&mut world, TEST, &mut group)?;
         let member = member_at(&group, 0)?;
+        let call = world.start_session(member.device)?;
+        step_ok(&world, TEST, "api.md 3.1", call)?;
+        settle_network(&mut world, TEST)?;
         let host = group.host.device;
         let number = state_of(&mut world, host)?.group_state_number.saturating_add(LATER_GROUP_STATE);
         let earlier = full_group_state(&mut world, &captured, &owner, members_value(&[&group.host, &member]), number)?;
@@ -748,7 +750,8 @@ fn takes_nothing_of_a_later_epoch(
     failed: &mut Vec<String>,
 ) -> Result<(), Failure> {
     let host = group.host.device;
-    let announcement = sent_by_device(world, member.device, cpb_message_kind::CPB_MESSAGE_SESSION_ANNOUNCEMENT)
+    // A group member announces its session with its line (format 7.5).
+    let announcement = sent_by_device(world, member.device, cpb_message_kind::CPB_MESSAGE_ANNOUNCEMENT_WITH_LINE)
         .pop()
         .ok_or("the group member announced no session")?;
     world.lose_power(member.device)?;

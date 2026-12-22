@@ -850,7 +850,13 @@ fn a_member_takes_a_new_host_and_epoch_from_a_host_line_anyone_brings() -> Resul
         step_ok(&world, TEST, "api.md 8, format 6.5", call)?;
         settle_network(&mut world, TEST)?;
         world.isolated.retain(|isolated| *isolated != participant);
-        let former_host = state_of(&mut world, group.host.device)?;
+        // The former host stays in the epoch before until its next session, so the state the group
+        // owner approved is read from the new host, which took it from the tool.
+        let hosted = captured.command(&mut world, &new_host, "state", [])?;
+        let number = |field| hosted.get(field).and_then(Value::as_number);
+        let (Some(hosted_epoch), Some(hosted_number)) = (number("epoch"), number("group_state_number")) else {
+            return Err(Failure::from("the new host shows no group state"));
+        };
         let request = [
             ("peer", json::hex(&member.reference)),
             ("changes", json::object([])),
@@ -866,25 +872,24 @@ fn a_member_takes_a_new_host_and_epoch_from_a_host_line_anyone_brings() -> Resul
             section: "format 6.5, 7.4, 11",
             expected: "a group member of the earlier epoch takes a bare HostLine from anyone that carries the owner \
                        key update and the group state naming the new host: CPB_EVENT_EPOCH_CHANGED naming the next \
-                       epoch and CPB_EVENT_GROUP_STATE_ACCEPTED; it holds the epoch and group state number the \
-                       former host, now a member, holds, and stays a group member",
+                       epoch and CPB_EVENT_GROUP_STATE_ACCEPTED; it holds the group state of that epoch the group \
+                       owner approved, which the new host took from the tool, and stays a group member",
             strength: Strength::Required,
         };
         let observed = format!(
-            "epoch {} then {}, group state {} then {} (former host: epoch {}, group state {}); role {:?}; events: {}",
+            "epoch {} then {}, group state {} then {} (new host: epoch {hosted_epoch}, group state {hosted_number}); role {:?}; events: {}",
             before.epoch,
             after.epoch,
             before.group_state_number,
             after.group_state_number,
-            former_host.epoch,
-            former_host.group_state_number,
             after.role,
             event_kinds(&world, participant, mark)
         );
         let held = epochs_changed_to(&world, participant, mark) == [before.epoch.saturating_add(1)]
             && reported(&world, participant, mark, cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED)
-            && after.epoch == former_host.epoch
-            && after.group_state_number == former_host.group_state_number
+            && after.epoch == before.epoch.saturating_add(1)
+            && i128::from(after.epoch) == hosted_epoch
+            && i128::from(after.group_state_number) == hosted_number
             && after.role == cpb_role::CPB_ROLE_MEMBER;
         if record(&world, claim, &observed, held)? == Outcome::Failed {
             failed.push(format!("{suite:?}: {observed}"));

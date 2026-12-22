@@ -12,17 +12,18 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
-use cpb_conformance::group::{GROUP_NAME, HOST_NAME, hosted_group, new_device};
-use cpb_conformance::observe::{require_suites, supported_suites};
+use cpb_conformance::core_commands::short_code_of;
+use cpb_conformance::group::{CODE_VALID_SECONDS, hosted_group, new_device};
+use cpb_conformance::observe::{require_suites, suite_lengths, supported_suites};
 use cpb_conformance::{Claim, Failure, Strength, build_features, check, library_version, status_class, status_text};
 use cpb_simulator::device::Call;
 use cpb_simulator::storage::RecordName;
 use cpb_simulator::world::Happening;
-use cpb_simulator::{DeviceConfig, Participant, Start, World};
+use cpb_simulator::{DeviceConfig, GroupBinding, Participant, Start, World};
 use cpb_sys::{
     CPB_API_VERSION, CPB_API_VERSION_MAJOR, CPB_API_VERSION_MAJOR_SHIFT, CPB_API_VERSION_MINOR,
     CPB_API_VERSION_MINOR_SHIFT, cpb_build_feature, cpb_cipher_suite, cpb_diagnostics_mode, cpb_error_class,
-    cpb_record_kind, cpb_status,
+    cpb_key_location, cpb_record_kind, cpb_status,
 };
 
 /// The seed of every run in this file.
@@ -32,6 +33,12 @@ const UNASSIGNED_DIAGNOSTICS_MODE: cpb_diagnostics_mode =
     cpb_diagnostics_mode(cpb_diagnostics_mode::CPB_DIAGNOSTICS_DEBUG.0 + 1);
 /// A buffer with no room at all.
 const NO_ROOM: usize = 0;
+/// The key reference of no device.
+const NO_DEVICE: [u8; 32] = [0; 32];
+/// Bytes that are no bootstrapping code.
+const NOT_A_CODE: [u8; 1] = [0];
+/// A code number the host gave no code.
+const NO_CODE_ID: u32 = 0;
 /// The platform code of a store confirmation that reports no failure.
 const NO_PLATFORM_CODE: i32 = 0;
 
@@ -71,7 +78,7 @@ fn the_library_states_the_version_of_its_interface() -> Result<(), Failure> {
 }
 
 /// The build states which parts of the interface it has (api.md 2.7): the tool, hosting a group and
-/// device keys held in the library. A function of each part returns `CPB_STATUS_NOT_BUILT` exactly
+/// device keys held in the library. Every function of a part returns `CPB_STATUS_NOT_BUILT` exactly
 /// when the build leaves the part out: starting a tool, binding a device to a group as its first
 /// host, and making a device key in the library.
 #[test]
@@ -83,48 +90,70 @@ fn a_function_of_a_part_the_build_left_out_says_so() -> Result<(), Failure> {
     let suite = suites.first().copied().unwrap_or(cpb_cipher_suite::CPB_CIPHER_SUITE_P256_CHACHA20POLY1305_SHA256);
     let features = build_features();
     let mut world = World::new(SEED);
-    let device = world.add_device("device", DeviceConfig::new(suite));
+    let key_built = has(features, cpb_build_feature::CPB_BUILD_FEATURE_KEY_IN_LIBRARY);
+    let mut config = DeviceConfig::new(suite);
+    if !key_built {
+        // In such a build every key is held outside the library (api.md 2.7).
+        config.device_key_location = cpb_key_location::CPB_KEY_EXTERNAL;
+    }
+    let device = world.add_device("device", config);
     let generated = world.prepare_device(device, Start { generate_key: Some(suite), ..Start::default() })?;
     let tool_built = has(features, cpb_build_feature::CPB_BUILD_FEATURE_TOOL);
     let host_built = has(features, cpb_build_feature::CPB_BUILD_FEATURE_HOST);
-    let key_built = has(features, cpb_build_feature::CPB_BUILD_FEATURE_KEY_IN_LIBRARY);
     let tool = world.add_tool("tool", suite);
     let started = world.start_tool(tool)?;
-    let bound = if started.is_ok() && key_built {
-        let host = new_device(&mut world, TEST, "host", suite)?;
-        let host_key = world.device_key(host)?;
-        world.create_group(tool, &host_key, HOST_NAME)?;
-        world.draft_set_group_name(tool, GROUP_NAME)?;
-        world.approve_draft(tool)?;
-        let binding = world.group_of_tool(tool)?;
-        Some(world.bind_group(host, &binding)?)
-    } else {
-        None
-    };
+    let hosting = host_calls(&mut world, device, suite)?;
     let claim = Claim {
         test: TEST,
         requirements: &[],
         section: "api.md 2.7",
         expected: "a function of a part of the interface returns CPB_STATUS_NOT_BUILT exactly when cpb_build_features \
-                   leaves that part out: cpb_tool_init for the tool, cpb_core_bind_group for hosting, \
-                   cpb_core_generate_device_key for keys held in the library",
+                   leaves that part out: cpb_tool_init for the tool, every function of a host for hosting, whether or \
+                   not the build has the tool, and cpb_core_generate_device_key for keys held in the library",
         strength: Strength::Required,
     };
     let observed = format!(
-        "cpb_build_features {features:#x}; starting the tool {:?}; binding the first host {}; making a device key \
+        "cpb_build_features {features:#x}; starting the tool {:?}; the functions of a host {}; making a device key \
          {:?}",
         started.status,
-        bound.map_or_else(
-            || "not tried: no tool or no key in the library".to_owned(),
-            |call| format!("{:?}", call.status)
-        ),
+        described(&hosting),
         generated.status
     );
     let held = as_built(tool_built, started)
-        && bound.is_none_or(|call| as_built(host_built, call))
+        && hosting.iter().all(|call| as_built(host_built, *call))
         && as_built(key_built, generated);
     check(&world, claim, &observed, held)?;
     left_out_on_a_wiped_core_too(&mut world, TEST, device, (host_built, key_built))
+}
+
+/// Calls every function of the host part (api.md 2.7) on `device`, whatever it is: in a build with
+/// the part each may refuse for another reason, in one without it only for the part.
+fn host_calls(world: &mut World, device: usize, suite: cpb_cipher_suite) -> Result<Vec<Call>, Failure> {
+    let lengths = suite_lengths(suite).ok_or("the library gives no lengths of the suite")?;
+    let digits = short_code_of(usize::try_from(lengths.short_code_digits).map_err(|error| error.to_string())?);
+    let zeros = |length: u32| usize::try_from(length).map(|length| vec![0; length]);
+    let no_group = GroupBinding {
+        cipher_suite: suite,
+        owner_key: zeros(lengths.owner_public_key).map_err(|error| error.to_string())?,
+        next_owner_key_hash: zeros(lengths.hash).map_err(|error| error.to_string())?,
+        epoch: 0,
+    };
+    Ok(vec![
+        world.suspend_member(device, &NO_DEVICE)?,
+        world.cancel_suspension(device, &NO_DEVICE)?,
+        world.certify_group_state(device)?,
+        world.issue_bootstrapping_code(device, CODE_VALID_SECONDS, None)?.0,
+        world.accept_bootstrapping_code(device, CODE_VALID_SECONDS, &NOT_A_CODE)?.0,
+        world.revoke_bootstrapping_code(device, NO_CODE_ID)?,
+        world.enter_short_code(device, CODE_VALID_SECONDS, &digits)?.0,
+        world.bind_group(device, &no_group)?,
+    ])
+}
+
+/// The functions called and their statuses, for a result line.
+fn described(calls: &[Call]) -> String {
+    let each: Vec<String> = calls.iter().map(|call| format!("{} {:?}", call.function, call.status)).collect();
+    each.join(", ")
 }
 
 /// The records only a host keeps (api.md 2.7, 5.2).
@@ -165,11 +194,16 @@ fn left_out_on_a_wiped_core_too(
     let loaded = if host_built { Vec::new() } else { host_record_loads(world, device)? };
     let (wiped, _) = world.wipe_device(device)?;
     let loaded_wiped = host_record_loads(world, device)?;
+    let suite = *world
+        .devices
+        .get(device)
+        .and_then(|holder| holder.config.cipher_suites.first())
+        .ok_or("the device has no suite")?;
+    let hosting = if host_built { Vec::new() } else { host_calls(world, device, suite)? };
     let generated = if key_built {
         None
     } else {
         let holder = world.devices.get_mut(device).ok_or("no such device")?;
-        let suite = holder.config.cipher_suites.first().copied().ok_or("the device has no suite")?;
         Some(holder.generate_device_key(suite)?.status)
     };
     let claim = Claim {
@@ -178,18 +212,20 @@ fn left_out_on_a_wiped_core_too(
         section: "api.md 2.7, 3.4, 5.2",
         expected: "in a build without the host part, cpb_core_load_record of each record only a host keeps returns \
                    CPB_STATUS_NOT_BUILT; after cpb_core_wipe, cpb_core_load_record of each of them returns \
-                   CPB_STATUS_WRONG_STATE in any build, and a function of a part the build left out still returns \
+                   CPB_STATUS_WRONG_STATE in any build, and every function of a part the build left out still returns \
                    CPB_STATUS_NOT_BUILT",
         strength: Strength::Required,
     };
     let observed = format!(
         "host part built {host_built}, key in the library built {key_built}; host records {loaded:?}; \
-         cpb_core_wipe {:?}; host records after it {loaded_wiped:?}; cpb_core_generate_device_key after it \
-         {generated:?}",
-        wiped.status
+         cpb_core_wipe {:?}; host records after it {loaded_wiped:?}; the functions of a host after it: {}; \
+         cpb_core_generate_device_key after it {generated:?}",
+        wiped.status,
+        described(&hosting)
     );
     let held = all_are(&loaded, cpb_status::CPB_STATUS_NOT_BUILT)
         && all_are(&loaded_wiped, cpb_status::CPB_STATUS_WRONG_STATE)
+        && hosting.iter().all(|call| call.status == cpb_status::CPB_STATUS_NOT_BUILT)
         && generated.is_none_or(|status| status == cpb_status::CPB_STATUS_NOT_BUILT);
     check(world, claim, &observed, held)
 }

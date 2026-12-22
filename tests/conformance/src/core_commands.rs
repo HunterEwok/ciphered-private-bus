@@ -32,8 +32,18 @@ pub const COMMAND_THRESHOLD: u32 = 1;
 pub const COMMAND_PAYLOAD: &[u8] = b"command";
 /// The display name a new device proposes in a command.
 pub const PROPOSED_NAME: &[u8] = b"proposed";
-/// The digit every place of a short code holds in a command (format 8.6).
-pub const SHORT_CODE_DIGIT: char = '0';
+/// The digits of a short bootstrapping code nobody issued: every digit but the last, and the last.
+/// The code lies in the range of every suite and is none of the ones left out as easy to guess, all
+/// digits equal or in order (format 8.6), so a refusal of it speaks of the state of the device.
+const SHORT_CODE_DIGIT: char = '1';
+/// See `SHORT_CODE_DIGIT`.
+const SHORT_CODE_LAST_DIGIT: char = '2';
+
+/// A short bootstrapping code of `digits` digits that is valid and that nobody issued.
+#[must_use]
+pub fn short_code_of(digits: usize) -> String {
+    std::iter::repeat_n(SHORT_CODE_DIGIT, digits.saturating_sub(1)).chain([SHORT_CODE_LAST_DIGIT]).collect()
+}
 
 /// A command of the core that format C.3 names as an input, in the order of row T-091.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -206,7 +216,7 @@ pub fn arguments(world: &mut World, subject: &Subject, donor: &Donor) -> Result<
         peer,
         host_code: donor.host_code.clone(),
         device_code: donor.device_code.clone(),
-        digits: std::iter::repeat_n(SHORT_CODE_DIGIT, digits_count).collect(),
+        digits: short_code_of(digits_count),
     })
 }
 

@@ -745,7 +745,7 @@ section = "8. Limiting Damage"
 phrase = "The host keeps the evidence, revokes the device's key in every group state"
 status = "proven"
 properties = ["last_certificate_revokes_every_key_the_host_holds_as_copied", "certificate_revokes_only_copied_keys_of_group_members", "host_sends_only_real_evidence", "host_sends_only_evidence_it_keeps", "evidence_goes_only_to_members_that_exchange_with_the_device"]
-note = "a host that knows a key is copied only by the key reference it kept as a group member revokes that key and sends no evidence until it takes the evidence itself"
+note = "a host that knows a key is copied only by the key reference it kept as a group member revokes that key and sends no evidence until it takes the evidence itself; the host of the model never forgets a copied key or its evidence, while docs/spec/format.md, Section 7.3, has it keep the evidence as long as its group state has a line of that key, so the model has no run in which a host accepts such a key after it has dropped the evidence"
 runs = ["evidence that the key of a member is copied appears and the host takes it; the host sends it to a member", "the host takes evidence that the key of a member is copied and certifies a state that names it", "a member takes evidence that the key of its host is copied and keeps the key reference", "it then takes the evidence again by a step of its own"]
 event = true
 

@@ -129,7 +129,9 @@ run: the longest checks then start first. Neither changes any answer.
    it does on the bus; the proof and every other check are asked without it and so hold also where it
    does not.
 3. **The forbidden situations are not.** `bus_impossible.pyv.part` holds runs the solver must show
-   impossible, and one of them is also claimed to exist, to see the search report it as absent.
+   impossible, and one of them is also claimed to exist, to see the search report it as absent. Where
+   the solver finds such a run all the same, the check fails and prints the run: its start and what
+   each step changes (`bus_show.py`).
 4. **Every step can be taken.** A step of a reachable run found in check 2 is taken in a reachable
    state. For a step no run names, a copy of the model claims it never fires; the proof of that claim
    must fail at that step, which shows the step can be taken from a state where all proved facts hold.
@@ -208,13 +210,25 @@ second solver as well: mypyvy gives CVC4 the same obligations it gave Z3, so an 
 passed by one solver would have to be wrongly passed by the other too. The two proofs are kept
 apart: `cvc4` is on `PATH` only for the commands that ask CVC4, because mypyvy asks a `cvc4` it
 finds there by itself where Z3 ends with "unknown". A question on which Z3 ends so has no answer
-from Z3 and is put to Z3 again with a new seed. A run of checks 2 to 6 is
-asked of Z3 under its seeds in the way described below for a question about a proof, and of CVC4
-beside it (`bus_race.py`): at once for a run that is looked for, which CVC4 finds by finite model
-finding, and after twenty seconds for a run that must not exist. The first answer is taken, a run
-found or a run shown to be absent; neither solver is stopped for the time it takes, and the check
-counts at its end the runs answered by CVC4. Without `CVC4` every run is asked of Z3 alone, under its
-seeds. A solver that gives no answer on a run is reported as such, not as a run that does not exist.
+from Z3 and is put to Z3 again with a new seed.
+
+Every question of checks 2 to 6, on a run or on a breakage, is also answered by each of the two
+solvers by itself, in two passes. In the first the two are asked beside each other and the first
+answer is taken, which gives a first result of the whole check early. A run is asked of Z3 under its
+seeds in the way described below for a question about a proof, and of CVC4 beside it
+(`bus_race.py`): at once for a run that is looked for, which CVC4 finds by finite model finding, and
+after twenty seconds for a run that must not exist. In the second pass `bus_other.py` puts each of
+these questions to the solver whose answer was not taken, from nothing. The check passes only if
+both solvers have answered every question and their answers are the same: a run found or absent, a
+property lost or kept. A solver that has not answered is stopped after a while and asked again with
+twice the time, with no limit on the whole, so that a question it needs long for does not hold up
+the others; every minute a line names the questions still open. Stopped by hand, the check prints
+what both solvers have confirmed, the questions with no second answer and the answers that differ.
+For a single removal the second solver is asked on the property the first one found lost. Three
+kinds of lines have no second answer: a step that a run of check 2 takes, a single removal that
+gives the same model as a removal of check 5, and the control of check 3. Without `CVC4` every run
+is asked of Z3 alone, under its seeds. A solver that gives no answer on a run is reported as such,
+not as a run that does not exist.
 
 A run is asked on the cone of influence of the run (`bus_slice.py`): the copy of the model given to
 the solver leaves out the memory cells that nothing in the run reads, that is no condition of a step,
@@ -236,9 +250,9 @@ with a new seed and twice the time each time, until there is an answer or Z3 has
 stops the run beside it. A proof completed under any seed is a proof, and the check names
 at its end the steps asked so. The proof of the model itself is thus taken from each solver apart. A
 question about a variant of the model (checks 4 to 6), whether its proof fails, is put to Z3 in the
-same way and, if Z3 has not answered in twenty seconds, to CVC4 beside it (`bus_race.py`); the first
-answer of either solver is taken, a state that breaks the proof or a proof, and the check names at its
-end the variants answered by CVC4. In check 6 the whole step is asked of Z3 first, briefly, two seeds at once; if no seed
+same way and, if Z3 has not answered in twenty seconds, to CVC4 beside it (`bus_race.py`); the first pass
+takes the first answer of either solver, a state that breaks the proof or a proof, and the check names at
+its end the variants CVC4 answered first. In check 6 the whole step is asked of Z3 first, briefly, two seeds at once; if no seed
 answers, each property is asked in a run of its own, in the way just described, since in one run over
 the whole step what the solver learns on one property can slow its search on the next. Check 6
 reports `FAIL` for no answer only if both solvers end without one.
@@ -261,3 +275,6 @@ property (`--check-invariant`) or one step (`--check-transition`) at a time wher
   stopped need not send it, and a member keeps none of a device whose line it does not hold. Until it
   arrives the member refuses that device as under a suspension, for as long as the group state
   certificate it holds revokes its key.
+- The host of the model never forgets that a key is copied, nor the evidence. The format has it keep the
+  evidence as long as the group state it hosts has a line of that key (Section 7.3), so the model is
+  narrower there: it has no run in which a host accepts such a key again after the evidence is dropped.

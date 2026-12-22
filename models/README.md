@@ -3,7 +3,7 @@
 
 | Directory | Model | Tool | Check | Status |
 |---|---|---|---|---|
-| [`bus/`](bus/README.md) | The bus: group states, the host and suspensions, epochs, the owner key updates the host keeps, group closure, sessions, transfers, the receiver's thresholds, and an adversary that owns the network and may compromise any device. Proved for any size. | mypyvy with Z3; the proof also with CVC4 | `sh check_bus.sh` | checked |
+| [`bus/`](bus/README.md) | The bus: group states, the host and suspensions, epochs, the owner key updates the host keeps, group closure, sessions, transfers, the receiver's thresholds, and an adversary that owns the network and may compromise any device. Proved for any size. | mypyvy with Z3 and with CVC4, each by itself | `sh check_bus.sh` | checked |
 | [`keys/`](keys/README.md) | The keys and messages of the bus: what proves the origin of every message, and bootstrapping of a new device by a bootstrapping code. | Tamarin | `sh check_keys.sh` | check pending |
 | [`bus-ivy/`](bus-ivy/README.md) | A second, independent model of the rules of the bus, written from the specification. | Ivy | `ivy_check bus.ivy` reads the skeleton | in development |
 | [`keys-proverif/`](keys-proverif/README.md) | A second, independent model of the keys and messages of the bus, written from the specification. | ProVerif | `proverif keys.pv` reads the skeleton | in development |
@@ -46,8 +46,8 @@ files stay as they were checked:
 | Program | Version | What it does here |
 |---|---|---|
 | mypyvy [7] | commit cd80557 | Reads `bus.pyv`, writes the proof obligations and the queries for runs, and gives them to a solver. |
-| Z3 [6] | 5.5.0 | The solver mypyvy starts: answers every obligation of the proof; a run and a variant are asked of it as well, with CVC4 beside it: at once for a run that is looked for, otherwise if Z3 has not answered in twenty seconds. |
-| CVC4 [10] | 1.8 | A second solver, asked the obligations of the proof once more. mypyvy starts it with finite model finding [11]. |
+| Z3 [6] | 5.5.0 | The solver mypyvy starts: answers every obligation of the proof; a run and a variant are asked of it as well. |
+| CVC4 [10] | 1.8 | A second solver, asked every obligation of the proof and every question about a run or a variant once more. mypyvy starts it with finite model finding [11]. |
 | Tamarin prover [1] | 1.12.0 | Reads `keys.spthy` and proves or refutes each lemma. |
 | Maude [5] | 3.5.1 | Started by Tamarin itself for unification of terms modulo the equations of the model. |
 | Ivy [8] | 1.8.26 | Reads the skeleton of `bus-ivy/bus.ivy`; the model is in development. |
@@ -69,7 +69,8 @@ The bus model:
   removed in turn (steps of the adversary, ghost cells and the network are not varied); the proof
   must fail, or the removal must be one of the listed harmless ones.
 - **A second solver.** The obligations of the proof are also given to CVC4, a solver written
-  independently of Z3.
+  independently of Z3, and every question about a run or a variant of the model is answered by each
+  of the two by itself.
 - **Restarts and a portfolio of solvers.** The time a solver takes on one question has a heavy
   tail [14]: under one random seed it answers in a second, under another it gives no answer in
   minutes. A question about a proof is therefore put again with a new seed and a longer limit, the
@@ -78,9 +79,10 @@ The bus model:
   time for each new seed after it; they are not taken from the sequence of [13], because some
   questions are answered surely but slowly, and many short tries would only cut them off. A question
   about a run, or about a variant of the model, is put to Z3 and to CVC4 beside it, at once for a run
-  that is looked for and otherwise if Z3 has not answered in twenty seconds, and the first answer is
-  taken, a portfolio of two solvers [15]; without CVC4 it is put to Z3 alone.
-  The proof of the model itself is not shared so: each solver proves every obligation.
+  that is looked for and otherwise if Z3 has not answered in twenty seconds, and the first answer
+  gives a first result, a portfolio of two solvers [15]; the other solver is then asked the same
+  question from nothing. Without CVC4 it is put to Z3 alone. The proof of the model itself is not
+  shared so: each solver proves every obligation.
 
 The keys model:
 

@@ -3518,7 +3518,7 @@ The state model of the bus ([`models/bus/bus.pyv`](../../models/bus/bus.pyv)) ta
 | `adv_unavailable` | none | a step of the adversary |
 | `take_unavailable` | Group member without a group state certificate, Group member: `update_unavailable` | |
 | `setup` | Group member without a group state certificate, Group member, Host: `cpb_core_open_transfer` | |
-| `send` | Group member without a group state certificate, Group member, Host without a group state certificate, Host: `cpb_core_send_data` | |
+| `send` | Group member without a group state certificate, Group member, Host: `cpb_core_send_data` | |
 | `adv_send_setup` | none | a step of the adversary |
 | `adv_send_d` | none | a step of the adversary |
 | `adv_send_dl` | none | a step of the adversary |

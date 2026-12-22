@@ -504,7 +504,8 @@ unsat trace {
   announce
   take_announce
   take_cstate
-  assert exists D, H, S, X. has_l(D) & !bad(D) & gone(D, S) & host(known(D), H) & gone(H, X) & peer(D, H, boot(H))
+  assert exists D, H, S, X. acc_state(D, boot(D), X, the_l(D)) & has_l(D) & !bad(D) & gone(D, S) & host(known(D), H) &
+    gone(H, X) & X != boot(H) & peer(D, H, boot(H))
 }
 # no_certificate_is_taken_without_a_session_of_the_host
 #   axiom 6: "A device accepts a packet only if it belongs to its current pipe with the sender, and at most once."

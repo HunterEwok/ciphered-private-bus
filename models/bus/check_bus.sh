@@ -20,6 +20,11 @@
 # (checks 1 and 6); it does not change any answer either.
 # At the end the seconds of the proof are printed by steps, each solver apart, and those of all checks by parts: the
 # proof, the runs, the breakages.
+# With CVC4, the check has two results. The first rests on those first answers. Then each question about a run or a
+# variant is put to the solver whose answer was not taken (`bus_other.py`), so that each solver has answered it by itself;
+# the check passes only if both answers are there and are the same. That solver has no limit, so the second result may take
+# long: every minute a line names the questions still open, and stopped by hand the check prints what has two answers.
+# A forbidden run (check 3) that is found is printed step by step (`bus_show.py`), in lines that begin with "found run".
 # TIMES_OUT=/path/to/file keeps the seconds of each check; TIMES=/path/to/file, such a file of an earlier run, starts
 # the longest checks first. Neither changes any answer.
 # Needs python3 with z3-solver, typing_extensions, networkx; mypyvy from https://github.com/wilcoxjay/mypyvy
@@ -54,9 +59,24 @@ search() {
     # not exist. The first answer is taken: a run found, or a run shown to be absent, by either solver
     beside=20; if grep -q '^sat trace' "$1"; then beside=0; fi
     o=$(python3 bus_race.py $beside "$ANSWER" sh "$0" seek "$1.cone" -- $SLOT $C2 $R --cvc4 "$1.cone" 2>&1)
-    [ $? = 3 ] && echo "$f" >> $T/second.list
+    if [ $? = 3 ]; then echo "$f" >> $T/second.list; noted cvc4 trace "$1.cone"; else noted z3 trace "$1.cone"; fi
   fi
   printf '%s\n' "$o"
+}
+answer_of() {   # $o = what a solver printed: the answer in one word (`bus_other.py`), or nothing
+  case "$1" in
+    trace) if printf '%s\n' "$o" | grep -q "trace declared sat but was unsat"; then echo absent
+      elif printf '%s\n' "$o" | grep -q "trace declared unsat but was sat"; then echo found
+      elif ! printf '%s\n' "$o" | grep -q "checked 1 traces and found 0 errors"; then :
+      elif grep -q '^unsat trace' "$2"; then echo absent; else echo found; fi;;
+    verify) if printf '%s\n' "$o" | grep -q "is not preserved"; then echo lost
+      elif printf '%s\n' "$o" | tail -n 1 | grep -q "all ok!"; then echo kept; fi;;
+  esac
+}
+noted() {   # $1 = the solver whose answer is taken, $2 = trace or verify, the rest = the question, $o = what it printed
+  [ -n "$CVC4" ] || return 0
+  _who=$1; _kind=$2; shift 2; for _file; do :; done; _said=$(answer_of $_kind "$_file")
+  [ -z "$_said" ] || printf '%s\t%s\t%s\t%s\t%s\n' "$CHECK" $_who $_kind $_said "$*" >> $T/asked
 }
 ANSWER="checked 1 traces and found 0 errors|trace declared (sat but was unsat|unsat but was sat)"
 X=search
@@ -161,7 +181,7 @@ ask() {   # $@ = a question to `verify` about a variant of the model: the answer
           # answered by the second solver are counted and named at the end.
   if [ -z "$CVC4" ]; then put "$@"; return; fi
   o=$(python3 bus_race.py 20 "all ok!|is not preserved" sh "$0" put "$@" -- $SLOT $C2 $V --cvc4 "$@" 2>&1)
-  if [ $? = 3 ]; then for a; do :; done; echo "${a##*/}" >> $T/second.ask; fi
+  if [ $? = 3 ]; then for a; do :; done; echo "${a##*/}" >> $T/second.ask; noted cvc4 verify "$@"; else noted z3 verify "$@"; fi
   printf '%s\n' "$o"
 }
 breaks() {   # $1 = variant: does its proof fail? The whole step is asked first, with the seeds 0 and 1 of the
@@ -177,8 +197,9 @@ breaks() {   # $1 = variant: does its proof fail? The whole step is asked first,
   if command -v timeout > /dev/null; then
     for sd in "0 1" "2 3"; do
       WHOLE=$tr; pair 20 $sd --check-transition $tr $v > $T/sw/$1.out 2>&1; WHOLE=
-      if grep -q "is not preserved by transition $tr" $T/sw/$1.out; then return 0; fi
-      if tail -n 1 $T/sw/$1.out | grep -q "all ok!"; then return 1; fi
+      o=$(cat $T/sw/$1.out)
+      if grep -q "is not preserved by transition $tr" $T/sw/$1.out; then noted z3 verify --check-transition $tr --check-invariant $(lost $1) $v; return 0; fi
+      if tail -n 1 $T/sw/$1.out | grep -q "all ok!"; then noted z3 verify --check-transition $tr $v; return 1; fi
     done
   fi
   : > $T/sw/$1.none
@@ -237,10 +258,12 @@ one() {
       *) echo "FAIL reachable $i $(says $i): no answer from the solver";;
     esac;;
   impossible)   # 3. the forbidden ones are not, each by what its comment names (`unguarded`)
-    i=$2
-    case "$($X $T/bus_impossible_$i.pyv 2>&1)" in
+    #    a run that is found is printed, so that its steps need not be asked for again
+    i=$2; o=$($X $T/bus_impossible_$i.pyv 2>&1)
+    case "$o" in
       *"checked 1 traces and found 0 errors") echo "PASS impossible $i $(says $i)";;
-      *"trace declared unsat but was sat"*) echo "FAIL impossible $i $(says $i): there is such a run";;
+      *"trace declared unsat but was sat"*) echo "FAIL impossible $i $(says $i): there is such a run"
+        printf '%s\n' "$o" | python3 bus_show.py "found run $i, " || echo "found run $i, not in the output of the solver";;
       *) echo "FAIL impossible $i $(says $i): no answer from the solver";;
     esac;;
   unguarded)   # 3, the other way round: each forbidden run is forbidden by what its comment names, a guard of a step
@@ -325,7 +348,7 @@ one() {
 if [ "$1" = one ]; then
   T=$CHECK_BUS_DIR; shift; _t0=$(date +%s)
   # the seconds of the proof of a step are those of the solver: the time it waited for its place is taken off
-  _waited=0; case "$1" in start|step) WAITED=$T/waited_$$; export WAITED;; esac
+  _waited=0; CHECK=$*; case "$1" in start|step) WAITED=$T/waited_$$; export WAITED;; esac
   one "$@"
   [ -z "$WAITED" ] || _waited=$(head -n 1 "$WAITED" | cut -d. -f1)
   echo "$(( $(date +%s) - _t0 - ${_waited:-0} )) $*" >> $T/times.out; exit 0
@@ -338,6 +361,8 @@ if [ "$1" = seek ]; then shift; seek "$@"; exit 0; fi
 # as an answer of Z3 could come from the second solver, so the check does not start
 if command -v cvc4 > /dev/null; then echo "STOPPED: cvc4 is on PATH ($(command -v cvc4)); name its folder in CVC4 and take it off PATH"; exit 2; fi
 T=$(mktemp -d); mkdir $T/places; CHECK_BUS_DIR=$T; export CHECK_BUS_DIR MYPYVY CVC4
+# stopped by hand, or by the program that started it: the solvers under way are stopped too
+trap 'trap "" INT TERM; pkill -f "$T/"; echo "STOPPED before the first result"; exit 130' INT TERM
 bad() { echo "FAIL $1" | tee -a $T/all.out; }
 # a helper that fails, or a list that comes out empty, is a failure of the whole check
 made() { [ -s "$1" ] || bad "nothing to check in $1"; }
@@ -579,5 +604,18 @@ part() { awk -v k="^($1)\$" '$2 ~ k { t += $1; n++ } END { printf "%d s in %d ch
 echo "time  proof $(part 'start|step'); runs $(part 'reachable|impossible|control'); breakages $(part 'unguarded|removal|harm|alarm|single|twin|fire')"
 echo "time  by the clock: $((_ended - _begun)) s"
 echo "checks: $(cat $T/proof.list $T/live.list $T/bus_traces.list $T/bus_impossible.list $T/unguard.list $T/mut.list $T/harm.list $T/alarm.list $T/sw.list | wc -l | tr -d ' ') (the steps of the proof once), the initial state and the control"
+# every question on a run and on a breakage was answered by one of the two solvers: the result by these first answers is
+# printed, and the other solver is then asked the same questions
+if [ -n "$CVC4" ]; then
+  k=$(grep -c '^FAIL' $T/all.out)
+  if [ $k = 0 ]; then echo "result by the first answer of either solver: every check passes"
+  else echo "result by the first answer of either solver: $k failed"; grep '^FAIL' $T/all.out | sed 's/^FAIL/failed/'; fi
+  trap : INT TERM; _asked=$(date +%s)   # stopped by hand, `bus_other.py` prints its table and the check ends
+  TRACE=$R VERIFY=$V python3 bus_other.py $T $J "$CVC4" ${TIMES_OUT:+"$TIMES_OUT.other"}; r=$?
+  echo "time  second answers: $(( $(date +%s) - _asked )) s by the clock"
+  [ $r != 130 ] || { echo "STOPPED: not every question has an answer of both solvers"; exit $r; }
+  if [ -s $T/other.fail ]; then cat $T/other.fail >> $T/all.out; elif [ $r != 0 ]; then bad "bus_other.py"
+  else echo "result by both solvers, each by itself: the same answer on every question"; fi
+fi
 if grep -q '^FAIL' $T/all.out; then echo "SOME FAILED: $(grep -c '^FAIL' $T/all.out)"; grep '^FAIL' $T/all.out; exit 1; fi
 echo "ALL PASS"

@@ -20,7 +20,7 @@ use super::names::{Role, Rule};
 use super::short_code_device::WindowCloseReason;
 use super::short_code_host::ABANDONED_AFTER;
 use super::short_code_records::{MAX_SHORT_CODE_DIGITS, ShortCodeFailures, counts_in_a_row};
-use super::transmit::TransportAddress;
+use super::transmit::{Destination, TransportAddress};
 use super::unit_bootstrap_support::*;
 use super::unit_group_support::{TestGroup, key_pair_from};
 use super::unit_pipes_support::{Node, Passed, collect, memories};
@@ -323,6 +323,37 @@ fn the_keys_of_a_code_are_made_once_for_a_device_and_its_salt() {
         assert_eq!(pass_at(&mut nodes, &third, START + ABANDONED_AFTER - 1), Err(Rule::Once));
         assert_eq!(pass_at(&mut nodes, &third, START + ABANDONED_AFTER), Ok(()));
         assert_ne!(keys(&nodes[HOST]).0, code_keys);
+    }
+}
+
+#[test]
+fn an_answer_goes_to_the_address_the_last_message_of_the_attempt_came_from() {
+    for suite in short_code_suites() {
+        let mut memories = memories(&bootstrap_config(), THREE);
+        let (mut nodes, digits) = several(suite, &mut memories);
+        type_code(&mut nodes[HOST], &digits[0]);
+        let announcement = announcement_of(&mut nodes, NEW, START);
+        assert_eq!(give(&mut nodes, &announcement, HOST, START), Ok(()));
+        // The answer is on its way: the same announcement once more changes nothing.
+        assert_eq!(give(&mut nodes, &announcement, HOST, START), Err(Rule::Once));
+        next_of(&mut nodes, HOST);
+        let moved = Destination::Reply { address: nodes[OTHER].address };
+        let from_elsewhere = |message: &Passed| Passed { from: OTHER, ..message.clone() };
+        assert_eq!(give(&mut nodes, &from_elsewhere(&announcement), HOST, START), Ok(()));
+        let answer = next_of(&mut nodes, HOST);
+        assert_eq!(answer.destination, moved);
+        assert_eq!(give(&mut nodes, &answer, NEW, START), Ok(()));
+        let answer = next_of(&mut nodes, NEW);
+        assert_eq!(answer.destination, Destination::Reply { address: nodes[HOST].address });
+        assert_eq!(give(&mut nodes, &answer, HOST, START), Ok(()));
+        let confirmation = next_of(&mut nodes, HOST);
+        // The new device takes the address of the confirmation in the same way, whatever it sends next.
+        assert_eq!(give(&mut nodes, &from_elsewhere(&confirmation), NEW, START), Ok(()));
+        if !counts_in_a_row(suite) {
+            let at = nodes[NEW].core.poll_deadline().unwrap().unwrap();
+            nodes[NEW].core.handle_timeout(at).unwrap();
+        }
+        assert_eq!(next_of(&mut nodes, NEW).destination, moved);
     }
 }
 

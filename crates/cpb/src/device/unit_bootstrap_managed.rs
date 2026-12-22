@@ -62,7 +62,7 @@ const PROTOCOL: u16 = 1;
 const FIRST_PACKET: u32 = 1;
 
 /// The configuration of a device on which the group owner manages the group and which bootstraps.
-fn config() -> Config {
+pub(super) fn config() -> Config {
     let limits =
         Limits { max_bootstrapping_codes: TEST_CODES, max_admission_requests: TEST_REQUESTS, ..managing_limits() };
     config_with(limits, KeyLocation::InLibrary)
@@ -85,7 +85,7 @@ fn settle(nodes: &mut [Node<'_>], storages: &mut [Storage]) -> Vec<(usize, Rule)
 }
 
 /// A host that created its group and holds its first group state, alone in it, and new devices.
-fn created_group<'m>(memories: &'m mut [Memory], keys: &OwnerKeys) -> (Vec<Node<'m>>, Vec<Storage>) {
+pub(super) fn created_group<'m>(memories: &'m mut [Memory], keys: &OwnerKeys) -> (Vec<Node<'m>>, Vec<Storage>) {
     let devices = memories.iter_mut().enumerate();
     let (mut nodes, mut storages): (Vec<_>, Vec<_>) =
         devices.map(|(position, memory)| new_device(memory, config(), position)).unzip();
@@ -106,7 +106,7 @@ fn bootstrap(nodes: &mut [Node<'_>], storages: &mut [Storage], new: usize) {
 }
 
 /// The code number of the admission request of node `new` at the host.
-fn request_number(nodes: &[Node<'_>], new: usize) -> Vec<u8> {
+pub(super) fn request_number(nodes: &[Node<'_>], new: usize) -> Vec<u8> {
     let device = nodes[new].device();
     let request = (0..TEST_REQUESTS)
         .filter_map(|position| nodes[HOST].core.admission_request(position).ok())
@@ -126,7 +126,7 @@ fn admit(nodes: &mut [Node<'_>], storages: &mut [Storage], keys: &OwnerKeys, new
 }
 
 /// The role, the epoch and the group state number of `node`.
-fn stands(node: &Node<'_>) -> (Role, u16, u32) {
+pub(super) fn stands(node: &Node<'_>) -> (Role, u16, u32) {
     let state = node.core.state();
     (state.role, state.epoch, state.group_state_number)
 }

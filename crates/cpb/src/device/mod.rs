@@ -91,6 +91,8 @@ mod unit_bootstrap_codes;
 #[cfg(test)]
 mod unit_bootstrap_ends;
 #[cfg(test)]
+mod unit_bootstrap_losses;
+#[cfg(test)]
 mod unit_bootstrap_managed;
 #[cfg(test)]
 mod unit_bootstrap_refusals;

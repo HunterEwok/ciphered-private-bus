@@ -340,6 +340,39 @@ fn a_restart_of_the_new_device_closes_the_window_and_keeps_the_attempt_counted()
 }
 
 #[test]
+fn a_device_that_forgot_its_bootstrapping_begins_anew_at_a_host_without_its_acknowledgement() {
+    for suite in short_code_suites() {
+        let mut memory = Memory::new(&bootstrap_config(), 0);
+        let mut memories = memories(&bootstrap_config(), PAIR);
+        let (mut nodes, mut disk, mut messages) = stop_at(suite, &mut memories, MessageKind::ShortCodeAnnouncement);
+        while kinds_of(&messages).last() != Some(&MessageKind::Packet) {
+            assert!(messages.iter().all(|message| pass(&mut nodes, message) == Ok(())));
+            messages = messages_now(&mut nodes, &mut disk);
+        }
+        let before = disk.clone();
+        assert!(messages.iter().all(|message| pass(&mut nodes, message) == Ok(())));
+        // The acknowledgement is lost, and the session announcement of the device comes.
+        let messages = messages_now(&mut nodes, &mut disk);
+        assert_eq!(kinds_of(&messages), [MessageKind::Packet, MessageKind::AddressedSessionAnnouncement]);
+        assert_eq!(pass(&mut nodes, &messages[1]), Ok(()));
+        let device = nodes[NEW].device();
+        assert!(nodes[HOST].core.peer_slot(device.as_bytes()).is_some());
+        // Its storage lost what it wrote last, too.
+        let again = restarted(&before, &mut memory, &nodes[NEW]);
+        nodes[NEW] = again;
+        open_window(&mut nodes[NEW]);
+        let announcement = next_message(&mut nodes, &mut disk);
+        assert_eq!(pass(&mut nodes, &announcement), Ok(()));
+        // The session it had is over, and the host holds no peer that nobody asked to admit.
+        assert_eq!(nodes[HOST].core.peer_slot(device.as_bytes()), None);
+        let (_, discarded) = settle_all(&mut nodes);
+        assert_eq!(discarded, []);
+        assert_eq!(nodes[NEW].core.state().role, Role::NewDevice);
+        assert_eq!(nodes[HOST].core.admission_request(0).unwrap().device, device);
+    }
+}
+
+#[test]
 fn a_new_session_of_the_host_ends_the_attempt_and_keeps_the_code() {
     for suite in short_code_suites() {
         for kind in [MessageKind::ShortCodeHostAnnouncement, MessageKind::ShortCodeDeviceAnnouncement] {

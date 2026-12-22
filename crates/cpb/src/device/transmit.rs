@@ -5,6 +5,7 @@
 //! messages lent and gives it in parts of at most `max_message_part` bytes, in order (`api.md`
 //! 2.6), each with its destination.
 
+use super::bootstrap::names_no_own_line;
 use super::failure::{Failure, SECTION_SESSION, SECTION_TRANSMIT, here};
 use super::log::KeyReference;
 use super::peers::{GroupStateShown, KeptAnswer, PeerSlot, kept_signature, peer_bytes};
@@ -229,6 +230,10 @@ impl Core<'_> {
             return Ok(None);
         };
         if session.announcing == (Announcing::Made { queued: false }) {
+            // A new device sends nothing but the messages of its bootstrapping (C.3).
+            if self.group.is_none() {
+                return self.write_next_bootstrapping();
+            }
             // A member that may not know this host learns of it before it is answered.
             if !self.is_closed()
                 && let Some(host_line) = self.write_owed_host_line()?
@@ -256,9 +261,18 @@ impl Core<'_> {
             if let Some(evidence) = self.write_evidence_to_host()? {
                 return Ok(Some(Lending::whole(evidence)));
             }
+            if let Some(bootstrapping) = self.write_next_bootstrapping()? {
+                return Ok(Some(bootstrapping));
+            }
             return self.write_next_packet();
         }
-        let length = self.write_own_announcement(session.boot_count)?;
+        let length = if self.group.is_some() {
+            self.write_own_announcement(session.boot_count)?
+        } else {
+            let length = self.write_new_device_announcement()?;
+            self.own_message_written();
+            length
+        };
         if let Some(own) = self.session.as_mut() {
             own.announcing = Announcing::Made { queued: false };
         }
@@ -321,7 +335,7 @@ impl Core<'_> {
 
     /// Writes the own addressed session announcement to the device of slot `slot` with the
     /// encapsulation in its bytes and the signature `from`, a group member's beside its line (format
-    /// 7.2, 7.5): its destination and length.
+    /// 7.2, 7.5), a bootstrapped device's alone: its destination and length.
     fn write_addressed_announcement(
         &mut self,
         slot: usize,
@@ -361,7 +375,7 @@ impl Core<'_> {
         )
         .ok_or_else(|| internal(here!()))?;
         let mut writer = SliceWriter::new(areas.message_out);
-        if held.is_host() {
+        if held.is_host() || names_no_own_line(&held) {
             announcement.write(suite, &mut writer).map_err(|_| internal(here!()))?;
         } else {
             let own_line = self
@@ -383,7 +397,7 @@ impl Core<'_> {
     }
 
     /// Writes the own session announcement: a group member's inside an `AnnouncementWithLine`
-    /// with its own line, the host's alone (format 7.5).
+    /// with its own line, the host's and a bootstrapped device's alone (format 7.5; C.3).
     fn write_own_announcement(&mut self, boot_count: u32) -> Result<usize, Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_SESSION, location);
         let held = self.group.ok_or_else(|| internal(here!()))?;
@@ -405,7 +419,7 @@ impl Core<'_> {
                 .ok_or_else(|| internal(here!()))?,
         };
         let mut writer = SliceWriter::new(areas.message_out);
-        if held.is_host() {
+        if held.is_host() || names_no_own_line(&held) {
             announcement.write(suite, &mut writer).map_err(|_| internal(here!()))?;
         } else {
             let own_line = self

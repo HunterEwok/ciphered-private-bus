@@ -6,7 +6,8 @@
 //!
 //! The code secret is a secret of its own type, [`CodeSecret`], erased when dropped. A code carries no
 //! expiry time: the host keeps the time at which it closes. A code is closed at that time itself, as
-//! a session ends at the end of its lifetime.
+//! a session ends at the end of its lifetime. A code that closed keeps its entry, without its
+//! secret, until the application is told of it.
 //!
 //! | Entry of the table | Meaning | Secret |
 //! | --- | --- | --- |
@@ -269,10 +270,90 @@ impl OpenCode {
     }
 }
 
-/// One entry of the table of open codes.
+/// Why a code closed (`cpb_code_close_reason`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CodeCloseReason {
+    /// `CPB_CODE_USED`: a new device was bootstrapped with it.
+    Used,
+    /// `CPB_CODE_TIME_PASSED`: its time passed.
+    TimePassed,
+    /// `CPB_CODE_FAILED_CHECKS`: a short code failed its checks (format 8.6).
+    FailedChecks,
+    /// `CPB_CODE_REVOKED`: the application closed it before its time.
+    Revoked,
+}
+
+impl CodeCloseReason {
+    /// Every value, in the order of the header.
+    pub const ALL: [Self; 4] = [Self::Used, Self::TimePassed, Self::FailedChecks, Self::Revoked];
+
+    /// Its value of `cpb_code_close_reason`.
+    #[must_use]
+    pub const fn value(self) -> u32 {
+        match self {
+            Self::Used => 0,
+            Self::TimePassed => 1,
+            Self::FailedChecks => 2,
+            Self::Revoked => 3,
+        }
+    }
+}
+
+/// A code that closed, until the application is told.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClosedCode {
+    /// The number the host gave it.
+    pub code_id: u32,
+    /// Its code number.
+    pub code_number: KeyReference,
+    /// The new device that was answered with it; none if none was.
+    pub device: KeyReference,
+    /// Why it closed.
+    pub reason: CodeCloseReason,
+    /// Whether the admission request made with it is reported first: it is told after that.
+    waits_for_request: bool,
+}
+
+/// What an entry of the table of codes holds.
+#[derive(Debug, Default)]
+enum CodeEntry {
+    /// Nothing.
+    #[default]
+    Free,
+    /// An open code.
+    Open(OpenCode),
+    /// A code that closed, whose secret is erased.
+    Closed(ClosedCode),
+}
+
+/// One entry of the table of codes.
 #[derive(Debug, Default)]
 pub struct CodeSlot {
-    code: Option<OpenCode>,
+    entry: CodeEntry,
+}
+
+impl CodeSlot {
+    /// The code it holds, if that is open.
+    const fn open(&self) -> Option<&OpenCode> {
+        match &self.entry {
+            CodeEntry::Open(code) => Some(code),
+            CodeEntry::Free | CodeEntry::Closed(_) => None,
+        }
+    }
+
+    /// The number of the code it holds, open or closed.
+    const fn code_id(&self) -> Option<u32> {
+        match &self.entry {
+            CodeEntry::Open(code) => Some(code.code_id),
+            CodeEntry::Closed(code) => Some(code.code_id),
+            CodeEntry::Free => None,
+        }
+    }
+
+    /// Whether it holds nothing.
+    const fn is_free(&self) -> bool {
+        matches!(self.entry, CodeEntry::Free)
+    }
 }
 
 /// A code to open.
@@ -291,7 +372,8 @@ pub struct NewCode {
 /// Why a code is not opened.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CodeRefusal {
-    /// The table holds as many codes as `max_bootstrapping_codes` allows.
+    /// The table holds as many codes as `max_bootstrapping_codes` allows, those included that closed
+    /// and are not told yet.
     Full,
     /// A code of the same number is open: one code serves one bootstrapping.
     Repeated,
@@ -313,7 +395,7 @@ impl OpenCodes {
     /// Whether the table has room for one more code.
     #[must_use]
     pub fn has_room(table: &[CodeSlot]) -> bool {
-        table.iter().any(|slot| slot.code.is_none())
+        table.iter().any(CodeSlot::is_free)
     }
 
     /// Opens `code` at `now` for `valid_seconds` and gives its number.
@@ -332,8 +414,8 @@ impl OpenCodes {
             return Err(CodeRefusal::Repeated);
         }
         let code_id = self.next_code_id(table);
-        let slot = table.iter_mut().find(|slot| slot.code.is_none()).ok_or(CodeRefusal::Full)?;
-        slot.code = Some(OpenCode {
+        let slot = table.iter_mut().find(|slot| slot.is_free()).ok_or(CodeRefusal::Full)?;
+        slot.entry = CodeEntry::Open(OpenCode {
             code_id,
             closes_at: now.saturating_add(u64::from(valid_seconds).saturating_mul(MILLISECONDS_PER_SECOND)),
             form: code.form,
@@ -345,14 +427,14 @@ impl OpenCodes {
         Ok(code_id)
     }
 
-    /// The number of the next code: above the last one, never 0, and not that of an open code, also
-    /// after the numbers begin again.
+    /// The number of the next code: above the last one, never 0, and not that of a code in the table,
+    /// also after the numbers begin again.
     fn next_code_id(&self, table: &[CodeSlot]) -> u32 {
         let mut next = self.last_code_id;
         // Of one number more than there are entries, one at least is free; 0 takes one more.
         for _ in 0..=table.len().saturating_add(1) {
             next = next.wrapping_add(1);
-            if next != 0 && Self::by_id(table, next).is_none() {
+            if next != 0 && table.iter().all(|slot| slot.code_id() != Some(next)) {
                 break;
             }
         }
@@ -362,25 +444,25 @@ impl OpenCodes {
     /// The slot of the open code of `number`, a code number.
     #[must_use]
     pub fn by_number(table: &[CodeSlot], number: &[u8]) -> Option<usize> {
-        table.iter().position(|slot| slot.code.as_ref().is_some_and(|code| code.number.as_bytes() == number))
+        table.iter().position(|slot| slot.open().is_some_and(|code| code.number.as_bytes() == number))
     }
 
     /// The slot of the open code the host numbered `code_id`.
     #[must_use]
     pub fn by_id(table: &[CodeSlot], code_id: u32) -> Option<usize> {
-        table.iter().position(|slot| slot.code.as_ref().is_some_and(|code| code.code_id == code_id))
+        table.iter().position(|slot| slot.open().is_some_and(|code| code.code_id == code_id))
     }
 
     /// The code of slot `slot`, if it is open.
     #[must_use]
     pub fn get(table: &[CodeSlot], slot: usize) -> Option<&OpenCode> {
-        table.get(slot)?.code.as_ref()
+        table.get(slot)?.open()
     }
 
     /// The time at which the first open code closes.
     #[must_use]
     pub fn deadline(table: &[CodeSlot]) -> Option<u64> {
-        table.iter().filter_map(|slot| slot.code.as_ref()).map(|code| code.closes_at).min()
+        table.iter().filter_map(CodeSlot::open).map(|code| code.closes_at).min()
     }
 
     /// The slot of the code whose time passed by `now` first, if any did.
@@ -389,21 +471,48 @@ impl OpenCodes {
         table
             .iter()
             .enumerate()
-            .filter_map(|(slot, entry)| entry.code.as_ref().map(|code| (code.closes_at, slot)))
+            .filter_map(|(slot, entry)| entry.open().map(|code| (code.closes_at, slot)))
             .filter(|(closes_at, _)| *closes_at <= now)
             .min()
             .map(|(_, slot)| slot)
     }
 
-    /// Closes the code of slot `slot` and erases its secret; gives its number.
-    pub fn close(table: &mut [CodeSlot], slot: usize) -> Option<u32> {
-        table.get_mut(slot)?.code.take().map(|code| code.code_id)
+    /// Closes the open code of slot `slot` for `reason` and erases its secret; the application is still
+    /// to be told. `device` is the new device that was answered with it, or none. `false` if that code
+    /// is not open.
+    pub fn close(table: &mut [CodeSlot], slot: usize, reason: CodeCloseReason, device: KeyReference) -> bool {
+        let Some(entry) = table.get_mut(slot) else { return false };
+        let Some((code_id, code_number)) = entry.open().map(|code| (code.code_id, code.number)) else { return false };
+        // A code that was used is told after the admission request it brought (format 8.5).
+        let waits_for_request = reason == CodeCloseReason::Used;
+        entry.entry = CodeEntry::Closed(ClosedCode { code_id, code_number, device, reason, waits_for_request });
+        true
     }
 
-    /// Closes every code and erases its secret, without a word to the application.
+    /// The admission request made with the closed code of slot `slot` is reported: the code is told
+    /// next.
+    pub fn request_reported(table: &mut [CodeSlot], slot: usize) {
+        if let Some(CodeEntry::Closed(code)) = table.get_mut(slot).map(|slot| &mut slot.entry) {
+            code.waits_for_request = false;
+        }
+    }
+
+    /// Takes a closed code to tell the application of, if one is to be told now; its entry is free
+    /// then.
+    pub fn take_closed(table: &mut [CodeSlot]) -> Option<ClosedCode> {
+        table.iter_mut().find_map(|slot| match slot.entry {
+            CodeEntry::Closed(code) if !code.waits_for_request => {
+                slot.entry = CodeEntry::Free;
+                Some(code)
+            }
+            _ => None,
+        })
+    }
+
+    /// Forgets every code and erases its secret, without a word to the application.
     pub fn erase(table: &mut [CodeSlot]) {
         for slot in table {
-            slot.code = None;
+            slot.entry = CodeEntry::Free;
         }
     }
 }

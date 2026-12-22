@@ -56,6 +56,10 @@ pub const REMOVED_FORM: u16 = 1;
 
 /// Bytes of the record of the removal in its form 1: the header and `group_state_number`.
 pub const REMOVED_LENGTH: usize = RECORD_HEADER_LENGTH + GROUP_STATE_NUMBER_LENGTH;
+/// The form of `CPB_RECORD_SHOWN_GROUP_STATE` that this library writes.
+pub const SHOWN_GROUP_STATE_FORM: u16 = 1;
+/// Bytes of the record of the group state a new device was shown.
+pub const SHOWN_GROUP_STATE_LENGTH: usize = RECORD_HEADER_LENGTH + GROUP_STATE_NUMBER_LENGTH;
 
 /// Bytes of a group state number.
 const GROUP_STATE_NUMBER_LENGTH: usize = 4;
@@ -97,6 +101,8 @@ const BOOT_COUNT_AND_SEED_RECORD: &str = "BootCountAndSeedRecord";
 
 /// The name of the record of the removal in the places of its fields.
 const REMOVED_RECORD: &str = "RemovedRecord";
+/// The name of the record of the group state a new device was shown in the places of its fields.
+const SHOWN_GROUP_STATE_RECORD: &str = "ShownGroupStateRecord";
 
 /// The section that states the records.
 const RECORDS_SECTION: &str = "api 5.2";
@@ -132,6 +138,7 @@ pub const fn current_form(kind: RecordKind) -> Option<u16> {
         RecordKind::CertificateNumber => Some(group::CERTIFICATE_NUMBER_FORM),
         RecordKind::FullGroupState => Some(host::FULL_GROUP_STATE_FORM),
         RecordKind::GroupStateCertificate => Some(host::ISSUED_CERTIFICATE_FORM),
+        RecordKind::ShownGroupState => Some(SHOWN_GROUP_STATE_FORM),
         RecordKind::Removed => Some(REMOVED_FORM),
         RecordKind::GroupClosure => Some(super::ending::GROUP_CLOSURE_FORM),
         RecordKind::OwnerKeyUpdate => Some(super::kept::OWNER_KEY_UPDATE_FORM),
@@ -246,11 +253,6 @@ const fn seed_place(field: &'static str) -> Place {
     Place::new(BOOT_COUNT_AND_SEED_RECORD, field, RECORDS_SECTION)
 }
 
-/// The place of a field of the record of the removal.
-const fn removed_place(field: &'static str) -> Place {
-    Place::new(REMOVED_RECORD, field, RECORDS_SECTION)
-}
-
 /// Reads a record of the removal whose header is checked: the number of the group state that
 /// removed the device.
 ///
@@ -258,10 +260,25 @@ const fn removed_place(field: &'static str) -> Place {
 ///
 /// `CPB_STATUS_INVALID_RECORD` for a length other than that of the form.
 pub fn decode_removed(bytes: &[u8]) -> Result<u32, RecordRefusal> {
+    read_group_state_number(bytes, REMOVED_RECORD)
+}
+
+/// Reads a record of the group state a new device was shown whose header is checked: its number.
+///
+/// # Errors
+///
+/// `CPB_STATUS_INVALID_RECORD` for a length other than that of the form.
+pub fn decode_shown_group_state(bytes: &[u8]) -> Result<u32, RecordRefusal> {
+    read_group_state_number(bytes, SHOWN_GROUP_STATE_RECORD)
+}
+
+/// Reads the record `record`, whose header is checked and which holds a group state number alone.
+fn read_group_state_number(bytes: &[u8], record: &'static str) -> Result<u32, RecordRefusal> {
+    let place = |field| Place::new(record, field, RECORDS_SECTION);
     let refused = |error: crate::codec::DecodeError| RecordRefusal::invalid(error.place.field);
     let mut reader = Reader::new(bytes);
-    reader.bytes(RECORD_HEADER_LENGTH, removed_place("header")).map_err(refused)?;
-    let number = reader.u32(removed_place("group_state_number")).map_err(refused)?;
+    reader.bytes(RECORD_HEADER_LENGTH, place("header")).map_err(refused)?;
+    let number = reader.u32(place("group_state_number")).map_err(refused)?;
     if !reader.is_empty() {
         return Err(RecordRefusal::invalid("end"));
     }
@@ -275,15 +292,37 @@ pub fn decode_removed(bytes: &[u8]) -> Result<u32, RecordRefusal> {
 ///
 /// `CPB_STATUS_INTERNAL` if `out` is too short, which the core never gives.
 pub fn encode_removed(group_state_number: u32, out: &mut [u8]) -> Result<usize, Status> {
-    let kind = u16::try_from(RecordKind::Removed.value()).map_err(|_| Status::Internal)?;
+    write_group_state_number(RecordKind::Removed, REMOVED_FORM, REMOVED_RECORD, group_state_number, out)
+}
+
+/// Writes a record of the number `group_state_number` of the group state a new device was shown in
+/// its current form into the start of `out`, and returns its length.
+///
+/// # Errors
+///
+/// `CPB_STATUS_INTERNAL` if `out` is too short, which the core never gives.
+pub fn encode_shown_group_state(group_state_number: u32, out: &mut [u8]) -> Result<usize, Status> {
+    let (kind, form) = (RecordKind::ShownGroupState, SHOWN_GROUP_STATE_FORM);
+    write_group_state_number(kind, form, SHOWN_GROUP_STATE_RECORD, group_state_number, out)
+}
+
+/// Writes the record `record` of `kind` in `form`, which holds a group state number alone.
+fn write_group_state_number(
+    kind: RecordKind,
+    form: u16,
+    record: &'static str,
+    group_state_number: u32,
+    out: &mut [u8],
+) -> Result<usize, Status> {
+    let kind = u16::try_from(kind.value()).map_err(|_| Status::Internal)?;
     let mut writer = SliceWriter::new(out);
     let parts: [(&[u8], &'static str); 3] = [
         (&kind.to_be_bytes(), "kind"),
-        (&REMOVED_FORM.to_be_bytes(), "form"),
+        (&form.to_be_bytes(), "form"),
         (&group_state_number.to_be_bytes(), "group_state_number"),
     ];
     for (bytes, field) in parts {
-        writer.put(bytes, removed_place(field)).map_err(|_| Status::Internal)?;
+        writer.put(bytes, Place::new(record, field, RECORDS_SECTION)).map_err(|_| Status::Internal)?;
     }
     Ok(writer.written())
 }

@@ -19,6 +19,12 @@ pub const EVENT_KIND_HOST_LOST: u32 = 21;
 pub const EVENT_KIND_GROUP_CLOSED: u32 = 22;
 /// `CPB_EVENT_UPDATE_UNAVAILABLE`.
 pub const EVENT_KIND_UPDATE_UNAVAILABLE: u32 = 23;
+/// `CPB_EVENT_BOOTSTRAPPED`.
+pub const EVENT_KIND_BOOTSTRAPPED: u32 = 13;
+/// `CPB_EVENT_ADMISSION_REQUEST_HELD`.
+pub const EVENT_KIND_ADMISSION_REQUEST_HELD: u32 = 14;
+/// `CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED`.
+pub const EVENT_KIND_BOOTSTRAPPING_CODE_CLOSED: u32 = 15;
 /// `CPB_EVENT_PEER_SESSION_STARTED`.
 pub const EVENT_KIND_PEER_SESSION_STARTED: u32 = 4;
 /// `CPB_EVENT_EPOCH_CHANGED`.
@@ -229,6 +235,35 @@ pub enum Event {
     /// `CPB_EVENT_UPDATE_UNAVAILABLE`: the host told that it no longer keeps the owner key updates
     /// the core needs to reach the current epoch, and the core waits for them (format 9.8).
     UpdateUnavailable,
+    /// `CPB_EVENT_BOOTSTRAPPED`: the new device was bootstrapped: it knows the group and waits for a group
+    /// state that names it (goal 2).
+    Bootstrapped {
+        /// The host.
+        device: KeyReference,
+        /// The code number of its bootstrapping code.
+        code_number: KeyReference,
+    },
+    /// `CPB_EVENT_ADMISSION_REQUEST_HELD`: a new device was bootstrapped and waits for the decision of the
+    /// group owner (format 8.5).
+    AdmissionRequestHeld {
+        /// The new device.
+        device: KeyReference,
+        /// The code number of its bootstrapping code.
+        code_number: KeyReference,
+        /// The display name it proposed ([`super::Core::event_bytes`]).
+        name: PayloadPlace,
+    },
+    /// `CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED`: a bootstrapping code of the host closed (format 8.1).
+    BootstrappingCodeClosed {
+        /// The new device that was answered with it; none if none was.
+        device: KeyReference,
+        /// Its code number.
+        code_number: KeyReference,
+        /// The number the host gave it.
+        code_id: u32,
+        /// Why.
+        reason: super::bootstrap_codes::CodeCloseReason,
+    },
     /// `CPB_EVENT_STOPPED`: the core takes no step in its group from now on (`api.md` 3.3).
     Stopped {
         /// Why.
@@ -258,6 +293,9 @@ impl Event {
             Self::HostLost => EVENT_KIND_HOST_LOST,
             Self::GroupClosed => EVENT_KIND_GROUP_CLOSED,
             Self::UpdateUnavailable => EVENT_KIND_UPDATE_UNAVAILABLE,
+            Self::Bootstrapped { .. } => EVENT_KIND_BOOTSTRAPPED,
+            Self::AdmissionRequestHeld { .. } => EVENT_KIND_ADMISSION_REQUEST_HELD,
+            Self::BootstrappingCodeClosed { .. } => EVENT_KIND_BOOTSTRAPPING_CODE_CLOSED,
             Self::Stopped { .. } => EVENT_KIND_STOPPED,
         }
     }

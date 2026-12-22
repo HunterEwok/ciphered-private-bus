@@ -41,6 +41,8 @@ pub const SIGNING_KEY_DEVICE: u32 = 0;
 
 /// The purpose of the signature of a session announcement, in the words of `api.md` 5.4.
 pub const PURPOSE_SESSION_ANNOUNCEMENT: &CStr = c"announce a new session of this device";
+/// The purpose of the signature of a new device announcement, in the words of `api.md` 5.4.
+pub const PURPOSE_NEW_DEVICE_ANNOUNCEMENT: &CStr = c"begin bootstrapping of this device";
 
 /// Bytes of `cipher_suite` and of `epoch` in `SignatureContent` (format 3.4).
 const NUMBER_FIELD: usize = 2;
@@ -190,11 +192,13 @@ pub(super) fn sign_in_library(
 }
 
 impl Core<'_> {
-    /// The provider of the suite of the group the core holds.
+    /// The provider of the suite of the group the core holds, or of the one a new device is bootstrapped
+    /// into.
     pub(super) fn group_crypto(&self) -> Result<(CipherSuite, &'static dyn SuiteCrypto), Failure> {
         let suite = self
             .group
             .map(|group| group.suite)
+            .or_else(|| self.bootstrapping.map(|bootstrapping| bootstrapping.suite))
             .ok_or_else(|| Failure::new(Status::Internal, SECTION_SESSION, here!()))?;
         let crypto = suite_crypto(suite).ok_or_else(|| Failure::new(Status::Internal, SECTION_SESSION, here!()))?;
         Ok((suite, crypto))
@@ -218,17 +222,19 @@ impl Core<'_> {
         self.areas.next_certificate.zeroize();
         self.end_transfers(None, super::transfers::EndReason::SessionEnded);
         self.transfers.last_number = None;
+        self.end_bootstrapping_session();
         self.end_pipes();
     }
 
     /// Makes the key pair and the announcement of the own session once its record is confirmed,
-    /// when the table of events has room for `CPB_EVENT_SESSION_STARTED`. Without a group nothing
-    /// is announced.
+    /// when the table of events has room for `CPB_EVENT_SESSION_STARTED`. Without a group only a
+    /// session of a bootstrapping is announced.
     pub(super) fn advance_own_session(&mut self) -> Result<(), Failure> {
         let Some(session) = self.session.filter(|session| session.announcing == Announcing::KeysNeeded) else {
             return Ok(());
         };
-        if self.group.is_none() || !matches!(self.phase, Phase::Started) {
+        let announces = self.group.is_some() || self.bootstrapping.is_some();
+        if !announces || !matches!(self.phase, Phase::Started) {
             self.set_announcing(Announcing::Unannounced);
             return Ok(());
         }
@@ -290,9 +296,13 @@ impl Core<'_> {
         Ok(())
     }
 
-    /// Writes the `SignatureContent` of the own `SessionAnnouncement` (format 3.4, 7.1) into the
-    /// area of content to sign; returns its length.
+    /// Writes the `SignatureContent` of the own `SessionAnnouncement` (format 3.4, 7.1), or what a new
+    /// device signs in place of it (format 8.2), into the area of content to sign; returns its
+    /// length.
     fn write_own_announcement_content(&mut self, boot_count: u32) -> Result<usize, Failure> {
+        if self.group.is_none() {
+            return self.write_new_device_announcement_content();
+        }
         let (suite, _) = self.group_crypto()?;
         let device = self.device_reference().ok_or_else(|| Failure::new(Status::Internal, SECTION_SESSION, here!()))?;
         let group = held_group(self.areas.group, self.group_records.group, &self.config)?;
@@ -351,6 +361,7 @@ impl Core<'_> {
             .and_then(|()| self.advance_epoch_records())
             .and_then(|()| self.advance_epoch())
             .and_then(|()| self.advance_copied())
+            .and_then(|()| self.advance_bootstrapping())
             .and_then(|()| self.advance_answers())
             .and_then(|()| self.complete_pipes())
             .and_then(|()| self.report_transfers());
@@ -376,7 +387,7 @@ impl Core<'_> {
         let Some((request_id, content_length, message_kind, purpose)) = self.finish(result)? else {
             return Ok(None);
         };
-        let suite = self.group.map(|group| group.suite).ok_or(Status::Internal)?;
+        let (suite, _) = self.group_crypto().map_err(|failure| failure.status)?;
         let public_key = self.device_public_key().ok_or(Status::Internal)?;
         let signed_content = self.areas.signature_content.get(..content_length).ok_or(Status::Internal)?;
         Ok(Some(SignatureRequest {
@@ -402,6 +413,9 @@ impl Core<'_> {
                     super::certify::PURPOSE_CERTIFICATE,
                 )));
             }
+            if let Some(request) = self.next_exchange_request()? {
+                return Ok(Some(request));
+            }
             return Ok(self.next_answer_request()?.map(|(request_id, length)| {
                 (
                     request_id,
@@ -416,7 +430,12 @@ impl Core<'_> {
         let request_id = self.last_request_id;
         self.set_announcing(Announcing::SignatureRequested(request_id));
         self.step(SECTION_SIGNATURES, here!());
-        Ok(Some((request_id, content_length, MessageKind::SessionAnnouncement, PURPOSE_SESSION_ANNOUNCEMENT)))
+        let (kind, purpose) = if self.group.is_some() {
+            (MessageKind::SessionAnnouncement, PURPOSE_SESSION_ANNOUNCEMENT)
+        } else {
+            (MessageKind::NewDeviceAnnouncement, PURPOSE_NEW_DEVICE_ANNOUNCEMENT)
+        };
+        Ok(Some((request_id, content_length, kind, purpose)))
     }
 
     /// Takes the signature for request `request_id` (`cpb_core_supply_signature`): the message that
@@ -442,6 +461,7 @@ impl Core<'_> {
         else {
             return self
                 .take_certificate_signature(request_id, signature)
+                .or_else(|| self.take_exchange_signature(request_id, signature))
                 .or_else(|| self.take_answer_signature(request_id, signature))
                 .unwrap_or_else(|| Err(invalid(here!())));
         };
@@ -495,6 +515,7 @@ impl Core<'_> {
         if !self.session.is_some_and(|session| session.announcing == Announcing::SignatureRequested(request_id)) {
             return self
                 .drop_certificate_request(request_id)
+                .or_else(|| self.drop_exchange_request(request_id))
                 .or_else(|| self.drop_answer_request(request_id))
                 .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_SIGNATURES, here!()));
         }
@@ -549,7 +570,7 @@ impl Core<'_> {
         if self.is_wiped() {
             return Err(Status::WrongState);
         }
-        Ok(self.session_deadline())
+        Ok([self.session_deadline(), self.bootstrapping_deadline()].into_iter().flatten().min())
     }
 
     /// Takes the time when a deadline has come (`cpb_core_handle_timeout`): at the end of the
@@ -564,6 +585,7 @@ impl Core<'_> {
     pub fn handle_timeout(&mut self, now: u64) -> Result<(), Status> {
         let result = self.check_going(SECTION_TIME).and_then(|()| {
             self.time = now;
+            self.bootstrapping_timeout();
             match self.session_deadline() {
                 Some(deadline) if deadline <= now => {
                     self.step(SECTION_TIME, here!());

@@ -533,6 +533,9 @@ fn a_table_of_another_size_is_refused() {
         copied: &mut memory.copied,
         transfers: &mut memory.transfers,
         queue: &mut memory.queue,
+        codes: &mut memory.codes,
+        exchanges: &mut memory.exchanges,
+        requests: &mut memory.requests,
         bytes: &mut memory.bytes[..short],
     };
     assert_eq!(Core::new(config, tables).unwrap_err().status, Status::MemoryTooSmall);
@@ -546,6 +549,9 @@ fn a_table_of_another_size_is_refused() {
         copied: &mut memory.copied,
         transfers: &mut memory.transfers,
         queue: &mut memory.queue,
+        codes: &mut memory.codes,
+        exchanges: &mut memory.exchanges,
+        requests: &mut memory.requests,
         bytes: &mut longer,
     };
     assert_eq!(Core::new(config, tables).unwrap_err().status, Status::InvalidArgument);
@@ -560,6 +566,9 @@ fn a_table_of_another_size_is_refused() {
         copied: &mut memory.copied,
         transfers: &mut memory.transfers,
         queue: &mut memory.queue,
+        codes: &mut memory.codes,
+        exchanges: &mut memory.exchanges,
+        requests: &mut memory.requests,
         bytes: &mut memory.bytes,
     };
     assert_eq!(Core::new(config, tables).unwrap_err().status, Status::MemoryTooSmall);

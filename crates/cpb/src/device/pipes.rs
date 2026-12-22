@@ -37,7 +37,7 @@ pub(super) const SECTION_PIPES: &CStr = c"format 7.2";
 const SECTION_KEYS: &CStr = c"format 10.2";
 
 /// The longest encapsulation of the registered suites: the room of a trial encapsulation.
-const LONGEST_ENCAPSULATION: usize = longest_encapsulation();
+pub(super) const LONGEST_ENCAPSULATION: usize = longest_encapsulation();
 
 /// The longest `Nenc` of the registered suites.
 const fn longest_encapsulation() -> usize {
@@ -92,7 +92,8 @@ impl Core<'_> {
             entry.peer.as_ref().is_some_and(|peer| {
                 peer.pipe.answer == Answer::Owed
                     && !peer.marks.key_copied
-                    && (peer.place_unknown || peer.link.lets_packets_pass())
+                    && !self.answer_waits_for_request(peer)
+                    && (peer.place_unknown || peer.link.lets_packets_pass() || peer.is_bootstrapped())
             })
         }) else {
             return Ok(());
@@ -289,6 +290,7 @@ impl Core<'_> {
     /// when the table of events has room to report it.
     pub(super) fn complete_pipes(&mut self) -> Result<(), Failure> {
         let host = self.group.is_some_and(|group| group.is_host());
+        let own_unnamed = self.is_bootstrapped();
         for slot in 0..self.peer_table.len() {
             let ready = self.peer_table.get(slot).and_then(|entry| entry.peer.as_ref()).is_some_and(|peer| {
                 peer.pipe.keys.is_none()
@@ -308,11 +310,13 @@ impl Core<'_> {
                 peer.pipe.keys = Some(keys);
                 // The own line goes to the other device once in the pipe (format 9.13); the host's
                 // latest group state certificate, from the host (format 9.6).
-                peer.lines_owed = 1;
-                peer.certificate_owed = host;
+                // Neither goes to a device the group state does not name yet, nor from it (format 9.4).
+                let named = !peer.is_bootstrapped() && !own_unnamed;
+                peer.lines_owed = u8::from(named);
+                peer.certificate_owed = host && named;
                 // The names a `HostLine` did not carry are asked of the host in the session the two
                 // now exchange packets in (format 9.11).
-                if peer.link.is_host && self.group.is_some_and(|group| !group.names) {
+                if named && peer.link.is_host && self.group.is_some_and(|group| !group.names) {
                     self.state_request_owed = true;
                 }
             }

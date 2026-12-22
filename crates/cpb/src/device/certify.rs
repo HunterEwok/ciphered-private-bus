@@ -541,7 +541,9 @@ impl Core<'_> {
         }
         self.areas.signed_marks.zeroize();
         for entry in self.peer_table.iter_mut() {
-            if let Some(peer) = entry.peer.as_mut().filter(|peer| peer.pipe.keys.is_some()) {
+            // A device it bootstrapped gets no certificate before a group state names it (format 9.4).
+            let named = |peer: &&mut super::peers::Peer| peer.pipe.keys.is_some() && !peer.is_bootstrapped();
+            if let Some(peer) = entry.peer.as_mut().filter(named) {
                 peer.certificate_owed = true;
             }
         }

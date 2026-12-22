@@ -13,6 +13,9 @@
     feature = "suite-0x0006"
 ))]
 
+use super::bootstrap_admission::RequestSlot;
+use super::bootstrap_codes::CodeSlot;
+use super::bootstrap_exchange::ExchangeSlot;
 use super::config::{Config, Limits};
 use super::copied::CopiedSlot;
 use super::events::EventSlot;
@@ -94,6 +97,9 @@ pub(super) struct Memory {
     pub(super) copied: Vec<CopiedSlot>,
     pub(super) transfers: Vec<TransferSlot>,
     pub(super) queue: Vec<QueueSlot>,
+    pub(super) codes: Vec<CodeSlot>,
+    pub(super) exchanges: Vec<ExchangeSlot>,
+    pub(super) requests: Vec<RequestSlot>,
     pub(super) bytes: Vec<u8>,
 }
 
@@ -110,6 +116,9 @@ impl Memory {
             copied: vec![CopiedSlot::default(); plan.copied_slots],
             transfers: (0..plan.transfer_slots).map(|_| TransferSlot::default()).collect(),
             queue: vec![QueueSlot::default(); plan.queue_slots],
+            codes: (0..plan.code_slots).map(|_| CodeSlot::default()).collect(),
+            exchanges: (0..plan.exchange_slots).map(|_| ExchangeSlot::default()).collect(),
+            requests: vec![RequestSlot::default(); plan.request_slots],
             bytes: vec![fill; plan.areas.total().unwrap()],
         }
     }
@@ -125,6 +134,9 @@ impl Memory {
             copied: &mut self.copied,
             transfers: &mut self.transfers,
             queue: &mut self.queue,
+            codes: &mut self.codes,
+            exchanges: &mut self.exchanges,
+            requests: &mut self.requests,
             bytes: &mut self.bytes,
         };
         Core::new(config, tables).unwrap()

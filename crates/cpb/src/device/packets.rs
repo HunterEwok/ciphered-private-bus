@@ -18,6 +18,7 @@
 use zeroize::Zeroizing;
 
 use super::Core;
+use super::bootstrap::names_no_own_line;
 use super::events::{Event, lay_in_event_place};
 use super::failure::{Failure, SECTION_LIMITS, here};
 use super::group::{AcceptedCertificate, LONGEST_SALTED_NAME, decode_host_line, decode_own_line};
@@ -128,8 +129,7 @@ impl Core<'_> {
     /// Takes the packet `bytes` from `from`: opens it in place and takes its content.
     pub(super) fn take_packet(&mut self, from: &TransportAddress, bytes: &mut [u8]) -> Result<(), Refusal> {
         let internal = |location| Failure::new(Status::Internal, SECTION_KINDS, location);
-        let held = self.group.ok_or_else(|| internal(here!()))?;
-        let suite = held.suite;
+        let (suite, _) = self.group_crypto()?;
         let header = Packet::decode(bytes, suite)
             .map_err(|error| Discard::new(rule_of(&error), SECTION_READING, here!()))?
             .header;
@@ -139,6 +139,12 @@ impl Core<'_> {
         // A packet whose pointer names no key is counted against none and discarded below.
         if !self.has_room_for_failure(header.key_pointer) {
             return Err(Discard::new(Rule::Capacity, SECTION_TABLES, here!()).into());
+        }
+        let tag = suite.lengths().aead_tag;
+        let plaintext_length = sealed.len().checked_sub(tag).ok_or_else(|| internal(here!()))?;
+        if let Some(slot) = self.open_in_exchange(&header, aad, sealed)? {
+            let plaintext: &[u8] = sealed.get(..plaintext_length).ok_or_else(|| internal(here!()))?;
+            return self.take_opened_in_exchange(from, slot, header.sequence_number, plaintext);
         }
         let mut opened = None;
         for slot in 0..self.peer_table.len() {
@@ -150,8 +156,6 @@ impl Core<'_> {
         let Some(slot) = opened else {
             return Err(self.count_failed_packet(header.key_pointer, sealed.len())?.into());
         };
-        let tag = suite.lengths().aead_tag;
-        let plaintext_length = sealed.len().checked_sub(tag).ok_or_else(|| internal(here!()))?;
         let plaintext: &[u8] = sealed.get(..plaintext_length).ok_or_else(|| internal(here!()))?;
         self.take_opened(from, slot, header.sequence_number, plaintext)
     }
@@ -160,7 +164,8 @@ impl Core<'_> {
     /// opens under none of them.
     pub(super) fn has_room_for_failure(&self, pointer: [u8; KEY_POINTER_LENGTH]) -> bool {
         let keys = (0..self.peer_table.len()).filter(|slot| self.receive_pointer(*slot) == Some(pointer)).count();
-        self.events.room(self.event_table) >= keys
+        let exchanges = self.exchange_slots().filter(|slot| self.exchange_pointer(*slot) == Some(pointer)).count();
+        self.events.room(self.event_table) >= keys.saturating_add(exchanges)
     }
 
     /// The slot of the first pipe whose receiving key has `pointer`.
@@ -179,11 +184,7 @@ impl Core<'_> {
     /// match, and then `sealed` is as it came.
     fn open_under(&self, slot: usize, header: &PacketHeader, aad: &[u8], sealed: &mut [u8]) -> Result<bool, Failure> {
         self.with_receiving_key(slot, header.sequence_number, |crypto, key, nonce| {
-            match crypto.aead_open(key, nonce, aad, sealed) {
-                Ok(()) => Ok(true),
-                Err(CryptoError::Open) => Ok(false),
-                Err(error) => Err(error),
-            }
+            open_whole(crypto, key, nonce, aad, sealed)
         })
     }
 
@@ -203,7 +204,6 @@ impl Core<'_> {
     ) -> Result<T, Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_FAILED, location);
         let (suite, crypto) = self.group_crypto()?;
-        let lengths = suite.lengths();
         let keys = self
             .peer_table
             .get(slot)
@@ -211,12 +211,7 @@ impl Core<'_> {
             .and_then(|peer| peer.pipe.keys.as_ref())
             .and_then(|keys| keys.receive.as_ref())
             .ok_or_else(|| internal(here!()))?;
-        let mut record_key = Zeroizing::new([0; MAX_KEY_LENGTH]);
-        let mut nonce = Zeroizing::new([0; MAX_NONCE_LENGTH]);
-        let record_key = record_key.get_mut(..lengths.aead_key).ok_or_else(|| internal(here!()))?;
-        let nonce = nonce.get_mut(..lengths.aead_nonce).ok_or_else(|| internal(here!()))?;
-        key_and_nonce(crypto, &keys.keys, sequence_number, record_key, nonce).map_err(|_| internal(here!()))?;
-        open(crypto, record_key, nonce).map_err(|_| internal(here!()))
+        with_key_and_nonce(crypto, suite, &keys.keys, sequence_number, open)
     }
 
     /// Counts a packet of `sealed_length` bytes that opened under none of the keys with
@@ -227,6 +222,15 @@ impl Core<'_> {
         sealed_length: usize,
     ) -> Result<Discard, Failure> {
         let mut discard = Discard::new(Rule::PacketKey, SECTION_POINTER, here!());
+        for slot in self.exchange_slots() {
+            if self.exchange_pointer(slot) != Some(pointer) {
+                continue;
+            }
+            if let Some(device) = self.count_failed_in_exchange(slot, sealed_length) {
+                self.report(Event::KeyDropped { device })?;
+                discard = Discard::new(Rule::FailedAuthenticationLimit, SECTION_FAILED, here!()).of(device);
+            }
+        }
         for slot in 0..self.peer_table.len() {
             if self.receive_pointer(slot) != Some(pointer) {
                 continue;
@@ -262,12 +266,14 @@ impl Core<'_> {
         let device = peer.device;
         let (sender_is_host, key_revoked, place_unknown) =
             (peer.link.is_host, peer.marks.key_revoked, peer.place_unknown);
+        let sender_is_bootstrapped = peer.is_bootstrapped();
         let taken = peer.pipe.keys.as_ref().and_then(|keys| keys.receive.as_ref()).map(|receive| receive.taken);
         let discard = |rule, section, location| Refusal::Discard(Discard::new(rule, section, location).of(device));
         let content = PacketContent::decode(plaintext, held.suite)
             .map_err(|error| discard(rule_of(&error), SECTION_READING, here!()))?;
         let kind = content.kind();
         self.receiving_packet_kind = Some(kind);
+        self.check_packet_for_bootstrapped(&content, device, sender_is_bootstrapped)?;
         if !kind_fits_key(kind, sender_is_host, held.is_host()) {
             return Err(discard(Rule::PacketKindForKey, SECTION_KINDS, here!()));
         }
@@ -537,12 +543,17 @@ impl Core<'_> {
         if !self.leads_to_root(line)? {
             return Err(discard(Rule::InclusionProof, c"format 6.2", here!()));
         }
-        let (own, _) = self.own_line_facts()?;
         let is_host = their_index == held.host;
-        let place_link = PeerLink {
-            is_host,
-            may_send_to: held.is_host() || own.line.line.permissions.contains(their_index),
-            may_receive_from: is_host || line.line.permissions.contains(held.own_index),
+        // A device that was bootstrapped takes the line of the host before it has one of its own.
+        let place_link = if self.is_bootstrapped() {
+            PeerLink { is_host, may_send_to: false, may_receive_from: false }
+        } else {
+            let (own, _) = self.own_line_facts()?;
+            PeerLink {
+                is_host,
+                may_send_to: held.is_host() || own.line.line.permissions.contains(their_index),
+                may_receive_from: is_host || line.line.permissions.contains(held.own_index),
+            }
         };
         let mut written = [0; LONGEST_SALTED_NAME];
         let mut writer = SliceWriter::new(&mut written);
@@ -635,7 +646,8 @@ impl Core<'_> {
     /// state held (format 9.6, 9.7, 9.11, 9.13): the packet gives a display name, and a device the
     /// new group state may have removed gets none.
     pub(super) fn write_next_packet(&mut self) -> Result<Option<Lending>, Failure> {
-        let Some(held) = self.group else { return Ok(None) };
+        // A device no group state names yet has no packet to send (format 9.4, 9.13).
+        let Some(held) = self.group.filter(|held| !names_no_own_line(held)) else { return Ok(None) };
         let (suite, crypto) = self.group_crypto()?;
         if self.state_request_owed
             && !self.missing_updates.withholds_state_request()
@@ -757,6 +769,56 @@ impl Core<'_> {
             entry.peer.as_ref().is_some_and(|peer| peer.pipe.keys.is_some() && !peer.marks.key_revoked && wanted(peer))
         })
     }
+}
+
+/// Gives `open` the key and nonce of the packet of `sequence_number` under `keys` in `suite`, and
+/// erases them.
+fn with_key_and_nonce<T>(
+    crypto: &dyn crate::crypto::SuiteCrypto,
+    suite: crate::codec::CipherSuite,
+    keys: &PacketKeys,
+    sequence_number: u64,
+    open: impl FnOnce(&dyn crate::crypto::SuiteCrypto, &[u8], &[u8]) -> Result<T, CryptoError>,
+) -> Result<T, Failure> {
+    let internal = |location| Failure::new(Status::Internal, SECTION_FAILED, location);
+    let lengths = suite.lengths();
+    let mut record_key = Zeroizing::new([0; MAX_KEY_LENGTH]);
+    let mut nonce = Zeroizing::new([0; MAX_NONCE_LENGTH]);
+    let record_key = record_key.get_mut(..lengths.aead_key).ok_or_else(|| internal(here!()))?;
+    let nonce = nonce.get_mut(..lengths.aead_nonce).ok_or_else(|| internal(here!()))?;
+    key_and_nonce(crypto, keys, sequence_number, record_key, nonce).map_err(|_| internal(here!()))?;
+    open(crypto, record_key, nonce).map_err(|_| internal(here!()))
+}
+
+/// Opens `sealed` in place with `key` and `nonce`; `false` if the tag does not match, and then
+/// `sealed` is as it came.
+fn open_whole(
+    crypto: &dyn crate::crypto::SuiteCrypto,
+    key: &[u8],
+    nonce: &[u8],
+    aad: &[u8],
+    sealed: &mut [u8],
+) -> Result<bool, CryptoError> {
+    match crypto.aead_open(key, nonce, aad, sealed) {
+        Ok(()) => Ok(true),
+        Err(CryptoError::Open) => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+/// Opens the packet of `sequence_number`, whose header is `aad`, in place under `keys`; `false` if the
+/// tag does not match, and then `sealed` is as it came.
+pub(super) fn open_sealed(
+    crypto: &dyn crate::crypto::SuiteCrypto,
+    suite: crate::codec::CipherSuite,
+    keys: &PacketKeys,
+    sequence_number: u64,
+    aad: &[u8],
+    sealed: &mut [u8],
+) -> Result<bool, Failure> {
+    with_key_and_nonce(crypto, suite, keys, sequence_number, |crypto, key, nonce| {
+        open_whole(crypto, key, nonce, aad, sealed)
+    })
 }
 
 /// Seals `content` under the sending key of `keys` into `out` and gives the length of the packet;

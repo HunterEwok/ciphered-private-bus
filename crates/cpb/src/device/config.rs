@@ -14,10 +14,17 @@
 //! | devices whose sessions the core holds | `max_peers` | [`PeerSlot`] |
 //! | their transport addresses | `max_peers` x `max_addresses_per_peer` | [`AddressSlot`] |
 //! | copied keys | `max_copied_keys` + 1, the last for the own key | [`CopiedSlot`] |
+//! | open bootstrapping codes | `max_bootstrapping_codes` | [`CodeSlot`] |
+//! | bootstrapping exchanges | `max_bootstrapping_codes`, at least 1 | [`ExchangeSlot`] |
+//! | admission requests | `max_admission_requests` | [`RequestSlot`] |
 //! | bytes | the sum of the areas of [`ByteAreas`] | `u8` |
 //!
 //! A table that is full gives `CPB_STATUS_CAPACITY` (`api.md` 2.2).
 
+use super::bootstrap_admission::RequestSlot;
+use super::bootstrap_codes::CodeSlot;
+use super::bootstrap_exchange::{self, ExchangeSlot};
+use super::bootstrap_requests;
 use super::copied::{self, CopiedSlot};
 use super::events::EventSlot;
 use super::failure::{Failure, SECTION_LIMITS, SECTION_MEMORY, SECTION_SUITES, here};
@@ -178,6 +185,10 @@ impl Config {
         let copied_slots = count(self.limits.max_copied_keys)?
             .checked_add(copied::OWN_EVIDENCE_SLOTS)
             .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))?;
+        // A new device has one exchange, whatever codes the device could open as a host.
+        let code_slots = count(self.limits.max_bootstrapping_codes)?;
+        let exchange_slots = code_slots.max(bootstrap_exchange::NEW_DEVICE_EXCHANGES);
+        let request_slots = count(self.limits.max_admission_requests)?;
         let areas = ByteAreas {
             record_in: largest(records::largest_record).max(largest_hosted(kept::longest_update_record)),
             record_out: largest_hosted(record_out_length),
@@ -205,6 +216,7 @@ impl Config {
             session_public: largest(|suite| suite.lengths().session_key),
             session_signature: largest(|suite| suite.lengths().device_signature),
             signature_content: largest(session::longest_signature_content)
+                .max(largest(bootstrap_exchange::longest_exchange_signature_content))
                 .max(largest_hosted(host::longest_certificate_signature_content)),
             message_out: largest(messages::longest_message_sent)
                 .max(largest_hosted(messages::longest_host_message_sent))
@@ -238,6 +250,13 @@ impl Config {
             event_payloads: count(self.limits.max_queued_outputs)?
                 .checked_mul(MAX_PAYLOAD_LENGTH)
                 .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))?,
+            exchange_bytes: exchange_slots
+                .checked_mul(largest(bootstrap_exchange::exchange_bytes_length))
+                .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))?,
+            own_code: largest(bootstrap_exchange::own_code_length),
+            admission_requests: request_slots
+                .checked_mul(largest(bootstrap_requests::longest_admission_request_record))
+                .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))?,
         };
         let peer_slots = count(self.limits.max_peers)?;
         let address_slots = peer_slots
@@ -252,6 +271,9 @@ impl Config {
             copied_slots,
             transfer_slots: count(self.limits.max_open_transfers)?,
             queue_slots: count(self.limits.max_queued_packets)?,
+            code_slots,
+            exchange_slots,
+            request_slots,
             areas,
         })
     }
@@ -261,6 +283,7 @@ impl Config {
 /// host issues included, for `suite` and `hosted` hosted members.
 fn record_out_length(suite: CipherSuite, hosted: u16) -> usize {
     records::largest_record(suite)
+        .max(bootstrap_requests::longest_admission_request_record(suite))
         .max(host::issued_certificate_record_length(suite, hosted))
         .max(copied::reference_record_length(suite))
         .max(kept::longest_update_record(suite, hosted))
@@ -372,6 +395,14 @@ pub struct ByteAreas {
     /// The payload of each accepted data packet until its event is polled, `max_queued_outputs`
     /// times `CPB_MAX_PAYLOAD_LENGTH`.
     pub event_payloads: usize,
+    /// The bytes of each bootstrapping exchange, `max_bootstrapping_codes`, at least 1, times the
+    /// longest [`bootstrap_exchange::exchange_bytes_length`].
+    pub exchange_bytes: usize,
+    /// New device: the bootstrapping code it began with and the display name it proposes.
+    pub own_code: usize,
+    /// Host: the record of each admission request, `max_admission_requests` times the longest
+    /// [`bootstrap_requests::longest_admission_request_record`].
+    pub admission_requests: usize,
 }
 
 /// Bytes of an area that holds one record of each generation of the records of a group state
@@ -422,6 +453,9 @@ impl ByteAreas {
             self.windows,
             self.queued_payloads,
             self.event_payloads,
+            self.exchange_bytes,
+            self.own_code,
+            self.admission_requests,
         ]
         .into_iter()
         .try_fold(self.record_in, usize::checked_add)
@@ -448,6 +482,12 @@ pub struct MemoryPlan {
     pub transfer_slots: usize,
     /// Entries of the queue of outgoing data packets.
     pub queue_slots: usize,
+    /// Entries of the table of open bootstrapping codes.
+    pub code_slots: usize,
+    /// Entries of the table of bootstrapping exchanges.
+    pub exchange_slots: usize,
+    /// Entries of the table of admission requests.
+    pub request_slots: usize,
     /// The areas of bytes.
     pub areas: ByteAreas,
 }
@@ -480,6 +520,12 @@ pub struct Layout {
     pub transfers: Placement,
     /// The queue of outgoing data packets.
     pub queue: Placement,
+    /// The open bootstrapping codes.
+    pub codes: Placement,
+    /// The bootstrapping exchanges.
+    pub exchanges: Placement,
+    /// The admission requests.
+    pub requests: Placement,
     /// The bytes.
     pub bytes: Placement,
     /// The size of the whole memory.
@@ -513,7 +559,24 @@ impl MemoryPlan {
         let copied = place(self.copied_slots, size_of::<CopiedSlot>(), align_of::<CopiedSlot>())?;
         let transfers = place(self.transfer_slots, size_of::<TransferSlot>(), align_of::<TransferSlot>())?;
         let queue = place(self.queue_slots, size_of::<QueueSlot>(), align_of::<QueueSlot>())?;
+        let codes = place(self.code_slots, size_of::<CodeSlot>(), align_of::<CodeSlot>())?;
+        let exchanges = place(self.exchange_slots, size_of::<ExchangeSlot>(), align_of::<ExchangeSlot>())?;
+        let requests = place(self.request_slots, size_of::<RequestSlot>(), align_of::<RequestSlot>())?;
         let bytes = place(self.areas.total()?, 1, 1)?;
-        Ok(Layout { store, events, log, peers, addresses, copied, transfers, queue, bytes, size: end })
+        Ok(Layout {
+            store,
+            events,
+            log,
+            peers,
+            addresses,
+            copied,
+            transfers,
+            queue,
+            codes,
+            exchanges,
+            requests,
+            bytes,
+            size: end,
+        })
     }
 }

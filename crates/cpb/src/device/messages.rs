@@ -7,6 +7,10 @@
 
 use crate::codec::{CipherSuite, MAX_PAYLOAD_LENGTH, MESSAGE_HEADER_LENGTH, PACKET_HEADER_LENGTH};
 
+use super::bootstrap_exchange::{
+    device_answer_length, host_answer_length, longest_bootstrap_ack, longest_bootstrap_packet,
+    longest_bootstrapping_message, new_device_announcement_length,
+};
 use super::group::{
     LONGEST_SALTED_NAME, TAIL_ALLOWANCE, group_length, group_state_length, longest_line, longest_line_set,
     longest_proof,
@@ -198,6 +202,9 @@ pub fn longest_message_sent(suite: CipherSuite) -> usize {
         longest_copied_key_evidence(suite),
         longest_line_packet(suite),
         longest_data_packet(suite),
+        new_device_announcement_length(suite),
+        device_answer_length(suite),
+        longest_bootstrap_ack(suite),
     ]
     .into_iter()
     .max()
@@ -205,17 +212,23 @@ pub fn longest_message_sent(suite: CipherSuite) -> usize {
 }
 
 /// Bytes of the longest message the host makes with `suite` beyond those of any device: the
-/// certificate packet, the group state update packet and the `HostLine`; none for a device that
-/// hosts no member.
+/// certificate packet, the group state update packet, the `HostLine` and the messages of bootstrapping;
+/// none for a device that hosts no member.
 #[must_use]
 pub fn longest_host_message_sent(suite: CipherSuite, hosted_members: u16) -> usize {
     if hosted_members == 0 {
         return 0;
     }
-    [longest_certificate_packet(suite), longest_update_packet(suite), longest_host_line(suite)]
-        .into_iter()
-        .max()
-        .unwrap_or(0)
+    [
+        longest_certificate_packet(suite),
+        longest_update_packet(suite),
+        longest_host_line(suite),
+        host_answer_length(suite),
+        longest_bootstrap_packet(suite),
+    ]
+    .into_iter()
+    .max()
+    .unwrap_or(0)
 }
 
 /// Bytes of the longest message the core takes whole with `suite`, its tail included.
@@ -231,6 +244,7 @@ pub fn longest_message_taken(suite: CipherSuite) -> usize {
         longest_certificate_packet(suite),
         longest_update_packet(suite),
         longest_host_line(suite),
+        longest_bootstrapping_message(suite),
     ]
     .into_iter()
     .max()

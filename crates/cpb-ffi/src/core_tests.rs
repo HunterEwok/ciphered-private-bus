@@ -916,7 +916,8 @@ fn an_event_about_a_device_gives_the_device_its_name_and_its_mark() {
         (Event::KeyDropped { device }, EVENT_KIND_KEY_DROPPED, &[][..], false),
     ];
     for (event, kind, name, mark) in cases {
-        let fields = event_fields(event, EVENT_VERSION, u32::MAX, EventLent { bytes: EVENT_NAME, group_name: &[] });
+        let fields =
+            event_fields(event, EVENT_VERSION, u32::MAX, EventLent { bytes: EVENT_NAME, ..EventLent::default() });
         assert_eq!((fields.kind, fields.state_version, fields.struct_size), (kind, EVENT_VERSION, u32::MAX));
         // SAFETY: every event about a device fills the `device` member of the union.
         let detail = unsafe { fields.detail.device };
@@ -951,7 +952,7 @@ fn an_accepted_group_state_and_a_changed_epoch_lend_the_own_name_and_the_group_n
 
 /// Checks the fields of `event`, which is of `kind` and fills the detail of a group state.
 fn assert_group_state_event(event: Event, kind: u32) {
-    let lent = EventLent { bytes: EVENT_NAME, group_name: EVENT_GROUP_NAME };
+    let lent = EventLent { bytes: EVENT_NAME, group_name: EVENT_GROUP_NAME, code_number: &[] };
     let fields = event_fields(event, EVENT_VERSION, u32::MAX, lent);
     assert_eq!(fields.kind, kind);
     // SAFETY: the event of an accepted group state, or of a changed epoch, fills the `group_state` member of the union.
@@ -1015,7 +1016,8 @@ fn an_event_about_a_transfer_gives_the_transfer_and_the_payload_lent() {
     let place = PayloadPlace::new(0, EVENT_PAYLOAD.len());
     let accepted =
         Event::PacketAccepted { transfer, packet_number: EVENT_PACKET, end_of_transfer: true, payload: place };
-    let fields = event_fields(accepted, EVENT_VERSION, u32::MAX, EventLent { bytes: EVENT_PAYLOAD, group_name: &[] });
+    let fields =
+        event_fields(accepted, EVENT_VERSION, u32::MAX, EventLent { bytes: EVENT_PAYLOAD, ..EventLent::default() });
     assert_eq!(fields.kind, EVENT_KIND_PACKET_ACCEPTED);
     // SAFETY: the event fills the `packet_accepted` member of the union.
     let detail = unsafe { fields.detail.packet_accepted };
@@ -1050,7 +1052,7 @@ fn an_event_is_written_whole_with_zeros_in_every_byte_its_member_leaves() {
     let device = KeyReference::new(&EVENT_REFERENCE).unwrap();
     let transfer = TransferId { device, direction: Direction::Outgoing, transfer_number: EVENT_TRANSFER };
     let place = PayloadPlace::new(0, EVENT_NAME.len());
-    let lent = EventLent { bytes: EVENT_NAME, group_name: EVENT_GROUP_NAME };
+    let lent = EventLent { bytes: EVENT_NAME, group_name: EVENT_GROUP_NAME, code_number: &[] };
     // Each kind of event with the size of the member of the union it fills.
     let cases = [
         (Event::SessionStarted, 0),
@@ -1257,6 +1259,9 @@ fn no_length_or_size_passes_the_largest_object_of_the_platform() {
         copied_slots: 0,
         transfer_slots: 0,
         queue_slots: 0,
+        code_slots: 0,
+        exchange_slots: 0,
+        request_slots: 0,
         areas: ByteAreas { evidence: bytes, ..ByteAreas::default() },
     };
     assert_eq!(plan(MAX_OBJECT_SIZE).layout(0).map(|layout| layout.size), Ok(MAX_OBJECT_SIZE));

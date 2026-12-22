@@ -125,9 +125,12 @@ fn the_table_holds_as_many_codes_as_it_has_entries() {
     assert!(!OpenCodes::has_room(&table));
     assert_eq!(codes.open(&mut table, new_code(3), OPENED, VALID_SECONDS), Err(CodeRefusal::Full));
     let slot = OpenCodes::by_id(&table, first).unwrap();
-    assert_eq!(OpenCodes::close(&mut table, slot), Some(first));
-    assert_eq!(OpenCodes::close(&mut table, slot), None);
+    assert!(OpenCodes::close(&mut table, slot, CodeCloseReason::Revoked, KeyReference::default()));
+    assert!(!OpenCodes::close(&mut table, slot, CodeCloseReason::Revoked, KeyReference::default()));
     assert!(OpenCodes::by_id(&table, first).is_none());
+    // Its place is free once it is reported.
+    assert!(!OpenCodes::has_room(&table));
+    assert!(OpenCodes::take_closed(&mut table).is_some());
     codes.open(&mut table, new_code(3), OPENED, VALID_SECONDS).unwrap();
     OpenCodes::erase(&mut table);
     assert!((0..ENTRIES).all(|slot| OpenCodes::get(&table, slot).is_none()));
@@ -145,7 +148,7 @@ fn a_code_closes_at_its_time_and_the_earliest_first() {
     assert_eq!(OpenCodes::passed(&table, deadline), Some(1));
     // Both have passed a moment later: the earlier one comes first.
     assert_eq!(OpenCodes::passed(&table, deadline + 1), Some(1));
-    OpenCodes::close(&mut table, 1);
+    assert!(OpenCodes::close(&mut table, 1, CodeCloseReason::TimePassed, KeyReference::default()));
     assert_eq!(OpenCodes::passed(&table, deadline + 1), Some(0));
 }
 
@@ -163,7 +166,8 @@ fn a_number_is_never_zero_and_never_that_of_an_open_code() {
     assert_eq!(codes.open(&mut table, new_code(1), OPENED, VALID_SECONDS), Ok(u32::MAX));
     assert_eq!(codes.open(&mut table, new_code(2), OPENED, VALID_SECONDS), Ok(1));
     // The numbers begin again while both are open: the next one passes over them.
-    OpenCodes::close(&mut table, 0);
+    assert!(OpenCodes::close(&mut table, 0, CodeCloseReason::Revoked, KeyReference::default()));
+    assert!(OpenCodes::take_closed(&mut table).is_some());
     let mut codes = OpenCodes::numbering_from(u32::MAX);
     assert_eq!(codes.open(&mut table, new_code(3), OPENED, VALID_SECONDS), Ok(2));
 }

@@ -128,19 +128,19 @@ fn new_device_signature_verifies(
     Ok(verified.is_ok())
 }
 
-/// Checks a new device announcement, whose whole message is `message`, against the open code `code`
-/// at the host (format 8.2, 8.5): its code number, its binder, the key the code names, then its
-/// signature. Gives the key reference of the new device.
+/// Checks a new device announcement against the open code `code` at the host (format 8.2): its code
+/// number, its binder, then the key the code names. Gives the key reference of the new device. Its
+/// signature, the costliest check, comes last, after what only the host knows
+/// ([`check_new_device_signature`]).
 ///
 /// # Errors
 ///
 /// `CPB_CHECK_BOOTSTRAPPING_CODE` for another code number, a wrong binder or a key the code does not
-/// name; `CPB_CHECK_SIGNATURE` for a signature that does not verify.
+/// name.
 pub fn check_new_device(
     crypto: &dyn SuiteCrypto,
     code: &ReadCode<'_>,
     announcement: &NewDeviceAnnouncement<'_>,
-    message: &[u8],
 ) -> Result<KeyReference, Refused> {
     let number = code_number(crypto, code.secret).map_err(|_| internal(here!()))?;
     require(announcement.code_number == number.as_bytes(), Rule::BootstrappingCode)?;
@@ -156,12 +156,25 @@ pub fn check_new_device(
     let device = key_reference(crypto, announcement.device_key)?;
     let named = code.names.new_device().is_none_or(|named| named == device.as_bytes());
     require(named, Rule::BootstrappingCode)?;
+    Ok(device)
+}
+
+/// Checks the signature of the new device announcement `announcement`, whose whole message is
+/// `message`, over what the code names of the group (format 8.2).
+///
+/// # Errors
+///
+/// `CPB_CHECK_SIGNATURE` for a signature that does not verify.
+pub fn check_new_device_signature(
+    crypto: &dyn SuiteCrypto,
+    names: &CodeNames<'_>,
+    announcement: &NewDeviceAnnouncement<'_>,
+    message: &[u8],
+) -> Result<(), Refused> {
     let (to_be_signed, signature) =
         split_signature(message, crypto.suite().lengths().device_signature).map_err(|_| Rule::Malformed)?;
-    let verified =
-        new_device_signature_verifies(crypto, &code.names, announcement.device_key, to_be_signed, signature)?;
-    require(verified, Rule::Signature)?;
-    Ok(device)
+    let verified = new_device_signature_verifies(crypto, names, announcement.device_key, to_be_signed, signature)?;
+    require(verified, Rule::Signature)
 }
 
 /// One side of a bootstrapping exchange as its messages name it.

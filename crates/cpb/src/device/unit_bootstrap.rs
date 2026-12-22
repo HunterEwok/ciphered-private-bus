@@ -1,0 +1,266 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! Bootstrapping by a bootstrapping code between two cores: a host and a new device (format 8.1 to 8.5,
+//! 9.9; C.3, rows of the new device and of the host).
+
+#![cfg(any(
+    feature = "suite-0x0001",
+    feature = "suite-0x0002",
+    feature = "suite-0x0003",
+    feature = "suite-0x0004",
+    feature = "suite-0x0005",
+    feature = "suite-0x0006"
+))]
+
+use super::bootstrap_codes::CodeCloseReason;
+use super::events::Event;
+use super::names::{RecordKind, Rule, StoreOperation};
+use super::transmit::{Destination, TransportAddress};
+use super::unit_bootstrap_support::*;
+use super::unit_group_support::{TestGroup, key_pair_from};
+use super::unit_pipes_support::{Node, memories};
+use super::unit_session_support::{START, external_core, join_as_host};
+use super::unit_support::{Memory, first_suite};
+use crate::codec::MessageKind;
+use crate::crypto::{Signer, suite_crypto};
+use crate::status::Status;
+
+/// A host and one new device.
+const PAIR: usize = 2;
+/// The first byte of the candidates for the device keys held outside the library, one for each side.
+const FIRST_KEY_BYTES: [u8; PAIR] = [0x20, 0x21];
+/// A byte of the random input of the signatures made outside the library.
+const RANDOMNESS_BYTE: u8 = 0x5C;
+
+#[test]
+fn a_new_device_is_bootstrapped_with_a_code_of_the_host() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let (mut nodes, _) = host_and_new(&mut memories);
+    let (code, code_id) = issue(&mut nodes[HOST], None);
+    start(&mut nodes[NEW], &code);
+
+    // The new device announces itself to every device (format 8.2).
+    let first = sent(&mut nodes);
+    assert_eq!(
+        first.iter().map(|message| kind_of(&message.bytes)).collect::<Vec<_>>(),
+        [MessageKind::NewDeviceAnnouncement]
+    );
+    assert_eq!((first[0].from, first[0].destination), (NEW, Destination::AllDevices));
+    assert_eq!(deliver_all(&mut nodes, &first), []);
+
+    // The host answers the address of the announcement (format 8.3).
+    let second = sent(&mut nodes);
+    assert_eq!(second.len(), 1);
+    assert_eq!(kind_of(&second[0].bytes), MessageKind::BootstrapHostAnnouncement);
+    assert_eq!(second[0].destination, Destination::Reply { address: nodes[NEW].address });
+    assert_eq!(deliver_all(&mut nodes, &second), []);
+
+    // The new device answers it (format 8.4).
+    let third = sent(&mut nodes);
+    assert_eq!(third.len(), 1);
+    assert_eq!(kind_of(&third[0].bytes), MessageKind::BootstrapDeviceAnnouncement);
+    assert_eq!(third[0].destination, Destination::Reply { address: nodes[HOST].address });
+    assert_eq!(deliver_all(&mut nodes, &third), []);
+
+    // The bootstrap packet, which the new device writes before it says that it has the group (format 9.9).
+    let fourth = sent(&mut nodes);
+    assert_eq!(fourth.len(), 1);
+    assert_eq!((fourth[0].from, kind_of(&fourth[0].bytes)), (HOST, MessageKind::Packet));
+    assert_eq!(deliver_all(&mut nodes, &fourth), []);
+    assert_eq!(nodes[NEW].core.state().role, super::names::Role::Outside);
+    let records = store_all(&mut nodes[NEW]);
+    assert_eq!(
+        records.iter().map(|record| record.kind).collect::<Vec<_>>(),
+        [RecordKind::ShownGroupState, RecordKind::HostLine, RecordKind::GroupState, RecordKind::Group,]
+    );
+    assert!(records.iter().all(|record| record.operation == StoreOperation::Write));
+    let (host, new) = (nodes[HOST].device(), nodes[NEW].device());
+    nodes[NEW].take_events();
+    let Some(Event::Bootstrapped { device, code_number }) = nodes[NEW].events.last().copied() else {
+        panic!("{:?}", nodes[NEW].events)
+    };
+    assert_eq!(device, host);
+    assert_eq!(nodes[NEW].core.state().role, super::names::Role::NewDevice);
+
+    // The acknowledgement, whose request the host writes before it tells of it (format 8.5).
+    let fifth = sent(&mut nodes);
+    assert!(fifth.iter().all(|message| message.from == NEW));
+    assert_eq!(
+        fifth.iter().map(|message| kind_of(&message.bytes)).collect::<Vec<_>>(),
+        [MessageKind::Packet, MessageKind::AddressedSessionAnnouncement]
+    );
+    assert_eq!(deliver_all(&mut nodes, &fifth), []);
+    nodes[HOST].take_events();
+    assert_eq!(nodes[HOST].events, []);
+    assert_eq!(nodes[HOST].core.admission_request(0), Err(Status::Empty));
+    let records = store_all(&mut nodes[HOST]);
+    assert_eq!(
+        records.iter().map(|record| (record.kind, record.index)).collect::<Vec<_>>(),
+        [(RecordKind::AdmissionRequest, 0)]
+    );
+    nodes[HOST].take_events();
+    let [
+        Event::AdmissionRequestHeld { device: held, code_number: held_number, .. },
+        Event::BootstrappingCodeClosed { device: closed, code_number: closed_number, code_id: closed_id, reason },
+        Event::PeerSessionStarted { device: started },
+    ] = nodes[HOST].events[..]
+    else {
+        panic!("{:?}", nodes[HOST].events)
+    };
+    assert_eq!((held, closed, started), (new, new, new));
+    assert_eq!((held_number, closed_number), (code_number, code_number));
+    assert_eq!((closed_id, reason), (code_id, CodeCloseReason::Used));
+    let request = nodes[HOST].core.admission_request(0).unwrap();
+    assert_eq!((request.device, request.device_key), (new, &nodes[NEW].public[..]));
+    assert_eq!((request.proposed_display_name, request.code_number), (PROPOSED_NAME, code_number.as_bytes()));
+    assert_eq!(nodes[HOST].core.admission_request(1), Err(Status::Empty));
+
+    // Both exchange session announcements addressed to each other, and nothing else (format 7.2, 9.13).
+    let (kinds, discarded) = settle_all(&mut nodes);
+    assert_eq!(discarded, []);
+    assert!(kinds.iter().all(|(_, kind)| *kind == MessageKind::AddressedSessionAnnouncement), "{kinds:?}");
+    assert!(kinds.iter().any(|(from, _)| *from == HOST), "{kinds:?}");
+    for (node, other) in [(HOST, new), (NEW, host)] {
+        let slot = nodes[node].core.peer_slot(other.as_bytes()).unwrap();
+        assert!(nodes[node].core.peer_table[slot].peer.as_ref().unwrap().pipe.keys.is_some());
+        assert!(nodes[node].core.exchange_slots().all(|slot| nodes[node].core.exchange(slot).is_none()));
+    }
+}
+
+#[test]
+fn a_new_device_is_bootstrapped_with_its_own_code() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let (mut nodes, _) = host_and_new(&mut memories);
+    let code = issue_own(&mut nodes[NEW]);
+    let code_id = nodes[HOST].core.accept_bootstrapping_code(START, VALID_SECONDS, &code);
+    start(&mut nodes[NEW], &code);
+    let (_, discarded) = settle_all(&mut nodes);
+    assert_eq!(discarded, []);
+    assert!(nodes[NEW].events.iter().any(|event| matches!(event, Event::Bootstrapped { .. })));
+    assert!(nodes[HOST].events.iter().any(|event| {
+        matches!(event, Event::BootstrappingCodeClosed { code_id: closed, reason: CodeCloseReason::Used, .. }
+            if Ok(*closed) == code_id)
+    }));
+}
+
+#[test]
+fn a_group_goes_on_beside_a_bootstrapping() {
+    let mut memories = memories(&bootstrap_config(), PAIR + 1);
+    let (mut nodes, _) = host_new_and_member(&mut memories);
+    let (code, _) = issue(&mut nodes[HOST], None);
+    start(&mut nodes[NEW], &code);
+    let (_, discarded) = settle_all(&mut nodes);
+    // The group member takes no part: it discards the announcement of the new device.
+    assert_eq!(discarded, [(OTHER, Rule::None)]);
+    assert!(nodes[NEW].events.iter().any(|event| matches!(event, Event::Bootstrapped { .. })));
+    assert!(nodes[OTHER].event_kinds().is_empty());
+    assert!(nodes[HOST].core.admission_request(0).is_ok());
+}
+
+/// Signs what the core of `node` asks for with the device key `private`; what each signature is for.
+fn sign_requests(node: &mut Node<'_>, private: &[u8]) -> Vec<MessageKind> {
+    let crypto = suite_crypto(first_suite()).unwrap();
+    let mut kinds = Vec::new();
+    while let Some(request) = node.core.poll_signature_request().unwrap() {
+        let randomness = vec![RANDOMNESS_BYTE; crypto.private_lengths().signature(Signer::Device).randomness];
+        let mut signature = vec![0; first_suite().lengths().device_signature];
+        crypto.sign(Signer::Device, private, &[request.signed_content], &randomness, &mut signature).unwrap();
+        kinds.push(request.message_kind);
+        let request_id = request.request_id;
+        node.core.supply_signature(request_id, &signature).unwrap();
+    }
+    kinds
+}
+
+#[test]
+fn keys_held_outside_the_library_sign_the_bootstrapping() {
+    let config = external_bootstrap_config();
+    let mut memories = memories(&config, PAIR);
+    let crypto = suite_crypto(first_suite()).unwrap();
+    let keys = FIRST_KEY_BYTES.map(|first| key_pair_from(crypto, Signer::Device, first));
+    let mut nodes: Vec<Node<'_>> = memories
+        .iter_mut()
+        .zip(&keys)
+        .enumerate()
+        .map(|(position, (memory, (_, public)))| Node {
+            core: external_core(memory, config, public),
+            public: public.clone(),
+            address: TransportAddress::new(format!("device {position}").as_bytes()).unwrap(),
+            events: Vec::new(),
+            payloads: Vec::new(),
+        })
+        .collect();
+    let group = TestGroup::new(first_suite(), &[nodes[HOST].public.clone()], HOST_LINE);
+    join_as_host(&mut nodes[HOST].core, &group);
+    let (code, _) = issue(&mut nodes[HOST], None);
+    start(&mut nodes[NEW], &code);
+    let mut signed = [Vec::new(), Vec::new()];
+    for _ in 0..MOST_ROUNDS {
+        for (node, (private, _)) in keys.iter().enumerate() {
+            store_all(&mut nodes[node]);
+            signed[node].extend(sign_requests(&mut nodes[node], private));
+        }
+        let messages = sent(&mut nodes);
+        deliver_all(&mut nodes, &messages);
+    }
+    assert_eq!(
+        signed[NEW],
+        [
+            MessageKind::NewDeviceAnnouncement,
+            MessageKind::BootstrapDeviceAnnouncement,
+            MessageKind::AddressedSessionAnnouncement,
+        ]
+    );
+    signed[HOST].retain(|kind| *kind != MessageKind::GroupStateCertificate);
+    assert_eq!(
+        signed[HOST],
+        [
+            MessageKind::SessionAnnouncement,
+            MessageKind::BootstrapHostAnnouncement,
+            MessageKind::AddressedSessionAnnouncement,
+        ]
+    );
+    assert_eq!(nodes[HOST].core.admission_request(0).unwrap().device, nodes[NEW].device());
+}
+
+#[test]
+fn a_cancelled_signature_answers_that_session_no_more_and_the_code_stays_open() {
+    let config = external_bootstrap_config();
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let mut host_memory = Memory::new(&config, 0);
+    let mut nodes = bootstrap_nodes(&mut memories);
+    let crypto = suite_crypto(first_suite()).unwrap();
+    let (private, public) = key_pair_from(crypto, Signer::Device, FIRST_KEY_BYTES[HOST]);
+    nodes[HOST] = Node {
+        core: external_core(&mut host_memory, config, &public),
+        public: public.clone(),
+        address: nodes[HOST].address,
+        events: Vec::new(),
+        payloads: Vec::new(),
+    };
+    let group = TestGroup::new(first_suite(), &[public], HOST_LINE);
+    join_as_host(&mut nodes[HOST].core, &group);
+    sign_requests(&mut nodes[HOST], &private);
+    store_all(&mut nodes[HOST]);
+    settle_all(&mut nodes);
+    let (code, code_id) = issue(&mut nodes[HOST], None);
+    start(&mut nodes[NEW], &code);
+    let announcement = message_of_bootstrapping(&mut nodes, NEW, MessageKind::NewDeviceAnnouncement);
+    assert_eq!(deliver(&mut nodes, HOST, NEW, &announcement.bytes), Ok(()));
+    let request = nodes[HOST].core.poll_signature_request().unwrap().unwrap();
+    assert_eq!(request.message_kind, MessageKind::BootstrapHostAnnouncement);
+    let request_id = request.request_id;
+    nodes[HOST].core.cancel_signature_request(request_id).unwrap();
+    assert!(sent(&mut nodes).is_empty());
+    assert_eq!(closed_codes(&mut nodes[HOST]), []);
+    // The signature is not asked for again: the application refused it.
+    assert_eq!(deliver(&mut nodes, HOST, NEW, &announcement.bytes), Err(Rule::Once));
+    assert!(nodes[HOST].core.poll_signature_request().unwrap().is_none());
+    // Another session of the new device is another exchange.
+    start(&mut nodes[NEW], &code);
+    let announcement = message_of_bootstrapping(&mut nodes, NEW, MessageKind::NewDeviceAnnouncement);
+    assert_eq!(deliver(&mut nodes, HOST, NEW, &announcement.bytes), Ok(()));
+    assert_eq!(sign_requests(&mut nodes[HOST], &private), [MessageKind::BootstrapHostAnnouncement]);
+    nodes[HOST].core.revoke_bootstrapping_code(START, code_id).unwrap();
+}

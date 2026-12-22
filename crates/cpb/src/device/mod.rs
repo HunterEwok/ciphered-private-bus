@@ -23,8 +23,13 @@
 //! The application polls the records to write with [`Core::poll_store`] and confirms each with
 //! [`Core::confirm_store`]. [`Core::wipe`] erases everything the core holds.
 
+mod bootstrap;
+pub mod bootstrap_admission;
 pub mod bootstrap_checks;
 pub mod bootstrap_codes;
+mod bootstrap_device;
+pub mod bootstrap_exchange;
+mod bootstrap_host;
 pub mod bootstrap_requests;
 mod certify;
 mod closure;
@@ -64,11 +69,19 @@ pub mod window;
 #[cfg(test)]
 mod unit_behind;
 #[cfg(test)]
+mod unit_bootstrap;
+#[cfg(test)]
 mod unit_bootstrap_checks;
 #[cfg(test)]
 mod unit_bootstrap_codes;
 #[cfg(test)]
+mod unit_bootstrap_refusals;
+#[cfg(test)]
+mod unit_bootstrap_repeats;
+#[cfg(test)]
 mod unit_bootstrap_requests;
+#[cfg(test)]
+mod unit_bootstrap_support;
 #[cfg(test)]
 mod unit_certify;
 #[cfg(test)]
@@ -140,6 +153,9 @@ mod unit_window;
 
 use zeroize::Zeroize;
 
+use self::bootstrap_admission::RequestSlot;
+use self::bootstrap_codes::{CodeSlot, OpenCodes};
+use self::bootstrap_exchange::ExchangeSlot;
 use self::config::{Config, MemoryPlan};
 use self::copied::CopiedSlot;
 use self::ending::Ending;
@@ -184,8 +200,44 @@ pub struct Tables<'m> {
     pub transfers: &'m mut [TransferSlot],
     /// The outgoing data packets, `max_queued_packets` entries.
     pub queue: &'m mut [QueueSlot],
+    /// The open bootstrapping codes, `max_bootstrapping_codes` entries.
+    pub codes: &'m mut [CodeSlot],
+    /// The bootstrapping exchanges, `max_bootstrapping_codes` entries, at least 1.
+    pub exchanges: &'m mut [ExchangeSlot],
+    /// The admission requests, `max_admission_requests` entries.
+    pub requests: &'m mut [RequestSlot],
     /// The areas of bytes, [`config::ByteAreas::total`] bytes.
     pub bytes: &'m mut [u8],
+}
+
+impl Tables<'_> {
+    /// Refuses tables of other sizes than those of `plan`.
+    fn check_sizes(&self, plan: &MemoryPlan) -> Result<(), Failure> {
+        let too_small = |location| Failure::new(Status::MemoryTooSmall, failure::SECTION_MEMORY, location);
+        let sizes = [
+            (self.store.len(), plan.store_slots),
+            (self.events.len(), plan.event_slots),
+            (self.log.len(), plan.log_slots),
+            (self.peers.len(), plan.peer_slots),
+            (self.addresses.len(), plan.address_slots),
+            (self.copied.len(), plan.copied_slots),
+            (self.transfers.len(), plan.transfer_slots),
+            (self.queue.len(), plan.queue_slots),
+            (self.codes.len(), plan.code_slots),
+            (self.exchanges.len(), plan.exchange_slots),
+            (self.requests.len(), plan.request_slots),
+            (self.bytes.len(), plan.areas.total()?),
+        ];
+        for (given, needed) in sizes {
+            if given < needed {
+                return Err(too_small(here!()));
+            }
+            if given > needed {
+                return Err(Failure::new(Status::InvalidArgument, failure::SECTION_MEMORY, here!()));
+            }
+        }
+        Ok(())
+    }
 }
 
 /// The areas of bytes of a core.
@@ -242,6 +294,13 @@ struct Areas<'m> {
     windows: &'m mut [u8],
     queued_payloads: &'m mut [u8],
     event_payloads: &'m mut [u8],
+    exchange_bytes: &'m mut [u8],
+    /// New device: the code it began with, then the display name it proposes.
+    own_code: &'m mut [u8],
+    /// Host: the record of each admission request, at the place of its slot.
+    admission_requests: &'m mut [u8],
+    /// Bytes of the place of one admission request.
+    request_stride: usize,
 }
 
 /// The generation of the records of a group state and its lines whose lengths are `lengths` in the
@@ -309,6 +368,9 @@ impl<'m> Areas<'m> {
         let (windows, rest) = rest.split_at_mut_checked(areas.windows)?;
         let (queued_payloads, rest) = rest.split_at_mut_checked(areas.queued_payloads)?;
         let (event_payloads, rest) = rest.split_at_mut_checked(areas.event_payloads)?;
+        let (exchange_bytes, rest) = rest.split_at_mut_checked(areas.exchange_bytes)?;
+        let (own_code, rest) = rest.split_at_mut_checked(areas.own_code)?;
+        let (admission_requests, rest) = rest.split_at_mut_checked(areas.admission_requests)?;
         rest.is_empty().then_some(Self {
             record_in,
             record_out,
@@ -351,6 +413,10 @@ impl<'m> Areas<'m> {
             windows,
             queued_payloads,
             event_payloads,
+            exchange_bytes,
+            own_code,
+            admission_requests,
+            request_stride: areas.admission_requests.checked_div(plan.request_slots).unwrap_or(0),
         })
     }
 
@@ -373,6 +439,9 @@ impl<'m> Areas<'m> {
         self.windows.zeroize();
         self.queued_payloads.zeroize();
         self.event_payloads.zeroize();
+        self.exchange_bytes.zeroize();
+        self.own_code.zeroize();
+        self.admission_requests.zeroize();
     }
 
     fn erase_device_key(&mut self) {
@@ -443,6 +512,13 @@ impl<'m> Areas<'m> {
                 }
             }
             // A device that keeps none stored no such record.
+            RecordKind::AdmissionRequest => {
+                let stride = self.request_stride;
+                let start = usize::try_from(index).ok().and_then(|slot| stride.checked_mul(slot));
+                start
+                    .and_then(|start| self.admission_requests.get_mut(start..start.checked_add(stride)?))
+                    .unwrap_or_default()
+            }
             RecordKind::OwnerKeyUpdate | RecordKind::OldestKeptEpoch if self.kept_updates.is_empty() => &mut [],
             RecordKind::HostedGroup if self.hosted_groups.is_empty() => &mut [],
             _ => self.record_in,
@@ -634,6 +710,16 @@ pub struct Core<'m> {
     copied_table: &'m mut [CopiedSlot],
     transfer_table: &'m mut [TransferSlot],
     queue_table: &'m mut [QueueSlot],
+    /// Host: the open bootstrapping codes (format 8.1).
+    code_table: &'m mut [CodeSlot],
+    /// The bootstrapping exchanges: at the host that of each open code, at a new device its own (see
+    /// [`bootstrap_exchange`]).
+    exchange_table: &'m mut [ExchangeSlot],
+    /// Host: the admission requests (format 8.5).
+    request_table: &'m mut [RequestSlot],
+    codes: OpenCodes,
+    /// New device: the bootstrapping it began (see [`bootstrap_device`]).
+    bootstrapping: Option<bootstrap_device::Bootstrapping>,
     transfers: TransferState,
     areas: Areas<'m>,
     phase: Phase,
@@ -646,6 +732,11 @@ pub struct Core<'m> {
     /// The number of the group state that removed the device, from its record given back
     /// (format 7.6).
     removed_by: Option<u32>,
+    /// The code number the event polled last names, which it lends ([`Self::event_code_number`]).
+    polled_code_number: KeyReference,
+    /// The number of the group state it was shown in bootstrapping, from its record given back, until
+    /// the first session takes the records (goal 2).
+    shown_group_state: Option<u32>,
     /// Whether the host took the group closure (see [`closure`]).
     closure: closure::Closure,
     /// Whether it waits for owner key updates the host no longer keeps (see [`waiting`]).
@@ -713,28 +804,22 @@ impl<'m> Core<'m> {
     /// `CPB_STATUS_MEMORY_TOO_SMALL` if a table is shorter than the plan of `config` needs, and
     /// `CPB_STATUS_INVALID_ARGUMENT` if one is longer.
     pub fn new(config: Config, tables: Tables<'m>) -> Result<Self, Failure> {
-        let Tables { store, events, log, peers, addresses, copied, transfers, queue, bytes } = tables;
         let plan = config.plan()?;
-        let too_small = |location| Failure::new(Status::MemoryTooSmall, failure::SECTION_MEMORY, location);
-        let sizes = [
-            (store.len(), plan.store_slots),
-            (events.len(), plan.event_slots),
-            (log.len(), plan.log_slots),
-            (peers.len(), plan.peer_slots),
-            (addresses.len(), plan.address_slots),
-            (copied.len(), plan.copied_slots),
-            (transfers.len(), plan.transfer_slots),
-            (queue.len(), plan.queue_slots),
-            (bytes.len(), plan.areas.total()?),
-        ];
-        for (given, needed) in sizes {
-            if given < needed {
-                return Err(too_small(here!()));
-            }
-            if given > needed {
-                return Err(Failure::new(Status::InvalidArgument, failure::SECTION_MEMORY, here!()));
-            }
-        }
+        tables.check_sizes(&plan)?;
+        let Tables {
+            store,
+            events,
+            log,
+            peers,
+            addresses,
+            copied,
+            transfers,
+            queue,
+            codes,
+            exchanges,
+            requests,
+            bytes,
+        } = tables;
         let areas = Areas::split(bytes, &plan)
             .ok_or_else(|| Failure::new(Status::Internal, failure::SECTION_MEMORY, here!()))?;
         let mut core = Self {
@@ -748,6 +833,11 @@ impl<'m> Core<'m> {
             copied_table: copied,
             transfer_table: transfers,
             queue_table: queue,
+            code_table: codes,
+            exchange_table: exchanges,
+            request_table: requests,
+            codes: OpenCodes::default(),
+            bootstrapping: None,
             transfers: TransferState::default(),
             areas,
             phase: Phase::Loading,
@@ -758,6 +848,8 @@ impl<'m> Core<'m> {
             boot_count: 0,
             boot_record_loaded: false,
             removed_by: None,
+            polled_code_number: KeyReference::default(),
+            shown_group_state: None,
             closure: closure::Closure::NotTaken,
             missing_updates: waiting::MissingUpdates::None,
             copied_suite: None,
@@ -1039,6 +1131,9 @@ impl<'m> Core<'m> {
                     | RecordKind::OwnerKeyUpdate
                     | RecordKind::HostedGroup => false,
                     RecordKind::OldestKeptEpoch => record_index != ONLY_INDEX,
+                    // Its place is that of a slot, which no other record may have.
+                    RecordKind::AdmissionRequest => self.loading_request(record_index).is_none(),
+                    RecordKind::ShownGroupState => self.shown_group_state.is_some() || record_index != ONLY_INDEX,
                     _ => self.group_records.of(kind, record_index).is_none_or(|length| length.is_some()),
                 };
                 if loaded_before || length < RECORD_HEADER_LENGTH {
@@ -1091,16 +1186,24 @@ impl<'m> Core<'m> {
         Ok(())
     }
 
+    /// Takes a whole record of a kind that is read in the place of its slot, where it stays; `None` for
+    /// another kind.
+    fn load_in_place(&mut self, kind: RecordKind, index: u32, length: usize) -> Option<Result<(), Failure>> {
+        let loaded = match kind {
+            RecordKind::AdmissionRequest => self.load_admission_request(index, length),
+            RecordKind::CopiedKeyEvidence => self.load_copied_evidence(index, length),
+            _ => return None,
+        };
+        Some(loaded.map_err(|refusal| {
+            self.areas.loading_area(kind, index).zeroize();
+            record_failure(refusal, here!())
+        }))
+    }
+
     /// Takes a whole record of `length` bytes, at the start of the area of records given back.
     fn apply_record(&mut self, kind: RecordKind, index: u32, length: usize) -> Result<(), Failure> {
-        if kind == RecordKind::CopiedKeyEvidence {
-            // Read in the place of its slot, where it stays.
-            let loaded = self.load_copied_evidence(index, length);
-            if let Err(refusal) = loaded {
-                self.areas.loading_area(kind, index).zeroize();
-                return Err(record_failure(refusal, here!()));
-            }
-            return Ok(());
+        if let Some(loaded) = self.load_in_place(kind, index, length) {
+            return loaded;
         }
         let area: &[u8] = match kind {
             RecordKind::FullGroupState => self.areas.full_group_state,
@@ -1133,9 +1236,12 @@ impl<'m> Core<'m> {
                 self.boot_record_loaded = true;
                 Ok(())
             }
-            RecordKind::Removed => {
-                let number = records::decode_removed(bytes).map_err(|refusal| record_failure(refusal, here!()))?;
-                self.removed_by = Some(number);
+            RecordKind::Removed | RecordKind::ShownGroupState => {
+                let (read, held) = match kind {
+                    RecordKind::Removed => (records::decode_removed(bytes), &mut self.removed_by),
+                    _ => (records::decode_shown_group_state(bytes), &mut self.shown_group_state),
+                };
+                *held = Some(read.map_err(|refusal| record_failure(refusal, here!()))?);
                 Ok(())
             }
             RecordKind::CopiedKeyReference => {
@@ -1620,6 +1726,10 @@ impl<'m> Core<'m> {
                 self.stop(StopReason::OwnKeyCopied)?;
                 return Err(Failure::new(Status::Stopped, SECTION_START, here!()));
             }
+            if let Err(failure) = self.take_admission_requests(group.map(|held| held.suite)) {
+                self.phase = Phase::RecordRefused;
+                return Err(failure);
+            }
         }
         let Some(boot_count) = self.boot_count.checked_add(1) else {
             // The session with the largest boot count has ended: the device stops (format 13.2).
@@ -1661,6 +1771,7 @@ impl<'m> Core<'m> {
         // Nothing of a transfer is reported after the core stopped.
         self.clear_transfers();
         self.end_own_session();
+        self.forget_bootstrapping();
         self.forget_peers();
         self.transmit = None;
         self.drop_pending();
@@ -1748,6 +1859,12 @@ impl<'m> Core<'m> {
                     StoreContent::DeleteFullGroupState => {
                         (RecordKind::FullGroupState, host::FULL_GROUP_STATE_FORM, false)
                     }
+                    StoreContent::AdmissionRequest { .. } | StoreContent::DeleteAdmissionRequest { .. } => {
+                        (RecordKind::AdmissionRequest, bootstrap_requests::ADMISSION_REQUEST_FORM, false)
+                    }
+                    StoreContent::ShownGroupState { .. } | StoreContent::DeleteShownGroupState => {
+                        (RecordKind::ShownGroupState, records::SHOWN_GROUP_STATE_FORM, false)
+                    }
                     StoreContent::OldestKeptEpoch { .. } | StoreContent::DeleteOldestKeptEpoch => {
                         (RecordKind::OldestKeptEpoch, kept::OLDEST_KEPT_EPOCH_FORM, false)
                     }
@@ -1759,7 +1876,9 @@ impl<'m> Core<'m> {
                     StoreContent::Generation { .. } => self.next_index(),
                     StoreContent::CopiedEvidence { slot }
                     | StoreContent::CopiedReference { slot }
-                    | StoreContent::DeleteCopiedEvidence { slot } => {
+                    | StoreContent::DeleteCopiedEvidence { slot }
+                    | StoreContent::AdmissionRequest { slot }
+                    | StoreContent::DeleteAdmissionRequest { slot } => {
                         u32::try_from(slot).map_err(|_| Status::Internal)?
                     }
                     StoreContent::HostedGroup { epoch }
@@ -1773,7 +1892,9 @@ impl<'m> Core<'m> {
                     | StoreContent::DeleteHostedGroup { .. }
                     | StoreContent::DeleteOldestKeptEpoch
                     | StoreContent::DeleteIssuedCertificate
-                    | StoreContent::DeleteFullGroupState => StoreOperation::Delete,
+                    | StoreContent::DeleteFullGroupState
+                    | StoreContent::DeleteAdmissionRequest { .. }
+                    | StoreContent::DeleteShownGroupState => StoreOperation::Delete,
                     _ => StoreOperation::Write,
                 };
                 let record_length = u64::try_from(length).map_err(|_| Status::Internal)?;
@@ -1881,7 +2002,13 @@ impl<'m> Core<'m> {
             StoreContent::DeleteCopiedEvidence { .. }
             | StoreContent::DeleteOldestKeptEpoch
             | StoreContent::DeleteIssuedCertificate
-            | StoreContent::DeleteFullGroupState => Ok((content, 0)),
+            | StoreContent::DeleteFullGroupState
+            | StoreContent::DeleteAdmissionRequest { .. }
+            | StoreContent::DeleteShownGroupState => Ok((content, 0)),
+            StoreContent::AdmissionRequest { slot } => Ok((content, self.write_request_record(slot)?)),
+            StoreContent::ShownGroupState { group_state_number } => {
+                Ok((content, records::encode_shown_group_state(group_state_number, self.areas.record_out)?))
+            }
             StoreContent::OldestKeptEpoch { .. }
             | StoreContent::HostedGroup { .. }
             | StoreContent::DeleteKeptUpdate { .. }
@@ -1951,6 +2078,13 @@ impl<'m> Core<'m> {
             self.areas.record_out.zeroize();
         }
         match (content, written) {
+            (StoreContent::ShownGroupState { .. }, written) => {
+                self.shown_record_stored(&content, written);
+            }
+            (StoreContent::Generation { .. } | StoreContent::NextGroup, written)
+                if self.shown_record_stored(&content, written) => {}
+            (StoreContent::AdmissionRequest { slot }, written) => self.request_record_stored(slot, written),
+            (StoreContent::DeleteAdmissionRequest { slot }, written) => self.request_record_deleted(slot, written),
             (StoreContent::DeviceKey, true) => {
                 if let Some(key) = &mut self.device_key {
                     key.stored = true;
@@ -1995,7 +2129,7 @@ impl<'m> Core<'m> {
             // The core goes on with the group state certificate it took: a number not stored lets
             // it take, after a restart, only the certificate stored before or a later one. The record of
             // the group state held carries its Group too: one not stored changes nothing.
-            (StoreContent::CertificateNumber | StoreContent::Group, _) => {}
+            (StoreContent::CertificateNumber | StoreContent::Group | StoreContent::DeleteShownGroupState, _) => {}
             (StoreContent::Ending(ending), written) => self.ending_record_stored(ending, written),
             (
                 StoreContent::CopiedEvidence { .. }
@@ -2025,7 +2159,24 @@ impl<'m> Core<'m> {
         let result = self.check_not_wiped();
         self.finish(result)?;
         self.advance_and_log();
-        Ok(self.events.pop(self.event_table))
+        let polled = self.events.pop(self.event_table);
+        self.polled_code_number = match polled {
+            Some((
+                Event::Bootstrapped { code_number, .. }
+                | Event::AdmissionRequestHeld { code_number, .. }
+                | Event::BootstrappingCodeClosed { code_number, .. },
+                _,
+            )) => code_number,
+            _ => KeyReference::default(),
+        };
+        Ok(polled)
+    }
+
+    /// The code number the event polled last names, until the next event is polled; empty for an event
+    /// that names none.
+    #[must_use]
+    pub const fn event_code_number(&self) -> &KeyReference {
+        &self.polled_code_number
     }
 
     /// The next log record (`cpb_core_poll_log`).
@@ -2064,6 +2215,7 @@ impl<'m> Core<'m> {
         let group = self.group.filter(|_| self.phase != Phase::Wiped);
         let role = match (stop_reason, group) {
             (StopReason::None, None) => Role::Outside,
+            (StopReason::None, Some(_)) if self.is_bootstrapped() => Role::NewDevice,
             (StopReason::None, Some(_)) if self.is_closed() => Role::HostAfterClosure,
             (StopReason::None, Some(_)) if self.is_group_host() => Role::Host,
             (StopReason::None, Some(_)) => Role::Member,
@@ -2138,6 +2290,10 @@ impl<'m> Core<'m> {
         self.boot_count = 0;
         self.boot_record_loaded = false;
         self.removed_by = None;
+        self.polled_code_number = KeyReference::default();
+        self.shown_group_state = None;
+        self.codes = OpenCodes::default();
+        self.bootstrapping = None;
         self.closure = closure::Closure::NotTaken;
         self.missing_updates = waiting::MissingUpdates::None;
         self.copied_suite = None;
@@ -2190,6 +2346,11 @@ impl<'m> Core<'m> {
             *slot = TransferSlot::default();
         }
         self.queue_table.fill(QueueSlot::default());
+        OpenCodes::erase(self.code_table);
+        for slot in self.exchange_table.iter_mut() {
+            *slot = ExchangeSlot::default();
+        }
+        self.request_table.fill(RequestSlot::default());
         self.transfers = TransferState::default();
     }
 

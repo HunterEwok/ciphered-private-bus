@@ -88,6 +88,23 @@ pub enum StoreContent {
     DeleteIssuedCertificate,
     /// The deletion of `CPB_RECORD_FULL_GROUP_STATE` of a former host.
     DeleteFullGroupState,
+    /// `CPB_RECORD_ADMISSION_REQUEST` of this slot, from its place (format 8.5).
+    AdmissionRequest {
+        /// The slot.
+        slot: usize,
+    },
+    /// The deletion of `CPB_RECORD_ADMISSION_REQUEST` of this slot.
+    DeleteAdmissionRequest {
+        /// The slot.
+        slot: usize,
+    },
+    /// `CPB_RECORD_SHOWN_GROUP_STATE`: the number of the group state a new device was shown (goal 2).
+    ShownGroupState {
+        /// The number.
+        group_state_number: u32,
+    },
+    /// The deletion of `CPB_RECORD_SHOWN_GROUP_STATE` of a device that a group state names now.
+    DeleteShownGroupState,
     /// `CPB_RECORD_REMOVED`, `CPB_RECORD_UPDATE_UNAVAILABLE` or `CPB_RECORD_GROUP_CLOSURE`: what ended
     /// the part of the device in the group (format 6.6, 7.6, 9.8).
     Ending(super::ending::Ending),
@@ -241,9 +258,9 @@ impl StoreQueue {
         }
     }
 
-    /// Whether a record that holds the device key waits to be written or confirmed.
+    /// Whether a record that `wanted` picks waits to be written or confirmed.
     #[must_use]
-    pub fn holds(&self, table: &[StoreSlot], wanted: fn(&StoreContent) -> bool) -> bool {
-        table.iter().any(|slot| slot.state != SlotState::Free && slot.content.as_ref().is_some_and(wanted))
+    pub fn holds(&self, table: &[StoreSlot], wanted: impl Fn(&StoreContent) -> bool) -> bool {
+        table.iter().any(|slot| slot.state != SlotState::Free && slot.content.as_ref().is_some_and(&wanted))
     }
 }

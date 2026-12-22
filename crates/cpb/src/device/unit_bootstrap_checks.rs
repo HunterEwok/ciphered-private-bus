@@ -127,7 +127,10 @@ impl Scene {
 
     fn check_new_device(&self, form: CodeForm, message: &[u8]) -> Result<Vec<u8>, Refused> {
         let Ok(AnyMessage::NewDeviceAnnouncement(read)) = AnyMessage::decode(message, self.suite) else { panic!() };
-        check_new_device(self.crypto(), &self.code(form), &read, message).map(|device| device.as_bytes().to_vec())
+        let code = self.code(form);
+        let device = check_new_device(self.crypto(), &code, &read)?;
+        check_new_device_signature(self.crypto(), &code.names, &read, message)?;
+        Ok(device.as_bytes().to_vec())
     }
 
     fn sign_over_group(&self, private: &[u8], to_be_signed: &[u8]) -> Vec<u8> {
@@ -173,7 +176,7 @@ fn a_new_device_announcement_needs_the_code_the_binder_and_the_key_named() {
         let message = scene.new_device(&scene.code(CodeForm::ByHostNamed).names);
         let Ok(AnyMessage::NewDeviceAnnouncement(read)) = AnyMessage::decode(&message, suite) else { panic!() };
         let check = |code: &ReadCode<'_>, read: &NewDeviceAnnouncement<'_>| {
-            check_new_device(scene.crypto(), code, read, &message).unwrap_err()
+            check_new_device(scene.crypto(), code, read).unwrap_err()
         };
         let code = scene.code(CodeForm::ByHostNamed);
         let refused = Refused::Rule(Rule::BootstrappingCode);

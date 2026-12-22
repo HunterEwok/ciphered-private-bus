@@ -16,6 +16,7 @@ use hmac::{Hmac, KeyInit, Mac};
 use sm3::{Digest, Sm3};
 use sm4::Sm4;
 
+use super::aead_stream::AeadStream;
 use super::{CryptoError, Feed};
 
 /// Bytes of SM3 output, Nh (format 4.2).
@@ -118,4 +119,9 @@ pub(super) fn aead_open(key: &[u8], nonce: &[u8], aad: &[u8], buffer: &mut [u8])
     let nonce = Nonce::<U12>::try_from(nonce).map_err(|_| CryptoError::Length)?;
     let tag = Tag::try_from(&*tag).map_err(|_| CryptoError::Length)?;
     cipher.decrypt_inout_detached(&nonce, aad, text.into(), &tag).map_err(|_| CryptoError::Open)
+}
+
+/// `AEAD_SM4_GCM` over a text that comes in parts.
+pub(super) fn aead_stream(key: &[u8], nonce: &[u8], aad: &[u8]) -> Result<AeadStream, CryptoError> {
+    AeadStream::sm4_gcm(key, nonce, aad)
 }

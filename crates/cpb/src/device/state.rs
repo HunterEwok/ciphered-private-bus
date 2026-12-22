@@ -17,31 +17,39 @@
 //! sends its own line again. It reports `CPB_EVENT_GROUP_STATE_ACCEPTED`, then
 //! `CPB_EVENT_READY` if the offer brought the certificate (format 9.5).
 //!
+//! A group state of a later epoch comes with the owner key updates that lead to it. The core
+//! follows them from the Group it holds and keeps the Group they reach as a candidate until the
+//! whole offer passes (format 13.3); it then moves into that epoch with the group state: its
+//! session ends and a new one begins (format 7.1, 7.4).
+//!
 //! While one group state is being written, the core takes no other: it discards the offer with
 //! `CPB_CHECK_CAPACITY`, and the host gives it again when asked.
 
 use zeroize::Zeroize;
 
 use super::Core;
+use super::ending::Ending;
+use super::epoch::SESSION_RECORDS;
 use super::events::{Event, PayloadPlace, lay_in_event_place};
 use super::failure::{Failure, SECTION_LIMITS, here};
 use super::group::{
-    self, GroupRecords, encode_group_state_record_with, encode_host_line_record, encode_own_line_record, with_header,
+    self, AcceptedCertificate, GroupRecords, HeldGroup, encode_group_state_record_with, encode_host_line_record,
+    encode_own_line_record, with_header,
 };
 use super::host::{KeyIndex, LONGEST_PATH, LinePath, decode_full_group_state, named_line_at, proven_line_at};
 use super::log::{KeyReference, MAX_HASH_LENGTH};
-use super::names::{RecordKind, Role, Rule, StopReason};
-use super::packets::{CertificateHeld, seal_written};
+use super::names::{RecordKind, Role, Rule};
+use super::packets::{CertificateHeld, begin_sealing, seal_written};
 use super::peers::PeerLink;
 use super::receive::{Discard, Refusal};
-use super::session::{Announcing, held_group};
+use super::session::Announcing;
 use super::store::StoreContent;
 use super::transfers::EndReason;
-use super::transmit::Destination;
+use super::transmit::Lending;
 use crate::codec::{
     AnyMessage, Element, GroupState, GroupStateUpdatePacketContent, HostLine, KeyAbsenceProof, List,
-    MAX_ABSENCE_NEIGHBORS, MAX_DISPLAY_NAME_LENGTH, ProvenLine, SaltedName, SliceWriter, StateRequestPacketContent,
-    label, split_signature,
+    MAX_ABSENCE_NEIGHBORS, MAX_DISPLAY_NAME_LENGTH, OwnerKeyUpdate, ProvenLine, SaltedName, SliceWriter,
+    StateRequestPacketContent, label, split_signature,
 };
 use crate::crypto::{Signer, SuiteCrypto};
 use crate::signed::verify_signed;
@@ -65,11 +73,12 @@ const GENERATION_RECORDS: u8 = 3;
 /// are reported as the table of events has room.
 const ACCEPTANCE_EVENTS: usize = 1;
 
+/// Events the commit reports when it ends the session with the largest boot count: the acceptance
+/// and `CPB_EVENT_STOPPED`.
+const LAST_ACCEPTANCE_EVENTS: usize = 2;
+
 /// The display names a group state gives: the own one and the group's (format 7.4).
 const HELD_NAMES: usize = 2;
-
-/// The records a removal writes: `CPB_RECORD_REMOVED`.
-const REMOVAL_RECORDS: usize = 1;
 
 /// A proof of absence at either end of the key tree has one neighbor (format 6.8).
 const ONE_NEIGHBOR: usize = 1;
@@ -78,7 +87,9 @@ const ONE_NEIGHBOR: usize = 1;
 /// and the group state certificate that came with it in the area of the next certificate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct PendingState {
-    /// The number of the group state, of the epoch held.
+    /// The epoch of the group state: the one held, or a later one its owner key updates reach.
+    pub(super) epoch: u16,
+    /// The number of the group state.
     pub(super) group_state_number: u32,
     /// The generation of its records.
     pub(super) generation: u32,
@@ -91,16 +102,6 @@ pub(super) struct PendingState {
     /// It is the group state held, written again with the names that came for it (format 9.7):
     /// taking it changes nothing else.
     pub(super) names_only: bool,
-}
-
-/// A removal of the device whose record is being written: the core acts on it once the record is
-/// stored (`api.md` 5.2).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct PendingRemoval {
-    /// The number of the group state that removes the device.
-    pub(super) group_state_number: u32,
-    /// Whether its record is written.
-    pub(super) stored: bool,
 }
 
 /// What an offered group state is to the group state the core holds.
@@ -118,8 +119,8 @@ pub(super) enum Offer {
 
 /// The parts of an offer of a group state (format 7.4, 9.7).
 pub(super) struct Offered<'o, 'a> {
-    /// Whether it carries owner key updates.
-    pub(super) owner_key_updates: bool,
+    /// The owner key updates from the receiver's epoch to that of the group state.
+    pub(super) owner_key_updates: &'o List<'a, OwnerKeyUpdate<'a>>,
     /// The group state.
     pub(super) group_state: &'o GroupState<'a>,
     /// The line of its host.
@@ -134,21 +135,19 @@ impl Core<'_> {
     // ---------------------------------------------------------------------------------------
     // The checks of an offer (format 7.4).
 
-    /// Writes `state` as the record of the group state of the next generation, with `group_name`,
-    /// and checks its owner signature over the Group the core holds and its number against the
-    /// group state held (format 7.4, checks 1 to 3). The record stays in its area for the core to
-    /// write it if it takes the offer.
+    /// Follows the owner key updates of the offer, writes its group state as the record of the next
+    /// generation, with `group_name`, and checks its owner signature over the Group reached and its
+    /// number against the group state held (format 7.4, checks 1 to 3). The record stays in its
+    /// area for the core to write it if it takes the offer, as the Group reached does.
     fn check_offered_state(
         &mut self,
         offered: &Offered<'_, '_>,
         group_name: Option<&SaltedName<'_>>,
     ) -> Result<(Offer, usize), Rule> {
         let held = self.group.ok_or(Rule::None)?;
+        self.follow_all(offered.owner_key_updates)?;
         let (suite, crypto) = self.group_crypto().map_err(|_| Rule::None)?;
-        // This version of the library takes no owner key update: within one epoch the list is empty
-        // (format 7.4, 9.7).
-        let group = held_group(self.areas.group, self.group_records.group, &self.config).map_err(|_| Rule::None)?;
-        if offered.owner_key_updates || offered.group_state.group != group {
+        if offered.group_state.group != self.reached_group().map_err(|_| Rule::None)? {
             return Err(Rule::Epoch);
         }
         let generation = held.generation.checked_add(1).ok_or(Rule::Capacity)?;
@@ -164,11 +163,14 @@ impl Core<'_> {
         let message = group::decode_group_state(record, &self.config).map_err(|_| Rule::Malformed)?.message;
         let (to_be_signed, signature) =
             split_signature(message, suite.lengths().owner_signature).map_err(|_| Rule::Malformed)?;
+        let group = offered.group_state.group;
         if verify_signed(crypto, Signer::Owner, group.owner_key, &group, to_be_signed, signature).is_err() {
             return Err(Rule::Signature);
         }
         let number = offered.group_state.group_state_number;
-        let offer = match number.cmp(&held.group_state_number) {
+        // Group states are ordered by epoch, then by number (format 5): any of a later epoch is later
+        // than every one of an earlier epoch.
+        let offer = match (group.epoch, number).cmp(&(held.state_epoch, held.group_state_number)) {
             core::cmp::Ordering::Less => Offer::Earlier,
             core::cmp::Ordering::Greater if offered.own_line.is_none() => Offer::Removed,
             core::cmp::Ordering::Greater => Offer::Later,
@@ -198,12 +200,12 @@ impl Core<'_> {
             return Err(Rule::InclusionProof);
         }
         let own_public = self.device_public_key().ok_or(Rule::None)?;
+        if offered.host_line.line.member_key == own_public {
+            return Err(Rule::Host);
+        }
         if let Some(own) = offered.own_line {
             if own.line.member_key != own_public {
                 return Err(Rule::LineNotHeld);
-            }
-            if own.proof.line_index == state.host {
-                return Err(Rule::Host);
             }
             if !group::proven_line_leads_to_root(crypto, own, state).map_err(|_| Rule::None)? {
                 return Err(Rule::InclusionProof);
@@ -231,11 +233,8 @@ impl Core<'_> {
         if content.group_state_number != held.group_state_number {
             return Err(discard(Rule::GroupStateNumber, SECTION_UPDATE, here!()));
         }
-        // One group state is written at a time; a record of one dropped may still wait for its
-        // confirmation, which must not count for the next.
-        let generation_held =
-            self.store.holds(self.store_table, |content| matches!(content, StoreContent::Generation { .. }));
-        if self.pending_state.is_some() || self.pending_removal.is_some() || generation_held {
+        // One change of the group held is written at a time.
+        if self.changes_group() {
             return Err(discard(Rule::Capacity, SECTION_STORE, here!()));
         }
         let own_line = content
@@ -245,7 +244,7 @@ impl Core<'_> {
             .transpose()
             .map_err(|_| discard(Rule::Malformed, SECTION_UPDATE, here!()))?;
         let offered = Offered {
-            owner_key_updates: !content.owner_key_updates.is_empty(),
+            owner_key_updates: &content.owner_key_updates,
             group_state: &content.group_state,
             host_line: &content.host_line,
             own_line: own_line.as_ref().map(|named| &named.line),
@@ -302,22 +301,11 @@ impl Core<'_> {
     /// Takes a `HostLine` (format 7.4): checked as for a group state update packet, without names
     /// and without a certificate, from anyone. A later group state that names the device is
     /// written as the next generation and taken once written; the core then asks the host for its
-    /// names and its certificate (format 9.11).
+    /// names and its certificate (format 9.11). A host that takes one stops being the host first
+    /// ([`super::former_host`]).
     pub(super) fn take_host_line(&mut self, message: &HostLine<'_>) -> Result<(), Refusal> {
         let discard = |rule, section, location| Refusal::Discard(Discard::new(rule, section, location));
-        let held = self.group.ok_or_else(|| Failure::new(Status::Internal, SECTION_HOST_LINE, here!()))?;
-        // A device takes the group state it hosts only from the tool (format 7.4): whether it names
-        // this device as host is told by the key of its host's line, as line indexes differ from
-        // one group state to another. A host that the offered group state no longer names goes on
-        // as format 11 says, which this version of the library does not do yet.
-        if held.is_host() {
-            let names_it = self.device_public_key() == Some(message.host_line.line.member_key);
-            let rule = if names_it { Rule::Host } else { Rule::None };
-            return Err(discard(rule, SECTION_LATER, here!()));
-        }
-        let generation_held =
-            self.store.holds(self.store_table, |content| matches!(content, StoreContent::Generation { .. }));
-        if self.pending_state.is_some() || self.pending_removal.is_some() || generation_held {
+        if self.changes_group() {
             return Err(discard(Rule::Capacity, SECTION_STORE, here!()));
         }
         let own_line = message
@@ -327,7 +315,7 @@ impl Core<'_> {
             .transpose()
             .map_err(|_| discard(Rule::Malformed, SECTION_HOST_LINE, here!()))?;
         let offered = Offered {
-            owner_key_updates: !message.owner_key_updates.is_empty(),
+            owner_key_updates: &message.owner_key_updates,
             group_state: &message.group_state,
             host_line: &message.host_line,
             own_line: own_line.as_ref(),
@@ -363,41 +351,11 @@ impl Core<'_> {
     /// 5.2, 7.4). It keeps no record of that group state: the removal is all it holds of it.
     fn take_removal(&mut self, number: u32, device: Option<KeyReference>) -> Result<(), Refusal> {
         self.drop_next_generation();
-        if !self.store.has_room(self.store_table, REMOVAL_RECORDS) {
-            let discard = Discard::new(Rule::Capacity, SECTION_STORE, here!());
-            return Err(Refusal::Discard(match device {
-                Some(device) => discard.of(device),
-                None => discard,
-            }));
-        }
-        self.queue_record(StoreContent::Removed { group_state_number: number })?;
-        self.pending_removal = Some(PendingRemoval { group_state_number: number, stored: false });
-        self.step(SECTION_HOST_LINE, here!());
-        Ok(())
-    }
-
-    /// Takes the confirmation of the record of the removal by the group state numbered `number`: a
-    /// record written makes the core stop at the next chance; one that failed drops the removal,
-    /// which the host shows again (format 7.6).
-    pub(super) fn removal_record_stored(&mut self, number: u32, written: bool) {
-        let Some(pending) = self.pending_removal.as_mut().filter(|pending| pending.group_state_number == number) else {
-            return;
-        };
-        if written {
-            pending.stored = true;
-        } else {
-            self.pending_removal = None;
-        }
-    }
-
-    /// Stops the core after a removal whose record is written, once the table of events has room
-    /// for `CPB_EVENT_STOPPED`.
-    pub(super) fn advance_removal(&mut self) -> Result<(), Failure> {
-        if !self.pending_removal.is_some_and(|pending| pending.stored) || !self.events.has_room(self.event_table) {
-            return Ok(());
-        }
-        self.pending_removal = None;
-        self.stop(StopReason::Removed)
+        self.check_room_for_ending().map_err(|rule| {
+            let discard = Discard::new(rule, SECTION_STORE, here!());
+            device.map_or(discard, |device| discard.of(device))
+        })?;
+        self.begin_ending(Ending::Removed { group_state_number: number }, SECTION_HOST_LINE)
     }
 
     /// Host: takes the state request `request` from the session of `device` in slot `slot`: it
@@ -412,8 +370,11 @@ impl Core<'_> {
     ) -> Result<(), Refusal> {
         let discard = |rule, section, location| Refusal::Discard(Discard::new(rule, section, location).of(device));
         let held = self.group.ok_or_else(|| Failure::new(Status::Internal, SECTION_STATE_REQUEST, here!()))?;
-        // A member holds no group state of this epoch later than the host's.
-        if request.group_state_number > held.group_state_number {
+        // The group state the member names is of the epoch of its session (format 9.11): it holds none
+        // later than the host's.
+        let epoch =
+            self.peer_epoch(slot).ok_or_else(|| Failure::new(Status::Internal, SECTION_STATE_REQUEST, here!()))?;
+        if (epoch, request.group_state_number) > (held.state_epoch, held.group_state_number) {
             return Err(discard(Rule::GroupStateNumber, SECTION_STATE_REQUEST, here!()));
         }
         // A core its group state names host that holds no full group state to host has nothing to
@@ -433,11 +394,15 @@ impl Core<'_> {
     /// Host: writes the next group state update packet owed, from the group state it hosts, with
     /// its latest group state certificate whose record is confirmed, into the area of messages lent
     /// (format 9.7).
-    pub(super) fn write_update_packet(&mut self) -> Result<Option<(Destination, usize)>, Failure> {
+    pub(super) fn write_update_packet(&mut self) -> Result<Option<Lending>, Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_UPDATE, location);
         let (Some(held), Some(hosted)) = (self.group, self.hosted) else { return Ok(None) };
         let Some(issued) = hosted.issued.filter(|issued| issued.stored) else { return Ok(None) };
         let Some(slot) = self.sending_slot(|peer| peer.update_owed.is_some()) else { return Ok(None) };
+        let epoch = self.peer_epoch(slot).ok_or_else(|| internal(here!()))?;
+        let Some(links) = self.links_from(epoch)? else {
+            return Ok(self.write_update_unavailable(slot)?.map(Lending::whole));
+        };
         let (suite, crypto) = self.group_crypto()?;
         let address = self.latest_address(slot);
         let peer =
@@ -465,7 +430,7 @@ impl Core<'_> {
         let own_line = named_line_at(crypto, &full, own_index, &mut own_path)?;
         let content = GroupStateUpdatePacketContent {
             group_state_number,
-            // Within one epoch the list is empty (format 9.7).
+            // The updates that lead on from the epoch of the session go in as the packet is lent.
             owner_key_updates: List::empty(suite),
             group_state: full.group_state,
             group_name: full.display_names.group_name,
@@ -474,14 +439,13 @@ impl Core<'_> {
             own_absence: KeyAbsenceProof { neighbors: List::empty(suite) },
             group_state_certificate: certificate,
         };
-        let sealed = seal_written(
-            crypto,
-            suite,
-            keys,
-            |writer| content.encode_with_own_line(Some(&own_line), suite, writer),
-            self.areas.message_out,
-        )
-        .map_err(|_| internal(here!()))?;
+        let write = |writer: &mut SliceWriter<'_>| content.encode_with_own_line(Some(&own_line), suite, writer);
+        let out = &mut *self.areas.message_out;
+        let (sealed, sealing) = if links.is_empty() {
+            (seal_written(crypto, suite, keys, write, out).map_err(|_| internal(here!()))?, None)
+        } else {
+            begin_sealing(crypto, suite, keys, write, links.length, out).map_err(|_| internal(here!()))?.unzip()
+        };
         if sealed.is_some()
             && let Some(peer) = self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut())
         {
@@ -489,7 +453,9 @@ impl Core<'_> {
             // The evidence about the keys its certificate revokes follows (format 9.14).
             peer.evidence_from = Some(0);
         }
-        self.sent_or_renewed(sealed, device, address, SECTION_UPDATE)
+        let chain = sealing.map(|sealing| self.put_links_in_packet(slot, sealing, links)).transpose()?;
+        let sent = self.sent_or_renewed(sealed, device, address, SECTION_UPDATE)?;
+        Ok(sent.map(|sent| Lending::with_chain(sent, chain)))
     }
 
     /// Whether the names of `content` hash to the hashes of its group state and of the own line
@@ -571,7 +537,7 @@ impl Core<'_> {
         let suite = held.suite;
         let offered = self.areas.next_group_state.get(..state_length).ok_or(Rule::None)?;
         let offered = group::decode_group_state(offered, &self.config).map_err(|_| Rule::None)?;
-        let group_state_number = offered.state.group_state_number;
+        let (epoch, group_state_number) = (offered.state.group.epoch, offered.state.group_state_number);
         let generation = held.generation.checked_add(1).ok_or(Rule::Capacity)?;
         if !self.store.has_room(self.store_table, usize::from(GENERATION_RECORDS)) {
             self.drop_next_generation();
@@ -593,6 +559,7 @@ impl Core<'_> {
             self.queue_record(StoreContent::Generation { kind, generation }).map_err(|_| Rule::Capacity)?;
         }
         self.pending_state = Some(PendingState {
+            epoch,
             group_state_number,
             generation,
             unconfirmed: GENERATION_RECORDS,
@@ -631,7 +598,7 @@ impl Core<'_> {
 
     /// Lays the display names of the group state the core holds in the place of the next event,
     /// which lends them as they are now (`CPB_EVENT_GROUP_STATE_ACCEPTED`).
-    fn lay_held_names(&mut self) -> Result<[PayloadPlace; HELD_NAMES], Failure> {
+    pub(super) fn lay_held_names(&mut self) -> Result<[PayloadPlace; HELD_NAMES], Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_STORE, location);
         let mut names = [[0_u8; MAX_DISPLAY_NAME_LENGTH]; HELD_NAMES];
         let mut lengths = [0_usize; HELD_NAMES];
@@ -657,8 +624,8 @@ impl Core<'_> {
     /// A message named the group state `number` of the epoch `epoch`, later than the one held: it is
     /// asked of the host (format 9.11), unless it is the one whose records are being written.
     pub(super) fn owe_state_request(&mut self, epoch: u16, number: u32) {
-        let being_written = self.group.is_some_and(|held| held.epoch == epoch)
-            && self.pending_state.is_some_and(|pending| pending.group_state_number >= number);
+        let being_written =
+            self.pending_state.is_some_and(|pending| (pending.epoch, pending.group_state_number) >= (epoch, number));
         if !being_written {
             self.state_request_owed = true;
         }
@@ -680,7 +647,8 @@ impl Core<'_> {
         }
     }
 
-    /// Erases the records of the next generation and the certificate that came with them.
+    /// Erases the records of the next generation, the certificate that came with them and the Group
+    /// that the owner key updates before them reached.
     fn drop_next_generation(&mut self) {
         self.store.unqueue(self.store_table, |content| matches!(content, StoreContent::Generation { .. }));
         self.areas.erase_next_generation();
@@ -689,15 +657,23 @@ impl Core<'_> {
         self.group_records.next_group_state = None;
         self.group_records.next_own_line = None;
         self.group_records.next_host_line = None;
+        self.drop_next_group();
     }
 
     /// Takes the group state whose records are all written, once the table of events has room
-    /// for what it reports.
+    /// for what it reports; one of a later epoch also waits for room for the record of the new
+    /// session.
     pub(super) fn advance_group_state(&mut self) -> Result<(), Failure> {
         let Some(pending) = self.pending_state.filter(|pending| pending.unconfirmed == 0) else {
             return Ok(());
         };
-        if self.events.room(self.event_table) < self.commit_events(pending)? {
+        if !self.stop_hosting()? {
+            return Ok(());
+        }
+        let later_epoch = self.group.is_some_and(|held| held.epoch != pending.epoch);
+        if self.events.room(self.event_table) < self.commit_events(pending)?
+            || (later_epoch && !self.store.has_room(self.store_table, SESSION_RECORDS))
+        {
             return Ok(());
         }
         self.commit_group_state(pending)
@@ -709,6 +685,13 @@ impl Core<'_> {
     fn commit_events(&self, pending: PendingState) -> Result<usize, Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_UPDATE, location);
         let held = self.group.ok_or_else(|| internal(here!()))?;
+        if pending.epoch != held.epoch {
+            // The certificate that came is taken in no session of the epoch before (format 7.4); the
+            // largest boot count has no session after it (format 13.2).
+            let last_session = self.boot_count.checked_add(1).is_none();
+            let events = if last_session { LAST_ACCEPTANCE_EVENTS } else { ACCEPTANCE_EVENTS };
+            return Ok(events.min(self.event_table.len()));
+        }
         let acceptance = if pending.names_only { 0 } else { ACCEPTANCE_EVENTS };
         let certificate = pending
             .certificate
@@ -738,7 +721,11 @@ impl Core<'_> {
         let internal = |location| Failure::new(Status::Internal, SECTION_UPDATE, location);
         let key = self.device_key.ok_or_else(|| internal(here!()))?;
         let before = self.group;
+        let later_epoch = before.is_some_and(|before| before.epoch != pending.epoch);
         self.pending_state = None;
+        if later_epoch {
+            self.take_next_group(pending.epoch);
+        }
         self.areas.swap_generations();
         self.group_records.swap_generations();
         self.held_index = self.next_index();
@@ -777,16 +764,11 @@ impl Core<'_> {
             self.store.unqueue(self.store_table, |content| *content == StoreContent::CertificateNumber);
             self.end_transfers(None, EndReason::GroupStateChanged);
             self.restart_transfer_numbers();
-            let role = if held.is_host() { Role::Host } else { Role::Member };
-            let [own_name, group_name] = self.lay_held_names()?;
-            let accepted = Event::GroupStateAccepted {
-                epoch: held.epoch,
-                group_state_number: held.group_state_number,
-                role,
-                own_name,
-                group_name,
-            };
-            self.report(accepted)?;
+            self.go_on_as_member(held);
+            if later_epoch {
+                return self.enter_epoch(pending, held);
+            }
+            self.report_acceptance(held)?;
             self.place_peers_anew()?;
             // The line in the new group state goes to every device beside the session announcement
             // made, the same bytes (format 7.5): each device that stays in the group takes it and
@@ -820,6 +802,69 @@ impl Core<'_> {
         }
         self.step(SECTION_UPDATE, here!());
         Ok(())
+    }
+
+    /// Reports `CPB_EVENT_GROUP_STATE_ACCEPTED` of `held`.
+    fn report_acceptance(&mut self, held: HeldGroup) -> Result<(), Failure> {
+        let role = if held.is_host() { Role::Host } else { Role::Member };
+        let [own_name, group_name] = self.lay_held_names()?;
+        self.report(Event::GroupStateAccepted {
+            epoch: held.epoch,
+            group_state_number: held.group_state_number,
+            role,
+            own_name,
+            group_name,
+        })
+    }
+
+    /// Goes on in the later epoch of the group state `held`, just taken from `pending`: every session
+    /// known was of the epoch before, and a new session begins (format 7.1, 7.4). The group state
+    /// certificate that came with the group state is the first of it (format 6.7): its number is
+    /// kept, and the session begun takes it again from the host, which makes the core ready.
+    fn enter_epoch(&mut self, pending: PendingState, mut held: HeldGroup) -> Result<(), Failure> {
+        held.certificate = match pending.certificate {
+            Some(length) => Some(self.next_certificate_accepted(length)?),
+            None => None,
+        };
+        self.areas.next_certificate.zeroize();
+        self.next_certificate_length = None;
+        self.group = Some(held);
+        self.report_acceptance(held)?;
+        self.forget_peers();
+        // A group state taken without names asks the host for them (format 7.4, 9.11).
+        self.state_request_owed = !held.names;
+        self.step(SECTION_UPDATE, here!());
+        match self.begin_session() {
+            Err(failure) if failure.status == Status::Stopped => return Ok(()),
+            begun => begun?,
+        }
+        // The two records say nothing the core needs after a restart: the record of the group state
+        // carries its Group, and the host gives its certificate again. No record of an earlier Group
+        // is still to be polled: it was queued before those of this group state.
+        if self.store.has_room(self.store_table, 1) {
+            self.queue_record(StoreContent::Group)?;
+        }
+        if held.certificate.is_some() && self.store.has_room(self.store_table, 1) {
+            self.queue_record(StoreContent::CertificateNumber)?;
+        }
+        Ok(())
+    }
+
+    /// The number and the hash of the group state certificate of `length` bytes in the area of the
+    /// next certificate (format 6.7).
+    fn next_certificate_accepted(&self, length: usize) -> Result<AcceptedCertificate, Failure> {
+        let internal = |location| Failure::new(Status::Internal, SECTION_UPDATE, location);
+        let (suite, _) = self.group_crypto()?;
+        let message = self.areas.next_certificate.get(..length).ok_or_else(|| internal(here!()))?;
+        let Ok(AnyMessage::GroupStateCertificate(certificate)) = AnyMessage::decode(message, suite) else {
+            return Err(internal(here!()));
+        };
+        let (to_be_signed, _) =
+            split_signature(message, suite.lengths().device_signature).map_err(|_| internal(here!()))?;
+        let reference = self.reference(label::GROUP_STATE_CERTIFICATE, to_be_signed)?;
+        let mut hash = [0; MAX_HASH_LENGTH];
+        hash.get_mut(..suite.lengths().hash).ok_or_else(|| internal(here!()))?.copy_from_slice(reference.as_bytes());
+        Ok(AcceptedCertificate { host_number: certificate.host_number, hash })
     }
 
     /// After a new group state, the place of every other device in it is decided anew (format

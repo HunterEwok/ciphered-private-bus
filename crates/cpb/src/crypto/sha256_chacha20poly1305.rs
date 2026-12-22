@@ -5,11 +5,17 @@
 //! share (format 4.3 to 4.5), from the `RustCrypto` crates. Each provider of those suites gives
 //! these functions as its hash, HMAC, key derivation and authenticated encryption.
 
+use chacha20::ChaCha20;
+use chacha20::cipher::{KeyIvInit, StreamCipher};
 use chacha20poly1305::aead::{AeadInOut, KeyInit as AeadKeyInit};
 use chacha20poly1305::{ChaCha20Poly1305, Nonce, Tag};
 use hmac::{Hmac, KeyInit, Mac};
+use poly1305::Poly1305;
+use poly1305::universal_hash::UniversalHash;
 use sha2::{Digest, Sha256};
+use zeroize::Zeroizing;
 
+use super::aead_stream::{AeadStream, Engine, TAG_BLOCK};
 use super::{CryptoError, Feed};
 
 /// Bytes of SHA-256 output, Nh (format 4.2).
@@ -107,4 +113,56 @@ pub(super) fn aead_open(key: &[u8], nonce: &[u8], aad: &[u8], buffer: &mut [u8])
     let (ciphertext, tag) = buffer.split_at_mut(ciphertext_length);
     let tag = Tag::try_from(&*tag).map_err(|_| CryptoError::Length)?;
     cipher.decrypt_inout_detached(&nonce, aad, ciphertext.into(), &tag).map_err(|_| CryptoError::Open)
+}
+
+/// Bytes of a block of the key stream, the first of which is the key of Poly1305 (RFC 8439,
+/// Sections 2.4 and 2.6).
+const KEY_STREAM_BLOCK: usize = 64;
+/// Bytes of each of the two lengths in the last block of the tag's input (RFC 8439, Section 2.8).
+const LENGTH_FIELD: usize = 8;
+
+/// ChaCha20-Poly1305 with one key and nonce, as an [`Engine`] of [`super::aead_stream`].
+pub(super) struct Stream {
+    key_stream: ChaCha20,
+    mac: Poly1305,
+}
+
+impl Stream {
+    /// ChaCha20-Poly1305 with `key` of 32 bytes and `nonce` of 12 bytes.
+    pub(super) fn new(key: &[u8], nonce: &[u8]) -> Result<Self, CryptoError> {
+        let mut key_stream = ChaCha20::new_from_slices(key, nonce).map_err(|_| CryptoError::Length)?;
+        // The first block of the key stream gives the key of Poly1305; the text begins with the
+        // next (RFC 8439, Section 2.8).
+        let mut first = Zeroizing::new([0; KEY_STREAM_BLOCK]);
+        key_stream.try_apply_keystream(&mut *first).map_err(|_| CryptoError::Length)?;
+        let mac_key = first.get(..poly1305::KEY_SIZE).ok_or(CryptoError::Length)?;
+        let mac = <Poly1305 as AeadKeyInit>::new_from_slice(mac_key).map_err(|_| CryptoError::Length)?;
+        Ok(Self { key_stream, mac })
+    }
+}
+
+impl Engine for Stream {
+    fn apply_key_stream(&mut self, text: &mut [u8]) -> Result<(), CryptoError> {
+        self.key_stream.try_apply_keystream(text).map_err(|_| CryptoError::Length)
+    }
+
+    fn take_blocks(&mut self, blocks: &[u8]) {
+        self.mac.update_padded(blocks);
+    }
+
+    fn finish(&mut self, associated_length: u64, text_length: u64) -> Result<[u8; TAG_BLOCK], CryptoError> {
+        let mut lengths = [0; TAG_BLOCK];
+        for (field, length) in
+            lengths.as_chunks_mut::<LENGTH_FIELD>().0.iter_mut().zip([associated_length, text_length])
+        {
+            *field = length.to_le_bytes();
+        }
+        self.mac.update_padded(&lengths);
+        Ok(self.mac.clone().finalize().into())
+    }
+}
+
+/// ChaCha20-Poly1305 over a text that comes in parts.
+pub(super) fn aead_stream(key: &[u8], nonce: &[u8], aad: &[u8]) -> Result<AeadStream, CryptoError> {
+    AeadStream::chacha20_poly1305(key, nonce, aad)
 }

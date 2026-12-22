@@ -19,6 +19,7 @@ use crypto_bigint::{U256, U512};
 use streebog::{Digest, Streebog256, Streebog512};
 use zeroize::{Zeroize, Zeroizing};
 
+use super::aead_stream::AeadStream;
 use super::gost_curve::{Curve, CurveValues};
 use super::hpke::{kem_suite_id, labeled_expand, labeled_extract};
 use super::streebog_kuznyechik::{self as common, HASH_LENGTH};
@@ -218,6 +219,10 @@ impl SuiteCrypto for Gost256Gost512KuznyechikMgm {
 
     fn aead_open(&self, key: &[u8], nonce: &[u8], aad: &[u8], buffer: &mut [u8]) -> Result<(), CryptoError> {
         common::aead_open(key, nonce, aad, buffer)
+    }
+
+    fn aead_stream(&self, key: &[u8], nonce: &[u8], aad: &[u8]) -> Result<AeadStream, CryptoError> {
+        common::aead_stream(key, nonce, aad)
     }
 
     fn record_key(&self, key: &[u8], sequence_number: u64, out: &mut [u8]) -> Result<(), CryptoError> {

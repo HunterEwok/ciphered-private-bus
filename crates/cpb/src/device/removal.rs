@@ -25,8 +25,8 @@ use super::log::KeyReference;
 use super::names::Rule;
 use super::peers::{PeerPart, peer_part};
 use super::receive::{Discard, Refusal};
-use super::session::{Announcing, held_group};
-use super::transmit::{Destination, TransportAddress};
+use super::session::Announcing;
+use super::transmit::{Destination, Lending, TransportAddress};
 use crate::codec::{
     AnnouncementWithState, Element, HostLine, InclusionProof, KeyAbsenceProof, KeyNotInGroup, List,
     MAX_ABSENCE_NEIGHBORS, MESSAGE_HEADER_LENGTH, OWN_MINOR_VERSION, ProvenKey, SessionAnnouncement, SliceWriter,
@@ -75,6 +75,8 @@ pub(super) enum ClearReply {
         address: TransportAddress,
         /// The device.
         device: KeyReference,
+        /// The epoch of its group state.
+        epoch: u16,
     },
     /// The announcement held of the session of `device`, as it came, to the address of an
     /// announcement of an earlier session of that device (format 7.3).
@@ -114,13 +116,12 @@ impl Core<'_> {
         epoch: u16,
         session_key: &[u8],
     ) -> Result<(), Refusal> {
-        let held = self.group.ok_or_else(|| internal(here!()))?;
         let discard =
             |rule, location| Refusal::Discard(Discard::new(rule, SECTION_REMOVAL_NOTICE, location).of(device));
         if self.hosted.is_none() {
             return Err(discard(Rule::LineNotHeld, here!()));
         }
-        if epoch != held.epoch {
+        if self.served_groups().group(epoch)?.is_none() {
             return Err(discard(Rule::Epoch, here!()));
         }
         self.check_answer_owed(device, Step::NotInGroup).map_err(|rule| discard(rule, here!()))?;
@@ -239,13 +240,18 @@ impl Core<'_> {
             return Err(discard(Rule::Host, here!()));
         }
         let (suite, crypto) = self.group_crypto()?;
-        // The epoch of its group state is the one the host serves: this version of the library
-        // keeps no owner key update, so it is the epoch the host holds.
-        let group = held_group(self.areas.group, self.group_records.group, &self.config)?;
-        if message.group_state.group != group || message.announcement.epoch != held.epoch {
+        // The epoch of its group state is one the host serves, and from which it holds every owner key
+        // update; that of its session, which may be a later one, the host serves too.
+        let state_epoch = message.group_state.group.epoch;
+        let served = self.served_groups();
+        let group = served.group(state_epoch)?.filter(|group| *group == message.group_state.group);
+        let Some(group) = group.filter(|_| self.can_bring_from(state_epoch)) else {
+            return Err(discard(Rule::Epoch, here!()));
+        };
+        if served.group(message.announcement.epoch)?.is_none() {
             return Err(discard(Rule::Epoch, here!()));
         }
-        if message.group_state.group_state_number > held.group_state_number {
+        if (state_epoch, message.group_state.group_state_number) > (held.state_epoch, held.group_state_number) {
             return Err(discard(Rule::GroupStateNumber, here!()));
         }
         // The device of the announcement is that of the line, and no line of the host's group state.
@@ -278,15 +284,14 @@ impl Core<'_> {
         if !self.announcement_verifies(&announcement, super::receive::MemberKey::Given(message.line.line.member_key))? {
             return Err(discard(Rule::Signature, here!()));
         }
-        self.clear_reply = Some(ClearReply::Absence { address: *from, device });
+        self.clear_reply = Some(ClearReply::Absence { address: *from, device, epoch: state_epoch });
         self.mark_answered(device, Step::Absence);
         self.step(SECTION_REMOVAL_NOTICE, here!());
         Ok(())
     }
 
-    /// Writes the message of the removal notice waiting into the area of messages lent: its
-    /// destination and length.
-    pub(super) fn write_clear_reply(&mut self) -> Result<Option<(Destination, usize)>, Failure> {
+    /// Writes the message of the removal notice waiting into the area of messages lent.
+    pub(super) fn write_clear_reply(&mut self) -> Result<Option<Lending>, Failure> {
         let Some(reply) = self.clear_reply.take() else { return Ok(None) };
         let written = match reply {
             ClearReply::NotInGroup { address, device, session } => {
@@ -301,7 +306,9 @@ impl Core<'_> {
                 message.write(suite, &mut writer).map_err(|_| internal(here!()))?;
                 (Destination::Reply { address }, writer.written())
             }
-            ClearReply::Absence { address, device } => (Destination::Reply { address }, self.write_absence(device)?),
+            ClearReply::Absence { address, device, epoch } => {
+                return self.write_absence(address, device, epoch);
+            }
             ClearReply::WithState { host, address } => {
                 (Destination::Device { device: host, address }, self.write_with_state()?)
             }
@@ -312,12 +319,19 @@ impl Core<'_> {
             },
         };
         self.step(SECTION_REMOVAL_NOTICE, here!());
-        Ok(Some(written))
+        Ok(Some(Lending::whole(written)))
     }
 
     /// Host: writes a `HostLine` of the group state it hosts with the proof that the key of
-    /// `device` is absent (format 6.8, 7.6).
-    fn write_absence(&mut self, device: KeyReference) -> Result<usize, Failure> {
+    /// `device` is absent, after the owner key updates from `epoch`, that of the group state the device
+    /// showed (format 6.8, 7.6); nothing if it holds them no more.
+    fn write_absence(
+        &mut self,
+        address: TransportAddress,
+        device: KeyReference,
+        epoch: u16,
+    ) -> Result<Option<Lending>, Failure> {
+        let Some(links) = self.links_from(epoch)? else { return Ok(None) };
         let held = self.group.ok_or_else(|| internal(here!()))?;
         let hosted = self.hosted.ok_or_else(|| internal(here!()))?;
         let (suite, crypto) = self.group_crypto()?;
@@ -333,7 +347,6 @@ impl Core<'_> {
         let host_line = proven_line_at(crypto, &full, held.host, &mut host_path)?;
         let message = HostLine {
             minor_version: OWN_MINOR_VERSION,
-            // Within one epoch the list is empty (format 7.6).
             owner_key_updates: List::empty(suite),
             group_state: full.group_state,
             host_line,
@@ -343,7 +356,10 @@ impl Core<'_> {
         };
         let mut writer = SliceWriter::new(self.areas.message_out);
         message.encode_with_absence(neighbors, suite, &mut writer).map_err(|_| internal(here!()))?;
-        Ok(writer.written())
+        let written = writer.written();
+        let (length, chain) = self.put_links_in_host_line(written, links)?;
+        self.step(SECTION_REMOVAL_NOTICE, here!());
+        Ok(Some(Lending::with_chain((Destination::Reply { address }, length), chain)))
     }
 
     /// Writes the announcement held of the session of `device`, as it came, into the area of

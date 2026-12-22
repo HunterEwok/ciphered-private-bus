@@ -618,8 +618,9 @@ typedef enum cpb_check {
     CPB_CHECK_ABSENCE_PROOF = 33,
     /**
      * The next owner key that an owner key update or a group closure reveals, or that the
-     * application gives, does not have the next owner key hash of the Group (format 6.5, 6.6, 6.9,
-     * 11.1).
+     * application gives, does not have the next owner key hash of the Group, or a new next owner
+     * key is not the one that a dropped owner key update from the same Group named (format 6.5,
+     * 6.6, 6.9, 11.1, 11.4).
      */
     CPB_CHECK_NEXT_OWNER_KEY = 34,
     /**
@@ -1204,8 +1205,9 @@ typedef enum cpb_record_kind {
      * approved and the device has not yet taken, a group state, or an owner key update with its
      * next owner key proof; and the number of the group state approved last in the epoch, an
      * alternate one included, or the number next above the group state that the host took from a
-     * group copy (format 6.1), which is given to no other. Written before the group copy (format
-     * 11.3, 11.4).
+     * group copy (format 6.1), which is given to no other; and, of an owner key update that the
+     * device dropped, the hash of the new next owner key it named, until the device leaves that
+     * epoch (format 11.4). Written before the group copy (format 11.3, 11.4).
      */
     CPB_RECORD_APPROVED_CHANGE = 32,
     /**
@@ -3194,11 +3196,13 @@ cpb_status cpb_core_approve_draft(cpb_core *core, uint64_t now);
  * sends nothing and becomes a host without a group state (format 11.7); without such a copy it
  * gives CPB_STATUS_NOT_HOST. The update changes neither the host, nor the group members, nor the
  * permissions. A next owner key that is not the one the Group names gives
- * CPB_STATUS_INVALID_ARGUMENT. CPB_STATUS_WRONG_STATE on a device that created the group, before
- * its first group state, and while something the group owner approved is not yet taken. On a host
- * that took an owner key update from the network it gives CPB_STATUS_WRONG_STATE until the host
- * takes a group copy that brings the next owner key proof of its Group (format 11.5). Not thread-
- * safe: call it for one object from one thread at a time.
+ * CPB_STATUS_INVALID_ARGUMENT, and so does, after an owner key update of this epoch that the device
+ * dropped, a new next owner key other than the one that update named (CPB_CHECK_NEXT_OWNER_KEY,
+ * format 11.4). CPB_STATUS_WRONG_STATE on a device that created the group, before its first group
+ * state, and while something the group owner approved is not yet taken. On a host that took an
+ * owner key update from the network it gives CPB_STATUS_WRONG_STATE until the host takes a group
+ * copy that brings the next owner key proof of its Group (format 11.5). Not thread-safe: call it
+ * for one object from one thread at a time.
  *
  * @param core The core.
  * @param now The monotonic time in milliseconds.

@@ -136,8 +136,7 @@ impl Core<'_> {
         }
         // The certificate a host owes each pipe it makes has no place after the group closure; a session
         // of an epoch the host cannot bring on gets this packet once its pipe is made (format 9.8).
-        let kept = self.served_epochs();
-        let behind = |peer: &Peer| peer.certificate_owed && !kept.leads_from(peer.epoch, held.epoch);
+        let behind = |peer: &Peer| peer.certificate_owed && !self.can_bring_from(peer.epoch);
         let Some(slot) = self.sending_slot(behind) else { return Ok(None) };
         Ok(self.write_update_unavailable(slot)?.map(Lending::whole))
     }

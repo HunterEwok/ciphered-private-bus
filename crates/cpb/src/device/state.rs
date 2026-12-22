@@ -200,12 +200,12 @@ impl Core<'_> {
             return Err(Rule::InclusionProof);
         }
         let own_public = self.device_public_key().ok_or(Rule::None)?;
+        if offered.host_line.line.member_key == own_public {
+            return Err(Rule::Host);
+        }
         if let Some(own) = offered.own_line {
             if own.line.member_key != own_public {
                 return Err(Rule::LineNotHeld);
-            }
-            if own.proof.line_index == state.host {
-                return Err(Rule::Host);
             }
             if !group::proven_line_leads_to_root(crypto, own, state).map_err(|_| Rule::None)? {
                 return Err(Rule::InclusionProof);
@@ -301,19 +301,10 @@ impl Core<'_> {
     /// Takes a `HostLine` (format 7.4): checked as for a group state update packet, without names
     /// and without a certificate, from anyone. A later group state that names the device is
     /// written as the next generation and taken once written; the core then asks the host for its
-    /// names and its certificate (format 9.11).
+    /// names and its certificate (format 9.11). A host that takes one stops being the host first
+    /// ([`super::former_host`]).
     pub(super) fn take_host_line(&mut self, message: &HostLine<'_>) -> Result<(), Refusal> {
         let discard = |rule, section, location| Refusal::Discard(Discard::new(rule, section, location));
-        let held = self.group.ok_or_else(|| Failure::new(Status::Internal, SECTION_HOST_LINE, here!()))?;
-        // A device takes the group state it hosts only from the tool (format 7.4): whether it names
-        // this device as host is told by the key of its host's line, as line indexes differ from
-        // one group state to another. A host that the offered group state no longer names goes on
-        // as format 11 says, which this version of the library does not do yet.
-        if held.is_host() {
-            let names_it = self.device_public_key() == Some(message.host_line.line.member_key);
-            let rule = if names_it { Rule::Host } else { Rule::None };
-            return Err(discard(rule, SECTION_LATER, here!()));
-        }
         if self.changes_group() {
             return Err(discard(Rule::Capacity, SECTION_STORE, here!()));
         }
@@ -676,6 +667,9 @@ impl Core<'_> {
         let Some(pending) = self.pending_state.filter(|pending| pending.unconfirmed == 0) else {
             return Ok(());
         };
+        if !self.stop_hosting()? {
+            return Ok(());
+        }
         let later_epoch = self.group.is_some_and(|held| held.epoch != pending.epoch);
         if self.events.room(self.event_table) < self.commit_events(pending)?
             || (later_epoch && !self.store.has_room(self.store_table, SESSION_RECORDS))
@@ -770,6 +764,7 @@ impl Core<'_> {
             self.store.unqueue(self.store_table, |content| *content == StoreContent::CertificateNumber);
             self.end_transfers(None, EndReason::GroupStateChanged);
             self.restart_transfer_numbers();
+            self.go_on_as_member(held);
             if later_epoch {
                 return self.enter_epoch(pending, held);
             }

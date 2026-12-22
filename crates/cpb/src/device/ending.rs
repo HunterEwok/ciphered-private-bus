@@ -229,7 +229,7 @@ impl Core<'_> {
             }
             return Ok(());
         }
-        if !self.events.has_room(self.event_table) {
+        if !self.stop_hosting()? || !self.events.has_room(self.event_table) {
             return Ok(());
         }
         self.pending_ending = None;

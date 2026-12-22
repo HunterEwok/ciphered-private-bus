@@ -216,6 +216,28 @@ fn a_member_of_an_epoch_whose_updates_are_dropped_is_told_so_once_and_not_the_cl
     assert_eq!(nodes[FIRST].core.state().stop_reason, StopReason::UpdateUnavailable);
 }
 
+#[test]
+fn a_member_of_the_last_epoch_that_makes_its_pipe_after_the_closure_is_sent_no_packet() {
+    let mut memories = memories(&closing_config(), DEVICES);
+    let mut nodes = nodes_in(&mut memories, closing_config());
+    let groups = epochs(&nodes, LINKS);
+    host_starts_closed(&mut nodes[HOST], &groups, 1);
+    sent_by(&mut nodes[HOST]);
+    join(&mut nodes[FIRST].core, &groups[LINKS], 0);
+    let announcement = poll_message(&mut nodes[FIRST].core).unwrap().bytes;
+    give_to(&mut nodes, HOST, FIRST, &announcement).unwrap();
+    let answer = sent_by(&mut nodes[HOST]);
+    assert_sends(&answer, true, &[groups[LINKS].group_closure()]);
+    // The announcement of the host reaches the member before the closure does.
+    give_to(&mut nodes, FIRST, HOST, &answer[0].bytes).unwrap();
+    let theirs = sent_by(&mut nodes[FIRST]);
+    give_to(&mut nodes, HOST, FIRST, &theirs[0].bytes).unwrap();
+    let host = &nodes[HOST].core;
+    let slot = slot_of(host, &nodes[FIRST].device());
+    assert!(host.peer_table[slot].peer.as_ref().unwrap().pipe.keys.is_some());
+    assert_sends(&sent_by(&mut nodes[HOST]), false, &[]);
+}
+
 /// Checks that the host after the closure discards `bytes` from the first member by `rule`, and sends
 /// and writes nothing for it.
 fn assert_discards(nodes: &mut [Node<'_>], bytes: &[u8], rule: Rule) {

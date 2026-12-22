@@ -51,7 +51,7 @@ pub(super) fn keeping(kept: u32, groups: u32) -> Config {
 }
 
 /// The epoch `after` epochs after the first of the tests, as the index of a record.
-fn index(after: usize) -> u32 {
+pub(super) fn index(after: usize) -> u32 {
     u32::from(TEST_EPOCH).checked_add(u32::try_from(after).unwrap()).unwrap()
 }
 
@@ -112,7 +112,7 @@ fn kept_and_served(core: &Core<'_>) -> (Vec<u32>, Vec<u32>) {
 
 /// The records waiting in `core`, each confirmed once the events are polled: their kinds, indexes,
 /// and whether they are deleted.
-fn confirm_all(core: &mut Core<'_>) -> Vec<(RecordKind, u32, bool)> {
+pub(super) fn confirm_all(core: &mut Core<'_>) -> Vec<(RecordKind, u32, bool)> {
     core::iter::from_fn(|| {
         event_kinds(core);
         let polled = poll_record(core)?;
@@ -496,3 +496,47 @@ fn the_updates_of_a_message_with_a_group_state_are_written_after_it() {
     let kinds: Vec<_> = confirm_all(core).into_iter().map(|(kind, ..)| kind).collect();
     assert!(kinds.contains(&RecordKind::OwnerKeyUpdate));
 }
+
+#[test]
+fn an_update_dropped_while_its_record_is_being_written_is_deleted_once_it_is() {
+    let config = keeping(ONE_UPDATE, EPOCHS);
+    let mut memories = memories(&config, DEVICES);
+    let mut nodes = nodes_in(&mut memories, config);
+    let groups = epochs(&nodes, 2 * LEAP);
+    let updates = links_of(&groups);
+    let core = &mut nodes[FIRST].core;
+    join(core, &groups[0], 0);
+    event_kinds(core);
+    let host_line = |from: usize| {
+        let to = from + LEAP;
+        host_line_with(&host_line_message(&groups[to], 0), &updates[from..to])
+    };
+    give(core, &anyone(), &host_line(0)).unwrap();
+    let mut being_written = None;
+    while let Some(polled) = poll_record(core) {
+        if polled.kind == RecordKind::OwnerKeyUpdate {
+            being_written = Some(polled);
+        } else {
+            core.confirm_store(polled.store_id, Status::Ok.value(), 0).unwrap();
+        }
+        event_kinds(core);
+    }
+    let being_written = being_written.unwrap();
+    let last = index(LEAP - 1);
+    assert_eq!(being_written.index, last, "the one update it keeps");
+    // The updates of the next group state take every place.
+    give(core, &anyone(), &host_line(LEAP)).unwrap();
+    let written = confirm_all(core);
+    assert_eq!(core.state().epoch, groups[2 * LEAP].epoch);
+    assert!(!written.iter().any(|(kind, ..)| *kind == RecordKind::OwnerKeyUpdate), "one at a time: {written:?}");
+    core.confirm_store(being_written.store_id, Status::Ok.value(), 0).unwrap();
+    let written = confirm_all(core);
+    let of_updates: Vec<_> = written.into_iter().filter(|(kind, ..)| *kind == RecordKind::OwnerKeyUpdate).collect();
+    let kept = index(2 * LEAP - 1);
+    assert_eq!(of_updates, [(RecordKind::OwnerKeyUpdate, kept, false), (RecordKind::OwnerKeyUpdate, last, true)]);
+}
+
+/// The one update a core of a test keeps.
+const ONE_UPDATE: u32 = 1;
+/// The epochs each group state of that test passes.
+const LEAP: usize = 2;

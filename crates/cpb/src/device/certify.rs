@@ -133,7 +133,7 @@ impl Core<'_> {
             _ => return Err(refuse(Status::WrongState, here!())),
         }
         let held = self.group.ok_or_else(|| refuse(Status::NotHost, here!()))?;
-        if !held.is_host() {
+        if !self.is_group_host() {
             return Err(refuse(Status::NotHost, here!()));
         }
         if self.is_closed() {
@@ -344,9 +344,8 @@ impl Core<'_> {
     /// Opens the signature request of the draft, if one waits for it: its number and the length of
     /// its content.
     pub(super) fn next_certificate_request(&mut self) -> Result<Option<(u32, usize)>, Failure> {
-        let hosted = self.hosted.filter(|_| !self.is_closed());
-        let Some(draft) = hosted.and_then(|hosted| hosted.draft).filter(|draft| draft.signing == Signing::Needed)
-        else {
+        let draft = self.hosted.and_then(|hosted| hosted.draft);
+        let Some(draft) = draft.filter(|draft| draft.signing == Signing::Needed) else {
             return Ok(None);
         };
         let content_length = self.write_draft_content(draft.host_number)?;
@@ -467,6 +466,9 @@ impl Core<'_> {
     /// unless one is drafted already, starts again from the sets in force (format 6.7): with a
     /// first certificate, what waited for it goes too.
     pub(super) fn issued_record_stored(&mut self, host_number: u32, written: bool) {
+        if written {
+            self.former_host.certificate_written();
+        }
         let Some(hosted) = self.hosted.as_mut() else { return };
         let Some(signed) = hosted.signed.as_mut().filter(|signed| signed.host_number == host_number) else {
             return;

@@ -308,11 +308,6 @@ pub(super) struct ServedEpochs {
 }
 
 impl ServedEpochs {
-    /// Whether every owner key update from `epoch` to the epoch `held` is kept.
-    pub(super) fn leads_from(&self, epoch: u16, held: u16) -> bool {
-        epoch == held || self.kept.kept.has(u32::from(epoch))
-    }
-
     /// The same with the areas of the core they are in, borrowed apart from its others: that of the
     /// Group held, of the updates kept and of the Groups of earlier epochs.
     pub(super) const fn among<'a>(
@@ -398,6 +393,9 @@ impl StoreContent {
                 | Self::HostedGroup { .. }
                 | Self::DeleteKeptUpdate { .. }
                 | Self::DeleteHostedGroup { .. }
+                | Self::DeleteOldestKeptEpoch
+                | Self::DeleteIssuedCertificate
+                | Self::DeleteFullGroupState
         )
     }
 }
@@ -465,9 +463,11 @@ impl Core<'_> {
     }
 
     /// Whether the core keeps an owner key update it takes. Where the configuration allows none, a host
-    /// still does until the Group of its epoch is written (format 13.3).
+    /// still does until the Group of its epoch is written (format 13.3). A former host does not while it
+    /// deletes those it kept.
     fn keeps_next_update(&self) -> bool {
         self.keeps_updates()
+            && !self.former_host.deletes()
             && (self.config.limits().kept_owner_key_updates > 0 || self.group.is_some_and(|held| held.is_host()))
     }
 
@@ -523,7 +523,7 @@ impl Core<'_> {
     }
 
     /// Drops the updates kept before `from`; a record of one still queued is not written.
-    fn drop_updates_before(&mut self, from: u32) {
+    pub(super) fn drop_updates_before(&mut self, from: u32) {
         self.kept.drop_before(from);
         self.store.unqueue(
             self.store_table,
@@ -584,6 +584,8 @@ impl Core<'_> {
             StoreContent::DeleteKeptUpdate { epoch: epoch_of(kept.dropped.from)? }
         } else if let Some(epoch) = kept.group_dropped {
             StoreContent::DeleteHostedGroup { epoch: epoch_of(epoch)? }
+        } else if let Some(content) = self.next_host_deletion() {
+            content
         } else {
             return Ok(());
         };
@@ -696,9 +698,33 @@ impl Core<'_> {
             StoreContent::OldestKeptEpoch { epoch } => kept.oldest = Some(u32::from(epoch)),
             StoreContent::HostedGroup { .. } => kept.group_owed = None,
             StoreContent::DeleteKeptUpdate { epoch } => kept.dropped.from = u32::from(epoch).saturating_add(1),
-            StoreContent::DeleteHostedGroup { .. } => kept.group_dropped = None,
-            _ => {}
+            StoreContent::DeleteHostedGroup { epoch } => {
+                kept.group_dropped = None;
+                self.erase_hosted_group(epoch);
+            }
+            StoreContent::DeleteOldestKeptEpoch => kept.oldest = None,
+            _ => self.host_record_deleted(content),
         }
+    }
+
+    /// Erases the Group of `epoch` in its place, if it is still there: a former host deletes the record
+    /// of each it keeps.
+    fn erase_hosted_group(&mut self, epoch: u16) {
+        let found = hosted_groups(self.areas.hosted_groups, &self.config).find(|(_, _, group)| group.epoch == epoch);
+        let (Some((index, ..)), Ok(count)) = (found, usize::try_from(self.config.limits().max_hosted_epochs)) else {
+            return;
+        };
+        // An empty record leaves its place free.
+        let _: Option<Result<(), Failure>> = put_record(self.areas.hosted_groups, count, index, |_| Ok(0));
+    }
+
+    /// The next record to delete, of those a former host has of earlier epochs after the owner key
+    /// updates: a Group it keeps, then the epoch of the oldest update.
+    pub(super) fn next_kept_deletion(&self) -> Option<StoreContent> {
+        let group = hosted_groups(self.areas.hosted_groups, &self.config).next();
+        group
+            .map(|(_, _, group)| StoreContent::DeleteHostedGroup { epoch: group.epoch })
+            .or_else(|| self.kept.oldest.map(|_| StoreContent::DeleteOldestKeptEpoch))
     }
 
     // ---------------------------------------------------------------------------------------

@@ -570,6 +570,16 @@ impl Core<'_> {
         self.queue_copied(place, device, CopiedState::StoringEvidence { length, referenced: false })
     }
 
+    /// The former host owes the evidence it kept to the host after it, as a group member does (format
+    /// 7.3).
+    pub(super) fn pass_evidence_on(&mut self) {
+        for entry in self.copied_table.iter_mut() {
+            if let CopiedState::HostKept { length } = entry.state {
+                entry.state = CopiedState::ToHost { length };
+            }
+        }
+    }
+
     /// The place of slot `slot`, which the plan of the memory always gives.
     fn evidence_place_ref(&mut self, slot: usize) -> Result<&mut [u8], Failure> {
         self.evidence_place(slot).ok_or_else(|| internal(here!()))
@@ -886,7 +896,8 @@ impl Core<'_> {
             _ => None,
         });
         let Some((slot, length)) = owed else { return Ok(None) };
-        if !self.store.has_room(self.store_table, 1) {
+        // A host is to be a group member of another before it hands evidence on.
+        if self.group.is_some_and(|held| held.is_host()) || !self.store.has_room(self.store_table, 1) {
             return Ok(None);
         }
         let host = self.held_host_reference()?;

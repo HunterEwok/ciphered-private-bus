@@ -13,6 +13,8 @@ use crate::codec::MAX_PAYLOAD_LENGTH;
 pub const EVENT_KIND_SESSION_STARTED: u32 = 0;
 /// `CPB_EVENT_STOPPED`, the value of `cpb_event_kind` of [`Event::Stopped`].
 pub const EVENT_KIND_STOPPED: u32 = 11;
+/// `CPB_EVENT_HOST_LOST`.
+pub const EVENT_KIND_HOST_LOST: u32 = 21;
 /// `CPB_EVENT_GROUP_CLOSED`.
 pub const EVENT_KIND_GROUP_CLOSED: u32 = 22;
 /// `CPB_EVENT_PEER_SESSION_STARTED`.
@@ -216,6 +218,9 @@ pub enum Event {
         /// Why.
         reason: EndReason,
     },
+    /// `CPB_EVENT_HOST_LOST`: the core took a group state that names another host and is the host no
+    /// longer (format 7.4, 11).
+    HostLost,
     /// `CPB_EVENT_GROUP_CLOSED`: the host took the group closure and goes on only for the group
     /// members behind (format 6.6).
     GroupClosed,
@@ -245,6 +250,7 @@ impl Event {
             Self::PacketAccepted { .. } => EVENT_KIND_PACKET_ACCEPTED,
             Self::TransferWritable { .. } => EVENT_KIND_TRANSFER_WRITABLE,
             Self::TransferEnded { .. } => EVENT_KIND_TRANSFER_ENDED,
+            Self::HostLost => EVENT_KIND_HOST_LOST,
             Self::GroupClosed => EVENT_KIND_GROUP_CLOSED,
             Self::Stopped { .. } => EVENT_KIND_STOPPED,
         }

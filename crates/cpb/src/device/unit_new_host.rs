@@ -65,7 +65,7 @@ fn with_new_host(nodes: &[Node<'_>], number: u32) -> TestGroup {
 
 /// Gives `core` the records `records`, each kind once: a device that became the host gives back
 /// those of a group member beside those of the host.
-fn load_all(core: &mut Core<'_>, records: &[(RecordKind, Vec<u8>)]) {
+pub(super) fn load_all(core: &mut Core<'_>, records: &[(RecordKind, Vec<u8>)]) {
     let mut given = Vec::new();
     for (kind, bytes) in records {
         if !given.contains(kind) {

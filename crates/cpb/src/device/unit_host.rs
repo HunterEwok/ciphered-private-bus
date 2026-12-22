@@ -540,7 +540,7 @@ fn the_host_checks_an_announcement_with_the_line_it_holds_whatever_line_comes_be
 
 /// `bytes`, an `AnnouncementWithLine`, as a lone announcement naming `device`: none can tell it
 /// from one of that device without a key to check it with.
-fn alone_naming(bytes: &[u8], device: &[u8]) -> Vec<u8> {
+pub(super) fn alone_naming(bytes: &[u8], device: &[u8]) -> Vec<u8> {
     let Ok(AnyMessage::AnnouncementWithLine(message)) = AnyMessage::decode(bytes, first_suite()) else {
         panic!("not an announcement with a line")
     };

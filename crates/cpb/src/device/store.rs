@@ -87,6 +87,13 @@ pub enum StoreContent {
         /// The epoch.
         epoch: u16,
     },
+    /// The deletion of `CPB_RECORD_OLDEST_KEPT_EPOCH` of a former host.
+    DeleteOldestKeptEpoch,
+    /// The deletion of `CPB_RECORD_GROUP_STATE_CERTIFICATE` of a former host (see
+    /// [`super::former_host`]).
+    DeleteIssuedCertificate,
+    /// The deletion of `CPB_RECORD_FULL_GROUP_STATE` of a former host, the last of its records.
+    DeleteFullGroupState,
     /// `CPB_RECORD_REMOVED`, `CPB_RECORD_UPDATE_UNAVAILABLE` or `CPB_RECORD_GROUP_CLOSURE`: what ended
     /// the part of the device in the group (format 6.6, 7.6, 9.8).
     Ending(super::ending::Ending),

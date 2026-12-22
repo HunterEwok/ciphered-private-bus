@@ -23,7 +23,9 @@ use super::unit_group_support::{Bytes, TestGroup};
 use super::unit_packets_support::device_private;
 use super::unit_session_support::{START, join, join_as_host, join_as_uncertified_host, poll_message};
 use super::unit_support::{Memory, entropy, first_suite, host_config, store_next};
-use crate::codec::{Announcement, AnyMessage, Element, RefHashInput, RefHashValue, SessionAnnouncement, label};
+use crate::codec::{
+    Announcement, AnyMessage, CipherSuite, Element, RefHashInput, RefHashValue, SessionAnnouncement, label,
+};
 use crate::crypto::schedule::ref_hash;
 use crate::crypto::{Signer, suite_crypto};
 use crate::signed::sign_signed;
@@ -66,13 +68,18 @@ impl Node<'_> {
 
     /// Its key reference.
     pub(super) fn device(&self) -> KeyReference {
-        reference(label::KEY_REFERENCE, &self.public)
+        let suite = self.core.device_key.map_or_else(first_suite, |key| key.suite);
+        reference_in(suite, label::KEY_REFERENCE, &self.public)
     }
 }
 
 /// `RefHash(label, value)` in the first suite.
 pub(super) fn reference(label: crate::codec::Label, value: &[u8]) -> KeyReference {
-    let suite = first_suite();
+    reference_in(first_suite(), label, value)
+}
+
+/// `RefHash(label, value)` in `suite`.
+fn reference_in(suite: CipherSuite, label: crate::codec::Label, value: &[u8]) -> KeyReference {
     let mut hash = vec![0; suite.lengths().hash];
     ref_hash(suite_crypto(suite).unwrap(), &RefHashInput { label, value: RefHashValue::Bytes(value) }, &mut hash)
         .unwrap();
@@ -81,12 +88,17 @@ pub(super) fn reference(label: crate::codec::Label, value: &[u8]) -> KeyReferenc
 
 /// A core with a device key of its own, made from entropy that depends on `position`.
 pub(super) fn device_core(memory: &mut Memory, config: Config, position: usize) -> Node<'_> {
+    device_core_of(first_suite(), memory, config, position)
+}
+
+/// As [`device_core`], with a device key of `suite`.
+pub(super) fn device_core_of(suite: CipherSuite, memory: &mut Memory, config: Config, position: usize) -> Node<'_> {
     let mut core = memory.core(config);
     let byte = FIRST_ENTROPY_BYTE.wrapping_add(u8::try_from(position).unwrap());
     core.add_entropy(&entropy(byte)).unwrap();
-    assert!(core.generate_device_key(u32::from(first_suite().value())).is_err(), "the seed is stored first");
+    assert!(core.generate_device_key(u32::from(suite.value())).is_err(), "the seed is stored first");
     store_next(&mut core);
-    core.generate_device_key(u32::from(first_suite().value())).unwrap();
+    core.generate_device_key(u32::from(suite.value())).unwrap();
     store_next(&mut core);
     let public = core.device_public_key().unwrap().to_vec();
     let address = TransportAddress::new(format!("device {position}").as_bytes()).unwrap();

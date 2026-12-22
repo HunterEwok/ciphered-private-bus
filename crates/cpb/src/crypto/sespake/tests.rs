@@ -72,7 +72,7 @@ fn gives_the_values_of_rfc_8133() {
     assert_eq!(u_2.as_slice(), point(&example["u_2"]));
     let host = SESPAKE.host_keys(&q_pw, &alpha, &transcript, &u_2).unwrap();
     for (keys, key) in [(&new_device, "k_b"), (&host, "k_a")] {
-        assert_eq!(keys.shared_key(), hex_value(&example[key]));
+        assert_eq!(keys.unchecked_shared_key(), hex_value(&example[key]));
         assert_eq!(keys.host_tag(), hex_value(&example["mac_a"]));
         assert_eq!(keys.new_device_tag(), hex_value(&example["mac_b"]));
         assert!(!keys.quits);
@@ -154,7 +154,7 @@ fn the_multiple_of_the_key_is_reduced_by_the_order_of_the_subgroup() {
         let share = sum(&u_1, &hex(small));
         for (beta, falls_out) in [(&small_number(BELOW), true), (&wrapping, false)] {
             let (honest, other) = (keys_for(&q_pw, beta, &u_1), keys_for(&q_pw, beta, &share));
-            assert_eq!(honest.shared_key() == other.shared_key(), falls_out);
+            assert_eq!(honest.unchecked_shared_key() == other.unchecked_shared_key(), falls_out);
         }
     }
 }

@@ -107,7 +107,11 @@ fn a_new_device_takes_nothing_but_the_messages_of_its_bootstrapping() {
     start(&mut nodes[NEW], &code);
     store_on(&mut nodes[NEW], &mut disks[NEW]);
     assert!(poll_message(&mut nodes[NEW].core).is_some());
-    assert_discards_every_message(&mut nodes, NEW, &["BootstrapHostAnnouncement", "Packet"]);
+    assert_discards_every_message(
+        &mut nodes,
+        NEW,
+        &["BootstrapHostAnnouncement", "ShortCodeHostAnnouncement", "ShortCodeConfirmation", "Packet"],
+    );
 }
 
 #[test]

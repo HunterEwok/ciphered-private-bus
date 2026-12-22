@@ -8,13 +8,15 @@
 //! A host has one exchange for each open bootstrapping code, at the slot of the code; a new device
 //! has one, at slot 0. An exchange belongs to the own session and ends with it. The secret of the
 //! code comes into the keys as a value ([`KeyShare`] and the code secret), whatever kind of code it
-//! is of.
+//! is of; with a short code it is the shared key of SPAKE2+ or SESPAKE, once the other side is checked
+//! (see [`super::short_code_exchange`]).
 //!
 //! | Bytes of one exchange | Length | Secret |
 //! | --- | --- | --- |
 //! | the public key of the other device | Nkd | no |
 //! | the session public key of the other device | Nks | no |
 //! | the secret this side encapsulated, until the keys are derived | Nss | yes |
+//! | the secret the other device encapsulated, until the keys are derived | Nss | yes |
 //! | the own encapsulation | Nenc | no |
 //! | the signature of the own answer | Nsd | no |
 
@@ -32,10 +34,13 @@ use super::names::{KeyLocation, LogLevel, Rule};
 use super::peers::{MAX_SHARED_SECRET_LENGTH, ONCE_KINDS, PipeKeys, ReceiveKey};
 use super::pipes::LONGEST_ENCAPSULATION;
 use super::session::{Announcing, MAX_DRAWN_BYTES, OwnSession, held_group, sign_in_library, write_signature_content};
+use super::short_code_exchange::{self, ShortCodeExchange};
+use super::short_code_records::counts_in_a_row;
 use super::transmit::TransportAddress;
 use crate::codec::{
     AnyMessage, BootstrapDeviceAnnouncement, BootstrapHostAnnouncement, CODE_SECRET_LENGTH, CipherSuite, EncodeError,
-    Group, MAX_DISPLAY_NAME_LENGTH, MESSAGE_HEADER_LENGTH, MessageKind, OWN_MINOR_VERSION, Sink, SliceWriter, label,
+    Exchange, Group, MAX_DISPLAY_NAME_LENGTH, MESSAGE_HEADER_LENGTH, MessageKind, OWN_MINOR_VERSION,
+    ShortCodeDeviceAnnouncement, ShortCodeDeviceConfirmation, ShortCodeHostAnnouncement, Sink, SliceWriter, label,
 };
 use crate::crypto::Signer;
 use crate::limits::{FailedOpenCounter, SealCounter};
@@ -57,6 +62,8 @@ pub(super) const OWN_EXCHANGE: usize = 0;
 pub const PURPOSE_HOST_ANSWER: &CStr = c"answer a new device";
 /// The purpose of the signature of a bootstrap device announcement, in the words of `api.md` 5.4.
 pub const PURPOSE_DEVICE_ANSWER: &CStr = c"answer the host in bootstrapping";
+/// The purpose of the signature of a short code device confirmation, in the words of `api.md` 5.4.
+pub const PURPOSE_DEVICE_CONFIRMATION: &CStr = c"confirm the short bootstrapping code to the host";
 
 /// Bytes of `boot_count`.
 const BOOT_COUNT_FIELD: usize = 4;
@@ -143,6 +150,10 @@ pub fn longest_bootstrapping_message(suite: CipherSuite) -> usize {
     new_device_announcement_length(suite)
         .max(host_answer_length(suite))
         .max(device_answer_length(suite))
+        .max(short_code_exchange::announcement_length(suite))
+        .max(short_code_exchange::host_announcement_length(suite))
+        .max(short_code_exchange::device_message_length(suite))
+        .max(short_code_exchange::confirmation_length(suite))
         .max(longest_bootstrap_packet(suite))
         .max(longest_bootstrap_ack(suite))
 }
@@ -152,8 +163,12 @@ pub fn longest_bootstrapping_message(suite: CipherSuite) -> usize {
 #[must_use]
 pub fn longest_exchange_signature_content(suite: CipherSuite) -> usize {
     let group = group_length(suite);
-    let new_device = sum([NEW_DEVICE_CONTENT_START, group, new_device_announcement_length(suite)]);
-    let answer = host_answer_length(suite).max(device_answer_length(suite));
+    let announcement = new_device_announcement_length(suite).max(short_code_exchange::announcement_length(suite));
+    let new_device = sum([NEW_DEVICE_CONTENT_START, group, announcement]);
+    let answer = host_answer_length(suite)
+        .max(device_answer_length(suite))
+        .max(short_code_exchange::host_announcement_length(suite))
+        .max(short_code_exchange::device_message_length(suite));
     new_device.max(sum([SUITE_FIELD, group, answer]))
 }
 
@@ -164,6 +179,7 @@ pub fn exchange_bytes_length(suite: CipherSuite) -> usize {
     sum([
         lengths.device_key,
         lengths.session_key,
+        lengths.shared_secret,
         lengths.shared_secret,
         lengths.encapsulation,
         lengths.device_signature,
@@ -183,6 +199,9 @@ pub fn own_code_length(suite: CipherSuite) -> usize {
 /// device announcement of a new device.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum OwnAnswer {
+    /// New device with a short code: it is made once the record of the failed attempts is written (format
+    /// 8.6).
+    Counted,
     /// Its signature is to be made, or asked of the application.
     Unsigned,
     /// The signature is asked with this request.
@@ -233,6 +252,8 @@ pub(super) struct BootstrapExchange {
     pub(super) packet: OwnPacket,
     /// The sequence number of the last bootstrap packet taken from the other device (format 9.12).
     pub(super) packet_taken: Option<u64>,
+    /// What it holds of a short code, if it is one with such a code (format 8.6).
+    pub(super) short: Option<ShortCodeExchange>,
 }
 
 /// One entry of the table of exchanges.
@@ -242,6 +263,11 @@ pub struct ExchangeSlot {
 }
 
 impl ExchangeSlot {
+    /// Its exchange, to change.
+    pub(super) const fn exchange_mut(&mut self) -> Option<&mut BootstrapExchange> {
+        self.exchange.as_mut()
+    }
+
     /// The keys of its exchange, to seal a packet with.
     pub(super) fn keys_mut(&mut self) -> Option<&mut PipeKeys> {
         self.exchange.as_mut()?.keys.as_mut()
@@ -271,6 +297,7 @@ struct ExchangeBytes<'a> {
     device_key: &'a mut [u8],
     session_key: &'a mut [u8],
     own_secret: &'a mut [u8],
+    their_secret: &'a mut [u8],
     own_encapsulation: &'a mut [u8],
     signature: &'a mut [u8],
 }
@@ -285,8 +312,9 @@ fn exchange_bytes(area: &mut [u8], suite: CipherSuite, slot: usize) -> Option<Ex
     let (device_key, rest) = bytes.split_at_mut_checked(lengths.device_key)?;
     let (session_key, rest) = rest.split_at_mut_checked(lengths.session_key)?;
     let (own_secret, rest) = rest.split_at_mut_checked(lengths.shared_secret)?;
+    let (their_secret, rest) = rest.split_at_mut_checked(lengths.shared_secret)?;
     let (own_encapsulation, signature) = rest.split_at_mut_checked(lengths.encapsulation)?;
-    Some(ExchangeBytes { device_key, session_key, own_secret, own_encapsulation, signature })
+    Some(ExchangeBytes { device_key, session_key, own_secret, their_secret, own_encapsulation, signature })
 }
 
 /// The bytes of one exchange, to read.
@@ -297,6 +325,7 @@ pub(super) struct ExchangeView<'a> {
     /// Its session public key.
     pub(super) session_key: &'a [u8],
     own_secret: &'a [u8],
+    their_secret: &'a [u8],
     own_encapsulation: &'a [u8],
     signature: &'a [u8],
 }
@@ -310,8 +339,9 @@ pub(super) fn exchange_view(area: &[u8], suite: CipherSuite, slot: usize) -> Opt
     let (device_key, rest) = bytes.split_at_checked(lengths.device_key)?;
     let (session_key, rest) = rest.split_at_checked(lengths.session_key)?;
     let (own_secret, rest) = rest.split_at_checked(lengths.shared_secret)?;
+    let (their_secret, rest) = rest.split_at_checked(lengths.shared_secret)?;
     let (own_encapsulation, signature) = rest.split_at_checked(lengths.encapsulation)?;
-    Some(ExchangeView { device_key, session_key, own_secret, own_encapsulation, signature })
+    Some(ExchangeView { device_key, session_key, own_secret, their_secret, own_encapsulation, signature })
 }
 
 /// What the own answer is written for.
@@ -327,6 +357,9 @@ pub(super) enum AnswerPart {
 enum AnswerMessage<'a> {
     Host(BootstrapHostAnnouncement<'a>),
     Device(BootstrapDeviceAnnouncement<'a>),
+    ShortHost(ShortCodeHostAnnouncement<'a>),
+    ShortDevice(ShortCodeDeviceAnnouncement<'a>),
+    ShortDeviceConfirmation(ShortCodeDeviceConfirmation<'a>),
 }
 
 impl AnswerMessage<'_> {
@@ -334,6 +367,9 @@ impl AnswerMessage<'_> {
         match self {
             Self::Host(message) => message.write_to_be_signed(sink),
             Self::Device(message) => message.write_to_be_signed(suite, sink),
+            Self::ShortHost(message) => message.write_to_be_signed(sink),
+            Self::ShortDevice(message) => message.write_to_be_signed(suite, sink),
+            Self::ShortDeviceConfirmation(message) => message.write_to_be_signed(suite, sink),
         }
     }
 
@@ -341,7 +377,110 @@ impl AnswerMessage<'_> {
         match self {
             Self::Host(message) => AnyMessage::BootstrapHostAnnouncement(*message).encode(suite, sink),
             Self::Device(message) => AnyMessage::BootstrapDeviceAnnouncement(*message).encode(suite, sink),
+            Self::ShortHost(message) => AnyMessage::ShortCodeHostAnnouncement(*message).encode(suite, sink),
+            Self::ShortDevice(message) => AnyMessage::ShortCodeDeviceAnnouncement(*message).encode(suite, sink),
+            Self::ShortDeviceConfirmation(message) => {
+                AnyMessage::ShortCodeDeviceConfirmation(*message).encode(suite, sink)
+            }
         }
+    }
+}
+
+/// The own fields of an answer.
+struct OwnFields<'a> {
+    suite: CipherSuite,
+    group: Group<'a>,
+    device: &'a [u8],
+    device_key: &'a [u8],
+    session_key: &'a [u8],
+    boot_count: u32,
+    encapsulation: &'a [u8],
+    device_signature: &'a [u8],
+}
+
+impl<'a> OwnFields<'a> {
+    /// The answer of a host in `exchange` (format 8.3, 8.6).
+    fn host_answer(&self, exchange: &'a BootstrapExchange) -> AnswerMessage<'a> {
+        let Self { group, device_key, session_key, boot_count, encapsulation, device_signature, .. } = *self;
+        let (minor_version, cipher_suite, tail) = (OWN_MINOR_VERSION, self.suite, &[][..]);
+        let (addressee, addressee_session) = (exchange.device.as_bytes(), exchange.session.as_bytes());
+        match exchange.short.as_ref() {
+            None => AnswerMessage::Host(BootstrapHostAnnouncement {
+                minor_version,
+                cipher_suite,
+                group,
+                device_key,
+                session_key,
+                boot_count,
+                code_number: exchange.code_number.as_bytes(),
+                addressee,
+                addressee_session,
+                encapsulation,
+                tail,
+                device_signature,
+            }),
+            Some(short) => AnswerMessage::ShortHost(ShortCodeHostAnnouncement {
+                minor_version,
+                cipher_suite,
+                group,
+                device_key,
+                session_key,
+                boot_count,
+                addressee,
+                addressee_session,
+                encapsulation,
+                share_p: short.share_p.as_bytes(),
+                tail,
+                device_signature,
+            }),
+        }
+    }
+
+    /// The answer of a new device in `exchange` (format 8.4, 8.6): with a short code the one of its step.
+    /// `None` without the tag it carries, which a step before made.
+    fn device_answer(&self, exchange: &'a BootstrapExchange) -> Option<AnswerMessage<'a>> {
+        let Self { device, session_key, boot_count, encapsulation, device_signature, .. } = *self;
+        let (minor_version, tail) = (OWN_MINOR_VERSION, &[][..]);
+        let (addressee, addressee_session) = (exchange.device.as_bytes(), exchange.session.as_bytes());
+        let Some(short) = exchange.short.as_ref() else {
+            return Some(AnswerMessage::Device(BootstrapDeviceAnnouncement {
+                minor_version,
+                device,
+                session_key,
+                boot_count,
+                code_number: exchange.code_number.as_bytes(),
+                addressee,
+                addressee_session,
+                encapsulation,
+                tail,
+                device_signature,
+            }));
+        };
+        let tag = short.keys.as_ref()?.new_device_tag();
+        if exchange.keys.is_some() && counts_in_a_row(self.suite) {
+            return Some(AnswerMessage::ShortDeviceConfirmation(ShortCodeDeviceConfirmation {
+                minor_version,
+                addressee,
+                addressee_session,
+                confirm_b: tag,
+                tail,
+                device_signature,
+            }));
+        }
+        Some(AnswerMessage::ShortDevice(ShortCodeDeviceAnnouncement {
+            minor_version,
+            device,
+            session_key,
+            boot_count,
+            addressee,
+            addressee_session,
+            encapsulation,
+            share_v: short.share_v.as_bytes(),
+            // SESPAKE sends the tag of the new device later, after that of the host has verified.
+            confirm_v: if counts_in_a_row(self.suite) { &[] } else { tag },
+            tail,
+            device_signature,
+        }))
     }
 }
 
@@ -411,6 +550,7 @@ impl Core<'_> {
             keys: None,
             packet: OwnPacket::NotOwed,
             packet_taken: None,
+            short: None,
         });
         Ok(true)
     }
@@ -427,6 +567,7 @@ impl Core<'_> {
             bytes.device_key.zeroize();
             bytes.session_key.zeroize();
             bytes.own_secret.zeroize();
+            bytes.their_secret.zeroize();
             bytes.own_encapsulation.zeroize();
             bytes.signature.zeroize();
         }
@@ -442,7 +583,7 @@ impl Core<'_> {
 
     /// The Group of the exchanges: that of the group held, or at a new device that of the bootstrap host
     /// announcement it took (format 8.3).
-    fn exchange_group(&self) -> Result<Group<'_>, Failure> {
+    pub(super) fn exchange_group(&self) -> Result<Group<'_>, Failure> {
         if self.group.is_some() {
             held_group(self.areas.group, self.group_records.group, &self.config)
         } else {
@@ -450,22 +591,26 @@ impl Core<'_> {
         }
     }
 
-    /// Takes the encapsulation `encapsulation` of the other device of slot `slot` and derives the keys of
-    /// the exchange with `code_secret` (format 10.2): the own secret is erased then. `false`, and nothing
-    /// changed, if the encapsulation is rejected (format 4.9).
-    pub(super) fn derive_exchange_keys(
-        &mut self,
-        slot: usize,
-        encapsulation: &[u8],
-        code_secret: &[u8],
-    ) -> Result<bool, Failure> {
-        let (suite, crypto) = self.group_crypto()?;
+    /// Takes the encapsulation `encapsulation` of the other device of slot `slot`: its secret is held until
+    /// the keys are derived. `false`, and nothing changed, if it is rejected (format 4.9).
+    pub(super) fn take_encapsulation(&mut self, slot: usize, encapsulation: &[u8]) -> Result<bool, Failure> {
+        let (suite, _) = self.group_crypto()?;
         let mut secret = Zeroizing::new([0; MAX_SHARED_SECRET_LENGTH]);
         let their_secret = secret.get_mut(..suite.lengths().shared_secret).ok_or_else(|| internal(here!()))?;
         if !self.decapsulate(encapsulation, their_secret)? {
             return Ok(false);
         }
         let their_encapsulation = self.reference(label::ENCAPSULATION_REFERENCE, encapsulation)?;
+        let bytes = exchange_bytes(self.areas.exchange_bytes, suite, slot).ok_or_else(|| internal(here!()))?;
+        bytes.their_secret.copy_from_slice(their_secret);
+        self.exchange_mut(slot).ok_or_else(|| internal(here!()))?.their_encapsulation = their_encapsulation;
+        Ok(true)
+    }
+
+    /// Derives the keys of the exchange of slot `slot` from the secrets of both sides and `third_secret`, the
+    /// secret of the code or the shared key a short code gave (format 10.2): both secrets are erased then.
+    pub(super) fn derive_exchange_keys(&mut self, slot: usize, third_secret: &[u8]) -> Result<(), Failure> {
+        let (suite, crypto) = self.group_crypto()?;
         let device = self.device_reference().ok_or_else(|| internal(here!()))?;
         let session = self.session.ok_or_else(|| internal(here!()))?;
         let exchange = self.exchange(slot).ok_or_else(|| internal(here!()))?;
@@ -485,13 +630,14 @@ impl Core<'_> {
                 session: exchange.session.as_bytes(),
                 boot_count: exchange.boot_count,
             },
-            encapsulation: their_encapsulation.as_bytes(),
-            secret: their_secret,
+            encapsulation: exchange.their_encapsulation.as_bytes(),
+            secret: bytes.their_secret,
         };
+        let kind = if exchange.short.is_some() { Exchange::ShortCode } else { Exchange::Bootstrapping };
         let group = self.exchange_group()?;
         let failed = |_| Failure::new(Status::Internal, SECTION_KEYS, here!());
-        let send = exchange_keys(crypto, group, code_secret, &own, &theirs).map_err(failed)?;
-        let receive = exchange_keys(crypto, group, code_secret, &theirs, &own).map_err(failed)?;
+        let send = exchange_keys(crypto, kind, group, third_secret, &own, &theirs).map_err(failed)?;
+        let receive = exchange_keys(crypto, kind, group, third_secret, &theirs, &own).map_err(failed)?;
         let keys = PipeKeys {
             send,
             sealed: SealCounter::new(suite),
@@ -503,12 +649,11 @@ impl Core<'_> {
         };
         if let Some(bytes) = exchange_bytes(self.areas.exchange_bytes, suite, slot) {
             bytes.own_secret.zeroize();
+            bytes.their_secret.zeroize();
         }
-        let exchange = self.exchange_mut(slot).ok_or_else(|| internal(here!()))?;
-        exchange.their_encapsulation = their_encapsulation;
-        exchange.keys = Some(keys);
+        self.exchange_mut(slot).ok_or_else(|| internal(here!()))?.keys = Some(keys);
         self.step(SECTION_KEYS, here!());
-        Ok(true)
+        Ok(())
     }
 
     // ---------------------------------------------------------------------------------------
@@ -536,38 +681,18 @@ impl Core<'_> {
             AnswerPart::Content => &[],
             AnswerPart::Message => bytes.signature,
         };
-        let (minor_version, boot_count) = (OWN_MINOR_VERSION, session.boot_count);
-        let (code_number, addressee) = (exchange.code_number.as_bytes(), exchange.device.as_bytes());
-        let (addressee_session, encapsulation) = (exchange.session.as_bytes(), bytes.own_encapsulation);
-        let message = if hosts {
-            AnswerMessage::Host(BootstrapHostAnnouncement {
-                minor_version,
-                cipher_suite: suite,
-                group,
-                device_key: areas.device_public.get(..lengths.device_key).ok_or_else(|| internal(here!()))?,
-                session_key,
-                boot_count,
-                code_number,
-                addressee,
-                addressee_session,
-                encapsulation,
-                tail: &[],
-                device_signature,
-            })
-        } else {
-            AnswerMessage::Device(BootstrapDeviceAnnouncement {
-                minor_version,
-                device: device.as_bytes(),
-                session_key,
-                boot_count,
-                code_number,
-                addressee,
-                addressee_session,
-                encapsulation,
-                tail: &[],
-                device_signature,
-            })
+        let own = OwnFields {
+            suite,
+            group,
+            device: device.as_bytes(),
+            device_key: areas.device_public.get(..lengths.device_key).ok_or_else(|| internal(here!()))?,
+            session_key,
+            boot_count: session.boot_count,
+            encapsulation: bytes.own_encapsulation,
+            device_signature,
         };
+        let message = if hosts { Some(own.host_answer(exchange)) } else { own.device_answer(exchange) };
+        let message = message.ok_or_else(|| internal(here!()))?;
         match part {
             AnswerPart::Content => write_signature_content(
                 suite,
@@ -640,10 +765,14 @@ impl Core<'_> {
         let request_id = self.last_request_id;
         self.exchange_mut(slot).ok_or_else(|| internal(here!()))?.answer = OwnAnswer::Requested(request_id);
         self.step(SECTION_SIGNATURES, here!());
-        let (kind, purpose) = if self.group.is_some() {
-            (MessageKind::BootstrapHostAnnouncement, PURPOSE_HOST_ANSWER)
-        } else {
-            (MessageKind::BootstrapDeviceAnnouncement, PURPOSE_DEVICE_ANSWER)
+        let short = self.exchange(slot).filter(|exchange| exchange.short.is_some());
+        let confirms = short.is_some_and(|exchange| exchange.keys.is_some());
+        let (kind, purpose) = match (self.group.is_some(), short.is_some()) {
+            (true, false) => (MessageKind::BootstrapHostAnnouncement, PURPOSE_HOST_ANSWER),
+            (true, true) => (MessageKind::ShortCodeHostAnnouncement, PURPOSE_HOST_ANSWER),
+            (false, false) => (MessageKind::BootstrapDeviceAnnouncement, PURPOSE_DEVICE_ANSWER),
+            (false, true) if confirms => (MessageKind::ShortCodeDeviceConfirmation, PURPOSE_DEVICE_CONFIRMATION),
+            (false, true) => (MessageKind::ShortCodeDeviceAnnouncement, PURPOSE_DEVICE_ANSWER),
         };
         Ok(Some((request_id, content_length, kind, purpose)))
     }

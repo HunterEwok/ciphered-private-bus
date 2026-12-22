@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (C) 2026 HunterEwok
 
-//! Bootstrapping codes (format 8.1; `api.md` 7.2): the three forms a code can take, and the table of
-//! the codes a host keeps open.
+//! Bootstrapping codes (format 8.1, 8.6; `api.md` 7.2, 7.3): the forms a code can take, and the table of
+//! the codes a host keeps open, the short ones that a person typed included.
 //!
 //! The code secret is a secret of its own type, [`CodeSecret`], erased when dropped. A code carries no
 //! expiry time: the host keeps the time at which it closes. A code is closed at that time itself, as
@@ -15,8 +15,8 @@
 //! | `closes_at` | the time at which it closes, in milliseconds | no |
 //! | `form` | who issued it, and whether it names the new device | no |
 //! | `new_device` | the key reference it names, if it does | no |
-//! | `number` | the code number, `RefHash("CPB code number", code_secret)` | no |
-//! | `secret` | `code_secret` | yes |
+//! | `number` | the code number, `RefHash("CPB code number", code_secret)`; of a short code, that of the `pbkdf_salt` announced last, and none before | no |
+//! | `secret` | `code_secret`, or the digits of a short code and its failed attempts | yes |
 
 use core::fmt;
 
@@ -26,12 +26,13 @@ use super::log::{KeyReference, MAX_HASH_LENGTH};
 use super::names::Rule;
 use super::receive::rule_of;
 use super::session::MILLISECONDS_PER_SECOND;
+use super::short_code_records::{ShortCodeDigits, ShortCodeFailures};
 use crate::codec::{
     AnyMessage, BootstrappingCode, BootstrappingCodeFromDevice, BootstrappingCodeNamedDevice, CODE_SECRET_LENGTH,
     CipherSuite, EncodeError, Group, MessageKind, OWN_MINOR_VERSION, RefHashInput, RefHashValue, Sink, label,
 };
-use crate::crypto::SuiteCrypto;
 use crate::crypto::schedule::{ScheduleError, ref_hash};
+use crate::crypto::{SuiteCrypto, equal_in_constant_time};
 
 /// The secret of a bootstrapping code. No `Copy` and no `Clone`; its `Debug` shows only its name.
 pub struct CodeSecret([u8; CODE_SECRET_LENGTH]);
@@ -69,7 +70,7 @@ impl Drop for CodeSecret {
 
 impl ZeroizeOnDrop for CodeSecret {}
 
-/// The form of a bootstrapping code (format 8.1).
+/// The form of a bootstrapping code (format 8.1, 8.6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CodeForm {
     /// `BootstrappingCode`: issued by the host, for any new device.
@@ -78,16 +79,19 @@ pub enum CodeForm {
     ByHostNamed,
     /// `BootstrappingCodeFromDevice`: issued by the new device, which it names.
     ByDevice,
+    /// A short bootstrapping code, which a person typed on the host; it names no device.
+    Short,
 }
 
 impl CodeForm {
-    /// The kind of its message, which the signature of the new device covers (format 8.2).
+    /// The kind of its message, which the signature of the new device covers (format 8.2, 8.6).
     #[must_use]
     pub const fn message_kind(self) -> MessageKind {
         match self {
             Self::ByHost => MessageKind::BootstrappingCode,
             Self::ByHostNamed => MessageKind::BootstrappingCodeNamedDevice,
             Self::ByDevice => MessageKind::BootstrappingCodeFromDevice,
+            Self::Short => MessageKind::ShortCodeAnnouncement,
         }
     }
 }
@@ -221,6 +225,20 @@ pub fn code_number(crypto: &dyn SuiteCrypto, secret: &[u8]) -> Result<KeyReferen
     KeyReference::new(number).ok_or(crate::crypto::CryptoError::Length.into())
 }
 
+/// The secret of a code the host keeps open.
+#[derive(Debug)]
+pub enum OpenSecret {
+    /// `code_secret` (format 8.1).
+    Long(CodeSecret),
+    /// The digits a person typed, and the failed attempts with them (format 8.6).
+    Short {
+        /// The digits.
+        digits: ShortCodeDigits,
+        /// The failed attempts.
+        failures: ShortCodeFailures,
+    },
+}
+
 /// A bootstrapping code the host keeps open.
 #[derive(Debug)]
 pub struct OpenCode {
@@ -235,7 +253,7 @@ pub struct OpenCode {
     /// Its code number.
     number: KeyReference,
     /// Its secret.
-    secret: CodeSecret,
+    secret: OpenSecret,
 }
 
 impl OpenCode {
@@ -263,10 +281,33 @@ impl OpenCode {
         &self.number
     }
 
-    /// Its secret.
+    /// Its code secret; `None` for a short code.
     #[must_use]
-    pub const fn secret(&self) -> &CodeSecret {
-        &self.secret
+    pub const fn secret(&self) -> Option<&CodeSecret> {
+        match &self.secret {
+            OpenSecret::Long(secret) => Some(secret),
+            OpenSecret::Short { .. } => None,
+        }
+    }
+
+    /// The digits of a short code, and the failed attempts with it; `None` for another code.
+    #[must_use]
+    pub const fn short(&self) -> Option<(&ShortCodeDigits, ShortCodeFailures)> {
+        match &self.secret {
+            OpenSecret::Long(_) => None,
+            OpenSecret::Short { digits, failures } => Some((digits, *failures)),
+        }
+    }
+
+    /// Whether `secret` is of the same code: of the same number, or of the same digits.
+    fn is_same(&self, number: &KeyReference, secret: &OpenSecret) -> bool {
+        match (&self.secret, secret) {
+            (OpenSecret::Long(_), OpenSecret::Long(_)) => self.number == *number,
+            (OpenSecret::Short { digits, .. }, OpenSecret::Short { digits: other, .. }) => {
+                equal_in_constant_time(digits.as_bytes(), other.as_bytes())
+            }
+            _ => false,
+        }
     }
 }
 
@@ -363,10 +404,10 @@ pub struct NewCode {
     pub form: CodeForm,
     /// The new device it names, or none.
     pub new_device: KeyReference,
-    /// Its code number.
+    /// Its code number; none for a short code, whose salt is not known yet.
     pub number: KeyReference,
     /// Its secret.
-    pub secret: CodeSecret,
+    pub secret: OpenSecret,
 }
 
 /// Why a code is not opened.
@@ -375,7 +416,7 @@ pub enum CodeRefusal {
     /// The table holds as many codes as `max_bootstrapping_codes` allows, those included that closed
     /// and are not told yet.
     Full,
-    /// A code of the same number is open: one code serves one bootstrapping.
+    /// The same code is open: one code serves one bootstrapping.
     Repeated,
 }
 
@@ -396,7 +437,7 @@ impl OpenCodes {
     ///
     /// # Errors
     ///
-    /// The table is full, or a code of the same code number is open.
+    /// The table is full, or the same code is open.
     pub fn open(
         &mut self,
         table: &mut [CodeSlot],
@@ -404,7 +445,7 @@ impl OpenCodes {
         now: u64,
         valid_seconds: u32,
     ) -> Result<u32, CodeRefusal> {
-        if Self::by_number(table, code.number.as_bytes()).is_some() {
+        if table.iter().filter_map(CodeSlot::open).any(|open| open.is_same(&code.number, &code.secret)) {
             return Err(CodeRefusal::Repeated);
         }
         let code_id = self.next_code_id(table);
@@ -435,10 +476,38 @@ impl OpenCodes {
         next
     }
 
-    /// The slot of the open code of `number`, a code number.
+    /// The slot of the open code of `number`, a code number of format 8.2; no message names a short code.
     #[must_use]
     pub fn by_number(table: &[CodeSlot], number: &[u8]) -> Option<usize> {
-        table.iter().position(|slot| slot.open().is_some_and(|code| code.number.as_bytes() == number))
+        table.iter().position(|slot| {
+            slot.open().is_some_and(|code| code.form != CodeForm::Short && code.number.as_bytes() == number)
+        })
+    }
+
+    /// The slot of each open short code with its failed attempts, in the order of the table.
+    pub fn short_codes(table: &[CodeSlot]) -> impl Iterator<Item = (usize, &OpenCode, ShortCodeFailures)> {
+        table.iter().enumerate().filter_map(|(slot, entry)| {
+            let code = entry.open()?;
+            Some((slot, code, code.short()?.1))
+        })
+    }
+
+    /// Sets the failed attempts with the open short code of slot `slot`.
+    pub fn set_failures(table: &mut [CodeSlot], slot: usize, counts: ShortCodeFailures) {
+        if let Some(CodeEntry::Open(OpenCode { secret: OpenSecret::Short { failures, .. }, .. })) =
+            table.get_mut(slot).map(|slot| &mut slot.entry)
+        {
+            *failures = counts;
+        }
+    }
+
+    /// Sets the code number of the open short code of slot `slot`: that of the salt a new device announced.
+    pub fn set_short_number(table: &mut [CodeSlot], slot: usize, number: KeyReference) {
+        if let Some(CodeEntry::Open(code)) = table.get_mut(slot).map(|slot| &mut slot.entry)
+            && code.form == CodeForm::Short
+        {
+            code.number = number;
+        }
     }
 
     /// The slot of the open code the host numbered `code_id`.

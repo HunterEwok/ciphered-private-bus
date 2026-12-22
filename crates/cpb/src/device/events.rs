@@ -6,6 +6,8 @@
 
 use super::log::KeyReference;
 use super::names::StopReason;
+use super::short_code_device::WindowCloseReason;
+use super::short_code_records::ShortCodeFailures;
 use super::transfers::{EndReason, TransferId};
 use crate::codec::MAX_PAYLOAD_LENGTH;
 
@@ -13,6 +15,10 @@ use crate::codec::MAX_PAYLOAD_LENGTH;
 pub const EVENT_KIND_SESSION_STARTED: u32 = 0;
 /// `CPB_EVENT_STOPPED`, the value of `cpb_event_kind` of [`Event::Stopped`].
 pub const EVENT_KIND_STOPPED: u32 = 11;
+/// `CPB_EVENT_SHORT_CODE_ATTEMPT_FAILED`.
+pub const EVENT_KIND_SHORT_CODE_ATTEMPT_FAILED: u32 = 19;
+/// `CPB_EVENT_SHORT_CODE_WINDOW_CLOSED`.
+pub const EVENT_KIND_SHORT_CODE_WINDOW_CLOSED: u32 = 20;
 /// `CPB_EVENT_HOST_LOST`.
 pub const EVENT_KIND_HOST_LOST: u32 = 21;
 /// `CPB_EVENT_GROUP_CLOSED`.
@@ -264,6 +270,20 @@ pub enum Event {
         /// Why.
         reason: super::bootstrap_codes::CodeCloseReason,
     },
+    /// `CPB_EVENT_SHORT_CODE_ATTEMPT_FAILED`: an attempt with the short code of the new device failed (format
+    /// 8.6).
+    ShortCodeAttemptFailed {
+        /// The failed attempts, this one included.
+        counts: ShortCodeFailures,
+    },
+    /// `CPB_EVENT_SHORT_CODE_WINDOW_CLOSED`: the window for the short code of the new device closed (format
+    /// 8.6).
+    ShortCodeWindowClosed {
+        /// The failed attempts, one in progress included.
+        counts: ShortCodeFailures,
+        /// Why.
+        reason: WindowCloseReason,
+    },
     /// `CPB_EVENT_STOPPED`: the core takes no step in its group from now on (`api.md` 3.3).
     Stopped {
         /// Why.
@@ -296,6 +316,8 @@ impl Event {
             Self::Bootstrapped { .. } => EVENT_KIND_BOOTSTRAPPED,
             Self::AdmissionRequestHeld { .. } => EVENT_KIND_ADMISSION_REQUEST_HELD,
             Self::BootstrappingCodeClosed { .. } => EVENT_KIND_BOOTSTRAPPING_CODE_CLOSED,
+            Self::ShortCodeAttemptFailed { .. } => EVENT_KIND_SHORT_CODE_ATTEMPT_FAILED,
+            Self::ShortCodeWindowClosed { .. } => EVENT_KIND_SHORT_CODE_WINDOW_CLOSED,
             Self::Stopped { .. } => EVENT_KIND_STOPPED,
         }
     }

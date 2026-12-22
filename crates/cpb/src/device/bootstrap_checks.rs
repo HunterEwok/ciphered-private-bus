@@ -16,8 +16,8 @@ use super::log::{KeyReference, MAX_HASH_LENGTH};
 use super::names::Rule;
 use crate::codec::{
     BinderInput, BootstrapDeviceAnnouncement, BootstrapHostAnnouncement, BootstrapPacketContent, CipherSuite,
-    EncodeError, Exchange, Group, KeyContext, NewDeviceAnnouncement, NewDeviceContentNamed, NewDeviceContentUnnamed,
-    ProvenLine, RefHashInput, RefHashValue, Sink, label, split_signature,
+    EncodeError, Exchange, Group, KeyContext, MessageKind, NewDeviceAnnouncement, NewDeviceContentNamed,
+    NewDeviceContentUnnamed, ProvenLine, RefHashInput, RefHashValue, Sink, label, split_signature,
 };
 use crate::crypto::schedule::{PacketKeyInput, PacketKeys, ScheduleError, binder, ref_hash};
 use crate::crypto::{Signer, SuiteCrypto, equal_in_constant_time};
@@ -100,6 +100,13 @@ pub fn write_new_device_content(
     to_be_signed(sink)
 }
 
+/// The start of what a new device signs with a code of `kind` that names no group, as
+/// `NewDeviceContentUnnamed` is encoded (format 8.2).
+pub(super) const fn unnamed_content_start(kind: MessageKind) -> [u8; UNNAMED_START] {
+    let [first, second] = crate::codec::NO_SUITE.to_be_bytes();
+    [first, second, kind.value()]
+}
+
 /// Whether `signature` of a new device with `device_key` verifies over what it signs (format 8.2).
 fn new_device_signature_verifies(
     crypto: &dyn SuiteCrypto,
@@ -107,7 +114,7 @@ fn new_device_signature_verifies(
     device_key: &[u8],
     to_be_signed: &[u8],
     signature: &[u8],
-) -> Result<bool, Failure> {
+) -> bool {
     // The start of the content without the owner key, which is too long to copy.
     let mut start = [0; NAMED_START];
     let [no_suite_first, no_suite_second, kind, suite_first, suite_second] = &mut start;
@@ -121,11 +128,11 @@ fn new_device_signature_verifies(
             crypto.verify(Signer::Device, device_key, &content, signature)
         }
         CodeNames::ByDevice { .. } => {
-            let start = start.get(..UNNAMED_START).ok_or_else(|| internal(here!()))?;
-            crypto.verify(Signer::Device, device_key, &[start, to_be_signed], signature)
+            let start = unnamed_content_start(names.form().message_kind());
+            crypto.verify(Signer::Device, device_key, &[&start[..], to_be_signed], signature)
         }
     };
-    Ok(verified.is_ok())
+    verified.is_ok()
 }
 
 /// Checks a new device announcement against the open code `code` at the host (format 8.2): its code
@@ -173,7 +180,7 @@ pub fn check_new_device_signature(
 ) -> Result<(), Refused> {
     let (to_be_signed, signature) =
         split_signature(message, crypto.suite().lengths().device_signature).map_err(|_| Rule::Malformed)?;
-    let verified = new_device_signature_verifies(crypto, names, announcement.device_key, to_be_signed, signature)?;
+    let verified = new_device_signature_verifies(crypto, names, announcement.device_key, to_be_signed, signature);
     require(verified, Rule::Signature)
 }
 
@@ -328,20 +335,22 @@ impl core::fmt::Debug for KeyShare<'_> {
 }
 
 /// The keys of the direction from `sender` to `receiver` of a bootstrapping exchange over `group`
-/// with the code secret `code_secret` (format 10.2).
+/// of the kind `exchange`, with `third_secret`: the code secret, or the shared key of a short code (format
+/// 10.2).
 ///
 /// # Errors
 ///
 /// A length is not that of the suite, a defect.
 pub fn exchange_keys(
     crypto: &dyn SuiteCrypto,
+    exchange: Exchange,
     group: Group<'_>,
-    code_secret: &[u8],
+    third_secret: &[u8],
     sender: &KeyShare<'_>,
     receiver: &KeyShare<'_>,
 ) -> Result<PacketKeys, ScheduleError> {
     let context = KeyContext {
-        exchange: Exchange::Bootstrapping,
+        exchange,
         cipher_suite: crypto.suite(),
         group,
         sender: sender.side.device,
@@ -356,7 +365,7 @@ pub fn exchange_keys(
     let input = PacketKeyInput {
         secret_of_sender: sender.secret,
         secret_of_receiver: receiver.secret,
-        third_secret: Some(code_secret),
+        third_secret: Some(third_secret),
         context,
     };
     PacketKeys::derive(crypto, &input)

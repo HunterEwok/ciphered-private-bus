@@ -44,10 +44,10 @@ pub mod core_api;
 mod fields;
 pub mod host_api;
 pub mod manage_api;
-pub mod not_built;
 pub mod owner_key_api;
 pub mod peer_api;
 pub mod session_api;
+pub mod short_code_api;
 pub mod transfer_api;
 
 /// `CPB_API_VERSION_MAJOR`.
@@ -69,13 +69,8 @@ pub const BUILD_FEATURE_HOST: u32 = 1;
 /// `CPB_BUILD_FEATURE_KEY_IN_LIBRARY`.
 pub const BUILD_FEATURE_KEY_IN_LIBRARY: u32 = 4;
 
-/// Every function of the host part is written in this version of the library; until then the
-/// part is not named, though the build feature is on, since its functions return
-/// `CPB_STATUS_NOT_BUILT` (`api.md` 2.7).
-const HOST_PART_WRITTEN: bool = false;
-
 /// The parts of the interface this build has (`api.md` 2.7).
-const BUILD_FEATURES: u32 = feature_bit(cfg!(feature = "host") && HOST_PART_WRITTEN, BUILD_FEATURE_HOST)
+const BUILD_FEATURES: u32 = feature_bit(cfg!(feature = "host"), BUILD_FEATURE_HOST)
     | feature_bit(cfg!(feature = "key-in-library"), BUILD_FEATURE_KEY_IN_LIBRARY);
 
 const fn feature_bit(present: bool, bit: u32) -> u32 {
@@ -258,3 +253,5 @@ mod layout_tests;
 mod manage_tests;
 #[cfg(test)]
 mod owner_key_tests;
+#[cfg(test)]
+mod short_code_tests;

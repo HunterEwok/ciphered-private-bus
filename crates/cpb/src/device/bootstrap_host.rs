@@ -2,7 +2,8 @@
 // Copyright (C) 2026 HunterEwok
 
 //! The host's side of bootstrapping: its bootstrapping codes, its answers to new devices and its bootstrap
-//! packet (format 8.1 to 8.4, 9.9; `api.md` 7.2; C.3, rows of the host).
+//! packet (format 8.1 to 8.4, 9.9; `api.md` 7.2; C.3, rows of the host). What it does with a short code is
+//! in [`super::short_code_host`].
 //!
 //! | Step | What the host does |
 //! | --- | --- |
@@ -21,8 +22,8 @@ use super::bootstrap_checks::{
     AnsweredDevice, ExchangeSide, Refused, check_device_answer, check_new_device, check_new_device_signature,
 };
 use super::bootstrap_codes::{
-    CodeCloseReason, CodeForm, CodeNames, CodeRefusal, CodeSecret, NewCode, OpenCodes, ReadCode, code_number,
-    read_code, write_code,
+    CodeCloseReason, CodeForm, CodeNames, CodeRefusal, CodeSecret, NewCode, OpenCodes, OpenSecret, ReadCode,
+    code_number, read_code, write_code,
 };
 use super::bootstrap_exchange::{
     ExchangeSlot, OtherSide, OwnAnswer, OwnPacket, SECTION_BOOTSTRAPPING, exchange_view, internal,
@@ -57,7 +58,7 @@ const SECTION_REQUESTS: &core::ffi::CStr = c"format 8.5";
 const SECTION_COPIED: &core::ffi::CStr = c"format 7.3";
 
 /// What a repeated or later announcement of the device of an exchange is to that exchange.
-enum Repeated {
+pub(super) enum Repeated {
     /// The announcement that is answered already.
     Same,
     /// One of a later session, which replaces it.
@@ -77,7 +78,7 @@ pub(super) fn refusal(
 }
 
 /// The failure of a code that is not opened.
-const fn code_failure(refused: CodeRefusal, location: &'static core::ffi::CStr) -> Failure {
+pub(super) const fn code_failure(refused: CodeRefusal, location: &'static core::ffi::CStr) -> Failure {
     match refused {
         CodeRefusal::Full => Failure::new(Status::Capacity, SECTION_FUNCTIONS, location),
         CodeRefusal::Repeated => Failure::new(Status::InvalidArgument, SECTION_FUNCTIONS, location),
@@ -90,7 +91,7 @@ impl Core<'_> {
 
     /// Refuses a function of a host on a core that is none, or no longer hosts a group that goes on
     /// (`api.md` 7).
-    fn check_bootstraps(&self) -> Result<(), Failure> {
+    pub(super) fn check_bootstraps(&self) -> Result<(), Failure> {
         let refuse = |status, location| Failure::new(status, SECTION_FUNCTIONS, location);
         self.check_not_wiped()?;
         match self.phase {
@@ -173,8 +174,12 @@ impl Core<'_> {
         write_code(suite, &secret, &names, &mut SliceWriter::new(place)).map_err(|_| internal(here!()))?;
         let number = code_number(crypto, secret.as_bytes()).map_err(|_| internal(here!()))?;
         let new_device = new_device.and_then(KeyReference::new).unwrap_or(KeyReference::NONE);
-        let opened =
-            self.codes.open(self.code_table, NewCode { form, new_device, number, secret }, self.time, valid_seconds);
+        let opened = self.codes.open(
+            self.code_table,
+            NewCode { form, new_device, number, secret: OpenSecret::Long(secret) },
+            self.time,
+            valid_seconds,
+        );
         match opened {
             Ok(code_id) => {
                 self.step(SECTION_CODES, here!());
@@ -237,7 +242,7 @@ impl Core<'_> {
             form: CodeForm::ByDevice,
             new_device: KeyReference::new(new_device).ok_or_else(|| internal(here!()))?,
             number,
-            secret: CodeSecret::new(read.secret).ok_or_else(|| internal(here!()))?,
+            secret: OpenSecret::Long(CodeSecret::new(read.secret).ok_or_else(|| internal(here!()))?),
         };
         let code_id = self
             .codes
@@ -270,7 +275,7 @@ impl Core<'_> {
     }
 
     /// Closes the open code of slot `slot` for `reason`: its secret and its exchange are erased.
-    fn close_code(&mut self, slot: usize, reason: CodeCloseReason) {
+    pub(super) fn close_code(&mut self, slot: usize, reason: CodeCloseReason) {
         let device = self.exchange(slot).map_or(KeyReference::NONE, |exchange| exchange.device);
         if OpenCodes::close(self.code_table, slot, reason, device) {
             self.forget_unrequested_peer(slot);
@@ -329,23 +334,8 @@ impl Core<'_> {
                 .map_err(|refused| refusal(refused, SECTION_NEW_DEVICE, here!()))?
         };
         let discard = |rule, section, location| Refusal::Discard(Discard::new(rule, section, location).of(device));
-        // After an owner key update the host has nothing to show a new device before the first group state
-        // of the epoch: that of the epoch before is not signed over the Group of its answer (format
-        // 9.9). The code stays open.
-        if self.group.is_some_and(|held| held.state_epoch != held.epoch) {
-            return Err(discard(Rule::Epoch, SECTION_NEW_DEVICE, here!()));
-        }
-        // 2. What only the host knows: it holds as many admission requests as its build allows, it keeps
-        // the key as copied, or its group state names the key, whose device is no new one.
-        if !self.has_room_for_request() {
-            return Err(discard(Rule::Capacity, SECTION_REQUESTS, here!()));
-        }
-        if self.is_copied(device) {
-            return Err(discard(Rule::CopiedKey, SECTION_COPIED, here!()));
-        }
-        if self.hosted_line_of(device.as_bytes()).is_some() {
-            return Err(discard(Rule::BootstrappingCode, SECTION_NEW_DEVICE, here!()));
-        }
+        // 2. What only the host knows.
+        self.check_takes_new_device(device, SECTION_NEW_DEVICE)?;
         // 3. A bootstrapping begun with the code: the same announcement again, or one of a later session
         // of the same device.
         let session = self.reference(label::SESSION_REFERENCE, announcement.session_key)?;
@@ -378,24 +368,56 @@ impl Core<'_> {
         Ok(())
     }
 
+    /// Checks what only the host knows of the new device `device`, whose announcement `section` describes.
+    ///
+    /// # Errors
+    ///
+    /// - `CPB_CHECK_EPOCH` after an owner key update and before the first group state of the epoch: the host
+    ///   has nothing to show a new device, since the group state of the epoch before is not signed over the
+    ///   Group of its answer (format 9.9). The code stays open.
+    /// - `CPB_CHECK_CAPACITY` if it holds as many admission requests as its build allows.
+    /// - `CPB_CHECK_COPIED_KEY` if it keeps the key as copied.
+    /// - `CPB_CHECK_BOOTSTRAPPING_CODE` if its group state names the key, whose device is no new one.
+    pub(super) fn check_takes_new_device(
+        &self,
+        device: KeyReference,
+        section: &'static core::ffi::CStr,
+    ) -> Result<(), Refusal> {
+        let discard = |rule, section, location| Refusal::Discard(Discard::new(rule, section, location).of(device));
+        if self.group.is_some_and(|held| held.state_epoch != held.epoch) {
+            return Err(discard(Rule::Epoch, section, here!()));
+        }
+        if !self.has_room_for_request() {
+            return Err(discard(Rule::Capacity, SECTION_REQUESTS, here!()));
+        }
+        if self.is_copied(device) {
+            return Err(discard(Rule::CopiedKey, SECTION_COPIED, here!()));
+        }
+        if self.hosted_line_of(device.as_bytes()).is_some() {
+            return Err(discard(Rule::BootstrappingCode, section, here!()));
+        }
+        Ok(())
+    }
+
     /// The open code of slot `slot` as it was read or written; `host` is the own key reference.
     fn open_code<'c>(&'c self, slot: usize, host: &'c KeyReference) -> Result<ReadCode<'c>, Failure> {
         let code = OpenCodes::get(self.code_table, slot).ok_or_else(|| internal(here!()))?;
         let names = match (code.form(), code.new_device()) {
             (CodeForm::ByDevice, Some(new_device)) => CodeNames::ByDevice { new_device },
-            (CodeForm::ByDevice, None) => return Err(internal(here!())),
+            (CodeForm::ByDevice, None) | (CodeForm::Short, _) => return Err(internal(here!())),
             (CodeForm::ByHost | CodeForm::ByHostNamed, new_device) => CodeNames::ByHost {
                 group: held_group(self.areas.group, self.group_records.group, &self.config)?,
                 host: host.as_bytes(),
                 new_device,
             },
         };
-        Ok(ReadCode { secret: code.secret().as_bytes(), names })
+        let secret = code.secret().ok_or_else(|| internal(here!()))?;
+        Ok(ReadCode { secret: secret.as_bytes(), names })
     }
 
     /// What an announcement of `device` with `session` and `boot_count` is to the exchange of slot `slot`;
     /// `None` if there is none it belongs to and it may begin one.
-    fn repeated(
+    pub(super) fn repeated(
         &self,
         slot: usize,
         device: KeyReference,
@@ -480,12 +502,13 @@ impl Core<'_> {
             return Err(discard(Rule::Once, SECTION_DEVICE_ANSWER, here!()));
         }
         let secret = {
-            let code = OpenCodes::get(self.code_table, slot).ok_or_else(|| internal(here!()))?;
-            CodeSecret::new(code.secret().as_bytes()).ok_or_else(|| internal(here!()))?
+            let code = OpenCodes::get(self.code_table, slot).and_then(|code| code.secret());
+            code.and_then(|secret| CodeSecret::new(secret.as_bytes())).ok_or_else(|| internal(here!()))?
         };
-        if !self.derive_exchange_keys(slot, announcement.encapsulation, secret.as_bytes())? {
+        if !self.take_encapsulation(slot, announcement.encapsulation)? {
             return Err(discard(Rule::Decapsulation, c"format 4.9", here!()));
         }
+        self.derive_exchange_keys(slot, secret.as_bytes())?;
         let exchange = self.exchange_mut(slot).ok_or_else(|| internal(here!()))?;
         exchange.packet = OwnPacket::Owed;
         exchange.address = *from;

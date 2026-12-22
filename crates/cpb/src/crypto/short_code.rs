@@ -111,6 +111,12 @@ impl ShortCodeKeys {
         }
     }
 
+    /// The shared key whether or not a tag was checked, also of a side that quits.
+    #[cfg(test)]
+    pub(super) fn unchecked_shared_key(&self) -> &[u8] {
+        self.in_use(&self.shared_key)
+    }
+
     fn in_use<'k>(&self, bytes: &'k [u8; MAX_SHORT_CODE_TAG]) -> &'k [u8] {
         bytes.get(..self.length).unwrap_or(&[])
     }
@@ -127,35 +133,32 @@ impl ShortCodeKeys {
         self.in_use(&self.new_device_tag)
     }
 
-    /// The shared key: `K_shared` of SPAKE2+, `K` of SESPAKE.
-    #[must_use]
-    pub fn shared_key(&self) -> &[u8] {
-        self.in_use(&self.shared_key)
-    }
-
-    /// Checks the tag that the host sent, on the side of the new device.
+    /// Checks the tag that the host sent, on the side of the new device, and gives the shared key,
+    /// `K_shared` of SPAKE2+ or `K` of SESPAKE: nothing else gives it, so no key is derived with it before
+    /// the tag of the other side has verified (format 10.2).
     ///
     /// # Errors
     ///
     /// [`CryptoError::Verify`] if it is another tag, or if this side quits (RFC 8133, Section 4.3,
     /// Steps 23 and 24).
-    pub fn check_host_tag(&self, tag: &[u8]) -> Result<(), CryptoError> {
+    pub fn check_host_tag(&self, tag: &[u8]) -> Result<&[u8], CryptoError> {
         self.check(self.host_tag(), tag)
     }
 
-    /// Checks the tag that the new device sent, on the side of the host.
+    /// Checks the tag that the new device sent, on the side of the host, and gives the shared key as
+    /// [`Self::check_host_tag`] does.
     ///
     /// # Errors
     ///
     /// [`CryptoError::Verify`] if it is another tag, or if this side quits (RFC 8133, Section 4.3,
     /// Steps 28 and 29).
-    pub fn check_new_device_tag(&self, tag: &[u8]) -> Result<(), CryptoError> {
+    pub fn check_new_device_tag(&self, tag: &[u8]) -> Result<&[u8], CryptoError> {
         self.check(self.new_device_tag(), tag)
     }
 
-    fn check(&self, expected: &[u8], tag: &[u8]) -> Result<(), CryptoError> {
+    fn check(&self, expected: &[u8], tag: &[u8]) -> Result<&[u8], CryptoError> {
         let same = !expected.is_empty() && equal_in_constant_time(expected, tag);
-        if same && !self.quits { Ok(()) } else { Err(CryptoError::Verify) }
+        if same && !self.quits { Ok(self.in_use(&self.shared_key)) } else { Err(CryptoError::Verify) }
     }
 }
 

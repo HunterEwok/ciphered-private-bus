@@ -65,6 +65,10 @@ mod removal;
 pub mod requests;
 mod sending_chain;
 pub mod session;
+pub mod short_code_device;
+pub mod short_code_exchange;
+mod short_code_host;
+pub mod short_code_records;
 mod state;
 pub mod store;
 mod take_change;
@@ -172,6 +176,18 @@ mod unit_removal;
 mod unit_session;
 #[cfg(test)]
 mod unit_session_support;
+#[cfg(test)]
+mod unit_short_code;
+#[cfg(test)]
+mod unit_short_code_ends;
+#[cfg(test)]
+mod unit_short_code_records;
+#[cfg(test)]
+mod unit_short_code_refusals;
+#[cfg(test)]
+mod unit_short_code_repeats;
+#[cfg(test)]
+mod unit_short_code_support;
 #[cfg(test)]
 mod unit_state;
 #[cfg(test)]
@@ -340,6 +356,8 @@ struct Areas<'m> {
     exchange_bytes: &'m mut [u8],
     /// New device: the code it began with, then the display name it proposes.
     own_code: &'m mut [u8],
+    /// New device: the record of the registration of its short code (format 8.6).
+    own_short_code: &'m mut [u8],
     /// Host: the record of each admission request, at the place of its slot.
     admission_requests: &'m mut [u8],
     /// Bytes of the place of one admission request.
@@ -409,9 +427,8 @@ impl<'m> Areas<'m> {
             split_each(rest, [areas.owner_closure, areas.draft, areas.owner_scratch, areas.copy_updates])?;
         let (issued_certificate, rest) = rest.split_at_mut_checked(areas.issued_certificate)?;
         let (signed_certificate, rest) = rest.split_at_mut_checked(areas.signed_certificate)?;
-        let (hosted_marks, rest) = rest.split_at_mut_checked(areas.hosted_marks)?;
-        let (draft_marks, rest) = rest.split_at_mut_checked(areas.draft_marks)?;
-        let (signed_marks, rest) = rest.split_at_mut_checked(areas.signed_marks)?;
+        let ([hosted_marks, draft_marks, signed_marks], rest) =
+            split_each(rest, [areas.hosted_marks, areas.draft_marks, areas.signed_marks])?;
         let (session_private, rest) = rest.split_at_mut_checked(areas.session_private)?;
         let (session_public, rest) = rest.split_at_mut_checked(areas.session_public)?;
         let (session_signature, rest) = rest.split_at_mut_checked(areas.session_signature)?;
@@ -427,8 +444,8 @@ impl<'m> Areas<'m> {
         let (certificate, next_certificate) = halves(certificate)?;
         let ([windows, queued_payloads, event_payloads], rest) =
             split_each(rest, [areas.windows, areas.queued_payloads, areas.event_payloads])?;
-        let ([exchange_bytes, own_code, admission_requests], rest) =
-            split_each(rest, [areas.exchange_bytes, areas.own_code, areas.admission_requests])?;
+        let ([exchange_bytes, own_code, own_short_code, admission_requests], rest) =
+            split_each(rest, [areas.exchange_bytes, areas.own_code, areas.own_short_code, areas.admission_requests])?;
         rest.is_empty().then_some(Self {
             record_in,
             record_out,
@@ -480,6 +497,7 @@ impl<'m> Areas<'m> {
             event_payloads,
             exchange_bytes,
             own_code,
+            own_short_code,
             admission_requests,
             request_stride: areas.admission_requests.checked_div(plan.request_slots).unwrap_or(0),
         })
@@ -506,6 +524,7 @@ impl<'m> Areas<'m> {
         self.event_payloads.zeroize();
         self.exchange_bytes.zeroize();
         self.own_code.zeroize();
+        self.own_short_code.zeroize();
         self.admission_requests.zeroize();
     }
 
@@ -827,6 +846,8 @@ pub struct Core<'m> {
     codes: OpenCodes,
     /// New device: the bootstrapping it began (see [`bootstrap_device`]).
     bootstrapping: Option<bootstrap_device::Bootstrapping>,
+    /// New device: its short bootstrapping code (see [`short_code_device`]).
+    short_code: short_code_device::OwnShortCode,
     transfers: TransferState,
     areas: Areas<'m>,
     phase: Phase,
@@ -949,6 +970,7 @@ impl<'m> Core<'m> {
             request_table: requests,
             codes: OpenCodes::default(),
             bootstrapping: None,
+            short_code: short_code_device::OwnShortCode::default(),
             transfers: TransferState::default(),
             areas,
             phase: Phase::Loading,
@@ -1247,6 +1269,9 @@ impl<'m> Core<'m> {
                     // Its place is that of a slot, which no other record may have.
                     RecordKind::AdmissionRequest => self.loading_request(record_index).is_none(),
                     RecordKind::ShownGroupState => self.shown_group_state.is_some() || record_index != ONLY_INDEX,
+                    RecordKind::ShortCodeRegistration | RecordKind::ShortCodeFailures => {
+                        self.short_code_record_loaded(kind) || record_index != ONLY_INDEX
+                    }
                     _ => self.group_records.of(kind, record_index).is_none_or(|length| length.is_some()),
                 };
                 if loaded_before || length < RECORD_HEADER_LENGTH {
@@ -1364,6 +1389,9 @@ impl<'m> Core<'m> {
                     copy.get_mut(..length).ok_or_else(|| record_failure(RecordRefusal::invalid("length"), here!()))?;
                 kept.copy_from_slice(bytes);
                 self.load_copied_reference(index, kept).map_err(|refusal| record_failure(refusal, here!()))
+            }
+            RecordKind::ShortCodeRegistration | RecordKind::ShortCodeFailures => {
+                self.load_short_code_record(kind, length).map_err(|refusal| record_failure(refusal, here!()))
             }
             RecordKind::OwnerKeyUpdate | RecordKind::OldestKeptEpoch | RecordKind::HostedGroup => {
                 self.load_kept_record(kind, index, length).map_err(|refusal| record_failure(refusal, here!()))
@@ -2063,6 +2091,12 @@ impl<'m> Core<'m> {
             StoreContent::ShownGroupState { .. } | StoreContent::DeleteShownGroupState => {
                 (RecordKind::ShownGroupState, records::SHOWN_GROUP_STATE_FORM, false)
             }
+            StoreContent::ShortCodeRegistration { .. } => {
+                (RecordKind::ShortCodeRegistration, short_code_records::SHORT_CODE_REGISTRATION_FORM, true)
+            }
+            StoreContent::ShortCodeFailures { .. } => {
+                (RecordKind::ShortCodeFailures, short_code_records::SHORT_CODE_FAILURES_FORM, false)
+            }
             StoreContent::OldestKeptEpoch { .. } | StoreContent::DeleteOldestKeptEpoch => {
                 (RecordKind::OldestKeptEpoch, kept::OLDEST_KEPT_EPOCH_FORM, false)
             }
@@ -2104,6 +2138,20 @@ impl<'m> Core<'m> {
         Ok(Some((lending.slot, start, end)))
     }
 
+    /// Writes the record of the host number of the group state certificate held into the area of records
+    /// lent; returns its length.
+    fn write_certificate_number_record(&mut self) -> Result<usize, Status> {
+        let held = self.group.ok_or(Status::Internal)?;
+        let certificate = held.certificate.ok_or(Status::Internal)?;
+        let hash = held.suite.lengths().hash;
+        let number = group::CertificateNumber {
+            group_state_hash: held.group_state_hash.get(..hash).ok_or(Status::Internal)?,
+            host_number: certificate.host_number,
+            certificate_hash: certificate.hash.get(..hash).ok_or(Status::Internal)?,
+        };
+        group::encode_certificate_number(held.suite, &number, self.areas.record_out)
+    }
+
     /// Writes the record of `content` into the area of records lent, from what the core holds
     /// now, and returns the content as written and the length.
     fn write_record(&mut self, content: StoreContent) -> Result<(StoreContent, usize), Status> {
@@ -2132,18 +2180,7 @@ impl<'m> Core<'m> {
                 let length = records::encode_boot_count_and_seed(boot_count, persistent, self.areas.record_out)?;
                 Ok((StoreContent::BootCountAndSeed { boot_count, seed_number: self.random.latest_seed() }, length))
             }
-            StoreContent::CertificateNumber => {
-                let held = self.group.ok_or(Status::Internal)?;
-                let certificate = held.certificate.ok_or(Status::Internal)?;
-                let hash = held.suite.lengths().hash;
-                let number = group::CertificateNumber {
-                    group_state_hash: held.group_state_hash.get(..hash).ok_or(Status::Internal)?,
-                    host_number: certificate.host_number,
-                    certificate_hash: certificate.hash.get(..hash).ok_or(Status::Internal)?,
-                };
-                let length = group::encode_certificate_number(held.suite, &number, self.areas.record_out)?;
-                Ok((content, length))
-            }
+            StoreContent::CertificateNumber => Ok((content, self.write_certificate_number_record()?)),
             StoreContent::IssuedCertificate { .. } => {
                 let (host_number, length) = self.write_issued_record()?;
                 Ok((StoreContent::IssuedCertificate { host_number }, length))
@@ -2177,6 +2214,9 @@ impl<'m> Core<'m> {
             StoreContent::AdmissionRequest { slot } => Ok((content, self.write_request_record(slot)?)),
             StoreContent::ShownGroupState { group_state_number } => {
                 Ok((content, records::encode_shown_group_state(group_state_number, self.areas.record_out)?))
+            }
+            StoreContent::ShortCodeRegistration { .. } | StoreContent::ShortCodeFailures { .. } => {
+                self.write_short_code_record(content)
             }
             StoreContent::OldestKeptEpoch { .. }
             | StoreContent::HostedGroup { .. }
@@ -2259,6 +2299,10 @@ impl<'m> Core<'m> {
             }
             (StoreContent::AdmissionRequest { slot }, written) => self.request_record_stored(slot, written),
             (StoreContent::DeleteAdmissionRequest { slot }, written) => self.request_record_deleted(slot, written),
+            (StoreContent::ShortCodeRegistration { issued }, written) => self.registration_stored(issued, written),
+            (StoreContent::ShortCodeFailures { version }, written) => {
+                self.short_code_failures_stored(version, written);
+            }
             (StoreContent::DeviceKey, true) => {
                 if let Some(key) = &mut self.device_key {
                     key.stored = true;
@@ -2480,6 +2524,7 @@ impl<'m> Core<'m> {
         self.shown_record = bootstrap_shown::ShownRecord::None;
         self.codes = OpenCodes::default();
         self.bootstrapping = None;
+        self.short_code = short_code_device::OwnShortCode::default();
         self.closure = closure::Closure::NotTaken;
         self.missing_updates = waiting::MissingUpdates::None;
         self.copied_suite = None;

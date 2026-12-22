@@ -31,11 +31,11 @@ const SECTION_BOOTSTRAPPING: &CStr = c"api 7.2";
 
 /// Where the number of a code goes: a `uint32_t` of the caller, or nowhere.
 #[derive(Clone, Copy)]
-struct CodeIdOutput(*mut u32);
+pub(crate) struct CodeIdOutput(pub(crate) *mut u32);
 
 impl CodeIdOutput {
     /// Whether the pointer is one the call takes: null or aligned.
-    fn is_valid(self) -> bool {
+    pub(crate) fn is_valid(self) -> bool {
         self.0.is_null() || self.0.is_aligned()
     }
 
@@ -46,7 +46,7 @@ impl CodeIdOutput {
     /// The pointer is valid ([`Self::is_valid`]), and null or points to a `uint32_t` nothing else
     /// uses.
     #[allow(unsafe_code, reason = "writes a number the caller asks for")]
-    unsafe fn give(self, code_id: u32) {
+    pub(crate) unsafe fn give(self, code_id: u32) {
         if !self.0.is_null() {
             // SAFETY: not null and aligned; the caller keeps the rest.
             unsafe { self.0.write(code_id) };
@@ -62,7 +62,7 @@ impl CodeIdOutput {
 ///
 /// `output` is valid ([`Output::is_valid`]), and nothing else uses its memory during the call.
 #[allow(unsafe_code, reason = "writes a code into the buffer the caller passes")]
-unsafe fn fill_code<T>(
+pub(crate) unsafe fn fill_code<T>(
     output: Output,
     needed: Option<usize>,
     make: impl FnOnce(&mut [u8]) -> Result<T, Status>,

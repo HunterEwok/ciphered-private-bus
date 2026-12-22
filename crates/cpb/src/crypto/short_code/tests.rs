@@ -137,7 +137,7 @@ impl<'v> Run<'v> {
         for keys in [&new_device, &host] {
             assert_eq!(keys.host_tag(), self.value(self.names.host_tag));
             assert_eq!(keys.new_device_tag(), self.value(self.names.new_device_tag));
-            assert_eq!(keys.shared_key(), self.value("K_shared"));
+            assert_eq!(keys.unchecked_shared_key(), self.value("K_shared"));
         }
         new_device.check_host_tag(host.host_tag()).unwrap();
         host.check_new_device_tag(new_device.new_device_tag()).unwrap();
@@ -161,12 +161,12 @@ impl<'v> Run<'v> {
             "host" => self.host(&host_keys, &share_p, &share_v).and_then(|keys| {
                 self.check_key(&keys, case, "K_A");
                 let tag = given(self.names.new_device_tag).unwrap_or_else(|| keys.new_device_tag().to_vec());
-                keys.check_new_device_tag(&tag)
+                keys.check_new_device_tag(&tag).map(<[u8]>::to_vec)
             }),
             "new device" => self.new_device(&share_p).and_then(|(keys, _)| {
                 self.check_key(&keys, case, "K_B");
                 let tag = given(self.names.host_tag).unwrap_or_else(|| keys.host_tag().to_vec());
-                keys.check_host_tag(&tag)
+                keys.check_host_tag(&tag).map(<[u8]>::to_vec)
             }),
             other => panic!("unknown side {other}"),
         };
@@ -184,7 +184,7 @@ impl<'v> Run<'v> {
     fn check_key(&self, keys: &ShortCodeKeys, case: &Value, name: &str) {
         if case[name].is_string() {
             assert!(keys.quits, "z = 1");
-            assert_eq!(keys.shared_key(), hex_value(&case[name]), "{}", self.names.share_p);
+            assert_eq!(keys.unchecked_shared_key(), hex_value(&case[name]), "{}", self.names.share_p);
         }
     }
 }
@@ -261,11 +261,13 @@ fn a_tag_is_checked_whole() {
     const LENGTH: usize = 32;
     const HOST: u8 = 0x11;
     const NEW_DEVICE: u8 = 0x22;
+    const SHARED_KEY: u8 = 0x33;
     let mut keys = ShortCodeKeys::new(LENGTH);
     keys.host_tag.fill(HOST);
     keys.new_device_tag.fill(NEW_DEVICE);
-    keys.check_host_tag(&[HOST; LENGTH]).unwrap();
-    keys.check_new_device_tag(&[NEW_DEVICE; LENGTH]).unwrap();
+    keys.shared_key.fill(SHARED_KEY);
+    assert_eq!(keys.check_host_tag(&[HOST; LENGTH]), Ok(&[SHARED_KEY; LENGTH][..]));
+    assert_eq!(keys.check_new_device_tag(&[NEW_DEVICE; LENGTH]), Ok(&[SHARED_KEY; LENGTH][..]));
     assert_eq!(keys.check_host_tag(&[NEW_DEVICE; LENGTH]), Err(CryptoError::Verify));
     assert_eq!(keys.check_new_device_tag(&[HOST; LENGTH]), Err(CryptoError::Verify));
     for wrong in [&[HOST; LENGTH][1..], &[HOST; LENGTH + 1], &[]] {

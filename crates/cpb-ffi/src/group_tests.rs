@@ -150,7 +150,7 @@ struct Block([u8; MEMORY_ALIGNMENT]);
 pub(crate) struct Device {
     _memory: Vec<Block>,
     pub(crate) core: *mut CoreHandle,
-    address: TransportAddressFields,
+    pub(crate) address: TransportAddressFields,
     pub(crate) reference: KeyReferenceFields,
 }
 

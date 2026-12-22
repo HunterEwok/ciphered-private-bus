@@ -1,0 +1,382 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! Bootstrapping by a short code over a transport that loses and repeats messages, with several new devices
+//! and several codes at once, and with device keys held outside the library (format 8.6; RFC 9147, Section
+//! 5.8.2).
+
+#![cfg(any(
+    feature = "suite-0x0001",
+    feature = "suite-0x0002",
+    feature = "suite-0x0003",
+    feature = "suite-0x0004",
+    feature = "suite-0x0005"
+))]
+
+use super::bootstrap_codes::CodeCloseReason;
+use super::bootstrap_device::{FIRST_REPEAT_INTERVAL, LONGEST_REPEAT_INTERVAL};
+use super::bootstrap_exchange::OWN_EXCHANGE;
+use super::names::{Role, Rule};
+use super::short_code_device::WindowCloseReason;
+use super::short_code_host::ABANDONED_AFTER;
+use super::short_code_records::{MAX_SHORT_CODE_DIGITS, ShortCodeFailures, counts_in_a_row};
+use super::transmit::TransportAddress;
+use super::unit_bootstrap_support::*;
+use super::unit_group_support::{TestGroup, key_pair_from};
+use super::unit_pipes_support::{Node, Passed, collect, memories};
+use super::unit_session_support::{START, external_core, join_as_host};
+use super::unit_short_code_support::*;
+use super::unit_support::{Memory, first_suite};
+use crate::codec::{CipherSuite, MIN_PBKDF_ITERATIONS, MessageKind};
+use crate::crypto::{Signer, suite_crypto};
+
+/// A host and one new device.
+const PAIR: usize = 2;
+/// A host and two new devices.
+const THREE: usize = 3;
+/// A window of the tests in which a minute passes, in seconds.
+const LONG_WINDOW_SECONDS: u32 = 600;
+
+/// The messages of the exchange in `suite`, in order, with the side that sends each.
+fn messages_of(suite: CipherSuite) -> Vec<(usize, MessageKind)> {
+    let mut messages = vec![
+        (NEW, MessageKind::ShortCodeAnnouncement),
+        (HOST, MessageKind::ShortCodeHostAnnouncement),
+        (NEW, MessageKind::ShortCodeDeviceAnnouncement),
+        (HOST, MessageKind::ShortCodeConfirmation),
+        (NEW, MessageKind::ShortCodeDeviceConfirmation),
+        (HOST, MessageKind::Packet),
+        (NEW, MessageKind::Packet),
+    ];
+    if !counts_in_a_row(suite) {
+        messages.retain(|(_, kind)| *kind != MessageKind::ShortCodeDeviceConfirmation);
+    }
+    messages
+}
+
+/// Passes the messages of a pair until `from` sends one of `kind`, and those sent before it: that message,
+/// and those sent after it.
+fn round(nodes: &mut [Node<'_>], disk: &mut Disk, from: usize, kind: MessageKind) -> (Passed, Vec<Passed>) {
+    for _ in 0..MOST_ROUNDS {
+        let mut messages = messages_now(nodes, disk);
+        let found = messages.iter().position(|message| message.from == from && kind_of(&message.bytes) == kind);
+        if let Some(position) = found {
+            let after = messages.split_off(position.checked_add(1).unwrap());
+            let message = messages.remove(position);
+            for before in &messages {
+                assert_eq!(pass(nodes, before), Ok(()));
+            }
+            return (message, after);
+        }
+        for message in &messages {
+            assert_eq!(pass(nodes, message), Ok(()));
+        }
+    }
+    panic!("no message {kind:?} of {from}");
+}
+
+/// Checks that the pair is bootstrapped, each side with keys for its pipe to the other, after one attempt.
+fn assert_bootstrapped(nodes: &mut [Node<'_>], disk: &mut Disk, what: &str) {
+    assert_eq!(nodes[NEW].core.state().role, Role::NewDevice, "{what}");
+    assert!(nodes[HOST].core.admission_request(0).is_ok(), "{what}");
+    for (node, other) in [(HOST, NEW), (NEW, HOST)] {
+        let other = nodes[other].device();
+        let slot = nodes[node].core.peer_slot(other.as_bytes());
+        let keys = slot.and_then(|slot| nodes[node].core.peer_table[slot].peer.as_ref()?.pipe.keys.as_ref());
+        assert!(keys.is_some(), "node {node} has no pipe: {what}");
+    }
+    store_to(&mut nodes[NEW], disk);
+    let succeeded = [(ShortCodeFailures::default(), Some(WindowCloseReason::Succeeded))];
+    assert_eq!(short_code_events(&mut nodes[NEW]), succeeded, "{what}");
+    assert_eq!(nodes[NEW].core.own_repeat_time(), None, "{what}");
+}
+
+#[test]
+fn a_lost_message_is_made_up_for_within_the_attempt() {
+    for suite in short_code_suites() {
+        for (from, kind) in messages_of(suite) {
+            let mut memories = memories(&bootstrap_config(), PAIR);
+            let (mut nodes, mut disk, _, _) = typed_pair(suite, &mut memories);
+            let (_, after) = round(&mut nodes, &mut disk, from, kind);
+            for message in &after {
+                // Without the confirmation the new device has no key for the bootstrap packet yet.
+                let needs_it = kind == MessageKind::ShortCodeConfirmation;
+                assert_eq!(pass(&mut nodes, message), if needs_it { Err(Rule::PacketKey) } else { Ok(()) });
+            }
+            assert!(messages_now(&mut nodes, &mut disk).is_empty(), "{from} {kind:?}");
+            // The new device sends its last message again, at its time and not before.
+            let at = nodes[NEW].core.poll_deadline().unwrap().unwrap();
+            assert_eq!(at, START + FIRST_REPEAT_INTERVAL, "{from} {kind:?}");
+            wait_until(&mut nodes, at - 1);
+            assert!(collect(&mut nodes).is_empty(), "{from} {kind:?}");
+            wait_until(&mut nodes, at);
+            settle_pair(&mut nodes, &mut disk, at);
+            assert_bootstrapped(&mut nodes, &mut disk, &format!("{from} {kind:?} lost"));
+        }
+    }
+}
+
+/// Passes what a pair sends until it is silent; the checks of what is discarded.
+fn settle_pair(nodes: &mut [Node<'_>], disk: &mut Disk, now: u64) -> Vec<Rule> {
+    let mut discarded = Vec::new();
+    for _ in 0..MOST_ROUNDS {
+        let messages = messages_now(nodes, disk);
+        if messages.is_empty() {
+            return discarded;
+        }
+        discarded.extend(messages.iter().filter_map(|message| pass_at(nodes, message, now).err()));
+    }
+    panic!("messages without end");
+}
+
+#[test]
+fn a_message_that_comes_again_changes_nothing() {
+    for suite in short_code_suites() {
+        for (from, kind) in messages_of(suite) {
+            let mut memories = memories(&bootstrap_config(), PAIR);
+            let (mut nodes, mut disk, _, _) = typed_pair(suite, &mut memories);
+            let (message, after) = round(&mut nodes, &mut disk, from, kind);
+            assert_eq!(pass(&mut nodes, &message), Ok(()));
+            let counts = counts_of(&nodes[HOST]);
+            // At once, before anything is sent or stored, and once the answer to it is on its way.
+            let _ = pass(&mut nodes, &message);
+            for other in &after {
+                assert_eq!(pass(&mut nodes, other), Ok(()));
+            }
+            let answers = messages_now(&mut nodes, &mut disk);
+            let _ = pass(&mut nodes, &message);
+            assert!(counts_of(&nodes[HOST]).len() <= counts.len());
+            assert!(counts_of(&nodes[HOST]).iter().all(|now| counts.contains(now)), "{from} {kind:?}");
+            for answer in &answers {
+                assert_eq!(pass(&mut nodes, answer), Ok(()), "{from} {kind:?}");
+            }
+            settle_pair(&mut nodes, &mut disk, START);
+            assert_bootstrapped(&mut nodes, &mut disk, &format!("{from} {kind:?} twice"));
+        }
+    }
+}
+
+/// A host with `new_devices` new devices, each with its code issued, and the digits of these.
+fn several(suite: CipherSuite, memories: &mut [Memory]) -> (Vec<Node<'_>>, Vec<Vec<u8>>) {
+    let (mut nodes, _) = host_and_new_of(suite, memories);
+    let digits = nodes[NEW..].iter_mut().map(|node| issue_short(node, &mut Disk::default())).collect();
+    (nodes, digits)
+}
+
+/// Opens a window of `node` and gives the announcement it sends.
+fn announcement_of(nodes: &mut [Node<'_>], node: usize, now: u64) -> Passed {
+    nodes[node].core.open_short_code_window(now, LONG_WINDOW_SECONDS, PROPOSED_NAME).unwrap();
+    next_of(nodes, node)
+}
+
+/// The message `from` sends now, its records written before.
+fn next_of(nodes: &mut [Node<'_>], from: usize) -> Passed {
+    store_to(&mut nodes[from], &mut Disk::default());
+    let mut messages: Vec<Passed> = collect(nodes).into_iter().filter(|message| message.from == from).collect();
+    assert!(!messages.is_empty(), "no message of {from}");
+    messages.remove(0)
+}
+
+/// Gives `message` to node `to` at `now`; the check, if it was discarded.
+fn give(nodes: &mut [Node<'_>], message: &Passed, to: usize, now: u64) -> Result<(), Rule> {
+    let address: TransportAddress = nodes[message.from].address;
+    let length = u64::try_from(message.bytes.len()).unwrap();
+    let taken = nodes[to].core.receive(now, &address, length, 0, &message.bytes);
+    taken.map_err(|_| super::unit_pipes_support::discarded_by(&nodes[to].core))
+}
+
+#[test]
+fn a_code_is_held_for_the_device_that_tries_it_until_that_one_is_silent() {
+    for suite in short_code_suites() {
+        let mut memories = memories(&bootstrap_config(), THREE);
+        let (mut nodes, digits) = several(suite, &mut memories);
+        type_code(&mut nodes[HOST], &digits[1]);
+        // The first device announces itself and is answered; its code is not the one that was typed.
+        let first = announcement_of(&mut nodes, NEW, START);
+        assert_eq!(give(&mut nodes, &first, HOST, START), Ok(()));
+        next_of(&mut nodes, HOST);
+        let second = announcement_of(&mut nodes, OTHER, START);
+        assert_eq!(give(&mut nodes, &second, HOST, START), Err(Rule::Once));
+        assert_eq!(give(&mut nodes, &second, HOST, START + ABANDONED_AFTER - 1), Err(Rule::Once));
+        // A repeated announcement of the first holds it for as long again.
+        assert_eq!(give(&mut nodes, &first, HOST, START + ABANDONED_AFTER - 1), Ok(()));
+        next_of(&mut nodes, HOST);
+        assert_eq!(give(&mut nodes, &second, HOST, START + ABANDONED_AFTER), Err(Rule::Once));
+        let later = START + ABANDONED_AFTER - 1 + ABANDONED_AFTER;
+        assert_eq!(give(&mut nodes, &second, HOST, later), Ok(()));
+        assert_eq!(give(&mut nodes, &first, HOST, later), Err(Rule::Once));
+        let answer = next_of(&mut nodes, HOST);
+        assert_eq!(give(&mut nodes, &answer, OTHER, later), Ok(()));
+        let answer = next_of(&mut nodes, OTHER);
+        assert_eq!(give(&mut nodes, &answer, HOST, later), Ok(()));
+        let confirmation = next_of(&mut nodes, HOST);
+        assert_eq!(give(&mut nodes, &confirmation, OTHER, later), Ok(()));
+        if counts_in_a_row(suite) {
+            let answer = next_of(&mut nodes, OTHER);
+            assert_eq!(give(&mut nodes, &answer, HOST, later), Ok(()));
+        }
+        // It showed that it knows the code: no other device takes its place, however long it is silent.
+        let much_later = later + ABANDONED_AFTER + LONGEST_REPEAT_INTERVAL;
+        assert_eq!(give(&mut nodes, &first, HOST, much_later), Err(Rule::Once));
+    }
+}
+
+#[test]
+fn an_attempt_with_the_code_of_another_device_leads_to_the_next_code() {
+    for suite in short_code_suites() {
+        let mut memories = memories(&bootstrap_config(), THREE);
+        let (mut nodes, digits) = several(suite, &mut memories);
+        // The host answers with the code typed first, which is that of the other device.
+        let of_other = type_code(&mut nodes[HOST], &digits[1]);
+        let of_new = type_code(&mut nodes[HOST], &digits[0]);
+        assert!(of_other < of_new);
+        let announcement = announcement_of(&mut nodes, NEW, START);
+        assert_eq!(give(&mut nodes, &announcement, HOST, START), Ok(()));
+        let answer = next_of(&mut nodes, HOST);
+        assert_eq!(give(&mut nodes, &answer, NEW, START), Ok(()));
+        let answer = next_of(&mut nodes, NEW);
+        let mut now = START;
+        let again = if counts_in_a_row(suite) {
+            assert_eq!(give(&mut nodes, &answer, HOST, now), Ok(()));
+            let confirmation = next_of(&mut nodes, HOST);
+            assert_eq!(give(&mut nodes, &confirmation, NEW, now), Err(Rule::ShortCode));
+            // The device announces itself again after the first interval, in the same session.
+            now += FIRST_REPEAT_INTERVAL;
+            assert_eq!(give(&mut nodes, &announcement, HOST, now - 1), Err(Rule::Once));
+            wait_until(&mut nodes[NEW..=NEW], now);
+            next_of(&mut nodes, NEW)
+        } else {
+            assert_eq!(give(&mut nodes, &answer, HOST, now), Err(Rule::ShortCode));
+            // The device does not learn that the code was wrong: a person opens the window again.
+            nodes[NEW].take_events();
+            announcement_of(&mut nodes, NEW, now)
+        };
+        assert_eq!(counts_of(&nodes[HOST]), [all_in_a_row(suite, 1), ShortCodeFailures::default()]);
+        assert_eq!(give(&mut nodes, &again, HOST, now), Ok(()));
+        // One exchange with the device at a time: that with the first code ended.
+        let of_device = nodes[HOST].core.exchange_slots().filter(|slot| nodes[HOST].core.exchange(*slot).is_some());
+        assert_eq!(of_device.count(), 1);
+        let mut disk = Disk::default();
+        let mut pair: Vec<Node<'_>> = nodes.into_iter().take(PAIR).collect();
+        assert_eq!(settle_pair(&mut pair, &mut disk, now), []);
+        assert_eq!(pair[NEW].core.state().role, Role::NewDevice);
+        assert_eq!(closed_codes(&mut pair[HOST]), [(of_new, CodeCloseReason::Used)]);
+        assert_eq!(counts_of(&pair[HOST]), [all_in_a_row(suite, 1)]);
+    }
+}
+
+#[test]
+fn two_devices_with_two_codes_are_bootstrapped_side_by_side() {
+    for suite in short_code_suites() {
+        let mut memories = memories(&bootstrap_config(), THREE);
+        let (mut nodes, digits) = several(suite, &mut memories);
+        let codes = [type_code(&mut nodes[HOST], &digits[0]), type_code(&mut nodes[HOST], &digits[1])];
+        // In the order the codes were typed.
+        let announcements = [NEW, OTHER].map(|new| announcement_of(&mut nodes, new, START));
+        for announcement in announcements {
+            assert_eq!(give(&mut nodes, &announcement, HOST, START), Ok(()));
+        }
+        assert_eq!(settle_all(&mut nodes).1, []);
+        for new in [NEW, OTHER] {
+            assert_eq!(nodes[new].core.state().role, Role::NewDevice);
+        }
+        let mut closed = closed_codes(&mut nodes[HOST]);
+        closed.sort_by_key(|(code_id, _)| *code_id);
+        assert_eq!(closed, codes.map(|code_id| (code_id, CodeCloseReason::Used)));
+        assert!(nodes[HOST].core.admission_request(1).is_ok());
+    }
+}
+
+#[test]
+fn the_keys_of_a_code_are_made_once_for_a_device_and_its_salt() {
+    for suite in short_code_suites() {
+        let mut memories = memories(&bootstrap_config(), PAIR);
+        let (mut nodes, mut disk, _, _) = typed_pair(suite, &mut memories);
+        let first = next_message(&mut nodes, &mut disk);
+        assert_eq!(pass(&mut nodes, &first), Ok(()));
+        let keys = |node: &Node<'_>| {
+            let slot = node.core.exchange_slots().find(|slot| node.core.exchange(*slot).is_some()).unwrap();
+            let short = node.core.exchange(slot).unwrap().short.as_ref().unwrap();
+            (short.code_keys.as_bytes().to_vec(), short.share_p.as_bytes().to_vec())
+        };
+        let (code_keys, share) = keys(&nodes[HOST]);
+        // A new session of the same device: the share is another, what is made of the code is the same.
+        store_to(&mut nodes[NEW], &mut disk);
+        nodes[NEW].take_events();
+        open_window(&mut nodes[NEW]);
+        let second = messages_now(&mut nodes, &mut disk).into_iter().find(|message| message.from == NEW).unwrap();
+        assert_eq!(pass(&mut nodes, &second), Ok(()));
+        let (same_keys, other_share) = keys(&nodes[HOST]);
+        assert_eq!(code_keys, same_keys);
+        assert_ne!(share, other_share);
+        // Another registration has another salt, which the host makes keys for only once this one is silent.
+        nodes[NEW].take_events();
+        let digits = {
+            let mut digits = [0; MAX_SHORT_CODE_DIGITS];
+            let count = nodes[NEW].core.issue_short_code(MIN_PBKDF_ITERATIONS, &mut digits).unwrap();
+            digits[..count].to_vec()
+        };
+        assert!(!digits.is_empty());
+        store_to(&mut nodes[NEW], &mut disk);
+        open_window(&mut nodes[NEW]);
+        let third = messages_now(&mut nodes, &mut disk).into_iter().find(|message| message.from == NEW).unwrap();
+        assert_eq!(pass_at(&mut nodes, &third, START + ABANDONED_AFTER - 1), Err(Rule::Once));
+        assert_eq!(pass_at(&mut nodes, &third, START + ABANDONED_AFTER), Ok(()));
+        assert_ne!(keys(&nodes[HOST]).0, code_keys);
+    }
+}
+
+#[test]
+fn keys_held_outside_the_library_sign_the_exchange_with_a_short_code() {
+    let suite = first_suite();
+    if suite.lengths().short_code_digits.is_none() {
+        return;
+    }
+    let config = external_bootstrap_config();
+    let mut memories = memories(&config, PAIR);
+    let crypto = suite_crypto(suite).unwrap();
+    let keys = FIRST_KEY_BYTES.map(|first| key_pair_from(crypto, Signer::Device, first));
+    let mut nodes: Vec<Node<'_>> = memories
+        .iter_mut()
+        .zip(&keys)
+        .enumerate()
+        .map(|(position, (memory, (_, public)))| Node {
+            core: external_core(memory, config, public),
+            public: public.clone(),
+            address: TransportAddress::new(format!("device {position}").as_bytes()).unwrap(),
+            events: Vec::new(),
+            payloads: Vec::new(),
+        })
+        .collect();
+    let group = TestGroup::new(suite, &[nodes[HOST].public.clone()], HOST_LINE);
+    join_as_host(&mut nodes[HOST].core, &group);
+    let digits = issue_short(&mut nodes[NEW], &mut Disk::default());
+    type_code(&mut nodes[HOST], &digits);
+    open_window(&mut nodes[NEW]);
+    let mut signed = [Vec::new(), Vec::new()];
+    for _ in 0..MOST_ROUNDS {
+        for (node, (private, _)) in keys.iter().enumerate() {
+            store_all(&mut nodes[node]);
+            signed[node].extend(sign_requests(&mut nodes[node], private));
+        }
+        let messages = sent(&mut nodes);
+        deliver_all(&mut nodes, &messages);
+    }
+    let mut of_new = vec![MessageKind::ShortCodeAnnouncement, MessageKind::ShortCodeDeviceAnnouncement];
+    if counts_in_a_row(suite) {
+        of_new.push(MessageKind::ShortCodeDeviceConfirmation);
+    }
+    of_new.push(MessageKind::AddressedSessionAnnouncement);
+    assert_eq!(signed[NEW], of_new);
+    signed[HOST].retain(|kind| *kind != MessageKind::GroupStateCertificate);
+    assert_eq!(
+        signed[HOST],
+        [
+            MessageKind::SessionAnnouncement,
+            MessageKind::ShortCodeHostAnnouncement,
+            MessageKind::AddressedSessionAnnouncement,
+        ]
+    );
+    assert_eq!(nodes[HOST].core.admission_request(0).unwrap().device, nodes[NEW].device());
+    assert!(nodes[NEW].core.exchange(OWN_EXCHANGE).is_none());
+}

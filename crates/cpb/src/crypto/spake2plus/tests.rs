@@ -41,9 +41,9 @@ fn check_example<S: Spake2PlusSuite>(spake: &Spake2Plus<S>, name: &str) {
     for keys in [&verifier, &prover] {
         assert_eq!(keys.host_tag(), bytes("confirm_p"));
         assert_eq!(keys.new_device_tag(), bytes("confirm_v"));
-        assert_eq!(keys.shared_key(), bytes("K_shared"));
-        keys.check_host_tag(&bytes("confirm_p")).unwrap();
-        keys.check_new_device_tag(&bytes("confirm_v")).unwrap();
+        assert_eq!(keys.unchecked_shared_key(), bytes("K_shared"));
+        assert_eq!(keys.check_host_tag(&bytes("confirm_p")).unwrap(), bytes("K_shared"));
+        assert_eq!(keys.check_new_device_tag(&bytes("confirm_v")).unwrap(), bytes("K_shared"));
     }
 }
 

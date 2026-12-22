@@ -272,7 +272,7 @@ pub(super) fn closed_codes(node: &mut Node<'_>) -> Vec<(u32, CodeCloseReason)> {
 /// The nonvolatile memory of a device: the records its core had written, by kind and index.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Disk {
-    records: Vec<(RecordKind, u32, Vec<u8>)>,
+    pub(super) records: Vec<(RecordKind, u32, Vec<u8>)>,
 }
 
 impl Disk {

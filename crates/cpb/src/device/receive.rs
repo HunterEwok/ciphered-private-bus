@@ -384,6 +384,15 @@ impl Core<'_> {
             AnyMessage::BootstrapDeviceAnnouncement(message) if held.is_host() => {
                 self.take_bootstrap_device_announcement(from, &message, bytes)
             }
+            AnyMessage::ShortCodeAnnouncement(message) if held.is_host() => {
+                self.take_short_code_announcement(from, &message, bytes)
+            }
+            AnyMessage::ShortCodeDeviceAnnouncement(message) if held.is_host() => {
+                self.take_short_code_device_announcement(from, &message, bytes)
+            }
+            AnyMessage::ShortCodeDeviceConfirmation(message) if held.is_host() => {
+                self.take_short_code_device_confirmation(from, &message, bytes)
+            }
             _ => Err(Discard::new(Rule::None, SECTION_MESSAGES, here!()).into()),
         }
     }

@@ -4,7 +4,7 @@
 
 This model is in development and proves nothing yet.
 
-`keys.pv` will be a second, independent model of the keys and messages of the bus, written from the
+The `.pv` files will be a second, independent model of the keys and messages of the bus, written from the
 text of the specification ([goals](../../docs/spec/goals.md),
 [glossary](../../docs/spec/glossary.md), [message format](../../docs/spec/format.md)) in another
 tool, ProVerif [1]. Like the model in [`../keys/`](../keys/README.md), it is a symbolic model with
@@ -23,9 +23,7 @@ The goals about the origin and secrecy of the messages of the bus:
 - sessions a device ended before its compromise stay secret
   ([limiting damage](../../docs/spec/goals.md#8-limiting-damage));
 - bootstrapping of a new device with a bootstrapping code
-  ([group integrity](../../docs/spec/goals.md#2-group-integrity));
-- the sealed exchange of the group owner's tool with the host on admission
-  ([group life cycle](../../docs/spec/goals.md#group-life-cycle)).
+  ([group integrity](../../docs/spec/goals.md#2-group-integrity)).
 
 ## Tool
 
@@ -33,14 +31,10 @@ The goals about the origin and secrecy of the messages of the bus:
 | --- | --- | --- |
 | ProVerif | 2.05 | <https://bblanche.gitlabpages.inria.fr/proverif/> |
 
-`proverif keys.pv` reads the skeleton and reports that it has no query. That is a check that the
-file is read, not a proof.
-
-## What it does not have yet
-
-`keys.pv` declares the network and the primitives of a cipher suite (signature, key encapsulation,
-authenticated encryption, hash and key derivation, as in Section 4.9 of the message format) as ideal
-functions, and an empty process. It has no roles, no events, no queries and no check in CI.
+Each part of the model is a `.pv` file that uses the library `primitives.pvl`; `keys.pv` is the
+first skeleton, with no query, and goes once the parts are checked.
+`check_keys_proverif.sh` runs every check of every part; until the checks have run, it shows only
+that the files are read.
 
 ## References
 

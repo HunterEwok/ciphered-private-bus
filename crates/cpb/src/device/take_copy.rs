@@ -552,12 +552,13 @@ impl Core<'_> {
         let next_key = self.areas.next_owner_key.get(..suite.lengths().owner_key).ok_or_else(|| internal(here!()))?;
         let (to_be_signed, signature) =
             split_signature(proof.message, owner_signature).map_err(|_| internal(here!()))?;
-        if proof.proof.group != latest
-            || !super::epoch::is_next_owner_key(crypto, &latest, next_key)?
-            || verify_signed(crypto, Signer::Owner, next_key, &latest, to_be_signed, signature).is_err()
-        {
-            let refused = Refused { section: SECTION_PROOF, ..Refused::by(Rule::NextOwnerKey, here!()) };
-            return Err(refused.failure());
+        let refused_proof =
+            |rule, location| Err(Refused { section: SECTION_PROOF, ..Refused::by(rule, location) }.failure());
+        if proof.proof.group != latest || !super::epoch::is_next_owner_key(crypto, &latest, next_key)? {
+            return refused_proof(Rule::NextOwnerKey, here!());
+        }
+        if verify_signed(crypto, Signer::Owner, next_key, &latest, to_be_signed, signature).is_err() {
+            return refused_proof(Rule::Signature, here!());
         }
 
         let Some(held) = self.group else { return Ok(true) };

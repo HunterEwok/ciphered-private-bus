@@ -641,6 +641,9 @@ fn a_copy_is_refused_by_the_first_check_it_does_not_pass() {
     let signed_by_another = [without_proof, &group.next_owner_key_proof_signed(&another.0)].concat();
     assert_eq!(give_copy(&mut new.core, &signed_by_another, &another.1, alone.len()), Err(Status::Discarded));
     assert_eq!(refused_by(&new.core), Rule::NextOwnerKey);
+    // The key given is the one the Group names, and the signature is not its.
+    assert_eq!(give_copy(&mut new.core, &signed_by_another, keys.next(0), alone.len()), Err(Status::Discarded));
+    assert_eq!(refused_by(&new.core), Rule::Signature);
     give_copy(&mut new.core, &alone, keys.next(0), alone.len()).unwrap();
 }
 

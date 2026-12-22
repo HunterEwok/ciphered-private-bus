@@ -37,7 +37,7 @@ use crate::codec::{
 use crate::status::Status;
 
 /// The group state number the group members start from.
-pub(super) const EARLIER: u32 = 1;
+pub(super) const EARLIER: u32 = 2;
 /// The group state number the host holds.
 pub(super) const LATER: u32 = EARLIER + 1;
 /// The length of a transfer the tests open.

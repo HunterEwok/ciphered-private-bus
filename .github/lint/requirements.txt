@@ -65,7 +65,7 @@ typos==1.53.0 \
     --hash=sha256:c6726263b78ff39dd8b6ea3e6d31889064a062c40f691c8aa989bcb257f69e07 \
     --hash=sha256:d90fdb159bf42bc52b891d5a28e571815f5f42d105da4c553dbd663d4c06a2f0
     # via -r requirements.in
-wemake-python-styleguide==1.9.0 \
-    --hash=sha256:39a252ca693897dc014338d6afd4004dd73985e42399a00c719e48b07631ba57 \
-    --hash=sha256:42d474e9d248f12f28f39b64ec37173e98010626ef2a13ef7f66236550c2f82e
+wemake-python-styleguide==1.9.1 \
+    --hash=sha256:570cc75d235aef7380a0bc3c7dc9e91204626e8a6fba4f3258e839fe55c5b294 \
+    --hash=sha256:ced307f6f466bf4d4c83f023c4745ff590a571a000e642ce18102ab91fe5b1b2
     # via -r requirements.in

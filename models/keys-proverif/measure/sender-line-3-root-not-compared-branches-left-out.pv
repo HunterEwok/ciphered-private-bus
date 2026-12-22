@@ -1,12 +1,12 @@
 (* SPDX-License-Identifier: MPL-2.0 *)
 (* SPDX-FileCopyrightText: 2026 HunterEwok *)
 
-(* Measuring variant captured-8-no-trace-search. The breakage of
-   captured_host_admits_no_device_outside_group (the same file is the breakage of
-   bootstrapping_grants_no_permissions), without the search for a trace: the time to the first
-   derivation. For measuring only. *)
-
-set reconstructTrace = false.
+(* Measuring variant sender-line-3-root-not-compared-branches-left-out. Narrow form of the breakage
+   of transfer_sender_has_a_line_in_the_group_state: only the root is not compared. Left out: the
+   sending branch of the pipe, the capture of a session state and of a device, phase 1, the honest
+   pair and the signatures of other kinds. A process without some of its parallel branches has only
+   traces of the whole process, so an attack found here is an attack on the full model with the
+   same defect. *)
 
 (* Sessions and pipes: the session announcement and the addressed session announcement with the
    line of the sender (format, Sections 7.1, 7.2 and 7.5), the keys of a pipe (format, Section 10.2)
@@ -93,14 +93,12 @@ event TransferPacketAcceptedAfterSenderEnded(verification_key, bitstring, verifi
 (* property transfer_needs_permission_in_approved_group_state
    goal 7: "and a transfer only if the group state it has accepted gives the sender permission for it" *)
 
-(* The host is a device the attacker may capture. The sender of an accepted transfer has a line in
-   a group state that the group owner approved. *)
-(* property captured_host_admits_no_device_outside_group
-   goal 8: "A compromised host can send to any group member but cannot grant permissions to a device outside the group" *)
-
-(* A device that bootstrapping gave nothing but a key and a session has no line in a group state
-   the group owner approved, so nothing it sends is accepted as a transfer. *)
-(* property bootstrapping_grants_no_permissions
+(* The sender of an accepted transfer has a line in a group state that the group owner approved.
+   The host is a device the attacker may capture, so a captured host cannot admit a device outside
+   the group; and a device that bootstrapping gave nothing but a key and a session has no such line,
+   so nothing it sends is accepted as a transfer. *)
+(* property transfer_sender_has_a_line_in_the_group_state
+   goal 8: "A compromised host can send to any group member but cannot grant permissions to a device outside the group"
    goal 2: "Bootstrapping grants the device no permissions" *)
 
 (* The honest pair is never captured; every other device, the host among them, and every owner
@@ -157,7 +155,8 @@ let GroupOwner(seed: group_seed) =
       event OwnerKeyStolen(group_in_epoch(seed, epoch));
       out(network, owner_signing_key(seed, epoch)) )
   | ( ! in(network, (epoch: nat, any_group: group, kind: message_kind, content: bitstring));
-      if kind <> kind_group_state then
+      if kind = kind_owner_key_update || kind = kind_group_closure
+        || kind = kind_next_owner_key_proof then
       out(network, sign(owner_signing_key(seed, epoch),
         signature_content(group_cipher_suite, any_group, kind, content))) ).
 
@@ -268,16 +267,6 @@ let Pipe(held_group: group, state: bitstring, number: bitstring, host: line_inde
   let receiving_iv = expand_packet_iv(receiving_secret, receiving_context) in
   let receiving_pointer = expand_key_pointer(receiving_secret, receiving_context) in
   (
-    (* Sending, only with a permission to the peer or as the host. *)
-    ( if own_index = host then
-        SendTransferPackets(number, device_key, own_session, peer_key, peer_session, partner,
-          sending_key, sending_iv, sending_pointer)
-      else
-        (* format, Section 9.5 *)
-        if index_first_in_list(peer_index, own_permissions) then
-        SendTransferPackets(number, device_key, own_session, peer_key, peer_session, partner,
-          sending_key, sending_iv, sending_pointer) )
-    |
     (* Accepting, only with the peer's permission or from the host (format, Section 9.13). *)
     ( if peer_index = host then
         AcceptTransferPackets(held_group, state, number, device_key, own_index, own_session, peer_key,
@@ -288,24 +277,6 @@ let Pipe(held_group: group, state: bitstring, number: bitstring, host: line_inde
         if index_first_in_list(own_index, peer_permissions) then
         AcceptTransferPackets(held_group, state, number, device_key, own_index, own_session, peer_key,
           peer_session, peer_line, receiving_key, receiving_iv, receiving_pointer) )
-    |
-    (* The attacker captures the state of the session: the session private key where the session
-       begins, and here the secret from which, with that key, it computes the keys of the pipe. *)
-    ( if capturable then
-        event SessionStateCaptured(device_key, own_session);
-        out(network, own_secret) )
-    |
-    (* After the sender's session has ended, the receiver still holds the keys of the pipe. *)
-    ( phase 1;
-      ! in(network, (=receiving_pointer, sequence: sequence_number, sealed: bitstring));
-        (* breakage of no_packet_made_for_an_ended_session: the receiver takes the packet without
-           opening it with the key of the pipe
-           breakage code: let transfer_packet_content(=number, payload) = sealed in *)
-        let transfer_packet_content(=number, payload) = aead_open(receiving_key,
-          packet_nonce(receiving_iv, sequence), packet_header(receiving_pointer, sequence),
-          sealed) in
-        event TransferPacketAcceptedAfterSenderEnded(device_key, own_session, peer_key,
-          peer_session, payload) )
   ).
 
 (* ---------------------------------------------------------------------------------------------- *)
@@ -340,18 +311,12 @@ let Device(seed: group_seed, device_signing_key: signing_key, partner: verificat
         sign(device_signing_key, signature_content(group_cipher_suite, held_group,
           kind_session_announcement, announcement))));
       (
-        ( if capturable then
-            event SessionStateCaptured(device_key, session_reference(own_session_key));
-            out(network, session_key) )
-        |
-        ! in(network, peer_message: bitstring);
+                ! in(network, peer_message: bitstring);
           let announcement_with_line(=number, peer_line, peer_lines, peer_announcement,
             peer_signature) = peer_message in
-          (* breakage of captured_host_admits_no_device_outside_group: the peer's line is not
+          (* breakage of transfer_sender_has_a_line_in_the_group_state: the peer's line is not
              checked against the root of the group state *)
-          (* breakage of bootstrapping_grants_no_permissions: the peer's line is not checked
-             against the root of the group state *)
-          if true then
+          if line_among_first_two(peer_line, peer_lines) then
           let group_state_line(peer_index, peer_key, peer_permissions, peer_name_hash) =
             peer_line in
           (* format, Section 7.5 *)
@@ -386,20 +351,5 @@ process
     ( ! new device_signing_key: signing_key;
         event DeviceKeyMade(verification_key_of(device_signing_key));
         out(network, verification_key_of(device_signing_key));
-        ( Device(seed, device_signing_key, verification_key_of(no_partner_signing_key), true)
-        | OtherDeviceSignatures(device_signing_key)
-        | ( event DeviceCaptured(verification_key_of(device_signing_key));
-            out(network, device_signing_key) ) ) )
-    |
-    ( new first_signing_key: signing_key;
-      new second_signing_key: signing_key;
-      event DeviceKeyMade(verification_key_of(first_signing_key));
-      event DeviceKeyMade(verification_key_of(second_signing_key));
-      out(network, (verification_key_of(first_signing_key),
-        verification_key_of(second_signing_key)));
-      ( Device(seed, first_signing_key, verification_key_of(second_signing_key), false)
-      | Device(seed, second_signing_key, verification_key_of(first_signing_key), false)
-      | OtherDeviceSignatures(first_signing_key)
-      | OtherDeviceSignatures(second_signing_key)
-      | ( phase 1; out(network, (first_signing_key, second_signing_key))) ) )
+        Device(seed, device_signing_key, verification_key_of(no_partner_signing_key), false) )
   )

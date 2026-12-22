@@ -1,9 +1,10 @@
 (* SPDX-License-Identifier: MPL-2.0 *)
 (* SPDX-FileCopyrightText: 2026 HunterEwok *)
 
-(* Measuring variant short-code-sespake-3-derivation-not-unified. The same breakage, unchanged.
-   Only the search for a trace changes; the model and the statement are those of the breakage, and
-   a trace that ProVerif prints is a trace of the full model. *)
+(* Measuring variant short-code-sespake-derivation-not-unified. The breakage of
+   admission_by_short_code_needs_the_device_code. Only the search for a trace changes; the model
+   and the statement are those of the breakage, and a trace that ProVerif prints is a trace of the
+   full model. *)
 
 set unifyDerivation = false.
 

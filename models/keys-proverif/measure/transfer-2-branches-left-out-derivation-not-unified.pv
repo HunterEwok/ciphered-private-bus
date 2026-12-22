@@ -1,13 +1,15 @@
 (* SPDX-License-Identifier: MPL-2.0 *)
 (* SPDX-FileCopyrightText: 2026 HunterEwok *)
 
-(* Measuring variant captured-5-root-not-compared-branches-left-out. Narrow form of the breakage of
-   captured_host_admits_no_device_outside_group (the same file is the breakage of
-   bootstrapping_grants_no_permissions): only the root is not compared. Left out: the sending
-   branch of the pipe, the capture of a session state and of a device, phase 1, the honest pair and
-   the signatures of other kinds. A process without some of its parallel branches has only traces
-   of the whole process, so an attack found here is an attack on the full model with the same
-   defect. *)
+(* Measuring variant transfer-2-branches-left-out-derivation-not-unified. The breakage of
+   transfer_needs_permission_in_approved_group_state. Left out: the sending branch of the pipe, the
+   capture of a session state and of a device, phase 1, the honest pair and the signatures of other
+   kinds. A process without some of its parallel branches has only traces of the whole process, so
+   an attack found here is an attack on the full model with the same defect. Only the search for a
+   trace changes; the model and the statement are those of the breakage, and a trace that ProVerif
+   prints is a trace of the full model. *)
+
+set unifyDerivation = false.
 
 (* Sessions and pipes: the session announcement and the addressed session announcement with the
    line of the sender (format, Sections 7.1, 7.2 and 7.5), the keys of a pipe (format, Section 10.2)
@@ -94,14 +96,12 @@ event TransferPacketAcceptedAfterSenderEnded(verification_key, bitstring, verifi
 (* property transfer_needs_permission_in_approved_group_state
    goal 7: "and a transfer only if the group state it has accepted gives the sender permission for it" *)
 
-(* The host is a device the attacker may capture. The sender of an accepted transfer has a line in
-   a group state that the group owner approved. *)
-(* property captured_host_admits_no_device_outside_group
-   goal 8: "A compromised host can send to any group member but cannot grant permissions to a device outside the group" *)
-
-(* A device that bootstrapping gave nothing but a key and a session has no line in a group state
-   the group owner approved, so nothing it sends is accepted as a transfer. *)
-(* property bootstrapping_grants_no_permissions
+(* The sender of an accepted transfer has a line in a group state that the group owner approved.
+   The host is a device the attacker may capture, so a captured host cannot admit a device outside
+   the group; and a device that bootstrapping gave nothing but a key and a session has no such line,
+   so nothing it sends is accepted as a transfer. *)
+(* property transfer_sender_has_a_line_in_the_group_state
+   goal 8: "A compromised host can send to any group member but cannot grant permissions to a device outside the group"
    goal 2: "Bootstrapping grants the device no permissions" *)
 
 (* The honest pair is never captured; every other device, the host among them, and every owner
@@ -158,7 +158,8 @@ let GroupOwner(seed: group_seed) =
       event OwnerKeyStolen(group_in_epoch(seed, epoch));
       out(network, owner_signing_key(seed, epoch)) )
   | ( ! in(network, (epoch: nat, any_group: group, kind: message_kind, content: bitstring));
-      if kind <> kind_group_state then
+      if kind = kind_owner_key_update || kind = kind_group_closure
+        || kind = kind_next_owner_key_proof then
       out(network, sign(owner_signing_key(seed, epoch),
         signature_content(group_cipher_suite, any_group, kind, content))) ).
 
@@ -276,7 +277,7 @@ let Pipe(held_group: group, state: bitstring, number: bitstring, host: line_inde
       else
         (* breakage of transfer_needs_permission_in_approved_group_state: the receiver does not
            check that the sender's line lists it *)
-        if index_first_in_list(own_index, peer_permissions) then
+        if true then
         AcceptTransferPackets(held_group, state, number, device_key, own_index, own_session, peer_key,
           peer_session, peer_line, receiving_key, receiving_iv, receiving_pointer) )
   ).
@@ -316,11 +317,9 @@ let Device(seed: group_seed, device_signing_key: signing_key, partner: verificat
                 ! in(network, peer_message: bitstring);
           let announcement_with_line(=number, peer_line, peer_lines, peer_announcement,
             peer_signature) = peer_message in
-          (* breakage of captured_host_admits_no_device_outside_group: the peer's line is not
+          (* breakage of transfer_sender_has_a_line_in_the_group_state: the peer's line is not
              checked against the root of the group state *)
-          (* breakage of bootstrapping_grants_no_permissions: the peer's line is not checked
-             against the root of the group state *)
-          if line_among_first_two(peer_line, peer_lines) then
+          if lines_root(peer_lines) = root && line_among_first_two(peer_line, peer_lines) then
           let group_state_line(peer_index, peer_key, peer_permissions, peer_name_hash) =
             peer_line in
           (* format, Section 7.5 *)
@@ -341,10 +340,15 @@ free no_partner_signing_key: signing_key [private].
 
 query receiver: verification_key, receiver_index: line_index, receiver_session: bitstring,
     sender: verification_key, sender_session: bitstring, payload: bitstring, held_group: group,
-    state: bitstring, sender_line: bitstring, lines: line_list;
+    number: bitstring, host: line_index, root: bitstring, sender_index: line_index,
+    sender_permissions: index_list, sender_name_hash: bitstring, lines: line_list;
   event(TransferPacketAccepted(receiver, receiver_index, receiver_session, sender, sender_session,
-      payload, held_group, state, sender_line)) ==>
-    (event(OwnerApprovedGroupState(held_group, state, lines)) && line_in_list(sender_line, lines))
+      payload, held_group, group_state_content(number, host, root),
+      group_state_line(sender_index, sender, sender_permissions, sender_name_hash))) ==>
+    (event(OwnerApprovedGroupState(held_group, group_state_content(number, host, root), lines))
+      && line_in_list(group_state_line(sender_index, sender, sender_permissions,
+        sender_name_hash), lines)
+      && (sender_index = host || index_in_list(receiver_index, sender_permissions)))
     || event(OwnerKeyStolen(held_group)).
 
 process

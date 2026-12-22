@@ -1203,7 +1203,8 @@ typedef enum cpb_record_kind {
      * Host, and a device that took a group copy to continue the group: what the group owner
      * approved and the device has not yet taken, a group state, or an owner key update with its
      * next owner key proof; and the number of the group state approved last in the epoch, an
-     * alternate one included, which is given to no other. Written before the group copy (format
+     * alternate one included, or the number next above the group state that the host took from a
+     * group copy (format 6.1), which is given to no other. Written before the group copy (format
      * 11.3, 11.4).
      */
     CPB_RECORD_APPROVED_CHANGE = 32,
@@ -3171,9 +3172,10 @@ cpb_status cpb_core_draft_set_group_name(
  * sends nothing of the group state before that. An alternate group state it does not take: the
  * group copy with index 1 holds it. CPB_STATUS_WRONG_STATE without a draft that names a host and
  * holds a session lifetime and the display name of the group, for an alternate group state that
- * names the current host, for one while one is approved under the same number, and on a device that
- * took a group copy to continue the group, until the owner key is updated. On a host that took an
- * owner key update from the network it gives CPB_STATUS_WRONG_STATE until the host takes a group
+ * names the current host, for one whose number is taken, by an alternate group state approved
+ * before or because the host took its group state from a group copy (format 6.1), and on a device
+ * that took a group copy to continue the group, until the owner key is updated. On a host that took
+ * an owner key update from the network it gives CPB_STATUS_WRONG_STATE until the host takes a group
  * copy that brings the next owner key proof of its Group (format 11.5). Not thread-safe: call it
  * for one object from one thread at a time.
  *

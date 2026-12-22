@@ -13,11 +13,14 @@
   and then the group state certificate of it, with the suspensions and key revocations in force, only
   from a message of the host made for its own session, and before that it exchanges no packet with
   another member; it never takes another group state certificate under a number it has already taken one
-  under, nor one that revokes the key of its own host, which is malformed; the host keeps its
+  under, nor one that revokes the key of its own host or suspends its own host, which is malformed; the
+  first group state certificate the host signs for a group state suspends no member; the host keeps its
   suspensions in persistent memory;
 - the owner key update, which opens the next epoch and which only the next owner key, whose hash the
-  epoch holds, approves, as it alone closes the group (pre-rotation); the move of a device to it, epoch
-  by epoch through the record of each, by the device's own comparison of the epochs, in one step; a
+  epoch holds, approves, as it alone closes the group (pre-rotation); every two adjacent epochs are so
+  linked, a fact the reachable runs are asked with and the proof does without (check 2); the move
+  of a device to it, epoch by epoch through the record of each, by the device's own comparison of
+  the epochs, in one step; a
   member may also pass into the next epoch by the record of its epoch alone, with the group state it
   holds, and then takes nothing of the epoch it left and, until it holds a group state of its new epoch,
   takes no group state certificate, opens no transfer and accepts no setup packet; the records are taken
@@ -56,7 +59,9 @@
   own, the evidence about the devices that member may exchange packets with, and a group state
   certificate brings none; a device keeps such evidence, and refuses a device for good, only by evidence
   it has checked itself and only of a key whose line it holds (its own, the host's, those of the devices
-  whose sessions it holds); a device whose key the group state certificate revokes is refused, as under
+  whose sessions it holds); a group member keeps only the key reference, the host keeps the evidence
+  itself, and a host that knows a copied key only by the reference it kept as a member revokes that key
+  and sends no evidence of it until it takes the evidence again; a device whose key the group state certificate revokes is refused, as under
   a suspension, also before its evidence arrives, until a later group state certificate no longer
   revokes that key (the key revocation is `l_copied` in the model, and a device so held back `marked`);
   a device that takes an announcement of another device under a lower boot count than the one it holds
@@ -65,7 +70,9 @@
   evidence itself;
 - bootstrapping of a new device by the host of the group state it holds;
 - transfers opened by a setup packet, with a declared length and an end-of-transfer flag, the
-  receiver's limit and the receiver's thresholds of transfers and packets;
+  receiver's own limit on packet numbers and the receiver's thresholds of transfers and packets: an
+  explicit forgetting drops every transfer up to its threshold, while a receiver that frees the record
+  of a finished transfer to make room for a new one raises its threshold and keeps its open transfers;
 - an adversary that owns the network and may compromise any device at any time, and may steal any
   owner key; the owner key of an epoch is the next owner key of the epoch before, so a stolen past
   owner key gives the record and the closure of that earlier epoch to the devices still in it (the
@@ -92,7 +99,11 @@ run: the longest checks then start first. Neither changes any answer.
    line of the proof counts the obligations of the initial state once and those of every step.
 2. **The expected situations are reachable.** `bus_traces.pyv.part` holds the runs the solver must
    build from the initial state. A long run may also state what holds part of the way; the solver
-   must then build a run that passes through such states, which shortens its search.
+   must then build a run that passes through such states, which shortens its search. The runs are
+   asked with the axioms of `bus_traces_axioms.pyv.part` as well: facts of the bus the proof does
+   without, such as that every two adjacent epochs are linked. Such a fact only narrows the worlds a
+   run is looked for in, so a run is found in a world where it holds, as it does on the bus; the proof
+   and every other check are asked without it and so hold also where it does not.
 3. **The forbidden situations are not.** `bus_impossible.pyv.part` holds runs the solver must show
    impossible, and one of them is also claimed to exist, to see the search report it as absent.
 4. **Every step can be taken.** A step of a reachable run found in check 2 is taken in a reachable
@@ -106,14 +117,14 @@ run: the longest checks then start first. Neither changes any answer.
    on the variant and be absent on the model. Every `safety` line of `bus.pyv` must be named by at
    least one removal; the check fails otherwise. Some of the removals lift an assumption on the
    environment instead of a rule of the bus: they show which property rests on it.
-   Nineteen properties have the form "this flag is never raised" (nothing sent or accepted against a
+   Twenty properties have the form "this flag is never raised" (nothing sent or accepted against a
    suspension, nothing taken, sent or accepted against a key revocation, nothing sent but to the host,
    and nothing but packets of the host accepted, before the group state certificate, this session,
    this group state, at most once, only the session of a sender that the receiver holds, no older
    session of a sender, no older session of a receiver, no group state certificate taken, no transfer
    opened and no setup packet accepted while the group state held is not of the device's epoch, no
    group state of an epoch the device has left, no group state certificate that revokes the key of
-   its own host, nothing accepted from and
+   its own host or suspends its own host, nothing accepted from and
    nothing sent to a device whose key is known to be copied, no packet at or below a threshold of its
    receiver, no certificate packet beyond the owner key update records the host keeps, no update unavailable
    packet but from the host of the group state, no evidence taken of a key whose line the device does
@@ -173,11 +184,12 @@ passed by one solver would have to be wrongly passed by the other too. The two p
 apart: `cvc4` is on `PATH` only for the commands that ask CVC4, because mypyvy asks a `cvc4` it
 finds there by itself where Z3 ends with "unknown". A question on which Z3 ends so has no answer
 from Z3 and is put to Z3 again with a new seed. A run of checks 2 to 6 is
-asked of Z3 and, if Z3 has not answered in twenty seconds, of CVC4 beside it (`bus_race.py`). The
+asked of Z3 under its seeds in the way described below for a question about a proof, and, if Z3 has
+not answered in twenty seconds, of CVC4 beside it (`bus_race.py`). The
 first answer is taken, a run found or a run shown to be absent; neither solver is stopped for the
 time it takes, and the check names at its end every run answered by CVC4. Without `CVC4` every run
-is asked of Z3. A solver that gives no answer on a run is reported as such, not as a run that does
-not exist.
+is asked of Z3 alone, under its seeds. A solver that gives no answer on a run is reported as such,
+not as a run that does not exist.
 
 A run is asked on the cone of influence of the run (`bus_slice.py`): the copy of the model given to
 the solver leaves out the memory cells that nothing in the run reads, that is no condition of a step,
@@ -219,7 +231,7 @@ property (`--check-invariant`) or one step (`--check-transition`) at a time wher
   model has them only as facts that last), the count of failed attempts of a short code, and which
   evidence a host has sent.
 - That the evidence about a device reaches a member is not guaranteed. The model has a run in which
-  it arrives, and the host sends it only if it holds the evidence and the member may exchange packets
+  it arrives, and the host sends it only if it keeps the evidence and the member may exchange packets
   with that device; the network, which the adversary owns, may drop it, a host that is captured or
   stopped need not send it, and a member keeps none of a device whose line it does not hold. Until it
   arrives the member refuses that device as under a suspension, for as long as the group state

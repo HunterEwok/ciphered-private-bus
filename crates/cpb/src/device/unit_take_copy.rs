@@ -438,7 +438,12 @@ fn a_later_copy_replaces_the_one_before_and_an_update_from_the_network_ends_it()
     storages[HOST].store_all(&mut nodes[HOST]);
     settle_stored(&mut nodes, &mut storages);
     assert_eq!(nodes[FIRST].core.state().epoch, THIRD_EPOCH);
-    for kind in [RecordKind::FullGroupState, RecordKind::NextOwnerKeyProof, RecordKind::OwnerKeyUpdate] {
+    for kind in [
+        RecordKind::FullGroupState,
+        RecordKind::NextOwnerKeyProof,
+        RecordKind::OwnerKeyUpdate,
+        RecordKind::OldestKeptEpoch,
+    ] {
         assert!(!storages[FIRST].has(kind), "{kind:?}");
     }
     assert_eq!(nodes[FIRST].core.draft_begin(), Err(Status::NotHost));

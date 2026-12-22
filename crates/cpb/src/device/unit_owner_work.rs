@@ -39,6 +39,8 @@ const CALL_TIME: u64 = START + 7;
 const RETRY: u64 = CALL_TIME + 1;
 /// Bytes of `CPB_RECORD_REMOVED`: its header and a number.
 const REMOVED_LENGTH: usize = 8;
+/// A boot count with others after it.
+const FIRST_COUNT: u32 = 1;
 /// The longest transfer a test opens.
 const TRANSFER_LENGTH: u32 = 1 << 10;
 /// The application protocol of a transfer.
@@ -449,4 +451,62 @@ fn a_device_with_its_last_boot_count_stops_as_it_takes_what_the_group_owner_appr
     assert_eq!((state.role, state.stop_reason), (Role::HostWithoutGroupState, StopReason::None));
     assert!(member.events.iter().any(|event| matches!(event, Event::TransferEnded { .. })));
     assert!(poll_message(&mut member.core).is_none());
+}
+
+#[test]
+fn a_change_waits_until_the_tables_have_room_for_what_it_brings() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let cases = [
+        // An event more than one stands for the end of the last session.
+        (false, FIRST_COUNT, 1),
+        (true, FIRST_COUNT, 1),
+        (false, u32::MAX, 1),
+        (true, u32::MAX, 2),
+    ];
+    for (new, boot_count, events) in cases {
+        let mut memory = Memory::new(&config, 0);
+        let mut memories = memories(&config, DEVICES);
+        let (mut nodes, mut storages, _) = started_devices(&mut memories, config);
+        let (mut created, mut created_storage) = new_device(&mut memory, config, NEW_DEVICE);
+        create(&mut created, &keys);
+        created_storage.store_all(&mut created);
+        draft_first(&mut created.core);
+        let (node, storage) =
+            if new { (&mut created, &mut created_storage) } else { (&mut nodes[HOST], &mut storages[HOST]) };
+        if !new {
+            node.core.draft_begin().unwrap();
+        }
+        node.core.approve_draft(START).unwrap();
+        keys.answer(&mut node.core);
+        node.take_events();
+        node.core.boot_count = boot_count;
+        fill_events(&mut node.core);
+        let before = node.core.state().group_state_number;
+        while storage.store_next(&mut node.core).is_some() {}
+        for _ in 0..events {
+            assert!(poll_record(&mut node.core).is_none(), "{new} {boot_count}");
+            assert_eq!(node.core.state().group_state_number, before, "{new} {boot_count}");
+            node.core.poll_event().unwrap().unwrap();
+        }
+        node.core.handle_timeout(START).unwrap();
+        assert_ne!(node.core.state().group_state_number, before, "{new} {boot_count}");
+    }
+    // The session of a new host needs room for its record as well.
+    let mut memory = Memory::new(&config, 0);
+    let (mut node, mut storage) = new_device(&mut memory, config, NEW_DEVICE);
+    create(&mut node, &keys);
+    storage.store_all(&mut node);
+    draft_first(&mut node.core);
+    node.core.approve_draft(START).unwrap();
+    keys.answer(&mut node.core);
+    fill_events(&mut node.core);
+    while storage.store_next(&mut node.core).is_some() {}
+    fill_records(&mut node.core);
+    node.core.poll_event().unwrap().unwrap();
+    node.core.handle_timeout(START).unwrap();
+    assert_eq!(node.core.state().role, Role::HostWithoutGroupState);
+    node.core.store.unqueue(node.core.store_table, |_| true);
+    node.core.handle_timeout(START).unwrap();
+    assert_eq!(node.core.state().role, Role::Host);
 }

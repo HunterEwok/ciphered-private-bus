@@ -905,8 +905,7 @@ tests = ["tests/conformance/tests/message_checks.rs::a_changed_message_is_discar
 id = "R-069"
 section = "6.6"
 phrase = "That device gives the finished message to the application, does not keep it and does not take it by making it: the group closes when that message is delivered to the host or to any group member."
-tests = []
-awaits = "a test that the host making the group closure stays the host until the closure is delivered to it"
+tests = ["tests/conformance/tests/owner_key_and_closure.rs::the_host_that_makes_the_group_closure_stays_the_host"]
 
 [[receiver_check]]
 id = "R-070"
@@ -944,8 +943,7 @@ tests = ["tests/conformance/tests/commands.rs::new_device_creates_a_group", "tes
 id = "R-075"
 section = "11.4"
 phrase = "If the same update comes from the network before the copy is saved, the device discards it and takes the update in this order."
-tests = []
-awaits = "a test that gives the host its own owner key update while the group copy is not saved"
+tests = ["tests/conformance/tests/owner_key_and_closure.rs::an_update_being_made_is_not_taken_from_the_network"]
 
 [[receiver_check]]
 id = "R-076"
@@ -1699,13 +1697,13 @@ tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_sta
 id = "T-128"
 state = "Host without a group state certificate, Host"
 input = "`cpb_core_update_owner_key`"
-tests = ["tests/conformance/tests/closure_and_epochs.rs::owner_key_update_moves_devices_to_the_next_epoch"]
+tests = ["tests/conformance/tests/closure_and_epochs.rs::owner_key_update_moves_devices_to_the_next_epoch", "tests/conformance/tests/owner_key_and_closure.rs::an_owner_key_update_asks_two_keys_and_begins_an_epoch"]
 
 [[transition]]
 id = "T-129"
 state = "Host without a group state, Host without a group state certificate, Host"
 input = "`cpb_core_sign_group_closure`"
-tests = ["tests/conformance/tests/life_cycle.rs::the_whole_life_of_a_group"]
+tests = ["tests/conformance/tests/life_cycle.rs::the_whole_life_of_a_group", "tests/conformance/tests/owner_key_and_closure.rs::the_host_that_makes_the_group_closure_stays_the_host"]
 
 [[transition]]
 id = "T-130"

@@ -215,7 +215,7 @@ use self::store::{StoreContent, StoreQueue, StoreSlot};
 use self::transfers::{QueueSlot, TransferSlot, TransferState};
 use self::transmit::Lending;
 use crate::codec::{CipherSuite, Label, MessageKind, RefHashInput, RefHashValue, label};
-use crate::crypto::{CryptoError, Signer, SuiteCrypto, suite_crypto};
+use crate::crypto::{CryptoError, MAX_KEY_CANDIDATES, Signer, SuiteCrypto, suite_crypto};
 use crate::status::Status;
 
 /// The tables of a core, in the memory the application gives (`api.md` 2.2).
@@ -744,12 +744,6 @@ struct Loading {
     received: usize,
     header_checked: bool,
 }
-
-/// The most candidates the core draws for one key pair. A candidate is refused only when it is no
-/// private key of its algorithm, which for the curves of the suites happens for fewer than one in
-/// 2^31 candidates (FIPS 186-5, Appendix A.2.2): this bound is never reached by a working
-/// generator.
-const KEY_CANDIDATE_TRIES: usize = 16;
 
 /// A record to write, or a part of it (`cpb_store`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -1707,7 +1701,7 @@ impl<'m> Core<'m> {
         let private = self.areas.device_private.get_mut(..lengths.private_key).ok_or_else(|| internal(here!()))?;
         let public = self.areas.device_public.get_mut(..suite.lengths().device_key).ok_or_else(|| internal(here!()))?;
         let mut made = Err(internal(here!()));
-        for _ in 0..KEY_CANDIDATE_TRIES {
+        for _ in 0..MAX_KEY_CANDIDATES {
             // Every way out without a key erases what was made of it.
             if self.random.fill(candidate).is_err() {
                 made = Err(Failure::new(Status::NumberExhausted, SECTION_RANDOMNESS, here!()));

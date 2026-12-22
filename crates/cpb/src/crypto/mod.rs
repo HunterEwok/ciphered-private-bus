@@ -179,6 +179,13 @@ impl PrivateLengths {
 /// in a list of fixed length since the core does not allocate.
 pub const MAX_SIGNED_PARTS: usize = 8;
 
+/// The most candidates drawn for one signature key pair ([`SuiteCrypto::signature_key_pair`]): with a
+/// working generator none of them is a key with a probability below 2^-106 in every suite. On
+/// P-256 and SM2 fewer than one candidate in 2^31 is refused (FIPS 186-5, Appendix A.2.2), but the
+/// order of the 256-bit curve of suite 0x0005 is about 2^254 (RFC 7836, Appendix A.2), so that only
+/// one 32-byte candidate in four is a key there.
+pub(crate) const MAX_KEY_CANDIDATES: usize = 256;
+
 /// Copies `bytes` into `out` of the same length, and refuses any other length.
 fn write_exact(out: &mut [u8], bytes: &[u8]) -> Result<(), CryptoError> {
     if out.len() != bytes.len() {

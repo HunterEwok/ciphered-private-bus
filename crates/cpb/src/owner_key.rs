@@ -16,7 +16,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::codec::CipherSuite;
 use crate::crypto::drbg::HmacDrbg;
-use crate::crypto::{CryptoError, Signer, suite_crypto};
+use crate::crypto::{CryptoError, MAX_KEY_CANDIDATES, Signer, suite_crypto};
 use crate::device::random::MIN_ENTROPY_LENGTH;
 use crate::status::Status;
 
@@ -35,11 +35,6 @@ const HEADER_LENGTH: usize = FORM_LENGTH + SUITE_LENGTH;
 /// The most bytes drawn at once: the candidate of a key pair or the random input of a signature of
 /// the group owner, in every suite (a test checks each).
 const MAX_DRAWN_BYTES: usize = 128;
-
-/// The most candidates drawn for one key pair. A candidate is refused only when it is no private
-/// key of its algorithm, which for the curves of the suites happens for fewer than one in 2^31
-/// candidates (FIPS 186-5, Appendix A.2.2).
-const KEY_CANDIDATE_TRIES: usize = 16;
 
 /// What the generator of a key pair is made for, and that of a signature (NIST SP 800-90A,
 /// Section 8.7.1): random bytes given to both by mistake give two unrelated streams.
@@ -105,7 +100,7 @@ fn make(cipher_suite: u32, random_bytes: &[u8], private_key: &mut [u8], public_k
     let mut drawn = Zeroizing::new([0; MAX_DRAWN_BYTES]);
     let length = crypto.private_lengths().signature(Signer::Owner).candidate;
     let candidate = drawn.get_mut(..length).ok_or(Status::Internal)?;
-    for _ in 0..KEY_CANDIDATE_TRIES {
+    for _ in 0..MAX_KEY_CANDIDATES {
         generator.generate(candidate, &[]).map_err(|_| Status::Internal)?;
         match crypto.signature_key_pair(Signer::Owner, candidate, private, public_key) {
             Ok(()) => return Ok(()),

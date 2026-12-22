@@ -173,12 +173,12 @@ impl Core<'_> {
         self.drop_next_group();
     }
 
-    /// Whether a change of the group held is being written: a group state, a removal, or the
-    /// Group of the next epoch. A record of one dropped may still wait for its confirmation, which
-    /// must not count for the next.
+    /// Whether a change of the group held is being written: a group state, an end of the part
+    /// the device has in the group, or the Group of the next epoch. A record of one dropped may
+    /// still wait for its confirmation, which must not count for the next.
     pub(super) fn changes_group(&self) -> bool {
         self.pending_state.is_some()
-            || self.pending_removal.is_some()
+            || self.pending_ending.is_some()
             || self.pending_epoch.is_some()
             || self.store.holds(self.store_table, |content| {
                 matches!(content, StoreContent::Generation { .. } | StoreContent::NextGroup)

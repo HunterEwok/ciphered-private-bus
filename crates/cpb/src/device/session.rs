@@ -347,7 +347,7 @@ impl Core<'_> {
             .advance_own_session()
             .and_then(|()| self.advance_certificate())
             .and_then(|()| self.advance_group_state())
-            .and_then(|()| self.advance_removal())
+            .and_then(|()| self.advance_ending())
             .and_then(|()| self.advance_epoch())
             .and_then(|()| self.advance_copied())
             .and_then(|()| self.advance_answers())

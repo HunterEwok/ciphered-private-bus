@@ -359,6 +359,7 @@ impl Core<'_> {
             AnyMessage::AnnouncementWithLine(message) => self.take_announcement_with_line(from, &message),
             AnyMessage::HostLine(message) => self.take_host_line(&message),
             AnyMessage::OwnerKeyUpdate(message) => self.take_owner_key_update(&message, bytes),
+            AnyMessage::GroupClosure(message) => self.take_group_closure(&message, bytes),
             AnyMessage::KeyNotInGroup(message) => self.take_key_not_in_group(from, &message),
             AnyMessage::AnnouncementWithState(message) => self.take_announcement_with_state(from, &message, bytes),
             AnyMessage::CopiedKeyEvidence(message) => self.take_copied_key_evidence(&message, false),

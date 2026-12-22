@@ -1,0 +1,253 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! The end of the part a group member has in its group, by a message it took: a removal (format
+//! 7.6, 9.7), an update unavailable packet (format 9.8) or the group closure (format 6.6).
+//!
+//! The core writes first the record that says so, and only once it is written it reports
+//! `CPB_EVENT_STOPPED` and takes no further step in the group, also after a restart (`api.md` 3.3,
+//! 5.2). A record that fails drops the end: the same message may come again.
+
+use super::Core;
+use super::failure::{Failure, here};
+use super::group::{close, encode_group_record, group_length, open, place, refused, with_header};
+use super::log::KeyReference;
+use super::names::{RecordKind, Rule, StopReason};
+use super::receive::{Discard, Refusal};
+use super::records::RecordRefusal;
+use super::session::held_group;
+use super::store::StoreContent;
+use crate::codec::{CipherSuite, Element, Group, GroupClosure, MESSAGE_HEADER_LENGTH, Reader, Sink, split_signature};
+use crate::crypto::{Signer, SuiteCrypto};
+use crate::signed::verify_signed;
+use crate::status::Status;
+
+/// The section of the group closure.
+const SECTION_CLOSURE: &core::ffi::CStr = c"format 6.6";
+/// The section of the update unavailable packet.
+const SECTION_UNAVAILABLE: &core::ffi::CStr = c"format 9.8";
+/// The section of the records and their confirmation.
+const SECTION_STORE: &core::ffi::CStr = c"api 5.2";
+
+/// The records an end writes.
+const ENDING_RECORDS: usize = 1;
+
+/// The form of `CPB_RECORD_GROUP_CLOSURE` that this library writes.
+pub const GROUP_CLOSURE_FORM: u16 = 1;
+
+/// The name of the record of the group closure in the places of its fields.
+const GROUP_CLOSURE_RECORD: &str = "GroupClosureRecord";
+
+/// What ended the part of a group member in its group.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Ending {
+    /// The group owner removed the device by the group state of this number: `CPB_RECORD_REMOVED`.
+    Removed {
+        /// The number of that group state.
+        group_state_number: u32,
+    },
+    /// The host holds no longer the owner key updates the device needs:
+    /// `CPB_RECORD_UPDATE_UNAVAILABLE`.
+    UpdateUnavailable,
+    /// The group owner closed the group: `CPB_RECORD_GROUP_CLOSURE`.
+    GroupClosed,
+}
+
+impl Ending {
+    /// The kind of its record.
+    pub(super) const fn record_kind(self) -> RecordKind {
+        match self {
+            Self::Removed { .. } => RecordKind::Removed,
+            Self::UpdateUnavailable => RecordKind::UpdateUnavailable,
+            Self::GroupClosed => RecordKind::GroupClosure,
+        }
+    }
+
+    /// The reason the core gives when it stops.
+    pub(super) const fn stop_reason(self) -> StopReason {
+        match self {
+            Self::Removed { .. } => StopReason::Removed,
+            Self::UpdateUnavailable => StopReason::UpdateUnavailable,
+            Self::GroupClosed => StopReason::GroupClosed,
+        }
+    }
+}
+
+/// An end whose record is being written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct PendingEnding {
+    /// The end.
+    ending: Ending,
+    /// Whether its record is written.
+    stored: bool,
+}
+
+/// Bytes of a `GroupClosure` of `suite` in this minor version, without a tail (format 6.6, 13.4).
+#[must_use]
+pub fn group_closure_length(suite: CipherSuite) -> usize {
+    let lengths = suite.lengths();
+    // `cipher_suite`, and that of `closing_key`.
+    let suites = size_of::<u16>().saturating_add(size_of::<u16>());
+    [suites, group_length(suite), lengths.owner_key, lengths.owner_signature]
+        .into_iter()
+        .fold(MESSAGE_HEADER_LENGTH, usize::saturating_add)
+}
+
+/// Bytes of the longest `GroupClosure` of `suite` the core holds: that of this minor version and
+/// the tail allowance (`group::TAIL_ALLOWANCE`).
+fn longest_group_closure(suite: CipherSuite) -> usize {
+    group_closure_length(suite).saturating_add(super::group::TAIL_ALLOWANCE)
+}
+
+/// Bytes of the longest record of the group closure of `suite`.
+#[must_use]
+pub fn longest_group_closure_record(suite: CipherSuite) -> usize {
+    with_header(longest_group_closure(suite))
+}
+
+/// Reads the record of the group closure whose header is checked: its cipher suite, the message as
+/// it came, and the message read.
+///
+/// # Errors
+///
+/// `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE` for a suite the configuration does not name;
+/// `CPB_STATUS_INVALID_RECORD` for a group closure that is malformed or followed by other bytes.
+pub(super) fn decode_group_closure<'a>(
+    bytes: &'a [u8],
+    config: &super::config::Config,
+) -> Result<(CipherSuite, &'a [u8], GroupClosure<'a>), RecordRefusal> {
+    let (mut reader, suite) = open(bytes, GROUP_CLOSURE_RECORD, config)?;
+    let message = reader.take_rest();
+    if message.len() > longest_group_closure(suite) {
+        return Err(RecordRefusal::invalid("group_closure"));
+    }
+    let mut fields = Reader::new(message);
+    let closure = GroupClosure::read(&mut fields, suite).map_err(refused)?;
+    close(&fields)?;
+    Ok((suite, message, closure))
+}
+
+/// Checks `closure`, whose bytes are `message`, against the Group `group` held (format 6.6); the
+/// costliest check, its signature, comes last.
+fn check_group_closure(
+    crypto: &dyn SuiteCrypto,
+    group: &Group<'_>,
+    closure: &GroupClosure<'_>,
+    message: &[u8],
+) -> Result<(), Rule> {
+    if closure.group != *group {
+        return Err(Rule::Epoch);
+    }
+    // Reading refused a closing key of another suite than that of the group.
+    let owner_key = closure.closing_key.owner_key;
+    if !super::epoch::is_next_owner_key(crypto, group, owner_key).map_err(|_| Rule::None)? {
+        return Err(Rule::NextOwnerKey);
+    }
+    let (to_be_signed, signature) =
+        split_signature(message, crypto.suite().lengths().owner_signature).map_err(|_| Rule::Malformed)?;
+    verify_signed(crypto, Signer::Owner, owner_key, group, to_be_signed, signature).map_err(|_| Rule::Signature)
+}
+
+impl Core<'_> {
+    /// Takes the group closure `closure`, whose bytes are `message`, from anyone (format 6.6; C.3,
+    /// group member, `group_closure`): the core stores it and stops.
+    pub(super) fn take_group_closure(&mut self, closure: &GroupClosure<'_>, message: &[u8]) -> Result<(), Refusal> {
+        let discard = |rule, section, location| Refusal::Discard(Discard::new(rule, section, location));
+        let internal = |location| Failure::new(Status::Internal, SECTION_CLOSURE, location);
+        let held = self.group.ok_or_else(|| internal(here!()))?;
+        // A host goes on after it, for the group members behind (format 6.6), which this version of
+        // the library does not do yet.
+        if held.is_host() {
+            return Err(discard(Rule::None, SECTION_CLOSURE, here!()));
+        }
+        self.check_room_for_ending().map_err(|rule| discard(rule, SECTION_STORE, here!()))?;
+        let (suite, crypto) = self.group_crypto()?;
+        let group = held_group(self.areas.group, self.group_records.group, &self.config)?;
+        check_group_closure(crypto, &group, closure, message)
+            .map_err(|rule| discard(rule, SECTION_CLOSURE, here!()))?;
+        if message.len() > longest_group_closure(suite) {
+            return Err(discard(Rule::Capacity, SECTION_CLOSURE, here!()));
+        }
+        let length = encode_group_record(
+            RecordKind::GroupClosure,
+            suite,
+            &|sink: &mut dyn Sink| sink.put(message, place(GROUP_CLOSURE_RECORD, "group_closure")),
+            self.areas.group_closure,
+        )
+        .map_err(|_| internal(here!()))?;
+        self.group_records.group_closure = Some(length);
+        self.begin_ending(Ending::GroupClosed, SECTION_CLOSURE)
+    }
+
+    /// Takes the update unavailable packet of the host `device` (format 9.8): the host cannot bring
+    /// this group member to the current epoch, and the core stops.
+    pub(super) fn take_update_unavailable(&mut self, device: KeyReference) -> Result<(), Refusal> {
+        self.check_room_for_ending().map_err(|rule| Discard::new(rule, SECTION_STORE, here!()).of(device))?;
+        self.begin_ending(Ending::UpdateUnavailable, SECTION_UNAVAILABLE)
+    }
+
+    /// One change of the group held is written at a time, and an end needs room for its record.
+    pub(super) fn check_room_for_ending(&self) -> Result<(), Rule> {
+        if self.changes_group() || !self.store.has_room(self.store_table, ENDING_RECORDS) {
+            return Err(Rule::Capacity);
+        }
+        Ok(())
+    }
+
+    /// Asks for the record of `ending`, found in `section`: the core stops once it is written.
+    pub(super) fn begin_ending(&mut self, ending: Ending, section: &'static core::ffi::CStr) -> Result<(), Refusal> {
+        self.queue_record(StoreContent::Ending(ending))?;
+        self.pending_ending = Some(PendingEnding { ending, stored: false });
+        self.step(section, here!());
+        Ok(())
+    }
+
+    /// Takes the confirmation of the record of `ending`: a record written makes the core stop at
+    /// the next chance; one that failed drops the end, whose message may come again.
+    pub(super) fn ending_record_stored(&mut self, ending: Ending, written: bool) {
+        let Some(pending) = self.pending_ending.as_mut().filter(|pending| pending.ending == ending) else {
+            return;
+        };
+        if written {
+            pending.stored = true;
+        } else {
+            self.drop_ending();
+        }
+    }
+
+    /// Drops an end whose record is not written.
+    pub(super) fn drop_ending(&mut self) {
+        self.pending_ending = None;
+        self.group_records.group_closure = None;
+        zeroize::Zeroize::zeroize(&mut *self.areas.group_closure);
+    }
+
+    /// Stops the core after an end whose record is written, once the table of events has room for
+    /// `CPB_EVENT_STOPPED`.
+    pub(super) fn advance_ending(&mut self) -> Result<(), Failure> {
+        let Some(pending) = self.pending_ending.filter(|pending| pending.stored) else { return Ok(()) };
+        if !self.events.has_room(self.event_table) {
+            return Ok(());
+        }
+        self.pending_ending = None;
+        self.stop(pending.ending.stop_reason())
+    }
+
+    /// Checks the group closure given back, if there is one, against the Group given back (format
+    /// 6.6).
+    ///
+    /// # Errors
+    ///
+    /// `CPB_STATUS_INVALID_RECORD` for the closure of another Group, or one not of the group owner.
+    pub(super) fn check_closure_record(&self) -> Result<(), Failure> {
+        let internal = |location| Failure::new(Status::Internal, SECTION_CLOSURE, location);
+        let Some(length) = self.group_records.group_closure else { return Ok(()) };
+        // Without a Group there is nothing to check it against, and nothing to act on after it.
+        let Some(group_length) = self.group_records.group else { return Ok(()) };
+        let record = self.areas.group_closure.get(..length).ok_or_else(|| internal(here!()))?;
+        let (suite, message, closure) = decode_group_closure(record, &self.config).map_err(|_| internal(here!()))?;
+        let group = held_group(self.areas.group, Some(group_length), &self.config)?;
+        let crypto = crate::crypto::suite_crypto(suite).ok_or_else(|| internal(here!()))?;
+        check_group_closure(crypto, &group, &closure, message).map_err(|rule| super::group::refused_set(rule, here!()))
+    }
+}

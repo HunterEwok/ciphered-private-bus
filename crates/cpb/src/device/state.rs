@@ -28,6 +28,7 @@
 use zeroize::Zeroize;
 
 use super::Core;
+use super::ending::Ending;
 use super::epoch::SESSION_RECORDS;
 use super::events::{Event, PayloadPlace, lay_in_event_place};
 use super::failure::{Failure, SECTION_LIMITS, here};
@@ -37,7 +38,7 @@ use super::group::{
 };
 use super::host::{KeyIndex, LONGEST_PATH, LinePath, decode_full_group_state, named_line_at, proven_line_at};
 use super::log::{KeyReference, MAX_HASH_LENGTH};
-use super::names::{RecordKind, Role, Rule, StopReason};
+use super::names::{RecordKind, Role, Rule};
 use super::packets::{CertificateHeld, seal_written};
 use super::peers::PeerLink;
 use super::receive::{Discard, Refusal};
@@ -79,9 +80,6 @@ const LAST_ACCEPTANCE_EVENTS: usize = 2;
 /// The display names a group state gives: the own one and the group's (format 7.4).
 const HELD_NAMES: usize = 2;
 
-/// The records a removal writes: `CPB_RECORD_REMOVED`.
-const REMOVAL_RECORDS: usize = 1;
-
 /// A proof of absence at either end of the key tree has one neighbor (format 6.8).
 const ONE_NEIGHBOR: usize = 1;
 
@@ -104,16 +102,6 @@ pub(super) struct PendingState {
     /// It is the group state held, written again with the names that came for it (format 9.7):
     /// taking it changes nothing else.
     pub(super) names_only: bool,
-}
-
-/// A removal of the device whose record is being written: the core acts on it once the record is
-/// stored (`api.md` 5.2).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct PendingRemoval {
-    /// The number of the group state that removes the device.
-    pub(super) group_state_number: u32,
-    /// Whether its record is written.
-    pub(super) stored: bool,
 }
 
 /// What an offered group state is to the group state the core holds.
@@ -372,41 +360,11 @@ impl Core<'_> {
     /// 5.2, 7.4). It keeps no record of that group state: the removal is all it holds of it.
     fn take_removal(&mut self, number: u32, device: Option<KeyReference>) -> Result<(), Refusal> {
         self.drop_next_generation();
-        if !self.store.has_room(self.store_table, REMOVAL_RECORDS) {
-            let discard = Discard::new(Rule::Capacity, SECTION_STORE, here!());
-            return Err(Refusal::Discard(match device {
-                Some(device) => discard.of(device),
-                None => discard,
-            }));
-        }
-        self.queue_record(StoreContent::Removed { group_state_number: number })?;
-        self.pending_removal = Some(PendingRemoval { group_state_number: number, stored: false });
-        self.step(SECTION_HOST_LINE, here!());
-        Ok(())
-    }
-
-    /// Takes the confirmation of the record of the removal by the group state numbered `number`: a
-    /// record written makes the core stop at the next chance; one that failed drops the removal,
-    /// which the host shows again (format 7.6).
-    pub(super) fn removal_record_stored(&mut self, number: u32, written: bool) {
-        let Some(pending) = self.pending_removal.as_mut().filter(|pending| pending.group_state_number == number) else {
-            return;
-        };
-        if written {
-            pending.stored = true;
-        } else {
-            self.pending_removal = None;
-        }
-    }
-
-    /// Stops the core after a removal whose record is written, once the table of events has room
-    /// for `CPB_EVENT_STOPPED`.
-    pub(super) fn advance_removal(&mut self) -> Result<(), Failure> {
-        if !self.pending_removal.is_some_and(|pending| pending.stored) || !self.events.has_room(self.event_table) {
-            return Ok(());
-        }
-        self.pending_removal = None;
-        self.stop(StopReason::Removed)
+        self.check_room_for_ending().map_err(|rule| {
+            let discard = Discard::new(rule, SECTION_STORE, here!());
+            device.map_or(discard, |device| discard.of(device))
+        })?;
+        self.begin_ending(Ending::Removed { group_state_number: number }, SECTION_HOST_LINE)
     }
 
     /// Host: takes the state request `request` from the session of `device` in slot `slot`: it

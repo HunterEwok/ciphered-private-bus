@@ -188,6 +188,7 @@ impl Config {
             own_line: generations(largest(group::longest_own_line_record)),
             host_line: generations(largest(group::longest_host_line_record)),
             certificate_number: largest(group::certificate_number_record_length),
+            group_closure: largest(super::ending::longest_group_closure_record),
             full_group_state: largest_hosted(host::longest_full_group_state_record),
             hosted_keys: largest_hosted(host::hosted_keys_length),
             issued_certificate: largest_hosted(host::issued_certificate_record_length),
@@ -295,6 +296,8 @@ pub struct ByteAreas {
     pub host_line: usize,
     /// The record of the host number and the hash of the last group state certificate.
     pub certificate_number: usize,
+    /// The record of the group closure, once the device takes it.
+    pub group_closure: usize,
     /// Host: the record of the full group state it hosts, every line and name of it; none for a
     /// device that never hosts.
     pub full_group_state: usize,
@@ -370,6 +373,7 @@ impl ByteAreas {
             self.own_line,
             self.host_line,
             self.certificate_number,
+            self.group_closure,
             self.full_group_state,
             self.hosted_keys,
             self.issued_certificate,

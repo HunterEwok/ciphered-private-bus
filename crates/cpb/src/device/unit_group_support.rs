@@ -14,12 +14,13 @@
     feature = "suite-0x0006"
 ))]
 
+use super::ending::GROUP_CLOSURE_FORM;
 use super::group::{self, CertificateNumber};
 use super::names::RecordKind;
 use crate::codec::{
-    CipherSuite, DisplayNames, EncodeError, FullGroupState, Group, GroupState, List, MAX_MEMBER_LIST_ELEMENTS,
-    NextOwnerKey, OWN_MINOR_VERSION, OwnerKeyUpdate, Place, Reader, RefHashInput, RefHashValue, SALT_LENGTH,
-    SaltedName, Sink, encode_line_set, label,
+    CipherSuite, DisplayNames, EncodeError, FullGroupState, Group, GroupClosure, GroupState, List,
+    MAX_MEMBER_LIST_ELEMENTS, NextOwnerKey, OWN_MINOR_VERSION, OwnerKeyUpdate, Place, Reader, RefHashInput,
+    RefHashValue, SALT_LENGTH, SaltedName, Sink, encode_line_set, label,
 };
 use crate::crypto::schedule::ref_hash;
 use crate::crypto::{Signer, SuiteCrypto, suite_crypto};
@@ -228,7 +229,6 @@ impl TestGroup {
         next_owner_key_hash: &[u8],
         owner_private: &[u8],
     ) -> Vec<u8> {
-        let crypto = self.crypto();
         let placeholder = vec![0; self.suite.lengths().owner_signature];
         let mut update = OwnerKeyUpdate {
             minor_version: OWN_MINOR_VERSION,
@@ -241,15 +241,62 @@ impl TestGroup {
         };
         let mut to_be_signed = Bytes::default();
         update.write_to_be_signed(&mut to_be_signed).unwrap();
-        let randomness = vec![UNCHECKED_HASH_BYTE; crypto.private_lengths().signature(Signer::Owner).randomness];
-        let mut signature = placeholder.clone();
-        let group = self.group();
-        sign_signed(crypto, Signer::Owner, owner_private, &group, &to_be_signed.0, &randomness, &mut signature)
-            .unwrap();
+        let signature = self.owner_signature(owner_private, &to_be_signed.0);
         update.owner_signature = &signature;
         let mut whole = Bytes::default();
         crate::codec::Element::write(&update, self.suite, &mut whole).unwrap();
         whole.0
+    }
+
+    /// The signature of a group owner over `to_be_signed` in the Group of this epoch.
+    fn owner_signature(&self, owner_private: &[u8], to_be_signed: &[u8]) -> Vec<u8> {
+        let crypto = self.crypto();
+        let randomness = vec![UNCHECKED_HASH_BYTE; crypto.private_lengths().signature(Signer::Owner).randomness];
+        let mut signature = vec![0; self.suite.lengths().owner_signature];
+        sign_signed(crypto, Signer::Owner, owner_private, &self.group(), to_be_signed, &randomness, &mut signature)
+            .unwrap();
+        signature
+    }
+
+    /// The group closure of this epoch, signed with the owner key the tests use in the next one,
+    /// which its Group names ([`Self::naming_next_owner`]).
+    pub(super) fn group_closure(&self) -> Vec<u8> {
+        let (owner_private, owner_public) = owner_key_pair(self.crypto(), self.epoch.checked_add(EPOCH_STEP).unwrap());
+        self.group_closure_signed(&owner_public, &owner_private, OWN_MINOR_VERSION, &[])
+    }
+
+    /// The group closure of this epoch that reveals `owner_public`, signed with `owner_private`, of
+    /// the minor version `minor_version` with `tail` after its fields.
+    pub(super) fn group_closure_signed(
+        &self,
+        owner_public: &[u8],
+        owner_private: &[u8],
+        minor_version: u8,
+        tail: &[u8],
+    ) -> Vec<u8> {
+        let placeholder = vec![0; self.suite.lengths().owner_signature];
+        let mut closure = GroupClosure {
+            minor_version,
+            cipher_suite: self.suite,
+            group: self.group(),
+            closing_key: NextOwnerKey { cipher_suite: self.suite, owner_key: owner_public },
+            tail,
+            owner_signature: &placeholder,
+        };
+        let mut to_be_signed = Bytes::default();
+        closure.write_to_be_signed(&mut to_be_signed).unwrap();
+        let signature = self.owner_signature(owner_private, &to_be_signed.0);
+        closure.owner_signature = &signature;
+        let mut whole = Bytes::default();
+        crate::codec::Element::write(&closure, self.suite, &mut whole).unwrap();
+        whole.0
+    }
+
+    /// The record of the group closure `message`.
+    pub(super) fn group_closure_record(&self, message: &[u8]) -> Vec<u8> {
+        let kind = u16::try_from(RecordKind::GroupClosure.value()).unwrap();
+        [&kind.to_be_bytes()[..], &GROUP_CLOSURE_FORM.to_be_bytes(), &self.suite.value().to_be_bytes(), message]
+            .concat()
     }
 
     /// The `Group` of the epoch.

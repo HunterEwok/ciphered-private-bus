@@ -20,6 +20,8 @@
 //! | `CPB_RECORD_FULL_GROUP_STATE` (13) | 0 | 1 | `cipher_suite` (u16); the `FullGroupState` (format 6.4) as the host took it, its tails included | 6 + the full group state | no |
 //! | `CPB_RECORD_GROUP_STATE_CERTIFICATE` (15) | 0 | 1 | `cipher_suite` (u16); the `GroupStateCertificate` (format 6.7) the host last issued, signed | 6 + the group state certificate | no |
 //! | `CPB_RECORD_COPIED_KEY_EVIDENCE` (9), `CPB_RECORD_COPIED_KEY_REFERENCE` (10) | the slot | 1 | as [`super::copied`] says | see [`super::copied`] | no |
+//! | `CPB_RECORD_UPDATE_UNAVAILABLE` (11) | 0 | 1 | none (format 9.8) | 4 | no |
+//! | `CPB_RECORD_GROUP_CLOSURE` (12) | 0 | 1 | `cipher_suite` (u16); the `GroupClosure` (format 6.6) as it came, its tail included | 6 + the group closure | no |
 //! | `CPB_RECORD_REMOVED` (26) | 0 | 1 | `group_state_number` (u32) of the group state that removed the device (format 7.6, 9.7) | 8 | no |
 //!
 //! A record the application gives back is untrusted input: the application must keep it, but
@@ -50,6 +52,9 @@ pub const BOOT_COUNT_AND_SEED_FORM: u16 = 1;
 
 /// The form of `CPB_RECORD_REMOVED` that this library writes.
 pub const REMOVED_FORM: u16 = 1;
+
+/// The form of `CPB_RECORD_UPDATE_UNAVAILABLE` that this library writes.
+pub const UPDATE_UNAVAILABLE_FORM: u16 = 1;
 
 /// Bytes of the record of the removal in its form 1: the header and `group_state_number`.
 pub const REMOVED_LENGTH: usize = RECORD_HEADER_LENGTH + GROUP_STATE_NUMBER_LENGTH;
@@ -95,6 +100,9 @@ const BOOT_COUNT_AND_SEED_RECORD: &str = "BootCountAndSeedRecord";
 /// The name of the record of the removal in the places of its fields.
 const REMOVED_RECORD: &str = "RemovedRecord";
 
+/// The name of the record of an update unavailable packet in the places of its fields.
+const UPDATE_UNAVAILABLE_RECORD: &str = "UpdateUnavailableRecord";
+
 /// The section that states the records.
 const RECORDS_SECTION: &str = "api 5.2";
 
@@ -130,6 +138,8 @@ pub const fn current_form(kind: RecordKind) -> Option<u16> {
         RecordKind::FullGroupState => Some(host::FULL_GROUP_STATE_FORM),
         RecordKind::GroupStateCertificate => Some(host::ISSUED_CERTIFICATE_FORM),
         RecordKind::Removed => Some(REMOVED_FORM),
+        RecordKind::UpdateUnavailable => Some(UPDATE_UNAVAILABLE_FORM),
+        RecordKind::GroupClosure => Some(super::ending::GROUP_CLOSURE_FORM),
         RecordKind::CopiedKeyEvidence => Some(super::copied::EVIDENCE_FORM),
         RecordKind::CopiedKeyReference => Some(super::copied::REFERENCE_FORM),
         _ => None,
@@ -161,6 +171,7 @@ pub fn largest_record(suite: CipherSuite) -> usize {
     device_key_length(suite, KeyLocation::InLibrary)
         .max(BOOT_COUNT_AND_SEED_LENGTH)
         .max(group::longest_group_record(suite))
+        .max(super::ending::longest_group_closure_record(suite))
 }
 
 /// The kind and the form a record begins with.
@@ -276,6 +287,30 @@ pub fn encode_removed(group_state_number: u32, out: &mut [u8]) -> Result<usize, 
     for (bytes, field) in parts {
         writer.put(bytes, removed_place(field)).map_err(|_| Status::Internal)?;
     }
+    Ok(writer.written())
+}
+
+/// Reads a record of an update unavailable packet whose header is checked: it has nothing more.
+///
+/// # Errors
+///
+/// `CPB_STATUS_INVALID_RECORD` for bytes after the header.
+pub const fn decode_update_unavailable(bytes: &[u8]) -> Result<(), RecordRefusal> {
+    if bytes.len() == RECORD_HEADER_LENGTH { Ok(()) } else { Err(RecordRefusal::invalid("end")) }
+}
+
+/// Writes a record of an update unavailable packet in its current form into the start of `out`, and
+/// returns its length.
+///
+/// # Errors
+///
+/// `CPB_STATUS_INTERNAL` if `out` is too short, which the core never gives.
+pub fn encode_update_unavailable(out: &mut [u8]) -> Result<usize, Status> {
+    let kind = u16::try_from(RecordKind::UpdateUnavailable.value()).map_err(|_| Status::Internal)?;
+    let place = Place::new(UPDATE_UNAVAILABLE_RECORD, "header", RECORDS_SECTION);
+    let mut writer = SliceWriter::new(out);
+    writer.put(&kind.to_be_bytes(), place).map_err(|_| Status::Internal)?;
+    writer.put(&UPDATE_UNAVAILABLE_FORM.to_be_bytes(), place).map_err(|_| Status::Internal)?;
     Ok(writer.written())
 }
 

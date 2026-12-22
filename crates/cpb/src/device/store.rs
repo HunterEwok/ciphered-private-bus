@@ -62,12 +62,9 @@ pub enum StoreContent {
         /// The slot.
         slot: usize,
     },
-    /// `CPB_RECORD_REMOVED`: the group owner removed the device by the group state of this number
-    /// (format 7.6).
-    Removed {
-        /// The number of that group state.
-        group_state_number: u32,
-    },
+    /// `CPB_RECORD_REMOVED`, `CPB_RECORD_UPDATE_UNAVAILABLE` or `CPB_RECORD_GROUP_CLOSURE`: what ended
+    /// the part of the device in the group (format 6.6, 7.6, 9.8).
+    Ending(super::ending::Ending),
 }
 
 /// Where a record is in its life.

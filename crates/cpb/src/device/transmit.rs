@@ -71,6 +71,8 @@ pub const DESTINATION_ALL_DEVICES: u32 = 0;
 pub const DESTINATION_DEVICE: u32 = 1;
 /// `CPB_DESTINATION_REPLY`.
 pub const DESTINATION_REPLY: u32 = 2;
+/// `CPB_DESTINATION_APPLICATION`.
+pub const DESTINATION_APPLICATION: u32 = 3;
 
 /// Where a message goes (`cpb_destination`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,6 +91,8 @@ pub enum Destination {
         /// That address.
         address: TransportAddress,
     },
+    /// The application itself, which keeps the message: a group closure the group owner had made.
+    Application,
 }
 
 impl Destination {
@@ -99,6 +103,7 @@ impl Destination {
             Self::AllDevices => DESTINATION_ALL_DEVICES,
             Self::Device { .. } => DESTINATION_DEVICE,
             Self::Reply { .. } => DESTINATION_REPLY,
+            Self::Application => DESTINATION_APPLICATION,
         }
     }
 }
@@ -224,6 +229,13 @@ impl Core<'_> {
     fn write_next_message(&mut self) -> Result<Option<Lending>, Failure> {
         if !matches!(self.phase, Phase::Started) {
             return Ok(None);
+        }
+        // What the group owner had made needs no session of the device.
+        if let Some(length) = self.write_made_closure()? {
+            return Ok(Some(Lending::whole((Destination::Application, length))));
+        }
+        if let Some(length) = self.write_made_update()? {
+            return Ok(Some(Lending::whole((Destination::AllDevices, length))));
         }
         let Some(session) = self.session.filter(|session| matches!(session.announcing, Announcing::Made { .. })) else {
             return Ok(None);

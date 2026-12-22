@@ -38,6 +38,10 @@ pub const MILLISECONDS_PER_SECOND: u64 = 1000;
 
 /// The value of `cpb_signing_key` for the device key (`api.md` 5.4).
 pub const SIGNING_KEY_DEVICE: u32 = 0;
+/// `CPB_SIGNING_KEY_OWNER`: the owner key of the current epoch.
+pub const SIGNING_KEY_OWNER: u32 = 1;
+/// `CPB_SIGNING_KEY_NEXT_OWNER`: the next owner key.
+pub const SIGNING_KEY_NEXT_OWNER: u32 = 2;
 
 /// The purpose of the signature of a session announcement, in the words of `api.md` 5.4.
 pub const PURPOSE_SESSION_ANNOUNCEMENT: &CStr = c"announce a new session of this device";
@@ -102,15 +106,15 @@ impl OwnSession {
     }
 }
 
-/// A signature the core asks of the application, for a device key held outside the library
-/// (`cpb_signature_request`).
+/// A signature the core asks of the application: of a device key held outside the library, or of the
+/// group owner (`cpb_signature_request`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SignatureRequest<'a> {
     /// The number to give the signature back with.
     pub request_id: u32,
     /// The suite whose device signature algorithm to use.
     pub cipher_suite: CipherSuite,
-    /// Which key signs: [`SIGNING_KEY_DEVICE`].
+    /// Which key signs: [`SIGNING_KEY_DEVICE`], [`SIGNING_KEY_OWNER`] or [`SIGNING_KEY_NEXT_OWNER`].
     pub signing_key: u32,
     /// The public key that signs.
     pub public_key: &'a [u8],
@@ -350,10 +354,16 @@ impl Core<'_> {
             .and_then(|()| self.advance_ending())
             .and_then(|()| self.advance_epoch_records())
             .and_then(|()| self.advance_epoch())
+            .and_then(|()| self.advance_management())
             .and_then(|()| self.advance_copied())
             .and_then(|()| self.advance_answers())
             .and_then(|()| self.complete_pipes())
             .and_then(|()| self.report_transfers());
+        self.log_failed_advance(advanced);
+    }
+
+    /// Logs the failure of a step the core took by itself.
+    pub(super) fn log_failed_advance(&mut self, advanced: Result<(), Failure>) {
         if let Err(failure) = advanced {
             let record = LogRecord::of_failure(&failure, LogLevel::Error, self.time, self.effective_diagnostics());
             self.log.push(self.log_table, record);
@@ -376,13 +386,19 @@ impl Core<'_> {
         let Some((request_id, content_length, message_kind, purpose)) = self.finish(result)? else {
             return Ok(None);
         };
-        let suite = self.group.map(|group| group.suite).ok_or(Status::Internal)?;
-        let public_key = self.device_public_key().ok_or(Status::Internal)?;
+        let (signing_key, public_key, suite) = match self.owner_request_key(request_id) {
+            Some(owner) => owner,
+            None => (
+                SIGNING_KEY_DEVICE,
+                self.device_public_key().ok_or(Status::Internal)?,
+                self.group.map(|group| group.suite).ok_or(Status::Internal)?,
+            ),
+        };
         let signed_content = self.areas.signature_content.get(..content_length).ok_or(Status::Internal)?;
         Ok(Some(SignatureRequest {
             request_id,
             cipher_suite: suite,
-            signing_key: SIGNING_KEY_DEVICE,
+            signing_key,
             public_key,
             message_kind,
             purpose,
@@ -402,14 +418,17 @@ impl Core<'_> {
                     super::certify::PURPOSE_CERTIFICATE,
                 )));
             }
-            return Ok(self.next_answer_request()?.map(|(request_id, length)| {
-                (
+            if let Some((request_id, length)) = self.next_answer_request()? {
+                return Ok(Some((
                     request_id,
                     length,
                     MessageKind::AddressedSessionAnnouncement,
                     super::pipes::PURPOSE_ADDRESSED_ANNOUNCEMENT,
-                )
-            }));
+                )));
+            }
+            let request = self.next_owner_request()?;
+            return Ok(request
+                .map(|request| (request.request_id, request.content_length, request.message_kind, request.purpose)));
         };
         let content_length = self.write_own_announcement_content(session.boot_count)?;
         self.last_request_id = self.last_request_id.wrapping_add(1);
@@ -443,6 +462,7 @@ impl Core<'_> {
             return self
                 .take_certificate_signature(request_id, signature)
                 .or_else(|| self.take_answer_signature(request_id, signature))
+                .or_else(|| self.take_owner_signature(request_id, signature))
                 .unwrap_or_else(|| Err(invalid(here!())));
         };
         let (suite, crypto) = self.group_crypto()?;
@@ -496,6 +516,7 @@ impl Core<'_> {
             return self
                 .drop_certificate_request(request_id)
                 .or_else(|| self.drop_answer_request(request_id))
+                .or_else(|| self.drop_owner_request(request_id))
                 .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_SIGNATURES, here!()));
         }
         self.set_announcing(Announcing::Unannounced);
@@ -564,6 +585,11 @@ impl Core<'_> {
     pub fn handle_timeout(&mut self, now: u64) -> Result<(), Status> {
         let result = self.check_going(SECTION_TIME).and_then(|()| {
             self.time = now;
+            // Records that failed are tried again now.
+            self.management.waits = false;
+            self.retry_kept_records();
+            self.take_records_without_state()?;
+            self.advance_and_log();
             match self.session_deadline() {
                 Some(deadline) if deadline <= now => {
                     self.step(SECTION_TIME, here!());

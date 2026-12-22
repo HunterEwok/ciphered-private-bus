@@ -18,6 +18,7 @@
 //!
 //! A table that is full gives `CPB_STATUS_CAPACITY` (`api.md` 2.2).
 
+use super::approved;
 use super::copied::{self, CopiedSlot};
 use super::events::EventSlot;
 use super::failure::{Failure, SECTION_LIMITS, SECTION_MEMORY, SECTION_SUITES, here};
@@ -196,6 +197,14 @@ impl Config {
             hosted_groups: kept::hosted_groups_length(&self.limits, largest_hosted(kept::hosted_group_record_length))
                 .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))?,
             hosted_keys: largest_hosted(host::hosted_keys_length),
+            approved: largest_hosted(approved::approved_length),
+            next_owner_key_proof: largest_hosted(approved::next_owner_key_proof_record_length),
+            next_owner_key: largest_hosted(super::manage::next_owner_key_length),
+            owner_closure: largest_hosted(super::manage::owner_closure_length),
+            draft: largest_hosted(super::drafts::draft_length),
+            owner_scratch: largest_hosted(super::manage::owner_scratch_length),
+            copy_updates: kept::kept_updates_length(&self.limits, largest_hosted(kept::longest_update_record))
+                .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))?,
             issued_certificate: largest_hosted(host::issued_certificate_record_length),
             signed_certificate: largest_hosted(host::issued_certificate_record_length),
             hosted_marks: host::hosted_marks_length(hosted),
@@ -205,7 +214,8 @@ impl Config {
             session_public: largest(|suite| suite.lengths().session_key),
             session_signature: largest(|suite| suite.lengths().device_signature),
             signature_content: largest(session::longest_signature_content)
-                .max(largest_hosted(host::longest_certificate_signature_content)),
+                .max(largest_hosted(host::longest_certificate_signature_content))
+                .max(largest_hosted(super::manage::longest_owner_signature_content)),
             message_out: largest(messages::longest_message_sent)
                 .max(largest_hosted(messages::longest_host_message_sent))
                 .max(largest_hosted(super::closure::longest_closing_message)),
@@ -264,6 +274,7 @@ fn record_out_length(suite: CipherSuite, hosted: u16) -> usize {
         .max(host::issued_certificate_record_length(suite, hosted))
         .max(copied::reference_record_length(suite))
         .max(kept::longest_update_record(suite, hosted))
+        .max(approved::next_owner_key_proof_record_length(suite, hosted))
 }
 
 /// Bytes of the candidate from which the core makes a device key of `suite`; 0 for a suite this
@@ -324,6 +335,21 @@ pub struct ByteAreas {
     pub hosted_groups: usize,
     /// Host: the key reference of each line it hosts and the lines in the order of their keys.
     pub hosted_keys: usize,
+    /// Host: what the group owner approved, or the full group state and the next owner key proof of a group
+    /// copy being taken, the longest [`approved::approved_length`].
+    pub approved: usize,
+    /// Host: the record of the next owner key proof of the Group it holds.
+    pub next_owner_key_proof: usize,
+    /// Host: the public next owner key whose signature it asks for.
+    pub next_owner_key: usize,
+    /// Host: a group closure made for the application, until it is lent.
+    pub owner_closure: usize,
+    /// Host: the draft of the next group state.
+    pub draft: usize,
+    /// Host: what it puts together for the group owner only for a while.
+    pub owner_scratch: usize,
+    /// Host: the owner key updates of a group copy being taken, as `kept_updates`.
+    pub copy_updates: usize,
     /// Host: the record of the last group state certificate it issued, signed and stored.
     pub issued_certificate: usize,
     /// Host: the record of the group state certificate it signed, until its record is confirmed.
@@ -402,6 +428,13 @@ impl ByteAreas {
             self.kept_updates,
             self.hosted_groups,
             self.hosted_keys,
+            self.approved,
+            self.next_owner_key_proof,
+            self.next_owner_key,
+            self.owner_closure,
+            self.draft,
+            self.owner_scratch,
+            self.copy_updates,
             self.issued_certificate,
             self.signed_certificate,
             self.hosted_marks,

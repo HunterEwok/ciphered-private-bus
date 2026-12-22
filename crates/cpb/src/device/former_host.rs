@@ -80,6 +80,11 @@ impl FormerHost {
         matches!(self.stage, Stage::Deleting)
     }
 
+    /// Whether it has the record of a group state certificate it issued.
+    pub(super) const fn has_certificate(self) -> bool {
+        self.certificate_written
+    }
+
     /// Notes that the record of a group state certificate issued is written.
     pub(super) const fn certificate_written(&mut self) {
         self.certificate_written = true;
@@ -168,6 +173,7 @@ impl Core<'_> {
         }
         self.report(Event::HostLost)?;
         self.former_host.stage = Stage::Lost;
+        self.drop_management();
         self.hosted = None;
         self.certificate = CertificateHeld::default();
         self.areas.erase_hosted();

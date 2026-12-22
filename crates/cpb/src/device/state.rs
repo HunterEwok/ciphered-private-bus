@@ -731,6 +731,8 @@ impl Core<'_> {
         self.pending_state = None;
         if later_epoch {
             self.take_next_group();
+            // A group copy is of the epoch before (format 11.5).
+            self.drop_management();
         }
         self.areas.swap_generations();
         self.group_records.swap_generations();
@@ -813,7 +815,7 @@ impl Core<'_> {
     }
 
     /// Reports `CPB_EVENT_GROUP_STATE_ACCEPTED` of `held`.
-    fn report_acceptance(&mut self, held: HeldGroup) -> Result<(), Failure> {
+    pub(super) fn report_acceptance(&mut self, held: HeldGroup) -> Result<(), Failure> {
         let role = if held.is_host() { Role::Host } else { Role::Member };
         let [own_name, group_name] = self.lay_held_names()?;
         self.report(Event::GroupStateAccepted {

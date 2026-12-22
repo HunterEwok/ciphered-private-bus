@@ -88,6 +88,8 @@ pub enum StoreContent {
     DeleteIssuedCertificate,
     /// The deletion of `CPB_RECORD_FULL_GROUP_STATE` of a former host.
     DeleteFullGroupState,
+    /// A record of the management of the group (see [`super::manage_records`]).
+    Managed(super::manage_records::ManagedRecord),
     /// `CPB_RECORD_REMOVED`, `CPB_RECORD_UPDATE_UNAVAILABLE` or `CPB_RECORD_GROUP_CLOSURE`: what ended
     /// the part of the device in the group (format 6.6, 7.6, 9.8).
     Ending(super::ending::Ending),
@@ -238,6 +240,17 @@ impl StoreQueue {
             if slot.state == SlotState::Queued && slot.content.as_ref().is_some_and(&wanted) {
                 *slot = StoreSlot::default();
             }
+        }
+    }
+
+    /// Frees the slots of the records that `wanted` picks and that are not polled whole yet: the parts of
+    /// one that were polled are of no use, and no confirmation of it comes.
+    pub fn abandon(&mut self, table: &mut [StoreSlot], wanted: fn(&StoreContent) -> bool) {
+        self.unqueue(table, wanted);
+        let Some(slot) = self.lending.and_then(|lending| table.get_mut(lending.slot)) else { return };
+        if slot.content.as_ref().is_some_and(wanted) {
+            *slot = StoreSlot::default();
+            self.lending = None;
         }
     }
 

@@ -1,0 +1,361 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! What the records given back say of the group owner's work on this device (format 11.2 to 11.6;
+//! `api.md` 5.2).
+//!
+//! The records of a change are written in one order (see [`super::manage_records`]), so any loss of power
+//! leaves one of these:
+//!
+//! - a full group state, a next owner key proof or owner key updates without a Group: a new device whose
+//!   group was not created, or whose group copy was not taken. The records are deleted;
+//! - a Group with its proof and no records of a group member or a host in that epoch: a host without a
+//!   group state;
+//! - an approved change that leads on from what the core holds: the core gives the application the group
+//!   copy again and takes the change;
+//! - an approved change that the core holds already: the records left of the state before are deleted;
+//! - a next owner key proof, an approved change or parts of a group copy that belong to no Group held:
+//!   they are deleted.
+
+use super::approved::{ApprovedChange, decode_approved_change, decode_next_owner_key_proof};
+use super::failure::{Failure, here};
+use super::former_host::FormerHost;
+use super::group::{HeldGroup, decode_group_state, refused_set};
+use super::host::decode_full_group_state;
+use super::manage::{Change, ProofHeld, Step, Subject, WithoutState};
+use super::manage_records::Leftover;
+use super::names::{Rule, StopReason};
+use super::{Core, DeviceKey, Phase, TakenGroup};
+use crate::codec::{CipherSuite, Group};
+use crate::status::Status;
+
+/// The section of the records given back.
+const SECTION_LOAD: &core::ffi::CStr = c"api 5.2";
+
+/// What the records of the group given back make of the device.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GivenRole {
+    /// A device outside any group that has records of a change it did not take.
+    NewDevice,
+    /// A host without a group state.
+    WithoutState,
+    /// The host in an epoch it went into by the owner key update made on it, or of the first group state
+    /// approved on it, before it recorded that it is.
+    NewHost,
+    /// What its other records say.
+    Other,
+}
+
+/// How an approved change given back stands to the Group given back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum GivenChange {
+    /// It leads on from it.
+    Follows(Subject),
+    /// It led to what the core holds.
+    Taken(Subject),
+}
+
+/// A defect of the core.
+const fn internal(location: &'static core::ffi::CStr) -> Failure {
+    Failure::new(Status::Internal, SECTION_LOAD, location)
+}
+
+impl Core<'_> {
+    // ---------------------------------------------------------------------------------------
+    // What the records say.
+
+    /// The Group of the record given back.
+    fn given_group(&self) -> Result<Group<'_>, Failure> {
+        self.managed_group()
+    }
+
+    /// Whether `suite` is that of the device key: a record of another one belongs to no group of the device.
+    fn is_own_suite(&self, suite: CipherSuite) -> bool {
+        self.device_key.is_some_and(|key| key.suite == suite)
+    }
+
+    /// The approved change given back, if there is one.
+    fn given_change(&self) -> Result<Option<ApprovedChange<'_>>, Failure> {
+        let Some(length) = self.group_records.approved_change else { return Ok(None) };
+        let record = self.areas.approved.get(..length).ok_or_else(|| internal(here!()))?;
+        // The records were read alone when they were given back.
+        let (suite, change) = decode_approved_change(record, &self.config).map_err(|_| internal(here!()))?;
+        Ok(self.is_own_suite(suite).then_some(change))
+    }
+
+    /// The Group of the next owner key proof given back, and whether it was asked for on this device.
+    fn given_proof(&self) -> Result<Option<(Group<'_>, bool)>, Failure> {
+        let Some(length) = self.group_records.next_owner_key_proof else { return Ok(None) };
+        let record = self.areas.next_owner_key_proof.get(..length).ok_or_else(|| internal(here!()))?;
+        let kept = decode_next_owner_key_proof(record, &self.config).map_err(|_| internal(here!()))?;
+        Ok(self.is_own_suite(kept.suite).then_some((kept.proof.group, kept.made_here)))
+    }
+
+    /// Whether the proof given back is of the Group given back.
+    fn has_given_proof(&self) -> Result<bool, Failure> {
+        let group = self.given_group()?;
+        Ok(self.given_proof()?.is_some_and(|(proven, _)| proven == group))
+    }
+
+    /// The message of the full group state given back and its Group.
+    fn given_full_state(&self) -> Result<Option<(&[u8], Group<'_>)>, Failure> {
+        let Some(length) = self.group_records.full_group_state else { return Ok(None) };
+        let record = self.areas.full_group_state.get(..length).ok_or_else(|| internal(here!()))?;
+        let (_, full, _) = decode_full_group_state(record, &self.config).map_err(|_| internal(here!()))?;
+        let message = record.get(super::group::with_header(0)..).ok_or_else(|| internal(here!()))?;
+        Ok(Some((message, full.group_state.group)))
+    }
+
+    /// How the approved change given back stands to what the other records say; `None` for one of another
+    /// Group, or without one.
+    fn given_change_stands(&self) -> Result<Option<GivenChange>, Failure> {
+        let Some(change) = self.given_change()? else { return Ok(None) };
+        let group = self.given_group()?;
+        Ok(match change {
+            ApprovedChange::GroupState { message, full, .. } => (full.group_state.group == group).then_some(
+                if self.given_full_state()?.is_some_and(|(held, _)| held == message) {
+                    GivenChange::Taken(Subject::GroupState)
+                } else {
+                    GivenChange::Follows(Subject::GroupState)
+                },
+            ),
+            ApprovedChange::OwnerKeyUpdate(update) if update.update.group == group => {
+                Some(GivenChange::Follows(Subject::OwnerKeyUpdate))
+            }
+            ApprovedChange::OwnerKeyUpdate(update) => {
+                (update.proof.group == group).then_some(GivenChange::Taken(Subject::OwnerKeyUpdate))
+            }
+        })
+    }
+
+    /// The epoch of the group state of the records of a group member given back.
+    fn given_member_epoch(&self) -> Result<Option<u16>, Failure> {
+        let Some(length) = self.group_records.group_state else { return Ok(None) };
+        let record = self.areas.group_state.get(..length).ok_or_else(|| internal(here!()))?;
+        let state = decode_group_state(record, &self.config).map_err(|_| internal(here!()))?;
+        Ok(Some(state.state.group.epoch))
+    }
+
+    /// What the records of the group given back make of the device.
+    fn given_role(&self) -> Result<GivenRole, Failure> {
+        let lengths = self.group_records;
+        let has_member = lengths.has_member_records();
+        if lengths.group.is_none() {
+            let managed = lengths.full_group_state.is_some()
+                || lengths.next_owner_key_proof.is_some()
+                || lengths.approved_change.is_some()
+                || self.has_given_kept_records();
+            let of_host = lengths.issued_certificate.is_some() || self.has_hosted();
+            return Ok(if managed && !has_member && !of_host { GivenRole::NewDevice } else { GivenRole::Other });
+        }
+        let epoch = self.given_group()?.epoch;
+        let hosts = lengths.full_group_state.is_some() && self.hosts_epoch(epoch);
+        match self.given_change_stands()? {
+            Some(GivenChange::Taken(Subject::GroupState)) if !has_member => {
+                return Ok(if hosts { GivenRole::Other } else { GivenRole::NewHost });
+            }
+            // A group state of the epoch reached was taken after the update.
+            Some(GivenChange::Taken(Subject::OwnerKeyUpdate)) if self.given_member_epoch()? != Some(epoch) => {
+                let was_host = lengths.full_group_state.is_some()
+                    && epoch.checked_sub(1).is_some_and(|left| self.hosts_epoch(left) && self.left_as_host(left));
+                return Ok(if hosts {
+                    GivenRole::Other
+                } else if was_host {
+                    GivenRole::NewHost
+                } else {
+                    GivenRole::WithoutState
+                });
+            }
+            _ => {}
+        }
+        Ok(if !has_member && !hosts && self.has_given_proof()? { GivenRole::WithoutState } else { GivenRole::Other })
+    }
+
+    /// Whether the records given back are those of a host without a group state, which are not taken yet.
+    pub(super) fn is_given_without_state(&self) -> bool {
+        self.phase == Phase::Loading
+            && self.loading.is_none()
+            && self.group_taken == TakenGroup::NotYet
+            && self.given_role().is_ok_and(|role| role == GivenRole::WithoutState)
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // The core takes them.
+
+    /// Takes the records given back if they make the device a host without a group state, which has no
+    /// session to take them with, or a new device with records to delete.
+    pub(super) fn take_records_without_state(&mut self) -> Result<(), Failure> {
+        let waits = self.phase == Phase::Loading && self.loading.is_none() && self.group_taken == TakenGroup::NotYet;
+        let Some(key) = self.device_key.filter(|_| waits && self.removed_by.is_none()) else { return Ok(()) };
+        if !matches!(self.given_role()?, GivenRole::WithoutState | GivenRole::NewDevice) {
+            return Ok(());
+        }
+        let taken = self.take_group_records(key)?;
+        self.group_taken = TakenGroup::Taken(taken);
+        let Some(WithoutState { suite, .. }) = self.management.without_state else { return Ok(()) };
+        // Evidence that the own key is copied stops the device again (format 7.3).
+        let copied = self.check_copied_records(Some(suite));
+        if copied.as_ref().is_err_and(|failure| failure.status != Status::Internal) {
+            self.phase = Phase::RecordRefused;
+        }
+        if copied? {
+            return self.stop(StopReason::OwnKeyCopied);
+        }
+        self.phase = Phase::Started;
+        Ok(())
+    }
+
+    /// Takes the records of a device that is no group member and no host yet from those given back; whether
+    /// it is one. The device that is a host by its last change is made one by its records first.
+    pub(super) fn take_owner_records(&mut self, key: DeviceKey) -> Result<bool, Failure> {
+        self.note_given_member_records();
+        match self.given_role()? {
+            GivenRole::NewDevice => {
+                self.drop_given_copy();
+                self.management.leftovers.add(Leftover::Approved, self.group_records.approved_change.is_some());
+                self.forget_given();
+                Ok(true)
+            }
+            GivenRole::WithoutState => self.take_without_state(key).map(|()| true),
+            GivenRole::NewHost => {
+                let group = self.group_records.group.and_then(|length| self.areas.group.get(..length));
+                let (suite, group) = super::group::decode_group(group.ok_or_else(|| internal(here!()))?, &self.config)
+                    .map_err(|_| internal(here!()))?;
+                let epoch = group.epoch;
+                self.host_epoch(suite, epoch)?;
+                Ok(false)
+            }
+            GivenRole::Other => Ok(false),
+        }
+    }
+
+    /// Takes the records of a host without a group state.
+    fn take_without_state(&mut self, key: DeviceKey) -> Result<(), Failure> {
+        let group = self.group_records.group.and_then(|length| self.areas.group.get(..length));
+        let (suite, group) = super::group::decode_group(group.ok_or_else(|| internal(here!()))?, &self.config)
+            .map_err(|_| internal(here!()))?;
+        if suite != key.suite {
+            return Err(refused_set(Rule::CipherSuite, here!()));
+        }
+        let epoch = group.epoch;
+        if !self.has_given_proof()? {
+            return Err(refused_set(Rule::NextOwnerKey, here!()));
+        }
+        self.take_kept_epochs(suite, epoch, None)?;
+        self.check_given_full_state(suite)?;
+        self.management.without_state = Some(WithoutState { suite, epoch });
+        self.take_given_proof()?;
+        self.take_given_change()?;
+        if self.management.has_member_records() {
+            // It was a group member before the update made on it.
+            self.management.leftovers.add(Leftover::Member, true);
+            self.group_records = super::GroupRecordLengths {
+                group: self.group_records.group,
+                full_group_state: self.group_records.full_group_state,
+                ..super::GroupRecordLengths::default()
+            };
+            self.areas.erase_member();
+        }
+        Ok(())
+    }
+
+    /// Checks that the full group state given back is of the suite and of a Group the kept owner key
+    /// updates lead from, as far as they are kept.
+    fn check_given_full_state(&self, suite: CipherSuite) -> Result<(), Failure> {
+        let Some(length) = self.group_records.full_group_state else { return Ok(()) };
+        let record = self.areas.full_group_state.get(..length).ok_or_else(|| internal(here!()))?;
+        let (given, full, _) = decode_full_group_state(record, &self.config).map_err(|_| internal(here!()))?;
+        let named = full.group_state.group;
+        if given != suite {
+            return Err(refused_set(Rule::CipherSuite, here!()));
+        }
+        let held = self.given_group()?;
+        let agrees = if named.epoch == held.epoch {
+            named == held
+        } else {
+            named.epoch < held.epoch
+                && self.kept_updates().update(named.epoch).is_none_or(|kept| kept.update.group == named)
+        };
+        if agrees { Ok(()) } else { Err(refused_set(Rule::Epoch, here!())) }
+    }
+
+    /// Takes with `held`, the group state of the records given back, what the group owner had made on the
+    /// device, and has the rest deleted.
+    pub(super) fn take_given_management(&mut self, held: HeldGroup) -> Result<(), Failure> {
+        let hosts = held.is_host();
+        let has_proof = self.has_given_proof()?;
+        let follows = self.given_change_stands()?;
+        // A group member has a group copy only whole: its proof is the last of its records. The proof of an
+        // update on the way is of the Group after the one held.
+        let on_the_way = follows == Some(GivenChange::Follows(Subject::OwnerKeyUpdate));
+        let has_copy = self.group_records.full_group_state.is_some()
+            && self.group_records.next_owner_key_proof.is_some()
+            && (has_proof || on_the_way)
+            && !self.former_host.deletes();
+        if hosts {
+            if has_proof || on_the_way {
+                self.take_given_proof()?;
+            } else {
+                self.management.leftovers.add(Leftover::Proof, self.group_records.next_owner_key_proof.is_some());
+            }
+        } else if has_copy {
+            self.check_given_full_state(held.suite)?;
+            self.take_given_proof()?;
+        } else {
+            self.drop_given_copy();
+        }
+        if hosts || (has_copy && on_the_way) {
+            self.take_given_change()?;
+        } else {
+            self.management.leftovers.add(Leftover::Approved, self.group_records.approved_change.take().is_some());
+        }
+        let issued = self.former_host.has_certificate() || self.management.has_member_records();
+        if hosts && self.management.proof.is_some() && !issued {
+            // It went on from a host without a group state and has told no group member yet.
+            if let Some(hosted) = self.hosted.as_mut() {
+                hosted.became_host = true;
+            }
+        }
+        Ok(())
+    }
+
+    /// Holds the next owner key proof given back.
+    fn take_given_proof(&mut self) -> Result<(), Failure> {
+        let made_here = self.given_proof()?.map(|(_, made_here)| made_here);
+        let length = self.group_records.next_owner_key_proof.take();
+        self.management.proof = length.zip(made_here).map(|(length, made_here)| ProofHeld { length, made_here });
+        Ok(())
+    }
+
+    /// Goes on with the approved change given back, or has its record deleted.
+    fn take_given_change(&mut self) -> Result<(), Failure> {
+        let stands = self.given_change_stands()?;
+        let Some(length) = self.group_records.approved_change.take() else { return Ok(()) };
+        match stands {
+            Some(GivenChange::Follows(subject)) => {
+                self.management.change = Some(Change::at(subject, Step::Copying, length));
+            }
+            _ => self.management.leftovers.add(Leftover::Approved, true),
+        }
+        Ok(())
+    }
+
+    /// Has the records of a group copy given back that is not whole, or of no Group held, deleted.
+    fn drop_given_copy(&mut self) {
+        self.management.leftovers.add(Leftover::Proof, self.group_records.next_owner_key_proof.take().is_some());
+        self.areas.next_owner_key_proof.fill(0);
+        let has_full_group_state = self.group_records.full_group_state.take().is_some();
+        // A former host has those it held deleted with its other records.
+        if !self.former_host.deletes() {
+            self.management.leftovers.add(Leftover::FullGroupState, has_full_group_state);
+            self.management.leftovers.add(Leftover::OldestEpoch, self.has_given_kept_records());
+            self.drop_every_update();
+        }
+    }
+
+    /// Holds nothing of the records of the group given back, which are to be deleted.
+    fn forget_given(&mut self) {
+        self.group_records = super::GroupRecordLengths::default();
+        self.former_host = FormerHost::default();
+    }
+}

@@ -226,19 +226,19 @@ property lost or kept. No question has a limit of time. Every question first has
 the longest questions of an earlier check first (`TIMES`), and then, where the solver has not
 answered, longer ones. Once no question waits for a place, no attempt is stopped, and the free
 places go to more attempts on the questions still open, beside each other: the first of them to
-answer answers the question. The questions that took long in the earlier check are asked so from the
-start, on at most half of the places. The attempts on one question differ in the order of the
-search: Z3 has another random seed in each; CVC4 is asked with finite model finding, then once with
-enumerative instantiation in its place ([18] in
-[`../README.md`](../README.md#tools-methods-and-references)), and then with finite model finding and
-random decisions of its SAT solver. Every minute the check says how many questions are not asked yet
-and names those open for longest, with the attempts under way. Stopped by hand, the check prints
-what both solvers have confirmed, the questions with no second answer and the answers that differ.
-For a single removal the second solver is asked on the property the first one found lost. Three
-kinds of lines have no second answer: a step that a run of check 2 takes, a single removal that
-gives the same model as a removal of check 5, and the control of check 3. Without `CVC4` every run
-is asked of Z3 alone, under its seeds. A solver that gives no answer on a run is reported as such,
-not as a run that does not exist.
+answer answers the question. The questions that had no answer in the earlier check, and then those
+that took long there, are asked so from the start: as many of them as get two attempts each on two
+thirds of the places. The attempts on one question differ in the order of the search: Z3 has another
+random seed in each; CVC4 is asked with finite model finding, then once with enumerative
+instantiation in its place ([18] in [`../README.md`](../README.md#tools-methods-and-references)),
+and then with finite model finding and random decisions of its SAT solver. Every minute the check
+says how many questions are not asked yet and names those open for longest, with the attempts under
+way. Stopped by hand, the check prints what both solvers have confirmed, the questions with no
+second answer and the answers that differ. For a single removal the second solver is asked on the
+property the first one found lost. Three kinds of lines have no second answer: a step that a run of
+check 2 takes, a single removal that gives the same model as a removal of check 5, and the control
+of check 3. Without `CVC4` every run is asked of Z3 alone, under its seeds. A solver that gives no
+answer on a run is reported as such, not as a run that does not exist.
 
 A run is asked on the cone of influence of the run (`bus_slice.py`): the copy of the model given to
 the solver leaves out the memory cells that nothing in the run reads, that is no condition of a step,

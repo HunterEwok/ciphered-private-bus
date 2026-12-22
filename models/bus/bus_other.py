@@ -21,8 +21,9 @@ that are equal in this go in the order of the seconds the question took in an ea
 the TIMES_FILE of one), or else of the seconds its check took in this one, the longest first. Once no
 question waits, no attempt is stopped, and a free place goes to one more attempt on a question that is
 still open, beside those under way: the first of them to answer answers the question, and the others are
-stopped. The questions that took long in the earlier check, or had no answer there, are asked so from the
-start, on at most half of the places.
+stopped. The questions that had no answer in the earlier check, and then those that took long there, are
+asked so from the start: as many of them as get two attempts each on two thirds of the places. The others
+wait for their turn.
 
 The attempts on one question differ. Z3 has another random seed in each. CVC4 is asked first as mypyvy
 starts it, with finite model finding, then once with enumerative instantiation in its place
@@ -51,6 +52,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from fractions import Fraction
 
 import bus_show
 
@@ -68,7 +70,8 @@ FIRST_SEEDS = {Z3: 4, CVC4: 1}
 FIRST_LIMITS = (20, 120)             # in seconds
 DOUBLED_FROM = 240
 LONG_SECONDS = 60                    # a question that took so long in an earlier check is asked by several at once
-SHARE_OF_LONG = 2                    # one place of so many is theirs while other questions wait
+SHARE_OF_LONG = Fraction(2, 3)       # the part of the places that is theirs while other questions wait
+ATTEMPTS_FROM_THE_START = 2          # that each of them has at least
 ATTEMPTS_AT_ONCE = 8                 # on one question
 INSTANTIATION = '--no-finite-model-find --full-saturate-quant'
 RANDOM_DECISIONS = '--random-freq=0.05 --random-seed=%d'
@@ -90,7 +93,7 @@ class Question:
         self.twofold = len({(answer.solver, answer.answer) for answer in taken}) > len(self.said)
         self.solver = OTHER_SOLVER[taken[0].solver] if len(self.said) == 1 else None
         self.seconds = seconds       # of the longest check that asks it, or of the question in an earlier check
-        self.long = False            # it took long in an earlier check, or had no answer there
+        self.long = False            # one of those asked by several attempts from the start
         self.attempts, self.unknown_ends, self.spent, self.since, self.ended = 0, 0, 0.0, None, False
         self.under_way = 0           # attempts at this moment
         self.given = 0               # the seconds of all its attempts so far, by their limits
@@ -166,14 +169,24 @@ def earlier_times(path):
     return found
 
 
-def order_by(earlier, asked):
-    """Puts the seconds of an earlier check in place of those of this one, and marks the long questions."""
+def places_of_long(places):
+    return int(places * SHARE_OF_LONG)
+
+
+def order_by(earlier, asked, places):
+    """Puts the seconds of an earlier check in place of those of this one, and marks the questions asked at once."""
+    long = []
     for question in asked:
         seconds, answered = earlier.get((question.solver, question.name()), (None, True))
         if seconds is None:
             continue
-        question.seconds = seconds if answered else seconds + NEVER_ANSWERED_FIRST
-        question.long = seconds >= LONG_SECONDS or not answered
+        was_asked_in_vain = seconds > 0 and not answered
+        question.seconds = seconds + NEVER_ANSWERED_FIRST if was_asked_in_vain else seconds
+        if seconds >= LONG_SECONDS:
+            long.append(question)
+    long.sort(key=lambda question: -question.seconds)
+    for question in long[:places_of_long(places) // ATTEMPTS_FROM_THE_START]:
+        question.long = True
 
 
 def questions(folder, spent):
@@ -264,11 +277,8 @@ class Asking:
     def __init__(self, asked, places, cvc4_folder):
         self.asked, self.places, self.cvc4_folder = asked, places, cvc4_folder
         self.order, self.under_way = itertools.count(), []
-        by_length = sorted((one for one in asked if one.long), key=lambda one: -one.seconds)
-        self.share = places // SHARE_OF_LONG
-        self.long = by_length[:self.share]
-        for question in by_length[self.share:]:
-            question.long = False
+        self.share = places_of_long(places)
+        self.long = [question for question in asked if question.long]
         self.waiting = []
         for question in asked:
             if not question.long:
@@ -405,10 +415,10 @@ def main():
     print('second answers: %d questions, %d of them for CVC4 and %d for Z3, %d solvers at a time'
           % (len(asked), sum(question.solver == CVC4 for question in asked),
              sum(question.solver == Z3 for question in asked), places))
-    order_by(earlier_times(os.environ.get('EARLIER', '')), asked)
+    order_by(earlier_times(os.environ.get('EARLIER', '')), asked, places)
     if any(question.long for question in asked):
-        print('second answers: %d of these took long in the earlier check: asked from the start, several at once'
-              % sum(question.long for question in asked))
+        print('second answers: %d of these took longest in the earlier check: asked from the start, '
+              'several attempts at once' % sum(question.long for question in asked))
     stopped = ask_all(asked, places, with_options(folder, cvc4_folder))
     if stopped:
         print('stopped by hand before every question had its second answer')

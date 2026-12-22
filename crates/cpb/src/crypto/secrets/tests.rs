@@ -5,6 +5,7 @@
 
 use super::super::drbg::OUTPUT_LENGTH;
 use super::*;
+use crate::codec::CODE_SECRET_LENGTH;
 use crate::device::random::MIN_ENTROPY_LENGTH;
 
 /// A byte that the secrets below are filled with, to be looked for in their `Debug`.
@@ -24,6 +25,9 @@ fn debug_of_every_secret_type_shows_only_its_name() {
     let keys = PacketKeys::filled_for_tests(MARK);
     shows_no_secret(&format!("{keys:?}"));
     assert_eq!(format!("{keys:?}"), "PacketKeys");
+    let code = CodeSecret::new(&[MARK; CODE_SECRET_LENGTH]).unwrap();
+    shows_no_secret(&format!("{code:?}"));
+    assert_eq!(format!("{code:?}"), "CodeSecret");
     // The source of random values, with bytes waiting as they came and then with its generators.
     let mut random = RandomSource::new();
     random.add_entropy(&[MARK; MIN_ENTROPY_LENGTH - 1]).unwrap();

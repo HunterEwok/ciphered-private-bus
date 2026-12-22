@@ -23,6 +23,9 @@
 //! The application polls the records to write with [`Core::poll_store`] and confirms each with
 //! [`Core::confirm_store`]. [`Core::wipe`] erases everything the core holds.
 
+pub mod bootstrap_checks;
+pub mod bootstrap_codes;
+pub mod bootstrap_requests;
 mod certify;
 mod closure;
 pub mod config;
@@ -60,6 +63,12 @@ pub mod window;
 // `unit_no_suite` runs in every build.
 #[cfg(test)]
 mod unit_behind;
+#[cfg(test)]
+mod unit_bootstrap_checks;
+#[cfg(test)]
+mod unit_bootstrap_codes;
+#[cfg(test)]
+mod unit_bootstrap_requests;
 #[cfg(test)]
 mod unit_certify;
 #[cfg(test)]

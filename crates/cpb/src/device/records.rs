@@ -22,6 +22,7 @@
 //! | `CPB_RECORD_COPIED_KEY_EVIDENCE` (9), `CPB_RECORD_COPIED_KEY_REFERENCE` (10) | the slot | 1 | as [`super::copied`] says | see [`super::copied`] | no |
 //! | `CPB_RECORD_UPDATE_UNAVAILABLE` (11) | 0 | 1 | none (format 9.8) | 4 | no |
 //! | `CPB_RECORD_GROUP_CLOSURE` (12) | 0 | 1 | `cipher_suite` (u16); the `GroupClosure` (format 6.6) as it came, its tail included | 6 + the group closure | no |
+//! | `CPB_RECORD_ADMISSION_REQUEST` (19) | the slot | 1 | as [`super::bootstrap_requests`] says | see [`super::bootstrap_requests`] | no |
 //! | `CPB_RECORD_REMOVED` (26) | 0 | 1 | `group_state_number` (u32) of the group state that removed the device (format 7.6, 9.7) | 8 | no |
 //!
 //! A record the application gives back is untrusted input: the application must keep it, but
@@ -138,6 +139,7 @@ pub const fn current_form(kind: RecordKind) -> Option<u16> {
         RecordKind::HostedGroup => Some(super::kept::HOSTED_GROUP_FORM),
         RecordKind::CopiedKeyEvidence => Some(super::copied::EVIDENCE_FORM),
         RecordKind::CopiedKeyReference => Some(super::copied::REFERENCE_FORM),
+        RecordKind::AdmissionRequest => Some(super::bootstrap_requests::ADMISSION_REQUEST_FORM),
         _ => None,
     }
 }

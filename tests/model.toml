@@ -145,7 +145,7 @@ tests = ["tests/conformance/tests/commands.rs::host_suspends_and_certifies"]
 
 [[property]]
 name = "first_cstate_unsuspended"
-awaits = "a test in which the first group state certificate of a group state lists no member in `suspended`"
+tests = ["tests/conformance/tests/first_certificates.rs::suspensions_wait_for_the_first_certificate"]
 
 [[property]]
 name = "state_by_host_key"
@@ -257,7 +257,7 @@ tests = ["tests/conformance/tests/captured_model.rs::devices_take_only_evidence_
 
 [[property]]
 name = "evidence_sent_held"
-awaits = "a test in which a host that knows a key is copied only by its key reference sends no evidence packet about it"
+tests = ["tests/conformance/tests/captured_revocations.rs::a_new_host_revokes_a_key_it_keeps_only_by_reference"]
 
 [[property]]
 name = "evidence_sent_to_peer"
@@ -349,11 +349,11 @@ tests = ["tests/conformance/tests/evidence_and_removal.rs::a_host_shown_its_own_
 
 [[property]]
 name = "suspended_host_refused"
-awaits = "a test in which a member discards a group state certificate whose `suspended` names the host"
+oracle = true
 
 [[property]]
 name = "host_never_suspended"
-awaits = "a test in which the group state certificate a member holds never names its host in `suspended`"
+tests = ["tests/conformance/tests/captured_model.rs::member_takes_no_certificate_its_host_did_not_sign_or_that_revokes_the_host"]
 
 [[property]]
 name = "accept_setup"
@@ -974,25 +974,25 @@ tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_s
 file = "bus_traces.pyv.part"
 number = 88
 says = "a member takes evidence that the key of its host is copied and keeps the key reference; a later group state names the member host, and the certified group state it makes revokes that key while it keeps no evidence to send"
-awaits = "a test in which a member that took evidence of its host's key as a group member becomes the host of a later group state: its first group state certificate lists that key in `revoked`, and it sends no evidence packet"
+tests = ["tests/conformance/tests/captured_revocations.rs::a_new_host_revokes_a_key_it_keeps_only_by_reference"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 89
 says = "a group member keeps only the key reference of the copied key of its host and becomes the host of a later group state; it then takes the evidence again by a step of its own and sends it to a member"
-awaits = "a test in which a host that knew a copied key only by its key reference takes the evidence again and then sends an evidence packet to a member"
+tests = ["tests/conformance/tests/captured_revocations.rs::a_new_host_revokes_a_key_it_keeps_only_by_reference"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 90
 says = "the first data packet a receiver accepts in a transfer is numbered at its own limit, below the declared length"
-awaits = "a test in which the first data packet a receiver accepts in a transfer is numbered at its own limit, below `max_transfer_length`"
+tests = ["tests/conformance/tests/transfer_memory.rs::the_limit_of_a_transfer_is_a_packet_number"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 91
 says = "a receiver holds a transfer open and has taken the last packet of a later one; taking the setup packet of a third transfer, it raises its threshold for the sender to the number of the finished one, and then accepts a data packet of the transfer it holds open, though that is numbered below the threshold"
-awaits = "a test in which a receiver that frees the record of a finished transfer to make room still accepts a data packet of a transfer it holds open below the new threshold"
+tests = ["tests/conformance/tests/transfer_memory.rs::an_open_transfer_outlives_the_threshold_that_passes_it"]
 
 [[run]]
 file = "bus_impossible.pyv.part"
@@ -1667,19 +1667,22 @@ refused_by = "a certificate that revokes the key of its own host is malformed an
 file = "bus_impossible.pyv.part"
 number = 97
 says = "a data packet numbered above the receiver's own limit for its transfer is accepted"
-awaits = "a test in which a data packet numbered above the receiver's own limit for its transfer is discarded"
+tests = ["tests/conformance/tests/transfer_memory.rs::the_limit_of_a_transfer_is_a_packet_number"]
+refused_by = "a data packet above the receiver's own limit is discarded with CPB_CHECK_TRANSFER_LENGTH (format 9.5)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 98
 says = "the first certified group state the honest host signs for its group state suspends a member"
-awaits = "a test in which the first group state certificate of a group state lists no member in `suspended`"
+tests = ["tests/conformance/tests/first_certificates.rs::suspensions_wait_for_the_first_certificate"]
+refused_by = "the host issues the first group state certificate of a group state before it takes a suspension: it suspends nobody (format 6.7)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 99
 says = "a captured host signs a group state certificate that suspends the host itself, and a member takes it"
-awaits = "a test in which a member discards a group state certificate whose `suspended` names the host"
+tests = ["tests/conformance/tests/captured_model.rs::member_takes_no_certificate_its_host_did_not_sign_or_that_revokes_the_host"]
+refused_by = "a certificate that suspends its own host is malformed and is not taken (format 6.7)"
 
 [[keys_run]]
 lemma = "executable_bootstrapping"

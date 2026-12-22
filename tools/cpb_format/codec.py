@@ -185,14 +185,17 @@ class Reader:
         return self.read_struct(cursor, field["type"], [suite_box[0]])
 
     def read_nested_message(self, cursor: Cursor, type_name: str, suite_box: list[int]) -> dict[str, Any]:
-        header = cursor.data[cursor.position : cursor.position + HEADER_LENGTH]
-        if len(header) < HEADER_LENGTH:
-            raise FormatError(rules.CHECK_MALFORMED, "3.5", f"{type_name} runs past the end of its field")
-        length = int.from_bytes(header[HEADER_PREFIX_LENGTH:], BYTE_ORDER)
+        context = Context(suite_box[0], self.context.minor_version)
+        rest = cursor.data[cursor.position :]
+        # The order of Section 3.5: the major version and the kind, the cipher suite, then the length.
+        read_expected_header(type_name, rest, self.schema)
+        check_suite_before_length(type_name, rest, context, self.schema)
+        if len(rest) < HEADER_LENGTH:
+            raise FormatError(rules.CHECK_LENGTH, "3.5", f"{type_name} runs past the end of its field")
+        length = int.from_bytes(rest[HEADER_PREFIX_LENGTH:HEADER_LENGTH], BYTE_ORDER)
         if HEADER_LENGTH + length > cursor.remaining():
             raise FormatError(rules.CHECK_LENGTH, "3.5", f"{type_name} runs past the end of the enclosing field")
         whole = cursor.take(HEADER_LENGTH + length, type_name)
-        context = Context(suite_box[0], self.context.minor_version)
         value = read_message(type_name, whole, context, self.schema)
         # A message inside another fills its own length exactly, as any message does (Section 3.3).
         body = strip_tail(type_name, whole, read_header(whole, self.schema), context, self.schema)
@@ -210,7 +213,14 @@ class Reader:
         return value
 
     def read_request_messages(self, data: bytes, suite: int) -> None:
-        """`messages` of an OwnerRequestContent: whole messages of four kinds, each by its own header (11.3)."""
+        """`messages` of an OwnerRequestContent: whole messages of four kinds, each by its own header (11.3).
+        A message that fails a check of Section 3.5 makes the whole content malformed."""
+        try:
+            self.read_each_request_message(data, suite)
+        except FormatError as error:
+            raise FormatError(rules.CHECK_MALFORMED, error.section, f"messages: {error.detail}") from error
+
+    def read_each_request_message(self, data: bytes, suite: int) -> None:
         cursor = Cursor(data)
         authorizations = 0
         kinds = self.schema.enum_names(MESSAGE_KIND_TYPE)
@@ -221,7 +231,6 @@ class Reader:
             inner = next((name for name in rules.REQUEST_MESSAGES if rules.MESSAGE_KINDS[name] == kind), None)
             if inner is None:
                 raise FormatError(rules.CHECK_MALFORMED, "11.3", f"messages holds a message of kind {kind_byte.hex()}")
-            read_header(cursor.data[cursor.position : cursor.position + HEADER_LENGTH], self.schema)
             authorizations += inner == rules.REQUEST_AUTHORIZATION
             if authorizations > 1:
                 raise FormatError(rules.CHECK_MALFORMED, "11.3", "messages holds more than one authorization")
@@ -241,15 +250,21 @@ def read_header(data: bytes, schema: Schema) -> dict[str, Any]:
     return {"major_version": major, "minor_version": minor, "kind": names[kind]}
 
 
-def read_message(type_name: str, data: bytes, context: Context, schema: Schema | None = None) -> dict[str, Any]:
-    """Reads one whole message of a known structure, as a receiver that expects it."""
-    schema = schema or load()
+def read_expected_header(type_name: str, data: bytes, schema: Schema) -> dict[str, Any]:
+    """The header of a message whose structure the receiver knows from where the message stands."""
     header = read_header(data, schema)
     expected = rules.MESSAGE_KINDS.get(type_name)
     if expected is None:
         raise ValueError(f"{type_name} is not a message")
     if header["kind"] != expected:
         raise FormatError(rules.CHECK_UNKNOWN_KIND, "3.5", f"{type_name} has kind {expected}, not {header['kind']}")
+    return header
+
+
+def read_message(type_name: str, data: bytes, context: Context, schema: Schema | None = None) -> dict[str, Any]:
+    """Reads one whole message of a known structure, as a receiver that expects it."""
+    schema = schema or load()
+    header = read_expected_header(type_name, data, schema)
     if type_name == rules.PACKET_TYPE:
         return Reader(schema, context).read_struct(Cursor(data), type_name, [context.suite])
     check_suite_before_length(type_name, data, context, schema)
@@ -327,28 +342,30 @@ def strip_tail(type_name: str, data: bytes, header: dict[str, Any], context: Con
     """
     if header["minor_version"] <= context.minor_version or type_name in rules.NO_TAIL:
         return data
-    known = measure(type_name, data, context, schema)
+    known, suite = measure(type_name, data, context, schema)
     fields = schema.types[type_name]["fields"]
     last = fields[-1]
     if last["name"].endswith(rules.SIGNATURE_SUFFIX):
-        signature_length = field_length(schema, last, context.suite)
+        signature_length = field_length(schema, last, suite)
         return data[: known - signature_length] + data[len(data) - signature_length :]
     return data[:known]
 
 
-def measure(type_name: str, data: bytes, context: Context, schema: Schema) -> int:
-    """How many bytes the fields this receiver knows take, the signature included."""
+def measure(type_name: str, data: bytes, context: Context, schema: Schema) -> tuple[int, int]:
+    """How many bytes the fields this receiver knows take, the signature included, and the cipher
+    suite that sets their lengths: the one the message names, else that of the reading."""
     reader = Reader(schema, context)
     cursor = Cursor(data)
     suite_box = [context.suite]
     for field in schema.types[type_name]["fields"]:
         reader.read_field(cursor, field, suite_box, owner=type_name)
-    return cursor.position
+    return cursor.position, suite_box[0]
 
 
 def check_whole(type_name: str, data: bytes, context: Context, schema: Schema) -> None:
     """Bytes beyond the last field make the message malformed (Section 3.3)."""
-    if measure(type_name, data, context, schema) != len(data):
+    known, _ = measure(type_name, data, context, schema)
+    if known != len(data):
         raise FormatError(rules.CHECK_MALFORMED, "3.3", f"{type_name} has bytes beyond its last field")
 
 

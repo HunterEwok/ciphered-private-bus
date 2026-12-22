@@ -4,7 +4,9 @@
 """Checks the front page of the repository: README.md, its quoted text and the About settings.
 
 - Every repository path that README.md names, in a link or in its tables, exists; so does every
-  path that a tracked public text names in a relative link or in a code span.
+  path that a tracked public text names in a relative link or in a code span. In a sparse checkout
+  the texts left out of the working tree are not read, and a path to one of the files left out
+  counts as one that exists.
 - A block of README.md marked `<!-- from FILE: SECTION -->` ... `<!-- end -->` is the text of
   that section of FILE, word for word, without the source notes in italics.
 - .github/about.toml holds a description of at most MAX_DESCRIPTION_LENGTH characters and at
@@ -21,11 +23,13 @@ import argparse
 import json
 import os
 import re
-import subprocess
 import sys
 import tomllib
 import urllib.request
+from collections.abc import Iterable
 from pathlib import Path
+
+from present_files import tracked_files
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 README = REPO_ROOT / "README.md"
@@ -61,32 +65,41 @@ def is_external(target: str) -> bool:
     return re.match(r"[a-z][a-z0-9+.-]*:", target) is not None
 
 
-def check_paths(readme: str, root: Path, errors: list[str]) -> None:
+def left_out_paths(names: Iterable[str]) -> frozenset[str]:
+    """The files left out of a sparse checkout and the folders that hold them."""
+    paths: set[str] = set()
+    for name in names:
+        paths.add(name)
+        paths.update(folder.as_posix() for folder in Path(name).parents)
+    return frozenset(paths)
+
+
+def path_exists(target: str, folder: str, root: Path, left_out: frozenset[str]) -> bool:
+    """Whether a path read from `folder` names a file of the working tree or one left out of it."""
+    return (root / folder / target).exists() or os.path.normpath(Path(folder) / target) in left_out
+
+
+def check_paths(readme: str, root: Path, errors: list[str], left_out: frozenset[str] = frozenset()) -> None:
     targets = [t for t in LINK_RE.findall(readme) if not is_external(t)]
     targets += TABLE_PATH_RE.findall(readme)
     for target in targets:
-        if not (root / target).exists():
+        if not path_exists(target, "", root, left_out):
             errors.append(f"README.md names {target}, which does not exist")
 
 
-def tracked_files(root: Path) -> list[str]:
-    out = subprocess.run(["git", "ls-files"], cwd=root, capture_output=True, text=True, check=True).stdout
-    return out.split()
-
-
-def check_public_paths(root: Path, files: list[str], errors: list[str]) -> None:
+def check_public_paths(root: Path, files: list[str], errors: list[str], left_out: frozenset[str] = frozenset()) -> None:
     """A public text names only paths that exist: relative links of Markdown files and paths in
     code spans, read from the file's own folder or from the root."""
     for name in files:
         if not name.endswith(PUBLIC_TEXT):
             continue
         text = (root / name).read_text(encoding="utf-8")
-        folder = (root / name).parent
+        folder = Path(name).parent.as_posix()
         named = [p for p in CODE_PATH_RE.findall(text) if p not in OUTSIDE]
         if name.endswith(".md"):
             named += [t for t in LINK_RE.findall(text) if not is_external(t)]
         for target in named:
-            if not ((folder / target).exists() or (root / target).exists()):
+            if not (path_exists(target, folder, root, left_out) or path_exists(target, "", root, left_out)):
                 errors.append(f"{name} names {target}, which does not exist")
 
 
@@ -148,9 +161,11 @@ def check_remote(about: dict, shown: dict, errors: list[str]) -> None:
 
 def check(root: Path = REPO_ROOT, remote: dict | None = None, files: list[str] | None = None) -> list[str]:
     errors: list[str] = []
-    check_public_paths(root, tracked_files(root) if files is None else files, errors)
+    present, skipped = tracked_files(root) if files is None else (files, [])
+    left_out = left_out_paths(skipped)
+    check_public_paths(root, present, errors, left_out)
     readme = (root / "README.md").read_text(encoding="utf-8")
-    check_paths(readme, root, errors)
+    check_paths(readme, root, errors, left_out)
     check_quotes(readme, root, errors)
     about = tomllib.loads((root / ".github" / "about.toml").read_text(encoding="utf-8"))
     check_about(about, errors)

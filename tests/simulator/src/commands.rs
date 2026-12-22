@@ -7,7 +7,7 @@
 use cpb_sys::{cpb_bytes, cpb_core, cpb_draft_kind, cpb_group_binding, cpb_key_reference, cpb_status, cpb_tool};
 
 use crate::device::Call;
-use crate::interface::{Violation, copy_bytes, key_reference};
+use crate::interface::{UNWRITTEN, Violation, copy_bytes, key_reference, written_bytes};
 use crate::network::Participant;
 use crate::world::World;
 
@@ -99,7 +99,7 @@ impl World {
     ///
     /// The device has no power, or the call did not return `CPB_STATUS_OK`.
     pub fn device_key(&mut self, position: usize) -> Result<Vec<u8>, String> {
-        let mut buffer = vec![0u8; PUBLIC_KEY_CAPACITY];
+        let mut buffer = vec![UNWRITTEN; PUBLIC_KEY_CAPACITY];
         let mut length = 0usize;
         let capacity = buffer.len();
         let pointer = buffer.as_mut_ptr();
@@ -110,8 +110,7 @@ impl World {
         if !call.is_ok() {
             return Err(format!("cpb_core_get_device_key returned {:?}", call.status));
         }
-        buffer.truncate(length);
-        Ok(buffer)
+        self.given_bytes(position, call, buffer, length)
     }
 
     /// The key reference of the device at `position`, from its state snapshot.
@@ -334,7 +333,7 @@ impl World {
     ) -> Result<(Call, IssuedCode), String> {
         let named = new_device.map(reference).transpose()?;
         let named_pointer = named.as_ref().map_or(std::ptr::null(), std::ptr::from_ref);
-        let mut buffer = vec![0u8; CODE_CAPACITY];
+        let mut buffer = vec![UNWRITTEN; CODE_CAPACITY];
         let capacity = buffer.len();
         let pointer = buffer.as_mut_ptr();
         let mut length = 0usize;
@@ -355,8 +354,17 @@ impl World {
                 )
             }
         })?;
-        buffer.truncate(if call.is_ok() { length.min(capacity) } else { 0 });
-        Ok((call, IssuedCode { code: buffer, code_id }))
+        let code = self.given_bytes(position, call, buffer, length)?;
+        Ok((call, IssuedCode { code, code_id }))
+    }
+
+    /// The bytes a command wrote to `buffer`; none unless it returned `CPB_STATUS_OK`.
+    fn given_bytes(&mut self, position: usize, call: Call, buffer: Vec<u8>, length: usize) -> Result<Vec<u8>, String> {
+        if !call.is_ok() {
+            return Ok(Vec::new());
+        }
+        written_bytes(call.function, buffer, length)
+            .map_err(|violation| self.broken(Participant::Device(position), violation))
     }
 
     /// `cpb_core_accept_bootstrapping_code`: the host takes a code a new device issued.
@@ -394,7 +402,7 @@ impl World {
     ///
     /// As `core_command`.
     pub fn issue_device_bootstrapping_code(&mut self, position: usize) -> Result<(Call, Vec<u8>), String> {
-        let mut buffer = vec![0u8; CODE_CAPACITY];
+        let mut buffer = vec![UNWRITTEN; CODE_CAPACITY];
         let capacity = buffer.len();
         let pointer = buffer.as_mut_ptr();
         let mut length = 0usize;
@@ -402,8 +410,7 @@ impl World {
             // SAFETY: the core is live; the buffer holds `capacity` bytes.
             unsafe { cpb_sys::cpb_core_issue_device_bootstrapping_code(core, pointer, capacity, &raw mut length) }
         })?;
-        buffer.truncate(if call.is_ok() { length.min(capacity) } else { 0 });
-        Ok((call, buffer))
+        Ok((call, self.given_bytes(position, call, buffer, length)?))
     }
 
     /// `cpb_core_start_bootstrapping`: a new device begins with a code and a proposed name.
@@ -434,7 +441,7 @@ impl World {
     ///
     /// As `core_command`.
     pub fn issue_short_code(&mut self, position: usize, pbkdf_iterations: u32) -> Result<(Call, String), String> {
-        let mut buffer = vec![0u8; DIGITS_CAPACITY];
+        let mut buffer = vec![UNWRITTEN; DIGITS_CAPACITY];
         let capacity = buffer.len();
         let pointer = buffer.as_mut_ptr().cast::<core::ffi::c_char>();
         let mut length = 0usize;
@@ -442,16 +449,13 @@ impl World {
             // SAFETY: the core is live; the buffer holds `capacity` bytes.
             unsafe { cpb_sys::cpb_core_issue_short_code(core, pbkdf_iterations, pointer, capacity, &raw mut length) }
         })?;
-        buffer.truncate(if call.is_ok() { length.min(capacity) } else { 0 });
+        let buffer = self.given_bytes(position, call, buffer, length)?;
         if buffer.contains(&NUL) {
             let violation = Violation {
                 function: "cpb_core_issue_short_code",
                 detail: format!("the {length} digits it gives hold a NUL, where cpb.h gives them without one"),
             };
-            let device = self.devices.get_mut(position).ok_or("no such device")?;
-            let message = format!("{}: {violation}", device.name);
-            device.violations.push(violation);
-            return Err(message);
+            return Err(self.broken(Participant::Device(position), violation));
         }
         let digits = buffer.iter().map(|byte| char::from(*byte)).collect();
         Ok((call, digits))
@@ -480,6 +484,23 @@ impl World {
                     proposed_name.len(),
                 )
             }
+        })
+    }
+
+    /// `cpb_core_set_external_device_key`.
+    ///
+    /// # Errors
+    ///
+    /// As `core_command`.
+    pub fn set_external_device_key(
+        &mut self,
+        position: usize,
+        suite: cpb_sys::cpb_cipher_suite,
+        public_key: &[u8],
+    ) -> Result<Call, String> {
+        self.core_command(position, "cpb_core_set_external_device_key", |core| {
+            // SAFETY: the core is live; the key is valid for the call and the core keeps no pointer.
+            unsafe { cpb_sys::cpb_core_set_external_device_key(core, suite, public_key.as_ptr(), public_key.len()) }
         })
     }
 

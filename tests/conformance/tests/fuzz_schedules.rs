@@ -5,11 +5,15 @@
 //! (deliveries in any order, lost and repeated messages, transfers, new sessions, power failures,
 //! jumps to the next deadline, suspensions, next group states and owner key updates), each chosen
 //! by the seed of the schedule. The oracle of the bus model (`cpb_conformance::oracle`) checks its
-//! properties after every step; the simulator checks the rules of the interface; no call returns
-//! `CPB_STATUS_INTERNAL`; and no step takes longer than the time limit of the run
-//! (`CPB_FUZZ_INPUT_SECONDS`, 5 unless set).
+//! properties after every step; the simulator checks the rules of the interface; every call, those
+//! of a restart after a power failure among them, returns a status the text gives it in a running
+//! group (`cpb_conformance::judge::a_running_group_admits`); and no step takes longer than the time
+//! limit of the run (`CPB_FUZZ_INPUT_SECONDS`, 5 unless set).
 //!
-//! Whether the group still gets anywhere is not judged: a network that loses messages may stop it.
+//! While messages are lost, the group need not get anywhere. After the steps the network loses
+//! nothing and every device begins a session: then every group member is ready in the epoch and the
+//! group state of the host, and a transfer passes between two of them.
+//!
 //! A run gives `CPB_FUZZ_INPUTS` steps in all, 200 unless set, in schedules of `SCHEDULE_STEPS`.
 
 #![deny(
@@ -20,12 +24,15 @@
 )]
 
 use cpb_conformance::fuzz::{self, Watchdog, too_long};
-use cpb_conformance::group::{Group, group_with_members};
+use cpb_conformance::group::{
+    Group, begin_member_sessions, event_kinds, group_with_members, reported, settle_network, state_of, step, step_ok,
+};
+use cpb_conformance::judge::a_running_group_admits;
 use cpb_conformance::observe::supported_suites;
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
 use cpb_simulator::world::Happening;
-use cpb_simulator::{Faults, Random, Start, World};
-use cpb_sys::{cpb_cipher_suite, cpb_draft_kind, cpb_status};
+use cpb_simulator::{Faults, Participant, Random, Start, World};
+use cpb_sys::{cpb_cipher_suite, cpb_draft_kind, cpb_event_kind};
 
 /// The seed of every run in this file; each schedule mixes in its number.
 const SEED: u64 = 0x5343_4845_4455_4C45;
@@ -164,25 +171,80 @@ fn take(world: &mut World, random: &mut Random, group: &Group, action: Action, r
     world.observe()
 }
 
-/// The calls since `mark` that returned `CPB_STATUS_INTERNAL`, by participant and function.
-fn defects(world: &World, mark: usize) -> Vec<String> {
-    world
-        .history
-        .get(mark..)
-        .unwrap_or_default()
-        .iter()
-        .filter_map(|entry| match &entry.happening {
-            Happening::Call(call) | Happening::Delivered { call, .. }
-                if call.status == cpb_status::CPB_STATUS_INTERNAL =>
-            {
-                Some(format!("{:?}: {}", entry.participant, call.function))
-            }
-            _ => None,
+/// The calls since `mark` that returned a status the text does not give them in a running group, by
+/// participant and function.
+fn unlawful_calls(world: &World, mark: usize) -> Vec<String> {
+    let calls = world.history.get(mark..).unwrap_or_default().iter().filter_map(|entry| match &entry.happening {
+        Happening::Call(call) | Happening::Delivered { call, .. } => Some((entry.participant, call)),
+        _ => None,
+    });
+    calls
+        .filter(|(participant, call)| {
+            !matches!(participant, Participant::Attacker | Participant::Captured(_))
+                && !a_running_group_admits(call.function, call.status)
         })
+        .map(|(participant, call)| format!("{participant:?}: {} returned {:?}", call.function, call.status))
         .collect()
 }
 
-/// Random schedules of a group; the oracle of the bus model holds after every step.
+/// The group after its schedule, on a network that loses nothing: with no suspension left and a new
+/// session of every device, the group members are where the host is, and a transfer passes.
+fn works_again(world: &mut World, test: &str, group: &Group) -> Result<(), Failure> {
+    const SECTION: &str = "goals 3, 9; format 7.1, 9.5, 9.6, 9.7";
+    world.faults = Faults::default();
+    settle_network(world, test)?;
+    let host = group.host.device;
+    let call = world.start_session(host)?;
+    step_ok(world, test, "api.md 3.1, 4.3", call)?;
+    settle_network(world, test)?;
+    begin_member_sessions(world, test, group)?;
+    for member in &group.members {
+        // The device need not be suspended: what the call returns then is not said (api.md 7.1).
+        world.cancel_suspension(host, &member.reference)?;
+        settle_network(world, test)?;
+    }
+    let of_host = state_of(world, host)?;
+    for member in &group.members {
+        let state = state_of(world, member.device)?;
+        let is_with_the_host = (state.epoch, state.group_state_number) == (of_host.epoch, of_host.group_state_number);
+        step(
+            world,
+            test,
+            SECTION,
+            "after a new session of every device each group member is ready and not suspended, in the epoch and the \
+             group state of the host",
+            &format!(
+                "ready {}, suspended {}, epoch {} and group state {}; the host: {} and {}",
+                state.ready,
+                state.suspended,
+                state.epoch,
+                state.group_state_number,
+                of_host.epoch,
+                of_host.group_state_number
+            ),
+            state.ready && !state.suspended && is_with_the_host,
+        )?;
+    }
+    let [sender, receiver, ..] = group.members.as_slice() else {
+        return Err(Failure::from("the group has fewer than two members"));
+    };
+    let taker = Participant::Device(receiver.device);
+    let mark = world.mark();
+    let (opened, _) = world.open_transfer(sender.device, &receiver.reference, TRANSFER_LENGTH, TRANSFER_PROTOCOL)?;
+    step_ok(world, test, "api.md 6.1", opened)?;
+    settle_network(world, test)?;
+    step(
+        world,
+        test,
+        SECTION,
+        "a transfer between two of them arrives: the receiver reports CPB_EVENT_TRANSFER_OPENED",
+        &event_kinds(world, taker, mark),
+        reported(world, taker, mark, cpb_event_kind::CPB_EVENT_TRANSFER_OPENED),
+    )
+}
+
+/// Random schedules of a group: the oracle of the bus model holds after every step, every call
+/// returns a status the text gives it, and the group works again once the network does.
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn fuzz_schedules_of_a_group() -> Result<(), Failure> {
@@ -200,6 +262,7 @@ fn fuzz_schedules_of_a_group() -> Result<(), Failure> {
         let mut random = Random::new(world.seed);
         let mark = world.mark();
         let mut taken = Vec::new();
+        let mut is_broken = false;
         for round in 0..SCHEDULE_STEPS {
             let action = ACTIONS.get(pick(&mut random, ACTIONS.len())).copied().unwrap_or(Action::Deliver);
             taken.push(action);
@@ -224,21 +287,23 @@ fn fuzz_schedules_of_a_group() -> Result<(), Failure> {
                 let observed = format!("{label}: {error}");
                 record(&world, claim, &observed, false)?;
                 failed.push(observed);
+                is_broken = true;
                 break;
             }
         }
-        let found = defects(&world, mark);
+        let found = unlawful_calls(&world, mark);
         let claim = Claim {
             test: TEST,
             requirements: &[],
             section: SECTION,
-            expected: "every step of a schedule keeps the properties of the bus model, and no call returns \
-                       CPB_STATUS_INTERNAL",
+            expected: "every step of a schedule keeps the properties of the bus model, and every call returns a \
+                       status the text gives it in a running group: a start, a new session and a step of the tool \
+                       CPB_STATUS_OK, a transfer or a message only what it can wait for",
             strength: Strength::Required,
         };
         let observed = format!(
             "schedule {schedule}: {} steps, each within a limit of {} seconds; calls that returned \
-             CPB_STATUS_INTERNAL: {found:?}",
+             another status: {found:?}",
             taken.len(),
             watchdog.limit().as_secs()
         );
@@ -246,6 +311,11 @@ fn fuzz_schedules_of_a_group() -> Result<(), Failure> {
             failed.push(observed.clone());
         }
         record(&world, claim, &observed, found.is_empty())?;
+        if world.violations().is_empty() && !is_broken {
+            if let Err(failure) = works_again(&mut world, TEST, &group) {
+                failed.push(format!("schedule {schedule}, after its steps: {failure:?}"));
+            }
+        }
     }
     fail_if_any(TEST, SEED, &failed)
 }

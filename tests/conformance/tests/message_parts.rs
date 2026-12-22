@@ -18,13 +18,14 @@
 
 use cpb_conformance::catalog::rename_group;
 use cpb_conformance::group::{Member, begin_member_sessions, group_with_members, reported, step_ok};
-use cpb_conformance::states::message_kind;
+use cpb_conformance::observe::suite_lengths;
+use cpb_conformance::states::{message_kind, snapshot};
 use cpb_conformance::vectors::{self, Outcome as VectorOutcome, ReadAs};
 use cpb_conformance::{Claim, Failure, Strength, check, life_cycle_suite};
 use cpb_simulator::device::Call;
 use cpb_simulator::interface::Destination;
 use cpb_simulator::{DeviceConfig, Envelope, Participant, Start, World};
-use cpb_sys::{cpb_event_kind, cpb_message_kind, cpb_status};
+use cpb_sys::{cpb_check, cpb_event_kind, cpb_message_kind, cpb_status};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x5041_5254_5331;
@@ -37,6 +38,20 @@ const OTHER_ADDRESS: &[u8] = b"other";
 const FIRST_PART_LENGTH: usize = 2;
 /// The shortest message this test splits: the first part, a byte skipped and a last part.
 const SHORTEST_MESSAGE: usize = FIRST_PART_LENGTH + 2;
+/// The bytes of a part of one byte.
+const ONE_BYTE_PART: usize = 1;
+/// The parts a message comes in when it is split into thirds.
+const THREE_PARTS: usize = 3;
+/// The bytes of a part of a message longer than the memory of a core.
+const LONG_MESSAGE_PART: usize = 0x4000;
+/// The bytes of the tail of a later minor version, which no receiver reads (format 3.3).
+const TAIL_BYTE: u8 = 0;
+/// Where `minor_version` is in a message header (format 3.6).
+const MINOR_VERSION_BYTE: usize = 1;
+/// A minor version later than any library this suite checks knows (format 3.3).
+const LATER_MINOR_VERSION: u8 = u8::MAX;
+/// Where `length` is in a message header (format 3.6: `uint32 length` after three bytes).
+const LENGTH_AT: std::ops::Range<usize> = 3..7;
 /// The offset at which every message begins.
 const START: u64 = 0;
 /// One byte, for an offset or a length one off.
@@ -131,6 +146,154 @@ fn parts_out_of_order_change_nothing() -> Result<(), Failure> {
         && again.is_ok()
         && continued_old.status == cpb_status::CPB_STATUS_INVALID_ARGUMENT
         && completed.status == cpb_status::CPB_STATUS_DISCARDED;
+    check(&world, claim, &observed, held)
+}
+
+/// A message in three parts and more is taken as one in two; a part that begins inside what the
+/// core has already, or that continues a message when none is in progress, changes nothing.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_message_comes_in_any_number_of_parts() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/message_parts.rs::a_message_comes_in_any_number_of_parts";
+    let mut world = World::new(SEED);
+    let device = world.add_device("new device", DeviceConfig::new(life_cycle_suite()));
+    let call = world.start_device(device, Start { generate_key: Some(life_cycle_suite()), ..Start::default() })?;
+    step_ok(&world, TEST, "api.md 3.1", call)?;
+    let message = discarded_message()?;
+    let whole = length_of(&message);
+    let now = world.now;
+    let invalid = cpb_status::CPB_STATUS_INVALID_ARGUMENT;
+    for part_length in [ONE_BYTE_PART, FIRST_PART_LENGTH, message.len().div_ceil(THREE_PARTS)] {
+        let first_offset = length_of(message.get(..part_length).unwrap_or_default());
+        let rest = message.get(part_length..).unwrap_or_default();
+        let core = world.devices.get_mut(device).ok_or("no such device")?;
+        let before_any = core.receive_part(now, SENDER_ADDRESS, whole, first_offset, rest)?;
+        let mut offset = START;
+        let mut statuses = Vec::new();
+        let mut overlaps = Vec::new();
+        for part in message.chunks(part_length) {
+            // From the third part on, the last byte of the part before is given once more.
+            if offset > first_offset {
+                let overlap = core.receive_part(now, SENDER_ADDRESS, whole, offset - ONE_BYTE, part)?;
+                overlaps.push(overlap.status);
+            }
+            statuses.push(core.receive_part(now, SENDER_ADDRESS, whole, offset, part)?.status);
+            offset += length_of(part);
+        }
+        let last = statuses.pop();
+        let after = core.receive_part(now, SENDER_ADDRESS, whole, first_offset, rest)?;
+        let claim = Claim {
+            test: TEST,
+            requirements: &[],
+            section: "api.md 2.6, 4.1",
+            expected: "a part with an offset above 0 returns CPB_STATUS_INVALID_ARGUMENT before a message is begun \
+                       and after it is whole; every part in order but the last returns CPB_STATUS_OK, whatever their \
+                       number; a part that begins one byte before the next one due returns \
+                       CPB_STATUS_INVALID_ARGUMENT and changes nothing; the last part completes the message, which \
+                       the new device discards: CPB_STATUS_DISCARDED",
+            strength: Strength::Required,
+        };
+        let not_taken = statuses.iter().filter(|status| **status != cpb_status::CPB_STATUS_OK).count();
+        let not_refused = overlaps.iter().filter(|status| **status != invalid).count();
+        let observed = format!(
+            "parts of {part_length} bytes: before any {:?}; {} parts before the last, not CPB_STATUS_OK {not_taken}; \
+             {} parts begun one byte early, not refused {not_refused}; last {last:?}; after the whole {:?}",
+            before_any.status,
+            statuses.len(),
+            overlaps.len(),
+            after.status
+        );
+        let held = before_any.status == invalid
+            && statuses.len() >= THREE_PARTS - 1
+            && not_taken == 0
+            && not_refused == 0
+            && last == Some(cpb_status::CPB_STATUS_DISCARDED)
+            && after.status == invalid;
+        check(&world, claim, &observed, held)?;
+    }
+    Ok(())
+}
+
+/// A session announcement as a later minor version could send it, with a tail
+/// before its signature that makes it one byte longer than `size` (format 3.3): a tail alone makes
+/// no message malformed, so that only its length speaks against it.
+fn announcement_longer_than(announcement: &[u8], signature: usize, size: usize) -> Result<Vec<u8>, Failure> {
+    let signed = announcement.len().checked_sub(signature).ok_or("the announcement is shorter than its signature")?;
+    let (fields, signature_bytes) = announcement.split_at(signed);
+    let mut message = fields.to_vec();
+    message.resize(size.saturating_add(1).max(announcement.len()).saturating_sub(signature), TAIL_BYTE);
+    message.extend_from_slice(signature_bytes);
+    let after_header = message.len().checked_sub(LENGTH_AT.end).ok_or("the announcement has no header")?;
+    let length = u32::try_from(after_header).map_err(|_| "the message is longer than a header can say")?;
+    *message.get_mut(MINOR_VERSION_BYTE).ok_or("the announcement has no header")? = LATER_MINOR_VERSION;
+    message.get_mut(LENGTH_AT).ok_or("the announcement has no header")?.copy_from_slice(&length.to_be_bytes());
+    Ok(message)
+}
+
+/// A message longer than all the memory of the core is given in parts: each part but the last is
+/// taken, and at the last one the message is discarded with `CPB_CHECK_CAPACITY`; it changes
+/// nothing, and the group member then takes the announcement of the host as it was.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_message_too_long_to_hold_is_discarded_at_its_last_part() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/message_parts.rs::a_message_too_long_to_hold_is_discarded_at_its_last_part";
+    let suite = life_cycle_suite();
+    let mut world = World::new(SEED);
+    let group = group_with_members(&mut world, TEST, suite, ONE_MEMBER)?;
+    let member = group.members.first().cloned().ok_or("the group has no group member")?;
+    let (receiver, sender) = (Participant::Device(member.device), Participant::Device(group.host.device));
+    world.isolated.push(sender);
+    let mark = world.mark();
+    let call = world.start_session(group.host.device)?;
+    step_ok(&world, TEST, "api.md 3.1", call)?;
+    let announcement = world
+        .sent_since(sender, mark)
+        .into_iter()
+        .find(|sent| message_kind(&sent.bytes) == Some(cpb_message_kind::CPB_MESSAGE_SESSION_ANNOUNCEMENT))
+        .cloned()
+        .ok_or("the host announced no session")?;
+    let signature = usize::try_from(suite_lengths(suite).ok_or("the suite has no lengths")?.device_signature)
+        .map_err(|_| "a signature is longer than the memory of this machine")?;
+    let size = world.devices.get(member.device).ok_or("no such device")?.memory_size()?;
+    let message = announcement_longer_than(&announcement.bytes, signature, size)?;
+    let whole = length_of(&message);
+    let before = snapshot(&mut world, member.device)?;
+    let mark = world.mark();
+    let now = world.now;
+    let core = world.devices.get_mut(member.device).ok_or("no such device")?;
+    let mut offset = START;
+    let mut statuses = Vec::new();
+    for part in message.chunks(LONG_MESSAGE_PART) {
+        statuses.push(core.receive_part(now, &announcement.from_address, whole, offset, part)?.status);
+        offset += length_of(part);
+    }
+    let last = statuses.pop();
+    world.settle(receiver)?;
+    let capacity = world.logs_since(receiver, mark).iter().any(|log| log.check == cpb_check::CPB_CHECK_CAPACITY);
+    let unchanged = snapshot(&mut world, member.device)? == before && world.sent_since(receiver, mark).is_empty();
+    let mark = world.mark();
+    let taken = world.inject(receiver, &announcement.from_address, announcement.bytes.clone())?;
+    let session = reported(&world, receiver, mark, cpb_event_kind::CPB_EVENT_PEER_SESSION_STARTED);
+    let claim = Claim {
+        test: TEST,
+        requirements: &[],
+        section: "format 3.3; api.md 2.6, 4.1, A.6",
+        expected: "a session announcement with a tail of a later minor version, one byte longer than the memory of \
+                   the core, given in parts: every part but the last returns CPB_STATUS_OK, the last \
+                   CPB_STATUS_DISCARDED with a log record that names CPB_CHECK_CAPACITY; the group member sends nothing \
+                   and its snapshot and records stay as they were; the announcement as the host sent it is then taken: CPB_EVENT_PEER_SESSION_STARTED",
+        strength: Strength::Required,
+    };
+    let not_taken = statuses.iter().filter(|status| **status != cpb_status::CPB_STATUS_OK).count();
+    let observed = format!(
+        "{} bytes for a core of {size}; {} parts before the last, not CPB_STATUS_OK {not_taken}; last {last:?}; \
+         CPB_CHECK_CAPACITY logged {capacity}; unchanged {unchanged}; the announcement itself {taken:?}, new session \
+         {session}",
+        message.len(),
+        statuses.len()
+    );
+    let held = not_taken == 0 && last == Some(cpb_status::CPB_STATUS_DISCARDED) && capacity && unchanged && session;
     check(&world, claim, &observed, held)
 }
 

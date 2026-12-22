@@ -377,12 +377,16 @@ impl Tool {
             let mut store = cpb_store { struct_size: struct_size::<cpb_store>(), ..Default::default() };
             // SAFETY: the tool is live and the structure is valid for writing.
             match unsafe { cpb_sys::cpb_tool_poll_store(tool, &raw mut store) } {
-                cpb_status::CPB_STATUS_EMPTY => return Ok(None),
+                cpb_status::CPB_STATUS_EMPTY => {
+                    self.nothing_unfinished(FUNCTION, |powered| &powered.store_parts, "CPB_STATUS_EMPTY")?;
+                    return Ok(None);
+                }
                 cpb_status::CPB_STATUS_OK => {}
                 other => return Err(format!("{}: {FUNCTION} returned {other:?}", self.name)),
             }
             let name = RecordName { kind: store.record_kind.0, index: store.record_index };
             if store.operation == cpb_store_operation::CPB_STORE_DELETE {
+                self.nothing_unfinished(FUNCTION, |powered| &powered.store_parts, "CPB_STORE_DELETE")?;
                 return Ok(Some(StoreRequest { store_id: store.store_id, name, operation: Operation::Delete }));
             }
             if store.operation != cpb_store_operation::CPB_STORE_WRITE {
@@ -429,7 +433,10 @@ impl Tool {
             let mut transmit = cpb_transmit { struct_size: struct_size::<cpb_transmit>(), ..Default::default() };
             // SAFETY: the tool is live and the structure is valid for writing.
             match unsafe { cpb_sys::cpb_tool_poll_transmit(tool, &raw mut transmit) } {
-                cpb_status::CPB_STATUS_EMPTY => return Ok(None),
+                cpb_status::CPB_STATUS_EMPTY => {
+                    self.nothing_unfinished(FUNCTION, |powered| &powered.transmit_parts, "CPB_STATUS_EMPTY")?;
+                    return Ok(None);
+                }
                 cpb_status::CPB_STATUS_OK => {}
                 other => return Err(format!("{}: {FUNCTION} returned {other:?}", self.name)),
             }
@@ -453,6 +460,18 @@ impl Tool {
         }
     }
 
+    /// An output that comes between the parts of a message or record breaks the rule that the parts
+    /// come in order until the whole is complete (api.md 2.6).
+    fn nothing_unfinished(
+        &mut self,
+        function: &'static str,
+        parts: impl Fn(&Powered) -> &Parts,
+        what: &str,
+    ) -> Result<(), String> {
+        let powered = self.powered.as_ref().ok_or("no power")?;
+        parts(powered).unfinished_before(function, what).map_err(|violation| self.record(violation))
+    }
+
     fn record(&mut self, violation: Violation) -> String {
         let message = format!("{}: {violation}", self.name);
         self.violations.push(violation);
@@ -468,7 +487,7 @@ impl Tool {
         let tool = self.tool()?;
         // SAFETY: the tool is live.
         let status = unsafe { cpb_sys::cpb_tool_wipe(tool) };
-        let nonzero = self.powered.as_ref().map_or(0, |powered| powered.memory.nonzero_bytes());
+        let nonzero = self.powered.as_ref().map_or(0, |powered| powered.memory.written_nonzero_bytes());
         Ok((Call { function: "cpb_tool_wipe", status }, nonzero))
     }
 

@@ -4,7 +4,7 @@
 //! The rows of format Appendix C.3 whose input is a packet that an honest device sends: line
 //! packets (format 9.13), setup and data packets to the host and from a group member to one without
 //! a group state certificate (9.5), a certificate of a later group state and the state request it
-//! brings (9.6, 9.11, 9.7), a group state update that removes the receiver (7.6), an update
+//! brings (9.6, 9.11, 9.7), a group state update that leaves another device out (7.2, 7.6), an update
 //! unavailable packet (9.8), an evidence packet (9.14) and the bootstrap acknowledgement (9.9).
 //! Packets of kinds that no honest device sends to the receiver are not made here: the test has no
 //! session private key under which to seal them.
@@ -26,7 +26,7 @@ use cpb_conformance::states::{discard_claim, discards, message_kind};
 use cpb_conformance::{Failure, check};
 use cpb_simulator::interface::{Destination, EventDetail};
 use cpb_simulator::{DeviceConfig, Envelope, Participant, Start, World};
-use cpb_sys::{cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_status, cpb_stop_reason};
+use cpb_sys::{cpb_check, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_status, cpb_stop_reason};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x5041_434B_4554_5321;
@@ -49,6 +49,8 @@ const MISSED_UPDATES: usize = 2;
 /// Group members of the evidence test: the receiver of the evidence and the device whose key is
 /// copied.
 const MEMBERS_FOR_EVIDENCE: usize = 2;
+/// The packets a host sends a group member unasked when it certifies its group state again.
+const ONE_CERTIFICATE_PACKET: usize = 1;
 /// The new display name of the group in a next group state.
 const NEW_GROUP_NAME: &[u8] = b"renamed group";
 
@@ -296,6 +298,9 @@ fn member_without_certificate_takes_no_transfer_of_another_member() -> Result<()
         )?;
         let mark = world.mark();
         let opened = send_transfer(&mut world, TEST, &sender, &receiver)?;
+        let packets = packets_to(&world, sender.device, mark, &receiver.reference).len();
+        let checks: Vec<cpb_check> =
+            world.logs_since(Participant::Device(receiver.device), mark).iter().map(|log| log.check).collect();
         check(
             &world,
             required(
@@ -303,13 +308,18 @@ fn member_without_certificate_takes_no_transfer_of_another_member() -> Result<()
                 &["T-056"],
                 "format C.3, 9.5",
                 "a group member without a group state certificate discards a setup packet of a device other than \
-                 the host, and so takes none of its data packets",
+                 the host, naming CPB_CHECK_CERTIFICATE_FIRST, and so takes none of its data packets, though the other \
+                 group member, which is ready and holds its line, opens the transfer and sends it",
             ),
             &format!(
-                "open_transfer {opened:?}; receiver: {}",
+                "open_transfer {opened:?}, packets sent {packets}; checks logged by the receiver {checks:?}; receiver: \
+                 {}",
                 event_kinds(&world, Participant::Device(receiver.device), mark)
             ),
-            !opened_from(&world, receiver.device, mark, &sender.reference)
+            opened == cpb_status::CPB_STATUS_OK
+                && packets > 0
+                && checks.contains(&cpb_check::CPB_CHECK_CERTIFICATE_FIRST)
+                && !opened_from(&world, receiver.device, mark, &sender.reference)
                 && accepted_from(&world, receiver.device, mark, &sender.reference) == 0,
         )?;
         let sent = packets_to(&world, receiver.device, session_mark, &sender.reference).len();
@@ -358,19 +368,32 @@ fn a_certificate_of_a_later_group_state_brings_the_member_forward() -> Result<()
         step_ok(&world, TEST, "api.md 7.1, format 6.7", call)?;
         settle_network(&mut world, TEST)?;
         let after = state_of(&mut world, member.device)?;
-        let accepted = reported_kind(&world, member.device, mark, cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED);
+        let order = [cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED, cpb_event_kind::CPB_EVENT_READY];
+        let taken: Vec<cpb_event_kind> = world
+            .events_since(participant, mark)
+            .iter()
+            .map(|event| event.kind)
+            .filter(|kind| order.contains(kind))
+            .collect();
+        let asked =
+            world.logs_since(participant, mark).iter().any(|log| log.check == cpb_check::CPB_CHECK_GROUP_STATE_NUMBER);
+        let request = packets_to(&world, member.device, mark, &group.host.reference).first().map(|packet| packet.id);
+        let answers = packets_to(&world, group.host.device, mark, &member.reference);
+        let unasked = answers.iter().filter(|packet| request.is_none_or(|request| packet.id < request)).count();
         check(
             &world,
             required(
                 TEST,
                 &["T-061", "T-069"],
                 "format C.3, 9.6, 9.7, 9.11",
-                "a group member given a group state certificate of a later group state sends the host a state request; \
-                 the host answers with a group state update packet, which brings the member to the host's group \
-                 state (CPB_EVENT_GROUP_STATE_ACCEPTED) with its group state certificate: ready",
+                "a group member given a group state certificate of a later group state, the one packet the host sends \
+                 unasked, discards it naming CPB_CHECK_GROUP_STATE_NUMBER and sends the host a state request; the \
+                 host answers with a group state update packet, which brings the member to the host's group state \
+                 with its group state certificate: CPB_EVENT_GROUP_STATE_ACCEPTED, then CPB_EVENT_READY",
             ),
             &format!(
-                "member held group state {} while the host held {}; after: group state {}, ready {}; events: {}",
+                "packets of the host before the member's first {unasked}, in all {}; check named: {asked}; member held group state {} while the host held {}; after: group state {}, ready {}; events: {}",
+                answers.len(),
                 behind.group_state_number,
                 host.group_state_number,
                 after.group_state_number,
@@ -378,7 +401,11 @@ fn a_certificate_of_a_later_group_state_brings_the_member_forward() -> Result<()
                 event_kinds(&world, participant, mark)
             ),
             behind.group_state_number < host.group_state_number
-                && accepted
+                && request.is_some()
+                && unasked == ONE_CERTIFICATE_PACKET
+                && answers.len() > unasked
+                && asked
+                && taken == order
                 && after.group_state_number == host.group_state_number
                 && after.ready,
         )?;
@@ -386,15 +413,18 @@ fn a_certificate_of_a_later_group_state_brings_the_member_forward() -> Result<()
     Ok(())
 }
 
-/// The group owner removes a group member in its session: the host's group state update packet
-/// stops the removed member, which keeps that it was removed, and brings the other group member to
-/// the new group state with its certificate.
+/// The group owner removes a group member in its session: the host's group state update packet brings
+/// the other group member to the new group state with its certificate. The removed one gets no packet
+/// from either, since a pipe ends with the group state that leaves one of its devices out (format
+/// 7.2); it is still a group member until its next session, in which the host shows it its key
+/// absent, and it keeps that it was removed and stops.
 ///
 /// Requirement: T-062
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
-fn a_group_state_update_removes_its_absent_member() -> Result<(), Failure> {
-    const TEST: &str = "tests/conformance/tests/packets.rs::a_group_state_update_removes_its_absent_member";
+fn a_removed_member_gets_no_packet_and_learns_it_in_its_next_session() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/packets.rs::a_removed_member_gets_no_packet_and_learns_it_in_its_next_session";
     let suites = supported_suites();
     require_suites(TEST, &suites)?;
     for suite in suites {
@@ -407,27 +437,20 @@ fn a_group_state_update_removes_its_absent_member() -> Result<(), Failure> {
         let before = state_of(&mut world, kept.device)?;
         let mark = world.mark();
         remove_member(&mut world, TEST, &mut group, &removed)?;
-        let gone = state_of(&mut world, removed.device)?;
+        let unaware = state_of(&mut world, removed.device)?;
+        let to_the_removed = packets_to(&world, group.host.device, mark, &removed.reference).len()
+            + packets_to(&world, kept.device, mark, &removed.reference).len();
         check(
             &world,
             required(
                 TEST,
                 &["T-062"],
-                "format C.3, 7.6, 9.7",
-                "a group member given a group state update packet with own_absence keeps in nonvolatile memory that it \
-                 was removed (CPB_RECORD_REMOVED), reports CPB_EVENT_STOPPED and stops with CPB_STOP_REMOVED",
+                "format 7.2, 7.6, 9.7",
+                "the host and the other group member end their pipes with the removed one when they take the group \
+                 state without it: neither sends it a packet, and it stays a group member",
             ),
-            &format!(
-                "role {:?}, stop reason {:?}; removal kept: {}; events: {}",
-                gone.role,
-                gone.stop_reason,
-                holds_record(&world, removed.device, cpb_record_kind::CPB_RECORD_REMOVED),
-                event_kinds(&world, Participant::Device(removed.device), mark)
-            ),
-            gone.role == cpb_role::CPB_ROLE_STOPPED
-                && gone.stop_reason == cpb_stop_reason::CPB_STOP_REMOVED
-                && holds_record(&world, removed.device, cpb_record_kind::CPB_RECORD_REMOVED)
-                && reported_kind(&world, removed.device, mark, cpb_event_kind::CPB_EVENT_STOPPED),
+            &format!("packets to the removed group member {to_the_removed}; its role {:?}", unaware.role),
+            to_the_removed == 0 && unaware.role == cpb_role::CPB_ROLE_MEMBER,
         )?;
         let after = state_of(&mut world, kept.device)?;
         check(
@@ -450,6 +473,33 @@ fn a_group_state_update_removes_its_absent_member() -> Result<(), Failure> {
             after.group_state_number > before.group_state_number
                 && after.ready
                 && reported_kind(&world, kept.device, mark, cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED),
+        )?;
+        let session = world.mark();
+        let call = world.start_session(removed.device)?;
+        step_ok(&world, TEST, "api.md 3.1, 7.6", call)?;
+        settle_network(&mut world, TEST)?;
+        let gone = state_of(&mut world, removed.device)?;
+        check(
+            &world,
+            required(
+                TEST,
+                &["T-062"],
+                "format C.3, 7.4, 7.6",
+                "a removed group member that begins a session gets from the host the proof that its key is absent: it \
+                 keeps in nonvolatile memory that it was removed (CPB_RECORD_REMOVED), reports CPB_EVENT_STOPPED and \
+                 stops with CPB_STOP_REMOVED",
+            ),
+            &format!(
+                "role {:?}, stop reason {:?}; removal kept: {}; events: {}",
+                gone.role,
+                gone.stop_reason,
+                holds_record(&world, removed.device, cpb_record_kind::CPB_RECORD_REMOVED),
+                event_kinds(&world, Participant::Device(removed.device), session)
+            ),
+            gone.role == cpb_role::CPB_ROLE_STOPPED
+                && gone.stop_reason == cpb_stop_reason::CPB_STOP_REMOVED
+                && holds_record(&world, removed.device, cpb_record_kind::CPB_RECORD_REMOVED)
+                && reported_kind(&world, removed.device, session, cpb_event_kind::CPB_EVENT_STOPPED),
         )?;
     }
     Ok(())
@@ -655,18 +705,19 @@ fn hand_packets(world: &mut World, sender: usize, mark: usize, device: &Member) 
     Ok(())
 }
 
-/// A group member out of reach while the group takes a next group state: the line packet of the
-/// other group member reaches it before the host's group state update packet, while it still holds
-/// the earlier group state, and it discards it. Once it takes the next group state and sends its own
-/// line packet, the other group member, which had sent its line packet to that session already,
-/// sends it once more, and no more than that: two line packets of one group state in one pipe
-/// (format 9.13); a transfer between them then goes through.
+/// A group member is out of reach while the group takes a next group state. The other group member
+/// sends it nothing over their pipe, for it does not know its line in the new group state. Once the
+/// late one takes the group state it announces its session again with its new line: the other sends
+/// it its line packet, takes the first line packet of the late one in that group state, and sends its
+/// own once more, and no more than that: two line packets of one group state in one pipe (format
+/// 9.13). A transfer between them then goes through.
 ///
 /// Requirement: R-060
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
-fn a_line_packet_that_came_too_early_is_sent_once_more() -> Result<(), Failure> {
-    const TEST: &str = "tests/conformance/tests/packets.rs::a_line_packet_that_came_too_early_is_sent_once_more";
+fn a_line_packet_waits_for_the_line_of_its_receiver_and_is_sent_once_more() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/packets.rs::a_line_packet_waits_for_the_line_of_its_receiver_and_is_sent_once_more";
     let suites = supported_suites();
     require_suites(TEST, &suites)?;
     for suite in suites {
@@ -681,7 +732,7 @@ fn a_line_packet_that_came_too_early_is_sent_once_more() -> Result<(), Failure> 
         let mark = world.mark();
         rename_group(&mut world, TEST, &group, NEW_GROUP_NAME)?;
         world.isolated.retain(|isolated| *isolated != late_participant);
-        hand_packets(&mut world, sender.device, mark, &late)?;
+        let too_early = packets_to(&world, sender.device, mark, &late.reference).len();
         hand_packets(&mut world, group.host.device, mark, &late)?;
         settle_network(&mut world, TEST)?;
         let after = world.mark();
@@ -694,16 +745,19 @@ fn a_line_packet_that_came_too_early_is_sent_once_more() -> Result<(), Failure> 
                 TEST,
                 &["R-060"],
                 "format 9.13, 9.5",
-                "the group member whose line packet came too early sends it once more when it takes the other's line \
-                 packet of the next group state, two line packets in all: the other then opens its transfer and \
-                 accepts every data packet",
+                "a group member sends another no packet in a next group state before it holds the other's line in \
+                 it; then it sends its line packet, and once more when it takes the other's first line packet of \
+                 that group state, two line packets in all: the other then opens its transfer and accepts every data \
+                 packet",
             ),
             &format!(
-                "line packets from the group member before the transfer {line_packets}; open returned {opened:?}; \
+                "packets before the late group member took the group state {too_early}, line packets before the \
+                 transfer {line_packets}; open returned {opened:?}; \
                  transfer opened: {}; data packets accepted {accepted} of {TRANSFER_LENGTH}",
                 opened_from(&world, late.device, after, &sender.reference)
             ),
-            line_packets == LINE_PACKETS_OF_ONE_GROUP_STATE
+            too_early == 0
+                && line_packets == LINE_PACKETS_OF_ONE_GROUP_STATE
                 && opened == cpb_status::CPB_STATUS_OK
                 && opened_from(&world, late.device, after, &sender.reference)
                 && u32::try_from(accepted).ok() == Some(TRANSFER_LENGTH),

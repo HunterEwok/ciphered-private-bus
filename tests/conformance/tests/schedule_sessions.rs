@@ -14,7 +14,9 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
-use cpb_conformance::captured::{Captured, bootstrap_captured, steps_since, supported_suites, took_step};
+use cpb_conformance::captured::{
+    Captured, bootstrap_captured, holds_pipe_with, steps_since, supported_suites, took_step,
+};
 use cpb_conformance::group::{
     event_kinds, group_with_members, hosted_group, reported, settle_network, state_of, step, step_ok,
 };
@@ -201,15 +203,20 @@ fn host_certifies_nothing_to_a_device_its_group_state_does_not_name() -> Result<
         captured.command(&mut world, &device, "start_session", [])?;
         settle_network(&mut world, TEST)?;
         let certified = took_step(&world, &device, mark, "certificate_taken");
+        let answered = holds_pipe_with(&mut world, &captured, &device, &group.host.reference)?;
         let claim = Claim {
             test: TEST,
             requirements: &[],
-            section: "models/bus/bus_impossible.pyv.part, run 86; format 9.6",
-            expected: "the host sends no certificate packet to a device its group state does not name",
+            section: "models/bus/bus_impossible.pyv.part, run 86; format 7.5, 9.6, 9.9",
+            expected: "the host answers the session of a device it bootstrapped, so that the two hold a pipe, and \
+                       sends no certificate packet to it while its group state does not name it",
             strength: Strength::Required,
         };
-        let observed = format!("the device's steps: {}", steps_since(&world, &device, mark));
-        if record(&world, claim, &observed, !certified)? == Outcome::Failed {
+        let observed = format!(
+            "the device holds a pipe with the host: {answered}; the device's steps: {}",
+            steps_since(&world, &device, mark)
+        );
+        if record(&world, claim, &observed, answered && !certified)? == Outcome::Failed {
             failed.push(format!("{suite:?}: {observed}"));
         }
     }

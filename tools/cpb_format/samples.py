@@ -77,6 +77,11 @@ HOST_LINE_FIELD = "host_line"
 HOST_AND_OWN_LINE_FIELDS = frozenset({HOST_LINE_FIELD, "own_line"})
 DEVICE_REFERENCE_FIELDS = frozenset({"device"})
 DEVICE_REFERENCE_FIELDS_BY_TYPE = {"AdmissionRequest": "host"}
+# A structure that carries owner key updates beside a group state: that group state, and its
+# certificate where it stands there too, are of the Group the last update reaches (Sections 7.4, 9.7).
+LINKS_FIELD = "owner_key_updates"
+LINKED_STATE_FIELD = "group_state"
+FIELDS_OF_THE_GROUP_REACHED = {LINKED_STATE_FIELD: "GroupState", "group_state_certificate": "GroupStateCertificate"}
 KEY_REFERENCE_LABEL = b"CPB key reference"
 NEXT_OWNER_KEY_LABEL = b"CPB next owner key"
 
@@ -201,6 +206,7 @@ class SampleMaker:
         if self.signer is not None:
             self.bind_keys(type_name, value, self.signer)
             self.give_host_line_its_own_key(value)
+            self.reach_the_group_of_the_last_link(value, self.signer)
             self.sign(type_name, value, self.signer)
         return value
 
@@ -211,6 +217,16 @@ class SampleMaker:
             return
         host_line = value[HOST_LINE_FIELD]["line"]
         host_line["member_key"] = self.filler(len(host_line["member_key"]))
+
+    def reach_the_group_of_the_last_link(self, value: dict[str, Any], signer: Signer) -> None:
+        """The group state and the certificate beside owner key updates are of the Group the last one
+        reaches, and signed again over it."""
+        if not value.get(LINKS_FIELD):
+            return
+        for name, type_name in FIELDS_OF_THE_GROUP_REACHED.items():
+            if name in value:
+                value[name]["group"] = group_reached(value[LINKS_FIELD][-1])
+                self.sign(type_name, value[name], signer)
 
     def bind_keys(self, type_name: str, value: dict[str, Any], signer: Signer) -> None:
         """Puts the signer's keys, and the references to them, in the fields that name them."""
@@ -237,7 +253,10 @@ class SampleMaker:
         if not is_signed(self.schema, type_name):
             return
         last = self.schema.types[type_name]["fields"][-1]["name"]
-        value[last] = signer.sign(signer_of(type_name, last), self.signature_content(type_name, value))
+        role = signer_of(type_name, last)
+        if role == OWNER and value.get(GROUP_TYPE.lower(), {}).get("owner_key") == signer.public_key(NEXT_OWNER):
+            role = NEXT_OWNER
+        value[last] = signer.sign(role, self.signature_content(type_name, value))
 
     def signature_content(self, type_name: str, value: dict[str, Any]) -> bytes:
         data = codec.write(type_name, value, self.context(), self.schema)
@@ -308,3 +327,13 @@ def sample(
 ) -> dict[str, Any]:
     """A well-formed sample of a structure in a cipher suite; with a signer, its signatures verify."""
     return SampleMaker(suite, label or type_name, schema, signer).structure(type_name)
+
+
+def group_reached(link: dict[str, Any]) -> dict[str, Any]:
+    """The Group of the epoch after an owner key update: its new owner key, the next epoch and the
+    hash of the owner key after that one (Section 6.5)."""
+    return {
+        "owner_key": link["new_owner_key"]["owner_key"],
+        "epoch": link["group"]["epoch"] + 1,
+        "next_owner_key_hash": link["next_owner_key_hash"],
+    }

@@ -94,6 +94,45 @@ impl cpb_status {
     pub const CPB_STATUS_SEED_NOT_STORED: Self = Self(34);
     pub const CPB_STATUS_BLOCKED: Self = Self(25);
 
+    /// Every value of the header, in its order.
+    pub const ALL: [Self; 35] = [
+        Self::CPB_STATUS_OK,
+        Self::CPB_STATUS_EMPTY,
+        Self::CPB_STATUS_DISCARDED,
+        Self::CPB_STATUS_INVALID_ARGUMENT,
+        Self::CPB_STATUS_BUFFER_TOO_SMALL,
+        Self::CPB_STATUS_MEMORY_TOO_SMALL,
+        Self::CPB_STATUS_MISALIGNED_MEMORY,
+        Self::CPB_STATUS_UNSUPPORTED_CIPHER_SUITE,
+        Self::CPB_STATUS_NEEDS_ENTROPY,
+        Self::CPB_STATUS_WRONG_STATE,
+        Self::CPB_STATUS_NOT_PERMITTED,
+        Self::CPB_STATUS_SUSPENDED,
+        Self::CPB_STATUS_NOT_READY,
+        Self::CPB_STATUS_NO_PEER_SESSION,
+        Self::CPB_STATUS_TRANSFER_LIMIT,
+        Self::CPB_STATUS_UNKNOWN_TRANSFER,
+        Self::CPB_STATUS_NUMBER_EXHAUSTED,
+        Self::CPB_STATUS_CAPACITY,
+        Self::CPB_STATUS_STOPPED,
+        Self::CPB_STATUS_NOT_HOST,
+        Self::CPB_STATUS_STORAGE_FAILED,
+        Self::CPB_STATUS_INVALID_RECORD,
+        Self::CPB_STATUS_INTERNAL,
+        Self::CPB_STATUS_NOT_BUILT,
+        Self::CPB_STATUS_SIGNATURE_CANCELLED,
+        Self::CPB_STATUS_HOST_MAY_LACK_MEMORY,
+        Self::CPB_STATUS_NOT_IN_SUITE,
+        Self::CPB_STATUS_RECORD_TOO_NEW,
+        Self::CPB_STATUS_PEER_KEY_REVOKED,
+        Self::CPB_STATUS_PEER_KEY_COPIED,
+        Self::CPB_STATUS_SHORT_CODE_WINDOW_CLOSED,
+        Self::CPB_STATUS_KEY_NOT_ERASED,
+        Self::CPB_STATUS_GROUP_CLOSED,
+        Self::CPB_STATUS_SEED_NOT_STORED,
+        Self::CPB_STATUS_BLOCKED,
+    ];
+
     /// The name of the value in the header, or None for a value the header does not have.
     #[must_use]
     pub const fn name(self) -> Option<&'static str> {
@@ -157,6 +196,10 @@ impl cpb_diagnostics_mode {
     pub const CPB_DIAGNOSTICS_RELEASE: Self = Self(1);
     pub const CPB_DIAGNOSTICS_DEBUG: Self = Self(2);
 
+    /// Every value of the header, in its order.
+    pub const ALL: [Self; 3] =
+        [Self::CPB_DIAGNOSTICS_FOLLOW_BUILD, Self::CPB_DIAGNOSTICS_RELEASE, Self::CPB_DIAGNOSTICS_DEBUG];
+
     /// The name of the value in the header, or None for a value the header does not have.
     #[must_use]
     pub const fn name(self) -> Option<&'static str> {
@@ -189,6 +232,15 @@ impl cpb_error_class {
     pub const CPB_ERROR_CLASS_RETRY_LATER: Self = Self(2);
     pub const CPB_ERROR_CLASS_NEEDS_PERSON: Self = Self(3);
     pub const CPB_ERROR_CLASS_UNRECOVERABLE: Self = Self(4);
+
+    /// Every value of the header, in its order.
+    pub const ALL: [Self; 5] = [
+        Self::CPB_ERROR_CLASS_NONE,
+        Self::CPB_ERROR_CLASS_EXPECTED,
+        Self::CPB_ERROR_CLASS_RETRY_LATER,
+        Self::CPB_ERROR_CLASS_NEEDS_PERSON,
+        Self::CPB_ERROR_CLASS_UNRECOVERABLE,
+    ];
 
     /// The name of the value in the header, or None for a value the header does not have.
     #[must_use]
@@ -223,6 +275,10 @@ impl cpb_build_feature {
     pub const CPB_BUILD_FEATURE_TOOL: Self = Self(2);
     pub const CPB_BUILD_FEATURE_KEY_IN_LIBRARY: Self = Self(4);
 
+    /// Every value of the header, in its order.
+    pub const ALL: [Self; 3] =
+        [Self::CPB_BUILD_FEATURE_HOST, Self::CPB_BUILD_FEATURE_TOOL, Self::CPB_BUILD_FEATURE_KEY_IN_LIBRARY];
+
     /// The name of the value in the header, or None for a value the header does not have.
     #[must_use]
     pub const fn name(self) -> Option<&'static str> {
@@ -254,6 +310,9 @@ impl cpb_log_level {
     pub const CPB_LOG_WARNING: Self = Self(1);
     pub const CPB_LOG_NOTICE: Self = Self(2);
     pub const CPB_LOG_DEBUG: Self = Self(3);
+
+    /// Every value of the header, in its order.
+    pub const ALL: [Self; 4] = [Self::CPB_LOG_ERROR, Self::CPB_LOG_WARNING, Self::CPB_LOG_NOTICE, Self::CPB_LOG_DEBUG];
 
     /// The name of the value in the header, or None for a value the header does not have.
     #[must_use]
@@ -318,6 +377,45 @@ impl cpb_check {
     pub const CPB_CHECK_ABSENCE_PROOF: Self = Self(33);
     pub const CPB_CHECK_NEXT_OWNER_KEY: Self = Self(34);
     pub const CPB_CHECK_CAPACITY: Self = Self(30);
+
+    /// Every value of the header, in its order.
+    pub const ALL: [Self; 35] = [
+        Self::CPB_CHECK_NONE,
+        Self::CPB_CHECK_MAJOR_VERSION,
+        Self::CPB_CHECK_UNKNOWN_KIND,
+        Self::CPB_CHECK_CIPHER_SUITE,
+        Self::CPB_CHECK_LENGTH,
+        Self::CPB_CHECK_MALFORMED,
+        Self::CPB_CHECK_SIGNATURE,
+        Self::CPB_CHECK_DECAPSULATION,
+        Self::CPB_CHECK_PACKET_KEY,
+        Self::CPB_CHECK_PACKET_KIND_FOR_KEY,
+        Self::CPB_CHECK_FAILED_AUTHENTICATION_LIMIT,
+        Self::CPB_CHECK_ADDRESSEE,
+        Self::CPB_CHECK_PERMISSION,
+        Self::CPB_CHECK_SUSPENSION,
+        Self::CPB_CHECK_CERTIFICATE_FIRST,
+        Self::CPB_CHECK_SESSION,
+        Self::CPB_CHECK_GROUP_STATE_NUMBER,
+        Self::CPB_CHECK_CONFLICTING_GROUP_STATE,
+        Self::CPB_CHECK_EPOCH,
+        Self::CPB_CHECK_THRESHOLD,
+        Self::CPB_CHECK_TRANSFER_LENGTH,
+        Self::CPB_CHECK_ONCE,
+        Self::CPB_CHECK_COPIED_KEY,
+        Self::CPB_CHECK_GROUP_CLOSED,
+        Self::CPB_CHECK_STOPPED,
+        Self::CPB_CHECK_INCLUSION_PROOF,
+        Self::CPB_CHECK_LINE_NOT_HELD,
+        Self::CPB_CHECK_BOOTSTRAPPING_CODE,
+        Self::CPB_CHECK_HOST,
+        Self::CPB_CHECK_OWNER_REQUEST,
+        Self::CPB_CHECK_KEY_REVOKED,
+        Self::CPB_CHECK_SHORT_CODE,
+        Self::CPB_CHECK_ABSENCE_PROOF,
+        Self::CPB_CHECK_NEXT_OWNER_KEY,
+        Self::CPB_CHECK_CAPACITY,
+    ];
 
     /// The name of the value in the header, or None for a value the header does not have.
     #[must_use]
@@ -387,6 +485,18 @@ impl cpb_cipher_suite {
     pub const CPB_CIPHER_SUITE_PRIVATE_USE_FIRST: Self = Self(61440);
     pub const CPB_CIPHER_SUITE_PRIVATE_USE_LAST: Self = Self(65535);
 
+    /// Every value of the header, in its order.
+    pub const ALL: [Self; 8] = [
+        Self::CPB_CIPHER_SUITE_P256_CHACHA20POLY1305_SHA256,
+        Self::CPB_CIPHER_SUITE_MLDSA44_SLHDSA192S_XWING,
+        Self::CPB_CIPHER_SUITE_MLDSA65_MLDSA87_XWING,
+        Self::CPB_CIPHER_SUITE_MLDSA87_MLKEM1024_AES256GCM_SHA384,
+        Self::CPB_CIPHER_SUITE_GOST256_GOST512_KUZNYECHIKMGM,
+        Self::CPB_CIPHER_SUITE_SM2_SM4GCM_SM3,
+        Self::CPB_CIPHER_SUITE_PRIVATE_USE_FIRST,
+        Self::CPB_CIPHER_SUITE_PRIVATE_USE_LAST,
+    ];
+
     /// The name of the value in the header, or None for a value the header does not have.
     #[must_use]
     pub const fn name(self) -> Option<&'static str> {
@@ -448,6 +558,39 @@ impl cpb_message_kind {
     pub const CPB_MESSAGE_KEY_NOT_IN_GROUP: Self = Self(29);
     pub const CPB_MESSAGE_ANNOUNCEMENT_WITH_STATE: Self = Self(30);
     pub const CPB_MESSAGE_SHORT_CODE_DEVICE_CONFIRMATION: Self = Self(31);
+
+    /// Every value of the header, in its order.
+    pub const ALL: [Self; 29] = [
+        Self::CPB_MESSAGE_GROUP_STATE,
+        Self::CPB_MESSAGE_FULL_GROUP_STATE,
+        Self::CPB_MESSAGE_DISPLAY_NAMES,
+        Self::CPB_MESSAGE_GROUP_CLOSURE,
+        Self::CPB_MESSAGE_OWNER_KEY_UPDATE,
+        Self::CPB_MESSAGE_GROUP_STATE_CERTIFICATE,
+        Self::CPB_MESSAGE_SESSION_ANNOUNCEMENT,
+        Self::CPB_MESSAGE_ADDRESSED_SESSION_ANNOUNCEMENT,
+        Self::CPB_MESSAGE_COPIED_KEY_EVIDENCE,
+        Self::CPB_MESSAGE_BOOTSTRAPPING_CODE,
+        Self::CPB_MESSAGE_BOOTSTRAPPING_CODE_NAMED_DEVICE,
+        Self::CPB_MESSAGE_BOOTSTRAPPING_CODE_FROM_DEVICE,
+        Self::CPB_MESSAGE_NEW_DEVICE_ANNOUNCEMENT,
+        Self::CPB_MESSAGE_BOOTSTRAP_HOST_ANNOUNCEMENT,
+        Self::CPB_MESSAGE_BOOTSTRAP_DEVICE_ANNOUNCEMENT,
+        Self::CPB_MESSAGE_ADMISSION_REQUEST,
+        Self::CPB_MESSAGE_PACKET,
+        Self::CPB_MESSAGE_OWNER_REQUEST,
+        Self::CPB_MESSAGE_HOST_RESPONSE,
+        Self::CPB_MESSAGE_OWNER_REQUEST_AUTHORIZATION,
+        Self::CPB_MESSAGE_HOST_LINE,
+        Self::CPB_MESSAGE_ANNOUNCEMENT_WITH_LINE,
+        Self::CPB_MESSAGE_SHORT_CODE_ANNOUNCEMENT,
+        Self::CPB_MESSAGE_SHORT_CODE_HOST_ANNOUNCEMENT,
+        Self::CPB_MESSAGE_SHORT_CODE_DEVICE_ANNOUNCEMENT,
+        Self::CPB_MESSAGE_SHORT_CODE_CONFIRMATION,
+        Self::CPB_MESSAGE_KEY_NOT_IN_GROUP,
+        Self::CPB_MESSAGE_ANNOUNCEMENT_WITH_STATE,
+        Self::CPB_MESSAGE_SHORT_CODE_DEVICE_CONFIRMATION,
+    ];
 
     /// The name of the value in the header, or None for a value the header does not have.
     #[must_use]
@@ -513,6 +656,20 @@ impl cpb_packet_kind {
     pub const CPB_PACKET_LINE: Self = Self(9);
     pub const CPB_PACKET_EVIDENCE: Self = Self(10);
 
+    /// Every value of the header, in its order.
+    pub const ALL: [Self; 10] = [
+        Self::CPB_PACKET_SETUP,
+        Self::CPB_PACKET_DATA,
+        Self::CPB_PACKET_CERTIFICATE,
+        Self::CPB_PACKET_GROUP_STATE_UPDATE,
+        Self::CPB_PACKET_BOOTSTRAP,
+        Self::CPB_PACKET_BOOTSTRAP_ACK,
+        Self::CPB_PACKET_UPDATE_UNAVAILABLE,
+        Self::CPB_PACKET_STATE_REQUEST,
+        Self::CPB_PACKET_LINE,
+        Self::CPB_PACKET_EVIDENCE,
+    ];
+
     /// The name of the value in the header, or None for a value the header does not have.
     #[must_use]
     pub const fn name(self) -> Option<&'static str> {
@@ -551,6 +708,10 @@ impl cpb_destination_kind {
     pub const CPB_DESTINATION_DEVICE: Self = Self(1);
     pub const CPB_DESTINATION_REPLY: Self = Self(2);
 
+    /// Every value of the header, in its order.
+    pub const ALL: [Self; 3] =
+        [Self::CPB_DESTINATION_ALL_DEVICES, Self::CPB_DESTINATION_DEVICE, Self::CPB_DESTINATION_REPLY];
+
     /// The name of the value in the header, or None for a value the header does not have.
     #[must_use]
     pub const fn name(self) -> Option<&'static str> {
@@ -584,6 +745,16 @@ impl cpb_role {
     pub const CPB_ROLE_HOST: Self = Self(3);
     pub const CPB_ROLE_HOST_AFTER_CLOSURE: Self = Self(5);
     pub const CPB_ROLE_STOPPED: Self = Self(4);
+
+    /// Every value of the header, in its order.
+    pub const ALL: [Self; 6] = [
+        Self::CPB_ROLE_OUTSIDE,
+        Self::CPB_ROLE_NEW_DEVICE,
+        Self::CPB_ROLE_MEMBER,
+        Self::CPB_ROLE_HOST,
+        Self::CPB_ROLE_HOST_AFTER_CLOSURE,
+        Self::CPB_ROLE_STOPPED,
+    ];
 
     /// The name of the value in the header, or None for a value the header does not have.
     #[must_use]
@@ -622,6 +793,16 @@ impl cpb_stop_reason {
     pub const CPB_STOP_REMOVED: Self = Self(5);
     pub const CPB_STOP_BOOT_COUNT_EXHAUSTED: Self = Self(4);
 
+    /// Every value of the header, in its order.
+    pub const ALL: [Self; 6] = [
+        Self::CPB_STOP_NONE,
+        Self::CPB_STOP_OWN_KEY_COPIED,
+        Self::CPB_STOP_UPDATE_UNAVAILABLE,
+        Self::CPB_STOP_GROUP_CLOSED,
+        Self::CPB_STOP_REMOVED,
+        Self::CPB_STOP_BOOT_COUNT_EXHAUSTED,
+    ];
+
     /// The name of the value in the header, or None for a value the header does not have.
     #[must_use]
     pub const fn name(self) -> Option<&'static str> {
@@ -655,6 +836,9 @@ impl cpb_key_location {
     pub const CPB_KEY_IN_LIBRARY: Self = Self(0);
     pub const CPB_KEY_EXTERNAL: Self = Self(1);
 
+    /// Every value of the header, in its order.
+    pub const ALL: [Self; 2] = [Self::CPB_KEY_IN_LIBRARY, Self::CPB_KEY_EXTERNAL];
+
     /// The name of the value in the header, or None for a value the header does not have.
     #[must_use]
     pub const fn name(self) -> Option<&'static str> {
@@ -684,6 +868,10 @@ impl cpb_signing_key {
     pub const CPB_SIGNING_KEY_DEVICE: Self = Self(0);
     pub const CPB_SIGNING_KEY_OWNER: Self = Self(1);
     pub const CPB_SIGNING_KEY_NEXT_OWNER: Self = Self(2);
+
+    /// Every value of the header, in its order.
+    pub const ALL: [Self; 3] =
+        [Self::CPB_SIGNING_KEY_DEVICE, Self::CPB_SIGNING_KEY_OWNER, Self::CPB_SIGNING_KEY_NEXT_OWNER];
 
     /// The name of the value in the header, or None for a value the header does not have.
     #[must_use]
@@ -716,6 +904,10 @@ impl cpb_code_close_reason {
     pub const CPB_CODE_TIME_PASSED: Self = Self(1);
     pub const CPB_CODE_FAILED_CHECKS: Self = Self(2);
     pub const CPB_CODE_REVOKED: Self = Self(3);
+
+    /// Every value of the header, in its order.
+    pub const ALL: [Self; 4] =
+        [Self::CPB_CODE_USED, Self::CPB_CODE_TIME_PASSED, Self::CPB_CODE_FAILED_CHECKS, Self::CPB_CODE_REVOKED];
 
     /// The name of the value in the header, or None for a value the header does not have.
     #[must_use]
@@ -751,6 +943,15 @@ impl cpb_short_code_close_reason {
     pub const CPB_SHORT_CODE_SPENT: Self = Self(3);
     pub const CPB_SHORT_CODE_CLOSED_EARLY: Self = Self(4);
 
+    /// Every value of the header, in its order.
+    pub const ALL: [Self; 5] = [
+        Self::CPB_SHORT_CODE_SUCCEEDED,
+        Self::CPB_SHORT_CODE_TIME_PASSED,
+        Self::CPB_SHORT_CODE_FAILURES_IN_A_ROW,
+        Self::CPB_SHORT_CODE_SPENT,
+        Self::CPB_SHORT_CODE_CLOSED_EARLY,
+    ];
+
     /// The name of the value in the header, or None for a value the header does not have.
     #[must_use]
     pub const fn name(self) -> Option<&'static str> {
@@ -782,6 +983,9 @@ pub struct cpb_transfer_direction(pub u32);
 impl cpb_transfer_direction {
     pub const CPB_TRANSFER_OUTGOING: Self = Self(0);
     pub const CPB_TRANSFER_INCOMING: Self = Self(1);
+
+    /// Every value of the header, in its order.
+    pub const ALL: [Self; 2] = [Self::CPB_TRANSFER_OUTGOING, Self::CPB_TRANSFER_INCOMING];
 
     /// The name of the value in the header, or None for a value the header does not have.
     #[must_use]
@@ -815,6 +1019,16 @@ impl cpb_transfer_end_reason {
     pub const CPB_TRANSFER_END_PEER_KEY_COPIED: Self = Self(3);
     pub const CPB_TRANSFER_END_PEER_KEY_REVOKED: Self = Self(5);
     pub const CPB_TRANSFER_END_FORGOTTEN: Self = Self(4);
+
+    /// Every value of the header, in its order.
+    pub const ALL: [Self; 6] = [
+        Self::CPB_TRANSFER_END_GROUP_STATE_CHANGED,
+        Self::CPB_TRANSFER_END_SESSION_ENDED,
+        Self::CPB_TRANSFER_END_PEER_RESTARTED,
+        Self::CPB_TRANSFER_END_PEER_KEY_COPIED,
+        Self::CPB_TRANSFER_END_PEER_KEY_REVOKED,
+        Self::CPB_TRANSFER_END_FORGOTTEN,
+    ];
 
     /// The name of the value in the header, or None for a value the header does not have.
     #[must_use]
@@ -876,6 +1090,39 @@ impl cpb_record_kind {
     pub const CPB_RECORD_TOOL_RANDOM_SEED: Self = Self(30);
     pub const CPB_RECORD_TOOL_GROUP_CLOSURE: Self = Self(25);
 
+    /// Every value of the header, in its order.
+    pub const ALL: [Self; 29] = [
+        Self::CPB_RECORD_DEVICE_KEY,
+        Self::CPB_RECORD_BOOT_COUNT_AND_SEED,
+        Self::CPB_RECORD_GROUP,
+        Self::CPB_RECORD_GROUP_STATE,
+        Self::CPB_RECORD_OWN_LINE,
+        Self::CPB_RECORD_HOST_LINE,
+        Self::CPB_RECORD_CERTIFICATE_NUMBER,
+        Self::CPB_RECORD_SHOWN_GROUP_STATE,
+        Self::CPB_RECORD_COPIED_KEY_EVIDENCE,
+        Self::CPB_RECORD_COPIED_KEY_REFERENCE,
+        Self::CPB_RECORD_UPDATE_UNAVAILABLE,
+        Self::CPB_RECORD_REMOVED,
+        Self::CPB_RECORD_SHORT_CODE_REGISTRATION,
+        Self::CPB_RECORD_SHORT_CODE_FAILURES,
+        Self::CPB_RECORD_NEXT_OWNER_KEY,
+        Self::CPB_RECORD_GROUP_CLOSURE,
+        Self::CPB_RECORD_FULL_GROUP_STATE,
+        Self::CPB_RECORD_GROUP_STATE_CERTIFICATE,
+        Self::CPB_RECORD_OWNER_KEY_UPDATE,
+        Self::CPB_RECORD_OLDEST_KEPT_EPOCH,
+        Self::CPB_RECORD_HOSTED_GROUP,
+        Self::CPB_RECORD_ADMISSION_REQUEST,
+        Self::CPB_RECORD_OWNER_KEY,
+        Self::CPB_RECORD_TOOL_GROUP,
+        Self::CPB_RECORD_TOOL_GROUP_STATE,
+        Self::CPB_RECORD_TOOL_OWNER_KEY_UPDATE,
+        Self::CPB_RECORD_TOOL_OWNER_KEY_UPDATES_HASH,
+        Self::CPB_RECORD_TOOL_RANDOM_SEED,
+        Self::CPB_RECORD_TOOL_GROUP_CLOSURE,
+    ];
+
     /// The name of the value in the header, or None for a value the header does not have.
     #[must_use]
     pub const fn name(self) -> Option<&'static str> {
@@ -932,6 +1179,9 @@ impl cpb_store_operation {
     pub const CPB_STORE_WRITE: Self = Self(0);
     pub const CPB_STORE_DELETE: Self = Self(1);
 
+    /// Every value of the header, in its order.
+    pub const ALL: [Self; 2] = [Self::CPB_STORE_WRITE, Self::CPB_STORE_DELETE];
+
     /// The name of the value in the header, or None for a value the header does not have.
     #[must_use]
     pub const fn name(self) -> Option<&'static str> {
@@ -981,6 +1231,33 @@ impl cpb_event_kind {
     pub const CPB_EVENT_HOST_LOST: Self = Self(21);
     pub const CPB_EVENT_GROUP_CLOSED: Self = Self(22);
     pub const CPB_EVENT_TRANSFER_WRITABLE: Self = Self(17);
+
+    /// Every value of the header, in its order.
+    pub const ALL: [Self; 23] = [
+        Self::CPB_EVENT_SESSION_STARTED,
+        Self::CPB_EVENT_READY,
+        Self::CPB_EVENT_GROUP_STATE_ACCEPTED,
+        Self::CPB_EVENT_EPOCH_CHANGED,
+        Self::CPB_EVENT_PEER_SESSION_STARTED,
+        Self::CPB_EVENT_PEER_DISPLAY_NAME,
+        Self::CPB_EVENT_TRANSFER_OPENED,
+        Self::CPB_EVENT_PACKET_ACCEPTED,
+        Self::CPB_EVENT_TRANSFER_ENDED,
+        Self::CPB_EVENT_SUSPENSION_CHANGED,
+        Self::CPB_EVENT_COPIED_KEY_EVIDENCE,
+        Self::CPB_EVENT_STOPPED,
+        Self::CPB_EVENT_KEY_DROPPED,
+        Self::CPB_EVENT_BOOTSTRAPPED,
+        Self::CPB_EVENT_ADMISSION_REQUEST_HELD,
+        Self::CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED,
+        Self::CPB_EVENT_HOST_NEEDS_MEMORY,
+        Self::CPB_EVENT_KEY_REVOCATION_CHANGED,
+        Self::CPB_EVENT_SHORT_CODE_ATTEMPT_FAILED,
+        Self::CPB_EVENT_SHORT_CODE_WINDOW_CLOSED,
+        Self::CPB_EVENT_HOST_LOST,
+        Self::CPB_EVENT_GROUP_CLOSED,
+        Self::CPB_EVENT_TRANSFER_WRITABLE,
+    ];
 
     /// The name of the value in the header, or None for a value the header does not have.
     #[must_use]
@@ -1037,6 +1314,17 @@ impl cpb_tool_event_kind {
     pub const CPB_TOOL_EVENT_OWNER_KEY_UPDATES_WANTED: Self = Self(6);
     pub const CPB_TOOL_EVENT_OWNER_KEY_NOT_ERASED: Self = Self(5);
 
+    /// Every value of the header, in its order.
+    pub const ALL: [Self; 7] = [
+        Self::CPB_TOOL_EVENT_GROUP_STATE_APPROVED,
+        Self::CPB_TOOL_EVENT_EPOCH_STARTED,
+        Self::CPB_TOOL_EVENT_REQUEST_ANSWERED,
+        Self::CPB_TOOL_EVENT_ADMISSION_REQUEST,
+        Self::CPB_TOOL_EVENT_GROUP_CLOSURE_READY,
+        Self::CPB_TOOL_EVENT_OWNER_KEY_UPDATES_WANTED,
+        Self::CPB_TOOL_EVENT_OWNER_KEY_NOT_ERASED,
+    ];
+
     /// The name of the value in the header, or None for a value the header does not have.
     #[must_use]
     pub const fn name(self) -> Option<&'static str> {
@@ -1070,6 +1358,9 @@ pub struct cpb_draft_kind(pub u32);
 impl cpb_draft_kind {
     pub const CPB_DRAFT_NEXT: Self = Self(0);
     pub const CPB_DRAFT_ALTERNATE: Self = Self(1);
+
+    /// Every value of the header, in its order.
+    pub const ALL: [Self; 2] = [Self::CPB_DRAFT_NEXT, Self::CPB_DRAFT_ALTERNATE];
 
     /// The name of the value in the header, or None for a value the header does not have.
     #[must_use]

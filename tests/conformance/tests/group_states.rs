@@ -21,7 +21,8 @@ use cpb_conformance::group::{
     hosted_group, new_device, settle_network, state_of, step_ok,
 };
 use cpb_conformance::observe::{
-    deliver_holding, holds_record, reported_kind, require_suites, required, sent_by_device, supported_suites,
+    deliver_holding, holds_record, reported_kind, require_suites, required, sent_by_device, sent_kinds,
+    supported_suites,
 };
 use cpb_conformance::states::{discard_claim, discards, message_kind};
 use cpb_conformance::{Failure, check};
@@ -71,10 +72,11 @@ fn release(world: &mut World, test: &str, held: Vec<Envelope>, except: &[Partici
     settle_network(world, test)
 }
 
-/// Two group members; the second misses a next group state. The first, in the later group state,
-/// sends it a setup packet, which it discards; then announces a new session, which it discards and
-/// answers by asking the host for the group state, which it then takes. Next the first misses a
-/// group state and announces a session in its earlier one: the second discards it.
+/// Two group members; the second misses a next group state. It sends the first, which holds the later
+/// group state, a setup packet of its own, which the first discards; then the first announces a new
+/// session, which the second discards and answers by asking the host for the group state, which it
+/// then takes. Next the first misses a group state and announces a session in its earlier one: the
+/// second discards it.
 ///
 /// Requirement: R-036
 /// Requirement: R-046
@@ -97,8 +99,10 @@ fn devices_take_announcements_and_packets_of_their_own_group_state() -> Result<(
         rename_group(&mut world, TEST, &group, FIRST_NEW_NAME)?;
         world.isolated.retain(|isolated| *isolated != behind_participant);
         let mark = world.mark();
-        let (call, _) = world.open_transfer(ahead.device, &behind.reference, TRANSFER_LENGTH, TRANSFER_PROTOCOL)?;
+        let (call, _) = world.open_transfer(behind.device, &ahead.reference, TRANSFER_LENGTH, TRANSFER_PROTOCOL)?;
+        let setup_sent = sent_kinds(&world, behind.device, mark).contains(&cpb_message_kind::CPB_MESSAGE_PACKET);
         settle_network(&mut world, TEST)?;
+        let setup_checks = checks_logged(&world, ahead.device, mark);
         check(
             &world,
             required(
@@ -106,10 +110,20 @@ fn devices_take_announcements_and_packets_of_their_own_group_state() -> Result<(
                 &["R-046"],
                 "format 9.5, 9.13",
                 "a group member discards a setup packet whose group_state_number is not that of the group state it \
-                 holds: it reports no CPB_EVENT_TRANSFER_OPENED",
+                 holds: a member of an earlier group state sends it one, it reports no CPB_EVENT_TRANSFER_OPENED, and \
+                 its log names CPB_CHECK_GROUP_STATE_NUMBER, or CPB_CHECK_LINE_NOT_HELD since it holds no line of \
+                 the sender in its own group state either",
             ),
-            &format!("open_transfer {:?}; receiver: {}", call.status, event_kinds(&world, behind_participant, mark)),
-            !reported_kind(&world, behind.device, mark, cpb_event_kind::CPB_EVENT_TRANSFER_OPENED),
+            &format!(
+                "open_transfer {:?}, setup packet sent: {setup_sent}; receiver: {}; checks logged {setup_checks:?}",
+                call.status,
+                event_kinds(&world, Participant::Device(ahead.device), mark)
+            ),
+            call.is_ok()
+                && setup_sent
+                && (setup_checks.contains(&cpb_check::CPB_CHECK_GROUP_STATE_NUMBER)
+                    || setup_checks.contains(&cpb_check::CPB_CHECK_LINE_NOT_HELD))
+                && !reported_kind(&world, ahead.device, mark, cpb_event_kind::CPB_EVENT_TRANSFER_OPENED),
         )?;
         let host = state_of(&mut world, group.host.device)?;
         let mark = world.mark();

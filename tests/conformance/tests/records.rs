@@ -14,7 +14,8 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
-use cpb_conformance::group::{Group, group_with_members, hosted_group, settle_network, state_of};
+use cpb_conformance::group::{Group, group_with_members, hosted_group, settle_network, state_of, step_ok};
+use cpb_conformance::observe::{announced_session, suite_lengths, supported_suites};
 use cpb_conformance::states::{message_kind, snapshot};
 use cpb_conformance::{Claim, Failure, Strength, check, life_cycle_suite};
 use cpb_simulator::device::{Call, StoreRequest};
@@ -23,7 +24,7 @@ use cpb_simulator::storage::{Record, RecordName};
 use cpb_simulator::{DeviceConfig, Participant, RecordOrder, Start, World};
 use cpb_sys::{
     CPB_MIN_ENTROPY_LENGTH, cpb_draft_kind, cpb_event_kind, cpb_log_level, cpb_message_kind, cpb_record_kind,
-    cpb_status,
+    cpb_status, cpb_suite_lengths,
 };
 
 /// The seed of every run in this file.
@@ -106,7 +107,7 @@ fn started_then_off(world: &mut World, test: &str) -> Result<usize, Failure> {
 fn started_then_off_at(world: &mut World, test: &str) -> Result<(usize, u32), Failure> {
     let device = world.add_device("device", DeviceConfig::new(life_cycle_suite()));
     let call = world.start_device(device, Start { generate_key: Some(life_cycle_suite()), ..Start::default() })?;
-    cpb_conformance::group::step_ok(world, test, "api.md 3.1", call)?;
+    step_ok(world, test, "api.md 3.1", call)?;
     let boot_count = state_of(world, device)?.boot_count;
     world.lose_power(device)?;
     Ok((device, boot_count))
@@ -126,7 +127,7 @@ fn a_failed_write_is_confirmed_and_logged_as_a_warning() -> Result<(), Failure> 
     let participant = Participant::Device(device);
     let code = world.store_policy.underlying_code;
     let prepared = world.prepare_device(device, Start::default())?;
-    cpb_conformance::group::step_ok(&world, TEST, "api.md 3.1", prepared)?;
+    step_ok(&world, TEST, "api.md 3.1", prepared)?;
     let first = world.devices.get_mut(device).ok_or("no such device")?.generate_device_key(life_cycle_suite())?;
     world.settle(participant)?;
     let seeded = Claim {
@@ -209,6 +210,109 @@ fn a_failed_write_is_confirmed_and_logged_as_a_warning() -> Result<(), Failure> 
     check(&world, claim, &observed, held)
 }
 
+/// A group member and a host whose write of the boot count and the random seed fails announce no
+/// session and send nothing else, until the application begins the session again: then the write is
+/// made and the session is announced under a boot count above every one announced before (api.md 2.5,
+/// 5.2; format 15).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_session_whose_boot_count_was_not_written_is_not_announced() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/records.rs::a_session_whose_boot_count_was_not_written_is_not_announced";
+    let mut world = World::new(SEED);
+    let suite = life_cycle_suite();
+    let lengths = suite_lengths(suite).ok_or("the library gives no lengths for a suite it supports")?;
+    let group = group_with_members(&mut world, TEST, suite, 1)?;
+    let member = group.members.first().cloned().ok_or("the group has no member")?;
+    for device in [member.device, group.host.device] {
+        let participant = Participant::Device(device);
+        let before = highest_announced(&world, device, 0, &lengths);
+        world.store_policy.failure_one_in = 1;
+        let mark = world.mark();
+        let failed = world.start_session(device)?;
+        settle_network(&mut world, TEST)?;
+        let writes = world.writes_since(participant, mark);
+        let sent = world.sent_since(participant, mark).len();
+        world.store_policy.failure_one_in = 0;
+        let mark = world.mark();
+        let again = world.start_session(device)?;
+        settle_network(&mut world, TEST)?;
+        let after = highest_announced(&world, device, mark, &lengths);
+        let claim = Claim {
+            test: TEST,
+            requirements: &[],
+            section: "api.md 5.2, 2.5; format 7.1, 15",
+            expected: "a group member or host whose write of the boot count and the random seed fails sends nothing; \
+                       the session begun again is announced under a boot count above every one announced before",
+            strength: Strength::Required,
+        };
+        let observed = format!(
+            "device {device}: start {:?}, writes answered {writes:?}, messages sent {sent}; start again {:?}; boot \
+             count announced before {before:?}, after {after:?}",
+            failed.status, again.status
+        );
+        let held = failed.is_ok()
+            && !writes.is_empty()
+            && writes.iter().all(|made| !*made)
+            && sent == 0
+            && again.is_ok()
+            && before.is_some()
+            && after > before;
+        check(&world, claim, &observed, held)?;
+    }
+    Ok(())
+}
+
+/// The highest boot count under which `device` announced a session since `mark`.
+fn highest_announced(world: &World, device: usize, mark: usize, lengths: &cpb_suite_lengths) -> Option<u32> {
+    world
+        .sent_since(Participant::Device(device), mark)
+        .iter()
+        .filter_map(|envelope| announced_session(&envelope.bytes, lengths))
+        .map(|session| session.boot_count)
+        .max()
+}
+
+/// A startup whose first write of the random seed fails makes no device key: every call of
+/// `cpb_core_generate_device_key` returns `CPB_STATUS_SEED_NOT_STORED` and asks to write a seed again,
+/// until one is written (api.md 2.5, 5.2).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn no_device_key_is_made_before_a_random_seed_is_written() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/records.rs::no_device_key_is_made_before_a_random_seed_is_written";
+    const FAILED_WRITES: usize = 2;
+    let mut world = World::new(SEED);
+    let device = world.add_device("device", DeviceConfig::new(life_cycle_suite()));
+    let participant = Participant::Device(device);
+    let prepared = world.prepare_device(device, Start::default())?;
+    step_ok(&world, TEST, "api.md 3.1", prepared)?;
+    let mut attempts = Vec::new();
+    for failure_one_in in std::iter::repeat_n(1, FAILED_WRITES).chain([0]) {
+        world.store_policy.failure_one_in = failure_one_in;
+        let mark = world.mark();
+        let holder = world.devices.get_mut(device).ok_or("no such device")?;
+        let made = holder.generate_device_key(life_cycle_suite())?;
+        world.settle(participant)?;
+        attempts.push((made.status, world.writes_since(participant, mark)));
+    }
+    let holder = world.devices.get_mut(device).ok_or("no such device")?;
+    let made = holder.generate_device_key(life_cycle_suite())?;
+    world.settle(participant)?;
+    let claim = Claim {
+        test: TEST,
+        requirements: &[],
+        section: "api.md 2.5, 5.2",
+        expected: "while no random seed of the startup is written, cpb_core_generate_device_key returns \
+                   CPB_STATUS_SEED_NOT_STORED and the core asks once to write one, also after such a write failed; \
+                   once one is written it returns CPB_STATUS_OK",
+        strength: Strength::Required,
+    };
+    let refused = cpb_status::CPB_STATUS_SEED_NOT_STORED;
+    let expected = [(refused, vec![false]), (refused, vec![false]), (refused, vec![true])];
+    let observed = format!("statuses and writes answered: {attempts:?}; then {:?}", made.status);
+    check(&world, claim, &observed, attempts == expected && made.is_ok())
+}
+
 /// A core given at its start a record it refuses goes no further (api.md 5.2): a kind no value of
 /// `cpb_record_kind` of this library names gives `CPB_STATUS_RECORD_TOO_NEW`, a kind of the tool
 /// `CPB_STATUS_INVALID_RECORD`. Afterwards `cpb_core_start_session` and a further
@@ -235,7 +339,11 @@ fn a_refused_record_leaves_the_core_able_only_to_report_and_be_wiped() -> Result
         let holder = world.devices.get_mut(device).ok_or("no such device")?;
         holder.store.put(name, record);
         let known = holder.store.records().map(|(name, record)| (*name, record.bytes.clone())).next();
+        let mark = world.mark();
         let loaded = world.prepare_device(device, Start::default())?;
+        let mut logged: Vec<cpb_status> =
+            world.logs_since(Participant::Device(device), mark).iter().map(|record| record.status).collect();
+        let last = last_error(&mut world, device)?;
         let now = world.now;
         let holder = world.devices.get_mut(device).ok_or("no such device")?;
         let started = holder.start_session(now)?;
@@ -246,33 +354,175 @@ fn a_refused_record_leaves_the_core_able_only_to_report_and_be_wiped() -> Result
             }
             None => None,
         };
-        let (last, _) = holder.last_error()?;
-        let last_status = last.status;
         let state = holder.state().is_ok();
-        let logs = holder.poll_logs().is_ok();
+        logged.extend(holder.poll_logs()?.iter().map(|record| record.status));
         let (wiped, _) = world.wipe_device(device)?;
         let claim = Claim {
             test: TEST,
             requirements: &[],
             section: "api.md 5.2, 9.2, A.5",
-            expected: "a refused record goes no further: cpb_core_load_record returns its refusal, then \
+            expected: "a refused record goes no further: cpb_core_load_record returns its refusal, which \
+                       cpb_core_last_error then gives and cpb_core_poll_log among its log records; then \
                        cpb_core_start_session and cpb_core_load_record return CPB_STATUS_WRONG_STATE, while \
-                       cpb_core_last_error, cpb_core_get_state, cpb_core_poll_log and cpb_core_wipe work",
+                       cpb_core_get_state and cpb_core_wipe work",
             strength: Strength::Required,
         };
         let observed = format!(
-            "a record {what}: load {:?}; start {:?}; further load {further:?}; last error {last_status:?}; state \
-             {state}; log {logs}; wipe {:?}",
+            "a record {what}: load {:?}; start {:?}; further load {further:?}; last error {last:?}; state \
+             {state}; statuses of the log {logged:?}; wipe {:?}",
             loaded.status, started.status, wiped.status
         );
         let wrong_state = cpb_status::CPB_STATUS_WRONG_STATE;
         let held = loaded.status == refusal
             && started.status == wrong_state
             && further.is_none_or(|status| status == wrong_state)
-            && last_status == cpb_status::CPB_STATUS_OK
+            && last == (cpb_status::CPB_STATUS_OK, Some(refusal))
             && state
-            && logs
+            && logged.contains(&refusal)
             && wiped.is_ok();
+        check(&world, claim, &observed, held)?;
+    }
+    Ok(())
+}
+
+/// How the records an application gives back at a start disagree with what the core stored.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Disagreement {
+    /// A record is given a second time.
+    GivenTwice,
+    /// A record of which the core keeps one is given under another index.
+    AnotherIndex,
+    /// The group state is that of another group than the Group the device holds.
+    GroupStateOfAnotherGroup,
+    /// The device key is of a cipher suite the configuration leaves out.
+    SuiteLeftOut,
+}
+
+/// What the text says of the record that disagrees: the status, and the disagreement in words.
+const fn refusal_of(disagreement: Disagreement) -> (cpb_status, &'static str) {
+    match disagreement {
+        Disagreement::GivenTwice => (cpb_status::CPB_STATUS_INVALID_RECORD, "a record given a second time"),
+        Disagreement::AnotherIndex => {
+            (cpb_status::CPB_STATUS_INVALID_RECORD, "a record under an index the core did not store it by")
+        }
+        Disagreement::GroupStateOfAnotherGroup => (
+            cpb_status::CPB_STATUS_INVALID_RECORD,
+            "the group state of another group after the Group of the group member",
+        ),
+        Disagreement::SuiteLeftOut => (
+            cpb_status::CPB_STATUS_UNSUPPORTED_CIPHER_SUITE,
+            "the records of a device whose cipher suite its configuration no longer names",
+        ),
+    }
+}
+
+/// A record as the store holds it: its name and its bytes.
+type Kept = (RecordName, Vec<u8>);
+
+/// The record of `kind` the device keeps.
+fn kept(world: &World, device: usize, kind: cpb_record_kind) -> Result<Kept, Failure> {
+    let holder = world.devices.get(device).ok_or("no such device")?;
+    holder
+        .store
+        .records()
+        .find(|(name, _)| name.kind == kind.0)
+        .map(|(name, record)| (*name, record.bytes.clone()))
+        .ok_or_else(|| Failure::from(format!("the device keeps no record {kind:?}")))
+}
+
+/// A device without power and the records to give it back: the last one disagrees as `disagreement`
+/// says, those before it do not. None where the library supports one cipher suite only and the
+/// disagreement needs two.
+fn records_that_disagree(
+    world: &mut World,
+    test: &str,
+    disagreement: Disagreement,
+) -> Result<Option<(usize, Vec<Kept>)>, Failure> {
+    const ONE_MEMBER: usize = 1;
+    match disagreement {
+        Disagreement::GivenTwice | Disagreement::AnotherIndex => {
+            let device = started_then_off(world, test)?;
+            let key = kept(world, device, cpb_record_kind::CPB_RECORD_DEVICE_KEY)?;
+            let records = if disagreement == Disagreement::GivenTwice {
+                vec![key.clone(), key]
+            } else {
+                let (name, bytes) = key;
+                vec![(RecordName { index: name.index.saturating_add(1), ..name }, bytes)]
+            };
+            Ok(Some((device, records)))
+        }
+        Disagreement::GroupStateOfAnotherGroup => {
+            let group = group_with_members(world, test, life_cycle_suite(), ONE_MEMBER)?;
+            let other = group_with_members(world, test, life_cycle_suite(), ONE_MEMBER)?;
+            let device = group.members.first().ok_or("the group has no member")?.device;
+            let stranger = other.members.first().ok_or("the group has no member")?.device;
+            let records = vec![
+                kept(world, device, cpb_record_kind::CPB_RECORD_DEVICE_KEY)?,
+                kept(world, device, cpb_record_kind::CPB_RECORD_GROUP)?,
+                kept(world, stranger, cpb_record_kind::CPB_RECORD_GROUP_STATE)?,
+            ];
+            world.lose_power(device)?;
+            Ok(Some((device, records)))
+        }
+        Disagreement::SuiteLeftOut => {
+            let Some(other) = supported_suites().into_iter().find(|suite| *suite != life_cycle_suite()) else {
+                return Ok(None);
+            };
+            let device = started_then_off(world, test)?;
+            let records = vec![kept(world, device, cpb_record_kind::CPB_RECORD_DEVICE_KEY)?];
+            world.devices.get_mut(device).ok_or("no such device")?.config.cipher_suites = vec![other];
+            Ok(Some((device, records)))
+        }
+    }
+}
+
+/// A record that does not agree with the records given before it, or with what the core stored, is
+/// refused, and the core goes no further (api.md 5.2, A.5): a record given twice or under another
+/// index, and the group state of another group, give `CPB_STATUS_INVALID_RECORD`; a device key of a
+/// cipher suite the configuration does not name gives `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE`.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_record_that_disagrees_with_the_others_is_refused() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/records.rs::a_record_that_disagrees_with_the_others_is_refused";
+    for disagreement in [
+        Disagreement::GivenTwice,
+        Disagreement::AnotherIndex,
+        Disagreement::GroupStateOfAnotherGroup,
+        Disagreement::SuiteLeftOut,
+    ] {
+        let mut world = World::new(SEED);
+        let Some((device, records)) = records_that_disagree(&mut world, TEST, disagreement)? else {
+            continue;
+        };
+        let now = world.now;
+        let holder = world.devices.get_mut(device).ok_or("no such device")?;
+        let call = holder.power_on()?;
+        if !call.is_ok() {
+            return Err(Failure::from(format!("{TEST}: {} returned {:?}", call.function, call.status)));
+        }
+        let mut statuses = Vec::new();
+        for (name, bytes) in &records {
+            let length = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+            statuses.push(holder.load_record_part(*name, length, START_OF_RECORD, bytes)?.status);
+        }
+        let started = holder.start_session(now)?.status;
+        let last = statuses.pop();
+        let (refusal, what) = refusal_of(disagreement);
+        let expected = format!(
+            "{what}: cpb_core_load_record returns {refusal:?} for it and CPB_STATUS_OK for those before it; then \
+             cpb_core_start_session returns CPB_STATUS_WRONG_STATE"
+        );
+        let claim = Claim {
+            test: TEST,
+            requirements: &[],
+            section: "api.md 5.2, A.5",
+            expected: &expected,
+            strength: Strength::Required,
+        };
+        let observed = format!("records before it {statuses:?}; it {last:?}; start {started:?}");
+        let held = statuses.iter().all(|status| *status == cpb_status::CPB_STATUS_OK)
+            && last == Some(refusal)
+            && started == cpb_status::CPB_STATUS_WRONG_STATE;
         check(&world, claim, &observed, held)?;
     }
     Ok(())
@@ -347,7 +597,7 @@ fn a_failed_const_call_logs_nothing() -> Result<(), Failure> {
     let mut world = World::new(SEED);
     let device = world.add_device("device", DeviceConfig::new(life_cycle_suite()));
     let call = world.start_device(device, Start { generate_key: Some(life_cycle_suite()), ..Start::default() })?;
-    cpb_conformance::group::step_ok(&world, TEST, "api.md 3.1", call)?;
+    step_ok(&world, TEST, "api.md 3.1", call)?;
     let before = last_error(&mut world, device)?;
     let holder = world.devices.get_mut(device).ok_or("no such device")?;
     let _ = holder.poll_logs()?;
@@ -368,13 +618,23 @@ fn a_failed_const_call_logs_nothing() -> Result<(), Failure> {
     check(&world, claim, &observed, held)
 }
 
-/// The tool of `group` approves a group state that renames the group; the calls are made but their
-/// statuses are left to the test, which looks at what follows them.
-fn approve_a_new_name(world: &mut World, group: &Group) -> Result<(), Failure> {
-    world.draft_begin(group.tool, cpb_draft_kind::CPB_DRAFT_NEXT)?;
-    world.draft_set_group_name(group.tool, NEW_GROUP_NAME)?;
-    world.approve_draft(group.tool)?;
-    Ok(())
+/// The next group state stands two above the one it follows: the number between them belongs to the
+/// alternate group state (format 6.1).
+const NEXT_STATE_STEP: u32 = 2;
+
+/// The records that hold a group state the tool approves: the last number it approved, and the group
+/// state (api.md 8, A.4).
+const APPROVED_RECORDS: [cpb_record_kind; 2] =
+    [cpb_record_kind::CPB_RECORD_TOOL_GROUP, cpb_record_kind::CPB_RECORD_TOOL_GROUP_STATE];
+
+/// The tool of `group` approves a group state that renames the group.
+fn approve_a_new_name(world: &mut World, test: &str, group: &Group) -> Result<(), Failure> {
+    let call = world.draft_begin(group.tool, cpb_draft_kind::CPB_DRAFT_NEXT)?;
+    step_ok(world, test, "api.md 8", call)?;
+    let call = world.draft_set_group_name(group.tool, NEW_GROUP_NAME)?;
+    step_ok(world, test, "api.md 8", call)?;
+    let call = world.approve_draft(group.tool)?;
+    step_ok(world, test, "api.md 8, format 6.1", call)
 }
 
 /// The tool keeps its records as the core does: the group state it approves is sent to the host only
@@ -382,7 +642,8 @@ fn approve_a_new_name(world: &mut World, group: &Group) -> Result<(), Failure> {
 /// the tool's store requests one at a time, oldest first: until the record of the last group state
 /// number it approved (`CPB_RECORD_TOOL_GROUP`) and the record of its group state
 /// (`CPB_RECORD_TOOL_GROUP_STATE`) are confirmed it sends nothing; once they are, it sends owner
-/// requests only, and the host takes the group state the tool approved: the next number, the new name.
+/// requests only, and the host takes the group state the tool approved: number N + 2 after N, the new
+/// name.
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn the_tool_sends_a_group_state_only_after_its_records_are_confirmed() -> Result<(), Failure> {
@@ -395,16 +656,14 @@ fn the_tool_sends_a_group_state_only_after_its_records_are_confirmed() -> Result
     let number_before = state_of(&mut world, host)?.group_state_number;
     world.store_policy.hold = true;
     let mark = world.mark();
-    approve_a_new_name(&mut world, &group)?;
+    approve_a_new_name(&mut world, TEST, &group)?;
     let mut confirmed = Vec::new();
     let mut sent_too_early = Vec::new();
     while let Some(oldest) = oldest_held_tool_store(&mut world, group.tool)? {
         world.answer_store(tool, &oldest)?;
         world.settle(tool)?;
         confirmed.push(oldest.name.kind);
-        let both = [cpb_record_kind::CPB_RECORD_TOOL_GROUP, cpb_record_kind::CPB_RECORD_TOOL_GROUP_STATE]
-            .iter()
-            .all(|kind| confirmed.contains(&kind.0));
+        let both = APPROVED_RECORDS.iter().all(|kind| confirmed.contains(&kind.0));
         let sent = world.sent_since(tool, mark).len();
         if !both && sent > 0 {
             sent_too_early.push(format!("{sent} after confirming kinds {confirmed:?}"));
@@ -427,21 +686,22 @@ fn the_tool_sends_a_group_state_only_after_its_records_are_confirmed() -> Result
             _ => None,
         })
         .collect();
-    let approved = [(number_before.saturating_add(1), NEW_GROUP_NAME.to_vec())];
+    let written = APPROVED_RECORDS.iter().all(|kind| confirmed.contains(&kind.0));
+    let approved = [(number_before.saturating_add(NEXT_STATE_STEP), NEW_GROUP_NAME.to_vec())];
     let claim = Claim {
         test: TEST,
         requirements: &[],
-        section: "api.md 5.2, 8, A.5",
-        expected: "confirming the tool's store requests one at a time, the tool sends nothing until the records \
-                   CPB_RECORD_TOOL_GROUP and CPB_RECORD_TOOL_GROUP_STATE are confirmed; then it sends owner requests \
-                   only, and the host accepts the group state the tool approved: the next number, the new group name",
+        section: "api.md 5.2, 8, A.4; format 6.1",
+        expected: "the tool asks to store CPB_RECORD_TOOL_GROUP and CPB_RECORD_TOOL_GROUP_STATE, and, its requests \
+                   confirmed one at a time, sends nothing until both are confirmed; then it sends owner requests only, \
+                   and the host accepts the group state the tool approved: number N + 2 after N, the new group name",
         strength: Strength::Required,
     };
     let observed = format!(
         "record kinds confirmed in order {confirmed:?}; sent before both were confirmed: {sent_too_early:?}; sent in \
          all {sent:?}; group states the host accepted (number, group name) {taken:?}, approved {approved:?}"
     );
-    let held = sent_too_early.is_empty() && only_requests && taken == approved;
+    let held = written && sent_too_early.is_empty() && only_requests && taken == approved;
     check(&world, claim, &observed, held)
 }
 
@@ -470,7 +730,7 @@ fn a_failed_write_of_the_tool_is_confirmed_and_what_hung_on_it_is_not_sent() -> 
     let code = world.store_policy.underlying_code;
     world.store_policy.failure_one_in = 1;
     let mark = world.mark();
-    approve_a_new_name(&mut world, &group)?;
+    approve_a_new_name(&mut world, TEST, &group)?;
     settle_network(&mut world, TEST)?;
     world.store_policy.failure_one_in = 0;
     let confirmations: Vec<cpb_status> =

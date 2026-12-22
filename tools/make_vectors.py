@@ -84,6 +84,7 @@ LINES_WITH_SPARE_BITS = 12
 HOST_LINE = 0
 MEMBER_LINE = 1
 TWO_LINES = 2
+THREE_LINES = 3
 # Where `kind` stands in a message header (Section 3.1).
 KIND_OFFSET = codec.KIND_OFFSET
 # The byte that fills the sealed part of a packet too long to write out.
@@ -343,6 +344,28 @@ class SuiteVectors:
                 raise ValueError(
                     f"{suite_name(self.suite)} {vector.identifier}: the {inner_type} in it does not verify"
                 )
+        for link_type, holder in self.holders_of_links(type_name, value):
+            self.check_group_reached(f"{suite_name(self.suite)} {vector.identifier}: the {link_type}", holder)
+
+    def holders_of_links(self, type_name: str, value: dict[str, Any]) -> Iterator[tuple[str, dict[str, Any]]]:
+        """`value` and each structure inside it that holds owner key updates beside a group state."""
+        if value.get(samples.LINKS_FIELD) and samples.LINKED_STATE_FIELD in value:
+            yield type_name, value
+        for field_type, item in nested_structures(self.schema, type_name, value):
+            yield from self.holders_of_links(field_type, item)
+
+    def check_group_reached(self, place: str, holder: dict[str, Any]) -> None:
+        """The group state, and the certificate beside it, are of the Group the last owner key update
+        reaches, and the owner key of that Group signed the group state (Sections 6.5, 7.4 and 9.7)."""
+        reached = samples.group_reached(holder[samples.LINKS_FIELD][-1])
+        for name in samples.FIELDS_OF_THE_GROUP_REACHED:
+            if name in holder and holder[name]["group"] != reached:
+                raise ValueError(f"{place} holds a {name} of another Group than its last owner key update reaches")
+        state = holder[samples.LINKED_STATE_FIELD]
+        data = codec.write(GROUP_STATE_TYPE, state, self.context(), self.schema)
+        content = samples.signature_content(self.schema, self.suite, GROUP_STATE_TYPE, data, state, self.signer)
+        if not self.signer.scheme(samples.OWNER).verify(reached["owner_key"], content, state["owner_signature"]):
+            raise ValueError(f"{place} holds a group state that the owner key it reaches did not sign")
 
     def signed_parts(self, type_name: str, value: dict[str, Any], *, outer: bool = True) -> Iterator[Any]:
         """Each signed structure in `value`, the messages held as bytes included, with whether it is
@@ -602,8 +625,7 @@ class Cases:
             return
         value = self.sample(type_name)
         description = f"a well-formed {type_name}"
-        if type_name == HOST_LINE_TYPE:
-            self.reach_the_group_of_the_last_link(value)
+        if value.get(samples.LINKS_FIELD):
             description += ": its group_state is signed by the new owner key over the Group its link reaches"
         data = self.write(type_name, value)
         self.out.accept(
@@ -631,22 +653,6 @@ class Cases:
                         named_code_kind=code_kind,
                     )
                 )
-
-    def reach_the_group_of_the_last_link(self, value: dict[str, Any]) -> None:
-        """Makes the GroupState of a HostLine the one its last owner key update leads to: of the Group
-        of epoch w + 1 made of `new_owner_key.owner_key`, `G.epoch + 1` and the link's
-        `next_owner_key_hash`, and signed by that new owner key (Sections 6.5 and 7.4)."""
-        link = value["owner_key_updates"][-1]
-        state = value["group_state"]
-        state["group"] = {
-            "owner_key": link["new_owner_key"]["owner_key"],
-            "epoch": link["group"]["epoch"] + 1,
-            "next_owner_key_hash": link["next_owner_key_hash"],
-        }
-        content = samples.signature_content(
-            self.schema, self.suite, GROUP_STATE_TYPE, self.write(GROUP_STATE_TYPE, state), state, self.signer
-        )
-        state["owner_signature"] = self.signer.sign(samples.NEXT_OWNER, content)
 
     def header_cases(self, type_name: str) -> None:
         data = self.write(type_name, self.sample(type_name))
@@ -1278,6 +1284,7 @@ class Cases:
             requirements=("R-025",),
             description="own_absence has a neighbor beside own_line",
         )
+        self.absence_cases()
         self.malformed(
             "HostLine",
             "no-own-line-no-neighbors",
@@ -1302,6 +1309,49 @@ class Cases:
             requirements=("F-011",),
             description="the host's line has a permission",
         )
+
+    def absence_cases(self) -> None:
+        """The shapes of a proof of absence in a group state of three lines (Section 6.8): the first
+        or the last key alone, or two keys next to each other, both below `line_count`."""
+
+        def neighbors_at(indexes: tuple[int, ...]) -> Callable[[dict[str, Any]], None]:
+            def change(value: dict[str, Any]) -> None:
+                value["group_state"]["line_count"] = THREE_LINES
+                value["own_line"] = []
+                neighbors = [self.sample("ProvenKey", f"ProvenKey/{index}") for index in indexes]
+                for neighbor, index in zip(neighbors, indexes, strict=True):
+                    neighbor["proof"]["line_index"] = index
+                value["own_absence"]["neighbors"] = neighbors
+
+            return change
+
+        for name, indexes, description in (
+            ("before-the-first-key", (0,), "the key of leaf 0 alone"),
+            ("after-the-last-key", (THREE_LINES - 1,), "the key of the last leaf alone"),
+            ("between-two-keys", (1, THREE_LINES - 1), "two adjacent keys, the second the last leaf"),
+        ):
+            self.out.accept(
+                f"HostLine/absent-{name}",
+                READ_AS_MESSAGE,
+                HOST_LINE_TYPE,
+                self.changed(HOST_LINE_TYPE, neighbors_at(indexes)),
+                section="6.8",
+                requirements=(),
+                description=f"a proof of absence that holds {description}",
+            )
+        for name, indexes, description in (
+            ("neighbor-at-line-count", (THREE_LINES - 1, THREE_LINES), "two adjacent keys, the second at line_count"),
+            ("neighbor-alone-in-the-middle", (1,), "one key that is neither the first nor the last"),
+            ("neighbors-not-adjacent", (0, THREE_LINES - 1), "two keys with a third between them"),
+        ):
+            self.malformed(
+                HOST_LINE_TYPE,
+                name,
+                neighbors_at(indexes),
+                section="6.8",
+                requirements=("R-022", "R-025"),
+                description=f"a proof of absence that holds {description}",
+            )
 
     def path_cases(self) -> None:
         """An inclusion path of whole hashes up to its maximum, and past either: hashes are Nh bytes,
@@ -1388,6 +1438,36 @@ class Cases:
             requirements=("R-065",),
             description="messages holds a GroupState",
         )
+        closure = self.write("GroupClosure", self.sample("GroupClosure"))
+        suite_at = self.suite_offset("GroupClosure", self.sample("GroupClosure"))
+        for name, message, section, what in (
+            (
+                "message-of-major-version-2",
+                with_byte(closure, MAJOR_VERSION_OFFSET, LATER_MAJOR_VERSION),
+                "3.2",
+                "of another major version",
+            ),
+            (
+                "message-of-a-suite-not-implemented",
+                with_byte(closure, suite_at, PRIVATE_USE_SUITE >> rules.BITS_PER_BYTE),
+                "3.5",
+                "of a cipher suite the receiver does not implement",
+            ),
+            (
+                "message-runs-past-list",
+                with_length(closure, length_of(closure) + 1),
+                "3.5",
+                "whose length runs past the end of the list",
+            ),
+        ):
+            self.malformed(
+                codec.OWNER_REQUEST_CONTENT,
+                name,
+                lambda value, message=message: value.update(messages=message),
+                section=section,
+                requirements=("R-065",),
+                description=f"messages holds a GroupClosure {what}: the whole content is malformed",
+            )
         tag_length = int(self.schema.suites[self.suite]["Nt"] or 0)
         shortest = tag_length + rules.SEALED_LIST_LENGTH_BYTES
         for type_name in rules.SEALED_CONTENT_TYPES:
@@ -1450,7 +1530,23 @@ class Cases:
             description="the inner announcement is of another major version",
         )
         update = self.write("OwnerKeyUpdate", self.sample("OwnerKeyUpdate"))
-        self.nested_runs_past(update)
+        self.nested_runs_past(
+            update,
+            "owner-key-update-runs-past-list",
+            check=rules.CHECK_LENGTH,
+            section="3.5",
+            requirements=("R-005",),
+            description="an owner key update whose length runs past the end of its list",
+        )
+        self.nested_runs_past(
+            with_byte(update, MAJOR_VERSION_OFFSET, LATER_MAJOR_VERSION),
+            "owner-key-update-of-major-version-2-runs-past-list",
+            check=rules.CHECK_MAJOR_VERSION,
+            section="3.2",
+            requirements=("R-001",),
+            description="an owner key update of another major version whose length runs past the end of its list: "
+            "the major version is read first (Section 3.6)",
+        )
 
     def nested_beyond_cases(self) -> None:
         """Each place where a message stands inside a message or a packet content, with one byte
@@ -1490,21 +1586,17 @@ class Cases:
         return data
 
     def nested_value(self, value: dict[str, Any], field: str, inner: str) -> bytes:
-        """Puts one honest `inner` at `field` of `value` and gives its bytes."""
+        """The bytes of the one honest `inner` that stands at `field` of `value`; where the field holds
+        whole messages as bytes, `inner` is put there first."""
         if field in ANNOUNCED_SESSIONS:
             return value[field]["announcement"]
         kind = self.field_kind_of(value, field)
         if kind == "rest":
             return value[field]
-        nested_value = self.sample(inner)
-        nested = self.write(inner, nested_value)
         if kind == "opaque-list":
-            value[field] = nested
-        elif kind == "list":
-            value[field] = [nested_value]
-        else:
-            value[field] = nested_value
-        return nested
+            value[field] = self.write(inner, self.sample(inner))
+            return value[field]
+        return self.write(inner, value[field][0] if kind == "list" else value[field])
 
     def field_kind_of(self, value: dict[str, Any], field: str) -> str:
         """`rest` for whole messages held as the rest of a structure, `opaque-list` for a list of
@@ -1521,7 +1613,7 @@ class Cases:
     def list_width(self, type_name: str, name: str) -> int:
         return next(item["length_width"] for item in self.schema.types[type_name]["fields"] if item["name"] == name)
 
-    def nested_runs_past(self, update: bytes) -> None:
+    def nested_runs_past(self, update: bytes, name: str, **details: Any) -> None:
         """An owner key update in a HostLine whose own length runs past the end of the list (3.5)."""
         value = self.sample("HostLine")
         value["owner_key_updates"] = []
@@ -1534,14 +1626,11 @@ class Cases:
         data = empty[:list_offset] + list_length + wrong_update + body
         data = with_length(data, len(data) - codec.HEADER_LENGTH)
         self.out.discard(
-            "HostLine/owner-key-update-runs-past-list",
+            f"HostLine/{name}",
             READ_AS_MESSAGE,
             "HostLine",
             data,
-            check=rules.CHECK_LENGTH,
-            section="3.5",
-            requirements=("R-005",),
-            description="an owner key update whose length runs past the end of its list",
+            **details,
         )
 
     def packet_content_cases(self) -> None:
@@ -1638,12 +1727,35 @@ class Cases:
     def short_code_cases(self) -> None:
         numbers = self.schema.numbers
         if self.suite == rules.SESPAKE_SUITE:
-            wrong = {"other-than-2000": numbers["min_pbkdf_iterations"]}
+            wrong = {
+                "other-than-2000": numbers["min_pbkdf_iterations"],
+                "one-below-2000": rules.SESPAKE_ITERATIONS - 1,
+                "one-above-2000": rules.SESPAKE_ITERATIONS + 1,
+            }
+            self.malformed(
+                SHORT_CODE_ANNOUNCEMENT,
+                "pbkdf-salt-all-zero",
+                lambda value: value.update(pbkdf_salt=bytes(len(value["pbkdf_salt"]))),
+                section="8.6",
+                requirements=("R-006",),
+                description="a pbkdf_salt of zero bytes, while the salt of SESPAKE is in {1, ..., 2^128 - 1}",
+            )
         else:
             wrong = {
                 "below-minimum": numbers["min_pbkdf_iterations"] + BELOW_MIN_PBKDF_ITERATIONS,
                 "above-maximum": numbers["max_pbkdf_iterations"] + ABOVE_MAX_PBKDF_ITERATIONS,
             }
+            if self.defined(SHORT_CODE_ANNOUNCEMENT):
+                most = numbers["max_pbkdf_iterations"]
+                self.out.accept(
+                    f"{SHORT_CODE_ANNOUNCEMENT}/pbkdf-iterations-at-maximum",
+                    READ_AS_MESSAGE,
+                    SHORT_CODE_ANNOUNCEMENT,
+                    self.changed(SHORT_CODE_ANNOUNCEMENT, lambda value: value.update(pbkdf_iterations=most)),
+                    section="13.1",
+                    requirements=(),
+                    description=f"pbkdf_iterations {most}, the most a suite with SPAKE2+ allows",
+                )
         for name, iterations in wrong.items():
             self.malformed(
                 "ShortCodeAnnouncement",

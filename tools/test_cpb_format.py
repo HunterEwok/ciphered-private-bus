@@ -275,6 +275,39 @@ class VectorFileTest(unittest.TestCase):
             )
         self.assertIn("does not verify", str(raised.exception))
 
+    def test_a_group_state_of_another_epoch_than_its_link_is_refused(self) -> None:
+        """A GroupState of the epoch before the owner key update beside it, signed by the owner key of
+        that epoch: every signature verifies, and the generator still writes no such accepted vector."""
+        cases = make_vectors.Cases(SUITES[0], load())
+        for type_name, read_as in (
+            ("HostLine", make_vectors.READ_AS_MESSAGE),
+            ("GroupStateUpdatePacketContent", make_vectors.READ_AS_PACKET_CONTENT),
+        ):
+            value = cases.sample(type_name)
+            value["group_state"] = cases.sample("GroupState")
+            with self.subTest(type_name=type_name), self.assertRaises(ValueError) as raised:
+                cases.out.accept(
+                    f"{type_name}/group-state-of-the-epoch-before",
+                    read_as,
+                    type_name,
+                    cases.write(type_name, value),
+                    section="7.4",
+                    requirements=(),
+                    description="group_state of the epoch before the update",
+                )
+            self.assertIn("of another Group", str(raised.exception))
+
+    def test_a_tail_is_cut_by_the_suite_the_message_names(self) -> None:
+        """A message of a later minor version that names another cipher suite than the reading: its
+        signature, at its end, has the length of the suite it names (Section 3.3)."""
+        schema = load()
+        for suite, reading in ((SUITES[1], SUITES[0]), (SUITES[0], SUITES[1])):
+            data = codec.write("GroupState", samples.sample("GroupState", suite), codec.Context(suite), schema)
+            longer = make_vectors.with_tail(schema, "GroupState", data, suite)
+            with self.subTest(suite=suite_name(suite)):
+                value = codec.decode("GroupState", longer, codec.Context(reading), schema)
+                self.assertEqual(value["owner_signature"], samples.sample("GroupState", suite)["owner_signature"])
+
 
 if __name__ == "__main__":
     unittest.main()

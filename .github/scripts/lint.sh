@@ -19,17 +19,19 @@
 #   - local:        every check above except "links"
 set -u
 
+SCRIPTS=$(cd "$(dirname "$0")" && pwd) || exit 1
 ROOT=$(git rev-parse --show-toplevel) || exit 1
 cd "$ROOT" || exit 1
 
 # The model files in models/ are kept unchanged while the models are being verified; the
-# configuration files of the tools exclude them, and so do the file lists below.
+# configuration files of the tools exclude them, and so do the file lists below. The lists pass over
+# the files that a sparse checkout leaves out of the working tree.
 public_texts() {
-    git ls-files -z -- '*.md' '*.cff' '*.toml' '*.yml' '*.yaml' ':!:models/'
+    python3 "$SCRIPTS/present_files.py" '*.md' '*.cff' '*.toml' '*.yml' '*.yaml' ':!:models/'
 }
 
 shell_scripts() {
-    git ls-files -z -- '*.sh' '.githooks/*' ':!:models/'
+    python3 "$SCRIPTS/present_files.py" '*.sh' '.githooks/*' ':!:models/'
 }
 
 need() {

@@ -316,10 +316,12 @@ const fn update_row(state: DeviceState) -> &'static str {
     }
 }
 
-/// An owner key update reaches the device: the host and group members as the tool sends it, the
-/// first host and a bootstrapped device as the bare update that the tool sends for all devices.
+/// An owner key update reaches the device: a host as the tool sends it; a group member without a
+/// certificate from its host, which answers the announcement of the member's session, held until the
+/// host has moved (format 9.7); the first host, a bootstrapped device and a ready group member as the
+/// bare update that the tool sends for all devices.
 fn give_owner_key_update(world: &mut World, test: &str, subject: &Subject) -> Result<(), Failure> {
-    if matches!(subject.state, FirstHostWithoutGroupState | Bootstrapped) {
+    if matches!(subject.state, FirstHostWithoutGroupState | Bootstrapped | Member) {
         let (updates, _) = later_epoch_messages(world, test, &subject.group, subject.device)?;
         for update in updates {
             let _ = world.inject(Participant::Device(subject.device), &update.from_address, update.bytes)?;
@@ -328,6 +330,13 @@ fn give_owner_key_update(world: &mut World, test: &str, subject: &Subject) -> Re
     }
     let call = world.update_owner_key(subject.group.tool)?;
     step_ok(world, test, "api.md 8, format 6.5", call)?;
+    settle_network(world, test)?;
+    let host = Participant::Device(subject.group.host.device);
+    for envelope in &subject.held {
+        if envelope.from == Participant::Device(subject.device) {
+            world.deliver_to(envelope, host)?;
+        }
+    }
     settle_network(world, test)
 }
 
@@ -346,16 +355,16 @@ fn update_in_state(
     give_owner_key_update(&mut world, test, &subject)?;
     let after = state_of(&mut world, device)?;
     let moved = after.epoch == before.epoch.saturating_add(1) && after.boot_count > before.boot_count;
-    let member = row == "T-009";
     let host = row == "T-010";
-    let reported = !member || reported_kind(&world, device, mark, cpb_event_kind::CPB_EVENT_EPOCH_CHANGED);
+    let reported =
+        state == Bootstrapped || reported_kind(&world, device, mark, cpb_event_kind::CPB_EVENT_EPOCH_CHANGED);
     let kept = !host || holds_record(&world, device, cpb_record_kind::CPB_RECORD_OWNER_KEY_UPDATE);
     let held = moved && reported && kept && after.role == before.role;
     let expected = format!(
         "in the state {} the device takes the owner key update of its epoch as a link, holds the Group of the next \
          epoch and begins a new session in it, in the same role{}{}",
         state.name(),
-        if member { ", reporting CPB_EVENT_EPOCH_CHANGED" } else { "" },
+        if state == Bootstrapped { "" } else { ", reporting CPB_EVENT_EPOCH_CHANGED" },
         if host { ", keeping the update as CPB_RECORD_OWNER_KEY_UPDATE" } else { "" }
     );
     let observed = format!(
@@ -397,8 +406,8 @@ fn owner_key_update_moves_devices_to_the_next_epoch() -> Result<(), Failure> {
     fail_if_any(TEST, SEED, &failed)
 }
 
-/// After an owner key update the group members obtain the group state of the new epoch from the
-/// host and are ready again in their new sessions.
+/// After an owner key update the group members, each in its next session, obtain the update and the
+/// group state of the new epoch from the host and are ready again.
 ///
 /// Requirement: T-009
 #[test]
@@ -413,6 +422,11 @@ fn members_are_ready_again_in_the_next_epoch() -> Result<(), Failure> {
         begin_member_sessions(&mut world, TEST, &group)?;
         let call = world.update_owner_key(group.tool)?;
         step_ok(&world, TEST, "api.md 8, format 6.5", call)?;
+        settle_network(&mut world, TEST)?;
+        for member in &group.members {
+            let call = world.start_session(member.device)?;
+            step_ok(&world, TEST, "api.md 3.1", call)?;
+        }
         settle_network(&mut world, TEST)?;
         let host_epoch = state_of(&mut world, group.host.device)?.epoch;
         let mut observed = Vec::new();

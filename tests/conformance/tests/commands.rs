@@ -20,16 +20,16 @@ use cpb_conformance::core_commands::{
 use cpb_conformance::group::Member as GroupMember;
 use cpb_conformance::group::{
     CODE_VALID_SECONDS, Group, SETTLE_STEPS, begin_member_sessions, event_kinds, group_with_members, new_device,
-    reported, settle_network, state_of, step, step_ok,
+    reported, set_first_draft, settle_network, state_of, step, step_ok,
 };
-use cpb_conformance::observe::{holds_record, require_suites, required, sent_kinds, supported_suites};
-use cpb_conformance::states::{DeviceState, reach, snapshot};
-use cpb_conformance::{Failure, check, fail_if_any, record};
+use cpb_conformance::observe::{deliver_holding, holds_record, require_suites, required, sent_kinds, supported_suites};
+use cpb_conformance::states::{DeviceState, message_kind, reach, snapshot};
+use cpb_conformance::{Failure, check, fail_if_any, life_cycle_suite, record};
 use cpb_simulator::interface::EventDetail;
 use cpb_simulator::{Participant, World};
 use cpb_sys::{
-    CPB_MILLISECONDS_PER_SECOND, CPB_MIN_PBKDF_ITERATIONS, cpb_cipher_suite, cpb_event_kind, cpb_message_kind,
-    cpb_record_kind, cpb_status,
+    CPB_MILLISECONDS_PER_SECOND, CPB_MIN_ENTROPY_LENGTH, CPB_MIN_PBKDF_ITERATIONS, cpb_cipher_suite,
+    cpb_diagnostics_mode, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_status,
 };
 
 use DeviceState::{
@@ -227,6 +227,115 @@ fn devices_refuse_commands_their_state_does_not_take() -> Result<(), Failure> {
     fail_if_any(TEST, SEED, &failed)
 }
 
+/// What a device refuses of a command that no row of C.3 names, by the text of the header: the
+/// status the text names, and the reason. None where the text leaves the answer open.
+fn refusal_beside_the_table(state: DeviceState, command: Command) -> Option<(Refusal, &'static str)> {
+    let acts_in_the_group =
+        matches!(command, Command::CancelTransfer | Command::RevokeBootstrappingCode | Command::CloseShortCodeWindow);
+    if state == Stopped && acts_in_the_group {
+        return Some((
+            Refusal::Status(cpb_status::CPB_STATUS_STOPPED),
+            "a stopped device takes no further step of the bus in that group",
+        ));
+    }
+    match command {
+        Command::CancelTransfer if matches!(state, Member | Host) => {
+            Some((Refusal::Status(cpb_status::CPB_STATUS_UNKNOWN_TRANSFER), "the core opened no such transfer"))
+        }
+        Command::CancelTransfer => Some((Refusal::AnyRefusal, "the core opened no such transfer")),
+        Command::RevokeBootstrappingCode => Some((Refusal::AnyRefusal, "the core holds no open code of that number")),
+        // Whether a window that is not open may be closed again is not said.
+        Command::CloseShortCodeWindow => {
+            Some((Refusal::AnyStatus, "the core holds no open window, so nothing changes"))
+        }
+        Command::GenerateDeviceKey | Command::SetExternalDeviceKey => {
+            Some((Refusal::AnyRefusal, "the device has a device key, which stays for its life"))
+        }
+        Command::SupplySignature | Command::CancelSignatureRequest => {
+            Some((Refusal::AnyRefusal, "the core asked for no such signature"))
+        }
+        _ => None,
+    }
+}
+
+/// The commands that no row of C.3 names change nothing in any state where what they are about is
+/// not there: a transfer never opened, a code never issued, a window not open, a signature never
+/// asked for, a device key where the device has one; and a stopped device gives
+/// `CPB_STATUS_STOPPED` for those by which it would act in its group.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn commands_about_what_is_not_there_change_nothing() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/commands.rs::commands_about_what_is_not_there_change_nothing";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    let mut failed = Vec::new();
+    for suite in suites {
+        let short_code = short_code_digits(suite) > 0;
+        for state in DeviceState::ALL {
+            let mut world = World::new(SEED);
+            let codes = donor(&mut world, TEST, suite)?;
+            let subject = reach(&mut world, TEST, state, suite)?;
+            let given = arguments(&mut world, &subject, &codes)?;
+            for command in Command::BESIDE_THE_TABLE.into_iter().filter(|each| short_code || !each.needs_short_code()) {
+                let Some((refusal, reason)) = refusal_beside_the_table(state, command) else {
+                    continue;
+                };
+                let expected = format!(
+                    "in the state {} {} changes nothing ({reason}): {}, nothing sent, stored or reported",
+                    state.name(),
+                    command.function(),
+                    refusal.describe()
+                );
+                let claim = required(TEST, &[], "api.md 3.3, 4.3, A.1, A.5", &expected);
+                if !refuses(&mut world, claim, subject.device, command, &given, refusal)? {
+                    failed.push(format!("{} {}: not refused as the text says", state.name(), command.function()));
+                }
+            }
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// In every state but Stopped a device takes random bytes and a diagnostics mode, which the
+/// application may give at any time (api.md 2.5, A.1): both return `CPB_STATUS_OK`, and the device
+/// sends and reports nothing.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn random_bytes_and_a_diagnostics_mode_are_taken_at_any_time() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/commands.rs::random_bytes_and_a_diagnostics_mode_are_taken_at_any_time";
+    let mut failed = Vec::new();
+    for state in LIVE_STATES {
+        let mut world = World::new(SEED);
+        let subject = reach(&mut world, TEST, state, life_cycle_suite())?;
+        let device = subject.device;
+        let bytes = world.random().bytes(CPB_MIN_ENTROPY_LENGTH as usize);
+        let mark = world.mark();
+        let entropy = world.core_command(device, "cpb_core_add_entropy", |core| {
+            // SAFETY: the core is live; the bytes are valid for the call.
+            unsafe { cpb_sys::cpb_core_add_entropy(core, bytes.as_ptr(), bytes.len()) }
+        })?;
+        let mode = world.core_command(device, "cpb_core_set_diagnostics_mode", |core| {
+            // SAFETY: the core is live.
+            unsafe { cpb_sys::cpb_core_set_diagnostics_mode(core, cpb_diagnostics_mode::CPB_DIAGNOSTICS_RELEASE) }
+        })?;
+        let sent = sent_kinds(&world, device, mark);
+        let events = event_kinds(&world, Participant::Device(device), mark);
+        let quiet = sent.is_empty() && world.events_since(Participant::Device(device), mark).is_empty();
+        let expected = format!(
+            "in the state {} cpb_core_add_entropy and cpb_core_set_diagnostics_mode return CPB_STATUS_OK, and the \
+             device sends and reports nothing",
+            state.name()
+        );
+        let observed = format!("{:?}, {:?}; sent {sent:?}; events: {events}", entropy.status, mode.status);
+        let held = entropy.is_ok() && mode.is_ok() && quiet;
+        record(&world, required(TEST, &[], "api.md 2.5, 9.3, A.1", &expected), &observed, held)?;
+        if !held {
+            failed.push(format!("{}: {observed}", state.name()));
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
 /// A new device takes the cipher suite and the Group at the creation of the group, keeps them as a
 /// record, sends nothing, and waits for the full group state, also after a restart: once it begins
 /// its session again the tool seals the group state to it and it becomes the host.
@@ -247,6 +356,7 @@ fn new_device_takes_the_group_given_at_its_creation() -> Result<(), Failure> {
         let key = world.device_key(host)?;
         let call = world.create_group(tool, &key, b"host")?;
         step_ok(&world, TEST, "api.md 8, format 11.1", call)?;
+        set_first_draft(&mut world, TEST, tool)?;
         let call = world.approve_draft(tool)?;
         step_ok(&world, TEST, "api.md 8", call)?;
         let binding = world.group_of_tool(tool)?;
@@ -411,6 +521,8 @@ fn every_state_takes_the_limits_of_the_application() -> Result<(), Failure> {
                     host_code: Vec::new(),
                     device_code: Vec::new(),
                     digits: String::new(),
+                    suite,
+                    device_key: Vec::new(),
                 };
                 let call = invoke(&mut world, device, command, &given)?;
                 let sent = sent_kinds(&world, device, mark);
@@ -750,6 +862,21 @@ fn member_without_certificate_sends_to_host(
 ) -> Result<(), Failure> {
     let call = world.start_session(sender.device)?;
     step_ok(world, test, "api.md 3.1", call)?;
+    // The pipe with the host stands once both sent addressed session announcements (format 7.2,
+    // 10.2); the host's certificate packet, the first it seals in the pipe, is held.
+    let from_host = Participant::Device(host.device);
+    let held = deliver_holding(world, |envelope| {
+        envelope.from == from_host && message_kind(&envelope.bytes) == Some(cpb_message_kind::CPB_MESSAGE_PACKET)
+    })?;
+    step(
+        world,
+        test,
+        "format 7.2, 9.6, 10.2",
+        "once the group member that began a session and the host have exchanged addressed session announcements, the \
+         host sends its certificate packet to the member",
+        &format!("{} packets of the host held", held.len()),
+        !held.is_empty(),
+    )?;
     let ready = state_of(world, sender.device)?.ready;
     let mark = world.mark();
     let (call, to_host) = world.open_transfer(sender.device, &host.reference, THREE_PACKETS, UNLIMITED_PROTOCOL)?;
@@ -942,7 +1069,7 @@ fn host_certifies_and_spares_itself(world: &mut World, test: &str, group: &Group
              issues no certificate",
         ),
         &format!("{status:?}; host number {after} then {after_self}; sent {:?}", sent_kinds(world, host, mark)),
-        status != cpb_status::CPB_STATUS_OK && after_self == after && sent_kinds(world, host, mark).is_empty(),
+        Refusal::AnyRefusal.admits(status) && after_self == after && sent_kinds(world, host, mark).is_empty(),
     )?;
     Ok(())
 }
@@ -1093,6 +1220,8 @@ fn window_needs_a_registration(
         host_code: Vec::new(),
         device_code: Vec::new(),
         digits: String::new(),
+        suite,
+        device_key: Vec::new(),
     };
     let claim = required(
         test,

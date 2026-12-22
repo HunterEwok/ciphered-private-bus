@@ -13,8 +13,8 @@ use cpb_sys::{
 };
 
 use crate::interface::{
-    Destination, Event, LogRecord, Part, Parts, SignatureRequest, Transmit, Violation, address_bytes, copy_bytes,
-    key_reference, key_reference_bytes, transport_address,
+    Destination, Event, EventDetail, LogRecord, Part, Parts, SignatureRequest, Transmit, UNWRITTEN, Violation,
+    address_bytes, copy_bytes, key_reference, key_reference_bytes, transport_address, written_text,
 };
 use crate::memory::Memory;
 use crate::storage::{AfterPowerLoss, Operation, Pending, Record, RecordName, RecordStore};
@@ -62,16 +62,58 @@ pub struct Description {
 }
 
 /// Events whose kind always changes a field of the snapshot (api.md 5.3, A.2): the boot count of a
-/// new session, `ready`, which `CPB_EVENT_READY` reports only as it turns true, the number of a
-/// newer group state, the epoch, the role of a stopped device. Any other event may leave what the
-/// snapshot shows as it was, and then carries the same `state_version` or one more.
-const SNAPSHOT_CHANGING_EVENTS: [cpb_event_kind; 5] = [
+/// new session, the number of a newer group state, the epoch, the role of a device that stopped, was
+/// bootstrapped, lost the host or took the group closure, the boot count of a session of another
+/// device. Any other event may leave what the snapshot shows as it was, and then carries the same
+/// `state_version` or one more.
+const SNAPSHOT_CHANGING_EVENTS: [cpb_event_kind; 8] = [
     cpb_event_kind::CPB_EVENT_SESSION_STARTED,
-    cpb_event_kind::CPB_EVENT_READY,
     cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED,
     cpb_event_kind::CPB_EVENT_EPOCH_CHANGED,
     cpb_event_kind::CPB_EVENT_STOPPED,
+    cpb_event_kind::CPB_EVENT_GROUP_CLOSED,
+    cpb_event_kind::CPB_EVENT_HOST_LOST,
+    cpb_event_kind::CPB_EVENT_BOOTSTRAPPED,
+    cpb_event_kind::CPB_EVENT_PEER_SESSION_STARTED,
 ];
+
+/// Events that change a field of the device they name: its display name, its suspension, the
+/// revocation of its key, the proof that its key is copied. The snapshot shows that field of the
+/// device itself and of those `cpb_core_get_peer` gives, and nothing of the rest.
+const EVENTS_CHANGING_A_SHOWN_DEVICE: [cpb_event_kind; 4] = [
+    cpb_event_kind::CPB_EVENT_PEER_DISPLAY_NAME,
+    cpb_event_kind::CPB_EVENT_SUSPENSION_CHANGED,
+    cpb_event_kind::CPB_EVENT_KEY_REVOCATION_CHANGED,
+    cpb_event_kind::CPB_EVENT_COPIED_KEY_EVIDENCE,
+];
+
+/// What the snapshot shows that decides whether an event changed it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Shown {
+    /// The device is the host. `CPB_EVENT_READY` tells that `ready` turned true, but a host, which
+    /// stays ready from session to session, reports it in each new one as well (format 9.6).
+    is_host: bool,
+    /// The snapshot shows the device the event names.
+    names_a_shown_device: bool,
+}
+
+/// Whether an event of `kind` changes the snapshot in every case.
+fn changes_the_snapshot(kind: cpb_event_kind, shown: Shown) -> bool {
+    SNAPSHOT_CHANGING_EVENTS.contains(&kind)
+        || (kind == cpb_event_kind::CPB_EVENT_READY && !shown.is_host)
+        || (EVENTS_CHANGING_A_SHOWN_DEVICE.contains(&kind) && shown.names_a_shown_device)
+}
+
+/// Whether an event may carry `version` after an event, or the start of the device, with `last`
+/// (api.md 5.3): `state_version` grows by one with every event that changes the snapshot.
+const fn follows(last: Option<u64>, version: u64, changes: bool) -> bool {
+    match last {
+        Some(last) if changes => version == last.saturating_add(1),
+        Some(last) => version == last || version == last.saturating_add(1),
+        // The device gave no snapshot before its first event: an event that changed it was counted.
+        None => !changes || version > 0,
+    }
+}
 
 /// What a snapshot cannot show together (api.md 5.3; format C.1, 6.7): a stopped device of any
 /// former role is neither ready nor suspended, and a ready device holds a group state certificate,
@@ -202,7 +244,8 @@ struct Powered {
     core: *mut cpb_core,
     transmit_parts: Parts,
     store_parts: Parts,
-    /// The `state_version` of the last event polled in this power cycle.
+    /// The `state_version` of the last event polled in this power cycle, or, before the first one,
+    /// of the snapshot the device gave before its first session.
     event_version: Option<u64>,
 }
 
@@ -273,6 +316,16 @@ impl Device {
     /// The device has no power.
     pub fn core(&mut self) -> Result<*mut cpb_core, String> {
         self.powered.as_ref().map(|powered| powered.core).ok_or_else(|| format!("{} has no power", self.name))
+    }
+
+    /// The bytes of memory the core lives in, as `cpb_core_memory_size` asked for them (api.md 3.1):
+    /// the core holds nothing longer.
+    ///
+    /// # Errors
+    ///
+    /// The device has no power.
+    pub fn memory_size(&self) -> Result<usize, String> {
+        self.powered.as_ref().map(|powered| powered.memory.size()).ok_or_else(|| format!("{} has no power", self.name))
     }
 
     /// Asks the size, gives the memory and makes the core (api.md 3.1, step 1).
@@ -378,6 +431,12 @@ impl Device {
     /// The device has no power.
     pub fn start_session(&mut self, now: u64) -> Result<Call, String> {
         let core = self.core()?;
+        if self.powered.as_ref().is_some_and(|powered| powered.event_version.is_none()) {
+            let version = self.state().ok().map(|state| state.state_version);
+            if let Some(powered) = self.powered.as_mut() {
+                powered.event_version = version;
+            }
+        }
         // SAFETY: the core is live.
         Ok(call("cpb_core_start_session", unsafe { cpb_sys::cpb_core_start_session(core, now) }))
     }
@@ -478,7 +537,7 @@ impl Device {
         loop {
             let round = self.poll_round()?;
             for event in &round.events {
-                self.follow_event_version(event.kind, event.state_version)?;
+                self.follow_event_version(event)?;
             }
             let quiet = round.is_quiet();
             outputs.append(round);
@@ -493,26 +552,42 @@ impl Device {
 
     /// An event carries the `state_version` after it, which grows by one with every event that
     /// changes the snapshot (api.md 5.3): the next event carries the same version or one more, and
-    /// one more for an event whose kind changes a field of the snapshot.
-    fn follow_event_version(&mut self, kind: cpb_event_kind, version: u64) -> Result<(), String> {
+    /// one more for an event that changes a field of the snapshot.
+    fn follow_event_version(&mut self, event: &Event) -> Result<(), String> {
+        let changes = changes_the_snapshot(event.kind, self.shown_for(event));
         let powered = self.powered.as_mut().ok_or("no power")?;
-        let previous = powered.event_version.replace(version);
-        let Some(last) = previous else {
-            return Ok(());
-        };
-        let next = last.saturating_add(1);
-        let changes_the_snapshot = SNAPSHOT_CHANGING_EVENTS.contains(&kind);
-        let allowed = if changes_the_snapshot { version == next } else { version == last || version == next };
-        if allowed {
+        let last = powered.event_version.replace(event.state_version);
+        if follows(last, event.state_version, changes) {
             return Ok(());
         }
         Err(self.record(Violation {
             function: "cpb_core_poll_event",
             detail: format!(
-                "an event {kind:?} with state_version {version} after one with {last}{}",
-                if changes_the_snapshot { ", though it changes the snapshot" } else { "" }
+                "an event {:?} with state_version {} after {}{}",
+                event.kind,
+                event.state_version,
+                last.map_or_else(|| "no other".to_owned(), |last| format!("one with {last}")),
+                if changes { ", though it changes the snapshot" } else { "" }
             ),
         }))
+    }
+
+    /// What the snapshot of this moment shows that decides whether `event` changed it. A device that
+    /// refuses its snapshot shows nothing.
+    fn shown_for(&mut self, event: &Event) -> Shown {
+        let state = self.state().ok();
+        let is_host = state.as_ref().is_some_and(|state| state.role == cpb_role::CPB_ROLE_HOST);
+        let names_a_shown_device = match &event.detail {
+            EventDetail::Device { device, .. } => {
+                let is_itself = state.as_ref().is_some_and(|state| {
+                    let length = usize::from(state.device.length).min(state.device.bytes.len());
+                    state.device.bytes.get(..length) == Some(device.as_slice())
+                });
+                is_itself || self.peer_named(device).is_ok_and(|peer| peer.is_some())
+            }
+            _ => false,
+        };
+        Shown { is_host, names_a_shown_device }
     }
 
     /// Once every event is polled, the snapshot includes all of them: its `state_version` is the one
@@ -521,9 +596,7 @@ impl Device {
         let Some(last) = self.powered.as_ref().and_then(|powered| powered.event_version) else {
             return Ok(());
         };
-        let Ok(state) = self.state() else {
-            return Ok(());
-        };
+        let state = self.state()?;
         if state.state_version == last {
             return Ok(());
         }
@@ -616,12 +689,16 @@ impl Device {
             // SAFETY: the core is live and the structure is valid for writing.
             let status = unsafe { cpb_sys::cpb_core_poll_store(core, &raw mut store) };
             match status {
-                cpb_status::CPB_STATUS_EMPTY => return Ok(None),
+                cpb_status::CPB_STATUS_EMPTY => {
+                    self.nothing_unfinished(FUNCTION, |powered| &powered.store_parts, "CPB_STATUS_EMPTY")?;
+                    return Ok(None);
+                }
                 cpb_status::CPB_STATUS_OK => {}
                 other => return Err(self.unexpected(FUNCTION, other)),
             }
             let name = RecordName { kind: store.record_kind.0, index: store.record_index };
             if store.operation == cpb_store_operation::CPB_STORE_DELETE {
+                self.nothing_unfinished(FUNCTION, |powered| &powered.store_parts, "CPB_STORE_DELETE")?;
                 return Ok(Some(StoreRequest { store_id: store.store_id, name, operation: Operation::Delete }));
             }
             if store.operation != cpb_store_operation::CPB_STORE_WRITE {
@@ -669,7 +746,10 @@ impl Device {
             // SAFETY: the core is live and the structure is valid for writing.
             let status = unsafe { cpb_sys::cpb_core_poll_transmit(core, &raw mut transmit) };
             match status {
-                cpb_status::CPB_STATUS_EMPTY => return Ok(None),
+                cpb_status::CPB_STATUS_EMPTY => {
+                    self.nothing_unfinished(FUNCTION, |powered| &powered.transmit_parts, "CPB_STATUS_EMPTY")?;
+                    return Ok(None);
+                }
                 cpb_status::CPB_STATUS_OK => {}
                 other => return Err(self.unexpected(FUNCTION, other)),
             }
@@ -702,6 +782,18 @@ impl Device {
             cpb_status::CPB_STATUS_OK => Ok(Some(deadline)),
             other => Err(self.unexpected("cpb_core_poll_deadline", other)),
         }
+    }
+
+    /// An output that comes between the parts of a message or record breaks the rule that the parts
+    /// come in order until the whole is complete (api.md 2.6).
+    fn nothing_unfinished(
+        &mut self,
+        function: &'static str,
+        parts: impl Fn(&Powered) -> &Parts,
+        what: &str,
+    ) -> Result<(), String> {
+        let powered = self.powered.as_ref().ok_or("no power")?;
+        parts(powered).unfinished_before(function, what).map_err(|violation| self.record(violation))
     }
 
     fn record(&mut self, violation: Violation) -> String {
@@ -913,14 +1005,17 @@ impl Device {
         if let Some(diagnostics) = diagnostics {
             record.diagnostics = diagnostics;
         }
-        let mut text = vec![0u8; DESCRIPTION_CAPACITY];
+        let mut text = vec![UNWRITTEN; DESCRIPTION_CAPACITY];
         let mut length = 0usize;
         // SAFETY: the record was filled by the call above; the buffer holds its capacity.
         let described = unsafe {
             cpb_sys::cpb_describe_log_record(&raw const record, text.as_mut_ptr().cast(), text.len(), &raw mut length)
         };
-        text.truncate(length.min(DESCRIPTION_CAPACITY));
-        let text = String::from_utf8(text).map_err(|error| format!("a description that is not UTF-8: {error}"))?;
+        let text = if described == cpb_status::CPB_STATUS_OK {
+            written_text("cpb_describe_log_record", text, length).map_err(|violation| self.record(violation))?
+        } else {
+            String::new()
+        };
         Ok((call("cpb_core_last_error", status), Some(Description { status: described, of: record.status, text })))
     }
 
@@ -963,7 +1058,7 @@ impl Device {
         let core = self.core()?;
         // SAFETY: the core is live.
         let status = unsafe { cpb_sys::cpb_core_wipe(core) };
-        let nonzero = self.powered.as_ref().map_or(0, |powered| powered.memory.nonzero_bytes());
+        let nonzero = self.powered.as_ref().map_or(0, |powered| powered.memory.written_nonzero_bytes());
         Ok((call("cpb_core_wipe", status), nonzero))
     }
 
@@ -997,3 +1092,47 @@ macro_rules! struct_size_first {
 }
 
 struct_size_first!(cpb_event, cpb_signature_request, cpb_log_record, cpb_tool_event, cpb_key_erasure_request);
+
+#[cfg(test)]
+mod tests {
+    use cpb_sys::cpb_event_kind;
+
+    use super::{EVENTS_CHANGING_A_SHOWN_DEVICE, SNAPSHOT_CHANGING_EVENTS, Shown, changes_the_snapshot, follows};
+
+    /// The version of the event before.
+    const LAST: u64 = 7;
+    const NOTHING_SHOWN: Shown = Shown { is_host: false, names_a_shown_device: false };
+
+    #[test]
+    fn an_event_that_changes_the_snapshot_adds_one() {
+        for kind in SNAPSHOT_CHANGING_EVENTS {
+            assert!(changes_the_snapshot(kind, NOTHING_SHOWN), "{kind:?}");
+        }
+        assert!(follows(Some(LAST), LAST + 1, true));
+        assert!(!follows(Some(LAST), LAST, true));
+        assert!(!follows(Some(LAST), LAST + 2, true));
+        assert!(follows(Some(LAST), LAST, false));
+        assert!(!follows(Some(LAST), LAST - 1, false));
+    }
+
+    #[test]
+    fn the_first_event_of_a_device_without_an_earlier_snapshot_is_counted_too() {
+        assert!(!follows(None, 0, true));
+        assert!(follows(None, 1, true));
+        assert!(follows(None, 0, false));
+    }
+
+    #[test]
+    fn a_host_reports_ready_again_in_a_new_session() {
+        assert!(changes_the_snapshot(cpb_event_kind::CPB_EVENT_READY, NOTHING_SHOWN));
+        assert!(!changes_the_snapshot(cpb_event_kind::CPB_EVENT_READY, Shown { is_host: true, ..NOTHING_SHOWN }));
+    }
+
+    #[test]
+    fn a_change_of_a_device_shows_only_where_the_snapshot_shows_the_device() {
+        for kind in EVENTS_CHANGING_A_SHOWN_DEVICE {
+            assert!(!changes_the_snapshot(kind, NOTHING_SHOWN), "{kind:?}");
+            assert!(changes_the_snapshot(kind, Shown { names_a_shown_device: true, ..NOTHING_SHOWN }), "{kind:?}");
+        }
+    }
+}

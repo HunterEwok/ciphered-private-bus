@@ -73,6 +73,13 @@ class Spake2Plus:
     def encode(self, point: Point) -> bytes:
         return self.curve.encode_uncompressed(point)
 
+    def encode_shared(self, point: Point) -> bytes:
+        """Z or V: a side whose peer sent a share that makes either the point at infinity ends the
+        attempt, as for a share that fails the check ([RFC9383], Section 6)."""
+        if point is None:
+            raise PakeError(f"{self.name}: Z or V is the point at infinity")
+        return self.encode(point)
+
     def decode_share(self, data: bytes) -> Point:
         """A share as [RFC9383], Section 6, takes it: a point of the group, not the identity."""
         try:
@@ -111,8 +118,8 @@ class Spake2Plus:
         base = self.curve.add(self.decode_share(share_v), self.curve.negate(self.curve.multiply(w0, self.n)))
         cofactor = self.curve.cofactor
         return (
-            self.encode(self.curve.multiply(cofactor * x, base)),
-            self.encode(self.curve.multiply(cofactor * w1, base)),
+            self.encode_shared(self.curve.multiply(cofactor * x, base)),
+            self.encode_shared(self.curve.multiply(cofactor * w1, base)),
         )
 
     def verifier_values(self, w0: int, record: bytes, y: int, share_p: bytes) -> tuple[bytes, bytes]:
@@ -121,8 +128,8 @@ class Spake2Plus:
         cofactor = self.curve.cofactor
         record_point = self.curve.decode_uncompressed(record)
         return (
-            self.encode(self.curve.multiply(cofactor * y, base)),
-            self.encode(self.curve.multiply(cofactor * y, record_point)),
+            self.encode_shared(self.curve.multiply(cofactor * y, base)),
+            self.encode_shared(self.curve.multiply(cofactor * y, record_point)),
         )
 
     def transcript(

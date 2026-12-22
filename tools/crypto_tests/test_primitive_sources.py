@@ -37,14 +37,23 @@ from slhdsa import sha2_192s  # noqa: E402
 SOURCE_DIRECTORY = TOOLS.parent / "vectors" / "sources"
 BITS_PER_BYTE = 8
 BUS_NONCE_BITS = 96
+BUS_TAG_BITS = 128
+AES_256_KEY_LENGTH = 32
 VALID = "valid"
+INVALID = "invalid"
 ACCEPTABLE = "acceptable"
 P256_PRIVATE_LENGTH = 32
+P256_PUBLIC_LENGTH = 65
+COMPRESSED_POINT = 0x02
+HYBRID_POINT = 0x06
 X25519_LENGTH = 32
 MLDSA_MAXIMUM_CONTEXT = 255
 HEXADECIMAL = 16
 SAMPLE_COUNT = 8
 MLDSA_RANDOMNESS_LENGTH = 32
+
+
+MLDSA_SCHEMES = (signatures.MLDSA44, signatures.MLDSA65, signatures.MLDSA87)
 
 
 def source_cases(name: str, kind: str | None = None) -> list[dict[str, Any]]:
@@ -175,7 +184,7 @@ class AuthenticatedEncryption(unittest.TestCase):
     def check_wycheproof_aead(self, name: str, make: Callable[[int], aead.Aead]) -> None:
         checked = 0
         for group, case in wycheproof_tests(external(self, name)):
-            if group["ivSize"] != BUS_NONCE_BITS:
+            if group["ivSize"] != BUS_NONCE_BITS or group["tagSize"] != BUS_TAG_BITS:
                 continue
             with self.subTest(file=name, tcId=case["tcId"]):
                 algorithm = make(group["keySize"] // BITS_PER_BYTE)
@@ -194,7 +203,13 @@ class AuthenticatedEncryption(unittest.TestCase):
         self.check_wycheproof_aead("chacha20_poly1305_test", lambda _: aead.CHACHA20_POLY1305)
 
     def test_wycheproof_aes_gcm(self) -> None:
-        self.check_wycheproof_aead("aes_gcm_test", lambda key_length: aead.AesGcmAead(key_length=key_length))
+        """The groups with a key of 256 bits run on the AEAD of suite 0x0004 itself, the others on the
+        same code with their key length."""
+
+        def algorithm(key_length: int) -> aead.Aead:
+            return aead.AES_256_GCM if key_length == AES_256_KEY_LENGTH else aead.AesGcmAead(key_length=key_length)
+
+        self.check_wycheproof_aead("aes_gcm_test", algorithm)
 
     def test_wycheproof_sm4_gcm(self) -> None:
         self.check_wycheproof_aead("sm4_gcm_test", lambda _: aead.SM4_GCM)
@@ -215,8 +230,10 @@ class Signatures(unittest.TestCase):
             with self.subTest(tcId=case["tcId"]):
                 public = raw(group["publicKey"]["uncompressed"])
                 accepted = signatures.ECDSA_P256.verify(public, raw(case["msg"]), raw(case["sig"]))
-                if case["result"] != ACCEPTABLE:
-                    self.assertEqual(accepted, case["result"] == VALID)
+                # The source has no case it leaves open: r and s in [1, n - 1] are enough for a
+                # signature that satisfies the equation ([FIPS186-5], Section 6.4.2).
+                self.assertIn(case["result"], {VALID, INVALID})
+                self.assertEqual(accepted, case["result"] == VALID)
 
     def test_sm2_example(self) -> None:
         for case in source_cases("sm2"):
@@ -266,7 +283,7 @@ class Signatures(unittest.TestCase):
 
     def test_acvp_mldsa_key_generation(self) -> None:
         document = external(self, "ML-DSA-keyGen-FIPS204")
-        for scheme in (signatures.MLDSA44, signatures.MLDSA65, signatures.MLDSA87):
+        for scheme in MLDSA_SCHEMES:
             for _, case in acvp_tests(document, scheme.name):
                 with self.subTest(tcId=case["tcId"]):
                     private, public = scheme.key_pair(raw(case["seed"]))
@@ -287,9 +304,37 @@ class Signatures(unittest.TestCase):
                         formatted = bytes([0, len(context)]) + context + message
                         signature = library._sign_internal(raw(case["sk"]), formatted, raw(case["rnd"]))
                     self.assertEqual(signature.hex().upper(), case["signature"])
+        for scheme in MLDSA_SCHEMES:
+            with self.subTest(scheme=scheme.name):
+                self.check_signing_of_the_suite(scheme, document)
+
+    def check_signing_of_the_suite(self, scheme: signatures.SignatureScheme, document: Any) -> None:
+        """The scheme the suites sign with gives the signatures of the source where the source has an
+        empty context and signs deterministically, and others for a message under another context: the
+        bus signs in the pure form with an empty context (format.md, Section 4.4)."""
+        with_empty_context = 0
+        conditions = {"signatureInterface": "external", "preHash": "pure", "deterministic": True}
+        for _, case in acvp_tests(document, scheme.name, **conditions):
+            signature = scheme.sign(raw(case["sk"]), raw(case["message"])).hex().upper()
+            self.assertEqual(signature == case["signature"], case["context"] == "", case["tcId"])
+            with_empty_context += case["context"] == ""
+        self.assertGreater(with_empty_context, 0)
+
+    def check_verification_of_the_suite(self, scheme: signatures.SignatureScheme, document: Any) -> int:
+        """The scheme the suites verify with takes a signature of the source only if the source does
+        and its context is empty; gives the number of signatures taken."""
+        taken = 0
+        for _, case in acvp_tests(document, scheme.name, signatureInterface="external", preHash="pure"):
+            accepted = scheme.verify(raw(case["pk"]), raw(case["message"]), raw(case["signature"]))
+            self.assertEqual(accepted, case["testPassed"] and case["context"] == "", case["tcId"])
+            taken += accepted
+        return taken
 
     def test_acvp_mldsa_verification(self) -> None:
         document = external(self, "ML-DSA-sigVer-FIPS204")
+        for scheme in MLDSA_SCHEMES:
+            with self.subTest(scheme=scheme.name):
+                self.check_verification_of_the_suite(scheme, document)
         for name in ("ML-DSA-44", "ML-DSA-65", "ML-DSA-87"):
             library = {"ML-DSA-44": ML_DSA_44, "ML-DSA-65": ML_DSA_65, "ML-DSA-87": ML_DSA_87}[name]
             public_type = signatures._MLDSA_OF_OPENSSL[name]
@@ -328,6 +373,11 @@ class Signatures(unittest.TestCase):
         formatted = bytes([0, len(context)]) + context + message
         return library._sign_internal(private, formatted, randomness)
 
+    @staticmethod
+    def is_signed_as_the_suites_sign(case: dict[str, Any]) -> bool:
+        """Whether a sign test signs a message deterministically under an empty context."""
+        return "msg" in case and "rnd" not in case and not case.get("ctx")
+
     def test_wycheproof_mldsa(self) -> None:
         for scheme, size in ((signatures.MLDSA44, 44), (signatures.MLDSA65, 65), (signatures.MLDSA87, 87)):
             library = signatures._MLDSA_OF_PYTHON[scheme.name]
@@ -337,6 +387,9 @@ class Signatures(unittest.TestCase):
                     signature = outcome_or_error(self.sign_as_wycheproof, scheme, group, case)
                     if case["result"] == VALID:
                         self.assertEqual(signature.hex(), case["sig"])
+                        if self.is_signed_as_the_suites_sign(case):
+                            private, _ = scheme.key_pair(raw(group["privateSeed"]))
+                            self.assertEqual(scheme.sign(private, raw(case["msg"])).hex(), case["sig"])
                     else:
                         self.assertIsInstance(signature, ValueError)
             for group, case in wycheproof_tests(external(self, f"mldsa_{size}_verify_test")):
@@ -347,6 +400,8 @@ class Signatures(unittest.TestCase):
                     by_python = outcome_or_error(library.verify, public, message, signature, context)
                     self.assertEqual(by_python is True, expected)
                     self.assertEqual(self.openssl_accepts(public_type, public, message, signature, context), expected)
+                    by_scheme = scheme.verify(public, message, signature)
+                    self.assertEqual(by_scheme, expected and not context)
 
     def test_acvp_slhdsa_key_generation(self) -> None:
         scheme = signatures.SLHDSA_SHA2_192S
@@ -369,6 +424,7 @@ class Signatures(unittest.TestCase):
                 secret = SlhDsaSecretKey.from_digest(raw(case["sk"]), sha2_192s)
                 signature = secret.sign_pure(raw(case["message"]), randomize=False, ctx=raw(case["context"]))
                 self.assertEqual(signature.hex().upper(), case["signature"])
+        self.check_signing_of_the_suite(signatures.SLHDSA_SHA2_192S, document)
 
     def test_acvp_slhdsa_verification(self) -> None:
         document = external(self, "SLH-DSA-sigVer-FIPS205")
@@ -381,6 +437,7 @@ class Signatures(unittest.TestCase):
                     public.verify_pure, raw(case["message"]), raw(case["signature"]), raw(case["context"])
                 )
                 self.assertEqual(accepted is True, case["testPassed"])
+        self.assertGreater(self.check_verification_of_the_suite(signatures.SLHDSA_SHA2_192S, document), 0)
 
 
 class KeyEncapsulation(unittest.TestCase):
@@ -409,28 +466,47 @@ class KeyEncapsulation(unittest.TestCase):
         for _, case in wycheproof_tests(external(self, "ecdh_secp256r1_ecpoint_test")):
             with self.subTest(tcId=case["tcId"]):
                 private = int(case["private"], HEXADECIMAL).to_bytes(P256_PRIVATE_LENGTH, "big")
-                shared = outcome_or_error(kem.P256_OWN_ARITHMETIC.shared_value, private, raw(case["public"]))
-                if case["result"] == VALID:
-                    self.assertEqual(shared, raw(case["shared"]))
-                elif case["result"] != ACCEPTABLE:
-                    self.assertIsInstance(shared, kem.KemError)
+                self.check_ecdh_outcome(
+                    case, outcome_or_error(kem.P256_OWN_ARITHMETIC.shared_value, private, raw(case["public"]))
+                )
 
     def test_wycheproof_ecdh_p256(self) -> None:
         for _, case in wycheproof_tests(external(self, "ecdh_secp256r1_ecpoint_test")):
             with self.subTest(tcId=case["tcId"]):
                 private = int(case["private"], HEXADECIMAL).to_bytes(P256_PRIVATE_LENGTH, "big")
-                shared = outcome_or_error(kem.P256.shared_value, private, raw(case["public"]))
-                if case["result"] == VALID:
-                    self.assertEqual(shared, raw(case["shared"]))
-                elif case["result"] != ACCEPTABLE:
-                    self.assertIsInstance(shared, kem.KemError)
+                self.check_ecdh_outcome(case, outcome_or_error(kem.P256.shared_value, private, raw(case["public"])))
+
+    def check_ecdh_outcome(self, case: dict[str, Any], shared: Any) -> None:
+        """Only an uncompressed point is a public key of the bus (format.md, Section 4.3): a compressed
+        point, which the source calls valid or acceptable, is refused like a point off the curve."""
+        if len(raw(case["public"])) == P256_PUBLIC_LENGTH and case["result"] in {VALID, ACCEPTABLE}:
+            self.assertEqual(shared, raw(case["shared"]))
+        else:
+            self.assertIsInstance(shared, kem.KemError)
+
+    def test_other_forms_of_a_p256_point_are_refused(self) -> None:
+        """The compressed and the hybrid form of [SEC1], Section 2.3.3, of the points of [RFC9180],
+        Appendix A.3: the first by its length, the second by its first byte."""
+        for group in (kem.P256, kem.P256_OWN_ARITHMETIC):
+            for case in source_cases("rfc9180", "dhkem"):
+                private, public = raw(case["skEm"]), raw(case["pkRm"])
+                parity = public[-1] & 1
+                compressed = bytes([COMPRESSED_POINT | parity]) + public[1 : 1 + P256_PRIVATE_LENGTH]
+                hybrid = bytes([HYBRID_POINT | parity]) + public[1:]
+                self.assertEqual(len(group.shared_value(private, public)), P256_PRIVATE_LENGTH)
+                for name, other_form in (("compressed", compressed), ("hybrid", hybrid)):
+                    with self.subTest(form=name), self.assertRaises(kem.KemError):
+                        group.shared_value(private, other_form)
 
     def test_wycheproof_x25519(self) -> None:
+        """X-Wing takes the X25519 of [RFC7748], Section 5, with no check of its input or its result, so
+        an acceptable case, such as a point of small order or a u not below p, gives the shared value
+        of the source like a valid one."""
         for _, case in wycheproof_tests(external(self, "x25519_test")):
             with self.subTest(tcId=case["tcId"]):
+                self.assertIn(case["result"], {VALID, ACCEPTABLE})
                 shared = outcome_or_error(kem.x25519_function, raw(case["private"]), raw(case["public"]))
-                if case["result"] == VALID or not isinstance(shared, Exception):
-                    self.assertEqual(shared, raw(case["shared"]))
+                self.assertEqual(shared, raw(case["shared"]))
 
     def test_acvp_mlkem(self) -> None:
         key_generation = external(self, "ML-KEM-keyGen-FIPS203")

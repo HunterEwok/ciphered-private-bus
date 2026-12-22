@@ -33,6 +33,7 @@ SETTABLE = frozenset(
         "answer_everyone",
         "answer_announcements",
         "send_certificates",
+        "send_host_lines",
         "send_updates",
         "send_bootstrap",
         "send_bootstrap_ack",
@@ -67,6 +68,10 @@ def raw(request: dict[str, Any], name: str) -> bytes:
     return bytes.fromhex(request[name])
 
 
+def optional_raw(request: dict[str, Any], name: str) -> bytes | None:
+    return raw(request, name) if name in request else None
+
+
 class Server:
     """The devices of the run, by the names the test gives them."""
 
@@ -80,6 +85,10 @@ class Server:
             "accept_code": lambda device, request: device.accept_code(
                 raw(request, "code"), raw(request, "proposed_name")
             ),
+            "announce_short_code": lambda device, request: device.announce_short_code(
+                raw(request, "digits"), raw(request, "proposed_name")
+            ),
+            "enter_short_code": lambda device, request: device.enter_short_code(raw(request, "digits")),
             "issue_code": lambda device, _request: {"code": device.issue_code().hex()},
             "evidence_of": lambda device, request: {
                 "bytes": device.evidence_of(
@@ -118,7 +127,12 @@ class Server:
                     from_changes(request.get("changes", {})),
                     from_changes(request.get("certificate_changes", {})),
                     request.get("held_number", 0),
+                    absent=optional_raw(request, "absent"),
+                    own_line_of=optional_raw(request, "own_line_of"),
                 ).hex()
+            },
+            "evidence_packet_to": lambda device, request: {
+                "packet": device.evidence_packet_to(raw(request, "peer"), raw(request, "evidence")).hex()
             },
             "earlier_update_to": lambda device, request: {
                 "packet": device.earlier_update_to(raw(request, "peer"), request["number"]).hex()
@@ -127,10 +141,15 @@ class Server:
                 "bytes": device.host_line_message(
                     raw(request, "peer"),
                     from_changes(request.get("changes", {})),
-                    raw(request, "absent") if "absent" in request else None,
+                    optional_raw(request, "absent"),
                     carry_updates=bool(request.get("carry_updates", False)),
+                    own_line_of=optional_raw(request, "own_line_of"),
                 ).hex()
             },
+            "host_line_of": lambda device, request: {
+                "bytes": device.host_line_of(raw(request, "full_group_state"), raw(request, "peer")).hex()
+            },
+            "pass_epoch": lambda device, request: device.pass_epoch(raw(request, "update")),
             "announcement": lambda device, request: {
                 "bytes": device.announcement(
                     raw(request, "peer") if "peer" in request else None,
@@ -138,6 +157,9 @@ class Server:
                     from_changes(request.get("signed_changes", {})),
                     fresh_session_key=request.get("fresh_session_key", False),
                 ).hex()
+            },
+            "key_not_in_group": lambda device, request: {
+                "bytes": device.key_not_in_group(raw(request, "announcement")).hex()
             },
             "rejected_session_key": self.rejected_session_key,
             "rejected_encapsulation": self.rejected_encapsulation,
@@ -173,8 +195,18 @@ class Server:
         if command == "owner_admission_requests":
             owner = self.owners[request["device"]]
             return {"ok": True, "result": {"count": len(owner.admission_requests(raw(request, "response")))}}
+        if command == "owner_admission_epochs":
+            owner = self.owners[request["device"]]
+            return {"ok": True, "result": {"epochs": owner.admission_epochs(raw(request, "response"))}}
         if command == "new_owner_key":
             return {"ok": True, "result": {"key": self.owners[request["device"]].new_key().hex()}}
+        if command == "owner_signature_of_state":
+            signature = self.owners[request["device"]].signature_of_state(
+                self.devices[request["holder"]].group_state,
+                from_changes(request["group"]),
+                in_context_alone=request["in_context_alone"],
+            )
+            return {"ok": True, "result": {"bytes": signature.hex()}}
         if command in OWNER_COMMANDS:
             owner = self.owners[request["device"]]
             return {"ok": True, "result": {"bytes": self.owner_command(owner, command, request).hex()}}
@@ -227,6 +259,9 @@ class Server:
                 changes=from_changes(request.get("changes", {})),
                 signed_changes=from_changes(request.get("signed_changes", {})),
                 advance=request.get("advance", False),
+                next_suite=request.get("next_suite"),
+                foreign_suite=request.get("foreign_suite"),
+                context=from_changes(request.get("context", {})),
             )
         if command == "owner_closure":
             return owner.closure(
@@ -240,9 +275,11 @@ class Server:
             raw(request, "host_key"),
             [bytes.fromhex(message) for message in request.get("messages", [])],
             authorizations=request.get("authorizations", 0),
+            authorization_fields=from_changes(request.get("authorization_fields", {})),
             authorization_changes=from_changes(request.get("authorization_changes", {})),
             to_another_key=request.get("to_another_key", False),
-            content=raw(request, "content") if "content" in request else None,
+            in_previous_epoch=request.get("in_previous_epoch", False),
+            content=optional_raw(request, "content"),
         )
 
     def sign_with(self, public_key: bytes, content: bytes) -> bytes | None:
@@ -318,17 +355,17 @@ class Server:
     def answer_everyone(device: Device, request: dict[str, Any]) -> None:
         device.answer_everyone = bool(request.get("value", True))
 
-    @staticmethod
-    def send_content(device: Device, request: dict[str, Any]) -> dict[str, Any]:
+    def send_content(self, device: Device, request: dict[str, Any]) -> dict[str, Any]:
         packet = device.send_content(
             raw(request, "peer"),
             request.get("type", ""),
             from_changes(request.get("changes", {})),
             request.get("exchange", PAIR),
             request.get("sequence_number"),
-            raw(request, "raw") if "raw" in request else None,
+            optional_raw(request, "raw"),
             sample=bool(request.get("sample", False)),
             variant=request.get("variant", ""),
+            lender=self.devices[request["lender"]] if "lender" in request else None,
         )
         return {"packet": packet.hex()}
 
@@ -339,6 +376,7 @@ class Server:
         ]
         return {
             "boot_count": device.boot_count,
+            "epoch": device.epoch,
             "group_state_number": device.group_state["group_state_number"] if device.group_state else None,
             "host": device.is_host,
             "named": device.own_line is not None,

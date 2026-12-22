@@ -32,6 +32,7 @@ from typing import Any
 from cpb_crypto import curves, gost, kem, pake, signatures, suites
 from cpb_crypto.curves import P256_ORDER, Point, PrimeCurve
 from cpb_crypto.suites import CipherSuite
+from cpb_device.short_code import CONTEXT_LABEL, SESPAKE_INDEX, SPAKE2PLUS_OF_SUITE
 from cpb_format import codec
 from cpb_format.schema import ROOT, Schema, load, suite_name
 
@@ -52,6 +53,9 @@ LONG_CONTEXT_LENGTH = 300
 SAMPLE_VALUE_LENGTH = 40
 CONTENT_LENGTHS = (1, 64, 1000)
 BITS_PER_BYTE = 8
+COORDINATES = 2
+X_NOT_BELOW_P = "is p more than x of a point on the curve"
+HEXADECIMAL = 16
 # The lowest bit of the sequence number that each mask of TLSTREE in suite 0x0005 keeps: C_3, C_2
 # and C_1 of TLS_GOSTR341112_256_WITH_KUZNYECHIK_MGM_S ([RFC9367], Section 4.1.2); the key changes
 # where a bit at or above one of them changes.
@@ -75,6 +79,8 @@ SHORT_CODE_SUITES = frozenset(
 )
 FIRST_BIT = 0x80
 LOW_BIT = 0x01
+# The order of a public key that is on no curve of a suite but on one with the same a.
+ORDER_OFF_THE_CURVE = 3
 # format.md, Section 10.4: each label of RefHash and the length of the value it takes here.
 REF_HASH_LABELS = (
     "CPB key reference",
@@ -136,6 +142,103 @@ def points_by_x(curve: PrimeCurve, below: int) -> Iterator[tuple[int, int]]:
         y = square_root(curve, x * x * x + curve.a * x + curve.b)
         if y is not None:
             yield x, y
+
+
+def point_with_x_not_below_p(curve: PrimeCurve, encode: Callable[[Point], bytes]) -> bytes:
+    """A point of the curve in the subgroup of order q or outside it, but of no small order, written
+    with x + p in the place of x: the bytes hold that number, and read modulo p they are the point."""
+    room = (1 << (curve.element_length * BITS_PER_BYTE)) - curve.p
+    for x, y in points_by_x(curve, room):
+        if curve.multiply(curve.cofactor, (x, y)) is not None:
+            return encode((x + curve.p, y))
+    raise AssertionError(f"{curve.name}: no point has an x below 2^n - p")
+
+
+def read_modulo_p(curve: PrimeCurve, encoding: bytes, *, little_endian: bool) -> Point:
+    """The point a reader takes from the encoding if it reduces x modulo p and checks no range."""
+    byte_order = "little" if little_endian else "big"
+    body = encoding[-COORDINATES * curve.element_length :]
+    x, y = (int.from_bytes(half, byte_order) for half in (body[: len(body) // 2], body[len(body) // 2 :]))
+    point = (x % curve.p, y)
+    if x < curve.p or not curve.contains(point):
+        raise AssertionError(f"{curve.name}: the encoding is not a point whose x is written as x + p")
+    return point
+
+
+def point_of_order_three(curve: PrimeCurve) -> tuple[int, int]:
+    """A point (x, y) with 2 * (x, y) = -(x, y) on y^2 = x^3 + a x + b' for some b' other than the b
+    of the curve: the slope (3 x^2 + a) / 2y of its doubling squares to 3x, so
+    y^2 = ((3 x^2 + a) / 2)^2 / 3x."""
+    for x in range(1, curve.p):
+        half = (3 * x * x + curve.a) * pow(2, -1, curve.p) % curve.p
+        y = square_root(curve, half * half * pow(3 * x, -1, curve.p) % curve.p)
+        if y is None or half == 0:
+            continue
+        if curve.multiply(ORDER_OFF_THE_CURVE, (x, y)) is None and not curve.contains((x, y)):
+            return x, y
+    raise AssertionError(f"{curve.name}: no point of order 3 with another b")
+
+
+def digest_of_signed(scheme: Any, point: tuple[int, int], content: bytes) -> int:
+    """The number that ECDSA, SM2 or GOST R 34.10-2012 signs for this content under this key."""
+    if scheme is signatures.ECDSA_P256:
+        return int.from_bytes(hashlib.sha256(content).digest(), "big")
+    if isinstance(scheme, signatures.Sm2):
+        return scheme.digest_of(point, content)
+    return scheme.digest_number(content)
+
+
+def signature_for_order_three(scheme: Any, curve: PrimeCurve, point: tuple[int, int], content: bytes) -> bytes:
+    """A signature (r, s) in which the verification adds a multiple of 3 of the public key to k G:
+    where the public key has order 3, the sum is k G, whose x gives r. Found by trying k = 1, 2, ..."""
+    order = curve.order
+    digest = digest_of_signed(scheme, point, content)
+    gost_scheme = isinstance(scheme, gost.GostSignature)
+    for nonce in range(1, order):
+        made = curve.multiply(nonce, curve.generator)
+        if isinstance(scheme, signatures.Sm2):
+            # The verification adds s G and (r + s) times the key.
+            r, s = (digest + made[0]) % order, nonce
+            multiple = (r + s) % order
+        elif gost_scheme:
+            # The verification adds (s / e) G and (-r / e) times the key.
+            r, s = made[0] % order, nonce * digest % order
+            multiple = -r * pow(digest, -1, order) % order
+        else:
+            # The verification adds (e / s) G and (r / s) times the key.
+            r, s = made[0] % order, digest * pow(nonce, -1, order) % order
+            multiple = r * pow(s, -1, order) % order if s else 0
+        if r and s and multiple and multiple % ORDER_OFF_THE_CURVE == 0:
+            byte_order = "little" if gost_scheme else "big"
+            half = scheme.signature_length // 2
+            return r.to_bytes(half, byte_order) + s.to_bytes(half, byte_order)
+    raise AssertionError("no signature for a key of order 3")
+
+
+def verifies_without_key_checks(
+    scheme: Any, curve: PrimeCurve, point: tuple[int, int], content: bytes, signature: bytes
+) -> bool:
+    """The verification of the scheme by the arithmetic of the curve alone: the public key is not
+    checked against the curve equation."""
+    gost_scheme = isinstance(scheme, gost.GostSignature)
+    byte_order = "little" if gost_scheme else "big"
+    half = len(signature) // 2
+    r, s = int.from_bytes(signature[:half], byte_order), int.from_bytes(signature[half:], byte_order)
+    order = curve.order
+    digest = digest_of_signed(scheme, point, content)
+    if isinstance(scheme, signatures.Sm2):
+        first, second = s, (r + s) % order
+    elif gost_scheme:
+        inverse = pow(digest, -1, order)
+        first, second = s * inverse % order, -r * inverse % order
+    else:
+        inverse = pow(s, -1, order)
+        first, second = digest * inverse % order, r * inverse % order
+    total = curve.add(curve.multiply(first, curve.generator), curve.multiply(second, point))
+    if total is None:
+        return False
+    found = (digest + total[0]) % order if isinstance(scheme, signatures.Sm2) else total[0] % order
+    return found == r
 
 
 class SuiteVectors:
@@ -324,7 +427,7 @@ class SuiteVectors:
 
     def short_code_context(self) -> bytes:
         """The encoded ShortCodeContext of format.md, Section 8.6."""
-        value = {"label": SHORT_CODE_CONTEXT_LABEL, "cipher_suite": self.suite.number, "group": self.group}
+        value = {"label": CONTEXT_LABEL, "cipher_suite": self.suite.number, "group": self.group}
         return self.write("ShortCodeContext", value)
 
     def scalar(self, label: str, order: int) -> int:
@@ -401,6 +504,10 @@ class SuiteVectors:
         wrong = self.spake2plus_run(SHORT_CODE, OTHER_SHORT_CODE)
         if wrong["result"] != INVALID:
             raise AssertionError("SPAKE2+: another code gave the same keys")
+        exchange = SPAKE2PLUS_OF_SUITE[self.suite.number]
+        beyond = point_with_x_not_below_p(exchange.curve, exchange.encode)
+        self.check_shares_read_modulo_p(exchange, run, beyond)
+        w0 = int(run["w0"], HEXADECIMAL)
         return [
             {
                 "description": "the host was given another code: the confirmV of the new device does not verify",
@@ -415,12 +522,50 @@ class SuiteVectors:
                 "result": INVALID,
             },
             {
+                "description": f"x of shareP {X_NOT_BELOW_P}: the new device refuses it",
+                "refused_by": "new device",
+                "case": {"share_p": beyond.hex()},
+                "result": INVALID,
+            },
+            {
+                "description": f"x of shareV {X_NOT_BELOW_P}: the host refuses it",
+                "refused_by": "host",
+                "case": {"share_v": beyond.hex()},
+                "result": INVALID,
+            },
+            {
+                "description": "shareP is w0 * M, so Z is the point at infinity: the new device refuses it",
+                "refused_by": "new device",
+                "case": {"share_p": exchange.encode(exchange.curve.multiply(w0, exchange.m)).hex()},
+                "result": INVALID,
+            },
+            {
+                "description": "shareV is w0 * N, so Z and V are the point at infinity: the host refuses it",
+                "refused_by": "host",
+                "case": {"share_v": exchange.encode(exchange.curve.multiply(w0, exchange.n)).hex()},
+                "result": INVALID,
+            },
+            {
                 "description": "shareV is not a point of the curve: the host refuses it",
                 "refused_by": "host",
                 "case": {"share_v": flip(bytes.fromhex(run["share_v"]), -1).hex()},
                 "result": INVALID,
             },
+            {
+                "description": "confirmP changed: the new device refuses it and sends nothing under the keys",
+                "refused_by": "new device",
+                "case": {"confirm_p": flip(bytes.fromhex(run["confirm_p"]), -1).hex()},
+                "result": INVALID,
+            },
         ]
+
+    @staticmethod
+    def check_shares_read_modulo_p(exchange: pake.Spake2Plus, run: dict[str, Any], share: bytes) -> None:
+        """Each side goes on with the share if it reads it modulo p, so only the range check refuses it."""
+        reduced = exchange.encode(read_modulo_p(exchange.curve, share, little_endian=False))
+        w0, w1, x, y = (int(run[name], HEXADECIMAL) for name in ("w0", "w1", "x", "y"))
+        exchange.prover_values(w0, w1, x, reduced)
+        exchange.verifier_values(w0, bytes.fromhex(run["L"]), y, reduced)
 
     def sespake_run(self, code_of_host: bytes) -> dict[str, Any]:
         """SESPAKE ([RFC8133]) as Section 8.6 uses it in suite 0x0005: the host is subject A with
@@ -473,6 +618,10 @@ class SuiteVectors:
         key_a, small_case_of_host = exchange.key_of_a(password_point, share_b, alpha)
         if not (small_case and small_case_of_host):
             raise AssertionError("SESPAKE: the small-order case was not reached")
+        beyond = point_with_x_not_below_p(exchange.curve, exchange.encode)
+        reduced = exchange.encode(read_modulo_p(exchange.curve, beyond, little_endian=True))
+        if exchange.key_of_b(password_point, reduced, beta)[1] or exchange.key_of_a(password_point, reduced, alpha)[1]:
+            raise AssertionError("SESPAKE: a side that reads the share modulo p does not go on with it")
         return [
             {
                 "description": "the host was given another code: MAC_A does not verify at the new device",
@@ -484,6 +633,12 @@ class SuiteVectors:
                 "description": "u_1 is not a point of the curve: the new device refuses it (Step 10)",
                 "refused_by": "new device",
                 "case": {"u_1": flip(bytes.fromhex(run["u_1"]), 0).hex()},
+                "result": INVALID,
+            },
+            {
+                "description": f"x of u_1 {X_NOT_BELOW_P}: the new device refuses it (Step 10)",
+                "refused_by": "new device",
+                "case": {"u_1": beyond.hex()},
                 "result": INVALID,
             },
             {
@@ -499,9 +654,21 @@ class SuiteVectors:
                 "result": INVALID,
             },
             {
+                "description": f"x of u_2 {X_NOT_BELOW_P}: the host refuses it (Step 15)",
+                "refused_by": "host",
+                "case": {"u_2": beyond.hex()},
+                "result": INVALID,
+            },
+            {
                 "description": "u_2 - Q_PW has small order: the host takes z_A = 1 and refuses at Step 29",
                 "refused_by": "host",
                 "case": {"u_2": share_b.hex(), "K_A": key_a.hex()},
+                "result": INVALID,
+            },
+            {
+                "description": "MAC_B changed: the host refuses it and sends nothing under the keys",
+                "refused_by": "host",
+                "case": {"MAC_B": flip(bytes.fromhex(run["MAC_B"]), -1).hex()},
                 "result": INVALID,
             },
         ]
@@ -637,10 +804,7 @@ class SuiteVectors:
         curve, encode = found
         little_endian = isinstance(scheme, gost.GostSignature)
         point = curve.decode_little_endian(public) if little_endian else curve.decode_uncompressed(public)
-        x, y = point
-        cases = [
-            ("the public key is a point off the curve", encode((x, (y + 1) % curve.p)), signature, content, INVALID)
-        ]
+        cases = [self.off_the_curve_case(scheme, curve, encode, content)]
         room = (1 << (curve.element_length * BITS_PER_BYTE)) - curve.p
         small = next(points_by_x(curve, room), None)
         if small is not None:
@@ -656,6 +820,29 @@ class SuiteVectors:
         if curve.cofactor != 1:
             cases.append(self.outside_subgroup_case(scheme, curve, private, point, content))
         return cases
+
+    def off_the_curve_case(
+        self, scheme: Any, curve: PrimeCurve, encode: Callable[[Point], bytes], content: bytes
+    ) -> tuple[str, bytes, bytes, bytes, str]:
+        """A public key of order 3 on the curve with the same a and another b, and a signature whose
+        multiple of the public key is a multiple of 3: the arithmetic of the curve, which does not
+        use b, takes that multiple to the point at infinity, so the signature verifies unless the
+        point is checked against the curve equation."""
+        point = point_of_order_three(curve)
+        signature = signature_for_order_three(scheme, curve, point, content)
+        if not verifies_without_key_checks(scheme, curve, point, content, signature):
+            raise AssertionError(f"{self.label('off the curve')}: the signature does not verify without the check")
+        description = (
+            "the public key is a point off the curve, of order 3 on the curve with another b: the signature "
+            "verifies unless the curve equation is checked"
+        )
+        return (
+            description,
+            encode(point),
+            signature,
+            content,
+            INVALID,
+        )
 
     def outside_subgroup_case(
         self, scheme: gost.GostSignature, curve: PrimeCurve, private: bytes, point: tuple[int, int], content: bytes
@@ -700,13 +887,17 @@ class SuiteVectors:
             if scheme.decap(encapsulation, device["session_private_key"]) != secret:
                 raise AssertionError(f"{self.label('Decap')} does not undo Encap")
             cases.append(self.encapsulation_case("as made", encapsulation, secret.hex(), VALID))
-        changed = flip(encapsulation, 0)
         if isinstance(scheme, kem.Dhkem):
-            outcome = scheme.decap(changed, device["session_private_key"])
-            if outcome is not None:
-                raise AssertionError(f"{self.label('Decap')} took a point off the curve")
-            cases.append(self.encapsulation_case("a point not on the curve", changed, None, INVALID))
+            # The last byte is of the y coordinate: the encoding stays one of a point.
+            refused = [("a point not on the curve", flip(encapsulation, -1))]
+            if encapsulation[:1] == bytes([curves.UNCOMPRESSED_POINT]) and len(encapsulation) % 2 == 1:
+                refused.append(("an uncompressed point whose first byte is not 0x04", flip(encapsulation, 0)))
+            for description, changed in refused:
+                if scheme.decap(changed, device["session_private_key"]) is not None:
+                    raise AssertionError(f"{self.label('Decap')} took {description}")
+                cases.append(self.encapsulation_case(description, changed, None, INVALID))
         else:
+            changed = flip(encapsulation, 0)
             rejected = scheme.decap(changed, device["session_private_key"])
             cases.append(
                 self.encapsulation_case(
@@ -719,6 +910,11 @@ class SuiteVectors:
             if scheme.decap(small, device["session_private_key"]) is not None:
                 raise AssertionError(f"{self.label('Decap')} took a point of small order")
             cases.append(self.encapsulation_case(SMALL_ORDER_DESCRIPTION, small, None, INVALID))
+        beyond = self.encoding_with_x_not_below_p()
+        if beyond is not None:
+            if scheme.decap(beyond, device["session_private_key"]) is not None:
+                raise AssertionError(f"{self.label('Decap')} took a point whose x is not below p")
+            cases.append(self.encapsulation_case(f"x of the point {X_NOT_BELOW_P}", beyond, None, INVALID))
         if isinstance(scheme, kem.XWing):
             cases.extend(self.x25519_part_cases(encapsulation))
         cases.extend(self.public_key_cases())
@@ -755,6 +951,21 @@ class SuiteVectors:
             return None
         return scheme.group.encode(self.small_order_point(curve))
 
+    def encoding_with_x_not_below_p(self) -> bytes | None:
+        """In a suite whose keys are points, the encoding of a point with x + p in the place of x
+        (format.md, Sections 4.3, 4.7 and 4.8). A reader that takes x modulo p gets a point with which
+        Encap and Decap give a secret, so only the range check refuses it."""
+        if not isinstance(self.suite.kem, kem.Dhkem):
+            return None
+        group = self.suite.kem.group
+        if not isinstance(group, kem.WeierstrassGroup):
+            group = kem.P256_OWN_ARITHMETIC
+        encoding = point_with_x_not_below_p(group.curve, group.encode)
+        reduced = read_modulo_p(group.curve, encoding, little_endian=group.little_endian)
+        # Raises KemError if the point read modulo p gives no secret.
+        group.shared_value(self.devices["B"]["session_private_key"], group.encode(reduced))
+        return encoding
+
     def encapsulation_case(
         self, description: str, encapsulation: bytes, secret: str | None, result: str
     ) -> dict[str, Any]:
@@ -778,6 +989,9 @@ class SuiteVectors:
             small = self.small_order_encoding()
             if small is not None:
                 refused.append((SMALL_ORDER_DESCRIPTION, small))
+            beyond = self.encoding_with_x_not_below_p()
+            if beyond is not None:
+                refused.append((f"x of the point {X_NOT_BELOW_P}", beyond))
         else:
             # The first coefficient of the ML-KEM key set to 4095, above q = 3329 ([FIPS203], Section 7.2).
             refused = [
@@ -995,18 +1209,34 @@ class SuiteVectors:
         host = self.devices["B"]
         signature_length = self.lengths["Nsd"]
         other_group = dict(self.group, epoch=GROUP_EPOCH + 1)
-        admissions = []
-        for number, (description, group, broken, taken) in enumerate(
+        other_host = self.devices["A"]["key_ref"]
+        own = self.suite.number
+        variants = [
+            ("of the Group and the host of the request, signed by the host", own, self.group, host["key_ref"], False),
+            ("of another Group, of the next epoch, signed by the host", own, other_group, host["key_ref"], False),
             (
-                ("of the Group and the host of the request, signed by the host", self.group, False, True),
-                ("of another Group, of the next epoch, signed by the host", other_group, False, False),
-                ("of the Group and the host of the request, host_signature changed", self.group, True, False),
+                "of the Group and the host of the request, host_signature changed",
+                own,
+                self.group,
+                host["key_ref"],
+                True,
+            ),
+            ("naming another device as the host, signed by the host", own, self.group, other_host, False),
+        ]
+        same_lengths = SUITE_OF_THE_SAME_LENGTHS.get(own)
+        if same_lengths is not None:
+            # The fields of a message have the lengths of the suite it names: only a suite with the
+            # same lengths makes one that differs in the suite alone.
+            variants.append(
+                ("of another cipher suite, signed by the host", same_lengths, self.group, host["key_ref"], False)
             )
-        ):
+        admissions = []
+        for number, (description, cipher_suite, group, named_host, broken) in enumerate(variants):
+            taken = (cipher_suite, group, named_host, broken) == (own, self.group, host["key_ref"], False)
             fields = {
-                "cipher_suite": self.suite.number,
+                "cipher_suite": cipher_suite,
                 "group": group,
-                "host": host["key_ref"],
+                "host": named_host,
                 "code_number": material(self.label(f"admission code number {number}"), self.lengths["Nh"]),
                 "new_device_key": self.devices["A"]["public_key"],
                 "proposed_display_name": ADMISSION_DISPLAY_NAME,
@@ -1014,14 +1244,15 @@ class SuiteVectors:
             }
             unsigned = self.write(ADMISSION_REQUEST, fields)
             to_be_signed = unsigned[: len(unsigned) - signature_length]
-            content = self.signature_content(to_be_signed, self.suite.number, group)
+            content = self.signature_content(to_be_signed, cipher_suite, group)
             signature = self.suite.device_signature.sign(host["private_key"], content)
             if broken:
                 signature = flip(signature, -1)
             verifies = self.suite.device_signature.verify(
-                host["public_key"], self.signature_content(to_be_signed, self.suite.number, self.group), signature
+                host["public_key"], self.signature_content(to_be_signed, own, self.group), signature
             )
-            if (group == self.group and verifies) != taken:
+            named = (cipher_suite, group, named_host) == (own, self.group, host["key_ref"])
+            if (named and verifies) != taken:
                 raise AssertionError(f"{self.label('admission request')}: {description}")
             admissions.append((to_be_signed + signature, taken, description))
         return admissions
@@ -1047,20 +1278,14 @@ KEY_FORMS = {
 }
 MLKEM_COEFFICIENT_ABOVE_Q = b"\xff\x0f"
 # format.md, Section 8.6: the exchange of the short bootstrapping code in each suite that has one.
-SPAKE2PLUS_OF_SUITE = {
-    suites.SUITE_0X0001: pake.P256_SHA256,
-    suites.SUITE_0X0002: pake.P256_SHA256,
-    suites.SUITE_0X0003: pake.P256_SHA256,
-    suites.SUITE_0X0004: pake.P384_SHA512,
-}
 SESPAKE_SUITE = suites.SUITE_0X0005
-SHORT_CODE_CONTEXT_LABEL = b"CPB short code"
+# The suites whose lengths are all the same (Section 4.2).
+SUITE_OF_THE_SAME_LENGTHS = {suites.SUITE_0X0001: suites.SUITE_0X0006, suites.SUITE_0X0006: suites.SUITE_0X0001}
 # A valid code of eight digits, and of eleven in suite 0x0005, and another the host may type.
 SHORT_CODE = b"20202021"
 OTHER_SHORT_CODE = b"20202022"
 SESPAKE_CODE = b"20202021202"
 OTHER_SESPAKE_CODE = b"20202021203"
-SESPAKE_INDEX = b"\x01"
 HOST = "A"
 NEW_DEVICE = "B"
 SMALL_ORDER_DESCRIPTION = "a point of small order: the shared point is the point at infinity"

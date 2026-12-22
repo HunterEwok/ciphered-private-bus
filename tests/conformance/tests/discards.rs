@@ -8,25 +8,10 @@
 //! 4.1).
 //!
 //! A device that the catalog's group may reach is the catalog's own device, cut off from the
-//! network during the run, so that the messages it is given are of its own group. The hosts, whom
-//! the catalog needs, are given the messages of another group of the same suite.
-//!
-//! Requirement: T-001
-//! Requirement: T-006
-//! Requirement: T-007
-//! Requirement: T-015
-//! Requirement: T-021
-//! Requirement: T-028
-//! Requirement: T-029
-//! Requirement: T-031
-//! Requirement: T-032
-//! Requirement: T-039
-//! Requirement: T-041
-//! Requirement: T-044
-//! Requirement: T-050
-//! Requirement: T-052
-//! Requirement: T-072
-//! Requirement: T-073
+//! network during the run, so that the messages it is given are of its own group. The host after the
+//! group closure is the host of the catalog's group, which the run closes at its end. The other
+//! hosts, whom the catalog needs, are given the messages of another group of the same suite; a
+//! `KeyNotInGroup` that names their own key and session is made for them by a captured device.
 
 #![deny(
     clippy::unwrap_used,
@@ -35,12 +20,17 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
+use cpb_conformance::captured::{Captured, bytes_of, supported_suites};
 use cpb_conformance::catalog::{Catalog, run_catalog};
-use cpb_conformance::group::group_with_members;
-use cpb_conformance::states::{DeviceState, discard_claim, discards, reach};
+use cpb_conformance::group::{group_with_members, hosted_group, step};
+use cpb_conformance::json;
+use cpb_conformance::observe::announcement_of;
+use cpb_conformance::states::{
+    DeviceState, discard_claim, discards, discards_naming_one_of, expect_state, message_kind, reach,
+};
 use cpb_conformance::{Claim, Failure, SUITES, Strength, fail_if_any, record, supports};
-use cpb_simulator::World;
-use cpb_sys::{cpb_cipher_suite, cpb_message_kind};
+use cpb_simulator::{Participant, World};
+use cpb_sys::{cpb_check, cpb_cipher_suite, cpb_message_kind};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x0044_4953_4341_5244;
@@ -250,10 +240,40 @@ fn suite_makes(suite: cpb_cipher_suite, kind: cpb_message_kind) -> bool {
     }
 }
 
-/// Whether the catalog for a device in `state` runs in its own group: not for the hosts, whom the
-/// catalog needs, nor for a first host, whose group has no group state yet.
-fn catalog_in_own_group(state: DeviceState) -> bool {
-    !matches!(state, FirstHostWithoutGroupState | HostWithoutCertificate | Host | HostAfterClosure)
+/// A device in `state` and the messages it is given, of its own group where a run of the catalog can
+/// make them: not for the hosts, whom the catalog needs, nor for a first host, whose group has no
+/// group state yet. The run ends with the group closure, so its host then is a host after it.
+fn subject_and_catalog(
+    world: &mut World,
+    suite: cpb_cipher_suite,
+    state: DeviceState,
+) -> Result<(usize, Catalog), Failure> {
+    if state == HostAfterClosure {
+        let mut group = hosted_group(world, TEST, suite)?;
+        let catalog = run_catalog(world, TEST, &mut group, &[])?;
+        expect_state(world, TEST, group.host.device, state)?;
+        return Ok((group.host.device, catalog));
+    }
+    let mut subject = reach(world, TEST, state, suite)?;
+    let catalog = if matches!(state, FirstHostWithoutGroupState | HostWithoutCertificate | Host) {
+        let mut other = group_with_members(world, TEST, suite, 0)?;
+        run_catalog(world, TEST, &mut other, &[subject.device])?
+    } else {
+        run_catalog(world, TEST, &mut subject.group, &[subject.device])?
+    };
+    Ok((subject.device, catalog))
+}
+
+/// What the log names for a message of `kind` in a row whose reason is the state of the device alone:
+/// the state is checked before the signature and the keys. A packet may also find no key, since the
+/// device has erased those of its pipes. Empty for the rows with another reason.
+fn checks_of_the_state(row: &Row, kind: cpb_message_kind) -> Vec<cpb_check> {
+    let of_the_state = match row.id {
+        "T-006" | "T-072" => cpb_check::CPB_CHECK_GROUP_CLOSED,
+        "T-007" | "T-073" => cpb_check::CPB_CHECK_STOPPED,
+        _ => return Vec::new(),
+    };
+    if kind == PACKET { vec![of_the_state, cpb_check::CPB_CHECK_PACKET_KEY] } else { vec![of_the_state] }
 }
 
 fn run_state(suite: cpb_cipher_suite, state: DeviceState, failed: &mut Vec<String>) -> Result<(), Failure> {
@@ -262,18 +282,15 @@ fn run_state(suite: cpb_cipher_suite, state: DeviceState, failed: &mut Vec<Strin
         return Ok(());
     }
     let mut world = World::new(SEED);
-    let mut subject = reach(&mut world, TEST, state, suite)?;
-    let catalog: Catalog = if catalog_in_own_group(state) {
-        run_catalog(&mut world, TEST, &mut subject.group, &[subject.device])?
-    } else {
-        let mut other = group_with_members(&mut world, TEST, suite, 0)?;
-        run_catalog(&mut world, TEST, &mut other, &[subject.device])?
-    };
+    let (device, catalog) = subject_and_catalog(&mut world, suite, state)?;
     for row in rows {
         for kind in row.kinds.iter().copied().filter(|kind| suite_makes(suite, *kind)) {
             let samples = catalog.of_kind(kind);
+            let checks = checks_of_the_state(row, kind);
+            let names = if checks.is_empty() { String::new() } else { format!(", the log names one of {checks:?}") };
             let expected = format!(
-                "in the state {} a device discards {:?} ({}): CPB_STATUS_DISCARDED, nothing sent, stored or reported",
+                "in the state {} a device discards {:?} ({}): CPB_STATUS_DISCARDED{names}, nothing sent, stored or \
+                 reported",
                 state.name(),
                 kind,
                 row.reason
@@ -295,7 +312,8 @@ fn run_state(suite: cpb_cipher_suite, state: DeviceState, failed: &mut Vec<Strin
             for envelope in samples.iter().step_by(step).take(SAMPLES_PER_KIND) {
                 let claim =
                     discard_claim(TEST, std::slice::from_ref(&row.id), "format C.3, 3.5; api.md 4.1", &expected);
-                if !discards(&mut world, claim, subject.device, &envelope.from_address, envelope.bytes.clone())? {
+                let (from, bytes) = (&envelope.from_address, envelope.bytes.clone());
+                if !discards_naming_one_of(&mut world, claim, device, from, bytes, &checks)? {
                     failed.push(format!("{} {} {kind:?}: not discarded, or something changed", row.id, state.name()));
                 }
             }
@@ -307,6 +325,22 @@ fn run_state(suite: cpb_cipher_suite, state: DeviceState, failed: &mut Vec<Strin
 /// Every discarding row of C.3, in every state it names, for every cipher suite the library
 /// supports.
 /// Requirement: R-041
+/// Requirement: T-001
+/// Requirement: T-006
+/// Requirement: T-007
+/// Requirement: T-015
+/// Requirement: T-021
+/// Requirement: T-028
+/// Requirement: T-029
+/// Requirement: T-031
+/// Requirement: T-032
+/// Requirement: T-039
+/// Requirement: T-041
+/// Requirement: T-044
+/// Requirement: T-050
+/// Requirement: T-052
+/// Requirement: T-072
+/// Requirement: T-073
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn devices_discard_what_their_state_does_not_take() -> Result<(), Failure> {
@@ -322,4 +356,84 @@ fn devices_discard_what_their_state_does_not_take() -> Result<(), Failure> {
         failed.push("the library supports no cipher suite, so no device was given anything (format 4.11)".to_owned());
     }
     fail_if_any(TEST, SEED, &failed)
+}
+
+/// The address a `KeyNotInGroup` comes from: it has no signature, so anyone may deliver it.
+const ANYONE_ADDRESS: &[u8] = b"anyone";
+
+/// A `KeyNotInGroup` that names the key and the current session of `device`, as the host that does not
+/// know it would make it for the last announcement the device sent (format 7.6).
+fn key_not_in_group_about(
+    world: &mut World,
+    captured: &Captured,
+    device: usize,
+    suite: cpb_cipher_suite,
+) -> Result<Vec<u8>, Failure> {
+    let announcement = world
+        .seen
+        .iter()
+        .rev()
+        .filter(|envelope| envelope.from == Participant::Device(device))
+        .find_map(|envelope| announcement_of(&envelope.bytes))
+        .ok_or("the device announced no session")?
+        .to_vec();
+    let maker = captured.add(world, "anyone", suite)?;
+    let made = captured.command(world, &maker, "key_not_in_group", [("announcement", json::hex(&announcement))])?;
+    Ok(bytes_of(&made, "bytes")?)
+}
+
+/// A `KeyNotInGroup` that names the very key and session of the device it is given to: a new device
+/// that no group state has named, a first host without a group state and the host of the group state
+/// it holds discard it; a group member given one made in the same way answers it with one
+/// `AnnouncementWithState` (format 7.6, C.3).
+/// Requirement: T-028
+/// Requirement: T-029
+/// Requirement: T-031
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn only_a_group_member_takes_a_key_not_in_group_about_itself() -> Result<(), Failure> {
+    const OWN_NOTICE_TEST: &str =
+        "tests/conformance/tests/discards.rs::only_a_group_member_takes_a_key_not_in_group_about_itself";
+    let rows: [(DeviceState, &[&str]); 4] = [
+        (Bootstrapped, &["T-028"]),
+        (FirstHostWithoutGroupState, &["T-029"]),
+        (HostWithoutCertificate, &["T-031"]),
+        (Host, &["T-031"]),
+    ];
+    let mut failed = Vec::new();
+    for suite in supported_suites(OWN_NOTICE_TEST, &mut failed) {
+        for (state, requirements) in rows {
+            let mut world = World::new(SEED);
+            let captured = Captured::attach(&mut world)?;
+            let subject = reach(&mut world, OWN_NOTICE_TEST, state, suite)?;
+            let notice = key_not_in_group_about(&mut world, &captured, subject.device, suite)?;
+            let expected = format!(
+                "in the state {} a device discards a KeyNotInGroup that names its own key and current session: \
+                 CPB_STATUS_DISCARDED, nothing sent, stored or reported",
+                state.name()
+            );
+            let claim = discard_claim(OWN_NOTICE_TEST, requirements, "format 7.6, C.3", &expected);
+            if !discards(&mut world, claim, subject.device, ANYONE_ADDRESS, notice)? {
+                failed.push(format!("{suite:?}: {} took a KeyNotInGroup about itself", state.name()));
+            }
+        }
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let subject = reach(&mut world, OWN_NOTICE_TEST, Member, suite)?;
+        let notice = key_not_in_group_about(&mut world, &captured, subject.device, suite)?;
+        let participant = Participant::Device(subject.device);
+        let mark = world.mark();
+        world.inject(participant, ANYONE_ADDRESS, notice)?;
+        let sent: Vec<_> =
+            world.sent_since(participant, mark).iter().map(|envelope| message_kind(&envelope.bytes)).collect();
+        step(
+            &world,
+            OWN_NOTICE_TEST,
+            "format 7.6",
+            "a group member given a KeyNotInGroup made in the same way answers with one AnnouncementWithState",
+            &format!("sent {sent:?}"),
+            sent == [Some(ANNOUNCEMENT_WITH_STATE)],
+        )?;
+    }
+    fail_if_any(OWN_NOTICE_TEST, SEED, &failed)
 }

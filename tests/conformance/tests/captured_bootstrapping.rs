@@ -16,28 +16,31 @@
 )]
 
 use cpb_conformance::captured::{
-    BOOTSTRAPPING, Captured, CapturedDevice, Content, bytes_of, captured_host_group, flip, group_value, sealed,
-    steps_since, supported_suites, took_step,
+    BOOTSTRAPPING, Captured, CapturedDevice, Content, TAG_ONLY_KEYS, bytes_of, captured_host_group, flip, group_value,
+    sealed, steps_since, supported_suites, took_step,
 };
 use cpb_conformance::catalog::{SHORT_CODE_WINDOW_SECONDS, short_code_digits, skip_without_short_code};
 use cpb_conformance::group::{
     CODE_VALID_SECONDS, event_kinds, hosted_group, new_device, reported, settle_network, step, step_ok,
 };
 use cpb_conformance::json::{self, Value};
-use cpb_conformance::states::{discard_claim, discards, message_kind, seen_of_kind};
+use cpb_conformance::observe::deliver_holding;
+use cpb_conformance::states::{discard_claim, discards, discards_naming, message_kind, seen_of_kind};
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
 use cpb_simulator::results::Outcome;
-use cpb_simulator::{Participant, World};
-use cpb_sys::{CPB_MIN_PBKDF_ITERATIONS, cpb_event_kind, cpb_message_kind};
+use cpb_simulator::{Envelope, Participant, World};
+use cpb_sys::{CPB_MIN_PBKDF_ITERATIONS, cpb_check, cpb_event_kind, cpb_message_kind};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x0042_4f4f_5453_5452;
-/// The keys of a bootstrapping exchange derived without the code secret (`tools/cpb_device/device.py`).
-const TAG_ONLY_KEYS: &str = "tag_only_keys";
 /// The epoch a captured host names in place of the epoch of the Group of the code.
 const ANOTHER_EPOCH: i128 = 1;
 /// The display name every new device of these tests proposes.
 const PROPOSED_NAME: &[u8] = b"new device";
+/// Where `code_secret` begins in a bootstrapping code: after its 7 bytes of header (format 8.1).
+const CODE_SECRET_OFFSET: usize = 7;
+/// The bit flipped to change a byte.
+const FLIPPED_BIT: u8 = 1;
 /// The address copied key evidence comes from in the clear: anyone may deliver it.
 const ANYONE_ADDRESS: &[u8] = b"anyone";
 
@@ -59,6 +62,16 @@ fn sent_kind(world: &World, device: usize, mark: usize, kind: cpb_message_kind) 
         .any(|envelope| message_kind(&envelope.bytes) == Some(kind))
 }
 
+/// Delivers what is in flight, and what follows, but for the messages of `kind`, and gives the one
+/// message of that kind.
+fn held_message(world: &mut World, kind: cpb_message_kind) -> Result<Envelope, Failure> {
+    let mut held = deliver_holding(world, |envelope| message_kind(&envelope.bytes) == Some(kind))?;
+    match (held.pop(), held.is_empty()) {
+        (Some(envelope), true) => Ok(envelope),
+        _ => Err(Failure::from(format!("not exactly one message of {kind:?} was sent"))),
+    }
+}
+
 /// A core new device bootstraps only with a host whose bootstrap host announcement verifies with
 /// the host key and names the Group of the code (format 8.3, 8.4), and takes a bootstrap packet only
 /// under keys that the code secret enters (format 10.2); copied key evidence about that host it
@@ -78,36 +91,26 @@ fn new_device_bootstraps_only_with_the_host_the_code_names() -> Result<(), Failu
             (
                 "a bootstrap host announcement whose signature does not verify",
                 message_changes("BootstrapHostAnnouncement", "signed_changes", broken_signature()),
+                cpb_check::CPB_CHECK_SIGNATURE,
             ),
             (
                 "a bootstrap host announcement of another Group than the code names, signed as it is",
                 message_changes("BootstrapHostAnnouncement", "changes", another_group),
+                cpb_check::CPB_CHECK_EPOCH,
             ),
         ];
-        for (index, (what, changes)) in cases.into_iter().enumerate() {
+        for (index, (what, changes, check)) in cases.into_iter().enumerate() {
             captured.set(&mut world, &host, "message_changes", changes)?;
             let device = new_device(&mut world, TEST, &format!("new device {index}"), suite)?;
-            let mark = world.mark();
             start_with_captured_code(&mut world, &captured, &host, device)?;
-            settle_network(&mut world, TEST)?;
-            let answered = sent_kind(&world, device, mark, cpb_message_kind::CPB_MESSAGE_BOOTSTRAP_DEVICE_ANNOUNCEMENT);
-            let bootstrapped =
-                reported(&world, Participant::Device(device), mark, cpb_event_kind::CPB_EVENT_BOOTSTRAPPED);
-            let claim = Claim {
-                test: TEST,
-                requirements: &[],
-                section: "format 8.3, 8.4",
-                expected: "a new device does not answer a bootstrap host announcement whose signature does not \
-                           verify with the host key, or that names another Group than its code: no bootstrap device \
-                           announcement, no CPB_EVENT_BOOTSTRAPPED",
-                strength: Strength::Required,
-            };
-            let observed = format!(
-                "{what}: answered {answered}; events: {}",
-                event_kinds(&world, Participant::Device(device), mark)
+            let answer = held_message(&mut world, cpb_message_kind::CPB_MESSAGE_BOOTSTRAP_HOST_ANNOUNCEMENT)?;
+            let expected = format!(
+                "a new device discards {what}: CPB_STATUS_DISCARDED, the log names {check:?}, nothing sent, stored or \
+                 reported"
             );
-            if record(&world, claim, &observed, !answered && !bootstrapped)? == Outcome::Failed {
-                failed.push(format!("{suite:?}: {observed}"));
+            let claim = discard_claim(TEST, &[], "format 8.3, 8.4; api.md A.6", &expected);
+            if !discards_naming(&mut world, claim, device, &host.address, answer.bytes, check)? {
+                failed.push(format!("{suite:?}: {what} was not discarded"));
             }
         }
         captured.set(&mut world, &host, "message_changes", json::object([]))?;
@@ -267,26 +270,102 @@ fn host_bootstraps_only_a_device_that_signs_with_the_code_secret() -> Result<(),
         let changes = message_changes("BootstrapDeviceAnnouncement", "signed_changes", broken_signature());
         captured.set(&mut world, &second, "message_changes", changes)?;
         let code = issued_code(&mut world, host)?;
-        let mark = world.mark();
         accept(&mut world, &captured, &second, &code)?;
-        settle_network(&mut world, TEST)?;
-        let packet_sent = sent_kind(&world, host, mark, cpb_message_kind::CPB_MESSAGE_PACKET);
-        let claim = Claim {
-            test: TEST,
-            requirements: &[],
-            section: "format 8.4, 9.9",
-            expected: "a host sends no bootstrap packet to a new device whose bootstrap device announcement does not \
-                       verify with its device key",
-            strength: Strength::Required,
-        };
-        let observed =
-            format!("packet sent: {packet_sent}; events: {}", event_kinds(&world, Participant::Device(host), mark));
-        if record(&world, claim, &observed, !packet_sent)? == Outcome::Failed {
-            failed.push(format!("{suite:?}: {observed}"));
+        let announcement = held_message(&mut world, cpb_message_kind::CPB_MESSAGE_BOOTSTRAP_DEVICE_ANNOUNCEMENT)?;
+        let expected = "a host discards a bootstrap device announcement that does not verify with the device key of \
+                        the new device: CPB_STATUS_DISCARDED, the log names CPB_CHECK_SIGNATURE, no bootstrap packet \
+                        or anything else sent, stored or reported";
+        let claim = discard_claim(TEST, &[], "format 8.4, 9.9; api.md A.6", expected);
+        let check = cpb_check::CPB_CHECK_SIGNATURE;
+        if !discards_naming(&mut world, claim, host, &second.address, announcement.bytes, check)? {
+            failed.push(format!("{suite:?}: a bootstrap device announcement that does not verify was not discarded"));
         }
         acknowledgment_needs_the_code_secret(&mut world, TEST, &captured, host, suite, &mut failed)?;
     }
     fail_if_any(TEST, SEED, &failed)
+}
+
+/// A host that took the bootstrapping code of a new device answers that device alone (format 8.2): it
+/// discards the new device announcement of another device that holds the same code, one made with
+/// another code secret, and one of the device itself whose binder is not right, each naming
+/// `CPB_CHECK_BOOTSTRAPPING_CODE`; the announcement of the device as it sent it bootstraps it.
+///
+/// Requirement: F-019
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn host_answers_the_code_of_a_device_only_to_that_device() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/captured_bootstrapping.rs::host_answers_the_code_of_a_device_only_to_that_device";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let host = hosted_group(&mut world, TEST, suite)?.host.device;
+        let issuer = captured.add(&mut world, "device that issued the code", suite)?;
+        let other = captured.add(&mut world, "another device", suite)?;
+        let code = code_naming(&mut world, TEST, &issuer, suite)?;
+        let (call, _) = world.accept_bootstrapping_code(host, CODE_VALID_SECONDS, &code)?;
+        step_ok(&world, TEST, "api.md 7.2", call)?;
+        let mut other_secret = code.clone();
+        *other_secret.get_mut(CODE_SECRET_OFFSET).ok_or("the code is shorter than its header")? ^= FLIPPED_BIT;
+        let wrong_binder = message_changes("NewDeviceAnnouncement", "changes", json::object([("binder", flip())]));
+        let unchanged = json::object([]);
+        let cases = [
+            ("of another device that holds the code", &other, &code, unchanged.clone()),
+            ("of the device the code names, made with another code secret", &issuer, &other_secret, unchanged.clone()),
+            ("of the device the code names with a binder that is not right", &issuer, &code, wrong_binder),
+        ];
+        for (what, sender, used, changes) in cases {
+            captured.set(&mut world, sender, "message_changes", changes)?;
+            let fields = [("code", json::hex(used)), ("proposed_name", json::hex(PROPOSED_NAME))];
+            let (_, sent) = captured.quietly(&mut world, sender, "accept_code", fields)?;
+            let announcement = sent.into_iter().next().ok_or("the captured device announced nothing")?;
+            let expected = format!(
+                "a host that took the code of a new device discards a new device announcement {what}: \
+                 CPB_STATUS_DISCARDED, the log names CPB_CHECK_BOOTSTRAPPING_CODE, nothing sent, stored or reported"
+            );
+            let claim = discard_claim(TEST, &["F-019"], "format 8.1, 8.2, 10.3; api.md A.6", &expected);
+            let check = cpb_check::CPB_CHECK_BOOTSTRAPPING_CODE;
+            if !discards_naming(&mut world, claim, host, &sender.address, announcement, check)? {
+                failed.push(format!("{suite:?}: a new device announcement {what} was not discarded"));
+            }
+        }
+        captured.set(&mut world, &issuer, "message_changes", unchanged)?;
+        let mark = world.mark();
+        accept(&mut world, &captured, &issuer, &code)?;
+        settle_network(&mut world, TEST)?;
+        step(
+            &world,
+            TEST,
+            "format 8.2 to 8.4, 9.9",
+            "the host bootstraps the device that issued the code: CPB_EVENT_ADMISSION_REQUEST_HELD",
+            &event_kinds(&world, Participant::Device(host), mark),
+            reported(&world, Participant::Device(host), mark, cpb_event_kind::CPB_EVENT_ADMISSION_REQUEST_HELD),
+        )?;
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// A bootstrapping code that names the captured `device`, as a new device issues it (format 8.1): the
+/// one a core new device makes, whose last field, the key reference of the device, is that of the
+/// captured one.
+fn code_naming(
+    world: &mut World,
+    test: &str,
+    device: &CapturedDevice,
+    suite: cpb_sys::cpb_cipher_suite,
+) -> Result<Vec<u8>, Failure> {
+    let donor = new_device(world, test, "device whose code is changed", suite)?;
+    let (call, mut code) = world.issue_device_bootstrapping_code(donor)?;
+    step_ok(world, test, "api.md 7.2", call)?;
+    let own = world.key_reference_of(donor)?;
+    let start = code.len().checked_sub(own.len()).ok_or("the code is shorter than a key reference")?;
+    let named = code.get_mut(start..).ok_or("the code is shorter than a key reference")?;
+    if named != own.as_slice() || own.len() != device.reference.len() {
+        return Err(Failure::from("the code of a new device does not end with its key reference"));
+    }
+    named.copy_from_slice(&device.reference);
+    Ok(code)
 }
 
 /// A third captured device bootstraps without acknowledging; the host discards its acknowledgment

@@ -330,6 +330,8 @@ def _check_short_code_announcement(schema: Schema, value: dict[str, Any], suite:
         allowed = schema.numbers["min_pbkdf_iterations"] <= iterations <= schema.numbers["max_pbkdf_iterations"]
     if not allowed:
         raise _malformed("13.1", f"pbkdf_iterations {iterations} in suite {suite:#06x}")
+    if suite == SESPAKE_SUITE and not any(value["pbkdf_salt"]):
+        raise _malformed("8.6", "an all-zero pbkdf_salt, which the salt of SESPAKE is never")
 
 
 def _check_own_line(_schema: Schema, value: dict[str, Any], _suite: int) -> None:
@@ -342,7 +344,7 @@ def _check_own_line(_schema: Schema, value: dict[str, Any], _suite: int) -> None
         return
     positions = [neighbor["proof"]["line_index"] for neighbor in neighbors]
     one_alone = len(positions) == 1 and positions[0] in {0, line_count - 1}
-    two_next = len(positions) == TWO_NEIGHBORS and positions[1] == positions[0] + 1
+    two_next = len(positions) == TWO_NEIGHBORS and positions[0] + 1 == positions[1] < line_count
     if not (one_alone or two_next):
         raise _malformed("6.8", f"a KeyAbsenceProof with neighbors at {positions}")
 

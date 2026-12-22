@@ -173,9 +173,10 @@ fn a_cancelled_transfer_is_forgotten_and_frees_its_place() -> Result<(), Failure
 }
 
 /// A transfer reports `CPB_EVENT_TRANSFER_WRITABLE` when it is opened, with room for
-/// `min(max_queued_packets, length)` packets on an empty queue and packet 1 next. While
+/// `max_queued_packets` packets on an empty queue, whatever its length, since a packet number may be
+/// given again, and packet 1 next. While
 /// nobody polls the sender, it takes `max_queued_packets` data packets and refuses the next with
-/// `CPB_STATUS_BLOCKED`, which is no error: its last error stays as it was. Once its queue is polled it
+/// `CPB_STATUS_BLOCKED`, which is no error: its last error stays as it was and no log record is queued. Once its queue is polled it
 /// reports `CPB_EVENT_TRANSFER_WRITABLE` once, with room for at least one packet and the refused
 /// packet as the lowest number not yet given.
 #[test]
@@ -195,8 +196,7 @@ fn a_full_queue_blocks_and_reports_when_it_is_writable_again() -> Result<(), Fai
     let mark = world.mark();
     let (opened, transfer) = world.open_transfer(sender.device, &receiver.reference, length, RUN_TRANSFER_PROTOCOL)?;
     let at_open = writable_events(&world, &sender, mark, transfer);
-    let whole_queue_or_transfer =
-        |transfer_length: u32| [(u64::from(queue.min(transfer_length)), u64::from(FIRST_DATA_PACKET))];
+    let whole_queue = [(u64::from(queue), u64::from(FIRST_DATA_PACKET))];
     let room = |events: &[(u64, u64)], next: u32| {
         events.len() == 1
             && events
@@ -210,18 +210,14 @@ fn a_full_queue_blocks_and_reports_when_it_is_writable_again() -> Result<(), Fai
             &[],
             "api.md 6.1, A.2",
             "a transfer opened on an empty queue reports CPB_EVENT_TRANSFER_WRITABLE once, with room for \
-             min(max_queued_packets, the transfer's length) packets and packet 1 as the lowest number not yet given: \
-             for a transfer one packet long and for one longer than the queue",
+             max_queued_packets packets and packet 1 as the lowest number not yet given: for a transfer one packet long and for one longer than the queue",
         ),
         &format!(
             "max_queued_packets {queue}; one packet long: open {:?}, writable events (packets, next number) \
              {short_at_open:?}; {length} packets long: open {:?}, writable events {at_open:?}",
             short_opened.status, opened.status
         ),
-        short_opened.is_ok()
-            && short_at_open == whole_queue_or_transfer(ONE_PACKET_LONG)
-            && opened.is_ok()
-            && at_open == whole_queue_or_transfer(length),
+        short_opened.is_ok() && short_at_open == whole_queue && opened.is_ok() && at_open == whole_queue,
     )?;
     world.unpolled.push(participant);
     let mut taken = Vec::new();
@@ -230,11 +226,14 @@ fn a_full_queue_blocks_and_reports_when_it_is_writable_again() -> Result<(), Fai
     }
     let (_, error_before) = world.devices.get_mut(sender.device).ok_or("no such device")?.last_error()?;
     let blocked_packet = queue.saturating_add(FIRST_DATA_PACKET);
+    let before_the_refusal = world.mark();
     let blocked = world.send_data(sender.device, &receiver.reference, transfer, blocked_packet, false, PAYLOAD)?;
     let (_, error_after) = world.devices.get_mut(sender.device).ok_or("no such device")?.last_error()?;
     let mark = world.mark();
     world.unpolled.retain(|unpolled| *unpolled != participant);
     world.settle(participant)?;
+    let logged: Vec<cpb_status> =
+        world.logs_since(participant, before_the_refusal).iter().map(|record| record.status).collect();
     let again = writable_events(&world, &sender, mark, transfer);
     check(
         &world,
@@ -243,19 +242,20 @@ fn a_full_queue_blocks_and_reports_when_it_is_writable_again() -> Result<(), Fai
             &[],
             "api.md 6.1, A.2; format 9.5",
             "with nobody polling, the sender takes max_queued_packets data packets (CPB_STATUS_OK each), refuses the \
-             next with CPB_STATUS_BLOCKED without changing its last error, and once polled reports \
+             next with CPB_STATUS_BLOCKED without a log record or a change of its last error, and once polled reports \
              CPB_EVENT_TRANSFER_WRITABLE once with room for 1 to max_queued_packets packets and the refused packet \
              as the lowest number not yet given",
         ),
         &format!(
             "max_queued_packets {queue}; taken {taken:?}; packet {blocked_packet} {:?}; last error the same: {}; \
-             writable events (packets, next number) {again:?}",
+             log records {logged:?}; writable events (packets, next number) {again:?}",
             blocked.status,
             error_before == error_after
         ),
         taken.iter().all(|status| *status == cpb_status::CPB_STATUS_OK)
             && blocked.status == cpb_status::CPB_STATUS_BLOCKED
             && error_before == error_after
+            && logged.is_empty()
             && room(&again, blocked_packet),
     )
 }

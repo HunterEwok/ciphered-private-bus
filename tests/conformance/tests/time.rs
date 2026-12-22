@@ -32,12 +32,14 @@ const SESSION_LIFETIME_SECONDS: u32 = 120;
 const CODE_VALID_SECONDS: u32 = 60;
 /// How many session lifetimes the time jumps over.
 const LIFETIMES_JUMPED: u64 = 10;
+/// How long the member's session has run when it shortens its lifetime, in seconds.
+const RUNNING_SECONDS: u32 = 30;
 
 /// A group member that set a short session lifetime and a host with an open bootstrapping code are
 /// told, in one call each, a time ten session lifetimes later: the member's session ends and it
 /// begins a new one under a higher boot count, and the host closes the code as past its time.
 ///
-/// Requirement: T-082
+/// Requirement: T-084
 /// Requirement: T-088
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
@@ -50,8 +52,7 @@ fn a_jump_in_time_ends_what_it_passes() -> Result<(), Failure> {
         let group = group_with_members(&mut world, TEST, suite, 1)?;
         begin_member_sessions(&mut world, TEST, &group)?;
         let member = group.members.first().cloned().ok_or("the group has no member")?;
-        let call = world.set_session_lifetime(member.device, SESSION_LIFETIME_SECONDS)?;
-        step_ok(&world, TEST, "api.md 4.3, format 7.1", call)?;
+        shortened_while_it_runs(&mut world, TEST, member.device)?;
         let (call, issued) = world.issue_bootstrapping_code(group.host.device, CODE_VALID_SECONDS, None)?;
         step_ok(&world, TEST, "api.md 7.2", call)?;
         let before = state_of(&mut world, member.device)?;
@@ -66,7 +67,7 @@ fn a_jump_in_time_ends_what_it_passes() -> Result<(), Failure> {
             &world,
             required(
                 TEST,
-                &["T-082"],
+                &["T-084"],
                 "format C.3, 7.1; api.md 4.2",
                 "a group member told a time ten session lifetimes later in one call ends its session and begins a new \
                  one: CPB_STATUS_OK, CPB_EVENT_SESSION_STARTED, a higher boot count",
@@ -107,10 +108,40 @@ fn a_jump_in_time_ends_what_it_passes() -> Result<(), Failure> {
     Ok(())
 }
 
+/// The group member begins a session and, once it has run for `RUNNING_SECONDS`, shortens the session
+/// lifetime: the running session ends one shorter lifetime after it began, not after the call.
+fn shortened_while_it_runs(world: &mut World, test: &str, member: usize) -> Result<(), Failure> {
+    let began = world.now;
+    let call = world.start_session(member)?;
+    step_ok(world, test, "api.md 4.3", call)?;
+    settle_network(world, test)?;
+    let boot_count = state_of(world, member)?.boot_count;
+    let _ = world.tell_time(member, began.saturating_add(milliseconds(RUNNING_SECONDS)))?;
+    let call = world.set_session_lifetime(member, SESSION_LIFETIME_SECONDS)?;
+    step_ok(world, test, "api.md 4.3, format 7.1", call)?;
+    let ends = began.saturating_add(milliseconds(SESSION_LIFETIME_SECONDS));
+    let given = deadline_of(world, member);
+    let after = state_of(world, member)?.boot_count;
+    check(
+        world,
+        required(
+            test,
+            &["T-084"],
+            "api.md 4.2, 4.3; format 7.1, C.3",
+            "a group member that shortens the session lifetime while its session runs goes on with that session and \
+             gives as its deadline the start of the session plus the shorter lifetime",
+        ),
+        &format!(
+            "the session began at {began}; deadline {given:?}, expected {ends}; boot count {boot_count} then {after}"
+        ),
+        given == Some(ends) && after == boot_count,
+    )
+}
+
 /// A group member is told the last time its type holds: its session ends and it begins a new one,
 /// with no fault, though the end of the new session lies beyond the type.
 ///
-/// Requirement: T-082
+/// Requirement: T-084
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn the_last_time_the_type_holds_ends_the_session() -> Result<(), Failure> {
@@ -130,7 +161,7 @@ fn the_last_time_the_type_holds_ends_the_session() -> Result<(), Failure> {
             &world,
             required(
                 TEST,
-                &["T-082"],
+                &["T-084"],
                 "format C.3, 7.1; api.md 4.2",
                 "a group member told the time 2^64 - 1 ms ends its session and begins a new one: CPB_STATUS_OK, \
                  CPB_EVENT_SESSION_STARTED, a higher boot count",

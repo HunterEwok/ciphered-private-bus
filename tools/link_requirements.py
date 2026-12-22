@@ -3,10 +3,11 @@
 """Writes into tests/requirements.toml the tests that cite each row.
 
 A test of the bus names the rows it checks in its documentation, one `Requirement: <identifier>`
-line each: in the doc comment of its function, or in the doc comment of its file, which then names
-every test of that file. This program adds each test to the `tests` list of every row it cites, so
-that the list and the citations cannot drift apart. It never removes a test from a list: a row may
-also name a test that checks it through data, such as the requirements a test vector names.
+line each, in the doc comment of its function; a citation in the doc comment of a file would name
+every test of that file, whatever each of them checks, and is an error. This program adds each test
+to the `tests` list of every row it cites, so that the list and the citations cannot drift apart. It
+never removes a test from a list: a row may also name a test that checks it through data, such as the
+requirements a test vector names.
 
   python3 tools/link_requirements.py          add the citing tests to their rows
   python3 tools/link_requirements.py --check  fail if a row lacks a test that cites it
@@ -23,7 +24,7 @@ ROOT = Path(__file__).resolve().parent.parent
 TABLE = ROOT / "tests" / "requirements.toml"
 TEST_FOLDER = ROOT / "tests" / "conformance" / "tests"
 
-CITATION = re.compile(r"^\s*//[/!] Requirement: ([A-Z]+-\d+)\s*$")
+CITATION = re.compile(r"^\s*/// Requirement: ([A-Z]+-\d+)\s*$")
 FILE_CITATION = re.compile(r"^\s*//! Requirement: ([A-Z]+-\d+)\s*$")
 TEST_ATTRIBUTE = re.compile(r"^\s*#\[test\]\s*$")
 FUNCTION = re.compile(r"^\s*(?:pub\s+)?fn\s+([a-z0-9_]+)\s*\(")
@@ -34,10 +35,9 @@ QUOTED = re.compile(r'"([^"]*)"')
 
 
 def citations_of_file(path: Path) -> dict[str, set[str]]:
-    """The tests of one file that cite each row: by its own doc comment, or by that of the file."""
+    """The tests of one file that cite each row in their doc comments."""
     lines = path.read_text(encoding="utf-8").splitlines()
     relative = path.relative_to(ROOT).as_posix()
-    file_rows = {match.group(1) for line in lines if (match := FILE_CITATION.match(line))}
     cited: dict[str, set[str]] = {}
     for index, line in enumerate(lines):
         function = FUNCTION.match(line)
@@ -50,7 +50,7 @@ def citations_of_file(path: Path) -> dict[str, set[str]]:
             position -= 1
         if not any(TEST_ATTRIBUTE.match(item) for item in above):
             continue
-        rows = file_rows | {match.group(1) for item in above if (match := CITATION.match(item))}
+        rows = {match.group(1) for item in above if (match := CITATION.match(item))}
         for row in rows:
             cited.setdefault(row, set()).add(f"{relative}::{function.group(1)}")
     return cited
@@ -62,6 +62,16 @@ def all_citations() -> dict[str, set[str]]:
         for row, tests in citations_of_file(path).items():
             cited.setdefault(row, set()).update(tests)
     return cited
+
+
+def file_citations() -> list[str]:
+    """Each citation that stands in the doc comment of a file, which says of no test what it checks."""
+    found = []
+    for path in sorted(TEST_FOLDER.glob("*.rs")):
+        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+            if match := FILE_CITATION.match(line):
+                found.append(f"{path.relative_to(ROOT).as_posix()}:{number}: {match.group(1)}")
+    return found
 
 
 def linked(text: str, cited: dict[str, set[str]]) -> tuple[str, list[str]]:
@@ -89,6 +99,10 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--check", action="store_true", help="fail if a row lacks a test that cites it")
     arguments = parser.parse_args(argv)
+    misplaced = file_citations()
+    if misplaced:
+        print("citations in the doc comment of a file, not of a test: " + ", ".join(misplaced))
+        return 1
     text = TABLE.read_text(encoding="utf-8")
     result, changed = linked(text, all_citations())
     if arguments.check:

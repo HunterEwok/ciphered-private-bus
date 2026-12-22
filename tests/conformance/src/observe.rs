@@ -4,12 +4,20 @@
 //! What a test reads of a run at the interface: the cipher suites the library supports, the
 //! messages, records and events of a device, and the time.
 
+use cpb_simulator::interface::EventDetail;
+use cpb_simulator::storage::Pending;
 use cpb_simulator::{Envelope, Participant, World};
-use cpb_sys::{CPB_MILLISECONDS_PER_SECOND, cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_record_kind};
+use cpb_sys::{
+    CPB_MILLISECONDS_PER_SECOND, cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_record_kind,
+    cpb_tool_event_kind,
+};
 
 use crate::group::{SETTLE_STEPS, state_of};
 use crate::states::message_kind;
 use crate::{Claim, Failure, SUITES, Strength, supports};
+
+/// The record of the last group state certificate a host issued.
+const CERTIFICATE: cpb_record_kind = cpb_record_kind::CPB_RECORD_GROUP_STATE_CERTIFICATE;
 
 /// The cipher suites the library supports, as `cpb_get_suite_lengths` says.
 #[must_use]
@@ -63,10 +71,100 @@ pub fn sent_kinds(world: &World, device: usize, mark: usize) -> Vec<cpb_message_
 /// message kind of one byte has this value, so the message still counts as sent.
 pub const TOO_SHORT_FOR_A_KIND: cpb_message_kind = cpb_message_kind(u32::MAX);
 
+/// Takes every message in flight; gives `to` those that `from` sent, in order; gives back what
+/// `from` sent.
+///
+/// # Errors
+///
+/// A device does not exist or broke a rule of the interface.
+pub fn relay(world: &mut World, from: usize, to: usize) -> Result<Vec<Envelope>, Failure> {
+    let mut relayed = Vec::new();
+    for envelope in world.take_in_flight() {
+        if envelope.from == Participant::Device(from) {
+            let _ = world.inject(Participant::Device(to), &envelope.from_address, envelope.bytes.clone())?;
+            relayed.push(envelope);
+        }
+    }
+    Ok(relayed)
+}
+
+/// The first message of `kind` among `envelopes`.
+#[must_use]
+pub fn first_of_kind(envelopes: Vec<Envelope>, kind: cpb_message_kind) -> Option<Envelope> {
+    envelopes.into_iter().find(|envelope| message_kind(&envelope.bytes) == Some(kind))
+}
+
 /// Whether a device holds a record of `kind`.
 #[must_use]
 pub fn holds_record(world: &World, device: usize, kind: cpb_record_kind) -> bool {
     world.devices.get(device).is_some_and(|holder| holder.store.records().any(|(name, _)| name.kind == kind.0))
+}
+
+/// The devices the events of `kind` a device reported since `mark` name, and the flag each gives:
+/// whether that device is suspended, or its key revoked.
+#[must_use]
+pub fn devices_named(world: &World, device: usize, mark: usize, kind: cpb_event_kind) -> Vec<(Vec<u8>, bool)> {
+    world
+        .events_since(Participant::Device(device), mark)
+        .iter()
+        .filter(|event| event.kind == kind)
+        .filter_map(|event| match &event.detail {
+            EventDetail::Device { device, suspended, .. } => Some((device.clone(), *suspended)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// An admission request a tool reported (`cpb_tool_admission_request`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GivenAdmissionRequest {
+    /// The key reference of the new device.
+    pub device: Vec<u8>,
+    /// Its public device key.
+    pub device_key: Vec<u8>,
+    /// The display name it proposed.
+    pub proposed_name: Vec<u8>,
+    /// The number of the bootstrapping code it used.
+    pub code_number: Vec<u8>,
+}
+
+/// The admission requests a tool reported since `mark`, in order.
+#[must_use]
+pub fn admission_requests_given(world: &World, tool: usize, mark: usize) -> Vec<GivenAdmissionRequest> {
+    world
+        .tool_events_since(Participant::Tool(tool), mark)
+        .iter()
+        .filter(|event| event.kind == cpb_tool_event_kind::CPB_TOOL_EVENT_ADMISSION_REQUEST.0)
+        .map(|event| GivenAdmissionRequest {
+            device: event.admission_device.clone(),
+            device_key: event.admission_device_key.clone(),
+            proposed_name: event.admission_display_name.clone(),
+            code_number: event.admission_code_number.clone(),
+        })
+        .collect()
+}
+
+/// Whether `given` says of `device` what its bootstrapping with `proposed_name` showed: its key and
+/// key reference, that name, and the code number its new device announcement carries (format 8.2,
+/// 8.5).
+///
+/// # Errors
+///
+/// The device does not exist or has no power.
+pub fn is_of_the_bootstrapping(
+    world: &mut World,
+    given: &GivenAdmissionRequest,
+    device: usize,
+    proposed_name: &[u8],
+) -> Result<bool, Failure> {
+    let announced = sent_by_device(world, device, cpb_message_kind::CPB_MESSAGE_NEW_DEVICE_ANNOUNCEMENT);
+    let number = given.code_number.as_slice();
+    let used = !number.is_empty()
+        && announced.iter().any(|envelope| envelope.bytes.windows(number.len()).any(|bytes| bytes == number));
+    Ok(used
+        && given.proposed_name == proposed_name
+        && given.device_key == world.device_key(device)?
+        && given.device == world.key_reference_of(device)?)
 }
 
 /// Whether a device asked to write a record of `kind` that is not confirmed yet.
@@ -75,7 +173,51 @@ pub fn asks_to_store(world: &World, device: usize, kind: cpb_record_kind) -> boo
     world
         .devices
         .get(device)
-        .is_some_and(|holder| holder.store.pending().iter().any(|pending| pending.name.kind == kind.0))
+        .is_some_and(|holder| holder.store.pending().iter().any(|pending| names_kind(pending, kind)))
+}
+
+/// Whether a store request names a record of this kind.
+#[must_use]
+pub fn names_kind(pending: &Pending, kind: cpb_record_kind) -> bool {
+    pending.name.kind == kind.0
+}
+
+/// As `confirm_all_but`, for the group state certificate of the host.
+///
+/// # Errors
+///
+/// As `confirm_all_but`.
+pub fn confirm_all_but_the_certificate(world: &mut World, host: usize) -> Result<bool, Failure> {
+    confirm_all_but(world, host, CERTIFICATE)
+}
+
+/// Answers every write the participants ask for but those of `kind` of the device `keeper`, and
+/// delivers the messages, until nothing else is left; gives whether the device asked to write one.
+///
+/// # Errors
+///
+/// A participant broke a rule of the interface.
+pub fn confirm_all_but(world: &mut World, keeper: usize, kind: cpb_record_kind) -> Result<bool, Failure> {
+    let answered = |device: usize, pending: &Pending| device != keeper || !names_kind(pending, kind);
+    for _ in 0..SETTLE_STEPS {
+        let others = world
+            .devices
+            .iter()
+            .enumerate()
+            .any(|(device, holder)| holder.store.pending().iter().any(|pending| answered(device, pending)));
+        let of_tools = world.tools.iter().any(|tool| !tool.store.pending().is_empty());
+        if !others && !of_tools && world.network.is_empty() {
+            break;
+        }
+        for tool in 0..world.tools.len() {
+            world.answer_held_tool_stores(tool)?;
+        }
+        for device in 0..world.devices.len() {
+            world.answer_picked_stores(device, |pending| answered(device, pending))?;
+        }
+        let _ = world.run_messages(SETTLE_STEPS)?;
+    }
+    Ok(asks_to_store(world, keeper, kind))
 }
 
 /// Whether a device reported an event of `kind` since `mark`.
@@ -177,11 +319,9 @@ pub fn suite_lengths(suite: cpb_cipher_suite) -> Option<cpb_sys::cpb_suite_lengt
 }
 
 /// The bytes of a message header (format 3.1).
-const MESSAGE_HEADER_LENGTH: usize = 7;
-/// Where the message kind is in a message header.
-const KIND_OFFSET: usize = 2;
+pub(crate) const MESSAGE_HEADER_LENGTH: usize = 7;
 /// Where `length` is in a message header.
-const LENGTH_OFFSET: usize = 3;
+pub(crate) const LENGTH_OFFSET: usize = 3;
 /// The bytes of `epoch` in a session announcement (format 7.1).
 const EPOCH_LENGTH: usize = 2;
 /// The bytes of `boot_count` in a session announcement.
@@ -198,22 +338,74 @@ pub struct AnnouncedSession {
     pub boot_count: u32,
 }
 
+/// The kinds of the two session announcements (format 7.1, 7.2).
+const ANNOUNCEMENT_KINDS: [cpb_message_kind; 2] =
+    [cpb_message_kind::CPB_MESSAGE_SESSION_ANNOUNCEMENT, cpb_message_kind::CPB_MESSAGE_ADDRESSED_SESSION_ANNOUNCEMENT];
+
+/// The kinds of the messages that end with an announcement (format 7.5, 7.6).
+const ANNOUNCEMENT_CARRIERS: [cpb_message_kind; 2] =
+    [cpb_message_kind::CPB_MESSAGE_ANNOUNCEMENT_WITH_LINE, cpb_message_kind::CPB_MESSAGE_ANNOUNCEMENT_WITH_STATE];
+
+/// The announcement inside `bytes`, addressed or not: the message itself, or the one an announcement
+/// with line or with state ends with (format 7.5, 7.6); none for other messages.
+#[must_use]
+pub fn announcement_of(bytes: &[u8]) -> Option<&[u8]> {
+    announcement_of_kinds(bytes, &ANNOUNCEMENT_KINDS)
+}
+
+/// As `announcement_of`, for an announcement of one of `kinds`.
+fn announcement_of_kinds<'a>(bytes: &'a [u8], kinds: &[cpb_message_kind]) -> Option<&'a [u8]> {
+    let is_wanted = |message: &[u8]| message_kind(message).is_some_and(|kind| kinds.contains(&kind));
+    if is_wanted(bytes) {
+        return Some(bytes);
+    }
+    if !message_kind(bytes).is_some_and(|kind| ANNOUNCEMENT_CARRIERS.contains(&kind)) {
+        return None;
+    }
+    (MESSAGE_HEADER_LENGTH..bytes.len()).find_map(|start| {
+        let inner = bytes.get(start..)?;
+        let length = u32::from_be_bytes(inner.get(LENGTH_OFFSET..MESSAGE_HEADER_LENGTH)?.try_into().ok()?);
+        let whole = usize::try_from(length).ok()?.checked_add(MESSAGE_HEADER_LENGTH)?;
+        (is_wanted(inner) && whole == inner.len()).then_some(inner)
+    })
+}
+
 /// The session announcement inside `bytes`: the message itself, or the one an announcement with
 /// line ends with (format 7.5); none for other messages.
 #[must_use]
 pub fn session_announcement(bytes: &[u8]) -> Option<&[u8]> {
-    let alone = u8::try_from(cpb_message_kind::CPB_MESSAGE_SESSION_ANNOUNCEMENT.0).ok()?;
-    let with_line = u8::try_from(cpb_message_kind::CPB_MESSAGE_ANNOUNCEMENT_WITH_LINE.0).ok()?;
-    match bytes.get(KIND_OFFSET).copied() {
-        Some(kind) if kind == alone => Some(bytes),
-        Some(kind) if kind == with_line => (MESSAGE_HEADER_LENGTH..bytes.len()).find_map(|start| {
-            let inner = bytes.get(start..)?;
-            let length = u32::from_be_bytes(inner.get(LENGTH_OFFSET..MESSAGE_HEADER_LENGTH)?.try_into().ok()?);
-            let whole = usize::try_from(length).ok()?.checked_add(MESSAGE_HEADER_LENGTH)?;
-            (inner.get(KIND_OFFSET) == Some(&alone) && whole == inner.len()).then_some(inner)
-        }),
-        _ => None,
+    announcement_of_kinds(bytes, &[cpb_message_kind::CPB_MESSAGE_SESSION_ANNOUNCEMENT])
+}
+
+/// Every announcement of its latest session that device `holder` may hold of device `sender`: its
+/// session announcement and its addressed ones to `holder`, each as it is without the line around it
+/// (format 7.1, 7.2, 7.5). Both kinds begin with the same epoch, device, session public key and
+/// boot count, which tell one session from another.
+#[must_use]
+pub fn held_announcements(
+    world: &mut World,
+    sender: usize,
+    holder: usize,
+    lengths: &cpb_sys::cpb_suite_lengths,
+) -> Vec<Vec<u8>> {
+    let sent: Vec<Envelope> =
+        world.seen.iter().filter(|envelope| envelope.from == Participant::Device(sender)).cloned().collect();
+    let Some(session) = sent.iter().rev().find_map(|envelope| {
+        let announcement = session_announcement(&envelope.bytes)?;
+        let signature = usize::try_from(lengths.device_signature).ok()?;
+        announcement.get(MESSAGE_HEADER_LENGTH..announcement.len().checked_sub(signature)?).map(<[u8]>::to_vec)
+    }) else {
+        return Vec::new();
+    };
+    let mut held = Vec::new();
+    for envelope in sent {
+        let Some(announcement) = announcement_of(&envelope.bytes) else { continue };
+        let of_session = announcement.get(MESSAGE_HEADER_LENGTH..).is_some_and(|body| body.starts_with(&session));
+        if of_session && world.recipients(&envelope).contains(&Participant::Device(holder)) {
+            held.push(announcement.to_vec());
+        }
     }
+    held
 }
 
 /// The session a message announces, alone or with a line around it, read with the lengths of its

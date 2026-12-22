@@ -14,20 +14,22 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use cpb_conformance::catalog::rename_group;
 use cpb_conformance::group::{
     Group, Member, SETTLE_STEPS, begin_member_sessions, group_with_members, reported, settle_network, state_of, step,
+    step_ok,
 };
 use cpb_conformance::observe::{
-    AnnouncedSession, announced_session, asks_to_store, require_suites, required, suite_lengths, supported_suites,
+    AnnouncedSession, announced_session, asks_to_store, confirm_all_but_the_certificate, names_kind, require_suites,
+    required, suite_lengths, supported_suites,
 };
 use cpb_conformance::states::message_kind;
 use cpb_conformance::{Failure, check, fail_if_any, record};
 use cpb_simulator::interface::Destination;
 use cpb_simulator::results::Outcome;
-use cpb_simulator::storage::{AfterPowerLoss, Pending, Record, RecordName};
+use cpb_simulator::storage::{AfterPowerLoss, Record, RecordName};
 use cpb_simulator::world::Happening;
 use cpb_simulator::{Envelope, Participant, Start, World};
 use cpb_sys::{cpb_event_kind, cpb_message_kind, cpb_record_kind};
@@ -220,6 +222,7 @@ fn power_lost_at_writes_reuses_no_number() -> Result<(), Failure> {
         let devices: Vec<usize> =
             std::iter::once(group.host.device).chain(group.members.iter().map(|member| member.device)).collect();
         let mut silent_starts = Vec::new();
+        let mut cut: BTreeSet<usize> = BTreeSet::new();
         for round in 0..POWER_LOSS_ROUNDS {
             work(&mut world, &group, round)?;
             let _ = world.run_messages(SETTLE_STEPS)?;
@@ -227,7 +230,8 @@ fn power_lost_at_writes_reuses_no_number() -> Result<(), Failure> {
                 if world.devices.get(*device).is_none_or(|holder| holder.store.pending().is_empty()) {
                     continue;
                 }
-                if world.random().chance(1, 2) {
+                // The first writes of each device always meet a power loss, the later ones at random.
+                if !cut.insert(*device) && world.random().chance(1, 2) {
                     world.answer_held_stores(*device)?;
                     continue;
                 }
@@ -241,6 +245,19 @@ fn power_lost_at_writes_reuses_no_number() -> Result<(), Failure> {
             }
             let _ = world.run_messages(SETTLE_STEPS)?;
         }
+        let second = group.members.get(1).ok_or("the group has no second member")?.device;
+        check(
+            &world,
+            required(
+                TEST,
+                &["F-022"],
+                "api.md 5.2; format 6.7, 7.1",
+                "the group member that begins sessions and the host that issues certificates ask to write what the \
+                 session and the certificate depend on, so the power fails at writes of both",
+            ),
+            &format!("devices that lost power with writes unconfirmed: {cut:?}"),
+            [group.host.device, second].iter().all(|device| cut.contains(device)),
+        )?;
         let loud: Vec<&(usize, usize, bool, usize)> =
             silent_starts.iter().filter(|(_, _, waits, sent)| !*waits || *sent > 0).collect();
         let claim = required(
@@ -323,16 +340,11 @@ fn record_of(world: &World, device: usize, kind: cpb_record_kind) -> Option<Reco
     world.devices.get(device)?.store.get(RecordName { kind: kind.0, index: 0 }).cloned()
 }
 
-/// Whether a store request names a record of this kind.
-fn names_kind(pending: &Pending, kind: cpb_record_kind) -> bool {
-    pending.name.kind == kind.0
-}
-
 /// The host, out of reach, is given the next group state with its writes held; it has every write
 /// but the group state certificate confirmed when its power fails. Started again, it issues the
-/// group state certificate of that group state before it answers anything: it sends no packet
-/// before the certificate is written, and the group members then take the next group state and
-/// become ready in it.
+/// group state certificate of that group state before any message reaches it, and while the
+/// certificate is not written it brings no group member to that group state; once it is, the group
+/// members take the next group state and become ready in it.
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_host_restarted_without_its_certificate_issues_it_first() -> Result<(), Failure> {
@@ -378,38 +390,10 @@ fn a_host_restarted_without_its_certificate_issues_it_first() -> Result<(), Fail
             &format!("full group state written {full_state_written}, certificate unchanged {certificate_kept}"),
             full_state_written && certificate_kept,
         )?;
-        let mark = world.mark();
-        let _ = world.start_device(host, Start::default())?;
-        let mut packets_before_certificate = None;
-        for _ in 0..SETTLE_STEPS {
-            if packets_before_certificate.is_none() && asks_to_store(&world, host, CERTIFICATE) {
-                packets_before_certificate = Some(sent_packets(&world, host, mark));
-            }
-            let pending = world.devices.iter().any(|holder| !holder.store.pending().is_empty());
-            if !pending && world.network.is_empty() {
-                break;
-            }
-            for device in 0..world.devices.len() {
-                if world.devices.get(device).is_some_and(|holder| !holder.store.pending().is_empty()) {
-                    world.answer_picked_stores(device, |_| true)?;
-                }
-            }
-            let _ = world.run_messages(SETTLE_STEPS)?;
-        }
+        issues_the_certificate_first(&mut world, TEST, SECTION, &group)?;
         world.store_policy.hold = false;
+        world.answer_held_stores(host)?;
         settle_network(&mut world, TEST)?;
-        check(
-            &world,
-            required(
-                TEST,
-                &[],
-                SECTION,
-                "started again with a full group state that names it as host and no group state certificate of it, \
-                 the host asks to write that certificate before it sends any packet",
-            ),
-            &format!("packets sent before the certificate was asked to be written: {packets_before_certificate:?}"),
-            packets_before_certificate == Some(0),
-        )?;
         let host_state = state_of(&mut world, host)?;
         let mut members = Vec::new();
         for member in &group.members {
@@ -435,12 +419,62 @@ fn a_host_restarted_without_its_certificate_issues_it_first() -> Result<(), Fail
     Ok(())
 }
 
-/// Packets the device sent since `mark`.
-fn sent_packets(world: &World, device: usize, mark: usize) -> usize {
+/// The host starts again with every write held and issues its group state certificate before any
+/// message reaches it; while the certificate is not written, messages of the group members bring
+/// none of them to the group state it is for.
+fn issues_the_certificate_first(world: &mut World, test: &str, section: &str, group: &Group) -> Result<(), Failure> {
+    let host = group.host.device;
+    let mark = world.mark();
+    let _ = world.start_device(host, Start::default())?;
+    for _ in 0..SETTLE_STEPS {
+        world.answer_picked_stores(host, |pending| !names_kind(pending, CERTIFICATE))?;
+    }
+    let asked = asks_to_store(world, host, CERTIFICATE);
+    let answers = sent_but_announcements(world, host, mark);
+    check(
+        world,
+        required(
+            test,
+            &[],
+            section,
+            "started again with a full group state that names it as host and no group state certificate of it, \
+             the host asks to write that certificate at once, before any message reaches it, having sent nothing \
+             but its session announcement",
+        ),
+        &format!("asked to write the certificate: {asked}; other messages sent: {answers}"),
+        asked && answers == 0,
+    )?;
+    let first = group.members.first().ok_or("the group has no member")?.device;
+    confirm_all_but_the_certificate(world, host)?;
+    let call = world.start_session(first)?;
+    step_ok(world, test, "api.md 3.1", call)?;
+    let still_asked = confirm_all_but_the_certificate(world, host)?;
+    let hosted = state_of(world, host)?.group_state_number;
+    let mut reached = Vec::new();
+    for member in &group.members {
+        reached.push(state_of(world, member.device)?.group_state_number);
+    }
+    check(
+        world,
+        required(
+            test,
+            &[],
+            section,
+            "while the write of the certificate is not confirmed the host brings no group member to the group \
+             state it is for, whatever they send it",
+        ),
+        &format!("certificate unwritten: {still_asked}; group state of the host {hosted}, of the others {reached:?}"),
+        still_asked && reached.iter().all(|number| *number < hosted),
+    )?;
+    Ok(())
+}
+
+/// The messages the device sent since `mark`, but for session announcements.
+fn sent_but_announcements(world: &World, device: usize, mark: usize) -> usize {
     world
         .sent_since(Participant::Device(device), mark)
         .iter()
-        .filter(|envelope| message_kind(&envelope.bytes) == Some(PACKET))
+        .filter(|envelope| message_kind(&envelope.bytes) != Some(cpb_message_kind::CPB_MESSAGE_SESSION_ANNOUNCEMENT))
         .count()
 }
 
@@ -486,24 +520,6 @@ fn suspension_shown(
     })
 }
 
-/// Answers every write the devices ask for but the group state certificate of the host, and
-/// delivers the messages, until nothing else is left; gives whether the host asked to write it.
-fn confirm_all_but_the_certificate(world: &mut World, host: usize) -> Result<bool, Failure> {
-    for _ in 0..SETTLE_STEPS {
-        let others = world.devices.iter().enumerate().any(|(device, holder)| {
-            holder.store.pending().iter().any(|pending| device != host || !names_kind(pending, CERTIFICATE))
-        });
-        if !others && world.network.is_empty() {
-            break;
-        }
-        for device in 0..world.devices.len() {
-            world.answer_picked_stores(device, |pending| device != host || !names_kind(pending, CERTIFICATE))?;
-        }
-        let _ = world.run_messages(SETTLE_STEPS)?;
-    }
-    Ok(asks_to_store(world, host, CERTIFICATE))
-}
-
 /// The host suspends a group member and lifts the suspension; each takes effect when the group
 /// state certificate that carries it is issued, that is signed and written. While its write is not
 /// confirmed the host keeps the host number and the mark of the last certificate it issued, reports
@@ -531,6 +547,11 @@ fn a_suspension_takes_effect_when_its_certificate_is_written() -> Result<(), Fai
         let mark = world.mark();
         let call = world.suspend_member(host, &member.reference)?;
         let asked = confirm_all_but_the_certificate(&mut world, host)?;
+        let other = group.members.get(1).ok_or("the group has no second member")?.device;
+        let begun = world.start_session(other)?;
+        step_ok(&world, TEST, "api.md 3.1", begun)?;
+        let asked = confirm_all_but_the_certificate(&mut world, host)? && asked;
+        let ready = state_of(&mut world, other)?.ready;
         let held = suspension_shown(&mut world, &group, &member, mark)?;
         let claim = required(
             TEST,
@@ -538,10 +559,13 @@ fn a_suspension_takes_effect_when_its_certificate_is_written() -> Result<(), Fai
             SECTION,
             "cpb_core_suspend_member returns CPB_STATUS_OK and the host asks to write the next group state \
              certificate; until that write is confirmed the host keeps its host number, does not mark the group \
-             member suspended and reports no CPB_EVENT_SUSPENSION_CHANGED, and the group member reports none",
+             member suspended and reports no CPB_EVENT_SUSPENSION_CHANGED, and the group member reports none; \
+             another group member that begins a session meanwhile gets the certificate the host issued before and \
+             is ready",
         );
-        let observed = format!("{:?}; asked to write the certificate {asked}; {held:?}", call.status);
-        if record(&world, claim, &observed, call.is_ok() && asked && held == before)? == Outcome::Failed {
+        let observed =
+            format!("{:?}; asked to write the certificate {asked}; {held:?}; the other ready {ready}", call.status);
+        if record(&world, claim, &observed, call.is_ok() && asked && ready && held == before)? == Outcome::Failed {
             failed.push(format!("{suite:?} suspension unwritten: {observed}"));
         }
         world.store_policy.hold = false;

@@ -10,6 +10,12 @@ no panic crosses the interface. The cargo features `host`, `tool` and `key-in-li
 the parts of the interface a build has (`cpb_build_features`); a part whose functions this
 version of the library does not yet carry is not named there.
 
+The host part is the functions of a device that hosts a group: `cpb_core_bind_group`,
+`cpb_core_suspend_member`, `cpb_core_cancel_suspension`, `cpb_core_certify_group_state`,
+`cpb_core_issue_bootstrapping_code`, `cpb_core_accept_bootstrapping_code`,
+`cpb_core_revoke_bootstrapping_code` and `cpb_core_enter_short_code`. The tool part is every function
+whose name begins with `cpb_tool_`, and the key-in-library part is `cpb_core_generate_device_key`.
+
 On a device without an operating system the panic handler waits in a loop until the device
 resets: on a device without a watchdog timer that means until the power is cycled.
 

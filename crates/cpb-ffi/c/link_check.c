@@ -280,6 +280,7 @@ static void count_answer(part_answers *answers, cpb_status status)
 static part_answers host_answers(void)
 {
     part_answers answers = {0u, 0u};
+    count_answer(&answers, cpb_core_bind_group(NULL, NULL));
     count_answer(&answers, cpb_core_suspend_member(NULL, 0, NULL));
     count_answer(&answers, cpb_core_cancel_suspension(NULL, 0, NULL));
     count_answer(&answers, cpb_core_certify_group_state(NULL, 0));

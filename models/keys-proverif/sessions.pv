@@ -9,7 +9,11 @@
    epoch; how it got them is the subject of the other parts (bootstrapping, owner key update). The
    attacker controls the network, may capture any device but the two of an honest pair, may capture
    the state of a session, may steal the owner key of any epoch, and is given every signature of the
-   kinds that the other parts model, made with the same keys. *)
+   kinds that the other parts model, made with the same keys.
+
+   The names made here carry no arguments ("[]") but the copy of the process, which ProVerif always
+   adds: by default they would hold every message received before, and the terms grow too large. What
+   tells two pipes apart is in the context of their keys (format, Section 10.2). *)
 
 (* ---------------------------------------------------------------------------------------------- *)
 (* Structures of this part. Fields that no property here distinguishes are left out: the maximum
@@ -223,10 +227,10 @@ let SendTransferPackets(number: bitstring, device_key: verification_key, own_ses
     peer_key: verification_key, peer_session: bitstring, partner: verification_key,
     sending_key: aead_key, sending_iv: aead_iv, sending_pointer: key_pointer) =
   event PipeEstablished(device_key, own_session, peer_key, peer_session);
-  ! new sequence: sequence_number;
+  ! new sequence[]: sequence_number;
     if peer_key = partner then
     (
-      new fresh_payload: bitstring;
+      new fresh_payload[]: bitstring;
       let secret_payload = honest_pair_payload(fresh_payload) in
       event TransferPacketSent(device_key, own_session, peer_key, peer_session, secret_payload);
       out(network, (sending_pointer, sequence, aead_seal(sending_key,
@@ -235,7 +239,7 @@ let SendTransferPackets(number: bitstring, device_key: verification_key, own_ses
     )
     else
     (
-      new payload: bitstring;
+      new payload[]: bitstring;
       event TransferPacketSent(device_key, own_session, peer_key, peer_session, payload);
       out(network, (sending_pointer, sequence, aead_seal(sending_key,
         packet_nonce(sending_iv, sequence), packet_header(sending_pointer, sequence),
@@ -276,11 +280,11 @@ let Pipe(held_group: group, state: bitstring, number: bitstring, host: line_inde
   (* Addressed session announcement to the peer's session (format, Section 7.2). *)
   (* breakage of payload_is_read_only_by_sender_and_receiver: the randomness of each encapsulation
      is sent in the clear
-     breakage code: new randomness: encapsulation_randomness; out(network, randomness); *)
+     breakage code: new randomness[]: encapsulation_randomness; out(network, randomness); *)
   (* breakage of one_compromised_member_exposes_only_its_links: the randomness of each
      encapsulation is sent in the clear
-     breakage code: new randomness: encapsulation_randomness; out(network, randomness); *)
-  new randomness: encapsulation_randomness;
+     breakage code: new randomness[]: encapsulation_randomness; out(network, randomness); *)
+  new randomness[]: encapsulation_randomness;
   let own_encapsulation = encapsulation(peer_session_key, randomness) in
   let own_secret = encapsulated_secret(peer_session_key, randomness) in
   let addressed = addressed_announcement_content(key_reference(device_key), own_session_key,
@@ -335,10 +339,11 @@ let Pipe(held_group: group, state: bitstring, number: bitstring, host: line_inde
         AcceptTransferPackets(held_group, state, number, device_key, own_index, own_session, peer_key,
           peer_session, peer_line, receiving_key, receiving_iv, receiving_pointer) )
     |
-    (* The attacker captures the state of the session, the keys of its pipes included. *)
+    (* The attacker captures the state of the session: the session private key where the session
+       begins, and here the secret from which, with that key, it computes the keys of the pipe. *)
     ( if capturable then
         event SessionStateCaptured(device_key, own_session);
-        out(network, (session_key, own_secret, sending_key, receiving_key)) )
+        out(network, own_secret) )
     |
     (* After the sender's session has ended, the receiver still holds the keys of the pipe. *)
     ( phase 1;
@@ -375,8 +380,8 @@ let Device(seed: group_seed, device_signing_key: signing_key, partner: verificat
     (* breakage of ended_session_payload_stays_secret: the session key pair comes from the device
        key instead of being new in each session
        breakage code: ! let session_key = device_decapsulation_key(device_signing_key) in *)
-    ! new session_key: decapsulation_key;
-      new boot_count: bitstring;
+    ! new session_key[]: decapsulation_key;
+      new boot_count[]: bitstring;
       let own_session_key = encapsulation_key_of(session_key) in
       let announcement = session_announcement_content(key_reference(device_key),
         own_session_key, boot_count) in

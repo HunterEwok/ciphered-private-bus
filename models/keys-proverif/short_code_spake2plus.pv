@@ -14,7 +14,13 @@
    session private key and the secrets of its exchanges under codes the attacker gave. A finished
    exchange under the true code leaves nothing behind (format, Section 8.6: the host closes the
    code once the bootstrapping succeeds). New devices are not captured here: their registration
-   record allows an offline search of the code (format, Section 15). *)
+   record allows an offline search of the code (format, Section 15).
+
+   A name made here depends on the copy of the process, which ProVerif always adds, and on what
+   stands in its brackets; by default it would hold every message received before, and the terms
+   grow large. The exponent of the host keeps the salt: one exponent under two salts would give the
+   attacker two masked values of one group element, which no two exchanges share. The exponent of
+   the new device keeps the share of the host that it answers. *)
 
 type scalar.
 type element.
@@ -121,7 +127,7 @@ let NewDevice(device_signing_key: signing_key) =
   (* format, Section 8.6 *)
   if verify(host_key, signature_content(group_cipher_suite, host_group,
     kind_short_code_host_announcement, host_content), host_signature) then
-  new exponent: scalar;
+  new exponent[share_p]: scalar;
   let share_v = mask_with_n(w0, exp(base_point, exponent)) in
   let shared_z = exp(unmask_with_m(w0, share_p), exponent) in
   let shared_v = exp(registered_l, exponent) in
@@ -130,7 +136,7 @@ let NewDevice(device_signing_key: signing_key) =
   let main_key = spake_main_key(short_code_context(group_cipher_suite, host_group),
     key_reference(host_key), key_reference(device_key), share_p, share_v, shared_z, shared_v,
     w0) in
-  new randomness: encapsulation_randomness;
+  new randomness[]: encapsulation_randomness;
   let own_encapsulation = encapsulation(host_session_key, randomness) in
   let own_secret = encapsulated_secret(host_session_key, randomness) in
   let device_content = short_code_device_announcement_content(key_reference(device_key),
@@ -161,7 +167,7 @@ let NewDevice(device_signing_key: signing_key) =
     expand_packet_key(receiving_secret, host_context),
     packet_nonce(expand_packet_iv(receiving_secret, host_context), bootstrap_sequence_number),
     bootstrap_packet_header(packet_pointer, bootstrap_sequence_number), sealed) in
-  new proposed_name: bitstring;
+  new proposed_name[]: bitstring;
   let pointer = expand_key_pointer(sending_secret, device_context) in
   out(network, (pointer, aead_seal(expand_packet_key(sending_secret, device_context),
     packet_nonce(expand_packet_iv(sending_secret, device_context), bootstrap_sequence_number),
@@ -184,9 +190,9 @@ let HostExchange(host_signing_key: signing_key, host_group: group,
     announcement_signature) then
   let w0 = spake_w0(typed_code, salt) in
   let w1 = spake_w1(typed_code, salt) in
-  new exponent: scalar;
+  new exponent[salt]: scalar;
   let share_p = mask_with_m(w0, exp(base_point, exponent)) in
-  new randomness: encapsulation_randomness;
+  new randomness[]: encapsulation_randomness;
   let own_encapsulation = encapsulation(device_session_key, randomness) in
   let own_secret = encapsulated_secret(device_session_key, randomness) in
   let host_content = short_code_host_announcement_content(group_cipher_suite, host_group,

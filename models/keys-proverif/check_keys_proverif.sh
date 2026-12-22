@@ -41,7 +41,9 @@
 #
 # Each check runs as a file of its own with that one query, so each answer belongs to one check and
 # the checks run side by side. A property or run without an address, a breakage of a property that
-# does not exist and a property with no breakage stop the script before anything runs.
+# does not exist and a property with no breakage stop the script before anything runs, unless the
+# model says why that property has none: (* no breakage of NAME: WHY *). The script prints each such
+# line before the checks start.
 #
 # Answers (ProVerif manual, Section 3.3.1): "true" is a proof for any number of sessions; "false"
 # comes with an attack trace; "cannot be proved" means that ProVerif does not know, and is never a
@@ -134,6 +136,8 @@ breakage_comment = re.compile(
 narrow_comment = re.compile(r"in runs and breakages: ([a-z_]+) for ([a-z_]+)")
 setting_line = re.compile(r"\n\s*breakage setting:\s*(set ([A-Za-z]+) = [A-Za-z0-9]+\.)")
 trace_search_settings = {"unifyDerivation", "traceBacktracking", "reconstructTrace"}
+no_breakage_comment = re.compile(r"\(\*\s*no breakage of ([a-z][a-z0-9_]*):\s*(.*?)\s*\*\)", re.S)
+without_breakage = []
 left_out_comment = re.compile(r"\(\*\s*not in the breakages of ([a-z0-9_, ]+?):.*?\*\)", re.S)
 longest_name = 64
 errors = []
@@ -323,6 +327,15 @@ for file_name in sorted(os.listdir(model_dir)):
             if left_out_name not in properties:
                 errors.append(f"{file_name}: a branch is left out in the breakages of a property "
                               f"that does not exist: {left_out_name}")
+    for found in no_breakage_comment.finditer(text):
+        name, why = found.group(1), " ".join(found.group(2).split())
+        if name not in properties:
+            errors.append(f"{file_name}: no breakage of a property that does not exist: {name}")
+        elif name in broken:
+            errors.append(f"{file_name}: a property with a breakage and a line that says it has none: {name}")
+        else:
+            broken.add(name)
+            without_breakage.append((name, why))
     for name in properties:
         if name not in broken:
             errors.append(f"{file_name}: property without a breakage: {name}")
@@ -331,6 +344,9 @@ if errors:
     for error in errors:
         print("ERROR " + error)
     sys.exit(1)
+
+with open(os.path.join(work_dir, "without-breakage.tsv"), "w", encoding="utf-8") as listing:
+    listing.writelines(f"{name}\t{why}\n" for name, why in without_breakage)
 
 with open(os.path.join(work_dir, "checks.tsv"), "w", encoding="utf-8") as listing:
     for number, (part, kind, name, statement, query, breakage) in enumerate(checks):
@@ -347,6 +363,9 @@ with open(os.path.join(work_dir, "checks.tsv"), "w", encoding="utf-8") as listin
 PY
 
 cp "$model_dir/primitives.pvl" "$work_dir/"
+while IFS=$'\t' read -r name why; do
+  say "property $name has no breakage: $why"
+done < "$work_dir/without-breakage.tsv"
 total_checks="$(wc -l < "$work_dir/checks.tsv")"
 
 # Checks at once: as many as the processors and the free memory hold, less what is left free.

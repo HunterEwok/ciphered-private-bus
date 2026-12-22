@@ -330,8 +330,10 @@ let Pipe(held_group: group, state: bitstring, number: bitstring, host: line_inde
         AcceptTransferPackets(held_group, state, number, device_key, own_index, own_session, peer_key,
           peer_session, peer_line, receiving_key, receiving_iv, receiving_pointer)
       else
-        (* breakage of transfer_needs_permission_in_approved_group_state: the receiver does not
-           check that the sender's line lists it *)
+        (* no breakage of transfer_needs_permission_in_approved_group_state: without this check
+           ProVerif does not finish building its rules; each owner-approved group state that a
+           derivation goes through stays in the rule as a begin fact with the attacker facts of its
+           variables, and the rules grow with the number of such group states *)
         if index_in_list(own_index, peer_permissions) then
         AcceptTransferPackets(held_group, state, number, device_key, own_index, own_session, peer_key,
           peer_session, peer_line, receiving_key, receiving_iv, receiving_pointer) )

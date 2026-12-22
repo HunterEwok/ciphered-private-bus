@@ -306,6 +306,11 @@ impl Core<'_> {
                 // latest group state certificate, from the host (format 9.6).
                 peer.lines_owed = 1;
                 peer.certificate_owed = host;
+                // The names a `HostLine` did not carry are asked of the host in the session the two
+                // now exchange packets in (format 9.11).
+                if peer.link.is_host && self.group.is_some_and(|group| !group.names) {
+                    self.state_request_owed = true;
+                }
             }
             // Both secrets are erased once the keys are derived (format 7.2, 10.2); the own
             // encapsulation stays until the answer is written.

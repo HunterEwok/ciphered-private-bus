@@ -22,7 +22,9 @@ use super::failure::{Failure, SECTION_PARTS, here};
 use super::group::{self, ReadLine};
 use super::log::{KeyReference, LogRecord, MAX_HASH_LENGTH};
 use super::names::{LogLevel, Rule};
-use super::peers::{MAX_SHARED_SECRET_LENGTH, Peer, PeerLink, PeerMarks, Pipe, peer_bytes};
+use super::peers::{
+    GroupStateShown, HostLineAnswer, MAX_SHARED_SECRET_LENGTH, Peer, PeerLink, PeerMarks, Pipe, peer_bytes,
+};
 use super::session::held_group;
 use super::transmit::TransportAddress;
 use super::{Core, Phase};
@@ -466,9 +468,12 @@ impl Core<'_> {
         let held = self.group.ok_or_else(|| internal(here!()))?;
         let device = KeyReference::new(message.announcement.device()).ok_or_else(|| internal(here!()))?;
         // The host holds every line of its group state and checks each announcement with the line
-        // it holds; the line beside it is not needed (format 7.5).
+        // it holds; the line beside it is not needed (format 7.5). Its group state number tells
+        // whether the member knows this host.
         if self.hosted.is_some() {
-            return self.take_hosted_announcement(from, &message.announcement, device);
+            self.take_hosted_announcement(from, &message.announcement, device)?;
+            self.note_group_state_shown(device, message.group_state_number);
+            return Ok(());
         }
         // The host's announcement is checked with the host's line held, whatever line comes beside
         // it (format 7.5; C.3, `announcement_with_line`).
@@ -722,6 +727,8 @@ impl Core<'_> {
             lines_sent: 0,
             certificate_owed: false,
             evidence_from: None,
+            shown: GroupStateShown::NotEarlier,
+            host_line: HostLineAnswer::NotOwed,
             update_owed: None,
             marks,
             pipe: Pipe::new(),

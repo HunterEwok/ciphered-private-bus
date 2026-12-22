@@ -508,6 +508,9 @@ impl Core<'_> {
             .copy_from_slice(record);
         self.areas.signed_certificate.zeroize();
         if let Some(hosted) = self.hosted.as_mut() {
+            if hosted.became_host && hosted.issued.is_none() {
+                hosted.untold_from = Some(0);
+            }
             hosted.issued = Some(signed);
             hosted.signed = None;
         }

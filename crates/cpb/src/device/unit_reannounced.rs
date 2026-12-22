@@ -15,14 +15,14 @@
 ))]
 
 use super::names::Rule;
-use super::peers::Peer;
+use super::peers::{Peer, PeerPart, peer_part};
 use super::transmit::Destination;
 use super::unit_group_support::TestGroup;
 use super::unit_new_state::{first_takes, on_earlier, second_beside_line};
 use super::unit_pipes_support::*;
 use super::unit_session_support::poll_message;
 use super::unit_state::{
-    EARLIER, LATER, anyone, confirm_with, fields_of, host_line_message, members_behind, number_and_ready, numbered,
+    LATER, anyone, confirm_with, fields_of, host_line_message, members_behind, number_and_ready, numbered,
     settle_apart, state_config, update_with,
 };
 use super::unit_support::*;
@@ -97,10 +97,11 @@ fn a_device_the_new_group_state_removed_gets_no_sealed_packet_from_a_member() {
 fn a_member_announces_its_session_once_more_beside_its_line_in_the_new_group_state() {
     let mut memories = memories(&host_config(), DEVICES);
     let (mut nodes, _) = members_behind(&mut memories);
-    let first_round = collect(&mut nodes);
-    let earlier = announcements_of(&first_round, FIRST);
-    assert_eq!(earlier.len(), 1);
-    assert_eq!(earlier[0].0, EARLIER);
+    // Its announcement, as the host keeps it.
+    let slot = slot_of(&nodes[HOST].core, &nodes[FIRST].device());
+    let length = held_of(&nodes, HOST, FIRST).announcement_length;
+    let area = &*nodes[HOST].core.areas.peer_bytes;
+    let earlier = peer_part(area, first_suite(), slot, PeerPart::Announcement { length }).unwrap().to_vec();
     let later = numbered(group_of(&nodes, HOST_LINE), LATER);
     give(&mut nodes[FIRST].core, &anyone(), &host_line_message(&later, FIRST_LINE)).unwrap();
     // Nothing is announced before the last record is confirmed: after a loss of power the member
@@ -113,7 +114,7 @@ fn a_member_announces_its_session_once_more_beside_its_line_in_the_new_group_sta
     assert_eq!(number_and_ready(&nodes, FIRST).0, LATER);
     let sent = poll_message(&mut nodes[FIRST].core).unwrap();
     assert_eq!(sent.destination, Destination::AllDevices, "the announcement goes first");
-    assert_eq!(announced(&sent.bytes), (LATER, earlier[0].1.clone()), "the same announcement, byte for byte");
+    assert_eq!(announced(&sent.bytes), (LATER, earlier), "the same announcement, byte for byte");
     assert_eq!(announcements_of(&collect(&mut nodes), FIRST), [], "once");
 }
 

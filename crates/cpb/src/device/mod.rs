@@ -33,6 +33,7 @@ pub mod host;
 pub mod log;
 pub mod messages;
 pub mod names;
+mod new_host;
 mod packets;
 pub mod peers;
 pub mod pipes;
@@ -63,6 +64,8 @@ mod unit_group_support;
 mod unit_host;
 #[cfg(test)]
 mod unit_interface_group;
+#[cfg(test)]
+mod unit_new_host;
 #[cfg(test)]
 mod unit_new_state;
 #[cfg(test)]
@@ -182,6 +185,9 @@ struct Areas<'m> {
     message_out: &'m mut [u8],
     message_in: &'m mut [u8],
     answer_signature: &'m mut [u8],
+    /// Host: the signature of the own addressed session announcement sent to the device of each
+    /// slot of the table of peers, while it may have to be sent again.
+    kept_signatures: &'m mut [u8],
     evidence: &'m mut [u8],
     /// Bytes of the place of one copied key in `evidence`.
     evidence_stride: usize,
@@ -246,6 +252,7 @@ impl<'m> Areas<'m> {
         let (message_out, rest) = rest.split_at_mut_checked(areas.message_out)?;
         let (message_in, rest) = rest.split_at_mut_checked(areas.message_in)?;
         let (answer_signature, rest) = rest.split_at_mut_checked(areas.answer_signature)?;
+        let (kept_signatures, rest) = rest.split_at_mut_checked(areas.kept_signatures)?;
         let (evidence, rest) = rest.split_at_mut_checked(areas.evidence)?;
         let (peer_bytes, rest) = rest.split_at_mut_checked(areas.peer_bytes)?;
         let (certificate, rest) = rest.split_at_mut_checked(areas.certificate)?;
@@ -281,6 +288,7 @@ impl<'m> Areas<'m> {
             message_out,
             message_in,
             answer_signature,
+            kept_signatures,
             evidence,
             evidence_stride: areas.evidence.checked_div(plan.copied_slots).unwrap_or(0),
             peer_bytes,
@@ -304,6 +312,7 @@ impl<'m> Areas<'m> {
         self.message_out.zeroize();
         self.message_in.zeroize();
         self.answer_signature.zeroize();
+        self.kept_signatures.zeroize();
         self.evidence.zeroize();
         self.peer_bytes.zeroize();
         self.windows.zeroize();
@@ -1098,6 +1107,7 @@ impl<'m> Core<'m> {
     fn take_group_set(&mut self, key: DeviceKey) -> Result<Option<HeldGroup>, Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_RECORDS, location);
         self.choose_generation();
+        let became_host = self.became_host()?;
         let lengths = self.group_records;
         let public_length = key.suite.lengths().device_key;
         self.hosted = None;
@@ -1124,7 +1134,7 @@ impl<'m> Core<'m> {
             self.group_records.own_line = Some(taken.own_line_length);
             self.group_records.host_line = None;
             self.group_records.certificate_number = None;
-            self.hosted = Some(taken.hosted);
+            self.hosted = Some(host::Hosted { became_host, ..taken.hosted });
             // The next certificate starts from the sets of the one issued.
             self.areas.draft_marks.copy_from_slice(self.areas.hosted_marks);
             if taken.hosted.issued.is_none() {
@@ -1179,6 +1189,23 @@ impl<'m> Core<'m> {
         } else {
             self.held_index = ONLY_INDEX;
         }
+    }
+
+    /// Whether the full group state given back makes this device a host that was none before it:
+    /// the records of a group member given back beside it are of a group state after that of the
+    /// last group state certificate the device issued, or it issued none.
+    fn became_host(&self) -> Result<bool, Failure> {
+        let internal = |location| Failure::new(Status::Internal, SECTION_RECORDS, location);
+        let lengths = self.group_records;
+        let Some(state_length) = lengths.group_state else { return Ok(false) };
+        let Some(certificate_length) = lengths.issued_certificate else { return Ok(true) };
+        let state = self.areas.group_state.get(..state_length).ok_or_else(|| internal(here!()))?;
+        let certificate = self.areas.issued_certificate.get(..certificate_length).ok_or_else(|| internal(here!()))?;
+        // Both were read alone when they were given back.
+        let member = group::decode_group_state(state, &self.config).map_err(|_| internal(here!()))?.state;
+        let (_, _, certificate) =
+            host::decode_issued_certificate(certificate, &self.config).map_err(|_| internal(here!()))?;
+        Ok((member.group.epoch, member.group_state_number) > (certificate.group.epoch, certificate.group_state_number))
     }
 
     /// Whether the records of a group member name a later group state than the full group state

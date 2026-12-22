@@ -45,7 +45,8 @@
 #                       "memory limit", and is run again alone with a larger value); also the
 #                       memory counted for each check when the number of checks at once is chosen
 #   CHECKS_AT_ONCE      the number of checks at once, instead of the number this script chooses
-#   CHECK_TIMES_FILE    the times file of an earlier run (id, seconds, peak memory in KiB): the longest checks then start first
+#   CHECK_TIMES_FILE    the times file of an earlier run (id, seconds, peak memory in KiB): the checks
+#                       it does not name start first, then the longest
 #
 # No check has a time limit.
 
@@ -286,13 +287,37 @@ say "checks: $total_checks, at once: $checks_at_once," \
   "(processors: $processors, left free: $processors_left_free;" \
   "memory free now: $available_gb GiB, left free: $memory_left_free_gb GiB)"
 
-# The longest checks of an earlier run start first.
+# The longest checks of an earlier run start first. Before them go the checks that the earlier run
+# does not name: new ones, and those that had not ended when it was stopped. The number at the end of
+# an id changes when a check is added, so it is left out; several checks with one name (breakages of
+# one property) take the longest time of them, once all of them have one.
 order_file="$work_dir/order.tsv"
-if [ -n "${CHECK_TIMES_FILE:-}" ] && [ -f "$CHECK_TIMES_FILE" ]; then
-  awk -F '\t' 'NR == FNR {seconds[$1] = $2; next} {print (($1 in seconds) ? seconds[$1] : 0) "\t" $0}' \
-    "$CHECK_TIMES_FILE" "$work_dir/checks.tsv" | sort -t "$(printf '\t')" -k1,1nr | cut -f 2- > "$order_file"
-else
+if [ -z "${CHECK_TIMES_FILE:-}" ]; then
   cp "$work_dir/checks.tsv" "$order_file"
+  say "order: as in the model, no times of an earlier run are given"
+elif [ ! -f "$CHECK_TIMES_FILE" ]; then
+  say "ERROR: CHECK_TIMES_FILE names no file: $CHECK_TIMES_FILE"
+  exit 1
+else
+  awk -F '\t' -v times="$CHECK_TIMES_FILE" '
+    function name_of(id) {sub(/-[0-9]+$/, "", id); return id}
+    {name = name_of($1)}
+    FILENAME == times {
+      ended[name]++
+      if ($2 + 0 > seconds[name]) seconds[name] = $2 + 0
+      next
+    }
+    {line[++lines] = $0; name_of_line[lines] = name; present[name]++}
+    END {
+      for (i = 1; i <= lines; i++) {
+        name = name_of_line[i]
+        state = (ended[name] < present[name]) ? "a new check" : "ended"
+        print state "\t" seconds[name] + 0 "\t" line[i]
+      }
+    }' "$CHECK_TIMES_FILE" "$work_dir/checks.tsv" > "$work_dir/order-with-times.tsv"
+  sort -s -t "$(printf '\t')" -k1,1 -k2,2nr "$work_dir/order-with-times.tsv" | cut -f 3- > "$order_file"
+  say "order: $(grep -c '^a new check' "$work_dir/order-with-times.tsv" || true) checks without a time" \
+    "first, then the longest first; times from $CHECK_TIMES_FILE"
 fi
 
 # Runs one ProVerif with the memory limit and prints how it ended (its exit status, or the name of

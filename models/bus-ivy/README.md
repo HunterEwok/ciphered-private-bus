@@ -38,13 +38,14 @@ The goals that bear on the rules of the bus:
 | --- | --- | --- |
 | Ivy | 1.8.26 (Python package `ms-ivy`, with Z3 5.5.0) | <https://github.com/microsoft/ivy> |
 
-`ivy_check bus.ivy` reads the skeleton and answers `OK`. That is a check that the file is read,
-not a proof.
+`ivy_check summary=true bus.ivy` reads the model, checks that its conditions are in the decidable
+fragment of the tool, lists what is assumed and what is to be proved, and answers `OK`. It proves
+nothing.
 
 ## What it does not have yet
 
-`bus.ivy` declares only the types of the bus. It has no relations, no actions, no properties and no
-invariant, and no check in CI. The properties will be named from the goals above.
+`bus.ivy` declares the state of the bus, its steps and the properties named from the goals above. No
+property is proved: the inductive invariant is still to be found. There is no check in CI.
 
 ## References
 

@@ -53,12 +53,16 @@ import ctypes, sys
 print(ctypes.CDLL(sys.argv[1]).cpb_build_features())
 ' "$library/libcpb.so")
 
-# Without CPB_CONFORMANCE_LONG=1 the long tests are left out.
-long_tests_prefix=long_
-if [ "${CPB_CONFORMANCE_LONG:-0}" = 1 ]; then
-    set -- --include-ignored
-else
-    set -- --include-ignored --skip "$long_tests_prefix"
+# Without CPB_CONFORMANCE_LONG=1 the long tests are left out. The option --skip looks for its text
+# anywhere in a name, so each long test is named whole: a test with "too_long_" in its name still runs.
+set -- --include-ignored
+if [ "${CPB_CONFORMANCE_LONG:-0}" != 1 ]; then
+    (cd "$root/tests" && CPB_LIBRARY_DIR=$library cargo test --workspace -- --list) \
+        >"$work/test-names.txt" 2>"$work/list-errors.txt" || true
+    sed -n 's/^\(\(.*::\)\{0,1\}long_[^:]*\): test$/\1/p' "$work/test-names.txt" >"$work/long-tests.txt"
+    while read -r long_test; do
+        set -- "$@" --skip "$long_test"
+    done <"$work/long-tests.txt"
 fi
 if [ -n "${CPB_CONFORMANCE_FILTER:-}" ]; then
     set -- "$@" "$CPB_CONFORMANCE_FILTER"

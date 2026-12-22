@@ -268,6 +268,48 @@ fn a_second_session_under_one_boot_count_is_evidence_that_goes_to_the_host() {
 }
 
 #[test]
+fn a_copied_device_stays_in_the_list_with_nothing_of_its_session_and_its_marks_are_reported() {
+    let mut memories = memories(&copied_host_config(), DEVICES);
+    let (mut nodes, group, first_round) = settled_hosted_group(&mut memories);
+    let second = nodes[SECOND].device();
+    let seen = |nodes: &[Node<'_>]| {
+        let slot = u32::try_from(slot_of(&nodes[FIRST].core, &second)).unwrap();
+        let peer = nodes[FIRST].core.peer(slot).unwrap();
+        let shown = (peer.boot_count, peer.last_received, peer.address_count, peer.display_name.to_vec());
+        (peer.device, peer.marks, shown)
+    };
+    let (_, marks, (boot_count, last_received, address_count, name)) = seen(&nodes);
+    assert!(!marks.key_copied && boot_count > 0 && last_received > 0 && address_count > 0 && !name.is_empty());
+    let count = nodes[FIRST].core.state().peer_count;
+    let earlier = from_node(&first_round, SECOND);
+    let later = second_session(&nodes[SECOND], &group, &earlier);
+    taken_as_evidence(&mut nodes, FIRST, SECOND, &later);
+    while let Some(polled) = poll_record(&mut nodes[FIRST].core) {
+        written(&mut nodes[FIRST], &polled);
+    }
+    assert!(events_of(&mut nodes[FIRST]).contains(&Event::CopiedKeyEvidence { device: second }));
+    assert_eq!(nodes[FIRST].core.state().peer_count, count);
+    let (device, marks, session) = seen(&nodes);
+    assert_eq!(device, second);
+    assert!(marks.key_copied && !marks.key_revoked);
+    assert_eq!(session, (0, 0, 0, vec![]));
+    assert_eq!(nodes[FIRST].core.peer_address(second.as_bytes(), 0), Err(Status::InvalidArgument));
+    // Its announcement is held still, and nothing goes to it.
+    let slot = slot_of(&nodes[FIRST].core, &second);
+    assert!(nodes[FIRST].core.peer_table[slot].peer.as_ref().unwrap().announcement_length > 0);
+    // The host revokes the key once it has the evidence: the member reports the mark.
+    let evidence = evidence_sent_to_host(&mut nodes, FIRST);
+    give_to(&mut nodes, HOST, FIRST, &evidence).unwrap();
+    while let Some(polled) = poll_record(&mut nodes[HOST].core) {
+        written(&mut nodes[HOST], &polled);
+        events_of(&mut nodes[HOST]);
+    }
+    settle(&mut nodes);
+    assert!(events_of(&mut nodes[FIRST]).contains(&Event::KeyRevocationChanged { device: second, revoked: true }));
+    assert_eq!(seen(&nodes).2, (0, 0, 0, vec![]));
+}
+
+#[test]
 fn a_device_that_stops_writes_no_evidence_about_another_key_and_reports_none() {
     let mut memories = memories(&copied_config(), DEVICES);
     let (mut nodes, group, first_round) = settled_group(&mut memories);

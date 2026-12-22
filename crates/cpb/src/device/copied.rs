@@ -858,7 +858,8 @@ impl Core<'_> {
     }
 
     /// Ends the pipe and the transfers with `device` and marks its session, if the core holds
-    /// one, as that of a copied key: the core takes nothing more from it (format 7.3).
+    /// one, as that of a copied key: the core takes nothing more from it (format 7.3). It stays in
+    /// the list of devices with nothing of its session to show.
     fn drop_copied_session(&mut self, device: KeyReference) {
         self.end_transfers(Some(device), EndReason::PeerKeyCopied);
         if let Some(slot) = self.peer_slot(device.as_bytes()) {
@@ -866,6 +867,7 @@ impl Core<'_> {
             if let Some(peer) = self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()) {
                 peer.marks.key_copied = true;
             }
+            self.forget_contact(slot);
         }
     }
 

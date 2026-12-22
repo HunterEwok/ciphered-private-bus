@@ -420,6 +420,24 @@ impl Core<'_> {
         self.areas.answer_signature.zeroize();
     }
 
+    /// Forgets the display name and the addresses of the device of slot `slot`, and when it was
+    /// last heard.
+    pub(super) fn forget_contact(&mut self, slot: usize) {
+        if let Some(group) = self.group
+            && let Some(bytes) = peer_bytes(self.areas.peer_bytes, group.suite, slot)
+        {
+            bytes.display_name.zeroize();
+        }
+        if let Some(addresses) = self.addresses_of(slot) {
+            addresses.fill(AddressSlot::default());
+        }
+        if let Some(peer) = self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()) {
+            peer.display_name = None;
+            peer.address_count = 0;
+            peer.last_received = 0;
+        }
+    }
+
     /// Forgets the peer of slot `slot`, its bytes and its addresses.
     pub(super) fn forget_peer(&mut self, slot: usize) {
         self.end_pipe(slot);
@@ -427,12 +445,9 @@ impl Core<'_> {
             && let Some(bytes) = peer_bytes(self.areas.peer_bytes, group.suite, slot)
         {
             bytes.session_key.zeroize();
-            bytes.display_name.zeroize();
             bytes.announcement.zeroize();
         }
-        if let Some(addresses) = self.addresses_of(slot) {
-            addresses.fill(AddressSlot::default());
-        }
+        self.forget_contact(slot);
         if let Some(entry) = self.peer_table.get_mut(slot) {
             entry.peer = None;
         }
@@ -476,7 +491,8 @@ impl Core<'_> {
             link: peer.link,
             marks: peer.marks,
             display_name,
-            boot_count: peer.boot_count,
+            // The announcement of a copied key is held, but no session goes with it (format 7.3).
+            boot_count: if peer.marks.key_copied { 0 } else { peer.boot_count },
             last_received: peer.last_received,
             address_count: u32::try_from(peer.address_count).map_err(|_| Status::Internal)?,
         })

@@ -1741,10 +1741,6 @@ lemma = "executable_end"
 tests = ["tests/conformance/tests/life_cycle.rs::group_members_send_a_transfer", "tests/conformance/tests/captured_model.rs::packets_under_the_keys_of_an_ended_session_give_nothing"]
 
 [[keys_run]]
-lemma = "executable_tool_exchange"
-tests = ["tests/conformance/tests/life_cycle.rs::first_host_takes_full_group_state_and_certifies_it", "tests/conformance/tests/life_cycle.rs::host_response_holds_the_admission_request_it_keeps"]
-
-[[keys_run]]
 lemma = "executable_removal_from_anyone"
 tests = ["tests/conformance/tests/schedule_hosts.rs::a_member_takes_its_removal_from_anyone"]
 
@@ -1781,7 +1777,7 @@ tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_update
 [[keys_variant]]
 name = "UPDATE_EPOCH_OPEN"
 falsifies = "move_by_owner"
-says = "the signature on a record leaves out the new epoch"
+says = "the signature on a record leaves out the epoch of the group it leaves"
 tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
 
 [[keys_variant]]
@@ -2221,42 +2217,6 @@ name = "EXCHANGE_AFTER_MOVE"
 falsifies = "moved_acts_nothing"
 says = "a device that moved still exchanges in the group it left"
 tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
-
-[[keys_variant]]
-name = "TOOL_ANY_KEY"
-falsifies = "request_secret"
-says = "the tool takes the host's session key pair without its signature"
-tests = ["tests/conformance/tests/captured_owner_requests.rs::tool_takes_only_what_the_host_session_signs_and_seals"]
-
-[[keys_variant]]
-name = "REQUEST_OPEN"
-falsifies = "request_secret"
-says = "the key of a request leaves out the encapsulated secret"
-tests = ["tests/conformance/tests/captured_model.rs::tool_writes_only_group_states_the_format_allows", "tests/conformance/tests/captured_owner_requests.rs::host_answers_admission_requests_only_to_the_owner_key"]
-
-[[keys_variant]]
-name = "REQUEST_UNSIGNED"
-falsifies = "response_to_tool"
-says = "the host answers a request without the authorization"
-tests = ["tests/conformance/tests/captured_owner_requests.rs::host_answers_admission_requests_only_to_the_owner_key"]
-
-[[keys_variant]]
-name = "RESPONSE_NOT_EXPORTED"
-falsifies = "response_secret"
-says = "the key of a response leaves out the secret of its request"
-tests = ["tests/conformance/tests/captured_owner_requests.rs::tool_takes_only_what_the_host_session_signs_and_seals"]
-
-[[keys_variant]]
-name = "ADMISSION_UNSIGNED"
-falsifies = "admission_signed"
-says = "the tool takes an admission request without the host's signature"
-tests = ["tests/conformance/tests/captured_owner_requests.rs::tool_takes_only_what_the_host_session_signs_and_seals"]
-
-[[keys_variant]]
-name = "RESPONSE_ANY_REQUEST"
-falsifies = "admission_authentic"
-says = "the tool opens a response with the key of another request it made"
-tests = ["tests/conformance/tests/captured_owner_requests.rs::tool_takes_only_what_the_host_session_signs_and_seals"]
 
 [[keys_variant]]
 name = "BOOTSTRAP_SECOND_UNSIGNED"

@@ -25,19 +25,19 @@
 
 [[bus_step]]
 step = "owner_decide"
-elements = ["cpb_tool_draft_begin", "cpb_tool_draft_add_member", "cpb_tool_draft_remove_member", "cpb_tool_draft_find_member", "cpb_tool_draft_set_permissions", "cpb_tool_draft_set_host", "cpb_tool_draft_set_session_lifetime", "cpb_tool_draft_set_group_name", "cpb_tool_approve_draft", "CPB_TOOL_EVENT_GROUP_STATE_APPROVED", "CPB_RECORD_TOOL_GROUP", "CPB_RECORD_TOOL_GROUP_STATE"]
+elements = ["cpb_core_draft_begin", "cpb_core_draft_add_member", "cpb_core_draft_remove_member", "cpb_core_draft_find_member", "cpb_core_draft_set_permissions", "cpb_core_draft_set_host", "cpb_core_draft_set_session_lifetime", "cpb_core_draft_set_group_name", "cpb_core_approve_draft", "CPB_RECORD_APPROVED_CHANGE", "CPB_RECORD_GROUP_COPY"]
 
 [[bus_step]]
 step = "owner_close"
-elements = ["cpb_tool_create_group", "cpb_tool_update_owner_key", "cpb_tool_close_group", "CPB_TOOL_EVENT_GROUP_CLOSURE_READY", "CPB_RECORD_TOOL_GROUP_CLOSURE", "CPB_DESTINATION_ALL_DEVICES", "cpb_tool_give_owner_key_update", "CPB_TOOL_EVENT_OWNER_KEY_UPDATES_WANTED"]
+elements = ["cpb_core_sign_group_closure", "CPB_DESTINATION_APPLICATION"]
 
 [[bus_step]]
 step = "owner_update"
-elements = ["cpb_tool_update_owner_key", "cpb_tool_set_external_next_owner_key", "CPB_TOOL_EVENT_EPOCH_STARTED", "CPB_RECORD_OWNER_KEY", "CPB_RECORD_NEXT_OWNER_KEY", "CPB_RECORD_TOOL_OWNER_KEY_UPDATE", "CPB_RECORD_TOOL_OWNER_KEY_UPDATES_HASH", "CPB_SIGNING_KEY_NEXT_OWNER"]
+elements = ["cpb_core_update_owner_key", "CPB_RECORD_APPROVED_CHANGE", "CPB_RECORD_GROUP_COPY", "CPB_RECORD_NEXT_OWNER_KEY_PROOF", "CPB_SIGNING_KEY_NEXT_OWNER"]
 
 [[bus_step]]
 step = "bind"
-elements = ["cpb_tool_create_group", "cpb_tool_get_group", "cpb_core_get_device_key", "cpb_core_bind_group", "CPB_RECORD_GROUP"]
+elements = ["cpb_core_create_group", "cpb_core_take_group_copy", "CPB_RECORD_GROUP", "CPB_RECORD_NEXT_OWNER_KEY_PROOF", "CPB_ROLE_HOST_WITHOUT_GROUP_STATE"]
 
 [[bus_step]]
 step = "bootstrap"
@@ -45,11 +45,11 @@ elements = ["cpb_core_issue_short_code", "cpb_core_open_short_code_window", "cpb
 
 [[bus_step]]
 step = "take_state"
-elements = ["cpb_core_receive", "CPB_EVENT_STOPPED", "CPB_STOP_REMOVED", "CPB_RECORD_REMOVED", "CPB_EVENT_GROUP_STATE_ACCEPTED", "CPB_EVENT_EPOCH_CHANGED", "CPB_EVENT_TRANSFER_ENDED", "CPB_RECORD_GROUP", "CPB_RECORD_GROUP_STATE", "CPB_RECORD_OWN_LINE", "CPB_RECORD_HOST_LINE", "CPB_RECORD_CERTIFICATE_NUMBER", "CPB_EVENT_HOST_NEEDS_MEMORY", "CPB_RECORD_FULL_GROUP_STATE", "CPB_RECORD_HOSTED_GROUP", "CPB_RECORD_OWNER_KEY_UPDATE", "CPB_RECORD_GROUP_CLOSURE", "CPB_STATUS_STOPPED", "cpb_tool_approve_draft", "cpb_tool_poll_transmit", "CPB_EVENT_HOST_LOST", "CPB_STOP_GROUP_CLOSED", "CPB_EVENT_GROUP_CLOSED", "CPB_ROLE_HOST_AFTER_CLOSURE"]
+elements = ["cpb_core_receive", "CPB_EVENT_STOPPED", "CPB_STOP_REMOVED", "CPB_RECORD_REMOVED", "CPB_EVENT_GROUP_STATE_ACCEPTED", "CPB_EVENT_EPOCH_CHANGED", "CPB_EVENT_TRANSFER_ENDED", "CPB_RECORD_GROUP", "CPB_RECORD_GROUP_STATE", "CPB_RECORD_OWN_LINE", "CPB_RECORD_HOST_LINE", "CPB_RECORD_CERTIFICATE_NUMBER", "CPB_EVENT_HOST_NEEDS_MEMORY", "CPB_RECORD_FULL_GROUP_STATE", "CPB_RECORD_HOSTED_GROUP", "CPB_RECORD_OWNER_KEY_UPDATE", "CPB_RECORD_GROUP_CLOSURE", "CPB_STATUS_STOPPED", "cpb_core_approve_draft", "cpb_core_take_group_copy", "CPB_EVENT_HOST_LOST", "CPB_STOP_GROUP_CLOSED", "CPB_EVENT_GROUP_CLOSED", "CPB_ROLE_HOST_AFTER_CLOSURE"]
 
 [[bus_step]]
 step = "pass_epoch"
-elements = ["cpb_core_receive", "CPB_EVENT_EPOCH_CHANGED", "CPB_RECORD_OWNER_KEY_UPDATE", "CPB_EVENT_TRANSFER_ENDED"]
+elements = ["cpb_core_receive", "cpb_core_update_owner_key", "cpb_core_take_group_copy", "CPB_EVENT_EPOCH_CHANGED", "CPB_RECORD_OWNER_KEY_UPDATE", "CPB_EVENT_TRANSFER_ENDED"]
 
 [[bus_step]]
 step = "expire"
@@ -203,7 +203,7 @@ reason = "The attacker takes the keys of a device; the interface offers no funct
 
 [[keys_rule]]
 rule = "Owner"
-elements = ["cpb_tool_create_group", "cpb_tool_add_entropy", "CPB_RECORD_OWNER_KEY"]
+elements = ["cpb_core_create_group", "cpb_make_owner_key_pair"]
 
 [[keys_rule]]
 rule = "Device"
@@ -211,19 +211,19 @@ elements = ["cpb_core_generate_device_key", "cpb_core_set_external_device_key", 
 
 [[keys_rule]]
 rule = "Found"
-elements = ["cpb_tool_create_group", "cpb_tool_get_group", "cpb_core_bind_group"]
+elements = ["cpb_core_create_group"]
 
 [[keys_rule]]
 rule = "ApproveRoot"
-elements = ["cpb_tool_approve_draft"]
+elements = ["cpb_core_approve_draft"]
 
 [[keys_rule]]
 rule = "Approve"
-elements = ["cpb_tool_draft_add_member", "cpb_tool_approve_draft"]
+elements = ["cpb_core_draft_add_member", "cpb_core_approve_draft"]
 
 [[keys_rule]]
 rule = "ApproveUpdate"
-elements = ["cpb_tool_update_owner_key", "cpb_tool_set_external_next_owner_key", "cpb_tool_poll_signature_request", "CPB_SIGNING_KEY_NEXT_OWNER"]
+elements = ["cpb_core_update_owner_key", "cpb_core_poll_signature_request", "CPB_SIGNING_KEY_NEXT_OWNER"]
 
 
 [[keys_rule]]
@@ -232,7 +232,7 @@ elements = ["cpb_core_receive", "CPB_EVENT_GROUP_STATE_ACCEPTED", "CPB_RECORD_GR
 
 [[keys_rule]]
 rule = "ApproveClosure"
-elements = ["cpb_tool_create_group", "cpb_tool_update_owner_key", "CPB_RECORD_TOOL_GROUP_CLOSURE"]
+elements = ["cpb_core_sign_group_closure"]
 
 [[keys_rule]]
 rule = "PassEpoch"
@@ -363,24 +363,8 @@ rule = "BootstrapDone"
 elements = ["cpb_core_receive", "CPB_EVENT_ADMISSION_REQUEST_HELD", "CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED", "CPB_RECORD_ADMISSION_REQUEST"]
 
 [[keys_rule]]
-rule = "ToolRequest"
-elements = ["cpb_tool_request_admission_requests", "cpb_tool_approve_draft", "cpb_tool_receive", "cpb_tool_poll_transmit"]
-
-[[keys_rule]]
-rule = "HostOpen"
-elements = ["cpb_core_receive"]
-
-[[keys_rule]]
-rule = "HostRespond"
-elements = ["cpb_core_receive", "cpb_core_poll_transmit"]
-
-[[keys_rule]]
-rule = "ToolTake"
-elements = ["cpb_tool_receive", "CPB_TOOL_EVENT_REQUEST_ANSWERED", "CPB_TOOL_EVENT_ADMISSION_REQUEST"]
-
-[[keys_rule]]
 rule = "ApproveAbsent"
-elements = ["cpb_tool_draft_remove_member", "cpb_tool_approve_draft"]
+elements = ["cpb_core_draft_remove_member", "cpb_core_approve_draft"]
 
 [[keys_rule]]
 rule = "TakeRemoved"
@@ -423,10 +407,6 @@ rule = "LeakCodeSecret"
 reason = "A bootstrapping code is carried outside the bus; keeping it is the work of the means of conveying (assumption 8)."
 
 [[keys_rule_outside]]
-rule = "RevealToolRequest"
-reason = "The attacker learns what the tool keeps of a request it made, with the owner key; the interface offers no function that exports it."
-
-[[keys_rule_outside]]
 rule = "AdvAbsent"
 reason = "A proof of absence the attacker makes under a revealed owner key reaches the core through cpb_core_receive."
 
@@ -443,10 +423,6 @@ rule = "OfflineNumber"
 reason = "The attacker tests guesses of a short code offline with a code number made from it; no message of a short code carries one (format 8.6)."
 
 [[keys_rule_outside]]
-rule = "CaptureNames"
-reason = "The attacker that captures a host takes the display names it opened from owner requests; the interface offers no function that exports a record to another device."
-
-[[keys_rule_outside]]
 rule = "CaptureAdmissions"
 reason = "The attacker that captures a host takes the admission requests it holds; the interface offers no function that exports a record to another device."
 
@@ -454,23 +430,23 @@ reason = "The attacker that captures a host takes the admission requests it hold
 
 [[message_kind]]
 kind = "group_state"
-elements = ["cpb_tool_approve_draft", "cpb_core_receive"]
+elements = ["cpb_core_approve_draft", "cpb_core_receive"]
 
 [[message_kind]]
 kind = "full_group_state"
-elements = ["cpb_tool_approve_draft", "cpb_tool_release_alternate_group_state", "cpb_core_receive", "CPB_RECORD_FULL_GROUP_STATE", "CPB_RECORD_TOOL_GROUP_STATE"]
+elements = ["cpb_core_approve_draft", "cpb_core_take_group_copy", "CPB_RECORD_FULL_GROUP_STATE"]
 
 [[message_kind]]
 kind = "display_names"
-elements = ["cpb_tool_draft_add_member", "cpb_tool_draft_set_group_name", "CPB_EVENT_GROUP_STATE_ACCEPTED"]
+elements = ["cpb_core_draft_add_member", "cpb_core_draft_set_group_name", "CPB_EVENT_GROUP_STATE_ACCEPTED"]
 
 [[message_kind]]
 kind = "group_closure"
-elements = ["cpb_tool_close_group", "cpb_core_receive", "CPB_RECORD_GROUP_CLOSURE", "CPB_RECORD_TOOL_GROUP_CLOSURE", "CPB_EVENT_GROUP_CLOSED"]
+elements = ["cpb_core_sign_group_closure", "cpb_core_receive", "CPB_RECORD_GROUP_CLOSURE", "CPB_EVENT_GROUP_CLOSED"]
 
 [[message_kind]]
 kind = "owner_key_update"
-elements = ["cpb_tool_update_owner_key", "cpb_core_receive", "CPB_RECORD_OWNER_KEY_UPDATE", "cpb_tool_give_owner_key_update"]
+elements = ["cpb_core_update_owner_key", "cpb_core_receive", "CPB_RECORD_OWNER_KEY_UPDATE"]
 
 [[message_kind]]
 kind = "group_state_certificate"
@@ -478,7 +454,7 @@ elements = ["cpb_core_certify_group_state", "cpb_core_receive", "CPB_RECORD_GROU
 
 [[message_kind]]
 kind = "session_announcement"
-elements = ["cpb_core_start_session", "cpb_core_receive", "cpb_tool_receive", "CPB_DESTINATION_ALL_DEVICES"]
+elements = ["cpb_core_start_session", "cpb_core_receive", "CPB_DESTINATION_ALL_DEVICES"]
 
 [[message_kind]]
 kind = "addressed_session_announcement"
@@ -494,7 +470,7 @@ elements = ["cpb_core_issue_bootstrapping_code", "cpb_core_start_bootstrapping"]
 
 [[message_kind]]
 kind = "bootstrapping_code_named_device"
-elements = ["cpb_core_issue_bootstrapping_code", "cpb_core_start_bootstrapping"]
+elements = ["cpb_core_get_device_key", "cpb_core_issue_bootstrapping_code", "cpb_core_start_bootstrapping"]
 
 [[message_kind]]
 kind = "bootstrapping_code_from_device"
@@ -513,24 +489,8 @@ kind = "bootstrap_device_announcement"
 elements = ["cpb_core_receive", "cpb_core_poll_transmit"]
 
 [[message_kind]]
-kind = "admission_request"
-elements = ["CPB_RECORD_ADMISSION_REQUEST", "CPB_TOOL_EVENT_ADMISSION_REQUEST"]
-
-[[message_kind]]
 kind = "packet"
 elements = ["cpb_core_receive", "cpb_core_poll_transmit"]
-
-[[message_kind]]
-kind = "owner_request"
-elements = ["cpb_tool_poll_transmit", "cpb_core_receive"]
-
-[[message_kind]]
-kind = "host_response"
-elements = ["cpb_core_poll_transmit", "cpb_tool_receive"]
-
-[[message_kind]]
-kind = "owner_request_authorization"
-elements = ["cpb_tool_request_admission_requests"]
 
 [[message_kind]]
 kind = "host_line"
@@ -567,6 +527,14 @@ elements = ["cpb_core_receive", "cpb_core_poll_transmit", "CPB_RECORD_GROUP_STAT
 [[message_kind]]
 kind = "short_code_device_confirmation"
 elements = ["cpb_core_receive", "cpb_core_poll_transmit"]
+
+[[message_kind]]
+kind = "group_copy"
+elements = ["cpb_core_approve_draft", "cpb_core_update_owner_key", "cpb_core_take_group_copy", "CPB_RECORD_GROUP_COPY"]
+
+[[message_kind]]
+kind = "next_owner_key_proof"
+elements = ["cpb_core_create_group", "cpb_core_update_owner_key", "cpb_core_take_group_copy", "CPB_RECORD_NEXT_OWNER_KEY_PROOF"]
 
 # --------------------------------------------------------------- packet kinds (format 16.2)
 
@@ -613,16 +581,6 @@ elements = ["cpb_core_receive", "CPB_EVENT_COPIED_KEY_EVIDENCE", "CPB_RECORD_COP
 # ------------------------------------------------- who sends what to whom (format 1.3 and 9.4)
 
 [[message_route]]
-from = "group owner's tool"
-to = "host; device named as host of an alternate group state; former host"
-elements = ["CPB_EVENT_HOST_LOST", "cpb_tool_approve_draft", "cpb_tool_release_alternate_group_state", "cpb_tool_update_owner_key", "cpb_tool_request_admission_requests", "cpb_tool_poll_transmit", "cpb_core_receive"]
-
-[[message_route]]
-from = "host; device named as host of an alternate group state"
-to = "group owner's tool"
-elements = ["cpb_core_poll_transmit", "cpb_tool_receive", "CPB_TOOL_EVENT_ADMISSION_REQUEST"]
-
-[[message_route]]
 from = "any device"
 to = "other devices"
 elements = ["cpb_core_start_session", "CPB_DESTINATION_ALL_DEVICES"]
@@ -640,7 +598,7 @@ elements = ["cpb_core_receive", "CPB_EVENT_COPIED_KEY_EVIDENCE"]
 [[message_route]]
 from = "anyone"
 to = "any group member"
-elements = ["cpb_tool_close_group", "cpb_core_receive", "CPB_DESTINATION_ALL_DEVICES"]
+elements = ["cpb_core_update_owner_key", "cpb_core_sign_group_closure", "cpb_core_receive", "CPB_DESTINATION_ALL_DEVICES"]
 
 [[message_route]]
 from = "host"
@@ -683,9 +641,9 @@ to = "the other side, outside the bus"
 elements = ["cpb_core_issue_bootstrapping_code", "cpb_core_issue_device_bootstrapping_code", "cpb_core_accept_bootstrapping_code", "cpb_core_start_bootstrapping"]
 
 [[message_route]]
-from = "group owner and host of the first group state"
-to = "each other, outside the bus, at creation"
-elements = ["cpb_core_get_device_key", "cpb_tool_create_group", "cpb_tool_get_group", "cpb_core_bind_group"]
+from = "host"
+to = "a device that the group state names as host, or a device on which the group owner continues the group, through the application, outside the bus"
+elements = ["cpb_core_poll_store", "CPB_RECORD_GROUP_COPY", "cpb_core_take_group_copy"]
 
 [[packet_route]]
 kind = "setup, data"
@@ -759,8 +717,8 @@ elements = ["cpb_core_open_transfer", "cpb_core_poll_event", "CPB_EVENT_PACKET_A
 
 [[goal]]
 section = "System Components"
-phrase = "They hold the owner key and, kept apart, the next owner key, and approve group states with a tool of their own."
-elements = ["cpb_tool_init", "cpb_tool_memory_size", "cpb_tool_approve_draft", "cpb_tool_set_external_owner_keys", "CPB_RECORD_OWNER_KEY", "CPB_RECORD_NEXT_OWNER_KEY"]
+phrase = "They manage the group on the host and approve each change with a signature."
+elements = ["cpb_core_approve_draft", "cpb_core_update_owner_key", "cpb_core_sign_group_closure", "cpb_core_poll_signature_request", "CPB_SIGNING_KEY_OWNER"]
 
 [[goal]]
 section = "2. Group Integrity"
@@ -785,7 +743,7 @@ elements = ["cpb_core_init", "cpb_core_memory_size"]
 [[goal]]
 section = "2. Group Integrity"
 phrase = "The group owner gives the group and each group member a display name for people to use"
-elements = ["cpb_tool_draft_set_group_name", "cpb_tool_draft_add_member", "CPB_EVENT_GROUP_STATE_ACCEPTED", "CPB_EVENT_PEER_DISPLAY_NAME"]
+elements = ["cpb_core_draft_set_group_name", "cpb_core_draft_add_member", "CPB_EVENT_GROUP_STATE_ACCEPTED", "CPB_EVENT_PEER_DISPLAY_NAME"]
 
 [[goal]]
 section = "3. Direct Exchange and Transfer Independence"
@@ -855,7 +813,7 @@ elements = ["CPB_EVENT_STOPPED", "CPB_RECORD_UPDATE_UNAVAILABLE"]
 [[goal]]
 section = "10. Recovery, Owner Key Update and Group Closure"
 phrase = "The group owner can move the group to a new owner key through an owner key update."
-elements = ["cpb_tool_update_owner_key"]
+elements = ["cpb_core_update_owner_key"]
 
 [[goal]]
 section = "10. Recovery, Owner Key Update and Group Closure"
@@ -865,22 +823,27 @@ elements = ["CPB_EVENT_STOPPED", "CPB_STOP_GROUP_CLOSED", "CPB_EVENT_GROUP_CLOSE
 [[goal]]
 section = "10. Recovery, Owner Key Update and Group Closure"
 phrase = "The group owner can close the group and may approve group closure in advance."
-elements = ["cpb_tool_create_group", "cpb_tool_update_owner_key", "cpb_tool_close_group"]
+elements = ["cpb_core_sign_group_closure", "CPB_DESTINATION_APPLICATION"]
 
 [[goal]]
 section = "10. Recovery, Owner Key Update and Group Closure"
-phrase = "that key signs only the owner key update into the next epoch and group closure"
-elements = ["cpb_tool_update_owner_key", "cpb_group_binding.next_owner_key_hash", "CPB_SIGNING_KEY_NEXT_OWNER", "CPB_CHECK_NEXT_OWNER_KEY"]
+phrase = "that key signs only three things"
+elements = ["cpb_core_create_group", "cpb_core_update_owner_key", "cpb_core_sign_group_closure", "CPB_SIGNING_KEY_NEXT_OWNER", "CPB_CHECK_NEXT_OWNER_KEY"]
 
 [[goal]]
 section = "10. Recovery, Owner Key Update and Group Closure"
-phrase = "Once the owner key update is made, the group owner's tool erases the owner key of the epoch that has ended in every copy the bus holds."
-elements = ["cpb_tool_update_owner_key", "cpb_tool_poll_key_erasure", "cpb_tool_confirm_key_erasure", "CPB_TOOL_EVENT_OWNER_KEY_NOT_ERASED", "CPB_STATUS_KEY_NOT_ERASED", "CPB_RECORD_OWNER_KEY"]
+phrase = "The bus holds no copies of the owner keys."
+elements = ["cpb_core_poll_signature_request", "cpb_core_supply_signature", "cpb_sign_with_owner_key"]
+
+[[goal]]
+section = "10. Recovery, Owner Key Update and Group Closure"
+phrase = "The new host receives the full group state as a copy that the group owner signed"
+elements = ["CPB_RECORD_GROUP_COPY", "cpb_core_take_group_copy"]
 
 [[goal]]
 section = "10. Recovery, Owner Key Update and Group Closure"
 phrase = "With a new group state, the group owner makes any device named as a group member in that state the host"
-elements = ["cpb_tool_draft_set_host", "cpb_tool_draft_begin", "CPB_EVENT_HOST_NEEDS_MEMORY"]
+elements = ["cpb_core_draft_set_host", "cpb_core_draft_begin", "CPB_EVENT_HOST_NEEDS_MEMORY"]
 
 [[goal]]
 section = "Outside the Bus"
@@ -909,13 +872,13 @@ elements = ["cpb_core_poll_store", "cpb_core_confirm_store", "cpb_core_load_reco
 
 [[format_rule]]
 section = "6.1"
-phrase = "and sends it to the device it names as host only when the group owner releases it"
-elements = ["cpb_tool_release_alternate_group_state", "CPB_DRAFT_ALTERNATE", "CPB_RECORD_TOOL_GROUP_STATE"]
+phrase = "The group owner releases it, the host being lost, by having that copy"
+elements = ["CPB_DRAFT_ALTERNATE", "CPB_RECORD_GROUP_COPY", "cpb_core_take_group_copy"]
 
 [[format_rule]]
 section = "15"
 phrase = "it MUST NOT make any key or random value before the new random seed is written"
-elements = ["CPB_RECORD_BOOT_COUNT_AND_SEED", "CPB_RECORD_TOOL_RANDOM_SEED", "CPB_STATUS_SEED_NOT_STORED"]
+elements = ["CPB_RECORD_BOOT_COUNT_AND_SEED", "CPB_STATUS_SEED_NOT_STORED"]
 
 [[format_rule]]
 section = "15"
@@ -970,19 +933,24 @@ phrase = "An implementation MUST support at least one of the cipher suites 0x000
 elements = ["cpb_core_config.cipher_suites", "CPB_STATUS_UNSUPPORTED_CIPHER_SUITE"]
 
 [[format_rule]]
-section = "11"
-phrase = "it reports to the group owner a store that cannot delete it"
-elements = ["cpb_tool_confirm_key_erasure", "CPB_TOOL_EVENT_OWNER_KEY_NOT_ERASED", "CPB_STATUS_KEY_NOT_ERASED"]
+section = "11.1"
+phrase = "The device MUST verify each signature it asked for"
+elements = ["cpb_core_supply_signature", "CPB_STATUS_INVALID_ARGUMENT", "CPB_CHECK_SIGNATURE"]
 
 [[format_rule]]
-section = "11"
-phrase = "It then stops being the host at once"
+section = "11.6"
+phrase = "It stops being the host at once"
 elements = ["CPB_EVENT_HOST_LOST", "CPB_ROLE_HOST"]
 
 [[format_rule]]
 section = "11.3"
-phrase = "the epoch it held when it opened the request"
-elements = ["CPB_CHECK_OWNER_REQUEST", "cpb_core_receive"]
+phrase = "waits until the application confirms that the copy is saved"
+elements = ["CPB_RECORD_APPROVED_CHANGE", "CPB_RECORD_GROUP_COPY", "cpb_core_confirm_store"]
+
+[[format_rule]]
+section = "8.5"
+phrase = "The host holds it in nonvolatile memory until the group owner decides"
+elements = ["CPB_RECORD_ADMISSION_REQUEST", "cpb_core_get_admission_request", "cpb_core_draft_add_member", "cpb_core_drop_admission_request"]
 
 [[format_rule]]
 section = "9.7"
@@ -1007,19 +975,19 @@ section = "2.3. Versions and Structure Sizes"
 elements = ["cpb_api_version"]
 
 [[interface_rule]]
-rule = "The application allocates all memory; the core and the tool give the size they need."
+rule = "The application allocates all memory; the core gives the size it needs."
 section = "2.2. Memory"
-elements = ["cpb_core_memory_size", "cpb_core_init", "cpb_tool_memory_size", "cpb_tool_init"]
+elements = ["cpb_core_memory_size", "cpb_core_init"]
 
 [[interface_rule]]
-rule = "The core and the tool keep a random seed as a record, write a new one at each startup before they make any key or random value, and make their first one only from enough bytes of a random source."
+rule = "The core keeps a random seed as a record, writes a new one at each startup before it makes any key or random value, and makes its first one only from enough bytes of a random source."
 section = "2.5. Randomness"
-elements = ["cpb_core_add_entropy", "cpb_tool_add_entropy", "CPB_STATUS_NEEDS_ENTROPY", "CPB_STATUS_SEED_NOT_STORED", "CPB_RECORD_BOOT_COUNT_AND_SEED", "CPB_RECORD_TOOL_RANDOM_SEED", "cpb_core_confirm_store", "cpb_tool_confirm_store"]
+elements = ["cpb_core_add_entropy", "CPB_STATUS_NEEDS_ENTROPY", "CPB_STATUS_SEED_NOT_STORED", "CPB_RECORD_BOOT_COUNT_AND_SEED", "cpb_core_confirm_store"]
 
 [[interface_rule]]
 rule = "Every error has a log record with its cause, and its description shows the cause in debug mode."
 section = "9. Errors and Diagnostics"
-elements = ["cpb_status_text", "cpb_status_class", "cpb_describe_log_record", "cpb_core_set_diagnostics_mode", "cpb_tool_set_diagnostics_mode", "cpb_core_poll_log", "cpb_tool_poll_log", "cpb_core_last_error", "cpb_tool_last_error"]
+elements = ["cpb_status_text", "cpb_status_class", "cpb_describe_log_record", "cpb_core_set_diagnostics_mode", "cpb_core_poll_log", "cpb_core_last_error"]
 
 [[interface_rule]]
 rule = "The application reads one snapshot of what the core holds, with a version number that every event names."
@@ -1029,7 +997,7 @@ elements = ["cpb_core_get_state", "cpb_core_get_peer", "cpb_core_get_peer_addres
 [[interface_rule]]
 rule = "A key held outside the library signs on request; the application answers the request later or cancels it, and the core goes on meanwhile."
 section = "5.4. Signature Requests"
-elements = ["cpb_core_poll_signature_request", "cpb_core_supply_signature", "cpb_core_cancel_signature_request", "cpb_tool_set_external_owner_keys", "cpb_tool_set_external_next_owner_key", "cpb_signature_request.signing_key", "cpb_tool_poll_signature_request", "cpb_tool_supply_signature", "cpb_tool_cancel_signature_request", "CPB_STATUS_SIGNATURE_CANCELLED"]
+elements = ["cpb_core_poll_signature_request", "cpb_core_supply_signature", "cpb_core_cancel_signature_request", "cpb_signature_request.signing_key", "CPB_STATUS_SIGNATURE_CANCELLED"]
 
 [[interface_rule]]
 rule = "The sender cancels a transfer it opened: nothing is sent, the receiver keeps the transfer until it forgets it or the transfer ends, and the place of the transfer is free again."
@@ -1047,9 +1015,9 @@ section = "7.3. Short Bootstrapping Code"
 elements = ["cpb_core_close_short_code_window", "CPB_EVENT_SHORT_CODE_WINDOW_CLOSED", "CPB_SHORT_CODE_CLOSED_EARLY", "CPB_RECORD_SHORT_CODE_FAILURES"]
 
 [[interface_rule]]
-rule = "The application wipes a core or a tool before it frees its memory; the records in nonvolatile memory are its own to delete."
+rule = "The application wipes a core before it frees its memory; the records in nonvolatile memory are its own to delete."
 section = "3.4. End of a Core"
-elements = ["cpb_core_wipe", "cpb_tool_wipe", "CPB_STATUS_WRONG_STATE"]
+elements = ["cpb_core_wipe", "CPB_STATUS_WRONG_STATE"]
 
 [[interface_rule]]
 rule = "The core takes data packets of a transfer only as fast as its queue empties, and says when it can take more."
@@ -1059,14 +1027,19 @@ elements = ["cpb_core_send_data", "CPB_STATUS_BLOCKED", "CPB_EVENT_TRANSFER_WRIT
 [[interface_rule]]
 rule = "A new cipher suite changes no structure: no length of a suite is written in an application, keys and signatures pass as buffers with a length, and a hash fits a ceiling of the interface."
 section = "2.3. Versions and Structure Sizes"
-elements = ["cpb_get_suite_lengths", "CPB_MAX_HASH_LENGTH", "cpb_group_binding.owner_key", "CPB_STATUS_BUFFER_TOO_SMALL"]
+elements = ["cpb_get_suite_lengths", "CPB_MAX_HASH_LENGTH", "cpb_signature_request.public_key", "CPB_STATUS_BUFFER_TOO_SMALL"]
 
 [[interface_rule]]
-rule = "A build may leave out the host, the tool or keys held in the library; the application asks which parts it has."
+rule = "A build may leave out the host or keys held in the library; the application asks which parts it has."
 section = "2.7. Builds and Platforms"
 elements = ["cpb_build_features", "CPB_STATUS_NOT_BUILT"]
 
 [[interface_rule]]
-rule = "The tool keeps its records as the core does and confirms them before it sends."
-section = "8. The Group Owner's Tool"
-elements = ["cpb_tool_load_record", "cpb_tool_poll_store", "cpb_tool_confirm_store", "cpb_tool_poll_event"]
+rule = "The core asks for every signature of the group owner and holds no private owner key; a group owner who keeps the keys as bytes makes and uses them without a core."
+section = "8.1. Owner Keys and Owner Signatures"
+elements = ["cpb_core_poll_signature_request", "cpb_make_owner_key_pair", "cpb_sign_with_owner_key"]
+
+[[interface_rule]]
+rule = "The group copy alone leaves the device: the application saves it and gives it to a new host, and the core does not load it."
+section = "5.2. Records and Their Confirmation"
+elements = ["CPB_RECORD_GROUP_COPY", "cpb_core_take_group_copy", "cpb_core_load_record"]

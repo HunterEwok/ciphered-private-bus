@@ -111,13 +111,24 @@ status = "text"
 
 [[sentence]]
 section = "System Components"
-phrase = "They hold the owner key and, kept apart, the next owner key, and"
+phrase = "They manage the group on the host and approve each change with a"
 status = "proven"
 properties = ["only_owner", "state_authentic", "update_by_next_key"]
+note = "that the group owner does it on the host is not in the models: they take each approval as a step of the group owner"
 
 [[sentence]]
 section = "System Components"
-phrase = "They do not take part in data exchange."
+phrase = "They keep the owner key and, apart from it, the next owner key"
+status = "text"
+
+[[sentence]]
+section = "System Components"
+phrase = "The bus does not store these keys."
+status = "text"
+
+[[sentence]]
+section = "System Components"
+phrase = "The group owner does not take part in data exchange."
 status = "text"
 
 [[sentence]]
@@ -135,11 +146,11 @@ event = true
 
 [[sentence]]
 section = "System Components"
-phrase = "It performs bootstrapping with new devices for the group and passes"
+phrase = "It keeps the full group state, performs bootstrapping with new devices"
 status = "proven"
-properties = ["bootstrapped_by_host", "bootstrapping_host", "admission_authentic", "admission_signed", "suspension_certified", "window_holds_own_epoch", "removed_by_owner"]
-note = "the group state that shows a device its removal is delivered by anyone, the host among them"
-runs = ["executable_bootstrapping", "executable_tool_exchange", "executable_unavailable", "executable_removal_from_anyone", "the host suspends a member; the member learns it from the group state certificate it takes"]
+properties = ["bootstrapped_by_host", "bootstrapping_host", "suspension_certified", "window_holds_own_epoch", "removed_by_owner"]
+note = "the group state that shows a device its removal is delivered by anyone, the host among them; how the host shows a new device to the group owner is in docs/spec/api.md"
+runs = ["executable_bootstrapping", "executable_unavailable", "executable_removal_from_anyone", "the host suspends a member; the member learns it from the group state certificate it takes"]
 event = true
 
 [[sentence]]
@@ -207,7 +218,7 @@ status = "text"
 section = "System Components"
 phrase = "It carries a bootstrapping code from one side of the bootstrapping to"
 status = "outside"
-note = "the carrier is outside the bus; the keys model takes its result as trusted (Found, the device key the tool holds)"
+note = "the carrier is outside the bus; the keys model takes its result as trusted (Found)"
 
 [[sentence]]
 section = "System Components"
@@ -311,6 +322,7 @@ section = "Axioms"
 phrase = "Only group members exchange packets."
 status = "proven"
 properties = ["members_only", "state_packet_to_member", "state_taken_by_member", "accept_setup", "accept_d", "send_setup", "send_d"]
+note = "the keys model proves where a packet comes from: the receiver learned the sender's line in a group state of the group (members_only), not that the line is in the group state it holds now; whether a device takes a packet as a member of its current group state is the bus model's (accept_setup, accept_d)"
 
 [[sentence]]
 section = "Axioms"
@@ -443,6 +455,7 @@ section = "2. Group Integrity"
 phrase = "A group member is removed if a new group state that the group owner approved"
 status = "proven"
 properties = ["removed_by_owner", "removal_authentic"]
+note = "the keys model proves that a removal comes from the group owner (removal_authentic) for any device bound to the group; that the device was a member before and that the group state is a later one is the bus model's (removed_by_owner)"
 runs = ["executable_removal_from_anyone", "the group owner approves a new group state without a member; the member takes it with no step of the host"]
 event = true
 
@@ -715,7 +728,7 @@ section = "8. Limiting Damage"
 phrase = "It then announces a session with that boot count, and the group has the evidence."
 status = "proven"
 properties = ["raise_only_captured", "own_higher_only_captured"]
-note = "the run shows the announcement under the raised count; the bus model does not raise the count (bus header)"
+note = "the device sends the announcement of its session under the raised count in the step that raises it (`Raise`), and the run requires that announcement in the evidence the host takes; the bus model does not raise the count (bus header)"
 runs = ["executable_raise"]
 event = true
 
@@ -805,7 +818,19 @@ event = true
 
 [[sentence]]
 section = "10. Recovery, Owner Key Update and Group Closure"
-phrase = "The group owner may approve such a group state in advance."
+phrase = "The new host receives the full group state as a copy that the"
+status = "outside"
+note = "how the copy reaches the new host is not in the models; its checks are in docs/spec/format.md, Section 11.5"
+
+[[sentence]]
+section = "10. Recovery, Owner Key Update and Group Closure"
+phrase = "After the loss of the former host, the group owner, on the new device,"
+status = "outside"
+note = "the steps on the new device are in docs/spec/format.md, Section 11.7"
+
+[[sentence]]
+section = "10. Recovery, Owner Key Update and Group Closure"
+phrase = "The group owner may also approve a group state with a different host"
 status = "text"
 note = "the group owner signs any group state asked of it in the keys model"
 
@@ -821,13 +846,25 @@ event = true
 section = "10. Recovery, Owner Key Update and Group Closure"
 phrase = "Each epoch names, by its hash, the owner key of the next epoch, which"
 status = "proven"
-properties = ["update_by_next_key", "closure_by_next_key", "move_by_owner", "closure_authentic", "state_authentic"]
+properties = ["update_by_next_key", "closure_by_next_key", "move_by_owner", "closure_authentic"]
+note = "the confirmation of the next owner key is not in the models; its form is in docs/spec/format.md, Section 6.9"
 
 [[sentence]]
 section = "10. Recovery, Owner Key Update and Group Closure"
-phrase = "Once the owner key update is made, the group owner's tool erases the"
+phrase = "The owner key of an epoch approves only the group states of that epoch."
+status = "proven"
+properties = ["state_authentic"]
+
+[[sentence]]
+section = "10. Recovery, Owner Key Update and Group Closure"
+phrase = "The bus holds no copies of the owner keys."
+status = "text"
+
+[[sentence]]
+section = "10. Recovery, Owner Key Update and Group Closure"
+phrase = "Once the owner key update is made, the group owner destroys the"
 status = "outside"
-note = "the erasure is not modelled: a past owner key may be stolen at any time (keys exception_move_past_key)"
+note = "the destruction is not modelled: a past owner key may be stolen at any time (keys exception_move_past_key)"
 
 [[sentence]]
 section = "10. Recovery, Owner Key Update and Group Closure"
@@ -1044,7 +1081,7 @@ properties = ["no_way_back", "moved_acts_nothing"]
 section = "Attacker and Assumptions"
 phrase = "The group owner does not approve two group states with the same number"
 status = "text"
-note = "an assumption on the group owner: the keys model takes it as restrictions (`Once` of a group state number and of an owner key update record), the bus model as its assumption 1; the tool signs with each next owner key at most one owner key update (docs/spec/format.md, Section 11)"
+note = "an assumption on the group owner: the keys model takes it as restrictions (`Once` of a group state number, and one owner key update record for each group it leaves: a record is unique for its group, owner key, epoch and next owner key hash together, not for the next owner key alone, which is a weaker assumption), the bus model as its assumption 1; the host asks for at most one owner key update with each next owner key (docs/spec/format.md, Section 11.4)"
 
 [[sentence]]
 section = "Attacker and Assumptions"
@@ -1093,7 +1130,7 @@ status = "text"
 
 [[sentence]]
 section = "Attacker and Assumptions"
-phrase = "When the group is created, the cipher suite, the owner key and the"
+phrase = "The device on which the group owner approves a change is not"
 status = "text"
 
 [[sentence]]
@@ -1105,6 +1142,22 @@ note = "outside the models, which take every key and random value as new; the ru
 [[sentence]]
 section = "Attacker and Assumptions"
 phrase = "**Residual risk.** A compromised host can suspend group members until"
+status = "text"
+
+[[sentence]]
+section = "Attacker and Assumptions"
+phrase = "If the host is compromised at the moment the group owner approves"
+status = "text"
+
+[[sentence]]
+section = "Attacker and Assumptions"
+phrase = "Without the group owner's signature, a compromised host does not"
+status = "proven"
+properties = ["state_authentic", "only_owner"]
+
+[[sentence]]
+section = "Attacker and Assumptions"
+phrase = "A copy of the full group state may lag behind the last change"
 status = "text"
 
 [[sentence]]
@@ -1154,7 +1207,7 @@ status = "text"
 
 [[sentence]]
 section = "Group Life Cycle"
-phrase = "The group owner creates the owner key and the next owner key and"
+phrase = "On the device that will be the first host, the group owner creates"
 status = "text"
 
 [[sentence]]
@@ -1190,15 +1243,13 @@ status = "text"
 
 [[sentence]]
 section = "Group Life Cycle"
-phrase = "The host passes the new device to the group owner's tool only in"
-status = "proven"
-properties = ["request_secret", "response_to_tool", "response_secret", "admission_authentic", "admission_signed"]
-runs = ["executable_tool_exchange"]
-event = true
+phrase = "The host shows the new device to the group owner."
+status = "outside"
+note = "how the host shows it is in docs/spec/api.md"
 
 [[sentence]]
 section = "Group Life Cycle"
-phrase = "The group owner approves a new group state naming the device as a"
+phrase = "The group owner, on the host, approves a new group state naming the"
 status = "text"
 
 [[sentence]]
@@ -1299,7 +1350,7 @@ event = true
 section = "Group Life Cycle"
 phrase = "At each update the group owner at once creates the next owner key"
 status = "outside"
-note = "a step of the group owner's tool; in the keys model every update names the hash of the key after it"
+note = "a step of the group owner; in the keys model every update names the hash of the key after it"
 
 [[sentence]]
 section = "Group Life Cycle"

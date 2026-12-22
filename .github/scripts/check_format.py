@@ -919,6 +919,14 @@ def largest_host_line(m: Model, suite: str) -> int:
     return m.size("HostLine", suite, host_line_fill(m, suite, largest))
 
 
+def group_copy_fill(m: Model, suite: str, v: dict[str, int]) -> dict[str, int]:
+    """A GroupCopy with u owner key updates and a full group state of f bytes (Section 11.5)."""
+    return {
+        "GroupCopy.owner_key_updates": v["u"] * m.size("OwnerKeyUpdate", suite, {}),
+        "FullGroupState.lines": v["f"] - m.size("FullGroupState", suite, {}),
+    }
+
+
 PATH_LENGTHS = (0, 1, 2, 15, 16)
 # Sample sizes of a group for the size table; the largest is max_members of Section 2.4, which
 # check_named_numbers compares with the document.
@@ -933,7 +941,7 @@ QUIC_MINIMUM_DATAGRAM = 1200
 UDP_PAYLOAD_ROOM = IPV6_MINIMUM_MTU - IPV6_HEADER_LENGTH - UDP_HEADER_LENGTH
 # The largest length a 3-byte field can hold (Section 3.1).
 THREE_BYTE_MAXIMUM = 2**24 - 1
-# A sample of a large sealed content in the size table.
+# A sample size of a full group state in the size table.
 ONE_MEBIBYTE = 1_048_576  # 2^20
 
 
@@ -997,36 +1005,11 @@ SIZE_ROWS: dict[str, Row] = {
     "ShortCodeDeviceAnnouncement": Row("ShortCodeDeviceAnnouncement"),
     "ShortCodeConfirmation": Row("ShortCodeConfirmation"),
     "ShortCodeDeviceConfirmation": Row("ShortCodeDeviceConfirmation"),
-    "AdmissionRequest": Row(
-        "AdmissionRequest",
-        [{"n": n} for n in (1, 2, LARGEST_DISPLAY_NAME)],
-        lambda m, s, v: {"AdmissionRequest.proposed_display_name": v["n"]},
-    ),
-    "OwnerRequest": Row(
-        "OwnerRequest",
-        [{"m": x} for x in (0, 7, 1000, ONE_MEBIBYTE)],
-        sealed(
-            "OwnerRequestContent", lambda m, s, v: {"OwnerRequestContent.messages": v["m"]}, "OwnerRequest.ciphertext"
-        ),
-    ),
-    "OwnerRequestAuthorization": Row("OwnerRequestAuthorization"),
-    "OwnerRequest that asks only for admission requests": Row(
-        "OwnerRequest",
-        [{}],
-        sealed(
-            "OwnerRequestContent",
-            lambda m, s, v: {"OwnerRequestContent.messages": m.size("OwnerRequestAuthorization", s, {})},
-            "OwnerRequest.ciphertext",
-        ),
-    ),
-    "HostResponse": Row(
-        "HostResponse",
-        [{"a": x} for x in (0, 270, 3856, 10**6)],
-        sealed(
-            "HostResponseContent",
-            lambda m, s, v: {"HostResponseContent.admission_requests": v["a"]},
-            "HostResponse.ciphertext",
-        ),
+    "NextOwnerKeyProof": Row("NextOwnerKeyProof"),
+    "GroupCopy": Row(
+        "GroupCopy",
+        [{"u": u, "f": f} for u in (0, 1, 255) for f in (ONE_MEBIBYTE, 2 * ONE_MEBIBYTE)],
+        group_copy_fill,
     ),
     "Setup packet": Row("Packet", [{}], sealed("SetupPacketContent")),
     "Data packet": Row(
@@ -1051,8 +1034,7 @@ def formula_to_python(cell: str) -> str:
     text = re.sub(r"(?<=\d) (?=\d{3}\b)", "", text)
     text = text.replace("·", "*").replace("×", "*")
     text = re.sub(r"(\d+) per owner key update", r"\1*u", text)
-    text = text.replace("the messages it carries", "m")
-    text = text.replace("the admission requests it carries", "a")
+    text = text.replace("the full group state", "f")
     text = re.sub(r"\blog2 ([A-Za-z0-9]+)", r"log2(\1)", text)
     text = re.sub(r"(?<![A-Za-z0-9])(\d+)(?=[A-Za-z(])", r"\1*", text)
     if not re.fullmatch(r"[0-9a-zA-Z_+*/(), .-]+", text):

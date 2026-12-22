@@ -34,7 +34,6 @@
       "Nk": 32,
       "Nn": 12,
       "Nt": 16,
-      "Nr": 32,
       "Ncs": 32,
       "Npe": 65,
       "Npc": 32,
@@ -52,7 +51,6 @@
       "Nk": 32,
       "Nn": 12,
       "Nt": 16,
-      "Nr": 32,
       "Ncs": 32,
       "Npe": 65,
       "Npc": 32,
@@ -70,7 +68,6 @@
       "Nk": 32,
       "Nn": 12,
       "Nt": 16,
-      "Nr": 32,
       "Ncs": 32,
       "Npe": 65,
       "Npc": 32,
@@ -88,7 +85,6 @@
       "Nk": 32,
       "Nn": 12,
       "Nt": 16,
-      "Nr": 32,
       "Ncs": 32,
       "Npe": 97,
       "Npc": 64,
@@ -106,7 +102,6 @@
       "Nk": 32,
       "Nn": 16,
       "Nt": 16,
-      "Nr": 32,
       "Ncs": 16,
       "Npe": 64,
       "Npc": 32,
@@ -124,8 +119,7 @@
       "Nh": 32,
       "Nk": 16,
       "Nn": 12,
-      "Nt": 16,
-      "Nr": 16
+      "Nt": 16
     }
   },
   "types": [
@@ -196,24 +190,8 @@
           "value": 16
         },
         {
-          "name": "admission_request",
-          "value": 17
-        },
-        {
           "name": "packet",
           "value": 18
-        },
-        {
-          "name": "owner_request",
-          "value": 19
-        },
-        {
-          "name": "host_response",
-          "value": 20
-        },
-        {
-          "name": "owner_request_authorization",
-          "value": 22
         },
         {
           "name": "host_line",
@@ -250,6 +228,14 @@
         {
           "name": "short_code_device_confirmation",
           "value": 31
+        },
+        {
+          "name": "group_copy",
+          "value": 32
+        },
+        {
+          "name": "next_owner_key_proof",
+          "value": 33
         }
       ],
       "size": {
@@ -1722,6 +1708,69 @@
       }
     },
     {
+      "name": "NextOwnerKeyProof",
+      "kind": "struct",
+      "section": "6.9",
+      "fields": [
+        {
+          "name": "header",
+          "type": "MessageHeader",
+          "kind": "struct"
+        },
+        {
+          "name": "cipher_suite",
+          "type": "CipherSuite",
+          "kind": "enum",
+          "width": 2
+        },
+        {
+          "name": "group",
+          "type": "Group",
+          "kind": "struct"
+        },
+        {
+          "name": "owner_signature",
+          "type": "opaque",
+          "kind": "bytes",
+          "length": "Nso",
+          "length_in_suite": {
+            "0x0001": 64,
+            "0x0002": 16224,
+            "0x0003": 4627,
+            "0x0004": 4627,
+            "0x0005": 128,
+            "0x0006": 64
+          }
+        }
+      ],
+      "size": {
+        "0x0001": {
+          "min": 172,
+          "max": 172
+        },
+        "0x0002": {
+          "min": 16315,
+          "max": 16315
+        },
+        "0x0003": {
+          "min": 7262,
+          "max": 7262
+        },
+        "0x0004": {
+          "min": 7278,
+          "max": 7278
+        },
+        "0x0005": {
+          "min": 299,
+          "max": 299
+        },
+        "0x0006": {
+          "min": 172,
+          "max": 172
+        }
+      }
+    },
+    {
       "name": "SessionAnnouncement",
       "kind": "struct",
       "section": "7.1",
@@ -2937,109 +2986,6 @@
         "0x0006": {
           "min": 333,
           "max": 333
-        }
-      }
-    },
-    {
-      "name": "AdmissionRequest",
-      "kind": "struct",
-      "section": "8.5",
-      "fields": [
-        {
-          "name": "header",
-          "type": "MessageHeader",
-          "kind": "struct"
-        },
-        {
-          "name": "cipher_suite",
-          "type": "CipherSuite",
-          "kind": "enum",
-          "width": 2
-        },
-        {
-          "name": "group",
-          "type": "Group",
-          "kind": "struct"
-        },
-        {
-          "name": "host",
-          "type": "KeyRef",
-          "alias": true,
-          "kind": "alias"
-        },
-        {
-          "name": "code_number",
-          "type": "opaque",
-          "kind": "bytes",
-          "length": "Nh",
-          "length_in_suite": {
-            "0x0001": 32,
-            "0x0002": 32,
-            "0x0003": 32,
-            "0x0004": 48,
-            "0x0005": 32,
-            "0x0006": 32
-          }
-        },
-        {
-          "name": "new_device_key",
-          "type": "opaque",
-          "kind": "bytes",
-          "length": "Nkd",
-          "length_in_suite": {
-            "0x0001": 65,
-            "0x0002": 1312,
-            "0x0003": 1952,
-            "0x0004": 2592,
-            "0x0005": 64,
-            "0x0006": 65
-          }
-        },
-        {
-          "name": "proposed_display_name",
-          "type": "DisplayName",
-          "alias": true,
-          "kind": "alias"
-        },
-        {
-          "name": "host_signature",
-          "type": "opaque",
-          "kind": "bytes",
-          "length": "Nsd",
-          "length_in_suite": {
-            "0x0001": 64,
-            "0x0002": 2420,
-            "0x0003": 3309,
-            "0x0004": 4627,
-            "0x0005": 64,
-            "0x0006": 64
-          }
-        }
-      ],
-      "size": {
-        "0x0001": {
-          "min": 303,
-          "max": 557
-        },
-        "0x0002": {
-          "min": 3889,
-          "max": 4143
-        },
-        "0x0003": {
-          "min": 7962,
-          "max": 8216
-        },
-        "0x0004": {
-          "min": 9968,
-          "max": 10222
-        },
-        "0x0005": {
-          "min": 365,
-          "max": 619
-        },
-        "0x0006": {
-          "min": 303,
-          "max": 557
         }
       }
     },
@@ -4653,86 +4599,14 @@
       }
     },
     {
-      "name": "OwnerRequest",
+      "name": "GroupCopy",
       "kind": "struct",
-      "section": "11.3",
+      "section": "11.5",
       "fields": [
         {
           "name": "header",
           "type": "MessageHeader",
           "kind": "struct"
-        },
-        {
-          "name": "recipient",
-          "type": "KeyRef",
-          "alias": true,
-          "kind": "alias"
-        },
-        {
-          "name": "recipient_session",
-          "type": "SessionRef",
-          "alias": true,
-          "kind": "alias"
-        },
-        {
-          "name": "enc",
-          "type": "opaque",
-          "kind": "bytes",
-          "length": "Nenc",
-          "length_in_suite": {
-            "0x0001": 65,
-            "0x0002": 1120,
-            "0x0003": 1120,
-            "0x0004": 1568,
-            "0x0005": 64,
-            "0x0006": 65
-          }
-        },
-        {
-          "name": "ciphertext",
-          "type": "opaque",
-          "kind": "rest"
-        }
-      ],
-      "size": {
-        "0x0001": {
-          "min": 136,
-          "max": null
-        },
-        "0x0002": {
-          "min": 1191,
-          "max": null
-        },
-        "0x0003": {
-          "min": 1191,
-          "max": null
-        },
-        "0x0004": {
-          "min": 1671,
-          "max": null
-        },
-        "0x0005": {
-          "min": 135,
-          "max": null
-        },
-        "0x0006": {
-          "min": 136,
-          "max": null
-        }
-      }
-    },
-    {
-      "name": "OwnerRequestInfo",
-      "kind": "struct",
-      "section": "11.3",
-      "fields": [
-        {
-          "name": "label",
-          "type": "opaque",
-          "kind": "list",
-          "floor": 1,
-          "ceiling": 255,
-          "length_width": 1
         },
         {
           "name": "cipher_suite",
@@ -4741,248 +4615,8 @@
           "width": 2
         },
         {
-          "name": "group",
-          "type": "Group",
-          "kind": "struct"
-        },
-        {
-          "name": "recipient",
-          "type": "KeyRef",
-          "alias": true,
-          "kind": "alias"
-        },
-        {
-          "name": "recipient_session",
-          "type": "SessionRef",
-          "alias": true,
-          "kind": "alias"
-        }
-      ],
-      "size": {
-        "0x0001": {
-          "min": 167,
-          "max": 421
-        },
-        "0x0002": {
-          "min": 150,
-          "max": 404
-        },
-        "0x0003": {
-          "min": 2694,
-          "max": 2948
-        },
-        "0x0004": {
-          "min": 2742,
-          "max": 2996
-        },
-        "0x0005": {
-          "min": 230,
-          "max": 484
-        },
-        "0x0006": {
-          "min": 167,
-          "max": 421
-        }
-      }
-    },
-    {
-      "name": "OwnerRequestContent",
-      "kind": "struct",
-      "section": "11.3",
-      "fields": [
-        {
-          "name": "messages",
-          "type": "opaque",
-          "kind": "list",
-          "floor": 0,
-          "ceiling": 4294967295,
-          "length_width": 4
-        }
-      ],
-      "size": {
-        "0x0001": {
-          "min": 4,
-          "max": 4294967299
-        },
-        "0x0002": {
-          "min": 4,
-          "max": 4294967299
-        },
-        "0x0003": {
-          "min": 4,
-          "max": 4294967299
-        },
-        "0x0004": {
-          "min": 4,
-          "max": 4294967299
-        },
-        "0x0005": {
-          "min": 4,
-          "max": 4294967299
-        },
-        "0x0006": {
-          "min": 4,
-          "max": 4294967299
-        }
-      }
-    },
-    {
-      "name": "OwnerRequestAuthorization",
-      "kind": "struct",
-      "section": "11.3",
-      "fields": [
-        {
-          "name": "header",
-          "type": "MessageHeader",
-          "kind": "struct"
-        },
-        {
-          "name": "recipient",
-          "type": "KeyRef",
-          "alias": true,
-          "kind": "alias"
-        },
-        {
-          "name": "recipient_session",
-          "type": "SessionRef",
-          "alias": true,
-          "kind": "alias"
-        },
-        {
-          "name": "request_ref",
-          "type": "opaque",
-          "kind": "bytes",
-          "length": "Nh",
-          "length_in_suite": {
-            "0x0001": 32,
-            "0x0002": 32,
-            "0x0003": 32,
-            "0x0004": 48,
-            "0x0005": 32,
-            "0x0006": 32
-          }
-        },
-        {
-          "name": "owner_signature",
-          "type": "opaque",
-          "kind": "bytes",
-          "length": "Nso",
-          "length_in_suite": {
-            "0x0001": 64,
-            "0x0002": 16224,
-            "0x0003": 4627,
-            "0x0004": 4627,
-            "0x0005": 128,
-            "0x0006": 64
-          }
-        }
-      ],
-      "size": {
-        "0x0001": {
-          "min": 167,
-          "max": 167
-        },
-        "0x0002": {
-          "min": 16327,
-          "max": 16327
-        },
-        "0x0003": {
-          "min": 4730,
-          "max": 4730
-        },
-        "0x0004": {
-          "min": 4778,
-          "max": 4778
-        },
-        "0x0005": {
-          "min": 231,
-          "max": 231
-        },
-        "0x0006": {
-          "min": 167,
-          "max": 167
-        }
-      }
-    },
-    {
-      "name": "HostResponse",
-      "kind": "struct",
-      "section": "11.4",
-      "fields": [
-        {
-          "name": "header",
-          "type": "MessageHeader",
-          "kind": "struct"
-        },
-        {
-          "name": "request_ref",
-          "type": "opaque",
-          "kind": "bytes",
-          "length": "Nh",
-          "length_in_suite": {
-            "0x0001": 32,
-            "0x0002": 32,
-            "0x0003": 32,
-            "0x0004": 48,
-            "0x0005": 32,
-            "0x0006": 32
-          }
-        },
-        {
-          "name": "response_nonce",
-          "type": "opaque",
-          "kind": "bytes",
-          "length": "Nr",
-          "length_in_suite": {
-            "0x0001": 32,
-            "0x0002": 32,
-            "0x0003": 32,
-            "0x0004": 32,
-            "0x0005": 32,
-            "0x0006": 16
-          }
-        },
-        {
-          "name": "ciphertext",
-          "type": "opaque",
-          "kind": "rest"
-        }
-      ],
-      "size": {
-        "0x0001": {
-          "min": 71,
-          "max": null
-        },
-        "0x0002": {
-          "min": 71,
-          "max": null
-        },
-        "0x0003": {
-          "min": 71,
-          "max": null
-        },
-        "0x0004": {
-          "min": 87,
-          "max": null
-        },
-        "0x0005": {
-          "min": 71,
-          "max": null
-        },
-        "0x0006": {
-          "min": 55,
-          "max": null
-        }
-      }
-    },
-    {
-      "name": "HostResponseContent",
-      "kind": "struct",
-      "section": "11.4",
-      "fields": [
-        {
-          "name": "admission_requests",
-          "type": "AdmissionRequest",
+          "name": "owner_key_updates",
+          "type": "OwnerKeyUpdate",
           "kind": "list",
           "floor": 0,
           "ceiling": 4294967295,
@@ -4990,32 +4624,42 @@
           "maximum": {
             "elements": 65535
           }
+        },
+        {
+          "name": "full_group_state",
+          "type": "FullGroupState",
+          "kind": "struct"
+        },
+        {
+          "name": "next_owner_key_proof",
+          "type": "NextOwnerKeyProof",
+          "kind": "struct"
         }
       ],
       "size": {
         "0x0001": {
-          "min": 4,
-          "max": 36502999
+          "min": 521,
+          "max": 580247665
         },
         "0x0002": {
-          "min": 4,
-          "max": 271511509
+          "min": 32807,
+          "max": 1718819506
         },
         "0x0003": {
-          "min": 4,
-          "max": 538435564
+          "min": 14701,
+          "max": 1334176485
         },
         "0x0004": {
-          "min": 4,
-          "max": 669898774
+          "min": 14781,
+          "max": 1379264645
         },
         "0x0005": {
-          "min": 4,
-          "max": 40566169
+          "min": 775,
+          "max": 592634034
         },
         "0x0006": {
-          "min": 4,
-          "max": 36502999
+          "min": 521,
+          "max": 580247665
         }
       }
     }

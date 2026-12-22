@@ -173,14 +173,15 @@ extern "C" {
 #define CPB_MAX_TRANSPORT_ADDRESS_LENGTH 64u
 
 /**
- * Bytes from a random source the core or the tool needs to make its first random seed, when it
- * holds none: 3s/2 for the security strength s of 256 bits of HMAC_DRBG with SHA-256 (NIST SP
- * 800-90C, 2.6 item 11 and 4.3.1 item 7; NIST SP 800-90A Rev. 1, 8.6.7).
+ * Bytes from a random source the core needs to make its first random seed, when it holds none, and
+ * cpb_make_owner_key_pair to make a key pair: 3s/2 for the security strength s of 256 bits of
+ * HMAC_DRBG with SHA-256 (NIST SP 800-90C, 2.6 item 11 and 4.3.1 item 7; NIST SP 800-90A Rev. 1,
+ * 8.6.7).
  */
 #define CPB_MIN_ENTROPY_LENGTH 48u
 
 /**
- * Alignment in bytes of the memory the application gives to a core or a tool.
+ * Alignment in bytes of the memory the application gives to a core.
  */
 #define CPB_MEMORY_ALIGNMENT 16u
 
@@ -252,7 +253,8 @@ typedef enum cpb_status {
     CPB_STATUS_NEEDS_ENTROPY = 8,
     /**
      * The call does not fit the state of the object, for example a record loaded after the session
-     * started, or any call after cpb_core_wipe or cpb_tool_wipe.
+     * started, or a draft while something the group owner approved is not yet taken, or any call
+     * after cpb_core_wipe.
      */
     CPB_STATUS_WRONG_STATE = 9,
     /**
@@ -356,20 +358,14 @@ typedef enum cpb_status {
      */
     CPB_STATUS_SHORT_CODE_WINDOW_CLOSED = 31,
     /**
-     * The external key store could not delete the owner key of an epoch that has ended. The group
-     * owner has to delete it there or keep that store safe: a stolen owner key of an ended epoch
-     * gives the attacker the group members still in that epoch (format 11).
-     */
-    CPB_STATUS_KEY_NOT_ERASED = 32,
-    /**
      * Host after the group closure: the core only brings group members that fell behind to the
      * epoch of the group closure; it sends no transfer, bootstraps no device and issues no group
      * state certificate (goal 10, format 6.6).
      */
     CPB_STATUS_GROUP_CLOSED = 33,
     /**
-     * The core or the tool has queued the new random seed of this startup as a record and makes no
-     * key or random value until the application confirms it (format 15); call again after the
+     * The core has queued the new random seed of this startup as a record and makes no key or
+     * random value until the application confirms it (format 15); call again after the
      * confirmation.
      */
     CPB_STATUS_SEED_NOT_STORED = 34,
@@ -440,16 +436,14 @@ typedef enum cpb_error_class {
  */
 typedef enum cpb_build_feature {
     /**
-     * The core can host a group: the host functions and records.
+     * The core can host a group, and the group owner can manage the group on it: the functions and
+     * records of the host.
      */
     CPB_BUILD_FEATURE_HOST = 1,
     /**
-     * The group owner's tool.
-     */
-    CPB_BUILD_FEATURE_TOOL = 2,
-    /**
-     * The core and the tool can hold private keys themselves (CPB_KEY_IN_LIBRARY); without it every
-     * key is external.
+     * The core can hold the private key of the device itself (CPB_KEY_IN_LIBRARY), and the library
+     * has cpb_make_owner_key_pair and cpb_sign_with_owner_key; without it the device key is
+     * external.
      */
     CPB_BUILD_FEATURE_KEY_IN_LIBRARY = 4,
     /** Makes the enumeration 32 bits wide; never a value. */
@@ -605,15 +599,9 @@ typedef enum cpb_check {
     CPB_CHECK_BOOTSTRAPPING_CODE = 27,
     /**
      * A message that only the host of the group state may make came from another device (format
-     * 9.6, 9.8).
+     * 9.6, 9.8), or a group copy whose group state does not name this device as host (format 11.5).
      */
     CPB_CHECK_HOST = 28,
-    /**
-     * An owner request that fails to open, is malformed, or carries an authorization that does not
-     * verify with the owner key of the epoch the core held when it opened the request (format
-     * 11.3). A core that is no longer the host answers with an empty list (format 11.4).
-     */
-    CPB_CHECK_OWNER_REQUEST = 29,
     /**
      * The group state certificate the core holds revokes the sender's key (goal 8, format 6.7).
      */
@@ -629,8 +617,9 @@ typedef enum cpb_check {
      */
     CPB_CHECK_ABSENCE_PROOF = 33,
     /**
-     * An owner key update or group closure reveals a key whose hash is not the next owner key hash
-     * of the Group (format 6.5, 6.6).
+     * The next owner key that an owner key update or a group closure reveals, or that the
+     * application gives, does not have the next owner key hash of the Group (format 6.5, 6.6, 6.9,
+     * 11.1).
      */
     CPB_CHECK_NEXT_OWNER_KEY = 34,
     /**
@@ -746,25 +735,9 @@ typedef enum cpb_message_kind {
      */
     CPB_MESSAGE_BOOTSTRAP_DEVICE_ANNOUNCEMENT = 16,
     /**
-     * AdmissionRequest (format 8.5).
-     */
-    CPB_MESSAGE_ADMISSION_REQUEST = 17,
-    /**
      * Packet (format 9.1).
      */
     CPB_MESSAGE_PACKET = 18,
-    /**
-     * OwnerRequest (format 11.3).
-     */
-    CPB_MESSAGE_OWNER_REQUEST = 19,
-    /**
-     * HostResponse (format 11.4).
-     */
-    CPB_MESSAGE_HOST_RESPONSE = 20,
-    /**
-     * OwnerRequestAuthorization (format 11.3).
-     */
-    CPB_MESSAGE_OWNER_REQUEST_AUTHORIZATION = 22,
     /**
      * HostLine (format 7.4).
      */
@@ -801,6 +774,14 @@ typedef enum cpb_message_kind {
      * ShortCodeDeviceConfirmation, suite 0x0005 only (format 8.6).
      */
     CPB_MESSAGE_SHORT_CODE_DEVICE_CONFIRMATION = 31,
+    /**
+     * GroupCopy (format 11.5).
+     */
+    CPB_MESSAGE_GROUP_COPY = 32,
+    /**
+     * NextOwnerKeyProof (format 6.9).
+     */
+    CPB_MESSAGE_NEXT_OWNER_KEY_PROOF = 33,
     /** Makes the enumeration 32 bits wide; never a value. */
     CPB_MESSAGE_KIND_MAX_ENUM = CPB_ENUM_MAX_VALUE
 } cpb_message_kind;
@@ -873,6 +854,12 @@ typedef enum cpb_destination_kind {
      * does not know yet.
      */
     CPB_DESTINATION_REPLY = 2,
+    /**
+     * The application itself: a group closure signed on this device (cpb_core_sign_group_closure).
+     * It closes the group once the application delivers it, so the application sends it to no
+     * device before the group owner closes the group.
+     */
+    CPB_DESTINATION_APPLICATION = 3,
     /** Makes the enumeration 32 bits wide; never a value. */
     CPB_DESTINATION_KIND_MAX_ENUM = CPB_ENUM_MAX_VALUE
 } cpb_destination_kind;
@@ -886,6 +873,12 @@ typedef enum cpb_role {
      * No group yet.
      */
     CPB_ROLE_OUTSIDE = 0,
+    /**
+     * The device on which the group owner creates the group or continues it from a group copy,
+     * before the first group state it hosts: it holds no session and takes nothing from the network
+     * (format 11.2, 11.7).
+     */
+    CPB_ROLE_HOST_WITHOUT_GROUP_STATE = 6,
     /**
      * Bootstrapped: knows the group, but no group state names it yet (goal 2).
      */
@@ -929,15 +922,15 @@ typedef enum cpb_stop_reason {
      */
     CPB_STOP_UPDATE_UNAVAILABLE = 2,
     /**
-     * The core took the group closure as a group member, as a device that has been bootstrapped, or
-     * as the host of the first group state before it took one (goal 10). The host of the group
-     * state it holds does not stop: it reports CPB_EVENT_GROUP_CLOSED (format 6.6).
+     * The core took the group closure as a group member or as a device that has been bootstrapped
+     * (goal 10). The host of the group state it holds does not stop: it reports
+     * CPB_EVENT_GROUP_CLOSED (format 6.6).
      */
     CPB_STOP_GROUP_CLOSED = 3,
     /**
      * A later group state the group owner approved does not name the device's key, with the proof
      * that the key is absent: in a HostLine (format 7.4, 7.6), in a group state update packet
-     * (format 9.7), or sent by the tool to the core as former host (format 11). It returns to the
+     * (format 9.7), or approved on this device as the former host (format 11.6). It returns to the
      * group only by bootstrapping with a new device key (goal 2).
      */
     CPB_STOP_REMOVED = 5,
@@ -950,12 +943,12 @@ typedef enum cpb_stop_reason {
 } cpb_stop_reason;
 
 /**
- * Where a private signing key is: the device key of a core, or the owner key of the tool (format
- * 15, Non-extractable device keys).
+ * Where the private device key of a core is (format 15, Non-extractable device keys). The core
+ * never holds a private owner key.
  */
 typedef enum cpb_key_location {
     /**
-     * The core or the tool holds the private key and signs itself; the key is a secret record.
+     * The core holds the private key and signs itself; the key is a secret record.
      */
     CPB_KEY_IN_LIBRARY = 0,
     /**
@@ -981,8 +974,9 @@ typedef enum cpb_signing_key {
      */
     CPB_SIGNING_KEY_OWNER = 1,
     /**
-     * The next owner key, kept apart: it signs only the group closure of the current epoch in
-     * advance, when it is made, and the owner key update that reveals it (format 6.5, 6.6).
+     * The next owner key of the Group in the content to sign, kept apart. It signs at most three
+     * things: the proof that it is the next owner key, once, when it is made; the group closure of
+     * its epoch; and the owner key update that reveals it (format 6.5, 6.6, 6.9).
      */
     CPB_SIGNING_KEY_NEXT_OWNER = 2,
     /** Makes the enumeration 32 bits wide; never a value. */
@@ -1095,9 +1089,10 @@ typedef enum cpb_transfer_end_reason {
 } cpb_transfer_end_reason;
 
 /**
- * A record the core or the tool keeps in nonvolatile memory. The application stores the bytes as
- * they are, on this device only and never in a backup, and gives them back with load_record at the
- * next start. The bytes begin with the kind and the version of the form of the record.
+ * A record the core keeps in nonvolatile memory. The application stores the bytes as they are, on
+ * this device only and never in a backup, and gives them back with cpb_core_load_record at the next
+ * start; CPB_RECORD_GROUP_COPY alone is made to leave the device and is not given back. The bytes
+ * begin with the kind and the version of the form of the record.
  */
 typedef enum cpb_record_kind {
     /**
@@ -1165,17 +1160,13 @@ typedef enum cpb_record_kind {
      */
     CPB_RECORD_SHORT_CODE_FAILURES = 28,
     /**
-     * Tool: the private next owner key, which the application keeps apart from the current one
-     * (format 6.5).
-     */
-    CPB_RECORD_NEXT_OWNER_KEY = 29,
-    /**
      * The group closure the device took. A group member has stopped; the host brings group members
      * that fell behind to its epoch and gives it to them (assumption 5, goal 10, format 6.6).
      */
     CPB_RECORD_GROUP_CLOSURE = 12,
     /**
-     * Host: the full group state it hosts (format 6.4).
+     * Host: the full group state it hosts; on a host without a group state, the one of the group
+     * copy it took, from which it begins its draft (format 6.4, 11.5).
      */
     CPB_RECORD_FULL_GROUP_STATE = 13,
     /**
@@ -1184,7 +1175,8 @@ typedef enum cpb_record_kind {
      */
     CPB_RECORD_GROUP_STATE_CERTIFICATE = 15,
     /**
-     * Host: one owner key update it keeps; the index is the epoch it leaves (format 13.3).
+     * Host: one owner key update it keeps, taken by itself or in a group copy; the index is the
+     * epoch it leaves (format 13.3).
      */
     CPB_RECORD_OWNER_KEY_UPDATE = 16,
     /**
@@ -1197,42 +1189,30 @@ typedef enum cpb_record_kind {
      */
     CPB_RECORD_HOSTED_GROUP = 18,
     /**
-     * Host: an admission request it holds for the tool; the index is the slot (format 8.5).
+     * Host: an admission request it holds until the group owner decides on it; the index is the
+     * slot (format 8.5).
      */
     CPB_RECORD_ADMISSION_REQUEST = 19,
     /**
-     * Tool: the private owner key of the current epoch (goals, System Components).
+     * Host: the next owner key proof of the Group it holds, which it puts into each group copy
+     * (format 6.9, 11.5).
      */
-    CPB_RECORD_OWNER_KEY = 20,
+    CPB_RECORD_NEXT_OWNER_KEY_PROOF = 31,
     /**
-     * Tool: the cipher suite, the Group and the last group state number it approved (assumption 1).
+     * Host: what the group owner approved and the host has not yet taken, a group state, or an
+     * owner key update with its next owner key proof; and the number of the group state approved
+     * last in the epoch, an alternate one included, which is given to no other. Written before the
+     * group copy (format 11.3, 11.4).
      */
-    CPB_RECORD_TOOL_GROUP = 21,
+    CPB_RECORD_APPROVED_CHANGE = 32,
     /**
-     * Tool: with index 0, its current group state, the one it last approved or released; with index
-     * 1, the alternate group state it keeps until the group owner releases it (format 6.1).
+     * Host: the group copy for a new host, which the application saves outside this device (format
+     * 11.5). With index 0, the copy of the last approved group state or owner key update; with
+     * index 1, the copy that holds an alternate group state. The record holds every display name
+     * and no private key. cpb_core_take_group_copy takes it on the new host; cpb_core_load_record
+     * refuses it with CPB_STATUS_INVALID_ARGUMENT.
      */
-    CPB_RECORD_TOOL_GROUP_STATE = 22,
-    /**
-     * Tool: one owner key update; the index is the epoch it leaves. The tool keeps every one from
-     * epoch 0, to send them to a former host and with the group closure, checked by its own hash
-     * (format 11).
-     */
-    CPB_RECORD_TOOL_OWNER_KEY_UPDATE = 23,
-    /**
-     * Tool: the hash with which it checks the owner key updates it gets back from the application.
-     */
-    CPB_RECORD_TOOL_OWNER_KEY_UPDATES_HASH = 24,
-    /**
-     * Tool: its random seed, written at each startup before the tool makes any key or random value
-     * (format 15). Secret.
-     */
-    CPB_RECORD_TOOL_RANDOM_SEED = 30,
-    /**
-     * Tool: the group closure of the current epoch, approved in advance with the next owner key
-     * when that key was made (format 6.6).
-     */
-    CPB_RECORD_TOOL_GROUP_CLOSURE = 25,
+    CPB_RECORD_GROUP_COPY = 33,
     /** Makes the enumeration 32 bits wide; never a value. */
     CPB_RECORD_KIND_MAX_ENUM = CPB_ENUM_MAX_VALUE
 } cpb_record_kind;
@@ -1323,8 +1303,8 @@ typedef enum cpb_event_kind {
      */
     CPB_EVENT_BOOTSTRAPPED = 13,
     /**
-     * Host: a new device was bootstrapped and its admission request waits for the tool (format
-     * 8.5).
+     * Host: a new device was bootstrapped and its admission request waits for the decision of the
+     * group owner (format 8.5).
      */
     CPB_EVENT_ADMISSION_REQUEST_HELD = 14,
     /**
@@ -1354,12 +1334,11 @@ typedef enum cpb_event_kind {
      */
     CPB_EVENT_SHORT_CODE_WINDOW_CLOSED = 20,
     /**
-     * Former host: the tool sent a newer group state that names another host, or the core took a
-     * HostLine whose group state names another host (format 7.4), and the core stopped being the
-     * host at once, as D-Bus tells a connection with NameLost. It bootstraps no device, issues no
-     * group state certificate, and answers the tool with an empty list. If the group state names
-     * the device, the core goes on as a group member; if not, CPB_EVENT_STOPPED follows with
-     * CPB_STOP_REMOVED (format 11).
+     * Former host: the core took a group state that names another host, which the group owner
+     * approved on it or which came in a HostLine (format 7.4, 11.6), and stopped being the host at
+     * once, as D-Bus tells a connection with NameLost. It bootstraps no device and issues no group
+     * state certificate. If the group state names the device, the core goes on as a group member;
+     * if not, CPB_EVENT_STOPPED follows with CPB_STOP_REMOVED.
      */
     CPB_EVENT_HOST_LOST = 21,
     /**
@@ -1380,47 +1359,6 @@ typedef enum cpb_event_kind {
 } cpb_event_kind;
 
 /**
- * What the tool reports to the application.
- */
-typedef enum cpb_tool_event_kind {
-    /**
-     * The draft was approved and signed; its owner request waits for the host's session, or, for an
-     * alternate group state, for its release.
-     */
-    CPB_TOOL_EVENT_GROUP_STATE_APPROVED = 0,
-    /**
-     * An owner key update was approved and confirmed; a new epoch began.
-     */
-    CPB_TOOL_EVENT_EPOCH_STARTED = 1,
-    /**
-     * The host answered an owner request (format 11.4).
-     */
-    CPB_TOOL_EVENT_REQUEST_ANSWERED = 2,
-    /**
-     * The host gave the tool a device it bootstrapped (format 8.5).
-     */
-    CPB_TOOL_EVENT_ADMISSION_REQUEST = 3,
-    /**
-     * The group closure approved in advance is queued for the host and for all devices.
-     */
-    CPB_TOOL_EVENT_GROUP_CLOSURE_READY = 4,
-    /**
-     * The tool needs the owner key updates from the epoch in the event up to the current one, to
-     * send them to a former host or with the group closure: the application gives them back with
-     * cpb_tool_give_owner_key_update, in order (format 11).
-     */
-    CPB_TOOL_EVENT_OWNER_KEY_UPDATES_WANTED = 6,
-    /**
-     * The owner key of the epoch in the event, which has ended, could not be erased from its
-     * external store (CPB_STATUS_KEY_NOT_ERASED). The application tells the group owner (format
-     * 11).
-     */
-    CPB_TOOL_EVENT_OWNER_KEY_NOT_ERASED = 5,
-    /** Makes the enumeration 32 bits wide; never a value. */
-    CPB_TOOL_EVENT_KIND_MAX_ENUM = CPB_ENUM_MAX_VALUE
-} cpb_tool_event_kind;
-
-/**
  * What a draft of a group state becomes.
  */
 typedef enum cpb_draft_kind {
@@ -1429,9 +1367,8 @@ typedef enum cpb_draft_kind {
      */
     CPB_DRAFT_NEXT = 0,
     /**
-     * An alternate group state with another host, approved in advance: the tool keeps it, and sends
-     * it only when the group owner releases it (cpb_tool_release_alternate_group_state) (goal 10,
-     * format 6.1).
+     * An alternate group state with another host, approved in advance: the host gives it to the
+     * application in a group copy and does not take it (goal 10, format 6.1, 11.3).
      */
     CPB_DRAFT_ALTERNATE = 1,
     /** Makes the enumeration 32 bits wide; never a value. */
@@ -1446,17 +1383,11 @@ typedef enum cpb_draft_kind {
  */
 typedef struct cpb_core cpb_core;
 
-/**
- * The state of the group owner's tool for one group. It lives in memory the application gives to
- * cpb_tool_init.
- */
-typedef struct cpb_tool cpb_tool;
-
 /* ---------------------------------------------------------------- structures */
 
 /**
- * A byte string the core or the tool lends to the application. The bytes stay valid until the next
- * call into the same object.
+ * A byte string the core lends to the application. The bytes stay valid until the next call into
+ * the same object.
  */
 typedef struct cpb_bytes {
     /**
@@ -1583,7 +1514,7 @@ typedef struct cpb_transmit {
 
 /**
  * One part of a record to write, or a record to delete. The application confirms each record, after
- * its last part, with the confirm_store function of the same object.
+ * its last part, with cpb_core_confirm_store.
  */
 typedef struct cpb_store {
     /**
@@ -1737,7 +1668,7 @@ typedef struct cpb_core_limits {
      */
     uint32_t max_hosted_epochs;
     /**
-     * Host: admission requests it holds for the tool (format 8.5).
+     * Host: admission requests it holds until the group owner decides on them (format 8.5).
      */
     uint32_t max_admission_requests;
     /**
@@ -1797,32 +1728,6 @@ typedef struct cpb_core_config {
      */
     uint32_t default_receive_limit;
 } cpb_core_config;
-
-/**
- * What crosses outside the bus when a group is created: the cipher suite and the Group (goals,
- * assumption 9; format 11.1). The tool gives it; the device that hosts the first group state takes
- * it.
- */
-typedef struct cpb_group_binding {
-    /**
-     * The cipher suite of the group.
-     */
-    cpb_cipher_suite cipher_suite;
-    /**
-     * The public owner key of epoch 0, Nko bytes: lent by the tool when cpb_tool_get_group fills
-     * the structure, the application's own bytes when it gives the structure to
-     * cpb_core_bind_group.
-     */
-    cpb_bytes owner_key;
-    /**
-     * The hash of the next owner key, Nh bytes, lent or given as owner_key is (format 5, 6.5).
-     */
-    cpb_bytes next_owner_key_hash;
-    /**
-     * The epoch: 0 at creation.
-     */
-    uint16_t epoch;
-} cpb_group_binding;
 
 /**
  * What the core holds, for the application to show.
@@ -2200,10 +2105,38 @@ typedef struct cpb_event {
 } cpb_event;
 
 /**
- * A signature the core needs from a device key, or the tool from an owner key, held outside the
- * library (CPB_KEY_EXTERNAL). The application answers it with supply_signature or
- * cancel_signature_request of the same object, at any later time; the core goes on with everything
- * else meanwhile.
+ * A new device that the host has bootstrapped and that waits for the decision of the group owner
+ * (format 8.5).
+ */
+typedef struct cpb_admission_request {
+    /**
+     * sizeof(cpb_admission_request), set by the caller.
+     */
+    uint32_t struct_size;
+    /**
+     * The key reference of the new device.
+     */
+    cpb_key_reference device;
+    /**
+     * Its public key.
+     */
+    cpb_bytes device_key;
+    /**
+     * The name it proposed; it decides nothing.
+     */
+    cpb_bytes proposed_display_name;
+    /**
+     * The code number of its bootstrapping code (format 8.2), which names the request for
+     * cpb_core_draft_add_member and cpb_core_drop_admission_request.
+     */
+    cpb_bytes code_number;
+} cpb_admission_request;
+
+/**
+ * A signature the core needs from a key it does not hold: an owner key, or the device key held
+ * outside the library (CPB_KEY_EXTERNAL). The application answers it with cpb_core_supply_signature
+ * or cpb_core_cancel_signature_request, at any later time; the core goes on with everything else
+ * meanwhile.
  */
 typedef struct cpb_signature_request {
     /**
@@ -2215,7 +2148,8 @@ typedef struct cpb_signature_request {
      */
     uint32_t request_id;
     /**
-     * The suite whose device signature algorithm to use (format 4.9).
+     * The suite of the signing key: its device signature algorithm for the device key, its owner
+     * signature algorithm for an owner key (format 4.9).
      */
     cpb_cipher_suite cipher_suite;
     /**
@@ -2223,7 +2157,8 @@ typedef struct cpb_signature_request {
      */
     cpb_signing_key signing_key;
     /**
-     * The public key that signs, so that the application finds the private key in its key store.
+     * The public key that signs, so that the application finds the private key; for the next owner
+     * key, the one the application gave with the call that needs the signature.
      */
     cpb_bytes public_key;
     /**
@@ -2241,116 +2176,10 @@ typedef struct cpb_signature_request {
     cpb_bytes signed_content;
 } cpb_signature_request;
 
-/**
- * An owner key held outside the library (CPB_KEY_EXTERNAL) that the tool asks the application to
- * delete from its key store, because the epoch of the key has ended (format 11). The application
- * answers with cpb_tool_confirm_key_erasure.
- */
-typedef struct cpb_key_erasure_request {
-    /**
-     * sizeof(cpb_key_erasure_request), set by the caller.
-     */
-    uint32_t struct_size;
-    /**
-     * The number to answer with.
-     */
-    uint32_t request_id;
-    /**
-     * The epoch the key was the owner key of.
-     */
-    uint16_t epoch;
-    /**
-     * Its public key, so that the application finds the private key in its key store.
-     */
-    cpb_bytes public_key;
-} cpb_key_erasure_request;
-
-/**
- * The configuration of a tool.
- */
-typedef struct cpb_tool_config {
-    /**
-     * sizeof(cpb_tool_config), set by the caller.
-     */
-    uint32_t struct_size;
-    /**
-     * The cipher suite of the group.
-     */
-    cpb_cipher_suite cipher_suite;
-    /**
-     * Where the private owner key is.
-     */
-    cpb_key_location owner_key_location;
-    /**
-     * The most group members of the group; at most CPB_MAX_MEMBERS.
-     */
-    uint32_t max_members;
-    /**
-     * The longest part of a message or record the tool lends at once.
-     */
-    uint32_t max_message_part;
-    /**
-     * Messages, records and events waiting to be polled.
-     */
-    uint32_t max_queued_outputs;
-    /**
-     * Log records waiting to be polled.
-     */
-    uint32_t max_log_records;
-} cpb_tool_config;
-
-/**
- * Detail of CPB_TOOL_EVENT_ADMISSION_REQUEST: a device the host bootstrapped (format 8.5).
- */
-typedef struct cpb_tool_admission_request {
-    /**
-     * The key reference of the new device.
-     */
-    cpb_key_reference device;
-    /**
-     * Its public key, to give to cpb_tool_draft_add_member.
-     */
-    cpb_bytes device_key;
-    /**
-     * The name it proposed; it decides nothing.
-     */
-    cpb_bytes proposed_display_name;
-    /**
-     * The code number of its bootstrapping code.
-     */
-    cpb_bytes code_number;
-} cpb_tool_admission_request;
-
-/**
- * One event of the tool.
- */
-typedef struct cpb_tool_event {
-    /**
-     * sizeof(cpb_tool_event), set by the caller.
-     */
-    uint32_t struct_size;
-    /**
-     * What happened.
-     */
-    cpb_tool_event_kind kind;
-    /**
-     * The epoch it happened in.
-     */
-    uint16_t epoch;
-    /**
-     * The group state number involved, or 0.
-     */
-    uint32_t group_state_number;
-    /**
-     * For CPB_TOOL_EVENT_ADMISSION_REQUEST.
-     */
-    cpb_tool_admission_request admission_request;
-} cpb_tool_event;
-
 /* ------------------------------------- Common definitions ------------------------------------- */
 
 /**
- * Version, status codes, diagnostics and the types that the core and the tool share.
+ * Version, status codes, diagnostics, the types of the core, and the functions that take no core.
  */
 
 /**
@@ -2411,11 +2240,74 @@ cpb_status cpb_describe_log_record(
     size_t capacity,
     size_t *length);
 
+/**
+ * Makes an owner key pair of a cipher suite from random bytes, for a group owner who keeps the key
+ * as bytes. The library keeps neither key and wipes its working memory before it returns. The
+ * private key is in the form of the library and begins with the version of that form, as a record
+ * does; cpb_sign_with_owner_key takes it. A buffer that is too small gives
+ * CPB_STATUS_BUFFER_TOO_SMALL and the lengths needed; fewer random bytes than
+ * CPB_MIN_ENTROPY_LENGTH give CPB_STATUS_NEEDS_ENTROPY. Thread-safe: may be called from any thread
+ * at any time.
+ *
+ * @param cipher_suite The cipher suite of the group.
+ * @param random_bytes Bytes from a random source suited for keys, used once.
+ * @param random_length Their number, at least CPB_MIN_ENTROPY_LENGTH.
+ * @param private_key Receives the private key.
+ * @param private_key_capacity The size of the buffer.
+ * @param private_key_length Receives the length of the private key.
+ * @param public_key Receives the public key, Nko bytes.
+ * @param public_key_capacity The size of the buffer; owner_public_key of cpb_get_suite_lengths is
+ *     enough.
+ * @param public_key_length Receives the length of the public key.
+ */
+cpb_status cpb_make_owner_key_pair(
+    cpb_cipher_suite cipher_suite,
+    const uint8_t *random_bytes,
+    size_t random_length,
+    uint8_t *private_key,
+    size_t private_key_capacity,
+    size_t *private_key_length,
+    uint8_t *public_key,
+    size_t public_key_capacity,
+    size_t *public_key_length);
+
+/**
+ * Signs the content of a signature request with a private owner key that the application gives as
+ * bytes. The key is in the memory of the library only during the call, and the library wipes its
+ * working memory before it returns. CPB_STATUS_INVALID_ARGUMENT for a key of another cipher suite
+ * or form; fewer random bytes than CPB_MIN_ENTROPY_LENGTH give CPB_STATUS_NEEDS_ENTROPY. Thread-
+ * safe: may be called from any thread at any time.
+ *
+ * @param cipher_suite The cipher_suite of the request.
+ * @param private_key The private key, as cpb_make_owner_key_pair gave it.
+ * @param private_key_length Its length.
+ * @param random_bytes Bytes from a random source suited for keys, used once, for the random value
+ *     of a signature.
+ * @param random_length Their number, at least CPB_MIN_ENTROPY_LENGTH.
+ * @param content The signed_content of the request.
+ * @param content_length Its length.
+ * @param signature Receives the signature, Nso bytes.
+ * @param signature_capacity The size of the buffer; owner_signature of cpb_get_suite_lengths is
+ *     enough.
+ * @param signature_length Receives the length of the signature.
+ */
+cpb_status cpb_sign_with_owner_key(
+    cpb_cipher_suite cipher_suite,
+    const uint8_t *private_key,
+    size_t private_key_length,
+    const uint8_t *random_bytes,
+    size_t random_length,
+    const uint8_t *content,
+    size_t content_length,
+    uint8_t *signature,
+    size_t signature_capacity,
+    size_t *signature_length);
+
 /* ----------------------------------- The CPB logical device ----------------------------------- */
 
 /**
- * One core per device and group: a group member, the host, or a new device in bootstrapping. The
- * role follows from the group state the core holds.
+ * One core per device and group: a group member, the host on which the group owner manages the
+ * group, or a new device. The role follows from the group state the core holds.
  */
 
 /**
@@ -2480,9 +2372,10 @@ cpb_status cpb_core_set_diagnostics_mode(cpb_core *core, cpb_diagnostics_mode mo
 cpb_status cpb_core_add_entropy(cpb_core *core, const uint8_t *bytes, size_t length);
 
 /**
- * Gives back one part of a record the core asked to store before. Called after init and before
- * cpb_core_start_session, once for every record the application holds, parts in order. A record of
- * an earlier form is read as it is; one of a later form than the library reads gives
+ * Gives back one part of a record the core asked to store before. Called after init and before any
+ * other call that acts in the group, once for every record the application holds, parts in order.
+ * CPB_RECORD_GROUP_COPY is not given back: it gives CPB_STATUS_INVALID_ARGUMENT. A record of an
+ * earlier form is read as it is; one of a later form than the library reads gives
  * CPB_STATUS_RECORD_TOO_NEW (api.md 5.2). Not thread-safe: call it for one object from one thread
  * at a time.
  *
@@ -2529,8 +2422,8 @@ cpb_status cpb_core_set_external_device_key(
     size_t length);
 
 /**
- * Copies the public key of the device, for the group owner at the creation of a group (format
- * 11.1). Not thread-safe: call it for one object from one thread at a time.
+ * Copies the public key of the device, for example for a bootstrapping code that names it (format
+ * 8.1). Not thread-safe: call it for one object from one thread at a time.
  *
  * @param core The core.
  * @param buffer Receives the key.
@@ -2545,22 +2438,12 @@ cpb_status cpb_core_get_device_key(
     size_t *length);
 
 /**
- * Takes the cipher suite and the Group that the group owner gives, outside the bus, to the device
- * that hosts the first group state (assumption 9). The core keeps them as CPB_RECORD_GROUP and
- * waits for the full group state from the tool, also after a restart, when the tool seals it to the
- * new session (format 11.1). Not thread-safe: call it for one object from one thread at a time.
- *
- * @param core The core.
- * @param group The cipher suite and the Group.
- */
-cpb_status cpb_core_bind_group(cpb_core *core, const cpb_group_binding *group);
-
-/**
  * Ends the current session, if any, and begins a new one: raises the boot count and, if this
  * startup has not yet done so, makes a new random seed, queues both as one record, and announces
  * the session once the application confirms the record (format 15). Called at every start, and when
- * the application ends a session early. Not thread-safe: call it for one object from one thread at
- * a time.
+ * the application ends a session early. On a host without a group state it gives
+ * CPB_STATUS_WRONG_STATE: that core begins its first session when it takes a group state as its
+ * host (format 11.2). Not thread-safe: call it for one object from one thread at a time.
  *
  * @param core The core.
  * @param now The monotonic time in milliseconds.
@@ -2578,9 +2461,9 @@ cpb_status cpb_core_set_session_lifetime(cpb_core *core, uint32_t seconds);
 
 /**
  * Gives the core one part of a bus message that the transport delivered whole (format 12). A
- * message the application holds whole is one part with offset 0. A long one, such as a full group
- * state or a HostLine, may come in parts in order; the core reads it as a stream (format 13.3). Not
- * thread-safe: call it for one object from one thread at a time.
+ * message the application holds whole is one part with offset 0. A long one, such as a HostLine,
+ * may come in parts in order; the core reads it as a stream (format 13.3). Not thread-safe: call it
+ * for one object from one thread at a time.
  *
  * @param core The core.
  * @param now The monotonic time in milliseconds.
@@ -2682,7 +2565,7 @@ cpb_status cpb_core_poll_log(cpb_core *core, cpb_log_record *record);
 cpb_status cpb_core_last_error(const cpb_core *core, cpb_log_record *record);
 
 /**
- * Gives the next content to sign with a device key held outside the core, or CPB_STATUS_EMPTY. Not
+ * Gives the next content to sign with a key the core does not hold, or CPB_STATUS_EMPTY. Not
  * thread-safe: call it for one object from one thread at a time.
  *
  * @param core The core.
@@ -2691,12 +2574,14 @@ cpb_status cpb_core_last_error(const cpb_core *core, cpb_log_record *record);
 cpb_status cpb_core_poll_signature_request(cpb_core *core, cpb_signature_request *request);
 
 /**
- * Gives the signature for a request; the message that waits for it is then queued. Not thread-safe:
- * call it for one object from one thread at a time.
+ * Gives the signature for a request; what waits for it then goes on. The core verifies the
+ * signature of an owner key before it stores or sends anything made with it: one that does not
+ * verify gives CPB_STATUS_INVALID_ARGUMENT, changes nothing, and the request stays open (format
+ * 11.1). Not thread-safe: call it for one object from one thread at a time.
  *
  * @param core The core.
  * @param request_id The request_id.
- * @param signature The signature, Nsd bytes.
+ * @param signature The signature: Nsd bytes with the device key, Nso bytes with an owner key.
  * @param length Its length.
  */
 cpb_status cpb_core_supply_signature(
@@ -2709,8 +2594,9 @@ cpb_status cpb_core_supply_signature(
  * Tells the core that the signature for a request will not come, for example because the person
  * cancelled the dialog of the platform. The core drops the message that waited for it and queues a
  * log record with CPB_STATUS_SIGNATURE_CANCELLED; a session that waited for its announcement stays
- * unannounced until cpb_core_start_session. Not thread-safe: call it for one object from one thread
- * at a time.
+ * unannounced until cpb_core_start_session. What the group owner was asked to sign is not made: a
+ * draft stays as it is, and the group and its owner key do not change. Not thread-safe: call it for
+ * one object from one thread at a time.
  *
  * @param core The core.
  * @param request_id The request_id.
@@ -3070,236 +2956,122 @@ cpb_status cpb_core_enter_short_code(
  */
 cpb_status cpb_core_revoke_bootstrapping_code(cpb_core *core, uint64_t now, uint32_t code_id);
 
-/* ----------------------------------- The group owner's tool ----------------------------------- */
-
 /**
- * The tool with which the group owner approves group states, updates the owner key, closes the
- * group and takes admission requests from the host.
- */
-
-/**
- * Computes the memory a tool with this configuration needs. Not thread-safe: call it for one object
- * from one thread at a time.
+ * Creates a group on a new device, which will be its first host (format 11.2). The core makes the
+ * Group of epoch 0 and asks the next owner key for the next owner key proof of that Group. Once
+ * that signature is given and the records are confirmed, the core is a host without a group state:
+ * the group owner begins a draft, adds this device and approves the first group state.
+ * CPB_STATUS_WRONG_STATE on a core that holds a group. Not thread-safe: call it for one object from
+ * one thread at a time.
  *
- * @param config The configuration.
- * @param size Receives the size in bytes.
- */
-cpb_status cpb_tool_memory_size(const cpb_tool_config *config, size_t *size);
-
-/**
- * Makes a tool in the given memory. Not thread-safe: call it for one object from one thread at a
- * time.
- *
- * @param tool Receives the tool.
- * @param memory The memory.
- * @param memory_size Its size in bytes.
- * @param config The same configuration as given to cpb_tool_memory_size.
- */
-cpb_status cpb_tool_init(
-    cpb_tool **tool,
-    void *memory,
-    size_t memory_size,
-    const cpb_tool_config *config);
-
-/**
- * As cpb_core_wipe, for the tool: overwrites the owner keys held in the library, its drafts and the
- * state of its random generator, and leaves a mark by which every later call returns
- * CPB_STATUS_WRONG_STATE. Not thread-safe: call it for one object from one thread at a time.
- *
- * @param tool The tool.
- */
-cpb_status cpb_tool_wipe(cpb_tool *tool);
-
-/**
- * As cpb_core_set_diagnostics_mode, for the tool. Not thread-safe: call it for one object from one
- * thread at a time.
- *
- * @param tool The tool.
- * @param mode The mode.
- */
-cpb_status cpb_tool_set_diagnostics_mode(cpb_tool *tool, cpb_diagnostics_mode mode);
-
-/**
- * As cpb_core_add_entropy, for the tool. Not thread-safe: call it for one object from one thread at
- * a time.
- *
- * @param tool The tool.
- * @param bytes The random bytes.
- * @param length Their number.
- */
-cpb_status cpb_tool_add_entropy(cpb_tool *tool, const uint8_t *bytes, size_t length);
-
-/**
- * As cpb_core_load_record, for the tool. Owner key updates (CPB_RECORD_TOOL_OWNER_KEY_UPDATE) are
- * not loaded at start; the application gives them only when the tool asks
- * (CPB_TOOL_EVENT_OWNER_KEY_UPDATES_WANTED). Not thread-safe: call it for one object from one
- * thread at a time.
- *
- * @param tool The tool.
- * @param record_kind The kind of the record.
- * @param record_index Its index.
- * @param record_length The length of the whole record.
- * @param offset The position of this part.
- * @param bytes The bytes of this part.
- * @param length Their number.
- */
-cpb_status cpb_tool_load_record(
-    cpb_tool *tool,
-    cpb_record_kind record_kind,
-    uint32_t record_index,
-    uint64_t record_length,
-    uint64_t offset,
-    const uint8_t *bytes,
-    size_t length);
-
-/**
- * For owner keys held outside the library (CPB_KEY_EXTERNAL), before cpb_tool_create_group: gives
- * the public owner key of epoch 0 and the public next owner key, which the application keeps apart
- * from it (format 6.5). Not thread-safe: call it for one object from one thread at a time.
- *
- * @param tool The tool.
+ * @param core The core.
+ * @param cipher_suite The cipher suite of the group, that of the device key.
  * @param owner_key The public owner key of epoch 0, Nko bytes.
  * @param owner_key_length Its length.
  * @param next_owner_key The public next owner key, Nko bytes.
  * @param next_owner_key_length Its length.
  */
-cpb_status cpb_tool_set_external_owner_keys(
-    cpb_tool *tool,
+cpb_status cpb_core_create_group(
+    cpb_core *core,
+    cpb_cipher_suite cipher_suite,
     const uint8_t *owner_key,
     size_t owner_key_length,
     const uint8_t *next_owner_key,
     size_t next_owner_key_length);
 
 /**
- * For owner keys held outside the library, before cpb_tool_update_owner_key: gives the public key
- * of the new next owner key, the one after the key the update reveals (format 6.5). Not thread-
- * safe: call it for one object from one thread at a time.
+ * Gives the core one part of a group copy, parts in order (format 11.5). A core that holds a group
+ * takes the copy only if its group state is later than the one it holds and names this device as
+ * host, and becomes the host. A new device takes the copy only if the public next owner key given
+ * with it signed the next owner key proof of the copy, and becomes a host without a group state, on
+ * which the group owner updates the owner key and then approves a group state (format 11.7). A copy
+ * that fails a check gives CPB_STATUS_DISCARDED and changes nothing; the log record names the
+ * check. A host without a group state takes no copy: CPB_STATUS_WRONG_STATE. A new device whose
+ * limits cannot hold the full group state gives CPB_STATUS_CAPACITY. Not thread-safe: call it for
+ * one object from one thread at a time.
  *
- * @param tool The tool.
- * @param public_key The public key, Nko bytes.
- * @param length Its length.
+ * @param core The core.
+ * @param now The monotonic time in milliseconds.
+ * @param copy_length The length of the whole copy.
+ * @param offset The position of this part.
+ * @param bytes The bytes of this part.
+ * @param length Their number.
+ * @param next_owner_key On a new device, the public next owner key that the group owner holds, Nko
+ *     bytes, the same with every part; NULL on a core that holds a group.
+ * @param next_owner_key_length Its length, or 0.
  */
-cpb_status cpb_tool_set_external_next_owner_key(
-    cpb_tool *tool,
-    const uint8_t *public_key,
-    size_t length);
-
-/**
- * As cpb_core_poll_signature_request, for an owner key held outside the library. Not thread-safe:
- * call it for one object from one thread at a time.
- *
- * @param tool The tool.
- * @param request Receives the request.
- */
-cpb_status cpb_tool_poll_signature_request(cpb_tool *tool, cpb_signature_request *request);
-
-/**
- * As cpb_core_supply_signature, for the tool. Not thread-safe: call it for one object from one
- * thread at a time.
- *
- * @param tool The tool.
- * @param request_id The request_id.
- * @param signature The signature, Nso bytes.
- * @param length Its length.
- */
-cpb_status cpb_tool_supply_signature(
-    cpb_tool *tool,
-    uint32_t request_id,
-    const uint8_t *signature,
-    size_t length);
-
-/**
- * As cpb_core_cancel_signature_request, for the tool: the approval or update that waited for the
- * signature is not made. Not thread-safe: call it for one object from one thread at a time.
- *
- * @param tool The tool.
- * @param request_id The request_id.
- */
-cpb_status cpb_tool_cancel_signature_request(cpb_tool *tool, uint32_t request_id);
-
-/**
- * Gives the next request to delete an owner key held outside the library from its key store, after
- * the owner key update that ended its epoch is confirmed (format 11). Copies kept outside the bus
- * are not the library's to ask for. Not thread-safe: call it for one object from one thread at a
- * time.
- *
- * @param tool The tool.
- * @param request Receives the request.
- */
-cpb_status cpb_tool_poll_key_erasure(cpb_tool *tool, cpb_key_erasure_request *request);
-
-/**
- * Answers a key erasure request. With CPB_STATUS_KEY_NOT_ERASED the tool queues
- * CPB_TOOL_EVENT_OWNER_KEY_NOT_ERASED and a log record, so that the group owner learns which key is
- * still there; it asks no more for that key. Not thread-safe: call it for one object from one
- * thread at a time.
- *
- * @param tool The tool.
- * @param request_id The request_id.
- * @param result CPB_STATUS_OK once the store has deleted the key, or CPB_STATUS_KEY_NOT_ERASED.
- * @param underlying_code The key store's error code if it could not delete the key; 0 otherwise.
- */
-cpb_status cpb_tool_confirm_key_erasure(
-    cpb_tool *tool,
-    uint32_t request_id,
-    cpb_status result,
-    int32_t underlying_code);
-
-/**
- * Creates the group: makes the owner key of epoch 0 and the next owner key, or takes the external
- * ones, signs with the next owner key the group closure of epoch 0 in advance and keeps it as a
- * record, and takes the public key of the device that will host the first group state, which
- * reached the group owner outside the bus (assumption 9). The first group state is then a draft
- * that names that device as host. Not thread-safe: call it for one object from one thread at a
- * time.
- *
- * @param tool The tool.
- * @param host_device_key The public key of the first host, Nkd bytes.
- * @param length Its length.
- * @param host_display_name The display name of the first host, UTF-8.
- * @param name_length Its length.
- */
-cpb_status cpb_tool_create_group(
-    cpb_tool *tool,
-    const uint8_t *host_device_key,
+cpb_status cpb_core_take_group_copy(
+    cpb_core *core,
+    uint64_t now,
+    uint64_t copy_length,
+    uint64_t offset,
+    const uint8_t *bytes,
     size_t length,
-    const uint8_t *host_display_name,
-    size_t name_length);
+    const uint8_t *next_owner_key,
+    size_t next_owner_key_length);
 
 /**
- * Copies the cipher suite and the Group, for the application to carry to the first host outside the
- * bus (cpb_core_bind_group). Not thread-safe: call it for one object from one thread at a time.
- *
- * @param tool The tool.
- * @param group Receives the cipher suite and the Group.
- */
-cpb_status cpb_tool_get_group(const cpb_tool *tool, cpb_group_binding *group);
-
-/**
- * Begins a draft of a group state from the current one: the same lines, host, permissions, display
- * names and session lifetime. Not thread-safe: call it for one object from one thread at a time.
- *
- * @param tool The tool.
- * @param kind The next group state, or an alternate one.
- */
-cpb_status cpb_tool_draft_begin(cpb_tool *tool, cpb_draft_kind kind);
-
-/**
- * Adds a line for a device, with its display name, after the last line. Devices added one after
- * another stand in adjacent lines, so a role is a range of lines. Not thread-safe: call it for one
+ * Host: gives one of the admission requests the core holds, by its position in the order of
+ * bootstrapping, or CPB_STATUS_EMPTY past the last (format 8.5). Not thread-safe: call it for one
  * object from one thread at a time.
  *
- * @param tool The tool.
- * @param device_key The public key of the device, Nkd bytes.
- * @param key_length Its length.
+ * @param core The core.
+ * @param position The position, from 0.
+ * @param request Receives the request.
+ */
+cpb_status cpb_core_get_admission_request(
+    const cpb_core *core,
+    uint32_t position,
+    cpb_admission_request *request);
+
+/**
+ * Host: the group owner refuses a new device; the core deletes its admission request (format 8.5).
+ * CPB_STATUS_INVALID_ARGUMENT if the core holds no request with this code number. Not thread-safe:
+ * call it for one object from one thread at a time.
+ *
+ * @param core The core.
+ * @param code_number The code number of the request, Nh bytes.
+ * @param length Its length.
+ */
+cpb_status cpb_core_drop_admission_request(
+    cpb_core *core,
+    const uint8_t *code_number,
+    size_t length);
+
+/**
+ * Host: begins a draft of a group state from the one the core hosts, or from the one of the group
+ * copy a new device took: the same lines, host, permissions, display names and session lifetime. A
+ * draft begun before is dropped. On a device that created the group the draft begins empty: the
+ * application adds this device, names it as host and sets the maximum session lifetime and the
+ * display name of the group. CPB_STATUS_WRONG_STATE while something the group owner approved is not
+ * yet taken; after a group copy taken by a new device, until the owner key is updated (format
+ * 11.7); and for an alternate group state on a host without a group state. Not thread-safe: call it
+ * for one object from one thread at a time.
+ *
+ * @param core The core.
+ * @param kind The next group state, or an alternate one.
+ */
+cpb_status cpb_core_draft_begin(cpb_core *core, cpb_draft_kind kind);
+
+/**
+ * Adds a line for a device, with its display name, after the last line: a new device whose
+ * admission request the core holds, or, on a host without a group state, this device itself.
+ * Devices added one after another stand in adjacent lines, so a role is a range of lines.
+ * CPB_STATUS_INVALID_ARGUMENT if the core holds no such request or the draft has a line for the
+ * device. Not thread-safe: call it for one object from one thread at a time.
+ *
+ * @param core The core.
+ * @param code_number The code number of the admission request, Nh bytes; NULL for this device
+ *     itself.
+ * @param code_number_length Its length, or 0.
  * @param display_name UTF-8, 1 to CPB_MAX_DISPLAY_NAME_LENGTH bytes.
  * @param name_length Its length.
  * @param line_index Receives the line index.
  */
-cpb_status cpb_tool_draft_add_member(
-    cpb_tool *tool,
-    const uint8_t *device_key,
-    size_t key_length,
+cpb_status cpb_core_draft_add_member(
+    cpb_core *core,
+    const uint8_t *code_number,
+    size_t code_number_length,
     const uint8_t *display_name,
     size_t name_length,
     uint16_t *line_index);
@@ -3308,21 +3080,21 @@ cpb_status cpb_tool_draft_add_member(
  * Removes the line of a device, with every permission to it and from it. The lines after it move up
  * by one. Not thread-safe: call it for one object from one thread at a time.
  *
- * @param tool The tool.
+ * @param core The core.
  * @param device The device.
  */
-cpb_status cpb_tool_draft_remove_member(cpb_tool *tool, const cpb_key_reference *device);
+cpb_status cpb_core_draft_remove_member(cpb_core *core, const cpb_key_reference *device);
 
 /**
  * Gives the line index of a device in the draft. Not thread-safe: call it for one object from one
  * thread at a time.
  *
- * @param tool The tool.
+ * @param core The core.
  * @param device The device.
  * @param line_index Receives the line index.
  */
-cpb_status cpb_tool_draft_find_member(
-    const cpb_tool *tool,
+cpb_status cpb_core_draft_find_member(
+    const cpb_core *core,
     const cpb_key_reference *device,
     uint16_t *line_index);
 
@@ -3331,14 +3103,14 @@ cpb_status cpb_tool_draft_find_member(
  * and the number of lines (goal 7). The format writes each set in its shortest form. Not thread-
  * safe: call it for one object from one thread at a time.
  *
- * @param tool The tool.
+ * @param core The core.
  * @param sender_line The line of the sender.
  * @param first_receiver_line The first line of the range.
  * @param receiver_count The number of lines in the range.
  * @param allowed Allow, or forbid.
  */
-cpb_status cpb_tool_draft_set_permissions(
-    cpb_tool *tool,
+cpb_status cpb_core_draft_set_permissions(
+    cpb_core *core,
     uint16_t sender_line,
     uint16_t first_receiver_line,
     uint16_t receiver_count,
@@ -3347,194 +3119,102 @@ cpb_status cpb_tool_draft_set_permissions(
 /**
  * Names the host of the draft (goal 10: any group member can be made the host). If the application
  * gives the device's limit and the draft has more group members, the draft is still changed and the
- * function returns CPB_STATUS_HOST_MAY_LACK_MEMORY, so that a person decides. Not thread-safe: call
- * it for one object from one thread at a time.
+ * function returns CPB_STATUS_HOST_MAY_LACK_MEMORY, so that a person decides. On a host without a
+ * group state only this device can be named; another gives CPB_STATUS_WRONG_STATE. Not thread-safe:
+ * call it for one object from one thread at a time.
  *
- * @param tool The tool.
+ * @param core The core.
  * @param host_line The line of the host.
  * @param host_max_members The max_hosted_members of that device, if the application knows it; 0 if
  *     it does not.
  */
-cpb_status cpb_tool_draft_set_host(cpb_tool *tool, uint16_t host_line, uint32_t host_max_members);
+cpb_status cpb_core_draft_set_host(cpb_core *core, uint16_t host_line, uint32_t host_max_members);
 
 /**
  * Sets the maximum session lifetime of the group (goal 8). Not thread-safe: call it for one object
  * from one thread at a time.
  *
- * @param tool The tool.
+ * @param core The core.
  * @param seconds The lifetime in seconds, at least 1.
  */
-cpb_status cpb_tool_draft_set_session_lifetime(cpb_tool *tool, uint32_t seconds);
+cpb_status cpb_core_draft_set_session_lifetime(cpb_core *core, uint32_t seconds);
 
 /**
  * Sets the display name of the group (goal 2). Not thread-safe: call it for one object from one
  * thread at a time.
  *
- * @param tool The tool.
+ * @param core The core.
  * @param display_name UTF-8, 1 to CPB_MAX_DISPLAY_NAME_LENGTH bytes.
  * @param name_length Its length.
  */
-cpb_status cpb_tool_draft_set_group_name(
-    cpb_tool *tool,
+cpb_status cpb_core_draft_set_group_name(
+    cpb_core *core,
     const uint8_t *display_name,
     size_t name_length);
 
 /**
- * Approves the draft and signs it: a next group state under the number two above the current one,
- * and an alternate group state, which must name another host, under the number next above it
- * (format 6.1). The tool queues it as a record. Once the record is confirmed it seals a next group
- * state to the session of its host and deletes the alternate group state it kept, which no device
- * would take any more; an alternate group state it only keeps, and sends when the group owner
- * releases it (cpb_tool_release_alternate_group_state). An alternate group state while one is kept
- * under the same number, or one that names the current host, gives CPB_STATUS_WRONG_STATE. When a
- * group state the tool sends names a host other than the host of the group state before it, the
- * tool also seals it, with the owner key updates from the former host's epoch on, to the session of
- * the former host; it asks the application for those updates
- * (CPB_TOOL_EVENT_OWNER_KEY_UPDATES_WANTED) (format 11). Not thread-safe: call it for one object
- * from one thread at a time.
+ * The group owner approves the draft (format 11.3). The core gives the group state its number
+ * (format 6.1) and asks the owner key of the epoch for the signature; then it asks to store
+ * CPB_RECORD_APPROVED_CHANGE and, once that is confirmed, the group copy, CPB_RECORD_GROUP_COPY;
+ * and once the copy is confirmed it takes the group state: as its host, with the first group state
+ * certificate at once, or, if it names another host, as the former host (CPB_EVENT_HOST_LOST). It
+ * sends nothing of the group state before that. An alternate group state it does not take: the
+ * group copy with index 1 holds it. CPB_STATUS_WRONG_STATE without a draft that names a host and
+ * holds a session lifetime and the display name of the group, for an alternate group state that
+ * names the current host, for one while one is approved under the same number, and on a device that
+ * took a group copy as a new device, until the owner key is updated. Not thread-safe: call it for
+ * one object from one thread at a time.
  *
- * @param tool The tool.
+ * @param core The core.
+ * @param now The monotonic time in milliseconds.
  */
-cpb_status cpb_tool_approve_draft(cpb_tool *tool);
+cpb_status cpb_core_approve_draft(cpb_core *core, uint64_t now);
 
 /**
- * Moves the group to the next owner key by pre-rotation: makes a new next owner key, or takes the
- * external one, has the next owner key sign the owner key update that reveals it and names the hash
- * of the new next owner key, signs with the new next owner key the group closure of the new epoch
- * in advance, and sends the update to the host. The old owner key takes no part. Once the update is
- * confirmed, the tool erases the owner key of the epoch that has ended: in the library at once, by
- * rewriting CPB_RECORD_OWNER_KEY with the key the update revealed; held outside, by a key erasure
- * request (cpb_tool_poll_key_erasure). The update changes neither the host, nor the group members,
- * nor the permissions (goal 10, format 6.5, 6.6). Not thread-safe: call it for one object from one
- * thread at a time.
+ * The group owner moves the group to the next owner key (goal 10, format 6.5, 11.4). The core asks
+ * for two signatures: of the next owner key, for the owner key update that reveals it, and of the
+ * new next owner key, for its next owner key proof. Then it asks to store
+ * CPB_RECORD_APPROVED_CHANGE and the group copy as cpb_core_approve_draft does, takes the update
+ * once the copy is confirmed (CPB_EVENT_EPOCH_CHANGED) and sends it to all devices. The update
+ * changes neither the host, nor the group members, nor the permissions. A next owner key that is
+ * not the one the Group names gives CPB_STATUS_INVALID_ARGUMENT. CPB_STATUS_WRONG_STATE on a device
+ * that created the group, before its first group state, and while something the group owner
+ * approved is not yet taken. Not thread-safe: call it for one object from one thread at a time.
  *
- * @param tool The tool.
+ * @param core The core.
+ * @param now The monotonic time in milliseconds.
+ * @param next_owner_key The public next owner key of the current epoch, Nko bytes: the update
+ *     reveals it, and it becomes the owner key.
+ * @param next_owner_key_length Its length.
+ * @param new_next_owner_key The public key of the new next owner key, Nko bytes.
+ * @param new_next_owner_key_length Its length.
  */
-cpb_status cpb_tool_update_owner_key(cpb_tool *tool);
+cpb_status cpb_core_update_owner_key(
+    cpb_core *core,
+    uint64_t now,
+    const uint8_t *next_owner_key,
+    size_t next_owner_key_length,
+    const uint8_t *new_next_owner_key,
+    size_t new_next_owner_key_length);
 
 /**
- * Closes the group: queues the group closure of the current epoch, approved in advance with the
- * next owner key, for the host and for all devices; anyone may deliver it (goal 10, format 6.6).
- * The tool also asks for the owner key updates from epoch 0
- * (CPB_TOOL_EVENT_OWNER_KEY_UPDATES_WANTED) and queues them for all devices with it, so that group
- * members of earlier epochs can pass the epochs they missed. Not thread-safe: call it for one
- * object from one thread at a time.
+ * Makes the group closure of the current epoch, to close the group or in advance (goal 10, format
+ * 6.6). The core asks the next owner key for the signature and gives the finished message with
+ * cpb_core_poll_transmit to CPB_DESTINATION_APPLICATION; it does not keep it and does not take it.
+ * The group closes when the application gives the message to the host or to any group member, as a
+ * message from the transport. A next owner key that is not the one the Group names gives
+ * CPB_STATUS_INVALID_ARGUMENT; CPB_STATUS_WRONG_STATE while something the group owner approved is
+ * not yet taken. Not thread-safe: call it for one object from one thread at a time.
  *
- * @param tool The tool.
+ * @param core The core.
+ * @param next_owner_key The public next owner key of the current epoch, Nko bytes: the group
+ *     closure reveals it.
+ * @param next_owner_key_length Its length.
  */
-cpb_status cpb_tool_close_group(cpb_tool *tool);
-
-/**
- * Releases the alternate group state the tool keeps, when the host is lost (goal 10, format 6.1).
- * It needs no signature: the group owner signed it when approving it. The tool makes it its current
- * group state, by writing it as CPB_RECORD_TOOL_GROUP_STATE with index 0 and then deleting the
- * record with index 1, and once the record is confirmed seals it to the session of the device it
- * names as host and, with the owner key updates from the former host's epoch on, to the session of
- * the former host, as for any group state that names another host (format 11). The next group state
- * then takes the number two above it. Without an alternate group state kept, or after
- * cpb_tool_close_group, it returns CPB_STATUS_WRONG_STATE. Not thread-safe: call it for one object
- * from one thread at a time.
- *
- * @param tool The tool.
- */
-cpb_status cpb_tool_release_alternate_group_state(cpb_tool *tool);
-
-/**
- * Gives back one owner key update the tool asked for, as the record it asked to store, in the order
- * of the epochs. The tool checks it against its own hash of the list and queues it for the former
- * host or with the group closure (format 11). Not thread-safe: call it for one object from one
- * thread at a time.
- *
- * @param tool The tool.
- * @param bytes The record.
- * @param length Its length.
- */
-cpb_status cpb_tool_give_owner_key_update(cpb_tool *tool, const uint8_t *bytes, size_t length);
-
-/**
- * Asks the host for the admission requests it holds, with an owner request authorization bound to
- * the request (format 11.3). Not thread-safe: call it for one object from one thread at a time.
- *
- * @param tool The tool.
- */
-cpb_status cpb_tool_request_admission_requests(cpb_tool *tool);
-
-/**
- * Gives the tool a message: a session announcement of the host, to which it seals its requests
- * (format 11.1), or a host response (format 11.4). Not thread-safe: call it for one object from one
- * thread at a time.
- *
- * @param tool The tool.
- * @param from Where the message came from.
- * @param bytes The message.
- * @param length Its length.
- */
-cpb_status cpb_tool_receive(
-    cpb_tool *tool,
-    const cpb_transport_address *from,
-    const uint8_t *bytes,
-    size_t length);
-
-/**
- * As cpb_core_poll_transmit, for the tool. Not thread-safe: call it for one object from one thread
- * at a time.
- *
- * @param tool The tool.
- * @param transmit Receives the part.
- */
-cpb_status cpb_tool_poll_transmit(cpb_tool *tool, cpb_transmit *transmit);
-
-/**
- * As cpb_core_poll_store, for the tool. Not thread-safe: call it for one object from one thread at
- * a time.
- *
- * @param tool The tool.
- * @param store Receives the part.
- */
-cpb_status cpb_tool_poll_store(cpb_tool *tool, cpb_store *store);
-
-/**
- * As cpb_core_confirm_store, for the tool. The tool sends nothing it approved before the record of
- * its number is confirmed (assumption 1: the group owner does not forget the last group state
- * number). Not thread-safe: call it for one object from one thread at a time.
- *
- * @param tool The tool.
- * @param store_id The store_id of the record.
- * @param result CPB_STATUS_OK, or CPB_STATUS_STORAGE_FAILED.
- * @param underlying_code The platform's error code if writing failed; 0 otherwise.
- */
-cpb_status cpb_tool_confirm_store(
-    cpb_tool *tool,
-    uint32_t store_id,
-    cpb_status result,
-    int32_t underlying_code);
-
-/**
- * Gives the next event of the tool, or CPB_STATUS_EMPTY. Not thread-safe: call it for one object
- * from one thread at a time.
- *
- * @param tool The tool.
- * @param event Receives the event.
- */
-cpb_status cpb_tool_poll_event(cpb_tool *tool, cpb_tool_event *event);
-
-/**
- * As cpb_core_poll_log, for the tool. Not thread-safe: call it for one object from one thread at a
- * time.
- *
- * @param tool The tool.
- * @param record Receives the record.
- */
-cpb_status cpb_tool_poll_log(cpb_tool *tool, cpb_log_record *record);
-
-/**
- * As cpb_core_last_error, for the tool. Not thread-safe: call it for one object from one thread at
- * a time.
- *
- * @param tool The tool.
- * @param record Receives the record.
- */
-cpb_status cpb_tool_last_error(const cpb_tool *tool, cpb_log_record *record);
+cpb_status cpb_core_sign_group_closure(
+    cpb_core *core,
+    const uint8_t *next_owner_key,
+    size_t next_owner_key_length);
 
 #ifdef __cplusplus
 }

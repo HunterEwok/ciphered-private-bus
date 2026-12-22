@@ -4,7 +4,7 @@
 | Directory | Model | Tool | Check | Status |
 |---|---|---|---|---|
 | [`bus/`](bus/README.md) | The bus: group states, the host and suspensions, epochs, the owner key updates the host keeps, group closure, sessions, transfers, the receiver's thresholds, and an adversary that owns the network and may compromise any device. Proved for any size. | mypyvy with Z3; the proof also with CVC4 | `sh check_bus.sh` | checked |
-| [`keys/`](keys/README.md) | The keys and messages of the bus: what proves the origin of every message, bootstrapping of a new device by a bootstrapping code, and the sealed exchange of the group owner's tool with the host. | Tamarin | `sh check_keys.sh` | checked |
+| [`keys/`](keys/README.md) | The keys and messages of the bus: what proves the origin of every message, and bootstrapping of a new device by a bootstrapping code. | Tamarin | `sh check_keys.sh` | check pending |
 | [`bus-ivy/`](bus-ivy/README.md) | A second, independent model of the rules of the bus, written from the specification. | Ivy | `ivy_check bus.ivy` reads the skeleton | in development |
 | [`keys-proverif/`](keys-proverif/README.md) | A second, independent model of the keys and messages of the bus, written from the specification. | ProVerif | `proverif keys.pv` reads the skeleton | in development |
 
@@ -24,7 +24,7 @@ prover builds. A sentence that says that a device or the group owner does someth
 `runs`, a run of a model in which it does it: a run the keys prover builds or a satisfiable trace of
 the bus model. `python3 .github/scripts/check_goals_trace.py` checks the table in both directions,
 and a sentence that changes leaves its row stale and fails the check. That a property says what
-its sentence says is a judgment the check cannot make. 0 of the 214 sentences of the goals are
+its sentence says is a judgment the check cannot make. 0 of the 223 sentences of the goals are
 open; the check prints them on every run.
 
 ## Names in the models

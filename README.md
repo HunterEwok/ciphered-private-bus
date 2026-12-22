@@ -38,8 +38,8 @@ specification version 1.0.0:
   derivation and the registries; [format-schema.json](docs/spec/format-schema.json) is built from
   it.
 - [C interface](docs/spec/api.md): the functions with which an application drives a device of
-  the bus and the group owner's tool; [include/cpb.h](include/cpb.h) is built from
-  [api.toml](docs/spec/api.toml).
+  the bus and the group owner manages the group on the host; [include/cpb.h](include/cpb.h) is
+  built from [api.toml](docs/spec/api.toml).
 
 The [models](models/README.md) of the bus and of its keys and messages are checked by the
 commands listed there. Second, independent models of the bus in Ivy and of its keys and

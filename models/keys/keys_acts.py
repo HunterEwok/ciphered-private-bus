@@ -4,7 +4,7 @@
 """Every step of a device in keys.spthy names the group it acts in, worked out from the rule's premises.
 
 A rule whose premises hold what a device keeps as a member of a group (its group, a line it learned, an
-exchange it made, a bootstrapping code it holds as host, a request it opened, an entry it signed) is a step of
+exchange it made, a bootstrapping code it holds as host, an entry it signed) is a step of
 that device in that group, and carries the action `Acts(X, G)` for each such device X and group G. The
 restrictions MovedActsNothing and StoppedActsNothing speak of that action: a device that moved to the next
 epoch takes no step in the group it left, and a device that has stopped takes no step after it. So a step
@@ -41,12 +41,11 @@ import sys
 
 # fact -> (position of the device, position of the group) among its arguments
 FACTS = {'Bound': (0, 1), 'Peer': (0, 1), 'Line': (0, 1), 'Made': (0, 7), 'CodeHost': (0, 5),
-         'Opened': (0, 2), 'Entry': (0, 1)}
-# rules of the group owner, of the tool and of the adversary: no step of a device
+         'Entry': (0, 1)}
+# rules of the group owner and of the adversary: no step of a device
 NOT_DEVICE = {'Owner', 'Device', 'Found', 'ApproveRoot', 'ApproveUpdate', 'Approve', 'ApproveAbsent', 'ApproveClosure',
-              'ToolRequest', 'ToolTake', 'Capture', 'CaptureSession', 'CaptureSecret', 'CaptureAdmissions',
-              'CaptureNames', 'RevealOwner', 'RevealToolRequest', 'LeakCodeSecret', 'GuessCode', 'OfflineTest',
-              'OfflineNumber', 'AdvTree', 'AdvAbsent'}
+              'Capture', 'CaptureSession', 'CaptureSecret', 'CaptureAdmissions', 'RevealOwner', 'LeakCodeSecret',
+              'GuessCode', 'OfflineTest', 'OfflineNumber', 'AdvTree', 'AdvAbsent'}
 # steps of a device that name no group, and why
 NO_GROUP = {
     'Start': 'a session is drawn by the device, not in a group; a stopped device may only restart',

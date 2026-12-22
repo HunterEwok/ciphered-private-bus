@@ -479,10 +479,9 @@ def build_reference(interface: Interface, trace: dict[str, Any]) -> str:
     lines += table(["Function", "Part", "Threads", "What it does"], rows)
     sections = (
         ("A.2. Events of the Core", "cpb_event_kind"),
-        ("A.3. Events of the Tool", "cpb_tool_event_kind"),
-        ("A.4. Records", "cpb_record_kind"),
-        ("A.5. Status Codes", "cpb_status"),
-        ("A.6. Checks", "cpb_check"),
+        ("A.3. Records", "cpb_record_kind"),
+        ("A.4. Status Codes", "cpb_status"),
+        ("A.5. Checks", "cpb_check"),
     )
     for title, enum_name in sections:
         enum = interface.entries[enum_name]
@@ -504,7 +503,7 @@ def build_reference(interface: Interface, trace: dict[str, Any]) -> str:
             for value in enum["values"]
         ]
         lines += table(["Name", "Value", "Meaning"], rows)
-    lines += ["### A.7. Constants", ""]
+    lines += ["### A.6. Constants", ""]
     rows = []
     for constant in raw.get("constant", []):
         source = constant.get("format_number") or constant.get("format_version")
@@ -519,7 +518,7 @@ def build_reference(interface: Interface, trace: dict[str, Any]) -> str:
             ]
         )
     lines += table(["Name", "Value", "Format", "Meaning"], rows)
-    lines += ["### A.8. Traceability", ""]
+    lines += ["### A.7. Traceability", ""]
     rows = [[f"`[[{kind}]]`", str(len(trace.get(kind, []))), meaning] for kind, meaning in TRACE_SOURCES]
     lines += table(["Rows", "Count", "Source"], rows)
     lines.append(REFERENCE_END)

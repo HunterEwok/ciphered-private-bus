@@ -16,6 +16,7 @@ _Static_assert(CPB_CODE_SECRET_LENGTH == 32u, "CPB_CODE_SECRET_LENGTH of the for
 _Static_assert(CPB_KEY_POINTER_LENGTH == 8u, "CPB_KEY_POINTER_LENGTH of the format");
 _Static_assert(CPB_MAX_MEMBERS == 65535u, "CPB_MAX_MEMBERS of the format");
 _Static_assert(CPB_MAX_EPOCH == 65535u, "CPB_MAX_EPOCH of the format");
+_Static_assert(CPB_FIRST_GROUP_STATE_NUMBER == 1u, "CPB_FIRST_GROUP_STATE_NUMBER of the format");
 _Static_assert(CPB_CLOSURE_STATE_NUMBER == 4294967295u, "CPB_CLOSURE_STATE_NUMBER of the format");
 _Static_assert(CPB_MAX_LINE_LIST_ENTRIES == 4096u, "CPB_MAX_LINE_LIST_ENTRIES of the format");
 _Static_assert(CPB_MAX_PATH_HASHES == 16u, "CPB_MAX_PATH_HASHES of the format");

@@ -8,6 +8,7 @@
     "max_members": 65535,
     "max_epoch": 65535,
     "min_session_lifetime": 1,
+    "first_group_state_number": 1,
     "closure_state_number": 4294967295,
     "max_line_list_entries": 4096,
     "max_line_runs": 2047,

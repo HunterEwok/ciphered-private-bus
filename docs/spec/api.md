@@ -693,14 +693,15 @@ A device that the group owner has removed learns it from the host of the group: 
 session announcement, the device shows its line of the group state it holds, and the host gives it a
 HostLine whose later group state does not name its key, with the proof that its key is absent
 ([FORMAT], Sections 7.4 and 7.6). The core makes and takes these messages itself, with
-`CPB_DESTINATION_REPLY` on the host's side, since the host holds no session of that device. The
-HostLine has no signature of its own, so the device takes it whoever delivers it. A group member
-also learns its removal from a group state update packet whose group state does not name it and that
-carries the proof that its key is absent ([FORMAT], Section 9.7). After a removal that it has
-checked in either of these ways, the core stores `CPB_RECORD_REMOVED`, reports `CPB_EVENT_STOPPED`
-with the reason `CPB_STOP_REMOVED`, and takes no further step in the group, also after a restart;
-every function that would act in the group returns `CPB_STATUS_STOPPED` ([GOALS], goal 2). The
-device comes back only by bootstrapping with a new device key.
+`CPB_DESTINATION_REPLY` on both sides: the host holds no session of that device, and the device
+answers whoever asked, since its group state may name a former host. The HostLine has no signature
+of its own, so the device takes it whoever delivers it. A group member also learns its removal from
+a group state update packet whose group state does not name it and that carries the proof that its
+key is absent ([FORMAT], Section 9.7). After a removal that it has checked in either of these ways,
+the core stores `CPB_RECORD_REMOVED`, reports `CPB_EVENT_STOPPED` with the reason
+`CPB_STOP_REMOVED`, and takes no further step in the group, also after a restart; every function
+that would act in the group returns `CPB_STATUS_STOPPED` ([GOALS], goal 2). The device comes back
+only by bootstrapping with a new device key.
 
 ## 8. Group Management on the Host
 
@@ -959,8 +960,9 @@ for and does what the core says; this section lists where an application can bre
   ([GOALS], assumption 1). The application SHOULD keep it where the owner key of the current epoch is
   not, for example in another key store.
 - **Owner keys of ended epochs.** A stolen owner key of an epoch the group has left gives the
-  attacker the group members still in that epoch ([GOALS], Attacker and Assumptions). The bus holds
-  no copy of it; the group owner destroys every copy once the owner key update is made.
+  attacker the group members still in that epoch or in an earlier one ([GOALS], Attacker and
+  Assumptions). The bus holds no copy of it; the group owner destroys every copy once the owner key
+  update is made.
 - **Group copy.** A group copy shows every device of the group and its display name to whoever reads
   it. An application that confirms a copy it has not saved outside the device leaves the group owner
   without one when the host is lost. A copy can lag behind the last change of the group; the draft
@@ -1256,6 +1258,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `CPB_KEY_POINTER_LENGTH` | 8 | `Nkp` | Length in bytes of a key pointer (format 2.4, Nkp). |
 | `CPB_MAX_MEMBERS` | 65535 | `max_members` | The most lines of a group state, and so the most group members (format 2.4). |
 | `CPB_MAX_EPOCH` | 65535 | `max_epoch` | The greatest epoch number (format 2.4). |
+| `CPB_FIRST_GROUP_STATE_NUMBER` | 1 | `first_group_state_number` | The group state number of the first group state of each epoch (format 2.4). |
 | `CPB_CLOSURE_STATE_NUMBER` | 4294967295 | `closure_state_number` | The group state number of a group closure (format 2.4). |
 | `CPB_MAX_LINE_LIST_ENTRIES` | 4096 | `max_line_list_entries` | The most line indexes in the list form of a line set (format 2.4). |
 | `CPB_MAX_PATH_HASHES` | 16 | `max_path_hashes` | The most hashes in the path of an inclusion proof (format 2.4). |

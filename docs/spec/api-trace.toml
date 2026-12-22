@@ -607,7 +607,7 @@ elements = ["cpb_core_receive", "cpb_core_poll_transmit", "CPB_DESTINATION_REPLY
 
 [[message_route]]
 from = "that device"
-to = "host"
+to = "the device that sent the KeyNotInGroup"
 elements = ["cpb_core_receive", "cpb_core_poll_transmit", "CPB_EVENT_STOPPED"]
 
 [[message_route]]

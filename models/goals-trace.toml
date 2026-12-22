@@ -1175,6 +1175,12 @@ note = "keys exception_move_past_key"
 
 [[sentence]]
 section = "Attacker and Assumptions"
+phrase = "A stolen owner key of the current epoch does the same to the group members"
+status = "text"
+note = "the step of keys exception_move_past_key, taken while the key is still in use"
+
+[[sentence]]
+section = "Attacker and Assumptions"
 phrase = "A group member led away in this way does not return by itself; it"
 status = "text"
 

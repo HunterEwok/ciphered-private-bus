@@ -241,7 +241,7 @@ impl Core<'_> {
         let Some(session) = self.session.filter(|session| matches!(session.announcing, Announcing::Made { .. })) else {
             return Ok(None);
         };
-        if session.announcing == (Announcing::Made { queued: false }) {
+        if session.announcing == (Announcing::Made { queued: false }) || !self.own_announcement_is_signed() {
             // A new device sends nothing but the messages of its bootstrapping (C.3).
             if self.group.is_none() {
                 return self.write_next_bootstrapping();

@@ -13,14 +13,16 @@
     feature = "suite-0x0006"
 ))]
 
+use super::Core;
 use super::events::{EVENT_KIND_GROUP_STATE_ACCEPTED, EVENT_KIND_HOST_LOST};
 use super::names::{RecordKind, Role, Rule, StopReason};
+use super::transmit::Destination;
 use super::unit_bootstrap_support::*;
 use super::unit_group_support::{TestGroup, key_pair_from};
 use super::unit_packets_support::{device_private, sealed_by};
-use super::unit_pipes_support::{Node, memories, signed_with};
+use super::unit_pipes_support::{Node, memories, session_in, signed_with};
 use super::unit_removal::absence_host_line;
-use super::unit_session_support::{START, poll_message};
+use super::unit_session_support::{START, external_core, poll_message};
 use super::unit_state::{decoded, host_line_message, numbered, update_with};
 use super::unit_support::{Memory, built_suites, first_suite};
 use crate::codec::{Announcement, AnyMessage, CipherSuite, MessageKind, OWN_MINOR_VERSION, SessionAnnouncement};
@@ -258,6 +260,69 @@ fn a_group_state_that_names_the_device_makes_it_a_group_member() {
         start_on(&mut nodes[NEW], &mut disks[NEW]).unwrap();
         assert_eq!(nodes[NEW].core.state().role, Role::Member);
     }
+}
+
+#[test]
+fn a_device_key_outside_the_library_signs_the_announcement_to_the_group_once_the_device_is_named() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let mut external_memory = Memory::new(&external_bootstrap_config(), 0);
+    let (mut nodes, _) = host_and_new(&mut memories);
+    let crypto = suite_crypto(first_suite()).unwrap();
+    let (private, public) = key_pair_from(crypto, Signer::Device, FIRST_KEY_BYTES[NEW]);
+    nodes[NEW].core = external_core(&mut external_memory, external_bootstrap_config(), &public);
+    nodes[NEW].public = public;
+    let (code, _) = issue(&mut nodes[HOST], None);
+    start(&mut nodes[NEW], &code);
+    let mut signed = Vec::new();
+    for _ in 0..MOST_ROUNDS {
+        for node in &mut nodes {
+            store_all(node);
+        }
+        signed.extend(sign_requests(&mut nodes[NEW], &private));
+        let messages = sent(&mut nodes);
+        assert_eq!(deliver_all(&mut nodes, &messages), []);
+    }
+    // Nothing carries the announcement before a group state names the device: it is not asked for.
+    assert!(!signed.contains(&MessageKind::SessionAnnouncement));
+    assert!(nodes[NEW].core.is_bootstrapped());
+
+    let sent_to_all =
+        |nodes: &mut [Node<'_>]| sent(nodes).into_iter().find(|message| message.destination == Destination::AllDevices);
+    let named_in = |nodes: &mut [Node<'_>], number: u32| {
+        nodes[NEW].event_kinds();
+        let members = [nodes[HOST].public.clone(), nodes[NEW].public.clone()];
+        let group = numbered(TestGroup::new(first_suite(), &members, HOST_LINE), number);
+        let message = host_line_message(&group, NEW_LINE);
+        assert_eq!(give_new(nodes, &message), Ok(()));
+        store_all(&mut nodes[NEW]);
+        assert_eq!(nodes[NEW].core.state().group_state_number, number);
+    };
+    // A cancelled signature drops the announcement that waited for it.
+    let named = nodes[NEW].core.state().group_state_number + 1;
+    named_in(&mut nodes, named);
+    let request = nodes[NEW].core.poll_signature_request().unwrap().unwrap();
+    assert_eq!(request.message_kind, MessageKind::SessionAnnouncement);
+    let request_id = request.request_id;
+    assert!(sent_to_all(&mut nodes).is_none(), "not signed yet");
+    nodes[NEW].core.cancel_signature_request(request_id).unwrap();
+    assert_eq!(nodes[NEW].core.cancel_signature_request(request_id), Err(Status::InvalidArgument), "once");
+    assert!(nodes[NEW].core.poll_signature_request().unwrap().is_none());
+    assert!(sent_to_all(&mut nodes).is_none());
+
+    // The next announcement of the session asks again.
+    named_in(&mut nodes, named + 1);
+    let request = nodes[NEW].core.poll_signature_request().unwrap().unwrap();
+    assert_eq!(request.message_kind, MessageKind::SessionAnnouncement);
+    let (request_id, content) = (request.request_id, request.signed_content.to_vec());
+    let mut signature = vec![0; first_suite().lengths().device_signature];
+    let supplied = |core: &mut Core<'_>, signature: &[u8]| core.supply_signature(request_id, signature);
+    assert_eq!(supplied(&mut nodes[NEW].core, &signature), Err(Status::InvalidArgument));
+    assert_eq!(nodes[NEW].core.last_error().unwrap().rule, Rule::Signature);
+    sign_with(&private, &content, &mut signature);
+    assert_eq!(supplied(&mut nodes[NEW].core, &signature), Ok(()));
+    let announced = sent_to_all(&mut nodes).unwrap();
+    assert_eq!(session_in(&announced.bytes).device_signature, signature);
+    assert!(nodes[NEW].core.poll_signature_request().unwrap().is_none(), "signed once");
 }
 
 #[test]

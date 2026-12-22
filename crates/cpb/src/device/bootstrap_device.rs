@@ -602,6 +602,12 @@ impl Core<'_> {
         if let Some(exchange) = self.exchange_mut(OWN_EXCHANGE) {
             exchange.packet = OwnPacket::Owed;
         }
+        // A `NewDeviceAnnouncement` still waiting to be sent again is of no use to anyone now.
+        if let Some(session) = self.session.as_mut()
+            && matches!(session.announcing, Announcing::Made { .. })
+        {
+            session.announcing = Announcing::Made { queued: false };
+        }
         self.step(SECTION_SHOWN, here!());
         Ok(())
     }

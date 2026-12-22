@@ -872,13 +872,13 @@ impl Core<'_> {
     /// `boot_count` is made, and queues its record; the evidence goes if the own session of that
     /// boot count has ended without one.
     fn complete_own_evidence(&mut self, slot: usize, boot_count: u32, written: usize) -> Result<(), Failure> {
-        let Some(session) = self.session.filter(|session| session.boot_count == boot_count) else {
+        if self.session.is_none_or(|session| session.boot_count != boot_count) {
             if let Some(entry) = self.copied_table.get_mut(slot) {
                 *entry = CopiedSlot::default();
             }
             return Ok(());
-        };
-        if !matches!(session.announcing, Announcing::Made { .. }) || !self.store.has_room(self.store_table, 1) {
+        }
+        if !self.own_announcement_is_signed() || !self.store.has_room(self.store_table, 1) {
             return Ok(());
         }
         let length = self.finish_own_evidence(slot, written)?;

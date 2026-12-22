@@ -159,6 +159,22 @@ fn the_group_owner_admits_a_bootstrapped_device_with_a_draft() {
 }
 
 #[test]
+fn a_device_admitted_announces_its_session_to_the_group_with_a_signature_of_its_own() {
+    let keys = OwnerKeys::new();
+    let mut memories = memories(&config(), DEVICES);
+    let (mut nodes, mut storages) = created_group(&mut memories, &keys);
+    for (new, line) in [(NEW, NEW_LINE), (OTHER, OTHER_LINE)] {
+        bootstrap(&mut nodes, &mut storages, new);
+        assert_eq!(admit(&mut nodes, &mut storages, &keys, new), line);
+        // The host takes the announcement beside the new line: its signature covers the Group.
+        let discarded = settle(&mut nodes, &mut storages);
+        assert!(discarded.iter().all(|(node, rule)| *node != HOST && *rule != Rule::Signature), "{discarded:?}");
+        assert_eq!(stands(&nodes[new]).0, Role::Member);
+        assert!(nodes[new].core.own_announcement_is_signed());
+    }
+}
+
+#[test]
 fn a_draft_takes_only_a_device_whose_request_the_host_holds_and_only_once() {
     let keys = OwnerKeys::new();
     let mut memories = memories(&config(), PAIR);

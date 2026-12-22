@@ -275,8 +275,24 @@ impl Core<'_> {
         Ok(())
     }
 
+    /// Whether an `AnnouncementWithState` waits to be sent.
+    pub(super) const fn owes_state_shown(&self) -> bool {
+        matches!(self.clear_reply, Some(ClearReply::WithState { .. }))
+    }
+
+    /// Drops the `AnnouncementWithState` that waits, if any.
+    pub(super) fn drop_state_shown(&mut self) {
+        if self.owes_state_shown() {
+            self.clear_reply = None;
+        }
+    }
+
     /// Writes the message of the removal notice waiting into the area of messages lent.
     pub(super) fn write_clear_reply(&mut self) -> Result<Option<Lending>, Failure> {
+        // The own announcement in it is to be signed first.
+        if self.owes_state_shown() && !self.own_announcement_is_signed() {
+            return Ok(None);
+        }
         let Some(reply) = self.clear_reply.take() else { return Ok(None) };
         let written = match reply {
             ClearReply::NotInGroup { address, device, session } => {

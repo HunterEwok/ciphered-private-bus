@@ -20,13 +20,13 @@ use cpb_conformance::{Failure, check};
 use cpb_simulator::interface::SignatureRequest;
 use cpb_simulator::world::HoldingSigner;
 use cpb_simulator::{Participant, World};
-use cpb_sys::{cpb_draft_kind, cpb_signing_key, cpb_status};
+use cpb_sys::{cpb_signing_key, cpb_status};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x4845_4c44_4b45_5953;
 /// The display name the new device proposes.
 const PROPOSED_NAME: &[u8] = b"held key device";
-/// The display name of the group the tool proposes while its signatures are held.
+/// The display name the group owner gives the group while its signatures are held.
 const HELD_GROUP_NAME: &[u8] = b"held group";
 
 /// The signature requests of `participant` the signer holds.
@@ -106,10 +106,10 @@ fn a_cancelled_signature_of_the_device_key_sends_nothing() -> Result<(), Failure
     )
 }
 
-/// A tool whose owner keys are held outside the library approves a group state: it asks the owner
-/// key to sign. The application cancels the request: `cpb_tool_cancel_signature_request` returns
-/// `CPB_STATUS_OK`, the tool logs `CPB_STATUS_SIGNATURE_CANCELLED` and sends nothing. Then it moves
-/// the group to the next owner key: the next owner key is asked to sign the owner key update.
+/// The group owner approves a group state on the host: the core asks the owner key to sign. The
+/// application cancels the request: `cpb_core_cancel_signature_request` returns `CPB_STATUS_OK`, the
+/// core logs `CPB_STATUS_SIGNATURE_CANCELLED` and sends nothing. Then the group owner moves the group
+/// to the next owner key: the next owner key is asked to sign the owner key update.
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn the_owner_keys_sign_on_request_and_a_cancel_sends_nothing() -> Result<(), Failure> {
@@ -119,26 +119,27 @@ fn the_owner_keys_sign_on_request_and_a_cancel_sends_nothing() -> Result<(), Fai
     let mut world = World::new(SEED);
     let captured = Captured::attach(&mut world)?;
     let (group, owner) = owner_held_group(&mut world, TEST, &captured, suite)?;
-    let tool = Participant::Tool(group.tool);
+    let host = group.host.device;
+    let participant = Participant::Device(host);
     world.signer = Box::new(HoldingSigner);
     let mark = world.mark();
-    let call = world.draft_begin(group.tool, cpb_draft_kind::CPB_DRAFT_NEXT)?;
-    step_ok(&world, TEST, "api.md 8, A.1", call)?;
-    let call = world.draft_set_group_name(group.tool, HELD_GROUP_NAME)?;
-    step_ok(&world, TEST, "api.md 8, A.1", call)?;
-    let approved = world.approve_draft(group.tool)?;
-    let held = held_of(&world, tool);
-    let request = held.first().cloned().ok_or("the tool asked for no signature")?;
-    let (cancelled, logged, sent) = cancel(&mut world, tool, &request, mark)?;
+    let call = world.draft_begin(host)?;
+    step_ok(&world, TEST, "api.md 8.3, A.1", call)?;
+    let call = world.draft_set_group_name(host, HELD_GROUP_NAME)?;
+    step_ok(&world, TEST, "api.md 8.3, A.1", call)?;
+    let approved = world.approve_draft(host)?;
+    let held = held_of(&world, participant);
+    let request = held.first().cloned().ok_or("the host asked for no signature")?;
+    let (cancelled, logged, sent) = cancel(&mut world, participant, &request, mark)?;
     check(
         &world,
         required(
             TEST,
             &[],
             "api.md 5.4, 8, A.4, A.5",
-            "cpb_tool_approve_draft returns CPB_STATUS_OK and the tool asks CPB_SIGNING_KEY_OWNER to sign the group \
-             state; cpb_tool_cancel_signature_request returns \
-             CPB_STATUS_OK, the tool logs CPB_STATUS_SIGNATURE_CANCELLED and sends nothing",
+            "cpb_core_approve_draft returns CPB_STATUS_OK and the core asks CPB_SIGNING_KEY_OWNER to sign the group \
+             state; cpb_core_cancel_signature_request returns CPB_STATUS_OK, the core logs \
+             CPB_STATUS_SIGNATURE_CANCELLED and sends nothing",
         ),
         &format!(
             "approve {:?}; requests {:?}; cancel {cancelled:?}; logged {logged}; messages sent {sent}",
@@ -152,20 +153,17 @@ fn the_owner_keys_sign_on_request_and_a_cancel_sends_nothing() -> Result<(), Fai
             && sent == 0,
     )?;
     world.held_signatures.clear();
-    let after_next = captured.new_owner_key(&owner)?;
-    let call = world.set_external_next_owner_key(group.tool, &after_next)?;
-    step_ok(&world, TEST, "api.md 5.4, 8", call)?;
-    let updated = world.update_owner_key(group.tool)?;
-    let keys: Vec<cpb_signing_key> = held_of(&world, tool).iter().map(|request| request.signing_key).collect();
+    let (next, after_next) = (captured.next_owner_key(&owner)?, captured.new_owner_key(&owner)?);
+    let updated = world.update_owner_key(host, &next, &after_next)?;
+    let keys: Vec<cpb_signing_key> = held_of(&world, participant).iter().map(|request| request.signing_key).collect();
     check(
         &world,
         required(
             TEST,
             &[],
-            "api.md 5.4, 8; format 6.5",
-            "with the public key of the owner key after the next one given, cpb_tool_update_owner_key returns \
-             CPB_STATUS_OK and the tool asks CPB_SIGNING_KEY_NEXT_OWNER to sign the owner key \
-             update",
+            "api.md 5.4, 8.4; format 6.5, 11.4",
+            "with the public next owner key and the public key of the one after it, cpb_core_update_owner_key returns \
+             CPB_STATUS_OK and the core asks CPB_SIGNING_KEY_NEXT_OWNER to sign the owner key update",
         ),
         &format!("update {:?}; keys asked {keys:?}", updated.status),
         updated.status == cpb_status::CPB_STATUS_OK && keys.contains(&cpb_signing_key::CPB_SIGNING_KEY_NEXT_OWNER),

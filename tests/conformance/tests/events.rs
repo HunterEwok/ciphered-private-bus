@@ -16,8 +16,10 @@
 use cpb_conformance::catalog::{SHORT_CODE_WINDOW_SECONDS, short_code_suites, skip_without_short_code};
 use cpb_conformance::core_commands::PROPOSED_NAME;
 use cpb_conformance::group::{
-    CODE_VALID_SECONDS, event_kinds, group_with_members, hosted_group, new_device, settle_network, state_of, step_ok,
+    CODE_VALID_SECONDS, approve_first_state, event_kinds, group_with_members, hosted_group, new_device, state_of,
+    step_ok,
 };
+use cpb_conformance::manage::close_group;
 use cpb_conformance::observe::{
     asks_to_store, holds_record, milliseconds, reported_kind, require_suites, required, run_for, sent_kinds,
     step_until_new_session, supported_suites,
@@ -32,7 +34,7 @@ use cpb_sys::{
 };
 
 use DeviceState::{
-    Bootstrapped, FirstHostWithoutGroupState, Host, HostAfterClosure, HostWithoutCertificate, Member,
+    Bootstrapped, Host, HostAfterClosure, HostWithoutCertificate, HostWithoutGroupState, Member,
     MemberWithoutCertificate, NewDevice, Stopped,
 };
 
@@ -50,8 +52,9 @@ const QUIET_HORIZON_SECONDS: u32 = QUIET_CODE_LIFETIMES * CODE_VALID_SECONDS;
 fn startup_row(state: DeviceState) -> (&'static str, Option<cpb_message_kind>) {
     match state {
         NewDevice => ("T-076", None),
-        FirstHostWithoutGroupState => ("T-077", Some(cpb_message_kind::CPB_MESSAGE_SESSION_ANNOUNCEMENT)),
-        Bootstrapped | HostAfterClosure => ("T-078", Some(cpb_message_kind::CPB_MESSAGE_SESSION_ANNOUNCEMENT)),
+        HostWithoutGroupState => ("T-077", None),
+        Bootstrapped => ("T-078", Some(cpb_message_kind::CPB_MESSAGE_SESSION_ANNOUNCEMENT)),
+        HostAfterClosure => ("T-116", Some(cpb_message_kind::CPB_MESSAGE_SESSION_ANNOUNCEMENT)),
         MemberWithoutCertificate | Member => ("T-079", Some(cpb_message_kind::CPB_MESSAGE_ANNOUNCEMENT_WITH_LINE)),
         HostWithoutCertificate | Host => ("T-080", Some(cpb_message_kind::CPB_MESSAGE_SESSION_ANNOUNCEMENT)),
         Stopped => ("T-081", None),
@@ -65,9 +68,11 @@ fn startup_row(state: DeviceState) -> (&'static str, Option<cpb_message_kind>) {
 fn kept_records(state: DeviceState) -> &'static [&'static [cpb_record_kind]] {
     match state {
         NewDevice => &[&[cpb_record_kind::CPB_RECORD_DEVICE_KEY]],
-        FirstHostWithoutGroupState => {
-            &[&[cpb_record_kind::CPB_RECORD_DEVICE_KEY], &[cpb_record_kind::CPB_RECORD_GROUP]]
-        }
+        HostWithoutGroupState => &[
+            &[cpb_record_kind::CPB_RECORD_DEVICE_KEY],
+            &[cpb_record_kind::CPB_RECORD_GROUP],
+            &[cpb_record_kind::CPB_RECORD_NEXT_OWNER_KEY_PROOF],
+        ],
         HostWithoutCertificate => &[&[cpb_record_kind::CPB_RECORD_FULL_GROUP_STATE]],
         Host => {
             &[&[cpb_record_kind::CPB_RECORD_FULL_GROUP_STATE], &[cpb_record_kind::CPB_RECORD_GROUP_STATE_CERTIFICATE]]
@@ -81,7 +86,8 @@ fn kept_records(state: DeviceState) -> &'static [&'static [cpb_record_kind]] {
 
 /// The restart of one device in `state`: with the writes held, it asks to write the boot count and
 /// the random seed and sends nothing; once they are written it keeps what its row names and
-/// announces as its row says.
+/// announces as its row says. A host without a group state begins no session and so raises no boot
+/// count (api.md 3.1); it goes on with the first group state the group owner approves on it.
 fn startup_in_state(
     test: &str,
     suite: cpb_cipher_suite,
@@ -98,7 +104,8 @@ fn startup_in_state(
     world.store_policy.hold = true;
     let mark = world.mark();
     let _started = world.start_device(device, Start::default())?;
-    if state != Stopped {
+    let begins_a_session = !matches!(state, Stopped | HostWithoutGroupState);
+    if begins_a_session {
         let asked = asks_to_store(&world, device, cpb_record_kind::CPB_RECORD_BOOT_COUNT_AND_SEED);
         let sent = sent_kinds(&world, device, mark);
         let held = asked && sent.is_empty();
@@ -127,7 +134,7 @@ fn startup_in_state(
         None => sent.is_empty(),
         Some(kind) => sent.contains(&kind),
     };
-    let raised = state == Stopped || after.boot_count == before.boot_count.saturating_add(1);
+    let raised = !begins_a_session || after.boot_count == before.boot_count.saturating_add(1);
     let role_kept = after.role == before.role && after.stop_reason == before.stop_reason;
     let not_ready = row != "T-079" || !after.ready;
     let held = missing.is_empty() && same_key && announced && raised && role_kept && not_ready;
@@ -136,7 +143,11 @@ fn startup_in_state(
          announces {}{}",
         state.name(),
         kept_records(state),
-        if state == Stopped { "that it stopped" } else { "a boot count one higher" },
+        match state {
+            Stopped => "that it stopped",
+            HostWithoutGroupState => "begins no session",
+            _ => "a boot count one higher",
+        },
         announcement.map_or_else(|| "nothing".to_owned(), |kind| format!("its new session with {kind:?}")),
         if row == "T-079" { ", and holds no group state certificate in it yet" } else { "" }
     );
@@ -149,13 +160,14 @@ fn startup_in_state(
     if !held {
         failed.push(format!("{row} {}: {observed}", state.name()));
     }
-    if state == FirstHostWithoutGroupState {
-        settle_network(&mut world, test)?;
+    if state == HostWithoutGroupState {
+        approve_first_state(&mut world, test, &subject.group)?;
         let state_now = state_of(&mut world, device)?;
         let became_host = state_now.role == cpb_role::CPB_ROLE_HOST && state_now.ready;
         let observed = format!("role {:?}, ready {}", state_now.role, state_now.ready);
-        let expected = "the tool seals its request again to the new session of the first host, which becomes the host";
-        record(&world, required(test, &[row], "format C.3, 11.1", expected), &observed, became_host)?;
+        let expected = "after the restart the device takes the first group state the group owner approves on it, and \
+                        becomes the host";
+        record(&world, required(test, &[row], "format C.3, 11.2, 11.3", expected), &observed, became_host)?;
         if !became_host {
             failed.push(format!("{row} {}: {observed}", state.name()));
         }
@@ -172,6 +184,7 @@ fn startup_in_state(
 /// Requirement: T-079
 /// Requirement: T-080
 /// Requirement: T-081
+/// Requirement: T-116
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn startup_keeps_what_the_state_keeps() -> Result<(), Failure> {
@@ -189,7 +202,7 @@ fn startup_keeps_what_the_state_keeps() -> Result<(), Failure> {
 
 /// Whether the session lifetime bounds the session of a state (format C.3, `session_lifetime_end`).
 const fn session_is_bounded(state: DeviceState) -> bool {
-    !matches!(state, NewDevice | FirstHostWithoutGroupState | Stopped)
+    !matches!(state, NewDevice | HostWithoutGroupState | Stopped)
 }
 
 /// How a device whose session the lifetime bounds announces the next one.
@@ -236,7 +249,11 @@ fn lifetime_end_in_state(
         }
         return Ok(());
     }
-    let row = if state == Stopped { "T-090" } else { "T-082" };
+    let row = match state {
+        Stopped => "T-090",
+        HostWithoutGroupState => "T-117",
+        _ => "T-082",
+    };
     let mark = world.mark();
     run_for(&mut world, QUIET_HORIZON_SECONDS)?;
     let after = state_of(&mut world, device)?;
@@ -266,6 +283,7 @@ fn lifetime_end_in_state(
 /// Requirement: T-083
 /// Requirement: T-084
 /// Requirement: T-090
+/// Requirement: T-117
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn sessions_end_at_their_lifetime() -> Result<(), Failure> {
@@ -331,20 +349,17 @@ fn short_code_window_closes_at_its_end() -> Result<(), Failure> {
 /// with `CPB_CODE_TIME_PASSED`.
 fn code_closes(test: &str, suite: cpb_cipher_suite, state: DeviceState) -> Result<(), Failure> {
     let mut world = World::new(SEED);
-    let (host, tool) = if state == HostWithoutCertificate {
-        let subject = reach(&mut world, test, state, suite)?;
-        (subject.device, subject.group.tool)
+    let group = if state == HostWithoutCertificate {
+        reach(&mut world, test, state, suite)?.group
     } else {
-        let group = group_with_members(&mut world, test, suite, 1)?;
-        (group.host.device, group.tool)
+        group_with_members(&mut world, test, suite, 1)?
     };
+    let host = group.host.device;
     let (call, issued) = world.issue_bootstrapping_code(host, CODE_VALID_SECONDS, None)?;
     step_ok(&world, test, "api.md 7.2", call)?;
     let latest = world.now.saturating_add(milliseconds(CODE_VALID_SECONDS));
     if state == HostAfterClosure {
-        let call = world.close_group(tool)?;
-        step_ok(&world, test, "api.md 8, format 6.6", call)?;
-        settle_network(&mut world, test)?;
+        close_group(&mut world, test, &group)?;
     }
     let mark = world.mark();
     run_for(&mut world, CODE_VALID_SECONDS.saturating_mul(WATCHED_LENGTHS))?;
@@ -390,6 +405,7 @@ fn hosts_close_codes_at_their_time() -> Result<(), Failure> {
 ///
 /// Requirement: T-087
 /// Requirement: T-089
+/// Requirement: T-117
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn only_their_keepers_close_codes_and_windows() -> Result<(), Failure> {
@@ -444,7 +460,11 @@ fn keeps_no_code_or_window(
     let window = reported_kind(&world, device, mark, cpb_event_kind::CPB_EVENT_SHORT_CODE_WINDOW_CLOSED);
     let host = matches!(state, HostWithoutCertificate | Host | HostAfterClosure);
     let code = !host && reported_kind(&world, device, mark, cpb_event_kind::CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED);
-    let rows: &[&str] = if host { &["T-087"] } else { &["T-087", "T-089"] };
+    let rows: &[&str] = match state {
+        HostWithoutGroupState => &["T-117"],
+        _ if host => &["T-087"],
+        _ => &["T-087", "T-089"],
+    };
     let expected = format!(
         "in the state {} the device keeps no window of a short code{}: over {QUIET_HORIZON_SECONDS} seconds it \
          reports no CPB_EVENT_SHORT_CODE_WINDOW_CLOSED{}",
@@ -456,7 +476,7 @@ fn keeps_no_code_or_window(
     let held = !window && !code;
     record(&world, required(test, rows, "format C.3, 8.1, 8.6", &expected), &observed, held)?;
     if !held {
-        failed.push(format!("T-087/T-089 {}: {observed}", state.name()));
+        failed.push(format!("{} {}: {observed}", rows.join(", "), state.name()));
     }
     Ok(())
 }

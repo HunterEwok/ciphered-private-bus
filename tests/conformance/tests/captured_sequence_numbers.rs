@@ -16,7 +16,7 @@
 
 use cpb_conformance::captured::{
     BOOTSTRAPPING, Captured, CapturedDevice, Content, bootstrap_with_captured_code, bytes_of, captured_host_group,
-    captured_host_with_members, device_with_held_key, group_value, join, sealed, supported_suites,
+    captured_host_with_members, device_with_held_key, join, sealed, supported_suites,
 };
 use cpb_conformance::group::{
     admit_held_devices, begin_member_sessions, event_kinds, group_with_members, new_device, reported, settle_network,
@@ -186,10 +186,10 @@ fn an_earlier_evidence_packet_about_another_device_is_discarded() -> Result<(), 
         }
         admit_held_devices(&mut world, TEST, &mut group)?;
         begin_member_sessions(&mut world, TEST, &group)?;
-        let binding = world.group_of_tool(group.tool)?;
+        let binding = captured.group_of(&mut world, &group)?;
         let mut evidence = Vec::new();
         for key_holder in &key_holders {
-            captured.command(&mut world, key_holder, "bind_group", [("group", group_value(&binding))])?;
+            captured.command(&mut world, key_holder, "bind_group", [("group", binding.clone())])?;
             captured.quietly(&mut world, key_holder, "start_session", [])?;
             evidence.push(bytes_of(&captured.command(&mut world, key_holder, "evidence", [])?, "bytes")?);
         }
@@ -235,10 +235,10 @@ fn evidence_packet(
 }
 
 /// A new device takes the later of two bootstrap packets of its host, and a group member the later
-/// of two update unavailable packets; each discards the earlier one after it. Here the state the
-/// first one leads to discards the second as well: a bootstrapped device takes no bootstrap packet
-/// and a stopped one no packet at all (format C.3), so no order of these two kinds tells the rule of
-/// Section 9.12 from it.
+/// of two update unavailable packets; each discards the earlier one after it. Of the bootstrap
+/// packets the state alone would discard the second as well, a bootstrapped device takes none (format
+/// C.3); a group member that waits for owner key updates takes a further update unavailable packet, so
+/// there the number is the reason.
 ///
 /// Requirement: F-031
 #[test]
@@ -269,11 +269,11 @@ fn an_earlier_bootstrap_or_update_unavailable_packet_is_discarded() -> Result<()
 
         let content = Content::honest("UpdateUnavailablePacketContent", json::object([]));
         let packets = two_of(&mut world, &captured, &host, &member.reference, "update unavailable packet", &content)?;
-        let stopped = |world: &World, mark| {
-            reported(world, Participant::Device(member.device), mark, cpb_event_kind::CPB_EVENT_STOPPED)
+        let waits = |world: &World, mark| {
+            reported(world, Participant::Device(member.device), mark, cpb_event_kind::CPB_EVENT_UPDATE_UNAVAILABLE)
         };
-        let shows = "and CPB_EVENT_STOPPED";
-        takes_the_later_alone(&mut world, TEST, member.device, &host.address, packets, shows, stopped, &mut failed)?;
+        let shows = "and CPB_EVENT_UPDATE_UNAVAILABLE";
+        takes_the_later_alone(&mut world, TEST, member.device, &host.address, packets, shows, waits, &mut failed)?;
     }
     fail_if_any(TEST, SEED, &failed)
 }

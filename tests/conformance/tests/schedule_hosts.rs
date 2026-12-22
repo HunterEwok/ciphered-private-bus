@@ -16,8 +16,8 @@
 )]
 
 use cpb_conformance::captured::{
-    Captured, CapturedDevice, Content, bootstrap_with_captured_code, bytes_change, bytes_of, captured_host_group, join,
-    sealed, steps_since, supported_suites, took_step,
+    Captured, CapturedDevice, Content, bootstrap_captured_device, bootstrap_with_captured_code, bytes_change, bytes_of,
+    captured_host_group, join, sealed, steps_since, supported_suites, took_step,
 };
 use cpb_conformance::catalog::{remove_member, rename_group};
 use cpb_conformance::core_commands::Refusal;
@@ -26,6 +26,7 @@ use cpb_conformance::group::{
     hosted_group, new_device, reported, settle_network, state_of, step, step_ok,
 };
 use cpb_conformance::json::{self, Value};
+use cpb_conformance::manage::{Change, FormerHost, approve, move_host};
 use cpb_conformance::observe::{deliver_holding, holds_record, required};
 use cpb_conformance::runs::{
     RUN_TRANSFER_LENGTH, member_at, open_run_transfer, run_suite, transfer_goes_through, transfers_taken,
@@ -37,19 +38,12 @@ use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
 use cpb_simulator::interface::Destination;
 use cpb_simulator::results::Outcome;
 use cpb_simulator::{Envelope, Participant, World};
-use cpb_sys::{
-    cpb_draft_kind, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_status, cpb_stop_reason,
-};
+use cpb_sys::{cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_status, cpb_stop_reason};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x484f_5354_5330_3031;
 /// One group member.
 const ONE_MEMBER: usize = 1;
-/// The receivers of the one permission given to a former host.
-const ONE_RECEIVER: u16 = 1;
-/// The `max_hosted_members` of a device named as host, when the application does not know it
-/// (`cpb_tool_draft_set_host`).
-const HOST_MEMORY_UNKNOWN: u32 = 0;
 /// The transport address a message comes from when anyone delivers it.
 const ANYONE_ADDRESS: &[u8] = b"anyone";
 /// The display name of the group in the group state approved before the new device bootstraps.
@@ -77,7 +71,7 @@ fn sent_to(world: &World, sender: Participant, mark: usize, reference: &[u8]) ->
 }
 
 /// The host of a group with a captured group member is asked to suspend a bootstrapped device no
-/// group state names (impossible run 5). The tool then admits that device: it takes, as its first, a
+/// group state names (impossible run 5). The group owner then admits that device: it takes, as its first, a
 /// group state that names the captured member, and in it the session the captured member announces.
 /// The host takes evidence that the member's key is copied, certifies that group state again with
 /// the key as revoked, and the new group member holds the evidence too: it takes evidence only about
@@ -132,7 +126,7 @@ fn a_host_that_holds_evidence_sends_nothing_to_the_copied_member() -> Result<(),
     fail_if_any(TEST, SEED, &failed)
 }
 
-/// The tool admits the bootstrapped device: it takes its first group state, which names the
+/// The group owner admits the bootstrapped device: it takes its first group state, which names the
 /// captured member; the captured member then begins a session, and the new group member takes it with
 /// the line of the captured member (format 7.5).
 fn first_state_and_the_copied_member(
@@ -332,49 +326,24 @@ fn earlier_update(
     Ok(bytes_of(&result, "packet")?)
 }
 
-/// The tool approves a group state that names the group member `member` as host; the network settles.
-/// When `keep_former` is true the former host stays as a group member that may send to the new host:
-/// its line had no permissions while it was the host's (format 6.2), so the group owner gives it one.
-/// Otherwise the group state leaves the former host out.
-fn name_another_host(
-    world: &mut World,
-    test: &str,
-    group: &Group,
-    member: &Member,
-    keep_former: bool,
-) -> Result<(), Failure> {
-    let call = world.draft_begin(group.tool, cpb_draft_kind::CPB_DRAFT_NEXT)?;
-    step_ok(world, test, "api.md 8", call)?;
-    let (call, line) = world.draft_find_member(group.tool, &member.reference)?;
-    step_ok(world, test, "api.md 8", call)?;
-    let call = world.draft_set_host(group.tool, line, HOST_MEMORY_UNKNOWN)?;
-    step_ok(world, test, "api.md 8", call)?;
-    if keep_former {
-        let call = world.draft_set_permissions(group.tool, group.host.line, line, ONE_RECEIVER, true)?;
-        step_ok(world, test, "api.md 8, format 6.2", call)?;
-    } else {
-        let call = world.draft_remove_member(group.tool, &group.host.reference)?;
-        step_ok(world, test, "api.md 8", call)?;
-    }
-    let call = world.approve_draft(group.tool)?;
-    step_ok(world, test, "api.md 8, format 6.1, 11", call)?;
-    settle_network(world, test)
-}
-
-/// The group owner names a group member the host of a group state that leaves out the former host:
-/// the member becomes the host and the former host stops as a removed device (run 76); after a
-/// restart it still certifies nothing and is still removed (impossible run 73).
+/// The group owner makes a group member the host with a group state that leaves out the former host.
+/// Once the former host announces a session it learns of it from the new host and stops as a removed
+/// device (run 76); after a restart it still certifies nothing and is still removed (impossible run
+/// 73).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn the_former_host_left_out_of_the_new_group_state_stops_as_removed() -> Result<(), Failure> {
     const TEST: &str =
         "tests/conformance/tests/schedule_hosts.rs::the_former_host_left_out_of_the_new_group_state_stops_as_removed";
     let mut world = World::new(SEED);
-    let group = group_with_members(&mut world, TEST, run_suite(TEST)?, ONE_MEMBER)?;
+    let mut group = group_with_members(&mut world, TEST, run_suite(TEST)?, ONE_MEMBER)?;
     let member = member_at(&group, 0)?;
     let former = group.host.device;
     let mark = world.mark();
-    name_another_host(&mut world, TEST, &group, &member, false)?;
+    move_host(&mut world, TEST, &mut group, &member, FormerHost::Removed)?;
+    let call = world.start_session(former)?;
+    step_ok(&world, TEST, "api.md 3.1", call)?;
+    settle_network(&mut world, TEST)?;
     let new_host = state_of(&mut world, member.device)?;
     let after = state_of(&mut world, former)?;
     let removed = holds_record(&world, former, cpb_record_kind::CPB_RECORD_REMOVED);
@@ -382,9 +351,9 @@ fn the_former_host_left_out_of_the_new_group_state_stops_as_removed() -> Result<
     let claim = required(
         TEST,
         &[],
-        "models/bus/bus_traces.pyv.part, run 76; format 11, 7.6; api.md 7.1",
+        "models/bus/bus_traces.pyv.part, run 76; format 11.6, 7.6; api.md 7.1",
         "the group member named as host becomes the host; the former host, which the group state does not name, \
-         stops as a removed device: CPB_EVENT_HOST_LOST, one CPB_EVENT_STOPPED with CPB_STOP_REMOVED, \
+         stops as a removed device once it announces a session: CPB_EVENT_HOST_LOST, one CPB_EVENT_STOPPED with CPB_STOP_REMOVED, \
          CPB_RECORD_REMOVED",
     );
     let reasons = stop_reasons(&world, former, mark);
@@ -412,7 +381,7 @@ fn the_former_host_left_out_of_the_new_group_state_stops_as_removed() -> Result<
     let claim = required(
         TEST,
         &[],
-        "models/bus/bus_impossible.pyv.part, run 73; format 7.6, 11; api.md 3.3, A.5",
+        "models/bus/bus_impossible.pyv.part, run 73; format 7.6, 11.6; api.md 3.3, A.5",
         "the former host that holds itself removed does not go on as the host after a restart: it is still stopped \
          with CPB_STOP_REMOVED and cpb_core_certify_group_state returns CPB_STATUS_STOPPED",
     );
@@ -427,21 +396,23 @@ fn the_former_host_left_out_of_the_new_group_state_stops_as_removed() -> Result<
     fail_if_any(TEST, SEED, &failed)
 }
 
-/// The host opens a transfer to a group member; the group owner then names that member the host and
-/// keeps a line for the former host, which goes on as a group member. A transfer it opens as a group
+/// The host opens a transfer to a group member; the group owner then makes that member the host and
+/// keeps the line of the former host, which goes on as a group member and gets the permission to send
+/// that its line had not while it was the host's (format 6.2). A transfer it opens as a group
 /// member, whatever number the core gives it, goes through to the new host (run 77).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn the_former_host_named_as_a_member_sends_as_one() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/schedule_hosts.rs::the_former_host_named_as_a_member_sends_as_one";
     let mut world = World::new(SEED);
-    let group = group_with_members(&mut world, TEST, run_suite(TEST)?, ONE_MEMBER)?;
+    let mut group = group_with_members(&mut world, TEST, run_suite(TEST)?, ONE_MEMBER)?;
     let member = member_at(&group, 0)?;
+    let former_host = group.host.clone();
     let mark = world.mark();
-    let (status, as_host) = open_run_transfer(&mut world, &group.host, &member, RUN_TRANSFER_LENGTH)?;
+    let (status, as_host) = open_run_transfer(&mut world, &former_host, &member, RUN_TRANSFER_LENGTH)?;
     step_ok_status(&world, TEST, status)?;
     settle_network(&mut world, TEST)?;
-    let (taken, _) = transfers_taken(&world, member.device, mark, &group.host.reference);
+    let (taken, _) = transfers_taken(&world, member.device, mark, &former_host.reference);
     step(
         &world,
         TEST,
@@ -450,20 +421,22 @@ fn the_former_host_named_as_a_member_sends_as_one() -> Result<(), Failure> {
         &format!("transfer {as_host}; taken {taken:?}"),
         taken.contains(&as_host),
     )?;
-    name_another_host(&mut world, TEST, &group, &member, true)?;
-    let former = state_of(&mut world, group.host.device)?;
+    move_host(&mut world, TEST, &mut group, &member, FormerHost::Stays)?;
+    let permitted = Change::Permission { sender: &former_host.reference, receiver: &member.reference, allowed: true };
+    approve(&mut world, TEST, &group, &[permitted])?;
+    let former = state_of(&mut world, former_host.device)?;
     let new_host = state_of(&mut world, member.device)?;
     step(
         &world,
         TEST,
-        "format 11; api.md 7.1",
+        "format 11.6; api.md 7.1",
         "the member named as host becomes the host and the former host goes on as a group member, ready",
         &format!("new host role {:?}; former host role {:?}, ready {}", new_host.role, former.role, former.ready),
         new_host.role == cpb_role::CPB_ROLE_HOST && former.role == cpb_role::CPB_ROLE_MEMBER && former.ready,
     )?;
     let section =
         format!("models/bus/bus_traces.pyv.part, run 77; format 9.5 (the transfer as the host was number {as_host})");
-    transfer_goes_through(&mut world, TEST, &section, &group.host, &member)
+    transfer_goes_through(&mut world, TEST, &section, &former_host, &member)
 }
 
 /// The status of an open transfer that the test needs to be `CPB_STATUS_OK`.
@@ -478,7 +451,7 @@ fn step_ok_status(world: &World, test: &str, status: cpb_status) -> Result<(), F
     )
 }
 
-/// A group member out of reach while the tool approves a group state that leaves it out begins a
+/// A group member out of reach while the group owner approves a group state that leaves it out begins a
 /// session; the host answers it with a `HostLine` that shows its key absent, which the test holds and
 /// gives the member from another address, as anyone may: the member stops as removed (run 68).
 #[test]
@@ -531,40 +504,6 @@ fn a_member_takes_its_removal_from_anyone() -> Result<(), Failure> {
     fail_if_any(TEST, SEED, &if held { Vec::new() } else { vec![observed] })
 }
 
-/// The tool admits the captured member `member` again, at a new line, with permission for every
-/// line but the host's to send to every other line (api.md 8, format 6.2); the network settles.
-fn admit_again(world: &mut World, test: &str, group: &mut Group, member: &Member) -> Result<(), Failure> {
-    let call = world.draft_begin(group.tool, cpb_draft_kind::CPB_DRAFT_NEXT)?;
-    step_ok(world, test, "api.md 8", call)?;
-    let (call, host_line) = world.draft_find_member(group.tool, &group.host.reference)?;
-    step_ok(world, test, "api.md 8", call)?;
-    let mut senders = Vec::new();
-    for kept in &mut group.members {
-        let (call, line) = world.draft_find_member(group.tool, &kept.reference)?;
-        step_ok(world, test, "api.md 8", call)?;
-        kept.line = line;
-        senders.push(line);
-    }
-    let (call, line) = world.draft_add_member(group.tool, &member.key, &member.name)?;
-    step_ok(world, test, "api.md 8", call)?;
-    group.captured.retain(|kept| kept.reference != member.reference);
-    group.captured.push(Member { line, ..member.clone() });
-    senders.push(line);
-    let lines = senders.iter().copied().chain([host_line]).max().unwrap_or_default().saturating_add(1);
-    for sender in senders {
-        let after_sender = sender.saturating_add(1);
-        for (first, count) in [(0, sender), (after_sender, lines.saturating_sub(after_sender))] {
-            if count > 0 {
-                let call = world.draft_set_permissions(group.tool, sender, first, count, true)?;
-                step_ok(world, test, "api.md 8", call)?;
-            }
-        }
-    }
-    let call = world.approve_draft(group.tool)?;
-    step_ok(world, test, "api.md 8, format 6.1", call)?;
-    settle_network(world, test)
-}
-
 /// The session announcements, as bytes, inside every announcement with a line the captured device
 /// sent since `mark`, in the order it sent them: the one it sent to all, then the addressed ones.
 fn announcements_sent(
@@ -602,7 +541,8 @@ fn announcement_sent(
 }
 
 /// A group member takes the announcement of a captured member's session, then of a later one; the
-/// group owner leaves the captured member out of a group state and names it again in the next. Given
+/// group owner leaves the captured member out of a group state and, bootstrapped again with the same
+/// key, names it again in the next. Given
 /// the captured member's earlier session again under the group state it holds, the group member
 /// takes no announcement of it and sends the captured member, as it is, the announcement of the
 /// later session it took in its own session (run 82, where the format is stricter than the model:
@@ -634,9 +574,10 @@ fn a_member_accepts_nothing_of_an_earlier_session_after_the_sender_is_named_agai
         let mark = world.mark();
         captured.command(&mut world, &sender, "start_session", [])?;
         settle_network(&mut world, TEST)?;
-        let later = announcements_sent(&mut world, &captured, &sender, mark)?;
         remove_member(&mut world, TEST, &mut group, &sender_member)?;
-        admit_again(&mut world, TEST, &mut group, &sender_member)?;
+        bootstrap_captured_device(&mut world, TEST, &captured, &group, &sender, "captured member")?;
+        approve_held_devices(&mut world, TEST, &mut group)?;
+        let later = announcements_sent(&mut world, &captured, &sender, mark)?;
         let participant = Participant::Device(receiver.device);
         world.isolated.push(participant);
         captured.command(&mut world, &sender, "start_session", [])?;

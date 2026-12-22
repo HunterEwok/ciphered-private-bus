@@ -6,18 +6,15 @@
 
 use cpb_simulator::interface::EventDetail;
 use cpb_simulator::storage::Pending;
-use cpb_simulator::{Envelope, Participant, World};
-use cpb_sys::{
-    CPB_MILLISECONDS_PER_SECOND, cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_record_kind,
-    cpb_tool_event_kind,
-};
+use cpb_simulator::{AdmissionRequest, Envelope, Participant, World};
+use cpb_sys::{CPB_MILLISECONDS_PER_SECOND, cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_record_kind};
 
 use crate::group::{SETTLE_STEPS, state_of};
 use crate::states::message_kind;
 use crate::{Claim, Failure, SUITES, Strength, supports};
 
 /// The record of the last group state certificate a host issued.
-const CERTIFICATE: cpb_record_kind = cpb_record_kind::CPB_RECORD_GROUP_STATE_CERTIFICATE;
+pub const CERTIFICATE: cpb_record_kind = cpb_record_kind::CPB_RECORD_GROUP_STATE_CERTIFICATE;
 
 /// The cipher suites the library supports, as `cpb_get_suite_lengths` says.
 #[must_use]
@@ -115,35 +112,6 @@ pub fn devices_named(world: &World, device: usize, mark: usize, kind: cpb_event_
         .collect()
 }
 
-/// An admission request a tool reported (`cpb_tool_admission_request`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct GivenAdmissionRequest {
-    /// The key reference of the new device.
-    pub device: Vec<u8>,
-    /// Its public device key.
-    pub device_key: Vec<u8>,
-    /// The display name it proposed.
-    pub proposed_name: Vec<u8>,
-    /// The number of the bootstrapping code it used.
-    pub code_number: Vec<u8>,
-}
-
-/// The admission requests a tool reported since `mark`, in order.
-#[must_use]
-pub fn admission_requests_given(world: &World, tool: usize, mark: usize) -> Vec<GivenAdmissionRequest> {
-    world
-        .tool_events_since(Participant::Tool(tool), mark)
-        .iter()
-        .filter(|event| event.kind == cpb_tool_event_kind::CPB_TOOL_EVENT_ADMISSION_REQUEST.0)
-        .map(|event| GivenAdmissionRequest {
-            device: event.admission_device.clone(),
-            device_key: event.admission_device_key.clone(),
-            proposed_name: event.admission_display_name.clone(),
-            code_number: event.admission_code_number.clone(),
-        })
-        .collect()
-}
-
 /// Whether `given` says of `device` what its bootstrapping with `proposed_name` showed: its key and
 /// key reference, that name, and the code number its new device announcement carries (format 8.2,
 /// 8.5).
@@ -153,7 +121,7 @@ pub fn admission_requests_given(world: &World, tool: usize, mark: usize) -> Vec<
 /// The device does not exist or has no power.
 pub fn is_of_the_bootstrapping(
     world: &mut World,
-    given: &GivenAdmissionRequest,
+    given: &AdmissionRequest,
     device: usize,
     proposed_name: &[u8],
 ) -> Result<bool, Failure> {
@@ -162,7 +130,7 @@ pub fn is_of_the_bootstrapping(
     let used = !number.is_empty()
         && announced.iter().any(|envelope| envelope.bytes.windows(number.len()).any(|bytes| bytes == number));
     Ok(used
-        && given.proposed_name == proposed_name
+        && given.proposed_display_name == proposed_name
         && given.device_key == world.device_key(device)?
         && given.device == world.key_reference_of(device)?)
 }
@@ -205,12 +173,8 @@ pub fn confirm_all_but(world: &mut World, keeper: usize, kind: cpb_record_kind) 
             .iter()
             .enumerate()
             .any(|(device, holder)| holder.store.pending().iter().any(|pending| answered(device, pending)));
-        let of_tools = world.tools.iter().any(|tool| !tool.store.pending().is_empty());
-        if !others && !of_tools && world.network.is_empty() {
+        if !others && world.network.is_empty() {
             break;
-        }
-        for tool in 0..world.tools.len() {
-            world.answer_held_tool_stores(tool)?;
         }
         for device in 0..world.devices.len() {
             world.answer_picked_stores(device, |pending| answered(device, pending))?;

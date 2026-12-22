@@ -8,6 +8,7 @@ format alone, for the captured devices and for a core that a test gives what no 
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from typing import Any
 
 from cpb_format import rules
@@ -23,6 +24,8 @@ from cpb_device.wire import (
 )
 
 SESSION_LIFETIME = 3600
+# The number of the first group state of each epoch (Section 2.4, first_group_state_number).
+FIRST_GROUP_STATE = 1
 
 # Which owner key an owner key update reveals or a group closure names (Sections 6.5 and 6.6): the
 # next owner key the Group names by its hash, the owner key of the Group itself, or a new key the
@@ -30,6 +33,49 @@ SESSION_LIFETIME = 3600
 NEXT_KEY = "next"
 CURRENT_KEY = "current"
 FRESH_KEY = "fresh"
+
+
+@dataclass
+class DraftLine:
+    """A line of a draft: the device, its display name with its salt, and the lines it may send to."""
+
+    key: bytes
+    name: dict[str, Any]
+    permitted: set[int] = field(default_factory=set)
+
+
+@dataclass
+class Draft:
+    """A group state the group owner has not approved yet (Section 11.3)."""
+
+    group_name: dict[str, Any]
+    session_lifetime: int
+    host: int = 0
+    lines: list[DraftLine] = field(default_factory=list)
+
+    @classmethod
+    def of(cls, full: dict[str, Any]) -> Draft:
+        """A draft as it begins: the full group state `full`."""
+        state, names = full["group_state"], full["display_names"]
+        lines = [
+            DraftLine(line["member_key"], name, set(rules.line_set_members(line["permissions"])))
+            for line, name in zip(full["lines"], names["member_names"], strict=True)
+        ]
+        return cls(names["group_name"], state["max_session_lifetime"], state["host"], lines)
+
+    def keep(self, kept: list[int]) -> None:
+        """Leaves the lines `kept` alone; the numbers of the lines in the permissions follow. Without the
+        line of the host the first line is the host's until another is named."""
+        place = {index: position for position, index in enumerate(kept)}
+        self.lines = [self.lines[index] for index in kept]
+        for line in self.lines:
+            line.permitted = {place[index] for index in line.permitted if index in place}
+        self.host = place.get(self.host, 0)
+
+    def link_all(self) -> None:
+        """Every line but the host's may send to every other line."""
+        for index, line in enumerate(self.lines):
+            line.permitted = set() if index == self.host else set(range(len(self.lines))) - {index}
 
 
 class Owner:
@@ -105,6 +151,7 @@ class Owner:
         next_suite: int | None = None,
         foreign_suite: int | None = None,
         context: dict[str, Any] | None = None,
+        after: bytes | None = None,
     ) -> bytes:
         """An owner key update of the Group it holds (Section 6.5) that reveals the key `revealed`
         names, signed with that key over the Group the update names, with `changes` made before the
@@ -113,14 +160,17 @@ class Owner:
         the revealed one covers that cipher suite in place of the suite of the group, so the next
         update reveals a NextOwnerKey of that suite. With `foreign_suite` it is the update of a group
         of that cipher suite in the same epoch, right in every field. With `context` the update names
-        its Group and the signature covers that Group with `context` merged into it (Section 3.4)."""
+        its Group and the signature covers that Group with `context` merged into it (Section 3.4).
+        With `after` that key, one it made, is the next owner key after the revealed one, so that a core
+        can make the same update (Section 11.6)."""
         if foreign_suite is not None:
             foreign = Owner(foreign_suite, b"group of another suite")
             foreign.group["epoch"] = self.group["epoch"]
             return foreign.key_update()
         new_owner_key = self.owner_key(revealed)
         suite_after = next_suite or self.wire.suite_number
-        after = self.new_key() if next_suite is None else self.key_named_for(next_suite)
+        if after is None:
+            after = self.new_key() if next_suite is None else self.key_named_for(next_suite)
         next_after = self.wire.write("NextOwnerKey", self.next_owner_key(after, suite_after))
         update = {
             "header": {},
@@ -146,6 +196,19 @@ class Owner:
             self.public_key, self.private_key, self.next_key = new_owner_key, private_key, after
             self.next_suite = suite_after
         return self.resigned("OwnerKeyUpdate", signed, signed_changes)
+
+    def follow_update(self, next_key: bytes) -> None:
+        """Holds the Group a core made with an owner key update of its own (Section 11.4) that named
+        `next_key` as the next owner key after the revealed one."""
+        self.previous = (self.group, self.next_key)
+        next_owner = self.wire.write("NextOwnerKey", self.next_owner_key(next_key))
+        self.group = {
+            "owner_key": self.next_key,
+            "epoch": self.group["epoch"] + 1,
+            "next_owner_key_hash": self.wire.ref(NEXT_OWNER_KEY, next_owner),
+        }
+        self.public_key, self.private_key = self.next_key, self.private_keys[self.next_key]
+        self.next_key, self.next_suite = next_key, self.wire.suite_number
 
     def closure(
         self,
@@ -191,29 +254,68 @@ class Owner:
     ) -> bytes:
         """The line `host` is the host's; every other line may send to every line but its own, except
         that neither of the two lines `unlinked` may send to the other."""
-        names = [self.salted(name) for _, name in members]
-        lines = []
-        for index, (key, _) in enumerate(members):
+        draft = Draft(self.salted(b"group"), SESSION_LIFETIME, host=host)
+        for index, (key, name) in enumerate(members):
             apart = unlinked if unlinked is not None and index in unlinked else (index,)
-            others = [other for other in range(len(members)) if other not in apart]
-            permissions = rules.line_set_of([] if index == host else others, len(members))
-            lines.append(
-                {
-                    "member_key": key,
-                    "permissions": permissions,
-                    "display_name_hash": self.wire.ref(DISPLAY_NAME, self.wire.write("SaltedName", names[index])),
-                }
-            )
-        group_name = self.salted(b"group")
+            others = {other for other in range(len(members)) if other not in apart}
+            draft.lines.append(DraftLine(key, self.salted(name), set() if index == host else others))
+        return self.approved(number, draft, state_changes=state_changes, full_changes=full_changes)
+
+    def next_group_state(self, held: dict[str, Any], changes: dict[str, Any]) -> bytes:
+        """The full group state the group owner approves after `held` (Section 11.3), in the Group it holds
+        itself: `held` without the devices of `removed`, with those of `added`, and with the group name,
+        the session lifetime and the host that `changes` name. With `link_all` every line but the host's
+        may send to every other; then each of `permissions` changes whether `sender` may send to
+        `receiver`. Devices are named by key reference; one of `added` has a `key` and a `name`. The
+        first group state of an epoch has the number 1 (Section 6.1)."""
+        draft = Draft.of(held)
+        removed = set(changes.get("removed", []))
+        references = [self.wire.key_reference(line.key) for line in draft.lines]
+        draft.keep([index for index, reference in enumerate(references) if reference not in removed])
+        draft.lines += [DraftLine(added["key"], self.salted(added["name"])) for added in changes.get("added", [])]
+        index_of = {self.wire.key_reference(line.key): index for index, line in enumerate(draft.lines)}
+        draft.host = index_of[changes["host"]] if "host" in changes else draft.host
+        if changes.get("link_all", False):
+            draft.link_all()
+        for permission in changes.get("permissions", []):
+            sender, receiver = draft.lines[index_of[permission["sender"]]], index_of[permission["receiver"]]
+            sender.permitted = sender.permitted - {receiver} | ({receiver} if permission["allowed"] else set())
+        draft.lines[draft.host].permitted = set()
+        if "group_name" in changes:
+            draft.group_name = self.salted(changes["group_name"])
+        draft.session_lifetime = changes.get("session_lifetime", draft.session_lifetime)
+        same_epoch = held["group_state"]["group"]["epoch"] == self.group["epoch"]
+        number = held["group_state"]["group_state_number"] + 1 if same_epoch else FIRST_GROUP_STATE
+        return self.approved(number, draft)
+
+    def approved(
+        self,
+        number: int,
+        draft: Draft,
+        *,
+        state_changes: dict[str, Any] | None = None,
+        full_changes: dict[str, Any] | None = None,
+    ) -> bytes:
+        """The full group state of `draft` with the number `number`, signed by the group owner."""
+        names = [line.name for line in draft.lines]
+        lines = [
+            {
+                "member_key": line.key,
+                "permissions": rules.line_set_of(sorted(line.permitted), len(draft.lines)),
+                "display_name_hash": self.wire.ref(DISPLAY_NAME, self.wire.write("SaltedName", line.name)),
+            }
+            for line in draft.lines
+        ]
+        group_name = draft.group_name
         encoded = [self.wire.write("GroupStateLine", line) for line in lines]
-        keys = sorted(self.wire.key_reference(key) for key, _ in members)
+        keys = sorted(self.wire.key_reference(line.key) for line in draft.lines)
         state = {
             "header": {},
             "cipher_suite": self.wire.suite_number,
             "group": self.group,
             "group_state_number": number,
-            "host": host,
-            "max_session_lifetime": SESSION_LIFETIME,
+            "host": draft.host,
+            "max_session_lifetime": draft.session_lifetime,
             "group_name_hash": self.wire.ref(GROUP_NAME, self.wire.write("SaltedName", group_name)),
             "line_count": len(lines),
             "root": tree.root(self.wire.digest, encoded),

@@ -16,16 +16,17 @@
 )]
 
 use cpb_conformance::captured::{
-    BOOTSTRAPPING, Captured, CapturedDevice, Content, PAIR, SECOND_ANNOUNCEMENT, bootstrap_captured,
-    bootstrap_with_captured_code, bytes_change, bytes_of, captured_host_group, captured_host_with_members,
-    device_with_held_key, flip, group_value, join, sealed, supported_suites,
+    BOOTSTRAPPING, Captured, CapturedDevice, Content, PAIR, SECOND_ANNOUNCEMENT, bootstrap_with_captured_code,
+    bytes_change, bytes_of, captured_host_group, captured_host_with_members, device_with_held_key, flip, join, sealed,
+    supported_suites,
 };
 use cpb_conformance::group::{
-    Group, Member, admit_held_devices, approve_held_devices, bootstrap_with_host_code, event_kinds, group_with_members,
-    hosted_group, hosted_group_with, new_device, reported, settle_network, state_of, step, step_ok,
+    Group, Member, admit_held_devices, bootstrap_with_host_code, event_kinds, group_with_members, hosted_group,
+    new_device, next_group_state, reported, settle_network, state_of, step, step_ok,
 };
 use cpb_conformance::json::{self, Value};
-use cpb_conformance::states::{TOO_FEW_HOSTED_MEMBERS, discard_claim, discards, discards_naming, message_kind};
+use cpb_conformance::observe::CERTIFICATE;
+use cpb_conformance::states::{DeviceState, discard_claim, discards, discards_naming, expect_state, message_kind};
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
 use cpb_simulator::results::Outcome;
 use cpb_simulator::storage::{Record, RecordName};
@@ -207,23 +208,11 @@ fn host_discards_packets_that_only_a_host_sends() -> Result<(), Failure> {
 
         let mut world = World::new(SEED);
         let captured = Captured::attach(&mut world)?;
-        let mut config = DeviceConfig::new(suite);
-        config.limits.max_hosted_members = TOO_FEW_HOSTED_MEMBERS;
-        let mut group = hosted_group_with(&mut world, TEST, config)?;
-        let member = bootstrap_captured(&mut world, TEST, &captured, &group, "captured member")?;
-        let device = new_device(&mut world, TEST, "member", suite)?;
-        bootstrap_with_host_code(&mut world, TEST, &group, device, b"member")?;
-        let mark = world.mark();
-        approve_held_devices(&mut world, TEST, &mut group)?;
-        let host = Participant::Device(group.host.device);
-        step(
-            &world,
-            TEST,
-            "api.md 7.1, A.2",
-            "a host whose limits cannot hold the group it is named to host reports CPB_EVENT_HOST_NEEDS_MEMORY",
-            &event_kinds(&world, host, mark),
-            reported(&world, host, mark, cpb_event_kind::CPB_EVENT_HOST_NEEDS_MEMORY),
-        )?;
+        let mut group = hosted_group(&mut world, TEST, suite)?;
+        let member = join(&mut world, TEST, &captured, &mut group, "captured member")?;
+        world.left_unconfirmed.push((group.host.device, CERTIFICATE));
+        next_group_state(&mut world, TEST, &group)?;
+        expect_state(&mut world, TEST, group.host.device, DeviceState::HostWithoutCertificate)?;
         let claim = discard_claim(TEST, &["T-068", "T-074", "F-024"], "format C.3, 9.4", expected);
         each_discarded(
             &mut world,
@@ -270,8 +259,8 @@ fn device_raised_to_the_largest_boot_count_starts_no_other_session() -> Result<(
         let (device, holder) = device_with_held_key(&mut world, TEST, &captured, "member", suite)?;
         bootstrap_with_host_code(&mut world, TEST, &group, device, b"member")?;
         admit_held_devices(&mut world, TEST, &mut group)?;
-        let binding = world.group_of_tool(group.tool)?;
-        captured.command(&mut world, &holder, "bind_group", [("group", group_value(&binding))])?;
+        let binding = captured.group_of(&mut world, &group)?;
+        captured.command(&mut world, &holder, "bind_group", [("group", binding.clone())])?;
         let largest = Value::Number(i128::from(u32::MAX - 1));
         captured.command(
             &mut world,
@@ -335,8 +324,8 @@ fn record_near_the_largest_boot_count(
     let (raised, holder) = device_with_held_key(world, test, captured, "raised device", suite)?;
     bootstrap_with_host_code(world, test, group, raised, b"raised device")?;
     admit_held_devices(world, test, group)?;
-    let binding = world.group_of_tool(group.tool)?;
-    captured.command(world, &holder, "bind_group", [("group", group_value(&binding))])?;
+    let binding = captured.group_of(world, group)?;
+    captured.command(world, &holder, "bind_group", [("group", binding.clone())])?;
     let before = u32::MAX.saturating_sub(STARTS_LEFT).saturating_sub(1);
     captured.set(world, &holder, "boot_count", Value::Number(i128::from(before)))?;
     let (_, sent) = captured.quietly(world, &holder, "start_session", [])?;
@@ -813,8 +802,8 @@ fn host_discards_announcements_of_strangers_addressed_elsewhere_before_answering
         let group = group_with_members(&mut world, TEST, suite, 1)?;
         let member = group.members.first().cloned().ok_or("the group has no member")?;
         let stranger = captured.add(&mut world, "stranger", suite)?;
-        let binding = world.group_of_tool(group.tool)?;
-        captured.command(&mut world, &stranger, "bind_group", [("group", group_value(&binding))])?;
+        let binding = captured.group_of(&mut world, &group)?;
+        captured.command(&mut world, &stranger, "bind_group", [("group", binding.clone())])?;
         let _ = captured.quietly(&mut world, &stranger, "start_session", [])?;
         let call = world.start_session(group.host.device)?;
         step_ok(&world, TEST, "api.md 3.1, 4.3", call)?;

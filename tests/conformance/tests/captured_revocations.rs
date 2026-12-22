@@ -17,22 +17,21 @@
 
 use cpb_conformance::captured::{
     Captured, CapturedDevice, bootstrap_with_captured_code, bytes_change, bytes_of, captured_host_group,
-    captured_host_with_members, device_with_held_key, group_value, join, supported_suites,
+    captured_host_with_members, device_with_held_key, join, supported_suites,
 };
 use cpb_conformance::group::{
     Group, Member, admit_held_devices, begin_member_sessions, event_kinds, group_with_members, reported,
     settle_network, state_of, step, step_ok,
 };
 use cpb_conformance::json::{self, Value};
+use cpb_conformance::manage::{FormerHost, move_host};
 use cpb_conformance::observe::{held_announcements, holds_record, sent_kinds, suite_lengths};
 use cpb_conformance::states::message_kind;
 use cpb_conformance::states::{discard_claim, discards};
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
 use cpb_simulator::results::Outcome;
 use cpb_simulator::{Participant, Start, World};
-use cpb_sys::{
-    cpb_cipher_suite, cpb_draft_kind, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_stop_reason,
-};
+use cpb_sys::{cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_stop_reason};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x0052_4556_4f4b_4544;
@@ -42,9 +41,6 @@ const ANYONE_ADDRESS: &[u8] = b"anyone";
 const TWO_MEMBERS: usize = 2;
 /// One core group member.
 const ONE_MEMBER: usize = 1;
-/// The `max_hosted_members` of a device named as host, when the application does not know it
-/// (`cpb_tool_draft_set_host`).
-const HOST_MEMORY_UNKNOWN: u32 = 0;
 /// How many times the revoked member restarts after its records are copied, so that the copy
 /// announces a lower boot count than the member's last.
 const RESTARTS_AFTER_THE_COPY: usize = 2;
@@ -306,8 +302,8 @@ fn member_stops_on_evidence_about_its_own_key_after_a_certificate_revoking_it() 
         let (device, key_holder) = device_with_held_key(&mut world, TEST, &captured, "member", suite)?;
         bootstrap_with_captured_code(&mut world, TEST, &captured, &host, device, b"member")?;
         admit_held_devices(&mut world, TEST, &mut group)?;
-        let binding = world.group_of_tool(group.tool)?;
-        captured.command(&mut world, &key_holder, "bind_group", [("group", group_value(&binding))])?;
+        let binding = captured.group_of(&mut world, &group)?;
+        captured.command(&mut world, &key_holder, "bind_group", [("group", binding.clone())])?;
         captured.quietly(&mut world, &key_holder, "start_session", [])?;
         let evidence = bytes_of(&captured.command(&mut world, &key_holder, "evidence", [])?, "bytes")?;
         let reference = world.key_reference_of(device)?;
@@ -330,7 +326,7 @@ fn member_stops_on_evidence_about_its_own_key_after_a_certificate_revoking_it() 
         let claim = Claim {
             test: TEST,
             requirements: &[],
-            section: "format 7.3, 9.8",
+            section: "format 7.3",
             expected: "a group member that takes copied key evidence about its own key stops with \
                        CPB_STOP_OWN_KEY_COPIED and reports CPB_EVENT_STOPPED",
             strength: Strength::Required,
@@ -386,7 +382,7 @@ fn steps_named(world: &World, device: &CapturedDevice, mark: usize, name: &str) 
 
 /// A core group member takes evidence that the key of a captured member is copied while its host is
 /// out of reach, so that nobody else holds it: a group member keeps only the key reference (format
-/// 7.3). A group state then names it as host, at once or after a restart in between. Every group
+/// 7.3). The group owner then makes it the host, at once or after a restart in between. Every group
 /// state certificate it issues, the first included, lists the line of that key in `revoked`, and it
 /// sends no evidence, which it does not hold. Given the evidence again, it holds it whole and sends
 /// the other captured member an evidence packet, although the key is revoked already.
@@ -447,13 +443,7 @@ fn revokes_by_reference(
         restart(&mut world, test, new_host.device)?;
     }
     let mark = world.mark();
-    let call = world.draft_begin(group.tool, cpb_draft_kind::CPB_DRAFT_NEXT)?;
-    step_ok(&world, test, "api.md 8", call)?;
-    let call = world.draft_set_host(group.tool, new_host.line, HOST_MEMORY_UNKNOWN)?;
-    step_ok(&world, test, "api.md 8", call)?;
-    let call = world.approve_draft(group.tool)?;
-    step_ok(&world, test, "api.md 8, format 6.1", call)?;
-    settle_network(&mut world, test)?;
+    move_host(&mut world, test, &mut group, &new_host, FormerHost::Stays)?;
     let certificates = revoked_lines_taken(&world, &witness, mark);
     let spread = evidence_packets_taken(&world, &witness, mark);
     let bare = sent_kinds(&world, new_host.device, mark)

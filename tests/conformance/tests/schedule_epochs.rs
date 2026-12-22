@@ -17,8 +17,8 @@
 )]
 
 use cpb_conformance::captured::{
-    Captured, Content, OwnerKeys, bytes_of, captured_host_with_members, holds_pipe_with, join, latest_announcement,
-    owner_held_group, sealed, supported_suites,
+    Captured, Content, OwnerKeys, bytes_of, captured_host_with_members, holds_pipe_with, join, owner_held_group,
+    sealed, supported_suites,
 };
 use cpb_conformance::catalog::{remove_member, rename_group, update_owner_key};
 use cpb_conformance::core_commands::Refusal;
@@ -27,16 +27,19 @@ use cpb_conformance::group::{
     hosted_group_with, new_device, reported, settle_network, state_of, step, step_ok,
 };
 use cpb_conformance::json::{self, Value};
+use cpb_conformance::manage::{close_group, next_owner_keys, owner_moved};
 use cpb_conformance::observe::{deliver_holding, holds_record, required, sent_by_device};
 use cpb_conformance::runs::{
     RUN_TRANSFER_LENGTH, member_at, open_run_transfer, run_suite, transfer_goes_through, transfers_taken,
 };
-use cpb_conformance::states::{answers_and_takes_nothing, discard_claim, discards, message_kind, takes_nothing};
+use cpb_conformance::states::{discard_claim, discards, message_kind, takes_nothing};
 use cpb_conformance::{Failure, fail_if_any, record};
-use cpb_simulator::interface::Destination;
 use cpb_simulator::results::Outcome;
 use cpb_simulator::{DeviceConfig, Envelope, Participant, Start, World};
-use cpb_sys::{cpb_check, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_status, cpb_stop_reason};
+use cpb_sys::{
+    CPB_FIRST_GROUP_STATE_NUMBER, cpb_check, cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_record_kind,
+    cpb_role, cpb_status, cpb_stop_reason,
+};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x4550_4f43_4853_3031;
@@ -46,78 +49,35 @@ const ONE_MEMBER: usize = 1;
 const TWO_UPDATES: usize = 2;
 /// The owner key updates the host keeps when it is to drop the one a member needs (format 13.3).
 const ONE_KEPT_UPDATE: u32 = 1;
-/// The admission requests a host gives in answer to an owner request without an authorization.
-const NO_ADMISSION_REQUESTS: i128 = 0;
 /// How far above the group state the host holds the key store numbers the next one it signs.
 const LATER_GROUP_STATE: u32 = 2;
-/// The transport address the owner messages come from: anyone may deliver them.
+/// The transport address the messages of the group owner come from: anyone may deliver them.
 const OWNER_ADDRESS: &[u8] = b"owner";
 /// The display name of the group in the group state approved after the group closure was made.
 const LATER_GROUP_NAME: &[u8] = b"later group";
 
-/// What the tool sent while the devices given were cut off: at the owner key update, the messages
-/// sealed to the host; then the owner key updates it sends for all devices with the group closure.
-struct Missed {
-    to_host: Vec<Envelope>,
-    updates: Vec<Envelope>,
+/// Gives `device` an owner key update alone, which anyone may deliver, and lets the network settle.
+fn give_update(world: &mut World, test: &str, device: usize, update: &[u8]) -> Result<(), Failure> {
+    world.inject(Participant::Device(device), OWNER_ADDRESS, update.to_vec())?;
+    settle_network(world, test)
 }
 
-/// The tool moves the group to the next owner key and then closes it, while `cut` are cut off; gives
-/// what it sent (api.md 8, format 6.5, 6.6, 11). The group closure itself the test gives to nobody.
-fn missed_update_and_closure(
+/// A group whose owner keys stand in a key store, with a core host and one ready core group member.
+fn owner_held_group_with_a_member(
     world: &mut World,
     test: &str,
-    group: &Group,
-    cut: &[Participant],
-) -> Result<Missed, Failure> {
-    world.isolated.extend(cut.iter().copied());
-    let result = update_then_close(world, test, group);
-    world.isolated.retain(|participant| !cut.contains(participant));
-    result
-}
-
-fn update_then_close(world: &mut World, test: &str, group: &Group) -> Result<Missed, Failure> {
-    let tool = Participant::Tool(group.tool);
-    let before_update = world.mark();
-    let call = world.update_owner_key(group.tool)?;
-    step_ok(world, test, "api.md 8, format 6.5", call)?;
+    captured: &Captured,
+    suite: cpb_cipher_suite,
+) -> Result<(Group, OwnerKeys, Member), Failure> {
+    let (mut group, owner) = owner_held_group(world, test, captured, suite)?;
+    let device = new_device(world, test, "member", suite)?;
+    bootstrap_with_host_code(world, test, &group, device, b"member")?;
+    admit_held_devices(world, test, &mut group)?;
+    let member = member_at(&group, 0)?;
+    let call = world.start_session(member.device)?;
+    step_ok(world, test, "api.md 3.1", call)?;
     settle_network(world, test)?;
-    let before_closure = world.mark();
-    let call = world.close_group(group.tool)?;
-    step_ok(world, test, "api.md 8, format 6.6", call)?;
-    settle_network(world, test)?;
-    let at_closure: Vec<u64> = world.sent_since(tool, before_closure).iter().map(|envelope| envelope.id).collect();
-    let to_host: Vec<Envelope> = world
-        .sent_since(tool, before_update)
-        .into_iter()
-        .filter(|envelope| !at_closure.contains(&envelope.id))
-        .filter(|envelope| matches!(envelope.destination, Destination::Device { .. }))
-        .cloned()
-        .collect();
-    let updates: Vec<Envelope> = world
-        .sent_since(tool, before_closure)
-        .into_iter()
-        .filter(|envelope| message_kind(&envelope.bytes) == Some(cpb_message_kind::CPB_MESSAGE_OWNER_KEY_UPDATE))
-        .cloned()
-        .collect();
-    step(
-        world,
-        test,
-        "api.md 8, format 11",
-        "the tool seals the owner key update to the host and queues the owner key updates for all devices with the \
-         group closure",
-        &format!("sealed to the host {}; updates for all devices {}", to_host.len(), updates.len()),
-        !to_host.is_empty() && !updates.is_empty(),
-    )?;
-    Ok(Missed { to_host, updates })
-}
-
-/// Gives `device` each of `envelopes` as it was sent, and lets the network settle.
-fn give(world: &mut World, test: &str, device: usize, envelopes: &[Envelope]) -> Result<(), Failure> {
-    for envelope in envelopes {
-        world.inject(Participant::Device(device), &envelope.from_address, envelope.bytes.clone())?;
-    }
-    settle_network(world, test)
+    Ok((group, owner, member))
 }
 
 /// How many packets a device sent since `mark`.
@@ -130,36 +90,40 @@ fn is_packet(envelope: &Envelope) -> bool {
     message_kind(&envelope.bytes) == Some(cpb_message_kind::CPB_MESSAGE_PACKET)
 }
 
-/// A group member and its host are cut off while the tool moves the group to the next owner key and
-/// closes it. The member then takes the owner key update alone, which the tool sent for all devices:
-/// it moves to the next epoch with the group state it holds and begins a new session there (run 83).
-/// Until it holds a group state of that epoch it opens no transfer (impossible run 92), takes no
-/// setup packet of its host, still in the epoch the member left (impossible run 93), and takes no
-/// group state certificate of that host (impossible run 91). The host then takes the update the
-/// tool sealed to it, with the first group state of the new epoch; the member takes that group
-/// state from it and then its group state certificate, and a transfer goes through (run 83).
+/// The group owner signs an owner key update; a group member takes it alone while its host has not
+/// made it yet: it moves to the next epoch with the group state it holds and begins a new session
+/// there (run 83). Until it holds a group state of that epoch it opens no transfer (impossible run
+/// 92), takes no setup packet of its host, still in the epoch the member left (impossible run 93), and
+/// takes no group state certificate of that host (impossible run 91). The group owner then makes the
+/// same update on the host, with the same new next owner key, and approves the first group state of
+/// the new epoch; the member takes that group state from the host and then its group state certificate,
+/// and a transfer goes through (run 83).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_member_that_passed_by_the_update_alone_waits_for_a_group_state_of_its_epoch() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/schedule_epochs.rs::a_member_that_passed_by_the_update_alone_waits_for_a_group_state_of_its_epoch";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        member_passes_before_its_host(TEST, suite, &mut failed)?;
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+fn member_passes_before_its_host(test: &str, suite: cpb_cipher_suite, failed: &mut Vec<String>) -> Result<(), Failure> {
     let mut world = World::new(SEED);
-    let group = group_with_members(&mut world, TEST, run_suite(TEST)?, ONE_MEMBER)?;
-    let member = member_at(&group, 0)?;
+    let captured = Captured::attach(&mut world)?;
+    let (group, owner, member) = owner_held_group_with_a_member(&mut world, test, &captured, suite)?;
     let host = group.host.device;
-    let missed = missed_update_and_closure(
-        &mut world,
-        TEST,
-        &group,
-        &[Participant::Device(host), Participant::Device(member.device)],
-    )?;
+    let (next, after) = next_owner_keys(&mut world, &group)?;
+    let update = captured.owner_message(&owner, "owner_key_update", [("after", json::hex(&after))])?;
     let before = state_of(&mut world, member.device)?;
     let mark = world.mark();
-    give(&mut world, TEST, member.device, &missed.updates)?;
+    give_update(&mut world, test, member.device, &update)?;
     let passed = state_of(&mut world, member.device)?;
     let participant = Participant::Device(member.device);
     step(
         &world,
-        TEST,
+        test,
         "models/bus/bus_traces.pyv.part, run 83; format 6.5, 7.1",
         "the group member takes the owner key update alone: CPB_EVENT_EPOCH_CHANGED naming the next epoch, the next \
          epoch, a new session, and no group state certificate in it",
@@ -178,10 +142,12 @@ fn a_member_that_passed_by_the_update_alone_waits_for_a_group_state_of_its_epoch
             && passed.boot_count > before.boot_count
             && !passed.ready,
     )?;
-    let mut failed = Vec::new();
-    nothing_before_a_group_state_of_its_epoch(&mut world, TEST, &group, &member, &mut failed)?;
+    nothing_before_a_group_state_of_its_epoch(&mut world, test, &group, &member, failed)?;
     let mark = world.mark();
-    give(&mut world, TEST, host, &missed.to_host)?;
+    let call = world.update_owner_key(host, &next, &after)?;
+    step_ok(&world, test, "api.md 8.4, format 11.4, 11.6", call)?;
+    owner_moved(&mut world, &group, &after)?;
+    rename_group(&mut world, test, &group, LATER_GROUP_NAME)?;
     let host_epoch = state_of(&mut world, host)?.epoch;
     let after = state_of(&mut world, member.device)?;
     let observed = format!(
@@ -191,11 +157,11 @@ fn a_member_that_passed_by_the_update_alone_waits_for_a_group_state_of_its_epoch
         event_kinds(&world, participant, mark)
     );
     let claim = required(
-        TEST,
+        test,
         &[],
         "models/bus/bus_traces.pyv.part, run 83; format 9.7, 6.7",
-        "once its host has taken the owner key update the tool sealed to it, the group member takes from the host \
-         the group state of its epoch and then the host's group state certificate: CPB_EVENT_GROUP_STATE_ACCEPTED \
+        "once the group owner has made the same owner key update on the host and approved a group state there, the \
+         group member takes from the host the group state of its epoch and then the host's group state certificate: CPB_EVENT_GROUP_STATE_ACCEPTED \
          and CPB_EVENT_READY, in the host's epoch",
     );
     let held = host_epoch == passed.epoch
@@ -208,13 +174,13 @@ fn a_member_that_passed_by_the_update_alone_waits_for_a_group_state_of_its_epoch
     } else {
         transfer_goes_through(
             &mut world,
-            TEST,
+            test,
             "models/bus/bus_traces.pyv.part, run 83; format 9.5",
             &member,
             &group.host,
         )?;
     }
-    fail_if_any(TEST, SEED, &failed)
+    Ok(())
 }
 
 /// The group member passed into the next epoch by the owner key update alone; its host is still in
@@ -298,8 +264,8 @@ fn nothing_before_a_group_state_of_its_epoch(
     Ok(())
 }
 
-/// A group member and its captured host take the owner key update alone, both cut off from the tool:
-/// they hold a pipe in the next epoch, and both still hold the group state of the epoch they left.
+/// A group member and its captured host each take the owner key update alone, before any group state of
+/// the epoch it leads to: they hold a pipe in the next epoch, and both still hold the group state of the epoch they left.
 /// Though every key is right, the member opens no transfer to that host (impossible run 92), takes no
 /// setup packet of it (impossible run 93) and no group state certificate of the group state both hold
 /// (impossible run 91): it holds no group state of its epoch (format C.1, property `own_epoch`).
@@ -316,12 +282,11 @@ fn a_pipe_of_the_next_epoch_carries_nothing_before_its_group_state() -> Result<(
         let member = member_at(&group, 0)?;
         let participant = Participant::Device(member.device);
         captured.set(&mut world, &host, "send_certificates", Value::Bool(false))?;
-        let cut = [Participant::Captured(host.position), participant];
-        let missed = missed_update_and_closure(&mut world, TEST, &group, &cut)?;
+        let owner = &group.store.as_ref().ok_or("the group has no key store")?.keys;
+        let update = advancing_update(&captured, owner)?;
         let left = state_of(&mut world, member.device)?;
-        let update = missed.updates.first().ok_or("the tool sent no owner key update")?;
-        captured.command(&mut world, &host, "pass_epoch", [("update", json::hex(&update.bytes))])?;
-        give(&mut world, TEST, member.device, &missed.updates)?;
+        captured.command(&mut world, &host, "pass_epoch", [("update", json::hex(&update))])?;
+        give_update(&mut world, TEST, member.device, &update)?;
         let passed = state_of(&mut world, member.device)?;
         let paired = holds_pipe_with(&mut world, &captured, &host, &member.reference)?;
         step(
@@ -382,7 +347,7 @@ fn a_pipe_of_the_next_epoch_carries_nothing_before_its_group_state() -> Result<(
     fail_if_any(TEST, SEED, &failed)
 }
 
-/// A group member is cut off while the tool moves the group to the next owner key twice; it then
+/// A group member is cut off while the group owner updates the owner key twice; it then
 /// begins a new session in its old epoch. The host answers with a `HostLine`, which the network loses
 /// here, and with one group state update packet that carries both owner key updates and brings the
 /// member two epochs on (run 33).
@@ -463,10 +428,10 @@ fn accepted_then_ready_from_one_message(world: &World, participant: Participant,
         && once(cpb_event_kind::CPB_EVENT_READY)
 }
 
-/// A host that keeps one owner key update; a group member is cut off while the tool moves the group
-/// on twice and closes it. The host takes the group closure and goes on, restarts, and answers the
+/// A host that keeps one owner key update; a group member is cut off while the group owner updates the
+/// owner key twice and closes the group. The host takes the group closure and goes on, restarts, and answers the
 /// member's session in the old epoch with an update unavailable packet; the member takes it from its
-/// host and stops (run 81).
+/// host, reports it and waits in its epoch (run 81).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_host_after_the_closure_tells_a_member_it_cannot_bring_forward() -> Result<(), Failure> {
@@ -487,9 +452,7 @@ fn a_host_after_the_closure_tells_a_member_it_cannot_bring_forward() -> Result<(
         update_owner_key(&mut world, TEST, &group)?;
     }
     let mark = world.mark();
-    let call = world.close_group(group.tool)?;
-    step_ok(&world, TEST, "api.md 8, format 6.6", call)?;
-    settle_network(&mut world, TEST)?;
+    close_group(&mut world, TEST, &group)?;
     let closed = state_of(&mut world, host)?;
     step(
         &world,
@@ -505,16 +468,19 @@ fn a_host_after_the_closure_tells_a_member_it_cannot_bring_forward() -> Result<(
     step_ok(&world, TEST, "api.md 3.1", call)?;
     settle_network(&mut world, TEST)?;
     world.isolated.retain(|isolated| *isolated != participant);
+    let before = state_of(&mut world, device)?;
     let mark = world.mark();
     let call = world.start_session(device)?;
     step_ok(&world, TEST, "api.md 3.1", call)?;
     settle_network(&mut world, TEST)?;
     let after = state_of(&mut world, device)?;
-    let kept = holds_record(&world, device, cpb_record_kind::CPB_RECORD_UPDATE_UNAVAILABLE);
     let observed = format!(
-        "role {:?}, stop reason {:?}; kept: {kept}; events: {}",
+        "role {:?}, stop reason {:?}, waits {}, epoch {} then {}; events: {}",
         after.role,
         after.stop_reason,
+        after.waits_for_owner_key_updates,
+        before.epoch,
+        after.epoch,
         event_kinds(&world, participant, mark)
     );
     let claim = required(
@@ -522,13 +488,13 @@ fn a_host_after_the_closure_tells_a_member_it_cannot_bring_forward() -> Result<(
         &[],
         "models/bus/bus_traces.pyv.part, run 81; format 9.8, 13.3",
         "the host after the group closure, which no longer keeps the owner key update of the member's epoch, answers \
-         its session with an update unavailable packet; the member takes it from its host and stops: \
-         CPB_RECORD_UPDATE_UNAVAILABLE, CPB_EVENT_STOPPED, CPB_STOP_UPDATE_UNAVAILABLE",
+         its session with an update unavailable packet; the member takes it from its host and waits in its epoch, \
+         still a group member: CPB_EVENT_UPDATE_UNAVAILABLE, waits_for_owner_key_updates",
     );
-    let held = after.role == cpb_role::CPB_ROLE_STOPPED
-        && after.stop_reason == cpb_stop_reason::CPB_STOP_UPDATE_UNAVAILABLE
-        && kept
-        && reported(&world, participant, mark, cpb_event_kind::CPB_EVENT_STOPPED);
+    let held = after.role == cpb_role::CPB_ROLE_MEMBER
+        && after.waits_for_owner_key_updates
+        && (after.epoch, after.group_state_number) == (before.epoch, before.group_state_number)
+        && reported(&world, participant, mark, cpb_event_kind::CPB_EVENT_UPDATE_UNAVAILABLE);
     record(&world, claim, &observed, held)?;
     fail_if_any(TEST, SEED, &if held { Vec::new() } else { vec![observed] })
 }
@@ -536,7 +502,7 @@ fn a_host_after_the_closure_tells_a_member_it_cannot_bring_forward() -> Result<(
 /// A group member is cut off while the host takes an owner key update. The host has ended its
 /// session with the member, which is still in the epoch the host left: it opens no transfer to it and
 /// sends it no packet (impossible runs 41 and 42). A device the host bootstraps now is bootstrapped
-/// into the host's new epoch (impossible run 50). The tool then removes the member; the member
+/// into the host's new epoch (impossible run 50). The group owner then removes the member; the member
 /// begins a session in its old epoch and takes, across the epoch, the group state that does not
 /// name it, and stops as removed (run 74).
 #[test]
@@ -611,63 +577,13 @@ fn a_host_that_moved_acts_only_in_its_new_epoch() -> Result<(), Failure> {
     fail_if_any(TEST, SEED, &failed)
 }
 
-/// The members of a full group state the key store signs, the host first (`owner_full_group_state`
-/// of `tools/cpb_device/server.py`).
-fn members_value(members: &[&Member]) -> Value {
-    Value::Array(
-        members
-            .iter()
-            .map(|member| json::object([("key", json::hex(&member.key)), ("name", json::hex(&member.name))]))
-            .collect(),
-    )
-}
-
-/// A full group state the key store `owner` signs under `number` with `members`; the oracle learns
-/// that the group owner approved it.
-fn full_group_state(
-    world: &mut World,
-    captured: &Captured,
-    owner: &OwnerKeys,
-    members: Value,
-    number: u32,
-) -> Result<Vec<u8>, Failure> {
-    world.owner_signed_group_state(number);
-    captured.owner_message(
-        owner,
-        "owner_full_group_state",
-        [("members", members), ("number", Value::Number(i128::from(number)))],
-    )
-}
-
-/// An owner request of the key store `owner` to the session the host announced last, with
-/// `messages` and no authorization.
-fn owner_request(
-    world: &World,
-    captured: &Captured,
-    owner: &OwnerKeys,
-    group: &Group,
-    messages: &[&[u8]],
-) -> Result<Vec<u8>, Failure> {
-    let announcement = latest_announcement(world, group.host.device).ok_or("the host announced no session")?;
-    let messages = messages.iter().map(|message| json::hex(message)).collect();
-    captured.owner_message(
-        owner,
-        "owner_request",
-        [
-            ("announcement", json::hex(&announcement)),
-            ("host_key", json::hex(&group.host.key)),
-            ("messages", Value::Array(messages)),
-        ],
-    )
-}
-
 /// The key store's owner key update of the epoch it holds, after which it holds the next epoch.
 fn advancing_update(captured: &Captured, owner: &OwnerKeys) -> Result<Vec<u8>, Failure> {
     captured.owner_message(owner, "owner_key_update", [("advance", Value::Bool(true))])
 }
 
-/// The group owner's key store makes the group closure of the first epoch public before the tool
-/// approves one more group state; the host takes that group state and then the closure, and goes on
+/// The group closure of the first epoch is made public before the group owner approves one more group
+/// state; the host takes that group state and then the closure, and goes on
 /// as the host after the closure (run 27). After a restart it takes neither evidence that the key of
 /// a group member is copied (impossible run 89) nor an owner key update or a group state of a later
 /// epoch (impossible run 36).
@@ -680,7 +596,6 @@ fn a_closure_made_public_early_ends_the_group_after_the_later_group_state() -> R
         let mut world = World::new(SEED);
         let captured = Captured::attach(&mut world)?;
         let (mut group, owner) = owner_held_group(&mut world, TEST, &captured, suite)?;
-        let first_epoch = world.group_of_tool(group.tool)?;
         let sender = join(&mut world, TEST, &captured, &mut group, "captured member")?;
         let evidence = bytes_of(&captured.command(&mut world, &sender, "evidence", [])?, "bytes")?;
         let closure = captured.owner_message(&owner, "owner_closure", [])?;
@@ -724,35 +639,36 @@ fn a_closure_made_public_early_ends_the_group_after_the_later_group_state() -> R
         if !discards(&mut world, claim, host, &sender.address, evidence)? {
             failed.push(format!("{suite:?}: the host after the closure took evidence"));
         }
-        let number = closed.group_state_number.saturating_add(LATER_GROUP_STATE);
         let update = advancing_update(&captured, &owner)?;
-        let later = full_group_state(&mut world, &captured, &owner, members_value(&[&group.host]), number)?;
-        captured.bind_owner_group(&owner, &first_epoch)?;
-        let request = owner_request(&world, &captured, &owner, &group, &[&update, &later])?;
-        let expected = "the host after the group closure, also after a restart, discards an owner key update given \
-                        alone: CPB_STATUS_DISCARDED, nothing sent, stored or reported";
-        let claim = discard_claim(TEST, &[], "models/bus/bus_impossible.pyv.part, run 36; format 6.6", expected);
-        if !discards(&mut world, claim, host, OWNER_ADDRESS, update)? {
-            failed.push(format!("{suite:?}: the host after the closure took an owner key update"));
-        }
-        let expected = "the host after the group closure, also after a restart, discards an owner request with an \
-                        owner key update and a group state of a later epoch: CPB_STATUS_DISCARDED, no HostResponse, \
-                        nothing stored or reported";
-        let claim = discard_claim(TEST, &[], "models/bus/bus_impossible.pyv.part, run 36; format 6.6", expected);
-        if !discards(&mut world, claim, host, OWNER_ADDRESS, request)? {
-            failed.push(format!("{suite:?}: the host after the closure took a group state of a later epoch"));
+        let new_host = group.captured.first().ok_or("the group has no captured member")?;
+        let first_number = CPB_FIRST_GROUP_STATE_NUMBER;
+        let later = captured.full_group_state(&mut world, &owner, &[new_host, &group.host], first_number)?;
+        let host_line = captured.host_line_of(&mut world, &sender, &later, &group.host.reference, &[&update])?;
+        for (what, bytes) in [
+            ("an owner key update given alone", update),
+            ("a HostLine with an owner key update and the first group state of the epoch it leads to", host_line),
+        ] {
+            let expected = format!(
+                "the host after the group closure, also after a restart, discards {what}: CPB_STATUS_DISCARDED, nothing \
+                 sent, stored or reported"
+            );
+            let claim = discard_claim(TEST, &[], "models/bus/bus_impossible.pyv.part, run 36; format 6.6", &expected);
+            if !discards(&mut world, claim, host, OWNER_ADDRESS, bytes)? {
+                failed.push(format!("{suite:?}: the host after the closure took {what}"));
+            }
         }
     }
     fail_if_any(TEST, SEED, &failed)
 }
 
-/// The group owner's key store makes the group closure of the first epoch, then the owner key
-/// update, which the host takes alone while a core group member is cut off. The host discards the
-/// closure of the epoch it left (impossible run 95) and a later group state of that epoch
-/// (impossible run 94); the member, which has not learned of the update, takes the closure and stops
-/// (run 34). Then, the member restarted, the host takes a group state of the new epoch that does not
-/// name the member and is given the member's last session announcement: the member, stopped by the
-/// closure, takes nothing of a later epoch and sends nothing (impossible run 77).
+/// The group owner signs the group closure of the first epoch in advance and then updates the owner key
+/// on the host while a core group member is cut off. The host, which holds no group state of the new
+/// epoch yet, discards the closure of the epoch it left (impossible run 95) and a later group state of
+/// that epoch (impossible run 94); the member, which has not learned of the update, takes the closure
+/// and stops (run 34). Then, the member restarted, the group owner approves a group state of the new
+/// epoch that does not name the member, and the host is given the member's last session announcement:
+/// the member, stopped by the closure, takes nothing of a later epoch and sends nothing (impossible
+/// run 77).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_closure_of_an_epoch_reaches_only_the_devices_still_in_it() -> Result<(), Failure> {
@@ -762,29 +678,22 @@ fn a_closure_of_an_epoch_reaches_only_the_devices_still_in_it() -> Result<(), Fa
     for suite in supported_suites(TEST, &mut failed) {
         let mut world = World::new(SEED);
         let captured = Captured::attach(&mut world)?;
-        let (mut group, owner) = owner_held_group(&mut world, TEST, &captured, suite)?;
-        let device = new_device(&mut world, TEST, "member", suite)?;
-        bootstrap_with_host_code(&mut world, TEST, &group, device, b"member")?;
-        admit_held_devices(&mut world, TEST, &mut group)?;
-        let member = member_at(&group, 0)?;
-        let call = world.start_session(member.device)?;
-        step_ok(&world, TEST, "api.md 3.1", call)?;
-        settle_network(&mut world, TEST)?;
+        let (mut group, owner, member) = owner_held_group_with_a_member(&mut world, TEST, &captured, suite)?;
+        let bearer = captured.add_detached(&mut world, "bearer", suite)?;
         let host = group.host.device;
         let number = state_of(&mut world, host)?.group_state_number.saturating_add(LATER_GROUP_STATE);
-        let earlier = full_group_state(&mut world, &captured, &owner, members_value(&[&group.host, &member]), number)?;
+        let earlier = captured.full_group_state(&mut world, &owner, &[&member, &group.host], number)?;
+        let earlier = captured.host_line_of(&mut world, &bearer, &earlier, &group.host.reference, &[])?;
         let closure = captured.owner_message(&owner, "owner_closure", [])?;
-        let update = advancing_update(&captured, &owner)?;
         let participant = Participant::Device(member.device);
         world.isolated.push(participant);
         let mark = world.mark();
-        world.inject(Participant::Device(host), OWNER_ADDRESS, update)?;
-        settle_network(&mut world, TEST)?;
+        update_owner_key(&mut world, TEST, &group)?;
         step(
             &world,
             TEST,
-            "format 6.5; api.md A.2",
-            "the host takes the owner key update alone: CPB_EVENT_EPOCH_CHANGED",
+            "format 6.5, 11.4; api.md A.2",
+            "the host takes the owner key update made on it: CPB_EVENT_EPOCH_CHANGED",
             &event_kinds(&world, Participant::Device(host), mark),
             reported(&world, Participant::Device(host), mark, cpb_event_kind::CPB_EVENT_EPOCH_CHANGED),
         )?;
@@ -795,31 +704,16 @@ fn a_closure_of_an_epoch_reaches_only_the_devices_still_in_it() -> Result<(), Fa
         if !discards(&mut world, claim, host, OWNER_ADDRESS, closure.clone())? {
             failed.push(format!("{suite:?}: the host took the closure of the epoch it left"));
         }
-        let request = owner_request(&world, &captured, &owner, &group, &[&earlier])?;
-        let expected = "a host that passed into the next epoch by the owner key update alone answers an owner request \
-                        with a later group state of the epoch it left with exactly one HostResponse and takes nothing \
-                        from it: no event of a new group state, its epoch and group state stay";
+        let expected = "a host that passed into the next epoch by the owner key update alone discards a HostLine with a \
+                        later group state of the epoch it left: CPB_STATUS_DISCARDED, nothing sent, stored or reported";
         let claim =
-            discard_claim(TEST, &[], "models/bus/bus_impossible.pyv.part, run 94; format 6.5, 11.4, C.3", expected);
-        match answers_and_takes_nothing(&mut world, claim, host, OWNER_ADDRESS, request)? {
-            None => failed.push(format!("{suite:?}: the host took a later group state of the epoch it left")),
-            Some(response) => {
-                let requests = captured.owner_admission_count(&owner, &response)?;
-                let claim = required(
-                    TEST,
-                    &[],
-                    "format 11.4",
-                    "the HostResponse to an owner request without an authorization carries no admission request",
-                );
-                let observed = format!("admission requests in the HostResponse: {requests}");
-                if record(&world, claim, &observed, requests == NO_ADMISSION_REQUESTS)? == Outcome::Failed {
-                    failed.push(format!("{suite:?}: {observed}"));
-                }
-            }
+            discard_claim(TEST, &[], "models/bus/bus_impossible.pyv.part, run 94; format 6.5, 7.4, C.3", expected);
+        if !discards(&mut world, claim, host, OWNER_ADDRESS, earlier)? {
+            failed.push(format!("{suite:?}: the host took a later group state of the epoch it left"));
         }
         world.isolated.retain(|isolated| *isolated != participant);
         stopped_by_the_closure(&mut world, TEST, member.device, closure, &mut failed)?;
-        takes_nothing_of_a_later_epoch(&mut world, TEST, &captured, &owner, &group, &member, &mut failed)?;
+        takes_nothing_of_a_later_epoch(&mut world, TEST, &mut group, &member, &mut failed)?;
     }
     fail_if_any(TEST, SEED, &failed)
 }
@@ -860,16 +754,14 @@ fn stopped_by_the_closure(
     Ok(())
 }
 
-/// The member stopped by the group closure restarts; the host takes a group state of the new epoch
-/// that does not name it, and is given the member's last session announcement. The member takes
+/// The member stopped by the group closure restarts; the group owner approves a group state of the new
+/// epoch that does not name it, and the host is given the member's last session announcement. The member takes
 /// nothing of the later epoch: it sends nothing, stays stopped by the closure and keeps no removal
 /// (impossible run 77).
 fn takes_nothing_of_a_later_epoch(
     world: &mut World,
     test: &str,
-    captured: &Captured,
-    owner: &OwnerKeys,
-    group: &Group,
+    group: &mut Group,
     member: &Member,
     failed: &mut Vec<String>,
 ) -> Result<(), Failure> {
@@ -880,12 +772,8 @@ fn takes_nothing_of_a_later_epoch(
         .ok_or("the group member announced no session")?;
     world.lose_power(member.device)?;
     let start = world.start_device(member.device, Start::default())?;
-    let number = state_of(world, host)?.group_state_number.saturating_add(LATER_GROUP_STATE);
-    let later = full_group_state(world, captured, owner, members_value(&[&group.host]), number)?;
-    let request = owner_request(world, captured, owner, group, &[&later])?;
     let mark = world.mark();
-    world.inject(Participant::Device(host), OWNER_ADDRESS, request)?;
-    settle_network(world, test)?;
+    remove_member(world, test, group, member)?;
     step(
         world,
         test,

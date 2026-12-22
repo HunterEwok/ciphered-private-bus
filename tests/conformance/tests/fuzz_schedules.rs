@@ -28,11 +28,12 @@ use cpb_conformance::group::{
     Group, begin_member_sessions, event_kinds, group_with_members, reported, settle_network, state_of, step, step_ok,
 };
 use cpb_conformance::judge::a_running_group_admits;
+use cpb_conformance::manage::{next_owner_keys, owner_moved};
 use cpb_conformance::observe::supported_suites;
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
 use cpb_simulator::world::Happening;
 use cpb_simulator::{Faults, Participant, Random, Start, World};
-use cpb_sys::{cpb_cipher_suite, cpb_draft_kind, cpb_event_kind};
+use cpb_sys::{cpb_cipher_suite, cpb_event_kind};
 
 /// The seed of every run in this file; each schedule mixes in its number.
 const SEED: u64 = 0x5343_4845_4455_4C45;
@@ -159,12 +160,16 @@ fn take(world: &mut World, random: &mut Random, group: &Group, action: Action, r
         Action::NextGroupState => {
             let turn = round % u64::try_from(GROUP_NAMES.len()).unwrap_or(1);
             let name = GROUP_NAMES.get(usize::try_from(turn).unwrap_or(0)).copied().unwrap_or_default();
-            world.draft_begin(group.tool, cpb_draft_kind::CPB_DRAFT_NEXT)?;
-            world.draft_set_group_name(group.tool, name)?;
-            world.approve_draft(group.tool)?;
+            let host = group.host.device;
+            world.draft_begin(host)?;
+            world.draft_set_group_name(host, name)?;
+            world.approve_draft(host)?;
         }
         Action::OwnerKeyUpdate => {
-            world.update_owner_key(group.tool)?;
+            let (next, after) = next_owner_keys(world, group).map_err(|failure| format!("{failure:?}"))?;
+            if world.update_owner_key(group.host.device, &next, &after)?.is_ok() {
+                owner_moved(world, group, &after).map_err(|failure| format!("{failure:?}"))?;
+            }
         }
         _ => {}
     }
@@ -297,8 +302,8 @@ fn fuzz_schedules_of_a_group() -> Result<(), Failure> {
             requirements: &[],
             section: SECTION,
             expected: "every step of a schedule keeps the properties of the bus model, and every call returns a \
-                       status the text gives it in a running group: a start, a new session and a step of the tool \
-                       CPB_STATUS_OK, a transfer or a message only what it can wait for",
+                       status the text gives it in a running group: a start, a new session and a step of the \
+                       group owner CPB_STATUS_OK, a transfer or a message only what it can wait for",
             strength: Strength::Required,
         };
         let observed = format!(

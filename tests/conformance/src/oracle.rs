@@ -20,7 +20,7 @@ use cpb_simulator::interface::{Destination, EventDetail};
 use cpb_simulator::world::{Happening, Observer};
 use cpb_simulator::{Participant, World};
 use cpb_sys::{
-    cpb_core_state, cpb_event_kind, cpb_key_reference, cpb_message_kind, cpb_peer_state, cpb_role, cpb_tool_event_kind,
+    cpb_core_state, cpb_event_kind, cpb_key_reference, cpb_message_kind, cpb_peer_state, cpb_role,
     cpb_transfer_direction,
 };
 
@@ -145,8 +145,8 @@ pub struct Oracle {
     test: String,
     position: usize,
     views: BTreeMap<usize, View>,
-    /// Group state numbers the group owner approved: in its tools, or signed with a key store the
-    /// test holds.
+    /// Group state numbers the group owner signed, for a core that asked or with a key store the test
+    /// holds.
     approved: BTreeSet<u32>,
     /// Key references of devices whose records the adversary holds.
     captured_keys: BTreeSet<Vec<u8>>,
@@ -182,11 +182,6 @@ impl Oracle {
                 self.view(device);
             }
             match (entry.participant, entry.happening) {
-                (Participant::Tool(_), Happening::ToolEvent(event)) => {
-                    if event.kind == cpb_tool_event_kind::CPB_TOOL_EVENT_GROUP_STATE_APPROVED.0 {
-                        self.approved.insert(event.group_state_number);
-                    }
-                }
                 (_, Happening::OwnerSignedGroupState { group_state_number }) => {
                     self.approved.insert(group_state_number);
                 }

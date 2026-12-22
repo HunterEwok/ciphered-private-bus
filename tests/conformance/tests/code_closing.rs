@@ -23,7 +23,7 @@ use cpb_simulator::interface::EventDetail;
 use cpb_simulator::{Envelope, Participant, World};
 use cpb_sys::{
     CPB_MIN_PBKDF_ITERATIONS, cpb_cipher_suite, cpb_code_close_reason, cpb_event_kind, cpb_message_kind,
-    cpb_short_code_close_reason, cpb_status, cpb_tool_event_kind,
+    cpb_short_code_close_reason, cpb_status,
 };
 
 /// The seed of every run in this file.
@@ -152,8 +152,8 @@ impl OpenCode {
 /// The host revokes a code, one it issued, one a new device issued or a short code typed on it,
 /// before any new device uses it, or while a bootstrapping begun with it waits for the next message of
 /// the new device: the code bootstraps no device. The host reports no
-/// admission request held, closes the code once with `CPB_CODE_REVOKED` and not as used, and the tool,
-/// which asks for them, is given no admission request; the new device does not report
+/// admission request held, closes the code once with `CPB_CODE_REVOKED` and not as used, and
+/// gives the application no admission request; the new device does not report
 /// `CPB_EVENT_BOOTSTRAPPED` in either case (api.md 7.2: a bootstrapping begun with a revoked code and not yet ended
 /// ends as failed).
 #[test]
@@ -191,9 +191,7 @@ fn a_revoked_code_bootstraps_no_device() -> Result<(), Failure> {
             }
         };
         settle_network(&mut world, TEST)?;
-        let asked = world.request_admission_requests(group.tool)?;
-        step_ok(&world, TEST, "api.md 8, format 11.3", asked)?;
-        settle_network(&mut world, TEST)?;
+        let given = world.admission_requests(host)?.1.len();
         let closed: Vec<(u32, u32)> = world
             .events_since(Participant::Device(host), mark)
             .iter()
@@ -205,20 +203,15 @@ fn a_revoked_code_bootstraps_no_device() -> Result<(), Failure> {
             .collect();
         let held_request =
             reported(&world, Participant::Device(host), mark, cpb_event_kind::CPB_EVENT_ADMISSION_REQUEST_HELD);
-        let tool_requests = world
-            .tool_events_since(Participant::Tool(group.tool), mark)
-            .iter()
-            .filter(|event| event.kind == cpb_tool_event_kind::CPB_TOOL_EVENT_ADMISSION_REQUEST.0)
-            .count();
         let bootstrapped = reported(&world, Participant::Device(device), mark, cpb_event_kind::CPB_EVENT_BOOTSTRAPPED);
         let held = revoked.is_ok()
             && closed == [(code.code_id, cpb_code_close_reason::CPB_CODE_REVOKED.0)]
             && !held_request
-            && tool_requests == 0
+            && given == 0
             && !bootstrapped;
         let observed = format!(
             "code of {source:?}, revoked {when:?}: revoke {:?}; closed (code_id, reason) {closed:?} for code_id {}; admission request \
-             held {held_request}; admission requests given to the tool {tool_requests}; the new device reported \
+             held {held_request}; admission requests given to the application {given}; the new device reported \
              CPB_EVENT_BOOTSTRAPPED {bootstrapped}",
             revoked.status, code.code_id
         );
@@ -229,7 +222,7 @@ fn a_revoked_code_bootstraps_no_device() -> Result<(), Failure> {
                 &[],
                 "api.md 7.2, A.1, A.2; format 8.1",
                 "a code the host revoked bootstraps no device: the host closes it once with CPB_CODE_REVOKED, holds \
-                 no admission request and gives the tool, which asks for them, none, and the new device does not \
+                 no admission request and gives the application none, and the new device does not \
                  report CPB_EVENT_BOOTSTRAPPED, whether it begins after the revocation or was under way",
             ),
             &observed,

@@ -10893,6 +10893,20 @@
    "description": "group_state_number closure_state_number, which only the group closure has"
   },
   {
+   "id": "GroupState/group-state-number-before-the-first",
+   "read_as": "message",
+   "type": "GroupState",
+   "receiver_minor_version": 0,
+   "bytes": "01000100000111000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c0000000000000000000131b0264809170ea0dd3b8ade9b30c40883ead2adc280ddc9a8ad0de380b9ee5600011bc2b47b296b9d6d2a43c7799ab857e6f8091f7f6608f6f3a4f4e103f7507fc5947be1b1e19f9e0062d606076b6d3c6fb756c7850f1a0b0f52e9d3757c380e3776f40f7620d2369c81b3fa70c1c20f90ec565e4f218386ce830d4a5320ef1be630ce96741d6c7ee2b1a88531f79ebbb5f01ce3b7bda3f0453c9a7c135d86b462",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "13.1",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "group_state_number 0, before first_group_state_number of an epoch"
+  },
+  {
    "id": "GroupStateCertificate/group-state-number-of-closure",
    "read_as": "message",
    "type": "GroupStateCertificate",
@@ -10905,6 +10919,20 @@
     "R-006"
    ],
    "description": "group_state_number closure_state_number, which only the group closure has"
+  },
+  {
+   "id": "GroupStateCertificate/group-state-number-before-the-first",
+   "read_as": "message",
+   "type": "GroupStateCertificate",
+   "receiver_minor_version": 0,
+   "bytes": "010007000000bb000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c0000000000000000000100000000000000000000000002a3a3a35dda9cfc24a27087504ed6e8d9fcf9d9be3884c4d83e11a0dbf74456b6a5a9ece22006b171e50f469c147572294baa0362dab2f334ea4eed1d31e81b",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "13.1",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "group_state_number 0, before first_group_state_number of an epoch"
   },
   {
    "id": "AnnouncementWithLine/group-state-number-of-closure",
@@ -10921,6 +10949,20 @@
    "description": "group_state_number closure_state_number, which only the group closure has"
   },
   {
+   "id": "AnnouncementWithLine/group-state-number-before-the-first",
+   "read_as": "message",
+   "type": "AnnouncementWithLine",
+   "receiver_minor_version": 0,
+   "bytes": "0100180000013d0000000004bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b500000000000000232337c6c3daaf8731bf7b69364c1f726203924f1b42ed2e29cc4cbd947a46500000020fa40edf53f81ad43f0cd2e8f75bf3a2ca56290bfd206cf1411f61cc74ed6a515010008000000a7000156a513967c9d6ab25c40dce8d7148fbad4274a5e02d4d33125c83172cc8ff54845317a1ae0db42a01f129b332b5393332720b1352cf215d2dfad7075b9c41ce9e02267f39aa9967d538db72f8b0f171402b17b5380a8ee1b5439babd56421798e300000001c6d81c421676be4b4f86b48767c3e45b6d3c9a5e92867def29140e2e84d9d917ab2bd65964915b6c5323405e59e20d437b2d18a3a815ed1c53b4da7d8828209a",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "13.1",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "group_state_number 0, before first_group_state_number of an epoch"
+  },
+  {
    "id": "SetupPacketContent/group-state-number-of-closure",
    "read_as": "packet_content",
    "type": "SetupPacketContent",
@@ -10933,6 +10975,20 @@
     "R-006"
    ],
    "description": "group_state_number closure_state_number, which only the group closure has"
+  },
+  {
+   "id": "SetupPacketContent/group-state-number-before-the-first",
+   "read_as": "packet_content",
+   "type": "SetupPacketContent",
+   "receiver_minor_version": 0,
+   "bytes": "01000000000000000100000001f000",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "13.1",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "group_state_number 0, before first_group_state_number of an epoch"
   },
   {
    "id": "DataPacketContent/group-state-number-of-closure",
@@ -10949,6 +11005,20 @@
    "description": "group_state_number closure_state_number, which only the group closure has"
   },
   {
+   "id": "DataPacketContent/group-state-number-before-the-first",
+   "read_as": "packet_content",
+   "type": "DataPacketContent",
+   "receiver_minor_version": 0,
+   "bytes": "02000000000000000100000001018302dad07bf0ac116ba184e940c68a65",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "13.1",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "group_state_number 0, before first_group_state_number of an epoch"
+  },
+  {
    "id": "GroupStateUpdatePacketContent/group-state-number-of-closure",
    "read_as": "packet_content",
    "type": "GroupStateUpdatePacketContent",
@@ -10961,6 +11031,20 @@
     "R-006"
    ],
    "description": "group_state_number closure_state_number, which only the group closure has"
+  },
+  {
+   "id": "GroupStateUpdatePacketContent/group-state-number-before-the-first",
+   "read_as": "packet_content",
+   "type": "GroupStateUpdatePacketContent",
+   "receiver_minor_version": 0,
+   "bytes": "04000000000000010f01000500000108000104c3e35d03258da0385ddbd7f839f144cf7ca09ff0a71ecc9e8336b75eccdca9e55d7779b42a12e5c3b491651243adc099b7dfbf16063f80048059a9bc7045dec00001ddc7cdce4945196875546e8d4968e389d4d8a87b08890f0e56ce4824d3a9ed0c00010448d86dafee0039c116b1de767adfbc66d38e4b914d10e9de00ba3650106db6a041ab36abf7902acc22efa0df3d3190200825725a901fa3365507405f5f24d855a3303e5238b4f47ad5da6ae967ef3ed8b97afff7b4f6e1e6548e753f2234095288ac45283b72dc35c5584f8bd26344b905b993056b4f10ba37c7234d483a6e67e84972779a4fee2861c76f605421b59f8e471fedd262aa74ef650940893f42a10100010000011100010448d86dafee0039c116b1de767adfbc66d38e4b914d10e9de00ba3650106db6a041ab36abf7902acc22efa0df3d3190200825725a901fa3365507405f5f24d8550002a3303e5238b4f47ad5da6ae967ef3ed8b97afff7b4f6e1e6548e753f223409520000000100000000000148b2d68ce54ff4f24d8d26a37b51c588498dc421e9d3d5a335e3789c549418290001a33235acbd9a35fe42c2b6f7307a0ae4bf0b5c52b21f7d41f9e4f54076356ab2dbb203a5837295e6e3b04dd588832219d6c4f1e9866e3bace5b6fd1b4e56786e1d6edbefd2f13fed3e403ac666076c7a77e3d070e055e9ee66bf25d9e69c5623d80a9394f21646c2da398421a182f9aebf7b32d6ef94644095b251b40300fb3335c0567c5491a69339e547bd4fcd93d36cd98cac9171155c58c6b86f21055ead0e4b69746368656e2073656e736f727920b09c6408744f27607cdb64cb7bb79e48f04429559b6311ab41d9d3ba5c485f4c2815df2eb43338f1cd9db25884589a3a8a744bb25880231b21e46d45fb5da7000000000000068278b55a07f2f445684ecb825c1253f8de9b8285b7a0bc5118c5d6d50c113700000020b75fc756f26ec245229791f5b109146e919b2827e364ee5a76aee5cd4e27dcc300ba04bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b50000000000000ecc30551ea7dbf3f4c3bcccb28b461b2e26eec2934a30f7b6a65d93b5f024343000000203b7192457760e2399cd5df9b8b6135f1132d694b7ecaf71d351c5674f7eeacbddc4dc6f82a0d78db4477a719d47a48777678f894401ca31b0ba47797021c3df00e4b69746368656e2073656e736f720000010007000000bb00010448d86dafee0039c116b1de767adfbc66d38e4b914d10e9de00ba3650106db6a041ab36abf7902acc22efa0df3d3190200825725a901fa3365507405f5f24d8550002a3303e5238b4f47ad5da6ae967ef3ed8b97afff7b4f6e1e6548e753f2234095200000001000000000001000000000000000000000000f5995d150862e92c50e3c118de94ec76a6fb989e980abdaa187eddeb1d4bcf688d82e9869ed66ddf38595d36fd345d29508d891dda318d494798d8db011451e1",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "13.1",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "group_state_number 0, before first_group_state_number of an epoch"
   },
   {
    "id": "StateRequestPacketContent/group-state-number-of-closure",
@@ -10977,6 +11061,20 @@
    "description": "group_state_number closure_state_number, which only the group closure has"
   },
   {
+   "id": "StateRequestPacketContent/group-state-number-before-the-first",
+   "read_as": "packet_content",
+   "type": "StateRequestPacketContent",
+   "receiver_minor_version": 0,
+   "bytes": "0800000000",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "13.1",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "group_state_number 0, before first_group_state_number of an epoch"
+  },
+  {
    "id": "LinePacketContent/group-state-number-of-closure",
    "read_as": "packet_content",
    "type": "LinePacketContent",
@@ -10989,6 +11087,20 @@
     "R-006"
    ],
    "description": "group_state_number closure_state_number, which only the group closure has"
+  },
+  {
+   "id": "LinePacketContent/group-state-number-before-the-first",
+   "read_as": "packet_content",
+   "type": "LinePacketContent",
+   "receiver_minor_version": 0,
+   "bytes": "090000000004bd27fb3f66cb76e6fa8177c880535be7f0ccadef28035fd8d64efaa498a59e96ad8133a57bac1f39e8af1174cc822370e6cec644b936b5ded8125606cec33b50000000000000e1cd60a49ba6421359e44218e7c8498b479c4c1648fe102ac8f95bdec8f0543f000000207db7dba5d807f81ca032ed99a514ae95a2bb5f23f4d2090ff89d5d8e847e7b23bc3b8c5d88d169c8efe44ca2505f1399aa9e1a63334ef92fa5cfc88768765fc00e4b69746368656e2073656e736f72",
+   "outcome": "discard",
+   "check": "CPB_CHECK_MALFORMED",
+   "section": "13.1",
+   "requirements": [
+    "R-006"
+   ],
+   "description": "group_state_number 0, before first_group_state_number of an epoch"
   },
   {
    "id": "GroupState/line-count-0",

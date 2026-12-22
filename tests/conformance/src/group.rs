@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (C) 2026 HunterEwok
 
-//! A group in the simulator, built only through the commands of `include/cpb.h`: the group owner's
-//! tool, the host, group members and new devices, and the way to bring a device into each state of
+//! A group in the simulator, built only through the commands of `include/cpb.h`: the host, on which the
+//! group owner manages the group (api.md 8), group members and new devices, and the way to bring a device into each state of
 //! format Appendix C.1. Every step checks what the text says the step gives; a step that fails ends
 //! the test with a result line that names the step.
 
 use cpb_simulator::device::Call;
 use cpb_simulator::interface::EventDetail;
-use cpb_simulator::{DeviceConfig, GroupBinding, IssuedCode, Participant, Start, World};
-use cpb_sys::{cpb_cipher_suite, cpb_core_state, cpb_draft_kind, cpb_event_kind, cpb_role, cpb_tool_event_kind};
+use cpb_simulator::{AdmissionRequest, DeviceConfig, IssuedCode, Participant, Start, World};
+use cpb_sys::{cpb_cipher_suite, cpb_core_state, cpb_event_kind, cpb_role};
 
+use crate::captured::CapturedDevice;
+use crate::manage::{self, Change, KeyStore};
 use crate::oracle::ensure_oracle;
 use crate::{Claim, Failure, Strength, check};
 
@@ -23,12 +25,12 @@ pub const CODE_VALID_SECONDS: u32 = 600;
 pub const GROUP_SESSION_LIFETIME_SECONDS: u32 = 86_400;
 /// The greatest session lifetime of the next group state `next_group_state` makes, in seconds.
 pub const NEXT_SESSION_LIFETIME_SECONDS: u32 = 1800;
-/// The display name the tool gives the host.
+/// The display name the group owner gives the host.
 pub const HOST_NAME: &[u8] = b"host";
 /// The display name of the group.
 pub const GROUP_NAME: &[u8] = b"group";
 
-/// A device that a group state names, with what the tool needs of it.
+/// A device that a group state names, with what the tests need of it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Member {
     /// Its position in the world.
@@ -43,22 +45,25 @@ pub struct Member {
     pub name: Vec<u8>,
 }
 
-/// A group: its tool, its cipher suite, its host and the group members the tool added.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A group: its owner, its cipher suite, its host and the group members the group owner added.
+#[derive(Clone, Debug)]
 pub struct Group {
     /// The cipher suite.
     pub suite: cpb_cipher_suite,
-    /// The position of the tool.
-    pub tool: usize,
-    /// The host, the first line of the group.
+    /// The position of the group owner in the world.
+    pub owner: usize,
+    /// The key store that holds the owner keys, if the captured devices' process holds them; the
+    /// group owner of the world then holds none.
+    pub store: Option<KeyStore>,
+    /// The host.
     pub host: Member,
-    /// The other group members, in the order the tool added them.
+    /// The other group members, in the order the group owner added them.
     pub members: Vec<Member>,
     /// The group members that are captured devices (`crate::captured`), each with its position
     /// among the captured devices of the world.
     pub captured: Vec<Member>,
-    /// Whether the host is a captured device; then `host.device` is its position among them.
-    pub captured_host: bool,
+    /// The host, if it is a captured device; then `host.device` is its position among them.
+    pub captured_host: Option<CapturedDevice>,
 }
 
 impl Group {
@@ -176,61 +181,104 @@ pub fn settle_network(world: &mut World, test: &str) -> Result<(), Failure> {
     )
 }
 
-/// Gives the draft of a new group what the tool has no default for (api.md 8): the name of the group
-/// and the greatest session lifetime.
+/// A host without a group state (format C.1, Section 11.2): a new device on which the group owner
+/// created the group; it holds no session and sent nothing.
 ///
 /// # Errors
 ///
 /// A step did not give what the text says.
-pub fn set_first_draft(world: &mut World, test: &str, tool: usize) -> Result<(), Failure> {
-    let call = world.draft_set_group_name(tool, GROUP_NAME)?;
-    step_ok(world, test, "api.md 8", call)?;
-    let call = world.draft_set_session_lifetime(tool, GROUP_SESSION_LIFETIME_SECONDS)?;
-    step_ok(world, test, "api.md 8", call)
+pub fn created_group(world: &mut World, test: &str, suite: cpb_cipher_suite) -> Result<Group, Failure> {
+    created_group_with(world, test, DeviceConfig::new(suite))
 }
 
-/// The first host up to the full group state: the tool exists and has created the group, the
-/// device took the cipher suite and the Group with `cpb_core_bind_group` and announced a session;
-/// the tool's owner request is in flight, not delivered. The host is then a first host without a
-/// group state (format C.1, Section 11.1).
+/// As `created_group`, with a host made with `config`, whose first cipher suite is the group's.
 ///
 /// # Errors
 ///
 /// A step did not give what the text says.
-pub fn bound_first_host(world: &mut World, test: &str, suite: cpb_cipher_suite) -> Result<Group, Failure> {
-    bound_first_host_with(world, test, DeviceConfig::new(suite))
-}
-
-/// As `bound_first_host`, with a host made with `config`, whose first cipher suite is the group's.
-///
-/// # Errors
-///
-/// A step did not give what the text says.
-pub fn bound_first_host_with(world: &mut World, test: &str, config: DeviceConfig) -> Result<Group, Failure> {
-    ensure_oracle(world, test);
+pub fn created_group_with(world: &mut World, test: &str, config: DeviceConfig) -> Result<Group, Failure> {
     let suite = *config.cipher_suites.first().ok_or("the host supports no cipher suite")?;
-    let tool = world.add_tool("tool", suite);
-    let call = world.start_tool(tool)?;
-    step_ok(world, test, "api.md 8", call)?;
+    let owner = world.add_owner("group owner", suite);
+    let keys = (world.owner_key(owner, 0)?, world.owner_key(owner, 1)?);
+    created_group_of(world, test, config, (owner, None), keys)
+}
+
+/// As `created_group_with`, with a group owner of the world, or with the key store that holds its
+/// keys, and the public owner key of epoch 0 and next owner key.
+///
+/// # Errors
+///
+/// A step did not give what the text says.
+pub fn created_group_of(
+    world: &mut World,
+    test: &str,
+    config: DeviceConfig,
+    (owner, store): (usize, Option<KeyStore>),
+    (owner_key, next_owner_key): (Vec<u8>, Vec<u8>),
+) -> Result<Group, Failure> {
+    let suite = *config.cipher_suites.first().ok_or("the host supports no cipher suite")?;
     let host = new_device_with(world, test, "host", config)?;
     let key = world.device_key(host)?;
     let reference = world.key_reference_of(host)?;
-    let call = world.create_group(tool, &key, HOST_NAME)?;
-    step_ok(world, test, "api.md 8, format 11.1", call)?;
-    set_first_draft(world, test, tool)?;
-    let call = world.approve_draft(tool)?;
-    step_ok(world, test, "api.md 8", call)?;
-    let binding: GroupBinding = world.group_of_tool(tool)?;
-    let call = world.bind_group(host, &binding)?;
-    step_ok(world, test, "api.md 8, format 11.1", call)?;
-    let call = world.start_session(host)?;
-    step_ok(world, test, "api.md 3.1, format 11.1", call)?;
+    let call = world.create_group(host, suite, &owner_key, &next_owner_key)?;
+    step_ok(world, test, "api.md 8.2, format 11.2", call)?;
+    settle_network(world, test)?;
+    let role = state_of(world, host)?.role;
+    step(
+        world,
+        test,
+        "api.md 8.2, format 11.2, C.1",
+        "once the next owner key proof is signed and the records are confirmed, the device that created the group \
+         is a host without a group state",
+        &format!("role {role:?}"),
+        role == cpb_role::CPB_ROLE_HOST_WITHOUT_GROUP_STATE,
+    )?;
     let host = Member { device: host, key, reference, line: 0, name: HOST_NAME.to_vec() };
-    Ok(Group { suite, tool, host, members: Vec::new(), captured: Vec::new(), captured_host: false })
+    Ok(Group { suite, owner, store, host, members: Vec::new(), captured: Vec::new(), captured_host: None })
+}
+
+/// Fills the empty draft of a group just created as api.md 8.2 says: the device itself, the greatest session lifetime and the display name of the group.
+///
+/// # Errors
+///
+/// A step did not give what the text says.
+pub fn draft_first_state(world: &mut World, test: &str, host: usize) -> Result<(), Failure> {
+    let call = world.draft_begin(host)?;
+    step_ok(world, test, "api.md 8.2", call)?;
+    let (added, _) = world.draft_add_member(host, None, HOST_NAME)?;
+    step_ok(world, test, "api.md 8.2", added)?;
+    let call = world.draft_set_session_lifetime(host, GROUP_SESSION_LIFETIME_SECONDS)?;
+    step_ok(world, test, "api.md 8.2", call)?;
+    let call = world.draft_set_group_name(host, GROUP_NAME)?;
+    step_ok(world, test, "api.md 8.2", call)
+}
+
+/// The group owner approves the first group state of a group just created (format 11.2, 11.3), which
+/// names the device alone: it is then the host.
+///
+/// # Errors
+///
+/// A step did not give what the text says.
+pub fn approve_first_state(world: &mut World, test: &str, group: &Group) -> Result<(), Failure> {
+    let host = group.host.device;
+    draft_first_state(world, test, host)?;
+    let call = world.approve_draft(host)?;
+    step_ok(world, test, "api.md 8.3, format 11.3", call)?;
+    settle_network(world, test)?;
+    let state = state_of(world, host)?;
+    step(
+        world,
+        test,
+        "format 6.7, 11.2, 11.3; api.md 7.1",
+        "the device takes the first group state the group owner approved, which names it as host, and issues the \
+         first group state certificate at once: its role is CPB_ROLE_HOST and it is ready",
+        &format!("role {:?}, ready {}", state.role, state.ready),
+        state.role == cpb_role::CPB_ROLE_HOST && state.ready,
+    )
 }
 
 /// A group whose host holds the first group state and its first group state certificate: the
-/// host (format C.1, Sections 6.7 and 11.1).
+/// host (format C.1, Sections 6.7 and 11.2).
 ///
 /// # Errors
 ///
@@ -245,18 +293,8 @@ pub fn hosted_group(world: &mut World, test: &str, suite: cpb_cipher_suite) -> R
 ///
 /// A step did not give what the text says.
 pub fn hosted_group_with(world: &mut World, test: &str, config: DeviceConfig) -> Result<Group, Failure> {
-    let group = bound_first_host_with(world, test, config)?;
-    settle_network(world, test)?;
-    let state = state_of(world, group.host.device)?;
-    step(
-        world,
-        test,
-        "format 6.7, 11.1; api.md 7.1",
-        "the first host takes the full group state the tool seals to its session and issues the first group state \
-         certificate at once: its role is CPB_ROLE_HOST and it is ready",
-        &format!("role {:?}, ready {}", state.role, state.ready),
-        state.role == cpb_role::CPB_ROLE_HOST && state.ready,
-    )?;
+    let group = created_group_with(world, test, config)?;
+    approve_first_state(world, test, &group)?;
     Ok(group)
 }
 
@@ -299,8 +337,8 @@ pub fn bootstrap_with_host_code(
     Ok(code)
 }
 
-/// The tool asks the host for its admission requests and adds each device it gets as a group
-/// member, with permission for every line to send to every line, and approves the group state.
+/// The group owner reads the admission requests on the host and adds each device as a group member
+/// with the display name it proposed, with permission for every line to send to every line, and approves the group state.
 /// Gives the members it added, in the order of the admission requests.
 ///
 /// # Errors
@@ -327,72 +365,60 @@ pub fn admit_held_devices(world: &mut World, test: &str, group: &mut Group) -> R
     Ok(added)
 }
 
-/// As `admit_held_devices`, without checking what the devices do with the group state: the tool
-/// approves it and the network settles.
+/// As `admit_held_devices`, without checking what the devices do with the group state: the group
+/// owner approves it and the network settles.
 ///
 /// # Errors
 ///
-/// A step of the tool did not give what the text says.
+/// A step on the host did not give what the text says.
 pub fn approve_held_devices(world: &mut World, test: &str, group: &mut Group) -> Result<Vec<Member>, Failure> {
     let added = approve_held_devices_in_flight(world, test, group)?;
     settle_network(world, test)?;
     Ok(added)
 }
 
-/// As `approve_held_devices`, with what the tool sends for the approved group state still in flight.
+/// As `approve_held_devices`, with what the host sends of the approved group state still in flight.
 ///
 /// # Errors
 ///
-/// A step of the tool did not give what the text says.
+/// A step on the host did not give what the text says.
 pub fn approve_held_devices_in_flight(
     world: &mut World,
     test: &str,
     group: &mut Group,
 ) -> Result<Vec<Member>, Failure> {
-    let tool = Participant::Tool(group.tool);
-    let mark = world.mark();
-    let call = world.request_admission_requests(group.tool)?;
-    step_ok(world, test, "api.md 8, format 11.3", call)?;
-    settle_network(world, test)?;
-    let requests: Vec<(Vec<u8>, Vec<u8>, Vec<u8>)> = world
-        .tool_events_since(tool, mark)
-        .iter()
-        .filter(|event| event.kind == cpb_tool_event_kind::CPB_TOOL_EVENT_ADMISSION_REQUEST.0)
-        .map(|event| {
-            (event.admission_device.clone(), event.admission_device_key.clone(), event.admission_display_name.clone())
-        })
-        .collect();
+    let requests = held_admission_requests(world, group)?;
     step(
         world,
         test,
-        "api.md 8, format 8.5, 11.4",
-        "the host answers with the admission requests it holds: the tool reports CPB_TOOL_EVENT_ADMISSION_REQUEST",
+        "api.md 8.3, format 8.5",
+        "the host gives the admission requests it holds, in the order of bootstrapping",
         &format!("{} admission requests", requests.len()),
         !requests.is_empty(),
     )?;
-    let call = world.draft_begin(group.tool, cpb_draft_kind::CPB_DRAFT_NEXT)?;
-    step_ok(world, test, "api.md 8", call)?;
-    let (found, host_line) = world.draft_find_member(group.tool, &group.host.reference)?;
-    step_ok(world, test, "api.md 8", found)?;
-    group.host.line = host_line;
-    let mut added = Vec::new();
-    for (reference, key, name) in requests {
-        let (call, line) = world.draft_add_member(group.tool, &key, &name)?;
-        step_ok(world, test, "api.md 8", call)?;
-        let device = (0..world.devices.len())
-            .find(|position| world.key_reference_of(*position).is_ok_and(|own| own == reference));
-        if let Some(device) = device {
-            added.push(Member { device, key, reference, line, name });
-            continue;
-        }
-        let captured = world
-            .captured
+    if group.captured_host.is_some() {
+        let lines: Vec<_> = requests
             .iter()
-            .position(|slot| slot.key_reference == reference)
-            .ok_or("an admission request names a device that is not in the world")?;
-        group.captured.push(Member { device: captured, key, reference, line, name });
+            .map(|request| (request.device_key.clone(), request.proposed_display_name.clone()))
+            .collect();
+        manage::approve_on_captured_host(world, group, manage::admission_changes(&lines))?;
+        let first = group.members.len().saturating_add(group.captured.len()).saturating_add(1);
+        let added = (first..).zip(&requests).map(|(line, request)| (line, request.clone()));
+        return add_admitted(world, group, added.collect());
     }
-    group.members.extend(added.iter().cloned());
+    let host = group.host.device;
+    let call = world.draft_begin(host)?;
+    step_ok(world, test, "api.md 8.3", call)?;
+    let (found, host_line) = world.draft_find_member(host, &group.host.reference)?;
+    step_ok(world, test, "api.md 8.3", found)?;
+    group.host.line = host_line;
+    let mut lines = Vec::new();
+    for request in requests {
+        let (call, line) = world.draft_add_member(host, Some(&request.code_number), &request.proposed_display_name)?;
+        step_ok(world, test, "api.md 8.3", call)?;
+        lines.push((usize::from(line), request));
+    }
+    let added = add_admitted(world, group, lines)?;
     let member_lines = group.member_lines();
     let lines = u16::try_from(member_lines.len().saturating_add(1)).map_err(|_| "too many members")?;
     // Each group member may send to every other line; the host's line has no permissions and no
@@ -401,29 +427,64 @@ pub fn approve_held_devices_in_flight(
         let after_sender = sender.saturating_add(1);
         for (first, count) in [(0, sender), (after_sender, lines.saturating_sub(after_sender))] {
             if count > 0 {
-                let call = world.draft_set_permissions(group.tool, sender, first, count, true)?;
-                step_ok(world, test, "api.md 8", call)?;
+                let call = world.draft_set_permissions(host, sender, first, count, true)?;
+                step_ok(world, test, "api.md 8.3", call)?;
             }
         }
     }
-    let call = world.approve_draft(group.tool)?;
-    step_ok(world, test, "api.md 8, format 6.1", call)?;
+    let call = world.approve_draft(host)?;
+    step_ok(world, test, "api.md 8.3, format 11.3", call)?;
     Ok(added)
 }
 
-/// The tool approves the next group state of `group`, with another session lifetime; the messages
-/// stay in flight.
+/// The admission requests the host of `group` holds; a captured host keeps none of them afterwards.
+///
+/// # Errors
+///
+/// The host has no power, or the process of the captured devices failed.
+pub fn held_admission_requests(world: &mut World, group: &Group) -> Result<Vec<AdmissionRequest>, Failure> {
+    match (&group.captured_host, &group.store) {
+        (Some(host), Some(store)) => store.captured.take_admission_requests(world, host),
+        _ => Ok(world.admission_requests(group.host.device)?.1),
+    }
+}
+
+/// Puts the devices of `requests`, each with its line, among the group members of `group`; gives
+/// those with a core.
+fn add_admitted(
+    world: &mut World,
+    group: &mut Group,
+    requests: Vec<(usize, AdmissionRequest)>,
+) -> Result<Vec<Member>, Failure> {
+    let mut added = Vec::new();
+    for (line, request) in requests {
+        let line = u16::try_from(line).map_err(|_| "a line index beyond its field")?;
+        let (key, name) = (request.device_key, request.proposed_display_name);
+        let device = (0..world.devices.len()).find(|position| world.device_key(*position).is_ok_and(|own| own == key));
+        if let Some(device) = device {
+            let reference = world.key_reference_of(device)?;
+            added.push(Member { device, key, reference, line, name });
+            continue;
+        }
+        let device = world
+            .captured
+            .iter()
+            .position(|slot| slot.key_reference == request.device)
+            .ok_or("an admission request names a device that is not in the world")?;
+        group.captured.push(Member { device, key, reference: request.device, line, name });
+    }
+    group.members.extend(added.iter().cloned());
+    Ok(added)
+}
+
+/// The group owner approves the next group state of `group`, with another session lifetime; the
+/// messages stay in flight.
 ///
 /// # Errors
 ///
 /// A step did not give what the text says.
 pub fn next_group_state_in_flight(world: &mut World, test: &str, group: &Group) -> Result<(), Failure> {
-    let call = world.draft_begin(group.tool, cpb_draft_kind::CPB_DRAFT_NEXT)?;
-    step_ok(world, test, "api.md 8", call)?;
-    let call = world.draft_set_session_lifetime(group.tool, NEXT_SESSION_LIFETIME_SECONDS)?;
-    step_ok(world, test, "api.md 8", call)?;
-    let call = world.approve_draft(group.tool)?;
-    step_ok(world, test, "api.md 8, format 6.1", call)
+    manage::approve_in_flight(world, test, group, &[Change::SessionLifetime(NEXT_SESSION_LIFETIME_SECONDS)])
 }
 
 /// As `next_group_state_in_flight`, and the network settles.
@@ -437,7 +498,7 @@ pub fn next_group_state(world: &mut World, test: &str, group: &Group) -> Result<
 }
 
 /// A group with its host and `count` group members, each bootstrapped with a code the host issued
-/// and admitted by the tool, all ready.
+/// and admitted by the group owner, all ready.
 ///
 /// # Errors
 ///

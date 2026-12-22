@@ -113,7 +113,7 @@ fn a_copied_key_is_passed_to_the_host_and_stops_the_copy() -> Result<(), Failure
             required(
                 TEST,
                 &["T-022"],
-                "format C.3, 7.3, 9.8",
+                "format C.3, 7.3",
                 "a group member given valid evidence that its own key is copied holds it, reports CPB_EVENT_STOPPED \
                  and stops with CPB_STOP_OWN_KEY_COPIED, also with room for no copied key of others \
                  (max_copied_keys 0)",
@@ -508,12 +508,12 @@ fn changes_nothing(
 /// The `HostLine` of a removal reaches devices it is not for: the host whose group state it carries,
 /// which discards a `HostLine` that names it as host; a group member that holds that group state
 /// already, for which it changes nothing; a bootstrapped device whose key it does not prove absent;
-/// and a first host of another group, for which it fails the owner signature.
+/// and a host without a group state, which takes nothing from the network.
 ///
-/// Requirement: T-024
 /// Requirement: T-025
 /// Requirement: T-026
 /// Requirement: T-027
+/// Requirement: T-115
 /// Requirement: R-031
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
@@ -566,16 +566,15 @@ fn host_lines_not_for_the_receiver_change_nothing() -> Result<(), Failure> {
         if !discards(&mut world, claim, bootstrapped, &host_line.from_address, host_line.bytes.clone())? {
             return Err(Failure::from(format!("{TEST}: T-025 a bootstrapped device took a HostLine not for it")));
         }
-        let first_host = reach(&mut world, TEST, DeviceState::FirstHostWithoutGroupState, suite)?;
+        let creator = reach(&mut world, TEST, DeviceState::HostWithoutGroupState, suite)?;
         let claim = discard_claim(
             TEST,
-            &["T-024"],
-            "format C.3, 7.4",
-            "a first host without a group state discards a HostLine of another group: its owner signature does not \
-             verify over the Group it holds",
+            &["T-115"],
+            "format C.3, 11.2",
+            "a host without a group state discards a HostLine: it takes nothing from the network",
         );
-        if !discards(&mut world, claim, first_host.device, &host_line.from_address, host_line.bytes)? {
-            return Err(Failure::from(format!("{TEST}: T-024 a first host took a HostLine of another group")));
+        if !discards(&mut world, claim, creator.device, &host_line.from_address, host_line.bytes)? {
+            return Err(Failure::from(format!("{TEST}: T-115 a host without a group state took a HostLine")));
         }
     }
     Ok(())

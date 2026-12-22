@@ -12,22 +12,21 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
+use cpb_conformance::catalog::update_owner_key;
 use cpb_conformance::group::{
-    Group, begin_member_sessions, event_kinds, group_with_members, hosted_group, settle_network, state_of, step,
-    step_ok,
+    Group, begin_member_sessions, event_kinds, group_with_members, hosted_group, settle_network, state_of, step_ok,
 };
-use cpb_conformance::observe::{holds_record, reported_kind, require_suites, required, supported_suites};
+use cpb_conformance::manage::close_group;
+use cpb_conformance::observe::{
+    holds_record, reported_kind, require_suites, required, sent_by_device, supported_suites,
+};
 use cpb_conformance::states::{DeviceState, Subject, discard_claim, discards, reach, seen_of_kind};
 use cpb_conformance::{Failure, check, fail_if_any, record};
 use cpb_simulator::interface::EventDetail;
 use cpb_simulator::{Envelope, Participant, World};
-use cpb_sys::{
-    cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_stop_reason, cpb_tool_event_kind,
-};
+use cpb_sys::{cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_stop_reason};
 
-use DeviceState::{
-    Bootstrapped, FirstHostWithoutGroupState, Host, HostWithoutCertificate, Member, MemberWithoutCertificate,
-};
+use DeviceState::{Bootstrapped, Host, HostWithoutCertificate, Member, MemberWithoutCertificate};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x0043_4C4F_5355_5245;
@@ -37,22 +36,23 @@ const CLOSED_PROTOCOL: u16 = 7;
 const ONE_PACKET: u32 = 1;
 
 /// The states whose rows take a group closure of their epoch.
-const CLOSING_STATES: [DeviceState; 6] =
-    [FirstHostWithoutGroupState, Bootstrapped, MemberWithoutCertificate, Member, HostWithoutCertificate, Host];
+const CLOSING_STATES: [DeviceState; 5] = [Bootstrapped, MemberWithoutCertificate, Member, HostWithoutCertificate, Host];
 
 /// The row of C.3 for a group closure in a state.
 const fn closure_row(state: DeviceState) -> &'static str {
     match state {
-        FirstHostWithoutGroupState => "T-002",
         Bootstrapped => "T-003",
         MemberWithoutCertificate | Member => "T-004",
         _ => "T-005",
     }
 }
 
-/// The messages of `kind` that `tool` sent, oldest first.
-fn sent_by_tool(world: &World, tool: usize, kind: cpb_message_kind) -> Vec<Envelope> {
-    seen_of_kind(world, kind).into_iter().filter(|envelope| envelope.from == Participant::Tool(tool)).collect()
+/// The group closure the owner of `group` gave to every device last.
+fn given_closure(world: &World, group: &Group) -> Result<Envelope, Failure> {
+    seen_of_kind(world, cpb_message_kind::CPB_MESSAGE_GROUP_CLOSURE)
+        .into_iter()
+        .rfind(|envelope| envelope.from == Participant::Owner(group.owner))
+        .ok_or_else(|| Failure::from("the group owner gave no group closure to the devices"))
 }
 
 /// Cuts `device` off while `act` runs, then joins it again; what `act` sent stays undelivered to it.
@@ -71,12 +71,8 @@ fn while_cut_off<T>(
 fn foreign_closure(world: &mut World, test: &str, subject: &Subject) -> Result<Envelope, Failure> {
     while_cut_off(world, subject.device, |world| {
         let other: Group = hosted_group(world, test, subject.group.suite)?;
-        let call = world.close_group(other.tool)?;
-        step_ok(world, test, "api.md 8, format 6.6", call)?;
-        settle_network(world, test)?;
-        sent_by_tool(world, other.tool, cpb_message_kind::CPB_MESSAGE_GROUP_CLOSURE)
-            .pop()
-            .ok_or_else(|| Failure::from("the other group's tool sent no group closure"))
+        close_group(world, test, &other)?;
+        given_closure(world, &other)
     })
 }
 
@@ -100,9 +96,7 @@ fn closure_in_state(
         failed.push(format!("{row} {}: took the closure of another group", state.name()));
     }
     let mark = world.mark();
-    let call = world.close_group(subject.group.tool)?;
-    step_ok(&world, test, "api.md 8, format 6.6", call)?;
-    settle_network(&mut world, test)?;
+    close_group(&mut world, test, &subject.group)?;
     let after = state_of(&mut world, device)?;
     let kept = holds_record(&world, device, cpb_record_kind::CPB_RECORD_GROUP_CLOSURE);
     let host = matches!(state, HostWithoutCertificate | Host);
@@ -120,7 +114,7 @@ fn closure_in_state(
                 && after.stop_reason == cpb_stop_reason::CPB_STOP_GROUP_CLOSED
         };
     let expected = format!(
-        "in the state {} the device takes the group closure of its epoch that its tool sends, keeps \
+        "in the state {} the device takes the group closure of its epoch that the group owner gives it, keeps \
          CPB_RECORD_GROUP_CLOSURE and {}",
         state.name(),
         if host {
@@ -146,7 +140,6 @@ fn closure_in_state(
 /// as the host, goes on as the host after the group closure; the closure of another group it
 /// discards.
 ///
-/// Requirement: T-002
 /// Requirement: T-003
 /// Requirement: T-004
 /// Requirement: T-005
@@ -165,29 +158,8 @@ fn devices_take_the_group_closure_of_their_epoch() -> Result<(), Failure> {
     fail_if_any(TEST, SEED, &failed)
 }
 
-/// The tool reported `kind` since `mark`, after `what` (api.md 8, A.3).
-fn tool_reports(
-    world: &World,
-    test: &str,
-    group: &Group,
-    mark: usize,
-    kind: cpb_tool_event_kind,
-    what: &str,
-) -> Result<(), Failure> {
-    let kinds: Vec<u32> =
-        world.tool_events_since(Participant::Tool(group.tool), mark).iter().map(|event| event.kind).collect();
-    step(
-        world,
-        test,
-        "api.md 8, A.3",
-        &format!("the tool reports {kind:?} once {what} is approved and its records are confirmed"),
-        &format!("tool events {kinds:?}"),
-        kinds.contains(&kind.0),
-    )
-}
-
-/// The owner key updates and the group closure the tool sent for all devices after one owner key
-/// update and the closure, made while `device` is cut off.
+/// The owner key updates the host sent for all devices and the group closure the group owner gave them,
+/// after one owner key update and the closure, made while `device` is cut off.
 fn later_epoch_messages(
     world: &mut World,
     test: &str,
@@ -195,35 +167,10 @@ fn later_epoch_messages(
     device: usize,
 ) -> Result<(Vec<Envelope>, Envelope), Failure> {
     while_cut_off(world, device, |world| {
-        let mark = world.mark();
-        let call = world.update_owner_key(group.tool)?;
-        step_ok(world, test, "api.md 8, format 6.5", call)?;
-        settle_network(world, test)?;
-        tool_reports(
-            world,
-            test,
-            group,
-            mark,
-            cpb_tool_event_kind::CPB_TOOL_EVENT_EPOCH_STARTED,
-            "the owner key update",
-        )?;
-        let mark = world.mark();
-        let call = world.close_group(group.tool)?;
-        step_ok(world, test, "api.md 8, format 6.6", call)?;
-        settle_network(world, test)?;
-        tool_reports(
-            world,
-            test,
-            group,
-            mark,
-            cpb_tool_event_kind::CPB_TOOL_EVENT_GROUP_CLOSURE_READY,
-            "the group closure",
-        )?;
-        let updates = sent_by_tool(world, group.tool, cpb_message_kind::CPB_MESSAGE_OWNER_KEY_UPDATE);
-        let closure = sent_by_tool(world, group.tool, cpb_message_kind::CPB_MESSAGE_GROUP_CLOSURE)
-            .pop()
-            .ok_or_else(|| Failure::from("the tool sent no group closure"))?;
-        Ok((updates, closure))
+        update_owner_key(world, test, group)?;
+        close_group(world, test, group)?;
+        let updates = sent_by_device(world, group.host.device, cpb_message_kind::CPB_MESSAGE_OWNER_KEY_UPDATE);
+        Ok((updates, given_closure(world, group)?))
     })
 }
 
@@ -307,30 +254,28 @@ fn member_passes_the_epochs_it_missed_before_the_closure() -> Result<(), Failure
     Ok(())
 }
 
-/// The row of C.3 for an owner key update in a state.
+/// The row of C.3 for an owner key update in a state: one the host takes is approved on it.
 const fn update_row(state: DeviceState) -> &'static str {
     match state {
-        FirstHostWithoutGroupState | Bootstrapped => "T-008",
+        Bootstrapped => "T-008",
         MemberWithoutCertificate | Member => "T-009",
-        _ => "T-010",
+        _ => "T-128",
     }
 }
 
-/// An owner key update reaches the device: a host as the tool sends it; a group member without a
-/// certificate from its host, which answers the announcement of the member's session, held until the
-/// host has moved (format 9.7); the first host, a bootstrapped device and a ready group member as the
-/// bare update that the tool sends for all devices.
+/// An owner key update reaches the device: a host by the approval of the group owner on it (format
+/// 11.4); a group member without a certificate from its host, which answers the announcement of the
+/// member's session, held until the host has moved (format 9.7); a bootstrapped device and a ready group
+/// member as the bare update that the host sends for all devices.
 fn give_owner_key_update(world: &mut World, test: &str, subject: &Subject) -> Result<(), Failure> {
-    if matches!(subject.state, FirstHostWithoutGroupState | Bootstrapped | Member) {
+    if matches!(subject.state, Bootstrapped | Member) {
         let (updates, _) = later_epoch_messages(world, test, &subject.group, subject.device)?;
         for update in updates {
             let _ = world.inject(Participant::Device(subject.device), &update.from_address, update.bytes)?;
         }
         return Ok(());
     }
-    let call = world.update_owner_key(subject.group.tool)?;
-    step_ok(world, test, "api.md 8, format 6.5", call)?;
-    settle_network(world, test)?;
+    update_owner_key(world, test, &subject.group)?;
     let host = Participant::Device(subject.group.host.device);
     for envelope in &subject.held {
         if envelope.from == Participant::Device(subject.device) {
@@ -355,7 +300,7 @@ fn update_in_state(
     give_owner_key_update(&mut world, test, &subject)?;
     let after = state_of(&mut world, device)?;
     let moved = after.epoch == before.epoch.saturating_add(1) && after.boot_count > before.boot_count;
-    let host = row == "T-010";
+    let host = row == "T-128";
     let reported =
         state == Bootstrapped || reported_kind(&world, device, mark, cpb_event_kind::CPB_EVENT_EPOCH_CHANGED);
     let kept = !host || holds_record(&world, device, cpb_record_kind::CPB_RECORD_OWNER_KEY_UPDATE);
@@ -377,19 +322,19 @@ fn update_in_state(
         after.role,
         event_kinds(&world, Participant::Device(device), mark)
     );
-    record(&world, required(test, &[row], "format C.3, 6.5, 7.1, 13.3", &expected), &observed, held)?;
+    record(&world, required(test, &[row], "format C.3, 6.5, 7.1, 11.4, 13.3", &expected), &observed, held)?;
     if !held {
         failed.push(format!("{row} {}: {observed}", state.name()));
     }
     Ok(())
 }
 
-/// An owner key update moves a device in each state that takes it to the next epoch, with a new
-/// session there.
+/// An owner key update moves a device in each state that takes it, from the network or, as the host, by
+/// the approval of the group owner on it, to the next epoch, with a new session there.
 ///
 /// Requirement: T-008
 /// Requirement: T-009
-/// Requirement: T-010
+/// Requirement: T-128
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn owner_key_update_moves_devices_to_the_next_epoch() -> Result<(), Failure> {
@@ -420,9 +365,7 @@ fn members_are_ready_again_in_the_next_epoch() -> Result<(), Failure> {
         let mut world = World::new(SEED);
         let group = group_with_members(&mut world, TEST, suite, 2)?;
         begin_member_sessions(&mut world, TEST, &group)?;
-        let call = world.update_owner_key(group.tool)?;
-        step_ok(&world, TEST, "api.md 8, format 6.5", call)?;
-        settle_network(&mut world, TEST)?;
+        update_owner_key(&mut world, TEST, &group)?;
         for member in &group.members {
             let call = world.start_session(member.device)?;
             step_ok(&world, TEST, "api.md 3.1", call)?;
@@ -468,9 +411,7 @@ fn a_closing_host_takes_no_packet() -> Result<(), Failure> {
         let member = group.members.first().cloned().ok_or("the group has no member")?;
         let cut_off = Participant::Device(member.device);
         world.isolated.push(cut_off);
-        let call = world.close_group(group.tool)?;
-        step_ok(&world, TEST, "api.md 8, format 6.6", call)?;
-        settle_network(&mut world, TEST)?;
+        close_group(&mut world, TEST, &group)?;
         let role = state_of(&mut world, group.host.device)?.role;
         let mark = world.mark();
         let (opened, _) = world.open_transfer(member.device, &group.host.reference, ONE_PACKET, CLOSED_PROTOCOL)?;

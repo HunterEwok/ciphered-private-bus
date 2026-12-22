@@ -19,6 +19,7 @@ use cpb_conformance::core_commands::Refusal;
 use cpb_conformance::group::{
     Member, begin_member_sessions, event_kinds, group_with_members, settle_network, step, step_ok,
 };
+use cpb_conformance::manage::{Change, approve};
 use cpb_conformance::observe::required;
 use cpb_conformance::runs::{
     FIRST_DATA_PACKET, RUN_TRANSFER_LENGTH, member_at, open_run_transfer, run_suite, send_run_packet, take_sent_by,
@@ -26,7 +27,7 @@ use cpb_conformance::runs::{
 };
 use cpb_conformance::{Failure, check};
 use cpb_simulator::{Participant, Start, World};
-use cpb_sys::{cpb_draft_kind, cpb_status};
+use cpb_sys::cpb_status;
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x5452_414e_5346_4552;
@@ -38,8 +39,6 @@ const ONE_MEMBER: usize = 1;
 const LONGER_TRANSFER_LENGTH: u32 = 3;
 /// The data packet that a transfer of `RUN_TRANSFER_LENGTH` ends with.
 const LAST_DATA_PACKET: u32 = RUN_TRANSFER_LENGTH;
-/// One transfer: the receivers of a permission set in a group state.
-const ONE_RECEIVER: u16 = 1;
 
 /// The two group members of a run: the sender, then the receiver.
 fn sender_and_receiver(group: &cpb_conformance::group::Group) -> Result<(Member, Member), Failure> {
@@ -178,13 +177,8 @@ fn a_permission_one_way_lets_only_one_side_send() -> Result<(), Failure> {
         begin_member_sessions(&mut world, TEST, &group)?;
         let forbidden = member_at(&group, 0)?;
         let allowed = if sender_is_host { group.host.clone() } else { member_at(&group, 1)? };
-        let call = world.draft_begin(group.tool, cpb_draft_kind::CPB_DRAFT_NEXT)?;
-        step_ok(&world, TEST, "api.md 8", call)?;
-        let call = world.draft_set_permissions(group.tool, forbidden.line, allowed.line, ONE_RECEIVER, false)?;
-        step_ok(&world, TEST, "api.md 8, format 6.3", call)?;
-        let call = world.approve_draft(group.tool)?;
-        step_ok(&world, TEST, "api.md 8, format 6.1", call)?;
-        settle_network(&mut world, TEST)?;
+        let one_way = Change::Permission { sender: &forbidden.reference, receiver: &allowed.reference, allowed: false };
+        approve(&mut world, TEST, &group, &[one_way])?;
         begin_member_sessions(&mut world, TEST, &group)?;
         transfer_goes_through(&mut world, TEST, "models/bus/bus_traces.pyv.part, run 67", &allowed, &forbidden)?;
         let mark = world.mark();

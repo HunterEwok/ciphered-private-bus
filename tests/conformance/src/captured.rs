@@ -22,17 +22,18 @@ use cpb_simulator::world::{Answer as SignerAnswer, Signer};
 use cpb_simulator::{CapturedDevices, CapturedOutputs, World};
 use cpb_sys::cpb_cipher_suite;
 
-use cpb_simulator::{DeviceConfig, GroupBinding, Participant, Start};
+use cpb_simulator::{AdmissionRequest, DeviceConfig, Participant, Start};
 use cpb_sys::{cpb_event_kind, cpb_key_location, cpb_message_kind};
 
 use crate::Failure;
 use crate::group::{
-    CODE_VALID_SECONDS, Group, HOST_NAME, Member, admit_held_devices, approve_held_devices, begin_member_sessions,
-    event_kinds, new_device, reported, set_first_draft, settle_network, step, step_ok,
+    CODE_VALID_SECONDS, GROUP_SESSION_LIFETIME_SECONDS, Group, HOST_NAME, Member, admit_held_devices,
+    approve_first_state, approve_held_devices, begin_member_sessions, created_group_of, event_kinds, new_device,
+    reported, settle_network, step, step_ok,
 };
 use crate::json::{self, Value};
+use crate::manage::{KeyStore, epoch_of_owner};
 use crate::oracle::ensure_oracle;
-use crate::states::message_kind;
 
 /// The script that runs the captured devices.
 const SCRIPT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/captured_device.py");
@@ -253,8 +254,7 @@ impl Captured {
     }
 
     /// Makes a group owner's key store of `tools/cpb_device/owner.py` named `name`, which holds
-    /// owner keys of `suite` for a tool that keeps them outside the library; gives its first owner
-    /// key and its next owner key.
+    /// owner keys of `suite`.
     ///
     /// # Errors
     ///
@@ -262,18 +262,26 @@ impl Captured {
     pub fn new_owner(&self, world: &World, name: &str, suite: cpb_cipher_suite) -> Result<OwnerKeys, Failure> {
         let mut seed = world.seed.to_be_bytes().to_vec();
         seed.extend_from_slice(name.as_bytes());
-        let answer = self.request(&json::object([
+        self.request(&json::object([
             ("command", Value::Text("new_owner".to_owned())),
             ("device", Value::Text(name.to_owned())),
             ("suite", Value::Number(i128::from(suite.0))),
             ("seed", json::hex(&seed)),
         ]))?;
-        let group = answer.result.get("group").ok_or("the owner has no Group")?;
-        Ok(OwnerKeys {
-            name: name.to_owned(),
-            group: binding_of(suite, group)?,
-            next_owner_key: bytes_of(&answer.result, "next_owner_key")?,
-        })
+        Ok(OwnerKeys { name: name.to_owned() })
+    }
+
+    /// Runs `command` on the key store `owner` with the members given, and gives its result.
+    fn owner_command<'a>(
+        &self,
+        owner: &OwnerKeys,
+        command: &str,
+        members: impl IntoIterator<Item = (&'a str, Value)>,
+    ) -> Result<Value, Failure> {
+        let mut request =
+            vec![("command", Value::Text(command.to_owned())), ("device", Value::Text(owner.name.clone()))];
+        request.extend(members);
+        Ok(self.request(&json::object(request))?.result)
     }
 
     /// A new owner key of the key store `owner`; gives its public key.
@@ -282,25 +290,153 @@ impl Captured {
     ///
     /// The process failed.
     pub fn new_owner_key(&self, owner: &OwnerKeys) -> Result<Vec<u8>, Failure> {
-        let answer = self.request(&json::object([
-            ("command", Value::Text("new_owner_key".to_owned())),
-            ("device", Value::Text(owner.name.clone())),
-        ]))?;
-        Ok(bytes_of(&answer.result, "key")?)
+        Ok(bytes_of(&self.owner_command(owner, "new_owner_key", [])?, "key")?)
     }
 
-    /// Makes the key store `owner` sign over the Group the tool holds, as its tool would.
+    /// The Group the key store `owner` signs over.
     ///
     /// # Errors
     ///
     /// The process failed.
-    pub fn bind_owner_group(&self, owner: &OwnerKeys, binding: &GroupBinding) -> Result<(), Failure> {
-        self.request(&json::object([
-            ("command", Value::Text("owner_group".to_owned())),
-            ("device", Value::Text(owner.name.clone())),
-            ("group", group_value(binding)),
-        ]))?;
+    pub fn owner_group(&self, owner: &OwnerKeys) -> Result<Value, Failure> {
+        let result = self.owner_command(owner, "owner_group", [])?;
+        Ok(result.get("group").cloned().ok_or("the owner has no Group")?)
+    }
+
+    /// The epoch of the Group the key store `owner` signs over.
+    ///
+    /// # Errors
+    ///
+    /// The process failed.
+    pub fn owner_epoch(&self, owner: &OwnerKeys) -> Result<u16, Failure> {
+        let group = self.owner_group(owner)?;
+        let epoch = group.get("epoch").and_then(Value::as_number).ok_or("a Group without an epoch")?;
+        Ok(u16::try_from(epoch).map_err(|_| "an epoch beyond its field")?)
+    }
+
+    /// The public next owner key of the key store `owner`.
+    ///
+    /// # Errors
+    ///
+    /// The process failed.
+    pub fn next_owner_key(&self, owner: &OwnerKeys) -> Result<Vec<u8>, Failure> {
+        Ok(bytes_of(&self.owner_command(owner, "owner_group", [])?, "next_owner_key")?)
+    }
+
+    /// Moves the key store `owner` to the epoch a core reached with an owner key update that named the
+    /// public key `after` as the key after the one it revealed.
+    ///
+    /// # Errors
+    ///
+    /// The process failed.
+    pub fn owner_follows(&self, owner: &OwnerKeys, after: &[u8]) -> Result<(), Failure> {
+        self.owner_command(owner, "owner_follow_update", [("next_owner_key", json::hex(after))])?;
         Ok(())
+    }
+
+    /// The Group that `group` is in, as the captured devices take it.
+    ///
+    /// # Errors
+    ///
+    /// The group has no owner, or the process failed.
+    pub fn group_of(&self, world: &mut World, group: &Group) -> Result<Value, Failure> {
+        if let Some(store) = &group.store {
+            return store.captured.owner_group(&store.keys);
+        }
+        let epoch = epoch_of_owner(world, group)?;
+        let owner_key = world.owner_key(group.owner, epoch)?;
+        let next_owner_key = world.owner_key(group.owner, epoch.saturating_add(1))?;
+        let answer = self.request(&json::object([
+            ("command", Value::Text("group_of_keys".to_owned())),
+            ("suite", Value::Number(i128::from(group.suite.0))),
+            ("owner_key", json::hex(&owner_key)),
+            ("epoch", Value::Number(i128::from(epoch))),
+            ("next_owner_key", json::hex(&next_owner_key)),
+        ]))?;
+        Ok(answer.result.get("group").cloned().ok_or("no Group of the keys")?)
+    }
+
+    /// The full group state the group owner approves next, as `owner_next_group_state` of
+    /// `tools/cpb_device/server.py` makes it from the members given.
+    ///
+    /// # Errors
+    ///
+    /// The process failed or refused the command.
+    pub fn next_group_state<'a>(
+        &self,
+        world: &mut World,
+        owner: &OwnerKeys,
+        members: impl IntoIterator<Item = (&'a str, Value)>,
+    ) -> Result<Vec<u8>, Failure> {
+        let result = self.owner_command(owner, "owner_next_group_state", members)?;
+        let number = result.get("number").and_then(Value::as_number).ok_or("a group state without a number")?;
+        world.owner_signed_group_state(u32::try_from(number).map_err(|_| "a number beyond its field")?);
+        Ok(bytes_of(&result, "bytes")?)
+    }
+
+    /// The group copy with what the captured host `host` hosts, and the next owner key proof the key
+    /// store `owner` signs (format 11.5).
+    ///
+    /// # Errors
+    ///
+    /// The device hosts no group state, or the process failed.
+    pub fn group_copy_of(&self, owner: &OwnerKeys, host: &CapturedDevice) -> Result<Vec<u8>, Failure> {
+        let answer = self.request(&json::object([
+            ("command", Value::Text("hosted".to_owned())),
+            ("device", Value::Text(host.name.clone())),
+        ]))?;
+        let held = |name: &str| answer.result.get(name).cloned().ok_or("the host named nothing it hosts");
+        self.owner_message(
+            owner,
+            "owner_group_copy",
+            [("full_group_state", held("full_group_state")?), ("updates", held("updates")?)],
+        )
+    }
+
+    /// The group copy with the full group state `full_group_state`, the owner key updates `updates` and the
+    /// next owner key proof the key store `owner` signs (format 11.5).
+    ///
+    /// # Errors
+    ///
+    /// The process failed.
+    pub fn group_copy_with(
+        &self,
+        owner: &OwnerKeys,
+        full_group_state: &[u8],
+        updates: &[&[u8]],
+    ) -> Result<Vec<u8>, Failure> {
+        let updates = updates.iter().map(|update| json::hex(update)).collect();
+        self.owner_message(
+            owner,
+            "owner_group_copy",
+            [("full_group_state", json::hex(full_group_state)), ("updates", Value::Array(updates))],
+        )
+    }
+
+    /// The admission requests the captured host `host` holds, in the order of bootstrapping; it then
+    /// holds them no more.
+    ///
+    /// # Errors
+    ///
+    /// The process failed.
+    pub fn take_admission_requests(
+        &self,
+        world: &mut World,
+        host: &CapturedDevice,
+    ) -> Result<Vec<AdmissionRequest>, Failure> {
+        let result = self.command(world, host, "take_admission_requests", [])?;
+        let requests = result.get("requests").and_then(Value::as_array).ok_or("no list of admission requests")?;
+        requests
+            .iter()
+            .map(|request| {
+                Ok(AdmissionRequest {
+                    device: bytes_of(request, "device")?,
+                    device_key: bytes_of(request, "new_device_key")?,
+                    proposed_display_name: bytes_of(request, "proposed_display_name")?,
+                    code_number: bytes_of(request, "code_number")?,
+                })
+            })
+            .collect()
     }
 
     /// A signature over `content` by the captured device or owner key store that holds the key of
@@ -419,10 +555,6 @@ pub struct ReadMessage {
 pub struct OwnerKeys {
     /// The name of the key store.
     pub name: String,
-    /// The Group of epoch 0, which holds the first owner key.
-    pub group: GroupBinding,
-    /// The public next owner key.
-    pub next_owner_key: Vec<u8>,
 }
 
 /// The key store outside the library: the process of the captured devices signs.
@@ -525,8 +657,8 @@ pub fn took_step(world: &World, device: &CapturedDevice, mark: usize, name: &str
 }
 
 /// Brings a captured device into `group` as a group member, as any new device comes: the host
-/// issues a code, the captured device bootstraps with it (format 8.2 to 8.4, 9.9), the tool admits
-/// it, and it takes the group state update packet that names it with the group state certificate
+/// issues a code, the captured device bootstraps with it (format 8.2 to 8.4, 9.9), the group owner
+/// admits it, and it takes the group state update packet that names it with the group state certificate
 /// (format 9.7). Afterwards it holds a pipe with the host and is a group member with a certificate.
 ///
 /// # Errors
@@ -570,12 +702,29 @@ pub fn bootstrap_captured(
     name: &str,
 ) -> Result<CapturedDevice, Failure> {
     let device = captured.add(world, name, group.suite)?;
+    bootstrap_captured_device(world, test, captured, group, &device, name)?;
+    Ok(device)
+}
+
+/// As `bootstrap_captured`, with a captured device that exists, also one the group owner removed.
+///
+/// # Errors
+///
+/// As `bootstrap_captured`.
+pub fn bootstrap_captured_device(
+    world: &mut World,
+    test: &str,
+    captured: &Captured,
+    group: &Group,
+    device: &CapturedDevice,
+    name: &str,
+) -> Result<(), Failure> {
     let (issued, code) = world.issue_bootstrapping_code(group.host.device, CODE_VALID_SECONDS, None)?;
     step_ok(world, test, "api.md 7.2, format 8.1", issued)?;
     let mark = world.mark();
     captured.command(
         world,
-        &device,
+        device,
         "accept_code",
         [("code", json::hex(&code.code)), ("proposed_name", json::hex(name.as_bytes()))],
     )?;
@@ -587,11 +736,10 @@ pub fn bootstrap_captured(
         "api.md 7.2, format 8.3, 8.4, 9.9",
         "a captured device that bootstraps as the format says is bootstrapped, and the host reports \
          CPB_EVENT_ADMISSION_REQUEST_HELD",
-        &format!("captured device: {}; host: {}", steps_since(world, &device, mark), event_kinds(world, host, mark)),
-        took_step(world, &device, mark, "bootstrapped")
+        &format!("captured device: {}; host: {}", steps_since(world, device, mark), event_kinds(world, host, mark)),
+        took_step(world, device, mark, "bootstrapped")
             && reported(world, host, mark, cpb_event_kind::CPB_EVENT_ADMISSION_REQUEST_HELD),
-    )?;
-    Ok(device)
+    )
 }
 
 /// Adds a core device whose device key the captured devices' process holds (`CPB_KEY_EXTERNAL`,
@@ -624,9 +772,9 @@ pub fn device_with_held_key(
     Ok((device, holder))
 }
 
-/// A group whose tool keeps its owner keys outside the library (`CPB_KEY_EXTERNAL`, api.md 5.4)
-/// in a key store of the captured devices' process, with a core host that holds its first group
-/// state and certificate: the test can then sign as the group owner what the tool never wrote.
+/// A group whose owner keys stand in a key store of the captured devices' process, with a core host
+/// that holds its first group state and certificate: the test can then sign as the group owner what
+/// no core asked for.
 ///
 /// # Errors
 ///
@@ -637,75 +785,27 @@ pub fn owner_held_group(
     captured: &Captured,
     suite: cpb_cipher_suite,
 ) -> Result<(Group, OwnerKeys), Failure> {
-    let (tool, owner) = tool_of_a_key_store(world, test, captured, suite)?;
-    let host = new_device(world, test, "host", suite)?;
-    let host_key = world.device_key(host)?;
-    let reference = world.key_reference_of(host)?;
-    let call = world.create_group(tool, &host_key, HOST_NAME)?;
-    step_ok(world, test, "api.md 8, format 11.1", call)?;
-    set_first_draft(world, test, tool)?;
-    let call = world.approve_draft(tool)?;
-    step_ok(world, test, "api.md 8", call)?;
-    let binding: GroupBinding = world.group_of_tool(tool)?;
-    captured.bind_owner_group(&owner, &binding)?;
-    let call = world.bind_group(host, &binding)?;
-    step_ok(world, test, "api.md 8, format 11.1", call)?;
-    let call = world.start_session(host)?;
-    step_ok(world, test, "api.md 3.1, format 11.1", call)?;
-    settle_network(world, test)?;
-    let state = world.devices.get_mut(host).ok_or("no host")?.state()?;
-    step(
-        world,
-        test,
-        "format 6.7, 11.1; api.md 5.4, 7.1",
-        "a tool whose owner keys are held outside the library has every signature made by the key store; the first \
-         host takes the first full group state and issues its first group state certificate",
-        &format!("role {:?}, ready {}", state.role, state.ready),
-        state.role == cpb_sys::cpb_role::CPB_ROLE_HOST && state.ready,
-    )?;
-    let member = Member { device: host, key: host_key, reference, line: 0, name: HOST_NAME.to_vec() };
-    let group = Group { suite, tool, host: member, members: Vec::new(), captured: Vec::new(), captured_host: false };
-    Ok((group, owner))
+    let (owner, store) = key_store(world, captured, suite)?;
+    let owner_keys = store.keys.clone();
+    let group = captured.owner_group(&owner_keys)?;
+    let keys = (bytes_of(&group, "owner_key")?, captured.next_owner_key(&owner_keys)?);
+    let group = created_group_of(world, test, DeviceConfig::new(suite), (owner, Some(store)), keys)?;
+    approve_first_state(world, test, &group)?;
+    Ok((group, owner_keys))
 }
 
-/// A Group as the captured devices take it.
-#[must_use]
-pub fn group_value(binding: &GroupBinding) -> Value {
-    json::object([
-        ("owner_key", json::hex(&binding.owner_key)),
-        ("epoch", Value::Number(i128::from(binding.epoch))),
-        ("next_owner_key_hash", json::hex(&binding.next_owner_key_hash)),
-    ])
-}
-
-/// The Group that `value` gives, the reverse of `group_value`.
-fn binding_of(suite: cpb_cipher_suite, value: &Value) -> Result<GroupBinding, Failure> {
-    let epoch = value.get("epoch").and_then(Value::as_number).ok_or("a Group without an epoch")?;
-    Ok(GroupBinding {
-        cipher_suite: suite,
-        owner_key: bytes_of(value, "owner_key")?,
-        epoch: u16::try_from(epoch).map_err(|_| "an epoch beyond its field")?,
-        next_owner_key_hash: bytes_of(value, "next_owner_key_hash")?,
-    })
-}
-
-/// The last session announcement a device sent alone, which an owner request answers.
-#[must_use]
-pub fn latest_announcement(world: &World, device: usize) -> Option<Vec<u8>> {
-    world
-        .seen
-        .iter()
-        .rev()
-        .find(|envelope| {
-            envelope.from == Participant::Device(device)
-                && message_kind(&envelope.bytes) == Some(cpb_message_kind::CPB_MESSAGE_SESSION_ANNOUNCEMENT)
-        })
-        .map(|envelope| envelope.bytes.clone())
+/// The group owner of a group whose owner keys stand in a key store of the captured devices'
+/// process, which signs with them for every core: its position in the world and the key store.
+fn key_store(world: &mut World, captured: &Captured, suite: cpb_cipher_suite) -> Result<(usize, KeyStore), Failure> {
+    captured.sign_for(world);
+    let owner = world.add_owner("group owner", suite);
+    let keys = captured.new_owner(world, "owner", suite)?;
+    Ok((owner, KeyStore { captured: captured.clone(), keys }))
 }
 
 impl Captured {
-    /// A message the key store `owner` makes with its owner key: `owner_full_group_state` or
-    /// `owner_request`, with the members given (`tools/cpb_device/server.py`).
+    /// A message the key store `owner` makes with its owner key, `owner_full_group_state` or another of
+    /// `OWNER_COMMANDS` of `tools/cpb_device/server.py`, with the members given.
     ///
     /// # Errors
     ///
@@ -725,6 +825,72 @@ impl Captured {
 }
 
 impl Captured {
+    /// The full group state the key store `owner` signs under `number` with `members`, the first as host
+    /// (`owner_full_group_state` of `tools/cpb_device/server.py`); the oracle learns that the group owner
+    /// approved it.
+    ///
+    /// # Errors
+    ///
+    /// The process failed.
+    pub fn full_group_state(
+        &self,
+        world: &mut World,
+        owner: &OwnerKeys,
+        members: &[&Member],
+        number: u32,
+    ) -> Result<Vec<u8>, Failure> {
+        world.owner_signed_group_state(number);
+        let lines = members
+            .iter()
+            .map(|member| json::object([("key", json::hex(&member.key)), ("name", json::hex(&member.name))]))
+            .collect();
+        self.owner_message(
+            owner,
+            "owner_full_group_state",
+            [("members", Value::Array(lines)), ("number", Value::Number(i128::from(number)))],
+        )
+    }
+
+    /// The `HostLine` for the device `receiver` of the full group state `full_group_state`, whoever is its
+    /// host, with the owner key updates `updates`, as the captured device `bearer` makes it (format 7.4).
+    ///
+    /// # Errors
+    ///
+    /// The group state does not name the device, or the process failed.
+    pub fn host_line_of(
+        &self,
+        world: &mut World,
+        bearer: &CapturedDevice,
+        full_group_state: &[u8],
+        receiver: &[u8],
+        updates: &[&[u8]],
+    ) -> Result<Vec<u8>, Failure> {
+        let updates = updates.iter().map(|update| json::hex(update)).collect();
+        let request = [
+            ("full_group_state", json::hex(full_group_state)),
+            ("peer", json::hex(receiver)),
+            ("updates", Value::Array(updates)),
+        ];
+        Ok(bytes_of(&self.quietly(world, bearer, "host_line_of", request)?.0, "bytes")?)
+    }
+
+    /// As `host_line_of`, of the full group state in the group copy `copy` (format 11.5), without owner key
+    /// updates.
+    ///
+    /// # Errors
+    ///
+    /// As `host_line_of`.
+    pub fn host_line_of_copy(
+        &self,
+        world: &mut World,
+        bearer: &CapturedDevice,
+        copy: &[u8],
+        receiver: &[u8],
+    ) -> Result<Vec<u8>, Failure> {
+        let request = [("copy", json::hex(copy)), ("peer", json::hex(receiver))];
+        Ok(bytes_of(&self.quietly(world, bearer, "host_line_of", request)?.0, "bytes")?)
+    }
+
     /// The signature of the group owner over the group state the captured device `holder` holds, were
     /// its Group another one with `group_changes`: in the signature content, and unless
     /// `in_context_alone` in the group state too (`owner_signature_of_state` of
@@ -746,41 +912,6 @@ impl Captured {
             ("in_context_alone", Value::Bool(in_context_alone)),
         ];
         self.owner_message(owner, "owner_signature_of_state", fields)
-    }
-
-    /// How many admission requests the key store `owner` takes from the host response `response` to
-    /// its last request (`owner_admission_requests` of `tools/cpb_device/server.py`).
-    ///
-    /// # Errors
-    ///
-    /// The process failed, or the key store could not open the response.
-    pub fn owner_admission_count(&self, owner: &OwnerKeys, response: &[u8]) -> Result<i128, Failure> {
-        let answer = self.request(&json::object([
-            ("command", Value::Text("owner_admission_requests".to_owned())),
-            ("device", Value::Text(owner.name.clone())),
-            ("response", json::hex(response)),
-        ]))?;
-        answer.result.get("count").and_then(Value::as_number).ok_or_else(|| Failure::from("no count"))
-    }
-
-    /// The epoch of the Group of each admission request the key store `owner` takes from the host
-    /// response `response`: the Group it holds or the one before (`owner_admission_epochs` of
-    /// `tools/cpb_device/server.py`).
-    ///
-    /// # Errors
-    ///
-    /// The process failed, the key store could not open the response, or an admission request names
-    /// another Group.
-    pub fn owner_admission_epochs(&self, owner: &OwnerKeys, response: &[u8]) -> Result<Vec<i128>, Failure> {
-        let answer = self.request(&json::object([
-            ("command", Value::Text("owner_admission_epochs".to_owned())),
-            ("device", Value::Text(owner.name.clone())),
-            ("response", json::hex(response)),
-        ]))?;
-        match answer.result.get("epochs") {
-            Some(Value::Array(epochs)) => Ok(epochs.iter().filter_map(Value::as_number).collect()),
-            _ => Err(Failure::from("no epochs")),
-        }
     }
 }
 
@@ -926,9 +1057,12 @@ pub fn is_named(captured: &Captured, world: &mut World, device: &CapturedDevice)
     Ok(state.get("named") == Some(&Value::Bool(true)))
 }
 
-/// A group whose host is a captured device: the tool creates the group with the captured
-/// device's key, the captured device binds the Group and announces a session, and the tool's
-/// owner request makes it the first host (format 11.1). Gives the group and the captured host.
+/// The number of the first group state of a group (format 6.1).
+const FIRST_GROUP_STATE_NUMBER: u32 = 1;
+
+/// A group whose host is a captured device: the group owner gives it the Group and the first full
+/// group state, which names it as host (format 11.2). The owner keys stand in a key store of the
+/// captured devices' process. Gives the group and the captured host.
 ///
 /// # Errors
 ///
@@ -940,81 +1074,31 @@ pub fn captured_host_group(
     suite: cpb_cipher_suite,
 ) -> Result<(Group, CapturedDevice), Failure> {
     ensure_oracle(world, test);
-    let tool = world.add_tool("tool", suite);
-    let call = world.start_tool(tool)?;
-    step_ok(world, test, "api.md 8", call)?;
-    captured_host_of(world, test, captured, tool, suite)
-}
-
-/// As `captured_host_group`, with the owner keys in a key store of the captured devices' process, as
-/// `owner_held_group` has them.
-///
-/// # Errors
-///
-/// As `captured_host_group`.
-pub fn owner_held_group_of_a_captured_host(
-    world: &mut World,
-    test: &str,
-    captured: &Captured,
-    suite: cpb_cipher_suite,
-) -> Result<(Group, CapturedDevice, OwnerKeys), Failure> {
-    let (tool, owner) = tool_of_a_key_store(world, test, captured, suite)?;
-    let (group, host) = captured_host_of(world, test, captured, tool, suite)?;
-    let binding = world.group_of_tool(tool)?;
-    captured.bind_owner_group(&owner, &binding)?;
-    Ok((group, host, owner))
-}
-
-/// A tool whose owner keys a key store of the captured devices' process holds, and that key store.
-fn tool_of_a_key_store(
-    world: &mut World,
-    test: &str,
-    captured: &Captured,
-    suite: cpb_cipher_suite,
-) -> Result<(usize, OwnerKeys), Failure> {
-    ensure_oracle(world, test);
-    captured.sign_for(world);
-    let owner = captured.new_owner(world, "owner", suite)?;
-    let tool = world.add_tool("tool", suite);
-    if let Some(holder) = world.tools.get_mut(tool) {
-        holder.owner_key_location = cpb_key_location::CPB_KEY_EXTERNAL;
-    }
-    let call = world.start_tool(tool)?;
-    step_ok(world, test, "api.md 8", call)?;
-    let (key, next) = (owner.group.owner_key.clone(), owner.next_owner_key.clone());
-    let call = world.tool_command(tool, "cpb_tool_set_external_owner_keys", |handle| {
-        // SAFETY: the tool is live; both keys are valid for the call and the tool keeps no pointer.
-        unsafe { cpb_sys::cpb_tool_set_external_owner_keys(handle, key.as_ptr(), key.len(), next.as_ptr(), next.len()) }
-    })?;
-    step_ok(world, test, "api.md 5.4, 8", call)?;
-    Ok((tool, owner))
-}
-
-/// The group `tool` creates with a captured device as its first host.
-fn captured_host_of(
-    world: &mut World,
-    test: &str,
-    captured: &Captured,
-    tool: usize,
-    suite: cpb_cipher_suite,
-) -> Result<(Group, CapturedDevice), Failure> {
+    let (owner, store) = key_store(world, captured, suite)?;
     let host = captured.add(world, "captured host", suite)?;
-    let call = world.create_group(tool, &host.key, HOST_NAME)?;
-    step_ok(world, test, "api.md 8, format 11.1", call)?;
-    set_first_draft(world, test, tool)?;
-    let call = world.approve_draft(tool)?;
-    step_ok(world, test, "api.md 8", call)?;
-    let binding: GroupBinding = world.group_of_tool(tool)?;
-    captured.command(world, &host, "bind_group", [("group", group_value(&binding))])?;
+    let group = captured.owner_group(&store.keys)?;
+    captured.command(world, &host, "bind_group", [("group", group)])?;
+    let line = json::object([("key", json::hex(&host.key)), ("name", json::hex(HOST_NAME))]);
+    let lifetime = Value::Number(i128::from(GROUP_SESSION_LIFETIME_SECONDS));
+    let state = captured.owner_message(
+        &store.keys,
+        "owner_full_group_state",
+        [
+            ("number", Value::Number(i128::from(FIRST_GROUP_STATE_NUMBER))),
+            ("members", Value::Array(vec![line])),
+            ("state_changes", json::object([("max_session_lifetime", lifetime)])),
+        ],
+    )?;
+    world.owner_signed_group_state(FIRST_GROUP_STATE_NUMBER);
     let mark = world.mark();
     captured.command(world, &host, "start_session", [])?;
+    captured.command(world, &host, "take_from_owner", [("messages", Value::Array(vec![json::hex(&state)]))])?;
     settle_network(world, test)?;
     step(
         world,
         test,
-        "format 11.1, 6.7",
-        "the tool seals the first full group state to the session the captured host announced, and the \
-         captured host issues its first group state certificate",
+        "format 11.2, 6.7",
+        "the captured host takes the first full group state and issues its first group state certificate",
         &steps_since(world, &host, mark),
         took_step(world, &host, mark, "certificate_issued"),
     )?;
@@ -1025,8 +1109,32 @@ fn captured_host_of(
         line: 0,
         name: HOST_NAME.to_vec(),
     };
-    let group = Group { suite, tool, host: member, members: Vec::new(), captured: Vec::new(), captured_host: true };
+    let group = Group {
+        suite,
+        owner,
+        store: Some(store),
+        host: member,
+        members: Vec::new(),
+        captured: Vec::new(),
+        captured_host: Some(host.clone()),
+    };
     Ok((group, host))
+}
+
+/// As `captured_host_group`, with the key store that holds the owner keys.
+///
+/// # Errors
+///
+/// As `captured_host_group`.
+pub fn owner_held_group_of_a_captured_host(
+    world: &mut World,
+    test: &str,
+    captured: &Captured,
+    suite: cpb_cipher_suite,
+) -> Result<(Group, CapturedDevice, OwnerKeys), Failure> {
+    let (group, host) = captured_host_group(world, test, captured, suite)?;
+    let owner = group.store.as_ref().ok_or("the group has no key store")?.keys.clone();
+    Ok((group, host, owner))
 }
 
 /// Bootstraps a core device with a code the captured host issues (format 8.1 to 8.4, 9.9):
@@ -1145,7 +1253,7 @@ pub fn join_captured_host(
 }
 
 /// A group with a captured host and `count` core group members, each bootstrapped with a code the
-/// captured host issued and admitted by the tool, all ready, each in a session in which it holds the
+/// captured host issued and admitted by the group owner, all ready, each in a session in which it holds the
 /// lines of the others (format 7.5, 9.13).
 ///
 /// # Errors

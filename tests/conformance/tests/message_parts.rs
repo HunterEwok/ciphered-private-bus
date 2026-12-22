@@ -58,7 +58,7 @@ const START: u64 = 0;
 const ONE_BYTE: u64 = 1;
 /// The group members of the group in which a member is given a message in parts.
 const ONE_MEMBER: usize = 1;
-/// The display name the tool gives the group in the next group state.
+/// The display name of the group in the next group state.
 const NEW_GROUP_NAME: &[u8] = b"group taken in parts";
 
 /// A message a receiver discards, from the vectors of `life_cycle_suite()`.

@@ -15,8 +15,9 @@
 use cpb_conformance::captured::{Captured, device_with_held_key};
 use cpb_conformance::group::{
     Group, Member, admit_held_devices, begin_member_sessions, bootstrap_with_host_code, hosted_group, new_device,
-    next_group_state_in_flight, settle_network, state_of, step, step_ok,
+    next_group_state_in_flight, settle_network, state_of, step,
 };
+use cpb_conformance::manage::{FormerHost, move_host};
 use cpb_conformance::observe::{
     asks_to_store, confirm_all_but_the_certificate, devices_named, names_kind, require_suites, required,
     supported_suites,
@@ -24,9 +25,7 @@ use cpb_conformance::observe::{
 use cpb_conformance::{Failure, fail_if_any, record};
 use cpb_simulator::results::Outcome;
 use cpb_simulator::{Participant, World};
-use cpb_sys::{
-    cpb_cipher_suite, cpb_draft_kind, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_status,
-};
+use cpb_sys::{cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_status};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x4649_5253_5443_4552;
@@ -35,9 +34,6 @@ const CERTIFICATE_MESSAGE: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_GROU
 const CERTIFICATE_RECORD: cpb_record_kind = cpb_record_kind::CPB_RECORD_GROUP_STATE_CERTIFICATE;
 const SUSPENSION_CHANGED: cpb_event_kind = cpb_event_kind::CPB_EVENT_SUSPENSION_CHANGED;
 
-/// The `max_hosted_members` of a device named as host, when the application does not know it
-/// (`cpb_tool_draft_set_host`).
-const HOST_MEMORY_UNKNOWN: u32 = 0;
 /// The host number of a host or group member without a group state certificate (format 6.7).
 const NO_HOST_NUMBER: u32 = 0;
 
@@ -154,7 +150,7 @@ impl Hosted {
     }
 }
 
-/// The group of this file: a device whose key is held outside the library is named as host, and
+/// The group of this file: a device whose key is held outside the library has become the host, and
 /// every group member follows it.
 fn hosted_by_an_outside_key(
     world: &mut World,
@@ -179,13 +175,7 @@ fn hosted_by_an_outside_key(
     };
     let host = member_of(Some(&named))?;
     let (suspended, spared) = (member_of(others.first())?, member_of(others.last())?);
-    let call = world.draft_begin(group.tool, cpb_draft_kind::CPB_DRAFT_NEXT)?;
-    step_ok(world, test, "api.md 8", call)?;
-    let call = world.draft_set_host(group.tool, host.line, HOST_MEMORY_UNKNOWN)?;
-    step_ok(world, test, "api.md 8", call)?;
-    let call = world.approve_draft(group.tool)?;
-    step_ok(world, test, "api.md 8, format 6.1", call)?;
-    settle_network(world, test)?;
+    move_host(world, test, &mut group, &host, FormerHost::Stays)?;
     let hosted = Hosted { group, host, suspended, spared };
     let now = world.mark();
     let shown = hosted.shown(world, now)?;
@@ -243,8 +233,8 @@ fn first_certificate_suspends_nobody(
     if matches!(awaited, Awaited::Signature) {
         captured.sign_all_but(world, CERTIFICATE_MESSAGE);
     }
-    next_group_state_in_flight(world, test, &hosted.group)?;
     world.store_policy.hold = matches!(awaited, Awaited::Write);
+    next_group_state_in_flight(world, test, &hosted.group)?;
     hosted.run_on(world, test, awaited)?;
     step(
         world,

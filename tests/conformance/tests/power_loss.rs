@@ -27,7 +27,6 @@ use cpb_conformance::observe::{
 };
 use cpb_conformance::states::message_kind;
 use cpb_conformance::{Failure, check, fail_if_any, record};
-use cpb_simulator::interface::Destination;
 use cpb_simulator::results::Outcome;
 use cpb_simulator::storage::{AfterPowerLoss, Record, RecordName};
 use cpb_simulator::world::Happening;
@@ -340,8 +339,8 @@ fn record_of(world: &World, device: usize, kind: cpb_record_kind) -> Option<Reco
     world.devices.get(device)?.store.get(RecordName { kind: kind.0, index: 0 }).cloned()
 }
 
-/// The host, out of reach, is given the next group state with its writes held; it has every write
-/// but the group state certificate confirmed when its power fails. Started again, it issues the
+/// The host takes the next group state the group owner approved on it; it has every write but the
+/// group state certificate confirmed when its power fails. Started again, it issues the
 /// group state certificate of that group state before any message reaches it, and while the
 /// certificate is not written it brings no group member to that group state; once it is, the group
 /// members take the next group state and become ready in it.
@@ -360,25 +359,8 @@ fn a_host_restarted_without_its_certificate_issues_it_first() -> Result<(), Fail
         let host = group.host.device;
         let certificate_before = record_of(&world, host, CERTIFICATE);
         let full_state_before = record_of(&world, host, FULL_GROUP_STATE);
-        world.isolated.push(Participant::Device(host));
-        let mark = world.mark();
+        world.left_unconfirmed.push((host, CERTIFICATE));
         rename_group(&mut world, TEST, &group, NEW_GROUP_NAME)?;
-        let for_host = messages_to(&world, Participant::Tool(group.tool), mark, &group.host.reference);
-        world.isolated.retain(|isolated| *isolated != Participant::Device(host));
-        world.store_policy.hold = true;
-        for envelope in for_host {
-            let _ = world.inject(Participant::Device(host), &envelope.from_address, envelope.bytes)?;
-        }
-        for _ in 0..SETTLE_STEPS {
-            let others = world
-                .devices
-                .get(host)
-                .is_some_and(|holder| holder.store.pending().iter().any(|pending| !names_kind(pending, CERTIFICATE)));
-            if !others {
-                break;
-            }
-            world.answer_picked_stores(host, |pending| !names_kind(pending, CERTIFICATE))?;
-        }
         world.lose_power_choosing(host, |_| AfterPowerLoss::Old)?;
         let full_state_written = record_of(&world, host, FULL_GROUP_STATE) != full_state_before;
         let certificate_kept = record_of(&world, host, CERTIFICATE) == certificate_before;
@@ -390,6 +372,8 @@ fn a_host_restarted_without_its_certificate_issues_it_first() -> Result<(), Fail
             &format!("full group state written {full_state_written}, certificate unchanged {certificate_kept}"),
             full_state_written && certificate_kept,
         )?;
+        world.left_unconfirmed.clear();
+        world.store_policy.hold = true;
         issues_the_certificate_first(&mut world, TEST, SECTION, &group)?;
         world.store_policy.hold = false;
         world.answer_held_stores(host)?;
@@ -476,18 +460,6 @@ fn sent_but_announcements(world: &World, device: usize, mark: usize) -> usize {
         .iter()
         .filter(|envelope| message_kind(&envelope.bytes) != Some(cpb_message_kind::CPB_MESSAGE_SESSION_ANNOUNCEMENT))
         .count()
-}
-
-/// What `sender` sent since `mark` to the device with `reference`.
-fn messages_to(world: &World, sender: Participant, mark: usize, reference: &[u8]) -> Vec<Envelope> {
-    world
-        .sent_since(sender, mark)
-        .into_iter()
-        .filter(|envelope| {
-            matches!(&envelope.destination, Destination::Device { key_reference, .. } if key_reference == reference)
-        })
-        .cloned()
-        .collect()
 }
 
 /// What the host and one group member show of the suspension of that group member since `mark`.

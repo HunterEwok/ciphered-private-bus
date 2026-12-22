@@ -93,6 +93,7 @@ RESERVED_SUITE_NAME = "reserved"
 SUITE_FIELD = "cipher_suite"
 
 # The ranges of Section 13.1 and the comments of the structures, beyond what the width allows.
+FIRST_GROUP_STATE_NUMBER_NAME = "first_group_state_number"
 LAST_GROUP_STATE_NUMBER_NAME = "closure_state_number"
 FIRST_NUMBER = 1
 END_OF_TRANSFER_VALUES = (0, 1)
@@ -239,6 +240,9 @@ def check_values(schema: Schema, type_name: str, value: dict[str, Any], suite: i
     last_group_state_number = schema.numbers[LAST_GROUP_STATE_NUMBER_NAME] - 1
     if "group_state_number" in value and value["group_state_number"] > last_group_state_number:
         raise _malformed("13.1", f"{type_name}.group_state_number is the number of the group closure")
+    first_group_state_number = schema.numbers[FIRST_GROUP_STATE_NUMBER_NAME]
+    if "group_state_number" in value and value["group_state_number"] < first_group_state_number:
+        raise _malformed("13.1", f"{type_name}.group_state_number is before the first of an epoch")
     for name in ("transfer_number", "packet_number", "max_transfer_length"):
         if name in value and value[name] < FIRST_NUMBER:
             raise _malformed("13.1", f"{type_name}.{name} is 0")

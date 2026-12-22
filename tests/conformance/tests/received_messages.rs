@@ -150,7 +150,7 @@ fn reaction(entries: &[Entry], device: Participant, status: cpb_status) -> React
             Happening::Event(event) => outputs.push(format!("event {:?}", event.kind)),
             Happening::Sent { length, .. } => outputs.push(format!("a message of {length} bytes")),
             Happening::Stored { store_id, .. } => outputs.push(format!("store request {store_id}")),
-            Happening::SignatureRequest { request_id } => outputs.push(format!("signature request {request_id}")),
+            Happening::SignatureRequest { request_id, .. } => outputs.push(format!("signature request {request_id}")),
             _ => {}
         }
     }

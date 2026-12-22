@@ -19,9 +19,9 @@ from collections.abc import Callable
 from typing import Any, TextIO
 
 from cpb_device import invalid
-from cpb_device.device import PAIR, Device, merge
+from cpb_device.device import PAIR, Device, HostState, merge
 from cpb_device.owner import NEXT_KEY, Owner
-from cpb_device.wire import DISPLAY_NAME, GROUP_NAME
+from cpb_device.wire import DISPLAY_NAME, GROUP_NAME, NEXT_OWNER_KEY, Wire
 
 HEX_FIELD = "hex"
 # The commands of a group owner, by the name the test gives it.
@@ -133,7 +133,7 @@ class Server:
                     raw(request, "peer"),
                     from_changes(request.get("changes", {})),
                     from_changes(request.get("certificate_changes", {})),
-                    request.get("held_number", 0),
+                    request["held_number"],
                     absent=optional_raw(request, "absent"),
                     own_line_of=optional_raw(request, "own_line_of"),
                 ).hex()
@@ -154,7 +154,11 @@ class Server:
                 ).hex()
             },
             "host_line_of": lambda device, request: {
-                "bytes": device.host_line_of(raw(request, "full_group_state"), raw(request, "peer")).hex()
+                "bytes": device.host_line_of(
+                    self.full_group_state_in(device, request),
+                    raw(request, "peer"),
+                    [bytes.fromhex(update) for update in request.get("updates", [])],
+                ).hex()
             },
             "pass_epoch": lambda device, request: device.pass_epoch(raw(request, "update")),
             "announcement": lambda device, request: {
@@ -175,11 +179,17 @@ class Server:
                 [bytes.fromhex(message) for message in request["messages"]]
             ),
             "take_group_copy": lambda device, request: {"taken": device.take_group_copy(raw(request, "bytes"))},
-            "take_admission_requests": lambda device, _request: {"requests": device.take_admission_requests()},
+            "take_admission_requests": lambda device, _request: {
+                "requests": [
+                    dict(request, device=device.wire.key_reference(request["new_device_key"]))
+                    for request in device.take_admission_requests()
+                ]
+            },
             "owner_messages": lambda device, _request: {
                 "messages": [{"type": type_name, "value": to_json(value)} for type_name, value in device.owner_messages]
             },
             "certify": lambda device, request: to_json(device.certify_with(from_changes(request.get("changes", {})))),
+            "hosted": self.hosted,
             "name_hashes": self.name_hashes,
             "share_issued": lambda device, request: device.issued.update(self.devices[request["from"]].issued),
             "resign": self.resign,
@@ -197,13 +207,26 @@ class Server:
             result = {"group": to_json(owner.group), "next_owner_key": owner.next_key.hex()}
             return {"ok": True, "result": result}
         if command == "owner_group":
-            group = request["group"]
-            self.owners[request["device"]].group = {
-                "owner_key": bytes.fromhex(group["owner_key"]),
-                "epoch": group["epoch"],
-                "next_owner_key_hash": bytes.fromhex(group["next_owner_key_hash"]),
-            }
+            owner = self.owners[request["device"]]
+            return {"ok": True, "result": {"group": to_json(owner.group), "next_owner_key": owner.next_key.hex()}}
+        if command == "owner_follow_update":
+            self.owners[request["device"]].follow_update(raw(request, "next_owner_key"))
             return {"ok": True, "result": {}}
+        if command == "owner_next_group_state":
+            owner = self.owners[request["device"]]
+            held = self.held_state(owner, request)
+            state = owner.next_group_state(held, from_changes(request["changes"]))
+            number = owner.wire.read("FullGroupState", state)["group_state"]["group_state_number"]
+            return {"ok": True, "result": {"bytes": state.hex(), "number": number}}
+        if command == "group_of_keys":
+            wire = Wire(request["suite"])
+            next_owner = {"cipher_suite": wire.suite_number, "owner_key": raw(request, "next_owner_key")}
+            group = {
+                "owner_key": raw(request, "owner_key"),
+                "epoch": request["epoch"],
+                "next_owner_key_hash": wire.ref(NEXT_OWNER_KEY, wire.write("NextOwnerKey", next_owner)),
+            }
+            return {"ok": True, "result": {"group": to_json(group)}}
         if command == "new_owner_key":
             return {"ok": True, "result": {"key": self.owners[request["device"]].new_key().hex()}}
         if command == "owner_signature_of_state":
@@ -232,6 +255,35 @@ class Server:
             "result": to_json(result) if result is not None else {},
             "outputs": [{"destination": to_json(destination), "bytes": data.hex()} for destination, data in outputs],
             "events": to_json(events),
+        }
+
+    def held_state(self, owner: Owner, request: dict[str, Any]) -> dict[str, Any]:
+        """The full group state a draft begins from: that of the group copy `copy`, or the one the
+        captured host `holder` hosts."""
+        if "copy" in request:
+            return owner.wire.read("GroupCopy", raw(request, "copy"))["full_group_state"]
+        return self.hosted_by(self.devices[request["holder"]]).full
+
+    @staticmethod
+    def full_group_state_in(device: Device, request: dict[str, Any]) -> bytes:
+        """The full group state a request names: `full_group_state`, or that of the group copy `copy`."""
+        if "copy" in request:
+            return device.wire.write(
+                "FullGroupState", device.wire.read("GroupCopy", raw(request, "copy"))["full_group_state"]
+            )
+        return raw(request, "full_group_state")
+
+    @staticmethod
+    def hosted_by(device: Device) -> HostState:
+        if device.host is None:
+            raise ValueError("the device hosts no group state")
+        return device.host
+
+    def hosted(self, device: Device, _request: dict[str, Any]) -> dict[str, Any]:
+        """What the host puts into a group copy: its full group state and its owner key updates."""
+        return {
+            "full_group_state": device.wire.write("FullGroupState", self.hosted_by(device).full).hex(),
+            "updates": [device.wire.write("OwnerKeyUpdate", update).hex() for update in device.owner_key_updates],
         }
 
     @staticmethod
@@ -268,6 +320,7 @@ class Server:
                 next_suite=request.get("next_suite"),
                 foreign_suite=request.get("foreign_suite"),
                 context=from_changes(request.get("context", {})),
+                after=optional_raw(request, "after"),
             )
         if command == "owner_closure":
             return owner.closure(

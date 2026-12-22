@@ -405,9 +405,9 @@ enum SecondCode {
 }
 
 /// A host that holds as many admission requests as `cpb_core_limits.max_admission_requests` says
-/// answers no new device announcement and no short code announcement until the tool has taken
-/// them; once the tool took them, the announcement is answered, given again or repeated by the new
-/// device (format 8.5).
+/// answers no new device announcement and no short code announcement while it holds them; once the
+/// group owner approved a group state with the line of one, the announcement is answered, given again
+/// or repeated by the new device (format 8.5).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_host_full_of_admission_requests_answers_no_new_device() -> Result<(), Failure> {
@@ -419,7 +419,7 @@ fn a_host_full_of_admission_requests_answers_no_new_device() -> Result<(), Failu
         let codes: &[SecondCode] =
             if short_code_digits(suite) > 0 { &[SecondCode::Issued, SecondCode::Short] } else { &[SecondCode::Issued] };
         for code in codes {
-            if !full_host_waits_for_the_tool(TEST, suite, *code)? {
+            if !full_host_waits_for_the_owner(TEST, suite, *code)? {
                 failed.push(format!("{suite:?}, {code:?}: the limit of admission requests was not kept"));
             }
         }
@@ -430,7 +430,7 @@ fn a_host_full_of_admission_requests_answers_no_new_device() -> Result<(), Failu
 /// One run of `a_host_full_of_admission_requests_answers_no_new_device`: a host that holds one
 /// admission request, its limit, and a second new device that begins with `code`. Gives whether the
 /// host kept the limit, after recording the result line.
-fn full_host_waits_for_the_tool(test: &str, suite: cpb_cipher_suite, code: SecondCode) -> Result<bool, Failure> {
+fn full_host_waits_for_the_owner(test: &str, suite: cpb_cipher_suite, code: SecondCode) -> Result<bool, Failure> {
     let (announcement_kind, answer_kind) = match code {
         SecondCode::Issued => (NEW_DEVICE_ANNOUNCEMENT, BOOTSTRAP_HOST_ANNOUNCEMENT),
         SecondCode::Short => (SHORT_CODE_ANNOUNCEMENT, SHORT_CODE_HOST_ANNOUNCEMENT),
@@ -478,13 +478,13 @@ fn full_host_waits_for_the_tool(test: &str, suite: cpb_cipher_suite, code: Secon
     let expected = format!(
         "a host whose cpb_core_limits.max_admission_requests is {ONE_ADMISSION_REQUEST} and that holds one admission \
          request sends no {answer_kind:?} for a second new device's {announcement_kind:?} and holds no second \
-         request; once the tool took the request, it answers the same announcement"
+         request; once a group state admits the first, it answers the same announcement"
     );
     let claim = required(test, &[], "format 8.5; api.md cpb_core_limits", &expected);
     let held = !answered_when_full && !held_when_full && answered_after;
     let observed = format!(
         "{suite:?}, {code:?}: answered while full {answered_when_full}, a second request held {held_when_full}; \
-         answered after the tool took the request {answered_after}"
+         answered after the first was admitted {answered_after}"
     );
     record(&world, claim, &observed, held)?;
     Ok(held)

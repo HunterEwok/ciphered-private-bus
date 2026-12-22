@@ -1091,7 +1091,7 @@ macro_rules! struct_size_first {
     };
 }
 
-struct_size_first!(cpb_event, cpb_signature_request, cpb_log_record, cpb_tool_event, cpb_key_erasure_request);
+struct_size_first!(cpb_event, cpb_signature_request, cpb_log_record, cpb_admission_request);
 
 #[cfg(test)]
 mod tests {

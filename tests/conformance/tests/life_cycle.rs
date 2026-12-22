@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (C) 2026 HunterEwok
 
-//! The life of a group through the interface (format Appendix C, api.md 7 and 8): creation by the
-//! group owner's tool, bootstrapping with a code, admission, sessions and transfers; and the whole
+//! The life of a group through the interface (format Appendix C, api.md 7 and 8): creation on its
+//! first host, bootstrapping with a code, admission, sessions and transfers; and the whole
 //! life of one group, from its creation to its closure, with bootstrapping by a short code last.
 
 #![deny(
@@ -15,18 +15,16 @@
 use cpb_conformance::catalog::{
     bootstrap_with_short_code, remove_member_and_tell_it, rename_group, short_code_digits, update_owner_key,
 };
-use cpb_conformance::core_commands::Refusal;
 use cpb_conformance::group::{
     Group, Member, admit_held_devices, begin_member_sessions, bootstrap_with_host_code, event_kinds,
     group_with_members, hosted_group, new_device, reported, settle_network, state_of, step_ok,
 };
-use cpb_conformance::observe::{admission_requests_given, is_of_the_bootstrapping, sent_kinds};
+use cpb_conformance::manage::close_group;
+use cpb_conformance::observe::is_of_the_bootstrapping;
 use cpb_conformance::{Claim, Failure, Strength, check, life_cycle_suite};
 use cpb_simulator::interface::EventDetail;
 use cpb_simulator::{Participant, World};
-use cpb_sys::{
-    cpb_draft_kind, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_stop_reason, cpb_tool_event_kind,
-};
+use cpb_sys::{CPB_FIRST_GROUP_STATE_NUMBER, cpb_event_kind, cpb_record_kind, cpb_role, cpb_status, cpb_stop_reason};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x4C49_4645;
@@ -41,33 +39,44 @@ fn holds_record(world: &World, device: usize, kind: cpb_record_kind) -> bool {
     world.devices.get(device).is_some_and(|holder| holder.store.records().any(|(name, _)| name.kind == kind.0))
 }
 
-/// The first host opens the owner request the tool seals to its session, takes the full group state
-/// that names it as host, keeps it in nonvolatile memory, issues the first group state certificate
-/// at once and answers with one host response.
+/// The device the group owner created the group on takes the first group state the group owner approves
+/// on it as its host: it keeps it with what a host keeps, issues the first group state certificate at
+/// once and gives the application a group copy. The group state has the number the numbers of every
+/// epoch begin with (format 2.4, 6.1).
 ///
-/// Requirement: T-045
+/// Requirement: T-125
+/// Requirement: T-123
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
-fn first_host_takes_full_group_state_and_certifies_it() -> Result<(), Failure> {
-    const TEST: &str = "tests/conformance/tests/life_cycle.rs::first_host_takes_full_group_state_and_certifies_it";
+fn the_creator_hosts_the_first_group_state_and_certifies_it() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/life_cycle.rs::the_creator_hosts_the_first_group_state_and_certifies_it";
+    const KEPT: [cpb_record_kind; 4] = [
+        cpb_record_kind::CPB_RECORD_FULL_GROUP_STATE,
+        cpb_record_kind::CPB_RECORD_GROUP_STATE_CERTIFICATE,
+        cpb_record_kind::CPB_RECORD_HOSTED_GROUP,
+        cpb_record_kind::CPB_RECORD_GROUP_COPY,
+    ];
     let mut world = World::new(SEED);
     let mark = world.mark();
     let group = hosted_group(&mut world, TEST, life_cycle_suite())?;
-    let kept = holds_record(&world, group.host.device, cpb_record_kind::CPB_RECORD_FULL_GROUP_STATE)
-        && holds_record(&world, group.host.device, cpb_record_kind::CPB_RECORD_GROUP_STATE_CERTIFICATE);
-    let answered = world
-        .tool_events_since(Participant::Tool(group.tool), mark)
-        .iter()
-        .any(|event| event.kind == cpb_tool_event_kind::CPB_TOOL_EVENT_REQUEST_ANSWERED.0);
+    let host = group.host.device;
+    let kept = KEPT.map(|kind| holds_record(&world, host, kind));
+    let accepted = reported(&world, Participant::Device(host), mark, cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED);
+    let number = state_of(&mut world, host)?.group_state_number;
     let claim = Claim {
         test: TEST,
-        requirements: &["T-045"],
-        section: "format C.3, 6.7, 11.3, 11.4; api.md A.4",
-        expected: "the first host keeps CPB_RECORD_FULL_GROUP_STATE and CPB_RECORD_GROUP_STATE_CERTIFICATE, and the \
-                   tool reports CPB_TOOL_EVENT_REQUEST_ANSWERED for its one host response",
+        requirements: &["T-125"],
+        section: "format C.3, 6.1, 6.7, 11.2, 11.3; api.md 8.2, 8.3",
+        expected: "the device takes the first group state the group owner approved on it: it reports \
+                   CPB_EVENT_GROUP_STATE_ACCEPTED, its group_state_number is CPB_FIRST_GROUP_STATE_NUMBER, and it \
+                   stores CPB_RECORD_FULL_GROUP_STATE, CPB_RECORD_GROUP_STATE_CERTIFICATE, CPB_RECORD_HOSTED_GROUP \
+                   and CPB_RECORD_GROUP_COPY",
         strength: Strength::Required,
     };
-    check(&world, claim, &format!("records kept: {kept}; tool told of the answer: {answered}"), kept && answered)
+    let observed = format!("accepted: {accepted}; group state number {number}; records of {KEPT:?} kept: {kept:?}");
+    let held = accepted && number == CPB_FIRST_GROUP_STATE_NUMBER && kept.iter().all(|is_kept| *is_kept);
+    check(&world, claim, &observed, held)
 }
 
 /// A new device bootstraps with a code the host issued: the host answers its new device
@@ -107,56 +116,47 @@ fn new_device_bootstraps_with_a_code_of_the_host() -> Result<(), Failure> {
     check(&world, claim, &observed, closed && request_kept && role == cpb_role::CPB_ROLE_NEW_DEVICE)
 }
 
-/// The tool asks the host for the admission requests it holds: the host answers with one host
-/// response, and that response holds the admission request of the device it bootstrapped, with the
-/// key of the device, the display name it proposed and the number of the code it used; the tool
-/// reports it and the answer.
-///
-/// Requirement: T-048
+/// The host gives the group owner the admission request of the device it bootstrapped, with the key of
+/// the device, the display name it proposed and the number of the code it used (format 8.5).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
-fn host_response_holds_the_admission_request_it_keeps() -> Result<(), Failure> {
-    const TEST: &str = "tests/conformance/tests/life_cycle.rs::host_response_holds_the_admission_request_it_keeps";
+fn the_host_gives_the_admission_request_it_keeps() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/life_cycle.rs::the_host_gives_the_admission_request_it_keeps";
     const PROPOSED_NAME: &[u8] = b"new device";
     let mut world = World::new(SEED);
     let group = hosted_group(&mut world, TEST, life_cycle_suite())?;
     let device = new_device(&mut world, TEST, "new device", life_cycle_suite())?;
     bootstrap_with_host_code(&mut world, TEST, &group, device, PROPOSED_NAME)?;
-    let mark = world.mark();
-    let call = world.request_admission_requests(group.tool)?;
-    step_ok(&world, TEST, "api.md 8, format 11.3", call)?;
-    settle_network(&mut world, TEST)?;
-    let responses = sent_kinds(&world, group.host.device, mark)
-        .into_iter()
-        .filter(|kind| *kind == cpb_message_kind::CPB_MESSAGE_HOST_RESPONSE)
-        .count();
-    let answered = world
-        .tool_events_since(Participant::Tool(group.tool), mark)
-        .iter()
-        .any(|event| event.kind == cpb_tool_event_kind::CPB_TOOL_EVENT_REQUEST_ANSWERED.0);
-    let given = admission_requests_given(&world, group.tool, mark);
-    let of_the_device = match given.as_slice() {
-        [only] => is_of_the_bootstrapping(&mut world, only, device, PROPOSED_NAME)?,
-        _ => false,
-    };
+    let (of_the_device, given) = gives_one_request(&mut world, group.host.device, device, PROPOSED_NAME)?;
     let claim = Claim {
         test: TEST,
-        requirements: &["T-048"],
-        section: "format 11.3, 11.4, 8.5; api.md A.4",
-        expected: "the host answers the tool's owner request with one HostResponse that holds the one admission \
-                   request it keeps: the tool reports CPB_TOOL_EVENT_ADMISSION_REQUEST once, with the key of the \
-                   device, the display name it proposed and the number of the code it used, and \
-                   CPB_TOOL_EVENT_REQUEST_ANSWERED",
+        requirements: &[],
+        section: "format 8.5; api.md 8.3",
+        expected: "cpb_core_get_admission_request gives the one admission request the host holds: the key of the \
+                   device, the display name it proposed and the number of the code it used",
         strength: Strength::Required,
     };
-    let observed =
-        format!("host responses sent: {responses}; admission requests given: {given:?}; tool answered: {answered}");
-    check(&world, claim, &observed, responses == 1 && of_the_device && answered)
+    check(&world, claim, &given, of_the_device)
+}
+
+/// Whether the core at `host` gives one admission request, that of `device`, bootstrapped with
+/// `proposed_name`; and what it gives, in words.
+fn gives_one_request(
+    world: &mut World,
+    host: usize,
+    device: usize,
+    proposed_name: &[u8],
+) -> Result<(bool, String), Failure> {
+    let (last, given) = world.admission_requests(host)?;
+    let of_the_device = match given.as_slice() {
+        [only] => is_of_the_bootstrapping(world, only, device, proposed_name)?,
+        _ => false,
+    };
+    Ok((of_the_device, format!("admission requests given: {given:?}, then {:?}", last.status)))
 }
 
 /// An admission request that the host holds when the group moves to the next owner key is not lost:
-/// the host keeps what it says of the new device and gives it afterwards in the Group of the next
-/// epoch, the only one in which the tool then takes it.
+/// the host keeps what it says of the new device and gives it afterwards.
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn an_admission_request_outlasts_an_owner_key_update() -> Result<(), Failure> {
@@ -167,83 +167,70 @@ fn an_admission_request_outlasts_an_owner_key_update() -> Result<(), Failure> {
     let device = new_device(&mut world, TEST, "new device", life_cycle_suite())?;
     bootstrap_with_host_code(&mut world, TEST, &group, device, PROPOSED_NAME)?;
     let before = state_of(&mut world, group.host.device)?.epoch;
-    let mark = world.mark();
     update_owner_key(&mut world, TEST, &group)?;
     let after = state_of(&mut world, group.host.device)?.epoch;
-    let call = world.request_admission_requests(group.tool)?;
-    step_ok(&world, TEST, "api.md 8, format 11.3", call)?;
-    settle_network(&mut world, TEST)?;
-    let given = admission_requests_given(&world, group.tool, mark);
-    let of_the_device = match given.as_slice() {
-        [only] => is_of_the_bootstrapping(&mut world, only, device, PROPOSED_NAME)?,
-        _ => false,
-    };
+    let (of_the_device, given) = gives_one_request(&mut world, group.host.device, device, PROPOSED_NAME)?;
     let claim = Claim {
         test: TEST,
         requirements: &[],
-        section: "format 8.5, 11.4; api.md A.4",
-        expected: "the host gives the tool the admission request of a device bootstrapped before the owner key \
-                   update: the tool reports CPB_TOOL_EVENT_ADMISSION_REQUEST once, with the key of the device, the \
-                   display name it proposed and the number of the code it used",
+        section: "format 8.5, 11.4; api.md 8.3",
+        expected: "after the owner key update the host still gives the admission request of a device bootstrapped \
+                   before it: the key of the device, the display name it proposed and the number of the code it used",
         strength: Strength::Required,
     };
-    let observed = format!("host moved from epoch {before} to {after}; admission requests given: {given:?}");
+    let observed = format!("host moved from epoch {before} to {after}; {given}");
     check(&world, claim, &observed, after > before && of_the_device)
 }
 
-/// The tool does not approve a group state in which two lines hold one device key: a draft that
-/// adds a group member's key a second time is refused, when the line is added or when the draft is
-/// approved; the tool sends nothing and reports no approval, and the host keeps its group state.
+/// No draft holds one device key in two lines (format 6.2): the line of the host, which a draft has
+/// from its beginning, and a line added for an admission request are each refused a second time, and
+/// the group owner is asked for no signature meanwhile.
+///
+/// Requirement: R-014
+/// Requirement: T-124
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
-fn tool_approves_no_group_state_with_two_lines_of_one_key() -> Result<(), Failure> {
-    const TEST: &str = "tests/conformance/tests/life_cycle.rs::tool_approves_no_group_state_with_two_lines_of_one_key";
-    const ONE_MEMBER: usize = 1;
+fn a_draft_takes_no_second_line_of_one_key() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/life_cycle.rs::a_draft_takes_no_second_line_of_one_key";
     const SECOND_NAME: &[u8] = b"same key again";
     let mut world = World::new(SEED);
-    let group = group_with_members(&mut world, TEST, life_cycle_suite(), ONE_MEMBER)?;
-    let member = group.members.first().ok_or("the group has no member")?.clone();
-    let before = state_of(&mut world, group.host.device)?.group_state_number;
+    let group = hosted_group(&mut world, TEST, life_cycle_suite())?;
+    let host = group.host.device;
+    let device = new_device(&mut world, TEST, "new device", life_cycle_suite())?;
+    bootstrap_with_host_code(&mut world, TEST, &group, device, b"new device")?;
+    let (_, requests) = world.admission_requests(host)?;
+    let code_number = requests.first().map(|request| request.code_number.clone()).ok_or("no admission request")?;
     let mark = world.mark();
-    let begun = world.draft_begin(group.tool, cpb_draft_kind::CPB_DRAFT_NEXT)?;
-    step_ok(&world, TEST, "api.md 8", begun)?;
-    let (added, _) = world.draft_add_member(group.tool, &member.key, SECOND_NAME)?;
-    let approved = if added.is_ok() { Some(world.approve_draft(group.tool)?) } else { None };
-    settle_network(&mut world, TEST)?;
-    let after = state_of(&mut world, group.host.device)?.group_state_number;
-    let tool = Participant::Tool(group.tool);
-    let sent = world.sent_since(tool, mark).len();
-    let reported_approval = world
-        .tool_events_since(tool, mark)
-        .iter()
-        .any(|event| event.kind == cpb_tool_event_kind::CPB_TOOL_EVENT_GROUP_STATE_APPROVED.0);
+    let begun = world.draft_begin(host)?;
+    step_ok(&world, TEST, "api.md 8.3", begun)?;
+    let (own_again, _) = world.draft_add_member(host, None, SECOND_NAME)?;
+    let (added, _) = world.draft_add_member(host, Some(&code_number), b"new device")?;
+    step_ok(&world, TEST, "api.md 8.3", added)?;
+    let (added_again, _) = world.draft_add_member(host, Some(&code_number), SECOND_NAME)?;
+    let asked = world.signature_requests_since(Participant::Device(host), mark).len();
     let claim = Claim {
         test: TEST,
         requirements: &[],
-        section: "format 6.2",
-        expected: "the tool does not approve a group state with two lines of one device key: \
-                   cpb_tool_draft_add_member or cpb_tool_approve_draft does not return CPB_STATUS_OK, the tool \
-                   sends nothing and reports no CPB_TOOL_EVENT_GROUP_STATE_APPROVED, and the host's group state \
-                   number stays",
+        section: "format 6.2; api.md 8.3, A.4",
+        expected: "cpb_core_draft_add_member returns CPB_STATUS_INVALID_ARGUMENT for a device that has a line in the \
+                   draft: for this device itself, and for an admission request added before",
         strength: Strength::Required,
     };
     let observed = format!(
-        "line added {:?}; approval {:?}; tool sent {sent} messages; approval reported: {reported_approval}; host's \
-         group state number {before} then {after}",
-        added.status,
-        approved.map(|call| call.status)
+        "this device again {:?}; the admission request again {:?}; signatures asked {asked}",
+        own_again.status, added_again.status
     );
-    let last = approved.unwrap_or(added);
-    let refused = Refusal::AnyRefusal.admits(last.status);
-    check(&world, claim, &observed, refused && sent == 0 && !reported_approval && after == before)
+    let refused = [own_again, added_again].iter().all(|call| call.status == cpb_status::CPB_STATUS_INVALID_ARGUMENT);
+    check(&world, claim, &observed, refused && asked == 0)
 }
 
-/// The tool takes the admission request from the host and approves a group state that names the
-/// bootstrapped device; the host takes the full group state, certifies it and sends the device a
+/// The group owner approves on the host a group state that names the bootstrapped device of an admission
+/// request; the host takes the group state, certifies it and sends the device a
 /// group state update packet, which makes it a ready group member.
 ///
-/// Requirement: T-048
+/// Requirement: T-126
 /// Requirement: T-054
+/// Requirement: T-124
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn bootstrapped_device_becomes_a_group_member() -> Result<(), Failure> {
@@ -260,8 +247,8 @@ fn bootstrapped_device_becomes_a_group_member() -> Result<(), Failure> {
         && holds_record(&world, device, cpb_record_kind::CPB_RECORD_HOST_LINE);
     let claim = Claim {
         test: TEST,
-        requirements: &["T-048", "T-054"],
-        section: "format C.3, 9.7, 11.3; api.md 5.3, A.4",
+        requirements: &["T-126", "T-054"],
+        section: "format C.3, 9.7, 11.3; api.md 5.3, 8.3",
         expected: "the device is a ready group member (CPB_ROLE_MEMBER) of the host's group state number and keeps \
                    its group state, its own line and the host's line; the host is still CPB_ROLE_HOST",
         strength: Strength::Required,
@@ -493,11 +480,13 @@ fn in_the_epoch_of_the_host(world: &mut World, test: &str, group: &Group) -> Res
     check(world, claim, &observed, epochs.iter().all(|epoch| *epoch == host_epoch))
 }
 
-/// A group from its creation to its closure: the tool creates it with a first host; two devices
+/// A group from its creation to its closure: the group owner creates it on its first host; two devices
 /// bootstrap with codes the host issues and are admitted; they send each other transfers after each
 /// change of the group: a next group state, an owner key update, the removal of a third group
 /// member; a device bootstraps with a short code last and is admitted; the group owner closes the
 /// group, and every group member stops while the host takes the closure.
+///
+/// Requirement: T-129
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn the_whole_life_of_a_group() -> Result<(), Failure> {
@@ -516,8 +505,6 @@ fn the_whole_life_of_a_group() -> Result<(), Failure> {
     stage_transfer(&mut world, TEST, "in the next group state", &second, &first)?;
 
     update_owner_key(&mut world, TEST, &group)?;
-    // The tool sends the update to the host alone; each group member learns of it from the host in its
-    // next session (format 7.1, 9.7).
     begin_member_sessions(&mut world, TEST, &group)?;
     in_the_epoch_of_the_host(&mut world, TEST, &group)?;
     stage_transfer(&mut world, TEST, "in the next epoch", &first, &second)?;
@@ -544,7 +531,7 @@ fn the_whole_life_of_a_group() -> Result<(), Failure> {
         let device = new_device(&mut world, TEST, "short code member", life_cycle_suite())?;
         bootstrap_with_short_code(&mut world, TEST, &group, device, b"short code member")?;
         let added = admit_held_devices(&mut world, TEST, &mut group)?;
-        let newest = added.first().cloned().ok_or("the tool admitted no device")?;
+        let newest = added.first().cloned().ok_or("the group owner admitted no device")?;
         let call = world.start_session(newest.device)?;
         step_ok(&world, TEST, "api.md 3.1", call)?;
         settle_network(&mut world, TEST)?;
@@ -552,9 +539,7 @@ fn the_whole_life_of_a_group() -> Result<(), Failure> {
     }
 
     let mark = world.mark();
-    let call = world.close_group(group.tool)?;
-    step_ok(&world, TEST, "api.md 8, format 6.6", call)?;
-    settle_network(&mut world, TEST)?;
+    close_group(&mut world, TEST, &group)?;
     let mut stopped = Vec::new();
     for member in &group.members {
         let state = state_of(&mut world, member.device)?;

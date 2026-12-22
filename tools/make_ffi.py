@@ -66,16 +66,13 @@ STATUS_MEMORY_TOO_SMALL = "CPB_STATUS_MEMORY_TOO_SMALL"
 STATUS_MISALIGNED_MEMORY = "CPB_STATUS_MISALIGNED_MEMORY"
 STATUS_WRONG_STATE = "CPB_STATUS_WRONG_STATE"
 # Functions whose result the stub gives as an object that works: so the simulator can make, poll
-# and wipe cores and tools without an implementation.
+# and wipe cores without an implementation.
 STUB_BODIES = {
     "cpb_api_version": "return CPB_API_VERSION;",
     "cpb_build_features": "return 0u;",
     "cpb_core_memory_size": "return stub_memory_size(config, size);",
-    "cpb_tool_memory_size": "return stub_memory_size(config, size);",
     "cpb_core_init": "return stub_init((void **)core, memory, memory_size, config);",
-    "cpb_tool_init": "return stub_init((void **)tool, memory, memory_size, config);",
     "cpb_core_wipe": "return stub_wipe(core);",
-    "cpb_tool_wipe": "return stub_wipe(tool);",
 }
 
 

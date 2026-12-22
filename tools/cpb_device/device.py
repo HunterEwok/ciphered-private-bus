@@ -1761,15 +1761,16 @@ class Device:
         device: bytes,
         changes: dict[str, Any],
         certificate_changes: dict[str, Any],
-        held_number: int = 0,
+        held_number: int,
         *,
         absent: bytes | None = None,
         own_line_of: bytes | None = None,
     ) -> bytes:
-        """Seals to `device` a group state update packet with `changes`, whose group state certificate
-        has `certificate_changes` and is signed with its device key. With `absent`, no own line and
-        the proof that the key reference `absent` is absent in its place; with `own_line_of`, the
-        line and the name of that device, with a right proof, in place of the receiver's."""
+        """Seals to `device`, which holds the group state `held_number`, a group state update packet with
+        `changes`, whose group state certificate has `certificate_changes` and is signed with its device
+        key. With `absent`, no own line and the proof that the key reference `absent` is absent in its
+        place; with `own_line_of`, the line and the name of that device, with a right proof, in place
+        of the receiver's."""
         value = self.group_state_update_value(device, held_number)
         if absent is not None:
             value |= {"own_line": [], "own_absence": self.absence_proof(absent)}
@@ -1830,15 +1831,16 @@ class Device:
         }
         return self.wire.write("HostLine", merge(message, changes))
 
-    def host_line_of(self, full_group_state: bytes, device: bytes) -> bytes:
+    def host_line_of(self, full_group_state: bytes, device: bytes, updates: list[bytes]) -> bytes:
         """The HostLine for `device` of any full group state that names it (Section 7.4), whoever is
-        its host: anyone who holds the lines can make it, since only the group owner signs in it."""
+        its host, with the owner key updates `updates`: anyone who holds the lines can make it, since
+        only the group owner signs in it."""
         value = self.wire.read("FullGroupState", full_group_state)
         state, lines = value["group_state"], value["lines"]
         keys = [self.wire.key_reference(line["member_key"]) for line in lines]
         message = {
             "header": {},
-            "owner_key_updates": [],
+            "owner_key_updates": [self.wire.read("OwnerKeyUpdate", update) for update in updates],
             "group_state": state,
             "host_line": self.proven_among(lines, state["host"]),
             "own_line": [self.proven_among(lines, keys.index(device))],

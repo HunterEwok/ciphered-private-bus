@@ -15,7 +15,7 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
-use cpb_conformance::captured::{Captured, bytes_of, device_with_held_key, flip, group_value};
+use cpb_conformance::captured::{Captured, bytes_of, device_with_held_key, flip};
 use cpb_conformance::catalog::{SHORT_CODE_WINDOW_SECONDS, short_code_suites, skip_without_short_code};
 use cpb_conformance::core_commands::PROPOSED_NAME;
 use cpb_conformance::group::{
@@ -332,11 +332,11 @@ fn host_takes_a_device_confirmation_only_with_its_mac() -> Result<(), Failure> {
             .find(|envelope| message_kind(&envelope.bytes) == Some(DEVICE_CONFIRMATION))
             .ok_or("the device sent no ShortCodeDeviceConfirmation")?;
         let bytes = if forged {
-            let binding = world.group_of_tool(group.tool)?;
+            let binding = captured.group_of(&mut world, &group)?;
             let request = [
                 ("bytes", json::hex(&confirmation.bytes)),
                 ("changes", json::object([("confirm_b", flip())])),
-                ("group", group_value(&binding)),
+                ("group", binding.clone()),
             ];
             bytes_of(&captured.command(&mut world, &holder, "resign", request)?, "bytes")?
         } else {

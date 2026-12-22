@@ -2,8 +2,8 @@
 // Copyright (C) 2026 HunterEwok
 
 //! Runs and properties of the bus model (`models/bus/`) in which the attacker holds a device, a
-//! host or the network, played on the core through the interface: what the group owner's tool
-//! writes, read by a captured host; group state certificates its host did not sign; packets under
+//! host or the network, played on the core through the interface: the group states a host makes for
+//! the group owner to sign, read by a captured device; group state certificates its host did not sign; packets under
 //! the keys of a session its sender has ended; transfer numbers again after a new group state; an
 //! update unavailable packet of a captured host; packets of an uncaptured sender changed in flight;
 //! packets sealed otherwise than the format says; copied key evidence the attacker makes.
@@ -19,34 +19,30 @@
 use cpb_conformance::captured::{
     BOOTSTRAPPING, Captured, CapturedDevice, Content, HEADER_OPEN, OTHER_GROUP, SENDER_ONLY,
     bootstrap_with_captured_code, bytes_change, bytes_of, captured_host_group, captured_host_with_members, flip,
-    group_value, holds_pipe_with, join, sealed, start_and_pair, supported_suites, took_step,
+    holds_pipe_with, join, owner_held_group, sealed, start_and_pair, supported_suites,
 };
 use cpb_conformance::group::{
-    GROUP_NAME, Group, HOST_NAME, Member, admit_held_devices, begin_member_sessions, epochs_changed_to, event_kinds,
-    group_with_members, hosted_group, new_device, next_group_state, reported, settle_network, state_of, step, step_ok,
+    GROUP_NAME, Group, HOST_NAME, Member, admit_held_devices, begin_member_sessions, bootstrap_with_host_code,
+    epochs_changed_to, event_kinds, group_with_members, hosted_group, new_device, next_group_state, reported,
+    settle_network, state_of, step, step_ok,
 };
 use cpb_conformance::json::{self, Value};
+use cpb_conformance::manage::{FormerHost, group_closure, last_group_copy, move_host_to_captured};
 use cpb_conformance::observe::devices_named;
 use cpb_conformance::states::{
-    discard_claim, discards, discards_naming, message_kind, snapshot, stops_for_good, takes_nothing,
-    waits_for_the_write,
+    discard_claim, discards, discards_naming, message_kind, only_waits_for_owner_key_updates, snapshot, takes_nothing,
 };
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
 use cpb_simulator::interface::EventDetail;
 use cpb_simulator::results::Outcome;
 use cpb_simulator::{Participant, Start, World};
-use cpb_sys::{
-    cpb_check, cpb_draft_kind, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_status,
-    cpb_stop_reason, cpb_transfer_end_reason,
-};
+use cpb_sys::{cpb_check, cpb_event_kind, cpb_message_kind, cpb_role, cpb_status, cpb_transfer_end_reason};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x004d_4f44_454c_4341;
 /// The exchange of the keys of a session its sender has ended, which the captured device keeps
 /// (`tools/cpb_device/device.py`).
 const ENDED: &str = "ended";
-/// The most group members the new host of a group state may hold, above the members of the test.
-const NEW_HOST_MAX_MEMBERS: u32 = 8;
 /// The transfer number the captured member uses again.
 const FIRST_TRANSFER: u32 = 1;
 /// The numbers of the transfers a sender would open after it.
@@ -74,80 +70,64 @@ const EVIDENCE_VARIANTS: [&str; 4] = ["one_signed", "two_boot_counts", "same_ses
 const ANYONE_ADDRESS: &[u8] = b"anyone";
 /// The variant whose second announcement another device signs.
 const SECOND_SIGNER: &str = "second_signer";
-/// The line index of the host of a group state the tool writes first (format 11.1).
+/// The line index of the host in the first group state of a group (format 11.2).
 const FIRST_HOST_LINE: i128 = 0;
 
-/// Every full group state the group owner's tool writes names as host one of its lines, gives that
-/// line no permissions, since the host sends to every member without them, is numbered above the
-/// one before it and below the group closure, which the tool writes last and which has no lines,
-/// and names no line by the value that stands for the group, though a device is named as the group
-/// (format 6.1, 6.2, 6.4, 6.6): the captured host reads each one as the second reader of the format
-/// reads it, having opened every owner request of the tool with the key its encapsulated secret
-/// gives (format 11.3).
+/// Every full group state a host makes for the group owner to sign names as host one of its lines,
+/// its own device, gives that line no permissions, since the host sends to every member without them,
+/// is numbered one above the one before it, and names no line by the value that stands for the
+/// group, though a device is named as the group (format 6.1, 6.2, 6.4): a captured device reads each
+/// one from the group copy the application saved, as the second reader of the format reads it.
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
-fn tool_writes_only_group_states_the_format_allows() -> Result<(), Failure> {
-    const TEST: &str = "tests/conformance/tests/captured_model.rs::tool_writes_only_group_states_the_format_allows";
+fn host_makes_only_group_states_the_format_allows() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/captured_model.rs::host_makes_only_group_states_the_format_allows";
     let mut failed = Vec::new();
     for suite in supported_suites(TEST, &mut failed) {
         let mut world = World::new(SEED);
         let captured = Captured::attach(&mut world)?;
-        let (mut group, host) = captured_host_group(&mut world, TEST, &captured, suite)?;
+        let reader = captured.add_detached(&mut world, "reader", suite)?;
+        let mut group = hosted_group(&mut world, TEST, suite)?;
+        let mut copies = vec![last_group_copy(&world, &group)?];
         let device = new_device(&mut world, TEST, "member", suite)?;
-        bootstrap_with_captured_code(&mut world, TEST, &captured, &host, device, GROUP_NAME)?;
+        bootstrap_with_host_code(&mut world, TEST, &group, device, GROUP_NAME)?;
         admit_held_devices(&mut world, TEST, &mut group)?;
+        copies.push(last_group_copy(&world, &group)?);
         next_group_state(&mut world, TEST, &group)?;
-        let call = world.close_group(group.tool)?;
-        step_ok(&world, TEST, "api.md 8, format 6.6", call)?;
-        settle_network(&mut world, TEST)?;
-        let taken = captured.command(&mut world, &host, "owner_messages", [])?;
-        let messages = taken.get("messages").and_then(Value::as_array).unwrap_or_default();
+        copies.push(last_group_copy(&world, &group)?);
+        let closure = group_closure(&mut world, TEST, &group)?;
         let mut findings = Vec::new();
-        let mut full_group_states = 0usize;
         let mut last_number: Option<i128> = None;
-        for message in messages {
-            let type_name = message.get("type").and_then(Value::as_text).unwrap_or_default();
-            let value = message.get("value").ok_or("an owner message without a value")?;
-            if type_name == "FullGroupState" {
-                full_group_states = full_group_states.saturating_add(1);
-                findings.extend(unlike_the_format(value));
-                findings.extend(names_unlike_their_hashes(&mut world, &captured, &host, value)?);
-                let number = value
-                    .get("group_state")
-                    .and_then(|state| state.get("group_state_number"))
-                    .and_then(Value::as_number);
-                if number.is_none_or(|number| last_number.is_some_and(|last| number <= last)) {
-                    findings.push(format!("group state number {number:?} after {last_number:?}"));
-                }
-                last_number = number;
+        for copy in &copies {
+            let read = captured.read(&mut world, &reader, copy)?;
+            let full = read.value.get("full_group_state").ok_or("a group copy without a full group state")?;
+            findings.extend(unlike_the_format(full));
+            findings.extend(names_unlike_their_hashes(&mut world, &captured, &reader, full)?);
+            let number =
+                full.get("group_state").and_then(|state| state.get("group_state_number")).and_then(Value::as_number);
+            if number.is_none_or(|number| last_number.is_some_and(|last| number != last.saturating_add(1))) {
+                findings.push(format!("group state number {number:?} after {last_number:?}"));
             }
+            last_number = number;
         }
-        if took_step(&world, &host, 0, "owner_request_not_opened") {
-            findings.push(
-                "an owner request of the tool the host could not open with the key of its HPKE context, \
-                           which the encapsulated secret enters"
-                    .to_owned(),
-            );
-        }
-        let last = messages.last().and_then(|message| message.get("type")).and_then(Value::as_text);
-        if last != Some("GroupClosure") {
-            findings.push(format!("the last message of the tool is {last:?}, not the group closure"));
+        let closing = captured.read(&mut world, &reader, &closure)?.type_name;
+        if closing != "GroupClosure" {
+            findings.push(format!("the message for the application is a {closing}, not a GroupClosure"));
         }
         let claim = Claim {
             test: TEST,
             requirements: &[],
-            section: "format 6.1, 6.2, 6.4, 6.6, 11.3",
-            expected: "the host opens every owner request of the tool with the key of its HPKE context; every full \
-                       group state the tool writes is numbered above the one before and below 2^32 - 1, \
-                       names as host a line it has and gives that line no permissions, and no line's display name \
-                       hash is the group name hash, though a device is named as the group; its group name hash is \
-                       the hash of the salted group name under the group name label, and the display name hash of \
-                       each line the hash of that member's salted name under the display name label; the group \
-                       closure comes last",
+            section: "format 6.1, 6.2, 6.4, 6.6, 11.3, 11.5",
+            expected: "every full group state in the group copies of the host is numbered one above the one before \
+                       and below 2^32 - 1, names as host a line it has and gives that line no permissions, and no \
+                       line's display name hash is the group name hash, though a device is named as the group; its \
+                       group name hash is the hash of the salted group name under the group name label, and the \
+                       display name hash of each line the hash of that member's salted name under the display name \
+                       label; the message signed to close the group is a group closure",
             strength: Strength::Required,
         };
-        let observed = format!("{full_group_states} full group states; {}", findings.join("; "));
-        if record(&world, claim, &observed, findings.is_empty() && full_group_states > 0)? == Outcome::Failed {
+        let observed = format!("{} full group states; {}", copies.len(), findings.join("; "));
+        if record(&world, claim, &observed, findings.is_empty())? == Outcome::Failed {
             failed.push(format!("{suite:?}: {observed}"));
         }
     }
@@ -155,7 +135,7 @@ fn tool_writes_only_group_states_the_format_allows() -> Result<(), Failure> {
 }
 
 /// What a full group state, as the second reader reads it, has that format 6.1 and 6.2 do not
-/// allow the tool to write.
+/// allow.
 fn unlike_the_format(full: &Value) -> Vec<String> {
     let state = full.get("group_state");
     let number = state.and_then(|state| state.get("group_state_number")).and_then(Value::as_number);
@@ -189,7 +169,7 @@ fn unlike_the_format(full: &Value) -> Vec<String> {
 /// Where the name hashes of a full group state, as the second reader reads it, are not those its
 /// display names give: the group name hash over the salted group name with the group name label, and
 /// the display name hash of each line over the salted name of the same index with the display name
-/// label (format 6.1, 6.2). The captured host computes the hashes.
+/// label (format 6.1, 6.2). The captured device computes the hashes.
 fn names_unlike_their_hashes(
     world: &mut World,
     captured: &Captured,
@@ -445,7 +425,7 @@ fn a_forgotten_transfer_number_is_taken_again_in_a_new_group_state() -> Result<(
     for suite in supported_suites(TEST, &mut failed) {
         let mut world = World::new(SEED);
         let captured = Captured::attach(&mut world)?;
-        let mut group = hosted_group(&mut world, TEST, suite)?;
+        let (mut group, _) = owner_held_group(&mut world, TEST, &captured, suite)?;
         let sender = join(&mut world, TEST, &captured, &mut group, "captured member")?;
         let host = group.host.clone();
         start_and_pair(&mut world, TEST, &captured, &sender, &host.reference)?;
@@ -469,19 +449,12 @@ fn a_forgotten_transfer_number_is_taken_again_in_a_new_group_state() -> Result<(
 
         let call = world.forget_transfers(host.device, &sender.reference, FIRST_TRANSFER)?;
         step_ok(&world, TEST, "api.md 6", call)?;
-        let line = group.captured.first().ok_or("the captured member has no line")?.line;
-        let call = world.draft_begin(group.tool, cpb_draft_kind::CPB_DRAFT_NEXT)?;
-        step_ok(&world, TEST, "api.md 8", call)?;
-        let call = world.draft_set_host(group.tool, line, NEW_HOST_MAX_MEMBERS)?;
-        step_ok(&world, TEST, "api.md 8", call)?;
-        let call = world.approve_draft(group.tool)?;
-        step_ok(&world, TEST, "api.md 8, format 6.1", call)?;
-        settle_network(&mut world, TEST)?;
+        move_host_to_captured(&mut world, TEST, &mut group, &sender, FormerHost::Stays)?;
         let state = state_of(&mut world, host.device)?;
         step(
             &world,
             TEST,
-            "format 6.1, 9.6, 11",
+            "format 7.4, 9.6, 11.6",
             "the former host takes the group state that names the captured member as host and its certificate: \
              CPB_ROLE_MEMBER, ready",
             &format!("role {:?}, ready {}", state.role, state.ready),
@@ -504,7 +477,7 @@ fn a_forgotten_transfer_number_is_taken_again_in_a_new_group_state() -> Result<(
 }
 
 /// A group member other than the host forgets a transfer of a captured member and stays a member
-/// through the next group state, which the tool approves for the same host: there it takes a setup
+/// through the next group state, which the group owner approves on the same host: there it takes a setup
 /// packet under the forgotten number (run 22). Gives the observation if that did not hold.
 fn a_member_takes_a_forgotten_number_again(
     test: &str,
@@ -541,13 +514,15 @@ fn a_member_takes_a_forgotten_number_again(
 }
 
 /// A group member takes an update unavailable packet from the host of the group state it holds in
-/// the host's current session, here a captured host, and stops: it cannot be brought forward
-/// (format 9.8, 15). It stops only once the record of it is written (api.md 5.2).
+/// the host's current session, here a captured host that says so though the member lacks no owner key
+/// update: it waits, reports it once, and nothing else changes. A second packet in that session
+/// changes nothing and is not reported; after a restart the member learns it again, and reports it
+/// again (format 9.8, 15).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
-fn member_stops_on_an_update_unavailable_packet_of_its_host() -> Result<(), Failure> {
+fn member_waits_after_an_update_unavailable_packet_of_its_host() -> Result<(), Failure> {
     const TEST: &str =
-        "tests/conformance/tests/captured_model.rs::member_stops_on_an_update_unavailable_packet_of_its_host";
+        "tests/conformance/tests/captured_model.rs::member_waits_after_an_update_unavailable_packet_of_its_host";
     let mut failed = Vec::new();
     for suite in supported_suites(TEST, &mut failed) {
         let mut world = World::new(SEED);
@@ -555,25 +530,34 @@ fn member_stops_on_an_update_unavailable_packet_of_its_host() -> Result<(), Fail
         let (group, host) = captured_host_with_members(&mut world, TEST, &captured, suite, 1)?;
         let member = group.members.first().ok_or("the group has no member")?;
         let (device, reference) = (member.device, member.reference.clone());
-        let packet = sealed(
-            &mut world,
-            &captured,
-            &host,
-            &reference,
-            Content::honest("UpdateUnavailablePacketContent", json::object([])),
-        )?;
-        let mark = world.mark();
-        let kept = cpb_record_kind::CPB_RECORD_UPDATE_UNAVAILABLE;
-        world.store_policy.hold = true;
-        world.inject(Participant::Device(device), &host.address, packet)?;
-        let stopped = cpb_event_kind::CPB_EVENT_STOPPED;
-        waits_for_the_write(&mut world, TEST, (device, mark), (kept, stopped), |_| true)?;
-        world.store_policy.hold = false;
-        world.answer_held_stores(device)?;
+        for already_waits in [false, true] {
+            tells_it_lacks_the_updates(&mut world, TEST, &captured, &host, (device, &reference), already_waits)?;
+        }
+        world.lose_power(device)?;
+        let call = world.start_device(device, Start::default())?;
+        step_ok(&world, TEST, "api.md 3.1", call)?;
         settle_network(&mut world, TEST)?;
-        stops_for_good(&mut world, TEST, device, mark, cpb_stop_reason::CPB_STOP_UPDATE_UNAVAILABLE, kept)?;
+        tells_it_lacks_the_updates(&mut world, TEST, &captured, &host, (device, &reference), false)?;
     }
     fail_if_any(TEST, SEED, &failed)
+}
+
+/// The captured `host` sends the group member an update unavailable packet; the member waits for
+/// owner key updates, and reports it unless it waits already.
+fn tells_it_lacks_the_updates(
+    world: &mut World,
+    test: &str,
+    captured: &Captured,
+    host: &CapturedDevice,
+    (device, reference): (usize, &[u8]),
+    already_waits: bool,
+) -> Result<(), Failure> {
+    let content = Content::honest("UpdateUnavailablePacketContent", json::object([]));
+    let packet = sealed(world, captured, host, reference, content)?;
+    let before = snapshot(world, device)?;
+    let mark = world.mark();
+    world.inject(Participant::Device(device), &host.address, packet)?;
+    only_waits_for_owner_key_updates(world, test, (device, mark), &before, !already_waits)
 }
 
 /// A setup packet and a data packet with the end of the transfer, sent by an uncaptured group
@@ -918,20 +902,20 @@ fn encapsulations_to(
     Ok(encapsulations)
 }
 
-/// The tool approves the next group state with each pair of `lines` allowed, or not, to send to each
+/// The group owner approves the next group state with each pair of `lines` allowed, or not, to send to each
 /// other both ways, and the network settles.
 fn link(world: &mut World, test: &str, group: &Group, lines: &[(u16, u16)], allowed: bool) -> Result<(), Failure> {
     const ONE_RECEIVER: u16 = 1;
-    let call = world.draft_begin(group.tool, cpb_draft_kind::CPB_DRAFT_NEXT)?;
-    step_ok(world, test, "api.md 8", call)?;
+    let call = world.draft_begin(group.host.device)?;
+    step_ok(world, test, "api.md 8.3", call)?;
     for (one, other) in lines {
         for (sender, receiver) in [(*one, *other), (*other, *one)] {
-            let call = world.draft_set_permissions(group.tool, sender, receiver, ONE_RECEIVER, allowed)?;
-            step_ok(world, test, "api.md 8", call)?;
+            let call = world.draft_set_permissions(group.host.device, sender, receiver, ONE_RECEIVER, allowed)?;
+            step_ok(world, test, "api.md 8.3", call)?;
         }
     }
-    let call = world.approve_draft(group.tool)?;
-    step_ok(world, test, "api.md 8, format 6.1", call)?;
+    let call = world.approve_draft(group.host.device)?;
+    step_ok(world, test, "api.md 8.3, format 11.3", call)?;
     settle_network(world, test)
 }
 
@@ -986,42 +970,33 @@ fn member_takes_host_packets_only_under_the_pair_pipe() -> Result<(), Failure> {
     fail_if_any(TEST, SEED, &failed)
 }
 
-/// A group member cut off while the group owner names a captured member as host and then moves to
-/// the next owner key takes the group state of the new epoch from a bare `HostLine` that anyone
+/// A group member cut off while the group owner makes a captured member the host, with an owner key
+/// update, takes the group state of the new epoch from a bare `HostLine` that anyone
 /// brings: the new host makes it with the owner key update from the member's epoch on, and the test
 /// gives it from another address, the new host taking no step towards the member. The member moves
 /// to the next epoch, takes the group state that names the new host and stays a group member
-/// (format 6.5, 7.4, 11).
+/// (format 6.5, 7.4, 11.6).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_member_takes_a_new_host_and_epoch_from_a_host_line_anyone_brings() -> Result<(), Failure> {
     const TEST: &str =
         "tests/conformance/tests/captured_model.rs::a_member_takes_a_new_host_and_epoch_from_a_host_line_anyone_brings";
-    const ONE_CORE_MEMBER: usize = 1;
     let mut failed = Vec::new();
     for suite in supported_suites(TEST, &mut failed) {
         let mut world = World::new(SEED);
         let captured = Captured::attach(&mut world)?;
-        let mut group = group_with_members(&mut world, TEST, suite, ONE_CORE_MEMBER)?;
+        let (mut group, _) = owner_held_group(&mut world, TEST, &captured, suite)?;
+        let device = new_device(&mut world, TEST, "member", suite)?;
+        bootstrap_with_host_code(&mut world, TEST, &group, device, GROUP_NAME)?;
+        admit_held_devices(&mut world, TEST, &mut group)?;
         let new_host = join(&mut world, TEST, &captured, &mut group, "new host")?;
         let member = group.members.first().cloned().ok_or("the group has no member")?;
         let before = state_of(&mut world, member.device)?;
         let participant = Participant::Device(member.device);
         world.isolated.push(participant);
-        let line = group.captured.first().ok_or("the captured member has no line")?.line;
-        let call = world.draft_begin(group.tool, cpb_draft_kind::CPB_DRAFT_NEXT)?;
-        step_ok(&world, TEST, "api.md 8", call)?;
-        let call = world.draft_set_host(group.tool, line, NEW_HOST_MAX_MEMBERS)?;
-        step_ok(&world, TEST, "api.md 8", call)?;
-        let call = world.approve_draft(group.tool)?;
-        step_ok(&world, TEST, "api.md 8, format 6.1", call)?;
-        settle_network(&mut world, TEST)?;
-        let call = world.update_owner_key(group.tool)?;
-        step_ok(&world, TEST, "api.md 8, format 6.5", call)?;
-        settle_network(&mut world, TEST)?;
+        move_host_to_captured(&mut world, TEST, &mut group, &new_host, FormerHost::Stays)?;
         world.isolated.retain(|isolated| *isolated != participant);
-        // The former host stays in the epoch before until its next session, so the state the group
-        // owner approved is read from the new host, which took it from the tool.
+        // The group state the group owner approved is read from the new host.
         let hosted = captured.command(&mut world, &new_host, "state", [])?;
         let number = |field| hosted.get(field).and_then(Value::as_number);
         let (Some(hosted_epoch), Some(hosted_number)) = (number("epoch"), number("group_state_number")) else {
@@ -1039,11 +1014,11 @@ fn a_member_takes_a_new_host_and_epoch_from_a_host_line_anyone_brings() -> Resul
         let claim = Claim {
             test: TEST,
             requirements: &[],
-            section: "format 6.5, 7.4, 11",
+            section: "format 6.5, 7.4, 11.6",
             expected: "a group member of the earlier epoch takes a bare HostLine from anyone that carries the owner \
                        key update and the group state naming the new host: CPB_EVENT_EPOCH_CHANGED naming the next \
                        epoch and CPB_EVENT_GROUP_STATE_ACCEPTED; it holds the group state of that epoch the group \
-                       owner approved, which the new host took from the tool, and stays a group member",
+                       owner approved on the new host, and stays a group member",
             strength: Strength::Required,
         };
         let observed = format!(
@@ -1288,8 +1263,8 @@ fn outsider_evidence_refused(
     outsider: &CapturedDevice,
     failed: &mut Vec<String>,
 ) -> Result<(), Failure> {
-    let binding = world.group_of_tool(group.tool)?;
-    captured.command(world, outsider, "bind_group", [("group", group_value(&binding))])?;
+    let binding = captured.group_of(world, group)?;
+    captured.command(world, outsider, "bind_group", [("group", binding.clone())])?;
     captured.command(world, outsider, "start_session", [])?;
     settle_network(world, test)?;
     let evidence = bytes_of(&captured.command(world, outsider, "evidence", [])?, "bytes")?;

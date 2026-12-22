@@ -19,6 +19,7 @@ use cpb_conformance::group::{
     CODE_VALID_SECONDS, Group, SETTLE_STEPS, begin_member_sessions, group_with_members, hosted_group, new_device,
     next_group_state_in_flight, settle_network, state_of, step_ok,
 };
+use cpb_conformance::manage::{close_group_in_flight, update_owner_key_in_flight};
 use cpb_conformance::observe::{holds_record, reported_kind};
 use cpb_conformance::states::waits_for_the_write;
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, life_cycle_suite, record};
@@ -187,12 +188,12 @@ fn begin(ready: &mut Ready, test: &str, step: Step) -> Result<(), Failure> {
             world.suspend_member(group.host.device, &member.reference)?
         }
         Step::Removal => world.start_session(*device)?,
-        Step::Closure | Step::HostedClosure => world.close_group(group.tool)?,
+        Step::Closure | Step::HostedClosure => return close_group_in_flight(world, test, group),
         Step::CopiedKey => {
             let copied = group.members.get(1).ok_or("the group has no second member")?.device;
             world.start_device(copied, Start::default())?
         }
-        Step::HostedOwnerKeyUpdate => world.update_owner_key(group.tool)?,
+        Step::HostedOwnerKeyUpdate => return update_owner_key_in_flight(world, test, group),
     };
     step_ok(world, test, "api.md 3.1, 7, 8", call)
 }
@@ -245,9 +246,6 @@ fn confirm_first(world: &mut World, device: usize, count: usize) -> Result<bool,
         let _ = world.run_messages(SETTLE_STEPS)?;
         for other in (0..world.devices.len()).filter(|other| *other != device) {
             world.answer_picked_stores(other, |_| true)?;
-        }
-        for tool in 0..world.tools.len() {
-            world.answer_held_tool_stores(tool)?;
         }
         let _ = world.run_messages(SETTLE_STEPS)?;
         let oldest =

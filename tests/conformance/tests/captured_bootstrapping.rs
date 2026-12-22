@@ -16,8 +16,8 @@
 )]
 
 use cpb_conformance::captured::{
-    BOOTSTRAPPING, Captured, CapturedDevice, Content, TAG_ONLY_KEYS, bytes_of, captured_host_group, flip, group_value,
-    sealed, steps_since, supported_suites, took_step,
+    BOOTSTRAPPING, Captured, CapturedDevice, Content, TAG_ONLY_KEYS, bytes_of, captured_host_group, flip, sealed,
+    steps_since, supported_suites, took_step,
 };
 use cpb_conformance::catalog::{SHORT_CODE_WINDOW_SECONDS, short_code_digits, skip_without_short_code};
 use cpb_conformance::group::{
@@ -166,8 +166,8 @@ fn new_device_takes_an_answer_only_from_the_host_its_code_names() -> Result<(), 
         let captured = Captured::attach(&mut world)?;
         let (group, host) = captured_host_group(&mut world, TEST, &captured, suite)?;
         let other = captured.add(&mut world, "another host", suite)?;
-        let binding = world.group_of_tool(group.tool)?;
-        captured.command(&mut world, &other, "bind_group", [("group", group_value(&binding))])?;
+        let binding = captured.group_of(&mut world, &group)?;
+        captured.command(&mut world, &other, "bind_group", [("group", binding.clone())])?;
         captured.command(&mut world, &other, "start_session", [])?;
         settle_network(&mut world, TEST)?;
         let device = new_device(&mut world, TEST, "new device", suite)?;

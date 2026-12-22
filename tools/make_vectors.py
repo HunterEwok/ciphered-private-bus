@@ -891,6 +891,7 @@ class Cases:
     def value_cases(self) -> None:
         numbers = self.schema.numbers
         closure = numbers[rules.LAST_GROUP_STATE_NUMBER_NAME]
+        before_first = numbers[rules.FIRST_GROUP_STATE_NUMBER_NAME] - 1
         for type_name in GROUP_STATE_NUMBER_TYPES:
             self.malformed(
                 type_name,
@@ -899,6 +900,14 @@ class Cases:
                 section="13.1",
                 requirements=("R-006",),
                 description="group_state_number closure_state_number, which only the group closure has",
+            )
+            self.malformed(
+                type_name,
+                "group-state-number-before-the-first",
+                lambda value: value.update(group_state_number=before_first),
+                section="13.1",
+                requirements=("R-006",),
+                description="group_state_number 0, before first_group_state_number of an epoch",
             )
         self.malformed(
             "GroupState",

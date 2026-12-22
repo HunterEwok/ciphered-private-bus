@@ -144,11 +144,11 @@ structure the suite defines and the cases whose bytes the suite changes.
 
 ## Simulator
 
-`tests/simulator/` runs many cores and tools of one library in one program, as the
+`tests/simulator/` runs many cores of one library in one program, as the
 [interface](../docs/spec/api.md), Section 11.3, describes, each only through the header. Everything
 around them comes from one seed: the network, which delivers, delays, repeats, reorders, drops,
 changes or adds messages; the time; the random bytes of the platform; the key store outside the
-library; and the nonvolatile memory. A store request waits for its confirmation as long as a test
+library, with the device keys and the owner keys; and the nonvolatile memory. A store request waits for its confirmation as long as a test
 wants, and the power can fail at any point between the two: the memory then gives back the old
 record or the new one, whole, as Section 5.2 of the interface says, and a write can also fail. Each
 call, output and fault goes into the history of the run, which a failed test prints with its seed;
@@ -169,7 +169,7 @@ sessions and exchanges packets; it can also be the host. A test then has it seal
 it holds, what an honest device does not send: a packet of a kind its key does not carry, a group
 state certificate under a number it already used, a group state update packet that is malformed, a
 packet under the keys of a session it has ended. Beside it stands the group owner, with the owner keys
-that no core holds ([interface](../docs/spec/api.md), Section 5.4): it signs what a core asks it to,
+that no core holds ([interface](../docs/spec/api.md), Section 8.1): it signs what a core asks it to,
 and writes full group states, owner key updates, group closures, next owner key proofs and group
 copies that no honest host makes. The device key of a core that keeps its key outside is there too, so
 that a test signs what that device never signed.
@@ -219,7 +219,7 @@ model reads its relations:
 | What the simulator sees | Relation of the bus model |
 | --- | --- |
 | `group_state_number` of the state snapshot (`cpb_core_get_state`), `CPB_EVENT_GROUP_STATE_ACCEPTED` | `known(D)`, the group state a device holds |
-| `CPB_TOOL_EVENT_GROUP_STATE_APPROVED` of the tool | `issued(E)` |
+| a group state the group owner signs, asked with `cpb_core_poll_signature_request` | `issued(E)` |
 | `epoch` of the state snapshot; the epoch of `CPB_EVENT_GROUP_STATE_ACCEPTED` | `oepoch(D)`; `g_epoch(known(D))` |
 | `role` other than `CPB_ROLE_OUTSIDE` | `bound(D)` |
 | `CPB_EVENT_STOPPED`; `CPB_EVENT_GROUP_CLOSED` of the host | `no_update(D)` or `ended(D)`; `closing(D)` |

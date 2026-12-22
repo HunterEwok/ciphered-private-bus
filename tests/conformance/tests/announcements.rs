@@ -14,9 +14,11 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
+use cpb_conformance::catalog::update_owner_key;
 use cpb_conformance::group::{
     Group, begin_member_sessions, event_kinds, group_with_members, hosted_group, settle_network, state_of, step_ok,
 };
+use cpb_conformance::manage::close_group;
 use cpb_conformance::observe::{
     AnnouncedSession, announced_session, held_announcements, require_suites, required, sent_by_device, sent_kinds,
     session_announcement, suite_lengths, supported_suites,
@@ -28,10 +30,7 @@ use cpb_simulator::results::Outcome;
 use cpb_simulator::{Envelope, Participant, Start, World};
 use cpb_sys::{cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_role, cpb_stop_reason, cpb_suite_lengths};
 
-use DeviceState::{
-    Bootstrapped, FirstHostWithoutGroupState, Host, HostAfterClosure, HostWithoutCertificate, Member,
-    MemberWithoutCertificate,
-};
+use DeviceState::{Bootstrapped, Host, HostAfterClosure, HostWithoutCertificate, Member, MemberWithoutCertificate};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x414E_4E4F_554E_4345;
@@ -45,20 +44,12 @@ const ANYONE_ADDRESS: &[u8] = b"anyone";
 const PACKET: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_PACKET;
 
 /// The states whose rows stop the device at an announcement of a copy of its own key.
-const ANNOUNCING_STATES: [DeviceState; 7] = [
-    FirstHostWithoutGroupState,
-    Bootstrapped,
-    MemberWithoutCertificate,
-    Member,
-    HostWithoutCertificate,
-    Host,
-    HostAfterClosure,
-];
+const ANNOUNCING_STATES: [DeviceState; 6] =
+    [Bootstrapped, MemberWithoutCertificate, Member, HostWithoutCertificate, Host, HostAfterClosure];
 
 /// The row of C.3 for a session announcement in a state.
 const fn announcement_row(state: DeviceState) -> &'static str {
     match state {
-        FirstHostWithoutGroupState => "T-011",
         Bootstrapped => "T-012",
         MemberWithoutCertificate | Member => "T-013",
         HostWithoutCertificate => "T-017",
@@ -182,7 +173,7 @@ fn copy_in_state(
         sent_kinds(&world, device, mark),
         event_kinds(&world, Participant::Device(device), mark)
     );
-    record(&world, required(test, &[row], "format C.3, 7.3, 9.8", &expected), &observed, held)?;
+    record(&world, required(test, &[row], "format C.3, 7.3", &expected), &observed, held)?;
     if !held {
         failed.push(format!("{row} {}: {observed}", state.name()));
     }
@@ -239,14 +230,13 @@ fn raised_session_is_evidence(
     );
     let row = announcement_row(subject.state);
     let held = raised && (evidence || !member);
-    Ok((record(world, required(test, &[row], "format 7.3, 9.8", &expected), &observed, held)? == Outcome::Failed)
+    Ok((record(world, required(test, &[row], "format 7.3", &expected), &observed, held)? == Outcome::Failed)
         .then_some(observed))
 }
 
 /// A copy of the device, started from its records, announces a higher boot count with the same
 /// key: the device in each state that announces sessions stops, its own key copied.
 ///
-/// Requirement: T-011
 /// Requirement: T-012
 /// Requirement: T-013
 /// Requirement: T-016
@@ -358,33 +348,6 @@ fn devices_answer_their_host_and_send_back_the_newer_session() -> Result<(), Fai
     for suite in suites {
         for state in [Bootstrapped, MemberWithoutCertificate, Member] {
             answers_host_in_state(TEST, suite, state)?;
-        }
-    }
-    Ok(())
-}
-
-/// A first host without a group state discards a session announcement of another device: it holds
-/// no line to check it with.
-///
-/// Requirement: T-011
-#[test]
-#[ignore = "needs an implementation of include/cpb.h"]
-fn first_host_discards_announcements_of_other_devices() -> Result<(), Failure> {
-    const TEST: &str = "tests/conformance/tests/announcements.rs::first_host_discards_announcements_of_other_devices";
-    let suites = supported_suites();
-    require_suites(TEST, &suites)?;
-    for suite in suites {
-        let mut world = World::new(SEED);
-        let subject = reach(&mut world, TEST, FirstHostWithoutGroupState, suite)?;
-        let foreign = foreign_host_announcement(&mut world, TEST, suite, subject.device)?;
-        let claim = discard_claim(
-            TEST,
-            &["T-011"],
-            "format C.3, 7.5",
-            "a first host without a group state discards the session announcement of another device",
-        );
-        if !discards(&mut world, claim, subject.device, &foreign.from_address, foreign.bytes)? {
-            return Err(Failure::from(format!("{TEST}: T-011 took an announcement of another device")));
         }
     }
     Ok(())
@@ -535,9 +498,7 @@ fn host_after_the_closure_sends_it_alone_to_a_member_of_its_epoch() -> Result<()
         let group = group_with_members(&mut world, TEST, suite, 1)?;
         let member = group.members.first().cloned().ok_or("the group has no member")?;
         world.isolated.push(Participant::Device(member.device));
-        let call = world.close_group(group.tool)?;
-        step_ok(&world, TEST, "api.md 8, format 6.6", call)?;
-        settle_network(&mut world, TEST)?;
+        close_group(&mut world, TEST, &group)?;
         world.isolated.retain(|participant| *participant != Participant::Device(member.device));
         let before = state_of(&mut world, member.device)?;
         let mark = world.mark();
@@ -551,7 +512,7 @@ fn host_after_the_closure_sends_it_alone_to_a_member_of_its_epoch() -> Result<()
             required(
                 TEST,
                 &["T-020"],
-                "format C.3, 6.6, 9.8",
+                "format C.3, 6.6, 7.3",
                 "the host after the group closure answers a member of the epoch of the closure with the group closure \
                  and no owner key update: the member stays in its epoch and stops with CPB_STOP_GROUP_CLOSED",
             ),
@@ -584,12 +545,8 @@ fn host_after_the_closure_brings_members_to_its_end() -> Result<(), Failure> {
         let group = group_with_members(&mut world, TEST, suite, 1)?;
         let member = group.members.first().cloned().ok_or("the group has no member")?;
         world.isolated.push(Participant::Device(member.device));
-        let call = world.update_owner_key(group.tool)?;
-        step_ok(&world, TEST, "api.md 8, format 6.5", call)?;
-        settle_network(&mut world, TEST)?;
-        let call = world.close_group(group.tool)?;
-        step_ok(&world, TEST, "api.md 8, format 6.6", call)?;
-        settle_network(&mut world, TEST)?;
+        update_owner_key(&mut world, TEST, &group)?;
+        close_group(&mut world, TEST, &group)?;
         world.isolated.retain(|participant| *participant != Participant::Device(member.device));
         let before = state_of(&mut world, member.device)?;
         let mark = world.mark();
@@ -603,7 +560,7 @@ fn host_after_the_closure_brings_members_to_its_end() -> Result<(), Failure> {
             required(
                 TEST,
                 &["T-020"],
-                "format C.3, 6.6, 9.8",
+                "format C.3, 6.6, 7.3",
                 "the host after the group closure answers the member of the earlier epoch with the owner key update it \
                  missed and the group closure: the member moves one epoch on and stops with CPB_STOP_GROUP_CLOSED",
             ),

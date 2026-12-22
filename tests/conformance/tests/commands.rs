@@ -19,21 +19,23 @@ use cpb_conformance::core_commands::{
 };
 use cpb_conformance::group::Member as GroupMember;
 use cpb_conformance::group::{
-    CODE_VALID_SECONDS, Group, SETTLE_STEPS, begin_member_sessions, event_kinds, group_with_members, new_device,
-    reported, set_first_draft, settle_network, state_of, step, step_ok,
+    CODE_VALID_SECONDS, Group, SETTLE_STEPS, approve_first_state, begin_member_sessions, created_group, event_kinds,
+    group_with_members, new_device, next_group_state, reported, settle_network, state_of, step, step_ok,
 };
-use cpb_conformance::observe::{deliver_holding, holds_record, require_suites, required, sent_kinds, supported_suites};
-use cpb_conformance::states::{DeviceState, message_kind, reach, snapshot};
+use cpb_conformance::observe::{
+    CERTIFICATE, deliver_holding, holds_record, require_suites, required, sent_kinds, supported_suites,
+};
+use cpb_conformance::states::{DeviceState, expect_state, message_kind, reach};
 use cpb_conformance::{Failure, check, fail_if_any, life_cycle_suite, record};
 use cpb_simulator::interface::EventDetail;
 use cpb_simulator::{Participant, World};
 use cpb_sys::{
     CPB_MILLISECONDS_PER_SECOND, CPB_MIN_ENTROPY_LENGTH, CPB_MIN_PBKDF_ITERATIONS, cpb_cipher_suite,
-    cpb_diagnostics_mode, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_status,
+    cpb_diagnostics_mode, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_signing_key, cpb_status,
 };
 
 use DeviceState::{
-    Bootstrapped, FirstHostWithoutGroupState, Host, HostAfterClosure, HostWithoutCertificate, Member,
+    Bootstrapped, Host, HostAfterClosure, HostWithoutCertificate, HostWithoutGroupState, Member,
     MemberWithoutCertificate, NewDevice, Stopped,
 };
 
@@ -55,7 +57,7 @@ const FIRST_PACKET: u32 = 1;
 /// Every state but Stopped: the states in which a device takes a command at all.
 const LIVE_STATES: [DeviceState; 8] = [
     NewDevice,
-    FirstHostWithoutGroupState,
+    HostWithoutGroupState,
     Bootstrapped,
     MemberWithoutCertificate,
     Member,
@@ -91,9 +93,11 @@ fn opened(world: &World, device: usize, mark: usize, transfer_number: u32) -> bo
 /// names, and the reason the row gives. None where the row takes the command.
 fn refusal_of(state: DeviceState, command: Command) -> Option<(&'static str, Refusal, &'static str)> {
     use Command::{
-        AcceptBootstrappingCode, BindGroup, CancelSuspension, CertifyGroupState, EnterShortCode, ForgetPackets,
-        ForgetTransfers, IssueBootstrappingCode, IssueDeviceBootstrappingCode, IssueShortCode, OpenShortCodeWindow,
-        OpenTransfer, SendData, StartBootstrapping, SuspendMember,
+        AcceptBootstrappingCode, ApproveDraft, CancelSuspension, CertifyGroupState, CreateGroup, DraftAddMember,
+        DraftBegin, DraftRemoveMember, DraftSetGroupName, DraftSetPermissions, DraftSetSessionLifetime,
+        DropAdmissionRequest, EnterShortCode, ForgetPackets, ForgetTransfers, IssueBootstrappingCode,
+        IssueDeviceBootstrappingCode, IssueShortCode, OpenShortCodeWindow, OpenTransfer, SendData, SignGroupClosure,
+        StartBootstrapping, StartSession, SuspendMember, TakeGroupCopy, UpdateOwnerKey,
     };
     if state == Stopped {
         // api.md 3.3: once stopped, every command gives CPB_STATUS_STOPPED.
@@ -104,11 +108,35 @@ fn refusal_of(state: DeviceState, command: Command) -> Option<(&'static str, Ref
         ));
     }
     match command {
-        BindGroup if state != NewDevice => {
-            Some(("T-093", Refusal::AnyRefusal, "only a device that holds no group yet is given one"))
+        CreateGroup if state != NewDevice => Some((
+            "T-136",
+            Refusal::Status(cpb_status::CPB_STATUS_WRONG_STATE),
+            "only a new device, which holds no group, creates one",
+        )),
+        TakeGroupCopy if matches!(state, HostWithoutGroupState | HostWithoutCertificate | Host | HostAfterClosure) => {
+            Some((
+                "T-121",
+                Refusal::Status(cpb_status::CPB_STATUS_WRONG_STATE),
+                "it already continues a group or is the host, or its group is closed",
+            ))
         }
+        DraftBegin
+        | DraftAddMember
+        | DraftRemoveMember
+        | DraftSetPermissions
+        | DraftSetSessionLifetime
+        | DraftSetGroupName
+        | ApproveDraft
+        | DropAdmissionRequest
+        | UpdateOwnerKey
+        | SignGroupClosure => owner_only(state, command),
+        StartSession if state == HostWithoutGroupState => Some((
+            "T-137",
+            Refusal::Status(cpb_status::CPB_STATUS_WRONG_STATE),
+            "it begins its first session when it takes a group state as its host",
+        )),
         OpenTransfer | SendData => match state {
-            NewDevice | FirstHostWithoutGroupState | Bootstrapped => {
+            NewDevice | HostWithoutGroupState | Bootstrapped => {
                 Some(("T-098", Refusal::AnyRefusal, "it holds no group state that permits a transfer"))
             }
             // api.md 7.1: a function that would send a transfer returns CPB_STATUS_GROUP_CLOSED.
@@ -130,7 +158,7 @@ fn refusal_of(state: DeviceState, command: Command) -> Option<(&'static str, Ref
             _ => None,
         },
         ForgetTransfers | ForgetPackets => match state {
-            NewDevice | FirstHostWithoutGroupState | Bootstrapped | HostAfterClosure => {
+            NewDevice | HostWithoutGroupState | Bootstrapped | HostAfterClosure => {
                 Some(("T-103", Refusal::AnyStatus, "it takes no transfer, so nothing changes"))
             }
             _ => None,
@@ -154,6 +182,40 @@ fn refusal_of(state: DeviceState, command: Command) -> Option<(&'static str, Ref
     }
 }
 
+/// The refusal of a command by which the group owner manages the group (api.md 8): a device that is
+/// not the host gives `CPB_STATUS_NOT_HOST`, the host after the group closure and a host without the
+/// draft or the group state the command needs `CPB_STATUS_WRONG_STATE`.
+fn owner_only(state: DeviceState, command: Command) -> Option<(&'static str, Refusal, &'static str)> {
+    let not_host = Refusal::Status(cpb_status::CPB_STATUS_NOT_HOST);
+    let wrong_state = Refusal::Status(cpb_status::CPB_STATUS_WRONG_STATE);
+    match (state, command) {
+        (NewDevice, _) => Some(("T-120", not_host, "it holds no group")),
+        (Bootstrapped | MemberWithoutCertificate | Member, Command::UpdateOwnerKey) => {
+            Some(("T-132", not_host, "it took no group copy"))
+        }
+        (Bootstrapped | MemberWithoutCertificate | Member, Command::SignGroupClosure) => {
+            Some(("T-133", not_host, "it took no group copy"))
+        }
+        (Bootstrapped | MemberWithoutCertificate | Member, _) => {
+            Some(("T-134", not_host, "the group owner approves a group state only on the host"))
+        }
+        (HostAfterClosure, _) => Some(("T-135", wrong_state, "the group is closed")),
+        (HostWithoutGroupState, Command::DropAdmissionRequest) => {
+            Some(("T-131", Refusal::AnyRefusal, "it holds no admission request"))
+        }
+        (HostWithoutGroupState, Command::UpdateOwnerKey) => {
+            Some(("T-127", wrong_state, "it has no full group state to put into a group copy"))
+        }
+        (HostWithoutGroupState, Command::ApproveDraft) => {
+            Some(("T-125", wrong_state, "it has no draft with a line of it"))
+        }
+        (HostWithoutCertificate | Host, Command::ApproveDraft) => {
+            Some(("T-126", wrong_state, "it has no draft with a line of it"))
+        }
+        _ => None,
+    }
+}
+
 /// The refusal of a host command by a device that is not the host: `CPB_STATUS_NOT_HOST` from a
 /// device whose group state names another host, `CPB_STATUS_GROUP_CLOSED` from the host after the
 /// group closure (api.md 7.1), and some refusal from a device that holds no group state.
@@ -163,7 +225,7 @@ fn host_only(
     reason: &'static str,
 ) -> Option<(&'static str, Refusal, &'static str)> {
     match state {
-        NewDevice | FirstHostWithoutGroupState => Some((row, Refusal::AnyRefusal, reason)),
+        NewDevice | HostWithoutGroupState => Some((row, Refusal::AnyRefusal, reason)),
         Bootstrapped | MemberWithoutCertificate | Member => {
             Some((row, Refusal::Status(cpb_status::CPB_STATUS_NOT_HOST), reason))
         }
@@ -193,7 +255,7 @@ fn refusals_in_state(
             command.function(),
             refusal.describe()
         );
-        let claim = required(test, std::slice::from_ref(&row), "format C.3; api.md 3.3, 4, 7.1", &expected);
+        let claim = required(test, std::slice::from_ref(&row), "format C.3; api.md 3.3, 4, 7.1, 8", &expected);
         if !refuses(&mut world, claim, subject.device, command, &given, refusal)? {
             failed.push(format!("{row} {} {}: not refused as the text says", state.name(), command.function()));
         }
@@ -205,13 +267,24 @@ fn refusals_in_state(
 /// suite the library supports.
 ///
 /// Requirement: T-091
-/// Requirement: T-093
 /// Requirement: T-098
 /// Requirement: T-099
 /// Requirement: T-103
 /// Requirement: T-107
 /// Requirement: T-109
 /// Requirement: T-114
+/// Requirement: T-120
+/// Requirement: T-121
+/// Requirement: T-125
+/// Requirement: T-126
+/// Requirement: T-127
+/// Requirement: T-131
+/// Requirement: T-132
+/// Requirement: T-133
+/// Requirement: T-134
+/// Requirement: T-135
+/// Requirement: T-136
+/// Requirement: T-137
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn devices_refuse_commands_their_state_does_not_take() -> Result<(), Failure> {
@@ -336,64 +409,46 @@ fn random_bytes_and_a_diagnostics_mode_are_taken_at_any_time() -> Result<(), Fai
     fail_if_any(TEST, SEED, &failed)
 }
 
-/// A new device takes the cipher suite and the Group at the creation of the group, keeps them as a
-/// record, sends nothing, and waits for the full group state, also after a restart: once it begins
-/// its session again the tool seals the group state to it and it becomes the host.
+/// A new device creates a group: it asks for one signature, of the next owner key, keeps the Group and
+/// the next owner key proof as records, sends nothing and becomes a host without a group state; with
+/// the first group state the group owner then approves on it, it is the host.
 ///
-/// Requirement: T-092
+/// Requirement: T-118
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
-fn new_device_takes_the_group_given_at_its_creation() -> Result<(), Failure> {
-    const TEST: &str = "tests/conformance/tests/commands.rs::new_device_takes_the_group_given_at_its_creation";
+fn new_device_creates_a_group() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/commands.rs::new_device_creates_a_group";
     let suites = supported_suites();
     require_suites(TEST, &suites)?;
     for suite in suites {
         let mut world = World::new(SEED);
-        let tool = world.add_tool("tool", suite);
-        let call = world.start_tool(tool)?;
-        step_ok(&world, TEST, "api.md 8", call)?;
-        let host = new_device(&mut world, TEST, "host", suite)?;
-        let key = world.device_key(host)?;
-        let call = world.create_group(tool, &key, b"host")?;
-        step_ok(&world, TEST, "api.md 8, format 11.1", call)?;
-        set_first_draft(&mut world, TEST, tool)?;
-        let call = world.approve_draft(tool)?;
-        step_ok(&world, TEST, "api.md 8", call)?;
-        let binding = world.group_of_tool(tool)?;
+        // The device is the first of the world, so the marks count from its creation on.
         let mark = world.mark();
-        let call = world.bind_group(host, &binding)?;
+        let group = created_group(&mut world, TEST, suite)?;
+        let host = group.host.device;
+        let participant = Participant::Device(host);
+        let next_owner_key = world.owner_key(group.owner, 1)?;
+        let asked = world.keys_asked_to_sign_since(participant, mark);
+        let asked_once = asked == [(cpb_signing_key::CPB_SIGNING_KEY_NEXT_OWNER, next_owner_key.as_slice())];
         let sent = sent_kinds(&world, host, mark);
-        let kept = holds_record(&world, host, cpb_record_kind::CPB_RECORD_GROUP);
+        let kept = [cpb_record_kind::CPB_RECORD_GROUP, cpb_record_kind::CPB_RECORD_NEXT_OWNER_KEY_PROOF]
+            .map(|kind| holds_record(&world, host, kind));
         check(
             &world,
             required(
                 TEST,
-                &["T-092"],
-                "format C.3, 11.1; api.md 8",
-                "cpb_core_bind_group returns CPB_STATUS_OK on a new device, which keeps CPB_RECORD_GROUP and sends \
-                 nothing",
+                &["T-118"],
+                "format C.3, 6.9, 11.2; api.md 8.2",
+                "cpb_core_create_group on a new device asks for one signature, of the next owner key; the device keeps \
+                 CPB_RECORD_GROUP and CPB_RECORD_NEXT_OWNER_KEY_PROOF and sends nothing",
             ),
-            &format!("{:?}; record kept: {kept}; sent {sent:?}", call.status),
-            call.is_ok() && kept && sent.is_empty(),
-        )?;
-        let holder = world.devices.get_mut(host).ok_or("no such device")?;
-        holder.power_off();
-        let call = world.start_device(host, cpb_simulator::Start::default())?;
-        step_ok(&world, TEST, "api.md 3.1", call)?;
-        settle_network(&mut world, TEST)?;
-        let state = state_of(&mut world, host)?;
-        check(
-            &world,
-            required(
-                TEST,
-                &["T-092"],
-                "format C.3, 11.1; api.md 8",
-                "after a restart the first host still holds the Group: the tool seals the full group state to its \
-                 new session and it becomes the host, ready",
+            &format!(
+                "signature requests {}, one of the next owner key: {asked_once}; records kept: {kept:?}; sent {sent:?}",
+                asked.len()
             ),
-            &format!("role {:?}, ready {}", state.role, state.ready),
-            state.role == cpb_sys::cpb_role::CPB_ROLE_HOST && state.ready,
+            asked_once && kept.into_iter().all(|kept| kept) && sent.is_empty(),
         )?;
+        approve_first_state(&mut world, TEST, &group)?;
     }
     Ok(())
 }
@@ -409,7 +464,7 @@ fn announcement_of(state: DeviceState) -> (&'static str, Option<cpb_message_kind
     }
 }
 
-/// In every state but Stopped, `cpb_core_start_session` raises the boot count by one and announces
+/// In every state but Stopped and Host without a group state, `cpb_core_start_session` raises the boot count by one and announces
 /// the new session as the state says; a group member then holds no group state certificate in it.
 ///
 /// Requirement: T-094
@@ -423,7 +478,8 @@ fn a_new_session_is_announced_as_the_state_says() -> Result<(), Failure> {
     require_suites(TEST, &suites)?;
     let mut failed = Vec::new();
     for suite in suites {
-        for state in LIVE_STATES {
+        // A host without a group state refuses it (row T-137 above).
+        for state in LIVE_STATES.into_iter().filter(|state| *state != HostWithoutGroupState) {
             let mut world = World::new(SEED);
             let subject = reach(&mut world, TEST, state, suite)?;
             let device = subject.device;
@@ -476,7 +532,7 @@ fn a_new_session_is_announced_as_the_state_says() -> Result<(), Failure> {
 /// Whether a state holds a session that the session lifetime bounds (format C.3, rows of
 /// `session_lifetime_end`).
 const fn session_is_bounded(state: DeviceState) -> bool {
-    !matches!(state, NewDevice | FirstHostWithoutGroupState | Stopped)
+    !matches!(state, NewDevice | HostWithoutGroupState | Stopped)
 }
 
 /// Moves the world on until `device` begins a new session or the time passes `latest`; gives
@@ -515,15 +571,7 @@ fn every_state_takes_the_limits_of_the_application() -> Result<(), Failure> {
             let device = subject.device;
             for (row, command) in [("T-097", Command::SetSessionLifetime), ("T-102", Command::SetReceiveLimit)] {
                 let mark = world.mark();
-                let given = Arguments {
-                    binding: world.group_of_tool(subject.group.tool)?,
-                    peer: Vec::new(),
-                    host_code: Vec::new(),
-                    device_code: Vec::new(),
-                    digits: String::new(),
-                    suite,
-                    device_key: Vec::new(),
-                };
+                let given = Arguments::of_no_device(suite);
                 let call = invoke(&mut world, device, command, &given)?;
                 let sent = sent_kinds(&world, device, mark);
                 let events = event_kinds(&world, Participant::Device(device), mark);
@@ -603,8 +651,8 @@ fn receivers_hold_back_packets_beyond_their_limits_and_thresholds() -> Result<()
 
 /// The host suspends a group member, lifts the suspension and certifies its group state again, each
 /// under the next host number: the group member reports the change and cannot open a transfer while
-/// suspended. The host suspends only other group members. A host without a group state certificate,
-/// which could not hold the group to issue one, refuses the same commands.
+/// suspended. The host suspends only other group members. A host that has not stored its first group
+/// state certificate yet takes the same commands and sends nothing of them before that write.
 ///
 /// Requirement: T-106
 /// Requirement: F-026
@@ -658,7 +706,7 @@ fn devices_take_the_codes_of_bootstrapping() -> Result<(), Failure> {
             continue;
         }
 
-        window_needs_a_registration(&mut world, TEST, suite, subject.group.tool)?;
+        window_needs_a_registration(&mut world, TEST, suite)?;
 
         short_code_bootstraps(&mut world, TEST, suite, host, digits_count)?;
     }
@@ -1074,36 +1122,58 @@ fn host_certifies_and_spares_itself(world: &mut World, test: &str, group: &Group
     Ok(())
 }
 
-/// A host without a group state certificate, which could not hold the group to issue one, refuses
-/// each command that would issue one: `CPB_STATUS_CAPACITY`, nothing sent, nothing written, the
-/// same state (format 6.7; api.md 7.1).
+/// A host whose write of the first group state certificate is not confirmed yet takes each command that
+/// issues a group state certificate: it sends no packet before the write is confirmed, and is then the
+/// host, ready, and sends its certificate packets (format 6.7, C.3; api.md 5.2, 7.1).
 fn host_without_certificate_certifies(test: &str, suite: cpb_cipher_suite) -> Result<(), Failure> {
     let mut world = World::new(SEED);
     let codes = donor(&mut world, test, suite)?;
     let subject = reach(&mut world, test, HostWithoutCertificate, suite)?;
     let given = arguments(&mut world, &subject, &codes)?;
     let device = subject.device;
-    for command in [Command::SuspendMember, Command::CancelSuspension, Command::CertifyGroupState] {
+    let member = subject.group.members.first().ok_or("the group has no member")?.device;
+    for (command, suspends) in
+        [(Command::CertifyGroupState, false), (Command::SuspendMember, true), (Command::CancelSuspension, false)]
+    {
+        if world.left_unconfirmed.is_empty() {
+            world.left_unconfirmed.push((device, CERTIFICATE));
+            next_group_state(&mut world, test, &subject.group)?;
+            expect_state(&mut world, test, device, HostWithoutCertificate)?;
+        }
         let function = command.function();
-        let before = snapshot(&mut world, device)?;
         let mark = world.mark();
         let call = invoke(&mut world, device, command, &given)?;
         settle_network(&mut world, test)?;
-        let after = snapshot(&mut world, device)?;
+        let early = sent_kinds(&world, device, mark).contains(&cpb_message_kind::CPB_MESSAGE_PACKET);
+        world.left_unconfirmed.clear();
+        world.answer_held_stores(device)?;
+        settle_network(&mut world, test)?;
+        let host = state_of(&mut world, device)?;
+        let suspended = state_of(&mut world, member)?.suspended;
         let sent = sent_kinds(&world, device, mark);
         check(
             &world,
             required(
                 test,
                 &["T-106"],
-                "format 6.7, C.3; api.md 7.1",
+                "format 6.7, C.3; api.md 5.2, 7.1",
                 &format!(
-                    "a host without a group state certificate, which could not hold the group, refuses {function}: \
-                     CPB_STATUS_CAPACITY, nothing sent, nothing written, the same state"
+                    "a host that has not stored the first group state certificate takes {function}: CPB_STATUS_OK, no \
+                     packet before the write is confirmed; then it is the host, ready, sends certificate packets, and \
+                     the group member named is suspended: {suspends}"
                 ),
             ),
-            &format!("{:?}; sent {sent:?}; state and records the same {}", call.status, after == before),
-            call.status == cpb_status::CPB_STATUS_CAPACITY && sent.is_empty() && after == before,
+            &format!(
+                "{:?}; packet before the write: {early}; role {:?}, ready {}; sent {sent:?}; member suspended: \
+                 {suspended}",
+                call.status, host.role, host.ready
+            ),
+            call.is_ok()
+                && !early
+                && host.role == cpb_role::CPB_ROLE_HOST
+                && host.ready
+                && sent.contains(&cpb_message_kind::CPB_MESSAGE_PACKET)
+                && suspended == suspends,
         )?;
     }
     Ok(())
@@ -1206,23 +1276,10 @@ fn device_code_bootstraps(world: &mut World, test: &str, suite: cpb_cipher_suite
 }
 
 /// Without the registration of a short code a new device refuses to open the window (format 8.6).
-fn window_needs_a_registration(
-    world: &mut World,
-    test: &str,
-    suite: cpb_cipher_suite,
-    tool: usize,
-) -> Result<(), Failure> {
+fn window_needs_a_registration(world: &mut World, test: &str, suite: cpb_cipher_suite) -> Result<(), Failure> {
     // Without a registration the window is refused (format 8.6).
     let device = new_device(world, test, "device without a short code", suite)?;
-    let given = Arguments {
-        binding: world.group_of_tool(tool)?,
-        peer: Vec::new(),
-        host_code: Vec::new(),
-        device_code: Vec::new(),
-        digits: String::new(),
-        suite,
-        device_key: Vec::new(),
-    };
+    let given = Arguments::of_no_device(suite);
     let claim = required(
         test,
         &["T-113"],

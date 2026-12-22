@@ -11,7 +11,7 @@ use core::ffi::{c_char, c_void};
 
 use cpb::status::Status;
 
-/// `cpb_core_bind_group`: not carried by this version of the library.
+/// `cpb_core_bind_group`, of the host part: not carried by this version of the library.
 #[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
 #[unsafe(no_mangle)]
 pub extern "C" fn cpb_core_bind_group(_core: *mut c_void, _group: *const c_void) -> u32 {

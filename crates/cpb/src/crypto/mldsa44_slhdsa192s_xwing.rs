@@ -13,6 +13,7 @@ use ml_dsa::MlDsa44;
 
 use super::aead_stream::AeadStream;
 use super::sha256_chacha20poly1305 as common;
+use super::short_code::ShortCodeCrypto;
 use super::{CryptoError, Feed, PrivateLengths, SignatureLengths, Signer, SuiteCrypto, mldsa, slhdsa, xwing};
 use crate::codec::CipherSuite;
 
@@ -139,5 +140,9 @@ impl SuiteCrypto for MlDsa44SlhDsa192sXWing {
             Signer::Device => mldsa::verify::<MlDsa44>(public, message, signature),
             Signer::Owner => slhdsa::verify(public, message, signature),
         }
+    }
+
+    fn short_code(&self) -> Option<&'static dyn ShortCodeCrypto> {
+        Some(&super::spake2plus::SPAKE2_PLUS_P256)
     }
 }

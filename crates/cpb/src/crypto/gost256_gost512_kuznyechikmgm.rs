@@ -22,6 +22,7 @@ use zeroize::{Zeroize, Zeroizing};
 use super::aead_stream::AeadStream;
 use super::dhkem::{kem_suite_id, labeled_expand, labeled_extract};
 use super::gost_curve::{Curve, CurveValues};
+use super::short_code::ShortCodeCrypto;
 use super::streebog_kuznyechik::{self as common, HASH_LENGTH};
 use super::{CryptoError, Feed, PrivateLengths, SignatureLengths, Signer, SuiteCrypto, check_signed_parts};
 use crate::codec::CipherSuite;
@@ -71,7 +72,7 @@ pub(super) const GC512A: CurveValues<'static> = CurveValues {
     cofactor_doublings: 0,
 };
 
-static DEVICE_CURVE: Curve<LIMBS_256> = Curve::new(&GC256A);
+pub(super) static DEVICE_CURVE: Curve<LIMBS_256> = Curve::new(&GC256A);
 static OWNER_CURVE: Curve<LIMBS_512> = Curve::new(&GC512A);
 
 /// Bytes of a GC256A scalar (`Nsk`, `Ndh`) and point (`Npk`, `Nenc`).
@@ -314,5 +315,9 @@ impl SuiteCrypto for Gost256Gost512KuznyechikMgm {
             Signer::Device => verify_on(&DEVICE_CURVE, signer, public, message, signature),
             Signer::Owner => verify_on(&OWNER_CURVE, signer, public, message, signature),
         }
+    }
+
+    fn short_code(&self) -> Option<&'static dyn ShortCodeCrypto> {
+        Some(&super::sespake::SESPAKE)
     }
 }

@@ -27,6 +27,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use super::aead_stream::AeadStream;
 use super::dhkem::{kem_suite_id, labeled_expand, labeled_extract};
+use super::short_code::ShortCodeCrypto;
 use super::sm3_sm4gcm::{self as common, HASH_LENGTH, sm3};
 use super::{CryptoError, Feed, PrivateLengths, SignatureLengths, Signer, SuiteCrypto, check_signed_parts};
 use crate::codec::CipherSuite;
@@ -346,6 +347,10 @@ impl SuiteCrypto for Sm2Sm4GcmSm3 {
         }
         let value = Signature::from_slice(signature).map_err(|_| CryptoError::Encoding)?;
         key.multipart_verify(message, &value).map_err(|_| CryptoError::Verify)
+    }
+
+    fn short_code(&self) -> Option<&'static dyn ShortCodeCrypto> {
+        None
     }
 }
 

@@ -25,6 +25,7 @@ default = ["suite-0x0001", "suite-0x0002", "suite-0x0003", "suite-0x0004"]
 # Each cipher suite of the format (format 4) is built only with its feature.
 suite-0x0001 = ["dep:p256", "dep:ecdsa", "dep:chacha20poly1305", "dep:chacha20", "dep:cipher", "dep:poly1305"]
 suite-0x0002 = [
+    "dep:p256",
     "dep:ml-dsa",
     "dep:slh-dsa",
     "dep:ml-kem",
@@ -38,6 +39,7 @@ suite-0x0002 = [
     "dep:poly1305",
 ]
 suite-0x0003 = [
+    "dep:p256",
     "dep:ml-dsa",
     "dep:ml-kem",
     "dep:x25519-dalek",
@@ -49,7 +51,16 @@ suite-0x0003 = [
     "dep:cipher",
     "dep:poly1305",
 ]
-suite-0x0004 = ["dep:ml-dsa", "dep:ml-kem", "dep:shake", "dep:rand_core", "dep:aes-gcm", "dep:ghash", "dep:ctr"]
+suite-0x0004 = [
+    "dep:p384",
+    "dep:ml-dsa",
+    "dep:ml-kem",
+    "dep:shake",
+    "dep:rand_core",
+    "dep:aes-gcm",
+    "dep:ghash",
+    "dep:ctr",
+]
 suite-0x0005 = ["dep:streebog", "dep:kuznyechik", "dep:crypto-bigint"]
 suite-0x0006 = ["dep:sm2", "dep:sm3", "dep:sm4", "dep:aes-gcm", "dep:ghash", "dep:ctr"]
 
@@ -60,6 +71,9 @@ hmac = { version = "=0.13.0", default-features = false, features = ["zeroize"] }
 subtle = { version = "=2.6.1", default-features = false }
 zeroize = { version = "=1.9.2", default-features = false }
 p256 = { version = "=0.14.0", default-features = false, features = ["ecdsa", "ecdh", "arithmetic"], optional = true }
+# P-384 only for SPAKE2+ in suite 0x0004 (format 8.6); from the same authors and on the same field
+# and curve arithmetic as P-256.
+p384 = { version = "=0.14.0", default-features = false, features = ["arithmetic"], optional = true }
 ecdsa = { version = "=0.17.1", default-features = false, features = ["algorithm"], optional = true }
 chacha20poly1305 = { version = "=0.11.0", default-features = false, features = ["zeroize"], optional = true }
 # The parts of ChaCha20-Poly1305 and of GCM, for a packet sealed and opened in parts; the crates

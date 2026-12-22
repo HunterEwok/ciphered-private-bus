@@ -50,12 +50,14 @@ GUARD = {
     # sender
     'pass_epoch': ['next_e(oepoch(d), w)', 'updated(oepoch(d))', 'upd_suite(oepoch(d)) = g_suite'] + OWN,
     # a group state certificate: current = made by the host of the group state the device holds, for that state and in
-    # the session of the host the device holds, of the device's epoch, not revoking that host (a malformed certificate);
+    # the session of the host the device holds, of the device's epoch, neither revoking nor suspending that host (a
+    # malformed certificate);
     # pipe = in the device's own session, from no session of the host older than one it took in this session; numbers =
     # not below the one held, not the one held again, no other certificate under a number taken
     'take_cstate': ['state_packet(d, n, m, l)',
                     '(exists H. host(known(d), H) & peer(d, H, m))', 'l_gstate(l) = known(d)',
                     'g_epoch(known(d)) = oepoch(d)', '(forall H. host(known(d), H) -> !l_copied(l, H))',
+                    '(forall H. host(known(d), H) -> !l_susp(l, H))',
                     'n = boot(d)', '(forall H, X. host(known(d), H) & taken(d, n, H, X) -> le_s(X, m))',
                     'le_l(held_l(d), l_num(l))', '!(has_l(d) & l_num(l) = held_l(d))',
                     '(ever_l(d, l_num(l)) -> l = the_l(d))'] + OWN,

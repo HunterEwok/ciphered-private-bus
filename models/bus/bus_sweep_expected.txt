@@ -17,9 +17,11 @@ take_state__u_held_l witness 32
 restart__u_next_t witness 13
 take_announce__u_threshold_t witness 18
 host_trim__u_hlow witness 61
+host_evidence__u_held_ev witness 69
 forget_t__u_seen memory
 forget_q__u_seen memory
 restart__u_seen memory
 take_announce__u_seen memory
 take_state__u_seen memory
 restart__u_threshold_t memory
+recv_setup__u_threshold_t witness 91

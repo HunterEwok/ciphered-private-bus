@@ -408,7 +408,7 @@ impl Core<'_> {
 /// `index`, with their paths written into `paths`, and how many there are: the leaves below and
 /// above it, or the one leaf at the end it lies beyond (format 6.8). `CPB_STATUS_INTERNAL` if the
 /// key is in the tree.
-pub(super) fn absence_neighbors<'p>(
+fn absence_neighbors<'p>(
     crypto: &dyn SuiteCrypto,
     index: &KeyIndex<'p>,
     device: &[u8],

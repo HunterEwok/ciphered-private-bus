@@ -1243,30 +1243,6 @@ fn an_update_written_with_the_receivers_line_as_a_value_is_the_one_written_from_
     assert!(from_value(without_list, Some(&with_host_key)).is_err());
 }
 
-#[test]
-fn an_update_written_with_the_proof_of_absence_as_values_is_the_one_written_from_a_list() {
-    let suite = CHACHA;
-    let samples = Samples::new(suite);
-    let named = samples.group_state_update();
-    let empty = GroupStateUpdatePacketContent { own_line: List::empty(suite), ..named };
-    let absent = GroupStateUpdatePacketContent { own_absence: samples.two_neighbors(0), ..empty };
-    let neighbors: Vec<ProvenKey<'_>> = absent.own_absence.neighbors.iter().collect::<Result<_, _>>().unwrap();
-    let from_values = |update: GroupStateUpdatePacketContent<'_>, neighbors: &[ProvenKey<'_>]| {
-        let mut sink = VecSink::default();
-        update.encode_with_absence(neighbors, suite, &mut sink).map(|()| sink.0)
-    };
-    let mut from_list = VecSink::default();
-    PacketContent::GroupStateUpdate(absent).encode(suite, &mut from_list).unwrap();
-    assert_eq!(from_values(empty, &neighbors).unwrap(), from_list.0);
-    // A list beside the values, the receiver's line beside them, and neighbors of no proof's
-    // shape have no encoding.
-    assert!(from_values(absent, &neighbors).is_err());
-    assert!(from_values(named, &neighbors).is_err());
-    assert!(from_values(empty, &[]).is_err());
-    let reversed: Vec<ProvenKey<'_>> = neighbors.iter().rev().copied().collect();
-    assert!(from_values(empty, &reversed).is_err());
-}
-
 /// Bytes after the cipher suite in a message of a kind a suite does not define: any serve.
 const UNDEFINED_KIND_BODY: usize = 64;
 /// Bytes of a `cipher_suite` field.

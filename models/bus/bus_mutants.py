@@ -3,8 +3,8 @@
 # SPDX-FileCopyrightText: 2026 HunterEwok
 
 """Variants of bus.pyv with one rule removed, each with the properties the rule is there for.
-The proof of each named property must fail on the variant; where the proof of the variant fails only on an
-auxiliary fact, bus_mutant_traces.py holds a run of the variant that violates the named property.
+The proof of each named property must fail on the variant, or a run of the variant in bus_mutant_traces.py must
+violate the property: so it is where the proof of the variant fails only on an auxiliary fact.
 Every `safety` line of bus.pyv must be named here at least once: check_bus.sh fails otherwise.
 usage: python3 bus_mutants.py <out-dir>   (writes mut_<name>.pyv and alarm.list ('step property name'), and prints
 'name property', one line per pair)"""

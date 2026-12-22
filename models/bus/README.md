@@ -141,13 +141,15 @@ a folder that gets them whole.
    state. For a step no run names, a copy of the model claims it never fires; the proof of that claim
    must fail at that step, which shows the step can be taken from a state where all proved facts hold.
    Either way no condition of the step contradicts the proved facts.
-5. **The named rules.** `bus_mutants.py` removes one rule at a time and names the properties the rule
-   is there for. The proof of each named property must fail on the variant. Where the property is still
-   preserved step by step, because the removed rule breaks an auxiliary fact first,
+5. **The named rules.** `bus_mutants.py` removes one rule at a time and names the properties the
+   rule is there for. The proof of each named property must fail on the variant, or
    `bus_mutant_traces.py` holds a run that violates the named property itself; the run must be found
-   on the variant and be absent on the model. Every `safety` line of `bus.pyv` must be named by at
-   least one removal; the check fails otherwise. Some of the removals lift an assumption on the
-   environment instead of a rule of the bus: they show which property rests on it.
+   on the variant and be absent on the model. A run shows more than a proof that fails, and it is
+   needed where the property is still preserved step by step because the removed rule breaks an
+   auxiliary fact first; where there is a run, it is asked and the proof is not. Every `safety` line
+   of `bus.pyv` must be named by at least one removal; the check fails otherwise. Some of the
+   removals lift an assumption on the environment instead of a rule of the bus: they show which
+   property rests on it.
    Many properties have the form "this flag is never raised" (nothing sent or accepted against a
    suspension, nothing taken, sent or accepted against a key revocation, nothing sent but to the host,
    and nothing but packets of the host accepted, before the group state certificate, this session,

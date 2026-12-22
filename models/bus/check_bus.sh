@@ -290,11 +290,12 @@ one() {
     if [ -n "$i" ]; then echo "PASS step $n can be taken, in the run $i"
     elif ask --check-transition $n --check-invariant never_fired $(apart $T/live_$n.pyv) | grep -q "invariant never_fired is not preserved by transition $n"; then echo "PASS step $n can be taken, from a state where all proved facts hold"
     else echo "FAIL step $n cannot be taken"; fi;;
-  removal)   # 5. the named rules: removing one breaks the proof of each property it is there for, or a run violating
-             #    that property exists
+  removal)   # 5. the named rules: removing one breaks each property it is there for. Where bus_mutant_traces.py has a
+             #    run of the variant that violates the property, the run is asked: found, it shows more than a proof
+             #    that fails, which may fail at a state no run reaches. Elsewhere the proof must fail
     n=$2; p=$3
-    if ask --check-invariant $p $(apart $T/mut_$n.pyv) | grep -q "invariant $p is not preserved"; then echo "PASS breakage $p $(at $p), when $(when $n)"
-    elif grep -q "^$n $p\$" $T/harm.list && found $T/harm_${n}__$p.pyv; then echo "PASS breakage $p $(at $p), when $(when $n) (shown by a run)"
+    if grep -q "^$n $p\$" $T/harm.list && found $T/harm_${n}__$p.pyv; then echo "PASS breakage $p $(at $p), when $(when $n) (shown by a run)"
+    elif ask --check-invariant $p $(apart $T/mut_$n.pyv) | grep -q "invariant $p is not preserved"; then echo "PASS breakage $p $(at $p), when $(when $n)"
     else echo "FAIL breakage $p $(at $p): not lost when $(when $n)"; fi;;
   harm)   # every run of bus_mutant_traces.py, whether or not the proof of its removal fails: it is found on the
           # variant and is absent on the model, so it shows the harm of that removal and of nothing else

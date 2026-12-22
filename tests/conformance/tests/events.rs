@@ -64,7 +64,7 @@ fn startup_row(state: DeviceState) -> (&'static str, Option<cpb_message_kind>) {
 /// The records a state keeps across a restart, that the test can name without reading them: of each
 /// entry at least one. A bootstrapped device keeps the group state of its bootstrap packet (format
 /// C.1), under the record of the last group state it accepted or of the one it was shown (api.md
-/// A.4); the device the group owner removed keeps that it was removed.
+/// A.3); the device the group owner removed keeps that it was removed.
 fn kept_records(state: DeviceState) -> &'static [&'static [cpb_record_kind]] {
     match state {
         NewDevice => &[&[cpb_record_kind::CPB_RECORD_DEVICE_KEY]],

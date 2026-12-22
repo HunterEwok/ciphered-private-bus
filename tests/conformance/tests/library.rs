@@ -252,7 +252,7 @@ fn left_out_on_a_wiped_core_too(
 }
 
 /// A buffer too small for the device key gives `CPB_STATUS_BUFFER_TOO_SMALL` and the length needed
-/// (api.md 2.3), a status of `CPB_ERROR_CLASS_UNRECOVERABLE` (A.5); the function reads the core
+/// (api.md 2.3), a status of `CPB_ERROR_CLASS_UNRECOVERABLE` (A.4); the function reads the core
 /// through `const cpb_core *`, so the last error stays as it was. A refused call that can change the
 /// core, `cpb_core_confirm_store` of a store request already confirmed, sets the last error, whose
 /// record is described in release mode by the short message of its status, `cpb_status_text`, and
@@ -328,7 +328,7 @@ fn a_refused_call_is_described_as_the_mode_says() -> Result<(), Failure> {
     let claim = Claim {
         test: TEST,
         requirements: &[],
-        section: "api.md 2.3, 5.2, 9.1, 9.2, 9.3, A.5",
+        section: "api.md 2.3, 5.2, 9.1, 9.2, 9.3, A.4",
         expected: "cpb_core_get_device_key into no room gives CPB_STATUS_BUFFER_TOO_SMALL and the key length, a \
                    status of class CPB_ERROR_CLASS_UNRECOVERABLE, and leaves the last error as it was; \
                    cpb_core_confirm_store of a store request already confirmed returns CPB_STATUS_INVALID_ARGUMENT \

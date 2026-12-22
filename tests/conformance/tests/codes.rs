@@ -148,7 +148,7 @@ fn host_refuses(
         required(
             test,
             &["F-019"],
-            "format 8.2; api.md A.6",
+            "format 8.2; api.md A.5",
             &format!(
                 "the host discards a new device announcement {what}: CPB_STATUS_DISCARDED, the log names \
                  CPB_CHECK_BOOTSTRAPPING_CODE, and it answers nothing"

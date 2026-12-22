@@ -26,7 +26,7 @@ pub enum ReadAs {
 pub enum Outcome {
     /// It takes them.
     Accept,
-    /// It discards them, with the check of api.md Appendix A.6 the format names, or none where the
+    /// It discards them, with the check of api.md Appendix A.5 the format names, or none where the
     /// format names none.
     Discard {
         /// The name of the check, such as `CPB_CHECK_LENGTH`.
@@ -55,7 +55,7 @@ pub struct Vector {
     pub description: String,
 }
 
-/// The check of api.md Appendix A.6 a vector names, by its name such as `CPB_CHECK_LENGTH`; none
+/// The check of api.md Appendix A.5 a vector names, by its name such as `CPB_CHECK_LENGTH`; none
 /// for a name the header does not have.
 #[must_use]
 pub fn check_named(name: &str) -> Option<cpb_check> {

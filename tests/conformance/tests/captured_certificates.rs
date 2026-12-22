@@ -2,7 +2,7 @@
 // Copyright (C) 2026 HunterEwok
 
 //! The checks a group member names when it discards a group state certificate packet or a line
-//! packet, and the events of a certificate it takes (format 6.7, 9.6, 9.13; `api.md` A.2, A.6). A
+//! packet, and the events of a certificate it takes (format 6.7, 9.6, 9.13; `api.md` A.2, A.5). A
 //! certificate packet that names a later group state or a later epoch is discarded and the member
 //! asks its host for the group state; an earlier one is discarded without a request. A certificate
 //! of another Group under the same epoch, of another host, with sets of lines that do not follow
@@ -246,7 +246,7 @@ fn certificate_faults(
 }
 
 /// A group member discards a group state certificate packet that breaks one rule of format 6.7 and
-/// 9.6, naming the check A.6 gives that rule: a later group state or epoch with a state request to
+/// 9.6, naming the check A.5 gives that rule: a later group state or epoch with a state request to
 /// the host (9.11), an earlier group state without one, another Group under the same epoch,
 /// another host, sets of lines that do not follow the line count, a broken host signature, a lower
 /// host number, the same host number with another hash, and the certificate it took, given again.
@@ -280,7 +280,7 @@ fn member_names_the_check_of_each_certificate_it_discards() -> Result<(), Failur
             let given = give(&mut world, member.device, &host.address, bytes_of(&result, "packet")?)?;
             settle_network(&mut world, TEST)?;
             let asked = took_step(&world, &host, mark, "state_request_taken");
-            let section = "format 6.7, 9.6, 9.11; api.md A.6";
+            let section = "format 6.7, 9.6, 9.11; api.md A.5";
             let expected = format!(
                 "a group member discards a group state certificate packet with {}: CPB_STATUS_DISCARDED, the log \
                  names {:?}, no event; {}",
@@ -311,7 +311,7 @@ fn member_names_the_check_of_each_certificate_it_discards() -> Result<(), Failur
         let claim = required(
             TEST,
             &["R-018"],
-            "format 6.7, 9.6; api.md A.6",
+            "format 6.7, 9.6; api.md A.5",
             "a group member discards the group state certificate it took in this session, given again: \
              CPB_STATUS_DISCARDED, the log names CPB_CHECK_GROUP_STATE_NUMBER, nothing sent, no event",
         );
@@ -512,7 +512,7 @@ fn group_with_two_captured(
     Ok((group, member, sender, lender))
 }
 
-/// A group member discards a line packet that breaks one rule of format 9.13, naming the check A.6
+/// A group member discards a line packet that breaks one rule of format 9.13, naming the check A.5
 /// gives that rule: another group state number, without asking the host for the group state; the
 /// line of another device; a broken inclusion proof; a name whose hash does not match the line. It
 /// reported the captured member's display name when it first took its line packet in this group
@@ -579,7 +579,7 @@ fn member_names_the_check_of_each_line_packet_it_discards() -> Result<(), Failur
                 "a group member discards a line packet with {what}: CPB_STATUS_DISCARDED, the log names {check:?}, \
                  nothing sent (no state request), no event"
             );
-            let claim = required(TEST, &["R-059"], "format 9.13; api.md A.6", &expected);
+            let claim = required(TEST, &["R-059"], "format 9.13; api.md A.5", &expected);
             let observed = given.observed();
             if record(&world, claim, &observed, given.discarded_naming(check, false))? == Outcome::Failed {
                 failed.push(format!("{suite:?} {what}: {observed}"));
@@ -685,7 +685,7 @@ fn a_new_group_state_waits_for_its_certificate() -> Result<(), Failure> {
         let claim = required(
             TEST,
             &[],
-            "format 9.5; api.md 5.3, 6.1, A.6",
+            "format 9.5; api.md 5.3, 6.1, A.5",
             "a group member that took a new group state without its certificate is not ready: no CPB_EVENT_READY, \
              ready false, cpb_core_open_transfer to another group member gives CPB_STATUS_NOT_READY, and the setup \
              packet of a ready group member is discarded naming CPB_CHECK_CERTIFICATE_FIRST",
@@ -736,7 +736,7 @@ fn ready_with_the_certificate(
     let claim = required(
         test,
         &[],
-        "format 6.7, 9.6; api.md 5.3, A.6",
+        "format 6.7, 9.6; api.md 5.3, A.5",
         "a certificate of the group state the group member holds without one, with host_number 0, the number it \
          holds for a group state without a certificate: CPB_STATUS_DISCARDED, the log names \
          CPB_CHECK_GROUP_STATE_NUMBER, nothing sent, no event, the snapshot and records as before",

@@ -214,6 +214,19 @@ class TableTest(unittest.TestCase):
         errors = run(TABLE, files).errors
         self.assertTrue(any("tools/vectors.py:1: cites R-099" in error for error in errors))
 
+    def test_citation_of_a_section_that_does_not_exist(self) -> None:
+        source = 'step("api.md 2.4, 2.9, format 3.5 to 7.4 and 7.5"); // `api.md` C.3; format C.3, 3.5'
+        sections = r.load_sources(FORMAT, API).sections
+        errors = r.unknown_sections({"tests/reading.rs": source}, sections)
+        self.assertEqual(
+            [error.split(", a section")[0] for error in errors],
+            [
+                "tests/reading.rs:1: cites api.md 2.9",
+                "tests/reading.rs:1: cites format 7.5",
+                "tests/reading.rs:1: cites api.md C.3",
+            ],
+        )
+
     def test_unknown_kind_and_field(self) -> None:
         table = copy.deepcopy(TABLE)
         table["other"] = []

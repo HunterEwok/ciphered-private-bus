@@ -89,7 +89,7 @@ fn a_cancelled_signature_of_the_device_key_sends_nothing() -> Result<(), Failure
         required(
             TEST,
             &[],
-            "api.md 5.4, A.1, A.5",
+            "api.md 5.4, A.1, A.4",
             "cpb_core_start_bootstrapping returns CPB_STATUS_OK and the device asks CPB_SIGNING_KEY_DEVICE to sign; cpb_core_cancel_signature_request returns \
              CPB_STATUS_OK, the core logs CPB_STATUS_SIGNATURE_CANCELLED and sends nothing",
         ),
@@ -136,7 +136,7 @@ fn the_owner_keys_sign_on_request_and_a_cancel_sends_nothing() -> Result<(), Fai
         required(
             TEST,
             &[],
-            "api.md 5.4, 8, A.4, A.5",
+            "api.md 5.4, 8, A.1, A.4",
             "cpb_core_approve_draft returns CPB_STATUS_OK and the core asks CPB_SIGNING_KEY_OWNER to sign the group \
              state; cpb_core_cancel_signature_request returns CPB_STATUS_OK, the core logs \
              CPB_STATUS_SIGNATURE_CANCELLED and sends nothing",

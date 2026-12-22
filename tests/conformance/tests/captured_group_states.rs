@@ -705,7 +705,7 @@ fn a_transfer_has_no_data_packet_above_the_one_marked_last() -> Result<(), Failu
 /// Every packet content the message vectors of the suite discard (`vectors/format/`, read as the
 /// plaintext of a packet), sealed by a captured group member to a core group member under the pair
 /// key of their pipe: the member discards each, its log record naming the check the vector names
-/// (format 9.4, 3.5; api.md A.6), and takes an honest setup packet after them. The content is read
+/// (format 9.4, 3.5; api.md A.5), and takes an honest setup packet after them. The content is read
 /// before any check of the receiver's state, so a content another member may not send is still
 /// named by what it breaks of the format.
 ///
@@ -768,7 +768,7 @@ fn discards_as_the_vector_says(
         vector.description,
         named.and_then(cpb_check::name).map_or_else(String::new, |name| format!("the log names {name}, "))
     );
-    let section = format!("format {}, 9.4, 3.5; api.md A.6", vector.section);
+    let section = format!("format {}, 9.4, 3.5; api.md A.5", vector.section);
     let claim = discard_claim(test, &[], &section, &expected);
     match named {
         Some(check) => discards_naming(world, claim, device, from_address, packet, check),
@@ -922,7 +922,7 @@ fn member_discards_state_packets_of_its_host_in_the_clear() -> Result<(), Failur
         let expected = "a group member discards a packet of its host's session whose content is in the clear, or \
                         whose authentication tag is changed, everything else in it being right: \
                         CPB_STATUS_DISCARDED, the log names CPB_CHECK_PACKET_KEY, nothing sent, stored or reported";
-        let claim = discard_claim(TEST, &[], "format 9.1, 9.4, 9.6, 9.8; api.md A.6", expected);
+        let claim = discard_claim(TEST, &[], "format 9.1, 9.4, 9.6, 9.8; api.md A.5", expected);
         for type_name in ["CertificatePacketContent", "UpdateUnavailablePacketContent"] {
             for variant in [CLEAR, TAG_CHANGED] {
                 let content = Content::honest(type_name, json::object([])).with_variant(variant);
@@ -1167,7 +1167,7 @@ fn member_takes_no_transfer_against_a_permission_one_way() -> Result<(), Failure
         let expected = "a group member discards the setup packet of a group member whose permissions do not contain \
                         its line index, though it may itself send to that member and holds a pipe with it: \
                         CPB_STATUS_DISCARDED, the log names CPB_CHECK_PERMISSION, nothing sent, stored or reported";
-        let claim = discard_claim(TEST, &["T-057"], "format 6.3, 7.2, 9.5, C.3; api.md A.6", expected);
+        let claim = discard_claim(TEST, &["T-057"], "format 6.3, 7.2, 9.5, C.3; api.md A.5", expected);
         let check = cpb_check::CPB_CHECK_PERMISSION;
         if !discards_naming(&mut world, claim, device, &sender.address, setup, check)? {
             failed.push(format!("{suite:?}: a transfer against a permission one way was taken"));
@@ -1182,7 +1182,7 @@ fn member_takes_no_transfer_against_a_permission_one_way() -> Result<(), Failure
         step(
             &world,
             TEST,
-            "format 6.3, 7.2; api.md 4.4",
+            "format 6.3, 7.2; api.md 6.1",
             "the same group member opens a transfer to the other: CPB_STATUS_OK and its setup packet is sent",
             &format!("{:?}; packets sent {packets}", call.status),
             call.is_ok() && packets == 1,

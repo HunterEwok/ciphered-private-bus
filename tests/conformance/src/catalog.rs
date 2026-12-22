@@ -120,7 +120,7 @@ pub fn remove_member_and_tell_it(
 ) -> Result<(), Failure> {
     remove_member(world, test, group, member)?;
     let call = world.start_session(member.device)?;
-    step_ok(world, test, "api.md 3.1, 7.6", call)?;
+    step_ok(world, test, "api.md 3.1, format 7.6", call)?;
     settle_network(world, test)
 }
 

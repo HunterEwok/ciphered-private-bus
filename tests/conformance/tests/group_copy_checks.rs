@@ -3,7 +3,8 @@
 
 //! The checks a device makes of a group copy before it takes anything of it, and their order (format
 //! 11.5): copies made with the owner keys of the group, each wrong in one thing, then two wrong things
-//! of which the device names the first.
+//! of which the device names the first. The copies that a host makes pass the same checks of another
+//! reader of the format.
 
 #![deny(
     clippy::unwrap_used,
@@ -15,11 +16,14 @@
 use cpb_conformance::captured::{Captured, CapturedDevice, OwnerKeys, flip, owner_held_group, supported_suites};
 use cpb_conformance::catalog::update_owner_key;
 use cpb_conformance::group::{
-    Member, admit_held_devices, bootstrap_with_host_code, group_with_members, new_device, new_device_with,
-    settle_network, state_of, step_ok,
+    Group, Member, admit_held_devices, bootstrap_with_host_code, group_with_members, hosted_group, new_device,
+    new_device_with, settle_network, state_of, step_ok,
 };
 use cpb_conformance::json::{self, Value};
-use cpb_conformance::manage::{Change, GROUP_COPY_PART, approve, last_group_copy, next_owner_keys};
+use cpb_conformance::manage::{
+    Change, FormerHost, GROUP_COPY_PART, approve, approve_on_new_host, give_group_copy, last_group_copy,
+    next_owner_keys, saved_group_copy, update_owner_key_on,
+};
 use cpb_conformance::observe::{required, suite_lengths};
 use cpb_conformance::states::{GivenCopy, TOO_FEW_HOSTED_MEMBERS, discard_claim, refuses_group_copy, snapshot};
 use cpb_conformance::{Failure, SUITES, fail_if_any, life_cycle_suite, record};
@@ -328,7 +332,7 @@ fn refuses_a_key_of_another_length(
                     not the length of an owner key of the suite, and changes nothing";
     let observed = format!("{:?}, nothing changed or sent {same}", call.status);
     let held = call.status == cpb_status::CPB_STATUS_INVALID_ARGUMENT && same;
-    Ok(record(world, required(test, &[], "api.md 8.5, A.5", expected), &observed, held)? != Outcome::Failed)
+    Ok(record(world, required(test, &[], "api.md 8.5, A.4", expected), &observed, held)? != Outcome::Failed)
 }
 
 /// Gives `device` every copy of `copies` that is wrong for it; notes in `failed` those it did not refuse.
@@ -466,7 +470,7 @@ fn a_group_copy_beyond_the_limits_of_the_core_is_not_taken() -> Result<(), Failu
         "tests/conformance/tests/group_copy_checks.rs::a_group_copy_beyond_the_limits_of_the_core_is_not_taken";
     let mut world = World::new(SEED);
     let suite = life_cycle_suite();
-    let mut group = cpb_conformance::group::hosted_group(&mut world, TEST, suite)?;
+    let mut group = hosted_group(&mut world, TEST, suite)?;
     let small = || {
         let mut config = DeviceConfig::new(suite);
         config.limits.max_hosted_members = TOO_FEW_HOSTED_MEMBERS;
@@ -497,6 +501,104 @@ fn a_group_copy_beyond_the_limits_of_the_core_is_not_taken() -> Result<(), Failu
             call.status, fits.status
         );
         let held = call.status == cpb_status::CPB_STATUS_CAPACITY && same && fits.is_ok();
+        if record(&world, claim, &observed, held)? == Outcome::Failed {
+            failed.push(observed);
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// Reads the group copies that hosts save, each when it is saved.
+struct CopyReader<'a> {
+    captured: &'a Captured,
+    reader: CapturedDevice,
+    /// The steps after which a copy was read, and what the reader found in it.
+    read: Vec<(&'static str, Found)>,
+}
+
+/// What the reader found in a group copy: the check it fails, the epoch and the number of its group state,
+/// and the epoch of its latest Group.
+type Found = (Option<String>, i128, i128, i128);
+
+/// The number under `names` in a message as the reader reads it.
+fn number_in(message: &Value, names: &[&str]) -> Result<i128, Failure> {
+    let field = names.iter().try_fold(message, |value, name| value.get(name));
+    Ok(field.and_then(Value::as_number).ok_or("a group copy without one of its fields")?)
+}
+
+impl CopyReader<'_> {
+    /// Reads the copy that the application of `device` saved last, with the next owner key of `group`.
+    fn read_after(
+        &mut self,
+        world: &mut World,
+        group: &Group,
+        device: usize,
+        step: &'static str,
+    ) -> Result<(), Failure> {
+        let copy = saved_group_copy(world, device)?;
+        let (next, _) = next_owner_keys(world, group)?;
+        let failed = self.captured.failed_check_of_copy(world, &self.reader, (&copy, &next))?;
+        let value = self.captured.read(world, &self.reader, &copy)?.value;
+        let found = (
+            failed,
+            number_in(&value, &["full_group_state", "group_state", "group", "epoch"])?,
+            number_in(&value, &["full_group_state", "group_state", "group_state_number"])?,
+            number_in(&value, &["next_owner_key_proof", "group", "epoch"])?,
+        );
+        self.read.push((step, found));
+        Ok(())
+    }
+}
+
+/// The host makes a group copy at each approval of a group state and at each owner key update, and so
+/// does the device that becomes the host. Each holds the last approved group state and leads to the epoch
+/// the group owner is in, and passes the checks of format 11.5 as another reader of the format makes them,
+/// on a device outside the group with the public next owner key.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn the_group_copies_of_a_host_pass_every_check() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/group_copy_checks.rs::the_group_copies_of_a_host_pass_every_check";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let reader = captured.add_detached(&mut world, "reader", suite)?;
+        let mut copies = CopyReader { captured: &captured, reader, read: Vec::new() };
+        let mut group = hosted_group(&mut world, TEST, suite)?;
+        let host = group.host.device;
+        copies.read_after(&mut world, &group, host, "the first group state")?;
+        let device = new_device(&mut world, TEST, "member", suite)?;
+        bootstrap_with_host_code(&mut world, TEST, &group, device, b"member")?;
+        let added = admit_held_devices(&mut world, TEST, &mut group)?;
+        let member = added.first().ok_or("the group has no member")?;
+        copies.read_after(&mut world, &group, host, "a next group state")?;
+        update_owner_key(&mut world, TEST, &group)?;
+        copies.read_after(&mut world, &group, host, "an owner key update")?;
+        approve(&mut world, TEST, &group, &[Change::GroupName(NEW_GROUP_NAME)])?;
+        copies.read_after(&mut world, &group, host, "a group state of the next epoch")?;
+
+        let copy = last_group_copy(&world, &group)?;
+        give_group_copy(&mut world, TEST, &group, member.device, &copy)?;
+        update_owner_key_on(&mut world, TEST, &group, member.device)?;
+        copies.read_after(&mut world, &group, member.device, "an owner key update on the new host")?;
+        approve_on_new_host(&mut world, TEST, &mut group, member, FormerHost::Stays)?;
+        settle_network(&mut world, TEST)?;
+        copies.read_after(&mut world, &group, member.device, "a group state on the new host")?;
+
+        let first = i128::from(CPB_FIRST_GROUP_STATE_NUMBER);
+        let second = first.saturating_add(1);
+        // The epoch and the number of the group state, and the epoch of the latest Group (format 11.3, 11.4).
+        let wanted = [(0, first, 0), (0, second, 0), (0, second, 1), (1, first, 1), (1, first, 2), (2, first, 2)];
+        let held = copies.read.len() == wanted.len()
+            && copies
+                .read
+                .iter()
+                .zip(wanted)
+                .all(|((_, found), (epoch, number, latest))| *found == (None, epoch, number, latest));
+        let expected = "each group copy that a host makes passes the checks of format 11.5 with the public next owner \
+                        key, holds the last approved group state and leads to the epoch the group owner is in";
+        let observed = format!("{suite:?}: (check failed, epoch and number, latest epoch) {:?}", copies.read);
+        let claim = required(TEST, &[], "format 11.3 to 11.5; api.md 8.5, A.3", expected);
         if record(&world, claim, &observed, held)? == Outcome::Failed {
             failed.push(observed);
         }

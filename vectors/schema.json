@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/HunterEwok/ciphered-private-bus/vectors/schema.json",
   "title": "Message vectors of Ciphered Private Bus",
-  "description": "One file of vectors/format/ for each cipher suite: bytes, how a receiver comes to read them, and whether it takes them, with the value it reads, or discards them, with the check of docs/spec/api.md Appendix A.6 that docs/spec/format.md names. Every signature in an accepted vector, those of the structures and messages inside it included, verifies under one of the signing keys of the file. A signature here is an input to signature verification: an implementation signs with its own fresh randomness, and those bytes are never compared with these. Written by tools/make_vectors.py.",
+  "description": "One file of vectors/format/ for each cipher suite: bytes, how a receiver comes to read them, and whether it takes them, with the value it reads, or discards them, with the check of docs/spec/api.md Appendix A.5 that docs/spec/format.md names. Every signature in an accepted vector, those of the structures and messages inside it included, verifies under one of the signing keys of the file. A signature here is an input to signature verification: an implementation signs with its own fresh randomness, and those bytes are never compared with these. Written by tools/make_vectors.py.",
   "type": "object",
   "required": ["$schema", "specification_version", "cipher_suite", "signing_keys", "group", "vectors"],
   "additionalProperties": false,
@@ -95,7 +95,7 @@
           "$ref": "#/$defs/hex"
         },
         "check": {
-          "description": "The check of api.md Appendix A.6 the text names for this discard, or null where the text leaves open which of two checks names it.",
+          "description": "The check of api.md Appendix A.5 the text names for this discard, or null where the text leaves open which of two checks names it.",
           "type": ["string", "null"],
           "pattern": "^CPB_CHECK_[A-Z_]+$"
         },

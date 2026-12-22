@@ -381,7 +381,7 @@ fn the_former_host_left_out_of_the_new_group_state_stops_as_removed() -> Result<
     let claim = required(
         TEST,
         &[],
-        "models/bus/bus_impossible.pyv.part, run 73; format 7.6, 11.6; api.md 3.3, A.5",
+        "models/bus/bus_impossible.pyv.part, run 73; format 7.6, 11.6; api.md 3.3, A.4",
         "the former host that holds itself removed does not go on as the host after a restart: it is still stopped \
          with CPB_STOP_REMOVED and cpb_core_certify_group_state returns CPB_STATUS_STOPPED",
     );
@@ -444,7 +444,7 @@ fn step_ok_status(world: &World, test: &str, status: cpb_status) -> Result<(), F
     step(
         world,
         test,
-        "api.md 4.4",
+        "api.md 6.1",
         "cpb_core_open_transfer returns CPB_STATUS_OK",
         &format!("{status:?}"),
         status == cpb_status::CPB_STATUS_OK,

@@ -20,7 +20,7 @@ from typing import Any
 from unittest import mock
 
 from cpb_crypto.signatures import EcdsaP256
-from cpb_device import tree
+from cpb_device import group_copy, tree
 from cpb_device.device import (
     CLEAR,
     ENDED,
@@ -39,7 +39,7 @@ from cpb_device.device import (
     Device,
     merge,
 )
-from cpb_device.owner import CURRENT_KEY, FIRST_GROUP_STATE, FRESH_KEY, Owner
+from cpb_device.owner import CURRENT_KEY, FIRST_GROUP_STATE, FRESH_KEY, NEXT_KEY, Owner
 from cpb_device.server import Server, serve, to_json
 from cpb_device.short_code import SPAKE2PLUS_OF_SUITE
 from cpb_device.wire import CODE_NUMBER, NEXT_OWNER_KEY, Wire
@@ -530,6 +530,70 @@ class OwnerKeyMessagesTest(unittest.TestCase):
             self.assertEqual(differing, ["next_owner_key_proof"], arguments)
 
 
+class GroupCopyTest(unittest.TestCase):
+    """The checks of a group copy in the order of Section 11.5: right copies pass them on a device of
+    the group and on a new one, and each wrong one fails the check it is made to fail."""
+
+    def setUp(self) -> None:
+        self.group = JoinedGroup((FIRST_NAME,))
+        self.owner = self.group.owner
+        (self.member,) = self.group.members
+        self.new_device = Device(STATE_SUITE, b"new", b"new")
+
+    def state(self) -> bytes:
+        return self.owner.full_group_state(self.group.number + NEXT_STATE_STEP, self.group.lines(self.group.devices))
+
+    def failed(self, device: Device, copied: bytes, key: bytes | None = None) -> str | None:
+        """The check `copied` fails on `device` with `key`, or with the next owner key of the owner."""
+        return group_copy.failed_check(device, copied, key or self.owner.owner_key(NEXT_KEY))
+
+    def test_a_right_copy_passes_every_check(self) -> None:
+        for before, after in ((0, 0), (TWO_EPOCHS, 0), (0, 1), (1, 1)):
+            with self.subTest(updates_before=before, updates_after=after):
+                self.setUp()
+                updates = [self.owner.key_update(advance=True) for _ in range(before)]
+                state = self.state()
+                updates += [self.owner.key_update(advance=True) for _ in range(after)]
+                copied = self.owner.group_copy(state, updates)
+                for device in (self.member, self.new_device):
+                    self.assertIsNone(self.failed(device, copied))
+                self.assertEqual(self.member.epoch, 0)
+
+    def test_a_wrong_copy_fails_the_check_of_what_is_wrong(self) -> None:
+        state, earlier_proof = self.state(), self.owner.next_owner_key_proof()
+        first, second = (self.owner.key_update(advance=True) for _ in range(TWO_EPOCHS))
+        broken_state = {"full_group_state": {"group_state": {"owner_signature": FLIP}}}
+        other_name = {"full_group_state": {"display_names": {"group_name": {"salt": FLIP}}}}
+        for expected, copied in (
+            (group_copy.OWNER_KEY_UPDATES, self.owner.group_copy(state, [second])),
+            (group_copy.OWNER_KEY_UPDATES, self.owner.group_copy(self.state(), [first])),
+            (group_copy.OWNER_KEY_UPDATES, self.owner.group_copy(state, [second, first])),
+            (group_copy.FULL_GROUP_STATE, self.owner.group_copy(state, [first, second], changes=broken_state)),
+            (group_copy.FULL_GROUP_STATE, self.owner.group_copy(state, [first, second], changes=other_name)),
+            (group_copy.NEXT_OWNER_KEY_PROOF, self.owner.group_copy(state, [first, second], proof=earlier_proof)),
+            (group_copy.NEXT_OWNER_KEY_PROOF, self.owner.group_copy(state, [first])),
+        ):
+            for device in (self.member, self.new_device):
+                self.assertEqual(self.failed(device, copied), expected)
+        right = self.owner.group_copy(state, [first, second])
+        self.assertIsNone(self.failed(self.member, right))
+        self.assertEqual(self.failed(self.member, right, self.owner.new_key()), group_copy.NEXT_OWNER_KEY_PROOF)
+
+    def test_a_copy_of_another_group_fails_on_a_group_member_alone(self) -> None:
+        other = Owner(STATE_SUITE, b"another owner")
+        state = other.full_group_state(FIRST_STATE, [(self.group.host.public_key, b"host")])
+        copied, key = other.group_copy(state, []), other.owner_key(NEXT_KEY)
+        self.assertEqual(self.failed(self.member, copied, key), group_copy.GROUP_OF_THE_DEVICE)
+        self.assertIsNone(self.failed(self.new_device, copied, key))
+
+    def test_a_later_state_without_its_line_fails_on_a_removed_device(self) -> None:
+        number = self.group.number + NEXT_STATE_STEP
+        without = self.group.lines([self.group.host])
+        copied = self.owner.group_copy(self.owner.full_group_state(number, without), [])
+        self.assertEqual(self.failed(self.member, copied), group_copy.LINE_OF_THE_DEVICE)
+        self.assertIsNone(self.failed(self.new_device, copied))
+
+
 class EvidenceTest(unittest.TestCase):
     """Copied key evidence the captured device makes about itself passes every check of Section 7.3,
     and each variant fails exactly the check it means to fail."""
@@ -758,36 +822,6 @@ class NewGroupStateTest(unittest.TestCase):
         self.assertEqual(member.certificate["host_number"], host.host.host_number)
         self.assertEqual(member.own_name["name"], member.name)
         self.assertIsNotNone(member.host_pipe())
-
-    def test_a_group_copy_makes_the_device_it_names_the_host(self) -> None:
-        """Section 11.5: a group member takes the copy that names it as host, with the owner key updates
-        that lead to its group state and those that go on from it, and no copy that names another."""
-        for updates_before, updates_after in ((0, 0), (TWO_EPOCHS, 0), (0, 1), (1, 1)):
-            with self.subTest(updates_before=updates_before, updates_after=updates_after):
-                group = JoinedGroup((FIRST_NAME, SECOND_NAME))
-                member, new_host = group.members
-                group.network.gone.add(HOST_ADDRESS)
-                owner = group.owner
-                updates = [owner.key_update(advance=True) for _ in range(updates_before)]
-                number, host = group.number + NEXT_STATE_STEP, group.devices.index(new_host)
-                state = owner.full_group_state(number, group.lines(group.devices), host=host)
-                updates += [owner.key_update(advance=True) for _ in range(updates_after)]
-                copied = owner.group_copy(state, updates)
-                sessions = member.boot_count
-                self.assertFalse(member.take_group_copy(copied))
-                self.assertIn("group_copy_refused", kinds(member))
-                self.assertEqual((member.epoch, member.boot_count), (0, sessions))
-                self.assertTrue(new_host.take_group_copy(copied))
-                self.assertTrue(new_host.is_host)
-                self.assertEqual(new_host.epoch, updates_before + updates_after)
-                self.assertEqual(new_host.group, owner.group)
-                self.assertFalse(new_host.take_group_copy(copied))
-                group.network.run()
-                if updates_before:
-                    member.start_session()
-                    group.network.run()
-                if not updates_after:
-                    self.check_member_of(member, new_host)
 
     def test_a_member_that_missed_it_is_brought_by_its_next_session(self) -> None:
         group = JoinedGroup((FIRST_NAME, SECOND_NAME))

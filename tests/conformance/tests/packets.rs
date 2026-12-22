@@ -130,7 +130,7 @@ fn send_transfer(world: &mut World, test: &str, sender: &Member, receiver: &Memb
                 packet == TRANSFER_LENGTH,
                 PAYLOAD,
             )?;
-            step_ok(world, test, "api.md 4.4, format 9.5", call)?;
+            step_ok(world, test, "api.md 6.1, format 9.5", call)?;
         }
     }
     settle_network(world, test)?;
@@ -481,7 +481,7 @@ fn a_removed_member_gets_no_packet_and_learns_it_in_its_next_session() -> Result
         )?;
         let session = world.mark();
         let call = world.start_session(removed.device)?;
-        step_ok(&world, TEST, "api.md 3.1, 7.6", call)?;
+        step_ok(&world, TEST, "api.md 3.1, format 7.6", call)?;
         settle_network(&mut world, TEST)?;
         let gone = state_of(&mut world, removed.device)?;
         check(

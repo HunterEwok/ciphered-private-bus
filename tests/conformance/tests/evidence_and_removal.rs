@@ -167,7 +167,7 @@ fn an_announcement_of_a_copied_key_is_discarded() -> Result<(), Failure> {
         let claim = discard_claim(
             TEST,
             &["R-039"],
-            "format 7.5, 7.3; api.md A.6",
+            "format 7.5, 7.3; api.md A.5",
             "a group member that keeps a key as copied discards a later announcement of that key: \
              CPB_STATUS_DISCARDED, the log names CPB_CHECK_COPIED_KEY, nothing sent, stored or reported",
         );
@@ -221,7 +221,7 @@ fn passed_to_the_host(
         required(
             test,
             &["T-022"],
-            "format 7.3; api.md 4.1, 9.2, A.6",
+            "format 7.3; api.md 4.1, 9.2, A.5",
             "the group member takes the message it composes the copied key evidence from: cpb_core_receive returns \
              CPB_STATUS_OK, and no log record of that message reports a discard or names CPB_CHECK_COPIED_KEY",
         ),

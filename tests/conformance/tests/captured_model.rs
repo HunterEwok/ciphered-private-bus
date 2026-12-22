@@ -374,7 +374,7 @@ fn setup_and_data_packets_name_the_group_state_the_receiver_holds() -> Result<()
                         group_state_number is one below or one above that of the group state it holds: \
                         CPB_STATUS_DISCARDED, the log names CPB_CHECK_GROUP_STATE_NUMBER, nothing sent, stored or \
                         reported";
-        let claim = discard_claim(TEST, &["R-046"], "format 9.5, api.md A.6", expected);
+        let claim = discard_claim(TEST, &["R-046"], "format 9.5, api.md A.5", expected);
         let mut taken = Vec::new();
         for (type_name, opened) in [("SetupPacketContent", true), ("DataPacketContent", false)] {
             let transfer = ("transfer_number", Value::Number(i128::from(FIRST_TRANSFER)));
@@ -612,9 +612,9 @@ fn packets_of_an_uncaptured_sender_changed_in_flight_are_discarded() -> Result<(
         let mark = world.mark();
         let (call, transfer) =
             world.open_transfer(sender.device, &receiver.reference, TRANSFER_LENGTH, TRANSFER_PROTOCOL)?;
-        step_ok(&world, TEST, "api.md 4.4, format 9.5", call)?;
+        step_ok(&world, TEST, "api.md 6.1, format 9.5", call)?;
         let call = world.send_data(sender.device, &receiver.reference, transfer, FIRST_DATA_PACKET, true, PAYLOAD)?;
-        step_ok(&world, TEST, "api.md 4.4, format 9.5", call)?;
+        step_ok(&world, TEST, "api.md 6.1, format 9.5", call)?;
         let packets: Vec<(Vec<u8>, Vec<u8>)> = world
             .sent_since(Participant::Device(sender.device), mark)
             .iter()
@@ -763,7 +763,7 @@ fn devices_discard_packets_of_a_suspended_captured_member() -> Result<(), Failur
         let expected = "the host that suspended a group member, and a group member whose certificate suspends it, \
                         discard its setup packet and a data packet of the transfer it opened before: \
                         CPB_STATUS_DISCARDED, the log names CPB_CHECK_SUSPENSION, nothing sent, stored or reported";
-        let claim = discard_claim(TEST, &["F-026"], "format 6.7, 9.5; api.md A.6", expected);
+        let claim = discard_claim(TEST, &["F-026"], "format 6.7, 9.5; api.md A.5", expected);
         for receiver in receivers {
             for (type_name, transfer) in
                 [("SetupPacketContent", SECOND_TRANSFER), ("DataPacketContent", FIRST_TRANSFER)]
@@ -856,7 +856,7 @@ fn an_ended_pipe_opens_nothing_and_is_made_again() -> Result<(), Failure> {
         let expected = "a group member whose group state no longer lets it and another session send to each other \
                         discards a packet under the keys of their ended pipe, which it no longer has: \
                         CPB_STATUS_DISCARDED, the log names CPB_CHECK_PACKET_KEY, nothing sent, stored or reported";
-        let claim = discard_claim(TEST, &["F-016"], "format 7.2, 9.3, 9.4; api.md A.6", expected);
+        let claim = discard_claim(TEST, &["F-016"], "format 7.2, 9.3, 9.4; api.md A.5", expected);
         let check = cpb_check::CPB_CHECK_PACKET_KEY;
         if !discards_naming(&mut world, claim, first.device, &sender.address, held, check)? {
             failed.push(format!("{suite:?}: a packet under the keys of an ended pipe was taken"));

@@ -138,7 +138,7 @@ fn a_member_takes_two_transfers_at_once_in_any_order_of_their_packets() -> Resul
         required(
             TEST,
             &[],
-            "models/bus/bus_impossible.pyv.part, run 19; api.md 4.4",
+            "models/bus/bus_impossible.pyv.part, run 19; api.md 6.1",
             "the sender refuses a data packet after the one marked last, and one numbered above the declared length: \
              CPB_STATUS_TRANSFER_LIMIT, and sends neither: the receiver accepts no data packet",
         ),
@@ -220,7 +220,7 @@ fn a_permission_one_way_lets_only_one_side_send() -> Result<(), Failure> {
             required(
                 TEST,
                 &[],
-                "format 6.3, 7.2; api.md 4.4",
+                "format 6.3, 7.2; api.md 6.1",
                 "a group member that the group state does not allow to send to a device opens no transfer to it, \
                  though that device may send to the group member: CPB_STATUS_NOT_PERMITTED, nothing sent",
             ),
@@ -244,7 +244,7 @@ fn a_suspended_member_sends_nothing_and_still_takes_the_host_transfer() -> Resul
     let (opened, transfer) = open_run_transfer(&mut world, &member, &group.host, RUN_TRANSFER_LENGTH)?;
     settle_network(&mut world, TEST)?;
     let call = world.suspend_member(group.host.device, &member.reference)?;
-    step_ok(&world, TEST, "api.md 4.5, format 6.7", call)?;
+    step_ok(&world, TEST, "api.md 7.1, format 6.7", call)?;
     settle_network(&mut world, TEST)?;
     let mark = world.mark();
     let held_back = send_run_packet(&mut world, &member, &group.host, transfer, FIRST_DATA_PACKET, false)?;

@@ -5,7 +5,7 @@
 """Writes the message vectors in vectors/format/, one file for each cipher suite.
 
 Each vector is bytes and what a receiver does with them: takes them, with the value it reads, or
-discards them, with the check of api.md Appendix A.6 the text names and the section of format.md
+discards them, with the check of api.md Appendix A.5 the text names and the section of format.md
 that says so. The expected outcome of every vector is written here by hand from the text; the
 reader in tools/cpb_format must agree with each one, or nothing is written. Every accepted signed
 structure is signed by tools/cpb_crypto, so the generator runs with the libraries of

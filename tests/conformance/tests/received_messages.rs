@@ -110,11 +110,11 @@ fn names_a_suite_not_implemented(vector: &Vector) -> bool {
 /// reading a message, those of a message inside it too, and `CPB_CHECK_CIPHER_SUITE` for a cipher
 /// suite the library does not implement, before any check of their state. A suite it implements that
 /// the group does not use fails a check of their state, whose order among the others is open, so its
-/// name is recorded and not held to (format 3.5, 4.11; api.md A.6 "or the group does not use"). Where the vector leaves the name open (`null`), none is asserted. A
+/// name is recorded and not held to (format 3.5, 4.11; api.md A.5 "or the group does not use"). Where the vector leaves the name open (`null`), none is asserted. A
 /// new device names the checks of the header of the message itself; whatever it would
 /// read from the body it may discard by its state instead, since in general it cannot read the body
 /// without the field lengths of a group's cipher suite, so those names are not asserted (format 3.5,
-/// 3.6; api.md A.6).
+/// 3.6; api.md A.5).
 fn name_strength(receiver: Receiver, vector: &Vector, name: &str) -> Option<Strength> {
     if receiver == Receiver::NewDevice && !checks_its_own_header(vector, name) {
         return None;

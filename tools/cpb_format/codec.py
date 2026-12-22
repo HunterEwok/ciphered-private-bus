@@ -8,7 +8,7 @@ the name of its value, a byte string bytes, a list a list and a structure a dict
 its header as the field `header`, a dict of the four header fields; `write` computes `length`
 unless the header gives it.
 
-`read` raises FormatError with the check of the interface (docs/spec/api.md, Appendix A.6) that a
+`read` raises FormatError with the check of the interface (docs/spec/api.md, Appendix A.5) that a
 receiver applies, and the section of the format that states it. It checks what the bytes and the
 schema show and the values each field allows (Sections 2.2, 3.3, 3.5 and the comments of each
 structure); it checks no signature, hash or proof.

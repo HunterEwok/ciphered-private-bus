@@ -4,7 +4,7 @@ from __future__ import annotations
 
 
 class FormatError(ValueError):
-    """A message a receiver discards: the section of the format, and the check of api.md A.6 where
+    """A message a receiver discards: the section of the format, and the check of api.md A.5 where
     the text makes it one of them (a malformed message, a wrong length); None where the text only
     says that the device discards it."""
 

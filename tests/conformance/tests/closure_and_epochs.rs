@@ -425,7 +425,7 @@ fn a_closing_host_takes_no_packet() -> Result<(), Failure> {
             required(
                 TEST,
                 &[],
-                "api.md 7.1, A.6; format 6.6",
+                "api.md 7.1, A.5; format 6.6",
                 "a host that took the group closure (CPB_ROLE_HOST_AFTER_CLOSURE) discards the setup packet of a \
                  group member that missed the closure naming CPB_CHECK_GROUP_CLOSED, and opens no transfer",
             ),

@@ -486,7 +486,7 @@ pub fn discards(
 }
 
 /// As `discards`, and the device's log names `check` among the checks the message failed (api.md
-/// A.6).
+/// A.5).
 ///
 /// # Errors
 ///

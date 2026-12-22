@@ -300,7 +300,7 @@ impl FuzzedDevice {
         }
         if !names_a_check(&delivery.checks) {
             judged.breaks(
-                "api.md 4.1, 9.2, A.6",
+                "api.md 4.1, 9.2, A.5",
                 "the log record of a discarded message names the check that failed",
                 format!("discarded, checks {:?}", delivery.checks),
             );
@@ -463,7 +463,7 @@ impl FuzzedStart {
         let has_defect = calls.iter().any(|call| call.status == cpb_status::CPB_STATUS_INTERNAL);
         if loads.is_empty() || !is_named || has_defect {
             judged.breaks(
-                "api.md 3.1, 5.2, A.5",
+                "api.md 3.1, 5.2, A.4",
                 "cpb_core_load_record takes a record or refuses it with CPB_STATUS_INVALID_RECORD, \
                  CPB_STATUS_RECORD_TOO_NEW or CPB_STATUS_UNSUPPORTED_CIPHER_SUITE, and no call returns \
                  CPB_STATUS_INTERNAL",
@@ -472,7 +472,7 @@ impl FuzzedStart {
         }
         if is_empty && !loads.contains(&cpb_status::CPB_STATUS_INVALID_RECORD) {
             judged.breaks(
-                "api.md 5.2, A.5",
+                "api.md 5.2, A.4",
                 "a record begins with its kind and the version of its form, so an empty one is malformed: \
                  CPB_STATUS_INVALID_RECORD",
                 format!("load_record {loads:?}"),
@@ -489,7 +489,7 @@ impl FuzzedStart {
 #[ignore = "needs an implementation of include/cpb.h"]
 fn fuzz_records_given_back_at_a_start() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/fuzz_inputs.rs::fuzz_records_given_back_at_a_start";
-    const SECTION: &str = "api.md 3.1, 5.2, A.5";
+    const SECTION: &str = "api.md 3.1, 5.2, A.4";
     let (suite, _) = run_suite(TEST)?;
     let watchdog = Watchdog::start();
     let mut failed = Vec::new();
@@ -648,7 +648,7 @@ fn judge_code(call: Call, is_unchanged: bool, fault: Option<&str>, did: &str) ->
         judged.breaks("api.md 7.2; format 3.5, 8.1", "a malformed code is refused", format!("{did}, but {fault}"));
     }
     if !call.is_ok() && !is_refusal {
-        judged.breaks("api.md 2.7, 7.2, A.5", REFUSES_A_CODE, did.to_owned());
+        judged.breaks("api.md 2.7, 7.2, A.4", REFUSES_A_CODE, did.to_owned());
     }
     judged
 }

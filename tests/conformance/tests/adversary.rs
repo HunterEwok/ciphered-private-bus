@@ -249,7 +249,7 @@ fn an_announcement_assembled_from_two_is_discarded() -> Result<(), Failure> {
             required(
                 TEST,
                 &["R-037"],
-                "format 7.5; api.md A.6",
+                "format 7.5; api.md A.5",
                 "the log names what the message failed: the line is not that of the device of the announcement \
                  (CPB_CHECK_LINE_NOT_HELD), so its key does not verify the signature either (CPB_CHECK_SIGNATURE)",
             ),

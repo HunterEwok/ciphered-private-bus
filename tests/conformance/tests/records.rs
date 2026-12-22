@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (C) 2026 HunterEwok
 
-//! What a core does with the records the application keeps for it (api.md 5.2, 8.3, 9.2, A.5): a
+//! What a core does with the records the application keeps for it (api.md 5.2, 8.3, 9.2, A.4): a
 //! write that failed is confirmed and logged as a warning; a record refused at the start leaves the
 //! core able only to log, report its last error, give its state and be wiped; a part given out of
 //! order changes nothing; a call that cannot change the core logs nothing; what the group owner
@@ -356,7 +356,7 @@ fn a_refused_record_leaves_the_core_able_only_to_report_and_be_wiped() -> Result
         let claim = Claim {
             test: TEST,
             requirements: &[],
-            section: "api.md 5.2, 9.2, A.5",
+            section: "api.md 5.2, 9.2, A.4",
             expected: "a refused record goes no further: cpb_core_load_record returns its refusal, which \
                        cpb_core_last_error then gives and cpb_core_poll_log among its log records; then \
                        cpb_core_start_session and cpb_core_load_record return CPB_STATUS_WRONG_STATE, while \
@@ -473,7 +473,7 @@ fn records_that_disagree(
 }
 
 /// A record that does not agree with the records given before it, or with what the core stored, is
-/// refused, and the core goes no further (api.md 5.2, A.5): a record given twice or under another
+/// refused, and the core goes no further (api.md 5.2, A.4): a record given twice or under another
 /// index, and the group state of another group, give `CPB_STATUS_INVALID_RECORD`; a device key of a
 /// cipher suite the configuration does not name gives `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE`.
 #[test]
@@ -511,7 +511,7 @@ fn a_record_that_disagrees_with_the_others_is_refused() -> Result<(), Failure> {
         let claim = Claim {
             test: TEST,
             requirements: &[],
-            section: "api.md 5.2, A.5",
+            section: "api.md 5.2, A.4",
             expected: &expected,
             strength: Strength::Required,
         };
@@ -562,7 +562,7 @@ fn a_part_given_out_of_order_changes_nothing() -> Result<(), Failure> {
     let claim = Claim {
         test: TEST,
         requirements: &[],
-        section: "api.md 5.2, A.5",
+        section: "api.md 5.2, A.4",
         expected: "cpb_core_load_record of a part out of order, or of a part of another record in the middle of the \
                    first, returns CPB_STATUS_INVALID_ARGUMENT and changes nothing: the parts in order load, \
                    cpb_core_start_session returns CPB_STATUS_OK and the boot count is larger than before",
@@ -741,7 +741,7 @@ fn a_group_copy_not_saved_is_given_again() -> Result<(), Failure> {
 }
 
 /// The group copy is made to leave the device: `cpb_core_load_record` does not take it back and returns
-/// `CPB_STATUS_INVALID_ARGUMENT` (api.md 5.2, A.4).
+/// `CPB_STATUS_INVALID_ARGUMENT` (api.md 5.2, A.3).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_group_copy_is_no_record_to_give_back() -> Result<(), Failure> {
@@ -761,7 +761,7 @@ fn a_group_copy_is_no_record_to_give_back() -> Result<(), Failure> {
     let claim = Claim {
         test: TEST,
         requirements: &[],
-        section: "api.md 5.2, A.4",
+        section: "api.md 5.2, A.3",
         expected: "cpb_core_load_record of the group copy returns CPB_STATUS_INVALID_ARGUMENT",
         strength: Strength::Required,
     };

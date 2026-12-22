@@ -14,7 +14,7 @@ from typing import Any
 from cpb_format.errors import FormatError
 from cpb_format.schema import Schema
 
-# The checks of the interface (docs/spec/api.md, Appendix A.6) that a reader of bytes applies.
+# The checks of the interface (docs/spec/api.md, Appendix A.5) that a reader of bytes applies.
 CHECK_MAJOR_VERSION = "CPB_CHECK_MAJOR_VERSION"
 CHECK_UNKNOWN_KIND = "CPB_CHECK_UNKNOWN_KIND"
 CHECK_CIPHER_SUITE = "CPB_CHECK_CIPHER_SUITE"

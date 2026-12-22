@@ -18,7 +18,7 @@ import sys
 from collections.abc import Callable
 from typing import Any, TextIO
 
-from cpb_device import invalid
+from cpb_device import group_copy, invalid
 from cpb_device.device import PAIR, Device, HostState, merge
 from cpb_device.owner import NEXT_KEY, Owner
 from cpb_device.wire import DISPLAY_NAME, GROUP_NAME, NEXT_OWNER_KEY, Wire
@@ -178,7 +178,9 @@ class Server:
             "take_from_owner": lambda device, request: device.take_from_owner(
                 [bytes.fromhex(message) for message in request["messages"]]
             ),
-            "take_group_copy": lambda device, request: {"taken": device.take_group_copy(raw(request, "bytes"))},
+            "group_copy_check": lambda device, request: {
+                "failed": group_copy.failed_check(device, raw(request, "bytes"), raw(request, "next_owner_key"))
+            },
             "take_admission_requests": lambda device, _request: {
                 "requests": [
                     dict(request, device=device.wire.key_reference(request["new_device_key"]))

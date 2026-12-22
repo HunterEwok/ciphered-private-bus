@@ -278,7 +278,7 @@ fn a_message_too_long_to_hold_is_discarded_at_its_last_part() -> Result<(), Fail
     let claim = Claim {
         test: TEST,
         requirements: &[],
-        section: "format 3.3; api.md 2.6, 4.1, A.6",
+        section: "format 3.3; api.md 2.6, 4.1, A.5",
         expected: "a session announcement with a tail of a later minor version, one byte longer than the memory of \
                    the core, given in parts: every part but the last returns CPB_STATUS_OK, the last \
                    CPB_STATUS_DISCARDED with a log record that names CPB_CHECK_CAPACITY; the group member sends nothing \

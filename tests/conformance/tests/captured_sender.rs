@@ -773,7 +773,7 @@ fn member_discards_announcements_addressed_elsewhere_before_answering() -> Resul
                  sent, stored or reported",
                 check.map_or_else(String::new, |check| format!("the log names {check:?}, "))
             );
-            let claim = discard_claim(TEST, &[], "format 7.2, 7.3, 7.5; api.md A.6", &expected);
+            let claim = discard_claim(TEST, &[], "format 7.2, 7.3, 7.5; api.md A.5", &expected);
             let bytes = bytes_of(&announcement, "bytes")?;
             let discarded = match check {
                 Some(check) => discards_naming(&mut world, claim, member.device, &sender.address, bytes, check)?,
@@ -820,7 +820,7 @@ fn host_discards_announcements_of_strangers_addressed_elsewhere_before_answering
                  name: CPB_STATUS_DISCARDED, the log names CPB_CHECK_ADDRESSEE, no KeyNotInGroup, nothing sent, \
                  stored or reported"
             );
-            let claim = discard_claim(TEST, &[], "format 7.2, 7.6; api.md A.6", &expected);
+            let claim = discard_claim(TEST, &[], "format 7.2, 7.6; api.md A.5", &expected);
             let bytes = bytes_of(&announcement, "bytes")?;
             let check = cpb_check::CPB_CHECK_ADDRESSEE;
             if !discards_naming(&mut world, claim, group.host.device, &stranger.address, bytes, check)? {

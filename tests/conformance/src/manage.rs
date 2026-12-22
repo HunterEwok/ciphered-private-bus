@@ -294,8 +294,17 @@ pub fn last_group_copy(world: &World, group: &Group) -> Result<Vec<u8>, Failure>
     if let (Some(host), Some(store)) = (&group.captured_host, &group.store) {
         return store.captured.group_copy_of(&store.keys, host);
     }
-    let host = world.devices.get(group.host.device).ok_or("the group has no host")?;
-    let copy = host.store.group_copy(GROUP_COPY_INDEX).ok_or("the application of the host holds no group copy")?;
+    saved_group_copy(world, group.host.device)
+}
+
+/// The group copy the application of the core at `device` saved last (format 11.5).
+///
+/// # Errors
+///
+/// The core gave none.
+pub fn saved_group_copy(world: &World, device: usize) -> Result<Vec<u8>, Failure> {
+    let host = world.devices.get(device).ok_or("no such device")?;
+    let copy = host.store.group_copy(GROUP_COPY_INDEX).ok_or("the application of the device holds no group copy")?;
     Ok(copy.bytes.clone())
 }
 

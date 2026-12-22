@@ -144,9 +144,9 @@ fn transfer_taken(world: &mut World, test: &str, sender: &Member, receiver: &Mem
     let mark = world.mark();
     let (call, transfer) =
         world.open_transfer(sender.device, &receiver.reference, TRANSFER_LENGTH, TRANSFER_PROTOCOL)?;
-    step_ok(world, test, "api.md 4.4", call)?;
+    step_ok(world, test, "api.md 6.1", call)?;
     let call = world.send_data(sender.device, &receiver.reference, transfer, TRANSFER_LENGTH, true, PAYLOAD)?;
-    step_ok(world, test, "api.md 4.4", call)?;
+    step_ok(world, test, "api.md 6.1", call)?;
     settle_network(world, test)?;
     Ok(reported_kind(world, receiver.device, mark, cpb_event_kind::CPB_EVENT_PACKET_ACCEPTED))
 }
@@ -229,7 +229,7 @@ fn short_failed_packets_below_the_limit_leave_the_key() -> Result<(), Failure> {
         let claim = required(
             TEST,
             &["F-028", "F-029"],
-            "format 9.3, 9.10; api.md A.6",
+            "format 9.3, 9.10; api.md A.5",
             "the host discards each of 512 short packets that fail to open under the key of a group member's pipe, \
              one with the sequence number 2^42 and one under a key pointer it holds no key for: CPB_STATUS_DISCARDED, the log names \
              CPB_CHECK_PACKET_KEY; it discards three whose sealed part is a tag or less naming CPB_CHECK_MALFORMED; \
@@ -451,7 +451,7 @@ fn quietly_discarded(
 }
 
 /// Whether `host` reported since `mark` that it dropped the key of a pipe with `sender`, and whether
-/// a log record since then names the limit of failed packets (format 9.10; api.md A.2, A.6).
+/// a log record since then names the limit of failed packets (format 9.10; api.md A.2, A.5).
 fn key_dropped_at_the_limit(world: &World, host: usize, mark: usize, sender: &[u8]) -> (bool, bool) {
     let dropped = world.events_since(Participant::Device(host), mark).iter().any(|event| {
         event.kind == cpb_event_kind::CPB_EVENT_KEY_DROPPED

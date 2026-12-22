@@ -1168,16 +1168,15 @@ class Device:
         ]
         return {"neighbors": neighbors}
 
-    def full_group_state_holds(self, value: dict[str, Any]) -> bool:
-        """Whether a FullGroupState is what the group owner signed in the epoch this device holds: the
-        signature, the two roots over the lines and the hash of each name (Sections 6.1 to 6.4 and
-        6.8)."""
+    def full_group_state_holds(self, value: dict[str, Any], group: dict[str, Any] | None) -> bool:
+        """Whether a FullGroupState is what the group owner signed in `group`: the signature, the two
+        roots over the lines and the hash of each name (Sections 6.1 to 6.4 and 6.8)."""
         state, lines, names = value["group_state"], value["lines"], value["display_names"]
         encoded = [self.wire.write("GroupStateLine", line) for line in lines]
         keys = sorted({self.wire.key_reference(line["member_key"]) for line in lines})
         return (
-            self.group is not None
-            and self.approved(state, self.group)
+            group is not None
+            and self.approved(state, group)
             and len(keys) == len(lines) == len(names["member_names"]) == state["line_count"]
             and tree.root(self.wire.digest, encoded) == state["root"]
             and tree.root(self.wire.digest, keys) == state["key_root"]
@@ -1206,7 +1205,7 @@ class Device:
         """Takes a later full group state the group owner gives it (Sections 6.4 and 11.3), as the host it
         names, as a former host or as a removed one; gives whether it did."""
         state, lines = value["group_state"], value["lines"]
-        if not self.full_group_state_holds(value):
+        if not self.full_group_state_holds(value, self.group):
             self.tell("owner_message_refused", type="FullGroupState")
             return False
         if self.group_state is not None and order_of(state) <= order_of(self.group_state):
@@ -1559,31 +1558,6 @@ class Device:
             else:
                 raise ValueError(f"the group owner approves no {type_name}")
         self.show_new_state(opened_in, taken_state=taken_state)
-
-    def take_group_copy(self, data: bytes) -> bool:
-        """Takes the group copy whose group state names this device as host, from the Group it holds
-        (Section 11.5); gives whether it did."""
-        opened_in = self.require_group()
-        copied = self.wire.read("GroupCopy", data)
-        full, updates = copied["full_group_state"], copied["owner_key_updates"]
-        state = full["group_state"]
-        reached = state["group"]["epoch"]
-        leading = [update for update in updates if self.epoch <= update["group"]["epoch"] < reached]
-        lines = full["lines"]
-        if (
-            self.group_reached(leading) != state["group"]
-            or lines[state["host"]]["member_key"] != self.public_key
-            or (self.state_order is not None and order_of(state) <= self.state_order)
-        ):
-            self.tell("group_copy_refused")
-            return False
-        taken = all(self.take_owner_key_update(update) for update in leading) and self.take_full_group_state(full)
-        for update in updates:
-            if taken and update["group"]["epoch"] >= reached:
-                self.take_owner_key_update(update)
-        self.tell("group_copy_taken" if taken else "group_copy_refused")
-        self.show_new_state(opened_in, taken_state=taken)
-        return taken
 
     def show_new_state(self, before: dict[str, Any] | None, *, taken_state: bool) -> None:
         """In another epoch than that of `before` it begins a session; in the same one it announces

@@ -604,7 +604,7 @@ tests = ["tests/conformance/tests/schedule_transfers.rs::a_member_takes_two_tran
 file = "bus_traces.pyv.part"
 number = 26
 says = "a receiver that restarted holds no session of a sender: it takes the announcement of a session the sender has ended, older than the one it held before, and accepts a setup packet made in it"
-outside = "the run needs a setup packet made for a session of the receiver that the sender never took: the model lets a sender that holds no session of a receiver name any session number in it, while the core opens a transfer only to a session it holds (api.md 4.4, CPB_STATUS_NO_PEER_SESSION; format 9.5), so no core makes that packet; a receiver that restarted and takes the sender's transfer to its new session is checked by tests/conformance/tests/schedule_transfers.rs::a_sender_sends_only_to_the_newest_session_of_its_receiver"
+outside = "the run needs a setup packet made for a session of the receiver that the sender never took: the model lets a sender that holds no session of a receiver name any session number in it, while the core opens a transfer only to a session it holds (api.md 6.1, CPB_STATUS_NO_PEER_SESSION; format 9.5), so no core makes that packet; a receiver that restarted and takes the sender's transfer to its new session is checked by tests/conformance/tests/schedule_transfers.rs::a_sender_sends_only_to_the_newest_session_of_its_receiver"
 
 [[run]]
 file = "bus_traces.pyv.part"
@@ -1030,7 +1030,7 @@ file = "bus_impossible.pyv.part"
 number = 5
 says = "the host suspends a device that is not a member"
 tests = ["tests/conformance/tests/schedule_hosts.rs::a_host_that_holds_evidence_sends_nothing_to_the_copied_member"]
-refused_by = "the host suspends only a device its group state names: cpb_core_suspend_member refuses any other (format 6.7; api.md 4.5)"
+refused_by = "the host suspends only a device its group state names: cpb_core_suspend_member refuses any other (format 6.7; api.md 7.1)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
@@ -1128,7 +1128,7 @@ file = "bus_impossible.pyv.part"
 number = 19
 says = "an uncaptured sender sends a packet numbered above the last packet of its transfer"
 tests = ["tests/conformance/tests/schedule_transfers.rs::a_member_takes_two_transfers_at_once_in_any_order_of_their_packets"]
-refused_by = "the sender refuses a data packet numbered above the declared length or after the one marked last: CPB_STATUS_TRANSFER_LIMIT (api.md 4.4, format 9.5)"
+refused_by = "the sender refuses a data packet numbered above the declared length or after the one marked last: CPB_STATUS_TRANSFER_LIMIT (api.md 6.1, format 9.5)"
 
 [[run]]
 file = "bus_impossible.pyv.part"

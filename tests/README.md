@@ -114,7 +114,7 @@ are points with code apart from `tools/cpb_crypto/`, which first passes the publ
 Each file of `vectors/format/` holds the vectors of one cipher suite. A vector is bytes, how a
 receiver comes to read them (from the transport, as the plaintext of a packet, or as a structure
 the implementation builds itself), and what the receiver does: it takes them, with the value it
-reads, or discards them, with the check of the [interface](../docs/spec/api.md), Appendix A.6, that
+reads, or discards them, with the check of the [interface](../docs/spec/api.md), Appendix A.5, that
 the format names, or `null` where the format says that the bytes are discarded without naming a
 check. Every vector names the section of the format that says so and the rows of
 `tests/requirements.toml` it shows. Where bytes break more than one rule, the vector names the check

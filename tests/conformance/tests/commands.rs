@@ -369,7 +369,7 @@ fn commands_about_what_is_not_there_change_nothing() -> Result<(), Failure> {
                     command.function(),
                     refusal.describe()
                 );
-                let claim = required(TEST, &[], "api.md 3.3, 4.3, A.1, A.5", &expected);
+                let claim = required(TEST, &[], "api.md 3.3, 4.3, A.1, A.4", &expected);
                 if !refuses(&mut world, claim, subject.device, command, &given, refusal)? {
                     failed.push(format!("{} {}: not refused as the text says", state.name(), command.function()));
                 }

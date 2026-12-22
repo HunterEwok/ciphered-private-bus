@@ -434,7 +434,7 @@ pub fn invoke(world: &mut World, device: usize, command: Command, arguments: &Ar
     Ok(call)
 }
 
-/// The statuses that are no answer to a command (api.md 2.7, A.5): two speak of a poll function and
+/// The statuses that are no answer to a command (api.md 2.7, A.4): two speak of a poll function and
 /// of a message, one of a defect of the library, and one of a build without the function, which the
 /// builds these tests run on have.
 const NO_ANSWER_TO_A_COMMAND: [cpb_status; 4] = [

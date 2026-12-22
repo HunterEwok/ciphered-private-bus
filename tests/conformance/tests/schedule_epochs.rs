@@ -232,10 +232,10 @@ fn nothing_before_a_group_state_of_its_epoch(
     let before = state_of(world, member.device)?;
     let mark = world.mark();
     let call = world.suspend_member(host, &member.reference)?;
-    step_ok(world, test, "api.md 4.5, format 6.7", call)?;
+    step_ok(world, test, "api.md 7.1, format 6.7", call)?;
     settle_network(world, test)?;
     let call = world.cancel_suspension(host, &member.reference)?;
-    step_ok(world, test, "api.md 4.5, format 6.7", call)?;
+    step_ok(world, test, "api.md 7.1, format 6.7", call)?;
     settle_network(world, test)?;
     let after = state_of(world, member.device)?;
     let packets = packets_sent(world, host, mark);

@@ -108,7 +108,7 @@ fn new_device_bootstraps_only_with_the_host_the_code_names() -> Result<(), Failu
                 "a new device discards {what}: CPB_STATUS_DISCARDED, the log names {check:?}, nothing sent, stored or \
                  reported"
             );
-            let claim = discard_claim(TEST, &[], "format 8.3, 8.4; api.md A.6", &expected);
+            let claim = discard_claim(TEST, &[], "format 8.3, 8.4; api.md A.5", &expected);
             if !discards_naming(&mut world, claim, device, &host.address, answer.bytes, check)? {
                 failed.push(format!("{suite:?}: {what} was not discarded"));
             }
@@ -275,7 +275,7 @@ fn host_bootstraps_only_a_device_that_signs_with_the_code_secret() -> Result<(),
         let expected = "a host discards a bootstrap device announcement that does not verify with the device key of \
                         the new device: CPB_STATUS_DISCARDED, the log names CPB_CHECK_SIGNATURE, no bootstrap packet \
                         or anything else sent, stored or reported";
-        let claim = discard_claim(TEST, &[], "format 8.4, 9.9; api.md A.6", expected);
+        let claim = discard_claim(TEST, &[], "format 8.4, 9.9; api.md A.5", expected);
         let check = cpb_check::CPB_CHECK_SIGNATURE;
         if !discards_naming(&mut world, claim, host, &second.address, announcement.bytes, check)? {
             failed.push(format!("{suite:?}: a bootstrap device announcement that does not verify was not discarded"));
@@ -324,7 +324,7 @@ fn host_answers_the_code_of_a_device_only_to_that_device() -> Result<(), Failure
                 "a host that took the code of a new device discards a new device announcement {what}: \
                  CPB_STATUS_DISCARDED, the log names CPB_CHECK_BOOTSTRAPPING_CODE, nothing sent, stored or reported"
             );
-            let claim = discard_claim(TEST, &["F-019"], "format 8.1, 8.2, 10.3; api.md A.6", &expected);
+            let claim = discard_claim(TEST, &["F-019"], "format 8.1, 8.2, 10.3; api.md A.5", &expected);
             let check = cpb_check::CPB_CHECK_BOOTSTRAPPING_CODE;
             if !discards_naming(&mut world, claim, host, &sender.address, announcement, check)? {
                 failed.push(format!("{suite:?}: a new device announcement {what} was not discarded"));

@@ -254,6 +254,23 @@ impl Captured {
         Ok(ReadMessage { type_name, value })
     }
 
+    /// The first check of format 11.5 that a group copy, given with the public `next_owner_key`, fails on
+    /// the captured device `reader`, if it fails one. The device takes nothing of the copy.
+    ///
+    /// # Errors
+    ///
+    /// The process failed or refused the copy as malformed.
+    pub fn failed_check_of_copy(
+        &self,
+        world: &mut World,
+        reader: &CapturedDevice,
+        (copy, next_owner_key): (&[u8], &[u8]),
+    ) -> Result<Option<String>, Failure> {
+        let fields = [("bytes", json::hex(copy)), ("next_owner_key", json::hex(next_owner_key))];
+        let result = self.command(world, reader, "group_copy_check", fields)?;
+        Ok(result.get("failed").and_then(Value::as_text).map(str::to_owned))
+    }
+
     /// Makes a group owner's key store of `tools/cpb_device/owner.py` named `name`, which holds
     /// owner keys of `suite`.
     ///

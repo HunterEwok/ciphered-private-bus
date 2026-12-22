@@ -410,7 +410,7 @@ fn waits_and_asks_for_nothing(test: &str, behind: &mut Behind, failed: &mut Vec<
     let expected = "a group member that waits for owner key updates discards its host's certificate packet of a later \
                     epoch and sends no state request packet: CPB_STATUS_DISCARDED, the log names \
                     CPB_CHECK_GROUP_STATE_NUMBER, nothing sent, stored or reported";
-    let claim = discard_claim(test, &[], "format 9.6, 9.8, 9.11; api.md A.6", expected);
+    let claim = discard_claim(test, &[], "format 9.6, 9.8, 9.11; api.md A.5", expected);
     let check = cpb_check::CPB_CHECK_GROUP_STATE_NUMBER;
     let certificate = bytes_of(&result, "packet")?;
     if !discards_naming(&mut behind.world, claim, device, &behind.host.address, certificate, check)? {

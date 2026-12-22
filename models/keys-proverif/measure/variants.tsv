@@ -1,6 +1,6 @@
 name	expected answer	earlier answer
-captured-1-unchanged	false	false in 1134 s, peak 2377 MiB
-transfer-1-unchanged	false	no answer after 24 min
+captured-1-unchanged	false	cannot be proved in 1195 s, peak 2375 MiB
+transfer-1-unchanged	false	no answer after 25 min
 captured-2-root-not-compared	false	none
 captured-3-line-not-looked-for	false	none
 captured-4-branches-left-out	false	none
@@ -9,11 +9,17 @@ captured-6-line-not-looked-for-branches-left-out	false	none
 captured-7-statement-without-predicate	any	none
 captured-8-no-trace-search	cannot be proved	none
 captured-9-trace-search-without-backtracking	false	none
+captured-10-owner-key-signs-only-its-kinds	false	none
+captured-11-derivation-not-unified	false	none
 transfer-2-branches-left-out	false	none
 transfer-3-statement-without-predicates	any	none
 transfer-4-no-trace-search	cannot be proved	none
+transfer-6-owner-key-signs-only-its-kinds	false	none
+transfer-7-derivation-not-unified	false	none
 transfer-5-trace-search-without-backtracking	false	none
 short-code-sespake-1-unchanged	false	cannot be proved in 1 s
 short-code-sespake-2-attacker-types-one-code	false	cannot be proved in 1 s
+short-code-sespake-3-derivation-not-unified	false	cannot be proved in 1 s
 short-code-spake2plus-1-unchanged	false	cannot be proved in 7 s
 short-code-spake2plus-2-attacker-types-one-code	false	cannot be proved in 7 s
+short-code-spake2plus-3-derivation-not-unified	false	cannot be proved in 7 s

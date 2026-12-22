@@ -1,0 +1,304 @@
+(* SPDX-License-Identifier: MPL-2.0 *)
+(* SPDX-FileCopyrightText: 2026 HunterEwok *)
+
+(* Measuring variant short-code-sespake-3-derivation-not-unified. The same breakage, unchanged.
+   Only the search for a trace changes; the model and the statement are those of the breakage, and
+   a trace that ProVerif prints is a trace of the full model. *)
+
+set unifyDerivation = false.
+
+(* Bootstrapping with a short bootstrapping code in suite 0x0005, checked with SESPAKE (format,
+   Sections 8.5, 8.6, 9.9, 10.2 and 15; [RFC8133], Section 4).
+
+   The group is modelled as abstract Diffie-Hellman (exp, with the one equation that the order of
+   the two exponents does not matter), and "- Q_PW", "+ Q_PW" as two masks that only the same Q_PW
+   takes off, as in the symbolic models of PAKE protocols in ProVerif. The code is one weak secret
+   for every new device and host of the model ([GOALS] 2: a short number that a person types).
+
+   Each host session runs any number of exchanges: with the true code, and with codes the attacker
+   gives it as if a person typed them. The attacker may capture the state of a host session: its
+   session private key and the secrets of its exchanges under codes the attacker gave, alpha of
+   [RFC8133] included. A finished exchange under the true code leaves nothing behind (format,
+   Section 8.6). New devices are not captured here: Q_PW and salt allow an offline search of the
+   code (format, Section 15).
+
+   A name of the new device depends on the copy of the process, which ProVerif always adds, and on
+   what stands in its brackets; by default it would hold every message received before, and the
+   terms grow large. Its exponent keeps the share of the host that it answers. The names of a host
+   exchange keep their default arguments, the code typed and the announcement answered: an attack
+   on the exchange takes its exponent and encapsulated secret from the capture of that very
+   exchange, and without those arguments ProVerif cannot tell that exchange from the others of the
+   session when it builds the trace. *)
+
+type scalar.
+type element.
+const base_point: element.
+fun exp(element, scalar): element.
+equation forall first: scalar, second: scalar;
+  exp(exp(base_point, first), second) = exp(exp(base_point, second), first).
+
+(* "u_1 = alpha*P - Q_PW" and "u_2 = beta*P + Q_PW" ([RFC8133], Section 4.3). *)
+fun mask_minus(element, element): element.
+fun unmask_minus(element, element): element.
+equation forall mask_key: element, value: element;
+  unmask_minus(mask_key, mask_minus(mask_key, value)) = value.
+equation forall mask_key: element, value: element;
+  mask_minus(mask_key, unmask_minus(mask_key, value)) = value.
+fun mask_plus(element, element): element.
+fun unmask_plus(element, element): element.
+equation forall mask_key: element, value: element;
+  unmask_plus(mask_key, mask_plus(mask_key, value)) = value.
+equation forall mask_key: element, value: element;
+  mask_plus(mask_key, unmask_plus(mask_key, value)) = value.
+
+(* "Q_PW = int(F(PW, salt, 2000))*Q_1" (format, Section 8.6). *)
+const first_point: element.
+fun password_scalar(bitstring, bitstring): scalar.
+letfun password_point(code: bitstring, salt: bitstring) =
+  exp(first_point, password_scalar(code, salt)).
+fun short_code_record(bitstring, bitstring): bitstring.
+
+(* K = HASH(src), MAC_A and MAC_B ([RFC8133], Section 4.3), with ID_ALG the ShortCodeContext. *)
+fun short_code_context(cipher_suite, group): bitstring [data].
+fun sespake_key(element): bitstring.
+fun mac_a_input(bitstring, bitstring, element, element, bitstring): bitstring [data].
+fun mac_b_input(bitstring, bitstring, element, element, bitstring): bitstring [data].
+fun sespake_mac(bitstring, bitstring): bitstring.
+const empty_confirmation: bitstring.
+
+free short_code: bitstring [private].
+
+const short_code_exchange: bitstring.
+const bootstrap_sequence_number: sequence_number.
+
+fun short_code_announcement_content(verification_key, encapsulation_key, bitstring, bitstring):
+  bitstring [data].
+fun short_code_host_announcement_content(cipher_suite, group, verification_key, encapsulation_key,
+  bitstring, bitstring, bitstring, bitstring, element): bitstring [data].
+fun short_code_device_announcement_content(bitstring, encapsulation_key, bitstring, bitstring,
+  bitstring, bitstring, element, bitstring): bitstring [data].
+fun short_code_confirmation(bitstring, bitstring, bitstring): bitstring [data].
+fun short_code_device_confirmation_content(bitstring, bitstring, bitstring): bitstring [data].
+fun short_code_key_material(shared_secret, shared_secret, bitstring): bitstring [data].
+fun short_code_key_context(bitstring, cipher_suite, group, bitstring, bitstring, bitstring,
+  bitstring, bitstring, bitstring): bitstring [data].
+fun bootstrap_packet_header(key_pointer, sequence_number): bitstring [data].
+fun bootstrap_packet_content(bitstring, bitstring): bitstring [data].
+fun bootstrap_ack_content(bitstring): bitstring [data].
+
+event NewDeviceKey(verification_key).
+event DeviceUsedShortCode(verification_key, bitstring).
+event HostSessionCaptured(verification_key, encapsulation_key).
+event HostHoldsAdmissionRequest(verification_key, bitstring, verification_key, bitstring).
+
+(* property short_code_attempt_tests_one_guess
+   goal 2: "each attempt with a short code tests one guess" *)
+
+(* The host holds an admission request for the key of a new device of the model by a short code
+   only if that device ran an exchange with the registration record of that code, even when the
+   attacker has captured the state of a host session and gives the host codes of its own (format,
+   Section 15, "Short bootstrapping code": hence the signed ShortCodeDeviceConfirmation). *)
+(* property admission_by_short_code_needs_the_device_code
+   goal 2: "A new device goes through bootstrapping for the group with a bootstrapping code" *)
+
+(* run the_host_holds_an_admission_request_by_short_code
+   goal 2: "A new device goes through bootstrapping for the group with a bootstrapping code" *)
+
+(* ---------------------------------------------------------------------------------------------- *)
+(* The new device, subject B of SESPAKE, keeps salt and Q_PW, not the code. *)
+
+let NewDevice(device_signing_key: signing_key) =
+  let device_key = verification_key_of(device_signing_key) in
+  new salt: bitstring;
+  let q_pw = password_point(short_code, salt) in
+  new session_private_key: decapsulation_key;
+  new boot_count: bitstring;
+  let session_key = encapsulation_key_of(session_private_key) in
+  let announcement = short_code_announcement_content(device_key, session_key, boot_count, salt) in
+  out(network, (announcement, sign(device_signing_key,
+    new_device_content_unnamed(kind_short_code_announcement, announcement))));
+  in(network, (host_content: bitstring, host_signature: bitstring));
+  let short_code_host_announcement_content(=group_cipher_suite, host_group, host_key,
+    host_session_key, host_boot_count, addressee, addressee_session, host_encapsulation,
+    share_p) = host_content in
+  (* format, Section 8.6 *)
+  if addressee = key_reference(device_key)
+    && addressee_session = session_reference(session_key) then
+  (* format, Section 8.6 *)
+  if verify(host_key, signature_content(group_cipher_suite, host_group,
+    kind_short_code_host_announcement, host_content), host_signature) then
+  new exponent[share_p]: scalar;
+  let share_v = mask_plus(q_pw, exp(base_point, exponent)) in
+  let shared_key = sespake_key(exp(unmask_minus(q_pw, share_p), exponent)) in
+  let context = short_code_context(group_cipher_suite, host_group) in
+  new randomness[]: encapsulation_randomness;
+  let own_encapsulation = encapsulation(host_session_key, randomness) in
+  let own_secret = encapsulated_secret(host_session_key, randomness) in
+  let device_content = short_code_device_announcement_content(key_reference(device_key),
+    session_key, boot_count, key_reference(host_key), session_reference(host_session_key),
+    own_encapsulation, share_v, empty_confirmation) in
+  event DeviceUsedShortCode(device_key, short_code_record(short_code, salt));
+  out(network, (device_content, sign(device_signing_key, signature_content(group_cipher_suite,
+    host_group, kind_short_code_device_announcement, device_content))));
+  in(network, confirmation: bitstring);
+  let short_code_confirmation(=key_reference(device_key), =session_reference(session_key),
+    mac_a) = confirmation in
+  (* format, Section 8.6 *)
+  if mac_a = sespake_mac(shared_key, mac_a_input(key_reference(host_key), salt, share_p,
+    share_v, context)) then
+  let device_confirmation = short_code_device_confirmation_content(key_reference(host_key),
+    session_reference(host_session_key), sespake_mac(shared_key,
+      mac_b_input(key_reference(device_key), salt, share_p, share_v, context))) in
+  out(network, (device_confirmation, sign(device_signing_key, signature_content(
+    group_cipher_suite, host_group, kind_short_code_device_confirmation,
+    device_confirmation))));
+  let host_secret = decapsulate(host_encapsulation, session_private_key) in
+  let device_context = short_code_key_context(short_code_exchange, group_cipher_suite,
+    host_group, key_reference(device_key), session_reference(session_key), boot_count,
+    key_reference(host_key), session_reference(host_session_key), host_boot_count) in
+  let host_context = short_code_key_context(short_code_exchange, group_cipher_suite,
+    host_group, key_reference(host_key), session_reference(host_session_key), host_boot_count,
+    key_reference(device_key), session_reference(session_key), boot_count) in
+  let sending_secret = hkdf_extract(short_code_key_material(own_secret, host_secret,
+    shared_key)) in
+  let receiving_secret = hkdf_extract(short_code_key_material(host_secret, own_secret,
+    shared_key)) in
+  in(network, (packet_pointer: key_pointer, sealed: bitstring));
+  let bootstrap_packet_content(state, owner_signature) = aead_open(
+    expand_packet_key(receiving_secret, host_context),
+    packet_nonce(expand_packet_iv(receiving_secret, host_context), bootstrap_sequence_number),
+    bootstrap_packet_header(packet_pointer, bootstrap_sequence_number), sealed) in
+  new proposed_name[]: bitstring;
+  let pointer = expand_key_pointer(sending_secret, device_context) in
+  out(network, (pointer, aead_seal(expand_packet_key(sending_secret, device_context),
+    packet_nonce(expand_packet_iv(sending_secret, device_context), bootstrap_sequence_number),
+    bootstrap_packet_header(pointer, bootstrap_sequence_number),
+    bootstrap_ack_content(proposed_name)))).
+
+(* ---------------------------------------------------------------------------------------------- *)
+(* One exchange of a host session, subject A of SESPAKE, with the code a person typed. *)
+
+let HostExchange(host_signing_key: signing_key, host_group: group,
+    session_private_key: decapsulation_key, boot_count: bitstring, typed_code: bitstring,
+    capturable: bool) =
+  let host_key = verification_key_of(host_signing_key) in
+  let session_key = encapsulation_key_of(session_private_key) in
+  in(network, (announcement: bitstring, announcement_signature: bitstring));
+  let short_code_announcement_content(device_key, device_session_key, device_boot_count, salt) =
+    announcement in
+  (* format, Section 8.6 *)
+  if verify(device_key, new_device_content_unnamed(kind_short_code_announcement, announcement),
+    announcement_signature) then
+  let q_pw = password_point(typed_code, salt) in
+  new exponent: scalar;
+  let share_p = mask_minus(q_pw, exp(base_point, exponent)) in
+  new randomness: encapsulation_randomness;
+  let own_encapsulation = encapsulation(device_session_key, randomness) in
+  let own_secret = encapsulated_secret(device_session_key, randomness) in
+  let host_content = short_code_host_announcement_content(group_cipher_suite, host_group,
+    host_key, session_key, boot_count, key_reference(device_key),
+    session_reference(device_session_key), own_encapsulation, share_p) in
+  out(network, (host_content, sign(host_signing_key, signature_content(group_cipher_suite,
+    host_group, kind_short_code_host_announcement, host_content))));
+  (
+    ( if capturable then out(network, (exponent, own_secret)) )
+    |
+    ( in(network, (device_content: bitstring, device_signature: bitstring));
+      let short_code_device_announcement_content(=key_reference(device_key),
+        =device_session_key, =device_boot_count, addressee, addressee_session,
+        device_encapsulation, share_v, =empty_confirmation) = device_content in
+      (* format, Section 8.6 *)
+      if addressee = key_reference(host_key)
+        && addressee_session = session_reference(session_key) then
+      (* format, Section 8.6 *)
+      if verify(device_key, signature_content(group_cipher_suite, host_group,
+        kind_short_code_device_announcement, device_content), device_signature) then
+      (* breakage of short_code_attempt_tests_one_guess: K comes from Q_PW alone, not from src
+         breakage code: let shared_key = sespake_key(q_pw) in *)
+      let shared_key = sespake_key(exp(unmask_plus(q_pw, share_v), exponent)) in
+      let context = short_code_context(group_cipher_suite, host_group) in
+      out(network, short_code_confirmation(key_reference(device_key),
+        session_reference(device_session_key), sespake_mac(shared_key,
+          mac_a_input(key_reference(host_key), salt, share_p, share_v, context))));
+      in(network, (device_confirmation: bitstring, confirmation_signature: bitstring));
+      let short_code_device_confirmation_content(=key_reference(host_key),
+        =session_reference(session_key), mac_b) = device_confirmation in
+      (* breakage of admission_by_short_code_needs_the_device_code: the host does not check the
+         signature of ShortCodeDeviceConfirmation *)
+      if true then
+      (* format, Section 8.6 *)
+      if mac_b = sespake_mac(shared_key, mac_b_input(key_reference(device_key), salt, share_p,
+        share_v, context)) then
+      let device_secret = decapsulate(device_encapsulation, session_private_key) in
+      let host_context = short_code_key_context(short_code_exchange, group_cipher_suite,
+        host_group, key_reference(host_key), session_reference(session_key), boot_count,
+        key_reference(device_key), session_reference(device_session_key), device_boot_count) in
+      let device_context = short_code_key_context(short_code_exchange, group_cipher_suite,
+        host_group, key_reference(device_key), session_reference(device_session_key),
+        device_boot_count, key_reference(host_key), session_reference(session_key),
+        boot_count) in
+      let sending_secret = hkdf_extract(short_code_key_material(own_secret, device_secret,
+        shared_key)) in
+      let receiving_secret = hkdf_extract(short_code_key_material(device_secret, own_secret,
+        shared_key)) in
+      in(network, (state: bitstring, owner_signature: bitstring));
+      let pointer = expand_key_pointer(sending_secret, host_context) in
+      out(network, (pointer, aead_seal(expand_packet_key(sending_secret, host_context),
+        packet_nonce(expand_packet_iv(sending_secret, host_context), bootstrap_sequence_number),
+        bootstrap_packet_header(pointer, bootstrap_sequence_number),
+        bootstrap_packet_content(state, owner_signature))));
+      in(network, (ack_pointer: key_pointer, sealed: bitstring));
+      let bootstrap_ack_content(proposed_name) = aead_open(
+        expand_packet_key(receiving_secret, device_context),
+        packet_nonce(expand_packet_iv(receiving_secret, device_context),
+          bootstrap_sequence_number),
+        bootstrap_packet_header(ack_pointer, bootstrap_sequence_number), sealed) in
+      event HostHoldsAdmissionRequest(host_key, short_code_record(typed_code, salt), device_key,
+        proposed_name) )
+  ).
+
+(* A host session: exchanges with the true code, and with codes from the attacker; the attacker
+   may capture the session's private key. *)
+let HostSession(host_signing_key: signing_key, host_group: group) =
+  new session_private_key: decapsulation_key;
+  new boot_count: bitstring;
+  ( ( ! HostExchange(host_signing_key, host_group, session_private_key, boot_count, short_code,
+        false) )
+  | ( ! in(network, typed_code: bitstring);
+        HostExchange(host_signing_key, host_group, session_private_key, boot_count, typed_code,
+          true) )
+  | ( event HostSessionCaptured(verification_key_of(host_signing_key),
+        encapsulation_key_of(session_private_key));
+      out(network, session_private_key) ) ).
+
+(* The signatures of a device key on the kinds that the other parts model. *)
+let OtherDeviceSignatures(device_signing_key: signing_key) =
+  ( ! in(network, (any_group: group, kind: message_kind, content: bitstring));
+      if kind <> kind_short_code_host_announcement then
+      if kind <> kind_short_code_device_announcement then
+      if kind <> kind_short_code_device_confirmation then
+      out(network, sign(device_signing_key,
+        signature_content(group_cipher_suite, any_group, kind, content))) )
+  | ( ! in(network, (code_kind: message_kind, code_group: group, content: bitstring));
+      out(network, sign(device_signing_key,
+        new_device_content_named(code_kind, group_cipher_suite, code_group, content))) )
+  | ( ! in(network, (code_kind: message_kind, content: bitstring));
+      if code_kind <> kind_short_code_announcement then
+      out(network, sign(device_signing_key, new_device_content_unnamed(code_kind, content))) ).
+
+query host_key: verification_key, record: bitstring, device_key: verification_key,
+    proposed_name: bitstring;
+  event(HostHoldsAdmissionRequest(host_key, record, device_key, proposed_name))
+    && event(NewDeviceKey(device_key)) ==>
+    event(DeviceUsedShortCode(device_key, record)).
+
+process
+  ( ! new host_signing_key: signing_key;
+      in(network, host_group: group);
+      out(network, verification_key_of(host_signing_key));
+      ( ( ! HostSession(host_signing_key, host_group) )
+      | OtherDeviceSignatures(host_signing_key) ) )
+  | ( ! new device_signing_key: signing_key;
+        event NewDeviceKey(verification_key_of(device_signing_key));
+        out(network, verification_key_of(device_signing_key));
+        ( NewDevice(device_signing_key) | OtherDeviceSignatures(device_signing_key) ) )

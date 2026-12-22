@@ -290,3 +290,30 @@ fn a_loss_of_power_or_a_failed_record_leaves_the_group_state_before_or_the_one_a
     let reached = fail_every_record(&config, &keys, &storages[HOST], &act);
     assert_eq!(reached.iter().map(|(kind, held)| (*kind, held)).collect::<Vec<_>>(), expected);
 }
+
+#[test]
+fn a_line_added_in_the_place_of_one_removed_has_none_of_its_permissions() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let mut memory = Memory::new(&config, 0);
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, mut storages, _) = started_devices(&mut memories, config);
+    approve_state(&mut nodes[HOST], &mut storages[HOST], &keys);
+    let copy = storages[HOST].copy.clone().unwrap();
+    let (mut new_host, mut storage) = new_device(&mut memory, config, usize::from(NO_LINE));
+    let length = u64::try_from(copy.len()).unwrap();
+    new_host.core.take_group_copy(START, length, 0, &copy, keys.next(0)).unwrap();
+    storage.store_all(&mut new_host);
+    update(&mut new_host, &keys, 0);
+    storage.store_all(&mut new_host);
+    // The last line, which may send to every other, gives its place to that of the new host.
+    let core = &mut new_host.core;
+    core.draft_begin().unwrap();
+    core.draft_set_permissions(HOST_LINE, 0, HOST_LINE, true).unwrap();
+    core.draft_remove_member(nodes[HOST].device().as_bytes()).unwrap();
+    assert_eq!(core.draft_add_member(None, OWN_NAME), Ok(HOST_LINE));
+    approve(&mut new_host, &mut storage, &keys, &|full| {
+        let line = lines_of(full).pop().unwrap();
+        assert_eq!((line.1, line.3), (vec![], OWN_NAME.to_vec()));
+    });
+}

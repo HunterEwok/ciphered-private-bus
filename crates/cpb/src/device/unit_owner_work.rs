@@ -15,7 +15,9 @@
 ))]
 
 use super::Core;
-use super::names::{RecordKind, Role, StoreOperation};
+use super::events::Event;
+use super::names::{RecordKind, Role, StopReason, StoreOperation};
+use super::transfers::EndReason;
 use super::unit_group_support::TEST_EPOCH;
 use super::unit_manage_support::*;
 use super::unit_pipes_support::*;
@@ -37,6 +39,10 @@ const CALL_TIME: u64 = START + 7;
 const RETRY: u64 = CALL_TIME + 1;
 /// Bytes of `CPB_RECORD_REMOVED`: its header and a number.
 const REMOVED_LENGTH: usize = 8;
+/// The longest transfer a test opens.
+const TRANSFER_LENGTH: u32 = 1 << 10;
+/// The application protocol of a transfer.
+const PROTOCOL: u16 = 3;
 /// The number of a group state that removed a device.
 const REMOVED_BY: u32 = 4;
 
@@ -358,4 +364,89 @@ fn a_host_that_another_device_moves_on_drops_all_it_had_begun_and_has_none_of_it
     assert_eq!(host.core.draft_find_member(host.device().as_bytes()), Err(Status::WrongState), "no draft is left");
     host.core.sign_group_closure(keys.next(2)).unwrap();
     assert_eq!(keys.answer(&mut host.core), [(MessageKind::GroupClosure, super::session::SIGNING_KEY_NEXT_OWNER)]);
+}
+
+#[test]
+fn the_group_state_approved_ends_the_transfers_and_the_draft_and_waits_for_the_certificate_before() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, mut storages, _) = started_devices(&mut memories, config);
+    let member = nodes[FIRST].device();
+    let (host, storage) = (&mut nodes[HOST], &mut storages[HOST]);
+    host.core.open_transfer(START, member.as_bytes(), TRANSFER_LENGTH, PROTOCOL).unwrap();
+    host.take_events();
+    host.events.clear();
+    host.core.draft_begin().unwrap();
+    host.core.approve_draft(START).unwrap();
+    keys.answer(&mut host.core);
+    // Up to the first group state certificate of it, whose record fails.
+    while host.core.state().group_state_number != LATER {
+        host.take_events();
+        storage.store_next(&mut host.core).unwrap();
+    }
+    host.take_events();
+    let ended = host.events.iter().find_map(|event| match event {
+        Event::TransferEnded { reason, .. } => Some(*reason),
+        _ => None,
+    });
+    assert_eq!(ended, Some(EndReason::GroupStateChanged));
+    assert_eq!(host.core.draft_find_member(member.as_bytes()), Err(Status::WrongState));
+    let certificate = loop {
+        let polled = poll_record(&mut host.core).unwrap();
+        if polled.kind == RecordKind::GroupStateCertificate {
+            break polled;
+        }
+        storage.confirm(&mut host.core, polled);
+    };
+    host.core.draft_begin().unwrap();
+    host.core.approve_draft(START).unwrap();
+    keys.answer(&mut host.core);
+    host.core.confirm_store(certificate.store_id, Status::StorageFailed.value(), 0).unwrap();
+    storage.store_all(host);
+    host.core.handle_timeout(RETRY).unwrap();
+    storage.store_all(host);
+    assert_eq!(host.core.state().group_state_number, LATER + 1);
+    assert!(host.core.state().ready);
+}
+
+#[test]
+fn a_device_with_its_last_boot_count_stops_as_it_takes_what_the_group_owner_approved() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let mut memory = Memory::new(&config, 0);
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, mut storages, copy) = devices_with_copy(&mut memories, &keys);
+    // The first group state of a new host, and an owner key update on the host.
+    let (mut new, mut storage) = new_device(&mut memory, config, NEW_DEVICE);
+    create(&mut new, &keys);
+    storage.store_all(&mut new);
+    draft_first(&mut new.core);
+    new.core.approve_draft(START).unwrap();
+    keys.answer(&mut new.core);
+    nodes[HOST].core.update_owner_key(START, keys.next(0), keys.next(1)).unwrap();
+    keys.answer(&mut nodes[HOST].core);
+    for (node, storage) in [(&mut new, &mut storage), (&mut nodes[HOST], &mut storages[HOST])] {
+        node.core.boot_count = u32::MAX;
+        node.take_events();
+        node.events.clear();
+        storage.store_all(node);
+        let state = node.core.state();
+        assert_eq!((state.role, state.stop_reason), (Role::Stopped, StopReason::BootCountExhausted));
+        assert!(poll_message(&mut node.core).is_none());
+    }
+    // A device that ends its session needs no boot count.
+    let other = nodes[SECOND].device();
+    let member = &mut nodes[FIRST];
+    let whole = u64::try_from(copy.len()).unwrap();
+    member.core.take_group_copy(START, whole, 0, &copy, keys.next(0)).unwrap();
+    storages[FIRST].store_all(member);
+    member.core.boot_count = u32::MAX;
+    member.core.open_transfer(START, other.as_bytes(), TRANSFER_LENGTH, PROTOCOL).unwrap();
+    update(member, &keys, 0);
+    storages[FIRST].store_all(member);
+    let state = member.core.state();
+    assert_eq!((state.role, state.stop_reason), (Role::HostWithoutGroupState, StopReason::None));
+    assert!(member.events.iter().any(|event| matches!(event, Event::TransferEnded { .. })));
+    assert!(poll_message(&mut member.core).is_none());
 }

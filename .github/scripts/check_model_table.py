@@ -14,12 +14,15 @@ tests/model.toml has one row for each of:
   * [[keys_variant]]: each variant the header of models/keys/keys.spthy lists, with the lemma it
     falsifies and its description.
 
+A [[keys_restriction]] row names a restriction of models/keys/keys.spthy that states what a device
+does, and which no lemma or variant checks; only those the tests check have a row.
+
 The program checks that every one of them has exactly one row and no row names anything else, and
 that each row has exactly one status:
 
   * `oracle = true` (properties only): tests/conformance/src/oracle.rs names the property, as
-    `property: "<name>"` where it reports it broken or in backticks where another check holds it;
-  * `tests`: tests, as `<path>::<function>`, each defined in its file under tests/;
+    `property: "<name>"`, where it reports it broken;
+  * `tests`: tests, as `<path>::<function>`, each a `#[test]` function of its file under tests/;
   * `awaits`: what the tests still lack to reach it; the program lists these rows;
   * `outside`: why the interface does not show it.
 
@@ -60,6 +63,7 @@ TRACE_START = re.compile(r"^(?:un)?sat trace \{")
 # Lines of the comment above a trace that are not its description.
 TRACE_NOTE = re.compile(r"^(?:guard|free|init):")
 EXECUTABLE = re.compile(r"^lemma (executable_\w+)", re.MULTILINE)
+RESTRICTION = re.compile(r"^restriction (\w+):", re.MULTILINE)
 VARIANT_HEADER = " * Variants with one defect each"
 VARIANT_END = " * Variants that drop one of two lines"
 VARIANT_LINE = re.compile(r"^ \*   ([A-Z_]+)\s+(.*?)\s+-> (\w+)\s*$")
@@ -67,10 +71,12 @@ TEST_NAME = re.compile(r"^([\w/.-]+\.rs)::(\w+)$")
 # What a test calls in place of the interface function cpb_core_<name> or cpb_tool_<name>:
 # World::<name>.
 CORE_FUNCTION = re.compile(r"^cpb_(?:core|tool)_(\w+)$")
+LINE_COMMENT = re.compile(r"^\s*//.*$", re.MULTILINE)
 STRUCTURE_MEMBER = re.compile(r"^cpb_\w+\.(\w+)$")
 # What the simulator does as the application in every run, under every test: it sizes the memory,
 # polls every output, delivers messages to their destinations, tells the time, answers signature
-# requests and gives the tool the owner key updates it asks for. A test names none of these itself.
+# requests, gives the tool the owner key updates it asks for and carries the group from the tool to
+# its first host. A test names none of these itself.
 APPLICATION_LOOP = frozenset(
     (
         "CPB_DESTINATION_ALL_DEVICES",
@@ -81,11 +87,13 @@ APPLICATION_LOOP = frozenset(
         "cpb_core_get_device_key",
         "cpb_core_handle_timeout",
         "cpb_core_memory_size",
+        "cpb_core_poll_deadline",
         "cpb_core_poll_event",
         "cpb_core_poll_signature_request",
         "cpb_core_poll_store",
         "cpb_core_poll_transmit",
         "cpb_core_supply_signature",
+        "cpb_tool_get_group",
         "cpb_tool_give_owner_key_update",
         "cpb_tool_memory_size",
         "cpb_tool_poll_event",
@@ -212,12 +220,18 @@ class Context:
     traces: dict[str, list[Trace]]
     executable: list[str]
     variants: list[tuple[str, str, str]]
+    restrictions: set[str]
     oracle_text: str
     tests: set[str]
 
     def oracle_names(self, name: str) -> bool:
-        """Whether the oracle names the property where it checks it."""
-        return f'property: "{name}"' in self.oracle_text or f"`{name}`" in self.oracle_text
+        """Whether the oracle reports the property broken somewhere, outside its comments."""
+        return f'property: "{name}"' in without_comments(self.oracle_text)
+
+
+def without_comments(source: str) -> str:
+    """A Rust source without its line comments, which name what they speak of but check nothing."""
+    return LINE_COMMENT.sub("", source)
 
 
 def load_context(root: Path) -> Context:
@@ -230,6 +244,7 @@ def load_context(root: Path) -> Context:
         traces=traces,
         executable=EXECUTABLE.findall(keys),
         variants=read_variants(keys),
+        restrictions=set(RESTRICTION.findall(keys)),
         oracle_text=(root / ORACLE.relative_to(ROOT)).read_text(encoding="utf-8"),
         tests=defined_tests(root),
     )
@@ -290,6 +305,12 @@ def check_table(table: dict[str, Any], context: Context) -> Result:
         if key in listed and row.get("says") != listed[key]:
             result.errors.append(f"{where}: `says` is not the description of the header: {listed[key]!r}")
         check_status(row, where, context, result)
+
+    restricted = table.get("keys_restriction", [])
+    names = [row.get("name") for row in restricted]
+    one_row_each("keys_restriction", names, context.restrictions & set(names), result)
+    for row in restricted:
+        check_status(row, f"keys_restriction {row.get('name')}", context, result)
     return result
 
 
@@ -319,8 +340,9 @@ def named_in_tests(element: str, sources: str) -> bool:
 
 
 def rust_sources(*folders: Path) -> str:
-    """The text of every Rust source in the folders."""
-    return "\n".join(path.read_text(encoding="utf-8") for folder in folders for path in sorted(folder.glob("*.rs")))
+    """The text of every Rust source in the folders, without comments."""
+    paths = (path for folder in folders for path in sorted(folder.glob("*.rs")))
+    return "\n".join(without_comments(path.read_text(encoding="utf-8")) for path in paths)
 
 
 def named(element: str, sources: str, loop_sources: str) -> bool:

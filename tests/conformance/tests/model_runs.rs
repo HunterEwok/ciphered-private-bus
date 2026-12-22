@@ -17,14 +17,14 @@ use cpb_conformance::catalog::rename_group;
 use cpb_conformance::group::{
     Group, Member, begin_member_sessions, event_kinds, group_with_members, settle_network, state_of, step_ok,
 };
-use cpb_conformance::observe::required;
+use cpb_conformance::observe::{devices_named, required};
 use cpb_conformance::runs::{
     FIRST_DATA_PACKET, RUN_PAYLOAD, RUN_TRANSFER_LENGTH, RUN_TRANSFER_PROTOCOL, member_at, run_suite, taken_since,
     transfer_goes_through,
 };
 use cpb_conformance::{Failure, check};
 use cpb_simulator::{Participant, World};
-use cpb_sys::cpb_status;
+use cpb_sys::{cpb_event_kind, cpb_status};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x4D4F_4445_4C52_554E;
@@ -135,9 +135,30 @@ fn a_transfer_goes_on_after_a_suspension_of_its_sender_is_cancelled() -> Result<
         world.open_transfer(member.device, &group.host.reference, RUN_TRANSFER_LENGTH, RUN_TRANSFER_PROTOCOL)?;
     step_ok(&world, TEST, "api.md 4.4, format 9.5", call)?;
     settle_network(&mut world, TEST)?;
+    let suspension = world.mark();
     let call = world.suspend_member(host, &member.reference)?;
     step_ok(&world, TEST, "api.md 4.5, format 6.7", call)?;
     settle_network(&mut world, TEST)?;
+    let changes = devices_named(&world, member.device, suspension, cpb_event_kind::CPB_EVENT_SUSPENSION_CHANGED);
+    let suspended = state_of(&mut world, member.device)?.suspended;
+    let last = RUN_TRANSFER_LENGTH == FIRST_DATA_PACKET;
+    let refused =
+        world.send_data(member.device, &group.host.reference, transfer, FIRST_DATA_PACKET, last, RUN_PAYLOAD)?;
+    check(
+        &world,
+        required(
+            TEST,
+            &[],
+            "models/bus/bus_traces.pyv.part, run 16; format 6.7; api.md 4.4, 5.3",
+            "the group member holds the certificate that suspends it: one CPB_EVENT_SUSPENSION_CHANGED that names its \
+             own key as suspended, cpb_core_get_state shows it suspended, and cpb_core_send_data returns \
+             CPB_STATUS_SUSPENDED",
+        ),
+        &format!("suspensions {changes:02x?}; suspended {suspended}; send_data {:?}", refused.status),
+        changes == [(member.reference.clone(), true)]
+            && suspended
+            && refused.status == cpb_status::CPB_STATUS_SUSPENDED,
+    )?;
     let call = world.cancel_suspension(host, &member.reference)?;
     step_ok(&world, TEST, "api.md 4.5, format 6.7", call)?;
     settle_network(&mut world, TEST)?;

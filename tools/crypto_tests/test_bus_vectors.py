@@ -23,13 +23,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import second_arithmetic
 from cpb_crypto import curves, hpke, pake, suites
-from cpb_crypto.curves import PointError
 from cpb_crypto.kem import KemError
 from cpb_format import codec
 from cpb_format.schema import load, parse_suite_name, suite_name
 from gostcrypto import gosthash, gosthmac, gostpbkdf
 from gostcrypto.gostsignature import gost_34_10_2012 as gost_signature
 from second_arithmetic import SecondCurve
+from second_signatures import second_sm3
 from test_primitive_sources import source_cases
 
 VECTOR_DIRECTORY = Path(__file__).resolve().parents[2] / "vectors" / "crypto"
@@ -113,6 +113,16 @@ def second_hmac(number: int, key: bytes, message: bytes) -> bytes:
     return hmac.new(key, message, OPENSSL_HASH_NAMES[number]).digest()
 
 
+def second_hash(number: int, data: bytes) -> bytes:
+    """The hash of the suite by an implementation other than tools/cpb_crypto/hashing.py; gostcrypto is
+    the only one of GOST R 34.11-2012 here."""
+    if number == suites.SUITE_0X0005:
+        return streebog256(data)
+    if number == suites.SUITE_0X0006:
+        return second_sm3(data)
+    return hashlib.new(OPENSSL_HASH_NAMES[number], data).digest()
+
+
 def second_extract(number: int, salt: bytes, input_keying_material: bytes) -> bytes:
     output_length = len(second_hmac(number, b"", b""))
     return second_hmac(number, salt or bytes(output_length), input_keying_material)
@@ -190,6 +200,52 @@ def spake2plus_points() -> dict[str, tuple[bytes, bytes]]:
         name = case["ciphersuite"].removeprefix(SPAKE2PLUS_CIPHERSUITE_PREFIX)
         points[name] = (parts[TRANSCRIPT_POINT_M], parts[TRANSCRIPT_POINT_N])
     return points
+
+
+def spake2plus_registration(run: dict[str, Any], code: str) -> tuple[int, int]:
+    """w0 and w1 of a code (format.md, Section 8.6; [RFC9383], Section 3.2)."""
+    order = SPAKE2PLUS_CURVES[run["exchange"]].order
+    password = b"".join(length_prefixed(part) for part in (code.encode(), b"", b""))
+    output = hashlib.pbkdf2_hmac(
+        SPAKE2PLUS_HASH_NAMES[run["exchange"]],
+        password,
+        raw(run["pbkdf_salt"]),
+        run["pbkdf_iterations"],
+        SPAKE2PLUS_EXCHANGES[run["exchange"]].registration_length,
+    )
+    half = len(output) // 2
+    return int.from_bytes(output[:half], "big") % order, int.from_bytes(output[half:], "big") % order
+
+
+def spake2plus_of_host(run: dict[str, Any], code: str, share_p: bytes, share_v: bytes) -> dict[str, str]:
+    """What the host, the Prover, computes from the code typed on it and the two shares, by the names
+    of the run ([RFC9383], Sections 3.3 and 3.4)."""
+    curve = SPAKE2PLUS_CURVES[run["exchange"]]
+    name = SPAKE2PLUS_HASH_NAMES[run["exchange"]]
+    w0, w1 = spake2plus_registration(run, code)
+    encoded_m, encoded_n = spake2plus_points()[run["exchange"]]
+    masked = curve.multiply(w0, curve.from_big_endian(encoded_n))
+    base = curve.sum(curve.from_big_endian(share_v), curve.negate(masked))
+    x = int.from_bytes(raw(run["x"]), "big")
+    z, v = (curve.big_endian(curve.multiply(curve.cofactor * scalar, base)) for scalar in (x, w1))
+    identities = (raw(run["context"]), raw(run["host_key_ref"]), raw(run["new_device_key_ref"]))
+    parts = (*identities, encoded_m, encoded_n, share_p, share_v, z, v, w0.to_bytes(curve.element_length, "big"))
+    transcript = b"".join(length_prefixed(part) for part in parts)
+    main = hashlib.new(name, transcript).digest()
+    prk = hmac.new(bytes(len(main)), main, name).digest()
+    confirm_p = hmac.new(prk, b"ConfirmationKeys" + b"\x01", name).digest()
+    confirm_v = hmac.new(prk, confirm_p + b"ConfirmationKeys" + b"\x02", name).digest()
+    return {
+        "Z": z.hex(),
+        "V": v.hex(),
+        "TT": transcript.hex(),
+        "K_main": main.hex(),
+        "K_confirmP": confirm_p.hex(),
+        "K_confirmV": confirm_v.hex(),
+        "confirm_v": hmac.new(confirm_v, share_p, name).hexdigest(),
+        "confirm_p": hmac.new(confirm_p, share_v, name).hexdigest(),
+        "K_shared": hmac.new(prk, b"SharedKey" + b"\x01", name).hexdigest(),
+    }
 
 
 def sespake_point_q1() -> tuple[int, int]:
@@ -282,12 +338,11 @@ class BusVectors(unittest.TestCase):
 
     def test_ref_hash(self) -> None:
         for number, document in vector_files():
-            hash_function = suites.SUITES[number].hash_function
             for case in document["ref_hash"]:
                 with self.subTest(suite=suite_name(number), label=case["label"]):
                     fields = self.read(number, "RefHashInput", raw(case["ref_hash_input"]))
                     self.assertEqual((fields["label"], fields["value"]), (case["label"].encode(), raw(case["value"])))
-                    self.assertEqual(hash_function.digest(raw(case["ref_hash_input"])).hex(), case["hash"])
+                    self.assertEqual(second_hash(number, raw(case["ref_hash_input"])).hex(), case["hash"])
 
     def test_packet_keys(self) -> None:
         for number, document in vector_files():
@@ -315,23 +370,25 @@ class BusVectors(unittest.TestCase):
     ) -> None:
         """Every value of KeyContext is that of the exchange, the suite, the group and the two devices
         the direction names (format.md, Section 10.2)."""
-        group = document["keys"]["group"]
         self.assertEqual(context["exchange"], case["exchange"])
         self.assertEqual(context["cipher_suite"], self.schema.enum_names("CipherSuite")[number])
-        self.assertEqual(
-            context["group"],
-            {
-                "owner_key": raw(group["owner_key"]),
-                "epoch": group["epoch"],
-                "next_owner_key_hash": raw(group["next_owner_key_hash"]),
-            },
-        )
+        self.assertEqual(context["group"], self.group_of(document))
         devices = document["keys"]["devices"]
         for side, name in zip(SIDES, case["direction"].split(DIRECTION_SEPARATOR), strict=True):
             device = devices[name]
             self.assertEqual(context[side], raw(device["key_ref"]))
             self.assertEqual(context[f"{side}_session"], raw(device["session_ref"]))
             self.assertEqual(context[f"{side}_boot_count"], device["boot_count"])
+
+    @staticmethod
+    def group_of(document: dict[str, Any]) -> dict[str, Any]:
+        """The Group of the file, as the reader gives it."""
+        group = document["keys"]["group"]
+        return {
+            "owner_key": raw(group["owner_key"]),
+            "epoch": group["epoch"],
+            "next_owner_key_hash": raw(group["next_owner_key_hash"]),
+        }
 
     def check_encapsulations(
         self, number: int, document: dict[str, Any], case: dict[str, Any], context: dict[str, Any]
@@ -349,7 +406,7 @@ class BusVectors(unittest.TestCase):
                 codec.Context(number),
                 self.schema,
             )
-            self.assertEqual(context[f"{side}_encapsulation"], suite.hash_function.digest(ref_input))
+            self.assertEqual(context[f"{side}_encapsulation"], second_hash(number, ref_input))
             secret = suite.kem.decap(encapsulation, raw(devices[opener]["session_private_key"]))
             self.assertEqual(secret, raw(case[f"secret_of_{side}"]))
 
@@ -380,10 +437,18 @@ class BusVectors(unittest.TestCase):
     def test_signatures(self) -> None:
         for number, document in vector_files():
             suite = suites.SUITES[number]
+            keys = {
+                "device": document["keys"]["devices"]["A"]["public_key"],
+                "owner": document["keys"]["owner_public_key"],
+            }
             for case in document["signatures"]:
                 with self.subTest(suite=suite_name(number), signer=case["signer"], description=case["description"]):
                     content = raw(case["signature_content"])
-                    self.read(number, "SignatureContent", content)
+                    fields = self.read(number, "SignatureContent", content)
+                    if case["result"] == VALID:
+                        self.assertEqual(case["public_key"], keys[case["signer"]])
+                        self.assertEqual(fields["cipher_suite"], self.schema.enum_names("CipherSuite")[number])
+                        self.assertEqual(fields["group"], self.group_of(document))
                     scheme = suite.device_signature if case["signer"] == "device" else suite.owner_signature
                     accepted = scheme.verify(raw(case["public_key"]), content, raw(case["signature"]))
                     self.assertIn(case["result"], {VALID, INVALID})
@@ -543,20 +608,13 @@ class ShortCodeVectors(unittest.TestCase):
                     self.check_spake2plus(run)
 
     def check_spake2plus(self, run: dict[str, Any]) -> None:
-        exchange = SPAKE2PLUS_EXCHANGES[run["exchange"]]
-        name = SPAKE2PLUS_HASH_NAMES[run["exchange"]]
         curve = SPAKE2PLUS_CURVES[run["exchange"]]
-        prefix = b"".join(length_prefixed(part) for part in (run["code"].encode(), b"", b""))
-        output = hashlib.pbkdf2_hmac(
-            name, prefix, raw(run["pbkdf_salt"]), run["pbkdf_iterations"], exchange.registration_length
+        w0, w1 = spake2plus_registration(run, run["code"])
+        self.assertEqual(
+            (w0.to_bytes(curve.element_length, "big").hex(), w1.to_bytes(curve.element_length, "big").hex()),
+            (run["w0"], run["w1"]),
         )
-        half = len(output) // 2
-        w0 = int.from_bytes(output[:half], "big") % curve.order
-        w1 = int.from_bytes(output[half:], "big") % curve.order
-        w0_bytes = w0.to_bytes(curve.element_length, "big")
-        self.assertEqual((w0_bytes.hex(), w1.to_bytes(curve.element_length, "big").hex()), (run["w0"], run["w1"]))
-        encoded_m, encoded_n = spake2plus_points()[run["exchange"]]
-        point_m, point_n = curve.from_big_endian(encoded_m), curve.from_big_endian(encoded_n)
+        point_m, point_n = (curve.from_big_endian(point) for point in spake2plus_points()[run["exchange"]])
         x, y = int.from_bytes(raw(run["x"]), "big"), int.from_bytes(raw(run["y"]), "big")
         record = curve.multiply(w1, curve.base)
         share_p = curve.sum(curve.multiply(x, curve.base), curve.multiply(w0, point_m))
@@ -565,40 +623,12 @@ class ShortCodeVectors(unittest.TestCase):
             (curve.big_endian(record).hex(), curve.big_endian(share_p).hex(), curve.big_endian(share_v).hex()),
             (run["L"], run["share_p"], run["share_v"]),
         )
-        # [RFC9383], Section 3.3: Z and V of the Prover from x and w1, of the Verifier from y and L.
-        prover_base = curve.sum(share_v, curve.negate(curve.multiply(w0, point_n)))
+        # [RFC9383], Section 3.3: Z and V of the Verifier come from y and L.
         verifier_base = curve.sum(share_p, curve.negate(curve.multiply(w0, point_m)))
-        h = curve.cofactor
-        values = (curve.multiply(h * x, prover_base), curve.multiply(h * w1, prover_base))
-        self.assertEqual(values, (curve.multiply(h * y, verifier_base), curve.multiply(h * y, record)))
-        self.assertEqual((curve.big_endian(values[0]).hex(), curve.big_endian(values[1]).hex()), (run["Z"], run["V"]))
-        parts = (
-            raw(run["context"]),
-            raw(run["host_key_ref"]),
-            raw(run["new_device_key_ref"]),
-            encoded_m,
-            encoded_n,
-            curve.big_endian(share_p),
-            curve.big_endian(share_v),
-            curve.big_endian(values[0]),
-            curve.big_endian(values[1]),
-            w0_bytes,
-        )
-        transcript = b"".join(length_prefixed(part) for part in parts)
-        self.assertEqual(transcript.hex(), run["TT"])
-        main = hashlib.new(name, transcript).digest()
-        self.assertEqual(main.hex(), run["K_main"])
-        prk = hmac.new(bytes(len(main)), main, name).digest()
-        confirmation = b""
-        block = b""
-        for counter in (1, 2):
-            block = hmac.new(prk, block + b"ConfirmationKeys" + bytes([counter]), name).digest()
-            confirmation += block
-        self.assertEqual(confirmation.hex(), run["K_confirmP"] + run["K_confirmV"])
-        shared = hmac.new(prk, b"SharedKey" + b"\x01", name).digest()
-        self.assertEqual(shared.hex(), run["K_shared"])
-        self.assertEqual(hmac.new(raw(run["K_confirmV"]), raw(run["share_p"]), name).hexdigest(), run["confirm_v"])
-        self.assertEqual(hmac.new(raw(run["K_confirmP"]), raw(run["share_v"]), name).hexdigest(), run["confirm_p"])
+        of_verifier = [curve.multiply(curve.cofactor * y, point) for point in (verifier_base, record)]
+        self.assertEqual([curve.big_endian(point).hex() for point in of_verifier], [run["Z"], run["V"]])
+        host = spake2plus_of_host(run, run["code_typed_on_host"], raw(run["share_p"]), raw(run["share_v"]))
+        self.assertEqual(host, {name: run[name] for name in host})
 
     def check_sespake(self, run: dict[str, Any]) -> None:
         """[RFC8133], Section 4.3, from the scalars alpha and beta and the password point: the shares,
@@ -656,6 +686,11 @@ class ShortCodeVectors(unittest.TestCase):
         curve = SESPAKE_CURVE
         case = refused["case"]
         password_point = curve.from_little_endian(raw(run["Q_PW"]))
+        if "MAC_B" in case:
+            tail = raw(run["ind"]) + raw(run["pbkdf_salt"]) + raw(run["u_1"]) + raw(run["u_2"]) + raw(run["context"])
+            message = SESPAKE_MAC_B_PREFIX + raw(run["new_device_key_ref"]) + tail
+            expected = gosthmac.new(GOST_MAC_NAME, bytearray(raw(run["K_A"])), data=bytearray(message)).digest()
+            return bytes(expected) != raw(case["MAC_B"])
         if refused["refused_by"] == "host":
             share_b = curve.from_little_endian(raw(case["u_2"]))
             if share_b is None:
@@ -681,25 +716,25 @@ class ShortCodeVectors(unittest.TestCase):
 
     @staticmethod
     def spake2plus_refused(run: dict[str, Any], case: dict[str, str]) -> bool:
-        """Whether the side the case names refuses it, by the implementation of tools/cpb_crypto."""
-        spake = SPAKE2PLUS_EXCHANGES[run["exchange"]]
+        """Whether the side the case names refuses it ([RFC9383], Sections 3.3, 3.4 and 6): a share
+        that is no point of the curve, a share that makes Z the point at infinity, or a confirmation
+        that is not the one the side computes from the code it has."""
+        curve = SPAKE2PLUS_CURVES[run["exchange"]]
+        hash_name = SPAKE2PLUS_HASH_NAMES[run["exchange"]]
+        if "confirm_p" in case:
+            expected = hmac.new(raw(run["K_confirmP"]), raw(run["share_v"]), hash_name)
+            return expected.hexdigest() != case["confirm_p"]
         if "confirm_v" in case:
-            w0, w1 = spake.registration(
-                case["code_typed_on_host"].encode(), raw(run["pbkdf_salt"]), run["pbkdf_iterations"]
-            )
-            x = int.from_bytes(raw(run["x"]), "big")
-            values = spake.prover_values(w0, w1, x, raw(case["share_v"]))
-            identities = (raw(run["context"]), raw(run["host_key_ref"]), raw(run["new_device_key_ref"]))
-            keys = spake.key_schedule(
-                spake.transcript(*identities, (raw(case["share_p"]), raw(case["share_v"])), values, w0)
-            )
-            return spake.confirmation(keys.confirm_v, raw(case["share_p"])).hex() != case["confirm_v"]
-        share = case.get("share_p") or case["share_v"]
-        try:
-            spake.decode_share(raw(share))
-        except (pake.PakeError, PointError):
+            host = spake2plus_of_host(run, case["code_typed_on_host"], raw(case["share_p"]), raw(case["share_v"]))
+            return host["confirm_v"] != case["confirm_v"]
+        encoded_m, encoded_n = spake2plus_points()[run["exchange"]]
+        masking_point = encoded_m if "share_p" in case else encoded_n
+        share = curve.from_big_endian(raw(case.get("share_p") or case["share_v"]))
+        if share is None:
             return True
-        return False
+        w0 = int.from_bytes(raw(run["w0"]), "big")
+        masked = curve.multiply(w0, curve.from_big_endian(masking_point))
+        return curve.sum(share, curve.negate(masked)) is None
 
 
 if __name__ == "__main__":

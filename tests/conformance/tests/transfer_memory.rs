@@ -226,6 +226,70 @@ fn a_full_table_forgets_a_transfer_taken_whole_and_keeps_open_ones() -> Result<(
     )
 }
 
+/// The host forgets a transfer it took whole to make room for a new one while a transfer with a lower
+/// number is still open: the threshold for new transfers rises to the forgotten one, and the open
+/// one stays above it all the same. Its data packets are still taken; the setup packet of the
+/// forgotten transfer, and that of a transfer below it which the host never saw, are discarded with
+/// `CPB_CHECK_THRESHOLD`.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn an_open_transfer_outlives_the_threshold_that_passes_it() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/transfer_memory.rs::an_open_transfer_outlives_the_threshold_that_passes_it";
+    let mut world = World::new(SEED);
+    let (group, sender) =
+        group_with_a_limited_host(&mut world, TEST, |config| config.limits.max_open_transfers = TWO_PLACES)?;
+    let host = group.host.clone();
+    let mark = world.mark();
+    let (open, open_messages) = held_transfer(&mut world, TEST, &sender, &host, TWO_PACKETS, ONE_PACKET)?;
+    deliver(&mut world, TEST, host.device, &open_messages)?;
+    let (unseen, unseen_messages) = held_transfer(&mut world, TEST, &sender, &host, TWO_PACKETS, 0)?;
+    let (whole, whole_messages) = held_transfer(&mut world, TEST, &sender, &host, ONE_PACKET, ONE_PACKET)?;
+    deliver(&mut world, TEST, host.device, &whole_messages)?;
+    let (newer, newer_messages) = held_transfer(&mut world, TEST, &sender, &host, TWO_PACKETS, 0)?;
+    deliver(&mut world, TEST, host.device, &newer_messages)?;
+    let (taken, _) = transfers_taken(&world, host.device, mark, &sender.reference);
+    step(
+        &world,
+        TEST,
+        "goal 4; format 9.5",
+        "the host opens a transfer, takes a later one whole and forgets that one to take a third",
+        &format!("transfers in order {open}, {unseen} (held back), {whole}, {newer}; taken {taken:?}"),
+        taken == [open, whole, newer] && open < unseen && unseen < whole,
+    )?;
+
+    let mark = world.mark();
+    let mut outcomes = Vec::new();
+    for (transfer, messages) in [(whole, &whole_messages), (unseen, &unseen_messages)] {
+        let setup = messages.first().ok_or("a transfer sent no setup packet")?;
+        let setup_mark = world.mark();
+        let statuses = deliver(&mut world, TEST, host.device, std::slice::from_ref(setup))?;
+        outcomes.push((transfer, statuses, checks_since(&world, host.device, setup_mark)));
+    }
+    let status = send_run_packet(&mut world, &sender, &host, open, TWO_PACKETS, true)?;
+    settle_network(&mut world, TEST)?;
+    let (opened, packets) = transfers_taken(&world, host.device, mark, &sender.reference);
+    let refused = outcomes.iter().all(|(_, statuses, checks)| {
+        *statuses == [cpb_status::CPB_STATUS_DISCARDED] && checks.contains(&cpb_check::CPB_CHECK_THRESHOLD)
+    });
+    check(
+        &world,
+        required(
+            TEST,
+            &[],
+            "goal 4; format 9.5",
+            "after the host forgets a transfer taken whole, it discards the setup packet of that transfer and of a \
+             lower one it never saw, naming CPB_CHECK_THRESHOLD, and takes the last data packet of the open transfer \
+             with a lower number still",
+        ),
+        &format!(
+            "setup packets {outcomes:?}, transfers opened {opened:?}; last packet of transfer {open} sent {status:?}, \
+             packets accepted {packets:?}"
+        ),
+        refused && opened.is_empty() && packets == [(open, u64::from(TWO_PACKETS))],
+    )
+}
+
 /// The host keeps `receive_window` packet numbers above the threshold of a transfer. A number
 /// beyond the window moves it so that the number is its last, and raises the threshold by as much:
 /// a number at or below the new threshold is discarded with `CPB_CHECK_THRESHOLD`, taken or not; a
@@ -287,6 +351,58 @@ fn a_number_beyond_the_window_moves_it_and_the_threshold() -> Result<(), Failure
                  {BELOW_THE_MOVED_WINDOW} and {AT_THE_MOVED_THRESHOLD}, below and at the threshold, are discarded \
                  naming CPB_CHECK_THRESHOLD, packet {INSIDE_THE_MOVED_WINDOW} is taken, and packet \
                  {BEYOND_THE_WINDOW} given again is discarded naming CPB_CHECK_ONCE"
+            ),
+        ),
+        &format!("{outcomes:?}"),
+        outcomes.iter().all(|(.., held)| *held),
+    )
+}
+
+/// The receiver's own limit for a transfer is a packet number, not a count of the packets taken: of
+/// a transfer longer than the limit, the first data packet to come may be the one numbered as the
+/// limit, which the host takes; one numbered above it is discarded with
+/// `CPB_CHECK_TRANSFER_LENGTH` though the host took none or fewer than the limit.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn the_limit_of_a_transfer_is_a_packet_number() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/transfer_memory.rs::the_limit_of_a_transfer_is_a_packet_number";
+    let mut world = World::new(SEED);
+    let (group, sender) =
+        group_with_a_limited_host(&mut world, TEST, |config| config.default_receive_limit = DEFAULT_LIMIT)?;
+    let host = group.host.clone();
+    let mut outcomes = Vec::new();
+    for order in [[DEFAULT_LIMIT + 1, DEFAULT_LIMIT], [DEFAULT_LIMIT, DEFAULT_LIMIT + 1]] {
+        let (transfer, messages) =
+            held_transfer(&mut world, TEST, &sender, &host, BEYOND_THE_DEFAULT_LIMIT, BEYOND_THE_DEFAULT_LIMIT)?;
+        let setup = messages.first().ok_or("the transfer sent no setup packet")?;
+        deliver(&mut world, TEST, host.device, std::slice::from_ref(setup))?;
+        for number in order {
+            let index = usize::try_from(number).map_err(|_| "a packet number beyond the platform")?;
+            let packet = messages.get(index).ok_or("a data packet was not sent")?;
+            let mark = world.mark();
+            let statuses = deliver(&mut world, TEST, host.device, std::slice::from_ref(packet))?;
+            let checks = checks_since(&world, host.device, mark);
+            let (_, taken) = transfers_taken(&world, host.device, mark, &sender.reference);
+            let held = if number > DEFAULT_LIMIT {
+                statuses == [cpb_status::CPB_STATUS_DISCARDED]
+                    && checks.contains(&cpb_check::CPB_CHECK_TRANSFER_LENGTH)
+                    && taken.is_empty()
+            } else {
+                taken == [(transfer, u64::from(number))]
+            };
+            outcomes.push((number, statuses, checks, taken, held));
+        }
+    }
+    check(
+        &world,
+        required(
+            TEST,
+            &[],
+            "goal 4; format 9.5; api.md A.6",
+            &format!(
+                "of a transfer of {BEYOND_THE_DEFAULT_LIMIT} data packets under a limit of {DEFAULT_LIMIT}, the host \
+                 takes packet {DEFAULT_LIMIT} as the first one and discards the packet after it, naming \
+                 CPB_CHECK_TRANSFER_LENGTH, whichever of the two comes first"
             ),
         ),
         &format!("{outcomes:?}"),

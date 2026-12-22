@@ -195,6 +195,7 @@ sat trace {
   bind
   bind
   take_state
+  host_certify
   host_suspend
   owner_decide
   take_state
@@ -299,7 +300,7 @@ sat trace {
   forget_t
   setup
   recv_setup
-  assert exists K1, K2, L1, L2. acc_setup(K1, L1) & acc_setup(K2, L2) & k_from(K1) = k_from(K2) & k_to(K1) = k_to(K2) & le_t(k_tid(K1), threshold_t(k_to(K1), k_from(K1))) & !le_t(k_tid(K2), threshold_t(k_to(K2), k_from(K2))) & !bad(k_from(K1))
+  assert exists K1, K2, L1, L2. acc_setup(K1, L1) & acc_setup(K2, L2) & k_from(K1) = k_from(K2) & k_to(K1) = k_to(K2) & le_t(k_tid(K1), forgot_t(k_to(K1), k_from(K1))) & !le_t(k_tid(K2), forgot_t(k_to(K2), k_from(K2))) & !bad(k_from(K1))
 }
 # the receiver forgets a transfer and its sender restarts; the receiver takes the announcement of the new
 #   session and accepts a transfer of it under a number not above the forgotten one
@@ -318,7 +319,7 @@ sat trace {
   setup
   recv_setup
   forget_t
-  assert exists K, L. acc_setup(K, L) & le_t(k_tid(K), threshold_t(k_to(K), k_from(K)))
+  assert exists K, L. acc_setup(K, L) & le_t(k_tid(K), forgot_t(k_to(K), k_from(K)))
   restart
   setup
   announce
@@ -365,7 +366,7 @@ sat trace {
   setup
   recv_setup
   forget_t
-  assert exists K, L. acc_setup(K, L) & le_t(k_tid(K), threshold_t(k_to(K), k_from(K)))
+  assert exists K, L. acc_setup(K, L) & le_t(k_tid(K), forgot_t(k_to(K), k_from(K)))
   restart
   restart
   setup
@@ -386,7 +387,7 @@ sat trace {
   adv_send_setup
   recv_setup
   forget_t
-  assert exists K, L. acc_setup(K, L) & le_t(k_tid(K), threshold_t(k_to(K), k_from(K)))
+  assert exists K, L. acc_setup(K, L) & le_t(k_tid(K), forgot_t(k_to(K), k_from(K)))
   owner_decide
   take_state
   adv_send_setup
@@ -410,7 +411,7 @@ sat trace {
   setup
   recv_setup
   forget_t
-  assert exists K, L. acc_setup(K, L) & le_t(k_tid(K), threshold_t(k_to(K), k_from(K)))
+  assert exists K, L. acc_setup(K, L) & le_t(k_tid(K), forgot_t(k_to(K), k_from(K)))
   owner_decide
   take_state
   host_certify
@@ -647,7 +648,7 @@ sat trace {
   take_announce
   host_send_state
   take_cstate
-  assert exists D, W1, W2, W. moved(D, W1, W2) & le_e(W1, W) & W != W1 & W != W2 & le_e(W, W2) & !bad(D) & !host(known(D), D)
+  assert exists D, W1, W2, W. moved(D, W1, W2) & next_e(W1, W) & next_e(W, W2) & !bad(D) & !host(known(D), D)
 }
 # after the owner key changed, the group owner of the earlier epoch makes its group closure public: a device that has not
 #   learned of the owner key update takes it, and the one that moved does not
@@ -812,7 +813,7 @@ sat trace {
   assert exists D, S. copied(D, D) & used_s(D, S) & S != boot(D)
 }
 # the owner key changes and the group owner closes the group under the new key: a device that has not learned of the
-#   change takes the group closure, which carries the owner key update record, and holds the later epoch
+#   change takes the owner key update record and the group closure, in one step of the model, and holds the later epoch
 sat trace {
   owner_decide
   bind
@@ -937,6 +938,7 @@ sat trace {
   bind
   bind
   take_state
+  host_certify
   host_suspend
   announce
   announce
@@ -1415,7 +1417,7 @@ sat trace {
   adv_send_setup
   recv_setup
   forget_t
-  assert exists K, L. acc_setup(K, L) & le_t(k_tid(K), threshold_t(k_to(K), k_from(K)))
+  assert exists K, L. acc_setup(K, L) & le_t(k_tid(K), forgot_t(k_to(K), k_from(K)))
   owner_decide
   take_state
   adv_send_setup
@@ -1597,4 +1599,85 @@ sat trace {
   adv_evidence
   take_evidence
   assert exists H. closing(H) & copied(H, H) & stopped(H)
+}
+# a member takes evidence that the key of its host is copied and keeps the key reference; a later group state names
+#   the member host, and the certified group state it makes revokes that key while it keeps no evidence to send
+sat trace {
+  owner_decide
+  bind
+  take_state
+  compromise
+  adv_evidence
+  take_evidence
+  owner_decide
+  take_state
+  host_certify
+  assert exists H, F, B. host(known(H), H) & ref_taken(H, F) & !held_ev(H, F) & l_honest(B) & l_gstate(B) = known(H) &
+    l_copied(B, F) & !bad(H) & H != F
+}
+# a group member keeps only the key reference of the copied key of its host and becomes the host of a later group
+#   state; it then takes the evidence again by a step of its own and sends it to a member
+sat trace {
+  owner_decide
+  bind
+  bind
+  take_state
+  compromise
+  adv_evidence
+  take_evidence
+  owner_decide
+  take_state
+  take_state
+  host_certify
+  host_evidence
+  host_send_evidence
+  assert exists D, H, E, F. hev_sent(D, H, E, F) & ref_taken(H, F) & host(E, H) & D != H & !bad(H) & !bad(D)
+}
+# the first data packet a receiver accepts in a transfer is numbered at its own limit, below the declared length
+sat trace {
+  owner_decide
+  bind
+  bind
+  take_state
+  host_certify
+  announce
+  announce
+  take_announce
+  host_send_state
+  take_state
+  take_cstate
+  setup
+  recv_setup
+  send
+  recv_d
+  assert exists K, L, Q, C. acc_setup(K, L) & acc_d(K, Q, C) & Q = lim(K) & le_q(Q, L) & Q != L & !bad(k_from(K))
+}
+# a receiver holds a transfer open and has taken the last packet of a later one; taking the setup packet of a third
+#   transfer, it raises its threshold for the sender to the number of the finished one, and then accepts a data packet
+#   of the transfer it holds open, though that is numbered below the threshold
+sat trace {
+  owner_decide
+  bind
+  bind
+  take_state
+  host_certify
+  announce
+  announce
+  take_announce
+  host_send_state
+  take_state
+  take_cstate
+  setup
+  recv_setup
+  setup
+  recv_setup
+  send
+  recv_d
+  setup
+  recv_setup
+  send
+  recv_d
+  assert exists K1, K3, L1, Q1, Q3, C. k_to(K1) = k_to(K3) & k_from(K1) = k_from(K3) & !le_t(k_tid(K3), k_tid(K1)) &
+    acc_end(K3, Q3) & threshold_t(k_to(K3), k_from(K3)) = k_tid(K3) & open(K1, L1) & acc_d(K1, Q1, C) &
+    !bad(k_from(K1))
 }

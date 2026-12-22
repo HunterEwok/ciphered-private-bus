@@ -59,9 +59,7 @@ pub struct Vector {
 /// for a name the header does not have.
 #[must_use]
 pub fn check_named(name: &str) -> Option<cpb_check> {
-    (cpb_check::CPB_CHECK_NONE.0..=cpb_check::CPB_CHECK_CAPACITY.0)
-        .map(cpb_check)
-        .find(|check| check.name() == Some(name))
+    cpb_check::ALL.into_iter().find(|check| check.name() == Some(name))
 }
 
 /// The radix of the hexadecimal digits of the files.
@@ -175,8 +173,9 @@ mod tests {
 
     #[test]
     fn checks_are_found_by_their_names() {
-        assert_eq!(super::check_named("CPB_CHECK_MALFORMED"), Some(cpb_sys::cpb_check::CPB_CHECK_MALFORMED));
-        assert_eq!(super::check_named("CPB_CHECK_CAPACITY"), Some(cpb_sys::cpb_check::CPB_CHECK_CAPACITY));
+        for name in ["CPB_CHECK_MALFORMED", "CPB_CHECK_CAPACITY", "CPB_CHECK_NEXT_OWNER_KEY"] {
+            assert_eq!(super::check_named(name).and_then(cpb_sys::cpb_check::name), Some(name));
+        }
         assert_eq!(super::check_named("CPB_CHECK_NOTHING"), None);
     }
 

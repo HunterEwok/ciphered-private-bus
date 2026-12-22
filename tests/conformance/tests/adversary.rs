@@ -17,13 +17,15 @@
 )]
 
 use cpb_conformance::catalog::rename_group;
-use cpb_conformance::group::{Member, begin_member_sessions, event_kinds, group_with_members, settle_network, step_ok};
+use cpb_conformance::group::{
+    Member, begin_member_sessions, event_kinds, group_with_members, reported, settle_network, step_ok,
+};
 use cpb_conformance::observe::{require_suites, required, sent_by_device, supported_suites};
 use cpb_conformance::states::{Snapshot, discard_claim, discards, message_kind, snapshot};
 use cpb_conformance::{Failure, check};
 use cpb_simulator::interface::Destination;
 use cpb_simulator::{Envelope, Participant, World};
-use cpb_sys::{cpb_event_kind, cpb_message_kind};
+use cpb_sys::{cpb_check, cpb_event_kind, cpb_message_kind};
 
 const ANNOUNCEMENT_WITH_LINE: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_ANNOUNCEMENT_WITH_LINE;
 
@@ -145,6 +147,10 @@ fn messages_given_again_change_nothing() -> Result<(), Failure> {
     Ok(())
 }
 
+/// What the log may name for an announcement that comes with the line of another device: two
+/// conditions of format 7.5 fail at once, and the text does not say which a device checks first.
+const MISMATCHED_LINE_CHECKS: [cpb_check; 2] = [cpb_check::CPB_CHECK_LINE_NOT_HELD, cpb_check::CPB_CHECK_SIGNATURE];
+
 /// Where `length` begins in a message header (format 3.1).
 const LENGTH_OFFSET: usize = 3;
 /// The bytes of a message header.
@@ -181,9 +187,21 @@ fn spliced(with_line: &[u8], announcement: &[u8]) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
+/// The announcement inside the last `AnnouncementWithLine` of `device` since `mark` that carries one
+/// for every device, not for one session, and the message itself.
+fn session_announced(world: &World, device: usize, mark: usize) -> Option<(Vec<u8>, Envelope)> {
+    world.sent_since(Participant::Device(device), mark).into_iter().rev().find_map(|envelope| {
+        let start = inner_announcement_start(&envelope.bytes)?;
+        let announcement = envelope.bytes.get(start..)?.to_vec();
+        (message_kind(&announcement) == Some(cpb_message_kind::CPB_MESSAGE_SESSION_ANNOUNCEMENT))
+            .then(|| (announcement, envelope.clone()))
+    })
+}
+
 /// The attacker assembles a message from two it saw: the line of one group member with the session
-/// announcement of another. The receiver discards it: the line does not name the key of the
-/// announcement.
+/// announcement of another, of a session that did not reach the receiver. The receiver discards it:
+/// the line does not name the key of the announcement. The announcement with its own line it then
+/// takes.
 ///
 /// Requirement: R-037
 #[test]
@@ -204,13 +222,15 @@ fn an_announcement_assembled_from_two_is_discarded() -> Result<(), Failure> {
         let with_line = sent_by_device(&world, lined.device, ANNOUNCEMENT_WITH_LINE)
             .pop()
             .ok_or("the group member sent no announcement with its line")?;
-        let other = sent_by_device(&world, announced.device, ANNOUNCEMENT_WITH_LINE)
-            .pop()
-            .ok_or("the other group member sent no announcement with its line")?;
-        let announcement = inner_announcement_start(&other.bytes)
-            .and_then(|start| other.bytes.get(start..))
-            .ok_or("no announcement inside the announcement with a line")?
-            .to_vec();
+        let participant = Participant::Device(receiver.device);
+        let begun = world.mark();
+        world.isolated.push(participant);
+        let call = world.start_session(announced.device)?;
+        step_ok(&world, TEST, "api.md 3.1", call)?;
+        settle_network(&mut world, TEST)?;
+        world.isolated.retain(|isolated| *isolated != participant);
+        let (announcement, genuine) = session_announced(&world, announced.device, begun)
+            .ok_or("the other group member sent no session announcement with its line")?;
         let bytes = spliced(&with_line.bytes, &announcement).ok_or("the two messages could not be put together")?;
         let claim = discard_claim(
             TEST,
@@ -219,9 +239,38 @@ fn an_announcement_assembled_from_two_is_discarded() -> Result<(), Failure> {
             "a group member discards an AnnouncementWithLine whose line names another key than the device of its \
              announcement",
         );
+        let mark = world.mark();
         if !discards(&mut world, claim, receiver.device, &with_line.from_address, bytes)? {
             return Err(Failure::from(format!("{TEST}: R-037 a member took a line with another's announcement")));
         }
+        let named: Vec<_> = world.logs_since(participant, mark).iter().map(|log| log.check).collect();
+        check(
+            &world,
+            required(
+                TEST,
+                &["R-037"],
+                "format 7.5; api.md A.6",
+                "the log names what the message failed: the line is not that of the device of the announcement \
+                 (CPB_CHECK_LINE_NOT_HELD), so its key does not verify the signature either (CPB_CHECK_SIGNATURE)",
+            ),
+            &format!("{named:?}"),
+            named.iter().any(|name| MISMATCHED_LINE_CHECKS.contains(name)),
+        )?;
+        let mark = world.mark();
+        world.inject(participant, &genuine.from_address, genuine.bytes)?;
+        settle_network(&mut world, TEST)?;
+        check(
+            &world,
+            required(
+                TEST,
+                &["R-037"],
+                "format 7.5; api.md A.2",
+                "the group member takes the same announcement with the line of its own device: \
+                 CPB_EVENT_PEER_SESSION_STARTED",
+            ),
+            &event_kinds(&world, participant, mark),
+            reported(&world, participant, mark, cpb_event_kind::CPB_EVENT_PEER_SESSION_STARTED),
+        )?;
     }
     Ok(())
 }

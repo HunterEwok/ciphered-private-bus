@@ -19,24 +19,29 @@ use cpb_conformance::captured::{Captured, bytes_of, device_with_held_key, flip, 
 use cpb_conformance::catalog::{SHORT_CODE_WINDOW_SECONDS, short_code_suites, skip_without_short_code};
 use cpb_conformance::core_commands::PROPOSED_NAME;
 use cpb_conformance::group::{
-    CODE_VALID_SECONDS, Group, event_kinds, hosted_group, new_device, settle_network, step_ok,
+    CODE_VALID_SECONDS, Group, event_kinds, hosted_group, new_device, settle_network, step, step_ok,
 };
 use cpb_conformance::json;
-use cpb_conformance::observe::{asks_to_store, reported_kind, required, sent_by_device, sent_kinds, supported_suites};
+use cpb_conformance::observe::{
+    asks_to_store, first_of_kind, relay, reported_kind, required, sent_by_device, sent_kinds, supported_suites,
+};
 use cpb_conformance::states::{discard_claim, discards, message_kind};
 use cpb_conformance::{Failure, check, fail_if_any, record, skip};
 use cpb_simulator::interface::EventDetail;
 use cpb_simulator::results::Outcome;
-use cpb_simulator::{Envelope, Participant, World};
+use cpb_simulator::{Envelope, Participant, Start, World};
 use cpb_sys::{
     CPB_MAX_SHORT_CODE_FAILURES, CPB_MAX_SHORT_CODE_FAILURES_IN_A_ROW, CPB_MIN_PBKDF_ITERATIONS, cpb_cipher_suite,
-    cpb_code_close_reason, cpb_event_kind, cpb_message_kind, cpb_record_kind,
+    cpb_code_close_reason, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_short_code_close_reason,
 };
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x5348_4F52_5443_4F44;
 /// The suite whose short code exchange is SESPAKE, with a device confirmation (format 8.6).
 const SESPAKE_SUITE: cpb_cipher_suite = cpb_cipher_suite::CPB_CIPHER_SUITE_GOST256_GOST512_KUZNYECHIKMGM;
+/// The attempt at whose `ShortCodeDeviceAnnouncement` the count of the host already stands at its limit
+/// in suite 0x0005.
+const FIRST_ATTEMPT_REFUSED_BY_ITS_COUNT: u32 = CPB_MAX_SHORT_CODE_FAILURES_IN_A_ROW + 1;
 /// The digits of a short code, as the core writes them.
 const DIGITS: &str = "0123456789";
 
@@ -45,19 +50,6 @@ const HOST_ANNOUNCEMENT: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_SHORT_
 const DEVICE_ANNOUNCEMENT: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_SHORT_CODE_DEVICE_ANNOUNCEMENT;
 const CONFIRMATION: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_SHORT_CODE_CONFIRMATION;
 const DEVICE_CONFIRMATION: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_SHORT_CODE_DEVICE_CONFIRMATION;
-
-/// Takes every message in flight; gives `to` those that `from` sent, in order; gives back what
-/// `from` sent.
-fn relay(world: &mut World, from: usize, to: usize) -> Result<Vec<Envelope>, Failure> {
-    let mut relayed = Vec::new();
-    for envelope in world.take_in_flight() {
-        if envelope.from == Participant::Device(from) {
-            let _ = world.inject(Participant::Device(to), &envelope.from_address, envelope.bytes.clone())?;
-            relayed.push(envelope);
-        }
-    }
-    Ok(relayed)
-}
 
 fn kinds(envelopes: &[Envelope]) -> Vec<Option<cpb_message_kind>> {
     envelopes.iter().map(|envelope| message_kind(&envelope.bytes)).collect()
@@ -182,8 +174,10 @@ fn short_code_exchange_goes_step_by_step() -> Result<(), Failure> {
 
 /// The person typed other digits on the host: each attempt fails the host's check of `confirmV` and
 /// counts against the code, which the host closes with `CPB_CODE_FAILED_CHECKS` after
-/// `max_short_code_failures` failed checks, and in suite 0x0005 after
-/// `max_short_code_failures_in_a_row`; never before.
+/// `max_short_code_failures` failed checks; never before. In suite 0x0005 the host learns of no
+/// failure: it counts an attempt when it takes the `ShortCodeDeviceAnnouncement` and lowers the count
+/// once `MAC_B` verifies, so it closes the code on the first announcement that comes with
+/// `max_short_code_failures_in_a_row` attempts counted, and answers it with nothing.
 ///
 /// Requirement: T-037
 #[test]
@@ -204,10 +198,12 @@ fn failed_checks_close_a_short_code() -> Result<(), Failure> {
         let (call, issued) = world.enter_short_code(host, CODE_VALID_SECONDS, &other_digits(&digits))?;
         step_ok(&world, TEST, "api.md 7.3", call)?;
         let limit =
-            if suite == SESPAKE_SUITE { CPB_MAX_SHORT_CODE_FAILURES_IN_A_ROW } else { CPB_MAX_SHORT_CODE_FAILURES };
+            if suite == SESPAKE_SUITE { FIRST_ATTEMPT_REFUSED_BY_ITS_COUNT } else { CPB_MAX_SHORT_CODE_FAILURES };
         let mark = world.mark();
         let mut closed_after = None;
+        let mut confirmed_at_the_end = false;
         for attempt in 1..=limit {
+            let attempt_mark = world.mark();
             let _ = world.open_short_code_window(device, SHORT_CODE_WINDOW_SECONDS, PROPOSED_NAME)?;
             settle_network(&mut world, TEST)?;
             let _ = world.close_short_code_window(device)?;
@@ -219,6 +215,7 @@ fn failed_checks_close_a_short_code() -> Result<(), Failure> {
             });
             if closed {
                 closed_after = Some(attempt);
+                confirmed_at_the_end = sent_kinds(&world, host, attempt_mark).contains(&CONFIRMATION);
                 break;
             }
         }
@@ -229,16 +226,17 @@ fn failed_checks_close_a_short_code() -> Result<(), Failure> {
                 &["T-037"],
                 "format C.3, 8.6; api.md 7.3",
                 &format!(
-                    "every failed check of confirmV counts against the code: the host reports \
-                     CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED with CPB_CODE_FAILED_CHECKS after exactly {limit} failed \
-                     attempts"
+                    "every failed attempt counts against the code: the host reports \
+                     CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED with CPB_CODE_FAILED_CHECKS at attempt {limit} and not \
+                     before, and sends no ShortCodeConfirmation in that attempt"
                 ),
             ),
             &format!(
-                "closed after {closed_after:?} attempts; host events: {}",
+                "closed at attempt {closed_after:?}; a ShortCodeConfirmation sent in it: {confirmed_at_the_end}; host \
+                 events: {}",
                 event_kinds(&world, Participant::Device(host), mark)
             ),
-            closed_after == Some(limit),
+            closed_after == Some(limit) && !confirmed_at_the_end,
         )?;
     }
     Ok(())
@@ -346,6 +344,8 @@ fn host_takes_a_device_confirmation_only_with_its_mac() -> Result<(), Failure> {
         };
         let mark = world.mark();
         let _ = world.inject(Participant::Device(host), &confirmation.from_address, bytes)?;
+        // The host holds the request once the device has answered its bootstrap packet (format 9.9).
+        settle_network(&mut world, TEST)?;
         let held = reported_kind(&world, host, mark, cpb_event_kind::CPB_EVENT_ADMISSION_REQUEST_HELD);
         let sent = sent_kinds(&world, host, mark);
         let observed = format!(
@@ -361,8 +361,8 @@ fn host_takes_a_device_confirmation_only_with_its_mac() -> Result<(), Failure> {
         } else {
             (
                 "the host takes the ShortCodeDeviceConfirmation as the device sent it: \
-                 CPB_EVENT_ADMISSION_REQUEST_HELD",
-                held,
+                 bootstrap packet, and, once the device has acknowledged it, CPB_EVENT_ADMISSION_REQUEST_HELD",
+                held && !sent.is_empty(),
             )
         };
         if record(&world, required(TEST, &[], "format 8.6", expected), &observed, holds)? == Outcome::Failed {
@@ -437,11 +437,6 @@ fn window_failure_limit(suite: cpb_cipher_suite) -> u32 {
     if suite == SESPAKE_SUITE { CPB_MAX_SHORT_CODE_FAILURES_IN_A_ROW } else { CPB_MAX_SHORT_CODE_FAILURES }
 }
 
-/// The first message of `kind` among `envelopes`.
-fn first_of_kind(envelopes: Vec<Envelope>, kind: cpb_message_kind) -> Option<Envelope> {
-    envelopes.into_iter().find(|envelope| message_kind(&envelope.bytes) == Some(kind))
-}
-
 /// A copy of `envelope` whose last byte has one bit changed: the last field of a
 /// `ShortCodeConfirmation` is `confirm_p`, of a `ShortCodeDeviceConfirmation` its signature.
 fn with_last_bit_changed(mut envelope: Envelope) -> Envelope {
@@ -449,6 +444,15 @@ fn with_last_bit_changed(mut envelope: Envelope) -> Envelope {
         *last ^= 1;
     }
     envelope
+}
+
+/// Whether `host` closed a bootstrapping code for failed checks since `mark`.
+fn closed_by_failed_checks(world: &World, host: usize, mark: usize) -> bool {
+    world.events_since(Participant::Device(host), mark).iter().any(|event| {
+        event.kind == cpb_event_kind::CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED
+            && matches!(&event.detail, EventDetail::Bootstrapping { close_reason, .. }
+                if *close_reason == cpb_code_close_reason::CPB_CODE_FAILED_CHECKS.0)
+    })
 }
 
 /// How many times `device` reported `kind` since `mark`.
@@ -547,6 +551,222 @@ fn a_window_takes_no_attempt_after_its_last_failed_one() -> Result<(), Failure> 
     Ok(())
 }
 
+/// The last counts a new device reported since `mark` with an event of `kind`: the failed attempts,
+/// those in a row and the reason its window closed for.
+fn last_counts(world: &World, device: usize, mark: usize, kind: cpb_event_kind) -> Option<(u32, u32, u32)> {
+    world.events_since(Participant::Device(device), mark).iter().rev().find_map(|event| match &event.detail {
+        EventDetail::ShortCode { failures, failures_in_a_row, close_reason } if event.kind == kind => {
+            Some((*failures, *failures_in_a_row, *close_reason))
+        }
+        _ => None,
+    })
+}
+
+/// Opens a window on `device`, whose code a person types anew on `host`, and lets `attempts` attempts
+/// fail on a changed `confirmP`; gives the host's answer, which begins one attempt more when the
+/// device is given it again.
+fn failed_attempts_in_a_window(
+    world: &mut World,
+    test: &str,
+    (host, device): (usize, usize),
+    digits: &str,
+    attempts: u32,
+) -> Result<Envelope, Failure> {
+    let (call, typed) = world.enter_short_code(host, CODE_VALID_SECONDS, digits)?;
+    step_ok(world, test, "api.md 7.3", call)?;
+    let call = world.open_short_code_window(device, SHORT_CODE_WINDOW_SECONDS, PROPOSED_NAME)?;
+    step_ok(world, test, "api.md 7.3", call)?;
+    let _ = relay(world, device, host)?;
+    let answer = first_of_kind(relay(world, host, device)?, HOST_ANNOUNCEMENT)
+        .ok_or("the host did not answer the device's ShortCodeAnnouncement")?;
+    let _ = relay(world, device, host)?;
+    let forged = first_of_kind(world.take_in_flight(), CONFIRMATION)
+        .map(with_last_bit_changed)
+        .ok_or("the host sent no ShortCodeConfirmation")?;
+    let participant = Participant::Device(device);
+    for attempt in 1..=attempts {
+        if attempt > 1 {
+            let _ = world.inject(participant, &answer.from_address, answer.bytes.clone())?;
+            let _ = world.take_in_flight();
+        }
+        let _ = world.inject(participant, &forged.from_address, forged.bytes.clone())?;
+        let _ = world.take_in_flight();
+    }
+    let call = world.revoke_bootstrapping_code(host, typed.code_id)?;
+    step_ok(world, test, "api.md 7.2", call)?;
+    Ok(answer)
+}
+
+/// In suite 0x0005 a new window sets back only the count of failed attempts in a row: a code whose
+/// every window ends with fewer than those is spent at its `max_short_code_failures`-th failed
+/// attempt in all, closes its window with `CPB_SHORT_CODE_SPENT` and is not taken again; a restart in
+/// between gives no attempt back, and the attempt it interrupted stays counted. A code the device
+/// issues after that opens a window again (format 8.6; api.md 7.3).
+///
+/// Requirement: F-021
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_short_code_is_spent_after_its_failed_attempts_in_all() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/short_codes.rs::a_short_code_is_spent_after_its_failed_attempts_in_all";
+    const ATTEMPT_FAILED: cpb_event_kind = cpb_event_kind::CPB_EVENT_SHORT_CODE_ATTEMPT_FAILED;
+    const WINDOW_CLOSED: cpb_event_kind = cpb_event_kind::CPB_EVENT_SHORT_CODE_WINDOW_CLOSED;
+    /// The failed attempts of a window, one fewer than close it.
+    const OF_A_WINDOW: u32 = CPB_MAX_SHORT_CODE_FAILURES_IN_A_ROW - 1;
+    /// The window in which the device restarts in place of its last failed attempt.
+    const RESTARTED_WINDOW: u32 = 2;
+    if !supported_suites().contains(&SESPAKE_SUITE) {
+        return skip(
+            SEED,
+            TEST,
+            "format 4.11, 8.6",
+            "cipher suite 0x0005, the one suite that spends a short code after its failed attempts in all",
+            "the build of the library does not support cipher suite 0x0005",
+        );
+    }
+    let mut world = World::new(SEED);
+    let group = hosted_group(&mut world, TEST, SESPAKE_SUITE)?;
+    let host = group.host.device;
+    let device = new_device(&mut world, TEST, "new device", SESPAKE_SUITE)?;
+    let (call, digits) = world.issue_short_code(device, CPB_MIN_PBKDF_ITERATIONS)?;
+    step_ok(&world, TEST, "api.md 7.3", call)?;
+    let mut last_answer = None;
+    for window in 1..=CPB_MAX_SHORT_CODE_FAILURES / OF_A_WINDOW {
+        let mark = world.mark();
+        let restarted = window == RESTARTED_WINDOW;
+        let attempts = if restarted { OF_A_WINDOW - 1 } else { OF_A_WINDOW };
+        let answer = failed_attempts_in_a_window(&mut world, TEST, (host, device), &digits, attempts)?;
+        let failures = window * OF_A_WINDOW;
+        let spent = failures == CPB_MAX_SHORT_CODE_FAILURES;
+        let reported = last_counts(&world, device, mark, ATTEMPT_FAILED).map(|(all, in_a_row, _)| (all, in_a_row));
+        let expected_counts = if restarted { (failures - 1, OF_A_WINDOW - 1) } else { (failures, OF_A_WINDOW) };
+        let closed = last_counts(&world, device, mark, WINDOW_CLOSED);
+        let closed_as_said = if spent {
+            closed == Some((failures, OF_A_WINDOW, cpb_short_code_close_reason::CPB_SHORT_CODE_SPENT.0))
+        } else {
+            closed.is_none()
+        };
+        let expected = format!(
+            "window {window} of the code: the last failed attempt of the device reports the failed attempts in all \
+             and in a row {expected_counts:?}, and the window {}",
+            if spent { "closes with CPB_SHORT_CODE_SPENT and those counts" } else { "stays open" }
+        );
+        check(
+            &world,
+            required(TEST, &["F-021"], "format 8.6; api.md 7.3, A.2", &expected),
+            &format!("last failed attempt {reported:?}; window closed (in all, in a row, reason) {closed:?}"),
+            reported == Some(expected_counts) && closed_as_said,
+        )?;
+        if restarted {
+            restart_with_an_attempt_in_progress(&mut world, TEST, device, &answer)?;
+        } else if !spent {
+            let call = world.close_short_code_window(device)?;
+            step_ok(&world, TEST, "api.md 7.3", call)?;
+        }
+        last_answer = Some(answer);
+    }
+    let answer = last_answer.ok_or("no window was opened")?;
+    let claim =
+        discard_claim(TEST, &["F-021"], "format 8.6", "a device whose code is spent discards the host's answer");
+    let answer_discarded = discards(&mut world, claim, device, &answer.from_address, answer.bytes)?;
+    let mark = world.mark();
+    let refused = world.open_short_code_window(device, SHORT_CODE_WINDOW_SECONDS, PROPOSED_NAME)?;
+    let sent = sent_kinds(&world, device, mark);
+    let (issued, _) = world.issue_short_code(device, CPB_MIN_PBKDF_ITERATIONS)?;
+    let opened = world.open_short_code_window(device, SHORT_CODE_WINDOW_SECONDS, PROPOSED_NAME)?;
+    check(
+        &world,
+        required(
+            TEST,
+            &["F-021"],
+            "format 8.6; api.md 7.3",
+            "a spent code is not taken again: cpb_core_open_short_code_window is refused and sends nothing; after \
+             cpb_core_issue_short_code makes a new code it returns CPB_STATUS_OK",
+        ),
+        &format!(
+            "window with the spent code {:?}, sent {sent:?}; new code {:?}, window with it {:?}",
+            refused.status, issued.status, opened.status
+        ),
+        answer_discarded && !refused.is_ok() && sent.is_empty() && issued.is_ok() && opened.is_ok(),
+    )
+}
+
+/// The device takes the host's answer, which begins an attempt, loses its power and starts again: it
+/// has no window open, so it discards the same answer (format 8.6).
+fn restart_with_an_attempt_in_progress(
+    world: &mut World,
+    test: &str,
+    device: usize,
+    answer: &Envelope,
+) -> Result<(), Failure> {
+    let mark = world.mark();
+    let _ = world.inject(Participant::Device(device), &answer.from_address, answer.bytes.clone())?;
+    let sent = sent_kinds(world, device, mark);
+    step(
+        world,
+        test,
+        "format 8.6",
+        "the device takes the host's answer once more and answers with a ShortCodeDeviceAnnouncement",
+        &format!("sent {sent:?}"),
+        sent.contains(&DEVICE_ANNOUNCEMENT),
+    )?;
+    let _ = world.take_in_flight();
+    world.lose_power(device)?;
+    let call = world.start_device(device, Start::default())?;
+    step_ok(world, test, "api.md 3.1", call)?;
+    let claim = discard_claim(
+        test,
+        &["T-076"],
+        "format 8.6, C.3",
+        "a restart closes the window: the device discards the answer",
+    );
+    if !discards(world, claim, device, &answer.from_address, answer.bytes.clone())? {
+        return Err(Failure::from(format!("{test}: a window outlived a restart of the device")));
+    }
+    Ok(())
+}
+
+/// In every suite with short codes a restart of the new device closes its window with the attempt in
+/// progress: the device then discards the host's answer, until a person opens a new window (format
+/// 8.6, C.3).
+///
+/// Requirement: T-076
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_restart_closes_the_window_of_a_short_code() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/short_codes.rs::a_restart_closes_the_window_of_a_short_code";
+    const ONE_ATTEMPT: u32 = 1;
+    let suites = short_code_suites();
+    if suites.is_empty() {
+        return skip_without_short_code(SEED, TEST);
+    }
+    for suite in suites {
+        let mut world = World::new(SEED);
+        let group = hosted_group(&mut world, TEST, suite)?;
+        let device = new_device(&mut world, TEST, "new device", suite)?;
+        let (call, digits) = world.issue_short_code(device, CPB_MIN_PBKDF_ITERATIONS)?;
+        step_ok(&world, TEST, "api.md 7.3", call)?;
+        let pair = (group.host.device, device);
+        let answer = failed_attempts_in_a_window(&mut world, TEST, pair, &digits, ONE_ATTEMPT)?;
+        restart_with_an_attempt_in_progress(&mut world, TEST, device, &answer)?;
+        let mark = world.mark();
+        let call = world.open_short_code_window(device, SHORT_CODE_WINDOW_SECONDS, PROPOSED_NAME)?;
+        let sent = sent_kinds(&world, device, mark);
+        check(
+            &world,
+            required(
+                TEST,
+                &["T-076"],
+                "format 8.6, C.3; api.md 7.3",
+                "the registration of the code outlives the restart: a new window opens with CPB_STATUS_OK and the \
+                 device sends a ShortCodeAnnouncement",
+            ),
+            &format!("{:?}; sent {sent:?}", call.status),
+            call.is_ok() && sent.contains(&SHORT_CODE_ANNOUNCEMENT),
+        )?;
+    }
+    Ok(())
+}
+
 /// Two new devices with windows open: the host's answer to the first, given to the second, names
 /// another device and is discarded; the first takes it.
 ///
@@ -603,8 +823,8 @@ fn a_short_code_answer_reaches_only_its_addressee() -> Result<(), Failure> {
 
 /// In suite 0x0005 the host takes a `ShortCodeDeviceConfirmation` only if its signature verifies;
 /// one whose signature fails is a failed check of `MAC_B`. Each attempt of the exchange ends with a
-/// changed signature: the host sends no bootstrap packet, and closes the code after
-/// `max_short_code_failures_in_a_row` such attempts, never before.
+/// changed signature: the host sends no bootstrap packet, and closes the code on the announcement
+/// that follows `max_short_code_failures_in_a_row` such attempts, never before.
 ///
 /// Requirement: R-045
 #[test]
@@ -624,7 +844,7 @@ fn a_device_confirmation_with_a_failed_signature_counts_against_the_code() -> Re
     let Exchange { mut world, group, device } = typed_exchange(TEST, SESPAKE_SUITE, None)?;
     let host = group.host.device;
     let mark = world.mark();
-    let mut closed_after = None;
+    let mut closed_at = None;
     let mut bootstrap_sent = false;
     for attempt in 1..=CPB_MAX_SHORT_CODE_FAILURES_IN_A_ROW {
         let _ = world.open_short_code_window(device, SHORT_CODE_WINDOW_SECONDS, PROPOSED_NAME)?;
@@ -641,14 +861,18 @@ fn a_device_confirmation_with_a_failed_signature_counts_against_the_code() -> Re
         bootstrap_sent |= !world.sent_since(Participant::Device(host), before).is_empty();
         let _ = world.take_in_flight();
         let _ = world.close_short_code_window(device)?;
-        let closed = world.events_since(Participant::Device(host), mark).iter().any(|event| {
-            event.kind == cpb_event_kind::CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED
-                && matches!(&event.detail, EventDetail::Bootstrapping { close_reason, .. }
-                    if *close_reason == cpb_code_close_reason::CPB_CODE_FAILED_CHECKS.0)
-        });
-        if closed {
-            closed_after = Some(attempt);
+        if closed_by_failed_checks(&world, host, mark) {
+            closed_at = Some(attempt);
             break;
+        }
+    }
+    if closed_at.is_none() {
+        let _ = world.open_short_code_window(device, SHORT_CODE_WINDOW_SECONDS, PROPOSED_NAME)?;
+        let _ = relay(&mut world, device, host)?;
+        let _ = relay(&mut world, host, device)?;
+        let _ = relay(&mut world, device, host)?;
+        if closed_by_failed_checks(&world, host, mark) {
+            closed_at = Some(FIRST_ATTEMPT_REFUSED_BY_ITS_COUNT);
         }
     }
     check(
@@ -659,15 +883,15 @@ fn a_device_confirmation_with_a_failed_signature_counts_against_the_code() -> Re
             "format 8.6",
             &format!(
                 "a ShortCodeDeviceConfirmation whose signature fails is a failed check of MAC_B: the host sends \
-                 nothing for it and closes the code with CPB_CODE_FAILED_CHECKS after exactly \
-                 {CPB_MAX_SHORT_CODE_FAILURES_IN_A_ROW} such attempts"
+                 nothing for it and closes the code with CPB_CODE_FAILED_CHECKS on the ShortCodeDeviceAnnouncement of \
+                 attempt {FIRST_ATTEMPT_REFUSED_BY_ITS_COUNT}, not before"
             ),
         ),
         &format!(
-            "closed after {closed_after:?} attempts; host sent after a changed confirmation: {bootstrap_sent}; host \
+            "closed at attempt {closed_at:?}; host sent after a changed confirmation: {bootstrap_sent}; host \
              events: {}",
             event_kinds(&world, Participant::Device(host), mark)
         ),
-        closed_after == Some(CPB_MAX_SHORT_CODE_FAILURES_IN_A_ROW) && !bootstrap_sent,
+        closed_at == Some(FIRST_ATTEMPT_REFUSED_BY_ITS_COUNT) && !bootstrap_sent,
     )
 }

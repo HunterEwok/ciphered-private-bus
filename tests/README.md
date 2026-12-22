@@ -41,8 +41,9 @@ request.
 
 Each row has a permanent identifier, the place of the requirement and the tests that check it, or
 says why no test can check it through the interface (`outside`), or what its test still needs
-(`awaits`), which the check lists on each run. A test names the rows it checks with a comment
-`Requirement: <identifier>`. `.github/scripts/check_requirements.py` checks that every requirement
+(`awaits`), which the check lists on each run. A row with tests may say what of the requirement they
+do not reach (`not_reached`). A test names the rows it checks with a comment
+`Requirement: <identifier>` above its function. `.github/scripts/check_requirements.py` checks that every requirement
 of the texts has its row, that every row names a place that is in the text, and that every row
 names a test that exists; `check_requirements.py --missing` prints a row for each requirement that
 has none.
@@ -105,7 +106,9 @@ each file names, since the format does not define one.
 `tools/crypto_tests/test_bus_vectors.py` checks every file a second way: it reads each structure
 back with the reader of `tools/cpb_format/`, computes every hash, HMAC and HKDF value with other
 libraries, verifies every signature, opens every encapsulation and packet, and opens the owner
-request and the host response from the side of the receiver.
+request and the host response from the side of the receiver. `test_second_implementations.py` beside
+it opens the packets and verifies the signatures whose keys are points with code apart from
+`tools/cpb_crypto/`, which first passes the published examples.
 
 ## Message Vectors
 
@@ -126,7 +129,8 @@ The expected outcome of each vector is written by hand in `tools/make_vectors.py
 the reader of `tools/cpb_format/` must agree with it before the file is written. Every signature in
 an accepted vector verifies, by the algorithms of `tools/cpb_crypto/`, under one of three signing keys
 that the file lists, and every field that names a signing key holds it; an accepted signed structure
-also gives the content its signature covers (Section 3.4), and `tools/crypto_tests/` verifies each.
+also gives the content its signature covers (Section 3.4), and `tools/crypto_tests/` verifies each, and
+each signature inside an accepted vector over the Group the text gives it.
 A signature here is an input to signature verification: an implementation signs with its own fresh
 randomness, and those bytes are never compared with these. The other bytes, such as hashes, come
 from SHAKE256 of a label and do not match what they name, so the files are the same on every run.
@@ -254,10 +258,14 @@ bootstrapping codes a run of the bus gave and give them to the implementation th
 which bytes enter it (`docs/spec/api.md`, Sections 4.1, 5.2 and 7.2), and play random schedules of a
 group: deliveries in any order, lost and repeated messages, transfers, new sessions, power failures,
 the next deadline, suspensions, next group states and owner key updates, with the oracle of the bus
-model after every step. Everything comes from the seed of the run, so an input repeats from the seed
+model after every step. A message or a code that is taken is judged as well as one that is refused:
+what a signature or an authentication tag covers has to be what a participant made, and a refusal has
+to name its check and to change nothing. What is right is given too, a record or a code as it was
+made or the next step of the bus after the inputs, so an implementation that answers every input
+alike does not pass. Everything comes from the seed of the run, so an input repeats from the seed
 and its number in the result line. Each fuzzer gives 200 inputs in that run; `CPB_FUZZ_INPUTS` before
 the command sets another number for a long run, and `CPB_CONFORMANCE_FILTER=fuzz_` runs the fuzzers
-alone. A call on one input that has not returned within the limit, five seconds unless
+alone. An input whose calls have not returned within the limit, five seconds unless
 `CPB_FUZZ_INPUT_SECONDS` sets another, ends the run with the result line of that input, which names
 the limit, as a fuzzer does with a hang. With `CPB_FUZZ_PROGRESS` naming a file, each fuzzer appends
 to it how many of its inputs it has given, every thousand.

@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import unittest
+from dataclasses import replace
 
 import check_model_table as checker
 
@@ -38,6 +39,11 @@ KEYS_HEADER = """/*
  */
 """
 
+RESTRICTIONS = """
+restriction Once:
+  "All x #i #j. Took(x) @ i & Took(x) @ j ==> #i = #j"
+"""
+
 TEST = "tests/conformance/tests/runs.rs::a_run"
 
 
@@ -51,6 +57,7 @@ def context() -> checker.Context:
         },
         executable=["executable_group"],
         variants=checker.read_variants(KEYS_HEADER),
+        restrictions=set(checker.RESTRICTION.findall(RESTRICTIONS)),
         oracle_text='property: "only_owner"',
         tests={TEST},
     )
@@ -127,6 +134,11 @@ class CheckTest(unittest.TestCase):
         errors = checker.check_table(rows, context()).errors
         self.assertTrue(any("does not name no_rollback" in error for error in errors))
 
+    def test_a_property_the_oracle_names_only_in_a_comment_fails(self) -> None:
+        source = '/// Breaks `no_rollback` as well.\n    // property: "no_rollback"\n'
+        self.assertFalse(replace(context(), oracle_text=source).oracle_names("no_rollback"))
+        self.assertTrue(replace(context(), oracle_text='    property: "no_rollback",').oracle_names("no_rollback"))
+
     def test_a_missing_test_fails(self) -> None:
         rows = table()
         rows["run"][0]["tests"] = ["tests/conformance/tests/runs.rs::another_run"]
@@ -167,6 +179,14 @@ class CheckTest(unittest.TestCase):
         rows["keys_variant"][0]["name"] = "STATE_OPEN"
         errors = checker.check_table(rows, context()).errors
         self.assertTrue(any("the model has none such" in error for error in errors))
+
+    def test_a_restriction_has_a_row_only_where_the_tests_check_it(self) -> None:
+        rows = table()
+        rows["keys_restriction"] = [{"name": "Once", "tests": [TEST]}]
+        self.assertEqual(checker.check_table(rows, context()).errors, [])
+        rows["keys_restriction"].append({"name": "Twice", "tests": [TEST]})
+        errors = checker.check_table(rows, context()).errors
+        self.assertEqual(errors, ["keys_restriction Twice: the model has none such"])
 
 
 class NamedTest(unittest.TestCase):

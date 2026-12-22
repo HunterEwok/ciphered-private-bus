@@ -177,6 +177,13 @@ class TableTest(unittest.TestCase):
         self.assertEqual(result.awaiting, ["F-001: a sender the tests do not have"])
         self.assertFalse(any("F-001" in error for error in result.errors))
 
+    def test_what_the_tests_do_not_reach_needs_tests(self) -> None:
+        table = copy.deepcopy(TABLE)
+        table["keyword"][0]["not_reached"] = "a limit no run reaches"
+        self.assertFalse(any("do not reach" in error for error in run(table).errors))
+        table["keyword"][0]["tests"] = []
+        self.assertTrue(any("also says what its tests do not reach" in error for error in run(table).errors))
+
     def test_awaits_with_tests_or_reason(self) -> None:
         table = copy.deepcopy(TABLE)
         table["keyword"][0]["awaits"] = "a sender the tests do not have"
@@ -189,9 +196,18 @@ class TableTest(unittest.TestCase):
         table = copy.deepcopy(TABLE)
         table["keyword"][0]["tests"] = ["tests/reading.rs::no_such_test", "tests/gone.rs::x", "bad name"]
         errors = run(table).errors
-        self.assertTrue(any("defines no function no_such_test" in error for error in errors))
+        self.assertTrue(any("defines no test no_such_test" in error for error in errors))
         self.assertTrue(any("names a file that does not exist" in error for error in errors))
         self.assertTrue(any("is not <path>::<function>" in error for error in errors))
+
+    def test_a_helper_function_is_no_test(self) -> None:
+        for source, is_test in (
+            ("fn discards_unknown_kind() {}\n", False),
+            ("#[test]\nfn another() {}\nfn discards_unknown_kind() {}\n", False),
+            ('#[test]\n#[ignore = "waits"]\nfn discards_unknown_kind() {}\n', True),
+        ):
+            errors = run(TABLE, {"tests/reading.rs": source}).errors
+            self.assertEqual(any("defines no test discards_unknown_kind" in error for error in errors), not is_test)
 
     def test_citation_of_an_unknown_row(self) -> None:
         files = dict(FILES, **{"tools/vectors.py": "# Requirement: R-099\ndef make() -> None: ...\n"})

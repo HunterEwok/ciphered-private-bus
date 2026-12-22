@@ -3,11 +3,8 @@
 
 //! The rows of format Appendix C.3 whose input is an `OwnerRequest` (format 11.3, 11.4): a group
 //! member named as host by an alternate group state that the group owner releases takes it and
-//! becomes the host; a bootstrapped device named so answers with an empty list and takes nothing; a
-//! request sealed to a session that has ended fails to open and is discarded, and the tool seals it
-//! again to the new session; the host after the group closure answers and takes no group state.
-//!
-//! Requirement: F-032
+//! becomes the host, and so does a bootstrapped device; a request sealed to a session that has ended fails to open and is discarded, and the tool seals it
+//! again to the new session; the host after the group closure discards every owner request.
 
 #![deny(
     clippy::unwrap_used,
@@ -142,6 +139,7 @@ fn describe(state: &cpb_core_state) -> String {
 /// and becomes the host, and answers with one `HostResponse`.
 ///
 /// Requirement: T-047
+/// Requirement: F-032
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn an_alternate_group_state_makes_its_member_the_host() -> Result<(), Failure> {
@@ -153,57 +151,73 @@ fn an_alternate_group_state_makes_its_member_the_host() -> Result<(), Failure> {
             let mut world = World::new(SEED);
             let (group, member) = group_with_lost_host(&mut world, TEST, suite, certified)?;
             approve_alternate_naming(&mut world, TEST, &group, member.line)?;
-            let before = state_of(&mut world, member.device)?;
+            let named = member_named_as_host(&mut world, &member)?;
             let mark = world.mark();
             release_alternate(&mut world, TEST, &group)?;
-            member_became_host(&mut world, TEST, &group, &member, &before, mark)?;
+            became_host(&mut world, TEST, &group, &named, mark)?;
         }
     }
     Ok(())
 }
 
-fn member_became_host(
-    world: &mut World,
-    test: &str,
-    group: &Group,
-    member: &Member,
-    before: &cpb_core_state,
-    mark: usize,
-) -> Result<(), Failure> {
-    let after = state_of(world, member.device)?;
-    let accepted = reported_kind(world, member.device, mark, cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED);
-    let next_number = before.group_state_number.checked_add(1);
+/// A device that a released alternate group state names as host.
+struct NamedAsHost {
+    requirement: &'static str,
+    section: &'static str,
+    who: &'static str,
+    device: usize,
+    /// The number of the latest group state before the alternate one.
+    latest_number: u32,
+}
+
+fn member_named_as_host(world: &mut World, member: &Member) -> Result<NamedAsHost, Failure> {
+    Ok(NamedAsHost {
+        requirement: "T-047",
+        section: "format C.3, 6.1, 6.7, 11",
+        who: "a group member",
+        device: member.device,
+        latest_number: state_of(world, member.device)?.group_state_number,
+    })
+}
+
+fn became_host(world: &mut World, test: &str, group: &Group, named: &NamedAsHost, mark: usize) -> Result<(), Failure> {
+    let NamedAsHost { requirement, section, who, device, latest_number } = *named;
+    let after = state_of(world, device)?;
+    let accepted = reported_kind(world, device, mark, cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED);
     check(
         world,
         required(
             test,
-            &["T-047"],
-            "format C.3, 6.1, 6.7, 11",
-            "a group member given the released alternate group state that names it as host takes it \
-             (CPB_EVENT_GROUP_STATE_ACCEPTED, the number next above the group state it held), issues the first \
-             group state certificate of it at once and is the host: role CPB_ROLE_HOST, ready",
+            &[requirement],
+            section,
+            &format!(
+                "{who} given the released alternate group state that names it as host takes it \
+                 (CPB_EVENT_GROUP_STATE_ACCEPTED, the number next above the latest group state), issues the first \
+                 group state certificate of it at once and is the host: role CPB_ROLE_HOST, ready"
+            ),
         ),
         &format!(
-            "before: {}; after: {}; events: {}",
-            describe(before),
+            "latest group state number before {latest_number}; after: {}; events: {}",
             describe(&after),
-            event_kinds(world, Participant::Device(member.device), mark)
+            event_kinds(world, Participant::Device(device), mark)
         ),
         accepted
             && after.role == cpb_role::CPB_ROLE_HOST
             && after.ready
-            && Some(after.group_state_number) == next_number,
+            && Some(after.group_state_number) == latest_number.checked_add(1),
     )?;
-    let sent = sent_kinds(world, member.device, mark);
+    let sent = sent_kinds(world, device, mark);
     let answered = tool_reported(world, group, mark, cpb_tool_event_kind::CPB_TOOL_EVENT_REQUEST_ANSWERED);
     check(
         world,
         required(
             test,
-            &["T-047"],
-            "format C.3, 11.3, 11.4",
-            "the group member answers the request it opened with one HostResponse, which the tool takes: \
-             CPB_TOOL_EVENT_REQUEST_ANSWERED",
+            &[requirement],
+            "format 11.3, 11.4",
+            &format!(
+                "{who} answers the request it opened with one HostResponse, which the tool takes: \
+                 CPB_TOOL_EVENT_REQUEST_ANSWERED"
+            ),
         ),
         &format!("sent {sent:?}; tool answered: {answered}"),
         sent.iter().filter(|kind| **kind == HOST_RESPONSE).count() == 1 && answered,
@@ -216,6 +230,7 @@ fn member_became_host(
 /// the device becomes the host.
 ///
 /// Requirement: T-047
+/// Requirement: F-032
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_request_sealed_to_an_ended_session_is_discarded() -> Result<(), Failure> {
@@ -248,13 +263,13 @@ fn a_request_sealed_to_an_ended_session_is_discarded() -> Result<(), Failure> {
         if !discards(&mut world, claim, member.device, &request.from_address, request.bytes)? {
             return Err(Failure::from(format!("{TEST}: T-047 the device took a request sealed to its ended session")));
         }
-        let before = state_of(&mut world, member.device)?;
+        let named = member_named_as_host(&mut world, &member)?;
         let mark = world.mark();
         for envelope in held {
             let _ = world.inject(Participant::Tool(group.tool), &envelope.from_address, envelope.bytes)?;
         }
         settle_network(&mut world, TEST)?;
-        member_became_host(&mut world, TEST, &group, &member, &before, mark)?;
+        became_host(&mut world, TEST, &group, &named, mark)?;
     }
     Ok(())
 }
@@ -266,6 +281,7 @@ fn a_request_sealed_to_an_ended_session_is_discarded() -> Result<(), Failure> {
 /// on as a group member of that group state, which names it.
 ///
 /// Requirement: R-064
+/// Requirement: F-032
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn the_former_host_takes_the_group_state_that_names_another_host() -> Result<(), Failure> {
@@ -337,15 +353,18 @@ fn former_host_follows(
     )
 }
 
-/// The group owner adds a bootstrapped device in an alternate group state that names it as host and
-/// releases it: the device, which is not the host, answers the request with an empty list and takes
-/// no group state from it.
+/// The host is lost and the group owner releases an alternate group state that adds a bootstrapped
+/// device and names it as host: the device takes it from the owner request, as the first host of a
+/// group does, issues the first group state certificate of it, becomes the host and answers with one
+/// `HostResponse`.
 ///
 /// Requirement: T-046
+/// Requirement: F-032
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
-fn a_bootstrapped_device_answers_with_an_empty_list() -> Result<(), Failure> {
-    const TEST: &str = "tests/conformance/tests/owner_requests.rs::a_bootstrapped_device_answers_with_an_empty_list";
+fn a_bootstrapped_device_named_as_host_becomes_the_host() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/owner_requests.rs::a_bootstrapped_device_named_as_host_becomes_the_host";
     let suites = supported_suites();
     require_suites(TEST, &suites)?;
     for suite in suites {
@@ -376,66 +395,32 @@ fn a_bootstrapped_device_answers_with_an_empty_list() -> Result<(), Failure> {
         let call = world.start_session(device)?;
         step_ok(&world, TEST, "api.md 3.1", call)?;
         settle_network(&mut world, TEST)?;
-        let before = state_of(&mut world, device)?;
+        let before = state_of(&mut world, group.host.device)?;
         let mark = world.mark();
         release_alternate(&mut world, TEST, &group)?;
-        bootstrapped_answered_empty(&mut world, TEST, &group, device, &before, mark)?;
+        let named = NamedAsHost {
+            requirement: "T-046",
+            section: "format 6.1, 6.7, 11",
+            who: "a bootstrapped device",
+            device,
+            latest_number: before.group_state_number,
+        };
+        became_host(&mut world, TEST, &group, &named, mark)?;
     }
     Ok(())
 }
 
-fn bootstrapped_answered_empty(
-    world: &mut World,
-    test: &str,
-    group: &Group,
-    device: usize,
-    before: &cpb_core_state,
-    mark: usize,
-) -> Result<(), Failure> {
-    let after = state_of(world, device)?;
-    let sent = sent_kinds(world, device, mark);
-    let accepted = reported_kind(world, device, mark, cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED);
-    let answered = tool_reported(world, group, mark, cpb_tool_event_kind::CPB_TOOL_EVENT_REQUEST_ANSWERED);
-    let given = admission_requests_given(world, group, mark);
-    check(
-        world,
-        required(
-            test,
-            &["T-046"],
-            "format C.3, 11.3, 11.4",
-            "a bootstrapped device answers an owner request it opens with one HostResponse with an empty list, \
-             since it is not the host (the tool takes it with cpb_tool_receive and reports \
-             CPB_TOOL_EVENT_REQUEST_ANSWERED and no admission request), \
-             takes no group state from it and stays bootstrapped",
-        ),
-        &format!(
-            "before: {}; after: {}; sent {sent:?}; events: {}; tool answered: {answered}, admission requests given: \
-             {given}",
-            describe(before),
-            describe(&after),
-            event_kinds(world, Participant::Device(device), mark)
-        ),
-        sent.iter().filter(|kind| **kind == HOST_RESPONSE).count() == 1
-            && answered
-            && given == 0
-            && !accepted
-            && after.role == before.role
-            && after.group_state_number == before.group_state_number,
-    )
-}
-
-/// The host after the group closure answers the tool's request for admission requests with those
-/// it holds and takes no group state; a request sealed to the session it ended at the closure fails
-/// to open and is discarded.
+/// The host after the group closure answers no owner request: neither one sealed to the session it
+/// ended at the closure, which fails to open, nor one the tool seals to the session it begins
+/// afterwards, although that one asks, as the group owner may, for the admission request it keeps.
+/// The tool is given no admission request, and the host goes on keeping it.
 ///
 /// Requirement: T-049
-/// Requirement: R-066
-/// Requirement: R-067
+/// Requirement: F-032
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
-fn host_after_the_closure_answers_and_takes_no_group_state() -> Result<(), Failure> {
-    const TEST: &str =
-        "tests/conformance/tests/owner_requests.rs::host_after_the_closure_answers_and_takes_no_group_state";
+fn host_after_the_closure_discards_owner_requests() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/owner_requests.rs::host_after_the_closure_discards_owner_requests";
     let suites = supported_suites();
     require_suites(TEST, &suites)?;
     for suite in suites {
@@ -478,43 +463,45 @@ fn host_after_the_closure_answers_and_takes_no_group_state() -> Result<(), Failu
         let call = world.start_session(host)?;
         step_ok(&world, TEST, "api.md 3.1, format C.3", call)?;
         settle_network(&mut world, TEST)?;
-        closed_host_answers(&mut world, TEST, &group, &closed)?;
+        closed_host_discards(&mut world, TEST, &group)?;
     }
     Ok(())
 }
 
-fn closed_host_answers(world: &mut World, test: &str, group: &Group, closed: &cpb_core_state) -> Result<(), Failure> {
+fn closed_host_discards(world: &mut World, test: &str, group: &Group) -> Result<(), Failure> {
     let host = group.host.device;
-    let holds = holds_record(world, host, cpb_record_kind::CPB_RECORD_ADMISSION_REQUEST);
+    let held_before = holds_record(world, host, cpb_record_kind::CPB_RECORD_ADMISSION_REQUEST);
+    world.isolated.push(Participant::Device(host));
     let mark = world.mark();
     let call = world.request_admission_requests(group.tool)?;
     step_ok(world, test, "api.md 8, format 11.3", call)?;
     settle_network(world, test)?;
-    let after = state_of(world, host)?;
-    let sent = sent_kinds(world, host, mark);
-    let answered = tool_reported(world, group, mark, cpb_tool_event_kind::CPB_TOOL_EVENT_REQUEST_ANSWERED);
+    let request = owner_requests_to(world, group, mark, &group.host.reference)
+        .pop()
+        .ok_or("the tool sealed no request to the host's session after the closure")?;
+    world.isolated.retain(|isolated| *isolated != Participant::Device(host));
+    let claim = discard_claim(
+        test,
+        &["T-049"],
+        "format 6.6; goals.md, goal 10",
+        "the host after the group closure discards an owner request sealed to its session, with a valid owner \
+         request authorization: no HostResponse",
+    );
+    if !discards(world, claim, host, &request.from_address, request.bytes)? {
+        return Err(Failure::from(format!("{test}: T-049 the host answered an owner request after the closure")));
+    }
+    settle_network(world, test)?;
     let given = admission_requests_given(world, group, mark);
+    let held_after = holds_record(world, host, cpb_record_kind::CPB_RECORD_ADMISSION_REQUEST);
     check(
         world,
         required(
             test,
             &["T-049"],
-            "format C.3, 6.6, 11.3, 11.4",
-            "the host after the group closure answers a request with an owner request authorization with one \
-             HostResponse that holds the admission requests it keeps (CPB_TOOL_EVENT_ADMISSION_REQUEST for each, \
-             CPB_TOOL_EVENT_REQUEST_ANSWERED), and takes no group state: its role, group state number and epoch stay",
+            "format 6.6; goals.md, goal 10",
+            "the host after the group closure gives out no admission request and goes on keeping the one it held",
         ),
-        &format!(
-            "admission request kept: {holds}; before: {}; after: {}; sent {sent:?}; tool answered: {answered}, \
-             admission requests given: {given}",
-            describe(closed),
-            describe(&after)
-        ),
-        sent.iter().filter(|kind| **kind == HOST_RESPONSE).count() == 1
-            && answered
-            && (given > 0) == holds
-            && after.role == closed.role
-            && after.group_state_number == closed.group_state_number
-            && after.epoch == closed.epoch,
+        &format!("admission request kept: {held_before} then {held_after}; admission requests given: {given}"),
+        held_before && held_after && given == 0,
     )
 }

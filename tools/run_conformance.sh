@@ -47,6 +47,12 @@ if [ -s "$work/missing.txt" ]; then
     exit 1
 fi
 
+# The parts the build has, so that only a function of a part it leaves out may say so.
+build_features=$(python3 -c '
+import ctypes, sys
+print(ctypes.CDLL(sys.argv[1]).cpb_build_features())
+' "$library/libcpb.so")
+
 # Without CPB_CONFORMANCE_LONG=1 the long tests are left out.
 long_tests_prefix=long_
 if [ "${CPB_CONFORMANCE_LONG:-0}" = 1 ]; then
@@ -63,5 +69,5 @@ status=0
     >"$work/test-output.txt" 2>&1 || status=$?
 python3 "$root/tools/write_results.py" --commit "$commit" --output "$results_file" \
     --build-info "$library/build-info.txt" --results-log "$work/results.jsonl" --test-output "$work/test-output.txt" \
-    --exit-status "$status" --test-filter "${CPB_CONFORMANCE_FILTER:-}"
+    --build-features "$build_features" --exit-status "$status" --test-filter "${CPB_CONFORMANCE_FILTER:-}"
 exit "$status"

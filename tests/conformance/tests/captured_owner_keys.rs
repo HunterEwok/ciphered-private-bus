@@ -22,7 +22,7 @@ use cpb_conformance::group::{Group, epochs_changed_to, event_kinds, reported, se
 use cpb_conformance::json::{self, Value};
 use cpb_conformance::observe::required;
 use cpb_conformance::states::{discard_claim, discards, discards_naming};
-use cpb_conformance::{Failure, fail_if_any, record};
+use cpb_conformance::{Failure, SUITES, fail_if_any, record, supports};
 use cpb_simulator::{Participant, World};
 use cpb_sys::{cpb_check, cpb_cipher_suite, cpb_event_kind};
 
@@ -70,12 +70,28 @@ fn closure<'a>(
     captured.owner_message(owner, "owner_closure", fields)
 }
 
-/// A cipher suite other than `suite` that the update names in place of it.
-const fn other_suite(suite: cpb_cipher_suite) -> cpb_cipher_suite {
-    if suite.0 == cpb_cipher_suite::CPB_CIPHER_SUITE_SM2_SM4GCM_SM3.0 {
-        cpb_cipher_suite::CPB_CIPHER_SUITE_P256_CHACHA20POLY1305_SHA256
-    } else {
-        cpb_cipher_suite::CPB_CIPHER_SUITE_SM2_SM4GCM_SM3
+/// A cipher suite other than `suite` for an update of a group of another suite: one the library
+/// implements, so that it reads the whole update, where there is one (format 4.11).
+fn other_suite(suite: cpb_cipher_suite) -> Result<cpb_cipher_suite, Failure> {
+    let others = || SUITES.iter().copied().filter(move |other| *other != suite);
+    Ok(others().find(|other| supports(*other).0).or_else(|| others().next()).ok_or("the text names one suite only")?)
+}
+
+/// A cipher suite other than `suite` for the next owner key alone: one whose owner keys have the
+/// length of those of `suite`, where the text has one, so that the update reads to its end
+/// (format 4.2, 6.5).
+const fn suite_named_by_the_next_key(suite: cpb_cipher_suite) -> cpb_cipher_suite {
+    match suite {
+        cpb_cipher_suite::CPB_CIPHER_SUITE_P256_CHACHA20POLY1305_SHA256 => {
+            cpb_cipher_suite::CPB_CIPHER_SUITE_SM2_SM4GCM_SM3
+        }
+        cpb_cipher_suite::CPB_CIPHER_SUITE_MLDSA65_MLDSA87_XWING => {
+            cpb_cipher_suite::CPB_CIPHER_SUITE_MLDSA87_MLKEM1024_AES256GCM_SHA384
+        }
+        cpb_cipher_suite::CPB_CIPHER_SUITE_MLDSA87_MLKEM1024_AES256GCM_SHA384 => {
+            cpb_cipher_suite::CPB_CIPHER_SUITE_MLDSA65_MLDSA87_XWING
+        }
+        _ => cpb_cipher_suite::CPB_CIPHER_SUITE_P256_CHACHA20POLY1305_SHA256,
     }
 }
 
@@ -84,6 +100,8 @@ const fn other_suite(suite: cpb_cipher_suite) -> cpb_cipher_suite {
 /// signs it over all of it; it takes a chain of updates only link by link; it takes the group closure
 /// only of its epoch, named by its hash and signed with the key it reveals (format 6.5, 6.6). A
 /// captured group member that stays in the epoch the host left gets nothing from it.
+///
+/// Requirement: R-016
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn host_takes_only_updates_and_closures_the_next_owner_key_signs() -> Result<(), Failure> {
@@ -151,8 +169,56 @@ fn host_takes_only_updates_and_closures_the_next_owner_key_signs() -> Result<(),
     fail_if_any(TEST, SEED, &failed)
 }
 
+/// An owner key update names another cipher suite only inside its `new_owner_key`, and all else holds:
+/// the Group of the epoch before names that very key by its hash, and the key signs the update. The
+/// host discards it and stays in its epoch (format 6.5:
+/// `new_owner_key.cipher_suite` MUST equal `cipher_suite`).
+///
+/// Requirement: F-012
+/// Requirement: R-016
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn host_discards_an_update_whose_next_owner_key_names_another_suite() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/captured_owner_keys.rs::host_discards_an_update_whose_next_owner_key_names_another_suite";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let (group, owner) = owner_held_group(&mut world, TEST, &captured, suite)?;
+        let next_suite = Value::Number(i128::from(suite_named_by_the_next_key(suite).0));
+        let naming = key_update(&captured, &owner, [("advance", Value::Bool(true)), ("next_suite", next_suite)])?;
+        let (moved, observed) = moves(&mut world, TEST, &group, [naming], ONE_EPOCH)?;
+        step(
+            &world,
+            TEST,
+            "format 6.5; api.md A.2",
+            "the host takes an owner key update, whose next_owner_key_hash it cannot open: CPB_EVENT_EPOCH_CHANGED",
+            &observed,
+            moved,
+        )?;
+        let update = key_update(&captured, &owner, [])?;
+        let expected = "a host discards an owner key update whose new_owner_key names a cipher suite other than \
+                        that of the update, though its Group names that key by its hash and the key signs it: \
+                        CPB_STATUS_DISCARDED, nothing sent, stored or reported";
+        let claim = discard_claim(TEST, &[], "format 6.5", expected);
+        if !discards(&mut world, claim, group.host.device, OWNER_ADDRESS, update)? {
+            failed.push(format!("{suite:?}: an update whose next owner key names another suite was taken"));
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
 /// The case of `refused_updates` whose discard must name `CPB_CHECK_CIPHER_SUITE`.
 const ANOTHER_CIPHER_SUITE: &str = "another cipher suite";
+
+/// The case of `refused_updates` whose discard must name `CPB_CHECK_SIGNATURE`: every field is that of
+/// the honest update but the signature, which covers the Group of another epoch with the same owner
+/// key and next owner key hash.
+const SIGNED_FOR_ANOTHER_EPOCH: &str = "the Group of the host, signed for the same owner keys in another epoch";
+
+/// As `SIGNED_FOR_ANOTHER_EPOCH`, with the other Group in the signature content alone (format 3.4).
+const OTHER_EPOCH_IN_CONTEXT: &str =
+    "the Group of the host, signed with that of another epoch in the signature content";
 
 /// Gives the host owner key updates that differ from the honest one only in what a check of
 /// format 6.5 covers; it must discard each.
@@ -165,41 +231,53 @@ fn refused_updates(
     suite: cpb_cipher_suite,
     failed: &mut Vec<String>,
 ) -> Result<(), Failure> {
-    let suite_number = Value::Number(i128::from(other_suite(suite).0));
+    let held_epoch = i128::from(state_of(world, group.host.device)?.epoch);
+    let of_epoch = |epoch| json::object([("group", json::object([("epoch", Value::Number(epoch))]))]);
     let cases = [
-        ("an owner signature that does not verify", [("signed_changes", json::object([("owner_signature", flip())]))]),
+        (
+            "an owner signature that does not verify",
+            vec![("signed_changes", json::object([("owner_signature", flip())]))],
+        ),
         (
             "a next owner key hash changed after the signature",
-            [("signed_changes", json::object([("next_owner_key_hash", flip())]))],
+            vec![("signed_changes", json::object([("next_owner_key_hash", flip())]))],
         ),
+        ("a Group of another epoch, signed as it is", vec![("changes", of_epoch(ANOTHER_EPOCH))]),
         (
-            "a Group of another epoch, signed as it is",
-            [("changes", json::object([("group", json::object([("epoch", Value::Number(ANOTHER_EPOCH))]))]))],
+            SIGNED_FOR_ANOTHER_EPOCH,
+            vec![("changes", of_epoch(ANOTHER_EPOCH)), ("signed_changes", of_epoch(held_epoch))],
         ),
-        ("the owner key of the Group in place of the next one", [(REVEALED, Value::Text(CURRENT_KEY.to_owned()))]),
-        ("an owner key the Group does not name", [(REVEALED, Value::Text(FRESH_KEY.to_owned()))]),
-        (ANOTHER_CIPHER_SUITE, [("changes", json::object([("cipher_suite", suite_number)]))]),
+        (OTHER_EPOCH_IN_CONTEXT, vec![("context", json::object([("epoch", Value::Number(ANOTHER_EPOCH))]))]),
+        ("the owner key of the Group in place of the next one", vec![(REVEALED, Value::Text(CURRENT_KEY.to_owned()))]),
+        ("an owner key the Group does not name", vec![(REVEALED, Value::Text(FRESH_KEY.to_owned()))]),
+        (ANOTHER_CIPHER_SUITE, vec![("foreign_suite", Value::Number(i128::from(other_suite(suite)?.0)))]),
     ];
     let expected = "a host discards an owner key update that is not signed with the next owner key over all of \
                     it, names another Group, or reveals a key its Group does not name: \
                     CPB_STATUS_DISCARDED, nothing sent, stored or reported";
     let claim = discard_claim(test, &[], "format 6.5", expected);
-    let suite_expected = "a host discards an owner key update that names another cipher suite under \
-                          CPB_CHECK_CIPHER_SUITE: CPB_STATUS_DISCARDED, nothing sent, stored or reported";
-    let suite_claim = discard_claim(test, &[], "format 6.5", suite_expected);
+    let named_expected = "a host discards an owner key update of another cipher suite, right in every field, under \
+                          CPB_CHECK_CIPHER_SUITE, and one that names its Group while the signature is of the same \
+                          owner keys in another epoch under CPB_CHECK_SIGNATURE: CPB_STATUS_DISCARDED, nothing \
+                          sent, stored or reported";
+    let named_claim = discard_claim(test, &[], "format 6.5", named_expected);
+    let host = group.host.device;
     for (what, fields) in cases {
         let reveals_another_key = fields.iter().any(|(name, _)| *name == REVEALED);
         let update = key_update(captured, owner, fields)?;
         let mark = world.mark();
-        if what == ANOTHER_CIPHER_SUITE {
-            let host = group.host.device;
-            if !discards_naming(world, suite_claim, host, OWNER_ADDRESS, update, cpb_check::CPB_CHECK_CIPHER_SUITE)? {
-                failed.push(format!(
-                    "{suite:?}: an owner key update with {what} was taken or discarded under another check"
-                ));
-            }
-        } else if !discards(world, claim, group.host.device, OWNER_ADDRESS, update)? {
-            failed.push(format!("{suite:?}: an owner key update with {what} was taken"));
+        let named_check = match what {
+            ANOTHER_CIPHER_SUITE => Some(cpb_check::CPB_CHECK_CIPHER_SUITE),
+            SIGNED_FOR_ANOTHER_EPOCH | OTHER_EPOCH_IN_CONTEXT => Some(cpb_check::CPB_CHECK_SIGNATURE),
+            _ => None,
+        };
+        let discarded = match named_check {
+            Some(name) => discards_naming(world, named_claim, host, OWNER_ADDRESS, update, name)?,
+            None => discards(world, claim, host, OWNER_ADDRESS, update)?,
+        };
+        if !discarded {
+            failed
+                .push(format!("{suite:?}: an owner key update with {what} was taken or discarded under another check"));
         }
         if reveals_another_key && !names_next_owner_key(world, test, group, "format 6.5", what, mark)? {
             failed.push(format!("{suite:?}: an owner key update with {what} was discarded under another check"));

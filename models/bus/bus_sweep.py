@@ -17,8 +17,8 @@ GHOST = {'max_known','sent_setup','sent_d','sent_d_len','acc_setup','acc_d','acc
          'net_dl','sent_end','acc_end','acc_plain','adopted','old_peer','late_to',
          'updated','upd_suite','own_upd','own_closed','moved','left','ended','acted','stop_used','close_used','closed_from',
          'bootstrapped','base_l','signed','answered','own_raised','evidence','from_copied','to_copied','susp_used','unready',
-         'ever_copied','below_threshold','unavail','hunav_sent','hunav_for','unav_taken','beyond_window','unav_off','rm_by','hev_sent','ev_other',
-         'mark_used','acc_state','substituted','ann_taken','not_held','other_epoch','back_state','host_revoked'}
+         'ever_copied','ref_taken','below_threshold','unavail','hunav_sent','hunav_for','unav_taken','beyond_window','unav_off','rm_by','hev_sent','ev_other',
+         'mark_used','first_l','acc_state','substituted','ann_taken','not_held','other_epoch','back_state','host_revoked','host_suspended'}
 def split_top(s):
     out, depth, cur = [], 0, ''
     for ch in s:

@@ -27,13 +27,14 @@ def last_byte_changed(key: bytes, change: int) -> bytes:
     return key[:-1] + bytes((key[-1] ^ change,))
 
 
-def candidates(key: bytes) -> list[bytes]:
-    return [first_coefficient_too_large(key)] + [last_byte_changed(key, change) for change in LAST_BIT_CHANGES]
+def last_bytes_changed(key: bytes) -> list[bytes]:
+    """The key with each bit of its last byte changed: of a point, the encoding stays one of a point."""
+    return [last_byte_changed(key, change) for change in LAST_BIT_CHANGES]
 
 
 def rejected_public_key(kem: Kem, key: bytes, randomness: bytes) -> bytes:
     """A public key on which `Encap` fails, made from `key`."""
-    for candidate in candidates(key):
+    for candidate in [*last_bytes_changed(key), first_coefficient_too_large(key)]:
         try:
             kem.encap(candidate, randomness)
         except KemError:
@@ -45,7 +46,7 @@ def rejected_encapsulation(kem: Kem, encapsulation: bytes) -> bytes | None:
     """An encapsulation on which `Decap` fails under any private key, made from `encapsulation`,
     or None where `Decap` fails on none of the right length."""
     private_key, _ = kem.key_pair(bytes((SEED_BYTE,)) * kem.seed_length)
-    for candidate in candidates(encapsulation)[1:]:
+    for candidate in last_bytes_changed(encapsulation):
         if kem.decap(candidate, private_key) is None:
             return candidate
     return None

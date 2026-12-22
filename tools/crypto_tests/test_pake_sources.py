@@ -27,6 +27,7 @@ SPAKE2PLUS_SUITES = {
     "SPAKE2+-P384-SHA512-HKDF-SHA512-HMAC-SHA512": pake.P384_SHA512,
 }
 PBKDF2_SAMPLE_ITERATIONS = 3
+SAMPLE_SCALARS = (5, 7, 11)
 PBKDF2_SAMPLE_LENGTH = 112
 
 
@@ -81,6 +82,20 @@ class Spake2Plus(unittest.TestCase):
         share[-1] ^= 1
         with self.assertRaises(pake.PakeError):
             suite.prover_values(1, 1, 1, bytes(share))
+
+    def test_share_that_makes_z_the_point_at_infinity_is_refused(self) -> None:
+        """shareV = w0 * N and shareP = w0 * M are points of the curve, but leave the point at infinity
+        for Z ([RFC9383], Sections 3.3 and 6)."""
+        for suite in SPAKE2PLUS_SUITES.values():
+            with self.subTest(suite=suite.name):
+                w0, w1, scalar = SAMPLE_SCALARS
+                record = suite.verifier_record(w1)
+                share_v = suite.encode(suite.curve.multiply(w0, suite.n))
+                share_p = suite.encode(suite.curve.multiply(w0, suite.m))
+                with self.assertRaises(pake.PakeError):
+                    suite.prover_values(w0, w1, scalar, share_v)
+                with self.assertRaises(pake.PakeError):
+                    suite.verifier_values(w0, record, scalar, share_p)
 
 
 class Sespake(unittest.TestCase):

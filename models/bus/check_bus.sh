@@ -16,13 +16,15 @@
 # too, the same obligations, as a check of the answers of the first one. The proof is asked one step at a time, each
 # step in a run of the solver of its own, so that what the solver learns on one step does not change its search on another.
 # No question is left to one run of one solver with one seed: the time Z3 takes on a question depends on its random
-# seed, a second under one seed and no end under another. A question about a run is put to Z3 and, if Z3 has not
-# answered in twenty seconds, to CVC4 beside it, and the first answer is taken (`bus_race.py`); the runs answered by
-# CVC4 are counted and named at the end. A question about a proof is put to Z3 again with a new seed (`put`). The
+# seed, a second under one seed and no end under another. A question about a run is put to Z3 as a question about a
+# proof is put, again and again with new seeds (`seek`), and, if Z3 has not answered in twenty seconds, to CVC4
+# beside it, and the first answer is taken (`bus_race.py`); the runs answered by CVC4 are counted and named at the
+# end. A question about a proof is put to Z3 again with a new seed (`put`). The
 # model's own proof is taken from each solver apart. A question about a variant of the model (checks 4 to 6) is
 # put to Z3 so and, after twenty seconds, to CVC4 beside it, and the first answer is taken (`ask`).
 M=${MYPYVY:-/tmp/mypyvy}; J=${JOBS:-1}; PJ=${PROPS:-4}
 V="python3 $M/src/mypyvy.py verify --no-print-counterexample --no-minimize-models"
+R="python3 $M/src/mypyvy.py trace --no-minimize-models"
 # The second solver is on PATH only for the commands that ask it. mypyvy asks `cvc4` by itself where Z3 ends with
 # "unknown" and takes its answer; with no `cvc4` to find, such a question has no answer from Z3 and is put again.
 C2=; [ -z "$CVC4" ] || C2="env PATH=$CVC4:$PATH"
@@ -32,11 +34,11 @@ search() {
   # (bus_slice.py says why the answer is the same); a ghost cell written at every step costs the solver
   # a quantified update in every state of the run and changes no answer
   python3 bus_slice.py "$1" "$1.cone" > /dev/null || return
-  if [ -z "$CVC4" ]; then o=$(python3 $M/src/mypyvy.py trace --no-minimize-models "$1.cone" 2>&1)
+  if [ -z "$CVC4" ]; then o=$(seek "$1.cone")
   else
-    # Z3 first; if it has not answered in twenty seconds the second solver is asked beside it, and the first
-    # answer is taken: a run found, or a run shown to be absent, by either solver
-    o=$(python3 bus_race.py 20 "$ANSWER" python3 $M/src/mypyvy.py trace --no-minimize-models "$1.cone" -- $C2 python3 $M/src/mypyvy.py trace --no-minimize-models --cvc4 "$1.cone" 2>&1)
+    # Z3 first, under its seeds as `seek` puts them; if it has not answered in twenty seconds the second solver is
+    # asked beside it, and the first answer is taken: a run found, or a run shown to be absent, by either solver
+    o=$(python3 bus_race.py 20 "$ANSWER" sh "$0" seek "$1.cone" -- $C2 $R --cvc4 "$1.cone" 2>&1)
     [ $? = 3 ] && echo "$f" >> $T/second.list
   fi
   printf '%s\n' "$o"
@@ -54,17 +56,19 @@ silent() {   # $1 = how a run of Z3 ended, $o = what it printed: stopped at its 
 }
 answered() {   # $1 = how a run of Z3 ended, $o = what it printed: does it answer the question? For `put`, a run that
                # stopped at its limit or ended with "unknown" does not; for the whole step of a variant ($WHOLE = the
-               # step), a run answers if it found a property not preserved or ended with all preserved
+               # step), a run answers if it found a property not preserved or ended with all preserved; for a run
+               # ($RUN, `seek`), a run of the solver answers if it found the run or showed it absent
   if [ -n "$WHOLE" ]; then
     printf '%s\n' "$o" | grep -q "is not preserved by transition $WHOLE" || printf '%s\n' "$o" | tail -n 1 | grep -q "all ok!"
+  elif [ -n "$RUN" ]; then printf '%s\n' "$o" | grep -Eq "$ANSWER"
   else ! silent "$1"; fi
 }
-pair() {   # $1 = a limit in seconds, $2 and $3 = two seeds, the rest = a question to `verify`: Z3 is asked it under
-           # both seeds at once, each run within the limit. The first answer is printed and the other run stopped;
-           # the status is 1 if neither run answers.
+pair() {   # $1 = a limit in seconds, $2 and $3 = two seeds, the rest = a question to `verify` (to `trace` for
+           # `seek`, which sets $Q): Z3 is asked it under both seeds at once, each run within the limit. The first
+           # answer is printed and the other run stopped; the status is 1 if neither run answers.
   _lim=$1; _s1=$2; _s2=$3; shift 3; _d=$(mktemp -d)
-  ( timeout $_lim $V --seed $_s1 "$@" > $_d/o1 2>&1 & echo $! > $_d/p1; wait $!; echo $? > $_d/r1 ) &
-  ( timeout $_lim $V --seed $_s2 "$@" > $_d/o2 2>&1 & echo $! > $_d/p2; wait $!; echo $? > $_d/r2 ) &
+  ( timeout $_lim ${Q:-$V} --seed $_s1 "$@" > $_d/o1 2>&1 & echo $! > $_d/p1; wait $!; echo $? > $_d/r1 ) &
+  ( timeout $_lim ${Q:-$V} --seed $_s2 "$@" > $_d/o2 2>&1 & echo $! > $_d/p2; wait $!; echo $? > $_d/r2 ) &
   _got=
   while [ -z "$_got" ] && { [ ! -f $_d/r1 ] || [ ! -f $_d/r2 ]; }; do
     sleep 0.2
@@ -103,6 +107,26 @@ put() {   # $@ = a question to `verify`, put to Z3. Whether Z3 answers at once o
     done
   fi
   $V "$@" 2>&1
+}
+seek() {   # $1 = a file with a run: Z3 is asked whether the run exists as `put` asks a question about a proof, with
+           # the seeds 0 and 1 at once and then 2 and 3, twenty seconds each, then two minutes each, then with a new
+           # seed each time and twice the time of the time before, until a run of Z3 finds the run or shows it absent
+           # or eight runs have ended by themselves without either; the first answer is taken. A run of Z3 that
+           # ends without either answer is no answer, and with none the output of the last run is printed
+  RUN=1; Q=$R
+  if command -v timeout > /dev/null; then
+    for lim in 20 120; do
+      pair $lim 0 1 "$@" && return
+      pair $lim 2 3 "$@" && return
+    done
+    sd=4; lim=240; u=0
+    while :; do
+      o=$(timeout $lim $R --seed $sd "$@" 2>&1); r=$?; answered $r && { printf '%s\n' "$o"; return; }
+      [ $r = 124 ] || { u=$((u + 1)); [ $u -lt 8 ] || { printf '%s\n' "$o"; return; }; }
+      sd=$((sd + 1)); lim=$((lim * 2))
+    done
+  fi
+  $R "$@" 2>&1
 }
 ask() {   # $@ = a question to `verify` about a variant of the model: the answer is a state the solver has to find
           # (the proof of the variant fails) or a proof. Z3 is asked as `put` asks; if it has not answered in twenty
@@ -267,6 +291,7 @@ one() {
 }
 if [ "$1" = one ]; then T=$CHECK_BUS_DIR; shift; _t0=$(date +%s); one "$@"; echo "$(( $(date +%s) - _t0 )) $*" >> $T/times.out; exit 0; fi
 if [ "$1" = put ]; then shift; put "$@"; exit 0; fi
+if [ "$1" = seek ]; then shift; seek "$@"; exit 0; fi
 
 # ---------- the whole check ----------
 # mypyvy asks a `cvc4` it finds on PATH by itself where Z3 ends with "unknown": with one there, an answer counted
@@ -314,11 +339,22 @@ def runs_of(nm, kind):
         assert not late, (nm, 'a comment outside a run', late[0].splitlines()[0])
     for c in runs: assert kinds(c) == [kind], (nm, c.splitlines()[0], kinds(c))
     return runs
+# the axioms the reachable runs are asked with and the proof is not (bus_traces_axioms.pyv.part): a line of the
+# file is a comment, blank, an `axiom` or the continuation of one. Such an axiom only narrows the worlds a run is
+# looked for in, so it goes where a run must be found as on the bus (check 2) and nowhere else: the proof, the
+# forbidden runs and their runs without what forbids them (check 3), the variants and their runs and the single
+# removals (checks 4 to 6) are asked as the proof is, without it, which keeps each of them a claim about the
+# model that is proved
+WORLD = open('bus_traces_axioms.pyv.part').read()
+for line in WORLD.splitlines():
+    assert re.match(r'(#|axiom |[ \t]+\S|$)', line), ('bus_traces_axioms', 'not an axiom', line)
+assert re.search(r'^axiom ', WORLD, re.M), ('bus_traces_axioms', 'no axiom')
+EXTRA = {'bus_traces': WORLD, 'bus_impossible': ''}
 for nm, kind in (('bus_traces', 'sat trace'), ('bus_impossible', 'unsat trace')):
     runs = runs_of(nm, kind)
     with open(f"{sys.argv[1]}/{nm}.list", 'w') as lst:
         for i, c in enumerate(runs, 1):
-            open(f"{sys.argv[1]}/{nm}_{i}.pyv", 'w').write(base + '\n' + c + '\n')
+            open(f"{sys.argv[1]}/{nm}_{i}.pyv", 'w').write(base + '\n' + EXTRA[nm] + '\n' + c + '\n')
             open(f"{sys.argv[1]}/{nm}_{i}.part", 'w').write('\n' + c + '\n')
             lst.write(f"{i} {c.splitlines()[0].lstrip('# ')}\n")
             if nm == 'bus_traces':

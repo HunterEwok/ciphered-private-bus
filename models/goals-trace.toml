@@ -451,7 +451,7 @@ section = "2. Group Integrity"
 phrase = "The host shows the device the new group state, and the device reports"
 status = "proven"
 properties = ["removed_stops", "stopped_is_silent", "stopped_acts_nothing"]
-note = "the keys run delivers the group state from anyone, the host among them; the report to the application is in docs/spec/api.md"
+note = "proven: a device that takes a group state that removes it stops and does nothing more in the group; the bus model takes the group state from anyone and has no step of the host for showing it, the keys run delivers it from anyone, the host among them; that the host sends it and the network brings it is outside, progress; the report to the application is in docs/spec/api.md"
 runs = ["executable_removal_from_anyone", "the group owner approves a new group state without a member; the member takes it with no step of the host"]
 event = true
 
@@ -518,13 +518,14 @@ section = "3. Direct Exchange and Transfer Independence"
 phrase = "The outcome of a transfer depends only on the transfer itself, the"
 status = "proven"
 properties = ["this_state", "this_session", "held_session", "peer_session", "receiver_session"]
+note = "proven: what a receiver accepts in a transfer is decided by that transfer, the group state and the sessions of its sender and receiver; that a step of another transfer leaves this one able to go on is outside, progress, which no safety property states; a receiver that forgets (goal 4) refuses what it forgot"
 
 [[sentence]]
 section = "3. Direct Exchange and Transfer Independence"
 phrase = "If the group state changes or the sender or receiver restarts, the"
 status = "proven"
 properties = ["move_ends_session", "this_state", "this_session", "session_one_epoch_s", "session_one_epoch_r"]
-note = "the application starts the transfer again"
+note = "the transfer ends for each side at a step of its own: for the side that restarts or takes the new group state in that step, for the other side when it takes the announcement of the new session or the new group state; until then it may still accept a packet the other side sent before; the application starts the transfer again"
 
 [[sentence]]
 section = "3. Direct Exchange and Transfer Independence"
@@ -683,7 +684,7 @@ section = "8. Limiting Damage"
 phrase = "At each startup a device announces a new session and states its boot"
 status = "proven"
 properties = ["session_announced", "announced_first"]
-note = "that the boot count only increases is an assumption (Attacker and Assumptions)"
+note = "proven: a session a device takes was announced by its device, and the run shows a restarted device announcing; that a device announces at every start is outside, progress of the device; that the boot count only increases is an assumption (Attacker and Assumptions)"
 runs = ["after a restart a member takes a certificate packet for its new session and sends again"]
 event = true
 
@@ -730,8 +731,9 @@ event = true
 section = "8. Limiting Damage"
 phrase = "The host keeps the evidence, revokes the device's key in every group state"
 status = "proven"
-properties = ["cstate_names_copied", "cstate_copied_real", "evidence_sent_real", "evidence_sent_to_peer"]
-runs = ["evidence that the key of a member is copied appears and the host takes it; the host sends it to a member", "the host takes evidence that the key of a member is copied and certifies a state that names it"]
+properties = ["cstate_names_copied", "cstate_copied_real", "evidence_sent_real", "evidence_sent_held", "evidence_sent_to_peer"]
+note = "a host that knows a key is copied only by the key reference it kept as a group member revokes that key and sends no evidence until it takes the evidence itself"
+runs = ["evidence that the key of a member is copied appears and the host takes it; the host sends it to a member", "the host takes evidence that the key of a member is copied and certifies a state that names it", "a member takes evidence that the key of its host is copied and keeps the key reference", "it then takes the evidence again by a step of its own"]
 event = true
 
 [[sentence]]
@@ -739,6 +741,7 @@ section = "8. Limiting Damage"
 phrase = "A key revocation by the current host closes the exchange of packets"
 status = "proven"
 properties = ["mark_kept", "nothing_from_copied", "nothing_to_copied", "revoked_host_refused", "host_never_marked"]
+note = "a device follows the key revocations of the certified group state it holds: one the host has made since reaches it with a later certified group state, and until then it acts on the one it holds"
 
 [[sentence]]
 section = "8. Limiting Damage"
@@ -759,7 +762,7 @@ event = true
 section = "9. Suspension"
 phrase = "Without involving the group owner, the host can suspend another group"
 status = "proven"
-properties = ["suspension_shape", "suspension_certified", "suspension_kept"]
+properties = ["suspension_shape", "suspension_certified", "suspension_kept", "suspended_host_refused", "host_never_suspended"]
 runs = ["a transfer goes on after the host suspended its sender and cancelled the suspension"]
 event = true
 
@@ -767,8 +770,8 @@ event = true
 section = "9. Suspension"
 phrase = "A new group state approved by the group owner starts with no suspensions."
 status = "proven"
-properties = ["suspension_certified", "cstate_is_current"]
-note = "a group state has no suspension before the host certifies it, and the host suspends only by certifying"
+properties = ["suspension_certified", "first_cstate_unsuspended", "cstate_is_current"]
+note = "the first certified group state the host signs for a group state suspends no member, and the host suspends only by certifying it again"
 
 [[sentence]]
 section = "9. Suspension"
@@ -1002,6 +1005,7 @@ section = "Attacker and Assumptions"
 phrase = "The receiver can detect that a transfer has been cut short by checking"
 status = "proven"
 properties = ["end_is_last", "authentic_end", "end_kept"]
+note = "proven: the end mark names the last packet and comes only from the sender; a transfer is whole when every packet up to that number is accepted; that a mark that does not come means the transfer was cut short, not delayed, is outside: the application decides it, with a time limit of its own"
 runs = ["a packet of a transfer is accepted without the end mark, then the last one with it"]
 event = true
 

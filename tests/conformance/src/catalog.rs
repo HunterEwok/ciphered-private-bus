@@ -106,6 +106,25 @@ pub fn remove_member(world: &mut World, test: &str, group: &mut Group, member: &
     settle_network(world, test)
 }
 
+/// [`remove_member`], then the next session of `member`, in which the host shows it the group state
+/// without it (format 7.6): the host ends its pipe with a device as soon as it takes the group state
+/// that leaves the device out (format 7.2), so the device learns of it no earlier.
+///
+/// # Errors
+///
+/// A step did not give what the text says.
+pub fn remove_member_and_tell_it(
+    world: &mut World,
+    test: &str,
+    group: &mut Group,
+    member: &Member,
+) -> Result<(), Failure> {
+    remove_member(world, test, group, member)?;
+    let call = world.start_session(member.device)?;
+    step_ok(world, test, "api.md 3.1, 7.6", call)?;
+    settle_network(world, test)
+}
+
 /// The tool approves a next group state that only gives the group the display name `name`
 /// (api.md 8, format 6.1); the network settles.
 ///

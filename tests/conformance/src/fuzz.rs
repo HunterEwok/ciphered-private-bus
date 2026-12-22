@@ -2,7 +2,8 @@
 // Copyright (C) 2026 HunterEwok
 
 //! What the fuzzers of the tests share: a mutator of byte strings, a watchdog that bounds the time
-//! of a call on one input, and the number of inputs of a run.
+//! of the calls on one input, and the number of inputs of a run. `judge` says what the text makes of
+//! a changed input.
 //!
 //! The fuzzers know nothing of the library's code: they change inputs a run of the bus gave, give
 //! them to a core through the interface, and judge what comes back by the text and by the oracle of
@@ -272,6 +273,16 @@ impl Watchdog {
         *self.watched.lock().unwrap_or_else(PoisonError::into_inner) = Some((Instant::now(), result));
     }
 
+    /// Makes the calls of `act` on one input under the watch: with the message or the record go the
+    /// snapshots around it, the checks of the oracle and the wipe that ends a run, since each of
+    /// them calls the library and can hang as `receive` can.
+    pub fn watch<Given>(&self, result: CheckResult, act: impl FnOnce() -> Given) -> Given {
+        self.begin(result);
+        let given = act();
+        self.end();
+        given
+    }
+
     /// Ends the watch of the call; gives how long it took.
     pub fn end(&self) -> Duration {
         let began = self.watched.lock().unwrap_or_else(PoisonError::into_inner).take();
@@ -297,10 +308,10 @@ pub fn too_long(test: &str, section: &str, seed: u64, input: &str) -> CheckResul
         requirements: Vec::new(),
         section: section.to_owned(),
         expected: format!(
-            "a call on one input returns within the limit of this run, {} seconds",
+            "the calls on one input return within the limit of this run, {} seconds",
             input_time_limit().as_secs()
         ),
-        observed: format!("{input}: the call had not returned when the limit passed; the run was ended"),
+        observed: format!("{input}: a call had not returned when the limit passed; the run was ended"),
         seed,
         outcome: Outcome::Failed,
     }

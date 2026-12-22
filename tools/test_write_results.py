@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import tempfile
+import tomllib
 import unittest
 from pathlib import Path
 
@@ -58,8 +59,8 @@ NOT_BUILT_STEP = {
     **FAILED_CHECK,
     "test": "tests/conformance/tests/start.rs::stops_early",
     "requirements": [],
-    "expected": "cpb_tool_memory_size returns CPB_STATUS_OK",
-    "observed": "cpb_tool_memory_size returned CPB_STATUS_NOT_BUILT",
+    "expected": "cpb_core_create_group returns CPB_STATUS_OK",
+    "observed": "cpb_core_create_group returned CPB_STATUS_NOT_BUILT",
 }
 
 SKIPPED_CHECK = {
@@ -95,10 +96,10 @@ class TestOutputTest(unittest.TestCase):
         self.assertIn("a part out of order", text)
 
 
-# Values of cpb_build_features: the host alone, and the host and the tool.
+# Values of cpb_build_features: the host alone, and the private key of the device alone.
 HOST_ONLY = 1
-HOST_AND_TOOL = 3
-WITHOUT_THE_TOOL = write_results.functions_left_out(HOST_ONLY)
+KEY_IN_LIBRARY_ONLY = 4
+WITHOUT_THE_HOST = write_results.functions_left_out(KEY_IN_LIBRARY_ONLY)
 STOPPED_TEST = ("start.rs", "stops_early")
 
 
@@ -106,24 +107,24 @@ class GroupTest(unittest.TestCase):
     def test_each_test_is_counted_in_one_group(self) -> None:
         run = write_results.parse_test_output(TEST_OUTPUT)
         results = [FAILED_CHECK, NOT_BUILT_STEP, SKIPPED_CHECK]
-        groups = write_results.group_tests(run.statuses, results, WITHOUT_THE_TOOL)
-        self.assertEqual(groups.not_built, {STOPPED_TEST: "cpb_tool_memory_size"})
+        groups = write_results.group_tests(run.statuses, results, WITHOUT_THE_HOST)
+        self.assertEqual(groups.not_built, {STOPPED_TEST: "cpb_core_create_group"})
         self.assertEqual(groups.failed, ["tests/start.rs::checks_and_fails", "tests/start.rs::panics"])
         self.assertEqual(groups.skipped, ["tests/start.rs::passes"])
         self.assertEqual(groups.passed, [])
 
     def test_a_divergence_that_names_not_built_is_not_counted_as_stopped(self) -> None:
-        divergence = {**NOT_BUILT_STEP, "observed": "features 0x7; starting the tool CPB_STATUS_NOT_BUILT"}
+        divergence = {**NOT_BUILT_STEP, "observed": "features 0x7; creating the group CPB_STATUS_NOT_BUILT"}
         run = write_results.parse_test_output(TEST_OUTPUT)
-        groups = write_results.group_tests(run.statuses, [divergence], WITHOUT_THE_TOOL)
+        groups = write_results.group_tests(run.statuses, [divergence], WITHOUT_THE_HOST)
         self.assertEqual(groups.not_built, {})
         self.assertIn("tests/start.rs::stops_early", groups.failed)
 
     def test_not_built_of_a_function_the_build_has_is_a_failure(self) -> None:
         run = write_results.parse_test_output(TEST_OUTPUT)
         mandatory = {**NOT_BUILT_STEP, "observed": "cpb_core_receive returned CPB_STATUS_NOT_BUILT"}
-        with_the_tool = write_results.functions_left_out(HOST_AND_TOOL)
-        for result, left_out in ((mandatory, WITHOUT_THE_TOOL), (NOT_BUILT_STEP, with_the_tool)):
+        with_the_host = write_results.functions_left_out(HOST_ONLY)
+        for result, left_out in ((mandatory, WITHOUT_THE_HOST), (NOT_BUILT_STEP, with_the_host)):
             groups = write_results.group_tests(run.statuses, [result], left_out)
             self.assertEqual(groups.not_built, {})
             self.assertIn("tests/start.rs::stops_early", groups.failed)
@@ -131,7 +132,7 @@ class GroupTest(unittest.TestCase):
     def test_another_failed_check_is_not_hidden_behind_not_built(self) -> None:
         run = write_results.parse_test_output(TEST_OUTPUT)
         later = {**NOT_BUILT_STEP, "observed": "a packet was taken twice"}
-        groups = write_results.group_tests(run.statuses, [NOT_BUILT_STEP, later], WITHOUT_THE_TOOL)
+        groups = write_results.group_tests(run.statuses, [NOT_BUILT_STEP, later], WITHOUT_THE_HOST)
         self.assertEqual(groups.not_built, {})
         self.assertIn("tests/start.rs::stops_early", groups.failed)
 
@@ -148,12 +149,17 @@ class GroupTest(unittest.TestCase):
 
     def test_the_functions_a_build_leaves_out(self) -> None:
         self.assertEqual(write_results.functions_left_out(None), frozenset())
-        self.assertIn("cpb_tool_init", WITHOUT_THE_TOOL)
-        self.assertNotIn("cpb_core_bind_group", WITHOUT_THE_TOOL)
+        self.assertIn("cpb_core_draft_begin", WITHOUT_THE_HOST)
+        self.assertNotIn("cpb_core_receive", WITHOUT_THE_HOST)
         self.assertEqual(
-            write_results.functions_left_out(HOST_AND_TOOL),
-            frozenset({"cpb_core_generate_device_key"}),
+            write_results.functions_left_out(HOST_ONLY),
+            frozenset({"cpb_core_generate_device_key", "cpb_make_owner_key_pair", "cpb_sign_with_owner_key"}),
         )
+
+    def test_each_function_of_a_part_is_in_the_interface(self) -> None:
+        with write_results.INTERFACE.open("rb") as handle:
+            names = {function["name"] for function in tomllib.load(handle)["function"]}
+        self.assertEqual(set(write_results.FUNCTIONS_OF_A_PART) - names, set())
 
     def test_failures_leave_out_the_tests_stopped_on_not_built(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
@@ -164,12 +170,12 @@ class GroupTest(unittest.TestCase):
             output.write_text(TEST_OUTPUT, encoding="utf-8")
             target = Path(folder) / "results.md"
             arguments = ["--commit", "0", "--output", str(target), "--results-log", str(log)]
-            arguments += ["--build-features", str(HOST_ONLY)]
+            arguments += ["--build-features", str(KEY_IN_LIBRARY_ONLY)]
             self.assertEqual(write_results.main([*arguments, "--test-output", str(output)]), 0)
             text = target.read_text(encoding="utf-8")
         failures = text.split("## Failures", 1)[1].split("## Tests That Stopped", 1)[0]
         self.assertNotIn("stops_early", failures)
-        self.assertIn("| tests/conformance/tests/start.rs::stops_early | api.md 3.1 | cpb_tool_memory_size |", text)
+        self.assertIn("| tests/conformance/tests/start.rs::stops_early | api.md 3.1 | cpb_core_create_group |", text)
         self.assertIn("2 failed for another reason", text)
         self.assertIn("1 stopped on CPB_STATUS_NOT_BUILT, 1 skipped", text)
         self.assertIn("the build does not support suite 0x0005", text)

@@ -48,12 +48,17 @@ NOT_BUILT_CALL = re.compile(r"(?P<function>cpb_\w+) returned CPB_STATUS_NOT_BUIL
 # The parts a build may leave out, by the value of cpb_build_feature in the interface.
 BUILD_FEATURES = "cpb_build_feature"
 FEATURE_HOST = "CPB_BUILD_FEATURE_HOST"
-FEATURE_TOOL = "CPB_BUILD_FEATURE_TOOL"
 FEATURE_KEY_IN_LIBRARY = "CPB_BUILD_FEATURE_KEY_IN_LIBRARY"
-# The functions of each part: those of the tool are the group of that name in the interface.
-TOOL_GROUP = "tool"
+# The functions of each part (api.md 7 and 8); those of a draft share the start of their name.
+DRAFT_FUNCTIONS = "cpb_core_draft_"
 FUNCTIONS_OF_A_PART = {
-    "cpb_core_bind_group": FEATURE_HOST,
+    "cpb_core_create_group": FEATURE_HOST,
+    "cpb_core_take_group_copy": FEATURE_HOST,
+    "cpb_core_get_admission_request": FEATURE_HOST,
+    "cpb_core_drop_admission_request": FEATURE_HOST,
+    "cpb_core_approve_draft": FEATURE_HOST,
+    "cpb_core_update_owner_key": FEATURE_HOST,
+    "cpb_core_sign_group_closure": FEATURE_HOST,
     "cpb_core_suspend_member": FEATURE_HOST,
     "cpb_core_cancel_suspension": FEATURE_HOST,
     "cpb_core_certify_group_state": FEATURE_HOST,
@@ -62,6 +67,8 @@ FUNCTIONS_OF_A_PART = {
     "cpb_core_revoke_bootstrapping_code": FEATURE_HOST,
     "cpb_core_enter_short_code": FEATURE_HOST,
     "cpb_core_generate_device_key": FEATURE_KEY_IN_LIBRARY,
+    "cpb_make_owner_key_pair": FEATURE_KEY_IN_LIBRARY,
+    "cpb_sign_with_owner_key": FEATURE_KEY_IN_LIBRARY,
 }
 # The parties whose requirements the library must keep (tests/requirements.toml, `party`).
 LIBRARY_PARTIES = frozenset({"core", "implementation"})
@@ -183,8 +190,9 @@ def functions_left_out(features: int | None) -> frozenset[str]:
         interface = tomllib.load(handle)
     values = next(enum["values"] for enum in interface["enum"] if enum["name"] == BUILD_FEATURES)
     absent = {value["name"] for value in values if not features & value["value"]}
-    tool = {function["name"]: FEATURE_TOOL for function in interface["function"] if function["group"] == TOOL_GROUP}
-    return frozenset(name for name, part in {**FUNCTIONS_OF_A_PART, **tool}.items() if part in absent)
+    names = (function["name"] for function in interface["function"])
+    draft = {name: FEATURE_HOST for name in names if name.startswith(DRAFT_FUNCTIONS)}
+    return frozenset(name for name, part in {**FUNCTIONS_OF_A_PART, **draft}.items() if part in absent)
 
 
 def check_rows(results: list[dict[str, object]], outcome: str) -> list[list[object]]:

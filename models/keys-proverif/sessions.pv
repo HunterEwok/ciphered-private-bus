@@ -222,6 +222,7 @@ let OtherDeviceSignatures(device_signing_key: signing_key) =
 let SendTransferPackets(number: bitstring, device_key: verification_key, own_session: bitstring,
     peer_key: verification_key, peer_session: bitstring, partner: verification_key,
     sending_key: aead_key, sending_iv: aead_iv, sending_pointer: key_pointer) =
+  event PipeEstablished(device_key, own_session, peer_key, peer_session);
   ! new sequence: sequence_number;
     if peer_key = partner then
     (
@@ -258,8 +259,9 @@ let AcceptTransferPackets(held_group: group, state: bitstring, number: bitstring
 
 (* ---------------------------------------------------------------------------------------------- *)
 (* A pipe: one session of the device and one session of a device it exchanges packets with (format,
-   Sections 7.2 and 10.2). The macro is entered only once a permission links the two or one of them
-   is the host (format, Section 7.2). *)
+   Sections 7.2 and 10.2). Here a device makes a pipe with any device of its group state, more than
+   the format allows, which joins only the host and devices that a permission links (format, Section
+   7.2); the pipe still carries a transfer only with a permission or from the host. *)
 
 let Pipe(held_group: group, state: bitstring, number: bitstring, host: line_index,
     lines: line_list, own_line: bitstring, own_index: line_index, own_permissions: index_list,
@@ -311,7 +313,6 @@ let Pipe(held_group: group, state: bitstring, number: bitstring, host: line_inde
   let receiving_key = expand_packet_key(receiving_secret, receiving_context) in
   let receiving_iv = expand_packet_iv(receiving_secret, receiving_context) in
   let receiving_pointer = expand_key_pointer(receiving_secret, receiving_context) in
-  event PipeEstablished(device_key, own_session, peer_key, peer_session);
   (
     (* Sending, only with a permission to the peer or as the host. *)
     ( if own_index = host then
@@ -351,27 +352,6 @@ let Pipe(held_group: group, state: bitstring, number: bitstring, host: line_inde
         event TransferPacketAcceptedAfterSenderEnded(device_key, own_session, peer_key,
           peer_session, payload) )
   ).
-
-(* The checks of a peer's announcement with its line (format, Section 7.5) that pick the pipe:
-   a permission in either line, or one of the two is the host (format, Section 7.2). *)
-let PipeIfLinked(held_group: group, state: bitstring, number: bitstring, host: line_index,
-    lines: line_list, own_line: bitstring, own_index: line_index, own_permissions: index_list,
-    device_signing_key: signing_key, session_key: decapsulation_key, boot_count: bitstring,
-    peer_line: bitstring, peer_index: line_index, peer_permissions: index_list,
-    peer_key: verification_key, peer_session_key: encapsulation_key, peer_boot_count: bitstring,
-    partner: verification_key, capturable: bool) =
-  if own_index = host || peer_index = host then
-    Pipe(held_group, state, number, host, lines, own_line, own_index, own_permissions,
-      device_signing_key, session_key, boot_count, peer_line, peer_index, peer_permissions,
-      peer_key, peer_session_key, peer_boot_count, partner, capturable)
-  else if index_in_list(peer_index, own_permissions) then
-    Pipe(held_group, state, number, host, lines, own_line, own_index, own_permissions,
-      device_signing_key, session_key, boot_count, peer_line, peer_index, peer_permissions,
-      peer_key, peer_session_key, peer_boot_count, partner, capturable)
-  else if index_in_list(own_index, peer_permissions) then
-    Pipe(held_group, state, number, host, lines, own_line, own_index, own_permissions,
-      device_signing_key, session_key, boot_count, peer_line, peer_index, peer_permissions,
-      peer_key, peer_session_key, peer_boot_count, partner, capturable).
 
 (* ---------------------------------------------------------------------------------------------- *)
 (* A device of a group: it takes a group state that names it, begins sessions in it and answers the
@@ -424,7 +404,7 @@ let Device(seed: group_seed, device_signing_key: signing_key, partner: verificat
             kind_session_announcement, peer_announcement), peer_signature) then
           let session_announcement_content(=key_reference(peer_key), peer_session_key,
             peer_boot_count) = peer_announcement in
-          PipeIfLinked(held_group, state, number, host, lines, own_line, own_index,
+          Pipe(held_group, state, number, host, lines, own_line, own_index,
             own_permissions, device_signing_key, session_key, boot_count, peer_line, peer_index,
             peer_permissions, peer_key, peer_session_key, peer_boot_count, partner, capturable)
       ).

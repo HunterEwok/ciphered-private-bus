@@ -68,7 +68,9 @@ query device_key: verification_key; event(OwnKeyUsedByAnother(device_key)).
    the public key of its session key pair and its boot count (format, Sections 7.1 and 7.2). *)
 let Session(device_signing_key: signing_key, boot_count: bitstring) =
   let device_reference = key_reference(verification_key_of(device_signing_key)) in
-  new session_private_key: decapsulation_key;
+  (* The name depends on the boot count alone, not on the announcement that made the device raise
+     its boot count: otherwise each announcement would hold the one before it, without end. *)
+  new session_private_key[boot_count]: decapsulation_key;
   let session_key = encapsulation_key_of(session_private_key) in
   event SessionAnnounced(verification_key_of(device_signing_key), session_key, boot_count);
   (* The other parts decapsulate with the session private key; here the attacker gets it, which

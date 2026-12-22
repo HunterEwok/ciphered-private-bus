@@ -19,6 +19,10 @@
 #   if CONDITION then    The condition becomes true; the property NAME must then be false. A
 #                        breakage of another statement gives the code that replaces it.
 #
+# A run and a breakage must end with a trace, and ProVerif completes a trace only where it knows the
+# length of the lists. There the processes, not the statements, use the narrower predicate that the
+# comment "in runs and breakages: NARROW for WIDE" names, which holds only where the wide one does.
+#
 # Each check runs as a file of its own with that one query, so each answer belongs to one check and
 # the checks run side by side. A property or run without an address, a breakage of a property that
 # does not exist and a property with no breakage stop the script before anything runs.
@@ -35,10 +39,10 @@
 #   CHECK_WORK_DIR      where the files of the checks and their outputs go (default: a new folder in
 #                       the system's temporary folder)
 #   MEMORY_PER_CHECK_GB the most memory one check may take (a check that needs more ends with
-#                       "out of memory", and is run again alone with a larger value); also the
+#                       "memory limit", and is run again alone with a larger value); also the
 #                       memory counted for each check when the number of checks at once is chosen
 #   CHECKS_AT_ONCE      the number of checks at once, instead of the number this script chooses
-#   CHECK_TIMES_FILE    the times file of an earlier run: the longest checks then start first
+#   CHECK_TIMES_FILE    the times file of an earlier run (id, seconds, peak memory in KiB): the longest checks then start first
 #
 # No check has a time limit.
 
@@ -48,6 +52,8 @@ readonly default_memory_per_check_gb=8
 readonly memory_left_free_gb=8
 readonly processors_left_free=10
 readonly kibibytes_per_gibibyte=1048576
+readonly kibibytes_per_mebibyte=1024
+readonly bytes_per_kibibyte=1024
 readonly seconds_between_alive_lines=60
 # Columns of the list of checks.
 readonly kind_column=2
@@ -94,6 +100,7 @@ named_comment = re.compile(
     r"\(\*\s*(property|run)\s+([a-z][a-z0-9_]*)\s*\n\s*([^\n:\"]+):\s*(\".*?\")\s*\*\)", re.S)
 breakage_comment = re.compile(
     r"\(\*\s*breakage of ([a-z][a-z0-9_]*):\s*(.*?)(?:\n\s*breakage code:\s*(.*?))?\s*\*\)", re.S)
+narrow_comment = re.compile(r"in runs and breakages: ([a-z_]+) for ([a-z_]+)")
 longest_name = 64
 errors = []
 checks = []
@@ -110,6 +117,15 @@ def without_queries(text):
         if inside and line.rstrip().endswith("."):
             inside = False
     return "".join(kept)
+
+
+def narrowed(text, narrow_predicates):
+    """The part with the narrow predicates in its processes, which begin with the first `let`."""
+    start = re.search(r"^let\b", text, re.M).start()
+    processes = text[start:]
+    for narrow, wide in narrow_predicates:
+        processes = re.sub(rf"\b{wide}\(", narrow + "(", processes)
+    return text[:start] + processes
 
 
 def query_after(text, position):
@@ -148,6 +164,7 @@ def break_statement(text, position, code):
     return text[:start] + "if true then\n" + text[end:]
 
 
+library = open(os.path.join(model_dir, "primitives.pvl"), encoding="utf-8").read()
 for file_name in sorted(os.listdir(model_dir)):
     if not file_name.endswith(".pv"):
         continue
@@ -197,8 +214,10 @@ if errors:
 with open(os.path.join(work_dir, "checks.tsv"), "w", encoding="utf-8") as listing:
     for number, (part, kind, name, statement, query, breakage) in enumerate(checks):
         check_id = f"{part}-{kind}-{name}-{number}"
-        body = breakage[1] if breakage else without_queries(
-            open(os.path.join(model_dir, part + ".pv"), encoding="utf-8").read())
+        part_text = open(os.path.join(model_dir, part + ".pv"), encoding="utf-8").read()
+        body = breakage[1] if breakage else without_queries(part_text)
+        if kind != "property":
+            body = narrowed(body, narrow_comment.findall(library + part_text))
         changed = breakage[0] if breakage else ""
         with open(os.path.join(work_dir, check_id + ".pv"), "w", encoding="utf-8") as check:
             check.write(body.replace("\nprocess", "\n" + query + "\nprocess", 1))
@@ -231,40 +250,68 @@ else
   cp "$work_dir/checks.tsv" "$order_file"
 fi
 
+# Runs one ProVerif with the memory limit and prints how it ended (its exit status, or the name of
+# the signal that ended it), its seconds and its peak memory in KiB.
+cat > "$work_dir/run_with_limit.py" <<'PY'
+import resource
+import signal
+import subprocess
+import sys
+import time
+
+limit_bytes, output_name, *command = sys.argv[1:]
+limits = (int(limit_bytes), int(limit_bytes))
+signal.signal(signal.SIGINT, signal.SIG_DFL)
+started = time.monotonic()
+with open(output_name, "wb") as output:
+    status = subprocess.run(command, stdout=output, stderr=subprocess.STDOUT, check=False,
+                            preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_AS, limits)).returncode
+seconds = round(time.monotonic() - started)
+peak_kibibytes = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+ending = signal.Signals(-status).name if status < 0 else str(status)
+print(ending, seconds, peak_kibibytes, sep="\t")
+PY
+
 # One check, named by its id in the list: prints its line as soon as it is done.
 run_one_check() {
   local check_id="$1" kind name expected statement changed
-  local started finished answer verdict seconds
+  local ending seconds peak_kibibytes peak_mebibytes answer verdict output
+  output="$work_dir/$check_id.out"
   IFS=$'\t' read -r _ kind name expected statement _ changed \
     < <(awk -F '\t' -v id="$check_id" '$1 == id' "$work_dir/checks.tsv")
-  started="$(date +%s)"
   echo "$kind $name" > "$work_dir/running/$check_id"
-  (ulimit -v $(( memory_per_check_gb * kibibytes_per_gibibyte )) && cd "$work_dir" \
-    && "$proverif" -lib primitives "$check_id.pv" > "$check_id.out" 2>&1) || true
-  finished="$(date +%s)"
-  seconds=$(( finished - started ))
-  if grep -qi "out of memory" "$work_dir/$check_id.out"; then
-    answer="out of memory"
-  elif grep -q "^RESULT .* cannot be proved" "$work_dir/$check_id.out"; then
+  IFS=$'\t' read -r ending seconds peak_kibibytes < <(cd "$work_dir" \
+    && python3 -I run_with_limit.py $(( memory_per_check_gb * kibibytes_per_gibibyte * bytes_per_kibibyte )) \
+      "$output" "$proverif" -lib primitives "$check_id.pv")
+  peak_mebibytes=$(( peak_kibibytes / kibibytes_per_mebibyte ))
+  # A program that the memory limit stops either says so or aborts near the limit.
+  if grep -qi "out.of.memory" "$output"; then
+    answer="memory limit"
+  elif [ "$ending" = "SIGABRT" ] || [ "$ending" = "SIGSEGV" ]; then
+    answer="$ending, most likely the memory limit of $memory_per_check_gb GiB (peak $peak_mebibytes MiB)"
+  elif [[ "$ending" == SIG* ]]; then
+    answer="stopped by $ending (peak $peak_mebibytes MiB)"
+  elif grep -q "^RESULT .* cannot be proved" "$output"; then
     answer="cannot be proved"
-  elif grep -q "^RESULT .* is false" "$work_dir/$check_id.out"; then
+  elif grep -q "^RESULT .* is false" "$output"; then
     answer="false"
-  elif grep -q "^RESULT .* is true" "$work_dir/$check_id.out"; then
+  elif grep -q "^RESULT .* is true" "$output"; then
     answer="true"
   else
-    answer="no answer$(grep -m 1 '^Error: ' "$work_dir/$check_id.out" | sed 's/^/, /')" || true
+    answer="no RESULT line, exit status $ending$(grep -m 1 '^Error: ' "$output" | sed 's/^/, /')" || true
   fi
   if [ "$answer" = "$expected" ]; then verdict="PASS"; else verdict="FAIL"; fi
-  printf '%s\t%s\n' "$check_id" "$seconds" >> "$work_dir/times.tsv"
+  printf '%s\t%s\t%s\n' "$check_id" "$seconds" "$peak_kibibytes" >> "$work_dir/times.tsv"
   printf '%s\t%s\n' "$verdict" "$check_id" >> "$work_dir/verdicts.tsv"
   rm -f "$work_dir/running/$check_id"
-  local line="$verdict $kind $name, $seconds s ($statement)"
+  local line="$verdict $kind $name, $seconds s, $peak_mebibytes MiB ($statement)"
   if [ -n "$changed" ]; then line="$line, when $changed"; fi
   if [ "$verdict" = "FAIL" ]; then line="$line: ProVerif answered $answer, $check_id.out"; fi
   echo "$(stamp) $line"
 }
 export -f run_one_check stamp
-export work_dir proverif memory_per_check_gb kibibytes_per_gibibyte
+export work_dir proverif memory_per_check_gb
+export kibibytes_per_gibibyte kibibytes_per_mebibyte bytes_per_kibibyte
 
 : > "$work_dir/times.tsv"
 : > "$work_dir/verdicts.tsv"
@@ -274,20 +321,23 @@ mkdir "$work_dir/running"
 # For every value of a column of the list of checks: how many checks, how they ended, their time.
 summary_by() {
   local what="$1" column="$2"
-  awk -F '\t' -v what="$what" -v column="$column" '
-    FILENAME ~ /times.tsv$/ {seconds[$1] = $2; next}
+  awk -F '\t' -v what="$what" -v column="$column" \
+    -v kibibytes_per_mebibyte="$kibibytes_per_mebibyte" '
+    FILENAME ~ /times.tsv$/ {seconds[$1] = $2; peak[$1] = $3; next}
     FILENAME ~ /verdicts.tsv$/ {verdict[$2] = $1; next}
     {
       group = $column
       if (checks[group]++ == 0) order[++groups] = group
       ended[group, verdict[$1]]++
       time[group] += seconds[$1]
+      if (peak[$1] > largest[group]) largest[group] = peak[$1]
     }
     END {
       for (i = 1; i <= groups; i++) {
         group = order[i]
-        printf "%s %s: %d checks, %d PASS, %d FAIL, time %d s (sum over the checks)\n", what, group,
-          checks[group], ended[group, "PASS"], ended[group, "FAIL"], time[group]
+        printf "%s %s: %d checks, %d PASS, %d FAIL, time %d s (sum over the checks), largest peak %d MiB\n",
+          what, group, checks[group], ended[group, "PASS"], ended[group, "FAIL"], time[group],
+          largest[group] / kibibytes_per_mebibyte
       }
     }' "$work_dir/times.tsv" "$work_dir/verdicts.tsv" "$work_dir/checks.tsv" \
     | while read -r line; do say "$line"; done

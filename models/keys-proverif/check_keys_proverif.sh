@@ -20,6 +20,11 @@
 #   if CONDITION then    The condition becomes true; the property NAME must then be false. A
 #                        breakage of another statement gives the code that replaces it.
 #
+# A breakage comment may also hold a line "breakage setting: set NAME = VALUE." for the file of
+# that breakage. Only settings of the search for a trace are taken (unifyDerivation,
+# traceBacktracking, reconstructTrace): they change how ProVerif looks for a trace, never the model
+# or the answer true, and a trace it prints is still a trace of the whole model.
+#
 # A run and a breakage must end with a trace, and ProVerif completes a trace only where it knows the
 # length of the lists. There the processes, not the statements, use the narrower predicate that the
 # comment "in runs and breakages: NARROW for WIDE" names, which holds only where the wide one does.
@@ -117,6 +122,8 @@ named_comment = re.compile(
 breakage_comment = re.compile(
     r"\(\*\s*breakage of ([a-z][a-z0-9_]*):\s*(.*?)(?:\n\s*breakage code:\s*(.*?))?\s*\*\)", re.S)
 narrow_comment = re.compile(r"in runs and breakages: ([a-z_]+) for ([a-z_]+)")
+setting_line = re.compile(r"\n\s*breakage setting:\s*(set ([A-Za-z]+) = [A-Za-z0-9]+\.)")
+trace_search_settings = {"unifyDerivation", "traceBacktracking", "reconstructTrace"}
 longest_name = 64
 errors = []
 checks = []
@@ -249,12 +256,21 @@ for file_name in sorted(os.listdir(model_dir)):
     broken = set()
     for found in breakage_comment.finditer(text):
         name, changed, code = found.groups()
+        settings = []
+        for setting, setting_name in setting_line.findall(found.group(0)):
+            if setting_name not in trace_search_settings:
+                errors.append(f"{file_name}: breakage of {name}: not a setting of the search for a "
+                              f"trace: {setting}")
+            settings.append(setting)
+        changed = setting_line.sub("", "\n" + changed).strip()
+        code = setting_line.sub("", "\n" + code).strip() if code else code
         if name not in properties:
             errors.append(f"{file_name}: breakage of a property that does not exist: {name}")
             continue
         broken.add(name)
         try:
-            broken_body = without_queries(break_statement(text, found.end(), code))
+            broken_body = "".join(setting + "\n" for setting in settings) + without_queries(
+                break_statement(text, found.end(), code))
         except ValueError as error:
             errors.append(f"{file_name}: {error}")
             continue

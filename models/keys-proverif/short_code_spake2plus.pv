@@ -220,8 +220,12 @@ let HostExchange(host_signing_key: signing_key, host_group: group,
       let main_key = spake_main_key(short_code_context(group_cipher_suite, host_group),
         key_reference(host_key), key_reference(device_key), share_p, share_v, shared_z, shared_v,
         w0) in
+      (* In the trace of this breakage the attacker signs the host announcement with a key of its own;
+         when ProVerif unifies the inputs of the derivation it takes that key for the host's, and the
+         trace stops, so this breakage looks for its trace without that heuristic. *)
       (* breakage of admission_by_short_code_needs_the_device_code: the host does not check
-         confirmV *)
+         confirmV
+         breakage setting: set unifyDerivation = false. *)
       if confirm_v = confirmation_mac(confirm_v_key(main_key), share_p) then
       out(network, short_code_confirmation(key_reference(device_key),
         session_reference(device_session_key), confirmation_mac(confirm_p_key(main_key),

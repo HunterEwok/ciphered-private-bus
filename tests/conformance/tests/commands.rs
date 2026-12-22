@@ -155,6 +155,15 @@ fn refusal_of(state: DeviceState, command: Command) -> Option<(&'static str, Ref
                 },
                 "before it holds a group state certificate it sends a packet only to the host",
             )),
+            HostWithoutCertificate => Some((
+                "T-138",
+                if command == OpenTransfer {
+                    Refusal::Status(cpb_status::CPB_STATUS_NOT_READY)
+                } else {
+                    Refusal::AnyRefusal
+                },
+                "it opens no transfer until it has stored the first group state certificate of its group state",
+            )),
             _ => None,
         },
         ForgetTransfers | ForgetPackets => match state {
@@ -285,6 +294,7 @@ fn refusals_in_state(
 /// Requirement: T-135
 /// Requirement: T-136
 /// Requirement: T-137
+/// Requirement: T-138
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn devices_refuse_commands_their_state_does_not_take() -> Result<(), Failure> {

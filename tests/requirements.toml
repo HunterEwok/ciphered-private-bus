@@ -770,8 +770,8 @@ tests = ["tests/conformance/tests/codes.rs::bootstrap_messages_reach_only_their_
 [[receiver_check]]
 id = "R-043"
 section = "8.4"
-phrase = "The host takes it only if `code_number` is that of an open bootstrapping code of its own, `device`, `session_key` and `boot_count` are those of the new device announcement it answered for that code, `addressee` and `addressee_session` name the host and the session of its bootstrap host announcement, and `device_signature` verifies with the new device's key over the cipher suite and the Group of its bootstrap host announcement; it takes one for each new device announcement it answered."
-tests = ["tests/conformance/tests/codes.rs::bootstrap_messages_reach_only_their_addressee"]
+phrase = "The host takes it only if `code_number` is that of an open bootstrapping code of its own, `device`, `session_key` and `boot_count` are those of the new device announcement it answered for that code, `addressee` and `addressee_session` name the host and the session of its bootstrap host announcement, and `device_signature` verifies with the new device's key over the cipher suite and the Group of its bootstrap host announcement; it takes one for each new device announcement it answered, and none of a device whose key it keeps as copied (Section 7.3)."
+tests = ["tests/conformance/tests/codes.rs::bootstrap_messages_reach_only_their_addressee", "tests/conformance/tests/former_hosts.rs::a_host_bootstraps_no_device_whose_key_is_copied"]
 
 [[receiver_check]]
 id = "R-044"
@@ -1001,6 +1001,12 @@ id = "R-085"
 section = "11.6"
 phrase = "A host without a group state takes nothing from the network and no other group copy (Section 11.5)."
 tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take", "tests/conformance/tests/discards.rs::devices_discard_what_their_state_does_not_take"]
+
+[[receiver_check]]
+id = "R-086"
+section = "7.1"
+phrase = "A group member of an earlier epoch keeps no Group of that epoch and discards it."
+tests = ["tests/conformance/tests/former_hosts.rs::a_host_announces_its_session_in_its_own_epoch_alone"]
 
 [[transition]]
 id = "T-001"
@@ -1514,13 +1520,13 @@ tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_sta
 
 [[transition]]
 id = "T-100"
-state = "Group member, Host without a group state certificate, Host"
+state = "Group member, Host"
 input = "`cpb_core_open_transfer`"
 tests = ["tests/conformance/tests/life_cycle.rs::group_members_send_a_transfer"]
 
 [[transition]]
 id = "T-101"
-state = "Group member, Host without a group state certificate, Host"
+state = "Group member, Host"
 input = "`cpb_core_send_data`"
 tests = ["tests/conformance/tests/life_cycle.rs::group_members_send_a_transfer"]
 
@@ -1738,4 +1744,10 @@ tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_sta
 id = "T-137"
 state = "Host without a group state"
 input = "`cpb_core_start_session`"
+tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
+
+[[transition]]
+id = "T-138"
+state = "Host without a group state certificate"
+input = "`cpb_core_open_transfer`, `cpb_core_send_data`"
 tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]

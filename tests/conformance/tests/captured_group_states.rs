@@ -31,6 +31,8 @@ use cpb_conformance::group::{
 };
 use cpb_conformance::json::{self, Value};
 use cpb_conformance::manage::{Change, approve, give_group_copy};
+use cpb_conformance::observe::required;
+use cpb_conformance::runs::transfers_taken;
 use cpb_conformance::states::{
     discard_claim, discards, discards_group_copy, discards_naming, message_kind, stops_for_good, takes_nothing,
 };
@@ -635,6 +637,67 @@ fn member_discards_data_packets_with_an_end_of_transfer_beyond_its_values() -> R
             sealed(&mut world, &captured, &sender, &reference, Content::honest("DataPacketContent", json::object([])))?;
         let call = world.inject(Participant::Device(device), &sender.address, data)?;
         step_ok(&world, TEST, "format 9.5", call)?;
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// A data packet of the tests of the end of a transfer: its number, whether it is marked last, and
+/// whether a receiver takes it after the ones before it.
+type DataPacket = (u32, bool, bool);
+
+/// Once it took the packet marked last, a group member takes no data packet of a larger number, but one
+/// of a smaller number the network brought late; and it takes no packet marked last below a data packet
+/// it took, but the one marked last above it (format 9.5).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_transfer_has_no_data_packet_above_the_one_marked_last() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/captured_group_states.rs::a_transfer_has_no_data_packet_above_the_one_marked_last";
+    const END_THEN_MORE: [DataPacket; 4] = [(2, true, true), (3, false, false), (3, true, false), (1, false, true)];
+    const END_BELOW: [DataPacket; 4] = [(2, false, true), (1, true, false), (1, false, true), (3, true, true)];
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let (sender, device, reference) = member_pair(&mut world, TEST, &captured, suite)?;
+        for (transfer, packets) in [(1_u32, END_THEN_MORE), (2, END_BELOW)] {
+            let number = ("transfer_number", Value::Number(i128::from(transfer)));
+            let content = Content::honest("SetupPacketContent", json::object([number.clone()]));
+            let setup = sealed(&mut world, &captured, &sender, &reference, content)?;
+            let call = world.inject(Participant::Device(device), &sender.address, setup)?;
+            step_ok(&world, TEST, "format 9.5", call)?;
+            for (packet, last, taken) in packets {
+                let changes = json::object([
+                    number.clone(),
+                    ("packet_number", Value::Number(i128::from(packet))),
+                    ("end_of_transfer", Value::Number(i128::from(last))),
+                ]);
+                let content = Content::honest("DataPacketContent", changes);
+                let data = sealed(&mut world, &captured, &sender, &reference, content)?;
+                let what = format!("data packet {packet} of transfer {transfer}, marked last {last}");
+                if taken {
+                    let mark = world.mark();
+                    let call = world.inject(Participant::Device(device), &sender.address, data)?;
+                    let (_, accepted) = transfers_taken(&world, device, mark, &sender.reference);
+                    let expected = "a group member takes a data packet up to the one marked last, also after it, and the \
+                                    one marked last above every one it took: CPB_EVENT_PACKET_ACCEPTED";
+                    let observed = format!("{suite:?}, {what}: {:?}, accepted {accepted:?}", call.status);
+                    let held = accepted == [(transfer, u64::from(packet))];
+                    if record(&world, required(TEST, &[], "format 9.5", expected), &observed, held)? == Outcome::Failed
+                    {
+                        failed.push(observed);
+                    }
+                } else {
+                    let expected = "a group member discards a data packet above the one marked last that it took, and one \
+                                    marked last below one that it took: CPB_STATUS_DISCARDED, nothing sent, stored or \
+                                    reported";
+                    let claim = discard_claim(TEST, &[], "format 9.5, C.3", expected);
+                    if !discards(&mut world, claim, device, &sender.address, data)? {
+                        failed.push(format!("{suite:?}: {what} was not discarded"));
+                    }
+                }
+            }
+        }
     }
     fail_if_any(TEST, SEED, &failed)
 }

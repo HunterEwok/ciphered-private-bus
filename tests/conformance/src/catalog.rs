@@ -8,11 +8,11 @@
 //! state of format Appendix C.1.
 
 use cpb_simulator::{Envelope, Participant, Start, World};
-use cpb_sys::{CPB_MIN_PBKDF_ITERATIONS, cpb_event_kind, cpb_message_kind, cpb_status, cpb_suite_lengths};
+use cpb_sys::{CPB_MIN_PBKDF_ITERATIONS, cpb_event_kind, cpb_message_kind, cpb_role, cpb_status, cpb_suite_lengths};
 
 use crate::group::{
     CODE_VALID_SECONDS, Group, Member, approve_held_devices, bootstrap_with_host_code, event_kinds, new_device,
-    reported, settle_network, step, step_ok,
+    reported, settle_network, state_of, step, step_ok,
 };
 use crate::manage::{self, Change};
 use crate::states::message_kind;
@@ -141,6 +141,27 @@ pub fn rename_group(world: &mut World, test: &str, group: &Group, name: &[u8]) -
 /// A step did not give what the text says.
 pub fn update_owner_key(world: &mut World, test: &str, group: &Group) -> Result<(), Failure> {
     manage::update_owner_key_in_flight(world, test, group)?;
+    settle_network(world, test)
+}
+
+/// The power of `device` fails and it starts again from its records, with a new session; a host without a
+/// group state begins none and is told the time (api.md 3.1, 8.3). The network settles.
+///
+/// # Errors
+///
+/// A step did not give what the text says.
+pub fn restart(world: &mut World, test: &str, device: usize) -> Result<(), Failure> {
+    let role = state_of(world, device)?.role;
+    world.lose_power(device)?;
+    if role == cpb_role::CPB_ROLE_HOST_WITHOUT_GROUP_STATE {
+        let call = world.prepare_device(device, Start::default())?;
+        step_ok(world, test, "api.md 3.1, 8.3", call)?;
+        let call = world.tell_time(device, world.now)?;
+        step_ok(world, test, "api.md 4.2, 8.3", call)?;
+    } else {
+        let call = world.start_device(device, Start::default())?;
+        step_ok(world, test, "api.md 3.1", call)?;
+    }
     settle_network(world, test)
 }
 

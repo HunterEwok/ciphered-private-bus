@@ -19,6 +19,7 @@ use cpb_conformance::captured::{
     Captured, CapturedDevice, bootstrap_with_captured_code, bytes_change, bytes_of, captured_host_group,
     captured_host_with_members, device_with_held_key, join, supported_suites,
 };
+use cpb_conformance::catalog::restart;
 use cpb_conformance::group::{
     Group, Member, admit_held_devices, begin_member_sessions, event_kinds, group_with_members, reported,
     settle_network, state_of, step, step_ok,
@@ -65,14 +66,6 @@ fn certify_revoking(
     let devices = Value::Array(revoked.iter().map(|reference| bytes_change(reference)).collect());
     let changes = json::object([("revoked", json::object([("devices", devices)]))]);
     captured.command(world, host, "certify", [("changes", changes)])?;
-    settle_network(world, test)
-}
-
-/// `device` loses power and starts again, in a new session; the network settles.
-fn restart(world: &mut World, test: &str, device: usize) -> Result<(), Failure> {
-    world.lose_power(device)?;
-    let call = world.start_device(device, Start::default())?;
-    step_ok(world, test, "api.md 3.1", call)?;
     settle_network(world, test)
 }
 

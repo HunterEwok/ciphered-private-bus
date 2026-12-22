@@ -432,7 +432,6 @@ section = "8"
 phrase = "A build MAY leave out the host (Section 2.7); these functions then return `CPB_STATUS_NOT_BUILT`, and on a core that is not the host those that need one return `CPB_STATUS_NOT_HOST` (Section 8.5 names the exception)."
 party = "core"
 tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
-not_reached = "what the functions of the host return in a build without it, `CPB_STATUS_NOT_BUILT`"
 
 [[keyword]]
 id = "A-011"
@@ -911,15 +910,13 @@ tests = ["tests/conformance/tests/owner_key_and_closure.rs::the_host_that_makes_
 id = "R-070"
 section = "6.9"
 phrase = "The verifier gets the public next owner key from the application and takes the proof only if `cipher_suite` is the suite of the group, `RefHash(\"CPB next owner key\", next)` over the NextOwnerKey of that suite and key equals `group.next_owner_key_hash`, and the signature verifies with that key."
-tests = []
-awaits = "a group copy whose next owner key proof is forged, one check at a time"
+tests = ["tests/conformance/tests/group_copy_checks.rs::a_group_copy_that_fails_a_check_is_not_taken"]
 
 [[receiver_check]]
 id = "R-071"
 section = "7.4"
 phrase = "If `group_state` is of the epoch of the group state the receiver holds, `host_line.member_key` is the device key of the host of that group state (Section 6.1)."
-tests = []
-awaits = "a HostLine whose group state of the same epoch names another host"
+tests = ["tests/conformance/tests/former_hosts.rs::a_group_state_of_the_same_epoch_with_another_host_is_discarded"]
 
 [[receiver_check]]
 id = "R-072"
@@ -943,70 +940,61 @@ tests = ["tests/conformance/tests/commands.rs::new_device_creates_a_group", "tes
 id = "R-075"
 section = "11.4"
 phrase = "If the same update comes from the network before the copy is saved, the device discards it and takes the update in this order."
-tests = ["tests/conformance/tests/owner_key_and_closure.rs::an_update_being_made_is_not_taken_from_the_network"]
+tests = ["tests/conformance/tests/new_hosts.rs::the_update_approved_on_a_new_host_is_not_taken_from_the_network", "tests/conformance/tests/owner_key_and_closure.rs::an_update_being_made_is_not_taken_from_the_network"]
 
 [[receiver_check]]
 id = "R-076"
 section = "11.5"
 phrase = "A device checks a group copy in this order and takes nothing of it at the first check that fails:"
-tests = []
-awaits = "a group copy that fails two checks, of which the log names the first"
+tests = ["tests/conformance/tests/group_copy_checks.rs::a_group_copy_that_fails_a_check_is_not_taken"]
 
 [[receiver_check]]
 id = "R-077"
 section = "11.5"
 phrase = "`cipher_suite` is the suite of the device key and, if the device holds a Group, of that Group."
-tests = []
-awaits = "a group copy of another suite"
+tests = ["tests/conformance/tests/group_copy_checks.rs::a_group_copy_that_fails_a_check_is_not_taken"]
 
 [[receiver_check]]
 id = "R-078"
 section = "11.5"
 phrase = "Every link of `owner_key_updates` passes the checks of Section 6.5 over its own `group`, those before the Group of `full_group_state` too; each link's `group` equals the Group that the link before it reached; and, if there is any link, one begins at the Group of `full_group_state` or the last one reaches it."
-tests = []
-awaits = "group copies with a wrong link, a missing one and none that begins at the Group of the group state"
+tests = ["tests/conformance/tests/group_copy_checks.rs::a_group_copy_that_fails_a_check_is_not_taken"]
 
 [[receiver_check]]
 id = "R-079"
 section = "11.5"
 phrase = "The owner signature of the GroupState in `full_group_state` verifies over its Group, and the lines and the display names agree with it (Sections 6.3 and 6.4)."
-tests = ["tests/conformance/tests/captured_group_states.rs::a_group_copy_whose_display_names_do_not_match_is_not_taken"]
-not_reached = "a group state whose owner signature does not verify"
+tests = ["tests/conformance/tests/captured_group_states.rs::a_group_copy_whose_display_names_do_not_match_is_not_taken", "tests/conformance/tests/group_copy_checks.rs::a_group_copy_that_fails_a_check_is_not_taken"]
 
 [[receiver_check]]
 id = "R-080"
 section = "11.5"
 phrase = "`next_owner_key_proof` is of the latest Group of the copy and passes the checks of Section 6.9 with the public next owner key that the application gave."
-tests = []
-awaits = "group copies with a proof of another Group and with another public next owner key"
+tests = ["tests/conformance/tests/group_copy_checks.rs::a_group_copy_that_fails_a_check_is_not_taken"]
 
 [[receiver_check]]
 id = "R-081"
 section = "11.5"
 phrase = "If the device holds a Group, that Group is the latest Group of the copy, or the links lead from it to that one."
-tests = []
-awaits = "a group copy of another group and one older than the Group the device holds"
+tests = ["tests/conformance/tests/group_copy_checks.rs::a_group_copy_of_an_earlier_epoch_is_not_taken", "tests/conformance/tests/group_copy_checks.rs::a_group_copy_that_fails_a_check_is_not_taken"]
 
 [[receiver_check]]
 id = "R-082"
 section = "11.5"
 phrase = "If a group state that the device has held named it, and the group state of the copy is later than the one it holds, `lines` has a line of its device key."
-tests = []
-awaits = "a group copy from whose group state the device was removed"
+tests = ["tests/conformance/tests/group_copy_checks.rs::a_group_copy_that_fails_a_check_is_not_taken"]
 
 [[receiver_check]]
 id = "R-083"
 section = "11.5"
 phrase = "Without one the group owner has removed the device, which returns to the group only with a new device key (Section 7.6)."
-tests = []
-awaits = "a group copy from whose group state the device was removed"
+tests = ["tests/conformance/tests/group_copy_checks.rs::a_group_copy_that_fails_a_check_is_not_taken"]
 
 [[receiver_check]]
 id = "R-084"
 section = "11.6"
 phrase = "A host that holds a group state of its epoch discards one of the same epoch with another host."
-tests = []
-awaits = "a host given a group state of its epoch with another host, and one that holds none of its epoch"
+tests = ["tests/conformance/tests/former_hosts.rs::a_group_state_of_the_same_epoch_with_another_host_is_discarded", "tests/conformance/tests/former_hosts.rs::a_host_found_later_learns_of_the_host_made_in_its_place"]
 
 [[receiver_check]]
 id = "R-085"
@@ -1642,8 +1630,7 @@ tests = ["tests/conformance/tests/commands.rs::new_device_creates_a_group"]
 id = "T-119"
 state = "New device"
 input = "`cpb_core_take_group_copy`"
-tests = []
-awaits = "a test that a new device takes a group copy, and of each copy it refuses"
+tests = ["tests/conformance/tests/group_copy_checks.rs::a_group_copy_that_fails_a_check_is_not_taken", "tests/conformance/tests/new_hosts.rs::a_device_that_takes_a_group_copy_becomes_the_host"]
 
 [[transition]]
 id = "T-120"
@@ -1661,7 +1648,7 @@ tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_sta
 id = "T-122"
 state = "Bootstrapped, Group member without a group state certificate, Group member"
 input = "`cpb_core_take_group_copy`"
-tests = ["tests/conformance/tests/captured_group_states.rs::a_group_copy_whose_display_names_do_not_match_is_not_taken"]
+tests = ["tests/conformance/tests/captured_group_states.rs::a_group_copy_whose_display_names_do_not_match_is_not_taken", "tests/conformance/tests/group_copy_checks.rs::a_group_copy_that_fails_a_check_is_not_taken", "tests/conformance/tests/new_hosts.rs::a_device_that_takes_a_group_copy_becomes_the_host"]
 
 [[transition]]
 id = "T-123"

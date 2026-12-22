@@ -15,21 +15,27 @@
 )]
 
 use cpb_conformance::captured::{
-    Captured, CapturedDevice, bootstrap_with_captured_code, bytes_of, captured_host_group, captured_host_with_members,
-    flip, join, owner_held_group, supported_suites, took_step,
+    Captured, CapturedDevice, Content, bootstrap_with_captured_code, bytes_of, captured_host_group,
+    captured_host_with_members, flip, join, owner_held_group, sealed, supported_suites, took_step,
 };
 use cpb_conformance::catalog::update_owner_key;
 use cpb_conformance::group::{
-    Member, admit_held_devices, approve_held_devices, bootstrap_with_host_code, event_kinds, new_device,
+    Group, Member, admit_held_devices, approve_held_devices, bootstrap_with_host_code, event_kinds, new_device,
     next_group_state, reported, settle_network, state_of, step, step_ok,
 };
 use cpb_conformance::json::{self, Value};
-use cpb_conformance::manage::{FormerHost, move_host_to_captured};
-use cpb_conformance::states::{discard_claim, discards};
-use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
+use cpb_conformance::manage::{FormerHost, group_closure, move_host_to_captured};
+use cpb_conformance::observe::required;
+use cpb_conformance::states::{
+    discard_claim, discards, discards_naming, message_kind, only_waits_for_owner_key_updates, snapshot,
+};
+use cpb_conformance::{Claim, Failure, Strength, fail_if_any, life_cycle_suite, record};
 use cpb_simulator::results::Outcome;
 use cpb_simulator::{Participant, World};
-use cpb_sys::{cpb_cipher_suite, cpb_core_state, cpb_event_kind, cpb_role, cpb_status, cpb_stop_reason};
+use cpb_sys::{
+    cpb_check, cpb_cipher_suite, cpb_core_state, cpb_event_kind, cpb_message_kind, cpb_role, cpb_status,
+    cpb_stop_reason,
+};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x0048_4f53_544c_494e;
@@ -117,8 +123,11 @@ fn faults(member: &Member, host: &CapturedDevice, own_line_changes: impl Fn(Valu
 struct Behind {
     world: World,
     captured: Captured,
+    group: Group,
     host: CapturedDevice,
     member: Member,
+    /// The owner key updates the member missed, in order.
+    updates: Vec<Vec<u8>>,
     /// The snapshot of the member in the epoch it is in.
     held: cpb_core_state,
 }
@@ -135,9 +144,17 @@ fn member_two_epochs_behind(test: &str, suite: cpb_cipher_suite) -> Result<Behin
     let held = state_of(&mut world, member.device)?;
     let participant = Participant::Device(member.device);
     world.isolated.push(participant);
+    let mark = world.mark();
     for _ in 0..MISSED_UPDATES {
         update_owner_key(&mut world, test, &group)?;
     }
+    let mut updates: Vec<Vec<u8>> = world
+        .sent_since(Participant::Device(host.position), mark)
+        .into_iter()
+        .filter(|envelope| message_kind(&envelope.bytes) == Some(cpb_message_kind::CPB_MESSAGE_OWNER_KEY_UPDATE))
+        .map(|envelope| envelope.bytes.clone())
+        .collect();
+    updates.dedup();
     next_group_state(&mut world, test, &group)?;
     world.isolated.retain(|isolated| *isolated != participant);
     let state = captured.command(&mut world, &host, "state", [])?;
@@ -150,7 +167,7 @@ fn member_two_epochs_behind(test: &str, suite: cpb_cipher_suite) -> Result<Behin
         &state.to_text(),
         state.get("epoch").and_then(Value::as_number) == Some(epoch),
     )?;
-    Ok(Behind { world, captured, host, member, held })
+    Ok(Behind { world, captured, group, host, member, updates, held })
 }
 
 /// Checks that the member moved over both links to the group state of the captured host and stays a
@@ -245,6 +262,24 @@ fn host_line(behind: &mut Behind, fields: Vec<(&str, Value)>) -> Result<Vec<u8>,
     Ok(bytes_of(&result, "bytes")?)
 }
 
+/// The group member two epochs behind begins a session, exchanges announcements with the captured host
+/// and asks it for its group state, which the captured host does not give.
+fn asks_the_host(test: &str, behind: &mut Behind) -> Result<(), Failure> {
+    let mark = behind.world.mark();
+    let call = behind.world.start_session(behind.member.device)?;
+    step_ok(&behind.world, test, "api.md 3.1, 4.3", call)?;
+    settle_network(&mut behind.world, test)?;
+    step(
+        &behind.world,
+        test,
+        "format 9.6, 9.11, 13.3",
+        "a group member of an earlier epoch asks the host, whose certificate packet names a later one, for its \
+         group state with a state request packet",
+        &cpb_conformance::captured::steps_since(&behind.world, &behind.host, mark),
+        took_step(&behind.world, &behind.host, mark, "state_request_taken"),
+    )
+}
+
 /// The group member two epochs behind begins a session, in which it holds a pipe with the captured
 /// host in its own epoch. A group state update packet under the key of that pipe, which opens and
 /// reads to its end, fails one of the checks 1, 2, 4 and 5 of a `HostLine`: the group member discards
@@ -260,19 +295,7 @@ fn an_update_packet_that_fails_a_check_moves_the_member_nowhere() -> Result<(), 
     let mut failed = Vec::new();
     for suite in supported_suites(TEST, &mut failed) {
         let mut behind = member_two_epochs_behind(TEST, suite)?;
-        let mark = behind.world.mark();
-        let call = behind.world.start_session(behind.member.device)?;
-        step_ok(&behind.world, TEST, "api.md 3.1, 4.3", call)?;
-        settle_network(&mut behind.world, TEST)?;
-        step(
-            &behind.world,
-            TEST,
-            "format 9.6, 9.11, 13.3",
-            "a group member of an earlier epoch asks the host, whose certificate packet names a later one, for its \
-             group state with a state request packet",
-            &cpb_conformance::captured::steps_since(&behind.world, &behind.host, mark),
-            took_step(&behind.world, &behind.host, mark, "state_request_taken"),
-        )?;
+        asks_the_host(TEST, &mut behind)?;
         for fault in faults(&behind.member, &behind.host, |line| json::object([("line", line)])) {
             let mut fields = vec![("changes", fault.changes)];
             fields.extend(fault.in_place);
@@ -304,6 +327,103 @@ fn update_packet(behind: &mut Behind, fields: Vec<(&str, Value)>) -> Result<Vec<
     request.extend(fields);
     let (result, _) = behind.captured.quietly(&mut behind.world, &behind.host, "update_to", request)?;
     Ok(bytes_of(&result, "packet")?)
+}
+
+/// How a group member that waits for owner key updates gets them.
+#[derive(Clone, Copy, Debug)]
+enum Missing {
+    /// The first of them on its own.
+    OneUpdateAlone,
+    /// Both in a `HostLine`, from anyone.
+    InHostLine,
+    /// Both in a group state update packet of the host.
+    InUpdatePacket,
+}
+
+/// The host tells the group member two epochs behind that it lacks the owner key updates the member
+/// needs. The member waits and asks this host for nothing in that session: it discards a certificate
+/// packet of the later epoch without a state request packet, and the group closure of the later
+/// epoch. It takes the missing updates in every way they come, the first of them alone too, and waits
+/// no more (format 9.8, 9.11).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_waiting_member_asks_its_host_for_nothing_and_takes_the_missing_updates() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/captured_host_lines.rs::a_waiting_member_asks_its_host_for_nothing_and_takes_the_missing_updates";
+    let mut failed = Vec::new();
+    for missing in [Missing::OneUpdateAlone, Missing::InHostLine, Missing::InUpdatePacket] {
+        let mut behind = member_two_epochs_behind(TEST, life_cycle_suite())?;
+        asks_the_host(TEST, &mut behind)?;
+        waits_and_asks_for_nothing(TEST, &mut behind, &mut failed)?;
+        let device = behind.member.device;
+        let (from, bytes, links) = match missing {
+            Missing::OneUpdateAlone => {
+                let first = behind.updates.first().cloned().ok_or("the host sent no owner key update")?;
+                (ANYONE_ADDRESS.to_vec(), first, 1)
+            }
+            Missing::InHostLine => {
+                let fields = vec![("changes", json::object([])), ("carry_updates", Value::Bool(true))];
+                (ANYONE_ADDRESS.to_vec(), host_line(&mut behind, fields)?, MISSED_UPDATES)
+            }
+            Missing::InUpdatePacket => {
+                let packet = update_packet(&mut behind, vec![("changes", json::object([]))])?;
+                (behind.host.address.clone(), packet, MISSED_UPDATES)
+            }
+        };
+        let mark = behind.world.mark();
+        behind.world.inject(Participant::Device(device), &from, bytes)?;
+        let after = state_of(&mut behind.world, device)?;
+        let expected = "a group member that waits for owner key updates takes them on their own, in a HostLine or in a \
+                        group state update packet: it moves over each it is given and waits no more";
+        let observed = format!(
+            "{missing:?}: epoch {} then {}, role {:?}, waits {}; events: {}",
+            behind.held.epoch,
+            after.epoch,
+            after.role,
+            after.waits_for_owner_key_updates,
+            event_kinds(&behind.world, Participant::Device(device), mark)
+        );
+        let held = after.epoch == behind.held.epoch.saturating_add(links)
+            && after.role == cpb_role::CPB_ROLE_MEMBER
+            && !after.waits_for_owner_key_updates;
+        if record(&behind.world, required(TEST, &[], "format 9.8; api.md 3.3", expected), &observed, held)?
+            == Outcome::Failed
+        {
+            failed.push(observed);
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// The group member takes an update unavailable packet of its host, then discards a certificate packet
+/// and a group closure of the later epoch, and sends nothing.
+fn waits_and_asks_for_nothing(test: &str, behind: &mut Behind, failed: &mut Vec<String>) -> Result<(), Failure> {
+    let (device, reference) = (behind.member.device, behind.member.reference.clone());
+    let content = Content::honest("UpdateUnavailablePacketContent", json::object([]));
+    let packet = sealed(&mut behind.world, &behind.captured, &behind.host, &reference, content)?;
+    let before = snapshot(&mut behind.world, device)?;
+    let mark = behind.world.mark();
+    behind.world.inject(Participant::Device(device), &behind.host.address, packet)?;
+    only_waits_for_owner_key_updates(&mut behind.world, test, (device, mark), &before, true)?;
+
+    let request = [("peer", json::hex(&reference))];
+    let (result, _) = behind.captured.quietly(&mut behind.world, &behind.host, "certificate_to", request)?;
+    let expected = "a group member that waits for owner key updates discards its host's certificate packet of a later \
+                    epoch and sends no state request packet: CPB_STATUS_DISCARDED, the log names \
+                    CPB_CHECK_GROUP_STATE_NUMBER, nothing sent, stored or reported";
+    let claim = discard_claim(test, &[], "format 9.6, 9.8, 9.11; api.md A.6", expected);
+    let check = cpb_check::CPB_CHECK_GROUP_STATE_NUMBER;
+    let certificate = bytes_of(&result, "packet")?;
+    if !discards_naming(&mut behind.world, claim, device, &behind.host.address, certificate, check)? {
+        failed.push("a certificate packet of a later epoch was not discarded with nothing sent".to_owned());
+    }
+    let closure = group_closure(&mut behind.world, test, &behind.group)?;
+    let expected = "a group member that waits for owner key updates discards the group closure of a later epoch: \
+                    CPB_STATUS_DISCARDED, nothing sent, stored or reported";
+    let claim = discard_claim(test, &[], "format 6.6, 9.8", expected);
+    if !discards(&mut behind.world, claim, device, ANYONE_ADDRESS, closure)? {
+        failed.push("the group closure of a later epoch was not discarded".to_owned());
+    }
+    Ok(())
 }
 
 /// Gives `device` the honest `HostLine` of `host` for it, from anyone; then the host begins a session,

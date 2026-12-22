@@ -28,11 +28,12 @@ use cpb_conformance::group::{
 };
 use cpb_conformance::json::{self, Value};
 use cpb_conformance::manage::{FormerHost, group_closure, last_group_copy, move_host_to_captured};
-use cpb_conformance::observe::devices_named;
+use cpb_conformance::observe::{devices_named, required};
+use cpb_conformance::runs::{member_at, open_run_transfer, send_run_packet, transfer_goes_through, transfers_taken};
 use cpb_conformance::states::{
     discard_claim, discards, discards_naming, message_kind, only_waits_for_owner_key_updates, snapshot, takes_nothing,
 };
-use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
+use cpb_conformance::{Claim, Failure, Strength, check, fail_if_any, life_cycle_suite, record};
 use cpb_simulator::interface::EventDetail;
 use cpb_simulator::results::Outcome;
 use cpb_simulator::{Participant, Start, World};
@@ -540,6 +541,38 @@ fn member_waits_after_an_update_unavailable_packet_of_its_host() -> Result<(), F
         tells_it_lacks_the_updates(&mut world, TEST, &captured, &host, (device, &reference), false)?;
     }
     fail_if_any(TEST, SEED, &failed)
+}
+
+/// The host tells two group members, which lack nothing, that it lacks the owner key updates they need
+/// while a transfer between them is open: both wait, the transfer goes on to its end, and another goes
+/// through (format 9.8).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_false_update_unavailable_packet_breaks_no_transfer() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/captured_model.rs::a_false_update_unavailable_packet_breaks_no_transfer";
+    const TWO_PACKETS: u32 = 2;
+    let mut world = World::new(SEED);
+    let captured = Captured::attach(&mut world)?;
+    let (group, host) = captured_host_with_members(&mut world, TEST, &captured, life_cycle_suite(), 2)?;
+    let (sender, receiver) = (member_at(&group, 0)?, member_at(&group, 1)?);
+    let mark = world.mark();
+    let (opened, transfer) = open_run_transfer(&mut world, &sender, &receiver, TWO_PACKETS)?;
+    let first = send_run_packet(&mut world, &sender, &receiver, transfer, FIRST_DATA_PACKET, false)?;
+    settle_network(&mut world, TEST)?;
+    for member in [&sender, &receiver] {
+        tells_it_lacks_the_updates(&mut world, TEST, &captured, &host, (member.device, &member.reference), false)?;
+    }
+    let last = send_run_packet(&mut world, &sender, &receiver, transfer, TWO_PACKETS, true)?;
+    settle_network(&mut world, TEST)?;
+    let (_, taken) = transfers_taken(&world, receiver.device, mark, &sender.reference);
+    let expected = "a transfer open between two group members goes on when both take an update unavailable packet of \
+                    the host: the sender sends its last data packet and the receiver takes it";
+    let observed = format!("open {opened:?}, first {first:?}, last {last:?}; data packets taken {taken:?}");
+    let packets = [FIRST_DATA_PACKET, TWO_PACKETS].map(|packet| (transfer, u64::from(packet)));
+    let held = last == cpb_status::CPB_STATUS_OK && taken == packets;
+    check(&world, required(TEST, &[], "format 9.5, 9.8", expected), &observed, held)?;
+    transfer_goes_through(&mut world, TEST, "format 9.5, 9.8", &sender, &receiver)
 }
 
 /// The captured `host` sends the group member an update unavailable packet; the member waits for

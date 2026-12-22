@@ -540,6 +540,15 @@ pub fn discards_naming_one_of(
     Ok(held)
 }
 
+/// A group copy with the public next owner key the application gives with it (api.md 8.5).
+#[derive(Clone, Debug)]
+pub struct GivenCopy {
+    /// The copy.
+    pub bytes: Vec<u8>,
+    /// The key.
+    pub next_owner_key: Vec<u8>,
+}
+
 /// Gives the device a group copy with the public next owner key of the group owner, in parts, and records
 /// whether it discarded the copy and changed nothing: `cpb_core_take_group_copy` returns
 /// `CPB_STATUS_DISCARDED` for the last part, the device queues a log record that names one of `allowed`,
@@ -557,10 +566,27 @@ pub fn discards_group_copy(
     allowed: &[cpb_check],
 ) -> Result<bool, Failure> {
     let (next_owner_key, _) = next_owner_keys(world, group)?;
+    let given = GivenCopy { bytes: copy.to_vec(), next_owner_key };
+    refuses_group_copy(world, claim, device, &given, (&[cpb_status::CPB_STATUS_DISCARDED], allowed))
+}
+
+/// As `discards_group_copy`, with the public next owner key of `given` and the call returning one of
+/// `statuses`.
+///
+/// # Errors
+///
+/// As `discards_group_copy`.
+pub fn refuses_group_copy(
+    world: &mut World,
+    claim: Claim<'_>,
+    device: usize,
+    given: &GivenCopy,
+    (statuses, allowed): (&[cpb_status], &[cpb_check]),
+) -> Result<bool, Failure> {
     let before = snapshot(world, device)?;
     let mark = world.mark();
     let participant = Participant::Device(device);
-    let call = world.take_group_copy(device, copy, GROUP_COPY_PART, &next_owner_key)?;
+    let call = world.take_group_copy(device, &given.bytes, GROUP_COPY_PART, &given.next_owner_key)?;
     let after = snapshot(world, device)?;
     let sent = world.sent_since(participant, mark).len();
     let events = event_kinds(world, participant, mark);
@@ -568,7 +594,7 @@ pub fn discards_group_copy(
     let checks: Vec<cpb_check> = world.logs_since(participant, mark).iter().map(|log| log.check).collect();
     let named = !checks.is_empty() && (allowed.is_empty() || allowed.iter().any(|check| checks.contains(check)));
     let quiet = sent == 0 && signatures == 0 && world.events_since(participant, mark).is_empty();
-    let held = call.status == cpb_status::CPB_STATUS_DISCARDED && quiet && before == after && named;
+    let held = statuses.contains(&call.status) && quiet && before == after && named;
     let observed = format!(
         "{} returned {:?}; checks {checks:?}; sent {sent}; signature requests {signatures}; events: {events}; \
          snapshot and records unchanged: {}",

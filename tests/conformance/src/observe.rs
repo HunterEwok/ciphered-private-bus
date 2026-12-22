@@ -4,7 +4,7 @@
 //! What a test reads of a run at the interface: the cipher suites the library supports, the
 //! messages, records and events of a device, and the time.
 
-use cpb_simulator::interface::EventDetail;
+use cpb_simulator::interface::{Destination, EventDetail};
 use cpb_simulator::storage::{Operation, Pending};
 use cpb_simulator::{AdmissionRequest, Envelope, Participant, World};
 use cpb_sys::{CPB_MILLISECONDS_PER_SECOND, cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_record_kind};
@@ -260,6 +260,21 @@ pub fn sent_by_device(world: &World, device: usize, kind: cpb_message_kind) -> V
         .collect()
 }
 
+/// The messages of `kind` that `sender` addressed to the device with the key reference `reference` since
+/// `mark`.
+#[must_use]
+pub fn sent_to(world: &World, sender: usize, mark: usize, kind: cpb_message_kind, reference: &[u8]) -> Vec<Envelope> {
+    world
+        .sent_since(Participant::Device(sender), mark)
+        .into_iter()
+        .filter(|envelope| message_kind(&envelope.bytes) == Some(kind))
+        .filter(|envelope| {
+            matches!(&envelope.destination, Destination::Device { key_reference, .. } if key_reference == reference)
+        })
+        .cloned()
+        .collect()
+}
+
 /// The most rounds of delivery `deliver_holding` makes before it gives up.
 const HOLDING_ROUNDS: usize = 64;
 
@@ -396,6 +411,14 @@ pub fn held_announcements(
         }
     }
     held
+}
+
+/// The epoch of the announcement in `bytes`, addressed or not, alone or inside a message that ends with one
+/// (format 7.1, 7.2); none for other messages.
+#[must_use]
+pub fn announced_epoch(bytes: &[u8]) -> Option<u16> {
+    let epoch = announcement_of(bytes)?.get(MESSAGE_HEADER_LENGTH..MESSAGE_HEADER_LENGTH.checked_add(EPOCH_LENGTH)?)?;
+    Some(u16::from_be_bytes(epoch.try_into().ok()?))
 }
 
 /// The session a message announces, alone or with a line around it, read with the lengths of its

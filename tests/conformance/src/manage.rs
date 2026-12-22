@@ -222,8 +222,12 @@ pub fn update_owner_key_in_flight(world: &mut World, test: &str, group: &Group) 
 }
 
 /// The group owner updates the owner key on the core at `device`, the host or a device that is to
-/// become the host (api.md 8.4, format 11.4, 11.6).
-fn update_owner_key_on(world: &mut World, test: &str, group: &Group, device: usize) -> Result<(), Failure> {
+/// become the host (api.md 8.4, format 11.4, 11.6); what it sends stays in flight.
+///
+/// # Errors
+///
+/// A step did not give what the text says.
+pub fn update_owner_key_on(world: &mut World, test: &str, group: &Group, device: usize) -> Result<(), Failure> {
     let (next, after) = next_owner_keys(world, group)?;
     let call = world.update_owner_key(device, &next, &after)?;
     step_ok(world, test, "api.md 8.4, format 11.4", call)?;
@@ -353,9 +357,25 @@ pub fn move_host_with_copy(
     former: FormerHost,
     copy: &[u8],
 ) -> Result<(), Failure> {
+    give_group_copy(world, test, group, new_host.device, copy)?;
+    update_owner_key_on(world, test, group, new_host.device)?;
+    approve_on_new_host(world, test, group, new_host, former)
+}
+
+/// The group owner approves a group state on the core `new_host`, on which the owner key has been updated
+/// from a group copy (format 11.6, step 3). What it sends stays in flight; `group` then has the new host.
+///
+/// # Errors
+///
+/// A step did not give what the text says.
+pub fn approve_on_new_host(
+    world: &mut World,
+    test: &str,
+    group: &mut Group,
+    new_host: &Member,
+    former: FormerHost,
+) -> Result<(), Failure> {
     let device = new_host.device;
-    give_group_copy(world, test, group, device, copy)?;
-    update_owner_key_on(world, test, group, device)?;
     let role = state_of(world, device)?.role;
     step(
         world,

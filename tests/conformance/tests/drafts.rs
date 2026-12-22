@@ -13,6 +13,7 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
+use cpb_conformance::catalog::restart;
 use cpb_conformance::core_commands::{Arguments, Command, Refusal, refuses};
 use cpb_conformance::group::{
     GROUP_NAME, GROUP_SESSION_LIFETIME_SECONDS, Group, HOST_NAME, NEXT_SESSION_LIFETIME_SECONDS,
@@ -24,7 +25,7 @@ use cpb_conformance::states::{Snapshot, snapshot};
 use cpb_conformance::{Failure, check, fail_if_any, life_cycle_suite, record};
 use cpb_simulator::device::Call;
 use cpb_simulator::results::Outcome;
-use cpb_simulator::{DeviceConfig, Start, World};
+use cpb_simulator::{DeviceConfig, World};
 use cpb_sys::{cpb_record_kind, cpb_role, cpb_status};
 
 /// The seed of every run in this file.
@@ -63,14 +64,6 @@ fn names_held(world: &mut World, host: usize) -> Result<Vec<Vec<u8>>, Failure> {
 fn request_records(world: &World, device: usize) -> usize {
     let kind = cpb_record_kind::CPB_RECORD_ADMISSION_REQUEST.0;
     world.devices.get(device).map_or(0, |holder| holder.store.records().filter(|(name, _)| name.kind == kind).count())
-}
-
-/// The power of `device` fails and it starts again from its records.
-fn restart(world: &mut World, test: &str, device: usize) -> Result<(), Failure> {
-    world.lose_power(device)?;
-    let call = world.start_device(device, Start::default())?;
-    step_ok(world, test, "api.md 3.1", call)?;
-    settle_network(world, test)
 }
 
 /// Whether a refused call changed nothing the device shows and asks to write nothing.

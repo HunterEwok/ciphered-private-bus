@@ -26,7 +26,7 @@ use cpb_conformance::group::{
 };
 use cpb_conformance::manage::{Change, FormerHost, approve, last_group_copy, move_host};
 use cpb_conformance::observe::{
-    confirm_all_but_the_certificate, deliver_holding, reported_kind, require_suites, required, sent_kinds,
+    confirm_all_but_the_certificate, deliver_holding, reported_kind, require_suites, required, sent_kinds, sent_to,
     session_announcement, supported_suites,
 };
 use cpb_conformance::runs::{member_at, transfer_goes_through};
@@ -60,19 +60,6 @@ const NEW_NAME: &[u8] = b"added member";
 /// How often a host sends its addressed announcement to a group member it brings forward: in answer
 /// to its announcement, and once more when the group member announces its new line (format 7.4).
 const ADDRESSED_TWICE: usize = 2;
-
-/// The messages of `kind` that `sender` sent since `mark` to the device with `reference`.
-fn sent_to(world: &World, sender: usize, mark: usize, kind: cpb_message_kind, reference: &[u8]) -> Vec<Envelope> {
-    world
-        .sent_since(Participant::Device(sender), mark)
-        .into_iter()
-        .filter(|envelope| message_kind(&envelope.bytes) == Some(kind))
-        .filter(|envelope| {
-            matches!(&envelope.destination, Destination::Device { key_reference, .. } if key_reference == reference)
-        })
-        .cloned()
-        .collect()
-}
 
 /// The session announcement `device` sent last before `mark`, alone or with its line.
 fn announcement_before(world: &World, device: usize, mark: usize) -> Option<Vec<u8>> {

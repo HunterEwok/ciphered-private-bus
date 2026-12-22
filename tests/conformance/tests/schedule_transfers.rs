@@ -15,6 +15,7 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
+use cpb_conformance::catalog::restart;
 use cpb_conformance::core_commands::Refusal;
 use cpb_conformance::group::{
     Member, begin_member_sessions, event_kinds, group_with_members, settle_network, step, step_ok,
@@ -26,7 +27,7 @@ use cpb_conformance::runs::{
     transfer_goes_through, transfers_taken,
 };
 use cpb_conformance::{Failure, check};
-use cpb_simulator::{Participant, Start, World};
+use cpb_simulator::{Participant, World};
 use cpb_sys::cpb_status;
 
 /// The seed of every run in this file.
@@ -43,14 +44,6 @@ const LAST_DATA_PACKET: u32 = RUN_TRANSFER_LENGTH;
 /// The two group members of a run: the sender, then the receiver.
 fn sender_and_receiver(group: &cpb_conformance::group::Group) -> Result<(Member, Member), Failure> {
     Ok((member_at(group, 0)?, member_at(group, 1)?))
-}
-
-/// `device` loses power and starts again, in a new session; the network settles.
-fn restart(world: &mut World, test: &str, device: usize) -> Result<(), Failure> {
-    world.lose_power(device)?;
-    let call = world.start_device(device, Start::default())?;
-    step_ok(world, test, "api.md 3.1", call)?;
-    settle_network(world, test)
 }
 
 /// A group member takes two transfers of another group member open at the same time (run 51); the
@@ -160,6 +153,48 @@ fn a_member_takes_two_transfers_at_once_in_any_order_of_their_packets() -> Resul
             && sent_beyond == 0
             && refused_taken.is_empty(),
     )
+}
+
+/// Once the packet marked last is given, the sender gives no more data packets of that transfer: none of
+/// a larger number, none of a smaller one the receiver may have missed, and not the last again. Before
+/// it, a packet given already may be given again (format 9.5, api.md 6.1).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_sender_gives_nothing_after_the_packet_marked_last() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/schedule_transfers.rs::a_sender_gives_nothing_after_the_packet_marked_last";
+    let mut world = World::new(SEED);
+    let group = group_with_members(&mut world, TEST, run_suite(TEST)?, TWO_MEMBERS)?;
+    begin_member_sessions(&mut world, TEST, &group)?;
+    let (sender, receiver) = sender_and_receiver(&group)?;
+    let (opened, transfer) = open_run_transfer(&mut world, &sender, &receiver, LONGER_TRANSFER_LENGTH)?;
+    let mut give = |packet, last| send_run_packet(&mut world, &sender, &receiver, transfer, packet, last);
+    let before = [give(FIRST_DATA_PACKET, false)?, give(FIRST_DATA_PACKET, false)?, give(LAST_DATA_PACKET, true)?];
+    settle_network(&mut world, TEST)?;
+    let mark = world.mark();
+    let mut give = |packet, last| send_run_packet(&mut world, &sender, &receiver, transfer, packet, last);
+    let after = [
+        give(LONGER_TRANSFER_LENGTH, false)?,
+        give(LONGER_TRANSFER_LENGTH, true)?,
+        give(FIRST_DATA_PACKET, false)?,
+        give(LAST_DATA_PACKET, false)?,
+    ];
+    // The mark on a number no larger than one given before is an error of its own (api.md 6.1).
+    let marked_again = give(LAST_DATA_PACKET, true)?;
+    let sent = world.sent_since(Participant::Device(sender.device), mark).len();
+    let limit = cpb_status::CPB_STATUS_TRANSFER_LIMIT;
+    let expected = "the sender gives a data packet again before the one marked last (CPB_STATUS_OK), and after that one \
+                    no data packet of the transfer, larger, smaller or the same: CPB_STATUS_TRANSFER_LIMIT, or \
+                    CPB_STATUS_INVALID_ARGUMENT for the marked one again; nothing is sent";
+    let observed = format!(
+        "open {opened:?}; before the last and the last {before:?}; after it {after:?}, marked again {marked_again:?}, \
+         messages sent {sent}"
+    );
+    let held = before.iter().all(|status| *status == cpb_status::CPB_STATUS_OK)
+        && after.iter().all(|status| *status == limit)
+        && [limit, cpb_status::CPB_STATUS_INVALID_ARGUMENT].contains(&marked_again)
+        && sent == 0;
+    check(&world, required(TEST, &[], "format 9.5; api.md 6.1", expected), &observed, held)
 }
 
 /// The group owner allows one device to send to another but not back: the host to a group member, and

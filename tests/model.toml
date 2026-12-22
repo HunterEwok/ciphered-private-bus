@@ -844,7 +844,7 @@ tests = ["tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_for
 file = "bus_traces.pyv.part"
 number = 66
 says = "the host bootstraps a new device; the group owner then names that device the host of a new group state, and the device takes it"
-awaits = "a bootstrapped device on which the group owner gives a group copy, updates the owner key and approves a group state"
+tests = ["tests/conformance/tests/new_hosts.rs::a_device_that_takes_a_group_copy_becomes_the_host"]
 
 [[run]]
 file = "bus_traces.pyv.part"

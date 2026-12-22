@@ -556,8 +556,10 @@ and send a report without personal data.
 `cpb_core_open_transfer` sends the setup packet of a transfer to one receiver, with its length in
 data packets and its application protocol ([GOALS], goals 3 and 4); it gives the transfer number.
 The application sends the data packets with `cpb_core_send_data`, choosing each packet number, so
-that it can send a lost packet again; the core refuses a number beyond the declared length and
-anything after the packet marked last.
+that it can send a lost packet again; the core refuses a number beyond the declared length. The
+packet marked last has a number above every one sent and ends the transfer for the sender: once the
+core has sent it, it refuses every further packet of the transfer, whatever its number, so the
+application repeats a lost packet before it.
 
 The core holds at most `max_queued_packets` outgoing data packets that the application has not
 polled. When the queue is full, `cpb_core_send_data` gives `CPB_STATUS_BLOCKED`. The core reports
@@ -1088,7 +1090,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `cpb_core_get_peer` | The CPB logical device | one | Copies what the core holds about one device whose session it holds, by position from 0 to peer_count - 1 of cpb_core_state. |
 | `cpb_core_get_peer_address` | The CPB logical device | one | Copies one transport address from which the core accepted a message of a device, most recent first, and when. A device keeps one session over every address; the application chooses which to send on. |
 | `cpb_core_open_transfer` | The CPB logical device | one | Begins a transfer to a receiver with a setup packet that states its length and application protocol (goals 3 and 4). Allowed only to a receiver the group state permits, while the device is ready and not suspended. The transfer takes a place among max_open_transfers until it ends, its last packet is sent, or the application cancels it (cpb_core_cancel_transfer); with no place free it returns CPB_STATUS_CAPACITY. |
-| `cpb_core_send_data` | The CPB logical device | one | Sends one data packet of a transfer the core opened. The application chooses the packet number, so it can send a lost packet again; the core refuses a number beyond the declared length and anything after the packet marked last. When its queue is full it returns CPB_STATUS_BLOCKED and later reports CPB_EVENT_TRANSFER_WRITABLE. |
+| `cpb_core_send_data` | The CPB logical device | one | Sends one data packet of a transfer the core opened. The application chooses the packet number, so it can send a lost packet again; the core refuses a number beyond the declared length and, once the packet marked last is sent, every further packet of the transfer, a repeated one included. When its queue is full it returns CPB_STATUS_BLOCKED and later reports CPB_EVENT_TRANSFER_WRITABLE. |
 | `cpb_core_cancel_transfer` | The CPB logical device | one | Sender: forgets a transfer it opened and has not ended, with its queued data packets, and frees its place among the open transfers. Nothing is sent: the receiver keeps the transfer until it forgets it (goal 4) or the transfer ends (goal 3). Later calls of cpb_core_send_data for it return CPB_STATUS_UNKNOWN_TRANSFER. |
 | `cpb_core_set_receive_limit` | The CPB logical device | one | Sets how many data packets the core accepts in a transfer of one application protocol (goal 4). The limit of a transfer is fixed when its setup packet is accepted. |
 | `cpb_core_forget_transfers` | The CPB logical device | one | Raises the threshold of transfer numbers of one sender and drops its transfers at or below it (goal 4). |

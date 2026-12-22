@@ -279,6 +279,9 @@ pub struct Hosted {
     pub last_drafted: Option<u32>,
     /// The record of `signed` waits for room in the table of records.
     pub record_owed: bool,
+    /// Another certificate was asked for while the first of this group state is still to be issued:
+    /// it is drafted once that one is (format 6.7).
+    pub next_owed: bool,
 }
 
 /// The records of the group a host holds as given back.
@@ -632,6 +635,7 @@ pub fn take_hosted_group(
             draft: None,
             last_drafted: None,
             record_owed: false,
+            next_owed: false,
         },
     })
 }

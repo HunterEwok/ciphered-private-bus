@@ -46,6 +46,8 @@ const NONE_ISSUED: u32 = 0;
 const LATER: u64 = MESSAGE_TIME + 1;
 /// The line of the first group member in the groups of these tests.
 const FIRST_LINE: u16 = 0;
+/// The line of the second group member.
+const SECOND_LINE: u16 = 1;
 /// The length of a transfer a test opens.
 const TRANSFER_LENGTH: u32 = 4;
 /// Its application protocol.
@@ -361,47 +363,186 @@ fn a_suspension_whose_signature_is_cancelled_is_not_in_force_nor_certified_after
 fn a_cancelled_signature_leaves_a_key_revoked_since_the_last_certificate_signed_revoked() {
     let mut memory = Memory::new(&external_host_config(), 0);
     let (mut core, private, public, group) = external_host(&mut memory);
-    // The first certificate is signed and its record waits when a key is found copied.
+    // The second certificate is signed and its record waits when a key is found copied.
+    records_with(&mut core, Status::Ok);
+    core.certify_group_state(LATER).unwrap();
+    sign_next(&mut core, &private, &group);
     core.revoke_copied_line(FIRST_LINE).unwrap();
     let cancelled = core.poll_signature_request().unwrap().unwrap().request_id;
     core.cancel_signature_request(cancelled).unwrap();
-    assert_eq!(read_issued(&group, &records_with(&mut core, Status::Ok)[0].bytes, &public).0, FIRST_HOST_NUMBER);
+    assert_eq!(read_issued(&group, &records_with(&mut core, Status::Ok)[0].bytes, &public).0, SECOND_HOST_NUMBER);
     core.certify_group_state(LATER).unwrap();
     let request = core.poll_signature_request().unwrap().unwrap();
     let (id, content) = (request.request_id, request.signed_content.to_vec());
     core.supply_signature(id, &sign(group.suite, &private, &content)).unwrap();
     let written = records_with(&mut core, Status::Ok);
     let certified = read_issued(&group, &written[0].bytes, &public);
-    assert_eq!(certified, (THIRD_HOST_NUMBER, vec![], vec![FIRST_LINE], true));
+    assert_eq!(certified, (THIRD_HOST_NUMBER + 1, vec![], vec![FIRST_LINE], true));
+}
+
+/// How far the first certificate of a group state is when a host function is called.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FirstCertificate {
+    /// Its signature is not asked for yet.
+    Drafted,
+    /// The request for its signature is open.
+    Requested,
+    /// Signed; its record waits to be written.
+    Signed,
+    /// Its record is lent to the application.
+    Lent,
 }
 
 #[test]
-fn a_suspended_member_that_stops_is_neither_ready_nor_suspended() {
-    let mut memories = memories(&host_config(), DEVICES);
-    let (mut nodes, _) = hosted_nodes(&mut memories);
-    assert_eq!(settle(&mut nodes), []);
-    let first = nodes[FIRST].device();
-    nodes[HOST].core.suspend_member(LATER, first.as_bytes()).unwrap();
-    records_with(&mut nodes[HOST].core, Status::Ok);
-    assert_eq!(settle(&mut nodes), []);
-    let state = nodes[FIRST].core.state();
-    assert!(state.ready && state.suspended);
-    nodes[FIRST].core.stop(StopReason::OwnKeyCopied).unwrap();
-    let state = nodes[FIRST].core.state();
-    assert_eq!((state.role, state.ready, state.suspended), (Role::Stopped, false, false));
+fn what_is_asked_before_the_first_certificate_is_issued_goes_into_the_next() {
+    for stage in
+        [FirstCertificate::Drafted, FirstCertificate::Requested, FirstCertificate::Signed, FirstCertificate::Lent]
+    {
+        let mut memory = Memory::new(&external_host_config(), 0);
+        let (mut core, private, public, group) = external_host_unsigned(&mut memory);
+        while core.poll_event().unwrap().is_some() {}
+        let mut open = None;
+        let mut lent = None;
+        if stage != FirstCertificate::Drafted {
+            let request = core.poll_signature_request().unwrap().unwrap();
+            open = Some((request.request_id, request.signed_content.to_vec()));
+        }
+        if matches!(stage, FirstCertificate::Signed | FirstCertificate::Lent) {
+            let (id, content) = open.take().unwrap();
+            core.supply_signature(id, &sign(group.suite, &private, &content)).unwrap();
+        }
+        if stage == FirstCertificate::Lent {
+            lent = poll_record(&mut core);
+        }
+        let [first, second] = [FIRST_LINE, SECOND_LINE].map(|line| member_of(&group, line));
+        core.suspend_member(LATER, first.as_bytes()).unwrap();
+        core.suspend_member(LATER, second.as_bytes()).unwrap();
+        core.cancel_suspension(LATER, first.as_bytes()).unwrap();
+        core.certify_group_state(LATER).unwrap();
+        assert_eq!(core.poll_event().unwrap(), None);
+        assert!(!core.hosted_marks_of(SECOND_LINE).0, "{stage:?}: in force once issued");
+        // The request open before is the one of the first certificate still.
+        if let Some((id, content)) = open {
+            core.supply_signature(id, &sign(group.suite, &private, &content)).unwrap();
+        }
+        if let Some(lent) = lent {
+            assert_eq!(read_issued(&group, &lent.bytes, &public), (FIRST_HOST_NUMBER, vec![], vec![], true));
+            assert!(core.poll_signature_request().unwrap().is_none(), "the next waits for the first");
+            core.confirm_store(lent.store_id, Status::Ok.value(), 0).unwrap();
+        } else {
+            if stage == FirstCertificate::Drafted {
+                sign_next(&mut core, &private, &group);
+            }
+            assert!(core.poll_signature_request().unwrap().is_none(), "the next waits for the first");
+            let written = records_with(&mut core, Status::Ok);
+            assert_eq!(written.len(), 1);
+            let certificate = read_issued(&group, &written[0].bytes, &public);
+            assert_eq!(certificate, (FIRST_HOST_NUMBER, vec![], vec![], true), "{stage:?}");
+        }
+        assert_eq!(core.poll_event().unwrap().unwrap().0, Event::Ready);
+        assert_eq!(core.poll_event().unwrap(), None, "{stage:?}: the first suspends nobody");
+        let next = issued_now(&mut core, &private, &public, &group);
+        assert_eq!(next, [(SECOND_HOST_NUMBER, vec![SECOND_LINE], vec![])], "{stage:?}: all of it in one");
+        let suspended = Event::SuspensionChanged { device: second, suspended: true };
+        assert_eq!(core.poll_event().unwrap().unwrap().0, suspended);
+    }
+}
+
+/// How the first certificate of a group state comes to nothing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum FirstLost {
+    /// The application cancels its signature.
+    Cancelled,
+    /// Its record is not written.
+    NotStored,
+}
+
+/// The first certificate of `core`, still to be signed, comes to nothing as `lost` says, after
+/// `meanwhile`.
+fn lose_first<'m>(
+    core: &mut Core<'m>,
+    private: &[u8],
+    group: &TestGroup,
+    lost: FirstLost,
+    meanwhile: impl Fn(&mut Core<'m>),
+) {
+    let request = core.poll_signature_request().unwrap().unwrap();
+    let (id, content) = (request.request_id, request.signed_content.to_vec());
+    if lost == FirstLost::Cancelled {
+        meanwhile(core);
+        core.cancel_signature_request(id).unwrap();
+    } else {
+        core.supply_signature(id, &sign(group.suite, private, &content)).unwrap();
+        meanwhile(core);
+        assert_eq!(records_with(core, Status::StorageFailed).len(), 1);
+    }
 }
 
 #[test]
-fn a_suspension_that_changes_nothing_still_certifies_again() {
-    let mut memories = memories(&host_config(), DEVICES);
-    let (mut nodes, group) = hosted_nodes(&mut memories);
-    let first = nodes[FIRST].device();
-    nodes[HOST].event_kinds();
-    nodes[HOST].core.cancel_suspension(LATER, first.as_bytes()).unwrap();
-    assert!(nodes[HOST].event_kinds().is_empty(), "no suspension changed");
-    let host_public = nodes[HOST].public.clone();
-    let written = records_with(&mut nodes[HOST].core, Status::Ok);
-    assert_eq!(read_issued(&group, &written[0].bytes, &host_public), (SECOND_HOST_NUMBER, vec![], vec![], true));
+fn suspensions_that_waited_for_a_first_certificate_not_issued_go_with_it() {
+    for lost in [FirstLost::Cancelled, FirstLost::NotStored] {
+        for suspends_after in [true, false] {
+            let mut memory = Memory::new(&external_host_config(), 0);
+            let (mut core, private, public, group) = external_host_unsigned(&mut memory);
+            let [first, second] = [FIRST_LINE, SECOND_LINE].map(|line| member_of(&group, line));
+            lose_first(&mut core, &private, &group, lost, |core| {
+                core.suspend_member(LATER, first.as_bytes()).unwrap();
+            });
+            assert!(core.poll_signature_request().unwrap().is_none(), "{lost:?}: nothing goes on by itself");
+            assert!(!core.state().ready);
+            // The next function begins with a first certificate again, which suspends nobody.
+            let mut expected = vec![(SECOND_HOST_NUMBER, vec![], vec![])];
+            if suspends_after {
+                core.suspend_member(LATER, second.as_bytes()).unwrap();
+                expected.push((THIRD_HOST_NUMBER, vec![SECOND_LINE], vec![]));
+            } else {
+                core.certify_group_state(LATER).unwrap();
+            }
+            assert_eq!(issued_now(&mut core, &private, &public, &group), expected, "{lost:?}");
+        }
+    }
+}
+
+#[test]
+fn a_key_found_copied_before_the_first_certificate_is_issued_is_revoked_in_it_or_in_the_next() {
+    // Before the signature: the first certificate revokes it and suspends nobody.
+    let mut memory = Memory::new(&external_host_config(), 0);
+    let (mut core, private, public, group) = external_host_unsigned(&mut memory);
+    let second = member_of(&group, SECOND_LINE);
+    core.poll_signature_request().unwrap().unwrap();
+    core.suspend_member(LATER, second.as_bytes()).unwrap();
+    core.revoke_copied_line(FIRST_LINE).unwrap();
+    assert_eq!(
+        issued_now(&mut core, &private, &public, &group),
+        [(SECOND_HOST_NUMBER, vec![], vec![FIRST_LINE]), (THIRD_HOST_NUMBER, vec![SECOND_LINE], vec![FIRST_LINE])]
+    );
+    // While its record is written: the next one does.
+    let mut memory = Memory::new(&external_host_config(), 0);
+    let (mut core, private, public, group) = external_host(&mut memory);
+    core.revoke_copied_line(FIRST_LINE).unwrap();
+    assert!(core.poll_signature_request().unwrap().is_none(), "the next waits for the first");
+    assert_eq!(
+        issued_now(&mut core, &private, &public, &group),
+        [(FIRST_HOST_NUMBER, vec![], vec![]), (SECOND_HOST_NUMBER, vec![], vec![FIRST_LINE])]
+    );
+    assert!(core.hosted_marks_of(FIRST_LINE).1);
+    // If that record is not written, a first certificate with the revocation follows by itself,
+    // without the suspension that waited.
+    let mut memory = Memory::new(&external_host_config(), 0);
+    let (mut core, private, public, group) = external_host_unsigned(&mut memory);
+    lose_first(&mut core, &private, &group, FirstLost::NotStored, |core| {
+        core.suspend_member(LATER, second.as_bytes()).unwrap();
+        core.revoke_copied_line(FIRST_LINE).unwrap();
+    });
+    assert_eq!(issued_now(&mut core, &private, &public, &group), [(SECOND_HOST_NUMBER, vec![], vec![FIRST_LINE])]);
+    // A first certificate whose signature is cancelled leaves nothing owed after it either.
+    let mut memory = Memory::new(&external_host_config(), 0);
+    let (mut core, private, public, group) = external_host_unsigned(&mut memory);
+    lose_first(&mut core, &private, &group, FirstLost::Cancelled, |core| {
+        core.suspend_member(LATER, second.as_bytes()).unwrap();
+    });
+    core.revoke_copied_line(FIRST_LINE).unwrap();
+    assert_eq!(issued_now(&mut core, &private, &public, &group), [(SECOND_HOST_NUMBER, vec![], vec![FIRST_LINE])]);
 }
 
 #[test]
@@ -439,6 +580,35 @@ fn a_host_reports_ready_once_in_each_session_it_begins_and_stays_ready() {
         assert_eq!(ready, 1);
         assert_eq!(host.state().state_version, version);
     }
+}
+
+#[test]
+fn a_suspended_member_that_stops_is_neither_ready_nor_suspended() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, _) = hosted_nodes(&mut memories);
+    assert_eq!(settle(&mut nodes), []);
+    let first = nodes[FIRST].device();
+    nodes[HOST].core.suspend_member(LATER, first.as_bytes()).unwrap();
+    records_with(&mut nodes[HOST].core, Status::Ok);
+    assert_eq!(settle(&mut nodes), []);
+    let state = nodes[FIRST].core.state();
+    assert!(state.ready && state.suspended);
+    nodes[FIRST].core.stop(StopReason::OwnKeyCopied).unwrap();
+    let state = nodes[FIRST].core.state();
+    assert_eq!((state.role, state.ready, state.suspended), (Role::Stopped, false, false));
+}
+
+#[test]
+fn a_suspension_that_changes_nothing_still_certifies_again() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, group) = hosted_nodes(&mut memories);
+    let first = nodes[FIRST].device();
+    nodes[HOST].event_kinds();
+    nodes[HOST].core.cancel_suspension(LATER, first.as_bytes()).unwrap();
+    assert!(nodes[HOST].event_kinds().is_empty(), "no suspension changed");
+    let host_public = nodes[HOST].public.clone();
+    let written = records_with(&mut nodes[HOST].core, Status::Ok);
+    assert_eq!(read_issued(&group, &written[0].bytes, &host_public), (SECOND_HOST_NUMBER, vec![], vec![], true));
 }
 
 #[test]
@@ -797,6 +967,14 @@ fn external_host_config() -> Config {
 /// A host whose device key is held outside the library, with its announcement and its first
 /// certificate signed and the record of that certificate waiting; its device key and its group.
 fn external_host(memory: &mut Memory) -> (Core<'_>, Vec<u8>, Vec<u8>, TestGroup) {
+    let (mut core, private, public, group) = external_host_unsigned(memory);
+    sign_next(&mut core, &private, &group);
+    (core, private, public, group)
+}
+
+/// As [`external_host`], with its first certificate still to be signed: its signature not asked for
+/// yet.
+fn external_host_unsigned(memory: &mut Memory) -> (Core<'_>, Vec<u8>, Vec<u8>, TestGroup) {
     let (private, public) = key_pair(suite_crypto(first_suite()).unwrap(), Signer::Device);
     let mut core = external_core(memory, external_host_config(), &public);
     let group = group_with_host(&public);
@@ -805,12 +983,36 @@ fn external_host(memory: &mut Memory) -> (Core<'_>, Vec<u8>, Vec<u8>, TestGroup)
     }
     core.start_session(START).unwrap();
     confirm_records(&mut core);
-    for _ in [MessageKind::SessionAnnouncement, MessageKind::GroupStateCertificate] {
-        let request = core.poll_signature_request().unwrap().unwrap();
-        let (id, content) = (request.request_id, request.signed_content.to_vec());
-        core.supply_signature(id, &sign(group.suite, &private, &content)).unwrap();
-    }
+    sign_next(&mut core, &private, &group);
     (core, private, public, group)
+}
+
+/// Opens the next signature request of `core` and gives the signature it asks for.
+fn sign_next(core: &mut Core<'_>, private: &[u8], group: &TestGroup) {
+    let request = core.poll_signature_request().unwrap().unwrap();
+    let (id, content) = (request.request_id, request.signed_content.to_vec());
+    core.supply_signature(id, &sign(group.suite, private, &content)).unwrap();
+}
+
+/// The certificates `core` signs and writes until it asks for no signature more: number, suspended
+/// and revoked lines of each.
+fn issued_now(core: &mut Core<'_>, private: &[u8], public: &[u8], group: &TestGroup) -> Vec<(u32, Vec<u16>, Vec<u16>)> {
+    let mut issued = Vec::new();
+    loop {
+        for polled in records_with(core, Status::Ok) {
+            let (number, suspended, revoked, verifies) = read_issued(group, &polled.bytes, public);
+            assert!(verifies);
+            issued.push((number, suspended, revoked));
+        }
+        let Some(request) = core.poll_signature_request().unwrap() else { return issued };
+        let (id, content) = (request.request_id, request.signed_content.to_vec());
+        core.supply_signature(id, &sign(group.suite, private, &content)).unwrap();
+    }
+}
+
+/// The key reference of line `line` of `group`.
+fn member_of(group: &TestGroup, line: u16) -> KeyReference {
+    reference(label::KEY_REFERENCE, &group.lines[usize::from(line)].member_key)
 }
 
 /// Signs `content` with the device key `private`.

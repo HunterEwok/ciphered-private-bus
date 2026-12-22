@@ -133,6 +133,7 @@ fn store_without_failures(core: *mut CoreHandle) -> usize {
 }
 
 #[test]
+#[cfg_attr(miri, ignore = "PBKDF2 and the registration of a code take more than five minutes under Miri")]
 fn a_short_code_is_issued_and_its_window_opened_and_closed() {
     let new = device_outside(ONE_AT_A_TIME);
     assert_eq!(open(&new, VALID_SECONDS, NAME), Status::ShortCodeWindowClosed);
@@ -275,8 +276,8 @@ mod with_host {
     #[test]
     #[cfg_attr(
         miri,
-        ignore = "PBKDF2, SPAKE2+ and P-256 signatures of two cores take too long under Miri; the other tests here \
-                  call each function under Miri"
+        ignore = "PBKDF2, SPAKE2+ and P-256 signatures of two cores take too long under Miri; the test of \
+                  the arguments calls each function under Miri"
     )]
     fn a_new_device_is_bootstrapped_through_the_interface_with_a_short_code() {
         let devices = pair();
@@ -309,6 +310,7 @@ mod with_host {
     }
 
     #[test]
+    #[cfg_attr(miri, ignore = "the signatures of a host and its group take more than five minutes under Miri")]
     fn a_host_takes_the_digits_a_person_typed_and_closes_the_code_again() {
         let [host, _] = pair();
         let digits: &[u8] = b"40718293";

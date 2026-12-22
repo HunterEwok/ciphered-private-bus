@@ -189,6 +189,8 @@ mod unit_short_code_refusals;
 #[cfg(test)]
 mod unit_short_code_repeats;
 #[cfg(test)]
+mod unit_short_code_state;
+#[cfg(test)]
 mod unit_short_code_support;
 #[cfg(test)]
 mod unit_state;

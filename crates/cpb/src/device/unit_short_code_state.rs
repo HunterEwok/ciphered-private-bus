@@ -1,0 +1,123 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! What a core holds of a short bootstrapping code, and until when: the end of a window, a device that is
+//! bootstrapped, a full table, and the wipe (format 8.6; `api.md` 7.3).
+
+#![cfg(any(
+    feature = "suite-0x0001",
+    feature = "suite-0x0002",
+    feature = "suite-0x0003",
+    feature = "suite-0x0004",
+    feature = "suite-0x0005"
+))]
+
+use super::bootstrap_exchange::OWN_EXCHANGE;
+use super::names::Rule;
+use super::short_code_device::WindowCloseReason;
+use super::store::StoreContent;
+use super::unit_bootstrap_support::*;
+use super::unit_pipes_support::memories;
+use super::unit_short_code_support::*;
+use crate::codec::{AnyMessage, MIN_PBKDF_ITERATIONS, MessageKind};
+use crate::crypto::suite_crypto;
+use crate::status::Status;
+
+/// A host and one new device.
+const PAIR: usize = 2;
+/// A byte that repeated is no key of the suites whose keys are checked.
+const NO_KEY_BYTE: u8 = 0xFF;
+
+#[test]
+fn a_window_whose_time_has_passed_is_not_closed_by_the_application() {
+    for suite in short_code_suites() {
+        let mut memories = memories(&bootstrap_config(), PAIR);
+        let (mut nodes, _, _, _) = typed_pair(suite, &mut memories);
+        let end = seconds_after_start(WINDOW_SECONDS);
+        assert_eq!(nodes[NEW].core.close_short_code_window(end), Err(Status::ShortCodeWindowClosed));
+        let closed = (all_in_a_row(suite, 0), Some(WindowCloseReason::TimePassed));
+        assert_eq!(short_code_events(&mut nodes[NEW]), [closed]);
+    }
+}
+
+#[test]
+fn a_device_bootstrapped_by_another_code_forgets_its_short_code_and_reports_no_window() {
+    for suite in short_code_suites() {
+        let mut memories = memories(&bootstrap_config(), PAIR);
+        let (mut nodes, _) = host_and_new_of(suite, &mut memories);
+        issue_short(&mut nodes[NEW], &mut Disk::default());
+        assert!(nodes[NEW].core.areas.own_short_code.iter().any(|byte| *byte != 0));
+        let (code, _) = issue(&mut nodes[HOST], None);
+        start(&mut nodes[NEW], &code);
+        settle_all(&mut nodes);
+        assert!(nodes[NEW].core.is_bootstrapped());
+        assert_eq!(short_code_events(&mut nodes[NEW]), []);
+        assert!(nodes[NEW].core.areas.own_short_code.iter().all(|byte| *byte == 0));
+    }
+}
+
+#[test]
+fn a_short_code_is_issued_only_with_a_place_for_its_record() {
+    for suite in short_code_suites() {
+        let mut memories = memories(&bootstrap_config(), PAIR);
+        let (mut nodes, _) = host_and_new_of(suite, &mut memories);
+        let digits = issue_short(&mut nodes[NEW], &mut Disk::default());
+        let new = &mut nodes[NEW].core;
+        let before = new.areas.own_short_code.to_vec();
+        while new.store.has_room(new.store_table, 1) {
+            new.queue_record(StoreContent::DeviceKey).unwrap();
+        }
+        let mut out = vec![0; digits.len()];
+        assert_eq!(new.issue_short_code(MIN_PBKDF_ITERATIONS, &mut out), Err(Status::Capacity));
+        assert!(out.iter().all(|byte| *byte == 0));
+        assert_eq!(new.areas.own_short_code.to_vec(), before, "the code before stands");
+    }
+}
+
+#[test]
+fn a_host_that_signs_a_session_key_that_is_none_is_not_answered() {
+    for suite in short_code_suites() {
+        let mut memories = memories(&bootstrap_config(), PAIR);
+        let (mut nodes, group) = host_and_new_of(suite, &mut memories);
+        let mut disk = Disk::default();
+        let digits = issue_short(&mut nodes[NEW], &mut disk);
+        type_code(&mut nodes[HOST], &digits);
+        open_window(&mut nodes[NEW]);
+        let good = until(&mut nodes, &mut disk, MessageKind::ShortCodeHostAnnouncement);
+        // Some mechanisms take every session public key of the right length.
+        let (crypto, lengths) = (suite_crypto(suite).unwrap(), suite.lengths());
+        let no_key = vec![NO_KEY_BYTE; lengths.session_key];
+        let randomness = vec![0; crypto.private_lengths().kem_encapsulation_randomness];
+        let (mut shared, mut made) = (vec![0; lengths.shared_secret], vec![0; lengths.encapsulation]);
+        if crypto.kem_encap(&no_key, &randomness, &mut shared, &mut made).is_ok() {
+            continue;
+        }
+        let session_key: FieldOf = |message| match message {
+            AnyMessage::ShortCodeHostAnnouncement(read) => read.session_key,
+            _ => panic!(),
+        };
+        let other = with_field(suite, &good, session_key, |bytes| bytes.fill(NO_KEY_BYTE));
+        let other = signed_again(&nodes[HOST], suite, Some(&group), &other);
+        assert_eq!(pass(&mut nodes, &other), Err(Rule::Malformed));
+        assert!(nodes[NEW].core.exchange(OWN_EXCHANGE).is_none());
+        assert!(nodes[NEW].core.group_records.next_group.is_none());
+        assert!(nodes[NEW].core.areas.next_group.iter().all(|byte| *byte == 0));
+    }
+}
+
+#[test]
+fn a_wiped_core_holds_nothing_of_a_short_code() {
+    for suite in short_code_suites() {
+        let mut memories = memories(&bootstrap_config(), PAIR);
+        let (mut nodes, mut disk, _, _) = typed_pair(suite, &mut memories);
+        until(&mut nodes, &mut disk, MessageKind::ShortCodeDeviceAnnouncement);
+        for node in &mut nodes {
+            let core = &mut node.core;
+            assert!(core.exchange_slots().any(|slot| core.exchange(slot).is_some()));
+            core.wipe().unwrap();
+            assert!(core.areas.own_short_code.iter().all(|byte| *byte == 0));
+            assert!(core.exchange_slots().all(|slot| core.exchange(slot).is_none()));
+            assert_eq!(core.short_code_length(), None);
+        }
+    }
+}

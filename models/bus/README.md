@@ -124,12 +124,15 @@ a folder that gets them whole.
    every step or case.
 2. **The expected situations are reachable.** `bus_traces.pyv.part` holds the runs the solver must
    build from the initial state. A long run may also state what holds part of the way; the solver
-   must then build a run that passes through such states, which shortens its search. The runs are
-   asked with the axioms of `bus_traces_axioms.pyv.part` as well: facts of the bus the proof does
-   without. The group has three epochs, each right after the one before, and no run needs more. Such a
-   fact only narrows the worlds a run is looked for in, so a run is found in a world where it holds, as
-   it does on the bus; the proof and every other check are asked without it and so hold also where it
-   does not.
+   must then build a run that passes through such states, which shortens its search. It may also
+   name the arguments of its steps, the device that takes a step or the certificate it takes, by
+   constants that no axiom speaks of: the solver then does not look for them, and the run it finds
+   is a run of the same steps. Where check 6 claims that such a run is gone, it is asked without the
+   names, with any arguments. The runs are asked with the axioms of `bus_traces_axioms.pyv.part` as
+   well: facts of the bus the proof does without. The group has three epochs, each right after the
+   one before, and no run needs more. Such a fact only narrows the worlds a run is looked for in, so
+   a run is found in a world where it holds, as it does on the bus; the proof and every other check
+   are asked without it and so hold also where it does not.
 3. **The forbidden situations are not.** `bus_impossible.pyv.part` holds runs the solver must show
    impossible, and one of them is also claimed to exist, to see the search report it as absent. Where
    the solver finds such a run all the same, the check fails and prints the run: its start and what

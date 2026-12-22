@@ -417,8 +417,8 @@ def runs_of(nm, kind):
     for c in runs: assert kinds(c) == [kind], (nm, c.splitlines()[0], kinds(c))
     return runs
 # the axioms the reachable runs are asked with and the proof is not (bus_traces_axioms.pyv.part): a line of the
-# file is a comment, blank, an `axiom`, a constant the axioms name, or the continuation of one. Such an axiom only
-# narrows the worlds a run is looked for in, so it goes where a run must be found as on the bus (check 2) and nowhere
+# file is a comment, blank, an `axiom`, a constant the axioms or the runs name, or the continuation of one. Such an
+# axiom only narrows the worlds a run is looked for in, so it goes where a run must be found as on the bus (check 2) and nowhere
 # else: the proof, the forbidden runs and their runs without what forbids them (check 3), the variants and their runs
 # and the single removals (checks 4 to 6) are asked as the proof is, without it, which keeps each of them a claim
 # about the model that is proved
@@ -427,16 +427,24 @@ for line in WORLD.splitlines():
     assert re.match(r'(#|axiom |immutable constant |[ \t]+\S|$)', line), ('bus_traces_axioms', 'not an axiom', line)
 assert re.search(r'^axiom ', WORLD, re.M), ('bus_traces_axioms', 'no axiom')
 EXTRA = {'bus_traces': WORLD, 'bus_impossible': ''}
+# where a run must be gone from a variant (check 6), it is asked with any arguments: the steps without the names given
+# them and without the claims that speak of those names, or only the run of those devices and values would be gone
+NAMED = re.compile(r'\b(?:%s)\b' % '|'.join(re.findall(r'^immutable constant (\w+)', WORLD, re.M)))
+def of_any(run):
+    lines = [line for line in run.splitlines() if not (line.startswith('  assert ') and NAMED.search(line))]
+    plain = '\n'.join(re.sub(r'^(  [a-z_0-9]+)\(.*\)$', r'\1', line) for line in lines)
+    assert not NAMED.search(re.sub(r'^#.*', '', plain, flags=re.M)), ('bus_traces', run.splitlines()[0], 'a name is left')
+    return plain
 for nm, kind in (('bus_traces', 'sat trace'), ('bus_impossible', 'unsat trace')):
     runs = runs_of(nm, kind)
     with open(f"{sys.argv[1]}/{nm}.list", 'w') as lst:
         for c in runs:
             i = c.splitlines()[0].lstrip('# ')   # a run is known by its name
             open(f"{sys.argv[1]}/{nm}_{i}.pyv", 'w').write(base + '\n' + EXTRA[nm] + '\n' + c + '\n')
-            open(f"{sys.argv[1]}/{nm}_{i}.part", 'w').write('\n' + c + '\n')
+            open(f"{sys.argv[1]}/{nm}_{i}.part", 'w').write('\n' + of_any(c) + '\n')
             lst.write(f"{i}\n")
             if nm == 'bus_traces':
-                open(f"{sys.argv[1]}/steps_{i}", 'w').write(' '.join(sorted(set(re.findall(r'^\s+([a-z_0-9]+)\s*$', c, re.M)))) + '\n')
+                open(f"{sys.argv[1]}/steps_{i}", 'w').write(' '.join(sorted(set(re.findall(r'^  ([a-z_0-9]+)(?:\(.*\))?$', c, re.M)))) + '\n')
 # what forbids each run of bus_impossible: the comment of the run names it in lines "#   guard: step__gN" (the N-th
 # condition of the step, counted as bus_sweep.py counts them: the conjuncts that set no cell), "#   free: step cell"
 # (the step sets the cell as it likes) and "#   init: fact" (a line `init fact` of the model). All of them are taken

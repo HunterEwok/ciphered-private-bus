@@ -312,29 +312,30 @@ sat trace {
 #   a transfer goes on after the host suspended its sender and cancelled the suspension; the sender held the group
 #   state certificate with the suspension
 sat trace {
-  owner_decide
-  create_group
-  bind
-  take_state
-  restart
-  host_certify
-  announce
-  announce
-  take_announce
-  host_send_state
-  take_state
-  take_cstate
-  take_announce
-  setup
-  recv_setup
-  host_suspend
-  host_send_state
-  take_cstate
-  host_cancel
-  host_send_state
-  take_cstate
-  send
-  recv_d
+  owner_decide(approved_state, the_host)
+  create_group(the_host, oepoch(the_host))
+  bind(the_member)
+  take_state(the_host, approved_state)
+  restart(the_host, *)
+  host_certify(the_host, first_certificate)
+  announce(the_host)
+  announce(the_member)
+  take_announce(the_member, the_host, boot(the_host))
+  host_send_state(the_host, the_member, boot(the_member), first_certificate)
+  take_state(the_member, approved_state)
+  take_cstate(the_member, boot(the_member), boot(the_host), first_certificate)
+  take_announce(the_host, the_member, boot(the_member))
+  assert k_from(first_transfer) = the_member & k_to(first_transfer) = the_host
+  setup(first_transfer, *)
+  recv_setup(first_transfer, *, *)
+  host_suspend(the_host, the_member, second_certificate)
+  host_send_state(the_host, the_member, boot(the_member), second_certificate)
+  take_cstate(the_member, boot(the_member), boot(the_host), second_certificate)
+  host_cancel(the_host, the_member, third_certificate)
+  host_send_state(the_host, the_member, boot(the_member), third_certificate)
+  take_cstate(the_member, boot(the_member), boot(the_host), third_certificate)
+  send(first_transfer, *, *, *)
+  recv_d(first_transfer, *, *, *, *)
   assert exists K, Q, C, B. acc_d(K, Q, C) & !bad(k_from(K)) & !bad(k_to(K)) & l_honest(B) & l_gstate(B) = k_gstate(K) & l_susp(B, k_from(K)) & ever_l(k_from(K), l_num(B))
 }
 # receiver_forgets_a_transfer_and_accepts_the_next_one
@@ -365,27 +366,29 @@ sat trace {
 #   the receiver forgets a transfer and its sender restarts; the receiver takes the announcement of the new session
 #   and accepts a transfer of it under a number not above the forgotten one
 sat trace {
-  owner_decide
-  create_group
-  bind
-  take_state
-  restart
-  host_certify
-  announce
-  announce
-  take_announce
-  host_send_state
-  take_state
-  take_cstate
-  setup
-  recv_setup
-  forget_t
+  owner_decide(approved_state, the_host)
+  create_group(the_host, oepoch(the_host))
+  bind(the_member)
+  take_state(the_host, approved_state)
+  restart(the_host, *)
+  host_certify(the_host, first_certificate)
+  announce(the_host)
+  announce(the_member)
+  take_announce(the_member, the_host, boot(the_host))
+  host_send_state(the_host, the_member, boot(the_member), first_certificate)
+  take_state(the_member, approved_state)
+  take_cstate(the_member, boot(the_member), boot(the_host), first_certificate)
+  assert k_from(first_transfer) = the_host & k_to(first_transfer) = the_member
+  setup(first_transfer, *)
+  recv_setup(first_transfer, *, *)
+  forget_t(the_member, the_host, k_tid(first_transfer))
   assert exists K, L. acc_setup(K, L) & le_t(k_tid(K), forgot_t(k_to(K), k_from(K)))
-  restart
-  setup
-  announce
-  take_announce
-  recv_setup
+  restart(the_host, *)
+  assert k_from(second_transfer) = the_host & k_to(second_transfer) = the_member & le_t(k_tid(second_transfer), k_tid(first_transfer))
+  setup(second_transfer, *)
+  announce(the_host)
+  take_announce(the_member, the_host, boot(the_host))
+  recv_setup(second_transfer, *, *)
   assert exists K1, K2, L1, L2. acc_setup(K1, L1) & acc_setup(K2, L2) & k_from(K1) = k_from(K2) & k_to(K1) = k_to(K2) & gone(k_from(K1), k_ss(K1)) & k_ss(K2) = boot(k_from(K2)) & k_rs(K1) = k_rs(K2) & le_t(k_tid(K2), k_tid(K1)) & !bad(k_from(K1))
 }
 # receiver_forgets_packets_and_accepts_a_later_one
@@ -469,30 +472,32 @@ sat trace {
 #   a member forgets a transfer; after a new group state it accepts a transfer under a number not above the forgotten
 #   one
 sat trace {
-  owner_decide
-  create_group
-  bind
-  take_state
-  restart
-  host_certify
-  announce
-  announce
-  take_announce
-  host_send_state
-  take_state
-  take_cstate
-  setup
-  recv_setup
-  forget_t
+  owner_decide(approved_state, the_host)
+  create_group(the_host, oepoch(the_host))
+  bind(the_member)
+  take_state(the_host, approved_state)
+  restart(the_host, *)
+  host_certify(the_host, first_certificate)
+  announce(the_host)
+  announce(the_member)
+  take_announce(the_member, the_host, boot(the_host))
+  host_send_state(the_host, the_member, boot(the_member), first_certificate)
+  take_state(the_member, approved_state)
+  take_cstate(the_member, boot(the_member), boot(the_host), first_certificate)
+  assert k_from(first_transfer) = the_host & k_to(first_transfer) = the_member
+  setup(first_transfer, *)
+  recv_setup(first_transfer, *, *)
+  forget_t(the_member, the_host, k_tid(first_transfer))
   assert exists K, L. acc_setup(K, L) & le_t(k_tid(K), forgot_t(k_to(K), k_from(K)))
-  owner_decide
-  take_state
-  host_certify
-  host_send_state
-  take_state
-  take_cstate
-  setup
-  recv_setup
+  owner_decide(next_state, the_host)
+  take_state(the_host, next_state)
+  host_certify(the_host, second_certificate)
+  host_send_state(the_host, the_member, boot(the_member), second_certificate)
+  take_state(the_member, next_state)
+  take_cstate(the_member, boot(the_member), boot(the_host), second_certificate)
+  assert k_from(second_transfer) = the_host & k_to(second_transfer) = the_member & le_t(k_tid(second_transfer), k_tid(first_transfer))
+  setup(second_transfer, *)
+  recv_setup(second_transfer, *, *)
   assert exists K1, K2, L1, L2. acc_setup(K1, L1) & acc_setup(K2, L2) & k_from(K1) = k_from(K2) & k_to(K1) = k_to(K2) & k_gstate(K1) != k_gstate(K2) & k_gstate(K2) = known(k_to(K2)) & le_t(k_tid(K2), k_tid(K1)) & !bad(k_from(K1)) & !host(k_gstate(K2), k_to(K2))
 }
 # attacker_sends_data_in_the_session_it_compromised
@@ -716,34 +721,35 @@ sat trace {
 #   member takes a group state of the next epoch and, after a new start, the certificate of its host, with a number
 #   below the one it held
 sat trace {
-  owner_decide
-  create_group
-  bind
-  take_state
-  restart
-  host_certify
-  announce
-  announce
-  take_announce
-  host_send_state
-  take_state
-  take_cstate
+  owner_decide(approved_state, the_host)
+  create_group(the_host, oepoch(the_host))
+  bind(the_member)
+  take_state(the_host, approved_state)
+  restart(the_host, *)
+  host_certify(the_host, first_certificate)
+  announce(the_host)
+  announce(the_member)
+  take_announce(the_member, the_host, boot(the_host))
+  host_send_state(the_host, the_member, boot(the_member), first_certificate)
+  take_state(the_member, approved_state)
+  take_cstate(the_member, boot(the_member), boot(the_host), first_certificate)
   assert exists D, H. D != H & hosting(H) & host(known(D), H) & known(H) = known(D) & has_l(D) & !bad(D) & !bad(H)
-  owner_update
-  owner_decide
-  host_update
-  restart
-  take_state
+  owner_update(oepoch(the_host), g_suite)
+  owner_decide(next_state, the_host)
+  host_update(the_host, g_epoch(next_state))
+  restart(the_host, *)
+  take_state(the_host, next_state)
   assert exists D, H. D != H & hosting(H) & !pending(H) & host(known(D), H) & g_epoch(known(H)) = oepoch(H) & g_epoch(known(D)) = oepoch(D) & oepoch(D) != oepoch(H) & !bad(D) & !bad(H)
-  host_certify
-  take_state
-  restart
+  host_certify(the_host, second_certificate)
+  assert !le_l(l_num(first_certificate), l_num(second_certificate))
+  take_state(the_member, next_state)
+  restart(the_member, *)
   assert exists D, H. D != H & hosting(H) & !pending(D) & !pending(H) & host(known(D), H) & known(D) = known(H) & g_epoch(known(D)) = oepoch(D) & !bad(D) & !bad(H)
-  announce
-  announce
-  take_announce
-  host_send_state
-  take_cstate
+  announce(the_host)
+  announce(the_member)
+  take_announce(the_member, the_host, boot(the_host))
+  host_send_state(the_host, the_member, boot(the_member), second_certificate)
+  take_cstate(the_member, boot(the_member), boot(the_host), second_certificate)
   assert exists D, W1, W2, X, M, B. moved(D, W1, W2) & !bad(D) & !host(known(D), D) & hstate_packet(D, X, M, B) & g_epoch(l_gstate(B)) = W1 & g_epoch(known(D)) = W2 & !le_l(l_num(B), held_l(D))
 }
 # absent_member_passes_two_epochs_at_once
@@ -1088,29 +1094,31 @@ sat trace {
 #   goal 3: "Transfers proceed concurrently."
 #   a member holds two transfers of another member open at the same time; neither is the host
 sat trace {
-  owner_decide
-  create_group
-  bind
-  bind
-  take_state
-  restart
-  host_certify
-  announce
-  announce
-  announce
-  take_announce
-  take_announce
-  host_send_state
-  host_send_state
-  take_state
-  take_cstate
-  take_state
-  take_cstate
-  take_announce
-  setup
-  setup
-  recv_setup
-  recv_setup
+  owner_decide(approved_state, the_host)
+  create_group(the_host, oepoch(the_host))
+  bind(the_member)
+  bind(another_member)
+  take_state(the_host, approved_state)
+  restart(the_host, *)
+  host_certify(the_host, first_certificate)
+  announce(the_host)
+  announce(the_member)
+  announce(another_member)
+  take_announce(the_member, the_host, boot(the_host))
+  take_announce(another_member, the_host, boot(the_host))
+  host_send_state(the_host, the_member, boot(the_member), first_certificate)
+  host_send_state(the_host, another_member, boot(another_member), first_certificate)
+  take_state(the_member, approved_state)
+  take_cstate(the_member, boot(the_member), boot(the_host), first_certificate)
+  take_state(another_member, approved_state)
+  take_cstate(another_member, boot(another_member), boot(the_host), first_certificate)
+  take_announce(the_member, another_member, boot(another_member))
+  assert k_from(first_transfer) = another_member & k_to(first_transfer) = the_member
+  setup(first_transfer, *)
+  assert k_from(second_transfer) = another_member & k_to(second_transfer) = the_member
+  setup(second_transfer, *)
+  recv_setup(first_transfer, *, *)
+  recv_setup(second_transfer, *, *)
   assert exists K1, K2, L1, L2. K1 != K2 & open(K1, L1) & open(K2, L2) & k_from(K1) = k_from(K2) & k_to(K1) = k_to(K2) & !bad(k_from(K1)) & !bad(k_to(K1)) & !host(k_gstate(K1), k_from(K1)) & !host(k_gstate(K1), k_to(K1))
 }
 # suspended_member_still_receives_from_the_host
@@ -1215,32 +1223,34 @@ sat trace {
 #   a member holds a transfer of another member open; it takes evidence that the key of that member is copied, drops
 #   the transfer, and goes on accepting from the host
 sat trace {
-  owner_decide
-  create_group
-  bind
-  bind
-  take_state
-  restart
-  host_certify
-  announce
-  announce
-  announce
-  take_announce
-  take_announce
-  host_send_state
-  host_send_state
-  take_state
-  take_cstate
-  take_state
-  take_cstate
-  take_announce
-  setup
-  recv_setup
-  compromise
-  adv_evidence
-  take_evidence
-  setup
-  recv_setup
+  owner_decide(approved_state, the_host)
+  create_group(the_host, oepoch(the_host))
+  bind(the_member)
+  bind(another_member)
+  take_state(the_host, approved_state)
+  restart(the_host, *)
+  host_certify(the_host, first_certificate)
+  announce(the_host)
+  announce(the_member)
+  announce(another_member)
+  take_announce(the_member, the_host, boot(the_host))
+  take_announce(another_member, the_host, boot(the_host))
+  host_send_state(the_host, the_member, boot(the_member), first_certificate)
+  host_send_state(the_host, another_member, boot(another_member), first_certificate)
+  take_state(the_member, approved_state)
+  take_cstate(the_member, boot(the_member), boot(the_host), first_certificate)
+  take_state(another_member, approved_state)
+  take_cstate(another_member, boot(another_member), boot(the_host), first_certificate)
+  take_announce(the_member, another_member, boot(another_member))
+  assert k_from(first_transfer) = another_member & k_to(first_transfer) = the_member
+  setup(first_transfer, *)
+  recv_setup(first_transfer, *, *)
+  compromise(another_member)
+  adv_evidence(another_member)
+  take_evidence(the_member, another_member)
+  assert k_from(second_transfer) = the_host & k_to(second_transfer) = the_member
+  setup(second_transfer, *)
+  recv_setup(second_transfer, *, *)
   assert exists D, F, K, L, K2, L2. copied(D, F) & acc_setup(K2, L2) & k_from(K2) = F & k_to(K2) = D & (forall K1, L1. k_from(K1) = F & k_to(K1) = D -> !open(K1, L1)) & open(K, L) & k_to(K) = D & k_from(K) != F & host(k_gstate(K), k_from(K)) & !bad(D)
 }
 # member_learns_from_the_host_that_its_own_key_is_copied
@@ -1421,29 +1431,29 @@ sat trace {
 #   owner key update record of the epoch it left and tells a member still in that epoch that it cannot bring it; the
 #   member then gets that record elsewhere, takes the new group state with it and is in the epoch of the host
 sat trace {
-  owner_decide
-  create_group
-  bind
-  take_state
-  restart
-  host_certify
-  announce
-  announce
-  take_announce
-  host_send_state
-  take_state
-  take_cstate
-  owner_update
-  owner_decide
-  host_update
-  restart
-  take_state
-  host_trim
-  announce
-  take_announce
-  host_unavailable
-  take_unavailable
-  take_state
+  owner_decide(approved_state, the_host)
+  create_group(the_host, oepoch(the_host))
+  bind(the_member)
+  take_state(the_host, approved_state)
+  restart(the_host, *)
+  host_certify(the_host, first_certificate)
+  announce(the_host)
+  announce(the_member)
+  take_announce(the_member, the_host, boot(the_host))
+  host_send_state(the_host, the_member, boot(the_member), first_certificate)
+  take_state(the_member, approved_state)
+  take_cstate(the_member, boot(the_member), boot(the_host), first_certificate)
+  owner_update(oepoch(the_host), g_suite)
+  owner_decide(next_state, the_host)
+  host_update(the_host, g_epoch(next_state))
+  restart(the_host, *)
+  take_state(the_host, next_state)
+  host_trim(the_host, g_epoch(next_state))
+  announce(the_host)
+  take_announce(the_member, the_host, boot(the_host))
+  host_unavailable(the_host, the_member, boot(the_member))
+  take_unavailable(the_member, the_host, boot(the_member), boot(the_host))
+  take_state(the_member, next_state)
   assert exists D, H, X, M, W1, W2. unav_taken(D, X, H, M) & moved(D, W1, W2) & oepoch(D) = W2 & oepoch(H) = W2 & known(D) = known(H) & member(known(D), D) & host(known(D), H) & D != H & !removed(D) & !bad(D) & !bad(H)
 }
 # bootstrapped_device_becomes_the_host_after_an_owner_key_update
@@ -1720,29 +1730,29 @@ sat trace {
 #   does not stop, starts a new session, drops the owner key update record of the epoch it left and answers a member
 #   still in the earlier epoch with an update unavailable packet; the member takes it and waits
 sat trace {
-  owner_decide
-  create_group
-  bind
-  take_state
-  restart
-  host_certify
-  announce
-  announce
-  take_announce
-  host_send_state
-  take_state
-  take_cstate
-  owner_update
-  owner_close
-  host_update
-  restart
-  take_state
-  restart
-  host_trim
-  announce
-  take_announce
-  host_unavailable
-  take_unavailable
+  owner_decide(approved_state, the_host)
+  create_group(the_host, oepoch(the_host))
+  bind(the_member)
+  take_state(the_host, approved_state)
+  restart(the_host, *)
+  host_certify(the_host, first_certificate)
+  announce(the_host)
+  announce(the_member)
+  take_announce(the_member, the_host, boot(the_host))
+  host_send_state(the_host, the_member, boot(the_member), first_certificate)
+  take_state(the_member, approved_state)
+  take_cstate(the_member, boot(the_member), boot(the_host), first_certificate)
+  owner_update(oepoch(the_host), g_suite)
+  owner_close(group_closure)
+  host_update(the_host, g_epoch(group_closure))
+  restart(the_host, *)
+  take_state(the_host, group_closure)
+  restart(the_host, *)
+  host_trim(the_host, g_epoch(group_closure))
+  announce(the_host)
+  take_announce(the_member, the_host, boot(the_host))
+  host_unavailable(the_host, the_member, boot(the_member))
+  take_unavailable(the_member, the_host, boot(the_member), boot(the_host))
   assert exists D, H, X, M. unav_taken(D, X, H, M) & closing(H) & closed_at(known(H)) & !removed(D) & !pending(D) & host(known(D), H) & !bad(D) & !bad(H)
 }
 # session_taken_once_is_remembered_across_group_states
@@ -1821,27 +1831,27 @@ sat trace {
 #   takes an announcement of that member under a lower boot count and sends back the one it holds; the member takes it
 #   and makes the evidence that its key is copied
 sat trace {
-  owner_decide
-  create_group
-  bind
-  take_state
-  restart
-  take_state
-  compromise
-  adv_announce
-  take_announce
+  owner_decide(approved_state, the_host)
+  create_group(the_host, oepoch(the_host))
+  bind(the_member)
+  take_state(the_host, approved_state)
+  restart(the_host, *)
+  take_state(the_member, approved_state)
+  compromise(another_member)
+  adv_announce(another_member, forged_session)
+  take_announce(the_member, another_member, forged_session)
   assert exists D, F, H, S. peer(D, F, S) & bad(F) & !le_s(S, boot(F)) & D != H & F != H & hosting(H) & host(known(D), H) & known(H) = known(D) & !bad(D)
-  adv_evidence
-  host_evidence
-  announce
-  announce
-  take_announce
-  host_send_state
-  take_cstate
+  adv_evidence(another_member)
+  host_evidence(the_host, another_member, first_certificate)
+  announce(the_host)
+  announce(the_member)
+  take_announce(the_member, the_host, boot(the_host))
+  host_send_state(the_host, the_member, boot(the_member), first_certificate)
+  take_cstate(the_member, boot(the_member), boot(the_host), first_certificate)
   assert exists D, F, S. marked(D, F) & peer(D, F, S) & !le_s(S, boot(F)) & bad(F) & !copied(D, F) & !bad(D)
-  announce
-  answer
-  take_own
+  announce(another_member)
+  answer(the_member, another_member, boot(another_member), forged_session)
+  take_own(another_member, forged_session)
   assert exists D, F, X, S. answered(D, F, X, S) & marked(D, F) & own_raised(F) & !copied(D, F) & !bad(D)
 }
 # revocation_ends_with_its_certificate
@@ -1959,28 +1969,31 @@ sat trace {
 #   transfer, it raises its threshold for the sender to the number of the finished one, and then accepts a data packet
 #   of the transfer it holds open, though that is numbered below the threshold
 sat trace {
-  owner_decide
-  create_group
-  bind
-  take_state
-  restart
-  host_certify
-  announce
-  announce
-  take_announce
-  host_send_state
-  take_state
-  take_cstate
-  setup
-  recv_setup
-  setup
-  recv_setup
-  send
-  recv_d
-  setup
-  recv_setup
-  send
-  recv_d
+  owner_decide(approved_state, the_host)
+  create_group(the_host, oepoch(the_host))
+  bind(the_member)
+  take_state(the_host, approved_state)
+  restart(the_host, *)
+  host_certify(the_host, first_certificate)
+  announce(the_host)
+  announce(the_member)
+  take_announce(the_member, the_host, boot(the_host))
+  host_send_state(the_host, the_member, boot(the_member), first_certificate)
+  take_state(the_member, approved_state)
+  take_cstate(the_member, boot(the_member), boot(the_host), first_certificate)
+  assert k_from(first_transfer) = the_host & k_to(first_transfer) = the_member
+  setup(first_transfer, packet_number)
+  recv_setup(first_transfer, packet_number, *)
+  assert k_from(second_transfer) = the_host & k_to(second_transfer) = the_member
+  setup(second_transfer, packet_number)
+  recv_setup(second_transfer, packet_number, *)
+  send(second_transfer, packet_number, packet_number, last)
+  recv_d(second_transfer, packet_number, packet_number, *, last)
+  assert k_from(third_transfer) = the_host & k_to(third_transfer) = the_member
+  setup(third_transfer, packet_number)
+  recv_setup(third_transfer, packet_number, k_tid(second_transfer))
+  send(first_transfer, packet_number, packet_number, *)
+  recv_d(first_transfer, packet_number, packet_number, *, *)
   assert exists K1, K3, L1, Q1, Q3, C. k_to(K1) = k_to(K3) & k_from(K1) = k_from(K3) & !le_t(k_tid(K3), k_tid(K1)) &
     acc_end(K3, Q3) & threshold_t(k_to(K3), k_from(K3)) = k_tid(K3) & open(K1, L1) & acc_d(K1, Q1, C) &
     !bad(k_from(K1))

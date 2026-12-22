@@ -16,3 +16,21 @@ immutable constant third_epoch: epoch
 axiom next_e(first_epoch, second_epoch)
 axiom next_e(second_epoch, third_epoch)
 axiom X = first_epoch | X = second_epoch | X = third_epoch
+
+# Names for what the steps of a run speak of. A run may name an argument of a step, `*` for any, so that the solver has
+# not to find out which device, group state, certificate or transfer it is. No axiom speaks of these constants, and each
+# stands for any element of its sort; a run found under them is a run of the same steps without them.
+immutable constant the_host: dev
+immutable constant the_member: dev
+immutable constant another_member: dev
+immutable constant approved_state: gstate
+immutable constant next_state: gstate
+immutable constant group_closure: gstate
+immutable constant first_certificate: cstate
+immutable constant second_certificate: cstate
+immutable constant third_certificate: cstate
+immutable constant first_transfer: key
+immutable constant second_transfer: key
+immutable constant third_transfer: key
+immutable constant packet_number: seqn
+immutable constant forged_session: sess

@@ -22,6 +22,9 @@
 # A run and a breakage must end with a trace, and ProVerif completes a trace only where it knows the
 # length of the lists. There the processes, not the statements, use the narrower predicate that the
 # comment "in runs and breakages: NARROW for WIDE" names, which holds only where the wide one does.
+# So the change only takes behaviour away, and a trace found is a trace of the whole model, as long
+# as no process does something because WIDE does not hold: in a process WIDE stands only in the
+# condition of an `if ... then` with no `else` and not under `not`; this script checks that.
 #
 # Each check runs as a file of its own with that one query, so each answer belongs to one check and
 # the checks run side by side. A property or run without an address, a breakage of a property that
@@ -128,6 +131,45 @@ def narrowed(text, narrow_predicates):
     return text[:start] + processes
 
 
+def used_when_it_fails(text, wide):
+    """The lines of the processes where the predicate stands under `not` or outside the condition of
+    an `if`, or where its `if` has an `else`. An `else` belongs to the nearest open `if` or `let`."""
+    start = re.search(r"^let\b", text, re.M).start()
+    processes = re.sub(r"\(\*.*?\*\)", lambda found: re.sub(r"[^\n]", " ", found.group()),
+                       text[start:], flags=re.S)
+    lines, open_blocks, in_condition, negated = set(), [[]], None, False
+    for found in re.finditer(r"\b(?:if|then|let|else|not|" + wide + r")\b|[()|.;]", processes):
+        word = found.group()
+        line = text.count("\n", 0, start + found.start()) + 1
+        if word == "if":
+            in_condition, negated = {"wide": None}, False
+        elif word == "not":
+            negated = True
+        elif word == wide:
+            if in_condition is None or negated:
+                lines.add(line)
+            else:
+                in_condition["wide"] = line
+        elif word == "then" and in_condition is not None:
+            open_blocks[-1].append(in_condition["wide"])
+            in_condition = None
+        elif in_condition is not None:
+            continue
+        elif word == "let":
+            open_blocks[-1].append(None)
+        elif word == "(":
+            open_blocks.append([])
+        elif word == ")":
+            open_blocks.pop()
+        elif word in "|.":
+            open_blocks[-1].clear()
+        elif word == "else" and open_blocks[-1]:
+            wide_line = open_blocks[-1].pop()
+            if wide_line is not None:
+                lines.add(wide_line)
+    return sorted(lines)
+
+
 def query_after(text, position):
     """The query or weaksecret statement that begins first after position."""
     start = re.compile(r"^(query|weaksecret)\b", re.M).search(text, position).start()
@@ -171,6 +213,9 @@ for file_name in sorted(os.listdir(model_dir)):
     part = file_name[: -len(".pv")]
     text = open(os.path.join(model_dir, file_name), encoding="utf-8").read()
     body = without_queries(text)
+    for _, wide in narrow_comment.findall(library + text):
+        for line in used_when_it_fails(text, wide):
+            errors.append(f"{file_name}: line {line}: a process acts when {wide} does not hold")
     properties = {}
     for found in named_comment.finditer(text):
         kind, name, address, sentence = found.groups()

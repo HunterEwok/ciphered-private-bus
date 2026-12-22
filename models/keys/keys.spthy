@@ -4713,17 +4713,17 @@ lemma stolen_next_owner_key_makes_a_false_group_copy: exists-trace
     & not (Ex v0 v1 #x. Start(v0, v1) @ x)
     & not (Ex v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x)"
 
-// A member that learned its line in a group state takes another group state of its group, with another number,
-// without its key, and the host that state names takes no step: it holds itself removed, from whoever
+// A member that learned its line in a group state takes another group state of its group with the same host, with
+// another number, without its key, and that host takes no step: it holds itself removed, from whoever
 // delivered the state. That the other group state is a later one is the state model's: there a removal comes
 // only with a later number (removed_by_owner in `../bus/bus.pyv`).
 // run (goal 2): the group state that removes a device may come from anybody.
 //   "A group member is removed if a new group state that the group owner approved does not name its key."
 lemma removed_member_learns_of_its_removal_from_any_device: exists-trace
-  "Ex A O w e e0 H H0 #f #d #r #r0 #p0 #l #b #i.
+  "Ex A O w e e0 H #f #d #r #r0 #p0 #l #b #i.
       Founded(A, <O, w>) @ f & Device(H) @ d & ApprovedRoot(<O, w>, e, H) @ r & ApprovedAbsent(<O, w>, e, A) @ b
-    & ApprovedRoot(<O, w>, e0, H0) @ r0 & Approved(<O, w>, e0, H0, A) @ p0
-    & Learned(A, <O, w>, e0, H0, A) @ l & #l < #i & not (e0 = e)
+    & ApprovedRoot(<O, w>, e0, H) @ r0 & Approved(<O, w>, e0, H, A) @ p0
+    & Learned(A, <O, w>, e0, H, A) @ l & #l < #i & not (e0 = e)
     & Removed(A, <O, w>, e) @ i & not (A = H)
     & (All G e1 H1 #x. ApprovedRoot(G, e1, H1) @ x ==> #x = #r | #x = #r0)
     & (All v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x ==> #x = #l)

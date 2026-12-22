@@ -297,6 +297,9 @@ pub struct PeerMarks {
 pub(super) struct Peer {
     /// Its key reference.
     pub(super) device: KeyReference,
+    /// The epoch of its session, over whose Group both sessions are signed and the keys of the pipe
+    /// derived: the one held or, for a host, an earlier one it serves (format 7.1).
+    pub(super) epoch: u16,
     /// Its line index in the group state held.
     pub(super) line_index: u16,
     /// What the group state says of it and this device.
@@ -331,6 +334,9 @@ pub(super) struct Peer {
     /// Host: evidence packets are owed to it after the certificate it was sent, about the copied
     /// keys from this slot of the table of copied keys on (format 9.14).
     pub(super) evidence_from: Option<usize>,
+    /// Host after the group closure: the epoch whose owner key update, or whose group closure, it is
+    /// sent next (format 6.6).
+    pub(super) closing_from: Option<u16>,
     /// Host: which group state the last line its session was announced beside is of.
     pub(super) shown: GroupStateShown,
     /// Host: the `HostLine` that answers an announcement of this session beside such a line.
@@ -449,6 +455,10 @@ impl Core<'_> {
     /// answer is owed again for the next pipe.
     pub(super) fn end_pipe(&mut self, slot: usize) {
         self.drop_long_packet_of(slot);
+        // The rest of a packet sealed as it is lent is not sealed under a key that ends.
+        if self.transmit.as_ref().is_some_and(|lending| lending.is_sealed_for(slot)) {
+            self.transmit = None;
+        }
         self.erase_pipe_secrets(slot);
         if let Some(peer) = self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()) {
             peer.pipe = Pipe::new();

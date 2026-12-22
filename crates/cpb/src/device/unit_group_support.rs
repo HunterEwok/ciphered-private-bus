@@ -229,14 +229,26 @@ impl TestGroup {
         next_owner_key_hash: &[u8],
         owner_private: &[u8],
     ) -> Vec<u8> {
+        self.owner_key_update_of_version(owner_public, next_owner_key_hash, owner_private, OWN_MINOR_VERSION, &[])
+    }
+
+    /// As [`Self::owner_key_update_signed`], with `minor_version` and the tail `tail`.
+    pub(super) fn owner_key_update_of_version(
+        &self,
+        owner_public: &[u8],
+        next_owner_key_hash: &[u8],
+        owner_private: &[u8],
+        minor_version: u8,
+        tail: &[u8],
+    ) -> Vec<u8> {
         let placeholder = vec![0; self.suite.lengths().owner_signature];
         let mut update = OwnerKeyUpdate {
-            minor_version: OWN_MINOR_VERSION,
+            minor_version,
             cipher_suite: self.suite,
             group: self.group(),
             new_owner_key: NextOwnerKey { cipher_suite: self.suite, owner_key: owner_public },
             next_owner_key_hash,
-            tail: &[],
+            tail,
             owner_signature: &placeholder,
         };
         let mut to_be_signed = Bytes::default();

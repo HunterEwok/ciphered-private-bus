@@ -62,6 +62,31 @@ pub enum StoreContent {
         /// The slot.
         slot: usize,
     },
+    /// `CPB_RECORD_OWNER_KEY_UPDATE` of the update that leaves this epoch (see [`super::kept`]).
+    KeptUpdate {
+        /// The epoch.
+        epoch: u16,
+    },
+    /// `CPB_RECORD_OLDEST_KEPT_EPOCH`: the epoch the oldest update kept leaves.
+    OldestKeptEpoch {
+        /// The epoch.
+        epoch: u16,
+    },
+    /// `CPB_RECORD_HOSTED_GROUP` of this epoch.
+    HostedGroup {
+        /// The epoch.
+        epoch: u16,
+    },
+    /// The deletion of `CPB_RECORD_OWNER_KEY_UPDATE` of the update that leaves this epoch.
+    DeleteKeptUpdate {
+        /// The epoch.
+        epoch: u16,
+    },
+    /// The deletion of `CPB_RECORD_HOSTED_GROUP` of this epoch.
+    DeleteHostedGroup {
+        /// The epoch.
+        epoch: u16,
+    },
     /// `CPB_RECORD_REMOVED`, `CPB_RECORD_UPDATE_UNAVAILABLE` or `CPB_RECORD_GROUP_CLOSURE`: what ended
     /// the part of the device in the group (format 6.6, 7.6, 9.8).
     Ending(super::ending::Ending),

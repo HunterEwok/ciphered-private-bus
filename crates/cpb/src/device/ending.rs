@@ -95,7 +95,7 @@ pub fn group_closure_length(suite: CipherSuite) -> usize {
 
 /// Bytes of the longest `GroupClosure` of `suite` the core holds: that of this minor version and
 /// the tail allowance (`group::TAIL_ALLOWANCE`).
-fn longest_group_closure(suite: CipherSuite) -> usize {
+pub(super) fn longest_group_closure(suite: CipherSuite) -> usize {
     group_closure_length(suite).saturating_add(super::group::TAIL_ALLOWANCE)
 }
 
@@ -150,16 +150,11 @@ fn check_group_closure(
 
 impl Core<'_> {
     /// Takes the group closure `closure`, whose bytes are `message`, from anyone (format 6.6; C.3,
-    /// group member, `group_closure`): the core stores it and stops.
+    /// group member and host, `group_closure`): the core stores it and stops, or goes on as the host after
+    /// the group closure ([`super::closure`]).
     pub(super) fn take_group_closure(&mut self, closure: &GroupClosure<'_>, message: &[u8]) -> Result<(), Refusal> {
         let discard = |rule, section, location| Refusal::Discard(Discard::new(rule, section, location));
         let internal = |location| Failure::new(Status::Internal, SECTION_CLOSURE, location);
-        let held = self.group.ok_or_else(|| internal(here!()))?;
-        // A host goes on after it, for the group members behind (format 6.6), which this version of
-        // the library does not do yet.
-        if held.is_host() {
-            return Err(discard(Rule::None, SECTION_CLOSURE, here!()));
-        }
         self.check_room_for_ending().map_err(|rule| discard(rule, SECTION_STORE, here!()))?;
         let (suite, crypto) = self.group_crypto()?;
         let group = held_group(self.areas.group, self.group_records.group, &self.config)?;
@@ -226,6 +221,14 @@ impl Core<'_> {
     /// `CPB_EVENT_STOPPED`.
     pub(super) fn advance_ending(&mut self) -> Result<(), Failure> {
         let Some(pending) = self.pending_ending.filter(|pending| pending.stored) else { return Ok(()) };
+        if pending.ending == Ending::GroupClosed && self.group.is_some_and(|held| held.is_host()) {
+            // The end is over before the session begins, which may stop the core.
+            self.pending_ending = None;
+            if !self.close_as_host()? {
+                self.pending_ending = Some(pending);
+            }
+            return Ok(());
+        }
         if !self.events.has_room(self.event_table) {
             return Ok(());
         }

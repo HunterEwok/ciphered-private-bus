@@ -273,6 +273,34 @@ pub(super) const fn close(reader: &Reader<'_>) -> Result<(), RecordRefusal> {
     if reader.is_empty() { Ok(()) } else { Err(RecordRefusal::invalid("end")) }
 }
 
+/// Checks that a device can hold `group` with a group state of the Group `of_state`: the same, or an
+/// earlier one while the device has no group state of the epochs it reached by owner key updates alone
+/// (format 6.5). The Group right before the one held names its owner key; those between them, if
+/// there are any, are kept by no group member (format 13.3).
+pub(super) fn check_follows_state(
+    crypto: &dyn SuiteCrypto,
+    of_state: &Group<'_>,
+    group: &Group<'_>,
+) -> Result<(), Failure> {
+    if of_state == group {
+        return Ok(());
+    }
+    if of_state.epoch >= group.epoch {
+        return Err(refused_set(Rule::Epoch, here!()));
+    }
+    if of_state.epoch.checked_add(1) == Some(group.epoch) && !is_next_owner_key(crypto, of_state, group.owner_key)? {
+        return Err(refused_set(Rule::NextOwnerKey, here!()));
+    }
+    Ok(())
+}
+
+/// The Group of the group state whose record, of `length` bytes, is in `area`: the one held, or that
+/// of an earlier epoch while the core holds no group state of its own (format 6.5).
+pub(super) fn state_group<'a>(area: &'a [u8], length: Option<usize>, config: &Config) -> Result<Group<'a>, Failure> {
+    let bytes = length.and_then(|length| area.get(..length)).ok_or_else(|| internal(here!()))?;
+    decode_group_state(bytes, config).map(|record| record.state.group).map_err(|_| internal(here!()))
+}
+
 /// Reads the record of the Group whose header is checked.
 ///
 /// # Errors
@@ -673,11 +701,11 @@ impl HeldGroup {
         self.own_index == self.host
     }
 
-    /// Whether the device is a group member that moved into the next epoch by an owner key update alone and
-    /// holds no group state of it yet (format 6.5, 9.6).
+    /// Whether the device moved into the next epoch by an owner key update alone and holds no group
+    /// state of it yet (format 6.5, 9.6).
     #[must_use]
     pub const fn waits_for_state(&self) -> bool {
-        !self.is_host() && self.state_epoch != self.epoch
+        self.state_epoch != self.epoch
     }
 }
 
@@ -774,16 +802,8 @@ pub fn take_group(
     let (message, state, own) = (state_record.message, state_record.state, own_record.line);
     let crypto = suite_crypto(suite).ok_or_else(|| internal(here!()))?;
 
-    // The group state: of the Group the device holds, or of the one before it, which names the owner
-    // key of the Group held (format 6.5), signed with the owner key of its Group (format 3.4, 6.1).
-    if state.group != group {
-        if state.group.epoch.checked_add(1) != Some(group.epoch) {
-            return Err(refused_set(Rule::Epoch, here!()));
-        }
-        if !is_next_owner_key(crypto, &state.group, group.owner_key)? {
-            return Err(refused_set(Rule::NextOwnerKey, here!()));
-        }
-    }
+    // The group state, signed with the owner key of its Group (format 3.4, 6.1).
+    check_follows_state(crypto, &state.group, &group)?;
     let lengths = suite.lengths();
     let (to_be_signed, signature) =
         split_signature(message, lengths.owner_signature).map_err(|_| refused_set(Rule::Length, here!()))?;

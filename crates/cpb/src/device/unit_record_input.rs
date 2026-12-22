@@ -16,8 +16,9 @@
 
 use super::config::{Config, Limits};
 use super::names::{KeyLocation, RecordKind};
-use super::records::REMOVED_FORM;
+use super::records::{ONLY_INDEX, REMOVED_FORM};
 use super::unit_group_support::{Bytes, TestGroup, key_pair, key_pair_from};
+use super::unit_kept::{hosted_group_record, kept_records};
 use super::unit_session_support::{SESSION_ENTROPY_BYTE, START, external_core};
 use super::unit_support::*;
 use crate::codec::{
@@ -29,6 +30,8 @@ use crate::status::Status;
 
 /// The copied keys the core of the test keeps, so that their records have places.
 const INPUT_COPIED_KEYS: u32 = 2;
+/// The owner key updates it keeps, and the Groups of earlier epochs.
+const INPUT_KEPT_UPDATES: u32 = 2;
 /// The lines of the group of the test.
 const INPUT_MEMBERS: usize = 3;
 /// The line of the device of the test, and the host's.
@@ -49,10 +52,18 @@ const UNKNOWN_KINDS: [u32; 3] = [0, 14, 31];
 /// A configuration that can host the group of the test and keep copied keys, with the device
 /// key held outside the library.
 fn input_config() -> Config {
-    config_with(
-        Limits { max_hosted_members: TEST_HOSTED_MEMBERS, max_copied_keys: INPUT_COPIED_KEYS, ..test_limits() },
-        KeyLocation::External,
-    )
+    config_with(input_limits(), KeyLocation::External)
+}
+
+/// The limits of every core of the test.
+fn input_limits() -> Limits {
+    Limits {
+        max_hosted_members: TEST_HOSTED_MEMBERS,
+        max_copied_keys: INPUT_COPIED_KEYS,
+        kept_owner_key_updates: INPUT_KEPT_UPDATES,
+        max_hosted_epochs: INPUT_KEPT_UPDATES,
+        ..test_limits()
+    }
 }
 
 /// The records of a copied key of the test: of its evidence about the device key `public` in
@@ -129,9 +140,14 @@ fn changed(bytes: &[u8]) -> Vec<Vec<u8>> {
 /// `external`, or to one that keeps its key in the library if `None`; and what its session start
 /// answers when they are given as written.
 struct RecordSet<'r> {
-    records: Vec<(RecordKind, Vec<u8>)>,
+    records: Vec<(RecordKind, u32, Vec<u8>)>,
     external: Option<&'r [u8]>,
     start: Result<(), Status>,
+}
+
+/// `records`, each under the index 0.
+fn first_of_kind(records: Vec<(RecordKind, Vec<u8>)>) -> Vec<(RecordKind, u32, Vec<u8>)> {
+    records.into_iter().map(|(kind, bytes)| (kind, ONLY_INDEX, bytes)).collect()
 }
 
 /// One record given otherwise than as written: the one at `position` of the set, as `bytes`,
@@ -154,10 +170,10 @@ fn load_and_start(memory: &mut Memory, set: &RecordSet<'_>, given: Option<Given<
         core.add_entropy(&entropy(SESSION_ENTROPY_BYTE)).unwrap();
         core
     };
-    for (position, (kind, bytes)) in set.records.iter().enumerate() {
+    for (position, (kind, index, bytes)) in set.records.iter().enumerate() {
         let given = match given {
             Some(given) if given.position == position => given,
-            _ => Given { position, kind: kind.value(), index: 0, bytes },
+            _ => Given { position, kind: kind.value(), index: *index, bytes },
         };
         let length = u64::try_from(given.bytes.len()).unwrap();
         // A record of no bytes is given as one empty part.
@@ -177,7 +193,7 @@ fn load_and_start(memory: &mut Memory, set: &RecordSet<'_>, given: Option<Given<
 
 /// The configuration of a core that keeps its device key in the library.
 fn in_library_config() -> Config {
-    config_with(Limits { max_copied_keys: INPUT_COPIED_KEYS, ..test_limits() }, KeyLocation::InLibrary)
+    config_with(input_limits(), KeyLocation::InLibrary)
 }
 
 /// The records of a device that keeps its key in the library, outside any group: its device key
@@ -220,19 +236,29 @@ fn no_record_given_back_makes_the_core_panic() {
     let removed_kind = u16::try_from(RecordKind::Removed.value()).unwrap();
     let removed = [&removed_kind.to_be_bytes()[..], &REMOVED_FORM.to_be_bytes(), &REMOVING.to_be_bytes()].concat();
     removed_records.push((RecordKind::Removed, removed));
+    // A host that kept the updates of two epochs before, and was the host in one before those.
+    let mut epochs = vec![host_group.naming_next_owner()];
+    for _ in 0..=INPUT_KEPT_UPDATES {
+        let next = epochs.last().unwrap().in_next_epoch(NEXT_NUMBER);
+        epochs.push(next);
+    }
+    let mut kept_records_given = first_of_kind(epochs.last().unwrap().host_records());
+    kept_records_given.extend(kept_records(&epochs[1..]));
+    kept_records_given.push((RecordKind::HostedGroup, u32::from(epochs[0].epoch), hosted_group_record(&epochs[0])));
     let sets = [
-        RecordSet { records: member_records, external: Some(&public), start: Ok(()) },
-        RecordSet { records: host_records, external: Some(&public), start: Ok(()) },
-        RecordSet { records: removed_records, external: Some(&public), start: Err(Status::Stopped) },
-        RecordSet { records: device_records(), external: None, start: Ok(()) },
+        RecordSet { records: kept_records_given, external: Some(&public), start: Ok(()) },
+        RecordSet { records: first_of_kind(member_records), external: Some(&public), start: Ok(()) },
+        RecordSet { records: first_of_kind(host_records), external: Some(&public), start: Ok(()) },
+        RecordSet { records: first_of_kind(removed_records), external: Some(&public), start: Err(Status::Stopped) },
+        RecordSet { records: first_of_kind(device_records()), external: None, start: Ok(()) },
     ];
     let kinds: Vec<u32> = RecordKind::ALL.iter().map(|kind| kind.value()).chain(UNKNOWN_KINDS).collect();
     let mut memory = Memory::new(&input_config(), PIPE_BYTE);
     let mut trials: usize = 0;
     for set in &sets {
         assert_eq!(load_and_start(&mut memory, set, None), set.start, "the records as written");
-        for (position, (kind, bytes)) in set.records.iter().enumerate() {
-            let as_written = Given { position, kind: kind.value(), index: 0, bytes };
+        for (position, (kind, index, bytes)) in set.records.iter().enumerate() {
+            let as_written = Given { position, kind: kind.value(), index: *index, bytes };
             // The record as written, as every other kind and under other indexes.
             for kind in kinds.iter().copied().filter(|other| *other != kind.value()) {
                 let _ = load_and_start(&mut memory, set, Some(Given { kind, ..as_written }));
@@ -257,6 +283,8 @@ const OTHER_INDEXES: [u32; 4] = [1, INPUT_COPIED_KEYS, INPUT_COPIED_KEYS + 1, u3
 /// The number of the group state whose removal the removed record names.
 const REMOVING: u32 = 7;
 
+/// The number of the group state of each later epoch.
+const NEXT_NUMBER: u32 = 8;
 /// The boot count of the announcements of the evidence the test makes.
 const RECORD_BOOT_COUNT: u32 = 3;
 /// A byte of the first `session_key` value of that evidence.

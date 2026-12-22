@@ -35,7 +35,7 @@ use crate::crypto::{Signer, suite_crypto};
 use crate::status::Status;
 
 /// The copied keys a core of these tests keeps.
-const TEST_COPIED_KEYS: u32 = 2;
+pub(super) const TEST_COPIED_KEYS: u32 = 2;
 /// The slot the first evidence takes.
 pub(super) const FIRST_SLOT: u32 = 0;
 /// One slot for the keys of other devices.
@@ -99,7 +99,10 @@ fn settled_hosted_group_of(memories: &mut [Memory], config: Config) -> (Vec<Node
 }
 
 /// Passes the announcements of the first round of `nodes` and settles them.
-fn settle_first_round(mut nodes: Vec<Node<'_>>, group: TestGroup) -> (Vec<Node<'_>>, TestGroup, Vec<Passed>) {
+pub(super) fn settle_first_round(
+    mut nodes: Vec<Node<'_>>,
+    group: TestGroup,
+) -> (Vec<Node<'_>>, TestGroup, Vec<Passed>) {
     let first_round = announcements(&mut nodes);
     for message in &first_round {
         for to in 0..DEVICES {
@@ -124,7 +127,7 @@ pub(super) fn second_session(node: &Node<'_>, group: &TestGroup, earlier: &[u8])
 
 /// The announcement `announcement` in the `AnnouncementWithLine` of `earlier`, with the line of the
 /// device.
-fn with_line_of(earlier: &[u8], announcement: &[u8]) -> Vec<u8> {
+pub(super) fn with_line_of(earlier: &[u8], announcement: &[u8]) -> Vec<u8> {
     let AnyMessage::AnnouncementWithLine(with_line) = AnyMessage::decode(earlier, first_suite()).unwrap() else {
         panic!("not an announcement with a line")
     };
@@ -137,13 +140,18 @@ fn with_line_of(earlier: &[u8], announcement: &[u8]) -> Vec<u8> {
 /// A `CopiedKeyEvidence` about `device_key` of the announcements in `first` and `second`, each
 /// with the Group of `group`.
 pub(super) fn evidence_of(group: &TestGroup, device_key: &[u8], first: &[u8], second: &[u8]) -> Vec<u8> {
+    evidence_between(device_key, (group, first), (group, second))
+}
+
+/// As [`evidence_of`], each announcement beside the group it is signed over.
+pub(super) fn evidence_between(device_key: &[u8], first: (&TestGroup, &[u8]), second: (&TestGroup, &[u8])) -> Vec<u8> {
     let suite = first_suite();
     let evidence = CopiedKeyEvidence {
         minor_version: OWN_MINOR_VERSION,
         cipher_suite: suite,
         device_key,
-        first: AnnouncedSession { group: group.group(), announcement: Announcement::Session(session_in(first)) },
-        second: AnnouncedSession { group: group.group(), announcement: Announcement::Session(session_in(second)) },
+        first: AnnouncedSession { group: first.0.group(), announcement: Announcement::Session(session_in(first.1)) },
+        second: AnnouncedSession { group: second.0.group(), announcement: Announcement::Session(session_in(second.1)) },
         tail: &[],
     };
     let mut bytes = Bytes::default();

@@ -93,6 +93,11 @@ pub(super) fn host_joins(core: &mut Core<'_>, group: &TestGroup) {
 /// an earlier group state, made their pipes with it. The `HostLine`s it owes them then are lost on
 /// the way, so that they learn of the later group state from that certificate (format 9.6, 9.11).
 pub(super) fn host_joins_pipes(nodes: &mut [Node<'_>], group: &TestGroup) {
+    host_joins_pipes_apart(nodes, group, &[Rule::GroupStateNumber]);
+}
+
+/// As [`host_joins_pipes`], where the messages discarded on the way fail the checks `apart`.
+pub(super) fn host_joins_pipes_apart(nodes: &mut [Node<'_>], group: &TestGroup, apart: &[Rule]) {
     for (kind, bytes) in group.host_records() {
         load(&mut nodes[HOST].core, kind, &bytes, SESSION_LOAD_PART).unwrap();
     }
@@ -105,7 +110,7 @@ pub(super) fn host_joins_pipes(nodes: &mut [Node<'_>], group: &TestGroup) {
             nodes[HOST].core.confirm_store(polled.store_id, Status::Ok.value(), 0).unwrap();
         }
     }
-    settle_apart(nodes);
+    settle_apart_by(nodes, apart);
     nodes[HOST].core.confirm_store(certificate.unwrap(), Status::Ok.value(), 0).unwrap();
     for _ in 0..HOST {
         let lost = poll_message(&mut nodes[HOST].core).unwrap();
@@ -134,9 +139,14 @@ fn members_behind_with(memories: &mut [Memory], config: Config) -> (Vec<Node<'_>
 /// Passes messages among nodes on two group states until none sends: the certificate packet and
 /// the line packets of the other group state are discarded (format 9.6, 9.13), and nothing else.
 pub(super) fn settle_apart(nodes: &mut [Node<'_>]) {
+    settle_apart_by(nodes, &[Rule::GroupStateNumber]);
+}
+
+/// As [`settle_apart`], where the messages discarded fail the checks `apart`, each of them at least once.
+fn settle_apart_by(nodes: &mut [Node<'_>], apart: &[Rule]) {
     let discarded = settle(nodes);
-    assert!(!discarded.is_empty());
-    assert!(discarded.iter().all(|(_, rule)| *rule == Rule::GroupStateNumber), "{discarded:?}");
+    assert!(discarded.iter().all(|(_, rule)| apart.contains(rule)), "{discarded:?}");
+    assert!(apart.iter().all(|rule| discarded.iter().any(|(_, by)| by == rule)), "{discarded:?}");
 }
 
 /// The records waiting in `core`, polled and confirmed with `result`: their kinds and indexes.

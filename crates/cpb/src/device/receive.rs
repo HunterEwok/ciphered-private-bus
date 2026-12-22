@@ -25,13 +25,12 @@ use super::names::{LogLevel, Rule};
 use super::peers::{
     GroupStateShown, HostLineAnswer, MAX_SHARED_SECRET_LENGTH, Peer, PeerLink, PeerMarks, Pipe, peer_bytes,
 };
-use super::session::held_group;
 use super::transmit::TransportAddress;
 use super::{Core, Phase};
 use crate::codec::{
     AddressedSessionAnnouncement, Announcement, AnnouncementWithLine, AnyMessage, Check, CipherSuite, DecodeError,
-    Element, Group, MESSAGE_HEADER_LENGTH, MessageKind, PACKET_HEADER_LENGTH, SliceWriter, label,
-    longer_than_any_packet, named_cipher_suite, read_message_header,
+    Element, MESSAGE_HEADER_LENGTH, MessageKind, PACKET_HEADER_LENGTH, SliceWriter, label, longer_than_any_packet,
+    named_cipher_suite, read_message_header,
 };
 use crate::crypto::Signer;
 use crate::signed::verify_signed;
@@ -43,6 +42,8 @@ const SECTION_ANNOUNCEMENT: &core::ffi::CStr = c"format 7.5";
 const NO_MORE_EVENTS: usize = 0;
 /// The section of the rules of addressed session announcements.
 const SECTION_ADDRESSED: &core::ffi::CStr = c"format 7.2";
+/// The section of the group closure.
+const SECTION_CLOSED: &core::ffi::CStr = c"format 6.6";
 /// The section of the announcement sent back.
 const SECTION_SEND_BACK: &core::ffi::CStr = c"format 7.3";
 /// The section of the rules every message is read by.
@@ -321,7 +322,12 @@ impl Core<'_> {
             // of the library does not take yet.
             return Err(Discard::new(Rule::None, SECTION_MESSAGES, here!()).into());
         };
+        let closed = |location| Refusal::Discard(Discard::new(Rule::GroupClosed, SECTION_CLOSED, location));
         if self.receiving_kind == Some(MessageKind::Packet) {
+            if self.is_closed() {
+                self.read_without_taking(bytes)?;
+                return Err(closed(here!()));
+            }
             return self.take_packet(from, bytes);
         }
         let message = AnyMessage::decode(bytes, held.suite)
@@ -348,6 +354,14 @@ impl Core<'_> {
             if self.is_copied(device) {
                 return Err(Discard::new(Rule::CopiedKey, SECTION_SEND_BACK, here!()).of(device).into());
             }
+        }
+        // After the group closure the host takes nothing but the announcements of group members and
+        // evidence that its own key is copied (format 6.6).
+        if self.is_closed()
+            && announced.is_none()
+            && !matches!(&message, AnyMessage::CopiedKeyEvidence(evidence) if self.is_own_key(evidence.device_key))
+        {
+            return Err(closed(here!()));
         }
         match message {
             AnyMessage::SessionAnnouncement(announcement) => {
@@ -383,6 +397,11 @@ impl Core<'_> {
             AnyMessage::decode(bytes, suite).map_err(|error| reading(rule_of(&error), here!()))?;
         }
         Ok(())
+    }
+
+    /// Whether `device_key` is the own device key.
+    fn is_own_key(&self, device_key: &[u8]) -> bool {
+        self.device_public_key() == Some(device_key)
     }
 
     /// The facts of the own line and the line count of the group state held.
@@ -455,6 +474,10 @@ impl Core<'_> {
         let internal = |location| Failure::new(Status::Internal, SECTION_ANNOUNCEMENT, location);
         let held = self.group.ok_or_else(|| internal(here!()))?;
         let Some(line_index) = self.hosted_line_of(device.as_bytes()) else {
+            // After the group closure the host answers group members only (format 6.6).
+            if self.is_closed() {
+                return Err(Discard::new(Rule::LineNotHeld, SECTION_CLOSED, here!()).of(device).into());
+            }
             // A device the group state does not name learns from the host that the group owner
             // removed it (format 7.6).
             return self.answer_not_in_group(from, device, announcement.epoch(), announcement.session_key());
@@ -593,8 +616,9 @@ impl Core<'_> {
         let internal = |location| Failure::new(Status::Internal, SECTION_ANNOUNCEMENT, location);
         let held = self.group.ok_or_else(|| internal(here!()))?;
         let discard = |rule, section, location| Refusal::Discard(Discard::new(rule, section, location).of(device));
-        // A group member keeps only the Group of the epoch it holds (format 7.1).
-        if announcement.epoch() != held.epoch {
+        // A group member keeps only the Group of the epoch it holds; the host also those of the earlier
+        // epochs it serves (format 7.1).
+        if self.served_groups().group(announcement.epoch())?.is_none() {
             return Err(discard(Rule::Epoch, c"format 7.1", here!()));
         }
         // 5. The signature, the costliest check, last.
@@ -605,14 +629,22 @@ impl Core<'_> {
         let boot_count = announcement.boot_count();
         let (slot, new_session) = match self.peer_slot(device.as_bytes()) {
             Some(slot) => {
-                let (held_boot_count, held_session) = self
+                let (held_boot_count, held_session, held_epoch) = self
                     .peer_table
                     .get(slot)
                     .and_then(|entry| entry.peer.as_ref())
-                    .map(|peer| (peer.boot_count, peer.session))
+                    .map(|peer| (peer.boot_count, peer.session, peer.epoch))
                     .ok_or_else(|| internal(here!()))?;
                 match boot_count.cmp(&held_boot_count) {
+                    // A session is of one epoch: it ends at an owner key update (format 7.1).
+                    core::cmp::Ordering::Equal if held_session == session && held_epoch != announcement.epoch() => {
+                        return Err(discard(Rule::Epoch, c"format 7.1", here!()));
+                    }
                     core::cmp::Ordering::Equal if held_session == session => (slot, false),
+                    // The host takes no evidence about another key after the group closure (format 6.6).
+                    core::cmp::Ordering::Equal if self.is_closed() => {
+                        return Err(discard(Rule::GroupClosed, SECTION_CLOSED, here!()));
+                    }
                     // Another key with the same boot count is copied key evidence (format 7.3).
                     core::cmp::Ordering::Equal => {
                         return self.evidence_from_sessions(slot, device, announcement, member_key);
@@ -670,7 +702,7 @@ impl Core<'_> {
             // A new session of the other device ends the transfers with its old one (goal 3).
             self.end_transfers(Some(device), super::transfers::EndReason::PeerRestarted);
             self.end_pipe(slot);
-            self.keep_peer_session(slot, device, facts, boot_count, session, announcement.session_key())?;
+            self.keep_peer_session(slot, device, facts, session, announcement)?;
             self.keep_announcement(slot, announcement, announcement_length)?;
         }
         if decapsulated {
@@ -710,14 +742,14 @@ impl Core<'_> {
         slot: usize,
         device: KeyReference,
         facts: LineFacts,
-        boot_count: u32,
         session: KeyReference,
-        session_key: &[u8],
+        announcement: &Announcement<'_>,
     ) -> Result<(), Failure> {
+        let (epoch, boot_count) = (announcement.epoch(), announcement.boot_count());
         let internal = |location| Failure::new(Status::Internal, SECTION_ANNOUNCEMENT, location);
         let held = self.group.ok_or_else(|| internal(here!()))?;
         let bytes = peer_bytes(self.areas.peer_bytes, held.suite, slot).ok_or_else(|| internal(here!()))?;
-        bytes.session_key.copy_from_slice(session_key);
+        bytes.session_key.copy_from_slice(announcement.session_key());
         let entry = self.peer_table.get_mut(slot).ok_or_else(|| internal(here!()))?;
         let (address_count, last_received, display_name) = entry
             .peer
@@ -725,9 +757,11 @@ impl Core<'_> {
             .map_or((0, 0, None), |peer| (peer.address_count, peer.last_received, peer.display_name));
         let (suspended, key_revoked) = self.certificate_marks(facts.line_index);
         let marks = PeerMarks { suspended, key_revoked, key_copied: false };
+        let closing_from = self.closing_from(epoch);
         let entry = self.peer_table.get_mut(slot).ok_or_else(|| internal(here!()))?;
         entry.peer = Some(Peer {
             device,
+            epoch,
             line_index: facts.line_index,
             link: facts.link,
             boot_count,
@@ -742,6 +776,7 @@ impl Core<'_> {
             lines_sent: 0,
             certificate_owed: false,
             evidence_from: None,
+            closing_from,
             shown: GroupStateShown::NotEarlier,
             host_line: HostLineAnswer::NotOwed,
             update_owed: None,
@@ -817,8 +852,8 @@ impl Core<'_> {
         group::proven_line_leads_to_root(crypto, line, &state)
     }
 
-    /// Whether the signature of `announcement` verifies with `member_key` over the Group held
-    /// (format 3.4, 7.1). The area of content to sign holds `to_be_signed` meanwhile: a request
+    /// Whether the signature of `announcement` verifies with `member_key` over the Group of its epoch,
+    /// if the core serves that one (format 3.4, 7.1). The area of content to sign holds `to_be_signed` meanwhile: a request
     /// open for a signature writes its content again when the signature comes.
     pub(super) fn announcement_verifies(
         &mut self,
@@ -827,8 +862,10 @@ impl Core<'_> {
     ) -> Result<bool, Refusal> {
         let internal = |location| Failure::new(Status::Internal, SECTION_ANNOUNCEMENT, location);
         let (suite, crypto) = self.group_crypto()?;
+        let served = self.served_epochs();
         let areas = &mut self.areas;
-        let group: Group<'_> = held_group(areas.group, self.group_records.group, &self.config)?;
+        let served = served.among(areas.group, areas.kept_updates, areas.hosted_groups, &self.config);
+        let Some(group) = served.group(announcement.epoch())? else { return Ok(false) };
         let host_line;
         let hosted_line;
         let key = match member_key {

@@ -315,6 +315,32 @@ fn a_restart_goes_on_in_the_epoch_whose_group_is_written() {
 }
 
 #[test]
+fn a_member_that_passed_several_epochs_by_updates_alone_goes_on_after_a_restart() {
+    let mut memories = memories(&state_config(), DEVICES);
+    let mut nodes = nodes_in(&mut memories, state_config());
+    let (earlier, next) = two_epochs(&nodes);
+    let after = next.in_next_epoch(LATER);
+    start_with_group(&mut nodes[FIRST], &earlier, &earlier.group_record()).unwrap();
+    confirm_with(&mut nodes[FIRST].core, Status::Ok);
+    for update in [earlier.owner_key_update(&next), next.owner_key_update(&after)] {
+        give(&mut nodes[FIRST].core, &anyone(), &update).unwrap();
+        confirm_with(&mut nodes[FIRST].core, Status::Ok);
+    }
+    let core = &nodes[FIRST].core;
+    assert_eq!((core.state().epoch, core.state().group_state_number), (NEXT_EPOCH + 1, EARLIER));
+    let group = core.areas.group[..core.group_records.group.unwrap()].to_vec();
+    assert_eq!(group, after.group_record());
+    start_with_group(&mut nodes[SECOND], &earlier, &group).unwrap_err();
+
+    let mut again = Memory::new(&state_config(), 0);
+    let mut node = device_core(&mut again, state_config(), FIRST);
+    start_with_group(&mut node, &earlier, &group).unwrap();
+    let state = node.core.state();
+    assert_eq!((state.epoch, state.group_state_number, state.role), (NEXT_EPOCH + 1, EARLIER, Role::Member));
+    assert!(node.core.group.unwrap().waits_for_state());
+}
+
+#[test]
 fn a_group_that_does_not_follow_that_of_the_group_state_is_refused_at_the_start() {
     let refused = |record: fn(&TestGroup, &TestGroup) -> Vec<u8>, rule| {
         let mut memories = memories(&state_config(), DEVICES);
@@ -323,8 +349,7 @@ fn a_group_that_does_not_follow_that_of_the_group_state_is_refused_at_the_start(
         assert_eq!(start_with_group(&mut nodes[FIRST], &earlier, &record(&earlier, &next)), Err(Status::InvalidRecord));
         assert_eq!(nodes[FIRST].core.last_error().unwrap().rule, rule);
     };
-    // Two epochs after the group state, and the epoch before it, which does not name its owner key.
-    refused(|_, next| next.in_next_epoch(LATER).group_record(), Rule::Epoch);
+    // The epoch before that of the group state.
     refused(
         |earlier, _| {
             let mut before = earlier.clone();
@@ -332,6 +357,15 @@ fn a_group_that_does_not_follow_that_of_the_group_state_is_refused_at_the_start(
             before.group_record()
         },
         Rule::NextOwnerKey,
+    );
+    // Another Group of the epoch of the group state.
+    refused(
+        |earlier, next| {
+            let mut other = earlier.clone();
+            other.next_owner_key_hash.clone_from(&next.next_owner_key_hash);
+            other.group_record()
+        },
+        Rule::Epoch,
     );
     // The next epoch under an owner key the Group before does not name.
     refused(
@@ -389,9 +423,9 @@ fn the_move_waits_for_room_for_what_it_reports_and_writes() {
 }
 
 /// Tables of records and of events with two entries.
-const TWO_OUTPUTS: u32 = 2;
+pub(super) const TWO_OUTPUTS: u32 = 2;
 /// Tables of records and of events with one entry.
-const ONE_OUTPUT: u32 = 1;
+pub(super) const ONE_OUTPUT: u32 = 1;
 /// No event.
 const NONE: usize = 0;
 /// One event.

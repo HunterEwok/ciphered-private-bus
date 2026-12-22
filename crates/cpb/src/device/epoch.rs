@@ -48,6 +48,8 @@ pub(super) const SESSION_RECORDS: usize = 1;
 pub(super) struct PendingEpoch {
     /// Its epoch.
     epoch: u16,
+    /// Whether its record is queued: it follows that of the owner key update, if the core keeps it.
+    queued: bool,
     /// Whether its record is written.
     stored: bool,
 }
@@ -104,13 +106,13 @@ impl Core<'_> {
         let discard = |rule, section, location| Refusal::Discard(Discard::new(rule, section, location));
         let internal = |location| Failure::new(Status::Internal, SECTION_EPOCH, location);
         let held = self.group.ok_or_else(|| internal(here!()))?;
-        // A host also keeps the update for the group members behind it (format 13.3), which this
-        // version of the library does not do yet.
-        if held.is_host() {
-            return Err(discard(Rule::None, SECTION_EPOCH, here!()));
-        }
-        // One change of the group held is written at a time.
-        if self.changes_group() || !self.store.has_room(self.store_table, 1) {
+        self.retry_kept_records();
+        // One change of the group held is written at a time. A host keeps the update for the group
+        // members that fall behind (format 13.3), so it takes none that it has no place for.
+        if self.changes_group()
+            || !self.store.has_room(self.store_table, 1)
+            || (held.is_host() && !self.has_place_for_update(held.epoch, message.len()))
+        {
             return Err(discard(Rule::Capacity, SECTION_STORE, here!()));
         }
         let epoch = match self.follow(link, message) {
@@ -120,8 +122,9 @@ impl Core<'_> {
                 return Err(discard(rule, SECTION_EPOCH, here!()));
             }
         };
-        self.queue_record(StoreContent::NextGroup)?;
-        self.pending_epoch = Some(PendingEpoch { epoch, stored: false });
+        self.keep_update(held.epoch, message)?;
+        self.pending_epoch = Some(PendingEpoch { epoch, queued: false, stored: false });
+        self.advance_epoch_records()?;
         self.step(SECTION_EPOCH, here!());
         Ok(())
     }
@@ -152,7 +155,33 @@ impl Core<'_> {
         let mut links = links.iter();
         while let Some(next) = links.next_with_encoding() {
             let (link, encoded) = next.map_err(|_| Rule::Malformed)?;
-            self.follow(&link, encoded)?;
+            self.follow_offered(&link, encoded)?;
+        }
+        Ok(())
+    }
+
+    /// Follows `link` of an offer of a group state, as [`Self::follow`]; a group member keeps it, if
+    /// it may host (format 13.3). A host takes such an offer only as it stops being the host.
+    pub(super) fn follow_offered(&mut self, link: &OwnerKeyUpdate<'_>, encoded: &[u8]) -> Result<(), Rule> {
+        let reached = self.follow(link, encoded)?;
+        if self.group.is_some_and(|held| !held.is_host()) {
+            self.keep_update(reached.saturating_sub(1), encoded).map_err(|_| Rule::None)?;
+        }
+        Ok(())
+    }
+
+    /// Queues the record of the Group of the next epoch once that of the owner key update that leads
+    /// to it is written, if the core keeps it (format 13.3).
+    pub(super) fn advance_epoch_records(&mut self) -> Result<(), Failure> {
+        self.advance_kept()?;
+        if self.pending_epoch.is_some_and(|pending| !pending.queued)
+            && self.followed_update_stored()
+            && self.store.has_room(self.store_table, 1)
+        {
+            self.queue_record(StoreContent::NextGroup)?;
+            if let Some(pending) = self.pending_epoch.as_mut() {
+                pending.queued = true;
+            }
         }
         Ok(())
     }
@@ -166,8 +195,9 @@ impl Core<'_> {
         }
     }
 
-    /// Holds the candidate Group in place of the one held.
-    pub(super) fn take_next_group(&mut self) {
+    /// Holds the candidate Group, of `epoch`, in place of the one held.
+    pub(super) fn take_next_group(&mut self, epoch: u16) {
+        self.keep_followed_updates(epoch);
         self.areas.group.swap_with_slice(self.areas.next_group);
         self.group_records.group = self.group_records.next_group;
         self.drop_next_group();
@@ -199,6 +229,7 @@ impl Core<'_> {
     pub(super) fn drop_next_group(&mut self) {
         self.pending_epoch = None;
         self.group_records.next_group = None;
+        self.drop_followed_updates();
         zeroize::Zeroize::zeroize(&mut *self.areas.next_group);
     }
 
@@ -219,14 +250,14 @@ impl Core<'_> {
         let held = self.group.as_mut().ok_or_else(|| internal(here!()))?;
         held.epoch = pending.epoch;
         let held = *held;
-        self.take_next_group();
+        self.take_next_group(pending.epoch);
         // A table of one event holds only that the core stopped.
         if room >= events {
             let [own_name, group_name] = self.lay_held_names()?;
             self.report(Event::EpochChanged {
                 epoch: held.epoch,
                 group_state_number: held.group_state_number,
-                role: Role::Member,
+                role: if held.is_host() { Role::Host } else { Role::Member },
                 own_name,
                 group_name,
             })?;

@@ -129,6 +129,9 @@ impl Core<'_> {
         if packet_past_its_limit(header, receiving.length(), suite) {
             return LongMessage::dropped_by(Rule::Malformed);
         }
+        if self.is_closed() {
+            return LongMessage::dropped_by(Rule::GroupClosed);
+        }
         // Held whole up to the longest message of this minor version without owner key updates and
         // the tail allowance (`group::TAIL_ALLOWANCE`); longer only for its owner key updates.
         let past_the_area = LongMessage::dropped_by(Rule::Capacity);
@@ -291,7 +294,7 @@ impl Core<'_> {
                 return Err(Rule::Malformed);
             }
             if message.failed.is_none() {
-                message.failed = self.follow(&link, encoded).err();
+                message.failed = self.follow_offered(&link, encoded).err();
             }
             area.copy_within(first.saturating_add(length)..message.held, first);
             message.held = message.held.saturating_sub(length);

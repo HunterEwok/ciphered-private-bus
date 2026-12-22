@@ -35,14 +35,14 @@ use crate::codec::{
 use crate::status::Status;
 
 /// The number of the group state that removes the first group member.
-const REMOVING: u32 = LATER + 1;
+pub(super) const REMOVING: u32 = LATER + 1;
 /// The number of a group state later than the one the host serves.
 const AFTER_REMOVING: u32 = REMOVING + 1;
 /// The line of the host in a group state of the second group member and the host.
 const HOST_LINE_WITHOUT_FIRST: u16 = 1;
 
 /// The group state numbered `number` of the second group member and the host, without the first.
-fn without_first(nodes: &[Node<'_>], number: u32) -> TestGroup {
+pub(super) fn without_first(nodes: &[Node<'_>], number: u32) -> TestGroup {
     let members = [nodes[SECOND].public.clone(), nodes[HOST].public.clone()];
     numbered(TestGroup::new(first_suite(), &members, HOST_LINE_WITHOUT_FIRST), number)
 }
@@ -89,7 +89,7 @@ fn stop_reasons(node: &mut Node<'_>) -> Vec<StopReason> {
 
 /// Checks that `node` writes the record of the removal and stops once it is written, and returns
 /// the record.
-fn assert_removed(node: &mut Node<'_>) -> Vec<u8> {
+pub(super) fn assert_removed(node: &mut Node<'_>) -> Vec<u8> {
     let polled = poll_record(&mut node.core).unwrap();
     assert_eq!((polled.kind, polled.index, polled.bytes.len()), (RecordKind::Removed, ONLY_INDEX, REMOVED_LENGTH));
     assert!(polled.bytes.ends_with(&REMOVING.to_be_bytes()));

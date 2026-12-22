@@ -183,11 +183,22 @@ fn a_full_group_state_whose_group_state_does_not_verify_or_is_of_another_group_i
     host_refused_with(
         host_config(),
         |group, _| {
+            // The Group of the epoch before that of the group state.
+            let full = group.full_group_state_record();
+            group.epoch = group.epoch.checked_sub(1).unwrap();
+            vec![(RecordKind::Group, group.group_record()), (RecordKind::FullGroupState, full)]
+        },
+        Rule::Epoch,
+    );
+    host_refused_with(
+        host_config(),
+        |group, _| {
+            // The next epoch under an owner key the Group before does not name.
             let full = group.full_group_state_record();
             group.epoch = group.epoch.checked_add(1).unwrap();
             vec![(RecordKind::Group, group.group_record()), (RecordKind::FullGroupState, full)]
         },
-        Rule::Epoch,
+        Rule::NextOwnerKey,
     );
 }
 

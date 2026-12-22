@@ -588,13 +588,13 @@ pub fn take_hosted_group(
     let lengths = suite.lengths();
     let state = &full.group_state;
 
-    // The group state: of the Group the device holds, signed with its owner key (format 3.4, 6.1).
-    if state.group != group {
-        return Err(refused_set(Rule::Epoch, here!()));
-    }
+    // The group state: of the Group the device holds, or of an earlier one after an owner key update
+    // until the group owner's next group state comes, signed with the owner key of its epoch (format
+    // 3.4, 6.1, 6.5).
+    super::group::check_follows_state(crypto, &state.group, &group)?;
     let (to_be_signed, signature) =
         split_signature(state_bytes, lengths.owner_signature).map_err(|_| refused_set(Rule::Length, here!()))?;
-    verify_signed(crypto, Signer::Owner, group.owner_key, &group, to_be_signed, signature)
+    verify_signed(crypto, Signer::Owner, state.group.owner_key, &state.group, to_be_signed, signature)
         .map_err(|_| refused_set(Rule::Signature, here!()))?;
 
     // No more lines than the core hosts, whatever the suite: the areas of the host are sized for
@@ -626,7 +626,7 @@ pub fn take_hosted_group(
     let held = HeldGroup {
         suite,
         epoch: group.epoch,
-        state_epoch: group.epoch,
+        state_epoch: state.group.epoch,
         group_state_number: state.group_state_number,
         host: state.host,
         line_count: state.line_count,

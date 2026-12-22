@@ -327,7 +327,10 @@ impl Core<'_> {
         // Before a group state certificate is taken in the session, a member sends only to the
         // host (format 9.5; goal 9); the host is known by its line before its session is. The host
         // sends once it issued one.
-        if self.group.is_some_and(|held| held.waits_for_state()) {
+        // A transfer is under a group state of the epoch of the pipe (format 9.5): none begins with a
+        // group member between two epochs, nor for the host with one of another epoch than that of
+        // its group state.
+        if self.group.is_some_and(|held| peer.map_or(held.epoch, |peer| peer.epoch) != held.state_epoch) {
             return Err(refuse(Status::NotReady, here!()));
         }
         if !self.is_ready() {
@@ -653,9 +656,10 @@ impl Core<'_> {
         let held = self.group.ok_or_else(|| internal(here!()))?;
         let peer =
             self.peer_table.get(peer_slot).and_then(|entry| entry.peer.as_ref()).ok_or_else(|| internal(here!()))?;
-        // A member between two epochs holds no group state of its epoch, which every transfer needs,
-        // also one with the host (format 6.5, 9.6).
-        if setup.group_state_number != held.group_state_number || held.waits_for_state() {
+        // The packet is of the group state of its number in the epoch of its key (format 9.5). A member
+        // between two epochs holds no group state of its epoch, which every transfer needs, also one
+        // with the host (format 6.5, 9.6).
+        if setup.group_state_number != held.group_state_number || peer.epoch != held.state_epoch {
             return Err(discard(Rule::GroupStateNumber, SECTION_TRANSFERS, here!()));
         }
         // A group member takes it from a device other than the host only once a group state
@@ -1123,6 +1127,8 @@ impl Core<'_> {
     fn check_sending_phase(&self) -> Result<(), Failure> {
         self.check_not_wiped()?;
         match self.phase {
+            // The host sends no transfer after the group closure (format 6.6).
+            Phase::Started if self.is_closed() => Err(Failure::new(Status::GroupClosed, SECTION_SENDING, here!())),
             Phase::Started if self.group.is_some() => Ok(()),
             Phase::Stopped(_) => Err(Failure::new(Status::Stopped, SECTION_SENDING, here!())),
             _ => Err(Failure::new(Status::WrongState, SECTION_SENDING, here!())),

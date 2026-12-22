@@ -39,13 +39,13 @@ use super::group::{
 use super::host::{KeyIndex, LONGEST_PATH, LinePath, decode_full_group_state, named_line_at, proven_line_at};
 use super::log::{KeyReference, MAX_HASH_LENGTH};
 use super::names::{RecordKind, Role, Rule};
-use super::packets::{CertificateHeld, seal_written};
+use super::packets::{CertificateHeld, begin_sealing, seal_written};
 use super::peers::PeerLink;
 use super::receive::{Discard, Refusal};
 use super::session::Announcing;
 use super::store::StoreContent;
 use super::transfers::EndReason;
-use super::transmit::Destination;
+use super::transmit::Lending;
 use crate::codec::{
     AnyMessage, Element, GroupState, GroupStateUpdatePacketContent, HostLine, KeyAbsenceProof, List,
     MAX_ABSENCE_NEIGHBORS, MAX_DISPLAY_NAME_LENGTH, OwnerKeyUpdate, ProvenLine, SaltedName, SliceWriter,
@@ -379,8 +379,11 @@ impl Core<'_> {
     ) -> Result<(), Refusal> {
         let discard = |rule, section, location| Refusal::Discard(Discard::new(rule, section, location).of(device));
         let held = self.group.ok_or_else(|| Failure::new(Status::Internal, SECTION_STATE_REQUEST, here!()))?;
-        // A member holds no group state of this epoch later than the host's.
-        if request.group_state_number > held.group_state_number {
+        // The group state the member names is of the epoch of its session (format 9.11): it holds none
+        // later than the host's.
+        let epoch =
+            self.peer_epoch(slot).ok_or_else(|| Failure::new(Status::Internal, SECTION_STATE_REQUEST, here!()))?;
+        if (epoch, request.group_state_number) > (held.state_epoch, held.group_state_number) {
             return Err(discard(Rule::GroupStateNumber, SECTION_STATE_REQUEST, here!()));
         }
         // A core its group state names host that holds no full group state to host has nothing to
@@ -400,11 +403,15 @@ impl Core<'_> {
     /// Host: writes the next group state update packet owed, from the group state it hosts, with
     /// its latest group state certificate whose record is confirmed, into the area of messages lent
     /// (format 9.7).
-    pub(super) fn write_update_packet(&mut self) -> Result<Option<(Destination, usize)>, Failure> {
+    pub(super) fn write_update_packet(&mut self) -> Result<Option<Lending>, Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_UPDATE, location);
         let (Some(held), Some(hosted)) = (self.group, self.hosted) else { return Ok(None) };
         let Some(issued) = hosted.issued.filter(|issued| issued.stored) else { return Ok(None) };
         let Some(slot) = self.sending_slot(|peer| peer.update_owed.is_some()) else { return Ok(None) };
+        let epoch = self.peer_epoch(slot).ok_or_else(|| internal(here!()))?;
+        let Some(links) = self.links_from(epoch)? else {
+            return Ok(self.write_update_unavailable(slot)?.map(Lending::whole));
+        };
         let (suite, crypto) = self.group_crypto()?;
         let address = self.latest_address(slot);
         let peer =
@@ -432,7 +439,7 @@ impl Core<'_> {
         let own_line = named_line_at(crypto, &full, own_index, &mut own_path)?;
         let content = GroupStateUpdatePacketContent {
             group_state_number,
-            // Within one epoch the list is empty (format 9.7).
+            // The updates that lead on from the epoch of the session go in as the packet is lent.
             owner_key_updates: List::empty(suite),
             group_state: full.group_state,
             group_name: full.display_names.group_name,
@@ -441,14 +448,13 @@ impl Core<'_> {
             own_absence: KeyAbsenceProof { neighbors: List::empty(suite) },
             group_state_certificate: certificate,
         };
-        let sealed = seal_written(
-            crypto,
-            suite,
-            keys,
-            |writer| content.encode_with_own_line(Some(&own_line), suite, writer),
-            self.areas.message_out,
-        )
-        .map_err(|_| internal(here!()))?;
+        let write = |writer: &mut SliceWriter<'_>| content.encode_with_own_line(Some(&own_line), suite, writer);
+        let out = &mut *self.areas.message_out;
+        let (sealed, sealing) = if links.is_empty() {
+            (seal_written(crypto, suite, keys, write, out).map_err(|_| internal(here!()))?, None)
+        } else {
+            begin_sealing(crypto, suite, keys, write, links.length, out).map_err(|_| internal(here!()))?.unzip()
+        };
         if sealed.is_some()
             && let Some(peer) = self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut())
         {
@@ -456,7 +462,9 @@ impl Core<'_> {
             // The evidence about the keys its certificate revokes follows (format 9.14).
             peer.evidence_from = Some(0);
         }
-        self.sent_or_renewed(sealed, device, address, SECTION_UPDATE)
+        let chain = sealing.map(|sealing| self.put_links_in_packet(slot, sealing, links)).transpose()?;
+        let sent = self.sent_or_renewed(sealed, device, address, SECTION_UPDATE)?;
+        Ok(sent.map(|sent| Lending::with_chain(sent, chain)))
     }
 
     /// Whether the names of `content` hash to the hashes of its group state and of the own line
@@ -722,7 +730,7 @@ impl Core<'_> {
         let later_epoch = before.is_some_and(|before| before.epoch != pending.epoch);
         self.pending_state = None;
         if later_epoch {
-            self.take_next_group();
+            self.take_next_group(pending.epoch);
         }
         self.areas.swap_generations();
         self.group_records.swap_generations();

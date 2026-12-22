@@ -1080,7 +1080,7 @@ pub(crate) unsafe fn write_event(
             );
         };
         match event {
-            Event::SessionStarted | Event::Ready => {}
+            Event::SessionStarted | Event::Ready | Event::GroupClosed => {}
             Event::GroupStateAccepted { epoch, group_state_number, role, .. }
             | Event::EpochChanged { epoch, group_state_number, role, .. } => {
                 write_fields!(

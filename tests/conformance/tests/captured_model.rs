@@ -45,6 +45,9 @@ const NEXT_SESSION_LIFETIME: u32 = 1800;
 const NEW_HOST_MAX_MEMBERS: u32 = 8;
 /// The transfer number the captured member uses again.
 const FIRST_TRANSFER: u32 = 1;
+/// The numbers of the transfers a sender would open after it.
+const SECOND_TRANSFER: u32 = 2;
+const THIRD_TRANSFER: u32 = 3;
 /// The length of a transfer of the tests, in data packets.
 const TRANSFER_LENGTH: u32 = 1;
 /// The application protocol of a transfer of the tests.
@@ -377,11 +380,11 @@ fn a_forgotten_transfer_number_is_taken_again_in_a_new_group_state() -> Result<(
         let sender = join(&mut world, TEST, &captured, &mut group, "captured member")?;
         let host = group.host.clone();
         start_and_pair(&mut world, TEST, &captured, &sender, &host.reference)?;
-        let first = setup_taken(&mut world, &captured, &sender, &host)?;
+        let first = setup_taken(&mut world, &captured, &sender, &host, FIRST_TRANSFER)?;
         let call = world.forget_transfers(host.device, &sender.reference, FIRST_TRANSFER)?;
         step_ok(&world, TEST, "api.md 6", call)?;
         next_group_state(&mut world, TEST, &group)?;
-        let again = setup_taken(&mut world, &captured, &sender, &host)?;
+        let again = setup_taken(&mut world, &captured, &sender, &host, FIRST_TRANSFER)?;
         let claim = Claim {
             test: TEST,
             requirements: &[],
@@ -415,7 +418,7 @@ fn a_forgotten_transfer_number_is_taken_again_in_a_new_group_state() -> Result<(
             &format!("role {:?}, ready {}", state.role, state.ready),
             state.role == cpb_role::CPB_ROLE_MEMBER && state.ready,
         )?;
-        let from_new_host = setup_taken(&mut world, &captured, &sender, &host)?;
+        let from_new_host = setup_taken(&mut world, &captured, &sender, &host, FIRST_TRANSFER)?;
         let claim = Claim {
             expected: "the former host takes a setup packet of the new host under a number not above the one it \
                        forgot: CPB_EVENT_TRANSFER_OPENED",
@@ -443,12 +446,12 @@ fn a_member_takes_a_forgotten_number_again(
     let (group, sender, _, _) = member_pair(&mut world, test, &captured, suite)?;
     let receiver = group.members.first().cloned().ok_or("the group has no member")?;
     let before = state_of(&mut world, receiver.device)?;
-    let first = setup_taken(&mut world, &captured, &sender, &receiver)?;
+    let first = setup_taken(&mut world, &captured, &sender, &receiver, FIRST_TRANSFER)?;
     let call = world.forget_transfers(receiver.device, &sender.reference, FIRST_TRANSFER)?;
     step_ok(&world, test, "api.md 6", call)?;
     next_group_state(&mut world, test, &group)?;
     let after = state_of(&mut world, receiver.device)?;
-    let again = setup_taken(&mut world, &captured, &sender, &receiver)?;
+    let again = setup_taken(&mut world, &captured, &sender, &receiver, FIRST_TRANSFER)?;
     let stayed =
         after.role == cpb_role::CPB_ROLE_MEMBER && after.ready && after.group_state_number > before.group_state_number;
     let claim = Claim {
@@ -618,7 +621,7 @@ fn packets_sealed_otherwise_than_the_format_says_are_discarded() -> Result<(), F
         }
         let member = group.members.first().cloned().ok_or("the group has no member")?;
         let mark = world.mark();
-        let taken = setup_taken(&mut world, &captured, &sender, &member)?;
+        let taken = setup_taken(&mut world, &captured, &sender, &member, FIRST_TRANSFER)?;
         step(
             &world,
             TEST,
@@ -632,17 +635,34 @@ fn packets_sealed_otherwise_than_the_format_says_are_discarded() -> Result<(), F
 }
 
 /// Once the host suspends a captured group member, the host and a group member that holds the
-/// group state certificate with the suspension discard its setup packets (format 6.7, 9.5).
+/// group state certificate with the suspension discard its setup packets and the data packets of the
+/// transfer it opened to each before the suspension; once the host ends the suspension, each takes a
+/// setup packet of that member again (format 6.7, 9.5).
+///
+/// Requirement: F-026
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
-fn devices_discard_setup_packets_of_a_suspended_captured_member() -> Result<(), Failure> {
+fn devices_discard_packets_of_a_suspended_captured_member() -> Result<(), Failure> {
     const TEST: &str =
-        "tests/conformance/tests/captured_model.rs::devices_discard_setup_packets_of_a_suspended_captured_member";
+        "tests/conformance/tests/captured_model.rs::devices_discard_packets_of_a_suspended_captured_member";
     let mut failed = Vec::new();
     for suite in supported_suites(TEST, &mut failed) {
         let mut world = World::new(SEED);
         let captured = Captured::attach(&mut world)?;
-        let (group, sender, device, reference) = member_pair(&mut world, TEST, &captured, suite)?;
+        let (group, sender, device, _) = member_pair(&mut world, TEST, &captured, suite)?;
+        let member = group.members.first().cloned().ok_or("the group has no member")?;
+        let receivers = [&member, &group.host];
+        for receiver in receivers {
+            let opened = setup_taken(&mut world, &captured, &sender, receiver, FIRST_TRANSFER)?;
+            step(
+                &world,
+                TEST,
+                "format 9.5; api.md A.2",
+                "a group member and the host take a setup packet of the captured member before its suspension",
+                &format!("opened {opened}"),
+                opened,
+            )?;
+        }
         let mark = world.mark();
         let call = world.suspend_member(group.host.device, &sender.reference)?;
         step_ok(&world, TEST, "api.md 7.1, format 6.7", call)?;
@@ -656,13 +676,37 @@ fn devices_discard_setup_packets_of_a_suspended_captured_member() -> Result<(), 
             reported(&world, Participant::Device(device), mark, cpb_event_kind::CPB_EVENT_SUSPENSION_CHANGED),
         )?;
         let expected = "the host that suspended a group member, and a group member whose certificate suspends it, \
-                        discard its setup packet: CPB_STATUS_DISCARDED, nothing sent, stored or reported";
-        let claim = discard_claim(TEST, &[], "format 6.7, 9.5", expected);
-        for (receiver, receiver_reference) in [(device, reference), (group.host.device, group.host.reference.clone())] {
-            let setup = Content::honest("SetupPacketContent", json::object([]));
-            let packet = sealed(&mut world, &captured, &sender, &receiver_reference, setup)?;
-            if !discards(&mut world, claim, receiver, &sender.address, packet)? {
-                failed.push(format!("{suite:?}: a setup packet of the suspended member was taken"));
+                        discard its setup packet and a data packet of the transfer it opened before: \
+                        CPB_STATUS_DISCARDED, nothing sent, stored or reported";
+        let claim = discard_claim(TEST, &["F-026"], "format 6.7, 9.5", expected);
+        for receiver in receivers {
+            for (type_name, transfer) in
+                [("SetupPacketContent", SECOND_TRANSFER), ("DataPacketContent", FIRST_TRANSFER)]
+            {
+                let changes = json::object([("transfer_number", Value::Number(i128::from(transfer)))]);
+                let content = Content::honest(type_name, changes);
+                let packet = sealed(&mut world, &captured, &sender, &receiver.reference, content)?;
+                if !discards(&mut world, claim, receiver.device, &sender.address, packet)? {
+                    failed.push(format!("F-026 {suite:?}: a {type_name} of the suspended member was taken"));
+                }
+            }
+        }
+        let call = world.cancel_suspension(group.host.device, &sender.reference)?;
+        step_ok(&world, TEST, "api.md 7.1, format 6.7", call)?;
+        settle_network(&mut world, TEST)?;
+        for receiver in receivers {
+            let taken = setup_taken(&mut world, &captured, &sender, receiver, THIRD_TRANSFER)?;
+            let claim = Claim {
+                test: TEST,
+                requirements: &["F-026"],
+                section: "format 6.7, 9.5",
+                expected: "once the host has ended the suspension, the host and a group member that holds the \
+                           certificate without it take a setup packet of that member: CPB_EVENT_TRANSFER_OPENED",
+                strength: Strength::Required,
+            };
+            let observed = format!("device {}: transfer opened {taken}", receiver.device);
+            if record(&world, claim, &observed, taken)? == Outcome::Failed {
+                failed.push(format!("F-026 {suite:?}: {observed}"));
             }
         }
     }
@@ -685,8 +729,12 @@ fn opened_from(world: &World, device: usize, mark: usize, sender: &[u8]) -> bool
 /// A group state in which two sessions may no longer send to each other ends their pipe, and its
 /// keys open nothing after it (format 7.2, 9.4): a data packet of a transfer the captured member
 /// opened, sealed under the keys of that pipe before the change, the core member discards. A later
-/// group state that links two core members again, with neither session ended, makes their pipe
-/// again: a transfer from one to the other opens.
+/// group state that links the core member with both others again, with no session ended, makes their
+/// pipes again: a transfer to the other core member opens; to the captured one the core member sends
+/// an addressed announcement with an encapsulation it did not send before, and takes a setup packet
+/// under the keys of the new pipe.
+///
+/// Requirement: F-016
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn an_ended_pipe_opens_nothing_and_is_made_again() -> Result<(), Failure> {
@@ -704,7 +752,7 @@ fn an_ended_pipe_opens_nothing_and_is_made_again() -> Result<(), Failure> {
         let sender_line = group.captured.first().ok_or("the captured member has no line")?.line;
         begin_member_sessions(&mut world, TEST, &group)?;
         start_and_pair(&mut world, TEST, &captured, &sender, &first.reference)?;
-        let opened = setup_taken(&mut world, &captured, &sender, &first)?;
+        let opened = setup_taken(&mut world, &captured, &sender, &first, FIRST_TRANSFER)?;
         step(
             &world,
             TEST,
@@ -716,16 +764,41 @@ fn an_ended_pipe_opens_nothing_and_is_made_again() -> Result<(), Failure> {
         let changes = json::object([("transfer_number", Value::Number(i128::from(FIRST_TRANSFER)))]);
         let held =
             sealed(&mut world, &captured, &sender, &first.reference, Content::honest("DataPacketContent", changes))?;
+        let encapsulations_before = encapsulations_to(&mut world, &captured, &sender, first.device, 0)?;
         let unlinked = [(sender_line, first.line), (first.line, second.line)];
         link(&mut world, TEST, &group, &unlinked, false)?;
         let expected = "a group member whose group state no longer lets it and another session send to each other \
                         discards a packet under the keys of their ended pipe: CPB_STATUS_DISCARDED, nothing sent, \
                         stored or reported";
-        let claim = discard_claim(TEST, &[], "format 7.2, 9.4", expected);
+        let claim = discard_claim(TEST, &["F-016"], "format 7.2, 9.4", expected);
         if !discards(&mut world, claim, first.device, &sender.address, held)? {
             failed.push(format!("{suite:?}: a packet under the keys of an ended pipe was taken"));
         }
-        link(&mut world, TEST, &group, &unlinked[1..], true)?;
+        let relinked = world.mark();
+        link(&mut world, TEST, &group, &unlinked, true)?;
+        let encapsulations = encapsulations_to(&mut world, &captured, &sender, first.device, relinked)?;
+        let fresh = !encapsulations.is_empty()
+            && encapsulations.iter().all(|encapsulation| !encapsulations_before.contains(encapsulation));
+        let taken = holds_pipe_with(&mut world, &captured, &sender, &first.reference)?
+            && setup_taken(&mut world, &captured, &sender, &first, FIRST_TRANSFER)?;
+        let claim = Claim {
+            test: TEST,
+            requirements: &["F-016"],
+            section: "format 7.2, 9.4",
+            expected: "a group member that a later group state links again with a session it held a pipe with makes a \
+                       new pipe: its addressed announcement holds a new encapsulation, and it takes a setup packet \
+                       under the keys of that pipe",
+            strength: Strength::Required,
+        };
+        let observed = format!(
+            "{} encapsulations before, {} after, all new: {fresh}; setup packet taken: {taken}",
+            encapsulations_before.len(),
+            encapsulations.len()
+        );
+        let held = !encapsulations_before.is_empty() && fresh && taken;
+        if record(&world, claim, &observed, held)? == Outcome::Failed {
+            failed.push(format!("F-016 {suite:?}: {observed}"));
+        }
         let mark = world.mark();
         let (call, _) = world.open_transfer(first.device, &second.reference, TRANSFER_LENGTH, TRANSFER_PROTOCOL)?;
         settle_network(&mut world, TEST)?;
@@ -746,6 +819,33 @@ fn an_ended_pipe_opens_nothing_and_is_made_again() -> Result<(), Failure> {
         }
     }
     fail_if_any(TEST, SEED, &failed)
+}
+
+/// The encapsulations in the addressed session announcements `device` sent to the captured device
+/// `addressee` since `mark`, as the second reader of the format reads them.
+fn encapsulations_to(
+    world: &mut World,
+    captured: &Captured,
+    addressee: &CapturedDevice,
+    device: usize,
+    mark: usize,
+) -> Result<Vec<Vec<u8>>, Failure> {
+    let sent: Vec<Vec<u8>> =
+        world.sent_since(Participant::Device(device), mark).iter().map(|envelope| envelope.bytes.clone()).collect();
+    let mut encapsulations = Vec::new();
+    for bytes in sent {
+        let mut message = captured.read(world, addressee, &bytes)?;
+        if message.type_name == "AnnouncementWithLine" {
+            let inner = bytes_of(&message.value, "announcement")?;
+            message = captured.read(world, addressee, &inner)?;
+        }
+        if message.type_name == "AddressedSessionAnnouncement"
+            && bytes_of(&message.value, "addressee")? == addressee.reference
+        {
+            encapsulations.push(bytes_of(&message.value, "encapsulation")?);
+        }
+    }
+    Ok(encapsulations)
 }
 
 /// The tool approves the next group state with each pair of `lines` allowed, or not, to send to each
@@ -914,7 +1014,7 @@ fn a_packet_is_taken_only_as_the_kind_its_label_names() -> Result<(), Failure> {
         let captured = Captured::attach(&mut world)?;
         let (group, sender, device, _) = member_pair(&mut world, TEST, &captured, suite)?;
         let member = group.members.first().cloned().ok_or("the group has no member")?;
-        let opened = setup_taken(&mut world, &captured, &sender, &member)?;
+        let opened = setup_taken(&mut world, &captured, &sender, &member, FIRST_TRANSFER)?;
         step(&world, TEST, "format 9.5; api.md A.2", "a group member takes the honest setup packet", "", opened)?;
         let participant = Participant::Device(device);
         let open_transfer = Value::Number(i128::from(FIRST_TRANSFER));
@@ -979,15 +1079,16 @@ fn ended_session(
     Ok(format!("boot count {}", state.get("boot_count").map(Value::to_text).unwrap_or_default()))
 }
 
-/// The captured member seals to `receiver` a setup packet under the first transfer number and gives
+/// The captured member seals to `receiver` a setup packet under the transfer number `transfer` and gives
 /// it; gives whether the receiver reported the transfer opened.
 fn setup_taken(
     world: &mut World,
     captured: &Captured,
     sender: &CapturedDevice,
     receiver: &Member,
+    transfer: u32,
 ) -> Result<bool, Failure> {
-    let changes = json::object([("transfer_number", Value::Number(i128::from(FIRST_TRANSFER)))]);
+    let changes = json::object([("transfer_number", Value::Number(i128::from(transfer)))]);
     let packet = sealed(world, captured, sender, &receiver.reference, Content::honest("SetupPacketContent", changes))?;
     let mark = world.mark();
     world.inject(Participant::Device(receiver.device), &sender.address, packet)?;
@@ -1006,6 +1107,22 @@ fn next_group_state(world: &mut World, test: &str, group: &Group) -> Result<(), 
     settle_network(world, test)
 }
 
+/// Whether the captured device holds a pipe with the device of `peer` whose keys both have.
+fn holds_pipe_with(
+    world: &mut World,
+    captured: &Captured,
+    device: &CapturedDevice,
+    peer: &[u8],
+) -> Result<bool, Failure> {
+    let state = captured.command(world, device, "state", [])?;
+    let wanted = json::hex(peer);
+    Ok(state.get("pipes").and_then(Value::as_array).unwrap_or_default().iter().any(|pipe| {
+        pipe.get("device") == Some(&wanted)
+            && pipe.get("exchange").and_then(Value::as_text) == Some("pair")
+            && pipe.get("ready") == Some(&Value::Bool(true))
+    }))
+}
+
 /// The captured device begins a session and checks that it then holds a pipe with the device of
 /// `peer`.
 fn start_and_pair(
@@ -1017,13 +1134,8 @@ fn start_and_pair(
 ) -> Result<(), Failure> {
     captured.command(world, device, "start_session", [])?;
     settle_network(world, test)?;
+    let paired = holds_pipe_with(world, captured, device, peer)?;
     let state = captured.command(world, device, "state", [])?;
-    let wanted = json::hex(peer);
-    let paired = state.get("pipes").and_then(Value::as_array).unwrap_or_default().iter().any(|pipe| {
-        pipe.get("device") == Some(&wanted)
-            && pipe.get("exchange").and_then(Value::as_text) == Some("pair")
-            && pipe.get("ready") == Some(&Value::Bool(true))
-    });
     step(
         world,
         test,
@@ -1087,7 +1199,7 @@ fn devices_take_only_evidence_the_captured_key_signed_twice() -> Result<(), Fail
         }
         outsider_evidence_refused(&mut world, TEST, &captured, &group, &other, &mut failed)?;
         let member = group.members.first().cloned().ok_or("the group has no member")?;
-        let taken = setup_taken(&mut world, &captured, &sender, &member)?;
+        let taken = setup_taken(&mut world, &captured, &sender, &member, FIRST_TRANSFER)?;
         step(
             &world,
             TEST,

@@ -4,25 +4,10 @@
 //! Messages a device discards (format 3.5 and 3.6, api.md 4.1): every message vector of
 //! `vectors/format/` that a receiver discards is given, from an address the device does not know,
 //! to a started new device of its cipher suite, to a group member and to the host of a group of
-//! that suite. The
-//! device returns `CPB_STATUS_DISCARDED`, sends, stores and tells nothing, and queues a log record
+//! that suite. The device returns `CPB_STATUS_DISCARDED`, sends, stores and tells nothing, and queues a log record
 //! that names the check of reading a message the format names; a new device, which in general
 //! cannot read the body of a message without the field lengths of a group's cipher suite, names
 //! those of the message's own header.
-//!
-//! The vectors name the rows they show; those whose message vectors this test delivers:
-//!
-//! Requirement: F-001
-//! Requirement: F-002
-//! Requirement: F-011
-//! Requirement: F-012
-//! Requirement: R-012
-//! Requirement: R-013
-//! Requirement: R-014
-//! Requirement: R-020
-//! Requirement: R-021
-//! Requirement: R-022
-//! Requirement: R-025
 
 #![deny(
     clippy::unwrap_used,
@@ -302,6 +287,10 @@ fn run_every_suite(test: &str, receiver: Receiver) -> Result<(), Failure> {
 
 /// A new device, which holds no group, discards every message vector the receiver discards, and
 /// names the checks of reading a message that need no field length of a cipher suite.
+///
+/// Requirement: F-001
+/// Requirement: F-002
+/// Requirement: R-005
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn discarded_message_vectors_change_nothing() -> Result<(), Failure> {
@@ -314,6 +303,18 @@ fn discarded_message_vectors_change_nothing() -> Result<(), Failure> {
 /// A group member of a group of the suite of the vectors discards every message vector the
 /// receiver discards, and names every check of reading a message the vector names.
 /// Requirement: R-004
+/// Requirement: F-001
+/// Requirement: F-002
+/// Requirement: F-011
+/// Requirement: R-005
+/// Requirement: R-006
+/// Requirement: R-012
+/// Requirement: R-013
+/// Requirement: R-014
+/// Requirement: R-020
+/// Requirement: R-021
+/// Requirement: R-022
+/// Requirement: R-025
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn discarded_message_vectors_change_nothing_in_a_group_member() -> Result<(), Failure> {
@@ -326,6 +327,18 @@ fn discarded_message_vectors_change_nothing_in_a_group_member() -> Result<(), Fa
 /// The host of a group of the suite of the vectors discards every message vector the receiver
 /// discards, and names every check of reading a message the vector names.
 /// Requirement: R-004
+/// Requirement: F-001
+/// Requirement: F-002
+/// Requirement: F-011
+/// Requirement: R-005
+/// Requirement: R-006
+/// Requirement: R-012
+/// Requirement: R-013
+/// Requirement: R-014
+/// Requirement: R-020
+/// Requirement: R-021
+/// Requirement: R-022
+/// Requirement: R-025
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn discarded_message_vectors_change_nothing_in_a_host() -> Result<(), Failure> {

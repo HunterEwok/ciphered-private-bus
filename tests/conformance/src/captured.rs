@@ -23,7 +23,7 @@ use cpb_simulator::{CapturedDevices, CapturedOutputs, World};
 use cpb_sys::cpb_cipher_suite;
 
 use cpb_simulator::{DeviceConfig, GroupBinding, Participant, Start};
-use cpb_sys::{cpb_event_kind, cpb_key_location};
+use cpb_sys::{cpb_event_kind, cpb_key_location, cpb_message_kind};
 
 use crate::Failure;
 use crate::group::{
@@ -271,7 +271,7 @@ impl Captured {
         let group = answer.result.get("group").ok_or("the owner has no Group")?;
         Ok(OwnerKeys {
             name: name.to_owned(),
-            owner_key: bytes_of(group, "owner_key")?,
+            group: binding_of(suite, group)?,
             next_owner_key: bytes_of(&answer.result, "next_owner_key")?,
         })
     }
@@ -319,7 +319,32 @@ impl Captured {
     /// Makes the key store outside the library (`World::signer`) sign with the keys the captured
     /// devices and owner key stores hold; a request for any other key waits.
     pub fn sign_for(&self, world: &mut World) {
-        world.signer = Box::new(CapturedSigner { captured: self.clone() });
+        world.signer = Box::new(CapturedSigner { captured: self.clone(), held_back: None });
+    }
+
+    /// As `sign_for`, but a request to sign a message of `kind` waits until `sign_held`.
+    pub fn sign_all_but(&self, world: &mut World, kind: cpb_message_kind) {
+        world.signer = Box::new(CapturedSigner { captured: self.clone(), held_back: Some(kind) });
+    }
+
+    /// Signs from now on as `sign_for`, and answers the requests that wait; gives how many it signed.
+    ///
+    /// # Errors
+    ///
+    /// A participant that asked has no power.
+    pub fn sign_held(&self, world: &mut World) -> Result<usize, Failure> {
+        self.sign_for(world);
+        let mut signed: usize = 0;
+        for (participant, request) in std::mem::take(&mut world.held_signatures) {
+            match self.sign_with(&request.public_key, &request.signed_content) {
+                Some(signature) => {
+                    world.supply_signature(participant, request.request_id, &signature)?;
+                    signed = signed.saturating_add(1);
+                }
+                None => world.held_signatures.push((participant, request)),
+            }
+        }
+        Ok(signed)
     }
 
     /// Sets a switch or a number of a captured device (`set` of `tools/cpb_device/server.py`).
@@ -378,8 +403,8 @@ pub struct ReadMessage {
 pub struct OwnerKeys {
     /// The name of the key store.
     pub name: String,
-    /// The public owner key of epoch 0.
-    pub owner_key: Vec<u8>,
+    /// The Group of epoch 0, which holds the first owner key.
+    pub group: GroupBinding,
     /// The public next owner key.
     pub next_owner_key: Vec<u8>,
 }
@@ -388,10 +413,15 @@ pub struct OwnerKeys {
 #[derive(Debug)]
 struct CapturedSigner {
     captured: Captured,
+    /// The kind of message it leaves unsigned for now.
+    held_back: Option<cpb_message_kind>,
 }
 
 impl Signer for CapturedSigner {
     fn answer(&mut self, _participant: Participant, request: &SignatureRequest) -> SignerAnswer {
+        if self.held_back == Some(request.message_kind) {
+            return SignerAnswer::Hold;
+        }
         self.captured
             .sign_with(&request.public_key, &request.signed_content)
             .map_or(SignerAnswer::Hold, SignerAnswer::Supply)
@@ -606,7 +636,7 @@ pub fn owner_held_group(
     }
     let call = world.start_tool(tool)?;
     step_ok(world, test, "api.md 8", call)?;
-    let (key, next) = (owner.owner_key.clone(), owner.next_owner_key.clone());
+    let (key, next) = (owner.group.owner_key.clone(), owner.next_owner_key.clone());
     let call = world.tool_command(tool, "cpb_tool_set_external_owner_keys", |handle| {
         // SAFETY: the tool is live; both keys are valid for the call and the tool keeps no pointer.
         unsafe { cpb_sys::cpb_tool_set_external_owner_keys(handle, key.as_ptr(), key.len(), next.as_ptr(), next.len()) }
@@ -652,6 +682,17 @@ pub fn group_value(binding: &GroupBinding) -> Value {
     ])
 }
 
+/// The Group that `value` gives, the reverse of `group_value`.
+fn binding_of(suite: cpb_cipher_suite, value: &Value) -> Result<GroupBinding, Failure> {
+    let epoch = value.get("epoch").and_then(Value::as_number).ok_or("a Group without an epoch")?;
+    Ok(GroupBinding {
+        cipher_suite: suite,
+        owner_key: bytes_of(value, "owner_key")?,
+        epoch: u16::try_from(epoch).map_err(|_| "an epoch beyond its field")?,
+        next_owner_key_hash: bytes_of(value, "next_owner_key_hash")?,
+    })
+}
+
 /// The last session announcement a device sent alone, which an owner request answers.
 #[must_use]
 pub fn latest_announcement(world: &World, device: usize) -> Option<Vec<u8>> {
@@ -661,7 +702,7 @@ pub fn latest_announcement(world: &World, device: usize) -> Option<Vec<u8>> {
         .rev()
         .find(|envelope| {
             envelope.from == Participant::Device(device)
-                && message_kind(&envelope.bytes) == Some(cpb_sys::cpb_message_kind::CPB_MESSAGE_SESSION_ANNOUNCEMENT)
+                && message_kind(&envelope.bytes) == Some(cpb_message_kind::CPB_MESSAGE_SESSION_ANNOUNCEMENT)
         })
         .map(|envelope| envelope.bytes.clone())
 }

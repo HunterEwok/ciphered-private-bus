@@ -404,6 +404,8 @@ fn key_dropped_at_the_limit(world: &World, host: usize, mark: usize, sender: &[u
 /// new session. A long run: `tools/run_conformance.sh` runs it only when asked.
 ///
 /// Requirement: T-085
+/// Requirement: F-028
+/// Requirement: F-029
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn long_failed_packets_reach_the_limit_of_suite_0x0005() -> Result<(), Failure> {

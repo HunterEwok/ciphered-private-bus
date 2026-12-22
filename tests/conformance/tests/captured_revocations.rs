@@ -26,6 +26,7 @@ use cpb_conformance::group::{
 use cpb_conformance::json::{self, Value};
 use cpb_conformance::observe::{held_announcements, holds_record, sent_kinds, suite_lengths};
 use cpb_conformance::states::message_kind;
+use cpb_conformance::states::{discard_claim, discards};
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
 use cpb_simulator::results::Outcome;
 use cpb_simulator::{Participant, Start, World};
@@ -234,8 +235,11 @@ fn member_takes_again_a_device_whose_key_revocation_is_dropped() -> Result<(), F
 }
 
 /// A group member takes copied key evidence about the key of its host, which the captured host
-/// makes about itself; afterwards it takes no group state certificate that host signs (format 7.3:
-/// it accepts nothing from a device whose key it keeps as copied).
+/// makes about itself; afterwards it takes no group state certificate that host signs and no
+/// announcement of a new session of that host (format 7.3: it accepts nothing from a device whose key
+/// it keeps as copied).
+///
+/// Requirement: R-034
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn member_takes_no_certificate_of_a_host_whose_key_it_holds_as_copied() -> Result<(), Failure> {
@@ -273,6 +277,14 @@ fn member_takes_no_certificate_of_a_host_whose_key_it_holds_as_copied() -> Resul
         let observed = format!("host number {host_number} then {later_number}");
         if record(&world, claim, &observed, later_number == host_number)? == Outcome::Failed {
             failed.push(format!("{suite:?}: {observed}"));
+        }
+        let (_, sent) = captured.quietly(&mut world, &host, "start_session", [])?;
+        let announcement = sent.into_iter().next().ok_or("the captured host announced no session")?;
+        let expected = "a group member discards the announcement of a new session of a device whose key it keeps as \
+                        copied: CPB_STATUS_DISCARDED, nothing sent, stored or reported";
+        let claim = discard_claim(TEST, &["R-034"], "format 7.3", expected);
+        if !discards(&mut world, claim, member.device, &host.address, announcement)? {
+            failed.push(format!("R-034 {suite:?}: the announcement of a key held as copied was taken"));
         }
     }
     fail_if_any(TEST, SEED, &failed)

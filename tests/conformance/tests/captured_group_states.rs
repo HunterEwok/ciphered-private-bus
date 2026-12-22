@@ -592,6 +592,8 @@ fn member_discards_data_packets_with_an_end_of_transfer_beyond_its_values() -> R
 /// (format 9.4, 3.5; api.md A.6), and takes an honest setup packet after them. The content is read
 /// before any check of the receiver's state, so a content another member may not send is still
 /// named by what it breaks of the format.
+///
+/// Requirement: R-006
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn member_discards_the_packet_contents_the_vectors_discard() -> Result<(), Failure> {
@@ -626,6 +628,7 @@ fn member_discards_the_packet_contents_the_vectors_discard() -> Result<(), Failu
 /// content of an owner request: the host discards each, its log record naming
 /// `CPB_CHECK_OWNER_REQUEST` (format 11.3; api.md A.6), and answers an honest request after them.
 /// Requirement: R-065
+/// Requirement: R-006
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn host_discards_the_owner_request_contents_the_vectors_discard() -> Result<(), Failure> {

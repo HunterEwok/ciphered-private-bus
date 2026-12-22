@@ -13,8 +13,8 @@ use cpb_sys::{
 };
 
 use crate::interface::{
-    Destination, Event, EventDetail, LogRecord, Part, Parts, SignatureRequest, Transmit, Violation, address_bytes,
-    copy_bytes, key_reference, key_reference_bytes, transport_address,
+    Destination, Event, EventDetail, LogRecord, Part, Parts, SignatureRequest, Transmit, UNWRITTEN, Violation,
+    address_bytes, copy_bytes, key_reference, key_reference_bytes, transport_address, written_text,
 };
 use crate::memory::Memory;
 use crate::storage::{AfterPowerLoss, Operation, Pending, Record, RecordName, RecordStore};
@@ -586,9 +586,7 @@ impl Device {
         let Some(last) = self.powered.as_ref().and_then(|powered| powered.event_version) else {
             return Ok(());
         };
-        let Ok(state) = self.state() else {
-            return Ok(());
-        };
+        let state = self.state()?;
         if state.state_version == last {
             return Ok(());
         }
@@ -681,12 +679,16 @@ impl Device {
             // SAFETY: the core is live and the structure is valid for writing.
             let status = unsafe { cpb_sys::cpb_core_poll_store(core, &raw mut store) };
             match status {
-                cpb_status::CPB_STATUS_EMPTY => return Ok(None),
+                cpb_status::CPB_STATUS_EMPTY => {
+                    self.nothing_unfinished(FUNCTION, |powered| &powered.store_parts, "CPB_STATUS_EMPTY")?;
+                    return Ok(None);
+                }
                 cpb_status::CPB_STATUS_OK => {}
                 other => return Err(self.unexpected(FUNCTION, other)),
             }
             let name = RecordName { kind: store.record_kind.0, index: store.record_index };
             if store.operation == cpb_store_operation::CPB_STORE_DELETE {
+                self.nothing_unfinished(FUNCTION, |powered| &powered.store_parts, "CPB_STORE_DELETE")?;
                 return Ok(Some(StoreRequest { store_id: store.store_id, name, operation: Operation::Delete }));
             }
             if store.operation != cpb_store_operation::CPB_STORE_WRITE {
@@ -734,7 +736,10 @@ impl Device {
             // SAFETY: the core is live and the structure is valid for writing.
             let status = unsafe { cpb_sys::cpb_core_poll_transmit(core, &raw mut transmit) };
             match status {
-                cpb_status::CPB_STATUS_EMPTY => return Ok(None),
+                cpb_status::CPB_STATUS_EMPTY => {
+                    self.nothing_unfinished(FUNCTION, |powered| &powered.transmit_parts, "CPB_STATUS_EMPTY")?;
+                    return Ok(None);
+                }
                 cpb_status::CPB_STATUS_OK => {}
                 other => return Err(self.unexpected(FUNCTION, other)),
             }
@@ -767,6 +772,18 @@ impl Device {
             cpb_status::CPB_STATUS_OK => Ok(Some(deadline)),
             other => Err(self.unexpected("cpb_core_poll_deadline", other)),
         }
+    }
+
+    /// An output that comes between the parts of a message or record breaks the rule that the parts
+    /// come in order until the whole is complete (api.md 2.6).
+    fn nothing_unfinished(
+        &mut self,
+        function: &'static str,
+        parts: impl Fn(&Powered) -> &Parts,
+        what: &str,
+    ) -> Result<(), String> {
+        let powered = self.powered.as_ref().ok_or("no power")?;
+        parts(powered).unfinished_before(function, what).map_err(|violation| self.record(violation))
     }
 
     fn record(&mut self, violation: Violation) -> String {
@@ -978,14 +995,17 @@ impl Device {
         if let Some(diagnostics) = diagnostics {
             record.diagnostics = diagnostics;
         }
-        let mut text = vec![0u8; DESCRIPTION_CAPACITY];
+        let mut text = vec![UNWRITTEN; DESCRIPTION_CAPACITY];
         let mut length = 0usize;
         // SAFETY: the record was filled by the call above; the buffer holds its capacity.
         let described = unsafe {
             cpb_sys::cpb_describe_log_record(&raw const record, text.as_mut_ptr().cast(), text.len(), &raw mut length)
         };
-        text.truncate(length.min(DESCRIPTION_CAPACITY));
-        let text = String::from_utf8(text).map_err(|error| format!("a description that is not UTF-8: {error}"))?;
+        let text = if described == cpb_status::CPB_STATUS_OK {
+            written_text("cpb_describe_log_record", text, length).map_err(|violation| self.record(violation))?
+        } else {
+            String::new()
+        };
         Ok((call("cpb_core_last_error", status), Some(Description { status: described, of: record.status, text })))
     }
 
@@ -1028,7 +1048,7 @@ impl Device {
         let core = self.core()?;
         // SAFETY: the core is live.
         let status = unsafe { cpb_sys::cpb_core_wipe(core) };
-        let nonzero = self.powered.as_ref().map_or(0, |powered| powered.memory.nonzero_bytes());
+        let nonzero = self.powered.as_ref().map_or(0, |powered| powered.memory.written_nonzero_bytes());
         Ok((call("cpb_core_wipe", status), nonzero))
     }
 

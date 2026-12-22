@@ -148,25 +148,38 @@ impl From<&str> for Failure {
     }
 }
 
+/// The outcome of a check of a sentence of `strength`, in a run in which the library kept the rules
+/// of the interface or broke one.
+const fn outcome_of(kept_the_rules: bool, held: bool, strength: Strength) -> Outcome {
+    match (kept_the_rules, held, strength) {
+        (false, _, _) | (true, false, Strength::Required) => Outcome::Failed,
+        (true, true, _) => Outcome::Passed,
+        (true, false, Strength::Recommended) => Outcome::Deviation,
+        (true, false, Strength::Unsettled) => Outcome::Open,
+    }
+}
+
 /// Records the outcome of one check, and gives it, without failing: for the tests that make many
-/// checks and fail once at the end, with `fail_if_any`.
+/// checks and fail once at the end, with `fail_if_any`. A run in which the library broke a rule of
+/// the interface holds no check, whatever the test made of the error at that point.
 ///
 /// # Errors
 ///
 /// The result line cannot be written.
 pub fn record(world: &World, claim: Claim<'_>, observed: &str, held: bool) -> Result<Outcome, Failure> {
-    let outcome = match (held, claim.strength) {
-        (true, _) => Outcome::Passed,
-        (false, Strength::Required) => Outcome::Failed,
-        (false, Strength::Recommended) => Outcome::Deviation,
-        (false, Strength::Unsettled) => Outcome::Open,
+    let broken = world.violations();
+    let outcome = outcome_of(broken.is_empty(), held, claim.strength);
+    let observed = if broken.is_empty() {
+        observed.to_owned()
+    } else {
+        format!("{observed}; rules of the interface broken: {}", broken.join("; "))
     };
     let result = CheckResult {
         test: claim.test.to_owned(),
         requirements: claim.requirements.iter().map(|requirement| (*requirement).to_owned()).collect(),
         section: claim.section.to_owned(),
         expected: claim.expected.to_owned(),
-        observed: observed.to_owned(),
+        observed,
         seed: world.seed,
         outcome,
     };
@@ -228,4 +241,18 @@ pub fn check(world: &World, claim: Claim<'_>, observed: &str, held: bool) -> Res
         )));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Outcome, Strength, outcome_of};
+
+    #[test]
+    fn a_broken_rule_of_the_interface_fails_whatever_is_checked_next() {
+        assert_eq!(outcome_of(true, true, Strength::Required), Outcome::Passed);
+        assert_eq!(outcome_of(true, false, Strength::Unsettled), Outcome::Open);
+        for strength in [Strength::Required, Strength::Recommended, Strength::Unsettled] {
+            assert_eq!(outcome_of(false, true, strength), Outcome::Failed);
+        }
+    }
 }

@@ -62,6 +62,8 @@ TAG_ONLY_KEYS = "tag_only_keys"
 RESPONSE_NOT_EXPORTED = "response_not_exported"
 RESPONSE_OTHER_REQUEST = "response_other_request"
 ADMISSION_UNSIGNED = "admission_unsigned"
+# The honest response with one byte beyond the last field of its HostResponseContent.
+RESPONSE_TAIL = "response_tail"
 # What a test asks of copied key evidence about the device's own key, where the keys model has a
 # variant that leaves out a check (format.md, Section 7.3): the second signature broken, the two boot
 # counts apart, the same session public key twice, the second announcement signed by another device.
@@ -250,7 +252,9 @@ class Device:
         # As the host: the codes it issued, the new devices it bootstraps and their admission requests.
         self.issued: dict[bytes, IssuedCode] = {}
         self.new_devices: dict[bytes, dict[str, Any]] = {}
-        self.admission_requests: list[bytes] = []
+        # What it keeps of each admission request: what the request says of the new device. The Group and
+        # the signature it gives in its answer to the tool (Section 11.4).
+        self.admission_requests: list[dict[str, Any]] = []
         # Answer the session announcement of every device, whatever the group state says: the
         # attacker's device deals with anyone who answers.
         self.answer_everyone = False
@@ -506,6 +510,9 @@ class Device:
             peer.line, peer.line_of_state = line, (value["epoch"], line_state_number or 0)
         self.tell("announcement_taken", device=peer.device, boot_count=peer.boot_count)
         if not self.exchanges_with(peer, line):
+            if line is not None and (peer.device, PAIR) in self.pipes:
+                # A group state that no longer lets the two exchange packets ends their pipe (Section 7.2).
+                self.ended_pipes[(peer.device, PAIR)] = self.pipes.pop((peer.device, PAIR))
             return
         pipe = self.pipe_for(peer, PAIR, group or self.require_group())
         self.bring_forward(pipe, value["epoch"], line_state_number)
@@ -1230,6 +1237,18 @@ class Device:
         pipe = self.pipes.get((device, PAIR))
         return pipe.group["epoch"] if pipe is not None else self.epoch
 
+    def line_held_by(self, device: bytes) -> int:
+        index = self.index_of(device)
+        if index is None:
+            raise ValueError(f"no line of {device.hex()}")
+        return index
+
+    def own_named_line(self, index: int) -> dict[str, Any]:
+        """The line `index` of the group state it hosts with its proof and its display name."""
+        if self.host is None:
+            raise ValueError("the device is not the host")
+        return {"line": self.proven_line(index), "name": self.host.full["display_names"]["member_names"][index]}
+
     def group_state_update_value(self, device: bytes, held_number: int) -> dict[str, Any]:
         if self.host is None or self.group_state is None or self.host.certificate is None:
             raise ValueError("the device is not the host")
@@ -1239,9 +1258,7 @@ class Device:
         if index is None:
             absence = self.absence_proof(device)
         else:
-            own_line = [
-                {"line": self.proven_line(index), "name": self.host.full["display_names"]["member_names"][index]}
-            ]
+            own_line = [self.own_named_line(index)]
         return {
             "packet_kind": "group_state_update",
             "group_state_number": held_number,
@@ -1364,18 +1381,27 @@ class Device:
         new_device = self.new_devices.get(pipe.peer.device)
         if new_device is None:
             return
+        self.admission_requests.append(
+            {
+                "code_number": new_device["code_number"],
+                "new_device_key": new_device["device_key"],
+                "proposed_display_name": value["proposed_display_name"],
+            }
+        )
+        self.tell("admission_request_held", device=pipe.peer.device)
+
+    def signed_admission_request(self, kept: dict[str, Any], group: dict[str, Any]) -> dict[str, Any]:
+        """The AdmissionRequest of what it keeps of a new device, in the Group of the request it
+        answers, whatever epoch the new device bootstrapped in (Sections 8.5 and 11.4)."""
         request = {
             "header": {},
             "cipher_suite": self.wire.suite_number,
-            "group": self.group,
+            "group": group,
             "host": self.reference,
-            "code_number": new_device["code_number"],
-            "new_device_key": new_device["device_key"],
-            "proposed_display_name": value["proposed_display_name"],
+            **kept,
             "host_signature": b"",
         }
-        self.admission_requests.append(self.wire.signed("AdmissionRequest", request, self.private_key, self.group))
-        self.tell("admission_request_held", device=pipe.peer.device)
+        return self.wire.read("AdmissionRequest", self.signed_message("AdmissionRequest", request, group))
 
     def take_owner_request(self, data: bytes, value: dict[str, Any], from_address: bytes) -> None:
         """Opens a request of the group owner's tool, takes its messages and answers it (Sections
@@ -1413,7 +1439,11 @@ class Device:
                 taken_state = self.take_full_group_state(content_value) or taken_state
             elif type_name == "OwnerRequestAuthorization":
                 authorized = self.authorizes(message, content_value, value, opened_in)
-        self.host_response(receiver, value["enc"], from_address, authorized)
+        held = self.admission_requests if authorized and self.is_host else []
+        requests = [self.signed_admission_request(kept, opened_in) for kept in held]
+        if authorized and not self.response_variant and "AdmissionRequest" not in self.message_changes:
+            self.admission_requests = []
+        self.host_response(receiver, value["enc"], from_address, requests)
         # It answers in the session the request was sealed to, and only then begins the new one
         # (Section 11.3).
         if self.group != opened_in:
@@ -1434,7 +1464,7 @@ class Device:
             self.tell("owner_message_refused", type="OwnerRequestAuthorization")
         return holds
 
-    def host_response(self, receiver: Any, enc: bytes, from_address: bytes, authorized: bool) -> None:
+    def host_response(self, receiver: Any, enc: bytes, from_address: bytes, requests: list[dict[str, Any]]) -> None:
         lengths = self.wire.lengths
         variant = self.response_variant
         keyed_by = (receiver, enc)
@@ -1448,16 +1478,11 @@ class Device:
         prk = self.wire.suite.hkdf_extract(keyed_by[1] + response_nonce, secret)
         key = self.wire.suite.expand_with_label(prk, RESPONSE_KEY, b"", lengths["Nk"])
         nonce = self.wire.suite.expand_with_label(prk, RESPONSE_NONCE, b"", lengths["Nn"])
-        requests = (
-            [self.wire.read("AdmissionRequest", request) for request in self.admission_requests]
-            if authorized and self.is_host
-            else []
-        )
         if variant == ADMISSION_UNSIGNED:
             requests = [merge(request, {"host_signature": FLIP}) for request in requests]
-        if authorized and not variant:
-            self.admission_requests = []
         content = self.wire.write("HostResponseContent", {"admission_requests": requests})
+        if variant == RESPONSE_TAIL:
+            content += bytes(1)
         placeholder = bytes(len(content) + lengths["Nt"])
         unsealed = self.wire.write(
             "HostResponse",
@@ -1607,6 +1632,11 @@ class Device:
         }
         return self.wire.write("CopiedKeyEvidence", evidence)
 
+    def evidence_packet_to(self, device: bytes, evidence: bytes) -> bytes:
+        """Seals to `device` an evidence packet with the CopiedKeyEvidence `evidence` (Section 9.14)."""
+        content = {"packet_kind": "evidence", "evidence": self.wire.read("CopiedKeyEvidence", evidence)}
+        return self.seal_content(self.pipe_with(device), self.wire.write("EvidencePacketContent", content))
+
     def certificate_to(
         self, device: bytes, changes: dict[str, Any], signed_changes: dict[str, Any] | None = None
     ) -> bytes:
@@ -1623,10 +1653,19 @@ class Device:
         changes: dict[str, Any],
         certificate_changes: dict[str, Any],
         held_number: int = 0,
+        *,
+        absent: bytes | None = None,
+        own_line_of: bytes | None = None,
     ) -> bytes:
         """Seals to `device` a group state update packet with `changes`, whose group state certificate
-        has `certificate_changes` and is signed with its device key."""
+        has `certificate_changes` and is signed with its device key. With `absent`, no own line and
+        the proof that the key reference `absent` is absent in its place; with `own_line_of`, the
+        line and the name of that device, with a right proof, in place of the receiver's."""
         value = self.group_state_update_value(device, held_number)
+        if absent is not None:
+            value |= {"own_line": [], "own_absence": self.absence_proof(absent)}
+        if own_line_of is not None:
+            value["own_line"] = [self.own_named_line(self.line_held_by(own_line_of))]
         value["group_state_certificate"] = self.make_certificate(certificate_changes)
         content = self.wire.write("GroupStateUpdatePacketContent", merge(value, changes))
         return self.seal_content(self.pipe_with(device), content)
@@ -1650,13 +1689,17 @@ class Device:
         absent: bytes | None = None,
         *,
         carry_updates: bool = False,
+        own_line_of: bytes | None = None,
     ) -> bytes:
         """A HostLine for `device` with `changes` (Section 7.4): the group state it hosts, its line
         and the device's own line, or the proof that its key is absent. With `absent`, no own line and
         the proof that the key reference `absent` is absent in its place, whatever `device` is. With
-        `carry_updates`, it carries every owner key update it holds, in order."""
+        `carry_updates`, it carries every owner key update it holds, in order. With `own_line_of`, the
+        line of that device, with a right proof, stands in place of the receiver's."""
         value = self.group_state_update_value(device, 0)
         own = value["own_line"][0]["line"] if value["own_line"] else None
+        if own_line_of is not None:
+            own = self.proven_line(self.line_held_by(own_line_of))
         message = {
             "header": {},
             "owner_key_updates": self.owner_key_updates if carry_updates else [],

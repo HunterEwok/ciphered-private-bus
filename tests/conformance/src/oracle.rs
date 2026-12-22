@@ -20,7 +20,7 @@ use cpb_simulator::interface::{Destination, EventDetail};
 use cpb_simulator::world::{Happening, Observer};
 use cpb_simulator::{Participant, World};
 use cpb_sys::{
-    cpb_core_state, cpb_event_kind, cpb_key_reference, cpb_message_kind, cpb_role, cpb_tool_event_kind,
+    cpb_core_state, cpb_event_kind, cpb_key_reference, cpb_message_kind, cpb_peer_state, cpb_role, cpb_tool_event_kind,
     cpb_transfer_direction,
 };
 
@@ -109,8 +109,7 @@ struct View {
     /// Incoming transfers, by sender, the sender's session as counted in `sessions_taken`, and
     /// transfer number.
     incoming: BTreeMap<(Vec<u8>, u32, u32), Incoming>,
-    /// Devices whose key it reported copied. Only a wipe clears it, so a later announcement or
-    /// packet of such a device breaks the model's `evidence_kept` as well as `nothing_from_copied`.
+    /// Devices whose key it reported copied. Only a wipe clears it.
     copied: BTreeSet<Vec<u8>>,
     suspended: BTreeSet<Vec<u8>>,
     /// Devices whose key the group state certificate it holds revokes.
@@ -383,10 +382,18 @@ impl Oracle {
                 Err(_) => continue,
             };
             let mut host = None;
+            let mut shown_uncopied = Vec::new();
+            let mut shown_copied = Vec::new();
             for position in 0..state.peer_count {
                 if let Ok((call, peer)) = holder.peer(position) {
                     if call.is_ok() && peer.is_host {
                         host = Some(reference(&peer.device));
+                    }
+                    if call.is_ok() && !peer.key_copied {
+                        shown_uncopied.push(reference(&peer.device));
+                    }
+                    if call.is_ok() && peer.key_copied {
+                        shown_copied.push(SessionFields::of(&peer));
                     }
                 }
             }
@@ -406,6 +413,8 @@ impl Oracle {
             let view = self.view(device);
             if honest {
                 snapshot(view, device, &state, &mut broken);
+                evidence_kept(view, device, &shown_uncopied, &mut broken);
+                copied_has_no_session(device, &shown_copied, &mut broken);
             }
             view.last = Some(state);
             view.snapshot_state_epoch = view.state_epoch;
@@ -418,6 +427,52 @@ impl Oracle {
 fn reference(key: &cpb_key_reference) -> Vec<u8> {
     let length = usize::from(key.length).min(key.bytes.len());
     key.bytes.get(..length).unwrap_or_default().to_vec()
+}
+
+/// The devices the snapshot shows without `key_copied`: none whose key the device reported copied,
+/// before a restart too, since the evidence is a record.
+fn evidence_kept(view: &View, device: usize, shown_uncopied: &[Vec<u8>], broken: &mut Vec<Broken>) {
+    if shown_uncopied.iter().any(|peer| view.copied.contains(peer)) {
+        broken.push(Broken {
+            property: "evidence_kept",
+            expected: "a device that took the evidence that a key is copied holds it from then on",
+            observed: format!("device {device} shows without key_copied a device whose key it reported copied"),
+        });
+    }
+}
+
+/// The fields of a `cpb_peer_state` that come from a session of that device: its name too, which the
+/// core learns within one (format 9.13).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct SessionFields {
+    boot_count: u32,
+    last_received: u64,
+    address_count: u32,
+    display_name_length: usize,
+}
+
+impl SessionFields {
+    fn of(peer: &cpb_peer_state) -> Self {
+        Self {
+            boot_count: peer.boot_count,
+            last_received: peer.last_received,
+            address_count: peer.address_count,
+            display_name_length: peer.display_name.length,
+        }
+    }
+}
+
+/// The devices the snapshot shows with `key_copied`: the core ended the session of each when it took
+/// the evidence (format 7.3), so the fields of a session are empty.
+fn copied_has_no_session(device: usize, shown_copied: &[SessionFields], broken: &mut Vec<Broken>) {
+    if let Some(fields) = shown_copied.iter().find(|fields| **fields != SessionFields::default()) {
+        broken.push(Broken {
+            property: "copied_has_no_session",
+            expected: "a device shows no boot count, time, address or display name for a device whose key it holds as \
+                       copied",
+            observed: format!("device {device} shows a device with key_copied and {fields:?}"),
+        });
+    }
 }
 
 /// A step a device that stopped, or a host that took the group closure, does not take.
@@ -762,7 +817,7 @@ mod tests {
     use cpb_simulator::{Envelope, Participant, World};
     use cpb_sys::{cpb_core_state, cpb_event_kind, cpb_message_kind, cpb_role, cpb_status, cpb_transfer_direction};
 
-    use super::{Broken, Oracle, Sending, WIPE, snapshot};
+    use super::{Broken, Oracle, Sending, SessionFields, WIPE, copied_has_no_session, evidence_kept, snapshot};
 
     /// The device under the oracle.
     const DEVICE: usize = 0;
@@ -961,6 +1016,34 @@ mod tests {
             let mut found = Vec::new();
             oracle.sent(&world, DEVICE, MESSAGE, &mut found);
             assert_eq!(named(&found), broken);
+        }
+    }
+
+    #[test]
+    fn evidence_the_snapshot_no_longer_shows_is_lost() {
+        let mut oracle = oracle();
+        oracle.view(DEVICE).copied.insert(OTHER_MEMBER.to_vec());
+        for (shown, properties) in [(CAPTURED_HOST, &[][..]), (OTHER_MEMBER, &["evidence_kept"][..])] {
+            let mut broken = Vec::new();
+            evidence_kept(oracle.view(DEVICE), DEVICE, &[shown.to_vec()], &mut broken);
+            assert_eq!(broken.iter().map(|one| one.property).collect::<Vec<_>>(), properties);
+        }
+    }
+
+    #[test]
+    fn a_session_shown_for_a_device_whose_key_is_copied_is_seen() {
+        const NAME_LENGTH: usize = 4;
+        let empty = SessionFields::default();
+        for (shown, properties) in [
+            (empty, &[][..]),
+            (SessionFields { boot_count: 1, ..empty }, &["copied_has_no_session"][..]),
+            (SessionFields { last_received: 1, ..empty }, &["copied_has_no_session"][..]),
+            (SessionFields { address_count: 1, ..empty }, &["copied_has_no_session"][..]),
+            (SessionFields { display_name_length: NAME_LENGTH, ..empty }, &["copied_has_no_session"][..]),
+        ] {
+            let mut broken = Vec::new();
+            copied_has_no_session(DEVICE, &[empty, shown], &mut broken);
+            assert_eq!(broken.iter().map(|one| one.property).collect::<Vec<_>>(), properties);
         }
     }
 

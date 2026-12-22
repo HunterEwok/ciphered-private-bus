@@ -120,7 +120,11 @@ def rust_enum(enum: dict[str, Any]) -> list[str]:
     ]
     for value in enum["values"]:
         lines.append(f"    pub const {value['name']}: Self = Self({value['value']});")
+    lines += ["", "    /// Every value of the header, in its order."]
+    lines.append(f"    pub const ALL: [Self; {len(enum['values'])}] = [")
+    lines += [f"        Self::{value['name']}," for value in enum["values"]]
     lines += [
+        "    ];",
         "",
         "    /// The name of the value in the header, or None for a value the header does not have.",
         "    #[must_use]",

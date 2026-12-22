@@ -10,23 +10,6 @@
 //! A device that the catalog's group may reach is the catalog's own device, cut off from the
 //! network during the run, so that the messages it is given are of its own group. The hosts, whom
 //! the catalog needs, are given the messages of another group of the same suite.
-//!
-//! Requirement: T-001
-//! Requirement: T-006
-//! Requirement: T-007
-//! Requirement: T-015
-//! Requirement: T-021
-//! Requirement: T-028
-//! Requirement: T-029
-//! Requirement: T-031
-//! Requirement: T-032
-//! Requirement: T-039
-//! Requirement: T-041
-//! Requirement: T-044
-//! Requirement: T-050
-//! Requirement: T-052
-//! Requirement: T-072
-//! Requirement: T-073
 
 #![deny(
     clippy::unwrap_used,
@@ -307,6 +290,22 @@ fn run_state(suite: cpb_cipher_suite, state: DeviceState, failed: &mut Vec<Strin
 /// Every discarding row of C.3, in every state it names, for every cipher suite the library
 /// supports.
 /// Requirement: R-041
+/// Requirement: T-001
+/// Requirement: T-006
+/// Requirement: T-007
+/// Requirement: T-015
+/// Requirement: T-021
+/// Requirement: T-028
+/// Requirement: T-029
+/// Requirement: T-031
+/// Requirement: T-032
+/// Requirement: T-039
+/// Requirement: T-041
+/// Requirement: T-044
+/// Requirement: T-050
+/// Requirement: T-052
+/// Requirement: T-072
+/// Requirement: T-073
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn devices_discard_what_their_state_does_not_take() -> Result<(), Failure> {

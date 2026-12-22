@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import unittest
+from dataclasses import replace
 
 import check_model_table as checker
 
@@ -132,6 +133,11 @@ class CheckTest(unittest.TestCase):
         rows["property"][1] = {"name": "no_rollback", "oracle": True}
         errors = checker.check_table(rows, context()).errors
         self.assertTrue(any("does not name no_rollback" in error for error in errors))
+
+    def test_a_property_the_oracle_names_only_in_a_comment_fails(self) -> None:
+        source = '/// Breaks `no_rollback` as well.\n    // property: "no_rollback"\n'
+        self.assertFalse(replace(context(), oracle_text=source).oracle_names("no_rollback"))
+        self.assertTrue(replace(context(), oracle_text='    property: "no_rollback",').oracle_names("no_rollback"))
 
     def test_a_missing_test_fails(self) -> None:
         rows = table()

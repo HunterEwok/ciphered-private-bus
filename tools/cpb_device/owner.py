@@ -188,14 +188,17 @@ class Owner:
         members: list[tuple[bytes, bytes]],
         *,
         host: int = 0,
+        unlinked: tuple[int, int] | None = None,
         state_changes: dict[str, Any] | None = None,
         full_changes: dict[str, Any] | None = None,
     ) -> bytes:
-        """The line `host` is the host's; every other line may send to every line but its own."""
+        """The line `host` is the host's; every other line may send to every line but its own, except
+        that neither of the two lines `unlinked` may send to the other."""
         names = [self.salted(name) for _, name in members]
         lines = []
         for index, (key, _) in enumerate(members):
-            others = [other for other in range(len(members)) if other != index]
+            apart = unlinked if unlinked is not None and index in unlinked else (index,)
+            others = [other for other in range(len(members)) if other not in apart]
             permissions = rules.line_set_of([] if index == host else others, len(members))
             lines.append(
                 {
@@ -238,15 +241,17 @@ class Owner:
         *,
         authorized: bool = False,
         authorizations: int = 0,
+        authorization_fields: dict[str, Any] | None = None,
         authorization_changes: dict[str, Any] | None = None,
         to_another_key: bool = False,
         content: bytes | None = None,
     ) -> bytes:
         """An owner request to the session of `announcement` with `messages` and, after them, as many
         authorizations as asked (one if `authorized`) (Section 11.3), each with
-        `authorization_changes` made after its signature. With `to_another_key` it is sealed to a new
-        key pair of its own, so the secret it encapsulates is not one the session can take. With
-        `content`, those bytes are sealed as the OwnerRequestContent in place of the messages."""
+        `authorization_fields` made before its signature and `authorization_changes` after it. With
+        `to_another_key` it is sealed to a new key pair of its own, so the secret it encapsulates is
+        not one the session can take. With `content`, those bytes are sealed as the
+        OwnerRequestContent in place of the messages."""
         value = self.wire.read("SessionAnnouncement", announcement)
         if not self.wire.verifies("SessionAnnouncement", announcement, host_key, self.group):
             raise ValueError("the session announcement is not signed by the host")
@@ -274,6 +279,7 @@ class Owner:
                 "request_ref": self.wire.ref(REQUEST_REFERENCE, enc),
                 "owner_signature": b"",
             }
+            authorization = merge(authorization, authorization_fields or {})
             signed = self.wire.signed(
                 "OwnerRequestAuthorization", authorization, self.private_key, self.group, by_owner=True
             )

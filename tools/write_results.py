@@ -11,11 +11,12 @@ library did, not how the test looks.
 
     python3 tools/write_results.py --commit COMMIT --output FILE.md
         [--build-info build-info.txt] [--build-failure TEXT] [--missing-functions FILE]
-        [--results-log results.jsonl] [--test-output test-output.txt]
+        [--build-features NUMBER] [--results-log results.jsonl] [--test-output test-output.txt]
 
   --build-info         the file tools/build_core_library.sh wrote beside the library
   --build-failure      what tools/build_core_library.sh said when the build failed
   --missing-functions  the functions of include/cpb.h the library does not export, one a line
+  --build-features     what cpb_build_features of the library returns: the parts it was built with
   --results-log        the lines the tests appended to the file named by CPB_RESULTS_LOG
   --test-output        what `cargo test` printed, for the tests that ended without a result line
 """
@@ -33,6 +34,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 REQUIREMENTS = ROOT / "tests" / "requirements.toml"
+INTERFACE = ROOT / "docs" / "spec" / "api.toml"
 COMMIT_NAME_DIGITS = 40
 
 OUTCOME_PASSED = "passed"
@@ -40,16 +42,38 @@ OUTCOME_FAILED = "failed"
 OUTCOME_DEVIATION = "deviation"
 OUTCOME_OPEN = "open"
 OUTCOME_SKIPPED = "skipped"
-# A step of a test that stopped because the library has not built the function it called (api.md
-# 2.7): such tests are counted apart from the ones that failed for another reason.
+# A step of a test that stopped because the build leaves out the part of the function it called
+# (api.md 2.7): such tests are counted apart from the ones that failed for another reason.
 NOT_BUILT_CALL = re.compile(r"(?P<function>cpb_\w+) returned CPB_STATUS_NOT_BUILT")
+# The parts a build may leave out, by the value of cpb_build_feature in the interface.
+BUILD_FEATURES = "cpb_build_feature"
+FEATURE_HOST = "CPB_BUILD_FEATURE_HOST"
+FEATURE_TOOL = "CPB_BUILD_FEATURE_TOOL"
+FEATURE_KEY_IN_LIBRARY = "CPB_BUILD_FEATURE_KEY_IN_LIBRARY"
+# The functions of each part: those of the tool are the group of that name in the interface.
+TOOL_GROUP = "tool"
+FUNCTIONS_OF_A_PART = {
+    "cpb_core_bind_group": FEATURE_HOST,
+    "cpb_core_suspend_member": FEATURE_HOST,
+    "cpb_core_cancel_suspension": FEATURE_HOST,
+    "cpb_core_certify_group_state": FEATURE_HOST,
+    "cpb_core_issue_bootstrapping_code": FEATURE_HOST,
+    "cpb_core_accept_bootstrapping_code": FEATURE_HOST,
+    "cpb_core_revoke_bootstrapping_code": FEATURE_HOST,
+    "cpb_core_enter_short_code": FEATURE_HOST,
+    "cpb_core_generate_device_key": FEATURE_KEY_IN_LIBRARY,
+}
 # The parties whose requirements the library must keep (tests/requirements.toml, `party`).
 LIBRARY_PARTIES = frozenset({"core", "implementation"})
 # How much of what a test printed goes into the file, at most, in characters.
 REPORT_LIMIT = 4000
 
 TEST_LINE = re.compile(r"^test (?P<name>\S+) \.\.\. (?P<status>ok|FAILED|ignored)")
-RUNNING_LINE = re.compile(r"^\s+Running (?P<target>\S+)")
+# The line before the tests of each test program: a file of tests, the unit tests of a crate with
+# the program that holds them, or the examples in the documentation of a crate.
+RUNNING_LINE = re.compile(
+    r"^\s+(?:Running (?P<target>\S+) \(|Running (?P<unit>unittests \S+ \(\S+\))|(?P<examples>Doc-tests \S+))",
+)
 # The line with which a test program that ran to its end reports its tests.
 PROGRAM_RESULT_LINE = re.compile(r"^test result: ")
 FILTERED_OUT = re.compile(r"(?P<count>\d+) filtered out")
@@ -71,9 +95,8 @@ class TestRun:
 
     statuses: dict[str, str] = field(default_factory=dict)
     reports: dict[str, str] = field(default_factory=dict)
-    # Test programs that started, and those that reported their tests at their end.
-    programs: list[str] = field(default_factory=list)
-    ended: set[str] = field(default_factory=set)
+    # Test programs that started and have not reported their tests at their end.
+    unended: list[str] = field(default_factory=list)
     # Tests the name filter of the run left out, summed over the test programs.
     filtered_out: int = 0
 
@@ -87,11 +110,13 @@ def parse_test_output(text: str) -> TestRun:
     for line in text.splitlines():
         running = RUNNING_LINE.match(line)
         if running:
-            program = running.group("target")
-            run.programs.append(program)
+            program = running.group("target") or running.group("unit") or running.group("examples")
+            run.unended.append(program)
             continue
         if PROGRAM_RESULT_LINE.match(line):
-            run.ended.add(program)
+            # Programs run one after another: the line is of the one that started last.
+            if run.unended and run.unended[-1] == program:
+                run.unended.pop()
             left_out = FILTERED_OUT.search(line)
             if left_out:
                 run.filtered_out += int(left_out.group("count"))
@@ -142,9 +167,24 @@ def table(header: list[str], rows: list[list[object]]) -> list[str]:
     return [*lines, ""]
 
 
-def short_test_name(test: str) -> str:
-    """The name of a test within its program: what follows the last `::`."""
-    return test.rsplit("::", 1)[-1]
+def file_and_test(test: str) -> tuple[str, str]:
+    """The file of a test, without its folder, and its name: Cargo names the file from the crate,
+    a result line from the repository."""
+    place, _, name = test.partition("::")
+    return Path(place).name, name.rsplit("::", 1)[-1]
+
+
+def functions_left_out(features: int | None) -> frozenset[str]:
+    """The functions of the parts the build leaves out, which alone may return
+    CPB_STATUS_NOT_BUILT (api.md 2.7); none when it is not known what the build has."""
+    if features is None:
+        return frozenset()
+    with INTERFACE.open("rb") as handle:
+        interface = tomllib.load(handle)
+    values = next(enum["values"] for enum in interface["enum"] if enum["name"] == BUILD_FEATURES)
+    absent = {value["name"] for value in values if not features & value["value"]}
+    tool = {function["name"]: FEATURE_TOOL for function in interface["function"] if function["group"] == TOOL_GROUP}
+    return frozenset(name for name, part in {**FUNCTIONS_OF_A_PART, **tool}.items() if part in absent)
 
 
 def check_rows(results: list[dict[str, object]], outcome: str) -> list[list[object]]:
@@ -168,17 +208,18 @@ def passed_counts(results: list[dict[str, object]]) -> list[list[object]]:
     return [[test, count] for test, count in sorted(counts.items())]
 
 
-def outside_rows() -> list[list[object]]:
-    """Requirements on the library that no test can check through the interface, and why."""
+def rows_that_say(field: str) -> list[list[object]]:
+    """Requirements on the library whose row says something in `field`, and what: `outside` of those
+    no test can check through the interface, `not_reached` of the part their tests do not reach."""
     rows = []
     with REQUIREMENTS.open("rb") as handle:
         requirements = tomllib.load(handle)
     for kind_rows in requirements.values():
         for row in kind_rows:
             party = row.get("party", "core")
-            if row.get("outside") and party in LIBRARY_PARTIES:
+            if row.get(field) and party in LIBRARY_PARTIES:
                 place = f"{row.get('document', 'format')} {row.get('section', row.get('state', ''))}"
-                rows.append([row["id"], place, row["outside"]])
+                rows.append([row["id"], place, row[field]])
     return rows
 
 
@@ -188,34 +229,48 @@ class TestGroups:
 
     passed: list[str] = field(default_factory=list)
     failed: list[str] = field(default_factory=list)
-    not_built: dict[str, str] = field(default_factory=dict)
+    not_built: dict[tuple[str, str], str] = field(default_factory=dict)
     skipped: list[str] = field(default_factory=list)
     not_run: list[str] = field(default_factory=list)
 
 
-def group_tests(statuses: dict[str, str], results: list[dict[str, object]]) -> TestGroups:
-    """Each test in one group: a failed test whose first failed check is a call that gave
-    CPB_STATUS_NOT_BUILT stopped there, with that function; a test that passed with only skipped
-    checks was skipped."""
-    first_failure: dict[str, str] = {}
-    outcomes: dict[str, set[str]] = {}
+def stopped_on(failures: list[str], left_out: frozenset[str]) -> str | None:
+    """The function of a part left out on which a test with these failed checks stopped: its one
+    failed check says that this function returned CPB_STATUS_NOT_BUILT. A test that failed anything
+    else failed."""
+    if len(failures) != 1:
+        return None
+    call = NOT_BUILT_CALL.search(failures[0])
+    return call.group("function") if call and call.group("function") in left_out else None
+
+
+def group_tests(
+    statuses: dict[str, str],
+    results: list[dict[str, object]],
+    left_out: frozenset[str] = frozenset(),
+) -> TestGroups:
+    """Each test in one group: a failed test whose only failed check is a call that gave
+    CPB_STATUS_NOT_BUILT, for a function of a part the build leaves out, stopped there; a test that
+    passed with only skipped checks was skipped; a test with a failed check failed, whatever the
+    test program says of it."""
+    failures: dict[tuple[str, str], list[str]] = {}
+    outcomes: dict[tuple[str, str], set[str]] = {}
     for result in results:
-        name = short_test_name(str(result["test"]))
-        outcomes.setdefault(name, set()).add(str(result["outcome"]))
+        key = file_and_test(str(result["test"]))
+        outcomes.setdefault(key, set()).add(str(result["outcome"]))
         if result["outcome"] == OUTCOME_FAILED:
-            first_failure.setdefault(name, str(result["observed"]))
+            failures.setdefault(key, []).append(str(result["observed"]))
     groups = TestGroups()
     for test, status in sorted(statuses.items()):
-        name = short_test_name(test)
+        key = file_and_test(test)
+        failed = failures.get(key, [])
         if status == "ignored":
             groups.not_run.append(test)
-        elif status == "FAILED":
-            call = NOT_BUILT_CALL.search(first_failure.get(name, ""))
-            if call:
-                groups.not_built[name] = call.group("function")
-            else:
-                groups.failed.append(test)
-        elif outcomes.get(name) == {OUTCOME_SKIPPED}:
+        elif status == "FAILED" and (function := stopped_on(failed, left_out)):
+            groups.not_built[key] = function
+        elif status == "FAILED" or failed:
+            groups.failed.append(test)
+        elif outcomes.get(key) == {OUTCOME_SKIPPED}:
             groups.skipped.append(test)
         else:
             groups.passed.append(test)
@@ -240,12 +295,12 @@ def summary(groups: TestGroups, results: list[dict[str, object]]) -> list[str]:
 
 def not_built_rows(groups: TestGroups, results: list[dict[str, object]]) -> list[list[object]]:
     """Each test that stopped on CPB_STATUS_NOT_BUILT, with the function and the section."""
-    sections = {}
+    rows: list[list[object]] = []
     for result in results:
-        name = short_test_name(str(result["test"]))
-        if result["outcome"] == OUTCOME_FAILED and name in groups.not_built:
-            sections.setdefault(name, (str(result["test"]), str(result["section"])))
-    return [[*sections.get(name, (name, "-")), function] for name, function in sorted(groups.not_built.items())]
+        function = groups.not_built.get(file_and_test(str(result["test"])))
+        if result["outcome"] == OUTCOME_FAILED and function:
+            rows.append([result["test"], result["section"], function])
+    return sorted(rows, key=lambda row: str(row[0]))
 
 
 def skipped_rows(results: list[dict[str, object]]) -> list[list[object]]:
@@ -259,10 +314,10 @@ def skipped_rows(results: list[dict[str, object]]) -> list[list[object]]:
 def unreported_failures(run: TestRun, results: list[dict[str, object]]) -> list[list[object]]:
     """Failed tests that wrote no failed check: they stopped before one, for example on a call
     that broke a rule of the interface."""
-    reported = {short_test_name(str(result["test"])) for result in results if result["outcome"] == OUTCOME_FAILED}
+    reported = {file_and_test(str(result["test"])) for result in results if result["outcome"] == OUTCOME_FAILED}
     rows = []
     for test, status in sorted(run.statuses.items()):
-        if status == "FAILED" and short_test_name(test) not in reported:
+        if status == "FAILED" and file_and_test(test) not in reported:
             report = without_source(run.reports.get(test, ""))
             rows.append([test, report[:REPORT_LIMIT] or "-"])
     return rows
@@ -287,16 +342,15 @@ def write(arguments: argparse.Namespace) -> str:
     results = read_results(arguments.results_log)
     run = parse_test_output(arguments.test_output.read_text(encoding="utf-8")) if arguments.test_output else TestRun()
     check_header = ["Test", "Requirements", "Section", "Expected", "Observed", "Seed"]
-    groups = group_tests(run.statuses, results)
+    groups = group_tests(run.statuses, results, functions_left_out(arguments.build_features))
     failures = [
-        row for row in check_rows(results, OUTCOME_FAILED) if short_test_name(str(row[0])) not in groups.not_built
+        row for row in check_rows(results, OUTCOME_FAILED) if file_and_test(str(row[0])) not in groups.not_built
     ]
-    unended = [program for program in run.programs if program not in run.ended]
     lines += ["## Summary", "", *summary(groups, results)[:-1], *run_filter(arguments.test_filter, run)]
-    lines += run_status(arguments.exit_status, unended)
+    lines += run_status(arguments.exit_status, run.unended)
     lines += ["## Failures", "", *table(check_header, failures)]
     lines += ["## Test Programs That Ended without Reporting Their Tests", ""]
-    lines += table(["Test program"], [[program] for program in unended])
+    lines += table(["Test program"], [[program] for program in run.unended])
     lines += ["## Tests That Stopped without a Result", ""]
     lines += table(["Test", "What it reported"], unreported_failures(run, results))
     lines += ["## Stopped on CPB_STATUS_NOT_BUILT", ""]
@@ -309,7 +363,9 @@ def write(arguments: argparse.Namespace) -> str:
     lines += ["## Passed Checks", ""]
     lines += table(["Test", "Checks passed"], passed_counts(results))
     lines += ["## Not Checked through the Interface", ""]
-    lines += table(["Requirement", "Place", "Why"], outside_rows())
+    lines += table(["Requirement", "Place", "Why"], rows_that_say("outside"))
+    lines += ["## Checked Only in Part", ""]
+    lines += table(["Requirement", "Place", "What the tests do not reach"], rows_that_say("not_reached"))
     return "\n".join(lines).rstrip() + "\n"
 
 
@@ -341,6 +397,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--build-info", type=Path)
     parser.add_argument("--build-failure")
+    parser.add_argument("--build-features", type=int)
     parser.add_argument("--missing-functions", type=Path)
     parser.add_argument("--results-log", type=Path)
     parser.add_argument("--test-output", type=Path)

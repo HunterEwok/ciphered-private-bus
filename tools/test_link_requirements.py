@@ -11,11 +11,10 @@ from pathlib import Path
 import link_requirements
 
 TEST_FILE = """//! Tests of something.
-//!
-//! Requirement: F-001
 
 /// One test.
 ///
+/// Requirement: F-001
 /// Requirement: T-002
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
@@ -57,13 +56,26 @@ class LinkTest(unittest.TestCase):
         self.original_root = link_requirements.ROOT
         link_requirements.ROOT = root
         self.addCleanup(setattr, link_requirements, "ROOT", self.original_root)
+        self.original_folder = link_requirements.TEST_FOLDER
+        link_requirements.TEST_FOLDER = self.path.parent
+        self.addCleanup(setattr, link_requirements, "TEST_FOLDER", self.original_folder)
 
-    def test_file_citations_name_every_test_and_function_citations_one(self) -> None:
+    def test_a_citation_names_the_test_it_stands_above(self) -> None:
         cited = link_requirements.citations_of_file(self.path)
         prefix = "tests/conformance/tests/sample.rs::"
-        self.assertEqual(cited["F-001"], {prefix + "first_test", prefix + "second_test"})
+        self.assertEqual(cited["F-001"], {prefix + "first_test"})
         self.assertEqual(cited["T-002"], {prefix + "first_test"})
         self.assertNotIn("T-003", cited)
+
+    def test_a_citation_of_a_whole_file_is_an_error(self) -> None:
+        self.assertEqual(link_requirements.file_citations(), [])
+        self.path.write_text("//! Requirement: F-001\n" + TEST_FILE, encoding="utf-8")
+        self.assertEqual(link_requirements.file_citations(), ["tests/conformance/tests/sample.rs:1: F-001"])
+        self.assertNotIn(
+            "tests/conformance/tests/sample.rs::second_test",
+            link_requirements.citations_of_file(self.path)["F-001"],
+        )
+        self.assertEqual(link_requirements.main(["--check"]), 1)
 
     def test_linking_adds_and_keeps(self) -> None:
         cited = link_requirements.citations_of_file(self.path)

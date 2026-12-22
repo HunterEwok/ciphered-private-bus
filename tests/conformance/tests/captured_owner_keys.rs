@@ -100,6 +100,8 @@ const fn suite_named_by_the_next_key(suite: cpb_cipher_suite) -> cpb_cipher_suit
 /// signs it over all of it; it takes a chain of updates only link by link; it takes the group closure
 /// only of its epoch, named by its hash and signed with the key it reveals (format 6.5, 6.6). A
 /// captured group member that stays in the epoch the host left gets nothing from it.
+///
+/// Requirement: R-016
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn host_takes_only_updates_and_closures_the_next_owner_key_signs() -> Result<(), Failure> {
@@ -171,6 +173,9 @@ fn host_takes_only_updates_and_closures_the_next_owner_key_signs() -> Result<(),
 /// the Group of the epoch before names that very key by its hash, and the key signs the update. The
 /// host discards it and stays in its epoch (format 6.5:
 /// `new_owner_key.cipher_suite` MUST equal `cipher_suite`).
+///
+/// Requirement: F-012
+/// Requirement: R-016
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn host_discards_an_update_whose_next_owner_key_names_another_suite() -> Result<(), Failure> {

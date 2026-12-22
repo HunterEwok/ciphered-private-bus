@@ -68,6 +68,10 @@ def raw(request: dict[str, Any], name: str) -> bytes:
     return bytes.fromhex(request[name])
 
 
+def optional_raw(request: dict[str, Any], name: str) -> bytes | None:
+    return raw(request, name) if name in request else None
+
+
 class Server:
     """The devices of the run, by the names the test gives them."""
 
@@ -119,7 +123,12 @@ class Server:
                     from_changes(request.get("changes", {})),
                     from_changes(request.get("certificate_changes", {})),
                     request.get("held_number", 0),
+                    absent=optional_raw(request, "absent"),
+                    own_line_of=optional_raw(request, "own_line_of"),
                 ).hex()
+            },
+            "evidence_packet_to": lambda device, request: {
+                "packet": device.evidence_packet_to(raw(request, "peer"), raw(request, "evidence")).hex()
             },
             "earlier_update_to": lambda device, request: {
                 "packet": device.earlier_update_to(raw(request, "peer"), request["number"]).hex()
@@ -128,8 +137,9 @@ class Server:
                 "bytes": device.host_line_message(
                     raw(request, "peer"),
                     from_changes(request.get("changes", {})),
-                    raw(request, "absent") if "absent" in request else None,
+                    optional_raw(request, "absent"),
                     carry_updates=bool(request.get("carry_updates", False)),
+                    own_line_of=optional_raw(request, "own_line_of"),
                 ).hex()
             },
             "announcement": lambda device, request: {
@@ -243,9 +253,10 @@ class Server:
             raw(request, "host_key"),
             [bytes.fromhex(message) for message in request.get("messages", [])],
             authorizations=request.get("authorizations", 0),
+            authorization_fields=from_changes(request.get("authorization_fields", {})),
             authorization_changes=from_changes(request.get("authorization_changes", {})),
             to_another_key=request.get("to_another_key", False),
-            content=raw(request, "content") if "content" in request else None,
+            content=optional_raw(request, "content"),
         )
 
     def sign_with(self, public_key: bytes, content: bytes) -> bytes | None:
@@ -329,7 +340,7 @@ class Server:
             from_changes(request.get("changes", {})),
             request.get("exchange", PAIR),
             request.get("sequence_number"),
-            raw(request, "raw") if "raw" in request else None,
+            optional_raw(request, "raw"),
             sample=bool(request.get("sample", False)),
             variant=request.get("variant", ""),
         )

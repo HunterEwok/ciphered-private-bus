@@ -3,7 +3,7 @@
 
 //! What the library says about itself (api.md 2.3, 2.7): the version of the interface it was built
 //! with, and the parts of the interface its build has; a function of a part left out returns
-//! `CPB_STATUS_NOT_BUILT`.
+//! `CPB_STATUS_NOT_BUILT`. One seed repeats what it does (api.md 11.3).
 
 #![deny(
     clippy::unwrap_used,
@@ -13,7 +13,7 @@
 )]
 
 use cpb_conformance::core_commands::short_code_of;
-use cpb_conformance::group::{CODE_VALID_SECONDS, hosted_group, new_device};
+use cpb_conformance::group::{CODE_VALID_SECONDS, begin_member_sessions, group_with_members, hosted_group, new_device};
 use cpb_conformance::observe::{require_suites, suite_lengths, supported_suites};
 use cpb_conformance::{Claim, Failure, Strength, build_features, check, library_version, status_class, status_text};
 use cpb_simulator::device::Call;
@@ -327,4 +327,49 @@ fn a_refused_call_is_described_as_the_mode_says() -> Result<(), Failure> {
     };
     let observed = format!("text {text:?}; {}; tool mode {:?}", seen.join("; "), tool_mode.status);
     check(&world, claim, &observed, held)
+}
+
+/// One seed repeats the run of a group (api.md 4.2, 11.3): with the same random bytes, records,
+/// messages and times, the devices and the tool make the same calls, send the same bytes and store
+/// the same records.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn one_seed_repeats_the_run_of_a_group() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/library.rs::one_seed_repeats_the_run_of_a_group";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    for suite in suites {
+        let run = || -> Result<World, Failure> {
+            let mut world = World::new(SEED);
+            let group = group_with_members(&mut world, TEST, suite, 1)?;
+            begin_member_sessions(&mut world, TEST, &group)?;
+            Ok(world)
+        };
+        let (first, second) = (run()?, run()?);
+        let records = |world: &World| -> Vec<_> {
+            world
+                .devices
+                .iter()
+                .flat_map(|device| device.store.records().map(|(name, kept)| (*name, kept.clone())))
+                .collect()
+        };
+        let same_calls = first.describe() == second.describe();
+        let sent = |world: &World| -> Vec<_> { world.seen.iter().map(|envelope| envelope.bytes.clone()).collect() };
+        let same_messages = sent(&first) == sent(&second);
+        let same_records = records(&first) == records(&second);
+        let claim = Claim {
+            test: TEST,
+            requirements: &[],
+            section: "api.md 4.2, 11.3",
+            expected: "two runs of a group from one seed give the same calls and outputs, the same messages byte \
+                       for byte and the same records",
+            strength: Strength::Required,
+        };
+        let observed = format!(
+            "{suite:?}: {} messages; the same calls {same_calls}, messages {same_messages}, records {same_records}",
+            first.seen.len()
+        );
+        check(&second, claim, &observed, same_calls && same_messages && same_records)?;
+    }
+    Ok(())
 }

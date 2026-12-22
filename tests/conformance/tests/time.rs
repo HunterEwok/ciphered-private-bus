@@ -39,7 +39,7 @@ const RUNNING_SECONDS: u32 = 30;
 /// told, in one call each, a time ten session lifetimes later: the member's session ends and it
 /// begins a new one under a higher boot count, and the host closes the code as past its time.
 ///
-/// Requirement: T-082
+/// Requirement: T-084
 /// Requirement: T-088
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
@@ -67,7 +67,7 @@ fn a_jump_in_time_ends_what_it_passes() -> Result<(), Failure> {
             &world,
             required(
                 TEST,
-                &["T-082"],
+                &["T-084"],
                 "format C.3, 7.1; api.md 4.2",
                 "a group member told a time ten session lifetimes later in one call ends its session and begins a new \
                  one: CPB_STATUS_OK, CPB_EVENT_SESSION_STARTED, a higher boot count",
@@ -126,7 +126,7 @@ fn shortened_while_it_runs(world: &mut World, test: &str, member: usize) -> Resu
         world,
         required(
             test,
-            &["T-082"],
+            &["T-084"],
             "api.md 4.2, 4.3; format 7.1, C.3",
             "a group member that shortens the session lifetime while its session runs goes on with that session and \
              gives as its deadline the start of the session plus the shorter lifetime",
@@ -141,7 +141,7 @@ fn shortened_while_it_runs(world: &mut World, test: &str, member: usize) -> Resu
 /// A group member is told the last time its type holds: its session ends and it begins a new one,
 /// with no fault, though the end of the new session lies beyond the type.
 ///
-/// Requirement: T-082
+/// Requirement: T-084
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn the_last_time_the_type_holds_ends_the_session() -> Result<(), Failure> {
@@ -161,7 +161,7 @@ fn the_last_time_the_type_holds_ends_the_session() -> Result<(), Failure> {
             &world,
             required(
                 TEST,
-                &["T-082"],
+                &["T-084"],
                 "format C.3, 7.1; api.md 4.2",
                 "a group member told the time 2^64 - 1 ms ends its session and begins a new one: CPB_STATUS_OK, \
                  CPB_EVENT_SESSION_STARTED, a higher boot count",

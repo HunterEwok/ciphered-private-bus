@@ -41,8 +41,9 @@ request.
 
 Each row has a permanent identifier, the place of the requirement and the tests that check it, or
 says why no test can check it through the interface (`outside`), or what its test still needs
-(`awaits`), which the check lists on each run. A test names the rows it checks with a comment
-`Requirement: <identifier>`. `.github/scripts/check_requirements.py` checks that every requirement
+(`awaits`), which the check lists on each run. A row with tests may say what of the requirement they
+do not reach (`not_reached`). A test names the rows it checks with a comment
+`Requirement: <identifier>` above its function. `.github/scripts/check_requirements.py` checks that every requirement
 of the texts has its row, that every row names a place that is in the text, and that every row
 names a test that exists; `check_requirements.py --missing` prints a row for each requirement that
 has none.

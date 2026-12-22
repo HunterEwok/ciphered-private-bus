@@ -15,11 +15,12 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
-use cpb_conformance::captured::{Captured, bytes_of, join};
+use cpb_conformance::captured::{Captured, bytes_of, device_with_held_key, join};
 use cpb_conformance::catalog::update_owner_key;
 use cpb_conformance::group::{
     Group, Member, admit_held_devices, approve_held_devices_in_flight, begin_member_sessions, bootstrap_with_host_code,
-    event_kinds, group_with_members, hosted_group, new_device_with, reported, settle_network, state_of, step, step_ok,
+    event_kinds, group_with_members, hosted_group, new_device, new_device_with, reported, settle_network, state_of,
+    step, step_ok,
 };
 use cpb_conformance::json::Value;
 use cpb_conformance::observe::{
@@ -52,6 +53,11 @@ const HOST_MEMORY_UNKNOWN: u32 = 0;
 const ONE_LINE: u16 = 1;
 /// The owner key updates a device named as host missed.
 const TWO_UPDATES: usize = 2;
+/// The sessions a late group member begins while the host awaits its certificate.
+const ONE_SESSION: usize = 1;
+const TWO_SESSIONS: usize = 2;
+/// The greatest session lifetime of a next group state, in seconds.
+const NEXT_SESSION_LIFETIME: u32 = 1800;
 /// The new display name of the renamed group member.
 const NEW_NAME: &[u8] = b"renamed member";
 /// How often a host sends its addressed announcement to a group member it brings forward: in answer
@@ -630,6 +636,109 @@ fn a_new_host_without_a_certificate_tells_nobody() -> Result<(), Failure> {
             ),
             state.role == cpb_role::CPB_ROLE_HOST && !state.ready && needs_memory && told == 0,
         )?;
+    }
+    Ok(())
+}
+
+/// Runs `change` while `member` is out of reach and the host's certificate of the group state it makes
+/// waits for its signature; the member then begins `sessions` sessions with its line of the earlier
+/// group state. The host answers each and tells it nothing yet. Once the certificate is signed and
+/// stored, the host sends the member one `HostLine`, and the member follows it; a further session of
+/// the member, with its line of the group state, gets none.
+fn told_once_the_certificate_is_stored(
+    world: &mut World,
+    test: &str,
+    captured: &Captured,
+    (host, member): (&Member, &Member),
+    sessions: usize,
+    change: impl FnOnce(&mut World) -> Result<(), Failure>,
+) -> Result<(), Failure> {
+    let participant = Participant::Device(member.device);
+    captured.sign_all_but(world, cpb_message_kind::CPB_MESSAGE_GROUP_STATE_CERTIFICATE);
+    world.isolated.push(participant);
+    change(world)?;
+    world.isolated.retain(|isolated| *isolated != participant);
+    let mark = world.mark();
+    for _ in 0..sessions {
+        let call = world.start_session(member.device)?;
+        step_ok(world, test, "api.md 3.1", call)?;
+        settle_network(world, test)?;
+    }
+    let answered = sent_to(world, host.device, mark, ADDRESSED_ANNOUNCEMENT, &member.reference).len();
+    let told = sent_to(world, host.device, mark, HOST_LINE, &member.reference).len();
+    check(
+        world,
+        required(
+            test,
+            &[],
+            "format 6.7, 7.2, 7.4",
+            "a host whose certificate of its group state is not yet signed answers the announcement of a group \
+             member with a line of an earlier group state with its addressed announcement, as ever, and sends it no \
+             HostLine yet",
+        ),
+        &format!("sessions {sessions}; addressed announcements {answered}, HostLine messages {told}"),
+        answered >= sessions && told == 0,
+    )?;
+    let mark = world.mark();
+    let signed = captured.sign_held(world)?;
+    settle_network(world, test)?;
+    step(
+        world,
+        test,
+        "api.md 5.4, format 6.7",
+        "the host asked for the signature of its certificate and takes it",
+        &format!("signatures supplied {signed}"),
+        signed > 0,
+    )?;
+    let whom = ("a group member that fell behind while its certificate was missing", member.reference.as_slice());
+    host_lines(world, test, host.device, mark, whom, 1)?;
+    follows(world, test, "a group member told once the certificate is stored", member, host)?;
+    let mark = world.mark();
+    let call = world.start_session(member.device)?;
+    step_ok(world, test, "api.md 3.1", call)?;
+    settle_network(world, test)?;
+    host_lines(world, test, host.device, mark, ("a group member of its group state", &member.reference), 0)
+}
+
+/// A group member begins a session while the host of the new group state has no certificate of it
+/// yet, since its signature, made outside the library, is still awaited: once as the group state
+/// names that host for the first time, when the `HostLine` it sends every group member would come
+/// anyway, and once as the host stays the same, with two sessions one after the other. Either way the
+/// host owes the member one `HostLine`, which it sends after the certificate is stored (format 7.4).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_host_that_awaits_its_certificate_tells_a_late_member_afterwards() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/new_group_states.rs::a_host_that_awaits_its_certificate_tells_a_late_member_afterwards";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    for suite in suites {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let mut group = hosted_group(&mut world, TEST, suite)?;
+        let (named, _) = device_with_held_key(&mut world, TEST, &captured, "named host", suite)?;
+        bootstrap_with_host_code(&mut world, TEST, &group, named, b"named host")?;
+        let late = new_device(&mut world, TEST, "late member", suite)?;
+        bootstrap_with_host_code(&mut world, TEST, &group, late, b"late member")?;
+        admit_held_devices(&mut world, TEST, &mut group)?;
+        begin_member_sessions(&mut world, TEST, &group)?;
+        let member_of = |device| group.members.iter().find(|member| member.device == device).cloned();
+        let (host, member) = (
+            member_of(named).ok_or("the group has no named host")?,
+            member_of(late).ok_or("the group has no late member")?,
+        );
+        let pair = (&host, &member);
+        told_once_the_certificate_is_stored(&mut world, TEST, &captured, pair, ONE_SESSION, |world| {
+            name_host(world, TEST, &group, host.line, NamedIn::Next)
+        })?;
+        told_once_the_certificate_is_stored(&mut world, TEST, &captured, pair, TWO_SESSIONS, |world| {
+            let call = world.draft_begin(group.tool, cpb_draft_kind::CPB_DRAFT_NEXT)?;
+            step_ok(world, TEST, "api.md 8", call)?;
+            let call = world.draft_set_session_lifetime(group.tool, NEXT_SESSION_LIFETIME)?;
+            step_ok(world, TEST, "api.md 8", call)?;
+            let call = world.approve_draft(group.tool)?;
+            step_ok(world, TEST, "api.md 8, format 6.1", call)?;
+            settle_network(world, TEST)
+        })?;
     }
     Ok(())
 }

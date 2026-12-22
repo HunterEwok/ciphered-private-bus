@@ -5,8 +5,6 @@
 //! member named as host by an alternate group state that the group owner releases takes it and
 //! becomes the host, and so does a bootstrapped device; a request sealed to a session that has ended fails to open and is discarded, and the tool seals it
 //! again to the new session; the host after the group closure discards every owner request.
-//!
-//! Requirement: F-032
 
 #![deny(
     clippy::unwrap_used,
@@ -141,6 +139,7 @@ fn describe(state: &cpb_core_state) -> String {
 /// and becomes the host, and answers with one `HostResponse`.
 ///
 /// Requirement: T-047
+/// Requirement: F-032
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn an_alternate_group_state_makes_its_member_the_host() -> Result<(), Failure> {
@@ -231,6 +230,7 @@ fn became_host(world: &mut World, test: &str, group: &Group, named: &NamedAsHost
 /// the device becomes the host.
 ///
 /// Requirement: T-047
+/// Requirement: F-032
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_request_sealed_to_an_ended_session_is_discarded() -> Result<(), Failure> {
@@ -281,6 +281,7 @@ fn a_request_sealed_to_an_ended_session_is_discarded() -> Result<(), Failure> {
 /// on as a group member of that group state, which names it.
 ///
 /// Requirement: R-064
+/// Requirement: F-032
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn the_former_host_takes_the_group_state_that_names_another_host() -> Result<(), Failure> {
@@ -358,6 +359,7 @@ fn former_host_follows(
 /// `HostResponse`.
 ///
 /// Requirement: T-046
+/// Requirement: F-032
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_bootstrapped_device_named_as_host_becomes_the_host() -> Result<(), Failure> {
@@ -414,6 +416,7 @@ fn a_bootstrapped_device_named_as_host_becomes_the_host() -> Result<(), Failure>
 /// The tool is given no admission request, and the host goes on keeping it.
 ///
 /// Requirement: T-049
+/// Requirement: F-032
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn host_after_the_closure_discards_owner_requests() -> Result<(), Failure> {

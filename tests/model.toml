@@ -1000,14 +1000,14 @@ refused_by = "a host without a group state certificate refuses cpb_core_suspend_
 file = "bus_impossible.pyv.part"
 number = 7
 says = "the honest host suspended a member and still accepts a setup packet of that member"
-tests = ["tests/conformance/tests/captured_model.rs::devices_discard_setup_packets_of_a_suspended_captured_member"]
+tests = ["tests/conformance/tests/captured_model.rs::devices_discard_packets_of_a_suspended_captured_member"]
 refused_by = "the host discards a setup packet of a member it suspended (format 6.7, 9.5)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 8
 says = "a member holds a group state certificate that suspends a sender and still accepts a setup packet of that sender"
-tests = ["tests/conformance/tests/captured_model.rs::devices_discard_setup_packets_of_a_suspended_captured_member"]
+tests = ["tests/conformance/tests/captured_model.rs::devices_discard_packets_of_a_suspended_captured_member"]
 refused_by = "a group member discards a setup packet of a sender its certificate suspends (format 6.7, 9.5)"
 
 [[run]]

@@ -7,13 +7,6 @@
 //! to the device under test a packet of a kind its key does not carry, an announcement with a
 //! session public key or an encapsulation that the KEM rejects, or an announcement of the device's own key
 //! under the largest boot count.
-//!
-//! Requirement: T-053
-//! Requirement: T-064
-//! Requirement: T-065
-//! Requirement: T-068
-//! Requirement: T-070
-//! Requirement: T-074
 
 #![deny(
     clippy::unwrap_used,
@@ -28,18 +21,26 @@ use cpb_conformance::captured::{
     device_with_held_key, flip, group_value, join, sealed, supported_suites,
 };
 use cpb_conformance::group::{
-    Member, admit_held_devices, approve_held_devices, bootstrap_with_host_code, event_kinds, group_with_members,
+    Group, Member, admit_held_devices, approve_held_devices, bootstrap_with_host_code, event_kinds, group_with_members,
     hosted_group, hosted_group_with, new_device, reported, settle_network, state_of, step, step_ok,
 };
 use cpb_conformance::json::{self, Value};
 use cpb_conformance::states::{TOO_FEW_HOSTED_MEMBERS, discard_claim, discards, discards_naming, message_kind};
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
 use cpb_simulator::results::Outcome;
+use cpb_simulator::storage::{Record, RecordName};
 use cpb_simulator::{DeviceConfig, Participant, Start, World};
-use cpb_sys::{cpb_check, cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_role};
+use cpb_sys::{
+    cpb_check, cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_stop_reason,
+};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x0043_4150_5455_5245;
+/// How many sessions a device whose boot count comes near the largest one may still start: enough to
+/// bootstrap, to be admitted and to start one more.
+const STARTS_LEFT: u32 = 8;
+/// The index of a record of a kind that has one record.
+const ONLY_RECORD_INDEX: u32 = 0;
 /// Two group members in the core besides the host: the one an announcement is signed for and the
 /// one it is then readdressed to.
 const TWO_CORE_MEMBERS: usize = 2;
@@ -97,6 +98,7 @@ fn each_discarded(
 /// it: every other packet, under the key of the bootstrapping exchange or of the pair exchange
 /// that follows it, it discards (format C.3, 9.4, 9.9).
 /// Requirement: F-024
+/// Requirement: T-053
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn bootstrapped_device_discards_every_packet_but_its_group_state_update() -> Result<(), Failure> {
@@ -132,6 +134,8 @@ fn bootstrapped_device_discards_every_packet_but_its_group_state_update() -> Res
 /// under the pair key of its host, with a group state certificate and without one (format C.3,
 /// 9.4).
 /// Requirement: F-024
+/// Requirement: T-064
+/// Requirement: T-065
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn member_discards_bootstrap_and_state_request_packets_of_its_host() -> Result<(), Failure> {
@@ -174,6 +178,9 @@ fn member_discards_bootstrap_and_state_request_packets_of_its_host() -> Result<(
 /// certificate and without one; without one it also discards a state request, since it holds no
 /// group state certificate to answer with (format C.3, 9.4, 6.7).
 /// Requirement: F-024
+/// Requirement: T-068
+/// Requirement: T-070
+/// Requirement: T-074
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn host_discards_packets_that_only_a_host_sends() -> Result<(), Failure> {
@@ -307,6 +314,165 @@ fn device_raised_to_the_largest_boot_count_starts_no_other_session() -> Result<(
         }
     }
     fail_if_any(TEST, SEED, &failed)
+}
+
+/// The boot count and random seed record that `device` keeps.
+fn boot_count_record(world: &World, device: usize) -> Option<(RecordName, Record)> {
+    let name = RecordName { kind: cpb_record_kind::CPB_RECORD_BOOT_COUNT_AND_SEED.0, index: ONLY_RECORD_INDEX };
+    world.devices.get(device)?.store.get(name).cloned().map(|record| (name, record))
+}
+
+/// The device `raised`, whose key a captured device holds too, takes an announcement of its own key
+/// under a boot count `STARTS_LEFT` below the largest one, and so keeps that count (format 7.3); gives
+/// the record it keeps it in.
+fn record_near_the_largest_boot_count(
+    world: &mut World,
+    test: &str,
+    captured: &Captured,
+    group: &mut Group,
+    suite: cpb_cipher_suite,
+) -> Result<(RecordName, Record), Failure> {
+    let (raised, holder) = device_with_held_key(world, test, captured, "raised device", suite)?;
+    bootstrap_with_host_code(world, test, group, raised, b"raised device")?;
+    admit_held_devices(world, test, group)?;
+    let binding = world.group_of_tool(group.tool)?;
+    captured.command(world, &holder, "bind_group", [("group", group_value(&binding))])?;
+    let before = u32::MAX.saturating_sub(STARTS_LEFT).saturating_sub(1);
+    captured.set(world, &holder, "boot_count", Value::Number(i128::from(before)))?;
+    let (_, sent) = captured.quietly(world, &holder, "start_session", [])?;
+    let announcement = sent.into_iter().next().ok_or("the key holder announced no session")?;
+    let participant = Participant::Device(raised);
+    let mark = world.mark();
+    world.inject(participant, &holder.address, announcement)?;
+    settle_network(world, test)?;
+    let counts = announced_boot_counts(world, captured, &holder, participant, mark)?;
+    step(
+        world,
+        test,
+        "format 7.3",
+        "a device that takes an announcement of its own key under a higher boot count raises its own to it and \
+         announces its session with it",
+        &format!("announced boot counts {counts:?}"),
+        counts.contains(&u32::MAX.saturating_sub(STARTS_LEFT)),
+    )?;
+    Ok(boot_count_record(world, raised).ok_or("the device keeps no boot count")?)
+}
+
+/// A device reaches the largest boot count by its own start (format 13.2). It has a device key of its
+/// own and, as its maker could write it, a boot count near the largest one: the record of another
+/// device, which `record_near_the_largest_boot_count` makes. As a group member it announces the
+/// session it starts under the largest boot count, and is no less a group member in it; it starts no
+/// other session after it, and stops with `CPB_STOP_BOOT_COUNT_EXHAUSTED` when that session ends.
+///
+/// Requirement: F-033
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn device_that_starts_under_the_largest_boot_count_stops_after_it() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/captured_sender.rs::device_that_starts_under_the_largest_boot_count_stops_after_it";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let mut group = hosted_group(&mut world, TEST, suite)?;
+        let (name, boot_count) = record_near_the_largest_boot_count(&mut world, TEST, &captured, &mut group, suite)?;
+        let reader = captured.add_detached(&mut world, "reader", suite)?;
+        let device = world.add_device("member", DeviceConfig::new(suite));
+        world.devices.get_mut(device).ok_or("no such device")?.store.put(name, boot_count);
+        let call = world.prepare_device(device, Start::default())?;
+        step_ok(&world, TEST, "api.md 3.1, 5.2", call)?;
+        let call = world.make_device_key(device, suite)?;
+        step_ok(&world, TEST, "api.md 3.1", call)?;
+        let call = world.start_session(device)?;
+        step_ok(&world, TEST, "api.md 3.1", call)?;
+        bootstrap_with_host_code(&mut world, TEST, &group, device, b"member")?;
+        admit_held_devices(&mut world, TEST, &mut group)?;
+        let participant = Participant::Device(device);
+        let mut mark = world.mark();
+        for _ in 0..STARTS_LEFT {
+            if state_of(&mut world, device)?.boot_count == u32::MAX {
+                break;
+            }
+            mark = world.mark();
+            let call = world.start_session(device)?;
+            step_ok(&world, TEST, "api.md 3.1, 4.3", call)?;
+            settle_network(&mut world, TEST)?;
+        }
+        let counts = announced_boot_counts(&mut world, &captured, &reader, participant, mark)?;
+        let state = state_of(&mut world, device)?;
+        let claim = Claim {
+            test: TEST,
+            requirements: &["F-033"],
+            section: "format 13.2",
+            expected: "a group member that reaches the largest boot count by its own start announces its session with \
+                       that count and goes on in it: CPB_ROLE_MEMBER, ready, no CPB_EVENT_STOPPED",
+            strength: Strength::Required,
+        };
+        let observed = format!(
+            "announced boot counts {counts:?}; boot count {}, role {:?}, ready {}; events: {}",
+            state.boot_count,
+            state.role,
+            state.ready,
+            event_kinds(&world, participant, mark)
+        );
+        let held = counts.contains(&u32::MAX)
+            && state.boot_count == u32::MAX
+            && state.role == cpb_role::CPB_ROLE_MEMBER
+            && state.ready
+            && !reported(&world, participant, mark, cpb_event_kind::CPB_EVENT_STOPPED);
+        if record(&world, claim, &observed, held)? == Outcome::Failed {
+            failed.push(format!("F-033 {suite:?}: {observed}"));
+        }
+        if let Some(observed) = starts_nothing_and_stops(&mut world, &captured, &reader, device, claim)? {
+            failed.push(format!("F-033 {suite:?}: {observed}"));
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// A device in a session under the largest boot count is asked for another session, and then told
+/// the last time its type holds, at which its session has ended. Gives what was observed unless it
+/// started none and stopped at the end.
+fn starts_nothing_and_stops(
+    world: &mut World,
+    captured: &Captured,
+    reader: &CapturedDevice,
+    device: usize,
+    claim: Claim<'_>,
+) -> Result<Option<String>, Failure> {
+    let participant = Participant::Device(device);
+    let mark = world.mark();
+    let call = world.start_session(device)?;
+    let counts = announced_boot_counts(world, captured, reader, participant, mark)?;
+    let boot_count = state_of(world, device)?.boot_count;
+    let none_started = Claim {
+        expected: "asked for another session, a device whose session is under the largest boot count begins none: it \
+                   sends no session announcement and its boot count does not wrap",
+        ..claim
+    };
+    let started = format!("{:?}; announced boot counts {counts:?}; boot count {boot_count}", call.status);
+    let first = record(world, none_started, &started, counts.is_empty() && boot_count == u32::MAX)?;
+    let mark = world.mark();
+    let _ = world.tell_time(device, u64::MAX)?;
+    let counts = announced_boot_counts(world, captured, reader, participant, mark)?;
+    let state = state_of(world, device)?;
+    let stops = Claim {
+        expected: "when its session under the largest boot count ends, a device stops: CPB_ROLE_STOPPED with \
+                   CPB_STOP_BOOT_COUNT_EXHAUSTED and CPB_EVENT_STOPPED, and no session announcement",
+        ..claim
+    };
+    let ended = format!(
+        "role {:?}, stop reason {:?}; announced boot counts {counts:?}; events: {}",
+        state.role,
+        state.stop_reason,
+        event_kinds(world, participant, mark)
+    );
+    let held = state.role == cpb_role::CPB_ROLE_STOPPED
+        && state.stop_reason == cpb_stop_reason::CPB_STOP_BOOT_COUNT_EXHAUSTED
+        && counts.is_empty()
+        && reported(world, participant, mark, cpb_event_kind::CPB_EVENT_STOPPED);
+    let second = record(world, stops, &ended, held)?;
+    Ok([first, second].contains(&Outcome::Failed).then(|| format!("{started}; then {ended}")))
 }
 
 /// The suites whose `Decap` rejects no encapsulation of the right length: ML-KEM, alone or inside

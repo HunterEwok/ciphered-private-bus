@@ -6,8 +6,9 @@
 # that every requirement has exactly one row, that the place of each row is in the text, and that
 # each row names tests that exist or says in `outside` why no test can check it through
 # include/cpb.h; `awaits` says instead what the test of a row still needs, a debt rather than a
-# limit of the interface. An identifier is never reused: a requirement that leaves the text takes its row
-# with it, and a new one takes the next free number of its kind.
+# limit of the interface; `not_reached` says of a row with tests what of its requirement they do not
+# reach. An identifier is never reused: a requirement that leaves the text takes its row with it, and
+# a new one takes the next free number of its kind.
 #
 #   [[keyword]]         a sentence with a key word of BCP 14; `party` says whom it binds
 #   [[receiver_check]]  a sentence of format Sections 3 to 13 on what a device discards or takes
@@ -105,7 +106,7 @@ document = "format"
 section = "6.2"
 phrase = "The host sends to every group member without an entry ([GLOSSARY], Permission), so the `permissions` of the host's line MUST be empty: a device discards a FullGroupState, a group state update packet, a HostLine or a bootstrap packet whose host line has any other."
 party = "core"
-tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_host"]
+tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_host"]
 
 [[keyword]]
 id = "F-012"
@@ -113,7 +114,7 @@ document = "format"
 section = "6.5"
 phrase = "In this version of the specification `new_owner_key.cipher_suite` MUST equal `cipher_suite`, and a device MUST NOT take an owner key update that names another suite."
 party = "core"
-tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_host"]
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_discards_an_update_whose_next_owner_key_names_another_suite"]
 
 [[keyword]]
 id = "F-013"
@@ -147,8 +148,8 @@ document = "format"
 section = "7.2"
 phrase = "When a pipe ends, the device MUST erase its keys and the shared secrets of both encapsulations (Section 10.2), so that no packet sealed under them is taken again; if it takes an announcement of that session of the other device again, it answers it as for a new pipe, with a new encapsulation."
 party = "core"
-tests = []
-outside = "erasing a key leaves nothing the interface shows: whether the keys and shared secrets of an ended pipe are gone is checked by the side of the core; what the interface shows, that no packet under them is taken again, is checked by the tests of ended sessions"
+tests = ["tests/conformance/tests/captured_model.rs::an_ended_pipe_opens_nothing_and_is_made_again"]
+not_reached = "that the keys and shared secrets of an ended pipe leave the memory of the library: erasing them shows nothing at the interface"
 
 [[keyword]]
 id = "F-017"
@@ -229,7 +230,7 @@ document = "format"
 section = "9.5"
 phrase = "A group member MUST NOT send a setup or data packet while the group state certificate it holds names its own line in `suspended`, and MUST discard a setup or data packet from a sender whose line that group state certificate names in `suspended` (Section 6.7); a suspension that a later group state certificate lifts no longer holds it back."
 party = "core"
-tests = ["tests/conformance/tests/commands.rs::host_suspends_and_certifies"]
+tests = ["tests/conformance/tests/captured_model.rs::devices_discard_packets_of_a_suspended_captured_member", "tests/conformance/tests/commands.rs::host_suspends_and_certifies"]
 
 [[keyword]]
 id = "F-027"
@@ -245,7 +246,8 @@ document = "format"
 section = "9.10"
 phrase = "A receiver MUST count, for each key, the packets that fail `AEAD-Open` under it, each weighted by its length: a failed packet adds L + 1, where L is the number of 16-byte blocks of its associated data and of its plaintext, each rounded up (2 + ceil((length of `sealed` - Nt) / 16) for a packet)."
 party = "core"
-tests = ["tests/conformance/tests/failed_packets.rs::short_failed_packets_below_the_limit_leave_the_key", "tests/conformance/tests/failed_packets.rs::the_longest_failed_packet_leaves_the_key"]
+tests = ["tests/conformance/tests/failed_packets.rs::long_failed_packets_reach_the_limit_of_suite_0x0005", "tests/conformance/tests/failed_packets.rs::short_failed_packets_below_the_limit_leave_the_key", "tests/conformance/tests/failed_packets.rs::the_longest_failed_packet_leaves_the_key"]
+not_reached = "the weight L + 1 of a failed packet: the suites that count it have an Nfail of 2^46 or 2^63 blocks, which no run gives, so a run cannot tell this count from another below the limit"
 
 [[keyword]]
 id = "F-029"
@@ -253,7 +255,8 @@ document = "format"
 section = "9.10"
 phrase = "When the count for a key reaches Nfail of the cipher suite, the receiver MUST drop the key, take no further packet under it and report this to the application; it waits for a new session of the sender, which brings a new key."
 party = "core"
-tests = ["tests/conformance/tests/failed_packets.rs::short_failed_packets_below_the_limit_leave_the_key", "tests/conformance/tests/failed_packets.rs::the_longest_failed_packet_leaves_the_key"]
+tests = ["tests/conformance/tests/failed_packets.rs::long_failed_packets_reach_the_limit_of_suite_0x0005", "tests/conformance/tests/failed_packets.rs::short_failed_packets_below_the_limit_leave_the_key", "tests/conformance/tests/failed_packets.rs::the_longest_failed_packet_leaves_the_key"]
+not_reached = "the limit of every suite but 0x0005: 2^46 or 2^63 blocks, which no run gives"
 
 [[keyword]]
 id = "F-030"
@@ -270,7 +273,7 @@ document = "format"
 section = "9.12"
 phrase = "A receiver therefore takes a packet of these kinds only if its `sequence_number` is above that of every packet of the same kind it took under the same key, and MUST discard it otherwise, so that it takes each such packet at most once."
 party = "core"
-tests = ["tests/conformance/tests/packets.rs::host_takes_the_first_bootstrap_acknowledgement"]
+tests = ["tests/conformance/tests/captured_sequence_numbers.rs::an_earlier_bootstrap_or_update_unavailable_packet_is_discarded", "tests/conformance/tests/captured_sequence_numbers.rs::an_earlier_evidence_packet_about_another_device_is_discarded", "tests/conformance/tests/captured_sequence_numbers.rs::an_earlier_state_request_or_line_packet_is_discarded", "tests/conformance/tests/packets.rs::host_takes_the_first_bootstrap_acknowledgement"]
 
 [[keyword]]
 id = "F-032"
@@ -286,7 +289,7 @@ document = "format"
 section = "13.2"
 phrase = "**Boot count** at 2^32 - 1: a device that reaches it by its own start MUST announce its session with that count and MUST NOT start another session; when that session ends, the device stops, as when it holds evidence of a copy of its own key, and returns only by bootstrapping with a new device key."
 party = "core"
-tests = ["tests/conformance/tests/captured_sender.rs::device_raised_to_the_largest_boot_count_starts_no_other_session"]
+tests = ["tests/conformance/tests/captured_sender.rs::device_raised_to_the_largest_boot_count_starts_no_other_session", "tests/conformance/tests/captured_sender.rs::device_that_starts_under_the_largest_boot_count_stops_after_it"]
 
 [[keyword]]
 id = "F-034"
@@ -548,13 +551,13 @@ tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vector
 id = "R-005"
 section = "3.5"
 phrase = "is not a packet and has a `length` that does not match the bytes the transport delivered (Section 12) or, for a message inside another message, runs past the end of the enclosing field;"
-tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing"]
+tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_host"]
 
 [[receiver_check]]
 id = "R-006"
 section = "3.5"
 phrase = "has a list that is malformed (Section 2.2), a number outside the values its field allows, or bytes beyond its last field when its `minor_version` is not greater than the receiver's (Section 3.3); the content of a packet, of an OwnerRequest and of a HostResponse has no tail, and bytes beyond its last field make it malformed in any minor version;"
-tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing"]
+tests = ["tests/conformance/tests/captured_group_states.rs::host_discards_the_owner_request_contents_the_vectors_discard", "tests/conformance/tests/captured_group_states.rs::member_discards_the_packet_contents_the_vectors_discard", "tests/conformance/tests/captured_owner_requests.rs::tool_takes_only_what_the_host_session_signs_and_seals", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_host"]
 
 [[receiver_check]]
 id = "R-007"
@@ -591,19 +594,19 @@ tests = ["tests/conformance/tests/captured_sender.rs::member_discards_announceme
 id = "R-012"
 section = "5"
 phrase = "The form is not chosen by the writer: one set has one encoding, and a LineSet in any other form, or with more than one field non-empty, is malformed."
-tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_host"]
+tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_host"]
 
 [[receiver_check]]
 id = "R-013"
 section = "6.1"
 phrase = "`max_session_lifetime` is the longest session lifetime in the group ([GOALS], goal 8), in seconds, at least `min_session_lifetime`; a GroupState with a smaller value is malformed (Section 3.5)."
-tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_host"]
+tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_host"]
 
 [[receiver_check]]
 id = "R-014"
 section = "6.2"
 phrase = "No two lines of a group state have the same `member_key`: the group owner's tool does not approve such a group state, and a device discards a FullGroupState or a group state update packet in which two lines have the same key."
-tests = ["tests/conformance/tests/captured_group_states.rs::host_takes_no_full_group_state_whose_display_names_do_not_match", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_host"]
+tests = ["tests/conformance/tests/captured_group_states.rs::host_takes_no_full_group_state_whose_display_names_do_not_match", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_host"]
 
 [[receiver_check]]
 id = "R-015"
@@ -615,7 +618,7 @@ tests = ["tests/conformance/tests/captured_group_states.rs::host_takes_no_full_g
 id = "R-016"
 section = "6.5"
 phrase = "A device that holds the Group G of epoch w takes a link only if the link's `group` equals G, `G.epoch` is below `max_epoch`, the link's `cipher_suite` and `new_owner_key.cipher_suite` are the suite of its group, `RefHash(\"CPB next owner key\", new_owner_key)` equals `G.next_owner_key_hash`, and the signature verifies with `new_owner_key.owner_key`."
-tests = ["tests/conformance/tests/closure_and_epochs.rs::member_passes_the_epochs_it_missed_before_the_closure"]
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_discards_an_update_whose_next_owner_key_names_another_suite", "tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs", "tests/conformance/tests/closure_and_epochs.rs::member_passes_the_epochs_it_missed_before_the_closure"]
 
 [[receiver_check]]
 id = "R-017"
@@ -639,19 +642,19 @@ tests = ["tests/conformance/tests/captured_group_states.rs::member_takes_no_cert
 id = "R-020"
 section = "6.7"
 phrase = "The host suspends only other group members ([GOALS], goal 9): a GroupStateCertificate whose `suspended` holds `host` is malformed."
-tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_host"]
+tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_host"]
 
 [[receiver_check]]
 id = "R-021"
 section = "6.7"
 phrase = "The host revokes only the keys of other group members: a GroupStateCertificate whose `revoked` holds `host` is malformed, and a host that holds evidence about its own key stops (Section 7.3)."
-tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_host"]
+tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_host"]
 
 [[receiver_check]]
 id = "R-022"
 section = "6.8"
 phrase = "A KeyAbsenceProof that shows an absence has one of these shapes, and any other shape is malformed; one that stands beside a line the message carries has no neighbors (Sections 7.4 and 9.7)."
-tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_host"]
+tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_host"]
 
 [[receiver_check]]
 id = "R-023"
@@ -669,7 +672,7 @@ tests = ["tests/conformance/tests/evidence_and_removal.rs::a_copied_key_is_passe
 id = "R-025"
 section = "7.4"
 phrase = "`own_absence` has no neighbors if `own_line` is not empty, and is otherwise the proof that the receiver's key reference is not in `group_state` (Section 6.8); any other combination makes the message malformed."
-tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_host"]
+tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_host"]
 
 [[receiver_check]]
 id = "R-026"
@@ -681,13 +684,13 @@ tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_host
 id = "R-027"
 section = "7.4"
 phrase = "It reads `owner_key_updates` one link at a time (Section 13.3) and takes each link as Section 6.5 says, the first from the Group and owner key it holds, each later one from the Group and owner key the link before it reached."
-tests = ["tests/conformance/tests/closure_and_epochs.rs::member_passes_the_epochs_it_missed_before_the_closure"]
+tests = ["tests/conformance/tests/captured_host_lines.rs::a_host_line_that_fails_a_check_moves_the_member_nowhere", "tests/conformance/tests/closure_and_epochs.rs::member_passes_the_epochs_it_missed_before_the_closure"]
 
 [[receiver_check]]
 id = "R-028"
 section = "7.4"
 phrase = "The owner signature of `group_state` verifies over the Group reached by the last link, or over the Group the receiver holds if the list is empty."
-tests = ["tests/conformance/tests/closure_and_epochs.rs::member_passes_the_epochs_it_missed_before_the_closure"]
+tests = ["tests/conformance/tests/captured_host_lines.rs::a_host_line_that_fails_a_check_moves_the_member_nowhere", "tests/conformance/tests/closure_and_epochs.rs::member_passes_the_epochs_it_missed_before_the_closure"]
 
 [[receiver_check]]
 id = "R-029"
@@ -699,13 +702,13 @@ tests = ["tests/conformance/tests/group_states.rs::a_host_line_is_taken_only_whe
 id = "R-030"
 section = "7.4"
 phrase = "`host_line.proof.line_index` equals `group_state.host`, and the inclusion proof leads to `group_state.root` (Section 6.2)."
-tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_host_lines_whose_host_line_proof_fails"]
+tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_host_lines_whose_host_line_proof_fails", "tests/conformance/tests/captured_host_lines.rs::a_host_line_that_fails_a_check_moves_the_member_nowhere"]
 
 [[receiver_check]]
 id = "R-031"
 section = "7.4"
 phrase = "If `own_line` is not empty, its `member_key` is the receiver's device key and its inclusion proof leads to `group_state.root`; otherwise `own_absence` shows that the receiver's key reference is not in `group_state` (Section 6.8)."
-tests = ["tests/conformance/tests/evidence_and_removal.rs::host_lines_not_for_the_receiver_change_nothing"]
+tests = ["tests/conformance/tests/captured_host_lines.rs::a_host_line_that_fails_a_check_moves_the_member_nowhere", "tests/conformance/tests/evidence_and_removal.rs::host_lines_not_for_the_receiver_change_nothing"]
 
 [[receiver_check]]
 id = "R-032"
@@ -723,7 +726,7 @@ tests = ["tests/conformance/tests/message_checks.rs::an_older_announcement_is_an
 id = "R-034"
 section = "7.5"
 phrase = "A group member checks the announcement of the host of the group state it holds with the line of that host it holds (Sections 7.4 and 9.7), and takes it only if it does not keep the host's key as copied (Section 7.3)."
-tests = ["tests/conformance/tests/message_checks.rs::a_changed_message_is_discarded_by_the_check_it_fails"]
+tests = ["tests/conformance/tests/captured_revocations.rs::member_takes_no_certificate_of_a_host_whose_key_it_holds_as_copied", "tests/conformance/tests/message_checks.rs::a_changed_message_is_discarded_by_the_check_it_fails"]
 
 [[receiver_check]]
 id = "R-035"
@@ -843,7 +846,7 @@ tests = ["tests/conformance/tests/captured_group_states.rs::new_device_discards_
 id = "R-054"
 section = "9.7"
 phrase = "The receiver takes the packet only if `owner_key_updates`, `group_state`, `host_line`, `own_line` and `own_absence` pass the checks 1, 2, 4 and 5 of a HostLine (Section 7.4), and discards the whole packet otherwise; in place of check 3, the last item below says what it takes when `group_state` is not later than the group state it holds."
-tests = ["tests/conformance/tests/failed_packets.rs::an_update_packet_with_a_broken_tag_leaves_the_epoch"]
+tests = ["tests/conformance/tests/captured_host_lines.rs::an_update_packet_that_fails_a_check_moves_the_member_nowhere", "tests/conformance/tests/failed_packets.rs::an_update_packet_with_a_broken_tag_leaves_the_epoch"]
 
 [[receiver_check]]
 id = "R-055"
@@ -1072,13 +1075,13 @@ tests = ["tests/conformance/tests/evidence_and_removal.rs::a_copied_key_is_passe
 id = "T-024"
 state = "First host without a group state"
 input = "`host_line`"
-tests = ["tests/conformance/tests/evidence_and_removal.rs::host_lines_not_for_the_receiver_change_nothing"]
+tests = ["tests/conformance/tests/captured_host_lines.rs::a_first_host_takes_a_host_line_that_names_it_as_member", "tests/conformance/tests/evidence_and_removal.rs::host_lines_not_for_the_receiver_change_nothing"]
 
 [[transition]]
 id = "T-025"
 state = "Bootstrapped"
 input = "`host_line`"
-tests = ["tests/conformance/tests/evidence_and_removal.rs::host_lines_not_for_the_receiver_change_nothing"]
+tests = ["tests/conformance/tests/captured_host_lines.rs::a_bootstrapped_device_takes_a_host_line_that_names_it", "tests/conformance/tests/evidence_and_removal.rs::host_lines_not_for_the_receiver_change_nothing"]
 
 [[transition]]
 id = "T-026"
@@ -1090,7 +1093,7 @@ tests = ["tests/conformance/tests/evidence_and_removal.rs::a_removed_member_lear
 id = "T-027"
 state = "Host without a group state certificate, Host"
 input = "`host_line`"
-tests = ["tests/conformance/tests/evidence_and_removal.rs::host_lines_not_for_the_receiver_change_nothing"]
+tests = ["tests/conformance/tests/captured_host_lines.rs::a_host_takes_a_host_line_that_names_another_host", "tests/conformance/tests/evidence_and_removal.rs::host_lines_not_for_the_receiver_change_nothing"]
 
 [[transition]]
 id = "T-028"
@@ -1246,7 +1249,7 @@ tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_
 id = "T-053"
 state = "Bootstrapped"
 input = "`setup`, `data`, `certificate`, `update_unavailable`, `state_request`, `evidence`, `bootstrap`, `bootstrap_ack`"
-tests = ["tests/conformance/tests/captured_sender.rs::bootstrapped_device_discards_every_packet_but_its_group_state_update", "tests/conformance/tests/captured_sender.rs::device_raised_to_the_largest_boot_count_starts_no_other_session", "tests/conformance/tests/captured_sender.rs::host_discards_announcements_of_strangers_addressed_elsewhere_before_answering", "tests/conformance/tests/captured_sender.rs::host_discards_packets_that_only_a_host_sends", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_addressed_elsewhere_before_answering", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_changed_after_their_signature", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_whose_key_or_encapsulation_the_kem_rejects", "tests/conformance/tests/captured_sender.rs::member_discards_bootstrap_and_state_request_packets_of_its_host"]
+tests = ["tests/conformance/tests/captured_sender.rs::bootstrapped_device_discards_every_packet_but_its_group_state_update"]
 
 [[transition]]
 id = "T-054"
@@ -1312,13 +1315,13 @@ tests = ["tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_for
 id = "T-064"
 state = "Group member without a group state certificate, Group member"
 input = "`bootstrap`, `bootstrap_ack`"
-tests = ["tests/conformance/tests/captured_sender.rs::bootstrapped_device_discards_every_packet_but_its_group_state_update", "tests/conformance/tests/captured_sender.rs::device_raised_to_the_largest_boot_count_starts_no_other_session", "tests/conformance/tests/captured_sender.rs::host_discards_announcements_of_strangers_addressed_elsewhere_before_answering", "tests/conformance/tests/captured_sender.rs::host_discards_packets_that_only_a_host_sends", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_addressed_elsewhere_before_answering", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_changed_after_their_signature", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_whose_key_or_encapsulation_the_kem_rejects", "tests/conformance/tests/captured_sender.rs::member_discards_bootstrap_and_state_request_packets_of_its_host"]
+tests = ["tests/conformance/tests/captured_sender.rs::member_discards_bootstrap_and_state_request_packets_of_its_host"]
 
 [[transition]]
 id = "T-065"
 state = "Group member without a group state certificate, Group member"
 input = "`state_request`"
-tests = ["tests/conformance/tests/captured_sender.rs::bootstrapped_device_discards_every_packet_but_its_group_state_update", "tests/conformance/tests/captured_sender.rs::device_raised_to_the_largest_boot_count_starts_no_other_session", "tests/conformance/tests/captured_sender.rs::host_discards_announcements_of_strangers_addressed_elsewhere_before_answering", "tests/conformance/tests/captured_sender.rs::host_discards_packets_that_only_a_host_sends", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_addressed_elsewhere_before_answering", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_changed_after_their_signature", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_whose_key_or_encapsulation_the_kem_rejects", "tests/conformance/tests/captured_sender.rs::member_discards_bootstrap_and_state_request_packets_of_its_host"]
+tests = ["tests/conformance/tests/captured_sender.rs::member_discards_bootstrap_and_state_request_packets_of_its_host"]
 
 [[transition]]
 id = "T-066"
@@ -1336,7 +1339,7 @@ tests = ["tests/conformance/tests/packets.rs::a_member_takes_evidence_from_the_h
 id = "T-068"
 state = "Host without a group state certificate, Host"
 input = "`certificate`, `group_state_update`, `update_unavailable`, `evidence`"
-tests = ["tests/conformance/tests/captured_sender.rs::bootstrapped_device_discards_every_packet_but_its_group_state_update", "tests/conformance/tests/captured_sender.rs::device_raised_to_the_largest_boot_count_starts_no_other_session", "tests/conformance/tests/captured_sender.rs::host_discards_announcements_of_strangers_addressed_elsewhere_before_answering", "tests/conformance/tests/captured_sender.rs::host_discards_packets_that_only_a_host_sends", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_addressed_elsewhere_before_answering", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_changed_after_their_signature", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_whose_key_or_encapsulation_the_kem_rejects", "tests/conformance/tests/captured_sender.rs::member_discards_bootstrap_and_state_request_packets_of_its_host"]
+tests = ["tests/conformance/tests/captured_sender.rs::host_discards_packets_that_only_a_host_sends"]
 
 [[transition]]
 id = "T-069"
@@ -1348,7 +1351,7 @@ tests = ["tests/conformance/tests/packets.rs::a_certificate_of_a_later_group_sta
 id = "T-070"
 state = "Host without a group state certificate"
 input = "`state_request`"
-tests = ["tests/conformance/tests/captured_sender.rs::bootstrapped_device_discards_every_packet_but_its_group_state_update", "tests/conformance/tests/captured_sender.rs::device_raised_to_the_largest_boot_count_starts_no_other_session", "tests/conformance/tests/captured_sender.rs::host_discards_announcements_of_strangers_addressed_elsewhere_before_answering", "tests/conformance/tests/captured_sender.rs::host_discards_packets_that_only_a_host_sends", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_addressed_elsewhere_before_answering", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_changed_after_their_signature", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_whose_key_or_encapsulation_the_kem_rejects", "tests/conformance/tests/captured_sender.rs::member_discards_bootstrap_and_state_request_packets_of_its_host"]
+tests = ["tests/conformance/tests/captured_sender.rs::host_discards_packets_that_only_a_host_sends"]
 
 [[transition]]
 id = "T-071"
@@ -1372,7 +1375,7 @@ tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_
 id = "T-074"
 state = "Host without a group state certificate, Host"
 input = "`bootstrap`"
-tests = ["tests/conformance/tests/captured_sender.rs::bootstrapped_device_discards_every_packet_but_its_group_state_update", "tests/conformance/tests/captured_sender.rs::device_raised_to_the_largest_boot_count_starts_no_other_session", "tests/conformance/tests/captured_sender.rs::host_discards_announcements_of_strangers_addressed_elsewhere_before_answering", "tests/conformance/tests/captured_sender.rs::host_discards_packets_that_only_a_host_sends", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_addressed_elsewhere_before_answering", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_changed_after_their_signature", "tests/conformance/tests/captured_sender.rs::member_discards_announcements_whose_key_or_encapsulation_the_kem_rejects", "tests/conformance/tests/captured_sender.rs::member_discards_bootstrap_and_state_request_packets_of_its_host"]
+tests = ["tests/conformance/tests/captured_sender.rs::host_discards_packets_that_only_a_host_sends"]
 
 [[transition]]
 id = "T-075"
@@ -1420,7 +1423,7 @@ tests = ["tests/conformance/tests/events.rs::startup_keeps_what_the_state_keeps"
 id = "T-082"
 state = "New device, First host without a group state"
 input = "`session_lifetime_end`, `packet_key_limit`"
-tests = ["tests/conformance/tests/events.rs::sessions_end_at_their_lifetime", "tests/conformance/tests/time.rs::a_jump_in_time_ends_what_it_passes", "tests/conformance/tests/time.rs::the_last_time_the_type_holds_ends_the_session"]
+tests = ["tests/conformance/tests/events.rs::sessions_end_at_their_lifetime"]
 
 [[transition]]
 id = "T-083"
@@ -1432,7 +1435,7 @@ tests = ["tests/conformance/tests/events.rs::sessions_end_at_their_lifetime"]
 id = "T-084"
 state = "Group member without a group state certificate, Group member"
 input = "`session_lifetime_end`, `packet_key_limit`"
-tests = ["tests/conformance/tests/events.rs::sessions_end_at_their_lifetime"]
+tests = ["tests/conformance/tests/events.rs::sessions_end_at_their_lifetime", "tests/conformance/tests/time.rs::a_jump_in_time_ends_what_it_passes", "tests/conformance/tests/time.rs::the_last_time_the_type_holds_ends_the_session"]
 
 [[transition]]
 id = "T-085"

@@ -95,11 +95,19 @@ class TestOutputTest(unittest.TestCase):
         self.assertIn("a part out of order", text)
 
 
+# Values of cpb_build_features: the host alone, and the host and the tool.
+HOST_ONLY = 1
+HOST_AND_TOOL = 3
+WITHOUT_THE_TOOL = write_results.functions_left_out(HOST_ONLY)
+STOPPED_TEST = ("start.rs", "stops_early")
+
+
 class GroupTest(unittest.TestCase):
     def test_each_test_is_counted_in_one_group(self) -> None:
         run = write_results.parse_test_output(TEST_OUTPUT)
-        groups = write_results.group_tests(run.statuses, [FAILED_CHECK, NOT_BUILT_STEP, SKIPPED_CHECK])
-        self.assertEqual(groups.not_built, {"stops_early": "cpb_tool_memory_size"})
+        results = [FAILED_CHECK, NOT_BUILT_STEP, SKIPPED_CHECK]
+        groups = write_results.group_tests(run.statuses, results, WITHOUT_THE_TOOL)
+        self.assertEqual(groups.not_built, {STOPPED_TEST: "cpb_tool_memory_size"})
         self.assertEqual(groups.failed, ["tests/start.rs::checks_and_fails", "tests/start.rs::panics"])
         self.assertEqual(groups.skipped, ["tests/start.rs::passes"])
         self.assertEqual(groups.passed, [])
@@ -107,9 +115,45 @@ class GroupTest(unittest.TestCase):
     def test_a_divergence_that_names_not_built_is_not_counted_as_stopped(self) -> None:
         divergence = {**NOT_BUILT_STEP, "observed": "features 0x7; starting the tool CPB_STATUS_NOT_BUILT"}
         run = write_results.parse_test_output(TEST_OUTPUT)
-        groups = write_results.group_tests(run.statuses, [divergence])
+        groups = write_results.group_tests(run.statuses, [divergence], WITHOUT_THE_TOOL)
         self.assertEqual(groups.not_built, {})
         self.assertIn("tests/start.rs::stops_early", groups.failed)
+
+    def test_not_built_of_a_function_the_build_has_is_a_failure(self) -> None:
+        run = write_results.parse_test_output(TEST_OUTPUT)
+        mandatory = {**NOT_BUILT_STEP, "observed": "cpb_core_receive returned CPB_STATUS_NOT_BUILT"}
+        with_the_tool = write_results.functions_left_out(HOST_AND_TOOL)
+        for result, left_out in ((mandatory, WITHOUT_THE_TOOL), (NOT_BUILT_STEP, with_the_tool)):
+            groups = write_results.group_tests(run.statuses, [result], left_out)
+            self.assertEqual(groups.not_built, {})
+            self.assertIn("tests/start.rs::stops_early", groups.failed)
+
+    def test_another_failed_check_is_not_hidden_behind_not_built(self) -> None:
+        run = write_results.parse_test_output(TEST_OUTPUT)
+        later = {**NOT_BUILT_STEP, "observed": "a packet was taken twice"}
+        groups = write_results.group_tests(run.statuses, [NOT_BUILT_STEP, later], WITHOUT_THE_TOOL)
+        self.assertEqual(groups.not_built, {})
+        self.assertIn("tests/start.rs::stops_early", groups.failed)
+
+    def test_a_failed_check_of_a_test_that_ended_well_is_a_failure(self) -> None:
+        run = write_results.parse_test_output(TEST_OUTPUT)
+        groups = write_results.group_tests(run.statuses, [{**SKIPPED_CHECK, "outcome": "failed"}])
+        self.assertIn("tests/start.rs::passes", groups.failed)
+
+    def test_tests_of_one_name_in_two_files_stay_apart(self) -> None:
+        run = write_results.parse_test_output(TEST_OUTPUT)
+        elsewhere = {**FAILED_CHECK, "test": "tests/conformance/tests/other.rs::passes"}
+        groups = write_results.group_tests(run.statuses, [elsewhere])
+        self.assertEqual(groups.passed, ["tests/start.rs::passes"])
+
+    def test_the_functions_a_build_leaves_out(self) -> None:
+        self.assertEqual(write_results.functions_left_out(None), frozenset())
+        self.assertIn("cpb_tool_init", WITHOUT_THE_TOOL)
+        self.assertNotIn("cpb_core_bind_group", WITHOUT_THE_TOOL)
+        self.assertEqual(
+            write_results.functions_left_out(HOST_AND_TOOL),
+            frozenset({"cpb_core_generate_device_key"}),
+        )
 
     def test_failures_leave_out_the_tests_stopped_on_not_built(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
@@ -120,6 +164,7 @@ class GroupTest(unittest.TestCase):
             output.write_text(TEST_OUTPUT, encoding="utf-8")
             target = Path(folder) / "results.md"
             arguments = ["--commit", "0", "--output", str(target), "--results-log", str(log)]
+            arguments += ["--build-features", str(HOST_ONLY)]
             self.assertEqual(write_results.main([*arguments, "--test-output", str(output)]), 0)
             text = target.read_text(encoding="utf-8")
         failures = text.split("## Failures", 1)[1].split("## Tests That Stopped", 1)[0]
@@ -156,6 +201,7 @@ class FileTest(unittest.TestCase):
         self.assertIn("| tests/conformance/tests/start.rs::checks_and_fails | F-036 |", text)
         self.assertIn("tests/start.rs::stops_early", text)
         self.assertIn("| F-023 |", text)
+        self.assertIn("| F-028 |", text[text.index("## Checked Only in Part") :])
 
     def test_failed_build_says_so_and_nothing_else(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
@@ -184,7 +230,40 @@ error: test failed, to rerun pass `--test seed`
 """
 
 
+CRASHED_UNIT_TESTS = """\
+     Running unittests src/lib.rs (target/debug/deps/cpb_conformance-0123)
+
+running 1 test
+     Running tests/start.rs (target/debug/deps/start-0123)
+
+running 1 test
+test passes ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+     Running unittests src/lib.rs (target/debug/deps/cpb_simulator-0123)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+
+     Running tests/seed.rs (target/debug/deps/seed-4567)
+
+running 1 test
+   Doc-tests cpb_simulator
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out
+"""
+
+
 class ExitStatusTest(unittest.TestCase):
+    def test_a_crash_is_not_covered_by_the_program_after_it(self) -> None:
+        run = write_results.parse_test_output(CRASHED_UNIT_TESTS)
+        crashed = "unittests src/lib.rs (target/debug/deps/cpb_conformance-0123)"
+        self.assertEqual(run.unended, [crashed, "tests/seed.rs"])
+
     def test_a_program_that_crashed_and_the_exit_status_are_named(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             output = Path(folder) / "test-output.txt"

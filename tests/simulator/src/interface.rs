@@ -50,6 +50,38 @@ pub(crate) unsafe fn copy_bytes(function: &'static str, bytes: &cpb_bytes) -> Re
     Ok(unsafe { std::slice::from_raw_parts(bytes.bytes, bytes.length) }.to_vec())
 }
 
+/// What a buffer holds before a call that writes to it: no byte the calls write there, so that what
+/// the library leaves out shows.
+pub(crate) const UNWRITTEN: u8 = 0xff;
+/// The byte that ends a string.
+const NUL: u8 = 0;
+
+/// The bytes a call that returned `CPB_STATUS_OK` wrote to `buffer`, whose length it gave.
+pub(crate) fn written_bytes(function: &'static str, mut buffer: Vec<u8>, length: usize) -> Result<Vec<u8>, Violation> {
+    if length > buffer.len() {
+        return Err(Violation {
+            function,
+            detail: format!("a length of {length} bytes with CPB_STATUS_OK, in a buffer of {}", buffer.len()),
+        });
+    }
+    buffer.truncate(length);
+    Ok(buffer)
+}
+
+/// The text a call that returned `CPB_STATUS_OK` wrote to `buffer`, whose length without its NUL it
+/// gave.
+pub(crate) fn written_text(function: &'static str, buffer: Vec<u8>, length: usize) -> Result<String, Violation> {
+    let broken = |detail: String| Violation { function, detail };
+    if buffer.get(length) != Some(&NUL) {
+        return Err(broken(format!("no NUL after the {length} bytes of a text, in a buffer of {}", buffer.len())));
+    }
+    let text = written_bytes(function, buffer, length)?;
+    if text.contains(&NUL) {
+        return Err(broken(format!("a NUL inside the {length} bytes of a text")));
+    }
+    String::from_utf8(text).map_err(|error| broken(format!("a text that is not UTF-8: {error}")))
+}
+
 /// Copies a NUL-terminated string the library lends, or gives an empty one for NULL.
 ///
 /// # Safety
@@ -521,6 +553,23 @@ pub(crate) struct Part<'a> {
 }
 
 impl Parts {
+    /// The violation of an output, `what`, that comes before the last part of the one begun: the
+    /// parts of one whole follow each other until it is complete.
+    pub(crate) fn unfinished_before(&self, function: &'static str, what: &str) -> Result<(), Violation> {
+        if !self.open {
+            return Ok(());
+        }
+        Err(Violation {
+            function,
+            detail: format!(
+                "{what} after {} of the {} bytes of a whole begun with {}",
+                self.bytes.len(),
+                self.whole_length,
+                self.fields
+            ),
+        })
+    }
+
     /// Adds a part; gives the whole once its last part has come.
     pub(crate) fn add(&mut self, function: &'static str, part: &Part<'_>) -> Result<Option<Vec<u8>>, Violation> {
         let Part { whole_length, offset, bytes, ref fields, largest } = *part;
@@ -529,6 +578,12 @@ impl Parts {
             return Err(Violation {
                 function,
                 detail: format!("a part of {part_length} bytes, where max_message_part is {largest}"),
+            });
+        }
+        if part_length == 0 && whole_length != 0 {
+            return Err(Violation {
+                function,
+                detail: format!("a part of no bytes at offset {offset} of a whole of {whole_length} bytes"),
             });
         }
         if offset == 0 {
@@ -577,7 +632,7 @@ impl Parts {
 
 #[cfg(test)]
 mod tests {
-    use super::{Part, Parts, key_reference, transport_address};
+    use super::{Part, Parts, UNWRITTEN, key_reference, transport_address, written_bytes, written_text};
 
     /// The longest part the tests of this module allow.
     const LARGEST: u32 = 4;
@@ -604,6 +659,17 @@ mod tests {
     }
 
     #[test]
+    fn nothing_comes_between_the_parts_of_a_whole() {
+        let mut parts = Parts::default();
+        assert_eq!(parts.unfinished_before("test", "nothing more"), Ok(()));
+        assert_eq!(parts.add("test", &part(5, 0, &[1, 2], FIELDS)), Ok(None));
+        assert!(parts.unfinished_before("test", "nothing more").is_err());
+        assert!(parts.add("test", &part(5, 2, &[], FIELDS)).is_err());
+        assert_eq!(parts.add("test", &part(5, 2, &[3, 4, 5], FIELDS)), Ok(Some(vec![1, 2, 3, 4, 5])));
+        assert_eq!(parts.unfinished_before("test", "nothing more"), Ok(()));
+    }
+
+    #[test]
     fn a_part_with_other_fields_is_a_violation() {
         let mut parts = Parts::default();
         assert_eq!(parts.add("test", &part(5, 0, &[1, 2], FIELDS)), Ok(None));
@@ -614,6 +680,21 @@ mod tests {
     fn a_part_above_the_largest_is_a_violation() {
         let mut parts = Parts::default();
         assert!(parts.add("test", &part(5, 0, &[1, 2, 3, 4, 5], FIELDS)).is_err());
+    }
+
+    #[test]
+    fn a_text_ends_with_its_nul_inside_the_buffer() {
+        assert_eq!(written_text("test", b"no\0\xff".to_vec(), 2), Ok("no".to_owned()));
+        assert!(written_text("test", b"no\xff\xff".to_vec(), 2).is_err());
+        assert!(written_text("test", b"n\0o\0".to_vec(), 3).is_err());
+        assert!(written_text("test", b"none".to_vec(), 4).is_err());
+        assert!(written_text("test", b"none".to_vec(), 5).is_err());
+    }
+
+    #[test]
+    fn a_length_above_the_buffer_is_a_violation() {
+        assert_eq!(written_bytes("test", vec![1, 2, UNWRITTEN], 2), Ok(vec![1, 2]));
+        assert!(written_bytes("test", vec![UNWRITTEN; 3], 4).is_err());
     }
 
     #[test]

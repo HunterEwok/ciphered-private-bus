@@ -24,6 +24,8 @@ pub const WHOLE: usize = usize::MAX;
 const MOST_RECENT_ADDRESS: u32 = 0;
 /// A failed write is confirmed with this code of the platform unless a test chooses another.
 pub const DEFAULT_STORAGE_FAILURE_CODE: i32 = -5;
+/// The code given with a write that was made (`cpb.h`, `cpb_core_confirm_store`).
+const NO_PLATFORM_CODE: i32 = 0;
 
 /// What a device did with a message given quietly (`World::inject_quietly`).
 #[derive(Clone, Debug)]
@@ -521,10 +523,14 @@ impl World {
         if !self.called(participant, call).is_ok() {
             return Ok(call);
         }
-        let names = self.tool(position)?.store.names();
+        let mut names = self.tool(position)?.store.names();
+        // The tool asks for these when it needs them (api.md 8); it does not load them at start.
+        names.retain(|name| name.kind != cpb_record_kind::CPB_RECORD_TOOL_OWNER_KEY_UPDATE.0);
         let order = self.record_order(names, RecordOrder::FromTheSeed);
         let call = self.tool(position)?.load_records(&order)?;
-        self.called(participant, call);
+        if !self.called(participant, call).is_ok() {
+            return Ok(call);
+        }
         self.settle(participant)?;
         Ok(call)
     }
@@ -540,6 +546,8 @@ impl World {
             return Ok(());
         }
         loop {
+            // The tool queues more once it has what it asked for, so it is polled again.
+            let mut gave_updates = false;
             let stores = match participant {
                 Participant::Device(position) => {
                     let outputs = self.device(position)?.poll()?;
@@ -552,17 +560,18 @@ impl World {
                     let outputs = self.tool(position)?.poll()?;
                     let address = self.tool(position)?.address.clone();
                     for transmit in outputs.transmits {
+                        self.check_tool_address(position, &transmit.destination)?;
                         self.put_in_flight(participant, &address, transmit.destination, transmit.bytes);
                     }
-                    let mut wanted_from = None;
+                    let mut wanted_from = Vec::new();
                     for event in outputs.events {
                         if event.kind == cpb_tool_event_kind::CPB_TOOL_EVENT_OWNER_KEY_UPDATES_WANTED.0 {
-                            wanted_from = Some(event.epoch);
+                            wanted_from.push(event.epoch);
                         }
                         self.log(participant, Happening::ToolEvent(event));
                     }
-                    if let Some(epoch) = wanted_from {
-                        self.give_owner_key_updates(position, epoch)?;
+                    for epoch in wanted_from {
+                        gave_updates |= self.give_owner_key_updates(position, epoch)?;
                     }
                     for record in outputs.logs {
                         self.log(participant, Happening::Log(record));
@@ -577,11 +586,12 @@ impl World {
                 }
                 Participant::Attacker | Participant::Captured(_) => return Ok(()),
             };
-            if stores.is_empty() || self.store_policy.hold {
-                return Ok(());
+            let answered: &[StoreRequest] = if self.store_policy.hold { &[] } else { &stores };
+            for store in answered {
+                self.answer_store(participant, store)?;
             }
-            for store in stores {
-                self.answer_store(participant, &store)?;
+            if answered.is_empty() && !gave_updates {
+                return Ok(());
             }
         }
     }
@@ -607,22 +617,62 @@ impl World {
 
     /// A message for one device carries the address the last message of that device came from, or
     /// none (api.md 5.1): an address the sender was never given a message from, or one only other
-    /// participants sent from, breaks the rule, as does an address other than the one
-    /// `cpb_core_get_peer_address` gives first for that device.
+    /// participants sent from, breaks the rule. A device whose session the sender holds sent it a
+    /// message, so there the address is the one `cpb_core_get_peer_address` gives first.
     fn check_device_address(&mut self, position: usize, destination: &Destination) -> Result<(), String> {
         let Destination::Device { key_reference, address } = destination else {
             return Ok(());
         };
-        if address.is_empty() {
-            return Ok(());
-        }
         let sender = Participant::Device(position);
-        let device = self.devices.get(position).ok_or("no such device")?;
-        let never_given = !device.heard_from.contains(address);
+        let device = self.device(position)?;
+        let never_given = !address.is_empty() && !device.heard_from.contains(address);
+        let is_held = device.peer_named(key_reference)?.is_some();
+        let (latest_call, latest, _) = device.peer_address(key_reference, MOST_RECENT_ADDRESS)?;
+        self.check_origin(sender, "cpb_core_poll_transmit", key_reference, address, never_given)?;
+        if is_held && (!latest_call.is_ok() || latest.is_empty()) {
+            let detail = format!(
+                "returned {:?} and the address {latest:02x?} for the device {key_reference:02x?}, whose session the \
+                 core holds",
+                latest_call.status
+            );
+            return Err(self.broken(sender, Violation { function: latest_call.function, detail }));
+        }
+        if latest_call.is_ok() && &latest != address {
+            let detail = format!(
+                "a message for the device {key_reference:02x?} carries the address {address:02x?}, not {latest:02x?}, \
+                 the address of its last message that cpb_core_get_peer_address gives first"
+            );
+            return Err(self.broken(sender, Violation { function: "cpb_core_poll_transmit", detail }));
+        }
+        Ok(())
+    }
+
+    /// As `check_device_address`, for a tool: it seals a request to a session of the host it was
+    /// given the announcement of (format 11.1), so the request carries an address.
+    fn check_tool_address(&mut self, position: usize, destination: &Destination) -> Result<(), String> {
+        let Destination::Device { key_reference, address } = destination else {
+            return Ok(());
+        };
+        let sender = Participant::Tool(position);
+        let never_given = !self.heard.iter().any(|heard| heard.recipient == sender && &heard.address == address);
+        self.check_origin(sender, "cpb_tool_poll_transmit", key_reference, address, never_given)
+    }
+
+    /// Checks that `address`, unless it is empty, is one from which `sender` was given a message of
+    /// the device with `key_reference`, or one the attacker sent it. `never_given` is whether it was
+    /// given none at all from there.
+    fn check_origin(
+        &mut self,
+        sender: Participant,
+        function: &'static str,
+        key_reference: &[u8],
+        address: &[u8],
+        never_given: bool,
+    ) -> Result<(), String> {
         let origins: Vec<Participant> = self
             .heard
             .iter()
-            .filter(|heard| heard.recipient == sender && &heard.address == address)
+            .filter(|heard| heard.recipient == sender && heard.address == address)
             .map(|heard| heard.origin)
             .collect();
         let mut of_that_device = false;
@@ -632,41 +682,21 @@ impl World {
                 Participant::Device(other) => self
                     .devices
                     .get_mut(other)
-                    .is_some_and(|device| device.key_reference().is_ok_and(|reference| &reference == key_reference)),
+                    .is_some_and(|device| device.key_reference().is_ok_and(|reference| reference == key_reference)),
                 Participant::Captured(other) => {
-                    self.captured.get(other).is_some_and(|slot| &slot.key_reference == key_reference)
+                    self.captured.get(other).is_some_and(|slot| slot.key_reference == key_reference)
                 }
                 Participant::Tool(_) => false,
             };
         }
-        if never_given || (!origins.is_empty() && !of_that_device) {
-            let violation = Violation {
-                function: "cpb_core_poll_transmit",
-                detail: format!(
-                    "a message for the device {key_reference:02x?} carries the address {address:02x?}, from which \
-                     the sender was given no message of that device"
-                ),
-            };
-            let device = self.devices.get_mut(position).ok_or("no such device")?;
-            let message = format!("{}: {violation}", device.name);
-            device.violations.push(violation);
-            return Err(message);
+        if !never_given && (origins.is_empty() || of_that_device) {
+            return Ok(());
         }
-        let device = self.devices.get_mut(position).ok_or("no such device")?;
-        let (latest_call, latest, _) = device.peer_address(key_reference, MOST_RECENT_ADDRESS)?;
-        if latest_call.is_ok() && &latest != address {
-            let violation = Violation {
-                function: "cpb_core_poll_transmit",
-                detail: format!(
-                    "a message for the device {key_reference:02x?} carries the address {address:02x?}, not \
-                     {latest:02x?}, the address of its last message that cpb_core_get_peer_address gives first"
-                ),
-            };
-            let message = format!("{}: {violation}", device.name);
-            device.violations.push(violation);
-            return Err(message);
-        }
-        Ok(())
+        let detail = format!(
+            "a message for the device {key_reference:02x?} carries the address {address:02x?}, from which the sender \
+             was given no message of that device"
+        );
+        Err(self.broken(sender, Violation { function, detail }))
     }
 
     fn put_in_flight(&mut self, participant: Participant, address: &[u8], destination: Destination, bytes: Vec<u8>) {
@@ -679,8 +709,10 @@ impl World {
     }
 
     /// The application's answer to `CPB_TOOL_EVENT_OWNER_KEY_UPDATES_WANTED`: every owner key update
-    /// the tool asked to store, from `epoch` on, in the order of the epochs (api.md 8).
-    fn give_owner_key_updates(&mut self, position: usize, epoch: u16) -> Result<(), String> {
+    /// the tool asked to store, from `epoch` on, in the order of the epochs (api.md 8). Whether it
+    /// gave any. They are the records as the tool gave them, so the tool takes each.
+    fn give_owner_key_updates(&mut self, position: usize, epoch: u16) -> Result<bool, String> {
+        const FUNCTION: &str = "cpb_tool_give_owner_key_update";
         let participant = Participant::Tool(position);
         let mut updates: Vec<(u32, Vec<u8>)> = self
             .tool(position)?
@@ -692,13 +724,52 @@ impl World {
             .map(|(name, record)| (name.index, record.bytes.clone()))
             .collect();
         updates.sort_by_key(|(index, _)| *index);
-        for (_, bytes) in updates {
+        let gave_any = !updates.is_empty();
+        for (index, bytes) in updates {
             let tool = self.tool(position)?.tool()?;
             // SAFETY: the tool is live; the bytes are valid for the call.
             let status = unsafe { cpb_sys::cpb_tool_give_owner_key_update(tool, bytes.as_ptr(), bytes.len()) };
-            self.called(participant, Call { function: "cpb_tool_give_owner_key_update", status });
+            if !self.called(participant, Call { function: FUNCTION, status }).is_ok() {
+                let detail = format!("returned {status:?} for the update of epoch {index} it asked to store");
+                return Err(self.broken(participant, Violation { function: FUNCTION, detail }));
+            }
         }
-        Ok(())
+        Ok(gave_any)
+    }
+
+    /// Records a broken rule of the interface at the device or the tool that broke it, and gives it
+    /// as text.
+    pub(crate) fn broken(&mut self, participant: Participant, violation: Violation) -> String {
+        let (name, violations) = match participant {
+            Participant::Device(position) => match self.devices.get_mut(position) {
+                Some(device) => (device.name.as_str(), &mut device.violations),
+                None => return violation.to_string(),
+            },
+            Participant::Tool(position) => match self.tools.get_mut(position) {
+                Some(tool) => (tool.name.as_str(), &mut tool.violations),
+                None => return violation.to_string(),
+            },
+            Participant::Attacker | Participant::Captured(_) => return violation.to_string(),
+        };
+        let message = format!("{name}: {violation}");
+        violations.push(violation);
+        message
+    }
+
+    /// Every rule of the interface that the library broke in this run, with the device or tool that
+    /// broke it. A test may pass over the error the simulator gave at that point; the result of its
+    /// checks may not.
+    #[must_use]
+    pub fn violations(&self) -> Vec<String> {
+        let of_devices = self
+            .devices
+            .iter()
+            .flat_map(|device| device.violations.iter().map(|violation| format!("{}: {violation}", device.name)));
+        let of_tools = self
+            .tools
+            .iter()
+            .flat_map(|tool| tool.violations.iter().map(|violation| format!("{}: {violation}", tool.name)));
+        of_devices.chain(of_tools).collect()
     }
 
     fn ask_signer(&mut self, participant: Participant, request: SignatureRequest) -> Result<(), String> {
@@ -770,14 +841,16 @@ impl World {
         self.settle(participant)
     }
 
-    /// Answers one store request: written, or failed one time in `failure_one_in`.
+    /// Answers one store request: written, or failed one time in `failure_one_in`. The library takes
+    /// either answer to a request it made (api.md 5.2).
     ///
     /// # Errors
     ///
-    /// The participant does not exist or has no power.
+    /// The participant does not exist or has no power, or the library refused the answer.
     pub fn answer_store(&mut self, participant: Participant, store: &StoreRequest) -> Result<(), String> {
         let policy = self.store_policy;
         let written = policy.failure_one_in == 0 || !self.random.chance(1, policy.failure_one_in);
+        let code = if written { NO_PLATFORM_CODE } else { policy.underlying_code };
         let call = match participant {
             Participant::Device(position) => {
                 let device = self.device(position)?;
@@ -786,7 +859,7 @@ impl World {
                 } else {
                     device.store.fail(store.store_id)
                 };
-                device.confirm_store(store.store_id, written, policy.underlying_code)?
+                device.confirm_store(store.store_id, written, code)?
             }
             Participant::Tool(position) => {
                 let tool = self.tool(position)?;
@@ -795,13 +868,19 @@ impl World {
                 } else {
                     tool.store.fail(store.store_id)
                 };
-                tool.confirm_store(store.store_id, written, policy.underlying_code)?
+                tool.confirm_store(store.store_id, written, code)?
             }
             Participant::Attacker | Participant::Captured(_) => return Ok(()),
         };
         self.log(participant, Happening::Stored { store_id: store.store_id, written });
-        self.called(participant, call);
-        Ok(())
+        if self.called(participant, call).is_ok() {
+            return Ok(());
+        }
+        let detail = format!(
+            "returned {:?} for the store request {} the library made, written {written}, code {code}",
+            call.status, store.store_id
+        );
+        Err(self.broken(participant, Violation { function: call.function, detail }))
     }
 
     /// Answers every store request a device holds unconfirmed, as `store_policy` says but without
@@ -890,7 +969,8 @@ impl World {
     }
 
     /// `cpb_core_wipe` on a device (api.md 3.4): the call and the number of bytes of its memory
-    /// still not zero. The call enters the history, so the oracle forgets what the device was.
+    /// still not zero. The call enters the history, so the oracle forgets what the device was. A
+    /// wiped core has no deadline left.
     ///
     /// # Errors
     ///
@@ -898,6 +978,9 @@ impl World {
     pub fn wipe_device(&mut self, position: usize) -> Result<(Call, usize), String> {
         let (call, nonzero) = self.device(position)?.wipe()?;
         let call = self.called(Participant::Device(position), call);
+        if let Some(slot) = self.deadlines.get_mut(position) {
+            *slot = None;
+        }
         Ok((call, nonzero))
     }
 
@@ -946,7 +1029,7 @@ impl World {
     }
 
     /// The participants a message goes to: every device but the sender for all devices, the
-    /// device with that key reference, or the participant with that address.
+    /// device with that key reference, or the participant with that address, each while it has power.
     pub fn recipients(&mut self, envelope: &Envelope) -> Vec<Participant> {
         match &envelope.destination {
             // A tool takes the session announcements of the host to seal its requests to
@@ -979,8 +1062,13 @@ impl World {
                 )
                 .collect(),
             Destination::Reply { address } => {
-                let devices = self.devices.iter().enumerate().filter(|(_, device)| &device.address == address);
-                let tools = self.tools.iter().enumerate().filter(|(_, tool)| &tool.address == address);
+                let devices = self
+                    .devices
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, device)| device.is_powered() && &device.address == address);
+                let tools =
+                    self.tools.iter().enumerate().filter(|(_, tool)| tool.is_powered() && &tool.address == address);
                 let captured = self.captured.iter().enumerate().filter(|(_, slot)| &slot.address == address);
                 devices
                     .map(|(position, _)| Participant::Device(position))
@@ -1375,5 +1463,81 @@ impl World {
             let _ = writeln!(text, "{:>10} {:?} {:?}", entry.time, entry.participant, entry.happening);
         }
         text
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use cpb_sys::cpb_cipher_suite;
+
+    use super::{DEFAULT_STORAGE_FAILURE_CODE, World};
+    use crate::device::{DeviceConfig, StoreRequest};
+    use crate::interface::Destination;
+    use crate::network::{Envelope, Participant};
+    use crate::storage::{Operation, RecordName};
+
+    const SEED: u64 = 1;
+    const SUITE: cpb_cipher_suite = cpb_cipher_suite::CPB_CIPHER_SUITE_P256_CHACHA20POLY1305_SHA256;
+    /// A store request the library of these tests never made, so it refuses the answer.
+    const NEVER_MADE: StoreRequest =
+        StoreRequest { store_id: 1, name: RecordName { kind: 1, index: 0 }, operation: Operation::Delete };
+
+    fn world_with_a_device() -> Result<(World, usize), String> {
+        let mut world = World::new(SEED);
+        let position = world.add_device("device", DeviceConfig::new(SUITE));
+        let made = world.device(position)?.power_on()?;
+        if made.is_ok() { Ok((world, position)) } else { Err(format!("{made:?}")) }
+    }
+
+    #[test]
+    fn a_write_that_was_made_carries_no_code_of_the_platform() -> Result<(), String> {
+        for (failure_one_in, code) in [(0, 0), (1, DEFAULT_STORAGE_FAILURE_CODE)] {
+            let (mut world, position) = world_with_a_device()?;
+            world.store_policy.failure_one_in = failure_one_in;
+            assert!(world.answer_store(Participant::Device(position), &NEVER_MADE).is_err());
+            let broken = world.violations();
+            assert_eq!(broken.len(), 1, "{broken:?}");
+            assert!(broken.iter().all(|violation| violation.ends_with(&format!("code {code}"))), "{broken:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_reply_reaches_no_participant_without_power() -> Result<(), String> {
+        let (mut world, position) = world_with_a_device()?;
+        let address = world.device(position)?.address.clone();
+        let reply = Envelope {
+            id: 0,
+            from: Participant::Attacker,
+            from_address: Vec::new(),
+            destination: Destination::Reply { address },
+            bytes: Vec::new(),
+            sent_at: 0,
+        };
+        assert_eq!(world.recipients(&reply), vec![Participant::Device(position)]);
+        world.lose_power(position)?;
+        assert!(world.recipients(&reply).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_wiped_device_has_no_deadline() -> Result<(), String> {
+        let (mut world, position) = world_with_a_device()?;
+        world.deadlines = vec![Some(SEED)];
+        let (wiped, _) = world.wipe_device(position)?;
+        assert!(wiped.is_ok());
+        assert_eq!(world.deadlines, vec![None]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_request_of_a_tool_carries_the_address_of_the_device() -> Result<(), String> {
+        let (mut world, _) = world_with_a_device()?;
+        let tool = world.add_tool("tool", SUITE);
+        let to = |address: &[u8]| Destination::Device { key_reference: vec![1], address: address.to_vec() };
+        assert!(world.check_tool_address(tool, &to(b"")).is_err());
+        assert!(world.check_tool_address(tool, &to(b"made up")).is_err());
+        assert_eq!(world.violations().len(), 2);
+        Ok(())
     }
 }

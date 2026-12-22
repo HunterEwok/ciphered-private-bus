@@ -26,7 +26,9 @@ check it. The program checks that:
     private-use suite, or a quotation of another document, has `outside`;
   * a row may instead say in `awaits` what its test still needs (a debt, not a limit of the
     interface): such a row names no test and no `outside`, and the program lists it;
-  * every test a row names is `<path>::<function>`, and that file defines that function;
+  * a row that names tests may say in `not_reached` what of its requirement they do not reach, and
+    why: a row without it claims that its tests cover the whole requirement;
+  * every test a row names is `<path>::<function>`, a `#[test]` function of that file;
   * every `Requirement: <identifier>` that a file under tests/ or tools/ cites names a row.
 
   check_requirements.py            check the table
@@ -69,13 +71,15 @@ TRANSITION_CELLS = 5
 PREFIXES = {"keyword": ("F-", "A-"), "receiver_check": ("R-",), "transition": ("T-",)}
 DOCUMENT_PREFIX = {"format": "F-", "api": "A-"}
 FIELDS = {
-    "keyword": ("id", "document", "section", "phrase", "party", "tests", "outside", "awaits"),
-    "receiver_check": ("id", "section", "phrase", "tests", "outside", "awaits"),
-    "transition": ("id", "state", "input", "tests", "outside", "awaits"),
+    "keyword": ("id", "document", "section", "phrase", "party", "tests", "outside", "awaits", "not_reached"),
+    "receiver_check": ("id", "section", "phrase", "tests", "outside", "awaits", "not_reached"),
+    "transition": ("id", "state", "input", "tests", "outside", "awaits", "not_reached"),
 }
 PARTIES = ("core", "tool", "implementation", "application", "suite", "quotation")
 OUTSIDE_PARTIES = ("application", "suite", "quotation")
 TEST_NAME = re.compile(r"^(?P<path>[A-Za-z0-9_./-]+)::(?P<function>[A-Za-z_][A-Za-z0-9_]*)$")
+# The lines of a Rust test function above its name: its own attribute, then any others.
+TEST_ATTRIBUTES = r"^#\[test\]\n(?:#\[[^\n]*\]\n)*"
 CITATION = re.compile(r"\bRequirement: ([A-Z]+-\d+)\b")
 SENTENCE_END = re.compile(r"(?<=[.])\s+(?=[A-Z`*\[])")
 LIST_ITEM = re.compile(r"^(?:- |(\d+)\. )")
@@ -235,8 +239,9 @@ def check_tests(where: str, row: dict[str, Any], files: dict[str, str], errors: 
         return []
     if not isinstance(outside, str):
         errors.append(f"{where}: outside is not a text")
-    if not isinstance(row.get("awaits", ""), str):
-        errors.append(f"{where}: awaits is not a text")
+    for name in ("awaits", "not_reached"):
+        if not isinstance(row.get(name, ""), str):
+            errors.append(f"{where}: {name} is not a text")
     for test in tests:
         match = TEST_NAME.match(test)
         if not match:
@@ -245,8 +250,8 @@ def check_tests(where: str, row: dict[str, Any], files: dict[str, str], errors: 
         source = files.get(match.group("path"))
         if source is None:
             errors.append(f"{where}: the test {test} names a file that does not exist")
-        elif not re.search(rf"\b(?:fn|def) {match.group('function')}\b", source):
-            errors.append(f"{where}: {match.group('path')} defines no function {match.group('function')}")
+        elif not re.search(rf"{TEST_ATTRIBUTES}fn {match.group('function')}\b", source, re.MULTILINE):
+            errors.append(f"{where}: {match.group('path')} defines no test {match.group('function')}")
     return tests
 
 
@@ -278,6 +283,8 @@ def check_coverage(where: str, row: dict[str, Any], files: dict[str, str], resul
         result.errors.append(f"{where}: a requirement on the {party} says in no outside why no test checks it")
     if tests and row.get("outside"):
         result.errors.append(f"{where}: names tests and also says it is outside the tests")
+    if row.get("not_reached") and not tests:
+        result.errors.append(f"{where}: names no test and also says what its tests do not reach")
     awaits = row.get("awaits")
     if awaits and tests:
         result.errors.append(f"{where}: names tests and also says what its test awaits")

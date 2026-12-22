@@ -257,7 +257,7 @@ impl<'a> Frame<'a> {
 
 /// Whether `minor_version` is later than the core's own, so that a message of it may carry a
 /// tail (format 3.3).
-const fn is_later_minor_version(minor_version: u8) -> bool {
+pub(crate) const fn is_later_minor_version(minor_version: u8) -> bool {
     minor_version > OWN_MINOR_VERSION
 }
 
@@ -330,6 +330,14 @@ pub(crate) fn write_message<S: Sink + ?Sized>(
         (Some(field), Extent::Whole) => put_fixed(&mut forward, field.bytes, field.length, field.place),
         _ => Ok(()),
     }
+}
+
+/// The header of a message of `kind` in the core's own version whose content has `length` bytes: that of
+/// a message put together part by part (format 3.1).
+#[must_use]
+pub fn message_header_bytes(kind: MessageKind, length: u32) -> [u8; MESSAGE_HEADER_LENGTH] {
+    let [first, second, third, fourth] = length.to_be_bytes();
+    [OWN_MAJOR_VERSION, OWN_MINOR_VERSION, kind.value(), first, second, third, fourth]
 }
 
 /// Passes `dyn Sink` writes through to a sink of any type.

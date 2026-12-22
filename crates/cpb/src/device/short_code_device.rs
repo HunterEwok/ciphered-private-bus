@@ -115,7 +115,7 @@ pub(super) struct OwnShortCode {
     registration: Option<HeldRegistration>,
     /// How many codes it issued since it started: the number of the registration in the area.
     issued: u32,
-    failures: ShortCodeFailures,
+    pub(super) failures: ShortCodeFailures,
     /// Whether the record of the counts was given back.
     failures_loaded: bool,
     /// The version of the counts.
@@ -339,12 +339,6 @@ impl Core<'_> {
         let result = self.finish(result);
         self.advance_and_log();
         result
-    }
-
-    /// The failed attempts the device counts.
-    #[cfg(test)]
-    pub(super) const fn short_code_failures_of_device(&self) -> ShortCodeFailures {
-        self.short_code.failures
     }
 
     /// Whether a window is open: it closes once the device takes the bootstrap packet (format 8.6), and

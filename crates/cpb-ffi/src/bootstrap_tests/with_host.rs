@@ -15,10 +15,8 @@ use crate::core_api::{
     CoreLimits, EventFields, KeyReferenceFields, LentBytes, cpb_core_get_device_key, cpb_core_last_error,
     cpb_core_poll_event,
 };
-use crate::group_tests::{
-    Device, GROUP_LIMITS, HOST, LATER_TIME, SUITE, device_of_group, device_outside, same_device, settle, state_of,
-    store_all,
-};
+use crate::device_tests::{Device, GROUP_LIMITS, SUITE, device_outside, state_of, store_all};
+use crate::group_tests::{HOST, LATER_TIME, device_of_group, same_device, settle};
 use crate::manage_api::AdmissionRequestFields;
 
 /// More bytes than a bootstrapping code has.

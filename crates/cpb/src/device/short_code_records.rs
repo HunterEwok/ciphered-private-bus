@@ -15,7 +15,7 @@
 use core::fmt;
 use core::num::NonZeroU32;
 
-use zeroize::{Zeroize, ZeroizeOnDrop};
+use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 use super::config::Config;
 use super::group::{close, encode_group_record, open, place, refused, with_header};
@@ -57,7 +57,7 @@ const ZERO_DIGIT: u8 = b'0';
 
 /// The digits of a short bootstrapping code. No `Copy` and no `Clone`; its `Debug` shows only its name.
 pub struct ShortCodeDigits {
-    digits: [u8; MAX_SHORT_CODE_DIGITS],
+    digits: Zeroizing<[u8; MAX_SHORT_CODE_DIGITS]>,
     count: usize,
 }
 
@@ -66,7 +66,7 @@ impl ShortCodeDigits {
     /// number of characters, one that is no digit, or a number that format 8.6 excludes.
     #[must_use]
     pub fn new(typed: &[u8], count: usize) -> Option<Self> {
-        let mut code = Self { digits: [0; MAX_SHORT_CODE_DIGITS], count };
+        let mut code = Self { digits: Zeroizing::new([0; MAX_SHORT_CODE_DIGITS]), count };
         if typed.len() != count || !typed.iter().all(u8::is_ascii_digit) || !is_allowed(typed) {
             return None;
         }
@@ -78,7 +78,7 @@ impl ShortCodeDigits {
     /// more digits.
     #[must_use]
     pub fn of_number(number: u64, count: usize) -> Option<Self> {
-        let mut code = Self { digits: [0; MAX_SHORT_CODE_DIGITS], count };
+        let mut code = Self { digits: Zeroizing::new([0; MAX_SHORT_CODE_DIGITS]), count };
         let mut rest = number;
         for digit in code.digits.get_mut(..count)?.iter_mut().rev() {
             let last = u8::try_from(rest.checked_rem(DECIMAL)?).ok()?;
@@ -116,12 +116,7 @@ impl fmt::Debug for ShortCodeDigits {
     }
 }
 
-impl Drop for ShortCodeDigits {
-    fn drop(&mut self) {
-        self.digits.zeroize();
-    }
-}
-
+// Its digits erase themselves.
 impl ZeroizeOnDrop for ShortCodeDigits {}
 
 /// The counts of failed attempts with a short bootstrapping code, at either side (format 8.6).

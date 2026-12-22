@@ -15,7 +15,7 @@
 
 use core::num::NonZeroU32;
 
-use zeroize::{Zeroize, ZeroizeOnDrop};
+use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 use super::{CryptoError, equal_in_constant_time};
 
@@ -54,9 +54,9 @@ pub struct ShortCodeTranscript<'t> {
 /// The keys of one exchange, before either tag has been checked: the shared key may be used only
 /// once the tag of the other side has verified (format 10.2).
 pub struct ShortCodeKeys {
-    pub(super) host_tag: [u8; MAX_SHORT_CODE_TAG],
-    pub(super) new_device_tag: [u8; MAX_SHORT_CODE_TAG],
-    pub(super) shared_key: [u8; MAX_SHORT_CODE_TAG],
+    pub(super) host_tag: Zeroizing<[u8; MAX_SHORT_CODE_TAG]>,
+    pub(super) new_device_tag: Zeroizing<[u8; MAX_SHORT_CODE_TAG]>,
+    pub(super) shared_key: Zeroizing<[u8; MAX_SHORT_CODE_TAG]>,
     /// Npc: the bytes of each of the three that are in use.
     pub(super) length: usize,
     /// Whether this side quits whatever tag it is shown: `z = 1` of RFC 8133, Section 4.3, for a
@@ -64,14 +64,7 @@ pub struct ShortCodeKeys {
     pub(super) quits: bool,
 }
 
-impl Drop for ShortCodeKeys {
-    fn drop(&mut self) {
-        self.host_tag.zeroize();
-        self.new_device_tag.zeroize();
-        self.shared_key.zeroize();
-    }
-}
-
+// Each of its secrets erases itself.
 impl ZeroizeOnDrop for ShortCodeKeys {}
 
 impl core::fmt::Debug for ShortCodeKeys {
@@ -89,11 +82,11 @@ impl ShortCodeKeys {
         feature = "suite-0x0005"
     ))]
     /// Keys of `length` bytes each, all zero until they are derived.
-    pub(super) const fn new(length: usize) -> Self {
+    pub(super) fn new(length: usize) -> Self {
         Self {
-            host_tag: [0; MAX_SHORT_CODE_TAG],
-            new_device_tag: [0; MAX_SHORT_CODE_TAG],
-            shared_key: [0; MAX_SHORT_CODE_TAG],
+            host_tag: Zeroizing::new([0; MAX_SHORT_CODE_TAG]),
+            new_device_tag: Zeroizing::new([0; MAX_SHORT_CODE_TAG]),
+            shared_key: Zeroizing::new([0; MAX_SHORT_CODE_TAG]),
             length,
             quits: false,
         }
@@ -101,18 +94,27 @@ impl ShortCodeKeys {
 
     /// Keys whose every byte is `byte`.
     #[cfg(test)]
-    pub(super) const fn filled_for_tests(byte: u8) -> Self {
+    pub(super) fn filled_for_tests(byte: u8) -> Self {
         Self {
-            host_tag: [byte; MAX_SHORT_CODE_TAG],
-            new_device_tag: [byte; MAX_SHORT_CODE_TAG],
-            shared_key: [byte; MAX_SHORT_CODE_TAG],
+            host_tag: Zeroizing::new([byte; MAX_SHORT_CODE_TAG]),
+            new_device_tag: Zeroizing::new([byte; MAX_SHORT_CODE_TAG]),
+            shared_key: Zeroizing::new([byte; MAX_SHORT_CODE_TAG]),
             length: MAX_SHORT_CODE_TAG,
             quits: false,
         }
     }
 
     /// The shared key whether or not a tag was checked, also of a side that quits.
-    #[cfg(test)]
+    #[cfg(all(
+        test,
+        any(
+            feature = "suite-0x0001",
+            feature = "suite-0x0002",
+            feature = "suite-0x0003",
+            feature = "suite-0x0004",
+            feature = "suite-0x0005"
+        )
+    ))]
     pub(super) fn unchecked_shared_key(&self) -> &[u8] {
         self.in_use(&self.shared_key)
     }
@@ -243,8 +245,8 @@ pub trait ShortCodeCrypto: Sync {
     feature = "suite-0x0005"
 ))]
 /// Zero bytes that hold a secret of `N` bytes and are erased when dropped.
-pub(super) fn secret<const N: usize>() -> zeroize::Zeroizing<[u8; N]> {
-    zeroize::Zeroizing::new([0; N])
+pub(super) fn secret<const N: usize>() -> Zeroizing<[u8; N]> {
+    Zeroizing::new([0; N])
 }
 
 #[cfg(test)]

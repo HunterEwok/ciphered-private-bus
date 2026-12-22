@@ -13,6 +13,8 @@
     feature = "suite-0x0006"
 ))]
 
+use core::cell::Cell;
+
 use super::bootstrap_admission::RequestSlot;
 use super::bootstrap_codes::CodeSlot;
 use super::bootstrap_exchange::ExchangeSlot;
@@ -35,6 +37,9 @@ pub(super) const KIND_LENGTH: usize = 2;
 
 /// The version of a record that has none in its bytes.
 const NO_VERSION: u16 = 0;
+
+/// More records, messages or events than any core of a test gives before it has none.
+const MOST_OUTPUTS_IN_A_ROW: usize = 1024;
 
 /// The longest part of a record the tests' cores lend: short, so that a record comes in parts.
 pub(super) const TEST_MESSAGE_PART: u32 = 16;
@@ -128,6 +133,7 @@ impl Memory {
 
     /// A core in this memory.
     pub(super) fn core(&mut self, config: Config) -> Core<'_> {
+        OUTPUTS_IN_A_ROW.set(0);
         let tables = Tables {
             store: &mut self.store,
             events: &mut self.events,
@@ -158,11 +164,27 @@ pub(super) struct Polled {
     pub(super) bytes: Vec<u8>,
 }
 
+std::thread_local! {
+    /// How many outputs the cores of the test have given since one of them had none or was made.
+    static OUTPUTS_IN_A_ROW: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Counts `output` of a core, and gives it back: a core that never comes to the end of its outputs fails
+/// the test at once, and does not fill the memory with them.
+pub(super) fn in_a_row<T>(output: Option<T>) -> Option<T> {
+    let count = OUTPUTS_IN_A_ROW.take();
+    if output.is_some() {
+        assert!(count < MOST_OUTPUTS_IN_A_ROW, "a core gives outputs without end");
+        OUTPUTS_IN_A_ROW.set(count.checked_add(1).unwrap());
+    }
+    output
+}
+
 /// Polls the parts of the next record and checks that they come in order, none longer than the
 /// limit, each with the same length of the whole; `None` if no record waits.
 pub(super) fn poll_record(core: &mut Core<'_>) -> Option<Polled> {
     let most = usize::try_from(core.config().limits().max_message_part).unwrap();
-    let first = core.poll_store().unwrap()?;
+    let first = in_a_row(core.poll_store().unwrap())?;
     let mut polled = Polled {
         store_id: first.store_id,
         kind: first.record_kind,

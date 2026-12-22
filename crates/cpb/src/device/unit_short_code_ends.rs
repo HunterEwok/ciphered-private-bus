@@ -120,7 +120,7 @@ fn a_window_closes_after_the_limits_of_failed_attempts() {
         // A person opens a new window with the same code, which goes on from the counts the format keeps.
         open_window(&mut nodes[NEW]);
         let kept = if counts_in_a_row(suite) { limit } else { 0 };
-        assert_eq!(nodes[NEW].core.short_code_failures_of_device(), ShortCodeFailures { failures: kept, in_a_row: 0 });
+        assert_eq!(nodes[NEW].core.short_code.failures, ShortCodeFailures { failures: kept, in_a_row: 0 });
     }
 }
 
@@ -321,7 +321,7 @@ fn a_restart_of_the_new_device_closes_the_window_and_keeps_the_attempt_counted()
             nodes[NEW] = again;
             let counted = matches!(kind, MessageKind::ShortCodeDeviceAnnouncement | MessageKind::ShortCodeConfirmation);
             let failures = u32::from(counted);
-            assert_eq!(nodes[NEW].core.short_code_failures_of_device(), all_in_a_row(suite, failures));
+            assert_eq!(nodes[NEW].core.short_code.failures, all_in_a_row(suite, failures));
             assert_eq!(nodes[NEW].core.close_short_code_window(START), Err(Status::ShortCodeWindowClosed));
             for message in waiting.iter().filter(|message| message.from == HOST) {
                 // A core that began no session yet reads no message.

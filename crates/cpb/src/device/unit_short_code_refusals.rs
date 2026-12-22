@@ -193,7 +193,7 @@ fn a_window_opens_for_a_time_and_a_name_within_the_limits() {
 
 /// Gives each of `changed` to the other side, which discards it with the check beside it and goes on.
 fn assert_discards(nodes: &mut [Node<'_>], disk: &mut Disk, changed: &[(Passed, Rule)]) {
-    let failures = |nodes: &[Node<'_>]| (counts_of(&nodes[HOST]), nodes[NEW].core.short_code_failures_of_device());
+    let failures = |nodes: &[Node<'_>]| (counts_of(&nodes[HOST]), nodes[NEW].core.short_code.failures);
     let before = failures(nodes);
     for (position, (message, rule)) in changed.iter().enumerate() {
         assert_eq!(pass(nodes, message), Err(*rule), "{position}");

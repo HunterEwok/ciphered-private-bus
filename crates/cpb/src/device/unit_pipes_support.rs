@@ -22,7 +22,7 @@ use super::transmit::{Destination, TransportAddress};
 use super::unit_group_support::{Bytes, TestGroup};
 use super::unit_packets_support::device_private;
 use super::unit_session_support::{START, join, join_as_host, join_as_uncertified_host, poll_message};
-use super::unit_support::{Memory, entropy, first_suite, host_config, store_next};
+use super::unit_support::{Memory, entropy, first_suite, host_config, in_a_row, store_next};
 use crate::codec::{
     Announcement, AnyMessage, CipherSuite, Element, RefHashInput, RefHashValue, SessionAnnouncement, label,
 };
@@ -58,7 +58,7 @@ impl Node<'_> {
 
     /// Moves the events of the core into [`Node::events`], as an application polls them.
     pub(super) fn take_events(&mut self) {
-        while let Some((event, _)) = self.core.poll_event().unwrap() {
+        while let Some((event, _)) = in_a_row(self.core.poll_event().unwrap()) {
             if let Event::PacketAccepted { payload, .. } = event {
                 self.payloads.push(self.core.event_bytes(payload).to_vec());
             }

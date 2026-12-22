@@ -20,7 +20,7 @@
 
 use core::fmt;
 
-use zeroize::{Zeroize, ZeroizeOnDrop};
+use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 use super::log::{KeyReference, MAX_HASH_LENGTH};
 use super::names::Rule;
@@ -35,13 +35,13 @@ use crate::crypto::schedule::{ScheduleError, ref_hash};
 use crate::crypto::{SuiteCrypto, equal_in_constant_time};
 
 /// The secret of a bootstrapping code. No `Copy` and no `Clone`; its `Debug` shows only its name.
-pub struct CodeSecret([u8; CODE_SECRET_LENGTH]);
+pub struct CodeSecret(Zeroizing<[u8; CODE_SECRET_LENGTH]>);
 
 impl CodeSecret {
     /// The secret `bytes`, or `None` if they are not Ncode bytes.
     #[must_use]
     pub fn new(bytes: &[u8]) -> Option<Self> {
-        let mut secret = Self([0; CODE_SECRET_LENGTH]);
+        let mut secret = Self(Zeroizing::new([0; CODE_SECRET_LENGTH]));
         if bytes.len() != CODE_SECRET_LENGTH {
             return None;
         }
@@ -51,8 +51,8 @@ impl CodeSecret {
 
     /// Its bytes.
     #[must_use]
-    pub const fn as_bytes(&self) -> &[u8] {
-        &self.0
+    pub fn as_bytes(&self) -> &[u8] {
+        &*self.0
     }
 }
 
@@ -62,12 +62,7 @@ impl fmt::Debug for CodeSecret {
     }
 }
 
-impl Drop for CodeSecret {
-    fn drop(&mut self) {
-        self.0.zeroize();
-    }
-}
-
+// Its bytes erase themselves.
 impl ZeroizeOnDrop for CodeSecret {}
 
 /// The form of a bootstrapping code (format 8.1, 8.6).

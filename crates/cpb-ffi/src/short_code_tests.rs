@@ -13,15 +13,12 @@ use core::ptr::{null, null_mut};
 
 use cpb::codec::MIN_PBKDF_ITERATIONS;
 use cpb::device::events::{EVENT_KIND_SHORT_CODE_ATTEMPT_FAILED, EVENT_KIND_SHORT_CODE_WINDOW_CLOSED};
-use cpb::device::names::RecordKind;
 use cpb::device::short_code_device::WindowCloseReason;
 use cpb::device::short_code_records::MAX_SHORT_CODE_DIGITS;
 use cpb::status::Status;
 
-use crate::core_api::{
-    CoreHandle, CoreLimits, EventFields, Store, cpb_core_confirm_store, cpb_core_poll_event, cpb_core_poll_store,
-};
-use crate::group_tests::{Device, GROUP_LIMITS, SUITE, device_outside, status, store_all};
+use crate::core_api::{CoreLimits, EventFields, cpb_core_poll_event};
+use crate::device_tests::{Device, GROUP_LIMITS, SUITE, device_outside, status, store_all};
 use crate::short_code_api::{
     cpb_core_close_short_code_window, cpb_core_enter_short_code, cpb_core_issue_short_code,
     cpb_core_open_short_code_window,
@@ -57,15 +54,6 @@ fn issue(device: &Device, iterations: u32, capacity: usize) -> (Status, usize, V
         cpb_core_issue_short_code(device.core, iterations, digits.as_mut_ptr().cast(), capacity, &raw mut length)
     };
     (status(given), length, digits)
-}
-
-/// The digits of a code `device` issues, its records written.
-fn issued(device: &Device) -> Vec<u8> {
-    let (given, length, digits) = issue(device, MIN_PBKDF_ITERATIONS, digit_count());
-    assert_eq!((given, length), (Status::Ok, digits.len()));
-    assert!(digits.iter().all(u8::is_ascii_digit));
-    store_all(device.core);
-    digits
 }
 
 /// Opens a window of `device` for `seconds` seconds, proposing `name`.
@@ -106,30 +94,6 @@ fn events(device: &Device) -> Vec<(u32, [u32; 2], u32)> {
 /// The end of a window with no failed attempt, for `reason`.
 fn closed(reason: WindowCloseReason) -> Vec<(u32, [u32; 2], u32)> {
     vec![(EVENT_KIND_SHORT_CODE_WINDOW_CLOSED, [0, 0], reason.value())]
-}
-
-/// Confirms the records of `core`, those of the failed attempts as not written; how many of these came.
-fn store_without_failures(core: *mut CoreHandle) -> usize {
-    let mut refused = 0_usize;
-    loop {
-        // SAFETY: `Store` is plain data; the size is set as the caller sets it.
-        let mut store: Store = unsafe { core::mem::zeroed() };
-        store.struct_size = u32::try_from(size_of::<Store>()).unwrap();
-        // SAFETY: the core is live and the structure is the test's.
-        if status(unsafe { cpb_core_poll_store(core, &raw mut store) }) == Status::Empty {
-            return refused;
-        }
-        let end = store.offset.checked_add(u64::try_from(store.part.length).unwrap()).unwrap();
-        if end < store.record_length {
-            continue;
-        }
-        let of_failures = store.record_kind == RecordKind::ShortCodeFailures.value();
-        let answer = if of_failures { Status::StorageFailed } else { Status::Ok };
-        // SAFETY: the core is live.
-        let confirmed = unsafe { cpb_core_confirm_store(core, store.store_id, answer.value(), 0) };
-        assert_eq!(status(confirmed), Status::Ok);
-        refused = refused.checked_add(usize::from(of_failures)).unwrap();
-    }
 }
 
 #[test]
@@ -205,13 +169,48 @@ fn typing_a_short_code_is_a_function_of_the_host_part() {
 mod with_host {
     use cpb::device::bootstrap_codes::CodeCloseReason;
     use cpb::device::events::EVENT_KIND_BOOTSTRAPPING_CODE_CLOSED;
-    use cpb::device::names::Role;
+    use cpb::device::names::{RecordKind, Role};
 
     use super::*;
     use crate::bootstrap_api::cpb_core_revoke_bootstrapping_code;
-    use crate::group_tests::{HOST, device_of_group, settle, state_of};
+    use crate::core_api::{CoreHandle, Store, cpb_core_confirm_store, cpb_core_poll_store};
+    use crate::device_tests::state_of;
+    use crate::group_tests::{HOST, device_of_group, settle};
     use crate::peer_api::cpb_core_receive;
     use crate::session_api::{Transmit, cpb_core_poll_transmit};
+
+    /// The digits of a code `device` issues, its records written.
+    fn issued(device: &Device) -> Vec<u8> {
+        let (given, length, digits) = issue(device, MIN_PBKDF_ITERATIONS, digit_count());
+        assert_eq!((given, length), (Status::Ok, digits.len()));
+        assert!(digits.iter().all(u8::is_ascii_digit));
+        store_all(device.core);
+        digits
+    }
+
+    /// Confirms the records of `core`, those of the failed attempts as not written; how many of these came.
+    fn store_without_failures(core: *mut CoreHandle) -> usize {
+        let mut refused = 0_usize;
+        loop {
+            // SAFETY: `Store` is plain data; the size is set as the caller sets it.
+            let mut store: Store = unsafe { core::mem::zeroed() };
+            store.struct_size = u32::try_from(size_of::<Store>()).unwrap();
+            // SAFETY: the core is live and the structure is the test's.
+            if status(unsafe { cpb_core_poll_store(core, &raw mut store) }) == Status::Empty {
+                return refused;
+            }
+            let end = store.offset.checked_add(u64::try_from(store.part.length).unwrap()).unwrap();
+            if end < store.record_length {
+                continue;
+            }
+            let of_failures = store.record_kind == RecordKind::ShortCodeFailures.value();
+            let answer = if of_failures { Status::StorageFailed } else { Status::Ok };
+            // SAFETY: the core is live.
+            let confirmed = unsafe { cpb_core_confirm_store(core, store.store_id, answer.value(), 0) };
+            assert_eq!(status(confirmed), Status::Ok);
+            refused = refused.checked_add(usize::from(of_failures)).unwrap();
+        }
+    }
 
     /// A host of a group and a device outside it.
     fn pair() -> [Device; 2] {

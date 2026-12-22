@@ -31,8 +31,7 @@ The goals about the origin and secrecy of the messages of the bus:
 | --- | --- | --- |
 | ProVerif | 2.05 | <https://bblanche.gitlabpages.inria.fr/proverif/> |
 
-Each part of the model is a `.pv` file that uses the library `primitives.pvl`; `keys.pv` is the
-first skeleton, with no query, and goes once the parts are checked.
+Each part of the model is a `.pv` file that uses the library `primitives.pvl`.
 `check_keys_proverif.sh` runs every check of every part; until the checks have run, it shows only
 that the files are read.
 

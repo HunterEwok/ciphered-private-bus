@@ -15,8 +15,9 @@
 #      ADDRESS: "the sentence of the goals it is about" *)
 #   query event(...).    ProVerif must answer false: the events are reachable.
 #
-#   (* breakage of NAME: what is removed *)
-#   if CONDITION then    The condition becomes true; the property NAME must then be false.
+#   (* breakage of NAME: what is changed *)
+#   if CONDITION then    The condition becomes true; the property NAME must then be false. A
+#                        breakage of another statement gives the code that replaces it.
 #
 # Each check runs as a file of its own with that one query, so each answer belongs to one check and
 # the checks run side by side. A property or run without an address, a breakage of a property that
@@ -25,6 +26,9 @@
 # Answers (ProVerif manual, Section 3.3.1): "true" is a proof for any number of sessions; "false"
 # comes with an attack trace; "cannot be proved" means that ProVerif does not know, and is never a
 # PASS.
+#
+# The number of checks at once leaves memory and processors free for the rest of the machine; there
+# is always at least one.
 #
 # Settings, all optional:
 #   PROVERIF            the proverif program (default: proverif on the PATH)
@@ -41,10 +45,13 @@
 set -euo pipefail
 
 readonly default_memory_per_check_gb=8
-readonly cpu_share_percent=90
-readonly percent=100
+readonly memory_left_free_gb=8
+readonly processors_left_free=10
 readonly kibibytes_per_gibibyte=1048576
 readonly seconds_between_alive_lines=60
+# Columns of the list of checks.
+readonly kind_column=2
+readonly part_column=6
 
 model_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 proverif="${PROVERIF:-proverif}"
@@ -165,7 +172,7 @@ for file_name in sorted(os.listdir(model_dir)):
                           f"line {text[: query_start.start()].count(chr(10)) + 1}")
     broken = set()
     for found in breakage_comment.finditer(text):
-        name, removed, code = found.groups()
+        name, changed, code = found.groups()
         if name not in properties:
             errors.append(f"{file_name}: breakage of a property that does not exist: {name}")
             continue
@@ -177,7 +184,7 @@ for file_name in sorted(os.listdir(model_dir)):
             continue
         for query, statement in properties[name]:
             checks.append((part, "breakage", name, statement, query,
-                           (" ".join(removed.split()), broken_body)))
+                           (" ".join(changed.split()), broken_body)))
     for name in properties:
         if name not in broken:
             errors.append(f"{file_name}: property without a breakage: {name}")
@@ -192,25 +199,28 @@ with open(os.path.join(work_dir, "checks.tsv"), "w", encoding="utf-8") as listin
         check_id = f"{part}-{kind}-{name}-{number}"
         body = breakage[1] if breakage else without_queries(
             open(os.path.join(model_dir, part + ".pv"), encoding="utf-8").read())
-        removed = breakage[0] if breakage else ""
+        changed = breakage[0] if breakage else ""
         with open(os.path.join(work_dir, check_id + ".pv"), "w", encoding="utf-8") as check:
             check.write(body.replace("\nprocess", "\n" + query + "\nprocess", 1))
         expected = "true" if kind == "property" else "false"
-        listing.write("\t".join([check_id, kind, name, expected, statement, removed]) + "\n")
+        listing.write("\t".join([check_id, kind, name, expected, statement, part, changed]) + "\n")
 PY
 
 cp "$model_dir/primitives.pvl" "$work_dir/"
 total_checks="$(wc -l < "$work_dir/checks.tsv")"
 
-# Checks at once: at most the share of the processors, and as many as the free memory holds.
+# Checks at once: as many as the processors and the free memory hold, less what is left free.
 processors="$(nproc)"
 available_kibibytes="$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo)"
-by_processors=$(( processors * cpu_share_percent / percent ))
-by_memory=$(( available_kibibytes / (memory_per_check_gb * kibibytes_per_gibibyte) ))
+available_gb=$(( available_kibibytes / kibibytes_per_gibibyte ))
+by_processors=$(( processors - processors_left_free ))
+by_memory=$(( (available_gb - memory_left_free_gb) / memory_per_check_gb ))
 checks_at_once="${CHECKS_AT_ONCE:-$(( by_processors < by_memory ? by_processors : by_memory ))}"
 if [ "$checks_at_once" -lt 1 ]; then checks_at_once=1; fi
-say "checks: $total_checks, at once: $checks_at_once ($processors processors," \
-  "$(( available_kibibytes / kibibytes_per_gibibyte )) GiB free, $memory_per_check_gb GiB per check)"
+say "checks: $total_checks, at once: $checks_at_once," \
+  "memory limit of each check: $memory_per_check_gb GiB" \
+  "(processors: $processors, left free: $processors_left_free;" \
+  "memory free now: $available_gb GiB, left free: $memory_left_free_gb GiB)"
 
 # The longest checks of an earlier run start first.
 order_file="$work_dir/order.tsv"
@@ -223,11 +233,12 @@ fi
 
 # One check, named by its id in the list: prints its line as soon as it is done.
 run_one_check() {
-  local check_id="$1" kind name expected statement removed
+  local check_id="$1" kind name expected statement changed
   local started finished answer verdict seconds
-  IFS=$'\t' read -r _ kind name expected statement removed \
+  IFS=$'\t' read -r _ kind name expected statement _ changed \
     < <(awk -F '\t' -v id="$check_id" '$1 == id' "$work_dir/checks.tsv")
   started="$(date +%s)"
+  echo "$kind $name" > "$work_dir/running/$check_id"
   (ulimit -v $(( memory_per_check_gb * kibibytes_per_gibibyte )) && cd "$work_dir" \
     && "$proverif" -lib primitives "$check_id.pv" > "$check_id.out" 2>&1) || true
   finished="$(date +%s)"
@@ -245,9 +256,10 @@ run_one_check() {
   fi
   if [ "$answer" = "$expected" ]; then verdict="PASS"; else verdict="FAIL"; fi
   printf '%s\t%s\n' "$check_id" "$seconds" >> "$work_dir/times.tsv"
-  printf '%s\t%s\n' "$verdict" "$kind" >> "$work_dir/verdicts.tsv"
+  printf '%s\t%s\n' "$verdict" "$check_id" >> "$work_dir/verdicts.tsv"
+  rm -f "$work_dir/running/$check_id"
   local line="$verdict $kind $name, $seconds s ($statement)"
-  if [ -n "$removed" ]; then line="$line, without: $removed"; fi
+  if [ -n "$changed" ]; then line="$line, when $changed"; fi
   if [ "$verdict" = "FAIL" ]; then line="$line: ProVerif answered $answer, $check_id.out"; fi
   echo "$(stamp) $line"
 }
@@ -256,6 +268,35 @@ export work_dir proverif memory_per_check_gb kibibytes_per_gibibyte
 
 : > "$work_dir/times.tsv"
 : > "$work_dir/verdicts.tsv"
+rm -rf "$work_dir/running"
+mkdir "$work_dir/running"
+
+# For every value of a column of the list of checks: how many checks, how they ended, their time.
+summary_by() {
+  local what="$1" column="$2"
+  awk -F '\t' -v what="$what" -v column="$column" '
+    FILENAME ~ /times.tsv$/ {seconds[$1] = $2; next}
+    FILENAME ~ /verdicts.tsv$/ {verdict[$2] = $1; next}
+    {
+      group = $column
+      if (checks[group]++ == 0) order[++groups] = group
+      ended[group, verdict[$1]]++
+      time[group] += seconds[$1]
+    }
+    END {
+      for (i = 1; i <= groups; i++) {
+        group = order[i]
+        printf "%s %s: %d checks, %d PASS, %d FAIL, time %d s (sum over the checks)\n", what, group,
+          checks[group], ended[group, "PASS"], ended[group, "FAIL"], time[group]
+      }
+    }' "$work_dir/times.tsv" "$work_dir/verdicts.tsv" "$work_dir/checks.tsv" \
+    | while read -r line; do say "$line"; done
+}
+
+summary() {
+  summary_by "part" "$part_column"
+  summary_by "kind" "$kind_column"
+}
 
 stop_checks() {
   kill "${alive_process:-}" 2>/dev/null || true
@@ -266,12 +307,13 @@ stop_checks() {
     fi
   done
 }
-trap 'say "stopped by the user"; stop_checks; exit 130' INT TERM
+trap 'say "stopped by the user"; stop_checks; summary; exit 130' INT TERM
 
 started_all="$(date +%s)"
 (
   while sleep "$seconds_between_alive_lines" > /dev/null 2>&1; do
-    say "alive: done $(wc -l < "$work_dir/verdicts.tsv") of $total_checks"
+    say "alive: done $(wc -l < "$work_dir/verdicts.tsv") of $total_checks," \
+      "running: $(cat "$work_dir"/running/* 2>/dev/null | sort | paste -s -d , | sed 's/,/, /g')"
   done
 ) &
 alive_process=$!
@@ -283,12 +325,7 @@ cut -f 1 "$order_file" | xargs -P "$checks_at_once" -I '{}' bash -c 'run_one_che
 kill "$alive_process" 2>/dev/null || true
 finished_all="$(date +%s)"
 
-for kind in property run breakage; do
-  seconds="$(awk -F '\t' -v kind="$kind" 'NR == FNR {seconds[$1] = $2; next}
-    $2 == kind {sum += seconds[$1]} END {print sum + 0}' "$work_dir/times.tsv" "$work_dir/checks.tsv")"
-  count="$(awk -F '\t' -v kind="$kind" '$2 == kind' "$work_dir/checks.tsv" | wc -l)"
-  say "time of ${kind} checks: $seconds s for $count (sum over the checks)"
-done
+summary
 say "time of the whole run: $(( finished_all - started_all )) s; times of the checks: $work_dir/times.tsv"
 
 if [ "$(wc -l < "$work_dir/verdicts.tsv")" -eq "$total_checks" ] \

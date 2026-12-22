@@ -6,7 +6,7 @@
 | [`bus/`](bus/README.md) | The bus: group states, the host and suspensions, epochs, the owner key updates the host keeps, group closure, sessions, transfers, the receiver's thresholds, and an adversary that owns the network and may compromise any device. Proved for any size. | mypyvy with Z3; the proof also with CVC4 | `sh check_bus.sh` | checked |
 | [`keys/`](keys/README.md) | The keys and messages of the bus: what proves the origin of every message, and bootstrapping of a new device by a bootstrapping code. | Tamarin | `sh check_keys.sh` | check pending |
 | [`bus-ivy/`](bus-ivy/README.md) | A second, independent model of the rules of the bus, written from the specification. | Ivy | `ivy_check bus.ivy` reads the skeleton | in development |
-| [`keys-proverif/`](keys-proverif/README.md) | A second, independent model of the keys and messages of the bus, written from the specification. | ProVerif | `proverif keys.pv` reads the skeleton | in development |
+| [`keys-proverif/`](keys-proverif/README.md) | A second, independent model of the keys and messages of the bus, written from the specification. | ProVerif | `check_keys_proverif.sh` runs its checks | in development |
 
 The bus model takes the origin of messages as assumptions on the environment; the keys model
 proves them as lemmas. Each check of these two models prints one `PASS` or `FAIL` line per check
@@ -51,7 +51,7 @@ files stay as they were checked:
 | Tamarin prover [1] | 1.12.0 | Reads `keys.spthy` and proves or refutes each lemma. |
 | Maude [5] | 3.5.1 | Started by Tamarin itself for unification of terms modulo the equations of the model. |
 | Ivy [8] | 1.8.26 | Reads the skeleton of `bus-ivy/bus.ivy`; the model is in development. |
-| ProVerif [17] | 2.05 | Reads the skeleton of `keys-proverif/keys.pv`; the model is in development. |
+| ProVerif [17] | 2.05 | Checks the parts of `keys-proverif/`; the model is in development. |
 
 ### Methods
 

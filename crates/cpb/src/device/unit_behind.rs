@@ -271,6 +271,36 @@ fn a_removed_device_of_an_earlier_epoch_is_shown_its_removal_with_the_updates_si
 }
 
 #[test]
+fn a_removed_device_that_took_an_update_alone_gets_the_updates_since_the_epoch_of_its_session() {
+    let config = lending(TEST_MESSAGE_PART);
+    let mut memories = memories(&config, DEVICES);
+    let mut nodes = nodes_in(&mut memories, config);
+    let mut groups = epochs(&nodes, LINKS);
+    let without = without_first(&nodes, REMOVING);
+    let last = groups.last_mut().unwrap();
+    last.lines = without.lines;
+    last.host = without.host;
+    last.group_state_number = REMOVING;
+    last.sign();
+    join(&mut nodes[FIRST].core, &groups[0], 0);
+    give(&mut nodes[FIRST].core, &anyone(), &groups[0].owner_key_update(&groups[1])).unwrap();
+    write_records(&mut nodes[FIRST].core);
+    assert_eq!(nodes[FIRST].core.state().epoch, groups[1].epoch);
+    load_kept(&mut nodes[HOST], &groups, 0);
+    host_joins(&mut nodes[HOST].core, &groups[LINKS]);
+    sent_by(&mut nodes[HOST]);
+    // The announcement, the KeyNotInGroup, the AnnouncementWithState and the HostLine (format 7.6).
+    let mut passed = poll_message(&mut nodes[FIRST].core).unwrap().bytes;
+    for (from, to) in [(FIRST, HOST), (HOST, FIRST), (FIRST, HOST)] {
+        give_to(&mut nodes, to, from, &passed).unwrap();
+        passed = sent_by(&mut nodes[to]).remove(0).bytes;
+    }
+    assert_leads_through(&host_line_in(&passed).unwrap(), &groups[1..]);
+    give_to(&mut nodes, FIRST, HOST, &passed).unwrap();
+    assert_removed(&mut nodes[FIRST]);
+}
+
+#[test]
 fn a_removed_device_of_an_epoch_the_host_does_not_serve_gets_no_answer() {
     let config = lending(TEST_MESSAGE_PART);
     let mut memories = memories(&config, DEVICES);

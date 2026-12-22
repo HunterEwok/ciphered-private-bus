@@ -66,6 +66,10 @@ readonly longest_printed_line=400
 readonly longest_digest_line=240
 readonly most_digest_lines=200
 readonly most_derivation_lines=60
+# Lines kept after the line that opens the hypothesis a trace assumes, and after each line of a
+# derivation that opens one of its hypotheses (the fact is on the next line).
+readonly hypothesis_lines=12
+readonly derivation_hypothesis_lines=1
 # Columns of the list of checks.
 readonly kind_column=2
 readonly part_column=6
@@ -76,7 +80,7 @@ work_dir="${CHECK_WORK_DIR:-$(mktemp -d "${TMPDIR:-/tmp}/keys-proverif.XXXXXX")}
 memory_per_check_gb="${MEMORY_PER_CHECK_GB:-$default_memory_per_check_gb}"
 mkdir -p "$work_dir"
 
-stamp() { date '+%Y-%m-%d %H:%M:%S'; }
+stamp() { date '+%H:%M:%S'; }
 say() { local line; line="$(stamp) $*"; echo "${line:0:$longest_printed_line}"; }
 
 proverif_version="$("$proverif" --help 2>&1 | head -n 1)"
@@ -401,8 +405,12 @@ run_one_check() {
 # derivation and the steps of the trace, each line cut short.
 write_digest() {
   awk -v longest="$longest_digest_line" -v most="$most_digest_lines" \
-    -v most_derivation="$most_derivation_lines" '
+    -v most_derivation="$most_derivation_lines" -v hypothesis="$hypothesis_lines" \
+    -v derivation_hypothesis="$derivation_hypothesis_lines" '
     function keep(line) { if (kept < most) { print substr(line, 1, longest); kept++ } }
+    hypothesis_left > 0 { keep($0); hypothesis_left--; next }
+    /assuming the following hypothesis/ { keep($0); hypothesis_left = hypothesis; next }
+    /We assume as hypothesis that/ { keep($0); hypothesis_left = derivation_hypothesis; next }
     /^-- Query|^RESULT|^goal reachable|^Error|trace has been found|find a trace|^The goal is reached/ {
       keep($0); goal_fact = /^The goal is reached/; next
     }
@@ -415,7 +423,7 @@ write_digest() {
 }
 export -f run_one_check stamp say write_digest
 export work_dir proverif memory_per_check_gb longest_printed_line
-export longest_digest_line most_digest_lines most_derivation_lines
+export longest_digest_line most_digest_lines most_derivation_lines hypothesis_lines derivation_hypothesis_lines
 export kibibytes_per_gibibyte kibibytes_per_mebibyte bytes_per_kibibyte
 
 : > "$work_dir/times.tsv"

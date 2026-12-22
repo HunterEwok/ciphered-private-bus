@@ -19,6 +19,7 @@ use p256::{NonZeroScalar, PublicKey};
 use sha2::Sha256;
 use zeroize::{Zeroize, Zeroizing};
 
+use super::aead_stream::AeadStream;
 use super::hpke::{kem_suite_id, labeled_expand, labeled_extract};
 use super::sha256_chacha20poly1305::{self as common, HASH_LENGTH, check_length, sha256};
 use super::{CryptoError, Feed, HpkeIds, PrivateLengths, SignatureLengths, Signer, SuiteCrypto, check_signed_parts};
@@ -162,6 +163,10 @@ impl SuiteCrypto for P256ChaCha20Poly1305 {
 
     fn aead_open(&self, key: &[u8], nonce: &[u8], aad: &[u8], buffer: &mut [u8]) -> Result<(), CryptoError> {
         common::aead_open(key, nonce, aad, buffer)
+    }
+
+    fn aead_stream(&self, key: &[u8], nonce: &[u8], aad: &[u8]) -> Result<AeadStream, CryptoError> {
+        common::aead_stream(key, nonce, aad)
     }
 
     fn kem_derive_key_pair(&self, ikm: &[u8], private: &mut [u8], public: &mut [u8]) -> Result<(), CryptoError> {

@@ -52,8 +52,9 @@ fn a_seal_or_open_of_nothing_at_all_is_refused_before_any_byte_changes() {
 
 #[test]
 fn the_length_block_holds_both_lengths_in_bits() {
-    let lengths = length_block(&[0; SOME_DATA], &[0; BLOCK_LENGTH]).unwrap();
-    let bits = |bytes: usize| u64::try_from(bytes).unwrap() * BITS_PER_BYTE;
+    let bytes = |length: usize| u64::try_from(length).unwrap();
+    let lengths = length_block(bytes(SOME_DATA), bytes(BLOCK_LENGTH)).unwrap();
+    let bits = |length: usize| bytes(length) * BITS_PER_BYTE;
     assert_eq!(lengths[..HALF_BLOCK], bits(SOME_DATA).to_be_bytes());
     assert_eq!(lengths[HALF_BLOCK..], bits(BLOCK_LENGTH).to_be_bytes());
 }

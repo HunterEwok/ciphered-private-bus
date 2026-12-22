@@ -9,6 +9,7 @@
 
 use ml_dsa::MlDsa87;
 
+use super::aead_stream::AeadStream;
 use super::sha384_aes256gcm as common;
 use super::{CryptoError, Feed, HpkeIds, PrivateLengths, SignatureLengths, Signer, SuiteCrypto, mldsa, mlkem1024};
 use crate::codec::CipherSuite;
@@ -89,6 +90,10 @@ impl SuiteCrypto for MlDsa87MlKem1024 {
 
     fn aead_open(&self, key: &[u8], nonce: &[u8], aad: &[u8], buffer: &mut [u8]) -> Result<(), CryptoError> {
         common::aead_open(key, nonce, aad, buffer)
+    }
+
+    fn aead_stream(&self, key: &[u8], nonce: &[u8], aad: &[u8]) -> Result<AeadStream, CryptoError> {
+        common::aead_stream(key, nonce, aad)
     }
 
     fn kem_derive_key_pair(&self, ikm: &[u8], private: &mut [u8], public: &mut [u8]) -> Result<(), CryptoError> {

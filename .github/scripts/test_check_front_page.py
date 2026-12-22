@@ -6,6 +6,7 @@
 Run: python3 -m unittest discover -s .github/scripts -p 'test_check_front_page.py'
 """
 
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -80,6 +81,34 @@ class FrontPage(unittest.TestCase):
         self.assertTrue(any("testdata/v1.json" in e for e in self.errors()))
         (self.root / "docs" / "goals.md").write_text(GOALS + "\nSee [the readme](../README.md).\n", encoding="utf-8")
         self.assertEqual(self.errors(), [])
+
+    def sparse_checkout_errors(self) -> list[str]:
+        """The errors of the repository when a sparse checkout leaves `code/` out of it."""
+        (self.root / "code").mkdir()
+        (self.root / "code" / "notes.md").write_text("See `none/at/all`.\n", encoding="utf-8")
+        for command in (
+            ("init", "--quiet"),
+            ("add", "--all"),
+            ("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "--quiet", "--message", "x"),
+            ("sparse-checkout", "set", "--no-cone", "/*", "!/code/"),
+        ):
+            subprocess.run(["git", *command], cwd=self.root, check=True, capture_output=True)
+        self.assertFalse((self.root / "code").exists())
+        return f.check(self.root)
+
+    def test_sparse_checkout(self):
+        self.write(README + "| `code/` | Code |\n\nSee [the notes](code/notes.md).\n", ABOUT)
+        self.assertEqual(self.sparse_checkout_errors(), [])
+
+    def test_sparse_checkout_still_finds_a_missing_path(self):
+        self.write(README + "\nSee [the notes](code/none.md).\n", ABOUT)
+        self.assertTrue(any("code/none.md" in e for e in self.sparse_checkout_errors()))
+
+    def test_file_missing_for_another_reason_is_an_error(self):
+        self.assertEqual(len(self.sparse_checkout_errors()), 0)
+        (self.root / "docs" / "goals.md").unlink()
+        with self.assertRaises(FileNotFoundError):
+            f.check(self.root)
 
     def test_quote_differs(self):
         self.assertTrue(self.errors(README.replace("It trusts nobody.", "It trusts everybody.")))

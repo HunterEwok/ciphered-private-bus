@@ -101,6 +101,25 @@ class ShellCheckTest(LintTestCase):
     def test_quoted_variable_passes(self) -> None:
         self.assert_passes({"run.sh": '#!/bin/sh\nrm -f "$1"\n'})
 
+    def test_only_files_left_out_of_a_sparse_checkout_are_passed_over(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            for name in ("run.sh", "code/run.sh"):
+                (repo / name).parent.mkdir(exist_ok=True)
+                (repo / name).write_text('#!/bin/sh\nrm -f "$1"\n', encoding="utf-8")
+            for command in (
+                ("init", "--quiet"),
+                ("add", "--all"),
+                ("-c", "user.name=T", "-c", "user.email=t@example.invalid", "commit", "--quiet", "--message", "x"),
+                ("sparse-checkout", "set", "--no-cone", "/*", "!/code/"),
+            ):
+                subprocess.run(["git", *command], cwd=repo, check=True, capture_output=True)
+            command = [SHELL, str(LINT), self.check]
+            self.assertFalse((repo / "code").exists())
+            self.assertEqual(subprocess.run(command, cwd=repo, capture_output=True, check=False).returncode, 0)
+            (repo / "run.sh").unlink()
+            self.assertNotEqual(subprocess.run(command, cwd=repo, capture_output=True, check=False).returncode, 0)
+
 
 class RuffTest(LintTestCase):
     check = "ruff"

@@ -59,6 +59,13 @@ readonly kibibytes_per_gibibyte=1048576
 readonly kibibytes_per_mebibyte=1024
 readonly bytes_per_kibibyte=1024
 readonly seconds_between_alive_lines=60
+# A line of a ProVerif trace can be very long; no line that this script prints is longer than this.
+readonly longest_printed_line=400
+# The digest of a failed check, made to be pasted: lines of at most this length, and at most this
+# many of them, of which at most this many steps of the derivation.
+readonly longest_digest_line=240
+readonly most_digest_lines=200
+readonly most_derivation_lines=60
 # Columns of the list of checks.
 readonly kind_column=2
 readonly part_column=6
@@ -70,7 +77,7 @@ memory_per_check_gb="${MEMORY_PER_CHECK_GB:-$default_memory_per_check_gb}"
 mkdir -p "$work_dir"
 
 stamp() { date '+%Y-%m-%d %H:%M:%S'; }
-say() { echo "$(stamp) $*"; }
+say() { local line; line="$(stamp) $*"; echo "${line:0:$longest_printed_line}"; }
 
 proverif_version="$("$proverif" --help 2>&1 | head -n 1)"
 say "tool: $proverif_version"
@@ -382,11 +389,33 @@ run_one_check() {
   rm -f "$work_dir/running/$check_id"
   local line="$verdict $kind $name, $seconds s, $peak_mebibytes MiB ($statement)"
   if [ -n "$changed" ]; then line="$line, when $changed"; fi
-  if [ "$verdict" = "FAIL" ]; then line="$line: ProVerif answered $answer, $check_id.out"; fi
-  echo "$(stamp) $line"
+  say "$line"
+  # On a line of its own, so that cutting a long line above never takes it away.
+  if [ "$verdict" = "FAIL" ]; then
+    write_digest "$output" "$work_dir/$check_id.digest.txt"
+    say "FAIL $kind $name: ProVerif answered $answer; digest to paste: $work_dir/$check_id.digest.txt"
+  fi
 }
-export -f run_one_check stamp
-export work_dir proverif memory_per_check_gb
+
+# The short digest of a failed check: the query, the answer, the goal, the first steps of the
+# derivation and the steps of the trace, each line cut short.
+write_digest() {
+  awk -v longest="$longest_digest_line" -v most="$most_digest_lines" \
+    -v most_derivation="$most_derivation_lines" '
+    function keep(line) { if (kept < most) { print substr(line, 1, longest); kept++ } }
+    /^-- Query|^RESULT|^goal reachable|^Error|trace has been found|find a trace|^The goal is reached/ {
+      keep($0); goal_fact = /^The goal is reached/; next
+    }
+    goal_fact { keep($0); goal_fact = 0; next }
+    /^Derivation:/ { in_derivation = 1; derivation_steps = 0; next }
+    /^A more detailed output of the traces/ { in_derivation = 0; next }
+    in_derivation && /^[0-9]+\. / { if (derivation_steps++ < most_derivation) keep($0); next }
+    / at \{[0-9]+\}/ { keep($0) }
+  ' "$1" > "$2"
+}
+export -f run_one_check stamp say write_digest
+export work_dir proverif memory_per_check_gb longest_printed_line
+export longest_digest_line most_digest_lines most_derivation_lines
 export kibibytes_per_gibibyte kibibytes_per_mebibyte bytes_per_kibibyte
 
 : > "$work_dir/times.tsv"

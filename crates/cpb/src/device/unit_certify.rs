@@ -546,6 +546,22 @@ fn a_key_found_copied_before_the_first_certificate_is_issued_is_revoked_in_it_or
 }
 
 #[test]
+fn the_request_of_a_revocation_stays_open_when_the_record_before_it_is_not_written() {
+    let mut memory = Memory::new(&external_host_config(), 0);
+    let (mut core, private, public, group) = external_host(&mut memory);
+    records_with(&mut core, Status::Ok);
+    core.certify_group_state(LATER).unwrap();
+    sign_next(&mut core, &private, &group);
+    core.revoke_copied_line(FIRST_LINE).unwrap();
+    let request = core.poll_signature_request().unwrap().unwrap();
+    let (id, content) = (request.request_id, request.signed_content.to_vec());
+    assert_eq!(records_with(&mut core, Status::StorageFailed).len(), 1);
+    core.supply_signature(id, &sign(group.suite, &private, &content)).unwrap();
+    let issued = issued_now(&mut core, &private, &public, &group);
+    assert_eq!(issued, [(THIRD_HOST_NUMBER, vec![], vec![FIRST_LINE])]);
+}
+
+#[test]
 fn a_host_opens_no_transfer_before_it_issues_a_certificate() {
     let mut memories = memories(&host_config(), DEVICES);
     let (mut nodes, _) = host_with_record_waiting(&mut memories);

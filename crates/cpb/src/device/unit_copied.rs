@@ -294,8 +294,12 @@ fn a_copied_device_stays_in_the_list_with_nothing_of_its_session_and_its_marks_a
     assert!(marks.key_copied && !marks.key_revoked);
     assert_eq!(session, (0, 0, 0, vec![]));
     assert_eq!(nodes[FIRST].core.peer_address(second.as_bytes(), 0), Err(Status::InvalidArgument));
-    // Its announcement is held still, and nothing goes to it.
     let slot = slot_of(&nodes[FIRST].core, &second);
+    assert_eq!(nodes[FIRST].core.latest_address(slot), TransportAddress::EMPTY);
+    let part = super::peers::PeerPart::DisplayName { length: crate::codec::MAX_DISPLAY_NAME_LENGTH };
+    let held = super::peers::peer_part(nodes[FIRST].core.areas.peer_bytes, first_suite(), slot, part).unwrap();
+    assert!(held.iter().all(|byte| *byte == 0), "the display name is erased");
+    // Its announcement is held still.
     assert!(nodes[FIRST].core.peer_table[slot].peer.as_ref().unwrap().announcement_length > 0);
     // The host revokes the key once it has the evidence: the member reports the mark.
     let evidence = evidence_sent_to_host(&mut nodes, FIRST);

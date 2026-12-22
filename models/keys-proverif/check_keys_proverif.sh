@@ -25,6 +25,13 @@
 # traceBacktracking, reconstructTrace): they change how ProVerif looks for a trace, never the model
 # or the answer true, and a trace it prints is still a trace of the whole model.
 #
+# A parallel branch `( ... )` after a comment "not in the breakages of NAME, ...: why" is replaced by
+# `0` in the files of the breakages of those properties only, so that ProVerif saturates fewer
+# rules there. A process without some of its parallel branches has only traces of the whole
+# process, so a trace found is still a trace of the whole model with that breakage; the comment
+# says why the trace of each such breakage does not need the branch. Properties and runs keep
+# every branch.
+#
 # A run and a breakage must end with a trace, and ProVerif completes a trace only where it knows the
 # length of the lists. There the processes, not the statements, use the narrower predicate that the
 # comment "in runs and breakages: NARROW for WIDE" names, which holds only where the wide one does.
@@ -124,6 +131,7 @@ breakage_comment = re.compile(
 narrow_comment = re.compile(r"in runs and breakages: ([a-z_]+) for ([a-z_]+)")
 setting_line = re.compile(r"\n\s*breakage setting:\s*(set ([A-Za-z]+) = [A-Za-z0-9]+\.)")
 trace_search_settings = {"unifyDerivation", "traceBacktracking", "reconstructTrace"}
+left_out_comment = re.compile(r"\(\*\s*not in the breakages of ([a-z0-9_, ]+?):.*?\*\)", re.S)
 longest_name = 64
 errors = []
 checks = []
@@ -201,6 +209,36 @@ def query_after(text, position):
     return text[start:end]
 
 
+def matching_parenthesis(text, start):
+    """The position just after the parenthesis that closes the one at start, comments skipped."""
+    depth, position = 0, start
+    while position < len(text):
+        if text.startswith("(*", position):
+            position = text.index("*)", position) + len("*)")
+            continue
+        if text[position] == "(":
+            depth += 1
+        elif text[position] == ")":
+            depth -= 1
+            if depth == 0:
+                return position + 1
+        position += 1
+    raise ValueError("a branch that is left out in a breakage has no closing parenthesis")
+
+
+def leave_out_branches(text, name):
+    """The text with each branch that is not in the breakages of name replaced by 0."""
+    for found in reversed(list(left_out_comment.finditer(text))):
+        names = {word.strip() for word in found.group(1).split(",")}
+        if name not in names:
+            continue
+        start = len(text) - len(text[found.end():].lstrip())
+        if not text.startswith("(", start) or text.startswith("(*", start):
+            raise ValueError("a comment \"not in the breakages of\" must stand before a branch ( ... )")
+        text = text[:start] + "0" + text[matching_parenthesis(text, start):]
+    return text
+
+
 def break_statement(text, position, code):
     """The part with the statement that follows position (after any further comments) replaced:
     by `code` when the breakage gives one, otherwise an `if CONDITION then` becomes
@@ -270,13 +308,18 @@ for file_name in sorted(os.listdir(model_dir)):
         broken.add(name)
         try:
             broken_body = "".join(setting + "\n" for setting in settings) + without_queries(
-                break_statement(text, found.end(), code))
+                leave_out_branches(break_statement(text, found.end(), code), name))
         except ValueError as error:
             errors.append(f"{file_name}: {error}")
             continue
         for query, statement in properties[name]:
             checks.append((part, "breakage", name, statement, query,
                            (" ".join(changed.split()), broken_body)))
+    for found in left_out_comment.finditer(text):
+        for left_out_name in (word.strip() for word in found.group(1).split(",")):
+            if left_out_name not in properties:
+                errors.append(f"{file_name}: a branch is left out in the breakages of a property "
+                              f"that does not exist: {left_out_name}")
     for name in properties:
         if name not in broken:
             errors.append(f"{file_name}: property without a breakage: {name}")

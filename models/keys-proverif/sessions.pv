@@ -314,6 +314,8 @@ let Pipe(held_group: group, state: bitstring, number: bitstring, host: line_inde
   let receiving_pointer = expand_key_pointer(receiving_secret, receiving_context) in
   (
     (* Sending, only with a permission to the peer or as the host. *)
+    (* not in the breakages of transfer_sender_has_a_line_in_the_group_state: the attacker makes the
+       packet itself with the keys of the pipe it shares as the peer *)
     ( if own_index = host then
         SendTransferPackets(number, device_key, own_session, peer_key, peer_session, partner,
           sending_key, sending_iv, sending_pointer)
@@ -336,11 +338,15 @@ let Pipe(held_group: group, state: bitstring, number: bitstring, host: line_inde
     |
     (* The attacker captures the state of the session: the session private key where the session
        begins, and here the secret from which, with that key, it computes the keys of the pipe. *)
+    (* not in the breakages of transfer_sender_has_a_line_in_the_group_state: the attacker is the
+       peer of this pipe and holds its keys without a capture *)
     ( if capturable then
         event SessionStateCaptured(device_key, own_session);
         out(network, own_secret) )
     |
     (* After the sender's session has ended, the receiver still holds the keys of the pipe. *)
+    (* not in the breakages of transfer_sender_has_a_line_in_the_group_state: the packet is accepted
+       while both sessions go on *)
     ( phase 1;
       ! in(network, (=receiving_pointer, sequence: sequence_number, sealed: bitstring));
         (* breakage of no_packet_made_for_an_ended_session: the receiver takes the packet without
@@ -385,6 +391,8 @@ let Device(seed: group_seed, device_signing_key: signing_key, partner: verificat
         sign(device_signing_key, signature_content(group_cipher_suite, held_group,
           kind_session_announcement, announcement))));
       (
+        (* not in the breakages of transfer_sender_has_a_line_in_the_group_state: the attacker
+           answers with a session key pair of its own and needs no captured one *)
         ( if capturable then
             event SessionStateCaptured(device_key, session_reference(own_session_key));
             out(network, session_key) )
@@ -422,10 +430,18 @@ process
         event DeviceKeyMade(verification_key_of(device_signing_key));
         out(network, verification_key_of(device_signing_key));
         ( Device(seed, device_signing_key, verification_key_of(no_partner_signing_key), true)
-        | OtherDeviceSignatures(device_signing_key)
-        | ( event DeviceCaptured(verification_key_of(device_signing_key));
+        |
+          (* not in the breakages of transfer_sender_has_a_line_in_the_group_state: the attacker
+             signs with a key of its own, not with that of a device *)
+          ( OtherDeviceSignatures(device_signing_key) )
+        |
+          (* not in the breakages of transfer_sender_has_a_line_in_the_group_state: the sender is a
+             key of the attacker, not a captured device *)
+          ( event DeviceCaptured(verification_key_of(device_signing_key));
             out(network, device_signing_key) ) ) )
     |
+    (* not in the breakages of transfer_sender_has_a_line_in_the_group_state: the receiver is any
+       device; the secrecy of the honest pair is not what this property is about *)
     ( new first_signing_key: signing_key;
       new second_signing_key: signing_key;
       event DeviceKeyMade(verification_key_of(first_signing_key));

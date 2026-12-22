@@ -41,15 +41,19 @@ reduc
         encapsulated)) =
     announced_session(device, session_key, boot_count).
 
+event DeviceKeyMade(verification_key).
 event DeviceCaptured(verification_key).
 event SessionAnnounced(verification_key, encapsulation_key, bitstring).
 event TookCopiedKeyEvidence(verification_key).
 event OwnKeyUsedByAnother(verification_key).
 
+(* The key of the evidence is the key of a device of the model: a key the attacker makes itself is
+   one it holds from the start, as if it had captured that device. *)
 (* property copied_key_evidence_shows_a_copied_device_key
    goal 8: "Two session announcements from the same device with the same boot count but different session key pairs are evidence that the device's key has been copied: an uncompromised device does not make them" *)
 query device_key: verification_key;
-  event(TookCopiedKeyEvidence(device_key)) ==> event(DeviceCaptured(device_key)).
+  event(TookCopiedKeyEvidence(device_key)) && event(DeviceKeyMade(device_key)) ==>
+    event(DeviceCaptured(device_key)).
 
 (* property own_key_used_by_another_means_a_copied_key
    goal 8: "A device that receives an announcement signed with its own key and a boot count it has not reached knows that someone else is using its key" *)
@@ -151,5 +155,6 @@ let EvidenceTaker =
 process
   EvidenceTaker
   | ( ! new device_signing_key: signing_key;
+        event DeviceKeyMade(verification_key_of(device_signing_key));
         out(network, verification_key_of(device_signing_key));
         Device(device_signing_key) )

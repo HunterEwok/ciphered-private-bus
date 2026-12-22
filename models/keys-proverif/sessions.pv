@@ -61,6 +61,7 @@ fun honest_pair_payload(bitstring): bitstring [private].
 
 event OwnerApprovedGroupState(group, bitstring, line_list).
 event OwnerKeyStolen(group).
+event DeviceKeyMade(verification_key).
 event DeviceCaptured(verification_key).
 event SessionStateCaptured(verification_key, bitstring).
 event TookGroupState(verification_key, group, bitstring).
@@ -75,13 +76,15 @@ event TransferPacketAcceptedAfterSenderEnded(verification_key, bitstring, verifi
 (* ---------------------------------------------------------------------------------------------- *)
 (* Properties. *)
 
+(* The sender is a device of the model: a key the attacker makes itself, and gets into a group state
+   that the group owner approves, is one it holds from the start, as if it had captured that device. *)
 (* property accepted_packet_is_one_the_sender_made
    goal 7: "A group member accepts a packet only if it has not been modified" *)
 query receiver: verification_key, receiver_index: line_index, receiver_session: bitstring,
     sender: verification_key, sender_session: bitstring, payload: bitstring, held_group: group,
     state: bitstring, sender_line: bitstring;
   event(TransferPacketAccepted(receiver, receiver_index, receiver_session, sender, sender_session,
-      payload, held_group, state, sender_line)) ==>
+      payload, held_group, state, sender_line)) && event(DeviceKeyMade(sender)) ==>
     event(TransferPacketSent(sender, sender_session, receiver, receiver_session, payload))
     || event(DeviceCaptured(sender))
     || event(SessionStateCaptured(sender, sender_session))
@@ -146,13 +149,13 @@ query fresh_payload: bitstring; attacker(honest_pair_payload(fresh_payload)) pha
 
 (* In phase 1 the sender's session has ended and its device key is the attacker's; the receiver
    still holds the keys of the pipe. The events of a capture are those of phase 0, before the
-   session ended. *)
+   session ended. The sender is a device of the model, as in accepted_packet_is_one_the_sender_made. *)
 (* property no_packet_made_for_an_ended_session
    goal 8: "and the attacker cannot create or read packets for those sessions" *)
 query receiver: verification_key, receiver_session: bitstring, sender: verification_key,
     sender_session: bitstring, payload: bitstring;
   event(TransferPacketAcceptedAfterSenderEnded(receiver, receiver_session, sender, sender_session,
-      payload)) ==>
+      payload)) && event(DeviceKeyMade(sender)) ==>
     event(TransferPacketSent(sender, sender_session, receiver, receiver_session, payload))
     || event(DeviceCaptured(sender))
     || event(SessionStateCaptured(sender, sender_session))
@@ -426,6 +429,7 @@ process
     GroupOwner(seed)
     |
     ( ! new device_signing_key: signing_key;
+        event DeviceKeyMade(verification_key_of(device_signing_key));
         out(network, verification_key_of(device_signing_key));
         ( Device(seed, device_signing_key, verification_key_of(no_partner_signing_key), true)
         | OtherDeviceSignatures(device_signing_key)
@@ -434,6 +438,8 @@ process
     |
     ( new first_signing_key: signing_key;
       new second_signing_key: signing_key;
+      event DeviceKeyMade(verification_key_of(first_signing_key));
+      event DeviceKeyMade(verification_key_of(second_signing_key));
       out(network, (verification_key_of(first_signing_key),
         verification_key_of(second_signing_key)));
       ( Device(seed, first_signing_key, verification_key_of(second_signing_key), false)

@@ -25,7 +25,7 @@
 
 [[bus_step]]
 step = "owner_decide"
-elements = ["cpb_core_draft_begin", "cpb_core_draft_add_member", "cpb_core_draft_remove_member", "cpb_core_draft_find_member", "cpb_core_draft_set_permissions", "cpb_core_draft_set_host", "cpb_core_draft_set_session_lifetime", "cpb_core_draft_set_group_name", "cpb_core_approve_draft", "CPB_RECORD_APPROVED_CHANGE", "CPB_RECORD_GROUP_COPY"]
+elements = ["cpb_core_draft_begin", "cpb_core_draft_add_member", "cpb_core_draft_remove_member", "cpb_core_draft_find_member", "cpb_core_draft_set_permissions", "cpb_core_draft_set_session_lifetime", "cpb_core_draft_set_group_name", "cpb_core_approve_draft", "CPB_RECORD_APPROVED_CHANGE", "CPB_RECORD_GROUP_COPY"]
 
 [[bus_step]]
 step = "owner_close"
@@ -45,11 +45,11 @@ elements = ["cpb_core_issue_short_code", "cpb_core_open_short_code_window", "cpb
 
 [[bus_step]]
 step = "take_state"
-elements = ["cpb_core_receive", "CPB_EVENT_STOPPED", "CPB_STOP_REMOVED", "CPB_RECORD_REMOVED", "CPB_EVENT_GROUP_STATE_ACCEPTED", "CPB_EVENT_EPOCH_CHANGED", "CPB_EVENT_TRANSFER_ENDED", "CPB_RECORD_GROUP", "CPB_RECORD_GROUP_STATE", "CPB_RECORD_OWN_LINE", "CPB_RECORD_HOST_LINE", "CPB_RECORD_CERTIFICATE_NUMBER", "CPB_EVENT_HOST_NEEDS_MEMORY", "CPB_RECORD_FULL_GROUP_STATE", "CPB_RECORD_HOSTED_GROUP", "CPB_RECORD_OWNER_KEY_UPDATE", "CPB_RECORD_GROUP_CLOSURE", "CPB_STATUS_STOPPED", "cpb_core_approve_draft", "cpb_core_take_group_copy", "CPB_EVENT_HOST_LOST", "CPB_STOP_GROUP_CLOSED", "CPB_EVENT_GROUP_CLOSED", "CPB_ROLE_HOST_AFTER_CLOSURE"]
+elements = ["cpb_core_receive", "CPB_EVENT_STOPPED", "CPB_STOP_REMOVED", "CPB_RECORD_REMOVED", "CPB_EVENT_GROUP_STATE_ACCEPTED", "CPB_EVENT_EPOCH_CHANGED", "CPB_EVENT_TRANSFER_ENDED", "CPB_RECORD_GROUP", "CPB_RECORD_GROUP_STATE", "CPB_RECORD_OWN_LINE", "CPB_RECORD_HOST_LINE", "CPB_RECORD_CERTIFICATE_NUMBER", "CPB_RECORD_FULL_GROUP_STATE", "CPB_RECORD_HOSTED_GROUP", "CPB_RECORD_OWNER_KEY_UPDATE", "CPB_RECORD_GROUP_CLOSURE", "CPB_STATUS_STOPPED", "cpb_core_approve_draft", "CPB_CHECK_OTHER_HOST_IN_EPOCH", "CPB_EVENT_HOST_LOST", "CPB_STOP_GROUP_CLOSED", "CPB_EVENT_GROUP_CLOSED", "CPB_ROLE_HOST_AFTER_CLOSURE"]
 
 [[bus_step]]
 step = "pass_epoch"
-elements = ["cpb_core_receive", "cpb_core_update_owner_key", "cpb_core_take_group_copy", "CPB_EVENT_EPOCH_CHANGED", "CPB_RECORD_OWNER_KEY_UPDATE", "CPB_EVENT_TRANSFER_ENDED"]
+elements = ["cpb_core_receive", "cpb_core_update_owner_key", "cpb_core_take_group_copy", "CPB_EVENT_EPOCH_CHANGED", "CPB_EVENT_HOST_LOST", "CPB_RECORD_OWNER_KEY_UPDATE", "CPB_EVENT_TRANSFER_ENDED"]
 
 [[bus_step]]
 step = "expire"
@@ -642,7 +642,7 @@ elements = ["cpb_core_issue_bootstrapping_code", "cpb_core_issue_device_bootstra
 
 [[message_route]]
 from = "host"
-to = "a device that the group state names as host, or a device on which the group owner continues the group, through the application, outside the bus"
+to = "a device that is to become the host, through the application, outside the bus"
 elements = ["cpb_core_poll_store", "CPB_RECORD_GROUP_COPY", "cpb_core_take_group_copy"]
 
 [[packet_route]]
@@ -837,13 +837,13 @@ elements = ["cpb_core_poll_signature_request", "cpb_core_supply_signature", "cpb
 
 [[goal]]
 section = "10. Recovery, Owner Key Update and Group Closure"
-phrase = "The new host receives the full group state as a copy that the group owner signed"
+phrase = "The device receives the full group state as a copy that the group owner signed"
 elements = ["CPB_RECORD_GROUP_COPY", "cpb_core_take_group_copy"]
 
 [[goal]]
 section = "10. Recovery, Owner Key Update and Group Closure"
-phrase = "With a new group state, the group owner makes any device named as a group member in that state the host"
-elements = ["cpb_core_draft_set_host", "cpb_core_draft_begin", "CPB_EVENT_HOST_NEEDS_MEMORY"]
+phrase = "On that device the group owner moves the group to a new epoch with the next owner key and approves a group state that names it as host."
+elements = ["cpb_core_take_group_copy", "cpb_core_update_owner_key", "cpb_core_draft_begin", "cpb_core_approve_draft"]
 
 [[goal]]
 section = "Outside the Bus"
@@ -872,8 +872,8 @@ elements = ["cpb_core_poll_store", "cpb_core_confirm_store", "cpb_core_load_reco
 
 [[format_rule]]
 section = "6.1"
-phrase = "The group owner releases it, the host being lost, by having that copy"
-elements = ["CPB_DRAFT_ALTERNATE", "CPB_RECORD_GROUP_COPY", "cpb_core_take_group_copy"]
+phrase = "A device that holds a group state takes no group state of the same epoch with another host"
+elements = ["cpb_core_receive", "CPB_CHECK_OTHER_HOST_IN_EPOCH"]
 
 [[format_rule]]
 section = "15"
@@ -939,7 +939,7 @@ elements = ["cpb_core_supply_signature", "CPB_STATUS_INVALID_ARGUMENT", "CPB_CHE
 
 [[format_rule]]
 section = "11.6"
-phrase = "It stops being the host at once"
+phrase = "and stops being the host at once"
 elements = ["CPB_EVENT_HOST_LOST", "CPB_ROLE_HOST"]
 
 [[format_rule]]

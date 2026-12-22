@@ -52,7 +52,6 @@ _Static_assert(sizeof(cpb_transfer_end_reason) == sizeof(uint32_t), "cpb_transfe
 _Static_assert(sizeof(cpb_record_kind) == sizeof(uint32_t), "cpb_record_kind is 32 bits");
 _Static_assert(sizeof(cpb_store_operation) == sizeof(uint32_t), "cpb_store_operation is 32 bits");
 _Static_assert(sizeof(cpb_event_kind) == sizeof(uint32_t), "cpb_event_kind is 32 bits");
-_Static_assert(sizeof(cpb_draft_kind) == sizeof(uint32_t), "cpb_draft_kind is 32 bits");
 
 /* Every function is declared with the parameters of api.toml. */
 int cpb_header_test(void);
@@ -262,7 +261,7 @@ int cpb_header_test(void)
         cpb_core *, const uint8_t *, size_t) =
         cpb_core_drop_admission_request;
     (void)cpb_core_drop_admission_request_pointer;
-    cpb_status (*cpb_core_draft_begin_pointer)(cpb_core *, cpb_draft_kind) = cpb_core_draft_begin;
+    cpb_status (*cpb_core_draft_begin_pointer)(cpb_core *) = cpb_core_draft_begin;
     (void)cpb_core_draft_begin_pointer;
     cpb_status (*cpb_core_draft_add_member_pointer)(
         cpb_core *, const uint8_t *, size_t, const uint8_t *, size_t, uint16_t *) =
@@ -280,10 +279,6 @@ int cpb_header_test(void)
         cpb_core *, uint16_t, uint16_t, uint16_t, bool) =
         cpb_core_draft_set_permissions;
     (void)cpb_core_draft_set_permissions_pointer;
-    cpb_status (*cpb_core_draft_set_host_pointer)(
-        cpb_core *, uint16_t, uint32_t) =
-        cpb_core_draft_set_host;
-    (void)cpb_core_draft_set_host_pointer;
     cpb_status (*cpb_core_draft_set_session_lifetime_pointer)(
         cpb_core *, uint32_t) =
         cpb_core_draft_set_session_lifetime;

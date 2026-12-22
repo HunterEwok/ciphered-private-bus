@@ -148,6 +148,16 @@ clauses
   forall line: bitstring, other: bitstring, rest: line_list;
     line_in_list(line, rest) -> line_in_list(line, line_list_cons(other, rest)).
 
+(* A trace needs lists whose length ProVerif knows. The predicate below holds only where
+   line_in_list holds, so a trace that uses it is a trace of the model.
+   in runs and breakages: line_among_first_two for line_in_list *)
+pred line_among_first_two(bitstring, line_list).
+clauses
+  forall line: bitstring, rest: line_list;
+    line_among_first_two(line, line_list_cons(line, rest));
+  forall line: bitstring, other: bitstring, rest: line_list;
+    line_among_first_two(line, line_list_cons(other, line_list_cons(line, rest))).
+
 (* A line names the line index, the device key, the set of line indexes it may send to and the hash
    of the display name (format, Section 6.2). *)
 type line_index.
@@ -161,5 +171,11 @@ clauses
     index_in_list(index, index_list_cons(index, rest));
   forall index: line_index, other: line_index, rest: index_list;
     index_in_list(index, rest) -> index_in_list(index, index_list_cons(other, rest)).
+
+(* in runs and breakages: index_first_in_list for index_in_list *)
+pred index_first_in_list(line_index, index_list).
+clauses
+  forall index: line_index, rest: index_list;
+    index_first_in_list(index, index_list_cons(index, rest)).
 
 fun group_state_line(line_index, verification_key, index_list, bitstring): bitstring [data].

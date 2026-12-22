@@ -19,13 +19,14 @@ use super::config::{Config, Limits};
 use super::events::{EVENT_KIND_EPOCH_CHANGED, EVENT_KIND_SESSION_STARTED};
 use super::names::{KeyLocation, RecordKind, Role, Rule, StopReason};
 use super::transmit::Destination;
-use super::unit_group_support::{TEST_EPOCH, TestGroup};
+use super::unit_group_support::{TEST_EPOCH, TestGroup, owner_key_pair};
 use super::unit_manage_support::*;
 use super::unit_pipes_support::*;
 use super::unit_session_support::{START, poll_message};
 use super::unit_state::{EARLIER, LATER};
 use super::unit_support::*;
 use crate::codec::{Element, FIRST_GROUP_STATE_NUMBER, GroupCopy, MESSAGE_HEADER_LENGTH, Reader};
+use crate::crypto::suite_crypto;
 use crate::status::Status;
 
 /// The epoch after the first of the tests.
@@ -608,7 +609,10 @@ fn a_copy_is_refused_by_the_first_check_it_does_not_pass() {
     let config = managing_config();
     let mut memory = Memory::new(&config, 0);
     let mut memories = memories(&config, DEVICES);
-    let (_, storages, _) = devices_with_copy(&mut memories, config, &keys, [1, 0]);
+    let (mut nodes, mut storages, group) = devices_with_copy(&mut memories, config, &keys, [0, 0]);
+    let alone = copy_of(&storages[HOST]);
+    update(&mut nodes[HOST], &keys, 0);
+    storages[HOST].store_all(&mut nodes[HOST]);
     let copy = copy_of(&storages[HOST]);
     let (mut new, _) = new_device(&mut memory, config, NEW_DEVICE);
     let places = [
@@ -630,18 +634,21 @@ fn a_copy_is_refused_by_the_first_check_it_does_not_pass() {
         }
     }
     // The proof is signed with the key given, which is not the one the latest Group names.
-    let length = first_suite().lengths().owner_signature;
-    let proof = copy.len().checked_sub(super::approved::next_owner_key_proof_length(first_suite())).unwrap();
-    let (signed, _) = copy[proof..].split_at(copy[proof..].len().checked_sub(length).unwrap());
-    let another = [&copy[..proof], signed, &keys.sign(keys.next(2), signed)].concat();
-    assert_eq!(give_copy(&mut new.core, &another, keys.next(2), another.len()), Err(Status::Discarded));
+    let crypto = suite_crypto(first_suite()).unwrap();
+    let another = owner_key_pair(crypto, THIRD_EPOCH);
+    let length = super::approved::next_owner_key_proof_length(first_suite());
+    let without_proof = &alone[..alone.len().checked_sub(length).unwrap()];
+    let signed_by_another = [without_proof, &group.next_owner_key_proof_signed(&another.0)].concat();
+    assert_eq!(give_copy(&mut new.core, &signed_by_another, &another.1, alone.len()), Err(Status::Discarded));
     assert_eq!(refused_by(&new.core), Rule::NextOwnerKey);
+    give_copy(&mut new.core, &alone, keys.next(0), alone.len()).unwrap();
 }
 
 #[test]
 fn a_copy_moves_a_group_member_only_by_updates_from_its_epoch_on() {
     let keys = OwnerKeys::new();
     let config = managing_config();
+    let mut memory = Memory::new(&config, 0);
     let mut memories = memories(&config, DEVICES);
     let (mut nodes, mut storages, _) = devices_with_copy(&mut memories, config, &keys, [0, 0]);
     let (host, storage) = (&mut nodes[HOST], &mut storages[HOST]);
@@ -673,6 +680,12 @@ fn a_copy_moves_a_group_member_only_by_updates_from_its_epoch_on() {
     give_copy(&mut member.core, &later, keys.next(2), later.len()).unwrap();
     storages[SECOND].store_all(member);
     assert_eq!(updates(&storages[SECOND]), [u32::from(NEXT_EPOCH)]);
+    // Nor what the updates before were not kept from: one with an earlier update comes back whole.
+    give_copy(&mut member.core, &two, keys.next(2), two.len()).unwrap();
+    storages[SECOND].store_all(member);
+    let mut restarted = storages[SECOND].start(&mut memory, config);
+    storages[SECOND].store_all(&mut restarted);
+    assert_eq!(updates(&storages[SECOND]), [TEST_EPOCH, NEXT_EPOCH].map(u32::from));
 }
 
 #[test]

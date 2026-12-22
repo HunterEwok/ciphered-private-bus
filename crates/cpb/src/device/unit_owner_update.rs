@@ -229,6 +229,7 @@ fn the_same_update_from_the_network_waits_for_the_copy_and_another_ends_the_work
     let mut other_memory = Memory::new(&config, 0);
     let mut other = storages[HOST].start(&mut other_memory, config);
     let mut other_storage = storages[HOST].clone();
+    let earlier = other_storage.clone();
     update(&mut other, &keys, 0);
     other_storage.store_all(&mut other);
     let same = poll_message(&mut other.core).unwrap().bytes;
@@ -238,6 +239,19 @@ fn the_same_update_from_the_network_waits_for_the_copy_and_another_ends_the_work
     assert_eq!(give(&mut host.core, &anyone_at(), &same), Err(Status::Discarded));
     storages[HOST].store_all(host);
     assert_eq!((host.core.state().role, host.core.state().epoch), (Role::Host, NEXT_EPOCH));
+
+    // Another one from the same epoch, which names another next owner key, is not that of the host.
+    let mut third_memory = Memory::new(&config, 0);
+    let mut third_storage = earlier.clone();
+    let mut third = third_storage.start(&mut third_memory, config);
+    third_storage.store_all(&mut third);
+    third.core.update_owner_key(START, keys.next(0), keys.next(2)).unwrap();
+    assert_eq!(keys.answer(&mut third.core).len(), 2);
+    assert_eq!(third_storage.store_next(&mut third.core), Some(UPDATE_RECORDS[0]));
+    give(&mut third.core, &anyone_at(), &same).unwrap();
+    third_storage.store_all(&mut third);
+    assert_eq!((third.core.state().role, third.core.state().epoch), (Role::Member, NEXT_EPOCH));
+    assert!(!third_storage.has(RecordKind::ApprovedChange));
 
     // Before anything is approved it was not made on this device: the host is one no longer.
     let mut restarted = Memory::new(&config, 0);

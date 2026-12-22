@@ -55,8 +55,17 @@ python3 models/bus-ivy/bus_ivy_controls.py
 
 This script shows that the proof is not an empty one: it changes the model in one named place at a
 time and expects the tool to refuse each variant. The start exists and the axioms hold together,
-every step and every branch of a step can happen where all conditions hold, and a property fails
+every step and every branch of a step can happen where all conditions hold, and each property fails
 when the rule it rests on is taken away.
+
+```sh
+python3 models/bus-ivy/bus_ivy_reachability.py
+```
+
+This script shows that what the properties speak about does happen: it asks the tool for runs from
+the creation of the group on, among them a transfer between two group members, a change of the host,
+a group member that passes through the epochs it missed, a copied key that the host revokes, a
+suspension that is lifted and the group closure. Every step of the model is in at least one run.
 
 ## What it does not have yet
 

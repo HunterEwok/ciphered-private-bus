@@ -19,13 +19,14 @@
       "pattern": "^0x[0-9A-F]{4}$"
     },
     "signing_keys": {
-      "description": "The public keys that sign the structures of the vectors: owner signs every Group's group states and owner request authorizations, next_owner every owner key update and group closure, device every structure a device or a host signs. Every Group holds owner as its owner key and the hash of the NextOwnerKey of next_owner, every key field and line the key device, and every device key reference its reference.",
+      "description": "The public keys that sign the structures of the vectors: owner signs the group states of the Group of the file, next_owner its owner key updates, group closures and next owner key proofs, device every structure a device or a host signs. In the Group an owner key update reaches, next_owner is the owner key and owner_after_next the next owner key. Every other Group holds owner as its owner key and the hash of the NextOwnerKey of next_owner, every key field and line the key device, and every device key reference its reference.",
       "type": "object",
-      "required": ["owner", "next_owner", "device"],
+      "required": ["owner", "next_owner", "owner_after_next", "device"],
       "additionalProperties": false,
       "properties": {
         "owner": {"$ref": "#/$defs/hex"},
         "next_owner": {"$ref": "#/$defs/hex"},
+        "owner_after_next": {"$ref": "#/$defs/hex"},
         "device": {"$ref": "#/$defs/hex"}
       }
     },

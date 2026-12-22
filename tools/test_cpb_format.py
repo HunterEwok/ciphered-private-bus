@@ -53,10 +53,11 @@ FIXED_SIZES = {
     "ShortCodeDeviceAnnouncement": (398, 4960, 5849, 8079, 363, None),
     "ShortCodeConfirmation": (103, 103, 103, 167, 103, None),
     "ShortCodeDeviceConfirmation": (None, None, None, None, 167, None),
-    "OwnerRequestAuthorization": (167, 16327, 4730, 4778, 231, 167),
+    "NextOwnerKeyProof": (172, 16315, 7262, 7278, 299, 172),
 }
-# AdmissionRequest is this many bytes plus the display name, in suites 0x0001 to 0x0006.
-ADMISSION_REQUEST_BASE = (302, 3888, 7961, 9967, 364, 302)
+# GroupCopy is this many bytes, plus its owner key updates and its full group state,
+# in suites 0x0001 to 0x0006.
+GROUP_COPY_BASE = (185, 16328, 7275, 7291, 312, 185)
 
 
 def size_in(type_name: str, suite: int) -> int | None:
@@ -76,11 +77,15 @@ class SizeTest(unittest.TestCase):
                 with self.subTest(type_name=type_name, suite=suite_name(suite)):
                     self.assertEqual(size_in(type_name, suite), size)
 
-    def test_admission_request_is_base_plus_display_name(self) -> None:
-        name_length = len(samples.SAMPLE_DISPLAY_NAME)
-        for suite, base in zip(SUITES, ADMISSION_REQUEST_BASE, strict=True):
-            with self.subTest(suite=suite_name(suite)):
-                self.assertEqual(size_in("AdmissionRequest", suite), base + name_length)
+    def test_group_copy_is_base_plus_updates_and_full_group_state(self) -> None:
+        for suite, base, update in zip(SUITES, GROUP_COPY_BASE, FIXED_SIZES["OwnerKeyUpdate"], strict=True):
+            context = codec.Context(suite)
+            value = samples.sample("GroupCopy", suite)
+            full_group_state = len(codec.write("FullGroupState", value["full_group_state"], context))
+            for updates in ([], value["owner_key_updates"], value["owner_key_updates"] * 2):
+                with self.subTest(suite=suite_name(suite), updates=len(updates)):
+                    size = len(codec.write("GroupCopy", value | {"owner_key_updates": updates}, context))
+                    self.assertEqual(size, base + len(updates) * update + full_group_state)
 
 
 class RoundTripTest(unittest.TestCase):

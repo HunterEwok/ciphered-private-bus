@@ -46,15 +46,13 @@ MESSAGE_KINDS = {
     "NewDeviceAnnouncement": "new_device_announcement",
     "BootstrapHostAnnouncement": "bootstrap_host_announcement",
     "BootstrapDeviceAnnouncement": "bootstrap_device_announcement",
-    "AdmissionRequest": "admission_request",
     "ShortCodeAnnouncement": "short_code_announcement",
     "ShortCodeHostAnnouncement": "short_code_host_announcement",
     "ShortCodeDeviceAnnouncement": "short_code_device_announcement",
     "ShortCodeConfirmation": "short_code_confirmation",
     "ShortCodeDeviceConfirmation": "short_code_device_confirmation",
-    "OwnerRequest": "owner_request",
-    "OwnerRequestAuthorization": "owner_request_authorization",
-    "HostResponse": "host_response",
+    "GroupCopy": "group_copy",
+    "NextOwnerKeyProof": "next_owner_key_proof",
     PACKET_TYPE: "packet",
 }
 
@@ -81,12 +79,8 @@ REST_HOLDS_MESSAGE = {
     ("AnnouncementWithState", "announcement"): ("7.6", ("SessionAnnouncement",)),
 }
 
-# The messages `messages` of an OwnerRequestContent holds, and the one it holds at most once (11.3).
-REQUEST_AUTHORIZATION = "OwnerRequestAuthorization"
-REQUEST_MESSAGES = ("FullGroupState", "OwnerKeyUpdate", "GroupClosure", REQUEST_AUTHORIZATION)
-
-# Messages whose last field runs to their end, so that they have no tail (Section 3.3).
-NO_TAIL = frozenset({PACKET_TYPE, "OwnerRequest", "HostResponse"})
+# The one message whose last field runs to its end, so that it has no tail (Section 3.3).
+NO_TAIL = frozenset({PACKET_TYPE})
 
 # An application protocol takes every value (Sections 3.5 and 5).
 ENUMS_TAKING_EVERY_VALUE = frozenset({"ApplicationProtocol"})
@@ -111,10 +105,6 @@ WEIGHT_BLOCK_LENGTH = 16
 # heavier packet of that suite is malformed and is not opened (Sections 9.1 and 9.10).
 LONGEST_PACKET_WEIGHT_SESPAKE = 1_889_921
 SESPAKE_ITERATIONS = 2000
-# The sealed content of an OwnerRequest and a HostResponse opens with the 4-byte length of its list:
-# a ciphertext shorter than Nt + 4 bytes holds no content (Sections 11.3, 11.4 and 13.4).
-SEALED_LIST_LENGTH_BYTES = 4
-SEALED_CONTENT_TYPES = ("OwnerRequest", "HostResponse")
 # A proof of absence between two leaves (Section 6.8).
 TWO_NEIGHBORS = 2
 # A bitmap of a LineSet: line i is bit 7 - (i mod 8) of byte floor(i / 8) (Section 5).
@@ -267,7 +257,6 @@ def check_values(schema: Schema, type_name: str, value: dict[str, Any], suite: i
         "FullGroupState": _check_full_group_state,
         "OwnerKeyUpdate": _check_owner_key_update,
         "GroupClosure": _check_group_closure,
-        **dict.fromkeys(SEALED_CONTENT_TYPES, _check_sealed_content),
     }
     check = checks.get(type_name)
     if check is None:
@@ -292,12 +281,6 @@ def _check_packet(schema: Schema, value: dict[str, Any], suite: int) -> None:
     weight = packet_weight(len(value["sealed"]), tag_length)
     if weight > LONGEST_PACKET_WEIGHT_SESPAKE:
         raise _malformed("9.1", f"a packet of weight {weight}, above the longest of the suite")
-
-
-def _check_sealed_content(schema: Schema, value: dict[str, Any], suite: int) -> None:
-    smallest = int(schema.suites[suite]["Nt"] or 0) + SEALED_LIST_LENGTH_BYTES
-    if len(value["ciphertext"]) < smallest:
-        raise _malformed("13.4", f"a ciphertext of {len(value['ciphertext'])} bytes, shorter than Nt + 4")
 
 
 def _check_group_state(schema: Schema, value: dict[str, Any], _suite: int) -> None:

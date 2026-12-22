@@ -5,7 +5,7 @@
 standard input, one JSON answer a line on the standard output.
 
 A request names its `command` and the `device` it is for (`new` makes a device, `new_owner` a
-group owner's tool of tools/cpb_device/owner.py whose Group devices can bind); an answer holds `ok`, the `result` of
+group owner of tools/cpb_device/owner.py whose Group devices can bind); an answer holds `ok`, the `result` of
 the command, the messages the device sends (`outputs`, each with its `destination` and `bytes`)
 and the steps it took (`events`). Bytes travel as hexadecimal strings; inside the `changes` of a
 command, a value that is bytes is written {"hex": "..."}.
@@ -24,8 +24,16 @@ from cpb_device.owner import NEXT_KEY, Owner
 from cpb_device.wire import DISPLAY_NAME, GROUP_NAME
 
 HEX_FIELD = "hex"
-# The commands of a group owner's key store, by the name the test gives it.
-OWNER_COMMANDS = frozenset(("owner_full_group_state", "owner_request", "owner_key_update", "owner_closure"))
+# The commands of a group owner, by the name the test gives it.
+OWNER_COMMANDS = frozenset(
+    (
+        "owner_full_group_state",
+        "owner_key_update",
+        "owner_closure",
+        "owner_next_owner_key_proof",
+        "owner_group_copy",
+    )
+)
 # What a test may set on a device with the command "set".
 SETTABLE = frozenset(
     (
@@ -38,7 +46,6 @@ SETTABLE = frozenset(
         "send_bootstrap",
         "send_bootstrap_ack",
         "message_changes",
-        "response_variant",
     )
 )
 
@@ -164,6 +171,11 @@ class Server:
             "rejected_session_key": self.rejected_session_key,
             "rejected_encapsulation": self.rejected_encapsulation,
             "read": lambda device, request: self.read(device, raw(request, "bytes")),
+            "take_from_owner": lambda device, request: device.take_from_owner(
+                [bytes.fromhex(message) for message in request["messages"]]
+            ),
+            "take_group_copy": lambda device, request: {"taken": device.take_group_copy(raw(request, "bytes"))},
+            "take_admission_requests": lambda device, _request: {"requests": device.take_admission_requests()},
             "owner_messages": lambda device, _request: {
                 "messages": [{"type": type_name, "value": to_json(value)} for type_name, value in device.owner_messages]
             },
@@ -192,12 +204,6 @@ class Server:
                 "next_owner_key_hash": bytes.fromhex(group["next_owner_key_hash"]),
             }
             return {"ok": True, "result": {}}
-        if command == "owner_admission_requests":
-            owner = self.owners[request["device"]]
-            return {"ok": True, "result": {"count": len(owner.admission_requests(raw(request, "response")))}}
-        if command == "owner_admission_epochs":
-            owner = self.owners[request["device"]]
-            return {"ok": True, "result": {"epochs": owner.admission_epochs(raw(request, "response"))}}
         if command == "new_owner_key":
             return {"ok": True, "result": {"key": self.owners[request["device"]].new_key().hex()}}
         if command == "owner_signature_of_state":
@@ -270,16 +276,17 @@ class Server:
                 signed_changes=from_changes(request.get("signed_changes", {})),
                 of_previous_epoch=request.get("of_previous_epoch", False),
             )
-        return owner.request(
-            raw(request, "announcement"),
-            raw(request, "host_key"),
-            [bytes.fromhex(message) for message in request.get("messages", [])],
-            authorizations=request.get("authorizations", 0),
-            authorization_fields=from_changes(request.get("authorization_fields", {})),
-            authorization_changes=from_changes(request.get("authorization_changes", {})),
-            to_another_key=request.get("to_another_key", False),
-            in_previous_epoch=request.get("in_previous_epoch", False),
-            content=optional_raw(request, "content"),
+        if command == "owner_next_owner_key_proof":
+            return owner.next_owner_key_proof(
+                signing=request.get("signing", NEXT_KEY),
+                changes=from_changes(request.get("changes", {})),
+                signed_changes=from_changes(request.get("signed_changes", {})),
+            )
+        return owner.group_copy(
+            raw(request, "full_group_state"),
+            [bytes.fromhex(update) for update in request.get("updates", [])],
+            proof=optional_raw(request, "proof"),
+            changes=from_changes(request.get("changes", {})),
         )
 
     def sign_with(self, public_key: bytes, content: bytes) -> bytes | None:

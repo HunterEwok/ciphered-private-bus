@@ -21,7 +21,7 @@ request.
 | `tools/run_conformance.sh`, `tools/write_results.py` | a run against one commit of the implementation, and its results file | shell, Python |
 | `tools/cpb_format/` | a second reader and writer of the message format, read from `docs/spec/format-schema.json` | Python |
 | `tools/make_vectors.py` | the generator of the message vectors | Python |
-| `tools/cpb_device/`, `tools/captured_device.py` | devices whose keys the attacker holds, and a group owner's key store, for the simulator | Python, on `tools/cpb_format` and `tools/cpb_crypto` |
+| `tools/cpb_device/`, `tools/captured_device.py` | devices whose keys the attacker holds, and a group owner with the owner keys, for the simulator | Python, on `tools/cpb_format` and `tools/cpb_crypto` |
 | `vectors/format/` | message vectors, one file for each cipher suite | JSON, `vectors/schema.json` |
 | `tools/cpb_crypto/` | the algorithms of the cipher suites | Python, on the libraries of `tools/requirements.txt` |
 | `tools/crypto_tests/` | the check of each algorithm against the vectors of its source | Python |
@@ -65,7 +65,7 @@ under it, against the vectors of its source:
 
 | Source | Where | Algorithms |
 | --- | --- | --- |
-| the text that defines the algorithm | `vectors/sources/`, written from the text by `tools/extract_source_vectors.py` | SHA-256, SHA-384 (RFC 6234), HMAC (RFC 4231), HKDF (RFC 5869), ChaCha20-Poly1305 (RFC 8439), SM4-GCM (RFC 8998), DHKEM(P-256) (RFC 9180), ECDSA P-256 (RFC 6979), X-Wing (its draft, revision 11), SM3 and SM2 (the examples of GB/T 32905 and GB/T 32918.2 in their drafts), GOST R 34.11-2012 (RFC 6986), Kuznyechik (RFC 7801), MGM (RFC 9058), HMAC, the key derivation and the parameter sets of GOST (RFC 7836), GOST R 34.10-2012 (RFC 7091), and HKDF, TLSTREE, Kuznyechik-MGM records, ECDHE and signatures as TLS 1.3 uses them (RFC 9367, Example 1), HPKE in base mode (RFC 9180, A.5.1; draft-ietf-hpke-pq, revision 05, A.3.1 and A.5.1), SPAKE2+ on P-256 and P-384 (RFC 9383, Appendix C), SESPAKE on id-tc26-gost-3410-2012-256-paramSetA (RFC 8133, Appendix A.2.6) |
+| the text that defines the algorithm | `vectors/sources/`, written from the text by `tools/extract_source_vectors.py` | SHA-256, SHA-384 (RFC 6234), HMAC (RFC 4231), HKDF (RFC 5869), ChaCha20-Poly1305 (RFC 8439), SM4-GCM (RFC 8998), DHKEM(P-256) (RFC 9180), ECDSA P-256 (RFC 6979), X-Wing (its draft, revision 11), SM3 and SM2 (the examples of GB/T 32905 and GB/T 32918.2 in their drafts), GOST R 34.11-2012 (RFC 6986), Kuznyechik (RFC 7801), MGM (RFC 9058), HMAC, the key derivation and the parameter sets of GOST (RFC 7836), GOST R 34.10-2012 (RFC 7091), and HKDF, TLSTREE, Kuznyechik-MGM records, ECDHE and signatures as TLS 1.3 uses them (RFC 9367, Example 1), the key encapsulation of the HPKE cases with ML-KEM-1024 and X-Wing (draft-ietf-hpke-pq, revision 05, A.3.1 and A.5.1), SPAKE2+ on P-256 and P-384 (RFC 9383, Appendix C), SESPAKE on id-tc26-gost-3410-2012-256-paramSetA (RFC 8133, Appendix A.2.6) |
 | Project Wycheproof | fetched by `tools/fetch_vector_sources.py` | HMAC, HKDF, ChaCha20-Poly1305, AES-GCM, SM4-GCM, ECDSA P-256, ECDH P-256, X25519, ML-DSA, ML-KEM |
 | NIST ACVP server | fetched by `tools/fetch_vector_sources.py` | ML-DSA, ML-KEM, SLH-DSA-SHA2-192s |
 
@@ -85,12 +85,12 @@ pinned fails.
 Each file of `vectors/crypto/` holds, for one cipher suite, what the algorithms of the suite give
 in the places where the [message format](../docs/spec/format.md) uses them: `ExpandWithLabel` and the
 key schedule of each key exchange in both directions (Sections 10.1 and 10.2), every `RefHash` label
-(Section 10.4), the binder (Section 10.3), signatures over `SignatureContent` (Section 3.4),
-`Encap` and `Decap` to the session key pairs (Section 4.9), packets sealed at chosen sequence numbers
-(Section 9.2), the owner request with its host response (Sections 11.3 and 11.4), and the exchange
-of the short bootstrapping code with the cases each side refuses (Section 8.6). Every input
-comes from SHAKE256 of a label, so the files are the same on every run, and
-`tools/make_crypto_vectors.py --check` fails if a file differs from what the generator writes.
+(Section 10.4), the binder (Section 10.3), signatures over `SignatureContent` (Section 3.4), those
+of a next owner key proof with them (Section 6.9), `Encap` and `Decap` to the session key pairs
+(Section 4.9), packets sealed at chosen sequence numbers (Section 9.2), and the exchange of the short
+bootstrapping code with the cases each side refuses (Section 8.6). Every input comes from SHAKE256 of
+a label, so the files are the same on every run, and `tools/make_crypto_vectors.py --check` fails if a
+file differs from what the generator writes.
 
 A case has the result `valid` where a receiver accepts it, `invalid` where it refuses it, and
 `acceptable` where the text allows either. A signature or an encapsulation in these files is an input
@@ -105,10 +105,9 @@ each file names, since the format does not define one.
 
 `tools/crypto_tests/test_bus_vectors.py` checks every file a second way: it reads each structure
 back with the reader of `tools/cpb_format/`, computes every hash, HMAC and HKDF value with other
-libraries, verifies every signature, opens every encapsulation and packet, and opens the owner
-request and the host response from the side of the receiver. `test_second_implementations.py` beside
-it opens the packets and verifies the signatures whose keys are points with code apart from
-`tools/cpb_crypto/`, which first passes the published examples.
+libraries, verifies every signature, and opens every encapsulation and packet.
+`test_second_implementations.py` beside it opens the packets and verifies the signatures whose keys
+are points with code apart from `tools/cpb_crypto/`, which first passes the published examples.
 
 ## Message Vectors
 
@@ -127,7 +126,7 @@ suite does not define, such as a short code message in suite 0x0006, is discarde
 
 The expected outcome of each vector is written by hand in `tools/make_vectors.py` from the text, and
 the reader of `tools/cpb_format/` must agree with it before the file is written. Every signature in
-an accepted vector verifies, by the algorithms of `tools/cpb_crypto/`, under one of three signing keys
+an accepted vector verifies, by the algorithms of `tools/cpb_crypto/`, under one of the signing keys
 that the file lists, and every field that names a signing key holds it; an accepted signed structure
 also gives the content its signature covers (Section 3.4), and `tools/crypto_tests/` verifies each, and
 each signature inside an accepted vector over the Group the text gives it.
@@ -169,9 +168,11 @@ joins a group as any device does: it bootstraps with a code, takes its group sta
 sessions and exchanges packets; it can also be the host. A test then has it seal, under the keys
 it holds, what an honest device does not send: a packet of a kind its key does not carry, a group
 state certificate under a number it already used, a group state update packet that is malformed, a
-packet under the keys of a session it has ended. It also holds owner keys for a tool that keeps
-them outside the library ([interface](../docs/spec/api.md), Section 5.4), and the device key of a
-core that keeps its key outside, so that a test signs what the owner or that device never signed.
+packet under the keys of a session it has ended. Beside it stands the group owner, with the owner keys
+that no core holds ([interface](../docs/spec/api.md), Section 5.4): it signs what a core asks it to,
+and writes full group states, owner key updates, group closures, next owner key proofs and group
+copies that no honest host makes. The device key of a core that keeps its key outside is there too, so
+that a test signs what that device never signed.
 
 `tools/captured_device.py` serves these devices to the simulator, one JSON line for each request
 and each answer; the simulator delivers what they send and gives them what is sent to them, as for

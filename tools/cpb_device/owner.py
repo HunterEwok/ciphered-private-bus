@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: MPL-2.0
 # Copyright (C) 2026 HunterEwok
 
-"""A group owner's tool as far as the captured devices and their tests need one: the Group, full
-group states, owner requests and the admission requests of a host response (format.md, Sections
-6.1 to 6.5, 11.3 and 11.4). It is not the tool under test; it stands in for one where a test runs
-captured devices without a core."""
+"""The group owner as far as the tests need one: the owner keys, which the group owner holds outside the
+core, and what they sign, the Group, full group states, owner key updates, group closures, next owner
+key proofs and group copies (format.md, Sections 6.1 to 6.6, 6.9 and 11.5). It writes them from the
+format alone, for the captured devices and for a core that a test gives what no honest host makes."""
 
 from __future__ import annotations
 
@@ -17,12 +17,7 @@ from cpb_device.device import merge
 from cpb_device.wire import (
     DISPLAY_NAME,
     GROUP_NAME,
-    HOST_RESPONSE_LABEL,
     NEXT_OWNER_KEY,
-    OWNER_REQUEST_LABEL,
-    REQUEST_REFERENCE,
-    RESPONSE_KEY,
-    RESPONSE_NONCE,
     RandomSource,
     Wire,
 )
@@ -38,14 +33,13 @@ FRESH_KEY = "fresh"
 
 
 class Owner:
-    """The group owner's tool, as far as the test needs it: the Group, full group states and owner
-    requests (format.md, Sections 6.1 to 6.5 and 11.3)."""
+    """The group owner, as far as a test needs one."""
 
     def __init__(self, suite_number: int, seed: bytes = b"owner") -> None:
         self.wire = Wire(suite_number)
         self.random = RandomSource(seed)
-        # Every owner key it made, private by public: a tool that holds its owner keys outside the
-        # library (api.md 5.4) asks it for each signature.
+        # Every owner key it made, private by public: a core asks it for each signature of the group
+        # owner (api.md 5.4).
         self.private_keys: dict[bytes, bytes] = {}
         self.public_key = self.new_key()
         self.private_key = self.private_keys[self.public_key]
@@ -59,7 +53,6 @@ class Owner:
         # The cipher suite its next owner key names (Section 6.5): the one of the group, unless an
         # update was made to name another.
         self.next_suite = suite_number
-        self.requests: dict[bytes, Any] = {}
         # The Group of the epoch before the current one, and its next owner key, once an update moved it.
         self.previous: tuple[dict[str, Any], bytes] | None = None
 
@@ -115,7 +108,7 @@ class Owner:
     ) -> bytes:
         """An owner key update of the Group it holds (Section 6.5) that reveals the key `revealed`
         names, signed with that key over the Group the update names, with `changes` made before the
-        signature and `signed_changes` after it. With `advance` the store then holds the Group of the
+        signature and `signed_changes` after it. With `advance` it then holds the Group of the
         next epoch, as a device that takes the update does. With `next_suite` the hash of the key after
         the revealed one covers that cipher suite in place of the suite of the group, so the next
         update reveals a NextOwnerKey of that suite. With `foreign_suite` it is the update of a group
@@ -248,101 +241,41 @@ class Owner:
         signed = self.wire.signed("GroupState", named, self.private_key, group, by_owner=True)
         return self.wire.read("GroupState", signed)["owner_signature"]
 
-    def request(
+    def next_owner_key_proof(
         self,
-        announcement: bytes,
-        host_key: bytes,
-        messages: list[bytes],
         *,
-        authorized: bool = False,
-        authorizations: int = 0,
-        authorization_fields: dict[str, Any] | None = None,
-        authorization_changes: dict[str, Any] | None = None,
-        to_another_key: bool = False,
-        in_previous_epoch: bool = False,
-        content: bytes | None = None,
+        signing: str = NEXT_KEY,
+        changes: dict[str, Any] | None = None,
+        signed_changes: dict[str, Any] | None = None,
     ) -> bytes:
-        """An owner request to the session of `announcement` with `messages` and, after them, as many
-        authorizations as asked (one if `authorized`) (Section 11.3), each with
-        `authorization_fields` made before its signature and `authorization_changes` after it. With
-        `to_another_key` it is sealed to a new key pair of its own, so the secret it encapsulates is
-        not one the session can take. With `in_previous_epoch` the request and its authorizations are
-        of the Group before the last update that moved the store, as a request that carries that update
-        is. With `content`, those bytes are sealed as the OwnerRequestContent in place of the
-        messages."""
-        group = self.previous[0] if in_previous_epoch and self.previous is not None else self.group
-        value = self.wire.read("SessionAnnouncement", announcement)
-        if not self.wire.verifies("SessionAnnouncement", announcement, host_key, group):
-            raise ValueError("the session announcement is not signed by the host")
-        info = self.wire.write(
-            "OwnerRequestInfo",
-            {
-                "label": OWNER_REQUEST_LABEL,
-                "cipher_suite": self.wire.suite_number,
-                "group": group,
-                "recipient": value["device"],
-                "recipient_session": self.wire.session_reference(value["session_key"]),
-            },
-        )
-        randomness = self.random.take("hpke", self.wire.suite.kem.randomness_length)
-        recipient_key = value["session_key"]
-        if to_another_key:
-            kem = self.wire.suite.kem
-            recipient_key = kem.key_pair(self.random.take("another key pair", kem.seed_length))[1]
-        enc, sender = self.wire.suite.hpke.setup_base_sender(recipient_key, info, randomness)
-        for _ in range(max(authorizations, int(authorized))):
-            authorization = {
-                "header": {},
-                "recipient": value["device"],
-                "recipient_session": self.wire.session_reference(value["session_key"]),
-                "request_ref": self.wire.ref(REQUEST_REFERENCE, enc),
-                "owner_signature": b"",
-            }
-            authorization = merge(authorization, authorization_fields or {})
-            private_key = self.private_keys[group["owner_key"]] if in_previous_epoch else self.private_key
-            signed = self.wire.signed("OwnerRequestAuthorization", authorization, private_key, group, by_owner=True)
-            if authorization_changes:
-                written = merge(self.wire.read("OwnerRequestAuthorization", signed), authorization_changes)
-                signed = self.wire.write("OwnerRequestAuthorization", written)
-            messages = [*messages, signed]
-        if content is None:
-            content = self.wire.write("OwnerRequestContent", {"messages": b"".join(messages)})
-        placeholder = bytes(len(content) + self.wire.lengths["Nt"])
-        unsealed = self.wire.write(
-            "OwnerRequest",
-            {
-                "header": {},
-                "recipient": value["device"],
-                "recipient_session": self.wire.session_reference(value["session_key"]),
-                "enc": enc,
-                "ciphertext": placeholder,
-            },
-        )
-        aad = unsealed[: len(unsealed) - len(placeholder)]
-        self.requests[self.wire.ref(REQUEST_REFERENCE, enc)] = (enc, sender)
-        return aad + sender.seal(aad, content)
+        """The next owner key proof of the Group it holds (Section 6.9), signed with the key `signing`
+        names, with `changes` made before the signature and `signed_changes` after it."""
+        value = {
+            "header": {},
+            "cipher_suite": self.wire.suite_number,
+            "group": self.group,
+            "owner_signature": b"",
+        }
+        value = merge(value, changes or {})
+        private_key = self.private_keys[self.owner_key(signing)]
+        signed = self.wire.signed("NextOwnerKeyProof", value, private_key, value["group"], by_owner=True)
+        return self.resigned("NextOwnerKeyProof", signed, signed_changes)
 
-    def admission_epochs(self, response: bytes) -> list[int]:
-        """The epoch of the Group of each admission request in the response to one of its requests: the
-        Group it holds, or the one before (Section 11.4)."""
-        groups = [self.group] if self.previous is None else [self.group, self.previous[0]]
-        epochs = []
-        for request in self.admission_requests(response):
-            if request["group"] not in groups:
-                raise ValueError("an admission request names a Group the store never held")
-            epochs.append(request["group"]["epoch"])
-        return epochs
-
-    def admission_requests(self, response: bytes) -> list[dict[str, Any]]:
-        value = self.wire.read("HostResponse", response)
-        enc, sender = self.requests.pop(value["request_ref"])
-        lengths = self.wire.lengths
-        secret = sender.export(HOST_RESPONSE_LABEL, lengths["Nr"])
-        prk = self.wire.suite.hkdf_extract(enc + value["response_nonce"], secret)
-        key = self.wire.suite.expand_with_label(prk, RESPONSE_KEY, b"", lengths["Nk"])
-        nonce = self.wire.suite.expand_with_label(prk, RESPONSE_NONCE, b"", lengths["Nn"])
-        aad = response[: len(response) - len(value["ciphertext"])]
-        content = self.wire.suite.aead.open(key, nonce, aad, value["ciphertext"])
-        if content is None:
-            raise ValueError("the host response does not open")
-        return self.wire.read("HostResponseContent", content)["admission_requests"]
+    def group_copy(
+        self,
+        full_group_state: bytes,
+        updates: list[bytes],
+        *,
+        proof: bytes | None = None,
+        changes: dict[str, Any] | None = None,
+    ) -> bytes:
+        """The group copy of `full_group_state` with `updates` (Section 11.5) and `proof`, or the proof
+        of the Group it holds, with `changes` made to the whole, which has no signature of its own."""
+        copied = {
+            "header": {},
+            "cipher_suite": self.wire.suite_number,
+            "owner_key_updates": [self.wire.read("OwnerKeyUpdate", update) for update in updates],
+            "full_group_state": self.wire.read("FullGroupState", full_group_state),
+            "next_owner_key_proof": self.wire.read("NextOwnerKeyProof", proof or self.next_owner_key_proof()),
+        }
+        return self.wire.write("GroupCopy", merge(copied, changes or {}))

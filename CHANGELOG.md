@@ -33,7 +33,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   and the work of the group owner on the host: a group created on a new device, drafts of a group
   state and their approval, the owner key update and the group closure, each signed through
   a signature request, the group copy the application saves with every change, and a
-  device that takes a group copy and becomes the host; and
+  device that takes a group copy and becomes the host; the bootstrapping of a new device by a
+  bootstrapping code of the host or of the device, with the admission request the host keeps for
+  the group owner; and
   owner keys kept as bytes, a key pair made from random bytes and a
   signature with it. `crates/cpb-ffi` exports the
   functions of `include/cpb.h` for these; a function not yet written returns

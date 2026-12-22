@@ -449,5 +449,6 @@ fn a_request_of_another_suite_is_no_record_of_the_host() {
         let mut node = disk.restart(&mut again, &nodes[HOST]);
         assert_eq!(node.core.start_session(START), Err(Status::InvalidRecord));
         assert_eq!(node.core.last_error().unwrap().rule, Rule::CipherSuite);
+        assert_eq!(node.core.start_session(START), Err(Status::WrongState), "the core goes no further");
     }
 }

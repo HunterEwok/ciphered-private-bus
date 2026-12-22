@@ -181,6 +181,11 @@ fn pair() -> [Device; 2] {
 }
 
 #[test]
+#[cfg_attr(
+    miri,
+    ignore = "two cores sign and check P-256 signatures twice over, about an hour under Miri; the other tests \
+              here call each function under Miri"
+)]
 fn a_new_device_is_bootstrapped_through_the_interface_with_a_code_of_either_side() {
     for of_host in [true, false] {
         let devices = pair();

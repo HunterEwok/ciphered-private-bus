@@ -6,6 +6,7 @@
 
 use zeroize::ZeroizeOnDrop;
 
+use super::aead_stream::AeadStream;
 use super::drbg::HmacDrbg;
 use super::hpke::HpkeContext;
 use super::schedule::{HostResponseKeys, PacketKeys};
@@ -15,6 +16,7 @@ use crate::device::random::RandomSource;
 const fn erased_on_drop<T: ZeroizeOnDrop>() {}
 
 const _: () = {
+    erased_on_drop::<AeadStream>();
     erased_on_drop::<HmacDrbg>();
     erased_on_drop::<HpkeContext>();
     erased_on_drop::<PacketKeys>();

@@ -25,6 +25,7 @@ use sm2::elliptic_curve::{Curve, Group};
 use sm2::{FieldBytes, NonZeroScalar, ProjectivePoint, PublicKey, Scalar, Sm2, U256};
 use zeroize::{Zeroize, Zeroizing};
 
+use super::aead_stream::AeadStream;
 use super::hpke::{kem_suite_id, labeled_expand, labeled_extract};
 use super::sm3_sm4gcm::{self as common, HASH_LENGTH, sm3};
 use super::{CryptoError, Feed, HpkeIds, PrivateLengths, SignatureLengths, Signer, SuiteCrypto, check_signed_parts};
@@ -250,6 +251,10 @@ impl SuiteCrypto for Sm2Sm4GcmSm3 {
 
     fn aead_open(&self, key: &[u8], nonce: &[u8], aad: &[u8], buffer: &mut [u8]) -> Result<(), CryptoError> {
         common::aead_open(key, nonce, aad, buffer)
+    }
+
+    fn aead_stream(&self, key: &[u8], nonce: &[u8], aad: &[u8]) -> Result<AeadStream, CryptoError> {
+        common::aead_stream(key, nonce, aad)
     }
 
     fn kem_derive_key_pair(&self, ikm: &[u8], private: &mut [u8], public: &mut [u8]) -> Result<(), CryptoError> {

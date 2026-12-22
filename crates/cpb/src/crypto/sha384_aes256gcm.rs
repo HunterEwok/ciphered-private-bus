@@ -9,6 +9,7 @@ use aes_gcm::{Aes256Gcm, Nonce, Tag};
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::{Digest, Sha384};
 
+use super::aead_stream::AeadStream;
 use super::{CryptoError, Feed};
 
 /// Bytes of SHA-384 output, Nh (format 4.2).
@@ -99,4 +100,9 @@ pub(super) fn aead_open(key: &[u8], nonce: &[u8], aad: &[u8], buffer: &mut [u8])
     let (ciphertext, tag) = buffer.split_at_mut(ciphertext_length);
     let tag = Tag::try_from(&*tag).map_err(|_| CryptoError::Length)?;
     cipher.decrypt_inout_detached(&nonce, aad, ciphertext.into(), &tag).map_err(|_| CryptoError::Open)
+}
+
+/// AES-256-GCM over a text that comes in parts.
+pub(super) fn aead_stream(key: &[u8], nonce: &[u8], aad: &[u8]) -> Result<AeadStream, CryptoError> {
+    AeadStream::aes_256_gcm(key, nonce, aad)
 }

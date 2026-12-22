@@ -25,7 +25,7 @@ use super::failure::{Failure, here};
 use super::host::{LONGEST_PATH, LinePath, decode_full_group_state, proven_line_at};
 use super::log::KeyReference;
 use super::peers::{GroupStateShown, HostLineAnswer, KeptAnswer, PeerSlot};
-use super::transmit::{Destination, TransportAddress};
+use super::transmit::{Destination, Lending, TransportAddress};
 use crate::codec::{HostLine, KeyAbsenceProof, List, OWN_MINOR_VERSION, SliceWriter};
 use crate::status::Status;
 
@@ -47,12 +47,15 @@ impl Core<'_> {
         let Some(held) = self.group else { return };
         let Some(slot) = self.peer_slot(device.as_bytes()) else { return };
         let Some(peer) = self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()) else { return };
-        if number < held.group_state_number {
+        // Group states are ordered by epoch, then by number (format 5).
+        let shown = (peer.epoch, number);
+        let hosted = (held.state_epoch, held.group_state_number);
+        if shown < hosted {
             peer.shown = GroupStateShown::Earlier;
             if peer.host_line == HostLineAnswer::NotOwed {
                 peer.host_line = HostLineAnswer::Owed;
             }
-        } else if number == held.group_state_number {
+        } else if shown == hosted {
             peer.shown = GroupStateShown::NotEarlier;
             if peer.host_line == HostLineAnswer::Owed {
                 peer.host_line = HostLineAnswer::NotOwed;
@@ -65,7 +68,7 @@ impl Core<'_> {
 
     /// Host: writes the `HostLine` owed to a session announced beside a line of an earlier group
     /// state, if one is and the host issued its certificate, into the area of messages lent.
-    pub(super) fn write_owed_host_line(&mut self) -> Result<Option<(Destination, usize)>, Failure> {
+    pub(super) fn write_owed_host_line(&mut self) -> Result<Option<Lending>, Failure> {
         if !self.has_issued() {
             return Ok(None);
         }
@@ -74,8 +77,10 @@ impl Core<'_> {
             let Some(peer) = self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()) else { break };
             peer.host_line = HostLineAnswer::Sent;
             let device = peer.device;
-            if let Some(line) = self.hosted_line_of(device.as_bytes()).filter(|line| self.may_tell(*line, device)) {
-                return self.write_host_line_to(line, device).map(Some);
+            if let Some(line) = self.hosted_line_of(device.as_bytes()).filter(|line| self.may_tell(*line, device))
+                && let Some(sent) = self.write_host_line_to(line, device)?
+            {
+                return Ok(Some(sent));
             }
         }
         Ok(None)
@@ -83,7 +88,7 @@ impl Core<'_> {
 
     /// Host: writes the `HostLine` to the next group member still to be told of its new host, if
     /// any, into the area of messages lent.
-    pub(super) fn write_next_host_line(&mut self) -> Result<Option<(Destination, usize)>, Failure> {
+    pub(super) fn write_next_host_line(&mut self) -> Result<Option<Lending>, Failure> {
         let Some(held) = self.group else { return Ok(None) };
         while let Some(line) = self.hosted.and_then(|hosted| hosted.untold_from) {
             let next = line.checked_add(1).filter(|next| *next < held.line_count);
@@ -95,8 +100,12 @@ impl Core<'_> {
                 .and_then(|index| index.key_of_line(line))
                 .and_then(KeyReference::new)
                 .ok_or_else(|| internal(here!()))?;
-            if line != held.host && !self.told_in_session(device) && self.may_tell(line, device) {
-                return self.write_host_line_to(line, device).map(Some);
+            if line != held.host
+                && !self.told_in_session(device)
+                && self.may_tell(line, device)
+                && let Some(sent) = self.write_host_line_to(line, device)?
+            {
+                return Ok(Some(sent));
             }
         }
         Ok(None)
@@ -118,16 +127,17 @@ impl Core<'_> {
 
     /// Writes the `HostLine` of the group state the host holds with line `line` of it, that of
     /// `device`, into the area of messages lent: to that device, at the address of its last message
-    /// if the host holds a session of it. The receiver is of the epoch of the group state, so no
-    /// owner key update goes with it.
-    fn write_host_line_to(&mut self, line: u16, device: KeyReference) -> Result<(Destination, usize), Failure> {
+    /// if the host holds a session of it. The owner key updates from the epoch of its session go with
+    /// it; a device of an epoch from which the host no longer holds them gets nothing (format 7.4).
+    fn write_host_line_to(&mut self, line: u16, device: KeyReference) -> Result<Option<Lending>, Failure> {
         let held = self.group.ok_or_else(|| internal(here!()))?;
         let hosted = self.hosted.ok_or_else(|| internal(here!()))?;
         let (suite, crypto) = self.group_crypto()?;
-        let address = match self.peer_slot(device.as_bytes()) {
-            Some(slot) => self.latest_address(slot),
-            None => TransportAddress::EMPTY,
+        let (address, epoch) = match self.peer_slot(device.as_bytes()) {
+            Some(slot) => (self.latest_address(slot), self.peer_epoch(slot).ok_or_else(|| internal(here!()))?),
+            None => (TransportAddress::EMPTY, held.state_epoch),
         };
+        let Some(links) = self.links_from(epoch)? else { return Ok(None) };
         let full_record = self.areas.full_group_state.get(..hosted.record_length).ok_or_else(|| internal(here!()))?;
         let (_, full, _) = decode_full_group_state(full_record, &self.config).map_err(|_| internal(here!()))?;
         let mut host_path: LinePath = [0; LONGEST_PATH];
@@ -144,9 +154,10 @@ impl Core<'_> {
         };
         let mut writer = SliceWriter::new(self.areas.message_out);
         message.encode_with_own_line(&own_line, suite, &mut writer).map_err(|_| internal(here!()))?;
-        let length = writer.written();
+        let written = writer.written();
+        let (length, chain) = self.put_links_in_host_line(written, links)?;
         self.step(SECTION_HOST_LINE, here!());
-        Ok((Destination::Device { device, address }, length))
+        Ok(Some(Lending::with_chain((Destination::Device { device, address }, length), chain)))
     }
 }
 

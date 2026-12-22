@@ -19,6 +19,7 @@ use kuznyechik::cipher::KeyInit as CipherKeyInit;
 use streebog::{Digest, Streebog256};
 use zeroize::Zeroizing;
 
+use super::aead_stream::AeadStream;
 use super::{CryptoError, Feed, mgm};
 
 /// Bytes of Streebog-256 output, Nh (format 4.2).
@@ -134,4 +135,9 @@ pub(super) fn aead_seal(key: &[u8], nonce: &[u8], aad: &[u8], buffer: &mut [u8])
 pub(super) fn aead_open(key: &[u8], nonce: &[u8], aad: &[u8], buffer: &mut [u8]) -> Result<(), CryptoError> {
     check_length(nonce, AEAD_NONCE_LENGTH)?;
     mgm::open(&cipher(key)?, nonce, aad, buffer)
+}
+
+/// MGM with Kuznyechik over a text that comes in parts.
+pub(super) fn aead_stream(key: &[u8], nonce: &[u8], aad: &[u8]) -> Result<AeadStream, CryptoError> {
+    AeadStream::kuznyechik_mgm(cipher(key)?, nonce, aad)
 }

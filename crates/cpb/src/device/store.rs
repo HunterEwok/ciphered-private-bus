@@ -36,6 +36,10 @@ pub enum StoreContent {
         /// The generation.
         generation: u32,
     },
+    /// `CPB_RECORD_GROUP` of the epoch held, which a group state of a later epoch brought.
+    Group,
+    /// `CPB_RECORD_GROUP` of the next epoch, from the area that holds it (format 6.5).
+    NextGroup,
     /// `CPB_RECORD_GROUP_STATE_CERTIFICATE`, from the group state certificate the host issued last
     /// when it is written, whose `host_number` this is; 0 until its first part is polled.
     IssuedCertificate {
@@ -58,12 +62,40 @@ pub enum StoreContent {
         /// The slot.
         slot: usize,
     },
-    /// `CPB_RECORD_REMOVED`: the group owner removed the device by the group state of this number
-    /// (format 7.6).
-    Removed {
-        /// The number of that group state.
-        group_state_number: u32,
+    /// `CPB_RECORD_OWNER_KEY_UPDATE` of the update that leaves this epoch (see [`super::kept`]).
+    KeptUpdate {
+        /// The epoch.
+        epoch: u16,
     },
+    /// `CPB_RECORD_OLDEST_KEPT_EPOCH`: the epoch the oldest update kept leaves.
+    OldestKeptEpoch {
+        /// The epoch.
+        epoch: u16,
+    },
+    /// `CPB_RECORD_HOSTED_GROUP` of this epoch.
+    HostedGroup {
+        /// The epoch.
+        epoch: u16,
+    },
+    /// The deletion of `CPB_RECORD_OWNER_KEY_UPDATE` of the update that leaves this epoch.
+    DeleteKeptUpdate {
+        /// The epoch.
+        epoch: u16,
+    },
+    /// The deletion of `CPB_RECORD_HOSTED_GROUP` of this epoch.
+    DeleteHostedGroup {
+        /// The epoch.
+        epoch: u16,
+    },
+    /// The deletion of `CPB_RECORD_OLDEST_KEPT_EPOCH` of a former host.
+    DeleteOldestKeptEpoch,
+    /// The deletion of `CPB_RECORD_GROUP_STATE_CERTIFICATE` of a former host.
+    DeleteIssuedCertificate,
+    /// The deletion of `CPB_RECORD_FULL_GROUP_STATE` of a former host, the last of its records.
+    DeleteFullGroupState,
+    /// `CPB_RECORD_REMOVED`, `CPB_RECORD_UPDATE_UNAVAILABLE` or `CPB_RECORD_GROUP_CLOSURE`: what ended
+    /// the part of the device in the group (format 6.6, 7.6, 9.8).
+    Ending(super::ending::Ending),
 }
 
 /// Where a record is in its life.

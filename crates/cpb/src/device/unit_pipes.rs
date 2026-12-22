@@ -945,7 +945,8 @@ fn a_packet_heavier_than_any_of_its_suite_is_malformed_however_long_the_area_for
     let from = TransportAddress::new(b"far").unwrap();
     let mut header = vec![OWN_MAJOR_VERSION, OWN_MINOR_VERSION, MessageKind::Packet.value()];
     header.resize(PACKET_HEADER_LENGTH, 0);
-    for (sealed, rule) in [(held, Rule::Capacity), (past, Rule::Malformed)] {
+    // The pointer of the first names no key, which is looked for before its content comes.
+    for (sealed, rule) in [(held, Rule::PacketKey), (past, Rule::Malformed)] {
         let length = u64::try_from(PACKET_HEADER_LENGTH + sealed).unwrap();
         core.receive(MESSAGE_TIME, &from, length, 0, &header).unwrap();
         let rest = vec![0; sealed];

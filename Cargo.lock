@@ -121,9 +121,13 @@ name = "cpb"
 version = "0.0.0"
 dependencies = [
  "aes-gcm",
+ "chacha20",
  "chacha20poly1305",
+ "cipher",
  "crypto-bigint",
+ "ctr",
  "ecdsa",
+ "ghash",
  "hmac",
  "kuznyechik",
  "ml-dsa",

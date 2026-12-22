@@ -44,6 +44,7 @@ pub use derived::{
     OwnerRequestInfo, RefHashInput, RefHashValue, ShortCodeContext, SignatureContentPrefix, label,
 };
 pub use error::{Check, DecodeError, EncodeError, EncodeProblem, Place};
+pub(crate) use frame::read_whole;
 pub use frame::{
     AnyMessage, MESSAGE_HEADER_LENGTH, MessageHeader, named_cipher_suite, read_message_header, split_signature,
 };

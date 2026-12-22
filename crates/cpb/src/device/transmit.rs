@@ -9,6 +9,7 @@ use super::failure::{Failure, SECTION_SESSION, SECTION_TRANSMIT, here};
 use super::log::KeyReference;
 use super::peers::{GroupStateShown, KeptAnswer, PeerSlot, kept_signature, peer_bytes};
 use super::pipes::{AnswerFrom, AnswerStage, SECTION_PIPES, answer};
+use super::sending_chain::SendingChain;
 use super::session::{Announcing, held_group};
 use super::{Core, Phase, group};
 use crate::codec::{Announcement, AnnouncementWithLine, Element, OWN_MINOR_VERSION, SessionAnnouncement, SliceWriter};
@@ -116,11 +117,48 @@ pub struct TransmitPart<'a> {
 }
 
 /// The message being lent in parts.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Debug)]
 pub(super) struct Lending {
     destination: Destination,
     length: usize,
     offset: usize,
+    /// What puts its parts together, for one with owner key updates; without it the area of
+    /// messages lent holds the message whole.
+    chain: Option<SendingChain>,
+}
+
+impl Lending {
+    /// The message of `length` bytes to `destination` that the area of messages lent holds whole.
+    pub(super) const fn whole((destination, length): (Destination, usize)) -> Self {
+        Self::with_chain((destination, length), None)
+    }
+
+    /// The same, whose owner key updates `chain` puts in, if there are any.
+    pub(super) const fn with_chain((destination, length): (Destination, usize), chain: Option<SendingChain>) -> Self {
+        Self { destination, length, offset: 0, chain }
+    }
+
+    /// Whether it still needs the owner key update that leaves `epoch`.
+    pub(super) fn lends(&self, epoch: u32) -> bool {
+        self.chain.as_ref().is_some_and(|chain| chain.has(epoch))
+    }
+
+    /// Whether it is a packet to the session of slot `slot` that is sealed as it is lent.
+    pub(super) fn is_sealed_for(&self, slot: usize) -> bool {
+        self.chain.as_ref().is_some_and(|chain| chain.is_packet_of(slot))
+    }
+}
+
+/// One part of a message lent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct LentPart {
+    destination: Destination,
+    message_length: usize,
+    /// Its bounds in the message.
+    start: usize,
+    end: usize,
+    /// Whether it was put together in the area of parts.
+    put_together: bool,
 }
 
 /// Where the signature of the own addressed session announcement being written lies.
@@ -142,37 +180,53 @@ impl Core<'_> {
     /// `CPB_STATUS_WRONG_STATE` after [`Core::wipe`]; `CPB_STATUS_INTERNAL` for a defect.
     pub fn poll_transmit(&mut self) -> Result<Option<TransmitPart<'_>>, Status> {
         let result = self.check_not_wiped().map(|()| self.advance_and_log()).and_then(|()| self.next_transmit_part());
-        let Some((lending, start, end)) = self.finish(result)? else {
+        let Some(lent) = self.finish(result)? else {
             return Ok(None);
         };
-        let part = self.areas.message_out.get(start..end).ok_or(Status::Internal)?;
+        let part = if lent.put_together {
+            lent.end.checked_sub(lent.start).and_then(|length| self.areas.message_part.get(..length))
+        } else {
+            self.areas.message_out.get(lent.start..lent.end)
+        };
+        let part = part.ok_or(Status::Internal)?;
         Ok(Some(TransmitPart {
-            destination: lending.destination,
-            message_length: u64::try_from(lending.length).map_err(|_| Status::Internal)?,
-            offset: u64::try_from(start).map_err(|_| Status::Internal)?,
+            destination: lent.destination,
+            message_length: u64::try_from(lent.message_length).map_err(|_| Status::Internal)?,
+            offset: u64::try_from(lent.start).map_err(|_| Status::Internal)?,
             part,
         }))
     }
 
-    /// Writes the next message if none is being lent, and gives the bounds of its next part.
-    fn next_transmit_part(&mut self) -> Result<Option<(Lending, usize, usize)>, Failure> {
+    /// Writes the next message if none is being lent, and gives its next part.
+    fn next_transmit_part(&mut self) -> Result<Option<LentPart>, Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_TRANSMIT, location);
-        if self.transmit.is_none() {
-            let Some((destination, length)) = self.write_next_message()? else {
-                return Ok(None);
-            };
-            self.transmit = Some(Lending { destination, length, offset: 0 });
-        }
-        let lending = self.transmit.ok_or_else(|| internal(here!()))?;
+        let lending = match self.transmit.take() {
+            Some(lending) => Some(lending),
+            None => self.write_next_message()?,
+        };
+        let Some(mut lending) = lending else { return Ok(None) };
         let most = usize::try_from(self.config.limits().max_message_part).map_err(|_| internal(here!()))?;
         let start = lending.offset;
         let end = start.saturating_add(most).min(lending.length);
-        self.transmit = (end < lending.length).then_some(Lending { offset: end, ..lending });
-        Ok(Some((lending, start, end)))
+        let part = LentPart {
+            destination: lending.destination,
+            message_length: lending.length,
+            start,
+            end,
+            put_together: lending.chain.is_some(),
+        };
+        if let Some(chain) = lending.chain.as_mut() {
+            self.write_chain_part(chain, end.saturating_sub(start))?;
+        }
+        if end < lending.length {
+            lending.offset = end;
+            self.transmit = Some(lending);
+        }
+        Ok(Some(part))
     }
 
-    /// Writes the next message waiting into the area of messages lent: its destination and length.
-    fn write_next_message(&mut self) -> Result<Option<(Destination, usize)>, Failure> {
+    /// Writes the next message waiting into the area of messages lent.
+    fn write_next_message(&mut self) -> Result<Option<Lending>, Failure> {
         if !matches!(self.phase, Phase::Started) {
             return Ok(None);
         }
@@ -181,14 +235,22 @@ impl Core<'_> {
         };
         if session.announcing == (Announcing::Made { queued: false }) {
             // A member that may not know this host learns of it before it is answered.
-            if let Some(host_line) = self.write_owed_host_line()? {
+            if !self.is_closed()
+                && let Some(host_line) = self.write_owed_host_line()?
+            {
                 return Ok(Some(host_line));
             }
             if let Some(answer) = self.write_answer()? {
-                return Ok(Some(answer));
+                return Ok(Some(Lending::whole(answer)));
             }
             if let Some(again) = self.write_answer_again()? {
-                return Ok(Some(again));
+                return Ok(Some(Lending::whole(again)));
+            }
+            if self.is_closed() {
+                return match self.write_clear_reply()? {
+                    Some(reply) => Ok(Some(reply)),
+                    None => self.write_next_closing(),
+                };
             }
             if let Some(host_line) = self.write_next_host_line()? {
                 return Ok(Some(host_line));
@@ -197,7 +259,7 @@ impl Core<'_> {
                 return Ok(Some(reply));
             }
             if let Some(evidence) = self.write_evidence_to_host()? {
-                return Ok(Some(evidence));
+                return Ok(Some(Lending::whole(evidence)));
             }
             return self.write_next_packet();
         }
@@ -206,7 +268,7 @@ impl Core<'_> {
             own.announcing = Announcing::Made { queued: false };
         }
         self.step(SECTION_TRANSMIT, here!());
-        Ok(Some((Destination::AllDevices, length)))
+        Ok(Some(Lending::whole((Destination::AllDevices, length))))
     }
 
     /// Writes the own addressed session announcement that is signed, if any, to its device with
@@ -278,8 +340,12 @@ impl Core<'_> {
         let address = self.latest_address(slot);
         let peer = self.peer_table.get(slot).and_then(|entry| entry.peer.as_ref()).ok_or_else(|| internal(here!()))?;
         let destination = Destination::Device { device: peer.device, address };
+        let served = self.served_epochs();
         let areas = &mut self.areas;
-        let group = held_group(areas.group, self.group_records.group, &self.config)?;
+        let group = served
+            .among(areas.group, areas.kept_updates, areas.hosted_groups, &self.config)
+            .group(peer.epoch)?
+            .ok_or_else(|| internal(here!()))?;
         let signature = match from {
             AnswerSignature::Made => areas.answer_signature.get(..suite.lengths().device_signature),
             AnswerSignature::Kept => kept_signature(areas.kept_signatures, suite, slot).map(|signature| &*signature),

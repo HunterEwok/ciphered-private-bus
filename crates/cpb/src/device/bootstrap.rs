@@ -231,6 +231,18 @@ impl Core<'_> {
         if last.is_some_and(|last| sequence_number <= last) {
             return Err(discard(Rule::Once, SECTION_ONCE, here!()));
         }
+        // Each side takes the packet of the other once. One that comes again tells that the own answer to
+        // it did not come: the device sends its acknowledgement once more, and the host goes on with the
+        // record of the request (C.3).
+        let again = if hosts { self.retry_request_of_code(slot) } else { self.group.is_some() };
+        if again {
+            if let Some(exchange) = self.exchange_mut(slot) {
+                exchange.packet_taken = Some(sequence_number);
+                exchange.address = *from;
+                exchange.packet = if hosts { exchange.packet } else { OwnPacket::Owed };
+            }
+            return Err(discard(Rule::Once, SECTION_WAITING, here!()));
+        }
         match content {
             PacketContent::Bootstrap(content) => self.take_bootstrap_packet(slot, &content, plaintext)?,
             PacketContent::BootstrapAck(content) => self.take_bootstrap_ack(slot, content.proposed_display_name)?,

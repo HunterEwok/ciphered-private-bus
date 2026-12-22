@@ -1,15 +1,14 @@
 (* SPDX-License-Identifier: MPL-2.0 *)
 (* SPDX-FileCopyrightText: 2026 HunterEwok *)
 
-(* Measuring variant transfer-2-branches-left-out-derivation-not-unified. The breakage of
-   transfer_needs_permission_in_approved_group_state. Left out: the sending branch of the pipe, the
-   capture of a session state and of a device, phase 1, the honest pair and the signatures of other
-   kinds. A process without some of its parallel branches has only traces of the whole process, so
-   an attack found here is an attack on the full model with the same defect. Only the search for a
-   trace changes; the model and the statement are those of the breakage, and a trace that ProVerif
-   prints is a trace of the full model. *)
-
-set unifyDerivation = false.
+(* Measuring variant transfer-3-sender-lists-no-device-branches-left-out. Narrow form of the
+   breakage of transfer_needs_permission_in_approved_group_state: the receiver accepts only from a
+   sender whose line lists no device. A receiver that does not check the sender's permissions
+   accepts everything this receiver accepts, so a trace found here is a trace of the full model
+   with that breakage. Left out: the sending branch of the pipe, the capture of a session state and
+   of a device, phase 1, the honest pair and the signatures of other kinds. A process without some
+   of its parallel branches has only traces of the whole process, so an attack found here is an
+   attack on the full model with the same defect. *)
 
 (* Sessions and pipes: the session announcement and the addressed session announcement with the
    line of the sender (format, Sections 7.1, 7.2 and 7.5), the keys of a pipe (format, Section 10.2)
@@ -277,7 +276,7 @@ let Pipe(held_group: group, state: bitstring, number: bitstring, host: line_inde
       else
         (* breakage of transfer_needs_permission_in_approved_group_state: the receiver does not
            check that the sender's line lists it *)
-        if true then
+        if peer_permissions = empty_index_list then
         AcceptTransferPackets(held_group, state, number, device_key, own_index, own_session, peer_key,
           peer_session, peer_line, receiving_key, receiving_iv, receiving_pointer) )
   ).
@@ -314,6 +313,8 @@ let Device(seed: group_seed, device_signing_key: signing_key, partner: verificat
         sign(device_signing_key, signature_content(group_cipher_suite, held_group,
           kind_session_announcement, announcement))));
       (
+        (* not in the breakages of transfer_sender_has_a_line_in_the_group_state: the attacker
+           answers with a session key pair of its own and needs no captured one *)
                 ! in(network, peer_message: bitstring);
           let announcement_with_line(=number, peer_line, peer_lines, peer_announcement,
             peer_signature) = peer_message in

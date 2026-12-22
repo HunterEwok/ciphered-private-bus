@@ -1,9 +1,5 @@
 name	expected answer	earlier answer
-sender-line-1-branches-left-out	false	cannot be proved, 4 s (captured-4, owner key signing any kind)
-sender-line-2-branches-left-out-derivation-not-unified	false	none
-sender-line-3-root-not-compared-branches-left-out	false	cannot be proved, 4 s (captured-5)
-sender-line-4-line-not-looked-for-branches-left-out	false	cannot be proved, 4 s (captured-6)
-transfer-1-branches-left-out	false	running (transfer-2 of block 7)
-transfer-2-branches-left-out-derivation-not-unified	false	none
-short-code-sespake-derivation-not-unified	false	false, 2 s (short-code-sespake-3)
-short-code-spake2plus-derivation-not-unified	false	false, 7 s (short-code-spake2plus-3)
+transfer-1-sender-lists-no-device	false	none; the code that checks nothing: no answer in 35 min (block 6b)
+transfer-2-receiver-checks-its-own-line	false	none; the code that checks nothing: no answer in 35 min (block 6b)
+transfer-3-sender-lists-no-device-branches-left-out	false	none; the code that checks nothing: no answer in 600 s (transfer-1 of block 8)
+transfer-4-receiver-checks-its-own-line-branches-left-out	false	none; the code that checks nothing: no answer in 600 s (transfer-1 of block 8)

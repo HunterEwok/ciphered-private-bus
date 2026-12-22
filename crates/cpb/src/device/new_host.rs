@@ -16,8 +16,9 @@
 //!    host's group state, the host sends it the same bytes again.
 //!
 //! What is owed is kept in memory alone. A member owed or sent a `HostLine` for its session is not
-//! told a second time as one of the other group members of a new host. A device whose key the host revokes or keeps as copied gets no `HostLine`. The messages are
-//! written one at a time as the application polls them, so that no table limits their number.
+//! told a second time as one of the other group members of a new host. A device whose key the host
+//! revokes or keeps as copied gets no `HostLine`. The messages are written one at a time as the
+//! application polls them, so that no table limits their number.
 
 use super::Core;
 use super::failure::{Failure, here};

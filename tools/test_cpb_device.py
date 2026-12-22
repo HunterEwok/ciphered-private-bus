@@ -11,12 +11,15 @@ exchange is read again by the reader of tools/cpb_format.
 
 from __future__ import annotations
 
+import collections
 import hashlib
 import json
 import unittest
 from io import StringIO
 from typing import Any
+from unittest import mock
 
+from cpb_crypto.signatures import EcdsaP256
 from cpb_device import tree
 from cpb_device.device import (
     ADMISSION_UNSIGNED,
@@ -43,6 +46,7 @@ from cpb_device.server import Server, serve, to_json
 from cpb_device.wire import CODE_NUMBER, NEXT_OWNER_KEY, Wire
 from cpb_format import rules
 from cpb_format.errors import FormatError
+from make_crypto_vectors import high_s
 
 SUITES = (0x0001, 0x0002, 0x0003, 0x0004, 0x0005, 0x0006)
 OWNER_ADDRESS = b"owner"
@@ -494,6 +498,13 @@ class JoinedGroup:
     def announced(self, message: bytes) -> bytes:
         return self.owner.wire.read("AnnouncementWithLine", message)["announcement"]
 
+    def announced_with_line(self, since: int, sender: Device, recipient: Device) -> list[bytes]:
+        """The session announcements, addressed to no session, that `sender` sent with its line."""
+        announcements = [
+            self.announced(message) for message in self.messages(since, sender, recipient, "AnnouncementWithLine")
+        ]
+        return [data for data in announcements if self.owner.wire.read_any(data)[0] == "SessionAnnouncement"]
+
 
 class NewGroupStateTest(unittest.TestCase):
     """How the captured devices go from one group state to the next (format.md, Sections 7.4, 7.5, 9.7,
@@ -521,6 +532,90 @@ class NewGroupStateTest(unittest.TestCase):
                     pipe = sender.pipes[(receiver.reference, "pair")]
                     self.assertIn(pipe.line_packets_sent[sender.state_order], (1, NEXT_STATE_STEP))
                     self.assertEqual(kinds(sender).count("session_announced_again"), 1)
+
+    def test_a_session_is_announced_again_with_the_same_bytes(self) -> None:
+        """Where a signature over the same bytes differs each time, the announcement is kept, not
+        signed again (Section 7.5)."""
+        sign = EcdsaP256.sign
+        made: collections.Counter[bytes] = collections.Counter()
+
+        def sign_differently(scheme: EcdsaP256, private_key: bytes, message: bytes) -> bytes:
+            signature = sign(scheme, private_key, message)
+            made[message] += 1
+            return high_s(signature) if made[message] > 1 else signature
+
+        with mock.patch.object(EcdsaP256, "sign", sign_differently):
+            group = JoinedGroup((FIRST_NAME, SECOND_NAME))
+            first, second = group.members
+            announced = group.announced_with_line(0, first, second)[-1]
+            mark = group.marked()
+            group.next_state()
+        self.assertEqual(group.announced_with_line(mark, first, second), [announced])
+
+    def test_a_new_device_shows_its_first_line_to_the_members(self) -> None:
+        """A new device announced its session to the host alone: with the first group state that names
+        it, it announces the same session once to every device, and its pipes with the group members
+        open in that session, also when it takes the group state last."""
+        for late in (False, True):
+            with self.subTest(late=late):
+                group = JoinedGroup((FIRST_NAME,))
+                (member,) = group.members
+                new_device = Device(STATE_SUITE, THIRD_NAME, THIRD_NAME)
+                group.network.devices[THIRD_NAME] = new_device
+                new_device.accept_code(group.host.issue_code(), THIRD_NAME)
+                group.network.run()
+                group.devices.append(new_device)
+                announced, sessions = new_device.session_announcement(), new_device.boot_count
+                mark = group.marked()
+                if late:
+                    group.network.waiting[THIRD_NAME] = []
+                group.next_state()
+                if late:
+                    group.network.release(THIRD_NAME)
+                self.assertEqual(group.announced_with_line(mark, new_device, member), [announced])
+                self.assertEqual(new_device.boot_count, sessions)
+                self.check_open_both_ways(new_device, member)
+
+    def check_open_both_ways(self, one: Device, other: Device) -> None:
+        """Each holds the line of the other in its group state, and opens a packet from it."""
+        for sender, receiver in ((one, other), (other, one)):
+            self.assertTrue(self.holds_line(sender, receiver))
+            receiver.receive(sender.name, sender.send_content(receiver.reference, "SetupPacketContent", {}))
+            self.assertEqual(kinds(receiver)[-1], "content")
+
+    def test_a_former_host_shows_its_line_to_the_members(self) -> None:
+        """The host announced its session without a line: named as a group member, it announces the
+        same session once with its line; the new host, which the group members know from its
+        HostLine, does not. The former host takes the group state from the new host or, before it,
+        from the tool."""
+        for told_by_the_tool in (False, True):
+            with self.subTest(told_by_the_tool=told_by_the_tool):
+                group = JoinedGroup((FIRST_NAME, SECOND_NAME))
+                former, (member, new_host) = group.host, group.members
+                announced = former.session_announcement()
+                mark = group.marked()
+                if told_by_the_tool:
+                    number, host = group.number + NEXT_STATE_STEP, group.devices.index(new_host)
+                    group.give_state(
+                        former, group.owner.full_group_state(number, group.lines(group.devices), host=host)
+                    )
+                group.next_state(host=new_host)
+                self.assertEqual(group.announced_with_line(mark, former, member), [announced])
+                self.assertEqual(group.announced_with_line(mark, new_host, member), [])
+                self.check_open_both_ways(former, member)
+
+    def test_an_owner_key_the_group_did_not_promise_is_refused(self) -> None:
+        """An owner key update that reveals another key than `next_owner_key_hash` names, right in
+        every other way: neither the host nor a group member moves with it (Section 6.5)."""
+        group = JoinedGroup((FIRST_NAME,))
+        host, (member,) = group.host, group.members
+        update = group.owner.key_update(revealed=FRESH_KEY)
+        failed = [name for name, passed in link_checks(host.wire, group.owner.group, update).items() if not passed]
+        self.assertEqual(failed, ["hash"])
+        group.give_state(host, update)
+        self.assertEqual(host.epoch, 0)
+        self.assertIn("owner_message_refused", kinds(host))
+        self.assertIsNone(member.group_reached([member.wire.read("OwnerKeyUpdate", update)]))
 
     def test_a_removed_member_gets_nothing_sealed(self) -> None:
         group = JoinedGroup((FIRST_NAME, SECOND_NAME, THIRD_NAME))

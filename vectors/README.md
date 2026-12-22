@@ -26,7 +26,10 @@ it discards them, and `check` names the check of Appendix A.6. Where bytes break
 of Section 3.5 in the order it lists them, the kind (a kind the cipher suite does not define
 included, Section 4.2), the cipher suite, the length, a malformed list, a number outside its values
 and a tail; then the checks that need the state of the receiver; and the signature and `Decap` last.
-The vectors read each case with no state, so none of them fails at a check of state.
+The vectors read each case with no state, so none of them fails at a check of state. A message inside
+another is read in the same order. The messages an OwnerRequestContent holds are the exception: one
+that fails any check of Section 3.5 makes the whole content malformed, and `check` is
+`CPB_CHECK_MALFORMED`.
 
 `check` is `null` where the format leaves open which of two checks names the discard: a cipher
 suite the receiver does not implement together with a wrong `length`, and a kind the cipher suite
@@ -63,8 +66,10 @@ group in which every vector is read: a signed structure that carries a Group sig
 Group again, and one that carries none signs over this one (Section 3.4). A new device announcement signs
 the NewDeviceContentUnnamed of Section 8.2 in its well-formed case, for a code the new device issued,
 and the NewDeviceContentNamed of the Group the code names in its cases for a code the host issued.
-In the well-formed HostLine the `group_state` is signed by the new owner key over the Group of
-epoch w + 1 that its owner key update reaches (Sections 6.5 and 7.4). The other byte
+Where a structure carries owner key updates beside a `group_state`, as a HostLine and a
+GroupStateUpdatePacketContent do, that group state and the `group_state_certificate` beside it are of
+the Group of epoch w + 1 that the last update reaches, and the new owner key signed the group state
+(Sections 6.5, 7.4 and 9.7). The other byte
 strings, such as hashes, do not match what they name.
 
 `KeyContext` (Section 10.2) names, after `sender_boot_count` and after `receiver_boot_count`, the
@@ -83,11 +88,11 @@ Each section of a file of `crypto/` is a list of cases of one operation of the s
 | `ref_hash` | `RefHash(label, value)`, Section 10.4; `label` is whole, `"CPB "` included, as the operation takes it | `ref_hash_input` and `hash` equal |
 | `packet_keys` | the key schedule of each exchange, in each direction, Section 10.2 | `key_context`, `ikm`, `prk`, `key`, `iv` and `key_pointer` equal; `key_context` names the exchange, the suite, `keys.group` and the two devices of `direction` by their references, sessions and `boot_count`; `key`, `iv` and `key_pointer` are Nk, Nn and Nkp bytes; each `secret_of_*` is what `Decap` of `encapsulation_of_*` gives under the session private key of the other device in `keys` |
 | `binders` | the binder of Section 10.3 | `binder_input`, with the label `"CPB binder"`, and `binder` equal |
-| `signatures` | `Verify(public_key, signature_content, signature)`, Section 4.9 | as `result` says; in a suite whose keys are points, `Verify` also refuses a public key off the curve, with a coordinate not below p or, in suite 0x0005, outside the subgroup of order q: no check of form refuses such a key before it; in suite 0x0001 an ECDSA signature (r, n - s) verifies as (r, s) does, since FIPS 186-5, Section 6.4.2, sets no bound on s |
+| `signatures` | `Verify(public_key, signature_content, signature)`, Section 4.9 | as `result` says; in a suite whose keys are points, `Verify` also refuses a public key off the curve, with a coordinate not below p or, in suite 0x0005, outside the subgroup of order q: no check of form refuses such a key before it; in suite 0x0001 an ECDSA signature (r, n - s) verifies as (r, s) does, since FIPS 186-5, Section 6.4.2, sets no bound on s; in the case of the key off the curve the signature verifies by the arithmetic alone, so that only the check of the curve equation refuses it. The case whose x is p more than that of a point does not show a missing check of x < p: a signature under it would need the private key of a point with x below 2^256 - p, which is one point in 2^32 on P-256 and curveSM2 and out of reach on the curves of suite 0x0005 |
 | `key_encapsulation` | `Decap(encapsulation, private_key)`, or `Encap(public_key)` where `operation` is `Encap` | as `result` says; a valid `Decap` gives `shared_secret`; in X-Wing the X25519 part is taken as RFC 7748 takes u, its top bit masked and a result of all zeros passed on to the combiner; in suite 0x0005 a point of small order is a point of the curve, and `Encap` and `Decap` refuse it because the shared point is the point at infinity (Section 4.7) |
-| `packets` | `AEAD-Open(record_key, nonce, header, ciphertext)` of Section 9.2 | as `result` says; a valid case gives `content`. `nonce` and `record_key` come from `key`, `iv` and `sequence_number` (in suite 0x0005 `record_key` is `TLSTREE(key, sequence_number)`) |
-| `owner_requests` | the recipient's side of Sections 11.3 and 11.4 | as `result` says; a valid case opens to `content`, and `host_response` opens with the key the request exports, its associated data the bytes of `host_response` from `major_version` to the end of `response_nonce`; of its `admission_requests` the tool takes those marked `taken` |
-| `short_code` | the exchange of the short bootstrapping code, Section 8.6: SPAKE2+ in suites 0x0001 to 0x0004, SESPAKE in suite 0x0005, with the host as device A and the new device as device B; absent in suite 0x0006 | `run` gives every value of one exchange by its name in RFC 9383 or RFC 8133, from the code, `pbkdf_salt` and `pbkdf_iterations` to `K_shared`, which is the third part of `ikm` of the `short_code` exchange in `packet_keys`; each case of `refused` changes the run, and the side it names refuses it; in SESPAKE the new device refuses at Steps 10, 23 and 24 of RFC 8133, Section 4.3, and the host at Steps 15 and 29, a key the case gives being the one that side computes |
+| `packets` | `AEAD-Open(record_key, nonce, header, ciphertext)` of Section 9.2 | as `result` says; a valid case gives `content`. `nonce` and `record_key` come from `key`, `iv` and `sequence_number` (in suite 0x0005 `record_key` is `TLSTREE(key, sequence_number)`). In suite 0x0005 `nonce` is written as Section 9.2 makes it, before the first bit is set to zero for MGM (Section 4.7) |
+| `owner_requests` | the recipient's side of Sections 11.3 and 11.4 | as `result` says; a valid case opens to `content`, and `host_response` opens with the key the request exports, its associated data the bytes of `host_response` from `major_version` to the end of `response_nonce`; of its `admission_requests` the tool takes those marked `taken`; in suite 0x0005 `nonce` of `host_response` too is written before its first bit is set to zero (Section 11.4) |
+| `short_code` | the exchange of the short bootstrapping code, Section 8.6: SPAKE2+ in suites 0x0001 to 0x0004, SESPAKE in suite 0x0005, with the host as device A and the new device as device B; absent in suite 0x0006 | `run` gives every value of one exchange by its name in RFC 9383 or RFC 8133, from the code, `pbkdf_salt` and `pbkdf_iterations` to `K_shared`, which is the third part of `ikm` of the `short_code` exchange in `packet_keys`; each case of `refused` changes the run, and the side it names refuses it; in SESPAKE the new device refuses at Steps 10, 23 and 24 of RFC 8133, Section 4.3, and the host at Steps 15 and 29 and on a MAC_B that does not verify, a key the case gives being the one that side computes; in SPAKE2+ the new device refuses a `confirm_p` that does not verify |
 
 `result` is `valid` where the operation succeeds with the values the case gives and `invalid` where it
 fails. The private keys are in the form that

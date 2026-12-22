@@ -332,6 +332,21 @@ pub fn admit_held_devices(world: &mut World, test: &str, group: &mut Group) -> R
 ///
 /// A step of the tool did not give what the text says.
 pub fn approve_held_devices(world: &mut World, test: &str, group: &mut Group) -> Result<Vec<Member>, Failure> {
+    let added = approve_held_devices_in_flight(world, test, group)?;
+    settle_network(world, test)?;
+    Ok(added)
+}
+
+/// As `approve_held_devices`, with what the tool sends for the approved group state still in flight.
+///
+/// # Errors
+///
+/// A step of the tool did not give what the text says.
+pub fn approve_held_devices_in_flight(
+    world: &mut World,
+    test: &str,
+    group: &mut Group,
+) -> Result<Vec<Member>, Failure> {
     let tool = Participant::Tool(group.tool);
     let mark = world.mark();
     let call = world.request_admission_requests(group.tool)?;
@@ -391,7 +406,6 @@ pub fn approve_held_devices(world: &mut World, test: &str, group: &mut Group) ->
     }
     let call = world.approve_draft(group.tool)?;
     step_ok(world, test, "api.md 8, format 6.1", call)?;
-    settle_network(world, test)?;
     Ok(added)
 }
 

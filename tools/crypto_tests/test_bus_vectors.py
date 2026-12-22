@@ -656,6 +656,11 @@ class ShortCodeVectors(unittest.TestCase):
         curve = SESPAKE_CURVE
         case = refused["case"]
         password_point = curve.from_little_endian(raw(run["Q_PW"]))
+        if "MAC_B" in case:
+            tail = raw(run["ind"]) + raw(run["pbkdf_salt"]) + raw(run["u_1"]) + raw(run["u_2"]) + raw(run["context"])
+            message = SESPAKE_MAC_B_PREFIX + raw(run["new_device_key_ref"]) + tail
+            expected = gosthmac.new(GOST_MAC_NAME, bytearray(raw(run["K_A"])), data=bytearray(message)).digest()
+            return bytes(expected) != raw(case["MAC_B"])
         if refused["refused_by"] == "host":
             share_b = curve.from_little_endian(raw(case["u_2"]))
             if share_b is None:
@@ -683,6 +688,9 @@ class ShortCodeVectors(unittest.TestCase):
     def spake2plus_refused(run: dict[str, Any], case: dict[str, str]) -> bool:
         """Whether the side the case names refuses it, by the implementation of tools/cpb_crypto."""
         spake = SPAKE2PLUS_EXCHANGES[run["exchange"]]
+        if "confirm_p" in case:
+            expected = hmac.new(raw(run["K_confirmP"]), raw(run["share_v"]), SPAKE2PLUS_HASH_NAMES[run["exchange"]])
+            return expected.hexdigest() != case["confirm_p"]
         if "confirm_v" in case:
             w0, w1 = spake.registration(
                 case["code_typed_on_host"].encode(), raw(run["pbkdf_salt"]), run["pbkdf_iterations"]

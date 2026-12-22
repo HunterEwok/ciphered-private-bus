@@ -18,8 +18,8 @@
 use cpb_conformance::captured::{Captured, bytes_of, join};
 use cpb_conformance::catalog::update_owner_key;
 use cpb_conformance::group::{
-    Group, Member, admit_held_devices, begin_member_sessions, bootstrap_with_host_code, event_kinds,
-    group_with_members, hosted_group, new_device_with, reported, settle_network, state_of, step, step_ok,
+    Group, Member, admit_held_devices, approve_held_devices_in_flight, begin_member_sessions, bootstrap_with_host_code,
+    event_kinds, group_with_members, hosted_group, new_device_with, reported, settle_network, state_of, step, step_ok,
 };
 use cpb_conformance::json::Value;
 use cpb_conformance::observe::{
@@ -198,6 +198,72 @@ fn renamed_with_one_late(test: &str, suite: cpb_cipher_suite, late: usize) -> Re
     Ok(())
 }
 
+/// A new device takes the first group state that names it: with the group member, or last, when the
+/// packets the host sends it come after the group member has done with its own. Until then it had
+/// announced its session to the host alone. It announces that session once with its line to every
+/// device and begins no other, and transfers go through both ways between it and the group member.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_new_device_announces_its_session_with_its_first_line() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/new_group_states.rs::a_new_device_announces_its_session_with_its_first_line";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    for suite in suites {
+        for last in [false, true] {
+            admitted_beside_a_member(TEST, suite, last)?;
+        }
+    }
+    Ok(())
+}
+
+fn admitted_beside_a_member(test: &str, suite: cpb_cipher_suite, last: bool) -> Result<(), Failure> {
+    let mut world = World::new(SEED);
+    let mut group = group_with_members(&mut world, test, suite, 1)?;
+    begin_member_sessions(&mut world, test, &group)?;
+    let member = member_at(&group, 0)?;
+    let device = new_device_with(&mut world, test, "new device", DeviceConfig::new(suite))?;
+    bootstrap_with_host_code(&mut world, test, &group, device, b"new device")?;
+    let boot_count = state_of(&mut world, device)?.boot_count;
+    let mark = world.mark();
+    let added = approve_held_devices_in_flight(&mut world, test, &mut group)?;
+    let newcomer = added.first().ok_or("the tool added no device")?;
+    let host = Participant::Device(group.host.device);
+    let held = deliver_holding(&mut world, |envelope| {
+        last && envelope.from == host
+            && message_kind(&envelope.bytes) == Some(PACKET)
+            && matches!(&envelope.destination, Destination::Device { key_reference, .. }
+                if *key_reference == newcomer.reference)
+    })?;
+    for envelope in held {
+        let _ = world.inject(Participant::Device(device), &envelope.from_address, envelope.bytes)?;
+    }
+    settle_network(&mut world, test)?;
+    let again = announced_again(&world, device, mark);
+    let before = announcement_before(&world, device, mark);
+    let same_bytes = before.as_ref().is_none_or(|before| again.first() == Some(before));
+    let session_kept = state_of(&mut world, device)?.boot_count == boot_count
+        && !reported(&world, Participant::Device(device), mark, cpb_event_kind::CPB_EVENT_SESSION_STARTED);
+    check(
+        &world,
+        required(
+            test,
+            &[],
+            "format 7.5, 9.7",
+            "a new device that takes the first group state that names it announces the session it has, exactly once, \
+             to all devices with its line, and begins no other session",
+        ),
+        &format!(
+            "{suite:?}, last {last}: announcements with a line {}, the bytes announced before {same_bytes}, the \
+             session kept {session_kept}",
+            again.len()
+        ),
+        again.len() == 1 && same_bytes && session_kept,
+    )?;
+    transfer_goes_through(&mut world, test, "format 7.5, 9.5, 9.13", newcomer, &member)?;
+    transfer_goes_through(&mut world, test, "format 7.5, 9.5, 9.13", &member, newcomer)
+}
+
 /// Which group state names the new host.
 #[derive(Clone, Copy, Debug)]
 enum NamedIn {
@@ -293,9 +359,43 @@ fn host_lines(
     )
 }
 
+/// Checks that the former host announced its session once since `mark`, as `before`, with its line,
+/// and the new host not at all; a group member then sends it a transfer in that session.
+fn former_host_shows_its_line(
+    world: &mut World,
+    test: &str,
+    group: &Group,
+    new_host: &Member,
+    before: Option<&[u8]>,
+    mark: usize,
+) -> Result<(), Failure> {
+    let again = announced_again(world, group.host.device, mark);
+    let same_bytes = before.is_some() && again.first().map(Vec::as_slice) == before;
+    let by_the_new_host = announced_again(world, new_host.device, mark).len();
+    check(
+        world,
+        required(
+            test,
+            &[],
+            "format 7.5, 11",
+            "the former host, a group member of the new group state, announces its session again exactly once, the \
+             same announcement byte for byte, now with its line; the new host sends no announcement with a line",
+        ),
+        &format!(
+            "announcements with a line: former host {}, as before {same_bytes}; new host {by_the_new_host}",
+            again.len()
+        ),
+        again.len() == 1 && same_bytes && by_the_new_host == 0,
+    )?;
+    let member = member_at(group, 1)?;
+    transfer_goes_through(world, test, "format 7.5, 9.5, 9.13", &member, &group.host)
+}
+
 /// A group state names a group member as host. The new host sends each other device of the group
 /// state one `HostLine` after its first group state certificate is written, none to itself, and the
-/// two other group members follow it: with the former host in reach as well as with it lost.
+/// two other group members follow it: with the former host in reach as well as with it lost. The
+/// former host, now a group member, announces its session again once, byte for byte, with its line,
+/// which it had announced without one; the new host does not.
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_new_host_tells_each_member_of_its_group_state_once() -> Result<(), Failure> {
@@ -310,12 +410,16 @@ fn a_new_host_tells_each_member_of_its_group_state_once() -> Result<(), Failure>
             begin_member_sessions(&mut world, TEST, &group)?;
             let new_host = member_at(&group, 0)?;
             let mark = world.mark();
+            let before = announcement_before(&world, group.host.device, mark);
             name_host(&mut world, TEST, &group, new_host.line, named_in)?;
             host_lines(&world, TEST, new_host.device, mark, ("itself", &new_host.reference), 0)?;
             host_lines(&world, TEST, new_host.device, mark, ("the former host", &group.host.reference), 1)?;
             for member in group.members.iter().skip(1) {
                 host_lines(&world, TEST, new_host.device, mark, ("another group member", &member.reference), 1)?;
                 follows(&mut world, TEST, "a group member told by the new host", member, &new_host)?;
+            }
+            if matches!(named_in, NamedIn::Next) {
+                former_host_shows_its_line(&mut world, TEST, &group, &new_host, before.as_deref(), mark)?;
             }
         }
     }

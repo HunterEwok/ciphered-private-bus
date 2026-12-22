@@ -495,10 +495,12 @@ core neither sends to that device nor takes from it, ends its transfers with
 `CPB_TRANSFER_END_PEER_KEY_REVOKED` and returns `CPB_STATUS_PEER_KEY_REVOKED`, and this lasts only
 as long as the host keeps the key revocation, as a suspension does;
 `CPB_EVENT_KEY_REVOCATION_CHANGED` reports each change. Evidence that the core has received and
-checked itself, about the key of a device whose line it holds, refuses that device for good (`key_copied`, `CPB_STATUS_PEER_KEY_COPIED`). The core
-takes evidence only about a key whose line it holds, from the device itself or in an evidence packet
-of the host, reports it with `CPB_EVENT_COPIED_KEY_EVIDENCE`, passes it to the host and from then on
-keeps only a reference to the key ([FORMAT], Sections 7.3 and 9.14).
+checked itself, about the key of a device whose line it holds, refuses that device for good
+(`key_copied`, `CPB_STATUS_PEER_KEY_COPIED`). The core takes evidence only about a key whose line it
+holds, from the device itself or in an evidence packet of the host, reports it with
+`CPB_EVENT_COPIED_KEY_EVIDENCE`, passes it to the host and from then on keeps only a reference to
+the key ([FORMAT], Sections 7.3 and 9.14). Evidence that it still holds, as after a restart or as a
+former host, it passes when it takes the next announcement of the host.
 
 ### 5.4. Signature Requests
 
@@ -775,7 +777,8 @@ at the next call of `cpb_core_handle_timeout` and, after a restart, once the rec
 goes on from there. On a host without a group state, which begins its first session in step 3, the
 application calls `cpb_core_handle_timeout` with the time before it confirms such a copy after a
 restart. If the core meanwhile moves to another epoch by an owner key update that was not made on
-it, takes the group closure or stops, it drops what was approved ([FORMAT], Section 11.3).
+it, stops being the host, takes the group closure or stops, it drops what was approved ([FORMAT],
+Section 11.3).
 
 ### 8.4. Owner Key Update and Group Closure
 

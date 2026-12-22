@@ -419,9 +419,21 @@ summary_by() {
     | while read -r line; do say "$line"; done
 }
 
+# The outputs of the failed checks, with their traces, go into one archive to pass on; the terminal
+# shows only its name, since a trace has very long lines.
+pack_failed_outputs() {
+  local archive="$work_dir/failed-outputs.tar.gz"
+  if grep -q '^FAIL' "$work_dir/verdicts.tsv"; then
+    awk -F '\t' '$1 == "FAIL" {print $2 ".out"; print $2 ".pv"}' "$work_dir/verdicts.tsv" \
+      | tar -czf "$archive" -C "$work_dir" -T - \
+      && say "outputs of the failed checks, with their traces: $archive"
+  fi
+}
+
 summary() {
   summary_by "part" "$part_column"
   summary_by "kind" "$kind_column"
+  pack_failed_outputs || true
 }
 
 stop_checks() {

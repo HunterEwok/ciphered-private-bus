@@ -609,8 +609,15 @@ fn the_host_sends_transfers_to_a_member_and_takes_them_from_one() {
     let mut memories = memories(&transfer_config(), DEVICES);
     let (mut nodes, _) = ready(&mut memories);
     let host = nodes[HOST].device();
-    // The host is ready from its start: a member takes its transfer, and it takes one from a
-    // member (format 9.5).
+    // Before it issues a certificate, the host opens none, and a session it does not hold is no
+    // matter yet.
+    for receiver in [nodes[FIRST].device(), host] {
+        let opened = nodes[HOST].core.open_transfer(MESSAGE_TIME, receiver.as_bytes(), LENGTH, PROTOCOL);
+        assert_eq!(opened, Err(Status::NotReady));
+    }
+    // The test signs the certificates of this host itself. A member takes its transfer, and it
+    // takes one from a member (format 9.5).
+    nodes[HOST].core.certificate.in_session = true;
     let to_member = open(&mut nodes, HOST, FIRST).unwrap();
     send(&mut nodes, (HOST, FIRST, to_member), FIRST_PACKET, true, PAYLOAD).unwrap();
     assert_eq!(settle(&mut nodes), []);

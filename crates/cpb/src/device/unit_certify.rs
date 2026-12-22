@@ -46,6 +46,10 @@ const NONE_ISSUED: u32 = 0;
 const LATER: u64 = MESSAGE_TIME + 1;
 /// The line of the first group member in the groups of these tests.
 const FIRST_LINE: u16 = 0;
+/// The length of a transfer a test opens.
+const TRANSFER_LENGTH: u32 = 4;
+/// Its application protocol.
+const PROTOCOL: u16 = 0x0D12;
 
 /// The certificate of a record of a certificate issued: its host number, its sets, and whether
 /// it verifies with `public` over the group of `group`.
@@ -398,6 +402,43 @@ fn a_suspension_that_changes_nothing_still_certifies_again() {
     let host_public = nodes[HOST].public.clone();
     let written = records_with(&mut nodes[HOST].core, Status::Ok);
     assert_eq!(read_issued(&group, &written[0].bytes, &host_public), (SECOND_HOST_NUMBER, vec![], vec![], true));
+}
+
+#[test]
+fn a_host_opens_no_transfer_before_it_issues_a_certificate() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, _) = host_with_record_waiting(&mut memories);
+    assert_eq!(settle(&mut nodes), []);
+    let first = nodes[FIRST].device();
+    let open = |core: &mut Core<'_>| core.open_transfer(LATER, first.as_bytes(), TRANSFER_LENGTH, PROTOCOL);
+    assert_eq!(open(&mut nodes[HOST].core), Err(Status::NotReady));
+    records_with(&mut nodes[HOST].core, Status::Ok);
+    // Then it lacks only the room: the cores of these tests hold no transfer.
+    assert_eq!(open(&mut nodes[HOST].core), Err(Status::Capacity));
+}
+
+#[test]
+fn a_host_reports_ready_once_in_each_session_it_begins_and_stays_ready() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, _) = hosted_nodes(&mut memories);
+    assert_eq!(settle(&mut nodes), []);
+    let host = &mut nodes[HOST].core;
+    let mut version = host.state().state_version;
+    while host.poll_event().unwrap().is_some() {}
+    for _ in 0..DEVICES {
+        host.start_session(LATER).unwrap();
+        assert!(host.state().ready);
+        records_with(host, Status::Ok);
+        assert!(host.state().ready);
+        let mut ready = 0;
+        while let Some((event, state_version)) = host.poll_event().unwrap() {
+            assert!((version..=version + 1).contains(&state_version));
+            version = state_version;
+            ready += u32::from(event == Event::Ready);
+        }
+        assert_eq!(ready, 1);
+        assert_eq!(host.state().state_version, version);
+    }
 }
 
 #[test]

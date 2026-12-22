@@ -636,7 +636,7 @@ impl Core<'_> {
         {
             return Ok(Some(sent));
         }
-        let ready = self.is_ready();
+        let ready = self.sends_to_any_member();
         let names = held.names;
         let wanted =
             |peer: &Peer| peer.lines_owed > 0 && names && (peer.link.is_host || (ready && !peer.place_unknown));

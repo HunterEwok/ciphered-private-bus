@@ -1786,9 +1786,7 @@ impl<'m> Core<'m> {
                 None => group.and_then(|group| group.certificate).map_or(0, |certificate| certificate.host_number),
             },
             boot_count: self.boot_count,
-            // C.1: ready with a group state certificate held in this session, which the host
-            // holds once it issued and stored one; nothing of the kind once stopped.
-            ready: self.certificate.in_session && self.phase == Phase::Started,
+            ready: self.is_ready(),
             suspended: self.certificate.own_suspended && self.phase == Phase::Started,
             device: self.device_reference().unwrap_or(KeyReference::NONE),
             state_version: self.state_version,
@@ -1796,10 +1794,18 @@ impl<'m> Core<'m> {
         }
     }
 
-    /// Whether the core is ready (`cpb_core_state`, `ready`): the host always; a group member once
-    /// it holds a group state certificate of the group state it holds, taken in its current session
-    /// (format 9.5).
+    /// Whether the core is ready (`cpb_core_state`, `ready`; C.1): a group member with a group state
+    /// certificate taken in its current session; the host once it issued and stored one, also as
+    /// it begins another session; none once stopped.
     pub(super) fn is_ready(&self) -> bool {
+        let issued = self.hosted.is_some_and(|hosted| hosted.issued.is_some());
+        (self.certificate.in_session || issued) && self.phase == Phase::Started
+    }
+
+    /// Whether the core sends its line and what it queued to devices other than the host: the host
+    /// always; a group member once it is ready, with a group state certificate taken in its current
+    /// session (format 9.5, 9.13).
+    pub(super) fn sends_to_any_member(&self) -> bool {
         self.certificate.in_session || self.group.is_some_and(|group| group.is_host())
     }
 

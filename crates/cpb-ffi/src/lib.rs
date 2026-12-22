@@ -43,6 +43,7 @@ pub mod bootstrap_api;
 pub mod core_api;
 mod fields;
 pub mod host_api;
+pub mod manage_api;
 pub mod not_built;
 pub mod owner_key_api;
 pub mod peer_api;
@@ -253,5 +254,7 @@ mod core_tests;
 mod group_tests;
 #[cfg(test)]
 mod layout_tests;
+#[cfg(test)]
+mod manage_tests;
 #[cfg(test)]
 mod owner_key_tests;

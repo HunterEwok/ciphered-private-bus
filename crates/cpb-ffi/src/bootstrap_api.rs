@@ -1,22 +1,17 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (C) 2026 HunterEwok
 
-//! The functions of the header for the bootstrapping of a new device with a bootstrapping code, and
-//! for the admission requests a host holds (`api.md` 7.2, 8.3). A build without the host part gives
+//! The functions of the header for the bootstrapping of a new device with a bootstrapping code
+//! (`api.md` 7.2). A build without the host part gives
 //! `CPB_STATUS_NOT_BUILT` for those of a host (`api.md` 2.7).
 
 use core::ffi::CStr;
 
-use cpb::device::Core;
-use cpb::device::bootstrap_admission::AdmissionRequestState;
 use cpb::device::failure::Failure;
 use cpb::status::Status;
 
-use crate::core_api::{
-    CoreHandle, KeyReferenceFields, LentBytes, boundary, given_bytes, left_out, lent, struct_size_of, with_core,
-    with_core_read,
-};
-use crate::fields::{given_reference, write_fields};
+use crate::core_api::{CoreHandle, KeyReferenceFields, boundary, given_bytes, left_out, with_core};
+use crate::fields::given_reference;
 use crate::owner_key_api::Output;
 
 /// The place in this file, as `cpb` names its own.
@@ -33,24 +28,6 @@ macro_rules! here {
 
 /// The section of the functions of the bootstrapping codes.
 const SECTION_BOOTSTRAPPING: &CStr = c"api 7.2";
-/// The section of the functions of the admission requests.
-const SECTION_REQUESTS: &CStr = c"api 8.3";
-
-/// `cpb_admission_request` of the first minor version, field for field.
-#[derive(Clone, Copy, Debug)]
-#[repr(C)]
-pub struct AdmissionRequestFields {
-    /// `struct_size`.
-    pub struct_size: u32,
-    /// `device`.
-    pub device: KeyReferenceFields,
-    /// `device_key`.
-    pub device_key: LentBytes,
-    /// `proposed_display_name`.
-    pub proposed_display_name: LentBytes,
-    /// `code_number`.
-    pub code_number: LentBytes,
-}
 
 /// Where the number of a code goes: a `uint32_t` of the caller, or nowhere.
 #[derive(Clone, Copy)]
@@ -248,84 +225,5 @@ pub unsafe extern "C" fn cpb_core_revoke_bootstrapping_code(core: *mut CoreHandl
         } else {
             left_out(core, Some(now), Failure::new(Status::NotBuilt, SECTION_BOOTSTRAPPING, here!()))
         }
-    }
-}
-
-/// Writes an admission request into `out`, with the caller's `struct_size`: zeros first, then each
-/// field, so that its padding carries no byte of the library's stack.
-///
-/// # Safety
-///
-/// `out` is aligned and valid for writes of an `AdmissionRequestFields`.
-#[allow(unsafe_code, reason = "writes the fields of a structure the caller passes")]
-pub(crate) unsafe fn write_admission_request(
-    out: *mut AdmissionRequestFields,
-    request: &AdmissionRequestState<'_>,
-    struct_size: u32,
-) {
-    // SAFETY: the caller keeps the contract of `# Safety`.
-    unsafe {
-        write_fields!(
-            out,
-            AdmissionRequestFields {
-                struct_size: struct_size,
-                device: KeyReferenceFields::from(&request.device),
-                device_key: lent(request.device_key),
-                proposed_display_name: lent(request.proposed_display_name),
-                code_number: lent(request.code_number),
-            }
-        );
-    }
-}
-
-/// `cpb_core_get_admission_request`. The core is `const` here, so a failure queues no log record.
-///
-/// # Safety
-///
-/// `core` is null or a handle of `cpb_core_init`, and no other call uses it meanwhile; `request` is
-/// null or points to a `cpb_admission_request` whose `struct_size` is set. The bytes it lends stay
-/// valid until the next call into the core.
-#[allow(unsafe_code, reason = "the name is the one the header declares, and it writes caller memory")]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cpb_core_get_admission_request(
-    core: *const CoreHandle,
-    position: u32,
-    request: *mut AdmissionRequestFields,
-) -> u32 {
-    if !cfg!(feature = "host") {
-        return Status::NotBuilt.value();
-    }
-    // SAFETY: the caller keeps the contract of `# Safety`.
-    unsafe {
-        with_core_read(core, |core: &Core<'static>| {
-            let struct_size = struct_size_of(request)?;
-            write_admission_request(request, &core.admission_request(position)?, struct_size);
-            Ok(())
-        })
-    }
-}
-
-/// `cpb_core_drop_admission_request`.
-///
-/// # Safety
-///
-/// `core` is null or a handle of `cpb_core_init`, and no other call uses it meanwhile; `code_number` is
-/// null with `length` 0, or points to `length` bytes.
-#[allow(unsafe_code, reason = "the name is the one the header declares, and it reads caller memory")]
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn cpb_core_drop_admission_request(
-    core: *mut CoreHandle,
-    code_number: *const u8,
-    length: usize,
-) -> u32 {
-    // SAFETY: the caller keeps the contract of `# Safety`.
-    unsafe {
-        if !cfg!(feature = "host") {
-            return left_out(core, None, Failure::new(Status::NotBuilt, SECTION_REQUESTS, here!()));
-        }
-        with_core(core, |core| {
-            let number = given_bytes(code_number, length).map_err(|status| core.refuse(boundary(status, here!())))?;
-            core.drop_admission_request(number)
-        })
     }
 }

@@ -815,6 +815,7 @@ impl Core<'_> {
             shown: GroupStateShown::None,
             host_line: HostLineAnswer::NotOwed,
             update_owed: None,
+            unnamed_from: None,
             marks,
             pipe: Pipe::new(),
         });

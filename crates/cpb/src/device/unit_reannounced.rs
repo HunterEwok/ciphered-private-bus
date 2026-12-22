@@ -89,7 +89,7 @@ fn a_device_the_new_group_state_removed_gets_no_sealed_packet_from_a_member() {
     assert!(sent.iter().all(|sent| match sent.destination {
         Destination::Device { device, .. } => device != second,
         Destination::AllDevices => announced(&sent.bytes).0 == LATER,
-        Destination::Reply { .. } => false,
+        Destination::Reply { .. } | Destination::Application => false,
     }));
     // Nor later: the second member still shows its line in the earlier group state.
     assert_eq!(held_of(&nodes, FIRST, SECOND).lines_sent, 0);

@@ -1,0 +1,402 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! Unit tests of bootstrapping beside what the group owner does on the devices (format 8.5, 11): a
+//! bootstrapped device is admitted with a draft, follows the group into another epoch and becomes the
+//! host by a group copy, and a new device creates a group while it is bootstrapped.
+
+#![cfg(any(
+    feature = "suite-0x0001",
+    feature = "suite-0x0002",
+    feature = "suite-0x0003",
+    feature = "suite-0x0004",
+    feature = "suite-0x0005",
+    feature = "suite-0x0006"
+))]
+
+use super::config::{Config, Limits};
+use super::events::{EVENT_KIND_BOOTSTRAPPED, EVENT_KIND_HOST_LOST, Event};
+use super::names::{KeyLocation, RecordKind, Role, Rule};
+use super::unit_bootstrap_support::{
+    HOST, HOST_LINE, NEW, OTHER, TEST_CODES, TEST_REQUESTS, deliver_all, issue, issue_own, sent, start,
+};
+use super::unit_manage_support::*;
+use super::unit_pipes_support::{Node, memories};
+use super::unit_session_support::START;
+use super::unit_support::{Memory, config_with, first_suite};
+use super::unit_take_copy::{copy_of, give_copy};
+use crate::codec::{FIRST_EPOCH, FIRST_GROUP_STATE_NUMBER, MessageKind};
+use crate::status::Status;
+
+/// The devices of a test: a host and two new devices.
+const DEVICES: usize = 3;
+/// The devices of a test with one new device.
+const PAIR: usize = 2;
+/// The epoch after the first.
+const NEXT_EPOCH: u16 = FIRST_EPOCH + 1;
+/// The group state number after the first.
+const NEXT_STATE_NUMBER: u32 = FIRST_GROUP_STATE_NUMBER + 1;
+/// The line of the first device admitted.
+const NEW_LINE: u16 = HOST_LINE + 1;
+/// The line of the second one.
+const OTHER_LINE: u16 = NEW_LINE + 1;
+/// The display name the group owner gives a device.
+const GIVEN_NAME: &[u8] = b"lamp";
+/// How long the codes of new devices stay open, in seconds.
+const VALID_SECONDS: u32 = 600;
+/// The parts a group copy is given in.
+const COPY_PART: usize = 512;
+/// More rounds of messages than any test needs.
+const MOST_ROUNDS: usize = 64;
+/// Bytes of a transfer.
+const DATA: &[u8] = b"on";
+/// The longest length of the transfer.
+const DATA_LENGTH: u32 = 2;
+/// The application protocol of the transfer.
+const PROTOCOL: u16 = 1;
+/// The number of its first packet.
+const FIRST_PACKET: u32 = 1;
+
+/// The configuration of a device on which the group owner manages the group and which bootstraps.
+fn config() -> Config {
+    let limits =
+        Limits { max_bootstrapping_codes: TEST_CODES, max_admission_requests: TEST_REQUESTS, ..managing_limits() };
+    config_with(limits, KeyLocation::InLibrary)
+}
+
+/// Passes messages and writes records until every device is quiet; the checks of the messages discarded.
+fn settle(nodes: &mut [Node<'_>], storages: &mut [Storage]) -> Vec<(usize, Rule)> {
+    let mut discarded = Vec::new();
+    for _ in 0..MOST_ROUNDS {
+        for (node, storage) in nodes.iter_mut().zip(storages.iter_mut()) {
+            storage.store_all(node);
+        }
+        let messages = sent(nodes);
+        if messages.is_empty() {
+            return discarded;
+        }
+        discarded.extend(deliver_all(nodes, &messages));
+    }
+    panic!("messages without end");
+}
+
+/// A host that created its group and holds its first group state, alone in it, and new devices.
+fn created_group<'m>(memories: &'m mut [Memory], keys: &OwnerKeys) -> (Vec<Node<'m>>, Vec<Storage>) {
+    let devices = memories.iter_mut().enumerate();
+    let (mut nodes, mut storages): (Vec<_>, Vec<_>) =
+        devices.map(|(position, memory)| new_device(memory, config(), position)).unzip();
+    create(&mut nodes[HOST], keys);
+    storages[HOST].store_all(&mut nodes[HOST]);
+    draft_first(&mut nodes[HOST].core);
+    approve_drafted(&mut nodes[HOST], &mut storages[HOST], keys);
+    assert_eq!(nodes[HOST].core.state().role, Role::Host);
+    (nodes, storages)
+}
+
+/// Bootstraps node `new` with a code of the host.
+fn bootstrap(nodes: &mut [Node<'_>], storages: &mut [Storage], new: usize) {
+    let (code, _) = issue(&mut nodes[HOST], None);
+    start(&mut nodes[new], &code);
+    settle(nodes, storages);
+    assert!(nodes[new].core.is_bootstrapped());
+}
+
+/// The code number of the admission request of node `new` at the host.
+fn request_number(nodes: &[Node<'_>], new: usize) -> Vec<u8> {
+    let device = nodes[new].device();
+    let request = (0..TEST_REQUESTS)
+        .filter_map(|position| nodes[HOST].core.admission_request(position).ok())
+        .find(|request| request.device == device);
+    request.unwrap().code_number.to_vec()
+}
+
+/// Admits node `new` at the host with a draft of the group state held.
+fn admit(nodes: &mut [Node<'_>], storages: &mut [Storage], keys: &OwnerKeys, new: usize) -> u16 {
+    let number = request_number(nodes, new);
+    let host = &mut nodes[HOST];
+    host.core.draft_begin().unwrap();
+    let line = host.core.draft_add_member(Some(&number), GIVEN_NAME).unwrap();
+    host.core.draft_set_permissions(line, HOST_LINE, 1, true).unwrap();
+    approve_drafted(host, &mut storages[HOST], keys);
+    line
+}
+
+/// The role, the epoch and the group state number of `node`.
+fn stands(node: &Node<'_>) -> (Role, u16, u32) {
+    let state = node.core.state();
+    (state.role, state.epoch, state.group_state_number)
+}
+
+#[test]
+fn the_group_owner_admits_a_bootstrapped_device_with_a_draft() {
+    let keys = OwnerKeys::new();
+    let mut memories = memories(&config(), PAIR);
+    let (mut nodes, mut storages) = created_group(&mut memories, &keys);
+    bootstrap(&mut nodes, &mut storages, NEW);
+    assert_eq!(stands(&nodes[NEW]), (Role::NewDevice, FIRST_EPOCH, FIRST_GROUP_STATE_NUMBER));
+    let line = admit(&mut nodes, &mut storages, &keys, NEW);
+    assert_eq!(line, NEW_LINE);
+    // The request ends with the group state that names the device (format 8.5).
+    assert_eq!(nodes[HOST].core.admission_request(0), Err(Status::Empty));
+    assert!(!storages[HOST].has(RecordKind::AdmissionRequest));
+    settle(&mut nodes, &mut storages);
+    assert_eq!(stands(&nodes[NEW]), (Role::Member, FIRST_EPOCH, NEXT_STATE_NUMBER));
+    assert!(nodes[NEW].core.state().ready);
+    assert!(!storages[NEW].has(RecordKind::ShownGroupState));
+    // Both send to each other now.
+    for (from, to) in [(HOST, NEW), (NEW, HOST)] {
+        let device = nodes[to].device();
+        nodes[to].core.set_receive_limit(PROTOCOL, DATA_LENGTH).unwrap();
+        let transfer = nodes[from].core.open_transfer(START, device.as_bytes(), DATA_LENGTH, PROTOCOL).unwrap();
+        nodes[from].core.send_data(START, device.as_bytes(), transfer, FIRST_PACKET, true, DATA).unwrap();
+        settle(&mut nodes, &mut storages);
+        assert!(nodes[to].payloads.iter().any(|payload| payload == DATA), "{from} to {to}");
+    }
+}
+
+#[test]
+fn a_draft_takes_only_a_device_whose_request_the_host_holds_and_only_once() {
+    let keys = OwnerKeys::new();
+    let mut memories = memories(&config(), PAIR);
+    let (mut nodes, mut storages) = created_group(&mut memories, &keys);
+    bootstrap(&mut nodes, &mut storages, NEW);
+    let number = request_number(&nodes, NEW);
+    let core = &mut nodes[HOST].core;
+    core.draft_begin().unwrap();
+    let unknown: Vec<u8> = number.iter().map(|byte| !byte).collect();
+    assert_eq!(core.draft_add_member(Some(&unknown), GIVEN_NAME), Err(Status::InvalidArgument));
+    assert_eq!(core.draft_add_member(Some(&number), GIVEN_NAME), Ok(NEW_LINE));
+    assert_eq!(core.draft_add_member(Some(&number), GIVEN_NAME), Err(Status::InvalidArgument));
+    // A device refused is added to no draft.
+    core.drop_admission_request(&number).unwrap();
+    core.draft_begin().unwrap();
+    assert_eq!(core.draft_add_member(Some(&number), GIVEN_NAME), Err(Status::InvalidArgument));
+}
+
+#[test]
+fn a_device_not_admitted_yet_keeps_its_request_and_its_session() {
+    let keys = OwnerKeys::new();
+    let mut memories = memories(&config(), DEVICES);
+    let (mut nodes, mut storages) = created_group(&mut memories, &keys);
+    bootstrap(&mut nodes, &mut storages, NEW);
+    bootstrap(&mut nodes, &mut storages, OTHER);
+    let device = nodes[OTHER].device();
+    admit(&mut nodes, &mut storages, &keys, NEW);
+    assert!(nodes[HOST].core.peer_slot(device.as_bytes()).is_some());
+    settle(&mut nodes, &mut storages);
+    assert_eq!(nodes[NEW].core.state().role, Role::Member);
+    assert_eq!(nodes[OTHER].core.state().role, Role::NewDevice);
+    assert_eq!(nodes[HOST].core.admission_request(0).unwrap().device, device);
+    assert_eq!(admit(&mut nodes, &mut storages, &keys, OTHER), OTHER_LINE);
+    settle(&mut nodes, &mut storages);
+    assert!(nodes.iter().all(|node| node.core.state().ready));
+    assert_eq!(nodes[OTHER].core.state().role, Role::Member);
+}
+
+#[test]
+fn a_bootstrapped_device_waits_as_a_new_device_through_an_owner_key_update() {
+    let keys = OwnerKeys::new();
+    let mut memories = memories(&config(), PAIR);
+    let (mut nodes, mut storages) = created_group(&mut memories, &keys);
+    bootstrap(&mut nodes, &mut storages, NEW);
+    nodes[NEW].events.clear();
+    update(&mut nodes[HOST], &keys, 0);
+    settle(&mut nodes, &mut storages);
+    // Both go on in the next epoch, and the host still holds the request.
+    assert_eq!(stands(&nodes[NEW]), (Role::NewDevice, NEXT_EPOCH, FIRST_GROUP_STATE_NUMBER));
+    let changed = |event: &Event| matches!(event, Event::EpochChanged { role: Role::NewDevice, epoch: NEXT_EPOCH, .. });
+    assert_eq!(nodes[NEW].events.iter().filter(|event| changed(event)).count(), 1);
+    assert_eq!(admit(&mut nodes, &mut storages, &keys, NEW), NEW_LINE);
+    settle(&mut nodes, &mut storages);
+    assert_eq!(stands(&nodes[NEW]), (Role::Member, NEXT_EPOCH, FIRST_GROUP_STATE_NUMBER));
+    assert!(nodes[NEW].core.state().ready);
+}
+
+#[test]
+fn an_owner_key_update_in_a_bootstrapping_ends_it_until_the_epoch_has_a_group_state() {
+    let keys = OwnerKeys::new();
+    let steps = [
+        MessageKind::NewDeviceAnnouncement,
+        MessageKind::BootstrapHostAnnouncement,
+        MessageKind::BootstrapDeviceAnnouncement,
+        MessageKind::Packet,
+    ];
+    for step in 0..steps.len() {
+        let mut memories = memories(&config(), PAIR);
+        let (mut nodes, mut storages) = created_group(&mut memories, &keys);
+        let code = issue_own(&mut nodes[NEW]);
+        nodes[HOST].core.accept_bootstrapping_code(START, VALID_SECONDS, &code).unwrap();
+        start(&mut nodes[NEW], &code);
+        // The message of the step is lost, with the owner key updated before it is answered.
+        for kind in &steps[..=step] {
+            for (node, storage) in nodes.iter_mut().zip(&mut storages) {
+                storage.store_all(node);
+            }
+            let messages = sent(&mut nodes);
+            assert!(messages.iter().any(|message| super::unit_bootstrap_support::kind_of(&message.bytes) == *kind));
+            if kind != &steps[step] {
+                deliver_all(&mut nodes, &messages);
+            }
+        }
+        update(&mut nodes[HOST], &keys, 0);
+        settle(&mut nodes, &mut storages);
+        assert_eq!(stands(&nodes[HOST]), (Role::Host, NEXT_EPOCH, FIRST_GROUP_STATE_NUMBER), "{step}");
+        // The host has no group state of its epoch to show, and answers nothing (format 9.9, 11.6).
+        assert!(!nodes[NEW].core.is_bootstrapped(), "{step}");
+        assert_eq!(nodes[HOST].core.admission_request(0), Err(Status::Empty));
+        approve_state(&mut nodes[HOST], &mut storages[HOST], &keys);
+        start(&mut nodes[NEW], &code);
+        settle(&mut nodes, &mut storages);
+        assert!(nodes[NEW].core.is_bootstrapped(), "{step}");
+        assert_eq!(stands(&nodes[NEW]), (Role::NewDevice, NEXT_EPOCH, FIRST_GROUP_STATE_NUMBER));
+        assert_eq!(admit(&mut nodes, &mut storages, &keys, NEW), NEW_LINE);
+        settle(&mut nodes, &mut storages);
+        assert_eq!(nodes[NEW].core.state().role, Role::Member);
+    }
+}
+
+#[test]
+fn a_bootstrapped_device_becomes_the_host_by_a_group_copy() {
+    let keys = OwnerKeys::new();
+    let mut memories = memories(&config(), DEVICES);
+    let (mut nodes, mut storages) = created_group(&mut memories, &keys);
+    bootstrap(&mut nodes, &mut storages, NEW);
+    bootstrap(&mut nodes, &mut storages, OTHER);
+    let copy = copy_of(&storages[HOST]);
+    assert_eq!(nodes[NEW].core.update_owner_key(START, keys.next(0), keys.next(1)), Err(Status::NotHost));
+    give_copy(&mut nodes[NEW].core, &copy, keys.public(1), COPY_PART).unwrap();
+    storages[NEW].store_all(&mut nodes[NEW]);
+    // The copy alone changes nothing of what it is.
+    assert_eq!(stands(&nodes[NEW]), (Role::NewDevice, FIRST_EPOCH, FIRST_GROUP_STATE_NUMBER));
+    nodes[NEW].events.clear();
+    update(&mut nodes[NEW], &keys, 0);
+    storages[NEW].store_all(&mut nodes[NEW]);
+    assert_eq!(stands(&nodes[NEW]), (Role::HostWithoutGroupState, NEXT_EPOCH, 0));
+    for kind in [RecordKind::ShownGroupState, RecordKind::GroupState, RecordKind::HostLine] {
+        assert!(!storages[NEW].has(kind), "{kind:?}");
+    }
+    let changed = |event: &Event| matches!(event, Event::EpochChanged { role: Role::HostWithoutGroupState, .. });
+    assert!(nodes[NEW].events.iter().any(changed));
+    // It holds no admission request, and adds itself.
+    assert_eq!(nodes[NEW].core.admission_request(0), Err(Status::Empty));
+    nodes[NEW].core.draft_begin().unwrap();
+    assert_eq!(nodes[NEW].core.draft_add_member(None, GIVEN_NAME), Ok(NEW_LINE));
+    nodes[HOST].events.clear();
+    {
+        let (node, storage) = (&mut nodes[NEW], &mut storages[NEW]);
+        approve_drafted(node, storage, &keys);
+    }
+    assert_eq!(stands(&nodes[NEW]), (Role::Host, NEXT_EPOCH, FIRST_GROUP_STATE_NUMBER));
+    settle(&mut nodes, &mut storages);
+    // The host before is a group member, and no admission request passes to the new one (format 8.5).
+    assert_eq!(nodes[HOST].events.iter().filter(|event| event.kind() == EVENT_KIND_HOST_LOST).count(), 1);
+    assert_eq!(stands(&nodes[HOST]), (Role::Member, NEXT_EPOCH, FIRST_GROUP_STATE_NUMBER));
+    assert!(!storages[HOST].has(RecordKind::AdmissionRequest));
+    assert_eq!(nodes[NEW].core.admission_request(0), Err(Status::Empty));
+    assert!(nodes[..PAIR].iter().all(|node| node.core.state().ready));
+}
+
+#[test]
+fn a_bootstrapped_device_that_takes_a_copy_loses_nothing_with_the_power() {
+    let keys = OwnerKeys::new();
+    let configuration = config();
+    let mut memories = memories(&configuration, PAIR);
+    let (mut nodes, mut storages) = created_group(&mut memories, &keys);
+    bootstrap(&mut nodes, &mut storages, NEW);
+    let copy = copy_of(&storages[HOST]);
+    let before = held(&nodes[NEW].core, &storages[NEW]);
+    let take = |node: &mut Node<'_>| give_copy(&mut node.core, &copy, keys.public(1), COPY_PART).unwrap();
+    let reached = lose_power_at_every_record(&configuration, &keys, &storages[NEW], &take);
+    let last = reached.last().unwrap().clone();
+    assert!(reached.iter().all(|held| [&before, &last].contains(&held)), "{reached:?}");
+    assert_eq!(last.0, Role::NewDevice);
+    assert!(last.3.contains(&(RecordKind::NextOwnerKeyProof, 0)));
+    // With the copy, the owner key update.
+    give_copy(&mut nodes[NEW].core, &copy, keys.public(1), COPY_PART).unwrap();
+    storages[NEW].store_all(&mut nodes[NEW]);
+    let reached = lose_power_at_every_record(&configuration, &keys, &storages[NEW], &|node| update(node, &keys, 0));
+    let last = reached.last().unwrap().clone();
+    let with_copy = held(&nodes[NEW].core, &storages[NEW]);
+    assert!(reached.iter().all(|held| [&with_copy, &last].contains(&held)), "{reached:?}");
+    assert_eq!((last.0, last.1), (Role::HostWithoutGroupState, NEXT_EPOCH));
+    assert!(!last.3.iter().any(|(kind, _)| [RecordKind::ShownGroupState, RecordKind::HostLine].contains(kind)));
+}
+
+#[test]
+fn a_group_created_on_a_device_ends_its_bootstrapping() {
+    let keys = OwnerKeys::new();
+    // After so many records of the group shown, the group owner signs.
+    for records in 0..=1 {
+        let mut memories = memories(&config(), PAIR);
+        let (mut nodes, mut storages) = created_group(&mut memories, &keys);
+        let (code, _) = issue(&mut nodes[HOST], None);
+        start(&mut nodes[NEW], &code);
+        let suite = u32::from(first_suite().value());
+        nodes[NEW].core.create_group(suite, keys.public(1), keys.public(2)).unwrap();
+        for _ in 0..PAIR {
+            for (node, storage) in nodes.iter_mut().zip(&mut storages) {
+                storage.store_all(node);
+            }
+            let messages = sent(&mut nodes);
+            deliver_all(&mut nodes, &messages);
+        }
+        for _ in 0..PAIR {
+            storages[HOST].store_all(&mut nodes[HOST]);
+            let messages = super::unit_pipes_support::collect(&mut nodes);
+            deliver_all(&mut nodes, &messages);
+        }
+        assert!((0..records).all(|_| storages[NEW].store_next(&mut nodes[NEW].core).is_some()));
+        assert_eq!(storages[NEW].has(RecordKind::ShownGroupState), records == 1);
+        assert_eq!(keys.answer(&mut nodes[NEW].core).len(), 1);
+        storages[NEW].store_all(&mut nodes[NEW]);
+        assert_eq!(stands(&nodes[NEW]), (Role::HostWithoutGroupState, FIRST_EPOCH, 0), "{records}");
+        assert!(!storages[NEW].has(RecordKind::ShownGroupState), "{records}");
+        assert!(!nodes[NEW].events.iter().any(|event| event.kind() == EVENT_KIND_BOOTSTRAPPED));
+        // Such a host is no new device.
+        assert_eq!(nodes[NEW].core.start_bootstrapping(START, &code, GIVEN_NAME), Err(Status::WrongState));
+        assert_eq!(nodes[NEW].core.issue_device_bootstrapping_code(&mut vec![0; code.len()]), Err(Status::WrongState));
+        draft_first(&mut nodes[NEW].core);
+        approve_drafted(&mut nodes[NEW], &mut storages[NEW], &keys);
+        assert_eq!(nodes[NEW].core.state().role, Role::Host);
+    }
+}
+
+#[test]
+fn a_device_bootstrapped_first_creates_no_group() {
+    let keys = OwnerKeys::new();
+    let mut memories = memories(&config(), PAIR);
+    let (mut nodes, mut storages) = created_group(&mut memories, &keys);
+    let (code, _) = issue(&mut nodes[HOST], None);
+    start(&mut nodes[NEW], &code);
+    let suite = u32::from(first_suite().value());
+    nodes[NEW].core.create_group(suite, keys.public(1), keys.public(2)).unwrap();
+    // A second bootstrapping is not begun beside it.
+    assert_eq!(nodes[NEW].core.start_bootstrapping(START, &code, GIVEN_NAME), Err(Status::WrongState));
+    settle(&mut nodes, &mut storages);
+    assert!(nodes[NEW].core.is_bootstrapped());
+    // Its creation is dropped: nothing waits for the signature.
+    assert!(keys.answer(&mut nodes[NEW].core).is_empty());
+    assert!(!storages[NEW].has(RecordKind::NextOwnerKeyProof));
+    assert_eq!(nodes[NEW].core.create_group(suite, keys.public(1), keys.public(2)), Err(Status::WrongState));
+}
+
+#[test]
+fn a_group_state_update_packet_lost_goes_again_with_the_next_certificate() {
+    let keys = OwnerKeys::new();
+    let mut memories = memories(&config(), PAIR);
+    let (mut nodes, mut storages) = created_group(&mut memories, &keys);
+    bootstrap(&mut nodes, &mut storages, NEW);
+    admit(&mut nodes, &mut storages, &keys, NEW);
+    storages[HOST].store_all(&mut nodes[HOST]);
+    // Every packet that would tell the device of it is lost.
+    assert!(!sent(&mut nodes).is_empty());
+    assert_eq!(stands(&nodes[NEW]), (Role::NewDevice, FIRST_EPOCH, FIRST_GROUP_STATE_NUMBER));
+    // A bootstrapped device takes no certificate and asks for nothing: the host gives the group state again.
+    nodes[HOST].core.certify_group_state(START).unwrap();
+    settle(&mut nodes, &mut storages);
+    assert_eq!(stands(&nodes[NEW]), (Role::Member, FIRST_EPOCH, NEXT_STATE_NUMBER));
+    // From the line of the new group member on, it gets the certificate alone.
+    settle(&mut nodes, &mut storages);
+    let peer = nodes[HOST].core.peer_table.iter().find_map(|entry| entry.peer.as_ref()).unwrap();
+    assert_eq!((peer.unnamed_from, peer.update_owed), (None, None));
+}

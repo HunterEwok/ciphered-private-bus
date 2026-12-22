@@ -342,8 +342,8 @@ fn a_host_after_the_group_closure_bootstraps_no_device_and_reports_its_codes_clo
     let mut out = vec![0; code.len()];
     assert_eq!(host.issue_bootstrapping_code(START, VALID_SECONDS, None, &mut out), Err(Status::GroupClosed));
     assert_eq!(host.accept_bootstrapping_code(START, VALID_SECONDS, &code), Err(Status::GroupClosed));
-    let number = host.admission_request(0).unwrap().code_number.to_vec();
-    assert_eq!(host.drop_admission_request(&number), Err(Status::GroupClosed));
+    assert_eq!(host.admission_request(0), Err(Status::GroupClosed));
+    assert_eq!(host.drop_admission_request(&[]), Err(Status::GroupClosed));
     // A new device with its open code, and the one it bootstrapped before.
     start(&mut nodes[OTHER], &code);
     store_on(&mut nodes[OTHER], &mut disks[OTHER]);

@@ -544,7 +544,7 @@ impl Core<'_> {
             // A device it bootstrapped gets no certificate before a group state names it (format 9.4).
             let named = |peer: &&mut super::peers::Peer| peer.pipe.keys.is_some() && !peer.is_bootstrapped();
             if let Some(peer) = entry.peer.as_mut().filter(named) {
-                peer.certificate_owed = true;
+                peer.owe_certificate();
             }
         }
         self.step(SECTION_CERTIFICATE, here!());

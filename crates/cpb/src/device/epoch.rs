@@ -14,17 +14,15 @@
 use super::Core;
 use super::events::Event;
 use super::failure::{Failure, here};
-use super::group::encode_group_record;
+use super::group::{encode_group_record, reference};
 use super::log::MAX_HASH_LENGTH;
+use super::manage_records::Leftover;
 use super::names::{RecordKind, Role, Rule};
 use super::receive::{Discard, Refusal};
 use super::session::held_group;
 use super::store::StoreContent;
 use super::waiting::MissingUpdates;
-use crate::codec::{
-    Element, Group, List, NextOwnerKey, OwnerKeyUpdate, RefHashInput, RefHashValue, label, split_signature,
-};
-use crate::crypto::schedule::ref_hash;
+use crate::codec::{Element, Group, List, NextOwnerKey, OwnerKeyUpdate, RefHashValue, label, split_signature};
 use crate::crypto::{Signer, SuiteCrypto};
 use crate::limits::next_epoch;
 use crate::signed::verify_signed;
@@ -59,6 +57,8 @@ pub(super) struct PendingEpoch {
     queued: bool,
     /// Whether its record is written.
     stored: bool,
+    /// Whether a group copy taken leads to it, which the device then goes on holding.
+    by_copy: bool,
 }
 
 /// Whether `owner_key` of the suite of `crypto` is the one `group` names for the epoch after its own
@@ -72,14 +72,25 @@ pub(super) fn is_next_owner_key(
     group: &Group<'_>,
     owner_key: &[u8],
 ) -> Result<bool, Failure> {
-    let internal = |location| Failure::new(Status::Internal, SECTION_EPOCH, location);
+    let hash = next_owner_key_hash(crypto, owner_key)?;
+    Ok(hash.get(..crypto.suite().lengths().hash) == Some(group.next_owner_key_hash))
+}
+
+/// The hash by which a Group names `owner_key` of the suite of `crypto` as its next owner key, in the
+/// first Nh bytes (format 6.5).
+///
+/// # Errors
+///
+/// The provider fails, a defect.
+pub(super) fn next_owner_key_hash(
+    crypto: &dyn SuiteCrypto,
+    owner_key: &[u8],
+) -> Result<[u8; MAX_HASH_LENGTH], Failure> {
     let suite = crypto.suite();
     let named = NextOwnerKey { cipher_suite: suite, owner_key };
     let mut hash = [0; MAX_HASH_LENGTH];
-    let out = hash.get_mut(..suite.lengths().hash).ok_or_else(|| internal(here!()))?;
-    let value = RefHashValue::Written(&|sink| named.write(suite, sink));
-    ref_hash(crypto, &RefHashInput { label: label::NEXT_OWNER_KEY, value }, out).map_err(|_| internal(here!()))?;
-    Ok(&*out == group.next_owner_key_hash)
+    reference(crypto, label::NEXT_OWNER_KEY, RefHashValue::Written(&|sink| named.write(suite, sink)), &mut hash)?;
+    Ok(hash)
 }
 
 /// The Group that `link` reaches from `group`, once it passes every check of format 6.5; the
@@ -120,7 +131,7 @@ impl Core<'_> {
         } else {
             self.store.has_room(self.store_table, GROUP_RECORDS)
         };
-        if self.changes_group() || !has_room {
+        if self.changes_group() || !has_room || self.is_approved_update(link) {
             return Err(discard(Rule::Capacity, SECTION_STORE, here!()));
         }
         let epoch = match self.follow(link, message) {
@@ -133,7 +144,7 @@ impl Core<'_> {
         // An update made on the device does not come this way: a host that takes one from others is
         // the host no longer (format 6.5, 11.6).
         let member_records = if held.is_host() { self.write_member_records()? } else { 0 };
-        self.pending_epoch = Some(PendingEpoch { epoch, member_records, queued: false, stored: false });
+        self.pending_epoch = Some(PendingEpoch { epoch, member_records, queued: false, stored: false, by_copy: false });
         self.advance_epoch_records()?;
         self.step(SECTION_EPOCH, here!());
         Ok(())
@@ -200,10 +211,22 @@ impl Core<'_> {
         self.drop_next_group();
     }
 
+    /// A group member moves into `epoch`, the last one of a group copy taken, whose Group is written
+    /// (format 11.5).
+    pub(super) const fn move_by_copy(&mut self, epoch: u16) {
+        self.pending_epoch = Some(PendingEpoch { epoch, member_records: 0, queued: true, stored: true, by_copy: true });
+    }
+
     /// Whether a change of the group held is being written: a group state, an end of the part
-    /// the device has in the group, or the Group of the next epoch. A record of one dropped may
-    /// still wait for its confirmation, which must not count for the next.
+    /// the device has in the group, the Group of the next epoch, or a change the group owner made on this
+    /// device.
     pub(super) fn changes_group(&self) -> bool {
+        self.management.is_taking() || self.management.leftovers.has(Leftover::Member) || self.writes_group_change()
+    }
+
+    /// The same without the changes the group owner makes on this device. A record of one dropped may
+    /// still wait for its confirmation, which must not count for the next.
+    pub(super) fn writes_group_change(&self) -> bool {
         self.pending_state.is_some()
             || self.pending_ending.is_some()
             || self.pending_epoch.is_some()
@@ -265,6 +288,9 @@ impl Core<'_> {
         held.hosts = false;
         let held = *held;
         self.take_next_group();
+        if !pending.by_copy {
+            self.drop_management();
+        }
         self.missing_updates = MissingUpdates::None;
         // A table of one event holds only that the core stopped.
         if room >= events {
@@ -272,7 +298,8 @@ impl Core<'_> {
             self.report(Event::EpochChanged {
                 epoch: held.epoch,
                 group_state_number: held.group_state_number,
-                role: Role::Member,
+                // A group state may have to name the device yet (goal 2).
+                role: if self.is_bootstrapped() { Role::NewDevice } else { Role::Member },
                 own_name,
                 group_name,
             })?;

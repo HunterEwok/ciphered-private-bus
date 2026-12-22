@@ -12,10 +12,10 @@ use super::frame::{
 use super::kinds::MessageKind;
 use super::line_set::{LineSet, bitmap_indexes, bitmap_within, encode_line_set_of};
 use super::list::{Element, LengthWidth, List};
-use super::numbers::{MAX_MEMBER_LIST_ELEMENTS, MIN_SESSION_LIFETIME, is_group_state_number};
+use super::numbers::{MAX_MEMBER_LIST_ELEMENTS, MIN_SESSION_LIFETIME, OWN_MINOR_VERSION, is_group_state_number};
 use super::reader::Reader;
 use super::suite::CipherSuite;
-use super::writer::{Sink, put_fixed, put_state_number, put_u16, put_u32};
+use super::writer::{Counter, Sink, put_fixed, put_state_number, put_u16, put_u32};
 
 const GROUP_STATE: Place = Place::new("GroupState", "header", "6.1");
 const GROUP_STATE_NUMBER: Place = Place::new("GroupState", "group_state_number", "6.1");
@@ -293,6 +293,67 @@ impl<'a> Element<'a> for FullGroupState<'a> {
             self.display_names.write(suite, sink)
         })
     }
+}
+
+/// A line of a full group state that is being made, with the display name of its group member.
+#[derive(Clone, Copy, Debug)]
+pub struct NewLine<'a> {
+    /// `member_key`, Nkd bytes.
+    pub member_key: &'a [u8],
+    /// The receivers of `permissions` as the bits of a bitmap (format 5).
+    pub permissions: &'a [u8],
+    /// The display name, whose hash the line gives.
+    pub name: SaltedName<'a>,
+}
+
+/// Writes a `FullGroupState` of this minor version whose lines are not encoded yet: `line` gives each of
+/// the `line_count` lines of `group_state`, the same each time it is called, and `name_hash` writes the
+/// `display_name_hash` of a name (format 6.2, 6.3, 6.4).
+///
+/// # Errors
+///
+/// `line` has no line of an index, a field has no encoding, or the sink is full.
+pub fn write_new_full_group_state<'a, S: Sink + ?Sized>(
+    sink: &mut S,
+    group_state: &GroupState<'_>,
+    group_name: &SaltedName<'_>,
+    line: &dyn Fn(u16) -> Option<NewLine<'a>>,
+    name_hash: &dyn Fn(&SaltedName<'_>, &mut dyn Sink) -> Result<(), EncodeError>,
+) -> Result<(), EncodeError> {
+    let suite = group_state.cipher_suite;
+    let line_count = group_state.line_count;
+    let line = |index| line(index).ok_or(EncodeError::new(EncodeProblem::ValueOutOfRange, FULL_GROUP_STATE_LINES));
+    let write_lines = |sink: &mut dyn Sink| -> Result<(), EncodeError> {
+        for index in 0..line_count {
+            let new = line(index)?;
+            put_fixed(sink, new.member_key, suite.lengths().device_key, FULL_GROUP_STATE_LINES)?;
+            encode_line_set_of(sink, || bitmap_indexes(new.permissions), line_count)?;
+            name_hash(&new.name, sink)?;
+        }
+        Ok(())
+    };
+    let write_names = |sink: &mut dyn Sink| (0..line_count).try_for_each(|index| line(index)?.name.write(suite, sink));
+    write_message(sink, MessageKind::FullGroupState, OWN_MINOR_VERSION, &[], None, Extent::Whole, &|sink| {
+        group_state.write(suite, sink)?;
+        write_counted(sink, FULL_GROUP_STATE_LINES, &write_lines)?;
+        write_message(sink, MessageKind::DisplayNames, OWN_MINOR_VERSION, &[], None, Extent::Whole, &|sink| {
+            group_name.write(suite, sink)?;
+            write_counted(sink, DISPLAY_NAMES_MEMBERS, &write_names)
+        })
+    })
+}
+
+/// Writes the length of what `elements` writes, in four bytes, and then that.
+fn write_counted(
+    sink: &mut dyn Sink,
+    place: Place,
+    elements: &dyn Fn(&mut dyn Sink) -> Result<(), EncodeError>,
+) -> Result<(), EncodeError> {
+    let mut counter = Counter::new();
+    elements(&mut counter)?;
+    let length = u32::try_from(counter.total()).map_err(|_| EncodeError::new(EncodeProblem::TooLong, place))?;
+    put_u32(sink, length, place)?;
+    elements(sink)
 }
 
 const OWNER_KEY_UPDATE: Place = Place::new("OwnerKeyUpdate", "header", "6.5");

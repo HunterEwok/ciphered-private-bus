@@ -8,8 +8,8 @@
 use std::collections::BTreeMap;
 
 use crate::SuiteLengths;
-use crate::bootstrap_api::AdmissionRequestFields;
 use crate::core_api::*;
+use crate::manage_api::AdmissionRequestFields;
 use crate::peer_api::PeerStateFields;
 use crate::session_api::{DestinationFields, SignatureRequestFields, Transmit};
 
@@ -197,6 +197,10 @@ fn buffer_structures() -> Vec<Rust> {
             }
         ),
         rust!(
+            "cpb_admission_request",
+            AdmissionRequestFields { struct_size, device, device_key, proposed_display_name, code_number }
+        ),
+        rust!(
             "cpb_core_limits",
             CoreLimits {
                 max_peers,
@@ -306,10 +310,6 @@ fn event_structures() -> Vec<Rust> {
                 bootstrapping,
                 short_code,
             }
-        ),
-        rust!(
-            "cpb_admission_request",
-            AdmissionRequestFields { struct_size, device, device_key, proposed_display_name, code_number }
         ),
         rust!("cpb_event", EventFields { struct_size, kind, state_version, detail }),
         rust!(

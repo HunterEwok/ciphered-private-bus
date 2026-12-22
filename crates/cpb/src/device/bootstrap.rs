@@ -48,6 +48,15 @@ impl Peer {
     pub(super) const fn is_bootstrapped(&self) -> bool {
         self.line_index == NO_LINE
     }
+
+    /// Host: owes the device its latest group state certificate; a device that no line shows to hold a
+    /// group state that names it takes none, and gets the group state with it (format 9.6, 9.9).
+    pub(super) fn owe_certificate(&mut self) {
+        self.certificate_owed = self.unnamed_from.is_none();
+        if self.unnamed_from.is_some() {
+            self.update_owed = self.unnamed_from;
+        }
+    }
 }
 
 impl Core<'_> {
@@ -78,8 +87,17 @@ impl Core<'_> {
         self.retry_shown_record();
     }
 
-    /// Forgets everything of bootstrapping, the codes and admission requests of a host included, when the
-    /// core stops or is no longer the host.
+    /// The device is the host no longer: it deletes what it held as one (C.3, host, `owner_key_update`,
+    /// `host_line`). Its admission requests do not pass to the next host (format 8.5), and its codes end
+    /// with `CPB_EVENT_HOST_LOST`.
+    pub(super) fn stop_bootstrapping_devices(&mut self) {
+        self.forget_unrequested_peers();
+        self.end_exchanges();
+        self.delete_admission_requests();
+        super::bootstrap_codes::OpenCodes::erase(self.code_table);
+    }
+
+    /// Forgets everything of bootstrapping, the codes of a host included, when the core stops.
     pub(super) fn forget_bootstrapping(&mut self) {
         self.end_exchanges();
         self.end_own_bootstrapping();

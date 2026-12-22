@@ -599,6 +599,22 @@ pub fn encode_group_record(
     Ok(writer.written())
 }
 
+/// Makes the record at the start of `record` one of `kind` in its current form: its other fields are the
+/// same in both kinds.
+///
+/// # Errors
+///
+/// `CPB_STATUS_INTERNAL` if `record` is shorter than a header, a defect.
+pub(super) fn mark_record(record: &mut [u8], kind: RecordKind) -> Result<(), Status> {
+    let form = current_form(kind).ok_or(Status::Internal)?;
+    let kind = u16::try_from(kind.value()).map_err(|_| Status::Internal)?;
+    let mut writer = SliceWriter::new(record);
+    for field in [kind, form] {
+        writer.put(&field.to_be_bytes(), place(GROUP_RECORD, "header")).map_err(|_| Status::Internal)?;
+    }
+    Ok(())
+}
+
 /// Writes the record of the host number and the hash of a group state certificate.
 ///
 /// # Errors

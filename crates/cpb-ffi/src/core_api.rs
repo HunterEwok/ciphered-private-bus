@@ -27,7 +27,7 @@ use cpb::device::events::Event;
 use cpb::device::failure::{Failure, SECTION_ARGUMENTS, SECTION_STRUCTURE_SIZES};
 use cpb::device::log::{KeyReference, LogRecord, MAX_HASH_LENGTH};
 
-use crate::fields::{given_reference, write_fields};
+use crate::fields::{given_reference, lent, write_fields};
 use cpb::device::names::{DiagnosticsMode, KeyLocation, LogLevel, RecordKind, Rule};
 use cpb::device::transfers::TransferId;
 use cpb::device::{Core, CoreState, StorePart, Tables};
@@ -858,13 +858,15 @@ const SECTION_BUILDS: &CStr = c"api 2.7";
 
 /// The records only a host keeps: a build without the host part takes none of them (`api.md` 2.7,
 /// Appendix A.4).
-const HOST_RECORDS: [RecordKind; 6] = [
+const HOST_RECORDS: [RecordKind; 8] = [
     RecordKind::FullGroupState,
     RecordKind::GroupStateCertificate,
     RecordKind::OwnerKeyUpdate,
     RecordKind::OldestKeptEpoch,
     RecordKind::HostedGroup,
     RecordKind::AdmissionRequest,
+    RecordKind::NextOwnerKeyProof,
+    RecordKind::ApprovedChange,
 ];
 
 /// `cpb_core_generate_device_key`; `CPB_STATUS_NOT_BUILT` in a build without private keys in the
@@ -1027,11 +1029,6 @@ pub(crate) struct EventLent<'a> {
     pub(crate) group_name: &'a [u8],
     /// The code number, for the events of bootstrapping.
     pub(crate) code_number: &'a [u8],
-}
-
-/// `bytes` lent: a null pointer for none.
-pub(crate) fn lent(bytes: &[u8]) -> LentBytes {
-    LentBytes { bytes: if bytes.is_empty() { core::ptr::null() } else { bytes.as_ptr() }, length: bytes.len() }
 }
 
 /// Writes a transfer into `place`, field by field.

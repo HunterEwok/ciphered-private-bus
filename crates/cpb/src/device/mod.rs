@@ -23,6 +23,7 @@
 //! The application polls the records to write with [`Core::poll_store`] and confirms each with
 //! [`Core::confirm_store`]. [`Core::wipe`] erases everything the core holds.
 
+pub mod approved;
 mod bootstrap;
 pub mod bootstrap_admission;
 pub mod bootstrap_checks;
@@ -36,16 +37,21 @@ mod certify;
 mod closure;
 pub mod config;
 pub mod copied;
+mod drafts;
 pub mod ending;
 mod epoch;
 pub mod events;
 pub mod failure;
 mod former_host;
 pub mod group;
+mod group_copy;
 pub mod host;
 pub mod kept;
+mod load_managed;
 pub mod log;
 mod long_message;
+mod manage;
+pub mod manage_records;
 pub mod messages;
 pub mod names;
 mod new_host;
@@ -56,10 +62,13 @@ pub mod random;
 mod receive;
 pub mod records;
 mod removal;
+pub mod requests;
 mod sending_chain;
 pub mod session;
 mod state;
 pub mod store;
+mod take_change;
+mod take_copy;
 pub mod transfers;
 pub mod transmit;
 mod waiting;
@@ -77,6 +86,8 @@ mod unit_bootstrap_checks;
 mod unit_bootstrap_codes;
 #[cfg(test)]
 mod unit_bootstrap_ends;
+#[cfg(test)]
+mod unit_bootstrap_managed;
 #[cfg(test)]
 mod unit_bootstrap_refusals;
 #[cfg(test)]
@@ -102,6 +113,8 @@ mod unit_copied;
 #[cfg(test)]
 mod unit_core;
 #[cfg(test)]
+mod unit_drafts;
+#[cfg(test)]
 mod unit_ending;
 #[cfg(test)]
 mod unit_epoch;
@@ -118,7 +131,13 @@ mod unit_interface_group;
 #[cfg(test)]
 mod unit_kept;
 #[cfg(test)]
+mod unit_load_managed;
+#[cfg(test)]
 mod unit_long_message;
+#[cfg(test)]
+mod unit_manage;
+#[cfg(test)]
+mod unit_manage_support;
 #[cfg(test)]
 mod unit_new_host;
 #[cfg(test)]
@@ -127,6 +146,10 @@ mod unit_new_state;
 mod unit_no_suite;
 #[cfg(test)]
 mod unit_offer;
+#[cfg(test)]
+mod unit_owner_update;
+#[cfg(test)]
+mod unit_owner_work;
 #[cfg(test)]
 mod unit_packets;
 #[cfg(test)]
@@ -154,6 +177,8 @@ mod unit_state;
 #[cfg(test)]
 mod unit_support;
 #[cfg(test)]
+mod unit_take_copy;
+#[cfg(test)]
 mod unit_transfers;
 #[cfg(test)]
 mod unit_waiting;
@@ -176,6 +201,7 @@ use self::failure::{
 use self::group::HeldGroup;
 use self::group::NEXT_INDEX;
 use self::log::{KeyReference, LogQueue, LogRecord};
+use self::manage_records::ManagedRecord;
 use self::names::{DiagnosticsMode, KeyLocation, LogLevel, RecordKind, Role, StopReason, StoreOperation};
 use self::peers::{AddressSlot, PeerSlot};
 use self::pipes::Answering;
@@ -277,6 +303,14 @@ struct Areas<'m> {
     kept_updates: &'m mut [u8],
     hosted_groups: &'m mut [u8],
     hosted_keys: &'m mut [u8],
+    /// Host: what the group owner does on this device (see [`manage`]).
+    approved: &'m mut [u8],
+    next_owner_key_proof: &'m mut [u8],
+    next_owner_key: &'m mut [u8],
+    owner_closure: &'m mut [u8],
+    draft: &'m mut [u8],
+    owner_scratch: &'m mut [u8],
+    copy_updates: &'m mut [u8],
     issued_certificate: &'m mut [u8],
     signed_certificate: &'m mut [u8],
     hosted_marks: &'m mut [u8],
@@ -333,6 +367,19 @@ fn halves(area: &mut [u8]) -> Option<(&mut [u8], &mut [u8])> {
     area.split_at_mut_checked(half)
 }
 
+/// The first parts of `bytes`, one of each of `lengths`, and the rest.
+fn split_each<const PARTS: usize>(
+    bytes: &mut [u8],
+    lengths: [usize; PARTS],
+) -> Option<([&mut [u8]; PARTS], &mut [u8])> {
+    let mut rest = bytes;
+    let mut parts = core::array::from_fn(|_| <&mut [u8]>::default());
+    for (part, length) in parts.iter_mut().zip(lengths) {
+        (*part, rest) = core::mem::take(&mut rest).split_at_mut_checked(length)?;
+    }
+    Some((parts, rest))
+}
+
 impl<'m> Areas<'m> {
     /// Splits `bytes` into the areas of `plan`.
     fn split(bytes: &'m mut [u8], plan: &MemoryPlan) -> Option<Self> {
@@ -356,6 +403,10 @@ impl<'m> Areas<'m> {
         let (kept_updates, rest) = rest.split_at_mut_checked(areas.kept_updates)?;
         let (hosted_groups, rest) = rest.split_at_mut_checked(areas.hosted_groups)?;
         let (hosted_keys, rest) = rest.split_at_mut_checked(areas.hosted_keys)?;
+        let ([approved, next_owner_key_proof, next_owner_key], rest) =
+            split_each(rest, [areas.approved, areas.next_owner_key_proof, areas.next_owner_key])?;
+        let ([owner_closure, draft, owner_scratch, copy_updates], rest) =
+            split_each(rest, [areas.owner_closure, areas.draft, areas.owner_scratch, areas.copy_updates])?;
         let (issued_certificate, rest) = rest.split_at_mut_checked(areas.issued_certificate)?;
         let (signed_certificate, rest) = rest.split_at_mut_checked(areas.signed_certificate)?;
         let (hosted_marks, rest) = rest.split_at_mut_checked(areas.hosted_marks)?;
@@ -374,12 +425,10 @@ impl<'m> Areas<'m> {
         let (peer_bytes, rest) = rest.split_at_mut_checked(areas.peer_bytes)?;
         let (certificate, rest) = rest.split_at_mut_checked(areas.certificate)?;
         let (certificate, next_certificate) = halves(certificate)?;
-        let (windows, rest) = rest.split_at_mut_checked(areas.windows)?;
-        let (queued_payloads, rest) = rest.split_at_mut_checked(areas.queued_payloads)?;
-        let (event_payloads, rest) = rest.split_at_mut_checked(areas.event_payloads)?;
-        let (exchange_bytes, rest) = rest.split_at_mut_checked(areas.exchange_bytes)?;
-        let (own_code, rest) = rest.split_at_mut_checked(areas.own_code)?;
-        let (admission_requests, rest) = rest.split_at_mut_checked(areas.admission_requests)?;
+        let ([windows, queued_payloads, event_payloads], rest) =
+            split_each(rest, [areas.windows, areas.queued_payloads, areas.event_payloads])?;
+        let ([exchange_bytes, own_code, admission_requests], rest) =
+            split_each(rest, [areas.exchange_bytes, areas.own_code, areas.admission_requests])?;
         rest.is_empty().then_some(Self {
             record_in,
             record_out,
@@ -400,6 +449,13 @@ impl<'m> Areas<'m> {
             kept_updates,
             hosted_groups,
             hosted_keys,
+            approved,
+            next_owner_key_proof,
+            next_owner_key,
+            owner_closure,
+            draft,
+            owner_scratch,
+            copy_updates,
             issued_certificate,
             signed_certificate,
             hosted_marks,
@@ -473,6 +529,30 @@ impl<'m> Areas<'m> {
         self.kept_updates.zeroize();
         self.hosted_groups.zeroize();
         self.erase_hosted();
+        self.erase_management();
+        self.approved.zeroize();
+    }
+
+    /// Erases what the group owner does on this device, but for what was approved, whose record may be lent
+    /// from its area.
+    fn erase_management(&mut self) {
+        self.next_owner_key_proof.zeroize();
+        self.next_owner_key.zeroize();
+        self.owner_closure.zeroize();
+        self.draft.zeroize();
+        self.owner_scratch.zeroize();
+        self.copy_updates.zeroize();
+    }
+
+    /// Erases what a group member holds of its group state, in both generations.
+    fn erase_member(&mut self) {
+        self.group_state.zeroize();
+        self.own_line.zeroize();
+        self.host_line.zeroize();
+        self.erase_next_generation();
+        self.certificate_number.zeroize();
+        self.certificate.zeroize();
+        self.next_certificate.zeroize();
     }
 
     /// Erases what a host holds of the group state it hosts.
@@ -530,6 +610,8 @@ impl<'m> Areas<'m> {
             }
             RecordKind::OwnerKeyUpdate | RecordKind::OldestKeptEpoch if self.kept_updates.is_empty() => &mut [],
             RecordKind::HostedGroup if self.hosted_groups.is_empty() => &mut [],
+            RecordKind::NextOwnerKeyProof if self.next_owner_key_proof.is_empty() => &mut [],
+            RecordKind::ApprovedChange => self.approved,
             _ => self.record_in,
         }
     }
@@ -548,6 +630,7 @@ impl<'m> Areas<'m> {
             (RecordKind::HostLine, true) => &mut *self.next_host_line,
             (RecordKind::CertificateNumber, false) => &mut *self.certificate_number,
             (RecordKind::GroupClosure, false) => &mut *self.group_closure,
+            (RecordKind::NextOwnerKeyProof, false) => &mut *self.next_owner_key_proof,
             _ => return None,
         };
         area.get_mut(..length)?.copy_from_slice(self.record_in.get(..length)?);
@@ -568,12 +651,25 @@ struct GroupRecordLengths {
     group_closure: Option<usize>,
     full_group_state: Option<usize>,
     issued_certificate: Option<usize>,
+    next_owner_key_proof: Option<usize>,
+    approved_change: Option<usize>,
     next_group_state: Option<usize>,
     next_own_line: Option<usize>,
     next_host_line: Option<usize>,
 }
 
 impl GroupRecordLengths {
+    /// Whether there is a record of a group member.
+    const fn has_member_records(&self) -> bool {
+        self.group_state.is_some()
+            || self.own_line.is_some()
+            || self.host_line.is_some()
+            || self.next_group_state.is_some()
+            || self.next_own_line.is_some()
+            || self.next_host_line.is_some()
+            || self.certificate_number.is_some()
+    }
+
     /// The length held for `kind` given back under `index`, if it is a record of the group that
     /// may have that index.
     const fn of(&mut self, kind: RecordKind, index: u32) -> Option<&mut Option<usize>> {
@@ -589,6 +685,8 @@ impl GroupRecordLengths {
             (RecordKind::GroupClosure, ONLY_INDEX) => Some(&mut self.group_closure),
             (RecordKind::FullGroupState, ONLY_INDEX) => Some(&mut self.full_group_state),
             (RecordKind::GroupStateCertificate, ONLY_INDEX) => Some(&mut self.issued_certificate),
+            (RecordKind::NextOwnerKeyProof, ONLY_INDEX) => Some(&mut self.next_owner_key_proof),
+            (RecordKind::ApprovedChange, ONLY_INDEX) => Some(&mut self.approved_change),
             _ => None,
         }
     }
@@ -760,6 +858,8 @@ pub struct Core<'m> {
     kept: kept::KeptEpochs,
     /// Where a core that was the host stands, and which records of a host it still has.
     former_host: former_host::FormerHost,
+    /// What the group owner does on this device (see [`manage`]).
+    management: manage::Management,
     /// The record index under which the records of the group state held and its lines are
     /// written; the next generation goes under the other one (see [`group`]).
     held_index: u32,
@@ -868,6 +968,7 @@ impl<'m> Core<'m> {
             group_records: GroupRecordLengths::default(),
             kept: kept::KeptEpochs::default(),
             former_host: former_host::FormerHost::default(),
+            management: manage::Management::default(),
             held_index: ONLY_INDEX,
             group_taken: TakenGroup::NotYet,
             group: None,
@@ -1219,6 +1320,7 @@ impl<'m> Core<'m> {
         }
         let area: &[u8] = match kind {
             RecordKind::FullGroupState => self.areas.full_group_state,
+            RecordKind::ApprovedChange => self.areas.approved,
             RecordKind::GroupStateCertificate => self.areas.issued_certificate,
             _ => self.areas.record_in,
         };
@@ -1271,6 +1373,7 @@ impl<'m> Core<'m> {
             | RecordKind::OwnLine
             | RecordKind::HostLine
             | RecordKind::CertificateNumber
+            | RecordKind::NextOwnerKeyProof
             | RecordKind::GroupClosure => {
                 // Read alone now; checked with the others when the first session starts.
                 let config = &self.config;
@@ -1280,6 +1383,7 @@ impl<'m> Core<'m> {
                     RecordKind::OwnLine => group::decode_own_line(bytes, config).map(|_| ()),
                     RecordKind::HostLine => group::decode_host_line(bytes, config).map(|_| ()),
                     RecordKind::GroupClosure => ending::decode_group_closure(bytes, config).map(|_| ()),
+                    RecordKind::NextOwnerKeyProof => approved::decode_next_owner_key_proof(bytes, config).map(|_| ()),
                     _ => group::decode_certificate_number(bytes, config).map(|_| ()),
                 };
                 read.map_err(|refusal| record_failure(refusal, here!()))?;
@@ -1290,13 +1394,13 @@ impl<'m> Core<'m> {
                 *held = Some(length);
                 Ok(())
             }
-            RecordKind::FullGroupState | RecordKind::GroupStateCertificate => {
+            RecordKind::FullGroupState | RecordKind::GroupStateCertificate | RecordKind::ApprovedChange => {
                 // Read alone now, in the area where the host keeps it; checked with the others when
                 // the first session starts.
-                let read = if kind == RecordKind::FullGroupState {
-                    host::decode_full_group_state(bytes, &self.config).map(|_| ())
-                } else {
-                    host::decode_issued_certificate(bytes, &self.config).map(|_| ())
+                let read = match kind {
+                    RecordKind::FullGroupState => host::decode_full_group_state(bytes, &self.config).map(|_| ()),
+                    RecordKind::ApprovedChange => approved::decode_approved_change(bytes, &self.config).map(|_| ()),
+                    _ => host::decode_issued_certificate(bytes, &self.config).map(|_| ()),
                 };
                 if let Err(refusal) = read {
                     self.areas.loading_area(kind, index).zeroize();
@@ -1317,13 +1421,18 @@ impl<'m> Core<'m> {
     /// (`api.md` 5.2; format 6.1, 6.2, 6.7). A set that is refused makes the core unusable, as a
     /// refused record does.
     fn take_group_records(&mut self, key: DeviceKey) -> Result<Option<HeldGroup>, Failure> {
-        let taken = self.take_group_set(key).and_then(|taken| {
+        let taken = self.take_owner_records(key).and_then(|without_state| {
+            if without_state {
+                return Ok(None);
+            }
+            let taken = self.take_group_set(key)?;
             self.check_closure_record()?;
-            if let Some(held) = &taken {
-                self.take_kept_epochs(held)?;
+            if let Some(held) = taken {
+                self.take_kept_epochs(held.suite, held.epoch, Some(held.state_epoch))?;
                 if self.former_host.deletes() {
                     self.kept.drop_before(u32::from(held.epoch));
                 }
+                self.take_given_management(held)?;
             }
             Ok(taken)
         });
@@ -1335,6 +1444,7 @@ impl<'m> Core<'m> {
             self.group_records = GroupRecordLengths::default();
             self.kept = kept::KeptEpochs::default();
             self.hosted = None;
+            self.management = manage::Management::default();
         }
         taken
     }
@@ -1349,7 +1459,7 @@ impl<'m> Core<'m> {
         let generation = self.choose_generation();
         if let Some(number) = self.shown_group_state {
             self.shown_record = bootstrap_shown::ShownRecord::Held;
-            if generation.is_none() && self.group_records.full_group_state.is_none() {
+            if generation.is_none() && (self.group_records.group.is_none() || !self.hosts_epoch_given()?) {
                 return self.take_shown_set(key, number);
             }
         }
@@ -1708,6 +1818,14 @@ impl<'m> Core<'m> {
             self.stop(StopReason::Removed)?;
             return Err(Failure::new(Status::Stopped, SECTION_REMOVAL, here!()));
         }
+        // A host without a group state has no session: it sends nothing (format 11.6).
+        self.take_records_without_state()?;
+        if matches!(self.phase, Phase::Stopped(_)) {
+            return Err(Failure::new(Status::Stopped, SECTION_START, here!()));
+        }
+        if self.management.without_state.is_some() {
+            return Err(Failure::new(Status::WrongState, SECTION_START, here!()));
+        }
         // The records are all given back before the first session (`api.md` 3.1).
         let group = match (self.phase, self.group_taken) {
             (Phase::Loading, TakenGroup::Taken(taken)) => taken,
@@ -1802,6 +1920,7 @@ impl<'m> Core<'m> {
     /// key, the boot count and the evidence about the own key stay to be written.
     fn drop_pending(&mut self) {
         self.pending_state = None;
+        self.drop_management();
         self.drop_ending();
         self.drop_next_group();
         self.abandon_long_message();
@@ -1828,7 +1947,17 @@ impl<'m> Core<'m> {
     /// `CPB_STATUS_WRONG_STATE` after [`Self::wipe`]; `CPB_STATUS_INTERNAL` if a record cannot be
     /// written, a defect.
     pub fn poll_store(&mut self) -> Result<Option<StorePart<'_>>, Status> {
-        let result = self.next_store_part();
+        let result = self
+            .check_not_wiped()
+            // Such a host may have a change to go on with; records may still be given back to any other.
+            .and_then(|()| if self.is_given_without_state() { self.take_records_without_state() } else { Ok(()) })
+            .map(|()| {
+                if !matches!(self.phase, Phase::Stopped(_)) {
+                    let advanced = self.advance_management();
+                    self.log_failed_advance(advanced);
+                }
+            })
+            .and_then(|()| self.next_store_part());
         match self.finish(result)? {
             None => Ok(None),
             Some((slot, start, end)) => {
@@ -1836,60 +1965,18 @@ impl<'m> Core<'m> {
                 let length = self.store.lending().map_or(end, |lending| lending.length);
                 // The record of copied key evidence is lent from its place.
                 let part = match content {
-                    StoreContent::CopiedEvidence { slot } => self.evidence_record(slot),
-                    _ => Some(&*self.areas.record_out),
+                    StoreContent::CopiedEvidence { slot } => {
+                        self.evidence_record(slot).and_then(|area| area.get(start..end))
+                    }
+                    // What was approved is lent from its area, and a group copy is put together part by part.
+                    StoreContent::Managed(record) if record.is_in_approved() => self.areas.approved.get(start..end),
+                    StoreContent::Managed(ManagedRecord::GroupCopy) => {
+                        end.checked_sub(start).and_then(|length| self.areas.record_out.get(..length))
+                    }
+                    _ => self.areas.record_out.get(start..end),
                 };
-                let part = part.and_then(|area| area.get(start..end)).ok_or(Status::Internal)?;
-                let (record_kind, record_version, secret) = match content {
-                    StoreContent::DeviceKey => (
-                        RecordKind::DeviceKey,
-                        records::DEVICE_KEY_FORM,
-                        self.device_key.is_some_and(|key| records::device_key_is_secret(key.location)),
-                    ),
-                    StoreContent::BootCountAndSeed { .. } => {
-                        (RecordKind::BootCountAndSeed, records::BOOT_COUNT_AND_SEED_FORM, true)
-                    }
-                    StoreContent::Group | StoreContent::NextGroup => {
-                        (RecordKind::Group, records::current_form(RecordKind::Group).ok_or(Status::Internal)?, false)
-                    }
-                    StoreContent::CertificateNumber => {
-                        (RecordKind::CertificateNumber, group::CERTIFICATE_NUMBER_FORM, false)
-                    }
-                    StoreContent::IssuedCertificate { .. } | StoreContent::DeleteIssuedCertificate => {
-                        (RecordKind::GroupStateCertificate, host::ISSUED_CERTIFICATE_FORM, false)
-                    }
-                    StoreContent::Ending(ending) => {
-                        let kind = ending.record_kind();
-                        (kind, records::current_form(kind).ok_or(Status::Internal)?, false)
-                    }
-                    StoreContent::CopiedEvidence { .. } | StoreContent::DeleteCopiedEvidence { .. } => {
-                        (RecordKind::CopiedKeyEvidence, copied::EVIDENCE_FORM, false)
-                    }
-                    StoreContent::CopiedReference { .. } => {
-                        (RecordKind::CopiedKeyReference, copied::REFERENCE_FORM, false)
-                    }
-                    StoreContent::Generation { kind, .. } => {
-                        (kind, records::current_form(kind).ok_or(Status::Internal)?, false)
-                    }
-                    StoreContent::DeleteKeptUpdate { .. } => {
-                        (RecordKind::OwnerKeyUpdate, kept::OWNER_KEY_UPDATE_FORM, false)
-                    }
-                    StoreContent::DeleteFullGroupState => {
-                        (RecordKind::FullGroupState, host::FULL_GROUP_STATE_FORM, false)
-                    }
-                    StoreContent::AdmissionRequest { .. } | StoreContent::DeleteAdmissionRequest { .. } => {
-                        (RecordKind::AdmissionRequest, bootstrap_requests::ADMISSION_REQUEST_FORM, false)
-                    }
-                    StoreContent::ShownGroupState { .. } | StoreContent::DeleteShownGroupState => {
-                        (RecordKind::ShownGroupState, records::SHOWN_GROUP_STATE_FORM, false)
-                    }
-                    StoreContent::OldestKeptEpoch { .. } | StoreContent::DeleteOldestKeptEpoch => {
-                        (RecordKind::OldestKeptEpoch, kept::OLDEST_KEPT_EPOCH_FORM, false)
-                    }
-                    StoreContent::HostedGroup { .. } | StoreContent::DeleteHostedGroup { .. } => {
-                        (RecordKind::HostedGroup, kept::HOSTED_GROUP_FORM, false)
-                    }
-                };
+                let part = part.ok_or(Status::Internal)?;
+                let (record_kind, record_version, secret) = self.record_form(content)?;
                 let record_index = match content {
                     StoreContent::Generation { .. } => self.next_index(),
                     StoreContent::CopiedEvidence { slot }
@@ -1902,6 +1989,7 @@ impl<'m> Core<'m> {
                     StoreContent::HostedGroup { epoch }
                     | StoreContent::DeleteKeptUpdate { epoch }
                     | StoreContent::DeleteHostedGroup { epoch } => u32::from(epoch),
+                    StoreContent::Managed(record) => record.index(),
                     _ => ONLY_INDEX,
                 };
                 let operation = match content {
@@ -1913,6 +2001,7 @@ impl<'m> Core<'m> {
                     | StoreContent::DeleteFullGroupState
                     | StoreContent::DeleteAdmissionRequest { .. }
                     | StoreContent::DeleteShownGroupState => StoreOperation::Delete,
+                    StoreContent::Managed(record) if record.deletes() => StoreOperation::Delete,
                     _ => StoreOperation::Write,
                 };
                 let record_length = u64::try_from(length).map_err(|_| Status::Internal)?;
@@ -1931,6 +2020,58 @@ impl<'m> Core<'m> {
         }
     }
 
+    /// The kind and the version of the record of `content`, and whether it holds a secret.
+    fn record_form(&self, content: StoreContent) -> Result<(RecordKind, u16, bool), Status> {
+        Ok(match content {
+            StoreContent::DeviceKey => (
+                RecordKind::DeviceKey,
+                records::DEVICE_KEY_FORM,
+                self.device_key.is_some_and(|key| records::device_key_is_secret(key.location)),
+            ),
+            StoreContent::BootCountAndSeed { .. } => {
+                (RecordKind::BootCountAndSeed, records::BOOT_COUNT_AND_SEED_FORM, true)
+            }
+            StoreContent::Group | StoreContent::NextGroup => {
+                (RecordKind::Group, records::current_form(RecordKind::Group).ok_or(Status::Internal)?, false)
+            }
+            StoreContent::CertificateNumber => (RecordKind::CertificateNumber, group::CERTIFICATE_NUMBER_FORM, false),
+            StoreContent::IssuedCertificate { .. } | StoreContent::DeleteIssuedCertificate => {
+                (RecordKind::GroupStateCertificate, host::ISSUED_CERTIFICATE_FORM, false)
+            }
+            StoreContent::Ending(ending) => {
+                let kind = ending.record_kind();
+                (kind, records::current_form(kind).ok_or(Status::Internal)?, false)
+            }
+            StoreContent::CopiedEvidence { .. } | StoreContent::DeleteCopiedEvidence { .. } => {
+                (RecordKind::CopiedKeyEvidence, copied::EVIDENCE_FORM, false)
+            }
+            StoreContent::CopiedReference { .. } => (RecordKind::CopiedKeyReference, copied::REFERENCE_FORM, false),
+            StoreContent::Generation { kind, .. } => {
+                (kind, records::current_form(kind).ok_or(Status::Internal)?, false)
+            }
+            // The version of a group copy stands in its message.
+            StoreContent::Managed(ManagedRecord::GroupCopy) => (RecordKind::GroupCopy, 0, false),
+            StoreContent::Managed(record) => {
+                let kind = record.kind();
+                (kind, records::current_form(kind).ok_or(Status::Internal)?, false)
+            }
+            StoreContent::DeleteKeptUpdate { .. } => (RecordKind::OwnerKeyUpdate, kept::OWNER_KEY_UPDATE_FORM, false),
+            StoreContent::DeleteFullGroupState => (RecordKind::FullGroupState, host::FULL_GROUP_STATE_FORM, false),
+            StoreContent::AdmissionRequest { .. } | StoreContent::DeleteAdmissionRequest { .. } => {
+                (RecordKind::AdmissionRequest, bootstrap_requests::ADMISSION_REQUEST_FORM, false)
+            }
+            StoreContent::ShownGroupState { .. } | StoreContent::DeleteShownGroupState => {
+                (RecordKind::ShownGroupState, records::SHOWN_GROUP_STATE_FORM, false)
+            }
+            StoreContent::OldestKeptEpoch { .. } | StoreContent::DeleteOldestKeptEpoch => {
+                (RecordKind::OldestKeptEpoch, kept::OLDEST_KEPT_EPOCH_FORM, false)
+            }
+            StoreContent::HostedGroup { .. } | StoreContent::DeleteHostedGroup { .. } => {
+                (RecordKind::HostedGroup, kept::HOSTED_GROUP_FORM, false)
+            }
+        })
+    }
+
     /// Writes the next record into the area of records lent if none is being lent, and gives the
     /// slot and the bounds of its next part.
     fn next_store_part(&mut self) -> Result<Option<(usize, usize, usize)>, Failure> {
@@ -1946,9 +2087,19 @@ impl<'m> Core<'m> {
             self.store.begin(self.store_table, slot, length, content);
         }
         let lending = self.store.lending().ok_or_else(|| internal(here!()))?;
-        let most = usize::try_from(self.config.limits().max_message_part).map_err(|_| internal(here!()))?;
+        let mut most = usize::try_from(self.config.limits().max_message_part).map_err(|_| internal(here!()))?;
+        let copies = self
+            .store
+            .entry(self.store_table, lending.slot)
+            .is_some_and(|(_, content)| content == StoreContent::Managed(ManagedRecord::GroupCopy));
+        if copies {
+            most = most.min(self.areas.record_out.len());
+        }
         let end = lending.offset.saturating_add(most).min(lending.length);
         let start = lending.offset;
+        if copies {
+            self.write_copy_part(start, end)?;
+        }
         self.store.advance(self.store_table, end.saturating_sub(start));
         Ok(Some((lending.slot, start, end)))
     }
@@ -2012,10 +2163,10 @@ impl<'m> Core<'m> {
                 Ok((content, length))
             }
             StoreContent::CopiedEvidence { slot } => {
-                let length = self.evidence_record(slot).ok_or(Status::Internal)?.len();
-                Ok((content, length))
+                Ok((content, self.evidence_record(slot).ok_or(Status::Internal)?.len()))
             }
             StoreContent::CopiedReference { slot } => Ok((content, self.write_reference_record(slot)?)),
+            StoreContent::Managed(record) => Ok((content, self.write_managed_record(record)?)),
             // A deletion has no bytes.
             StoreContent::DeleteCopiedEvidence { .. }
             | StoreContent::DeleteOldestKeptEpoch
@@ -2100,7 +2251,12 @@ impl<'m> Core<'m> {
                 self.shown_record_stored(&content, written);
             }
             (StoreContent::Generation { .. } | StoreContent::NextGroup, written)
-                if self.shown_record_stored(&content, written) => {}
+                if self.shown_record_stored(&content, written) =>
+            {
+                if let StoreContent::Generation { kind, .. } = content {
+                    self.note_member_record(kind, self.next_index(), written);
+                }
+            }
             (StoreContent::AdmissionRequest { slot }, written) => self.request_record_stored(slot, written),
             (StoreContent::DeleteAdmissionRequest { slot }, written) => self.request_record_deleted(slot, written),
             (StoreContent::DeviceKey, true) => {
@@ -2130,10 +2286,14 @@ impl<'m> Core<'m> {
             (StoreContent::IssuedCertificate { host_number }, written) => {
                 self.issued_record_stored(host_number, written);
             }
-            (StoreContent::Generation { generation, .. }, written) => {
+            (StoreContent::Generation { kind, generation }, written) => {
+                if written {
+                    self.note_member_record(kind, self.next_index(), true);
+                }
                 self.generation_record_stored(generation, written);
             }
             (StoreContent::NextGroup, written) => self.next_group_stored(written),
+            (StoreContent::Managed(record), written) => self.managed_record_stored(record, written),
             (
                 StoreContent::OldestKeptEpoch { .. }
                 | StoreContent::HostedGroup { .. }
@@ -2148,6 +2308,9 @@ impl<'m> Core<'m> {
             // it take, after a restart, only the certificate stored before or a later one. The record of
             // the group state held carries its Group too: one not stored changes nothing.
             (StoreContent::DeleteShownGroupState, written) => self.shown_record_deleted(written),
+            (StoreContent::CertificateNumber, true) => {
+                self.note_member_record(RecordKind::CertificateNumber, ONLY_INDEX, true);
+            }
             (StoreContent::CertificateNumber | StoreContent::Group, _) => {}
             (StoreContent::Ending(ending), written) => self.ending_record_stored(ending, written),
             (
@@ -2232,7 +2395,10 @@ impl<'m> Core<'m> {
             _ => StopReason::None,
         };
         let group = self.group.filter(|_| self.phase != Phase::Wiped);
+        let without_state = self.management.without_state.filter(|_| self.phase != Phase::Wiped);
+        let given_without_state = self.is_given_without_state();
         let role = match (stop_reason, group) {
+            (StopReason::None, None) if without_state.is_some() || given_without_state => Role::HostWithoutGroupState,
             (StopReason::None, None) => Role::Outside,
             (StopReason::None, Some(_)) if self.is_bootstrapped() => Role::NewDevice,
             (StopReason::None, Some(_)) if self.is_closed() => Role::HostAfterClosure,
@@ -2243,8 +2409,8 @@ impl<'m> Core<'m> {
         CoreState {
             role,
             stop_reason,
-            cipher_suite: group.map(|group| group.suite),
-            epoch: group.map_or(0, |group| group.epoch),
+            cipher_suite: group.map(|group| group.suite).or(without_state.map(|without| without.suite)),
+            epoch: group.map(|group| group.epoch).or(without_state.map(|without| without.epoch)).unwrap_or(0),
             group_state_number: group.map_or(0, |group| group.group_state_number),
             host_number: match self.hosted.and_then(|hosted| hosted.issued) {
                 Some(issued) => issued.host_number,
@@ -2320,6 +2486,7 @@ impl<'m> Core<'m> {
         self.group_records = GroupRecordLengths::default();
         self.kept = kept::KeptEpochs::default();
         self.former_host = former_host::FormerHost::default();
+        self.management = manage::Management::default();
         self.held_index = ONLY_INDEX;
         self.group = None;
         self.hosted = None;

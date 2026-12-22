@@ -313,7 +313,10 @@ impl Core<'_> {
                 // Neither goes to a device the group state does not name yet, nor from it (format 9.4).
                 let named = !peer.is_bootstrapped() && !own_unnamed;
                 peer.lines_owed = u8::from(named);
-                peer.certificate_owed = host && named;
+                peer.certificate_owed = false;
+                if host && named {
+                    peer.owe_certificate();
+                }
                 // The names a `HostLine` did not carry are asked of the host in the session the two
                 // now exchange packets in (format 9.11).
                 if named && peer.link.is_host && self.group.is_some_and(|group| !group.names) {

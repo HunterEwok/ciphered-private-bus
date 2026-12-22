@@ -19,6 +19,7 @@ use super::bootstrap_exchange::internal;
 use super::failure::{Failure, here};
 use super::group::{self, HeldGroup, refused_set};
 use super::log::MAX_HASH_LENGTH;
+use super::manage_records::Leftover;
 use super::names::Rule;
 use super::session::held_group;
 use super::store::StoreContent;
@@ -63,6 +64,10 @@ impl Core<'_> {
         self.group_records.next_own_line = None;
         self.group_records.next_host_line = None;
         if !self.shown_set_is_whole(number)? {
+            // It may have been given a group copy since, which it did not take whole either.
+            let approved = self.group_records.approved_change.is_some();
+            self.drop_given_copy();
+            self.management.leftovers.add(Leftover::Approved, approved);
             self.areas.erase_group();
             self.group_records = GroupRecordLengths::default();
             self.held_index = ONLY_INDEX;
@@ -158,10 +163,10 @@ impl Core<'_> {
         })
     }
 
-    /// Deletes `CPB_RECORD_SHOWN_GROUP_STATE` once a group state names the device: its records are
-    /// written then, and tell by themselves what it is.
+    /// Deletes `CPB_RECORD_SHOWN_GROUP_STATE` once a group state names the device, or once it is a host
+    /// without a group state: its records are written then, and tell by themselves what it is.
     pub(super) fn advance_shown_record(&mut self) -> Result<(), Failure> {
-        let named = self.group.is_some() && !self.is_bootstrapped();
+        let named = self.group.is_some() && !self.is_bootstrapped() || self.management.without_state.is_some();
         if named && self.shown_record == ShownRecord::Held && self.store.has_room(self.store_table, 1) {
             self.queue_record(StoreContent::DeleteShownGroupState)?;
             self.shown_record = ShownRecord::Deleting;

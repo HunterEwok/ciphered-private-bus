@@ -14,14 +14,15 @@
     feature = "suite-0x0006"
 ))]
 
+use super::approved::{encode_next_owner_key_proof, proof_place};
 use super::ending::GROUP_CLOSURE_FORM;
 use super::group::{self, CertificateNumber};
 use super::kept::HOSTED_GROUP_FORM;
 use super::names::RecordKind;
 use crate::codec::{
     CipherSuite, DisplayNames, EncodeError, FullGroupState, Group, GroupClosure, GroupState, List,
-    MAX_MEMBER_LIST_ELEMENTS, NextOwnerKey, OWN_MINOR_VERSION, OwnerKeyUpdate, Place, Reader, RefHashInput,
-    RefHashValue, SALT_LENGTH, SaltedName, Sink, encode_line_set, label,
+    MAX_MEMBER_LIST_ELEMENTS, NextOwnerKey, NextOwnerKeyProof, OWN_MINOR_VERSION, OwnerKeyUpdate, Place, Reader,
+    RefHashInput, RefHashValue, SALT_LENGTH, SaltedName, Sink, encode_line_set, label, split_signature,
 };
 use crate::crypto::schedule::ref_hash;
 use crate::crypto::{Signer, SuiteCrypto, suite_crypto};
@@ -303,6 +304,43 @@ impl TestGroup {
         let mut whole = Bytes::default();
         crate::codec::Element::write(&closure, self.suite, &mut whole).unwrap();
         whole.0
+    }
+
+    /// The next owner key proof of the Group of this epoch, signed with the owner key the tests use in the
+    /// next one, which the Group names ([`Self::naming_next_owner`]).
+    pub(super) fn next_owner_key_proof(&self) -> Vec<u8> {
+        let next = self.epoch.checked_add(EPOCH_STEP).unwrap();
+        self.next_owner_key_proof_signed(&owner_key_pair(self.crypto(), next).0)
+    }
+
+    /// The next owner key proof of the Group of this epoch, signed with `owner_private`.
+    pub(super) fn next_owner_key_proof_signed(&self, owner_private: &[u8]) -> Vec<u8> {
+        let placeholder = vec![0; self.suite.lengths().owner_signature];
+        let mut proof = NextOwnerKeyProof {
+            minor_version: OWN_MINOR_VERSION,
+            cipher_suite: self.suite,
+            group: self.group(),
+            tail: &[],
+            owner_signature: &placeholder,
+        };
+        let mut unsigned = Bytes::default();
+        crate::codec::Element::write(&proof, self.suite, &mut unsigned).unwrap();
+        let (to_be_signed, _) = split_signature(&unsigned.0, placeholder.len()).unwrap();
+        let signature = self.owner_signature(owner_private, to_be_signed);
+        proof.owner_signature = &signature;
+        let mut whole = Bytes::default();
+        crate::codec::Element::write(&proof, self.suite, &mut whole).unwrap();
+        whole.0
+    }
+
+    /// `CPB_RECORD_NEXT_OWNER_KEY_PROOF` of the Group of this epoch, asked for on the device.
+    pub(super) fn next_owner_key_proof_record(&self) -> Vec<u8> {
+        let message = self.next_owner_key_proof();
+        let mut out = vec![0; RECORD_BUFFER];
+        let write = |sink: &mut dyn Sink| sink.put(&message, proof_place());
+        let length = encode_next_owner_key_proof(self.suite, true, &write, &mut out).unwrap();
+        out.truncate(length);
+        out
     }
 
     /// The record of the group closure `message`.

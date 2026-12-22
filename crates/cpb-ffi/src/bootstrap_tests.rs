@@ -16,11 +16,11 @@ use core::ptr::{null, null_mut};
 use cpb::status::Status;
 
 use crate::bootstrap_api::{
-    cpb_core_accept_bootstrapping_code, cpb_core_drop_admission_request, cpb_core_get_admission_request,
-    cpb_core_issue_bootstrapping_code, cpb_core_issue_device_bootstrapping_code, cpb_core_revoke_bootstrapping_code,
-    cpb_core_start_bootstrapping,
+    cpb_core_accept_bootstrapping_code, cpb_core_issue_bootstrapping_code, cpb_core_issue_device_bootstrapping_code,
+    cpb_core_revoke_bootstrapping_code, cpb_core_start_bootstrapping,
 };
 use crate::core_api::CoreHandle;
+use crate::manage_api::{cpb_core_drop_admission_request, cpb_core_get_admission_request};
 
 /// The time of the calls.
 const TIME: u64 = 1_000;

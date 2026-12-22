@@ -252,7 +252,7 @@ run_one_check() {
   elif grep -q "^RESULT .* is true" "$work_dir/$check_id.out"; then
     answer="true"
   else
-    answer="no answer"
+    answer="no answer$(grep -m 1 '^Error: ' "$work_dir/$check_id.out" | sed 's/^/, /')" || true
   fi
   if [ "$answer" = "$expected" ]; then verdict="PASS"; else verdict="FAIL"; fi
   printf '%s\t%s\n' "$check_id" "$seconds" >> "$work_dir/times.tsv"

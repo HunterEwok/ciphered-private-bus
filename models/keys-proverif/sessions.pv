@@ -48,6 +48,10 @@ fun device_decapsulation_key(signing_key): decapsulation_key.
 fun packet_header(key_pointer, sequence_number): bitstring [data].
 fun transfer_packet_content(bitstring, bitstring): bitstring [data].
 
+(* The payload of a packet between the two devices of an honest pair: a private function, so the
+   attacker knows it only if it learns it. *)
+fun honest_pair_payload(bitstring): bitstring [private].
+
 (* ---------------------------------------------------------------------------------------------- *)
 (* Events. *)
 
@@ -124,27 +128,31 @@ query receiver: verification_key, receiver_index: line_index, receiver_session: 
    key may be. *)
 (* property payload_is_read_only_by_sender_and_receiver
    goal 7: "Only the sender and receiver of a packet can read its payload" *)
-query attacker(new secret_payload) phase 0.
+query fresh_payload: bitstring; attacker(honest_pair_payload(fresh_payload)) phase 0.
 
 (* property one_compromised_member_exposes_only_its_links
    goal 8: "Compromising one group member exposes only its own links" *)
-query attacker(new secret_payload) phase 0.
+query fresh_payload: bitstring; attacker(honest_pair_payload(fresh_payload)) phase 0.
 
 (* In phase 1 every session of phase 0 has ended and the attacker obtains the device keys of the
    honest pair. *)
 (* property ended_session_payload_stays_secret
    goal 8: "Compromising a device does not expose sessions it ended before the compromise" *)
-query attacker(new secret_payload) phase 1.
+query fresh_payload: bitstring; attacker(honest_pair_payload(fresh_payload)) phase 1.
 
 (* In phase 1 the sender's session has ended and its device key is the attacker's; the receiver
-   still holds the keys of the pipe. *)
+   still holds the keys of the pipe. The events of a capture are those of phase 0, before the
+   session ended. *)
 (* property no_packet_made_for_an_ended_session
    goal 8: "and the attacker cannot create or read packets for those sessions" *)
 query receiver: verification_key, receiver_session: bitstring, sender: verification_key,
     sender_session: bitstring, payload: bitstring;
   event(TransferPacketAcceptedAfterSenderEnded(receiver, receiver_session, sender, sender_session,
       payload)) ==>
-    event(TransferPacketSent(sender, sender_session, receiver, receiver_session, payload)).
+    event(TransferPacketSent(sender, sender_session, receiver, receiver_session, payload))
+    || event(DeviceCaptured(sender))
+    || event(SessionStateCaptured(sender, sender_session))
+    || event(SessionStateCaptured(receiver, receiver_session)).
 
 (* Runs: each of these events happens in some trace. *)
 
@@ -217,7 +225,8 @@ let SendTransferPackets(number: bitstring, device_key: verification_key, own_ses
   ! new sequence: sequence_number;
     if peer_key = partner then
     (
-      new secret_payload: bitstring;
+      new fresh_payload: bitstring;
+      let secret_payload = honest_pair_payload(fresh_payload) in
       event TransferPacketSent(device_key, own_session, peer_key, peer_session, secret_payload);
       out(network, (sending_pointer, sequence, aead_seal(sending_key,
         packet_nonce(sending_iv, sequence), packet_header(sending_pointer, sequence),
@@ -263,6 +272,12 @@ let Pipe(held_group: group, state: bitstring, number: bitstring, host: line_inde
   let own_session = session_reference(own_session_key) in
   let peer_session = session_reference(peer_session_key) in
   (* Addressed session announcement to the peer's session (format, Section 7.2). *)
+  (* breakage of payload_is_read_only_by_sender_and_receiver: the randomness of each encapsulation
+     is sent in the clear
+     breakage code: new randomness: encapsulation_randomness; out(network, randomness); *)
+  (* breakage of one_compromised_member_exposes_only_its_links: the randomness of each
+     encapsulation is sent in the clear
+     breakage code: new randomness: encapsulation_randomness; out(network, randomness); *)
   new randomness: encapsulation_randomness;
   let own_encapsulation = encapsulation(peer_session_key, randomness) in
   let own_secret = encapsulated_secret(peer_session_key, randomness) in
@@ -404,10 +419,7 @@ let Device(seed: group_seed, device_signing_key: signing_key, partner: verificat
           if lines_root(peer_lines) = root && line_in_list(peer_line, peer_lines) then
           let group_state_line(peer_index, peer_key, peer_permissions, peer_name_hash) =
             peer_line in
-          (* breakage of payload_is_read_only_by_sender_and_receiver: the peer's session
-             announcement is not checked with the key of its line *)
-          (* breakage of one_compromised_member_exposes_only_its_links: the peer's session
-             announcement is not checked with the key of its line *)
+          (* format, Section 7.5 *)
           if verify(peer_key, signature_content(group_cipher_suite, held_group,
             kind_session_announcement, peer_announcement), peer_signature) then
           let session_announcement_content(=key_reference(peer_key), peer_session_key,

@@ -86,7 +86,7 @@ pub enum StoreContent {
     DeleteOldestKeptEpoch,
     /// The deletion of `CPB_RECORD_GROUP_STATE_CERTIFICATE` of a former host.
     DeleteIssuedCertificate,
-    /// The deletion of `CPB_RECORD_FULL_GROUP_STATE` of a former host, the last of its records.
+    /// The deletion of `CPB_RECORD_FULL_GROUP_STATE` of a former host.
     DeleteFullGroupState,
     /// `CPB_RECORD_REMOVED`, `CPB_RECORD_UPDATE_UNAVAILABLE` or `CPB_RECORD_GROUP_CLOSURE`: what ended
     /// the part of the device in the group (format 6.6, 7.6, 9.8).

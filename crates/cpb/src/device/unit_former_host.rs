@@ -624,13 +624,22 @@ fn a_host_told_that_its_key_is_not_in_the_group_shows_its_group_state_and_learns
 #[test]
 fn a_host_with_no_room_for_the_event_of_the_loss_stays_the_host_and_then_is_none_before_it_goes_on() {
     let mut memories = memories(&former_config(), DEVICES);
-    let (mut nodes, group, _) = settled(&mut memories, former_config());
+    let (mut nodes, group, first_round) = settled(&mut memories, former_config());
     settle(&mut nodes);
     let later = later_group(&nodes);
+    let of_first = from_node(&first_round, FIRST);
     let host = &mut nodes[HOST];
-    // It owes both group members a certificate over their pipes.
+    // It owes both group members a certificate over their pipes; one answer is lent in part, and
+    // another waits.
     host.core.certify_group_state(MESSAGE_TIME).unwrap();
     assert_eq!(confirm_all(&mut host.core), [(RecordKind::GroupStateCertificate, ONLY_INDEX, false)]);
+    let address = TransportAddress::new(b"stranger").unwrap();
+    let reference_length = first_suite().lengths().hash;
+    let announced = |stranger: u8| alone_naming(&of_first, &vec![stranger; reference_length]);
+    give(&mut host.core, &address, &announced(ONE_STRANGER)).unwrap();
+    let part = host.core.poll_transmit().unwrap().unwrap();
+    assert!(part.message_length > u64::try_from(part.part.len()).unwrap());
+    give(&mut host.core, &address, &announced(OTHER_STRANGER)).unwrap();
     host.take_events();
     host_takes(host, &group, &later);
     fill_events(&mut host.core);
@@ -725,6 +734,35 @@ fn a_former_host_hands_the_evidence_it_kept_to_the_new_host_once_it_announces_it
 }
 
 #[test]
+fn evidence_a_former_host_takes_before_it_knows_the_new_host_waits_for_that_host() {
+    let mut memory = Memory::new(&former_config(), RANDOMNESS_BYTE);
+    let mut memories = memories(&former_config(), DEVICES);
+    let (mut nodes, group, _) = settled(&mut memories, former_config());
+    let later = later_group(&nodes);
+    for node in [HOST, FIRST] {
+        sent_by(&mut nodes[node]);
+        give(&mut nodes[node].core, &anyone(), &group.owner_key_update(&later)).unwrap();
+        confirm_all(&mut nodes[node].core);
+    }
+    // Both are in the new epoch and hold the group state of the epoch before.
+    let of_first = poll_message(&mut nodes[FIRST].core).unwrap().bytes;
+    give_to(&mut nodes, HOST, FIRST, &of_first).unwrap();
+    let second = second_session(&nodes[FIRST], &later, &of_first);
+    let evidence = evidence_of(&later, &nodes[FIRST].public, &of_first, &second);
+    give(&mut nodes[HOST].core, &anyone(), &evidence).unwrap();
+    confirm_all(&mut nodes[HOST].core);
+    let is_evidence = |sent: &Sent| sent.bytes == evidence;
+    assert!(!sent_by(&mut nodes[HOST]).iter().any(is_evidence), "the host it holds is itself");
+    give(&mut nodes[HOST].core, &anyone(), &host_line_message(&later, HOST_LINE)).unwrap();
+    confirm_all(&mut nodes[HOST].core);
+    assert!(!sent_by(&mut nodes[HOST]).iter().any(is_evidence), "it has no announcement of the new host yet");
+    nodes[SECOND] = new_host(&mut memory, &group, &later);
+    let announcement = poll_message(&mut nodes[SECOND].core).unwrap();
+    give_to(&mut nodes, HOST, SECOND, &announcement.bytes).unwrap();
+    assert!(sent_by(&mut nodes[HOST]).iter().any(is_evidence));
+}
+
+#[test]
 fn a_former_host_hands_no_evidence_to_itself_while_its_group_state_waits() {
     let mut memories = memories(&former_config(), DEVICES);
     let (mut nodes, group, first_round) = settled(&mut memories, former_config());
@@ -782,6 +820,45 @@ fn a_former_host_writes_its_group_state_after_the_records_of_a_member_it_still_h
     generation_written(&mut node.core, NEXT_INDEX);
     assert_eq!(node.core.group.unwrap().generation, STALE_GENERATION + 1);
     const { assert!(STALE_GENERATION > FIRST_GENERATION) };
+}
+
+#[test]
+fn a_former_host_that_took_the_update_alone_writes_each_generation_beside_the_one_before() {
+    let mut memories = memories(&former_config(), DEVICES);
+    let mut nodes = nodes_in(&mut memories, former_config());
+    let mut groups = epochs(&nodes, 1);
+    let hosted = groups.pop().unwrap();
+    let stale = groups.pop().unwrap();
+    let later = with_new_host(hosted.in_next_epoch(LATER));
+    let node = &mut nodes[HOST];
+    let mut records = hosted.host_records();
+    records.push((RecordKind::GroupState, stale.group_state_record_of(STALE_GENERATION, true)));
+    records.push((RecordKind::OwnLine, stale.own_line_record_of(HOST_LINE, STALE_GENERATION, true)));
+    records.push((RecordKind::HostLine, stale.host_line_record_of(HOST_LINE, STALE_GENERATION)));
+    load_all(&mut node.core, &records);
+    node.core.start_session(START).unwrap();
+    write_records(&mut node.core);
+    // The records it goes on from, twice, for the first time the Group after them is not written.
+    let mut generation = STALE_GENERATION;
+    for (index, status) in [(NEXT_INDEX, Status::StorageFailed), (ONLY_INDEX, Status::Ok)] {
+        give(&mut node.core, &anyone(), &hosted.owner_key_update(&later)).unwrap();
+        generation_written(&mut node.core, index);
+        generation += 1;
+        assert_eq!(node.core.group.unwrap().generation, generation);
+        assert_eq!(node.core.group_records.next_group_state, None);
+        assert!(node.core.areas.next_group_state.iter().all(|byte| *byte == 0));
+        let next_group = poll_record(&mut node.core).unwrap();
+        assert_eq!(next_group.kind, RecordKind::Group);
+        node.core.confirm_store(next_group.store_id, status.value(), 0).unwrap();
+        event_kinds(&mut node.core);
+    }
+    confirm_all(&mut node.core);
+    assert_eq!((node.core.state().role, node.core.state().epoch), (Role::Member, later.epoch));
+    give(&mut node.core, &anyone(), &host_line_message(&later, HOST_LINE)).unwrap();
+    generation_written(&mut node.core, NEXT_INDEX);
+    event_kinds(&mut node.core);
+    assert_eq!(node.core.group.unwrap().generation, generation + 1);
+    assert_eq!(node.core.state().group_state_number, LATER);
 }
 
 #[test]

@@ -583,12 +583,9 @@ impl Core<'_> {
         }
     }
 
-    /// The core took an announcement of `host`, the host of the group state it holds: the evidence it
-    /// has not sent to a host yet is sent to that one (format 7.3), unless its key is copied itself.
-    pub(super) fn owe_evidence_to_host(&mut self, host: KeyReference) {
-        if self.is_copied(host) {
-            return;
-        }
+    /// The core took an announcement of the host of the group state it holds: the evidence it has not
+    /// sent to a host yet is sent to that one (format 7.3).
+    pub(super) fn owe_evidence_to_host(&mut self) {
         for entry in self.copied_table.iter_mut() {
             if let CopiedState::ToHost { waits, .. } = &mut entry.state {
                 *waits = false;

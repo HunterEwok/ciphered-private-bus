@@ -462,7 +462,7 @@ impl Core<'_> {
             },
         };
         self.take_checked_announcement(from, announcement, MemberKey::HostLine, facts, device)?;
-        self.owe_evidence_to_host(device);
+        self.owe_evidence_to_host();
         Ok(())
     }
 

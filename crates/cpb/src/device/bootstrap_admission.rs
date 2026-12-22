@@ -179,19 +179,24 @@ impl Core<'_> {
     // ---------------------------------------------------------------------------------------
     // From the acknowledgement to the request (format 8.5, 9.9).
 
-    /// Takes the bootstrap acknowledgement that came in the exchange of slot `slot` with the display
-    /// name `name`: the first one makes the admission request and closes the code, and one more has a
-    /// record written again that could not be (format 9.9).
+    /// Whether the exchange of slot `slot` has its admission request already; a record of it that could
+    /// not be written is written again.
+    pub(super) fn retry_request_of_code(&mut self, slot: usize) -> bool {
+        let Some(request) = self.request_of_code(slot).and_then(|slot| self.held_request_mut(slot)) else {
+            return false;
+        };
+        if request.stage == RequestStage::WriteFailed {
+            request.stage = RequestStage::WriteOwed;
+        }
+        true
+    }
+
+    /// Takes the first bootstrap acknowledgement that came in the exchange of slot `slot`, with the display
+    /// name `name`: it makes the admission request and closes the code (format 9.9).
     pub(super) fn take_bootstrap_ack(&mut self, slot: usize, name: DisplayName<'_>) -> Result<(), Refusal> {
         let (suite, _) = self.group_crypto()?;
         let exchange = self.exchange(slot).ok_or_else(|| internal(here!()))?;
         let (device, code_number) = (exchange.device, exchange.code_number);
-        if let Some(request) = self.request_of_code(slot).and_then(|slot| self.held_request_mut(slot)) {
-            if request.stage == RequestStage::WriteFailed {
-                request.stage = RequestStage::WriteOwed;
-            }
-            return Ok(());
-        }
         let discard = Discard::new(Rule::Capacity, SECTION_REQUESTS, here!()).of(device);
         let free = self.request_table.iter().position(RequestSlot::is_free).ok_or(discard)?;
         let order = self.next_request_order().ok_or(discard)?;

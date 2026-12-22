@@ -139,12 +139,16 @@ fn a_message_that_comes_again_changes_nothing() {
             assert_eq!(pass(&mut nodes, &message), Ok(()));
             let counts = counts_of(&nodes[HOST]);
             // At once, before anything is sent or stored, and once the answer to it is on its way.
-            let _ = pass(&mut nodes, &message);
+            let again = pass(&mut nodes, &message);
+            assert!(again.is_err(), "{from} {kind:?}: {again:?}");
             for other in &after {
                 assert_eq!(pass(&mut nodes, other), Ok(()));
             }
             let answers = messages_now(&mut nodes, &mut disk);
-            let _ = pass(&mut nodes, &message);
+            // Nothing is taken from it: it is discarded, with the check in the log, also where the answer goes
+            // again. An announcement alone is answered once more (C.3, host, `short_code_announcement`).
+            let again = pass(&mut nodes, &message);
+            assert_eq!(again.is_ok(), kind == MessageKind::ShortCodeAnnouncement, "{from} {kind:?}: {again:?}");
             assert!(counts_of(&nodes[HOST]).len() <= counts.len());
             assert!(counts_of(&nodes[HOST]).iter().all(|now| counts.contains(now)), "{from} {kind:?}");
             for answer in &answers {

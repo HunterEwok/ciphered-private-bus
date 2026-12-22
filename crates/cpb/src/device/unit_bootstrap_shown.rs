@@ -91,9 +91,13 @@ fn a_bootstrap_packet_that_comes_again_is_acknowledged_again() {
         sent.into_iter().filter(|message| kind_of(&message.bytes) == MessageKind::Packet).collect::<Vec<_>>()
     };
     assert_eq!(of_new(&mut nodes).len(), 1);
-    assert_eq!(deliver(&mut nodes, NEW, HOST, &second.bytes), Ok(()));
+    // Nothing of it is taken, and the acknowledgement goes once more.
+    assert_eq!(deliver(&mut nodes, NEW, HOST, &second.bytes), Err(Rule::Once));
     let again = of_new(&mut nodes);
     assert_eq!(again.len(), 1);
+    // The same bytes bring no further one.
+    assert_eq!(deliver(&mut nodes, NEW, HOST, &second.bytes), Err(Rule::Once));
+    assert_eq!(of_new(&mut nodes).len(), 0);
     let host = nodes[HOST].device();
     let of_host = |entry: &&super::peers::PeerSlot| entry.peer.as_ref().is_some_and(|peer| peer.device == host);
     assert_eq!(nodes[NEW].core.peer_table.iter().filter(of_host).count(), 1);

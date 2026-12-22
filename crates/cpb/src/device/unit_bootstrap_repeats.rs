@@ -162,7 +162,7 @@ fn a_request_that_could_not_be_written_is_written_when_the_acknowledgement_comes
     assert!(sent(&mut nodes[..=HOST]).is_empty());
     assert_eq!(nodes[HOST].core.admission_request(0), Err(Status::Empty));
     let again = repeated(&mut nodes);
-    settle_all_after(&mut nodes, &again);
+    assert_eq!(settle_all_after(&mut nodes, &again), [(HOST, Rule::Once)]);
     assert!(nodes[HOST].core.admission_request(0).is_ok());
     assert!(nodes[HOST].events.iter().any(|event| matches!(event, Event::AdmissionRequestHeld { .. })));
 }

@@ -481,13 +481,6 @@ impl Core<'_> {
         let exchange = self.exchange(slot).ok_or_else(|| internal(here!()))?;
         let device = exchange.device;
         let discard = |rule, location| Refusal::Discard(Discard::new(rule, SECTION_PACKETS, location).of(device));
-        // The host sends it again when it did not hear the acknowledgement.
-        if self.group.is_some() {
-            if let Some(exchange) = self.exchange_mut(slot) {
-                exchange.packet = OwnPacket::Owed;
-            }
-            return Ok(());
-        }
         let bootstrapping = self.bootstrapping.ok_or_else(|| internal(here!()))?;
         if bootstrapping.shown.is_some() {
             return Err(discard(Rule::Once, here!()));

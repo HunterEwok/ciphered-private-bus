@@ -267,7 +267,7 @@ fn the_record_of_a_request_is_written_and_deleted_once() {
     exchange.unwrap().packet = OwnPacket::Owed;
     let again = collect(&mut nodes[..=NEW]).swap_remove(0);
     assert_eq!(kind_of(&again.bytes), MessageKind::Packet);
-    assert_eq!(deliver(&mut nodes, HOST, NEW, &again.bytes), Ok(()));
+    assert_eq!(deliver(&mut nodes, HOST, NEW, &again.bytes), Err(Rule::Once));
     nodes[HOST].core.confirm_store(polled.store_id, Status::Ok.value(), 0).unwrap();
     assert_eq!(requests_stored(&mut nodes[HOST]), 0);
     let number = nodes[HOST].core.admission_request(0).unwrap().code_number.to_vec();

@@ -15,7 +15,7 @@
 )]
 
 use cpb_conformance::group::{Group, group_with_members, hosted_group, settle_network, state_of, step_ok};
-use cpb_conformance::observe::{announced_session, suite_lengths};
+use cpb_conformance::observe::{announced_session, suite_lengths, supported_suites};
 use cpb_conformance::states::{message_kind, snapshot};
 use cpb_conformance::{Claim, Failure, Strength, check, life_cycle_suite};
 use cpb_simulator::device::{Call, StoreRequest};
@@ -380,6 +380,149 @@ fn a_refused_record_leaves_the_core_able_only_to_report_and_be_wiped() -> Result
             && state
             && logged.contains(&refusal)
             && wiped.is_ok();
+        check(&world, claim, &observed, held)?;
+    }
+    Ok(())
+}
+
+/// How the records an application gives back at a start disagree with what the core stored.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Disagreement {
+    /// A record is given a second time.
+    GivenTwice,
+    /// A record of which the core keeps one is given under another index.
+    AnotherIndex,
+    /// The group state is that of another group than the Group the device holds.
+    GroupStateOfAnotherGroup,
+    /// The device key is of a cipher suite the configuration leaves out.
+    SuiteLeftOut,
+}
+
+/// What the text says of the record that disagrees: the status, and the disagreement in words.
+const fn refusal_of(disagreement: Disagreement) -> (cpb_status, &'static str) {
+    match disagreement {
+        Disagreement::GivenTwice => (cpb_status::CPB_STATUS_INVALID_RECORD, "a record given a second time"),
+        Disagreement::AnotherIndex => {
+            (cpb_status::CPB_STATUS_INVALID_RECORD, "a record under an index the core did not store it by")
+        }
+        Disagreement::GroupStateOfAnotherGroup => (
+            cpb_status::CPB_STATUS_INVALID_RECORD,
+            "the group state of another group after the Group of the group member",
+        ),
+        Disagreement::SuiteLeftOut => (
+            cpb_status::CPB_STATUS_UNSUPPORTED_CIPHER_SUITE,
+            "the records of a device whose cipher suite its configuration no longer names",
+        ),
+    }
+}
+
+/// A record as the store holds it: its name and its bytes.
+type Kept = (RecordName, Vec<u8>);
+
+/// The record of `kind` the device keeps.
+fn kept(world: &World, device: usize, kind: cpb_record_kind) -> Result<Kept, Failure> {
+    let holder = world.devices.get(device).ok_or("no such device")?;
+    holder
+        .store
+        .records()
+        .find(|(name, _)| name.kind == kind.0)
+        .map(|(name, record)| (*name, record.bytes.clone()))
+        .ok_or_else(|| Failure::from(format!("the device keeps no record {kind:?}")))
+}
+
+/// A device without power and the records to give it back: the last one disagrees as `disagreement`
+/// says, those before it do not. None where the library supports one cipher suite only and the
+/// disagreement needs two.
+fn records_that_disagree(
+    world: &mut World,
+    test: &str,
+    disagreement: Disagreement,
+) -> Result<Option<(usize, Vec<Kept>)>, Failure> {
+    const ONE_MEMBER: usize = 1;
+    match disagreement {
+        Disagreement::GivenTwice | Disagreement::AnotherIndex => {
+            let device = started_then_off(world, test)?;
+            let key = kept(world, device, cpb_record_kind::CPB_RECORD_DEVICE_KEY)?;
+            let records = if disagreement == Disagreement::GivenTwice {
+                vec![key.clone(), key]
+            } else {
+                let (name, bytes) = key;
+                vec![(RecordName { index: name.index.saturating_add(1), ..name }, bytes)]
+            };
+            Ok(Some((device, records)))
+        }
+        Disagreement::GroupStateOfAnotherGroup => {
+            let group = group_with_members(world, test, life_cycle_suite(), ONE_MEMBER)?;
+            let other = group_with_members(world, test, life_cycle_suite(), ONE_MEMBER)?;
+            let device = group.members.first().ok_or("the group has no member")?.device;
+            let stranger = other.members.first().ok_or("the group has no member")?.device;
+            let records = vec![
+                kept(world, device, cpb_record_kind::CPB_RECORD_DEVICE_KEY)?,
+                kept(world, device, cpb_record_kind::CPB_RECORD_GROUP)?,
+                kept(world, stranger, cpb_record_kind::CPB_RECORD_GROUP_STATE)?,
+            ];
+            world.lose_power(device)?;
+            Ok(Some((device, records)))
+        }
+        Disagreement::SuiteLeftOut => {
+            let Some(other) = supported_suites().into_iter().find(|suite| *suite != life_cycle_suite()) else {
+                return Ok(None);
+            };
+            let device = started_then_off(world, test)?;
+            let records = vec![kept(world, device, cpb_record_kind::CPB_RECORD_DEVICE_KEY)?];
+            world.devices.get_mut(device).ok_or("no such device")?.config.cipher_suites = vec![other];
+            Ok(Some((device, records)))
+        }
+    }
+}
+
+/// A record that does not agree with the records given before it, or with what the core stored, is
+/// refused, and the core goes no further (api.md 5.2, A.5): a record given twice or under another
+/// index, and the group state of another group, give `CPB_STATUS_INVALID_RECORD`; a device key of a
+/// cipher suite the configuration does not name gives `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE`.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_record_that_disagrees_with_the_others_is_refused() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/records.rs::a_record_that_disagrees_with_the_others_is_refused";
+    for disagreement in [
+        Disagreement::GivenTwice,
+        Disagreement::AnotherIndex,
+        Disagreement::GroupStateOfAnotherGroup,
+        Disagreement::SuiteLeftOut,
+    ] {
+        let mut world = World::new(SEED);
+        let Some((device, records)) = records_that_disagree(&mut world, TEST, disagreement)? else {
+            continue;
+        };
+        let now = world.now;
+        let holder = world.devices.get_mut(device).ok_or("no such device")?;
+        let call = holder.power_on()?;
+        if !call.is_ok() {
+            return Err(Failure::from(format!("{TEST}: {} returned {:?}", call.function, call.status)));
+        }
+        let mut statuses = Vec::new();
+        for (name, bytes) in &records {
+            let length = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+            statuses.push(holder.load_record_part(*name, length, START_OF_RECORD, bytes)?.status);
+        }
+        let started = holder.start_session(now)?.status;
+        let last = statuses.pop();
+        let (refusal, what) = refusal_of(disagreement);
+        let expected = format!(
+            "{what}: cpb_core_load_record returns {refusal:?} for it and CPB_STATUS_OK for those before it; then \
+             cpb_core_start_session returns CPB_STATUS_WRONG_STATE"
+        );
+        let claim = Claim {
+            test: TEST,
+            requirements: &[],
+            section: "api.md 5.2, A.5",
+            expected: &expected,
+            strength: Strength::Required,
+        };
+        let observed = format!("records before it {statuses:?}; it {last:?}; start {started:?}");
+        let held = statuses.iter().all(|status| *status == cpb_status::CPB_STATUS_OK)
+            && last == Some(refusal)
+            && started == cpb_status::CPB_STATUS_WRONG_STATE;
         check(&world, claim, &observed, held)?;
     }
     Ok(())

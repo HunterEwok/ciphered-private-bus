@@ -86,8 +86,72 @@ enum RevokedWhen {
     MidBootstrapping,
 }
 
-/// The host revokes a bootstrapping code before any new device uses it, or while a bootstrapping
-/// begun with it waits for its last message: the code bootstraps no device. The host reports no
+/// Where a code the host holds open comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CodeSource {
+    /// The host issued it (`cpb_core_issue_bootstrapping_code`).
+    Host,
+    /// The new device issued it and the host took it (`cpb_core_accept_bootstrapping_code`).
+    NewDevice,
+    /// A short code of the new device that a person typed on the host (`cpb_core_enter_short_code`).
+    Typed,
+}
+
+/// A code the host holds open: its number there, and the code the new device begins with, none for
+/// a short code, whose registration the new device holds.
+struct OpenCode {
+    code_id: u32,
+    code: Option<Vec<u8>>,
+}
+
+impl OpenCode {
+    /// Opens a code of `source` on `host` for `device`.
+    fn of(world: &mut World, test: &str, source: CodeSource, host: usize, device: usize) -> Result<Self, Failure> {
+        let (call, issued, code) = match source {
+            CodeSource::Host => {
+                let (call, issued) = world.issue_bootstrapping_code(host, CODE_VALID_SECONDS, None)?;
+                let code = issued.code.clone();
+                (call, issued, Some(code))
+            }
+            CodeSource::NewDevice => {
+                let (call, own_code) = world.issue_device_bootstrapping_code(device)?;
+                step_ok(world, test, "api.md 7.2", call)?;
+                let (call, issued) = world.accept_bootstrapping_code(host, CODE_VALID_SECONDS, &own_code)?;
+                (call, issued, Some(own_code))
+            }
+            CodeSource::Typed => {
+                let (call, digits) = world.issue_short_code(device, CPB_MIN_PBKDF_ITERATIONS)?;
+                step_ok(world, test, "api.md 7.3", call)?;
+                let (call, issued) = world.enter_short_code(host, CODE_VALID_SECONDS, &digits)?;
+                (call, issued, None)
+            }
+        };
+        step_ok(world, test, "api.md 7.2, 7.3", call)?;
+        Ok(Self { code_id: issued.code_id, code })
+    }
+
+    /// `device` begins bootstrapping with the code.
+    fn begin(&self, world: &mut World, test: &str, device: usize) -> Result<(), Failure> {
+        let call = match &self.code {
+            Some(code) => world.start_bootstrapping(device, code, PROPOSED_NAME)?,
+            None => world.open_short_code_window(device, SHORT_CODE_WINDOW_SECONDS, PROPOSED_NAME)?,
+        };
+        step_ok(world, test, "api.md 7.2, 7.3", call)
+    }
+
+    /// The message of the new device that the host waits for once it has answered the first one
+    /// (format 8.4, 8.6).
+    const fn awaited(&self) -> cpb_message_kind {
+        match self.code {
+            Some(_) => cpb_message_kind::CPB_MESSAGE_BOOTSTRAP_DEVICE_ANNOUNCEMENT,
+            None => cpb_message_kind::CPB_MESSAGE_SHORT_CODE_DEVICE_ANNOUNCEMENT,
+        }
+    }
+}
+
+/// The host revokes a code, one it issued, one a new device issued or a short code typed on it,
+/// before any new device uses it, or while a bootstrapping begun with it waits for the next message of
+/// the new device: the code bootstraps no device. The host reports no
 /// admission request held, closes the code once with `CPB_CODE_REVOKED` and not as used, and the tool,
 /// which asks for them, is given no admission request; the new device does not report
 /// `CPB_EVENT_BOOTSTRAPPED` in either case (api.md 7.2: a bootstrapping begun with a revoked code and not yet ended
@@ -97,25 +161,28 @@ enum RevokedWhen {
 fn a_revoked_code_bootstraps_no_device() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/code_closing.rs::a_revoked_code_bootstraps_no_device";
     let mut failed = Vec::new();
-    for when in [RevokedWhen::BeforeUse, RevokedWhen::MidBootstrapping] {
+    let suite = run_suite(TEST)?;
+    let mut cases = vec![(suite, CodeSource::Host), (suite, CodeSource::NewDevice)];
+    cases.extend(short_code_suites().first().map(|suite| (*suite, CodeSource::Typed)));
+    for ((suite, source), when) in cases
+        .into_iter()
+        .flat_map(|case| [RevokedWhen::BeforeUse, RevokedWhen::MidBootstrapping].map(|when| (case, when)))
+    {
         let mut world = World::new(SEED);
-        let group = hosted_group(&mut world, TEST, run_suite(TEST)?)?;
+        let group = hosted_group(&mut world, TEST, suite)?;
         let host = group.host.device;
-        let (issued, code) = world.issue_bootstrapping_code(host, CODE_VALID_SECONDS, None)?;
-        step_ok(&world, TEST, "api.md 7.2", issued)?;
         let device = new_device(&mut world, TEST, "new device", group.suite)?;
+        let code = OpenCode::of(&mut world, TEST, source, host, device)?;
         let mark = world.mark();
         let revoked = match when {
             RevokedWhen::BeforeUse => {
                 let revoked = world.revoke_bootstrapping_code(host, code.code_id)?;
-                let begun = world.start_bootstrapping(device, &code.code, PROPOSED_NAME)?;
-                step_ok(&world, TEST, "api.md 7.2", begun)?;
+                code.begin(&mut world, TEST, device)?;
                 revoked
             }
             RevokedWhen::MidBootstrapping => {
-                let begun = world.start_bootstrapping(device, &code.code, PROPOSED_NAME)?;
-                step_ok(&world, TEST, "api.md 7.2", begun)?;
-                let held = hold_the_device_announcement(&mut world, TEST)?;
+                code.begin(&mut world, TEST, device)?;
+                let held = hold_the_device_announcement(&mut world, TEST, code.awaited())?;
                 let revoked = world.revoke_bootstrapping_code(host, code.code_id)?;
                 for envelope in held {
                     world.inject(Participant::Device(host), &envelope.from_address, envelope.bytes)?;
@@ -150,7 +217,7 @@ fn a_revoked_code_bootstraps_no_device() -> Result<(), Failure> {
             && tool_requests == 0
             && !bootstrapped;
         let observed = format!(
-            "revoked {when:?}: revoke {:?}; closed (code_id, reason) {closed:?} for code_id {}; admission request \
+            "code of {source:?}, revoked {when:?}: revoke {:?}; closed (code_id, reason) {closed:?} for code_id {}; admission request \
              held {held_request}; admission requests given to the tool {tool_requests}; the new device reported \
              CPB_EVENT_BOOTSTRAPPED {bootstrapped}",
             revoked.status, code.code_id
@@ -175,18 +242,18 @@ fn a_revoked_code_bootstraps_no_device() -> Result<(), Failure> {
     fail_if_any(TEST, SEED, &failed)
 }
 
-/// Delivers messages one by one until the new device sends its bootstrap device announcement, and
-/// takes the messages then in flight off the network, undelivered.
+/// Delivers messages one by one until the new device sends its message of `kind`, and takes the
+/// messages then in flight off the network, undelivered.
 ///
 /// # Errors
 ///
-/// The new device sent no bootstrap device announcement.
-fn hold_the_device_announcement(world: &mut World, test: &str) -> Result<Vec<Envelope>, Failure> {
-    let sent = |world: &World| {
-        world.network.in_flight().any(|envelope| {
-            message_kind(&envelope.bytes) == Some(cpb_message_kind::CPB_MESSAGE_BOOTSTRAP_DEVICE_ANNOUNCEMENT)
-        })
-    };
+/// The new device sent no message of `kind`.
+fn hold_the_device_announcement(
+    world: &mut World,
+    test: &str,
+    kind: cpb_message_kind,
+) -> Result<Vec<Envelope>, Failure> {
+    let sent = |world: &World| world.network.in_flight().any(|envelope| message_kind(&envelope.bytes) == Some(kind));
     for _ in 0..STEPS_TO_THE_DEVICE_ANNOUNCEMENT {
         if sent(world) {
             break;
@@ -197,9 +264,9 @@ fn hold_the_device_announcement(world: &mut World, test: &str) -> Result<Vec<Env
     step(
         world,
         test,
-        "format 8.2, 8.3, 8.4",
-        "the new device answers the host's bootstrap host announcement with its bootstrap device announcement",
-        &format!("bootstrap device announcement in flight {held}"),
+        "format 8.2, 8.3, 8.4, 8.6",
+        &format!("the new device answers the first message of the host with {kind:?}"),
+        &format!("{kind:?} in flight {held}"),
         held,
     )?;
     Ok(world.take_in_flight())

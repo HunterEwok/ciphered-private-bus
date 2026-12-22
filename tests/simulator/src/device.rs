@@ -318,6 +318,16 @@ impl Device {
         self.powered.as_ref().map(|powered| powered.core).ok_or_else(|| format!("{} has no power", self.name))
     }
 
+    /// The bytes of memory the core lives in, as `cpb_core_memory_size` asked for them (api.md 3.1):
+    /// the core holds nothing longer.
+    ///
+    /// # Errors
+    ///
+    /// The device has no power.
+    pub fn memory_size(&self) -> Result<usize, String> {
+        self.powered.as_ref().map(|powered| powered.memory.size()).ok_or_else(|| format!("{} has no power", self.name))
+    }
+
     /// Asks the size, gives the memory and makes the core (api.md 3.1, step 1).
     ///
     /// # Errors

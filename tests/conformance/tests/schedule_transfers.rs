@@ -17,7 +17,7 @@
 
 use cpb_conformance::core_commands::Refusal;
 use cpb_conformance::group::{
-    Member, begin_member_sessions, event_kinds, group_with_members, settle_network, state_of, step, step_ok,
+    Member, begin_member_sessions, event_kinds, group_with_members, settle_network, step, step_ok,
 };
 use cpb_conformance::observe::required;
 use cpb_conformance::runs::{
@@ -163,46 +163,47 @@ fn a_member_takes_two_transfers_at_once_in_any_order_of_their_packets() -> Resul
     )
 }
 
-/// The group owner allows the host to send to a group member but not the member to the host: the
-/// host's transfer is accepted (run 67), and the member's `cpb_core_open_transfer` to the host
-/// returns `CPB_STATUS_NOT_PERMITTED`.
+/// The group owner allows one device to send to another but not back: the host to a group member, and
+/// one group member to another. The transfer of the one allowed is accepted (run 67), though the
+/// pipe of the two would carry both ways, and `cpb_core_open_transfer` of the other returns
+/// `CPB_STATUS_NOT_PERMITTED` (format 6.3, 7.2).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
-fn a_permission_one_way_lets_only_the_host_send() -> Result<(), Failure> {
-    const TEST: &str = "tests/conformance/tests/schedule_transfers.rs::a_permission_one_way_lets_only_the_host_send";
-    let mut world = World::new(SEED);
-    let group = group_with_members(&mut world, TEST, run_suite(TEST)?, ONE_MEMBER)?;
-    let member = member_at(&group, 0)?;
-    let call = world.draft_begin(group.tool, cpb_draft_kind::CPB_DRAFT_NEXT)?;
-    step_ok(&world, TEST, "api.md 8", call)?;
-    let call = world.draft_set_permissions(group.tool, member.line, group.host.line, ONE_RECEIVER, false)?;
-    step_ok(&world, TEST, "api.md 8, format 6.3", call)?;
-    let call = world.approve_draft(group.tool)?;
-    step_ok(&world, TEST, "api.md 8, format 6.1", call)?;
-    settle_network(&mut world, TEST)?;
-    let ready = state_of(&mut world, member.device)?.ready;
-    step(
-        &world,
-        TEST,
-        "format 6.1, 9.6",
-        "the group member takes the next group state and its certificate: ready",
-        &format!("ready {ready}"),
-        ready,
-    )?;
-    transfer_goes_through(&mut world, TEST, "models/bus/bus_traces.pyv.part, run 67", &group.host, &member)?;
-    let (refused, _) = open_run_transfer(&mut world, &member, &group.host, RUN_TRANSFER_LENGTH)?;
-    check(
-        &world,
-        required(
-            TEST,
-            &[],
-            "format 6.3; api.md 4.4",
-            "a group member that the group state does not allow to send to the host opens no transfer to it: \
-             CPB_STATUS_NOT_PERMITTED",
-        ),
-        &format!("{refused:?}"),
-        refused == cpb_status::CPB_STATUS_NOT_PERMITTED,
-    )
+fn a_permission_one_way_lets_only_one_side_send() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/schedule_transfers.rs::a_permission_one_way_lets_only_one_side_send";
+    let suite = run_suite(TEST)?;
+    for sender_is_host in [true, false] {
+        let mut world = World::new(SEED);
+        let group = group_with_members(&mut world, TEST, suite, TWO_MEMBERS)?;
+        begin_member_sessions(&mut world, TEST, &group)?;
+        let forbidden = member_at(&group, 0)?;
+        let allowed = if sender_is_host { group.host.clone() } else { member_at(&group, 1)? };
+        let call = world.draft_begin(group.tool, cpb_draft_kind::CPB_DRAFT_NEXT)?;
+        step_ok(&world, TEST, "api.md 8", call)?;
+        let call = world.draft_set_permissions(group.tool, forbidden.line, allowed.line, ONE_RECEIVER, false)?;
+        step_ok(&world, TEST, "api.md 8, format 6.3", call)?;
+        let call = world.approve_draft(group.tool)?;
+        step_ok(&world, TEST, "api.md 8, format 6.1", call)?;
+        settle_network(&mut world, TEST)?;
+        begin_member_sessions(&mut world, TEST, &group)?;
+        transfer_goes_through(&mut world, TEST, "models/bus/bus_traces.pyv.part, run 67", &allowed, &forbidden)?;
+        let mark = world.mark();
+        let (refused, _) = open_run_transfer(&mut world, &forbidden, &allowed, RUN_TRANSFER_LENGTH)?;
+        let sent = world.sent_since(Participant::Device(forbidden.device), mark).len();
+        check(
+            &world,
+            required(
+                TEST,
+                &[],
+                "format 6.3, 7.2; api.md 4.4",
+                "a group member that the group state does not allow to send to a device opens no transfer to it, \
+                 though that device may send to the group member: CPB_STATUS_NOT_PERMITTED, nothing sent",
+            ),
+            &format!("allowed sender is the host: {sender_is_host}; {refused:?}; messages sent {sent}"),
+            refused == cpb_status::CPB_STATUS_NOT_PERMITTED && sent == 0,
+        )?;
+    }
+    Ok(())
 }
 
 /// A group member opens a transfer to the host; the host suspends it. The member sends no data in the

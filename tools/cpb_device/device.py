@@ -21,7 +21,7 @@ from typing import Any
 from cpb_format import codec, rules, samples
 from cpb_format.errors import FormatError
 
-from cpb_device import tree
+from cpb_device import short_code, tree
 from cpb_device.wire import (
     CODE_NUMBER,
     DISPLAY_NAME,
@@ -55,8 +55,8 @@ SIGNED_BY_SENDER = "signed_by_sender"
 # The keys that a second addressed session announcement to the same session gives, which a receiver
 # that keeps the pipe it has never derives (format.md, Section 7.2).
 SECOND_ANNOUNCEMENT = "second_announcement"
-# The keys of a bootstrapping exchange derived without the code secret, which only the tag of the
-# new device's announcement then binds (format.md, Sections 8.2 and 10.2).
+# The keys of a bootstrapping exchange derived without the code secret, or of a short code exchange
+# without K_shared, which only the tags of its messages then bind (format.md, Sections 8.2, 8.6, 10.2).
 TAG_ONLY_KEYS = "tag_only_keys"
 # What a test asks of the host responses a captured host makes (format.md, Section 11.4): the key
 # derived without the secret exported from the request, the keys of the request before under the
@@ -77,6 +77,9 @@ SECOND_SIGNER = "second_signer"
 FLIP = {"flip": True}
 LAST_BIT = 0x01
 BOOTSTRAPPING = "bootstrapping"
+SHORT_CODE = "short_code"
+# The exchanges that carry the bootstrap packet and its acknowledgment (format.md, Section 9.4).
+NEW_DEVICE_EXCHANGES = frozenset({BOOTSTRAPPING, SHORT_CODE})
 ALL_DEVICES = {"kind": "all"}
 EMPTY_LINE_SET = {"list": [], "runs": [], "bitmap": b""}
 NO_NEIGHBORS = {"neighbors": []}
@@ -251,6 +254,12 @@ class Device:
         # As a new device: the code it took and what the bootstrap packet gave.
         self.code: dict[str, Any] | None = None
         self.proposed_name = name
+        # The short bootstrapping code it issued as a new device, or was given as the host, and the
+        # attempts under way by the other device (Section 8.6).
+        self.short_code_digits = b""
+        self.short_code_salt = b""
+        self.host_attempts: dict[bytes, short_code.HostAttempt] = {}
+        self.new_device_attempt: tuple[bytes, short_code.NewDeviceAttempt] | None = None
         # As the host: the codes it issued, the new devices it bootstraps and their admission requests.
         self.issued: dict[bytes, IssuedCode] = {}
         self.new_devices: dict[bytes, dict[str, Any]] = {}
@@ -979,19 +988,8 @@ class Device:
             data = self.wire.write(type_name, merge(self.wire.read(type_name, data), changes["signed_changes"]))
         return data
 
-    def take_bootstrap_host_announcement(self, value: dict[str, Any], from_address: bytes) -> None:
-        if self.code is None or self.session is None:
-            return
-        secret = self.code["code_secret"]
-        if value["code_number"] != self.wire.ref(CODE_NUMBER, secret):
-            return
-        if value["addressee"] != self.reference or value["addressee_session"] != self.session.reference:
-            return
-        taken = self.wire.suite.kem.decap(value["encapsulation"], self.session.private_key)
-        if taken is None:
-            self.tell("encapsulation_refused", device=self.wire.key_reference(value["device_key"]))
-            return
-        self.group = value["group"]
+    def peer_of(self, value: dict[str, Any], from_address: bytes) -> PeerSession:
+        """Holds the session of the device whose public key an announcement of bootstrapping carries."""
         peer = PeerSession(
             self.wire.key_reference(value["device_key"]),
             value["session_key"],
@@ -1001,6 +999,34 @@ class Device:
             from_address,
         )
         self.peers[peer.device] = peer
+        return peer
+
+    def is_for_this_session(self, value: dict[str, Any]) -> bool:
+        return (
+            self.session is not None
+            and value["addressee"] == self.reference
+            and value["addressee_session"] == self.session.reference
+        )
+
+    def decapsulated(self, value: dict[str, Any], device: bytes) -> bytes | None:
+        taken = self.wire.suite.kem.decap(value["encapsulation"], self.require_session().private_key)
+        if taken is None:
+            self.tell("encapsulation_refused", device=device)
+        return taken
+
+    def take_bootstrap_host_announcement(self, value: dict[str, Any], from_address: bytes) -> None:
+        if self.code is None or self.session is None:
+            return
+        secret = self.code["code_secret"]
+        if value["code_number"] != self.wire.ref(CODE_NUMBER, secret):
+            return
+        if not self.is_for_this_session(value):
+            return
+        taken = self.decapsulated(value, self.wire.key_reference(value["device_key"]))
+        if taken is None:
+            return
+        self.group = value["group"]
+        peer = self.peer_of(value, from_address)
         pipe = self.pipe_for(peer, BOOTSTRAPPING, value["group"], secret)
         pipe.taken_secret, pipe.taken_encapsulation = taken, value["encapsulation"]
         pipe.sent_secret, pipe.sent_encapsulation = self.encapsulate(peer.session_key)
@@ -1019,8 +1045,86 @@ class Device:
         self.send(device_for(peer.device, from_address), data)
         self.complete(pipe)
 
+    # The short bootstrapping code, as the new device (Section 8.6).
+
+    def announce_short_code(self, digits: bytes, proposed_name: bytes) -> None:
+        """Issues the short code `digits` with a new salt and announces its session under it."""
+        self.proposed_name = proposed_name
+        self.short_code_digits, self.short_code_salt = digits, short_code.new_salt(self.wire, self.random)
+        session = self.new_session()
+        announcement = {
+            "header": {},
+            "device_key": self.public_key,
+            "session_key": session.public_key,
+            "boot_count": session.boot_count,
+            "pbkdf_salt": self.short_code_salt,
+            "pbkdf_iterations": short_code.iterations_of(self.wire),
+            "device_signature": b"",
+        }
+        kind = rules.MESSAGE_KINDS["ShortCodeAnnouncement"]
+        self.send(ALL_DEVICES, self.signed_message("ShortCodeAnnouncement", announcement, {}, code_kind=kind))
+        self.tell("short_code_announced")
+
+    def take_short_code_host_announcement(self, data: bytes, value: dict[str, Any], from_address: bytes) -> None:
+        if not self.short_code_digits or self.session is None or not self.is_for_this_session(value):
+            return
+        if not self.wire.verifies("ShortCodeHostAnnouncement", data, value["device_key"], value["group"]):
+            self.tell("signature_refused")
+            return
+        peer = self.peer_of(value, from_address)
+        taken = self.decapsulated(value, peer.device)
+        if taken is None:
+            return
+        self.group = value["group"]
+        attempt = short_code.NewDeviceAttempt(
+            self.wire, self.short_code_salt, value["group"], peer.device, self.reference
+        )
+        iterations = short_code.iterations_of(self.wire)
+        share_v, confirm_v = attempt.answer(self.short_code_digits, iterations, value["share_p"], self.random)
+        self.new_device_attempt = (peer.device, attempt)
+        pipe = self.pipe_for(peer, SHORT_CODE, value["group"], attempt.shared)
+        pipe.taken_secret, pipe.taken_encapsulation = taken, value["encapsulation"]
+        pipe.sent_secret, pipe.sent_encapsulation = self.encapsulate(peer.session_key)
+        answer = {
+            "header": {},
+            "device": self.reference,
+            "session_key": self.session.public_key,
+            "boot_count": self.session.boot_count,
+            "addressee": peer.device,
+            "addressee_session": peer.reference,
+            "encapsulation": pipe.sent_encapsulation,
+            "share_v": share_v,
+            "confirm_v": confirm_v,
+            "device_signature": b"",
+        }
+        message = self.signed_message("ShortCodeDeviceAnnouncement", answer, value["group"])
+        self.send(device_for(peer.device, from_address), message)
+
+    def take_short_code_confirmation(self, value: dict[str, Any]) -> None:
+        """The keys of the exchange serve only once confirmP has verified; with SESPAKE the new device
+        then sends its own confirmation."""
+        if self.new_device_attempt is None or not self.is_for_this_session(value):
+            return
+        host, attempt = self.new_device_attempt
+        if value["confirm_p"] != attempt.expected:
+            self.tell("confirmation_refused")
+            return
+        pipe = self.pipes[host, SHORT_CODE]
+        confirm_b = attempt.device_confirmation()
+        if confirm_b is not None:
+            answer = {
+                "header": {},
+                "addressee": host,
+                "addressee_session": pipe.peer.reference,
+                "confirm_b": confirm_b,
+                "device_signature": b"",
+            }
+            message = self.signed_message("ShortCodeDeviceConfirmation", answer, pipe.group)
+            self.send(device_for(host, pipe.peer.address), message)
+        self.complete(pipe)
+
     def take_bootstrap(self, pipe: Pipe, value: dict[str, Any]) -> None:
-        if pipe.exchange != BOOTSTRAPPING:
+        if pipe.exchange not in NEW_DEVICE_EXCHANGES:
             return
         self.group_state = value["group_state"]
         line_index = value["host_line_proof"]["line_index"]
@@ -1313,22 +1417,8 @@ class Device:
         ):
             self.tell("signature_refused")
             return
-        device = self.wire.key_reference(value["device_key"])
-        peer = PeerSession(
-            device,
-            value["session_key"],
-            value["boot_count"],
-            self.wire.session_reference(value["session_key"]),
-            value["device_key"],
-            from_address,
-        )
-        self.peers[device] = peer
-        held_number = self.group_state["group_state_number"] if self.group_state else 0
-        self.new_devices[device] = {
-            "device_key": value["device_key"],
-            "code_number": issued.number,
-            "group_state_number": held_number,
-        }
+        peer = self.peer_of(value, from_address)
+        self.hold_new_device(peer, issued.number)
         pipe = self.pipe_for(peer, BOOTSTRAPPING, self.group, issued.secret)
         pipe.sent_secret, pipe.sent_encapsulation = self.encapsulate(peer.session_key)
         answer = {
@@ -1339,26 +1429,116 @@ class Device:
             "session_key": self.session.public_key,
             "boot_count": self.session.boot_count,
             "code_number": issued.number,
-            "addressee": device,
+            "addressee": peer.device,
             "addressee_session": peer.reference,
             "encapsulation": pipe.sent_encapsulation,
             "device_signature": b"",
         }
         self.send(reply_to(from_address), self.signed_message("BootstrapHostAnnouncement", answer, self.group))
-        self.tell("new_device_answered", device=device)
+        self.tell("new_device_answered", device=peer.device)
+
+    def hold_new_device(self, peer: PeerSession, code_number: bytes) -> None:
+        """What the host keeps of a new device it answers, for its admission request (Section 8.5)."""
+        self.new_devices[peer.device] = {
+            "device_key": peer.member_key,
+            "code_number": code_number,
+            "group_state_number": self.group_state["group_state_number"] if self.group_state else 0,
+        }
+
+    # The short bootstrapping code, as the host (Section 8.6).
+
+    def enter_short_code(self, digits: bytes) -> None:
+        self.short_code_digits = digits
+
+    def take_short_code_announcement(self, data: bytes, value: dict[str, Any], from_address: bytes) -> None:
+        if not self.short_code_digits or self.session is None or self.group is None:
+            return
+        kind = value["header"]["kind"]
+        if not self.wire.verifies("ShortCodeAnnouncement", data, value["device_key"], {}, code_kind=kind):
+            self.tell("signature_refused")
+            return
+        peer = self.peer_of(value, from_address)
+        self.hold_new_device(peer, self.wire.ref(CODE_NUMBER, value["pbkdf_salt"]))
+        attempt = short_code.HostAttempt(self.wire, value["pbkdf_salt"], self.group, self.reference, peer.device)
+        share_p = attempt.begin(self.short_code_digits, value["pbkdf_iterations"], self.random)
+        self.host_attempts[peer.device] = attempt
+        pipe = self.pipe_for(peer, SHORT_CODE, self.group)
+        pipe.sent_secret, pipe.sent_encapsulation = self.encapsulate(peer.session_key)
+        answer = {
+            "header": {},
+            "cipher_suite": self.wire.suite_number,
+            "group": self.group,
+            "device_key": self.public_key,
+            "session_key": self.session.public_key,
+            "boot_count": self.session.boot_count,
+            "addressee": peer.device,
+            "addressee_session": peer.reference,
+            "encapsulation": pipe.sent_encapsulation,
+            "share_p": share_p,
+            "device_signature": b"",
+        }
+        self.send(reply_to(from_address), self.signed_message("ShortCodeHostAnnouncement", answer, self.group))
+        self.tell("new_device_answered", device=peer.device)
+
+    def take_short_code_device_announcement(self, data: bytes, value: dict[str, Any]) -> None:
+        pipe = self.pipes.get((value["device"], SHORT_CODE))
+        attempt = self.host_attempts.get(value["device"])
+        if pipe is None or attempt is None or not self.is_for_this_session(value):
+            return
+        if not self.wire.verifies("ShortCodeDeviceAnnouncement", data, pipe.peer.member_key or b"", pipe.group):
+            self.tell("signature_refused")
+            return
+        taken = self.decapsulated(value, value["device"])
+        if taken is None:
+            return
+        confirm_p = attempt.confirm(value["share_v"], value["confirm_v"])
+        if confirm_p is None:
+            self.tell("confirmation_refused")
+            return
+        pipe.third = attempt.shared
+        pipe.taken_secret, pipe.taken_encapsulation = taken, value["encapsulation"]
+        confirmation = {
+            "header": {},
+            "addressee": pipe.peer.device,
+            "addressee_session": pipe.peer.reference,
+            "confirm_p": confirm_p,
+        }
+        self.send(
+            device_for(pipe.peer.device, pipe.peer.address), self.wire.write("ShortCodeConfirmation", confirmation)
+        )
+        if attempt.spake2plus is not None:
+            self.finish_short_code(pipe)
+
+    def take_short_code_device_confirmation(self, data: bytes, value: dict[str, Any], from_address: bytes) -> None:
+        """MAC_B of SESPAKE: the message names no sender, so the host knows it by its address."""
+        if not self.is_for_this_session(value):
+            return
+        for device, attempt in self.host_attempts.items():
+            pipe = self.pipes[device, SHORT_CODE]
+            if pipe.peer.address != from_address or pipe.taken_secret is None:
+                continue
+            signed = self.wire.verifies("ShortCodeDeviceConfirmation", data, pipe.peer.member_key or b"", pipe.group)
+            if signed and attempt.takes_device_confirmation(value["confirm_b"]):
+                self.finish_short_code(pipe)
+            else:
+                self.tell("confirmation_refused")
+
+    def finish_short_code(self, pipe: Pipe) -> None:
+        self.complete(pipe)
+        if self.send_bootstrap:
+            self.seal_content(pipe, self.bootstrap_packet())
 
     def take_bootstrap_device_announcement(self, data: bytes, value: dict[str, Any]) -> None:
         pipe = self.pipes.get((value["device"], BOOTSTRAPPING))
         if pipe is None or self.session is None:
             return
-        if value["addressee"] != self.reference or value["addressee_session"] != self.session.reference:
+        if not self.is_for_this_session(value):
             return
         if not self.wire.verifies("BootstrapDeviceAnnouncement", data, pipe.peer.member_key or b"", pipe.group):
             self.tell("signature_refused")
             return
-        taken = self.wire.suite.kem.decap(value["encapsulation"], self.session.private_key)
+        taken = self.decapsulated(value, value["device"])
         if taken is None:
-            self.tell("encapsulation_refused", device=value["device"])
             return
         pipe.taken_secret, pipe.taken_encapsulation = taken, value["encapsulation"]
         self.complete(pipe)
@@ -1378,7 +1558,7 @@ class Device:
         return self.wire.write("BootstrapPacketContent", merge(value, changes or {}))
 
     def take_bootstrap_ack(self, pipe: Pipe, value: dict[str, Any]) -> None:
-        if pipe.exchange != BOOTSTRAPPING or self.group is None:
+        if pipe.exchange not in NEW_DEVICE_EXCHANGES or self.group is None:
             return
         new_device = self.new_devices.get(pipe.peer.device)
         if new_device is None:
@@ -1521,6 +1701,16 @@ class Device:
             self.take_bootstrap_host_announcement(value, from_address)
         elif type_name == "BootstrapDeviceAnnouncement":
             self.take_bootstrap_device_announcement(data, value)
+        elif type_name == "ShortCodeAnnouncement":
+            self.take_short_code_announcement(data, value, from_address)
+        elif type_name == "ShortCodeHostAnnouncement":
+            self.take_short_code_host_announcement(data, value, from_address)
+        elif type_name == "ShortCodeDeviceAnnouncement":
+            self.take_short_code_device_announcement(data, value)
+        elif type_name == "ShortCodeConfirmation":
+            self.take_short_code_confirmation(value)
+        elif type_name == "ShortCodeDeviceConfirmation":
+            self.take_short_code_device_confirmation(data, value, from_address)
         elif type_name == "OwnerRequest":
             self.take_owner_request(data, value, from_address)
         elif type_name in OWNER_MESSAGES_IN_THE_CLEAR:

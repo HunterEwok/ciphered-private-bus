@@ -8,7 +8,7 @@
 use cpb_simulator::device::Call;
 use cpb_simulator::interface::LogRecord;
 use cpb_simulator::{GroupBinding, Participant, World};
-use cpb_sys::{CPB_MIN_PBKDF_ITERATIONS, cpb_status};
+use cpb_sys::{CPB_MIN_PBKDF_ITERATIONS, cpb_cipher_suite, cpb_status};
 
 use crate::catalog::{SHORT_CODE_WINDOW_SECONDS, short_code_digits};
 use crate::group::{CODE_VALID_SECONDS, event_kinds, hosted_group, new_device, step_ok};
@@ -27,6 +27,11 @@ pub const COMMAND_RECEIVE_LIMIT: u32 = 4;
 pub const UNOPENED_TRANSFER_NUMBER: u32 = 1;
 /// The number of the first data packet of a transfer: the setup packet is packet 0 (format 9.5).
 pub const FIRST_DATA_PACKET_NUMBER: u32 = 1;
+/// The identifier of a bootstrapping code or a signature request that no core gave: identifiers a
+/// core gives in one run count up from its first, so a run of these tests never comes to it.
+pub const IDENTIFIER_NOT_GIVEN: u32 = u32::MAX;
+/// The bytes a command gives as the signature for a request the core never made.
+pub const SIGNATURE_NOT_ASKED_FOR: &[u8] = b"signature nobody asked for";
 /// The threshold a command raises a sender's transfer numbers or a transfer's packet numbers to.
 pub const COMMAND_THRESHOLD: u32 = 1;
 /// The payload of a data packet a command sends.
@@ -46,7 +51,8 @@ pub fn short_code_of(digits: usize) -> String {
     std::iter::repeat_n(SHORT_CODE_DIGIT, digits.saturating_sub(1)).chain([SHORT_CODE_LAST_DIGIT]).collect()
 }
 
-/// A command of the core that format C.3 names as an input, in the order of row T-091.
+/// A command of the core: those that format C.3 names as inputs, in the order of row T-091, and then
+/// those of `BESIDE_THE_TABLE`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
     /// `cpb_core_bind_group`.
@@ -85,10 +91,24 @@ pub enum Command {
     IssueShortCode,
     /// `cpb_core_open_short_code_window`.
     OpenShortCodeWindow,
+    /// `cpb_core_cancel_transfer`.
+    CancelTransfer,
+    /// `cpb_core_revoke_bootstrapping_code`.
+    RevokeBootstrappingCode,
+    /// `cpb_core_close_short_code_window`.
+    CloseShortCodeWindow,
+    /// `cpb_core_generate_device_key`.
+    GenerateDeviceKey,
+    /// `cpb_core_set_external_device_key`.
+    SetExternalDeviceKey,
+    /// `cpb_core_supply_signature`.
+    SupplySignature,
+    /// `cpb_core_cancel_signature_request`.
+    CancelSignatureRequest,
 }
 
 impl Command {
-    /// Every command, in the order of row T-091.
+    /// Every command that is an input of C.3, in the order of row T-091.
     pub const ALL: [Self; 18] = [
         Self::BindGroup,
         Self::StartSession,
@@ -108,6 +128,18 @@ impl Command {
         Self::StartBootstrapping,
         Self::IssueShortCode,
         Self::OpenShortCodeWindow,
+    ];
+
+    /// The commands of the header that a state of the device may refuse and that no row of C.3
+    /// names as an input.
+    pub const BESIDE_THE_TABLE: [Self; 7] = [
+        Self::CancelTransfer,
+        Self::RevokeBootstrappingCode,
+        Self::CloseShortCodeWindow,
+        Self::GenerateDeviceKey,
+        Self::SetExternalDeviceKey,
+        Self::SupplySignature,
+        Self::CancelSignatureRequest,
     ];
 
     /// The function of `include/cpb.h`.
@@ -132,6 +164,13 @@ impl Command {
             Self::StartBootstrapping => "cpb_core_start_bootstrapping",
             Self::IssueShortCode => "cpb_core_issue_short_code",
             Self::OpenShortCodeWindow => "cpb_core_open_short_code_window",
+            Self::CancelTransfer => "cpb_core_cancel_transfer",
+            Self::RevokeBootstrappingCode => "cpb_core_revoke_bootstrapping_code",
+            Self::CloseShortCodeWindow => "cpb_core_close_short_code_window",
+            Self::GenerateDeviceKey => "cpb_core_generate_device_key",
+            Self::SetExternalDeviceKey => "cpb_core_set_external_device_key",
+            Self::SupplySignature => "cpb_core_supply_signature",
+            Self::CancelSignatureRequest => "cpb_core_cancel_signature_request",
         }
     }
 
@@ -139,7 +178,10 @@ impl Command {
     /// (format 4.2, 8.6).
     #[must_use]
     pub const fn needs_short_code(self) -> bool {
-        matches!(self, Self::EnterShortCode | Self::IssueShortCode | Self::OpenShortCodeWindow)
+        matches!(
+            self,
+            Self::EnterShortCode | Self::IssueShortCode | Self::OpenShortCodeWindow | Self::CloseShortCodeWindow
+        )
     }
 }
 
@@ -158,6 +200,10 @@ pub struct Arguments {
     pub device_code: Vec<u8>,
     /// Digits of a short code of the suite, empty in a suite without one.
     pub digits: String,
+    /// The cipher suite of the subject's group.
+    pub suite: cpb_cipher_suite,
+    /// The public device key of the donor's host, valid in that suite.
+    pub device_key: Vec<u8>,
 }
 
 /// What a donor group gives: valid codes from devices the subject never meets.
@@ -169,6 +215,8 @@ pub struct Donor {
     pub host_code: Vec<u8>,
     /// A bootstrapping code its new device issued.
     pub device_code: Vec<u8>,
+    /// The public device key of its host.
+    pub device_key: Vec<u8>,
 }
 
 /// Makes a hosted group and a new device of `suite` whose codes the subject of a test is given,
@@ -177,7 +225,7 @@ pub struct Donor {
 /// # Errors
 ///
 /// A step did not give what the text says.
-pub fn donor(world: &mut World, test: &str, suite: cpb_sys::cpb_cipher_suite) -> Result<Donor, Failure> {
+pub fn donor(world: &mut World, test: &str, suite: cpb_cipher_suite) -> Result<Donor, Failure> {
     let group = hosted_group(world, test, suite)?;
     let (issued, host_code) = world.issue_bootstrapping_code(group.host.device, CODE_VALID_SECONDS, None)?;
     step_ok(world, test, "api.md 7.2, format 8.1", issued)?;
@@ -189,7 +237,8 @@ pub fn donor(world: &mut World, test: &str, suite: cpb_sys::cpb_cipher_suite) ->
         Participant::Device(group.host.device),
         Participant::Device(device),
     ]);
-    Ok(Donor { host_reference: group.host.reference, host_code: host_code.code, device_code })
+    let device_key = world.device_key(group.host.device)?;
+    Ok(Donor { host_reference: group.host.reference, host_code: host_code.code, device_code, device_key })
 }
 
 /// The arguments of the commands for `subject`, with codes from `donor`.
@@ -218,6 +267,8 @@ pub fn arguments(world: &mut World, subject: &Subject, donor: &Donor) -> Result<
         host_code: donor.host_code.clone(),
         device_code: donor.device_code.clone(),
         digits: short_code_of(digits_count),
+        suite: group.suite,
+        device_key: donor.device_key.clone(),
     })
 }
 
@@ -253,6 +304,26 @@ pub fn invoke(world: &mut World, device: usize, command: Command, arguments: &Ar
         Command::OpenShortCodeWindow => {
             world.open_short_code_window(device, SHORT_CODE_WINDOW_SECONDS, PROPOSED_NAME)?
         }
+        Command::CancelTransfer => world.cancel_transfer(device, peer, UNOPENED_TRANSFER_NUMBER)?,
+        Command::RevokeBootstrappingCode => world.revoke_bootstrapping_code(device, IDENTIFIER_NOT_GIVEN)?,
+        Command::CloseShortCodeWindow => world.close_short_code_window(device)?,
+        Command::GenerateDeviceKey => world.make_device_key(device, arguments.suite)?,
+        Command::SetExternalDeviceKey => {
+            world.set_external_device_key(device, arguments.suite, &arguments.device_key)?
+        }
+        Command::SupplySignature => {
+            let signature = SIGNATURE_NOT_ASKED_FOR;
+            world.core_command(device, command.function(), |core| {
+                // SAFETY: the core is live; the signature is valid for the call.
+                unsafe {
+                    cpb_sys::cpb_core_supply_signature(core, IDENTIFIER_NOT_GIVEN, signature.as_ptr(), signature.len())
+                }
+            })?
+        }
+        Command::CancelSignatureRequest => world.core_command(device, command.function(), |core| {
+            // SAFETY: the core is live.
+            unsafe { cpb_sys::cpb_core_cancel_signature_request(core, IDENTIFIER_NOT_GIVEN) }
+        })?,
     };
     Ok(call)
 }

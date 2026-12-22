@@ -831,7 +831,7 @@ outside = "the run needs a device that is only bootstrapped to take a group stat
 file = "bus_traces.pyv.part"
 number = 67
 says = "the permission is one way: the host opens a transfer to a member that may not send to the host"
-tests = ["tests/conformance/tests/schedule_transfers.rs::a_permission_one_way_lets_only_the_host_send"]
+tests = ["tests/conformance/tests/schedule_transfers.rs::a_permission_one_way_lets_only_one_side_send"]
 
 [[run]]
 file = "bus_traces.pyv.part"
@@ -1709,7 +1709,7 @@ tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_host
 name = "EPOCH_UNSIGNED"
 falsifies = "state_authentic"
 says = "the signature on a state leaves out the epoch and the next key hash"
-tests = ["tests/conformance/tests/captured_group_states.rs::new_device_discards_bootstrap_packets_that_do_not_match_the_host"]
+tests = ["tests/conformance/tests/captured_group_states.rs::member_takes_no_group_state_signed_for_another_group", "tests/conformance/tests/captured_group_states.rs::new_device_discards_bootstrap_packets_that_do_not_match_the_host"]
 
 [[keys_variant]]
 name = "UPDATE_UNSIGNED"
@@ -1955,7 +1955,7 @@ tests = ["tests/conformance/tests/captured_model.rs::devices_take_only_evidence_
 name = "RAISE_ANY"
 falsifies = "raise_only_captured"
 says = "a device raises its boot count on an announcement it has not checked"
-tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it", "tests/conformance/tests/adversary.rs::messages_given_again_change_nothing"]
+tests = ["tests/conformance/tests/announcements.rs::a_raised_boot_count_without_a_signature_stops_no_device", "tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it", "tests/conformance/tests/adversary.rs::messages_given_again_change_nothing"]
 
 [[keys_variant]]
 name = "RAISE_SAME_KEY"
@@ -2045,13 +2045,13 @@ tests = ["tests/conformance/tests/codes.rs::host_answers_only_the_code_it_holds_
 name = "BOOTSTRAP_TAG_ONLY"
 falsifies = "bootstrapping_device"
 says = "the code secret is in the tag, not in the key"
-tests = ["tests/conformance/tests/captured_bootstrapping.rs::new_device_bootstraps_only_with_the_host_the_code_names"]
+tests = ["tests/conformance/tests/captured_bootstrapping.rs::new_device_bootstraps_only_with_the_host_the_code_names", "tests/conformance/tests/captured_short_codes.rs::a_new_device_follows_the_short_code_exchange_of_the_format"]
 
 [[keys_variant]]
 name = "BOOTSTRAP_TAG_ONLY"
 falsifies = "bootstrapping_host"
 says = "the same defect, seen from the host"
-tests = ["tests/conformance/tests/captured_bootstrapping.rs::host_bootstraps_only_a_device_that_signs_with_the_code_secret"]
+tests = ["tests/conformance/tests/captured_bootstrapping.rs::host_bootstraps_only_a_device_that_signs_with_the_code_secret", "tests/conformance/tests/captured_short_codes.rs::a_host_follows_the_short_code_exchange_of_the_format"]
 
 [[keys_variant]]
 name = "BOOTSTRAP_FIRST_UNSIGNED"

@@ -19,14 +19,14 @@ use cpb_conformance::group::{
 };
 use cpb_conformance::observe::{
     AnnouncedSession, announced_session, held_announcements, require_suites, required, sent_by_device, sent_kinds,
-    suite_lengths, supported_suites,
+    session_announcement, suite_lengths, supported_suites,
 };
 use cpb_conformance::states::{DeviceState, Subject, discard_claim, discards, reach, sends_back};
 use cpb_conformance::{Failure, check, fail_if_any, record};
 use cpb_simulator::interface::EventDetail;
 use cpb_simulator::results::Outcome;
 use cpb_simulator::{Envelope, Participant, Start, World};
-use cpb_sys::{cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_role, cpb_stop_reason};
+use cpb_sys::{cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_role, cpb_stop_reason, cpb_suite_lengths};
 
 use DeviceState::{
     Bootstrapped, FirstHostWithoutGroupState, Host, HostAfterClosure, HostWithoutCertificate, Member,
@@ -40,6 +40,8 @@ const SESSION_ANNOUNCEMENT: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_SES
 const ADDRESSED_ANNOUNCEMENT: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_ADDRESSED_SESSION_ANNOUNCEMENT;
 const ANNOUNCEMENT_WITH_LINE: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_ANNOUNCEMENT_WITH_LINE;
 const KEY_NOT_IN_GROUP: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_KEY_NOT_IN_GROUP;
+/// The address a message of anyone on the network comes from.
+const ANYONE_ADDRESS: &[u8] = b"anyone";
 const PACKET: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_PACKET;
 
 /// The states whose rows stop the device at an announcement of a copy of its own key.
@@ -78,6 +80,74 @@ fn start_copy(world: &mut World, test: &str, device: usize) -> Result<(usize, u3
     step_ok(world, test, "api.md 3.1", call)?;
     let boot_count = state_of(world, copy)?.boot_count;
     Ok((copy, boot_count))
+}
+
+/// An announcement anyone on the network can make of one a device sent: the same bytes, with a boot
+/// count `BOOT_COUNT_RAISE` higher, which the signature does not cover.
+const BOOT_COUNT_RAISE: u32 = 1;
+
+/// Anyone sends a device its own last session announcement with a higher boot count and the signature
+/// it had: the signature does not verify, so the device discards it, keeps its boot count and does not
+/// stop, whichever state it is in that announces a session to all (format 7.3).
+///
+/// Requirement: F-018
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_raised_boot_count_without_a_signature_stops_no_device() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/announcements.rs::a_raised_boot_count_without_a_signature_stops_no_device";
+    let mut failed = Vec::new();
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    for suite in suites {
+        let lengths = suite_lengths(suite).ok_or("the library gives no lengths of a suite it supports")?;
+        for state in ANNOUNCING_STATES.into_iter().filter(|state| *state != Bootstrapped) {
+            let mut world = World::new(SEED);
+            let subject = reach(&mut world, TEST, state, suite)?;
+            let device = subject.device;
+            let own = world
+                .seen
+                .iter()
+                .rev()
+                .filter(|envelope| envelope.from == Participant::Device(device))
+                .find_map(|envelope| session_announcement(&envelope.bytes).map(<[u8]>::to_vec))
+                .ok_or("the device announced no session")?;
+            let forged = with_boot_count_raised(&own, &lengths, BOOT_COUNT_RAISE)?;
+            let before = state_of(&mut world, device)?;
+            let expected = format!(
+                "in the state {} a device discards an announcement that names its own key and a boot count above its \
+                 own under a signature that does not verify: CPB_STATUS_DISCARDED, nothing sent, stored or \
+                 reported",
+                state.name()
+            );
+            let claim = discard_claim(TEST, &["F-018"], "format 7.3", &expected);
+            let discarded = discards(&mut world, claim, device, ANYONE_ADDRESS, forged)?;
+            let after = state_of(&mut world, device)?;
+            if !discarded || after.role != before.role || after.boot_count != before.boot_count {
+                failed.push(format!(
+                    "{suite:?} {}: role {:?}, boot count {} before; role {:?}, boot count {} after",
+                    state.name(),
+                    before.role,
+                    before.boot_count,
+                    after.role,
+                    after.boot_count
+                ));
+            }
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// `announcement` with its boot count raised by `raise`, everything else as it is.
+fn with_boot_count_raised(announcement: &[u8], lengths: &cpb_suite_lengths, raise: u32) -> Result<Vec<u8>, Failure> {
+    let session = announced_session(announcement, lengths).ok_or("not a session announcement")?;
+    let signature = usize::try_from(lengths.device_signature).map_err(|_| "a signature beyond the platform")?;
+    let count = session.boot_count.checked_add(raise).ok_or("the boot count is at its limit")?.to_be_bytes();
+    let end = announcement.len().checked_sub(signature).ok_or("an announcement shorter than its signature")?;
+    let start = end.checked_sub(count.len()).ok_or("an announcement without a boot count")?;
+    let mut raised = announcement.to_vec();
+    raised.get_mut(start..end).ok_or("an announcement without a boot count")?.copy_from_slice(&count);
+    Ok(raised)
 }
 
 fn copy_in_state(
@@ -376,7 +446,7 @@ fn host_answers_the_sessions_of_group_members() -> Result<(), Failure> {
 }
 
 /// The host answers the announcement of a device no line of its group state names with a
-/// `KeyNotInGroup`, once for each key in each of its sessions; it discards an addressed session
+/// `KeyNotInGroup`, once for each key in each of its sessions, so once more in its next session; it discards an addressed session
 /// announcement addressed to a session it has ended.
 ///
 /// Requirement: T-018
@@ -399,7 +469,12 @@ fn host_answers_strangers_once_and_old_addresses_not_at_all() -> Result<(), Fail
         let group = group_with_members(&mut world, TEST, suite, 1)?;
         let host = group.host.device;
         let mut answers = Vec::new();
-        for _ in 0..2 {
+        for in_a_new_session in [false, false, true, false] {
+            if in_a_new_session {
+                let call = world.start_session(host)?;
+                step_ok(&world, TEST, "api.md 3.1", call)?;
+                settle_network(&mut world, TEST)?;
+            }
             let mark = world.mark();
             let _ = world.inject(
                 Participant::Device(host),
@@ -415,10 +490,11 @@ fn host_answers_strangers_once_and_old_addresses_not_at_all() -> Result<(), Fail
                 &["T-018"],
                 "format C.3, 7.6",
                 "the host answers the announcement of a device its group state does not name with one KeyNotInGroup, \
-                 and the same announcement again with none",
+                 the same announcement again with none, and once it has begun a new session with one again and then \
+                 with none",
             ),
             &format!("KeyNotInGroup sent for each delivery: {answers:?}"),
-            answers == [1, 0],
+            answers == [1, 0, 1, 0],
         )?;
         let member = group.members.first().cloned().ok_or("the group has no member")?;
         // The member sent the host an addressed session announcement as a new device, after its
@@ -438,6 +514,56 @@ fn host_answers_strangers_once_and_old_addresses_not_at_all() -> Result<(), Fail
         if !discards(&mut world, claim, host, &addressed.from_address, addressed.bytes)? {
             return Err(Failure::from(format!("{TEST}: T-019 took an announcement addressed to an ended session")));
         }
+    }
+    Ok(())
+}
+
+/// The host after the group closure ends a group member of the closed epoch that never heard of the
+/// closure: it answers the member's new session and sends it the group closure with no owner key
+/// update before it, and the member stops in the epoch it was in.
+///
+/// Requirement: T-020
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn host_after_the_closure_sends_it_alone_to_a_member_of_its_epoch() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/announcements.rs::host_after_the_closure_sends_it_alone_to_a_member_of_its_epoch";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    for suite in suites {
+        let mut world = World::new(SEED);
+        let group = group_with_members(&mut world, TEST, suite, 1)?;
+        let member = group.members.first().cloned().ok_or("the group has no member")?;
+        world.isolated.push(Participant::Device(member.device));
+        let call = world.close_group(group.tool)?;
+        step_ok(&world, TEST, "api.md 8, format 6.6", call)?;
+        settle_network(&mut world, TEST)?;
+        world.isolated.retain(|participant| *participant != Participant::Device(member.device));
+        let before = state_of(&mut world, member.device)?;
+        let mark = world.mark();
+        let call = world.start_session(member.device)?;
+        step_ok(&world, TEST, "api.md 3.1", call)?;
+        settle_network(&mut world, TEST)?;
+        let host_sent = sent_kinds(&world, group.host.device, mark);
+        let after = state_of(&mut world, member.device)?;
+        check(
+            &world,
+            required(
+                TEST,
+                &["T-020"],
+                "format C.3, 6.6, 9.8",
+                "the host after the group closure answers a member of the epoch of the closure with the group closure \
+                 and no owner key update: the member stays in its epoch and stops with CPB_STOP_GROUP_CLOSED",
+            ),
+            &format!(
+                "host sent {host_sent:?}; member epoch {} then {}, role {:?}, stop reason {:?}",
+                before.epoch, after.epoch, after.role, after.stop_reason
+            ),
+            !host_sent.contains(&cpb_message_kind::CPB_MESSAGE_OWNER_KEY_UPDATE)
+                && host_sent.contains(&cpb_message_kind::CPB_MESSAGE_GROUP_CLOSURE)
+                && after.epoch == before.epoch
+                && after.stop_reason == cpb_stop_reason::CPB_STOP_GROUP_CLOSED,
+        )?;
     }
     Ok(())
 }

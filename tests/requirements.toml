@@ -165,7 +165,7 @@ document = "format"
 section = "7.3"
 phrase = "A device that receives a SessionAnnouncement or AddressedSessionAnnouncement whose signature verifies with its own device key and whose `boot_count` is above its own MUST raise its boot count in nonvolatile memory to that value and announce a session with it."
 party = "core"
-tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it"]
+tests = ["tests/conformance/tests/announcements.rs::a_raised_boot_count_without_a_signature_stops_no_device", "tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it"]
 
 [[keyword]]
 id = "F-019"
@@ -173,7 +173,7 @@ document = "format"
 section = "8.2"
 phrase = "The host MUST answer only if `binder` is right (Section 10.3) and, for a code that names the new device, `RefHash(\"CPB key reference\", device_key)` equals the code's `new_device`."
 party = "core"
-tests = ["tests/conformance/tests/codes.rs::host_answers_only_the_code_it_holds_for_that_device"]
+tests = ["tests/conformance/tests/captured_bootstrapping.rs::host_answers_the_code_of_a_device_only_to_that_device", "tests/conformance/tests/codes.rs::host_answers_only_the_code_it_holds_for_that_device"]
 
 [[keyword]]
 id = "F-020"
@@ -189,7 +189,7 @@ document = "format"
 section = "8.6"
 phrase = "After `max_short_code_failures` failed attempts it takes no further attempt until a person opens a new window on the device: connectedhomeip closes its window there, \"As per specifications (Section 13.3), Nodes SHALL exit commissioning mode after 20 failed commission attempts\" ([MATTER-SDK], `kMaxFailedCommissioningAttempts`)."
 party = "core"
-tests = ["tests/conformance/tests/short_codes.rs::a_window_takes_no_attempt_after_its_last_failed_one"]
+tests = ["tests/conformance/tests/short_codes.rs::a_short_code_is_spent_after_its_failed_attempts_in_all", "tests/conformance/tests/short_codes.rs::a_window_takes_no_attempt_after_its_last_failed_one"]
 
 [[keyword]]
 id = "F-022"
@@ -246,7 +246,7 @@ document = "format"
 section = "9.10"
 phrase = "A receiver MUST count, for each key, the packets that fail `AEAD-Open` under it, each weighted by its length: a failed packet adds L + 1, where L is the number of 16-byte blocks of its associated data and of its plaintext, each rounded up (2 + ceil((length of `sealed` - Nt) / 16) for a packet)."
 party = "core"
-tests = ["tests/conformance/tests/failed_packets.rs::long_failed_packets_reach_the_limit_of_suite_0x0005", "tests/conformance/tests/failed_packets.rs::short_failed_packets_below_the_limit_leave_the_key", "tests/conformance/tests/failed_packets.rs::the_longest_failed_packet_leaves_the_key"]
+tests = ["tests/conformance/tests/failed_packets.rs::long_failed_packets_reach_the_limit_at_a_group_member", "tests/conformance/tests/failed_packets.rs::long_failed_packets_reach_the_limit_at_a_new_device", "tests/conformance/tests/failed_packets.rs::long_failed_packets_reach_the_limit_of_suite_0x0005", "tests/conformance/tests/failed_packets.rs::short_failed_packets_below_the_limit_leave_the_key", "tests/conformance/tests/failed_packets.rs::the_longest_failed_packet_leaves_the_key"]
 not_reached = "the weight L + 1 of a failed packet: the suites that count it have an Nfail of 2^46 or 2^63 blocks, which no run gives, so a run cannot tell this count from another below the limit"
 
 [[keyword]]
@@ -255,7 +255,7 @@ document = "format"
 section = "9.10"
 phrase = "When the count for a key reaches Nfail of the cipher suite, the receiver MUST drop the key, take no further packet under it and report this to the application; it waits for a new session of the sender, which brings a new key."
 party = "core"
-tests = ["tests/conformance/tests/failed_packets.rs::long_failed_packets_reach_the_limit_of_suite_0x0005", "tests/conformance/tests/failed_packets.rs::short_failed_packets_below_the_limit_leave_the_key", "tests/conformance/tests/failed_packets.rs::the_longest_failed_packet_leaves_the_key"]
+tests = ["tests/conformance/tests/failed_packets.rs::long_failed_packets_reach_the_limit_at_a_group_member", "tests/conformance/tests/failed_packets.rs::long_failed_packets_reach_the_limit_at_a_new_device", "tests/conformance/tests/failed_packets.rs::long_failed_packets_reach_the_limit_of_suite_0x0005", "tests/conformance/tests/failed_packets.rs::short_failed_packets_below_the_limit_leave_the_key", "tests/conformance/tests/failed_packets.rs::the_longest_failed_packet_leaves_the_key"]
 not_reached = "the limit of every suite but 0x0005: 2^46 or 2^63 blocks, which no run gives"
 
 [[keyword]]
@@ -323,7 +323,7 @@ document = "format"
 section = "15"
 phrase = "A device that holds no random seed and whose application gives no input from a random number generator MUST NOT make any key or random value, so that no two devices start from the same random seed."
 party = "core"
-tests = ["tests/conformance/tests/seed.rs::a_device_without_a_random_seed_makes_no_key"]
+tests = ["tests/conformance/tests/seed.rs::a_device_without_a_random_seed_begins_no_session", "tests/conformance/tests/seed.rs::a_device_without_a_random_seed_makes_no_key", "tests/conformance/tests/seed.rs::the_first_random_seed_takes_the_whole_minimum_in_any_parts"]
 
 [[keyword]]
 id = "F-038"
@@ -678,7 +678,7 @@ tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vector
 id = "R-026"
 section = "7.4"
 phrase = "The receiver checks it in this order, and discards the whole message at the first check that fails:"
-tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_host_lines_whose_host_line_proof_fails"]
+tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_host_lines_whose_host_line_proof_fails", "tests/conformance/tests/captured_group_states.rs::member_takes_no_group_state_signed_for_another_group"]
 
 [[receiver_check]]
 id = "R-027"
@@ -846,7 +846,7 @@ tests = ["tests/conformance/tests/captured_group_states.rs::new_device_discards_
 id = "R-054"
 section = "9.7"
 phrase = "The receiver takes the packet only if `owner_key_updates`, `group_state`, `host_line`, `own_line` and `own_absence` pass the checks 1, 2, 4 and 5 of a HostLine (Section 7.4), and discards the whole packet otherwise; in place of check 3, the last item below says what it takes when `group_state` is not later than the group state it holds."
-tests = ["tests/conformance/tests/captured_host_lines.rs::an_update_packet_that_fails_a_check_moves_the_member_nowhere", "tests/conformance/tests/failed_packets.rs::an_update_packet_with_a_broken_tag_leaves_the_epoch"]
+tests = ["tests/conformance/tests/captured_group_states.rs::member_takes_no_group_state_signed_for_another_group", "tests/conformance/tests/captured_host_lines.rs::an_update_packet_that_fails_a_check_moves_the_member_nowhere", "tests/conformance/tests/failed_packets.rs::an_update_packet_with_a_broken_tag_leaves_the_epoch"]
 
 [[receiver_check]]
 id = "R-055"
@@ -1051,7 +1051,7 @@ tests = ["tests/conformance/tests/announcements.rs::host_answers_strangers_once_
 id = "T-020"
 state = "Host after the group closure"
 input = "`session_announcement`, `addressed_session_announcement`, `announcement_with_line`"
-tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it", "tests/conformance/tests/announcements.rs::host_after_the_closure_brings_members_to_its_end"]
+tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it", "tests/conformance/tests/announcements.rs::host_after_the_closure_brings_members_to_its_end", "tests/conformance/tests/announcements.rs::host_after_the_closure_sends_it_alone_to_a_member_of_its_epoch"]
 
 [[transition]]
 id = "T-021"
@@ -1273,7 +1273,7 @@ tests = ["tests/conformance/tests/packets.rs::member_without_certificate_takes_n
 id = "T-057"
 state = "Group member"
 input = "`setup`"
-tests = ["tests/conformance/tests/life_cycle.rs::group_members_send_a_transfer"]
+tests = ["tests/conformance/tests/captured_group_states.rs::member_takes_no_transfer_against_a_permission_one_way", "tests/conformance/tests/life_cycle.rs::group_members_send_a_transfer"]
 
 [[transition]]
 id = "T-058"
@@ -1387,7 +1387,7 @@ tests = ["tests/conformance/tests/packets.rs::host_takes_the_first_bootstrap_ack
 id = "T-076"
 state = "New device"
 input = "`startup`"
-tests = ["tests/conformance/tests/events.rs::startup_keeps_what_the_state_keeps"]
+tests = ["tests/conformance/tests/events.rs::startup_keeps_what_the_state_keeps", "tests/conformance/tests/short_codes.rs::a_restart_closes_the_window_of_a_short_code"]
 
 [[transition]]
 id = "T-077"
@@ -1441,7 +1441,7 @@ tests = ["tests/conformance/tests/events.rs::sessions_end_at_their_lifetime", "t
 id = "T-085"
 state = "New device, First host without a group state, Bootstrapped, Group member without a group state certificate, Group member, Host without a group state certificate, Host, Host after the group closure"
 input = "`failed_packet_limit`"
-tests = ["tests/conformance/tests/failed_packets.rs::long_failed_packets_reach_the_limit_of_suite_0x0005"]
+tests = ["tests/conformance/tests/failed_packets.rs::long_failed_packets_reach_the_limit_at_a_group_member", "tests/conformance/tests/failed_packets.rs::long_failed_packets_reach_the_limit_at_a_new_device", "tests/conformance/tests/failed_packets.rs::long_failed_packets_reach_the_limit_of_suite_0x0005"]
 
 [[transition]]
 id = "T-086"

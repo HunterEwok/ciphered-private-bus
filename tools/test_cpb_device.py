@@ -40,6 +40,7 @@ from cpb_device.device import (
     SENDER_ONLY,
     SIGNED_BY_SENDER,
     TAG_CHANGED,
+    TAG_ONLY_KEYS,
     TWO_BOOT_COUNTS,
     Device,
     merge,
@@ -48,6 +49,7 @@ from cpb_device.device import (
 )
 from cpb_device.owner import CURRENT_KEY, FRESH_KEY, Owner
 from cpb_device.server import Server, serve, to_json
+from cpb_device.short_code import SPAKE2PLUS_OF_SUITE
 from cpb_device.wire import CODE_NUMBER, NEXT_OWNER_KEY, Wire
 from cpb_format import rules
 from cpb_format.errors import FormatError
@@ -71,6 +73,10 @@ STATE_SUITE = 0x0001
 FIRST_NAME = b"first"
 SECOND_NAME = b"second"
 THIRD_NAME = b"third"
+# The suites with a short bootstrapping code, and a valid code of eight and of eleven digits.
+SESPAKE_SUITE = 0x0005
+SHORT_CODE_SUITES = (*SPAKE2PLUS_OF_SUITE, SESPAKE_SUITE)
+SHORT_CODES = (b"20202021", b"20202021202")
 
 
 class Network:
@@ -257,6 +263,69 @@ class GroupLifeTest(unittest.TestCase):
         self.assertEqual(request["group"], owner.group)
         written = owner.wire.write("AdmissionRequest", request)
         self.assertTrue(owner.wire.verifies("AdmissionRequest", written, host.public_key, owner.group))
+
+    def short_code_group(self, suite: int, digits: bytes) -> tuple[Device, Device, Network]:
+        """The host of a group, given `digits` as a short code, and a new device beside it."""
+        owner = Owner(suite)
+        host, device = Device(suite, b"host", b"host"), Device(suite, b"device", b"device")
+        network = Network({HOST_ADDRESS: host, MEMBER_ADDRESS: device})
+        host.bind_group(owner.group)
+        host.start_session()
+        network.run()
+        first = owner.full_group_state(FIRST_STATE, [(host.public_key, b"host")])
+        host.receive(OWNER_ADDRESS, owner.request(network.to_owner.pop(), host.public_key, [first]))
+        network.run()
+        host.enter_short_code(digits)
+        return host, device, network
+
+    def test_a_short_code_bootstraps_in_each_suite_that_has_one(self) -> None:
+        for suite in SHORT_CODE_SUITES:
+            with self.subTest(suite=suite):
+                digits = SHORT_CODES[suite == SESPAKE_SUITE]
+                host, device, network = self.short_code_group(suite, digits)
+                device.announce_short_code(digits, b"device")
+                network.run()
+                self.assertIn("bootstrapped", kinds(device))
+                (kept,) = host.admission_requests
+                self.assertEqual(kept["new_device_key"], device.public_key)
+                self.assertEqual(kept["code_number"], host.wire.ref(CODE_NUMBER, device.short_code_salt))
+                self.assertTrue(device.pipes[host.reference, "pair"].ready)
+
+    def test_a_short_code_exchange_needs_the_digits_and_the_shared_key(self) -> None:
+        """Other digits fail a confirmation, and a packet of the exchange under keys without K_shared
+        is not opened: a core that leaves K_shared out of its keys bootstraps with no such device."""
+        for suite in (STATE_SUITE, SESPAKE_SUITE):
+            with self.subTest(suite=suite):
+                digits = SHORT_CODES[suite == SESPAKE_SUITE]
+                host, device, network = self.short_code_group(suite, digits[::-1])
+                device.announce_short_code(digits, b"device")
+                network.run()
+                self.assertIn("confirmation_refused", kinds(host) + kinds(device))
+                self.assertNotIn("bootstrapped", kinds(device))
+                host.enter_short_code(digits)
+                host.send_bootstrap = False
+                device.announce_short_code(digits, b"device")
+                network.run()
+                bootstrap = "BootstrapPacketContent"
+                host.send_content(device.reference, bootstrap, {}, "short_code", variant=TAG_ONLY_KEYS)
+                network.run()
+                self.assertIn("packet_not_opened", kinds(device))
+                self.assertNotIn("bootstrapped", kinds(device))
+                host.send_content(device.reference, bootstrap, {}, "short_code")
+                network.run()
+                self.assertIn("bootstrapped", kinds(device))
+
+    def test_the_owner_signs_a_group_state_for_another_group(self) -> None:
+        """The signature the key store makes for another Group verifies for that Group, in the
+        signature content alone or in the group state too, and never for the state as it is."""
+        owner, host, *_ = self.joined_group(SUITES[0])
+        state, other = host.group_state, {**host.group, "epoch": host.group["epoch"] + 1}
+        for in_context_alone, named in ((True, state), (False, {**state, "group": other})):
+            signature = owner.signature_of_state(state, {"epoch": other["epoch"]}, in_context_alone=in_context_alone)
+            for value, group, verifies in ((named, other, True), (state, host.group, False)):
+                data = owner.wire.write("GroupState", {**value, "owner_signature": signature})
+                key = owner.public_key
+                self.assertEqual(owner.wire.verifies("GroupState", data, key, group, by_owner=True), verifies)
 
     def life_of_a_group(self, suite: int) -> None:
         _, host, member, network, _ = self.joined_group(suite)

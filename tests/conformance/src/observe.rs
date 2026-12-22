@@ -182,29 +182,42 @@ pub fn names_kind(pending: &Pending, kind: cpb_record_kind) -> bool {
     pending.name.kind == kind.0
 }
 
-/// Answers every write the devices ask for but the group state certificate of the host, and
-/// delivers the messages, until nothing else is left; gives whether the host asked to write it.
+/// As `confirm_all_but`, for the group state certificate of the host.
+///
+/// # Errors
+///
+/// As `confirm_all_but`.
+pub fn confirm_all_but_the_certificate(world: &mut World, host: usize) -> Result<bool, Failure> {
+    confirm_all_but(world, host, CERTIFICATE)
+}
+
+/// Answers every write the participants ask for but those of `kind` of the device `keeper`, and
+/// delivers the messages, until nothing else is left; gives whether the device asked to write one.
 ///
 /// # Errors
 ///
 /// A participant broke a rule of the interface.
-pub fn confirm_all_but_the_certificate(world: &mut World, host: usize) -> Result<bool, Failure> {
-    let answered = |device: usize, pending: &Pending| device != host || !names_kind(pending, CERTIFICATE);
+pub fn confirm_all_but(world: &mut World, keeper: usize, kind: cpb_record_kind) -> Result<bool, Failure> {
+    let answered = |device: usize, pending: &Pending| device != keeper || !names_kind(pending, kind);
     for _ in 0..SETTLE_STEPS {
         let others = world
             .devices
             .iter()
             .enumerate()
             .any(|(device, holder)| holder.store.pending().iter().any(|pending| answered(device, pending)));
-        if !others && world.network.is_empty() {
+        let of_tools = world.tools.iter().any(|tool| !tool.store.pending().is_empty());
+        if !others && !of_tools && world.network.is_empty() {
             break;
+        }
+        for tool in 0..world.tools.len() {
+            world.answer_held_tool_stores(tool)?;
         }
         for device in 0..world.devices.len() {
             world.answer_picked_stores(device, |pending| answered(device, pending))?;
         }
         let _ = world.run_messages(SETTLE_STEPS)?;
     }
-    Ok(asks_to_store(world, host, CERTIFICATE))
+    Ok(asks_to_store(world, keeper, kind))
 }
 
 /// Whether a device reported an event of `kind` since `mark`.

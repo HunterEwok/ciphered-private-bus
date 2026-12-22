@@ -487,6 +487,23 @@ impl World {
         })
     }
 
+    /// `cpb_core_set_external_device_key`.
+    ///
+    /// # Errors
+    ///
+    /// As `core_command`.
+    pub fn set_external_device_key(
+        &mut self,
+        position: usize,
+        suite: cpb_sys::cpb_cipher_suite,
+        public_key: &[u8],
+    ) -> Result<Call, String> {
+        self.core_command(position, "cpb_core_set_external_device_key", |core| {
+            // SAFETY: the core is live; the key is valid for the call and the core keeps no pointer.
+            unsafe { cpb_sys::cpb_core_set_external_device_key(core, suite, public_key.as_ptr(), public_key.len()) }
+        })
+    }
+
     /// `cpb_core_close_short_code_window`.
     ///
     /// # Errors

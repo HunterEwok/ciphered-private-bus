@@ -111,6 +111,7 @@ class Owner:
         advance: bool = False,
         next_suite: int | None = None,
         foreign_suite: int | None = None,
+        context: dict[str, Any] | None = None,
     ) -> bytes:
         """An owner key update of the Group it holds (Section 6.5) that reveals the key `revealed`
         names, signed with that key over the Group the update names, with `changes` made before the
@@ -118,7 +119,8 @@ class Owner:
         next epoch, as a device that takes the update does. With `next_suite` the hash of the key after
         the revealed one covers that cipher suite in place of the suite of the group, so the next
         update reveals a NextOwnerKey of that suite. With `foreign_suite` it is the update of a group
-        of that cipher suite in the same epoch, right in every field."""
+        of that cipher suite in the same epoch, right in every field. With `context` the update names
+        its Group and the signature covers that Group with `context` merged into it (Section 3.4)."""
         if foreign_suite is not None:
             foreign = Owner(foreign_suite, b"group of another suite")
             foreign.group["epoch"] = self.group["epoch"]
@@ -138,7 +140,9 @@ class Owner:
         update = merge(update, changes or {})
         # A key of another cipher suite signs nothing in this one: its owner key stands in for it.
         private_key = self.private_keys.get(new_owner_key, self.private_key)
-        signed = self.wire.signed("OwnerKeyUpdate", update, private_key, update["group"], by_owner=True)
+        signed = self.wire.signed(
+            "OwnerKeyUpdate", update, private_key, merge(update["group"], context or {}), by_owner=True
+        )
         if advance:
             self.previous = (self.group, self.next_key)
             self.group = {
@@ -232,6 +236,17 @@ class Owner:
             "display_names": {"header": {}, "group_name": group_name, "member_names": names},
         }
         return self.wire.write("FullGroupState", merge(full, full_changes or {}))
+
+    def signature_of_state(
+        self, state: dict[str, Any], group_changes: dict[str, Any], *, in_context_alone: bool
+    ) -> bytes:
+        """The signature the group owner would make over the GroupState `state` were its Group another
+        one, with `group_changes`: over that Group in the signature content (Section 3.4), and unless
+        `in_context_alone` over the state that names it too."""
+        group = merge(state["group"], group_changes)
+        named = state if in_context_alone else {**state, "group": group}
+        signed = self.wire.signed("GroupState", named, self.private_key, group, by_owner=True)
+        return self.wire.read("GroupState", signed)["owner_signature"]
 
     def request(
         self,

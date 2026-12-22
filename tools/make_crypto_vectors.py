@@ -32,6 +32,7 @@ from typing import Any
 from cpb_crypto import curves, gost, kem, pake, signatures, suites
 from cpb_crypto.curves import P256_ORDER, Point, PrimeCurve
 from cpb_crypto.suites import CipherSuite
+from cpb_device.short_code import CONTEXT_LABEL, SESPAKE_INDEX, SPAKE2PLUS_OF_SUITE
 from cpb_format import codec
 from cpb_format.schema import ROOT, Schema, load, suite_name
 
@@ -402,7 +403,7 @@ class SuiteVectors:
 
     def short_code_context(self) -> bytes:
         """The encoded ShortCodeContext of format.md, Section 8.6."""
-        value = {"label": SHORT_CODE_CONTEXT_LABEL, "cipher_suite": self.suite.number, "group": self.group}
+        value = {"label": CONTEXT_LABEL, "cipher_suite": self.suite.number, "group": self.group}
         return self.write("ShortCodeContext", value)
 
     def scalar(self, label: str, order: int) -> int:
@@ -1178,22 +1179,14 @@ KEY_FORMS = {
 }
 MLKEM_COEFFICIENT_ABOVE_Q = b"\xff\x0f"
 # format.md, Section 8.6: the exchange of the short bootstrapping code in each suite that has one.
-SPAKE2PLUS_OF_SUITE = {
-    suites.SUITE_0X0001: pake.P256_SHA256,
-    suites.SUITE_0X0002: pake.P256_SHA256,
-    suites.SUITE_0X0003: pake.P256_SHA256,
-    suites.SUITE_0X0004: pake.P384_SHA512,
-}
 SESPAKE_SUITE = suites.SUITE_0X0005
 # The suites whose lengths are all the same (Section 4.2).
 SUITE_OF_THE_SAME_LENGTHS = {suites.SUITE_0X0001: suites.SUITE_0X0006, suites.SUITE_0X0006: suites.SUITE_0X0001}
-SHORT_CODE_CONTEXT_LABEL = b"CPB short code"
 # A valid code of eight digits, and of eleven in suite 0x0005, and another the host may type.
 SHORT_CODE = b"20202021"
 OTHER_SHORT_CODE = b"20202022"
 SESPAKE_CODE = b"20202021202"
 OTHER_SESPAKE_CODE = b"20202021203"
-SESPAKE_INDEX = b"\x01"
 HOST = "A"
 NEW_DEVICE = "B"
 SMALL_ORDER_DESCRIPTION = "a point of small order: the shared point is the point at infinity"

@@ -21,12 +21,13 @@
 use cpb_conformance::captured::{
     BOOTSTRAPPING, CLEAR, Captured, CapturedDevice, Content, OwnerKeys, PAIR, SIGNED_BY_SENDER, TAG_CHANGED,
     bootstrap_with_captured_code, bytes_change, bytes_of, captured_host_group, captured_host_with_members, flip, join,
-    join_captured_host, latest_announcement, owner_held_group, sealed, sealed_bytes, start_and_pair, supported_suites,
+    join_captured_host, latest_announcement, owner_held_group, owner_held_group_of_a_captured_host, sealed,
+    sealed_bytes, start_and_pair, supported_suites,
 };
 use cpb_conformance::catalog::remove_member;
 use cpb_conformance::group::{
-    Group, HOST_NAME, Member, approve_held_devices, event_kinds, group_with_members, new_device, next_group_state,
-    reported, settle_network, state_of, step, step_ok,
+    Group, HOST_NAME, Member, admit_held_devices, approve_held_devices, begin_member_sessions, event_kinds,
+    group_with_members, new_device, next_group_state, reported, settle_network, state_of, step, step_ok,
 };
 use cpb_conformance::json::{self, Value};
 use cpb_conformance::states::{discard_claim, discards, discards_naming, message_kind, stops_for_good, takes_nothing};
@@ -35,7 +36,8 @@ use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
 use cpb_simulator::results::Outcome;
 use cpb_simulator::{Participant, Start, World};
 use cpb_sys::{
-    cpb_check, cpb_core_state, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_stop_reason,
+    cpb_check, cpb_core_state, cpb_draft_kind, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role,
+    cpb_stop_reason,
 };
 
 /// The seed of every run in this file.
@@ -47,6 +49,12 @@ const OWNER_ADDRESS: &[u8] = b"owner";
 const NEXT_GROUP_STATE: u32 = 2;
 /// The host responses a host sends to one owner request (format C.3).
 const ONE_HOST_RESPONSE: usize = 1;
+/// The receivers a change of permissions names.
+const ONE_RECEIVER: u16 = 1;
+/// The data packets of the transfer a group member opens to a captured one.
+const TRANSFER_LENGTH: u32 = 1;
+/// The application protocol of that transfer.
+const TRANSFER_PROTOCOL: u16 = 9;
 /// Two owner request authorizations in one request, one more than format 11.3 allows.
 const TWO_AUTHORIZATIONS: i128 = 2;
 /// The one authorization of an honest request for the admission requests.
@@ -438,6 +446,85 @@ fn member_discards_host_lines_whose_host_line_proof_fails() -> Result<(), Failur
             TEST,
             "format 7.4, 9.7",
             "a group member takes the honest host line of a later group state: it reports CPB_EVENT_GROUP_STATE_ACCEPTED",
+            &event_kinds(&world, Participant::Device(device), mark),
+            reported(&world, Participant::Device(device), mark, cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED),
+        )?;
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// The signature of the group owner over a group state covers the Group, in the signature content
+/// and in the group state itself (format 3.4, 6.2). A captured host gives a member a later group state,
+/// in a `HostLine` and in a group state update packet, that differs from the honest one in the
+/// signature alone: the key of the group owner made it for a Group of another epoch, with another
+/// next owner key hash, or with another owner key. The member discards each naming
+/// `CPB_CHECK_SIGNATURE`; the honest `HostLine` it then takes.
+///
+/// Requirement: R-026
+/// Requirement: R-054
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn member_takes_no_group_state_signed_for_another_group() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/captured_group_states.rs::member_takes_no_group_state_signed_for_another_group";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let (mut group, host, owner) = owner_held_group_of_a_captured_host(&mut world, TEST, &captured, suite)?;
+        let device = new_device(&mut world, TEST, "member", suite)?;
+        bootstrap_with_captured_code(&mut world, TEST, &captured, &host, device, b"member")?;
+        admit_held_devices(&mut world, TEST, &mut group)?;
+        begin_member_sessions(&mut world, TEST, &group)?;
+        let reference = world.key_reference_of(device)?;
+        let held = state_of(&mut world, device)?;
+        captured.set(&mut world, &host, "send_certificates", Value::Bool(false))?;
+        next_group_state(&mut world, TEST, &group)?;
+        let next_epoch = Value::Number(i128::from(held.epoch).saturating_add(1));
+        for (what, group_changes) in [
+            ("another epoch", json::object([("epoch", next_epoch)])),
+            ("another next owner key hash", json::object([("next_owner_key_hash", flip())])),
+            ("another owner key", json::object([("owner_key", flip())])),
+        ] {
+            for in_context_alone in [true, false] {
+                let signature =
+                    captured.owner_signature_of_state(&owner, &host, group_changes.clone(), in_context_alone)?;
+                let changes =
+                    json::object([("group_state", json::object([("owner_signature", bytes_change(&signature))]))]);
+                let line = host_line(&mut world, &captured, &host, &reference, changes.clone())?;
+                let request = [
+                    ("peer", json::hex(&reference)),
+                    ("held_number", Value::Number(i128::from(held.group_state_number))),
+                    ("changes", changes),
+                ];
+                let (sealed, _) = captured.quietly(&mut world, &host, "update_to", request)?;
+                for (carrier, message) in
+                    [("a HostLine", line), ("a group state update packet", bytes_of(&sealed, "packet")?)]
+                {
+                    let expected = format!(
+                        "a group member discards {carrier} of its host with a later group state that the group owner's \
+                         key signed for {what}, right in every other field: CPB_STATUS_DISCARDED, the log names \
+                         CPB_CHECK_SIGNATURE, nothing sent, stored or reported"
+                    );
+                    let claim = discard_claim(TEST, &["R-026", "R-054"], "format 3.4, 6.2, 7.4, 9.7", &expected);
+                    let check = cpb_check::CPB_CHECK_SIGNATURE;
+                    if !discards_naming(&mut world, claim, device, &host.address, message, check)? {
+                        failed.push(format!(
+                            "{suite:?}: {carrier} signed for {what} (in the context alone: {in_context_alone}) was not \
+                             discarded under its signature"
+                        ));
+                    }
+                }
+            }
+        }
+        let honest = host_line(&mut world, &captured, &host, &reference, json::object([]))?;
+        let mark = world.mark();
+        world.inject(Participant::Device(device), &host.address, honest)?;
+        step(
+            &world,
+            TEST,
+            "format 7.4",
+            "the group member takes the honest HostLine of that group state: CPB_EVENT_GROUP_STATE_ACCEPTED",
             &event_kinds(&world, Participant::Device(device), mark),
             reported(&world, Participant::Device(device), mark, cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED),
         )?;
@@ -1150,6 +1237,65 @@ fn owner_request(
             ("authorizations", Value::Number(authorizations)),
         ],
     )
+}
+
+/// A group member that may send to another but may not be sent to by it, though the two hold a pipe
+/// (format 7.2): it discards the setup packet of the other naming `CPB_CHECK_PERMISSION`, which it
+/// took before the group owner forbade it, and its own transfer to the other still leaves.
+///
+/// Requirement: T-057
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn member_takes_no_transfer_against_a_permission_one_way() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/captured_group_states.rs::member_takes_no_transfer_against_a_permission_one_way";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let mut group = group_with_members(&mut world, TEST, suite, 1)?;
+        let sender = join(&mut world, TEST, &captured, &mut group, "captured member")?;
+        let device = group.members.first().ok_or("the group has no member")?.device;
+        let reference = world.key_reference_of(device)?;
+        let call = world.draft_begin(group.tool, cpb_draft_kind::CPB_DRAFT_NEXT)?;
+        step_ok(&world, TEST, "api.md 8", call)?;
+        let (call, sender_line) = world.draft_find_member(group.tool, &sender.reference)?;
+        step_ok(&world, TEST, "api.md 8", call)?;
+        let (call, device_line) = world.draft_find_member(group.tool, &reference)?;
+        step_ok(&world, TEST, "api.md 8", call)?;
+        let call = world.draft_set_permissions(group.tool, sender_line, device_line, ONE_RECEIVER, false)?;
+        step_ok(&world, TEST, "api.md 8, format 6.3", call)?;
+        let call = world.approve_draft(group.tool)?;
+        step_ok(&world, TEST, "api.md 8, format 6.1", call)?;
+        settle_network(&mut world, TEST)?;
+        start_and_pair(&mut world, TEST, &captured, &sender, &reference)?;
+        let content = Content::honest("SetupPacketContent", json::object([]));
+        let setup = sealed(&mut world, &captured, &sender, &reference, content)?;
+        let expected = "a group member discards the setup packet of a group member whose permissions do not contain \
+                        its line index, though it may itself send to that member and holds a pipe with it: \
+                        CPB_STATUS_DISCARDED, the log names CPB_CHECK_PERMISSION, nothing sent, stored or reported";
+        let claim = discard_claim(TEST, &["T-057"], "format 6.3, 7.2, 9.5, C.3; api.md A.6", expected);
+        let check = cpb_check::CPB_CHECK_PERMISSION;
+        if !discards_naming(&mut world, claim, device, &sender.address, setup, check)? {
+            failed.push(format!("{suite:?}: a transfer against a permission one way was taken"));
+        }
+        let mark = world.mark();
+        let (call, _) = world.open_transfer(device, &sender.reference, TRANSFER_LENGTH, TRANSFER_PROTOCOL)?;
+        let packets = world
+            .sent_since(Participant::Device(device), mark)
+            .iter()
+            .filter(|envelope| message_kind(&envelope.bytes) == Some(cpb_message_kind::CPB_MESSAGE_PACKET))
+            .count();
+        step(
+            &world,
+            TEST,
+            "format 6.3, 7.2; api.md 4.4",
+            "the same group member opens a transfer to the other: CPB_STATUS_OK and its setup packet is sent",
+            &format!("{:?}; packets sent {packets}", call.status),
+            call.is_ok() && packets == 1,
+        )?;
+    }
+    fail_if_any(TEST, SEED, &failed)
 }
 
 /// A captured group member and a core group member that hold a pipe, each allowed to send to the

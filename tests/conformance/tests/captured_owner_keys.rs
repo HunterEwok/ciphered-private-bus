@@ -216,6 +216,10 @@ const ANOTHER_CIPHER_SUITE: &str = "another cipher suite";
 /// key and next owner key hash.
 const SIGNED_FOR_ANOTHER_EPOCH: &str = "the Group of the host, signed for the same owner keys in another epoch";
 
+/// As `SIGNED_FOR_ANOTHER_EPOCH`, with the other Group in the signature content alone (format 3.4).
+const OTHER_EPOCH_IN_CONTEXT: &str =
+    "the Group of the host, signed with that of another epoch in the signature content";
+
 /// Gives the host owner key updates that differ from the honest one only in what a check of
 /// format 6.5 covers; it must discard each.
 fn refused_updates(
@@ -243,6 +247,7 @@ fn refused_updates(
             SIGNED_FOR_ANOTHER_EPOCH,
             vec![("changes", of_epoch(ANOTHER_EPOCH)), ("signed_changes", of_epoch(held_epoch))],
         ),
+        (OTHER_EPOCH_IN_CONTEXT, vec![("context", json::object([("epoch", Value::Number(ANOTHER_EPOCH))]))]),
         ("the owner key of the Group in place of the next one", vec![(REVEALED, Value::Text(CURRENT_KEY.to_owned()))]),
         ("an owner key the Group does not name", vec![(REVEALED, Value::Text(FRESH_KEY.to_owned()))]),
         (ANOTHER_CIPHER_SUITE, vec![("foreign_suite", Value::Number(i128::from(other_suite(suite)?.0)))]),
@@ -263,7 +268,7 @@ fn refused_updates(
         let mark = world.mark();
         let named_check = match what {
             ANOTHER_CIPHER_SUITE => Some(cpb_check::CPB_CHECK_CIPHER_SUITE),
-            SIGNED_FOR_ANOTHER_EPOCH => Some(cpb_check::CPB_CHECK_SIGNATURE),
+            SIGNED_FOR_ANOTHER_EPOCH | OTHER_EPOCH_IN_CONTEXT => Some(cpb_check::CPB_CHECK_SIGNATURE),
             _ => None,
         };
         let discarded = match named_check {

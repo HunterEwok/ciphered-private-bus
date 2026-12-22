@@ -10,7 +10,8 @@ use cpb_simulator::interface::EventDetail;
 use cpb_simulator::storage::{Record, RecordName};
 use cpb_simulator::{DeviceConfig, Envelope, Participant, Start, World};
 use cpb_sys::{
-    cpb_check, cpb_cipher_suite, cpb_core_state, cpb_event_kind, cpb_record_kind, cpb_role, cpb_status, cpb_stop_reason,
+    cpb_check, cpb_cipher_suite, cpb_core_state, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role,
+    cpb_status, cpb_stop_reason,
 };
 
 use crate::catalog::remove_member_and_tell_it;
@@ -18,7 +19,7 @@ use crate::group::{
     Group, approve_held_devices, bootstrap_with_host_code, bound_first_host, event_kinds, group_with_members,
     hosted_group, hosted_group_with, new_device, reported, settle_network, state_of, step, step_ok,
 };
-use crate::observe::holds_record;
+use crate::observe::{confirm_all_but, holds_record, sent_kinds};
 use crate::{Claim, Failure, Strength, record};
 
 /// A host limit that no group of these tests fits in: the host is named for more group members
@@ -271,6 +272,40 @@ pub fn stops_for_good(
             && sent == 0,
     )?;
     stays_stopped(world, test, device, reason)
+}
+
+/// With every write held: a device that took a message since `mark` asks to write the record of
+/// `kind` and, until that write is confirmed, whatever else is, reports no event of `acting` and sends
+/// no message `depends` says would hang on it (api.md 5.2). The writes left stay unconfirmed.
+///
+/// # Errors
+///
+/// It did not, or a participant broke a rule of the interface.
+pub fn waits_for_the_write(
+    world: &mut World,
+    test: &str,
+    (device, mark): (usize, usize),
+    (kind, acting): (cpb_record_kind, cpb_event_kind),
+    depends: impl Fn(cpb_message_kind) -> bool,
+) -> Result<(), Failure> {
+    let asked = confirm_all_but(world, device, kind)?;
+    let participant = Participant::Device(device);
+    let sent: Vec<cpb_message_kind> =
+        sent_kinds(world, device, mark).into_iter().filter(|kind| depends(*kind)).collect();
+    step(
+        world,
+        test,
+        "api.md 5.2",
+        &format!(
+            "the device asks to write {kind:?} and until the application confirms that write reports no {acting:?} \
+             and sends nothing that depends on the record"
+        ),
+        &format!(
+            "asked: {asked}; events: {}; sent of what depends on it: {sent:?}",
+            event_kinds(world, participant, mark)
+        ),
+        asked && !reported(world, participant, mark, acting) && sent.is_empty(),
+    )
 }
 
 /// The reasons of the `CPB_EVENT_STOPPED` a device reported since `mark`, in order.
@@ -562,12 +597,12 @@ pub fn answers_and_takes_nothing(
     let after = snapshot(world, host)?;
     let sent: Vec<Vec<u8>> =
         world.sent_since(participant, mark).iter().map(|envelope| envelope.bytes.clone()).collect();
-    let kinds: Vec<Option<cpb_sys::cpb_message_kind>> = sent.iter().map(|bytes| message_kind(bytes)).collect();
+    let kinds: Vec<Option<cpb_message_kind>> = sent.iter().map(|bytes| message_kind(bytes)).collect();
     let signatures = world.signature_requests_since(participant, mark).len();
     let (epoch_before, number_before) = (before.state.2, before.state.3);
     let (epoch_after, number_after) = (after.state.2, after.state.3);
     let held = call.is_ok()
-        && kinds == [Some(cpb_sys::cpb_message_kind::CPB_MESSAGE_HOST_RESPONSE)]
+        && kinds == [Some(cpb_message_kind::CPB_MESSAGE_HOST_RESPONSE)]
         && signatures == 0
         && world.events_since(participant, mark).is_empty()
         && before == after;
@@ -591,12 +626,12 @@ pub fn discard_claim<'a>(test: &'a str, requirements: &'a [&'a str], section: &'
 
 /// The kind of a bus message from its header: the third byte (format 3.6, 9.1).
 #[must_use]
-pub fn message_kind(bytes: &[u8]) -> Option<cpb_sys::cpb_message_kind> {
-    bytes.get(2).map(|kind| cpb_sys::cpb_message_kind(u32::from(*kind)))
+pub fn message_kind(bytes: &[u8]) -> Option<cpb_message_kind> {
+    bytes.get(2).map(|kind| cpb_message_kind(u32::from(*kind)))
 }
 
 /// Every message the world saw of `kind`, oldest first.
 #[must_use]
-pub fn seen_of_kind(world: &World, kind: cpb_sys::cpb_message_kind) -> Vec<Envelope> {
+pub fn seen_of_kind(world: &World, kind: cpb_message_kind) -> Vec<Envelope> {
     world.seen.iter().filter(|envelope| message_kind(&envelope.bytes) == Some(kind)).cloned().collect()
 }

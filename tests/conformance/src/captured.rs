@@ -617,13 +617,7 @@ pub fn device_with_held_key(
     let device = world.add_device(name, config);
     let call = world.prepare_device(device, Start::default())?;
     step_ok(world, test, "api.md 3.1", call)?;
-    let key = holder.key.clone();
-    let length = key.len();
-    let pointer = key.as_ptr();
-    let call = world.core_command(device, "cpb_core_set_external_device_key", |core| {
-        // SAFETY: the core is live; the key is valid for the call and the core keeps no pointer.
-        unsafe { cpb_sys::cpb_core_set_external_device_key(core, suite, pointer, length) }
-    })?;
+    let call = world.set_external_device_key(device, suite, &holder.key)?;
     step_ok(world, test, "api.md 5.4", call)?;
     let call = world.start_session(device)?;
     step_ok(world, test, "api.md 3.1", call)?;
@@ -643,21 +637,7 @@ pub fn owner_held_group(
     captured: &Captured,
     suite: cpb_cipher_suite,
 ) -> Result<(Group, OwnerKeys), Failure> {
-    ensure_oracle(world, test);
-    captured.sign_for(world);
-    let owner = captured.new_owner(world, "owner", suite)?;
-    let tool = world.add_tool("tool", suite);
-    if let Some(holder) = world.tools.get_mut(tool) {
-        holder.owner_key_location = cpb_key_location::CPB_KEY_EXTERNAL;
-    }
-    let call = world.start_tool(tool)?;
-    step_ok(world, test, "api.md 8", call)?;
-    let (key, next) = (owner.group.owner_key.clone(), owner.next_owner_key.clone());
-    let call = world.tool_command(tool, "cpb_tool_set_external_owner_keys", |handle| {
-        // SAFETY: the tool is live; both keys are valid for the call and the tool keeps no pointer.
-        unsafe { cpb_sys::cpb_tool_set_external_owner_keys(handle, key.as_ptr(), key.len(), next.as_ptr(), next.len()) }
-    })?;
-    step_ok(world, test, "api.md 5.4, 8", call)?;
+    let (tool, owner) = tool_of_a_key_store(world, test, captured, suite)?;
     let host = new_device(world, test, "host", suite)?;
     let host_key = world.device_key(host)?;
     let reference = world.key_reference_of(host)?;
@@ -745,6 +725,29 @@ impl Captured {
 }
 
 impl Captured {
+    /// The signature of the group owner over the group state the captured device `holder` holds, were
+    /// its Group another one with `group_changes`: in the signature content, and unless
+    /// `in_context_alone` in the group state too (`owner_signature_of_state` of
+    /// `tools/cpb_device/server.py`).
+    ///
+    /// # Errors
+    ///
+    /// The process failed.
+    pub fn owner_signature_of_state(
+        &self,
+        owner: &OwnerKeys,
+        holder: &CapturedDevice,
+        group_changes: Value,
+        in_context_alone: bool,
+    ) -> Result<Vec<u8>, Failure> {
+        let fields = [
+            ("holder", Value::Text(holder.name.clone())),
+            ("group", group_changes),
+            ("in_context_alone", Value::Bool(in_context_alone)),
+        ];
+        self.owner_message(owner, "owner_signature_of_state", fields)
+    }
+
     /// How many admission requests the key store `owner` takes from the host response `response` to
     /// its last request (`owner_admission_requests` of `tools/cpb_device/server.py`).
     ///
@@ -805,6 +808,11 @@ pub const SECOND_ANNOUNCEMENT: &str = "second_announcement";
 pub const PAIR: &str = "pair";
 /// The exchange of the keys of a bootstrapping (format 9.9).
 pub const BOOTSTRAPPING: &str = "bootstrapping";
+/// The exchange of a short bootstrapping code (format 8.6).
+pub const SHORT_CODE: &str = "short_code";
+/// The keys of a bootstrapping exchange derived without the code secret, or of a short code exchange
+/// derived without its shared key.
+pub const TAG_ONLY_KEYS: &str = "tag_only_keys";
 
 /// What a captured device seals to the session of `peer` under the sending key of its pipe of
 /// `exchange`, without sending it: a content of `type_name` an honest device of its role would
@@ -935,6 +943,61 @@ pub fn captured_host_group(
     let tool = world.add_tool("tool", suite);
     let call = world.start_tool(tool)?;
     step_ok(world, test, "api.md 8", call)?;
+    captured_host_of(world, test, captured, tool, suite)
+}
+
+/// As `captured_host_group`, with the owner keys in a key store of the captured devices' process, as
+/// `owner_held_group` has them.
+///
+/// # Errors
+///
+/// As `captured_host_group`.
+pub fn owner_held_group_of_a_captured_host(
+    world: &mut World,
+    test: &str,
+    captured: &Captured,
+    suite: cpb_cipher_suite,
+) -> Result<(Group, CapturedDevice, OwnerKeys), Failure> {
+    let (tool, owner) = tool_of_a_key_store(world, test, captured, suite)?;
+    let (group, host) = captured_host_of(world, test, captured, tool, suite)?;
+    let binding = world.group_of_tool(tool)?;
+    captured.bind_owner_group(&owner, &binding)?;
+    Ok((group, host, owner))
+}
+
+/// A tool whose owner keys a key store of the captured devices' process holds, and that key store.
+fn tool_of_a_key_store(
+    world: &mut World,
+    test: &str,
+    captured: &Captured,
+    suite: cpb_cipher_suite,
+) -> Result<(usize, OwnerKeys), Failure> {
+    ensure_oracle(world, test);
+    captured.sign_for(world);
+    let owner = captured.new_owner(world, "owner", suite)?;
+    let tool = world.add_tool("tool", suite);
+    if let Some(holder) = world.tools.get_mut(tool) {
+        holder.owner_key_location = cpb_key_location::CPB_KEY_EXTERNAL;
+    }
+    let call = world.start_tool(tool)?;
+    step_ok(world, test, "api.md 8", call)?;
+    let (key, next) = (owner.group.owner_key.clone(), owner.next_owner_key.clone());
+    let call = world.tool_command(tool, "cpb_tool_set_external_owner_keys", |handle| {
+        // SAFETY: the tool is live; both keys are valid for the call and the tool keeps no pointer.
+        unsafe { cpb_sys::cpb_tool_set_external_owner_keys(handle, key.as_ptr(), key.len(), next.as_ptr(), next.len()) }
+    })?;
+    step_ok(world, test, "api.md 5.4, 8", call)?;
+    Ok((tool, owner))
+}
+
+/// The group `tool` creates with a captured device as its first host.
+fn captured_host_of(
+    world: &mut World,
+    test: &str,
+    captured: &Captured,
+    tool: usize,
+    suite: cpb_cipher_suite,
+) -> Result<(Group, CapturedDevice), Failure> {
     let host = captured.add(world, "captured host", suite)?;
     let call = world.create_group(tool, &host.key, HOST_NAME)?;
     step_ok(world, test, "api.md 8, format 11.1", call)?;

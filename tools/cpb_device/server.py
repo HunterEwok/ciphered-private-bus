@@ -85,6 +85,10 @@ class Server:
             "accept_code": lambda device, request: device.accept_code(
                 raw(request, "code"), raw(request, "proposed_name")
             ),
+            "announce_short_code": lambda device, request: device.announce_short_code(
+                raw(request, "digits"), raw(request, "proposed_name")
+            ),
+            "enter_short_code": lambda device, request: device.enter_short_code(raw(request, "digits")),
             "issue_code": lambda device, _request: {"code": device.issue_code().hex()},
             "evidence_of": lambda device, request: {
                 "bytes": device.evidence_of(
@@ -196,6 +200,13 @@ class Server:
             return {"ok": True, "result": {"epochs": owner.admission_epochs(raw(request, "response"))}}
         if command == "new_owner_key":
             return {"ok": True, "result": {"key": self.owners[request["device"]].new_key().hex()}}
+        if command == "owner_signature_of_state":
+            signature = self.owners[request["device"]].signature_of_state(
+                self.devices[request["holder"]].group_state,
+                from_changes(request["group"]),
+                in_context_alone=request["in_context_alone"],
+            )
+            return {"ok": True, "result": {"bytes": signature.hex()}}
         if command in OWNER_COMMANDS:
             owner = self.owners[request["device"]]
             return {"ok": True, "result": {"bytes": self.owner_command(owner, command, request).hex()}}
@@ -250,6 +261,7 @@ class Server:
                 advance=request.get("advance", False),
                 next_suite=request.get("next_suite"),
                 foreign_suite=request.get("foreign_suite"),
+                context=from_changes(request.get("context", {})),
             )
         if command == "owner_closure":
             return owner.closure(

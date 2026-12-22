@@ -29,6 +29,7 @@ use cpb_conformance::json::{self, Value};
 use cpb_conformance::observe::devices_named;
 use cpb_conformance::states::{
     discard_claim, discards, discards_naming, message_kind, snapshot, stops_for_good, takes_nothing,
+    waits_for_the_write,
 };
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
 use cpb_simulator::interface::EventDetail;
@@ -541,7 +542,7 @@ fn a_member_takes_a_forgotten_number_again(
 
 /// A group member takes an update unavailable packet from the host of the group state it holds in
 /// the host's current session, here a captured host, and stops: it cannot be brought forward
-/// (format 9.8, 15).
+/// (format 9.8, 15). It stops only once the record of it is written (api.md 5.2).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn member_stops_on_an_update_unavailable_packet_of_its_host() -> Result<(), Failure> {
@@ -562,9 +563,14 @@ fn member_stops_on_an_update_unavailable_packet_of_its_host() -> Result<(), Fail
             Content::honest("UpdateUnavailablePacketContent", json::object([])),
         )?;
         let mark = world.mark();
-        world.inject(Participant::Device(device), &host.address, packet)?;
-        settle_network(&mut world, TEST)?;
         let kept = cpb_record_kind::CPB_RECORD_UPDATE_UNAVAILABLE;
+        world.store_policy.hold = true;
+        world.inject(Participant::Device(device), &host.address, packet)?;
+        let stopped = cpb_event_kind::CPB_EVENT_STOPPED;
+        waits_for_the_write(&mut world, TEST, (device, mark), (kept, stopped), |_| true)?;
+        world.store_policy.hold = false;
+        world.answer_held_stores(device)?;
+        settle_network(&mut world, TEST)?;
         stops_for_good(&mut world, TEST, device, mark, cpb_stop_reason::CPB_STOP_UPDATE_UNAVAILABLE, kept)?;
     }
     fail_if_any(TEST, SEED, &failed)
@@ -629,12 +635,17 @@ fn packets_of_an_uncaptured_sender_changed_in_flight_are_discarded() -> Result<(
             &event_kinds(&world, Participant::Device(receiver.device), mark),
             opened_from(&world, receiver.device, mark, &sender.reference) && last_taken && !ended_early,
         )?;
+        // The members' names went to each member in its group state update and in the line packets
+        // between the two (format 9.7, 9.13).
+        let sealed_only = [
+            ("the payload", PAYLOAD),
+            ("the group name", GROUP_NAME),
+            ("the host's name", HOST_NAME),
+            ("the sender's name", &sender.name),
+            ("the receiver's name", &receiver.name),
+        ];
         let open: Vec<&str> =
-            [("the payload", PAYLOAD), ("the group name", GROUP_NAME), ("the host's name", HOST_NAME)]
-                .into_iter()
-                .filter(|(_, bytes)| in_the_clear(&world, bytes))
-                .map(|(what, _)| what)
-                .collect();
+            sealed_only.into_iter().filter(|(_, bytes)| in_the_clear(&world, bytes)).map(|(what, _)| what).collect();
         let claim = Claim {
             test: TEST,
             requirements: &[],

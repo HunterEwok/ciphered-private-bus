@@ -790,7 +790,10 @@ impl Core<'_> {
             self.place_peers_anew()?;
             // The line in the new group state goes to every device beside the session announcement
             // made, the same bytes (format 7.5): each device that stays in the group takes it and
-            // answers with its own. The offer is of the epoch held, so the session goes on.
+            // answers with its own. The offer is of the epoch held, so the session goes on. So does
+            // every device this group state makes a group member, whatever it was before: a host
+            // made its announcement without a line. These records are of a group member only: the
+            // host of a group state holds the full group state.
             if let Some(session) = self.session.as_mut()
                 && matches!(session.announcing, Announcing::Made { .. })
             {

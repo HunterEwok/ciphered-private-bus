@@ -35,6 +35,8 @@ const FIRST_LINE: u16 = 0;
 const SECOND_LINE: u16 = 1;
 /// The line of the host in the group state that no longer names the second member.
 const HOST_LINE_WITHOUT_SECOND: u16 = 1;
+/// The line of the host in a group state that names the second member as host instead.
+const FORMER_HOST_LINE: u16 = 2;
 /// The records of a new group state confirmed while the last is still being written.
 const RECORDS_BEFORE_LAST: usize = 2;
 
@@ -116,6 +118,45 @@ fn a_member_announces_its_session_once_more_beside_its_line_in_the_new_group_sta
     assert_eq!(sent.destination, Destination::AllDevices, "the announcement goes first");
     assert_eq!(announced(&sent.bytes), (LATER, earlier), "the same announcement, byte for byte");
     assert_eq!(announcements_of(&collect(&mut nodes), FIRST), [], "once");
+}
+
+/// Node `node` takes the group state of `group` in a `HostLine` and writes its records.
+fn takes_from_host_line(nodes: &mut [Node<'_>], node: usize, group: &TestGroup, line: u16) {
+    give(&mut nodes[node].core, &anyone(), &host_line_message(group, line)).unwrap();
+    confirm_with(&mut nodes[node].core, Status::Ok);
+    assert_eq!(number_and_ready(nodes, node).0, LATER);
+}
+
+#[test]
+fn a_host_that_becomes_a_group_member_announces_its_session_once_more_beside_its_line() {
+    let mut memories = memories(&state_config(), DEVICES);
+    let mut nodes = on_earlier(&mut memories);
+    // The announcement of the host, which it made alone, as the first member keeps it.
+    let slot = slot_of(&nodes[FIRST].core, &nodes[HOST].device());
+    let length = held_of(&nodes, FIRST, HOST).announcement_length;
+    let area = &*nodes[FIRST].core.areas.peer_bytes;
+    let earlier = peer_part(area, first_suite(), slot, PeerPart::Announcement { length }).unwrap().to_vec();
+    let later = numbered(group_of(&nodes, SECOND_LINE), LATER);
+    // A host takes no group state from a HostLine; what it announces does not depend on how the
+    // group state came, so the offer is given to it as to a group member.
+    let hosted = nodes[HOST].core.group.unwrap();
+    nodes[HOST].core.group.as_mut().unwrap().host = SECOND_LINE;
+    give(&mut nodes[HOST].core, &anyone(), &host_line_message(&later, FORMER_HOST_LINE)).unwrap();
+    nodes[HOST].core.group = Some(hosted);
+    assert!(nodes[HOST].core.group.unwrap().is_host());
+    confirm_with(&mut nodes[HOST].core, Status::Ok);
+    assert_eq!(number_and_ready(&nodes, HOST).0, LATER);
+    let sent = poll_message(&mut nodes[HOST].core).unwrap();
+    assert_eq!(sent.destination, Destination::AllDevices, "the announcement goes first");
+    assert_eq!(announced(&sent.bytes), (LATER, earlier), "the same announcement, now beside its line");
+    assert_eq!(announcements_of(&collect(&mut nodes), HOST), [], "once");
+    // A group member of the same group state learns its line from it, and the pipe goes on.
+    takes_from_host_line(&mut nodes, FIRST, &later, FIRST_LINE);
+    assert!(held_of(&nodes, FIRST, HOST).place_unknown);
+    give_to(&mut nodes, FIRST, HOST, &sent.bytes).unwrap();
+    let held = held_of(&nodes, FIRST, HOST);
+    assert!(!held.place_unknown && held.pipe.keys.is_some());
+    assert_eq!((held.line_index, held.link.is_host), (FORMER_HOST_LINE, false));
 }
 
 #[test]

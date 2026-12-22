@@ -1282,7 +1282,7 @@ a device whose key it keeps as copied: it answers no announcement of a new devic
 holds no admission request for it (Sections 8.2 to 8.6). The host keeps the evidence itself, revokes
 the key of that device, listing its line in `revoked` of the group state certificates it makes
 (Section 6.7), and sends the evidence to each group member that exchanges packets with that device
-(Section 9.14).
+(Section 9.14). It keeps the evidence as long as the group state it hosts has a line of that key.
 
 ### 7.4. Host Line
 

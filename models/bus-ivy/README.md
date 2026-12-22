@@ -38,14 +38,22 @@ The goals that bear on the rules of the bus:
 | --- | --- | --- |
 | Ivy | 1.8.26 (Python package `ms-ivy`, with Z3 5.5.0) | <https://github.com/microsoft/ivy> |
 
-`ivy_check summary=true bus.ivy` reads the model, checks that its conditions are in the decidable
-fragment of the tool, lists what is assumed and what is to be proved, and answers `OK`. It proves
-nothing.
+[`requirements.txt`](requirements.txt) pins the packages by version and hash.
+
+```sh
+sh models/bus-ivy/check_bus_ivy.sh
+```
+
+The script proves every condition of the invariant at the start and after each step, and every
+assertion inside a step. It prints one line for each check and at the end `ALL PASS` or
+`SOME FAILED`. `ivy_check summary=true bus.ivy` only reads the model: it checks that the conditions
+are in the decidable fragment of the tool and lists what is assumed and what is to be proved.
 
 ## What it does not have yet
 
-`bus.ivy` declares the state of the bus, its steps and the properties named from the goals above. No
-property is proved: the inductive invariant is still to be found. There is no check in CI.
+`bus.ivy` declares the state of the bus, its steps, the properties named from the goals above and the
+auxiliary conditions of the inductive invariant. They are not proved yet, and there is no check in
+CI.
 
 ## References
 

@@ -60,6 +60,9 @@
 #   CHECKS_AT_ONCE      the number of checks at once, instead of the number this script chooses
 #   CHECK_TIMES_FILE    the times file of an earlier run (id, seconds, peak memory in KiB): the checks
 #                       it does not name start first, then the longest
+#   CHECKS_LAST         checks that start after all others, as "KIND NAME" separated by ";", for
+#                       checks that may give no answer; when the run is stopped and only these were
+#                       still running, the last line says how many checks answered and that all passed
 #
 # No check has a time limit.
 
@@ -392,6 +395,17 @@ else
     "first, then the longest first; times from $CHECK_TIMES_FILE"
 fi
 
+# The checks named in CHECKS_LAST go to the end of the order.
+if [ -n "${CHECKS_LAST:-}" ]; then
+  awk -F '\t' -v last="$CHECKS_LAST" '
+    BEGIN {count = split(last, names, ";"); for (i = 1; i <= count; i++) wanted[names[i]] = 1}
+    ($2 " " $3) in wanted {held[++kept] = $0; next}
+    {print}
+    END {for (i = 1; i <= kept; i++) print held[i]}' "$order_file" > "$order_file.last"
+  mv "$order_file.last" "$order_file"
+  say "last in the order, they may give no answer: $CHECKS_LAST"
+fi
+
 # Runs one ProVerif with the memory limit and prints how it ended (its exit status, or the name of
 # the signal that ended it), its seconds and its peak memory in KiB.
 cat > "$work_dir/run_with_limit.py" <<'PY'
@@ -543,7 +557,23 @@ stop_checks() {
     fi
   done || true
 }
-trap 'say "stopped by the user"; stop_checks; summary; exit 130' INT TERM
+# When the run is stopped: how many checks answered, and whether only checks of CHECKS_LAST were
+# still running while every answer so far passed.
+answered_when_stopped() {
+  local answered running
+  answered="$(wc -l < "$work_dir/verdicts.tsv")"
+  running="$(cat "$work_dir"/running/* 2>/dev/null | sort | paste -s -d ';' || true)"
+  say "answered: $answered of $total_checks; running when stopped: ${running:-none}"
+  if ! grep -q '^FAIL' "$work_dir/verdicts.tsv" && [ -n "$running" ] && [ -n "${CHECKS_LAST:-}" ] \
+    && awk -v running="$running" -v last="$CHECKS_LAST" 'BEGIN {
+      count = split(last, names, ";"); for (i = 1; i <= count; i++) wanted[names[i]] = 1
+      count = split(running, names, ";"); for (i = 1; i <= count; i++) if (!(names[i] in wanted)) exit 1
+    }'; then
+    say "ANSWERED ALL PASS: $answered of $total_checks answered, all PASS;" \
+      "$(( total_checks - answered )) running when stopped: $running"
+  fi
+}
+trap 'say "stopped by the user"; stop_checks; summary; answered_when_stopped; exit 130' INT TERM
 
 started_all="$(date +%s)"
 (

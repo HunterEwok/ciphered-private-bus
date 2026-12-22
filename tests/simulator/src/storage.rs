@@ -9,8 +9,9 @@
 //! A write may also fail, and is then confirmed with `CPB_STATUS_STORAGE_FAILED`. The store holds
 //! the records as opaque bytes: their contents are the implementation's (format 15 and api.md 5.2
 //! give only that a record begins with its kind and the version of its form). The group copy is the
-//! one record that leaves the device: the application keeps it outside, and never gives it back with
-//! the others (api.md 5.2).
+//! one record that leaves the device: its bytes are the `GroupCopy` message itself, with no kind and
+//! no version before it (format 11.5), and the application keeps it outside, and never gives it back
+//! with the others (api.md 5.2).
 
 use std::collections::BTreeMap;
 

@@ -15,7 +15,7 @@
 )]
 
 use cpb_conformance::group::{group_with_members, hosted_group, settle_network, state_of, step_ok};
-use cpb_conformance::manage::{Change, approve_in_flight, last_group_copy};
+use cpb_conformance::manage::{Change, GROUP_COPY_INDEX, approve_in_flight, last_group_copy};
 use cpb_conformance::observe::{
     announced_session, asked_to_write, group_states_taken, names_kind, suite_lengths, supported_suites,
 };
@@ -54,6 +54,8 @@ const KNOWN_RECORD_KINDS: [cpb_record_kind; 23] = [
     cpb_record_kind::CPB_RECORD_APPROVED_CHANGE,
     cpb_record_kind::CPB_RECORD_GROUP_COPY,
 ];
+/// `record_version` of a record that has no version of a form of its own.
+const NO_RECORD_VERSION: u16 = 0;
 /// The version of its form the simulator notes beside a record the test puts in the store.
 const PUT_RECORD_VERSION: u16 = 1;
 /// The bytes of a record the test puts in the store.
@@ -738,6 +740,26 @@ fn a_group_copy_not_saved_is_given_again() -> Result<(), Failure> {
         !confirmations.is_empty() && confirmations.iter().all(|status| *status == cpb_status::CPB_STATUS_OK);
     let waited = other_draft == cpb_status::CPB_STATUS_WRONG_STATE && taken_early == 0 && sent_early == 0;
     check(&world, claim, &observed, confirmed && warned && waited && same_copy && taken.len() == 1)
+}
+
+/// The record of a group copy is the `GroupCopy` message itself, in the format of the messages, so it has
+/// no version of a form of its own: `record_version` of `cpb_store` is 0 (format 11.5; api.md 5.2, A.3).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn the_record_of_a_group_copy_has_no_version_of_its_own() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/records.rs::the_record_of_a_group_copy_has_no_version_of_its_own";
+    let mut world = World::new(SEED);
+    let group = hosted_group(&mut world, TEST, life_cycle_suite())?;
+    let host = world.devices.get(group.host.device).ok_or("no such device")?;
+    let version = host.store.group_copy(GROUP_COPY_INDEX).ok_or("the host asked to store no group copy")?.version;
+    let claim = Claim {
+        test: TEST,
+        requirements: &[],
+        section: "format 11.5; api.md 5.2, A.3",
+        expected: "record_version of the CPB_RECORD_GROUP_COPY that the host asks to store is 0",
+        strength: Strength::Required,
+    };
+    check(&world, claim, &format!("record_version {version}"), version == NO_RECORD_VERSION)
 }
 
 /// The group copy is made to leave the device: `cpb_core_load_record` does not take it back and returns

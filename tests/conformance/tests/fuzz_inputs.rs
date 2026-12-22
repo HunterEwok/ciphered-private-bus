@@ -741,11 +741,11 @@ impl FuzzedCopies {
         settle_network(&mut self.world, test)
     }
 
-    /// Whether the full group state of a copy can be beyond the limits of the device: it says it has more
-    /// lines than the device holds, or it cannot be read, and then nobody can say how many it has.
-    fn can_exceed_the_limits(&self, device: usize, checked: &CheckedCopy) -> bool {
+    /// Whether the full group state of a copy is beyond the limits of the device: it can be read, and says
+    /// it has more lines than the device holds.
+    fn exceeds_the_limits(&self, device: usize, checked: &CheckedCopy) -> bool {
         let held = self.world.devices.get(device).map(|device| i128::from(device.config.limits.max_hosted_members));
-        checked.lines.is_none_or(|lines| held.is_some_and(|held| lines > held))
+        checked.lines.is_some_and(|lines| held.is_some_and(|held| lines > held))
     }
 
     /// Gives `copy` to the device, and judges what it did with it by what the second reader found.
@@ -788,11 +788,10 @@ impl FuzzedCopies {
             );
         }
         // The text gives no order between the checks and the limits of the core (format 11.5, api.md A.1);
-        // no bytes at all are no part of a copy.
+        // bytes that are no group copy, or no bytes at all, are discarded whatever the limits.
         let is_named = call.status == cpb_status::CPB_STATUS_DISCARDED && names_a_check(&checks);
-        let is_full = call.status == cpb_status::CPB_STATUS_CAPACITY && self.can_exceed_the_limits(device, checked);
-        let is_empty = copy.is_empty() && Refusal::AnyRefusal.admits(call.status);
-        if !call.is_ok() && !(quiet && (is_named || is_full || is_empty)) {
+        let is_full = call.status == cpb_status::CPB_STATUS_CAPACITY && self.exceeds_the_limits(device, checked);
+        if !call.is_ok() && !(quiet && (is_named || is_full)) {
             judged.breaks(
                 SECTION,
                 "a group copy that is not taken gives CPB_STATUS_DISCARDED, or CPB_STATUS_CAPACITY for a group state \

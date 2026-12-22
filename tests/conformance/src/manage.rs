@@ -15,7 +15,7 @@ use crate::group::{Group, Member, settle_network, state_of, step, step_ok};
 use crate::json::{self, Value};
 
 /// The index of the group copy (api.md A.3).
-const GROUP_COPY_INDEX: u32 = 0;
+pub const GROUP_COPY_INDEX: u32 = 0;
 /// The bytes a group copy is given in at a time: smaller than any group copy, so that it goes in
 /// parts, as api.md 8.5 has a long message given.
 pub const GROUP_COPY_PART: usize = 1000;

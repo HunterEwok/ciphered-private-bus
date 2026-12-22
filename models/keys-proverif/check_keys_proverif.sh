@@ -284,13 +284,11 @@ run_one_check() {
     && python3 -I run_with_limit.py $(( memory_per_check_gb * kibibytes_per_gibibyte * bytes_per_kibibyte )) \
       "$output" "$proverif" -lib primitives "$check_id.pv")
   peak_mebibytes=$(( peak_kibibytes / kibibytes_per_mebibyte ))
-  # A program that the memory limit stops either says so or aborts near the limit.
+  # A program that the memory limit stops may say so or may only abort: the peak shows how near it was.
   if grep -qi "out.of.memory" "$output"; then
-    answer="memory limit"
-  elif [ "$ending" = "SIGABRT" ] || [ "$ending" = "SIGSEGV" ]; then
-    answer="$ending, most likely the memory limit of $memory_per_check_gb GiB (peak $peak_mebibytes MiB)"
+    answer="memory limit of $memory_per_check_gb GiB (peak $peak_mebibytes MiB)"
   elif [[ "$ending" == SIG* ]]; then
-    answer="stopped by $ending (peak $peak_mebibytes MiB)"
+    answer="nothing: ended by $ending (peak $peak_mebibytes MiB, memory limit $memory_per_check_gb GiB)"
   elif grep -q "^RESULT .* cannot be proved" "$output"; then
     answer="cannot be proved"
   elif grep -q "^RESULT .* is false" "$output"; then

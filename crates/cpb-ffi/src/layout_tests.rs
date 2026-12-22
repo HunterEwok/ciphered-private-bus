@@ -19,8 +19,7 @@ const ONE_VALUE: usize = 1;
 
 /// The structures of the header the library has no functions for yet: their functions answer
 /// `CPB_STATUS_NOT_BUILT`, so no type of the library stands for them.
-const NOT_WRITTEN: [&str; 5] =
-    ["cpb_group_binding", "cpb_key_erasure_request", "cpb_tool_config", "cpb_tool_admission_request", "cpb_tool_event"];
+const NOT_WRITTEN: [&str; 1] = ["cpb_admission_request"];
 
 /// What a structure of the library is, to compare with the header.
 struct Rust {
@@ -249,6 +248,7 @@ fn state_structures() -> Vec<Rust> {
                 boot_count,
                 ready,
                 suspended,
+                waits_for_owner_key_updates,
                 device,
                 state_version,
                 peer_count,

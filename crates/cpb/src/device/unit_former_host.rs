@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (C) 2026 HunterEwok
 
-//! Unit tests of the host that takes a group state naming another host (format 7.4, 11, C.3; `api.md`
+//! Unit tests of the host that takes a group state naming another host (format 7.4, 11.6, C.3; `api.md`
 //! 7.1): it is the host no longer once that group state is written, reports it, goes on as a group
 //! member or stops as removed, and deletes the records of a host, also after a restart.
 

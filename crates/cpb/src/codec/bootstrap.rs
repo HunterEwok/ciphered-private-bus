@@ -2,9 +2,9 @@
 // Copyright (C) 2026 HunterEwok
 
 //! Bootstrapping messages (format 8): bootstrapping codes, the announcements of bootstrapping,
-//! the admission request and the messages of a short bootstrapping code.
+//! and the messages of a short bootstrapping code.
 
-use super::common::{DisplayName, Group};
+use super::common::Group;
 use super::error::{Check, DecodeError, EncodeError, EncodeProblem, Place};
 use super::frame::{
     Extent, SignatureField, check_suite_for, read_frame, read_suite, read_tail, write_message, write_suite,
@@ -468,94 +468,6 @@ impl<'a> Element<'a> for BootstrapDeviceAnnouncement<'a> {
 
     fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
         self.write_extent(suite, sink, Extent::Whole)
-    }
-}
-
-const ADMISSION: Place = Place::new("AdmissionRequest", "header", "8.5");
-const ADMISSION_HOST: Place = Place::new("AdmissionRequest", "host", "8.5");
-const ADMISSION_CODE_NUMBER: Place = Place::new("AdmissionRequest", "code_number", "8.5");
-const ADMISSION_NEW_DEVICE_KEY: Place = Place::new("AdmissionRequest", "new_device_key", "8.5");
-const ADMISSION_SIGNATURE: Place = Place::new("AdmissionRequest", "host_signature", "8.5");
-
-/// `AdmissionRequest` (format 8.5): a device the host has bootstrapped, for the group owner.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct AdmissionRequest<'a> {
-    /// `minor_version` of the message.
-    pub minor_version: u8,
-    /// `cipher_suite`.
-    pub cipher_suite: CipherSuite,
-    /// `group`.
-    pub group: Group<'a>,
-    /// `host`, Nh bytes.
-    pub host: &'a [u8],
-    /// `code_number`, Nh bytes.
-    pub code_number: &'a [u8],
-    /// `new_device_key`, Nkd bytes.
-    pub new_device_key: &'a [u8],
-    /// `proposed_display_name`.
-    pub proposed_display_name: DisplayName<'a>,
-    /// Fields of a later minor version.
-    pub tail: &'a [u8],
-    /// `host_signature`, Nsd bytes.
-    pub host_signature: &'a [u8],
-}
-
-impl AdmissionRequest<'_> {
-    /// Writes `to_be_signed` (format 3.4).
-    ///
-    /// # Errors
-    ///
-    /// The message has no encoding, or the sink is full.
-    pub fn write_to_be_signed<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
-        self.write_extent(sink, Extent::ToBeSigned)
-    }
-
-    fn write_extent<S: Sink + ?Sized>(&self, sink: &mut S, extent: Extent) -> Result<(), EncodeError> {
-        let suite = self.cipher_suite;
-        let lengths = suite.lengths();
-        let signature =
-            SignatureField { bytes: self.host_signature, length: lengths.device_signature, place: ADMISSION_SIGNATURE };
-        write_message(
-            sink,
-            MessageKind::AdmissionRequest,
-            self.minor_version,
-            self.tail,
-            Some(signature),
-            extent,
-            &|sink| {
-                write_suite(sink, suite)?;
-                self.group.write(suite, sink)?;
-                put_fixed(sink, self.host, lengths.hash, ADMISSION_HOST)?;
-                put_fixed(sink, self.code_number, lengths.hash, ADMISSION_CODE_NUMBER)?;
-                put_fixed(sink, self.new_device_key, lengths.device_key, ADMISSION_NEW_DEVICE_KEY)?;
-                self.proposed_display_name.write(suite, sink)
-            },
-        )
-    }
-}
-
-impl<'a> Element<'a> for AdmissionRequest<'a> {
-    fn read(reader: &mut Reader<'a>, suite: CipherSuite) -> Result<Self, DecodeError> {
-        let lengths = suite.lengths();
-        let frame = read_frame(reader, MessageKind::AdmissionRequest, ADMISSION, suite)?
-            .signed(lengths.device_signature, ADMISSION_SIGNATURE)?;
-        let mut fields = frame.fields;
-        Ok(Self {
-            minor_version: frame.minor_version,
-            cipher_suite: read_suite(&mut fields, suite)?,
-            group: Group::read(&mut fields, suite)?,
-            host: fields.bytes(lengths.hash, ADMISSION_HOST)?,
-            code_number: fields.bytes(lengths.hash, ADMISSION_CODE_NUMBER)?,
-            new_device_key: fields.bytes(lengths.device_key, ADMISSION_NEW_DEVICE_KEY)?,
-            proposed_display_name: DisplayName::read(&mut fields, suite)?,
-            tail: read_tail(&mut fields, frame.minor_version)?,
-            host_signature: frame.signature,
-        })
-    }
-
-    fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
-        check_suite_for(self.cipher_suite, suite)?;
-        self.write_extent(sink, Extent::Whole)
     }
 }
 

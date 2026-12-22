@@ -21,8 +21,18 @@ pub const MAX_MEMBERS: u16 = 65_535;
 pub const MAX_EPOCH: u16 = 65_535;
 /// `min_session_lifetime`: the smallest `max_session_lifetime`, in seconds (format 2.4).
 pub const MIN_SESSION_LIFETIME: u32 = 1;
+/// `first_group_state_number`: the group state number of the first group state of each epoch
+/// (format 2.4).
+pub const FIRST_GROUP_STATE_NUMBER: u32 = 1;
 /// `closure_state_number`: the group state number of a group closure (format 2.4).
 pub const CLOSURE_STATE_NUMBER: u32 = u32::MAX;
+
+/// Whether `number` is one a group state has: from `first_group_state_number`, below
+/// `closure_state_number` (format 6.1, 13.1).
+pub(crate) const fn is_group_state_number(number: u32) -> bool {
+    number >= FIRST_GROUP_STATE_NUMBER && number < CLOSURE_STATE_NUMBER
+}
+
 /// `max_line_list_entries`: the most line indexes in the `list` form of a line set (format 2.4).
 pub const MAX_LINE_LIST_ENTRIES: usize = 4096;
 /// `max_line_runs`: the most runs in the `runs` form of a line set (format 2.4).
@@ -49,7 +59,7 @@ pub const MAX_SHORT_CODE_FAILURES_IN_A_ROW: u32 = 5;
 pub const MAX_SHORT_CODE_WINDOW_SECONDS: u32 = 900;
 
 /// The most elements of a list whose maximum is one per group member: the lines of a full
-/// group state, the names of `DisplayNames`, the admission requests of a `HostResponse` (format 13.1).
+/// group state, the names of `DisplayNames` (format 13.1).
 pub const MAX_MEMBER_LIST_ELEMENTS: usize = 65_535;
 /// The most owner key updates in a list: one per epoch (format 13.1).
 pub const MAX_OWNER_KEY_UPDATE_ELEMENTS: usize = 65_535;

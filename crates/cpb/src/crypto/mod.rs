@@ -12,13 +12,13 @@
 //! - [`aead_stream`] is the authenticated encryption of a suite over a text that comes in parts.
 //! - [`drbg`] is `HMAC_DRBG` with SHA-256 of NIST SP 800-90A, the generator of every key and random
 //!   value in every suite (`api.md` 2.5).
-//! - [`hpke`] is HPKE in its base mode (RFC 9180) over the provider of a suite, for the exchange
-//!   with the group owner's tool (format 11).
 //!
 //! Every function checks the length of each slice it is given and fails with a [`CryptoError`]
 //! rather than panicking. No secret is part of an error.
 
 pub mod aead_stream;
+#[cfg(any(feature = "suite-0x0001", feature = "suite-0x0005", feature = "suite-0x0006"))]
+mod dhkem;
 pub mod drbg;
 #[cfg(any(feature = "suite-0x0004", feature = "suite-0x0006"))]
 mod gcm_stream;
@@ -35,7 +35,6 @@ mod gost_curve;
     feature = "suite-0x0006"
 ))]
 mod hmac_kdf;
-pub mod hpke;
 #[cfg(feature = "suite-0x0005")]
 mod mgm;
 #[cfg(any(feature = "suite-0x0002", feature = "suite-0x0003", feature = "suite-0x0004"))]
@@ -116,10 +115,6 @@ pub enum CryptoError {
     OutputTooLong,
     /// The generator must be seeded again before it gives more (SP 800-90A, Section 9.3.1).
     ReseedRequired,
-    /// A context is used for what it does not do: a sender's HPKE context does not open, a
-    /// receiver's does not seal, and none takes the provider of another suite (RFC 9180,
-    /// Section 5.1).
-    WrongUse,
     /// The signature algorithm gave no signature, which happens with a probability far below any
     /// other failure: ML-DSA ran through every nonce of its loop (FIPS 204, Algorithm 7), or
     /// GOST R 34.10-2012 drew a `k`, `r` or `s` of zero (RFC 7091, Section 6.1), after which the
@@ -134,17 +129,6 @@ pub enum Signer {
     Device,
     /// The signature of the group owner.
     Owner,
-}
-
-/// The HPKE identifiers of a suite (format 11.2).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct HpkeIds {
-    /// `kem_id`.
-    pub kem: u16,
-    /// `kdf_id`.
-    pub kdf: u16,
-    /// `aead_id`.
-    pub aead: u16,
 }
 
 /// The lengths of a signature private key and of the bytes it is made from and signed with,
@@ -228,9 +212,6 @@ pub type Feed<'f> = &'f mut dyn FnMut(&mut dyn FnMut(&[u8]));
 pub trait SuiteCrypto: Sync {
     /// The suite.
     fn suite(&self) -> CipherSuite;
-
-    /// The HPKE identifiers of the suite (format 11.2).
-    fn hpke_ids(&self) -> HpkeIds;
 
     /// The lengths of the private keys of the suite.
     fn private_lengths(&self) -> PrivateLengths;

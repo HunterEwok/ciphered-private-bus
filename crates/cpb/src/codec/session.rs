@@ -459,7 +459,7 @@ impl HostLine<'_> {
 
 impl HostLine<'_> {
     /// Writes the message with `own_line` as the receiver's line, written from the line itself
-    /// rather than read as a list (format 7.4, 11). The fields `own_line` and `own_absence` of
+    /// rather than read as a list (format 7.4, 11.6). The fields `own_line` and `own_absence` of
     /// `self` are empty.
     ///
     /// # Errors

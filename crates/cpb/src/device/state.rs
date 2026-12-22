@@ -46,6 +46,7 @@ use super::session::Announcing;
 use super::store::StoreContent;
 use super::transfers::EndReason;
 use super::transmit::Lending;
+use super::waiting::MissingUpdates;
 use crate::codec::{
     AnyMessage, Element, GroupState, GroupStateUpdatePacketContent, HostLine, KeyAbsenceProof, List,
     MAX_ABSENCE_NEIGHBORS, MAX_DISPLAY_NAME_LENGTH, OwnerKeyUpdate, ProvenLine, SaltedName, SliceWriter,
@@ -753,6 +754,8 @@ impl Core<'_> {
         self.group_records.next_host_line = None;
         self.group = Some(held);
         if !pending.names_only {
+            // A later group state: nothing it waited for is missing any more (format 9.8).
+            self.missing_updates = MissingUpdates::None;
             // As after its start: no group state certificate in this session (format 9.5), and a
             // new group state starts with no suspensions and no key revocations (goal 9). The
             // acceptance reports that change of what the core shows; each certificate after it

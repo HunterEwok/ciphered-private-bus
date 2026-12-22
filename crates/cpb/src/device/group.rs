@@ -410,7 +410,7 @@ pub fn decode_group_state<'a>(bytes: &'a [u8], config: &Config) -> Result<GroupS
 
 /// A line read from a record, with the bytes it was read from: the leaf of the tree of lines is
 /// hashed from them (format 6.2). The reader takes one encoding of each line, so these are the
-/// bytes the group owner's tool hashed.
+/// bytes the host hashed when it made the group state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReadLine<'a> {
     /// The line with its proof.

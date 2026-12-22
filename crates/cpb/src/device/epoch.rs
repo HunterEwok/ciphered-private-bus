@@ -19,6 +19,7 @@ use super::names::{RecordKind, Role, Rule};
 use super::receive::{Discard, Refusal};
 use super::session::held_group;
 use super::store::StoreContent;
+use super::waiting::MissingUpdates;
 use crate::codec::{
     Element, Group, List, NextOwnerKey, OwnerKeyUpdate, RefHashInput, RefHashValue, label, split_signature,
 };
@@ -251,6 +252,7 @@ impl Core<'_> {
         held.epoch = pending.epoch;
         let held = *held;
         self.take_next_group(pending.epoch);
+        self.missing_updates = MissingUpdates::None;
         // A table of one event holds only that the core stopped.
         if room >= events {
             let [own_name, group_name] = self.lay_held_names()?;

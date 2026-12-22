@@ -199,6 +199,7 @@ fn empty_state() -> CoreStateFields {
         boot_count: 0,
         ready: false,
         suspended: false,
+        waits_for_owner_key_updates: false,
         device: KeyReferenceFields { length: 0, bytes: [0; cpb::device::log::MAX_HASH_LENGTH] },
         state_version: 0,
         peer_count: 0,

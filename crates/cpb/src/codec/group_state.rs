@@ -12,7 +12,7 @@ use super::frame::{
 use super::kinds::MessageKind;
 use super::line_set::{LineSet, bitmap_indexes, bitmap_within, encode_line_set_of};
 use super::list::{Element, LengthWidth, List};
-use super::numbers::{CLOSURE_STATE_NUMBER, MAX_MEMBER_LIST_ELEMENTS, MIN_SESSION_LIFETIME};
+use super::numbers::{MAX_MEMBER_LIST_ELEMENTS, MIN_SESSION_LIFETIME, is_group_state_number};
 use super::reader::Reader;
 use super::suite::CipherSuite;
 use super::writer::{Sink, put_fixed, put_state_number, put_u16, put_u32};
@@ -36,7 +36,7 @@ pub struct GroupState<'a> {
     pub cipher_suite: CipherSuite,
     /// `group`.
     pub group: Group<'a>,
-    /// `group_state_number`, below `closure_state_number`.
+    /// `group_state_number`, from `first_group_state_number`, below `closure_state_number`.
     pub group_state_number: u32,
     /// `host`: the line index of the host, below `line_count`.
     pub host: u16,
@@ -57,10 +57,10 @@ pub struct GroupState<'a> {
 }
 
 impl GroupState<'_> {
-    /// The values the fields allow (format 6.1): the number below `closure_state_number`, at
+    /// The values the fields allow (format 6.1): the number of a group state, at
     /// least one line, the host among them, a lifetime of at least `min_session_lifetime`.
     const fn check_values(&self) -> Result<(), Place> {
-        if self.group_state_number == CLOSURE_STATE_NUMBER {
+        if !is_group_state_number(self.group_state_number) {
             return Err(GROUP_STATE_NUMBER);
         }
         if self.line_count == 0 {

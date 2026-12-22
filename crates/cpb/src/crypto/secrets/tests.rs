@@ -21,15 +21,9 @@ fn debug_of_every_secret_type_shows_only_its_name() {
     let drbg = HmacDrbg::from_state([MARK; OUTPUT_LENGTH], [MARK; OUTPUT_LENGTH], 1);
     shows_no_secret(&format!("{drbg:?}"));
     assert_eq!(format!("{drbg:?}"), "HmacDrbg");
-    let context = HpkeContext::filled_for_tests(MARK);
-    shows_no_secret(&format!("{context:?}"));
-    assert_eq!(format!("{context:?}"), "HpkeContext");
     let keys = PacketKeys::filled_for_tests(MARK);
     shows_no_secret(&format!("{keys:?}"));
     assert_eq!(format!("{keys:?}"), "PacketKeys");
-    let response = HostResponseKeys::filled_for_tests(MARK);
-    shows_no_secret(&format!("{response:?}"));
-    assert_eq!(format!("{response:?}"), "HostResponseKeys");
     // The source of random values, with bytes waiting as they came and then with its generators.
     let mut random = RandomSource::new();
     random.add_entropy(&[MARK; MIN_ENTROPY_LENGTH - 1]).unwrap();

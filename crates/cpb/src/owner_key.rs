@@ -1,0 +1,201 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! Owner keys that a group owner keeps as bytes (`api.md` 8.1): a key pair made from random bytes,
+//! and a signature with it. Neither takes a core, neither keeps a key, and both erase what they
+//! work with before they return.
+//!
+//! The private key is given in the form of this library, which begins with the version of that form
+//! as a record does:
+//!
+//! | Form | Fields after `form` (u16) | Length |
+//! | --- | --- | --- |
+//! | 1 | `cipher_suite` (u16); the private key as the cryptography of the suite keeps it | 4 + the private key |
+
+use zeroize::{Zeroize, Zeroizing};
+
+use crate::codec::CipherSuite;
+use crate::crypto::drbg::HmacDrbg;
+use crate::crypto::{CryptoError, Signer, suite_crypto};
+use crate::device::random::MIN_ENTROPY_LENGTH;
+use crate::status::Status;
+
+/// The form of the private key that this library writes and reads.
+pub const PRIVATE_KEY_FORM: u16 = 1;
+
+/// Bytes of the form.
+const FORM_LENGTH: usize = 2;
+
+/// Bytes of the cipher suite.
+const SUITE_LENGTH: usize = 2;
+
+/// Bytes before the private key itself.
+const HEADER_LENGTH: usize = FORM_LENGTH + SUITE_LENGTH;
+
+/// The most bytes drawn at once: the candidate of a key pair or the random input of a signature of
+/// the group owner, in every suite (a test checks each).
+const MAX_DRAWN_BYTES: usize = 128;
+
+/// The most candidates drawn for one key pair. A candidate is refused only when it is no private
+/// key of its algorithm, which for the curves of the suites happens for fewer than one in 2^31
+/// candidates (FIPS 186-5, Appendix A.2.2).
+const KEY_CANDIDATE_TRIES: usize = 16;
+
+/// What the generator of a key pair is made for, and that of a signature (NIST SP 800-90A,
+/// Section 8.7.1): random bytes given to both by mistake give two unrelated streams.
+const KEY_PAIR_PURPOSE: &[u8] = b"CPB owner key pair";
+/// See [`KEY_PAIR_PURPOSE`].
+const SIGNATURE_PURPOSE: &[u8] = b"CPB owner signature";
+
+/// The lengths of the two keys of an owner key pair.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OwnerKeyPairLengths {
+    /// The private key in the form of this library.
+    pub private_key: usize,
+    /// The public key, Nko bytes.
+    pub public_key: usize,
+}
+
+/// The lengths of the owner key pair of `cipher_suite`.
+///
+/// # Errors
+///
+/// `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE` for a suite this build does not carry.
+pub fn owner_key_pair_lengths(cipher_suite: u32) -> Result<OwnerKeyPairLengths, Status> {
+    let suite = supported(cipher_suite)?;
+    let crypto = suite_crypto(suite).ok_or(Status::UnsupportedCipherSuite)?;
+    let private = crypto.private_lengths().signature(Signer::Owner).private_key;
+    Ok(OwnerKeyPairLengths {
+        private_key: HEADER_LENGTH.checked_add(private).ok_or(Status::Internal)?,
+        public_key: suite.lengths().owner_key,
+    })
+}
+
+/// Makes the owner key pair of `cipher_suite` from `random_bytes` into `private_key` and
+/// `public_key`, each of its length in [`owner_key_pair_lengths`]. A failure leaves zeros in both.
+///
+/// # Errors
+///
+/// - `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE` for a suite this build does not carry.
+/// - `CPB_STATUS_NEEDS_ENTROPY` for fewer than `CPB_MIN_ENTROPY_LENGTH` random bytes.
+/// - `CPB_STATUS_INTERNAL` for a buffer of another length, or if no candidate is a key.
+pub fn make_owner_key_pair(
+    cipher_suite: u32,
+    random_bytes: &[u8],
+    private_key: &mut [u8],
+    public_key: &mut [u8],
+) -> Result<(), Status> {
+    let made = make(cipher_suite, random_bytes, private_key, public_key);
+    if made.is_err() {
+        private_key.zeroize();
+        public_key.zeroize();
+    }
+    made
+}
+
+/// The work of [`make_owner_key_pair`].
+fn make(cipher_suite: u32, random_bytes: &[u8], private_key: &mut [u8], public_key: &mut [u8]) -> Result<(), Status> {
+    let suite = supported(cipher_suite)?;
+    let crypto = suite_crypto(suite).ok_or(Status::UnsupportedCipherSuite)?;
+    let mut generator = generator_of(random_bytes, KEY_PAIR_PURPOSE)?;
+    let (header, private) = private_key.split_at_mut_checked(HEADER_LENGTH).ok_or(Status::Internal)?;
+    let (form, suite_place) = header.split_at_mut_checked(FORM_LENGTH).ok_or(Status::Internal)?;
+    form.copy_from_slice(&PRIVATE_KEY_FORM.to_be_bytes());
+    suite_place.copy_from_slice(&suite.value().to_be_bytes());
+    let mut drawn = Zeroizing::new([0; MAX_DRAWN_BYTES]);
+    let length = crypto.private_lengths().signature(Signer::Owner).candidate;
+    let candidate = drawn.get_mut(..length).ok_or(Status::Internal)?;
+    for _ in 0..KEY_CANDIDATE_TRIES {
+        generator.generate(candidate, &[]).map_err(|_| Status::Internal)?;
+        match crypto.signature_key_pair(Signer::Owner, candidate, private, public_key) {
+            Ok(()) => return Ok(()),
+            Err(CryptoError::NotAKey) => {}
+            Err(_) => return Err(Status::Internal),
+        }
+    }
+    Err(Status::Internal)
+}
+
+/// Bytes of a signature of the group owner with `cipher_suite`, Nso.
+///
+/// # Errors
+///
+/// `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE` for a suite this build does not carry.
+pub fn owner_signature_length(cipher_suite: u32) -> Result<usize, Status> {
+    supported(cipher_suite).map(|suite| suite.lengths().owner_signature)
+}
+
+/// Signs `content`, the `signed_content` of a signature request, with `private_key` in the form of
+/// this library into `signature` of [`owner_signature_length`] bytes, with the random value of the
+/// signature made from `random_bytes`. A failure leaves zeros in `signature`.
+///
+/// # Errors
+///
+/// - `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE` for a suite this build does not carry.
+/// - `CPB_STATUS_INVALID_ARGUMENT` for a private key of another form or cipher suite, or one that
+///   is none.
+/// - `CPB_STATUS_NEEDS_ENTROPY` for fewer than `CPB_MIN_ENTROPY_LENGTH` random bytes.
+/// - `CPB_STATUS_INTERNAL` for a buffer of another length, or if the signature cannot be made.
+pub fn sign_with_owner_key(
+    cipher_suite: u32,
+    private_key: &[u8],
+    random_bytes: &[u8],
+    content: &[u8],
+    signature: &mut [u8],
+) -> Result<(), Status> {
+    let signed = sign(cipher_suite, private_key, random_bytes, content, signature);
+    if signed.is_err() {
+        signature.zeroize();
+    }
+    signed
+}
+
+/// The work of [`sign_with_owner_key`].
+fn sign(
+    cipher_suite: u32,
+    private_key: &[u8],
+    random_bytes: &[u8],
+    content: &[u8],
+    signature: &mut [u8],
+) -> Result<(), Status> {
+    let suite = supported(cipher_suite)?;
+    let crypto = suite_crypto(suite).ok_or(Status::UnsupportedCipherSuite)?;
+    let lengths = crypto.private_lengths().signature(Signer::Owner);
+    let (header, private) = private_key.split_at_checked(HEADER_LENGTH).ok_or(Status::InvalidArgument)?;
+    let (form, key_suite) = header.split_at_checked(FORM_LENGTH).ok_or(Status::Internal)?;
+    if form != PRIVATE_KEY_FORM.to_be_bytes()
+        || key_suite != suite.value().to_be_bytes()
+        || private.len() != lengths.private_key
+    {
+        return Err(Status::InvalidArgument);
+    }
+    let mut generator = generator_of(random_bytes, SIGNATURE_PURPOSE)?;
+    let mut drawn = Zeroizing::new([0; MAX_DRAWN_BYTES]);
+    let randomness = drawn.get_mut(..lengths.randomness).ok_or(Status::Internal)?;
+    generator.generate(randomness, &[]).map_err(|_| Status::Internal)?;
+    crypto.sign(Signer::Owner, private, &[content], randomness, signature).map_err(|error| match error {
+        CryptoError::Encoding => Status::InvalidArgument,
+        _ => Status::Internal,
+    })
+}
+
+/// The suite of the number `cipher_suite`, if this build carries it.
+fn supported(cipher_suite: u32) -> Result<CipherSuite, Status> {
+    u16::try_from(cipher_suite)
+        .ok()
+        .and_then(CipherSuite::from_value)
+        .filter(|suite| suite_crypto(*suite).is_some())
+        .ok_or(Status::UnsupportedCipherSuite)
+}
+
+/// The generator made from all of `random_bytes` for `purpose`, as the first seed of a core is: the
+/// nonce is part of the bytes (NIST SP 800-90A, Section 8.6.7).
+fn generator_of(random_bytes: &[u8], purpose: &[u8]) -> Result<HmacDrbg, Status> {
+    if random_bytes.len() < MIN_ENTROPY_LENGTH {
+        return Err(Status::NeedsEntropy);
+    }
+    Ok(HmacDrbg::instantiate(random_bytes, &[], purpose))
+}
+
+#[cfg(test)]
+mod tests;

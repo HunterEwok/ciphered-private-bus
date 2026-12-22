@@ -11,13 +11,6 @@ use core::ffi::{c_char, c_void};
 
 use cpb::status::Status;
 
-/// `cpb_core_bind_group`, of the host part: not carried by this version of the library.
-#[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
-#[unsafe(no_mangle)]
-pub extern "C" fn cpb_core_bind_group(_core: *mut c_void, _group: *const c_void) -> u32 {
-    Status::NotBuilt.value()
-}
-
 /// `cpb_core_issue_bootstrapping_code`: not carried by this version of the library.
 #[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
 #[allow(clippy::too_many_arguments, reason = "the parameters are those the header declares")]
@@ -129,66 +122,12 @@ pub extern "C" fn cpb_core_revoke_bootstrapping_code(_core: *mut c_void, _now: u
     Status::NotBuilt.value()
 }
 
-/// `cpb_tool_memory_size`: not carried by this version of the library.
+/// `cpb_core_create_group`: not carried by this version of the library.
 #[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
 #[unsafe(no_mangle)]
-pub extern "C" fn cpb_tool_memory_size(_config: *const c_void, _size: *mut usize) -> u32 {
-    Status::NotBuilt.value()
-}
-
-/// `cpb_tool_init`: not carried by this version of the library.
-#[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
-#[unsafe(no_mangle)]
-pub extern "C" fn cpb_tool_init(
-    _tool: *mut *mut c_void,
-    _memory: *mut c_void,
-    _memory_size: usize,
-    _config: *const c_void,
-) -> u32 {
-    Status::NotBuilt.value()
-}
-
-/// `cpb_tool_wipe`: not carried by this version of the library.
-#[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
-#[unsafe(no_mangle)]
-pub extern "C" fn cpb_tool_wipe(_tool: *mut c_void) -> u32 {
-    Status::NotBuilt.value()
-}
-
-/// `cpb_tool_set_diagnostics_mode`: not carried by this version of the library.
-#[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
-#[unsafe(no_mangle)]
-pub extern "C" fn cpb_tool_set_diagnostics_mode(_tool: *mut c_void, _mode: u32) -> u32 {
-    Status::NotBuilt.value()
-}
-
-/// `cpb_tool_add_entropy`: not carried by this version of the library.
-#[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
-#[unsafe(no_mangle)]
-pub extern "C" fn cpb_tool_add_entropy(_tool: *mut c_void, _bytes: *const u8, _length: usize) -> u32 {
-    Status::NotBuilt.value()
-}
-
-/// `cpb_tool_load_record`: not carried by this version of the library.
-#[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
-#[unsafe(no_mangle)]
-pub extern "C" fn cpb_tool_load_record(
-    _tool: *mut c_void,
-    _record_kind: u32,
-    _record_index: u32,
-    _record_length: u64,
-    _offset: u64,
-    _bytes: *const u8,
-    _length: usize,
-) -> u32 {
-    Status::NotBuilt.value()
-}
-
-/// `cpb_tool_set_external_owner_keys`: not carried by this version of the library.
-#[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
-#[unsafe(no_mangle)]
-pub extern "C" fn cpb_tool_set_external_owner_keys(
-    _tool: *mut c_void,
+pub extern "C" fn cpb_core_create_group(
+    _core: *mut c_void,
+    _cipher_suite: u32,
     _owner_key: *const u8,
     _owner_key_length: usize,
     _next_owner_key: *const u8,
@@ -197,96 +136,51 @@ pub extern "C" fn cpb_tool_set_external_owner_keys(
     Status::NotBuilt.value()
 }
 
-/// `cpb_tool_set_external_next_owner_key`: not carried by this version of the library.
+/// `cpb_core_take_group_copy`: not carried by this version of the library.
 #[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
+#[allow(clippy::too_many_arguments, reason = "the parameters are those the header declares")]
 #[unsafe(no_mangle)]
-pub extern "C" fn cpb_tool_set_external_next_owner_key(
-    _tool: *mut c_void,
-    _public_key: *const u8,
+pub extern "C" fn cpb_core_take_group_copy(
+    _core: *mut c_void,
+    _now: u64,
+    _copy_length: u64,
+    _offset: u64,
+    _bytes: *const u8,
     _length: usize,
+    _next_owner_key: *const u8,
+    _next_owner_key_length: usize,
 ) -> u32 {
     Status::NotBuilt.value()
 }
 
-/// `cpb_tool_poll_signature_request`: not carried by this version of the library.
+/// `cpb_core_get_admission_request`: not carried by this version of the library.
 #[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
 #[unsafe(no_mangle)]
-pub extern "C" fn cpb_tool_poll_signature_request(_tool: *mut c_void, _request: *mut c_void) -> u32 {
+pub extern "C" fn cpb_core_get_admission_request(_core: *const c_void, _position: u32, _request: *mut c_void) -> u32 {
     Status::NotBuilt.value()
 }
 
-/// `cpb_tool_supply_signature`: not carried by this version of the library.
+/// `cpb_core_drop_admission_request`: not carried by this version of the library.
 #[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
 #[unsafe(no_mangle)]
-pub extern "C" fn cpb_tool_supply_signature(
-    _tool: *mut c_void,
-    _request_id: u32,
-    _signature: *const u8,
-    _length: usize,
-) -> u32 {
+pub extern "C" fn cpb_core_drop_admission_request(_core: *mut c_void, _code_number: *const u8, _length: usize) -> u32 {
     Status::NotBuilt.value()
 }
 
-/// `cpb_tool_cancel_signature_request`: not carried by this version of the library.
+/// `cpb_core_draft_begin`: not carried by this version of the library.
 #[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
 #[unsafe(no_mangle)]
-pub extern "C" fn cpb_tool_cancel_signature_request(_tool: *mut c_void, _request_id: u32) -> u32 {
+pub extern "C" fn cpb_core_draft_begin(_core: *mut c_void) -> u32 {
     Status::NotBuilt.value()
 }
 
-/// `cpb_tool_poll_key_erasure`: not carried by this version of the library.
+/// `cpb_core_draft_add_member`: not carried by this version of the library.
 #[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
 #[unsafe(no_mangle)]
-pub extern "C" fn cpb_tool_poll_key_erasure(_tool: *mut c_void, _request: *mut c_void) -> u32 {
-    Status::NotBuilt.value()
-}
-
-/// `cpb_tool_confirm_key_erasure`: not carried by this version of the library.
-#[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
-#[unsafe(no_mangle)]
-pub extern "C" fn cpb_tool_confirm_key_erasure(
-    _tool: *mut c_void,
-    _request_id: u32,
-    _result: u32,
-    _underlying_code: i32,
-) -> u32 {
-    Status::NotBuilt.value()
-}
-
-/// `cpb_tool_create_group`: not carried by this version of the library.
-#[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
-#[unsafe(no_mangle)]
-pub extern "C" fn cpb_tool_create_group(
-    _tool: *mut c_void,
-    _host_device_key: *const u8,
-    _length: usize,
-    _host_display_name: *const u8,
-    _name_length: usize,
-) -> u32 {
-    Status::NotBuilt.value()
-}
-
-/// `cpb_tool_get_group`: not carried by this version of the library.
-#[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
-#[unsafe(no_mangle)]
-pub extern "C" fn cpb_tool_get_group(_tool: *const c_void, _group: *mut c_void) -> u32 {
-    Status::NotBuilt.value()
-}
-
-/// `cpb_tool_draft_begin`: not carried by this version of the library.
-#[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
-#[unsafe(no_mangle)]
-pub extern "C" fn cpb_tool_draft_begin(_tool: *mut c_void, _kind: u32) -> u32 {
-    Status::NotBuilt.value()
-}
-
-/// `cpb_tool_draft_add_member`: not carried by this version of the library.
-#[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
-#[unsafe(no_mangle)]
-pub extern "C" fn cpb_tool_draft_add_member(
-    _tool: *mut c_void,
-    _device_key: *const u8,
-    _key_length: usize,
+pub extern "C" fn cpb_core_draft_add_member(
+    _core: *mut c_void,
+    _code_number: *const u8,
+    _code_number_length: usize,
     _display_name: *const u8,
     _name_length: usize,
     _line_index: *mut u16,
@@ -294,29 +188,29 @@ pub extern "C" fn cpb_tool_draft_add_member(
     Status::NotBuilt.value()
 }
 
-/// `cpb_tool_draft_remove_member`: not carried by this version of the library.
+/// `cpb_core_draft_remove_member`: not carried by this version of the library.
 #[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
 #[unsafe(no_mangle)]
-pub extern "C" fn cpb_tool_draft_remove_member(_tool: *mut c_void, _device: *const c_void) -> u32 {
+pub extern "C" fn cpb_core_draft_remove_member(_core: *mut c_void, _device: *const c_void) -> u32 {
     Status::NotBuilt.value()
 }
 
-/// `cpb_tool_draft_find_member`: not carried by this version of the library.
+/// `cpb_core_draft_find_member`: not carried by this version of the library.
 #[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
 #[unsafe(no_mangle)]
-pub extern "C" fn cpb_tool_draft_find_member(
-    _tool: *const c_void,
+pub extern "C" fn cpb_core_draft_find_member(
+    _core: *const c_void,
     _device: *const c_void,
     _line_index: *mut u16,
 ) -> u32 {
     Status::NotBuilt.value()
 }
 
-/// `cpb_tool_draft_set_permissions`: not carried by this version of the library.
+/// `cpb_core_draft_set_permissions`: not carried by this version of the library.
 #[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
 #[unsafe(no_mangle)]
-pub extern "C" fn cpb_tool_draft_set_permissions(
-    _tool: *mut c_void,
+pub extern "C" fn cpb_core_draft_set_permissions(
+    _core: *mut c_void,
     _sender_line: u16,
     _first_receiver_line: u16,
     _receiver_count: u16,
@@ -325,123 +219,52 @@ pub extern "C" fn cpb_tool_draft_set_permissions(
     Status::NotBuilt.value()
 }
 
-/// `cpb_tool_draft_set_host`: not carried by this version of the library.
+/// `cpb_core_draft_set_session_lifetime`: not carried by this version of the library.
 #[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
 #[unsafe(no_mangle)]
-pub extern "C" fn cpb_tool_draft_set_host(_tool: *mut c_void, _host_line: u16, _host_max_members: u32) -> u32 {
+pub extern "C" fn cpb_core_draft_set_session_lifetime(_core: *mut c_void, _seconds: u32) -> u32 {
     Status::NotBuilt.value()
 }
 
-/// `cpb_tool_draft_set_session_lifetime`: not carried by this version of the library.
+/// `cpb_core_draft_set_group_name`: not carried by this version of the library.
 #[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
 #[unsafe(no_mangle)]
-pub extern "C" fn cpb_tool_draft_set_session_lifetime(_tool: *mut c_void, _seconds: u32) -> u32 {
-    Status::NotBuilt.value()
-}
-
-/// `cpb_tool_draft_set_group_name`: not carried by this version of the library.
-#[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
-#[unsafe(no_mangle)]
-pub extern "C" fn cpb_tool_draft_set_group_name(
-    _tool: *mut c_void,
+pub extern "C" fn cpb_core_draft_set_group_name(
+    _core: *mut c_void,
     _display_name: *const u8,
     _name_length: usize,
 ) -> u32 {
     Status::NotBuilt.value()
 }
 
-/// `cpb_tool_approve_draft`: not carried by this version of the library.
+/// `cpb_core_approve_draft`: not carried by this version of the library.
 #[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
 #[unsafe(no_mangle)]
-pub extern "C" fn cpb_tool_approve_draft(_tool: *mut c_void) -> u32 {
+pub extern "C" fn cpb_core_approve_draft(_core: *mut c_void, _now: u64) -> u32 {
     Status::NotBuilt.value()
 }
 
-/// `cpb_tool_update_owner_key`: not carried by this version of the library.
+/// `cpb_core_update_owner_key`: not carried by this version of the library.
 #[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
 #[unsafe(no_mangle)]
-pub extern "C" fn cpb_tool_update_owner_key(_tool: *mut c_void) -> u32 {
-    Status::NotBuilt.value()
-}
-
-/// `cpb_tool_close_group`: not carried by this version of the library.
-#[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
-#[unsafe(no_mangle)]
-pub extern "C" fn cpb_tool_close_group(_tool: *mut c_void) -> u32 {
-    Status::NotBuilt.value()
-}
-
-/// `cpb_tool_release_alternate_group_state`: not carried by this version of the library.
-#[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
-#[unsafe(no_mangle)]
-pub extern "C" fn cpb_tool_release_alternate_group_state(_tool: *mut c_void) -> u32 {
-    Status::NotBuilt.value()
-}
-
-/// `cpb_tool_give_owner_key_update`: not carried by this version of the library.
-#[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
-#[unsafe(no_mangle)]
-pub extern "C" fn cpb_tool_give_owner_key_update(_tool: *mut c_void, _bytes: *const u8, _length: usize) -> u32 {
-    Status::NotBuilt.value()
-}
-
-/// `cpb_tool_request_admission_requests`: not carried by this version of the library.
-#[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
-#[unsafe(no_mangle)]
-pub extern "C" fn cpb_tool_request_admission_requests(_tool: *mut c_void) -> u32 {
-    Status::NotBuilt.value()
-}
-
-/// `cpb_tool_receive`: not carried by this version of the library.
-#[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
-#[unsafe(no_mangle)]
-pub extern "C" fn cpb_tool_receive(_tool: *mut c_void, _from: *const c_void, _bytes: *const u8, _length: usize) -> u32 {
-    Status::NotBuilt.value()
-}
-
-/// `cpb_tool_poll_transmit`: not carried by this version of the library.
-#[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
-#[unsafe(no_mangle)]
-pub extern "C" fn cpb_tool_poll_transmit(_tool: *mut c_void, _transmit: *mut c_void) -> u32 {
-    Status::NotBuilt.value()
-}
-
-/// `cpb_tool_poll_store`: not carried by this version of the library.
-#[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
-#[unsafe(no_mangle)]
-pub extern "C" fn cpb_tool_poll_store(_tool: *mut c_void, _store: *mut c_void) -> u32 {
-    Status::NotBuilt.value()
-}
-
-/// `cpb_tool_confirm_store`: not carried by this version of the library.
-#[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
-#[unsafe(no_mangle)]
-pub extern "C" fn cpb_tool_confirm_store(
-    _tool: *mut c_void,
-    _store_id: u32,
-    _result: u32,
-    _underlying_code: i32,
+pub extern "C" fn cpb_core_update_owner_key(
+    _core: *mut c_void,
+    _now: u64,
+    _next_owner_key: *const u8,
+    _next_owner_key_length: usize,
+    _new_next_owner_key: *const u8,
+    _new_next_owner_key_length: usize,
 ) -> u32 {
     Status::NotBuilt.value()
 }
 
-/// `cpb_tool_poll_event`: not carried by this version of the library.
+/// `cpb_core_sign_group_closure`: not carried by this version of the library.
 #[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
 #[unsafe(no_mangle)]
-pub extern "C" fn cpb_tool_poll_event(_tool: *mut c_void, _event: *mut c_void) -> u32 {
-    Status::NotBuilt.value()
-}
-
-/// `cpb_tool_poll_log`: not carried by this version of the library.
-#[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
-#[unsafe(no_mangle)]
-pub extern "C" fn cpb_tool_poll_log(_tool: *mut c_void, _record: *mut c_void) -> u32 {
-    Status::NotBuilt.value()
-}
-
-/// `cpb_tool_last_error`: not carried by this version of the library.
-#[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
-#[unsafe(no_mangle)]
-pub extern "C" fn cpb_tool_last_error(_tool: *const c_void, _record: *mut c_void) -> u32 {
+pub extern "C" fn cpb_core_sign_group_closure(
+    _core: *mut c_void,
+    _next_owner_key: *const u8,
+    _next_owner_key_length: usize,
+) -> u32 {
     Status::NotBuilt.value()
 }

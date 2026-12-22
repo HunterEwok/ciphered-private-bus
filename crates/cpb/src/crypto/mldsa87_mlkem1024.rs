@@ -11,7 +11,7 @@ use ml_dsa::MlDsa87;
 
 use super::aead_stream::AeadStream;
 use super::sha384_aes256gcm as common;
-use super::{CryptoError, Feed, HpkeIds, PrivateLengths, SignatureLengths, Signer, SuiteCrypto, mldsa, mlkem1024};
+use super::{CryptoError, Feed, PrivateLengths, SignatureLengths, Signer, SuiteCrypto, mldsa, mlkem1024};
 use crate::codec::CipherSuite;
 
 /// The provider of suite 0x0004.
@@ -32,22 +32,12 @@ const MLDSA_LENGTHS: SignatureLengths = SignatureLengths {
 /// The suite of this provider.
 const THIS_SUITE: CipherSuite = CipherSuite::MlDsa87MlKem1024Aes256GcmSha384;
 
-/// `kem_id` of ML-KEM-1024 (format 11.2; \[HPKE-PQ\], Sections 3 and 8.1).
-const KEM_ID: u16 = 0x0042;
-/// `kdf_id` of HKDF-SHA384 (RFC 9180, Section 7.2).
-const KDF_ID: u16 = 0x0002;
-/// `aead_id` of AES-256-GCM (RFC 9180, Section 7.3).
-const AEAD_ID: u16 = 0x0002;
 /// Bytes of the input keying material the core draws for a session key pair: the seed itself.
 const KEM_SEED_LENGTH: usize = mlkem1024::PRIVATE_KEY_LENGTH;
 
 impl SuiteCrypto for MlDsa87MlKem1024 {
     fn suite(&self) -> CipherSuite {
         THIS_SUITE
-    }
-
-    fn hpke_ids(&self) -> HpkeIds {
-        HpkeIds { kem: KEM_ID, kdf: KDF_ID, aead: AEAD_ID }
     }
 
     fn private_lengths(&self) -> PrivateLengths {

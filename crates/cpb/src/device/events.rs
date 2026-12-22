@@ -17,6 +17,8 @@ pub const EVENT_KIND_STOPPED: u32 = 11;
 pub const EVENT_KIND_HOST_LOST: u32 = 21;
 /// `CPB_EVENT_GROUP_CLOSED`.
 pub const EVENT_KIND_GROUP_CLOSED: u32 = 22;
+/// `CPB_EVENT_UPDATE_UNAVAILABLE`.
+pub const EVENT_KIND_UPDATE_UNAVAILABLE: u32 = 23;
 /// `CPB_EVENT_PEER_SESSION_STARTED`.
 pub const EVENT_KIND_PEER_SESSION_STARTED: u32 = 4;
 /// `CPB_EVENT_EPOCH_CHANGED`.
@@ -219,11 +221,14 @@ pub enum Event {
         reason: EndReason,
     },
     /// `CPB_EVENT_HOST_LOST`: the core took a group state that names another host and is the host no
-    /// longer (format 7.4, 11).
+    /// longer (format 7.4, 11.6).
     HostLost,
     /// `CPB_EVENT_GROUP_CLOSED`: the host took the group closure and goes on only for the group
     /// members behind (format 6.6).
     GroupClosed,
+    /// `CPB_EVENT_UPDATE_UNAVAILABLE`: the host told that it no longer keeps the owner key updates
+    /// the core needs to reach the current epoch, and the core waits for them (format 9.8).
+    UpdateUnavailable,
     /// `CPB_EVENT_STOPPED`: the core takes no step in its group from now on (`api.md` 3.3).
     Stopped {
         /// Why.
@@ -252,6 +257,7 @@ impl Event {
             Self::TransferEnded { .. } => EVENT_KIND_TRANSFER_ENDED,
             Self::HostLost => EVENT_KIND_HOST_LOST,
             Self::GroupClosed => EVENT_KIND_GROUP_CLOSED,
+            Self::UpdateUnavailable => EVENT_KIND_UPDATE_UNAVAILABLE,
             Self::Stopped { .. } => EVENT_KIND_STOPPED,
         }
     }

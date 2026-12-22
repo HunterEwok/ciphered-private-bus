@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (C) 2026 HunterEwok
 
-//! A group for the unit tests of the core, made as the group owner's tool makes one: the owner key,
+//! A group for the unit tests of the core, made as a host makes one: the owner key,
 //! one line per device key the test gives, the tree of lines, the signed group state, and the records
 //! a group member keeps of it.
 

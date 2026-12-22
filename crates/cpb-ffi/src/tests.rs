@@ -62,7 +62,6 @@ fn version_is_that_of_the_header() {
 #[test]
 fn build_features_are_the_bits_of_the_header() {
     assert_eq!(BUILD_FEATURE_HOST, enumerated("CPB_BUILD_FEATURE_HOST"));
-    assert_eq!(BUILD_FEATURE_TOOL, enumerated("CPB_BUILD_FEATURE_TOOL"));
     assert_eq!(BUILD_FEATURE_KEY_IN_LIBRARY, enumerated("CPB_BUILD_FEATURE_KEY_IN_LIBRARY"));
     // The parts this build was made with whose functions are written, by the values of the
     // header: a part named answers its functions with something other than NOT_BUILT.
@@ -77,10 +76,8 @@ fn build_features_are_the_bits_of_the_header() {
         core::ptr::null_mut(),
         core::ptr::null_mut(),
     ) != unwritten;
-    let tool_written = not_built::cpb_tool_wipe(core::ptr::null_mut()) != unwritten;
     let part = |built: bool, name: &str| if built { enumerated(name) } else { 0 };
     let expected = part(cfg!(feature = "host") && host_written, "CPB_BUILD_FEATURE_HOST")
-        | part(cfg!(feature = "tool") && tool_written, "CPB_BUILD_FEATURE_TOOL")
         | part(cfg!(feature = "key-in-library"), "CPB_BUILD_FEATURE_KEY_IN_LIBRARY");
     assert_eq!(cpb_build_features(), expected);
 }
@@ -125,9 +122,11 @@ fn every_status_has_a_text() {
         let text = unsafe { core::ffi::CStr::from_ptr(text) };
         assert!(!text.is_empty());
     }
-    let unknown = u32::try_from(Status::ALL.len()).unwrap();
-    assert_eq!(cpb_status_class(unknown), ErrorClass::Unrecoverable.value());
-    assert!(!cpb_status_text(unknown).is_null());
+    let greatest = Status::ALL.into_iter().map(Status::value).max().unwrap();
+    for unknown in (0..=greatest + 1).filter(|value| Status::from_value(*value).is_none()) {
+        assert_eq!(cpb_status_class(unknown), ErrorClass::Unrecoverable.value());
+        assert!(!cpb_status_text(unknown).is_null());
+    }
 }
 
 /// Whether this build carries the provider of `suite`.

@@ -212,8 +212,7 @@ fn a_member_of_an_epoch_whose_updates_are_dropped_is_told_so_once_and_not_the_cl
     assert_eq!(packets.len(), 1);
     assert_eq!(packets[0].bytes.len(), UNAVAILABLE_LENGTH);
     give_to(&mut nodes, FIRST, HOST, &packets[0].bytes).unwrap();
-    write_records(&mut nodes[FIRST].core);
-    assert_eq!(nodes[FIRST].core.state().stop_reason, StopReason::UpdateUnavailable);
+    assert!(nodes[FIRST].core.state().waits_for_owner_key_updates);
 }
 
 #[test]

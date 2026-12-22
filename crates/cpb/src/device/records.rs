@@ -53,9 +53,6 @@ pub const BOOT_COUNT_AND_SEED_FORM: u16 = 1;
 /// The form of `CPB_RECORD_REMOVED` that this library writes.
 pub const REMOVED_FORM: u16 = 1;
 
-/// The form of `CPB_RECORD_UPDATE_UNAVAILABLE` that this library writes.
-pub const UPDATE_UNAVAILABLE_FORM: u16 = 1;
-
 /// Bytes of the record of the removal in its form 1: the header and `group_state_number`.
 pub const REMOVED_LENGTH: usize = RECORD_HEADER_LENGTH + GROUP_STATE_NUMBER_LENGTH;
 
@@ -100,9 +97,6 @@ const BOOT_COUNT_AND_SEED_RECORD: &str = "BootCountAndSeedRecord";
 /// The name of the record of the removal in the places of its fields.
 const REMOVED_RECORD: &str = "RemovedRecord";
 
-/// The name of the record of an update unavailable packet in the places of its fields.
-const UPDATE_UNAVAILABLE_RECORD: &str = "UpdateUnavailableRecord";
-
 /// The section that states the records.
 const RECORDS_SECTION: &str = "api 5.2";
 
@@ -138,7 +132,6 @@ pub const fn current_form(kind: RecordKind) -> Option<u16> {
         RecordKind::FullGroupState => Some(host::FULL_GROUP_STATE_FORM),
         RecordKind::GroupStateCertificate => Some(host::ISSUED_CERTIFICATE_FORM),
         RecordKind::Removed => Some(REMOVED_FORM),
-        RecordKind::UpdateUnavailable => Some(UPDATE_UNAVAILABLE_FORM),
         RecordKind::GroupClosure => Some(super::ending::GROUP_CLOSURE_FORM),
         RecordKind::OwnerKeyUpdate => Some(super::kept::OWNER_KEY_UPDATE_FORM),
         RecordKind::OldestKeptEpoch => Some(super::kept::OLDEST_KEPT_EPOCH_FORM),
@@ -290,30 +283,6 @@ pub fn encode_removed(group_state_number: u32, out: &mut [u8]) -> Result<usize, 
     for (bytes, field) in parts {
         writer.put(bytes, removed_place(field)).map_err(|_| Status::Internal)?;
     }
-    Ok(writer.written())
-}
-
-/// Reads a record of an update unavailable packet whose header is checked: it has nothing more.
-///
-/// # Errors
-///
-/// `CPB_STATUS_INVALID_RECORD` for bytes after the header.
-pub const fn decode_update_unavailable(bytes: &[u8]) -> Result<(), RecordRefusal> {
-    if bytes.len() == RECORD_HEADER_LENGTH { Ok(()) } else { Err(RecordRefusal::invalid("end")) }
-}
-
-/// Writes a record of an update unavailable packet in its current form into the start of `out`, and
-/// returns its length.
-///
-/// # Errors
-///
-/// `CPB_STATUS_INTERNAL` if `out` is too short, which the core never gives.
-pub fn encode_update_unavailable(out: &mut [u8]) -> Result<usize, Status> {
-    let kind = u16::try_from(RecordKind::UpdateUnavailable.value()).map_err(|_| Status::Internal)?;
-    let place = Place::new(UPDATE_UNAVAILABLE_RECORD, "header", RECORDS_SECTION);
-    let mut writer = SliceWriter::new(out);
-    writer.put(&kind.to_be_bytes(), place).map_err(|_| Status::Internal)?;
-    writer.put(&UPDATE_UNAVAILABLE_FORM.to_be_bytes(), place).map_err(|_| Status::Internal)?;
     Ok(writer.written())
 }
 

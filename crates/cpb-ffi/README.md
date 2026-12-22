@@ -6,15 +6,14 @@ built from the core in the crate `cpb`. The interface is specified in
 [`docs/spec/api.md`](https://github.com/HunterEwok/ciphered-private-bus/blob/main/docs/spec/api.md).
 
 The library is built without the standard library and stops rather than unwinds on a panic;
-no panic crosses the interface. The cargo features `host`, `tool` and `key-in-library` select
-the parts of the interface a build has (`cpb_build_features`); a part whose functions this
-version of the library does not yet carry is not named there.
+no panic crosses the interface. The cargo features `host` and `key-in-library` select the parts
+of the interface a build has (`cpb_build_features`); a part whose functions this version of the
+library does not yet carry is not named there.
 
-The host part is the functions of a device that hosts a group: `cpb_core_bind_group`,
-`cpb_core_suspend_member`, `cpb_core_cancel_suspension`, `cpb_core_certify_group_state`,
-`cpb_core_issue_bootstrapping_code`, `cpb_core_accept_bootstrapping_code`,
-`cpb_core_revoke_bootstrapping_code` and `cpb_core_enter_short_code`. The tool part is every function
-whose name begins with `cpb_tool_`, and the key-in-library part is `cpb_core_generate_device_key`.
+The host part is the functions of a device that hosts a group, with which the group owner manages
+it: the functions of [`docs/spec/api.md`](https://github.com/HunterEwok/ciphered-private-bus/blob/main/docs/spec/api.md)
+that are marked there as the part of the host. The key-in-library part is
+`cpb_core_generate_device_key`, `cpb_make_owner_key_pair` and `cpb_sign_with_owner_key`.
 
 On a device without an operating system the panic handler waits in a loop until the device
 resets: on a device without a watchdog timer that means until the power is cycled.

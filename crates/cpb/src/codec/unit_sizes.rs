@@ -3,7 +3,7 @@
 
 //! The sizes of format 13.4 in every suite, and every message read back from its bytes.
 
-use super::unit_samples::{Samples, VecSink, encode, list_of, size};
+use super::unit_samples::{Samples, VecSink, size};
 use super::*;
 
 /// One size per suite, in the order of [`REGISTERED_SUITES`]; `None` where the suite has no such
@@ -121,11 +121,6 @@ fn bootstrapping_messages_have_the_sizes_of_13_4() {
     check("BootstrapDeviceAnnouncement", all([333, 4895, 5784, 7966, 331, 333]), |s| {
         Some(size(s.suite, &s.bootstrap_device_announcement()))
     });
-    for name_length in [1, MAX_DISPLAY_NAME_LENGTH] {
-        check("AdmissionRequest", all([302, 3888, 7961, 9967, 364, 302]), |s| {
-            Some(size(s.suite, &s.admission_request(name_length)) - name_length)
-        });
-    }
 }
 
 /// Writes a short code message, or `None` where the suite has none: writing is then refused.
@@ -154,16 +149,16 @@ fn short_code_messages_have_the_sizes_of_13_4() {
 }
 
 #[test]
-fn tool_messages_have_the_sizes_of_13_4() {
-    check("OwnerRequest", all([156, 1211, 1211, 1691, 155, 156]), |s| Some(size(s.suite, &s.owner_request(0))));
-    check("OwnerRequestAuthorization", all([167, 16_327, 4730, 4778, 231, 167]), |s| {
-        Some(size(s.suite, &s.authorization()))
+fn the_group_copy_and_its_proof_have_the_sizes_of_13_4() {
+    check("NextOwnerKeyProof", all([172, 16_315, 7262, 7278, 299, 172]), |s| {
+        Some(size(s.suite, &s.next_owner_key_proof()))
     });
-    check("OwnerRequest that asks only for admission requests", all([323, 17_538, 5941, 6469, 386, 323]), |s| {
-        let authorization = size(s.suite, &s.authorization());
-        Some(size(s.suite, &s.owner_request(authorization)))
-    });
-    check("HostResponse", all([91, 91, 91, 107, 91, 75]), |s| Some(size(s.suite, &s.host_response(0))));
+    for updates in 0..=TRIED_UPDATES {
+        check("GroupCopy", all([185, 16_328, 7275, 7291, 312, 185]), |s| {
+            let measured = size(s.suite, &s.group_copy(updates));
+            Some(measured - updates * size(s.suite, &s.owner_key_update()) - size(s.suite, &s.full_group_state()))
+        });
+    }
 }
 
 #[test]
@@ -260,32 +255,5 @@ fn every_cut_and_every_changed_byte_of_a_sample_reads_without_panic() {
             content.encode(suite, &mut sink).unwrap();
             read_every_cut_and_change(&sink.0, true, |bytes| PacketContent::decode(bytes, suite).is_ok());
         }
-    }
-}
-
-#[test]
-fn owner_request_and_host_response_contents_read_back() {
-    for suite in REGISTERED_SUITES {
-        let samples = Samples::new(suite);
-        let parts = [
-            encode(suite, &samples.full_group_state()),
-            encode(suite, &samples.owner_key_update()),
-            encode(suite, &samples.group_closure()),
-            encode(suite, &samples.authorization()),
-        ];
-        let messages = parts.concat();
-        let content = OwnerRequestContent::from_messages(&messages, suite).unwrap();
-        let mut sink = VecSink::default();
-        content.encode(&mut sink).unwrap();
-        let read = OwnerRequestContent::decode(&sink.0, suite).unwrap();
-        assert_eq!(read.iter().count(), parts.len());
-        assert_eq!(read.encoded(), &messages[..]);
-
-        let request = samples.admission_request(1);
-        let requests = list_of(suite, &[request, request], MAX_MEMBER_LIST_ELEMENTS);
-        let response = HostResponseContent { admission_requests: requests };
-        let mut sink = VecSink::default();
-        response.encode(suite, &mut sink).unwrap();
-        assert_eq!(HostResponseContent::decode(&sink.0, suite).unwrap(), response);
     }
 }

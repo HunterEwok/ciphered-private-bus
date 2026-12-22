@@ -2,7 +2,7 @@
 // Copyright (C) 2026 HunterEwok
 
 //! The provider of suite 0x0001 against the vectors of its primary sources: Appendix A of
-//! RFC 9180 for DHKEM(P-256, HKDF-SHA256) and HPKE (`crates/cpb/testdata/vectors-2e9cffb/sources/`),
+//! RFC 9180 for DHKEM(P-256, HKDF-SHA256) and HPKE (`crates/cpb/testdata/vectors-c227b25/sources/`),
 //! and, built with the cfg `cpb_published_vectors`, Project Wycheproof for ECDSA, ECDH,
 //! ChaCha20-Poly1305, HKDF-SHA256 and HMAC-SHA256 (`crates/cpb/testdata/sources.txt`).
 //!
@@ -11,7 +11,6 @@
 
 #![cfg(feature = "suite-0x0001")]
 
-use super::hpke::HpkeContext;
 use super::p256_chacha20poly1305::sign_digest;
 use super::unit_support::{cases, hex_value as hex, in_two, source};
 use super::{CryptoError, Signer, SuiteCrypto, suite_crypto};
@@ -49,7 +48,7 @@ const SECOND_RANDOMNESS_BYTE: u8 = 5;
 fn sha256_gives_the_digests_of_rfc_6234() {
     let crypto = crypto();
     let mut checked = 0_usize;
-    for case in cases(include_str!("../../testdata/vectors-2e9cffb/sources/rfc6234.json")) {
+    for case in cases(include_str!("../../testdata/vectors-c227b25/sources/rfc6234.json")) {
         if case["hash"] != "SHA-256" {
             continue;
         }
@@ -67,7 +66,7 @@ fn sha256_gives_the_digests_of_rfc_6234() {
 fn hmac_sha256_gives_the_codes_of_rfc_4231() {
     let crypto = crypto();
     let mut checked = 0_usize;
-    for case in cases(include_str!("../../testdata/vectors-2e9cffb/sources/rfc4231.json")) {
+    for case in cases(include_str!("../../testdata/vectors-c227b25/sources/rfc4231.json")) {
         // Section 4.6 gives a code cut to its first bytes: the full code begins with them.
         let expected = hex(&case["hmac_sha256"]);
         let mut code = [0; SCALAR];
@@ -82,7 +81,7 @@ fn hmac_sha256_gives_the_codes_of_rfc_4231() {
 fn hkdf_sha256_gives_the_test_cases_of_rfc_5869() {
     let crypto = crypto();
     let mut checked = 0_usize;
-    for case in cases(include_str!("../../testdata/vectors-2e9cffb/sources/rfc5869.json")) {
+    for case in cases(include_str!("../../testdata/vectors-c227b25/sources/rfc5869.json")) {
         assert_eq!(case["hash"], "SHA-256");
         let mut prk = [0; SCALAR];
         crypto.hkdf_extract(&hex(&case["salt"]), &[&hex(&case["ikm"])], &mut prk).unwrap();
@@ -100,7 +99,7 @@ fn hkdf_sha256_gives_the_test_cases_of_rfc_5869() {
 fn chacha20_poly1305_seals_and_opens_the_example_of_rfc_8439() {
     let crypto = crypto();
     let mut checked = 0_usize;
-    for case in cases(include_str!("../../testdata/vectors-2e9cffb/sources/rfc8439.json")) {
+    for case in cases(include_str!("../../testdata/vectors-c227b25/sources/rfc8439.json")) {
         let (key, nonce, aad) = (hex(&case["key"]), hex(&case["nonce"]), hex(&case["aad"]));
         let sealed = [hex(&case["ciphertext"]), hex(&case["tag"])].concat();
         let mut buffer = hex(&case["plaintext"]);
@@ -119,7 +118,7 @@ fn chacha20_poly1305_seals_and_opens_the_example_of_rfc_8439() {
 fn ecdsa_gives_the_deterministic_signatures_of_rfc_6979_and_verifies_them() {
     let crypto = crypto();
     let mut checked = 0_usize;
-    for case in cases(include_str!("../../testdata/vectors-2e9cffb/sources/rfc6979.json")) {
+    for case in cases(include_str!("../../testdata/vectors-c227b25/sources/rfc6979.json")) {
         assert_eq!((case["curve"].as_str(), case["hash"].as_str()), (Some("P-256"), Some("SHA-256")));
         let (private, message, signature) = (hex(&case["private_key"]), hex(&case["message"]), hex(&case["signature"]));
         // The key pair from the private key as its candidate.
@@ -138,8 +137,8 @@ fn ecdsa_gives_the_deterministic_signatures_of_rfc_6979_and_verifies_them() {
 }
 
 #[test]
-fn dhkem_and_hpke_of_rfc_9180() {
-    let file = source(include_str!("../../testdata/vectors-2e9cffb/sources/rfc9180.json"));
+fn dhkem_of_rfc_9180() {
+    let file = source(include_str!("../../testdata/vectors-c227b25/sources/rfc9180.json"));
     let crypto = crypto();
     let cases = file["cases"].as_array().unwrap();
     let mut checked = 0_usize;
@@ -160,36 +159,19 @@ fn dhkem_and_hpke_of_rfc_9180() {
         assert_eq!(decapsulated, shared);
         checked = checked.checked_add(1).unwrap();
     }
+    // The cases of the whole of HPKE: Decap, and each of its messages with the key and the nonce
+    // of the case.
     for case in cases.iter().filter(|case| case["kind"] == "hpke") {
-        let ids = crypto.hpke_ids();
-        let id = |name: &str| u16::try_from(case[name].as_u64().unwrap()).unwrap();
-        assert_eq!((id("kem_id"), id("kdf_id"), id("aead_id")), (ids.kem, ids.kdf, ids.aead));
-        // The receiver's context opens the messages from the first on, in order, and gives
-        // every export.
-        let (public, private, enc) = (hex(&case["pkRm"]), hex(&case["skRm"]), hex(&case["enc"]));
-        let mut receiver =
-            HpkeContext::setup_base_receiver(crypto, &enc, &private, &public, &hex(&case["info"])).unwrap();
-        let mut next_in_order: u64 = 0;
+        let mut shared = [0; SCALAR];
+        crypto.kem_decap(&hex(&case["enc"]), &hex(&case["skRm"]), &hex(&case["pkRm"]), &mut shared).unwrap();
+        assert_eq!(shared.to_vec(), hex(&case["shared_secret"]));
         for encryption in case["encryptions"].as_array().unwrap() {
-            let sequence: u64 = encryption["sequence_number"].as_str().unwrap().parse().unwrap();
-            let (aad, plaintext) = (hex(&encryption["aad"]), hex(&encryption["pt"]));
+            let plaintext = hex(&encryption["pt"]);
             let mut buffer = hex(&encryption["ct"]);
-            if sequence == next_in_order {
-                receiver.open(crypto, &aad, &mut buffer).unwrap();
-                next_in_order = next_in_order.checked_add(1).unwrap();
-            } else {
-                // A message the case gives out of order opens with its key and nonce.
-                crypto.aead_open(&hex(&case["key"]), &hex(&encryption["nonce"]), &aad, &mut buffer).unwrap();
-            }
-            assert_eq!(buffer[..plaintext.len()], plaintext[..], "message {sequence}");
+            let nonce = hex(&encryption["nonce"]);
+            crypto.aead_open(&hex(&case["key"]), &nonce, &hex(&encryption["aad"]), &mut buffer).unwrap();
+            assert_eq!(buffer[..plaintext.len()], plaintext[..], "message {}", encryption["sequence_number"]);
             checked = checked.checked_add(1).unwrap();
-        }
-        assert!(next_in_order > 0, "the receiver opened no message");
-        for export in case["exports"].as_array().unwrap() {
-            let length: usize = export["L"].as_str().unwrap().parse().unwrap();
-            let mut out = vec![0; length];
-            receiver.export(crypto, &hex(&export["exporter_context"]), &mut out).unwrap();
-            assert_eq!(out, hex(&export["exported_value"]));
         }
     }
     assert!(checked > 0);

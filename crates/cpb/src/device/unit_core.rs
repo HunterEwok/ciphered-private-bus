@@ -155,6 +155,19 @@ fn a_restart_from_the_records_raises_the_boot_count_and_moves_the_seed_on() {
 }
 
 #[test]
+fn a_group_copy_is_not_given_back_as_a_record() {
+    let (key, _) = first_startup(ENTROPY_BYTE);
+    let config = test_config();
+    let mut memory = Memory::new(&config, FILL_BYTE);
+    let mut core = memory.core(config);
+    let length = u64::try_from(key.bytes.len()).unwrap();
+    let copy = RecordKind::GroupCopy.value();
+    assert_eq!(core.load_record(copy, 0, length, 0, &key.bytes), Err(Status::InvalidArgument));
+    // The call changes nothing: the records of the device are taken after it.
+    load(&mut core, RecordKind::DeviceKey, &key.bytes, LOAD_PART).unwrap();
+}
+
+#[test]
 fn records_given_back_wrong_are_refused_and_the_core_goes_no_further() {
     let (key, seed) = first_startup(ENTROPY_BYTE);
     let attempt = |kind: RecordKind, index: u32, bytes: &[u8]| {
@@ -182,7 +195,7 @@ fn records_given_back_wrong_are_refused_and_the_core_goes_no_further() {
     refused(invalid, RecordKind::BootCountAndSeed, 0, &key.bytes);
     refused(invalid, RecordKind::DeviceKey, OTHER_INDEX, &key.bytes);
     refused(invalid, RecordKind::Group, 0, &key.bytes);
-    refused(invalid, RecordKind::OwnerKey, 0, &key.bytes);
+    refused(invalid, RecordKind::ShortCodeRegistration, 0, &key.bytes);
     refused(invalid, RecordKind::DeviceKey, 0, &key.bytes[..RECORD_HEADER_LENGTH - ONE]);
     let mut later = seed.bytes.clone();
     later[RECORD_HEADER_LENGTH - ONE] = u8::MAX;

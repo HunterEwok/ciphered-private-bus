@@ -35,8 +35,7 @@ use crate::codec::{
     label, split_signature,
 };
 use crate::crypto::aead_stream::AeadStream;
-use crate::crypto::hpke::{MAX_KEY_LENGTH, MAX_NONCE_LENGTH};
-use crate::crypto::schedule::{PacketKeys, packet_nonce};
+use crate::crypto::schedule::{MAX_KEY_LENGTH, MAX_NONCE_LENGTH, PacketKeys, packet_nonce};
 use crate::crypto::{CryptoError, Signer};
 use crate::limits::{FailedOpen, SealLimit};
 use crate::signed::verify_signed;
@@ -639,6 +638,7 @@ impl Core<'_> {
         let Some(held) = self.group else { return Ok(None) };
         let (suite, crypto) = self.group_crypto()?;
         if self.state_request_owed
+            && !self.missing_updates.withholds_state_request()
             && !held.is_host()
             && let Some(slot) = self.sending_slot(|peer| peer.link.is_host)
         {

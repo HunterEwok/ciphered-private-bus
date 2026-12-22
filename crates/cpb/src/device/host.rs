@@ -12,8 +12,7 @@
 //! makes from it, in memory, the group state and the own line with its proof that a group member
 //! reads from its records, so that the rest of the core reads them in one way.
 //!
-//! The full group state is checked as a whole when the first session starts, as the host checks one
-//! the group owner's tool sends: the group state is of the Group the device holds and signed with
+//! The full group state is checked as a whole when the first session starts: the group state is of the Group the device holds and signed with
 //! its owner key, the lines lead to `root`, their key references, sorted, to `key_root`, no two
 //! lines hold one key, the names hash to the hashes the group state and the lines give, and the
 //! device's own key is the key of the line the group state names as host (format 6.2, 6.3, 6.4,
@@ -293,7 +292,7 @@ pub struct Hosted {
     /// certificate of it, it tells every other group member that it is.
     pub became_host: bool,
     /// The line from which on the group members are still to be told so, each with a `HostLine`
-    /// (format 7.4, 11); none before and after.
+    /// (format 7.4, 11.6); none before and after.
     pub untold_from: Option<u16>,
 }
 

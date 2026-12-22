@@ -13,7 +13,7 @@ use ml_dsa::{MlDsa65, MlDsa87};
 
 use super::aead_stream::AeadStream;
 use super::sha256_chacha20poly1305 as common;
-use super::{CryptoError, Feed, HpkeIds, PrivateLengths, SignatureLengths, Signer, SuiteCrypto, mldsa, xwing};
+use super::{CryptoError, Feed, PrivateLengths, SignatureLengths, Signer, SuiteCrypto, mldsa, xwing};
 use crate::codec::CipherSuite;
 
 /// The provider of suite 0x0003.
@@ -34,12 +34,6 @@ const MLDSA_LENGTHS: SignatureLengths = SignatureLengths {
 /// The suite of this provider.
 const THIS_SUITE: CipherSuite = CipherSuite::MlDsa65MlDsa87XWingChaCha20Poly1305Sha256;
 
-/// `kem_id` of X-Wing (format 11.2; \[XWING\], Section 7).
-const KEM_ID: u16 = 0x647A;
-/// `kdf_id` of HKDF-SHA256 (RFC 9180, Section 7.2).
-const KDF_ID: u16 = 0x0001;
-/// `aead_id` of `ChaCha20Poly1305` (RFC 9180, Section 7.3).
-const AEAD_ID: u16 = 0x0003;
 /// Bytes of the input keying material the core draws for `DeriveKeyPair`: as many as the private
 /// key it becomes.
 const KEM_SEED_LENGTH: usize = xwing::PRIVATE_KEY_LENGTH;
@@ -47,10 +41,6 @@ const KEM_SEED_LENGTH: usize = xwing::PRIVATE_KEY_LENGTH;
 impl SuiteCrypto for MlDsa65MlDsa87XWing {
     fn suite(&self) -> CipherSuite {
         THIS_SUITE
-    }
-
-    fn hpke_ids(&self) -> HpkeIds {
-        HpkeIds { kem: KEM_ID, kdf: KDF_ID, aead: AEAD_ID }
     }
 
     fn private_lengths(&self) -> PrivateLengths {

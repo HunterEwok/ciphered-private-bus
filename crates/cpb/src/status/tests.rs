@@ -5,14 +5,22 @@
 
 use super::*;
 
+/// The values no status has any more; they are never given to another.
+const VALUES_NOT_USED: [u32; 2] = [26, 32];
+
 #[test]
-fn values_run_without_gaps() {
-    for (index, status) in Status::ALL.into_iter().enumerate() {
-        assert_eq!(status.value(), u32::try_from(index).unwrap());
+fn values_rise_and_only_those_not_used_any_more_are_missing() {
+    let last = Status::ALL.last().unwrap().value();
+    let named: Vec<u32> = Status::ALL.into_iter().map(Status::value).collect();
+    let expected: Vec<u32> = (0..=last).filter(|value| !VALUES_NOT_USED.contains(value)).collect();
+    assert_eq!(named, expected);
+    for status in Status::ALL {
         assert_eq!(Status::from_value(status.value()), Some(status));
         assert!(!status.text().is_empty());
     }
-    assert_eq!(Status::from_value(u32::try_from(Status::ALL.len()).unwrap()), None);
+    for value in VALUES_NOT_USED.into_iter().chain([last + 1]) {
+        assert_eq!(Status::from_value(value), None);
+    }
 }
 
 /// The interface description, which names each status, its value and its class.

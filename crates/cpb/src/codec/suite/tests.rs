@@ -16,14 +16,12 @@ fn values_round_trip_and_reserved_values_are_unknown() {
     }
 }
 
-/// Format 4.2: Nr is max(Nn, Nk); every Nh is at most the 64 bytes of the interface
-/// (api.md 2.3).
+/// Every Nh is at most the 64 bytes of the interface (api.md 2.3).
 #[test]
-fn derived_lengths_agree() {
+fn every_hash_fits_the_interface() {
     const INTERFACE_HASH_CEILING: usize = 64;
     for suite in REGISTERED_SUITES {
         let lengths = suite.lengths();
-        assert_eq!(lengths.response_nonce, lengths.aead_nonce.max(lengths.aead_key));
         assert!(lengths.hash <= INTERFACE_HASH_CEILING);
     }
 }

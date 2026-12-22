@@ -53,6 +53,7 @@ mod state;
 pub mod store;
 pub mod transfers;
 pub mod transmit;
+mod waiting;
 pub mod window;
 
 // The tests of the core need a cipher suite and are built only with one (each file says so);
@@ -123,6 +124,8 @@ mod unit_state;
 mod unit_support;
 #[cfg(test)]
 mod unit_transfers;
+#[cfg(test)]
+mod unit_waiting;
 #[cfg(test)]
 mod unit_window;
 
@@ -598,6 +601,8 @@ pub struct CoreState {
     pub ready: bool,
     /// Whether the group state certificate it holds suspends its outgoing transfers.
     pub suspended: bool,
+    /// Whether it waits for owner key updates that the host no longer keeps (format 9.8).
+    pub waits_for_owner_key_updates: bool,
     /// The key reference of the device key; none without a device key.
     pub device: KeyReference,
     /// The number of the last event the snapshot includes.
@@ -634,8 +639,8 @@ pub struct Core<'m> {
     removed_by: Option<u32>,
     /// Whether the host took the group closure (see [`closure`]).
     closure: closure::Closure,
-    /// The record of an update unavailable packet was given back.
-    update_unavailable: bool,
+    /// Whether it waits for owner key updates the host no longer keeps (see [`waiting`]).
+    missing_updates: waiting::MissingUpdates,
     /// The cipher suite of the records of copied keys given back, checked against the group at
     /// the first session.
     copied_suite: Option<CipherSuite>,
@@ -745,7 +750,7 @@ impl<'m> Core<'m> {
             boot_record_loaded: false,
             removed_by: None,
             closure: closure::Closure::NotTaken,
-            update_unavailable: false,
+            missing_updates: waiting::MissingUpdates::None,
             copied_suite: None,
             group_records: GroupRecordLengths::default(),
             kept: kept::KeptEpochs::default(),
@@ -951,7 +956,8 @@ impl<'m> Core<'m> {
     ///   records given back, after a refused record, after [`Self::wipe`], or for the record of the
     ///   random seed once the seed of this startup is made.
     /// - `CPB_STATUS_INVALID_ARGUMENT` for a part out of order, past the length of the record or
-    ///   of another record begun before; the call changes nothing.
+    ///   of another record begun before, and for `CPB_RECORD_GROUP_COPY`, which is not given back;
+    ///   the call changes nothing.
     /// - `CPB_STATUS_INVALID_RECORD`, `CPB_STATUS_RECORD_TOO_NEW` or
     ///   `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE` for a record that is refused (see [`records`]); the
     ///   core then takes no further step. A kind this library does not name is too new: only a
@@ -996,6 +1002,10 @@ impl<'m> Core<'m> {
         // A kind this library does not name was written by a later one: no way back (`api.md` 5.2).
         let kind = RecordKind::from_value(record_kind)
             .ok_or_else(|| Failure::new(Status::RecordTooNew, SECTION_RECORDS, here!()))?;
+        // The group copy leaves the device and comes only as the copy of a new host (format 11.5).
+        if kind == RecordKind::GroupCopy {
+            return Err(invalid_argument(here!()));
+        }
         let offset = usize::try_from(offset).map_err(|_| invalid_argument(here!()))?;
         let mut loading = match self.loading {
             None => {
@@ -1014,7 +1024,6 @@ impl<'m> Core<'m> {
                     RecordKind::DeviceKey => self.device_key.is_some() || record_index != ONLY_INDEX,
                     RecordKind::BootCountAndSeed => self.boot_record_loaded || record_index != ONLY_INDEX,
                     RecordKind::Removed => self.removed_by.is_some() || record_index != ONLY_INDEX,
-                    RecordKind::UpdateUnavailable => self.update_unavailable || record_index != ONLY_INDEX,
                     // Checked when the record is taken: the index is the slot, or the epoch.
                     RecordKind::CopiedKeyEvidence
                     | RecordKind::CopiedKeyReference
@@ -1118,11 +1127,6 @@ impl<'m> Core<'m> {
             RecordKind::Removed => {
                 let number = records::decode_removed(bytes).map_err(|refusal| record_failure(refusal, here!()))?;
                 self.removed_by = Some(number);
-                Ok(())
-            }
-            RecordKind::UpdateUnavailable => {
-                records::decode_update_unavailable(bytes).map_err(|refusal| record_failure(refusal, here!()))?;
-                self.update_unavailable = true;
                 Ok(())
             }
             RecordKind::CopiedKeyReference => {
@@ -1553,11 +1557,6 @@ impl<'m> Core<'m> {
             self.stop(StopReason::Removed)?;
             return Err(Failure::new(Status::Stopped, SECTION_REMOVAL, here!()));
         }
-        // The same for one its host could not bring to the current epoch (format 9.8).
-        if self.update_unavailable {
-            self.stop(StopReason::UpdateUnavailable)?;
-            return Err(Failure::new(Status::Stopped, SECTION_START, here!()));
-        }
         // The records are all given back before the first session (`api.md` 3.1).
         let group = match (self.phase, self.group_taken) {
             (Phase::Loading, TakenGroup::Taken(taken)) => taken,
@@ -1612,6 +1611,7 @@ impl<'m> Core<'m> {
         self.boot_count = boot_count;
         self.group = group;
         self.session = Some(OwnSession::new(boot_count, store_id, self.time));
+        self.missing_updates = self.missing_updates.in_new_session();
         // The keys answered and the message waiting belong to the session that ended.
         self.clear_reply = None;
         self.answered = [removal::NO_ANSWER; removal::ANSWERED_KEYS];
@@ -1836,7 +1836,6 @@ impl<'m> Core<'m> {
                 let out = &mut *self.areas.record_out;
                 let length = match ending {
                     Ending::Removed { group_state_number } => records::encode_removed(group_state_number, out)?,
-                    Ending::UpdateUnavailable => records::encode_update_unavailable(out)?,
                     Ending::GroupClosed => {
                         // Made when the group closure was taken.
                         let length = self.group_records.group_closure.ok_or(Status::Internal)?;
@@ -2059,6 +2058,7 @@ impl<'m> Core<'m> {
             boot_count: self.boot_count,
             ready: self.is_ready(),
             suspended: self.certificate.own_suspended && self.phase == Phase::Started,
+            waits_for_owner_key_updates: self.missing_updates.waits() && self.phase == Phase::Started,
             device: self.device_reference().unwrap_or(KeyReference::NONE),
             state_version: self.state_version,
             peer_count: if self.phase == Phase::Wiped { 0 } else { self.peer_count() },
@@ -2115,7 +2115,7 @@ impl<'m> Core<'m> {
         self.boot_record_loaded = false;
         self.removed_by = None;
         self.closure = closure::Closure::NotTaken;
-        self.update_unavailable = false;
+        self.missing_updates = waiting::MissingUpdates::None;
         self.copied_suite = None;
         self.group_records = GroupRecordLengths::default();
         self.kept = kept::KeptEpochs::default();

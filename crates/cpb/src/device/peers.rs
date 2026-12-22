@@ -183,7 +183,7 @@ pub(super) enum GroupStateShown {
 }
 
 /// Where the `HostLine` of a host to a session announced beside the line of an earlier group
-/// state stands: one for each session (format 7.4, 11).
+/// state stands: one for each session (format 7.4, 11.6).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum HostLineAnswer {
     /// The session was not announced beside such a line, or beside a line of the host's group

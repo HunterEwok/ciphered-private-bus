@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (C) 2026 HunterEwok
 
-//! The former host (format 7.4, 11; `api.md` 7.1): a host that takes a later group state of the
+//! The former host (format 7.4, 11.6; `api.md` 7.1): a host that takes a later group state of the
 //! group owner that names another host stops being the host.
 //!
 //! The host takes such a group state as a group member does: its records are written first

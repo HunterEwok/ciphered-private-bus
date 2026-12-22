@@ -239,6 +239,8 @@ pub struct CoreStateFields {
     pub ready: bool,
     /// `suspended`.
     pub suspended: bool,
+    /// `waits_for_owner_key_updates`.
+    pub waits_for_owner_key_updates: bool,
     /// `device`.
     pub device: KeyReferenceFields,
     /// `state_version`.
@@ -1080,7 +1082,7 @@ pub(crate) unsafe fn write_event(
             );
         };
         match event {
-            Event::SessionStarted | Event::Ready | Event::HostLost | Event::GroupClosed => {}
+            Event::SessionStarted | Event::Ready | Event::HostLost | Event::GroupClosed | Event::UpdateUnavailable => {}
             Event::GroupStateAccepted { epoch, group_state_number, role, .. }
             | Event::EpochChanged { epoch, group_state_number, role, .. } => {
                 write_fields!(
@@ -1283,6 +1285,7 @@ pub(crate) unsafe fn write_state(out: *mut CoreStateFields, snapshot: &CoreState
                 boot_count: snapshot.boot_count,
                 ready: snapshot.ready,
                 suspended: snapshot.suspended,
+                waits_for_owner_key_updates: snapshot.waits_for_owner_key_updates,
                 device: KeyReferenceFields::from(&snapshot.device),
                 state_version: snapshot.state_version,
                 peer_count: snapshot.peer_count,

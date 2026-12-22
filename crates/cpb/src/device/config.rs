@@ -55,7 +55,7 @@ pub struct Limits {
     pub kept_owner_key_updates: u32,
     /// Host: Groups of earlier epochs it keeps (format 13.3).
     pub max_hosted_epochs: u32,
-    /// Host: admission requests it holds for the tool (format 8.5).
+    /// Host: admission requests it holds until the group owner decides on them (format 8.5).
     pub max_admission_requests: u32,
     /// Bootstrapping codes open at once.
     pub max_bootstrapping_codes: u32,

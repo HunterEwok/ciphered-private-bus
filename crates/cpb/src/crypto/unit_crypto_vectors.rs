@@ -2,9 +2,8 @@
 // Copyright (C) 2026 HunterEwok
 
 //! The cryptographic vectors of each built cipher suite
-//! (`crates/cpb/testdata/vectors-2e9cffb/crypto/`): key derivation, references, binders,
-//! signatures, key encapsulation, packets and the owner exchange, through the provider and
-//! [`super::schedule`]. The short code is a later part of the core and is not read here.
+//! (`crates/cpb/testdata/vectors-c227b25/crypto/`): key derivation, references, binders,
+//! signatures, key encapsulation and packets, through the provider and [`super::schedule`]. The short code is a later part of the core and is not read here.
 
 #![cfg(any(
     feature = "suite-0x0001",
@@ -17,15 +16,12 @@
 
 use serde_json::Value;
 
-use super::hpke::HpkeContext;
-use super::schedule::{
-    HostResponseKeys, PacketKeyInput, PacketKeys, binder, expand_with_label, packet_nonce, ref_hash,
-};
+use super::schedule::{PacketKeyInput, PacketKeys, binder, expand_with_label, packet_nonce, ref_hash};
 use super::unit_support::{HEX_RADIX, hex_value as hex, source};
 use super::{Signer, SuiteCrypto, suite_crypto};
 use crate::codec::{
-    BinderInput, CipherSuite, Exchange, Group, KdfContext, KeyContext, Label, OwnerRequestInfo, PACKET_HEADER_LENGTH,
-    RefHashInput, RefHashValue, SliceWriter, label,
+    BinderInput, CipherSuite, Exchange, Group, KdfContext, KeyContext, Label, PACKET_HEADER_LENGTH, RefHashInput,
+    RefHashValue, SliceWriter, label,
 };
 
 /// The size of the buffers the tests encode into: larger than any input of a vector.
@@ -254,7 +250,7 @@ fn signatures(crypto: &dyn SuiteCrypto, vectors: &Value) -> usize {
         let signer = match case["signer"].as_str().unwrap() {
             "device" => Signer::Device,
             other => {
-                assert_eq!(other, "owner");
+                assert!(["owner", "next_owner"].contains(&other), "unknown signer {other}");
                 Signer::Owner
             }
         };
@@ -318,62 +314,6 @@ fn packets(crypto: &dyn SuiteCrypto, vectors: &Value) -> usize {
     cases.len()
 }
 
-/// The recipient of every owner request of the vectors is device B, in the group of the keys.
-fn owner_requests(crypto: &dyn SuiteCrypto, vectors: &Value) -> usize {
-    let suite = crypto.suite();
-    let lengths = suite.lengths();
-    let (owner_key, epoch, next_owner_key_hash) = group(vectors);
-    let recipient = &vectors["keys"]["devices"]["B"];
-    let (recipient_key, recipient_session) = (hex(&recipient["key_ref"]), hex(&recipient["session_ref"]));
-    let info = OwnerRequestInfo {
-        cipher_suite: suite,
-        group: Group { owner_key: &owner_key, epoch, next_owner_key_hash: &next_owner_key_hash },
-        recipient: &recipient_key,
-        recipient_session: &recipient_session,
-    };
-    let mut buffer = [0; ENCODE_BUFFER];
-    let mut writer = SliceWriter::new(&mut buffer);
-    info.write(&mut writer).unwrap();
-    let info = writer.as_written();
-    let cases = vectors["owner_requests"].as_array().unwrap();
-    for case in cases {
-        assert_eq!(info, hex(&case["owner_request_info"]).as_slice());
-        let request = hex(&case["owner_request"]);
-        let aad = hex(&case["aad"]);
-        let enc = hex(&case["enc"]);
-        assert!(request.starts_with(&aad) && aad.ends_with(&enc));
-        let mut ciphertext = request[aad.len()..].to_vec();
-        let recipient_private = hex(&case["recipient_private_key"]);
-        let recipient_public = hex(&case["recipient_public_key"]);
-        let opened = HpkeContext::setup_base_receiver(crypto, &enc, &recipient_private, &recipient_public, info)
-            .and_then(|mut context| context.open(crypto, &aad, &mut ciphertext).map(|()| context));
-        agrees(case, opened.is_ok(), "owner request");
-        let Ok(receiver) = opened else { continue };
-        let request_content = hex(&case["content"]);
-        assert_eq!(&ciphertext[..request_content.len()], request_content.as_slice());
-
-        let response = &case["host_response"];
-        let mut secret = vec![0; lengths.response_nonce];
-        receiver.export(crypto, label::HOST_RESPONSE.bytes(), &mut secret).unwrap();
-        assert_eq!(secret, hex(&response["secret"]));
-        let response_nonce = hex(&response["response_nonce"]);
-        let mut prk = vec![0; lengths.hash];
-        crypto.hkdf_extract(&[enc.as_slice(), &response_nonce].concat(), &[&secret], &mut prk).unwrap();
-        assert_eq!(prk, hex(&response["prk"]));
-        let keys = HostResponseKeys::derive(crypto, &receiver, &enc, &response_nonce).unwrap();
-        assert_eq!(keys.key().unwrap(), hex(&response["key"]));
-        assert_eq!(keys.nonce().unwrap(), hex(&response["nonce"]));
-        let host_response = hex(&response["host_response"]);
-        let response_aad = hex(&response["aad"]);
-        assert!(host_response.starts_with(&response_aad) && response_aad.ends_with(&response_nonce));
-        let mut sealed = host_response[response_aad.len()..].to_vec();
-        crypto.aead_open(keys.key().unwrap(), keys.nonce().unwrap(), &response_aad, &mut sealed).unwrap();
-        let response_content = hex(&response["content"]);
-        assert_eq!(&sealed[..response_content.len()], response_content.as_slice());
-    }
-    cases.len()
-}
-
 /// Reads the vectors of `suite` and checks every part the core has.
 fn check_suite(suite: CipherSuite, text: &str) {
     let vectors = source(text);
@@ -390,7 +330,6 @@ fn check_suite(suite: CipherSuite, text: &str) {
         ("signatures", signatures(crypto, &vectors)),
         ("key_encapsulation", key_encapsulation(crypto, &vectors)),
         ("packets", packets(crypto, &vectors)),
-        ("owner_requests", owner_requests(crypto, &vectors)),
     ];
     for (part, count) in counts {
         assert!(count > 0, "{part}: no vectors");
@@ -403,7 +342,7 @@ fn check_suite(suite: CipherSuite, text: &str) {
 fn crypto_vectors_of_suite_0x0001() {
     check_suite(
         CipherSuite::P256ChaCha20Poly1305Sha256,
-        include_str!("../../testdata/vectors-2e9cffb/crypto/0x0001.json"),
+        include_str!("../../testdata/vectors-c227b25/crypto/0x0001.json"),
     );
 }
 
@@ -412,7 +351,7 @@ fn crypto_vectors_of_suite_0x0001() {
 fn crypto_vectors_of_suite_0x0002() {
     check_suite(
         CipherSuite::MlDsa44SlhDsa192sXWingChaCha20Poly1305Sha256,
-        include_str!("../../testdata/vectors-2e9cffb/crypto/0x0002.json"),
+        include_str!("../../testdata/vectors-c227b25/crypto/0x0002.json"),
     );
 }
 
@@ -421,7 +360,7 @@ fn crypto_vectors_of_suite_0x0002() {
 fn crypto_vectors_of_suite_0x0003() {
     check_suite(
         CipherSuite::MlDsa65MlDsa87XWingChaCha20Poly1305Sha256,
-        include_str!("../../testdata/vectors-2e9cffb/crypto/0x0003.json"),
+        include_str!("../../testdata/vectors-c227b25/crypto/0x0003.json"),
     );
 }
 
@@ -430,7 +369,7 @@ fn crypto_vectors_of_suite_0x0003() {
 fn crypto_vectors_of_suite_0x0004() {
     check_suite(
         CipherSuite::MlDsa87MlKem1024Aes256GcmSha384,
-        include_str!("../../testdata/vectors-2e9cffb/crypto/0x0004.json"),
+        include_str!("../../testdata/vectors-c227b25/crypto/0x0004.json"),
     );
 }
 
@@ -439,14 +378,14 @@ fn crypto_vectors_of_suite_0x0004() {
 fn crypto_vectors_of_suite_0x0005() {
     check_suite(
         CipherSuite::Gost256Gost512KuznyechikMgmStreebog256,
-        include_str!("../../testdata/vectors-2e9cffb/crypto/0x0005.json"),
+        include_str!("../../testdata/vectors-c227b25/crypto/0x0005.json"),
     );
 }
 
 #[cfg(feature = "suite-0x0006")]
 #[test]
 fn crypto_vectors_of_suite_0x0006() {
-    check_suite(CipherSuite::Sm2Sm4GcmSm3, include_str!("../../testdata/vectors-2e9cffb/crypto/0x0006.json"));
+    check_suite(CipherSuite::Sm2Sm4GcmSm3, include_str!("../../testdata/vectors-c227b25/crypto/0x0006.json"));
 }
 
 /// A refused input leaves no error unnamed: the third secret of a pair exchange is refused.

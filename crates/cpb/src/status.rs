@@ -60,8 +60,6 @@ pub enum Status {
     SignatureCancelled,
     /// `CPB_STATUS_BLOCKED`.
     Blocked,
-    /// `CPB_STATUS_HOST_MAY_LACK_MEMORY`.
-    HostMayLackMemory,
     /// `CPB_STATUS_NOT_IN_SUITE`.
     NotInSuite,
     /// `CPB_STATUS_RECORD_TOO_NEW`.
@@ -72,8 +70,6 @@ pub enum Status {
     PeerKeyCopied,
     /// `CPB_STATUS_SHORT_CODE_WINDOW_CLOSED`.
     ShortCodeWindowClosed,
-    /// `CPB_STATUS_KEY_NOT_ERASED`.
-    KeyNotErased,
     /// `CPB_STATUS_GROUP_CLOSED`.
     GroupClosed,
     /// `CPB_STATUS_SEED_NOT_STORED`.
@@ -111,7 +107,7 @@ impl ErrorClass {
 
 impl Status {
     /// Every status, in order of value.
-    pub const ALL: [Self; 35] = [
+    pub const ALL: [Self; 33] = [
         Self::Ok,
         Self::Empty,
         Self::Discarded,
@@ -138,13 +134,11 @@ impl Status {
         Self::NotBuilt,
         Self::SignatureCancelled,
         Self::Blocked,
-        Self::HostMayLackMemory,
         Self::NotInSuite,
         Self::RecordTooNew,
         Self::PeerKeyRevoked,
         Self::PeerKeyCopied,
         Self::ShortCodeWindowClosed,
-        Self::KeyNotErased,
         Self::GroupClosed,
         Self::SeedNotStored,
     ];
@@ -179,13 +173,11 @@ impl Status {
             Self::NotBuilt => 23,
             Self::SignatureCancelled => 24,
             Self::Blocked => 25,
-            Self::HostMayLackMemory => 26,
             Self::NotInSuite => 27,
             Self::RecordTooNew => 28,
             Self::PeerKeyRevoked => 29,
             Self::PeerKeyCopied => 30,
             Self::ShortCodeWindowClosed => 31,
-            Self::KeyNotErased => 32,
             Self::GroupClosed => 33,
             Self::SeedNotStored => 34,
         }
@@ -212,11 +204,7 @@ impl Status {
             | Self::Blocked
             | Self::PeerKeyRevoked
             | Self::SeedNotStored => ErrorClass::RetryLater,
-            Self::NotPermitted
-            | Self::SignatureCancelled
-            | Self::HostMayLackMemory
-            | Self::ShortCodeWindowClosed
-            | Self::KeyNotErased => ErrorClass::NeedsPerson,
+            Self::NotPermitted | Self::SignatureCancelled | Self::ShortCodeWindowClosed => ErrorClass::NeedsPerson,
             Self::InvalidArgument
             | Self::BufferTooSmall
             | Self::MemoryTooSmall
@@ -268,13 +256,11 @@ impl Status {
             Self::Internal => "CPB_STATUS_INTERNAL",
             Self::NotBuilt => "CPB_STATUS_NOT_BUILT",
             Self::SignatureCancelled => "CPB_STATUS_SIGNATURE_CANCELLED",
-            Self::HostMayLackMemory => "CPB_STATUS_HOST_MAY_LACK_MEMORY",
             Self::NotInSuite => "CPB_STATUS_NOT_IN_SUITE",
             Self::RecordTooNew => "CPB_STATUS_RECORD_TOO_NEW",
             Self::PeerKeyRevoked => "CPB_STATUS_PEER_KEY_REVOKED",
             Self::PeerKeyCopied => "CPB_STATUS_PEER_KEY_COPIED",
             Self::ShortCodeWindowClosed => "CPB_STATUS_SHORT_CODE_WINDOW_CLOSED",
-            Self::KeyNotErased => "CPB_STATUS_KEY_NOT_ERASED",
             Self::GroupClosed => "CPB_STATUS_GROUP_CLOSED",
             Self::SeedNotStored => "CPB_STATUS_SEED_NOT_STORED",
             Self::Blocked => "CPB_STATUS_BLOCKED",
@@ -311,13 +297,11 @@ impl Status {
             Self::NotBuilt => c"This part is not in this build.",
             Self::SignatureCancelled => c"The signature was cancelled.",
             Self::Blocked => c"The send queue is full; try again soon.",
-            Self::HostMayLackMemory => c"The chosen host may lack memory for this group.",
             Self::NotInSuite => c"This cipher suite does not offer this.",
             Self::RecordTooNew => c"A stored record needs a newer library.",
             Self::PeerKeyRevoked => c"The other device's key is revoked.",
             Self::PeerKeyCopied => c"The other device's key was copied.",
             Self::ShortCodeWindowClosed => c"No short code window is open.",
-            Self::KeyNotErased => c"An old owner key could not be erased.",
             Self::GroupClosed => c"The group is closed.",
             Self::SeedNotStored => c"Waiting for the random seed to be stored.",
         }

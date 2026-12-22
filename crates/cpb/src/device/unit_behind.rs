@@ -21,7 +21,7 @@ use super::config::{Config, Limits};
 use super::group::decode_own_line;
 use super::kept::{longest_kept_update, message_part_length};
 use super::log::KeyReference;
-use super::names::{KeyLocation, RecordKind, Role, Rule, StopReason};
+use super::names::{KeyLocation, RecordKind, Role, Rule};
 use super::peers::Peer;
 use super::transmit::Destination;
 use super::unit_chain::{epochs, links_of, write_records};
@@ -218,9 +218,8 @@ fn a_member_of_an_epoch_whose_updates_the_host_dropped_learns_it_and_stops() {
     let [unavailable] = &packets[..] else { panic!("{} messages in place of the certificate", packets.len()) };
     assert_eq!(unavailable.bytes.len(), UNAVAILABLE_LENGTH);
     give_to(&mut nodes, FIRST, HOST, &unavailable.bytes).unwrap();
-    write_records(&mut nodes[FIRST].core);
     let state = nodes[FIRST].core.state();
-    assert_eq!((state.role, state.stop_reason), (Role::Stopped, StopReason::UpdateUnavailable));
+    assert_eq!((state.role, state.waits_for_owner_key_updates), (Role::Member, true));
 }
 
 #[test]

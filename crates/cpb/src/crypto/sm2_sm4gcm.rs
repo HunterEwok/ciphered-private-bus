@@ -26,9 +26,9 @@ use sm2::{FieldBytes, NonZeroScalar, ProjectivePoint, PublicKey, Scalar, Sm2, U2
 use zeroize::{Zeroize, Zeroizing};
 
 use super::aead_stream::AeadStream;
-use super::hpke::{kem_suite_id, labeled_expand, labeled_extract};
+use super::dhkem::{kem_suite_id, labeled_expand, labeled_extract};
 use super::sm3_sm4gcm::{self as common, HASH_LENGTH, sm3};
-use super::{CryptoError, Feed, HpkeIds, PrivateLengths, SignatureLengths, Signer, SuiteCrypto, check_signed_parts};
+use super::{CryptoError, Feed, PrivateLengths, SignatureLengths, Signer, SuiteCrypto, check_signed_parts};
 use crate::codec::CipherSuite;
 
 /// The provider of suite 0x0006.
@@ -38,9 +38,9 @@ pub(super) static SUITE: Sm2Sm4GcmSm3 = Sm2Sm4GcmSm3;
 pub(super) struct Sm2Sm4GcmSm3;
 
 const THIS_SUITE: CipherSuite = CipherSuite::Sm2Sm4GcmSm3;
-/// `kem_id`, `kdf_id` and `aead_id`: the number of the suite, since HPKE assigns none to these
-/// algorithms (format 11.2).
-const HPKE_ID: u16 = 0x0006;
+/// `kem_id` of the key encapsulation: the number of the suite, since HPKE assigns none to its
+/// algorithms (format 4.8).
+const KEM_ID: u16 = 0x0006;
 /// Bytes of a scalar (`Nsk`, `Ndh`) and of an uncompressed point (`Npk`, `Nenc`).
 const SCALAR_LENGTH: usize = 32;
 const POINT_LENGTH: usize = 65;
@@ -180,10 +180,10 @@ impl Sm2Sm4GcmSm3 {
         if shared.len() != HASH_LENGTH {
             return Err(CryptoError::Length);
         }
-        let suite_id = kem_suite_id(HPKE_ID);
+        let suite_id = kem_suite_id(KEM_ID);
         let mut prk = Zeroizing::new([0; HASH_LENGTH]);
-        labeled_extract(self, &suite_id, &[], b"eae_prk", &[dh], &mut *prk)?;
-        labeled_expand(self, &suite_id, &*prk, b"shared_secret", &[enc, public], shared)
+        labeled_extract(self, &suite_id, b"eae_prk", dh, &mut *prk)?;
+        labeled_expand(self, &suite_id, &*prk, b"shared_secret", [enc, public], shared)
     }
 }
 
@@ -203,10 +203,6 @@ fn diffie_hellman(private: &[u8], public: &[u8], out: &mut [u8]) -> Result<(), C
 impl SuiteCrypto for Sm2Sm4GcmSm3 {
     fn suite(&self) -> CipherSuite {
         THIS_SUITE
-    }
-
-    fn hpke_ids(&self) -> HpkeIds {
-        HpkeIds { kem: HPKE_ID, kdf: HPKE_ID, aead: HPKE_ID }
     }
 
     fn private_lengths(&self) -> PrivateLengths {
@@ -261,11 +257,11 @@ impl SuiteCrypto for Sm2Sm4GcmSm3 {
         if ikm.len() < SCALAR_LENGTH || private.len() != SCALAR_LENGTH || public.len() != POINT_LENGTH {
             return Err(CryptoError::Length);
         }
-        let suite_id = kem_suite_id(HPKE_ID);
+        let suite_id = kem_suite_id(KEM_ID);
         let mut prk = Zeroizing::new([0; HASH_LENGTH]);
-        let found = labeled_extract(self, &suite_id, &[], b"dkp_prk", &[ikm], &mut *prk).and_then(|()| {
+        let found = labeled_extract(self, &suite_id, b"dkp_prk", ikm, &mut *prk).and_then(|()| {
             for counter in 0..=LAST_CANDIDATE {
-                labeled_expand(self, &suite_id, &*prk, b"candidate", &[&[counter]], private)?;
+                labeled_expand(self, &suite_id, &*prk, b"candidate", [&[counter], &[]], private)?;
                 if let Some(byte) = private.first_mut() {
                     *byte &= CANDIDATE_BITMASK;
                 }

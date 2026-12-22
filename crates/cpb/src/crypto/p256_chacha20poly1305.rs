@@ -20,9 +20,9 @@ use sha2::Sha256;
 use zeroize::{Zeroize, Zeroizing};
 
 use super::aead_stream::AeadStream;
-use super::hpke::{kem_suite_id, labeled_expand, labeled_extract};
+use super::dhkem::{kem_suite_id, labeled_expand, labeled_extract};
 use super::sha256_chacha20poly1305::{self as common, HASH_LENGTH, check_length, sha256};
-use super::{CryptoError, Feed, HpkeIds, PrivateLengths, SignatureLengths, Signer, SuiteCrypto, check_signed_parts};
+use super::{CryptoError, Feed, PrivateLengths, SignatureLengths, Signer, SuiteCrypto, check_signed_parts};
 use crate::codec::CipherSuite;
 
 /// The provider of suite 0x0001.
@@ -37,10 +37,6 @@ const THIS_SUITE: CipherSuite = CipherSuite::P256ChaCha20Poly1305Sha256;
 
 /// `kem_id` of DHKEM(P-256, HKDF-SHA256) (RFC 9180, Section 7.1).
 const KEM_ID: u16 = 0x0010;
-/// `kdf_id` of HKDF-SHA256 (RFC 9180, Section 7.2).
-const KDF_ID: u16 = 0x0001;
-/// `aead_id` of `ChaCha20Poly1305` (RFC 9180, Section 7.3).
-const AEAD_ID: u16 = 0x0003;
 
 /// Bytes of a scalar of P-256, `Nsk` (RFC 9180, Section 7.1).
 const SCALAR_LENGTH: usize = 32;
@@ -107,18 +103,14 @@ impl P256ChaCha20Poly1305 {
         check_length(shared, HASH_LENGTH)?;
         let suite_id = kem_suite_id(KEM_ID);
         let mut prk = Zeroizing::new([0; HASH_LENGTH]);
-        labeled_extract(self, &suite_id, &[], b"eae_prk", &[dh], &mut *prk)?;
-        labeled_expand(self, &suite_id, &*prk, b"shared_secret", &[enc, public], shared)
+        labeled_extract(self, &suite_id, b"eae_prk", dh, &mut *prk)?;
+        labeled_expand(self, &suite_id, &*prk, b"shared_secret", [enc, public], shared)
     }
 }
 
 impl SuiteCrypto for P256ChaCha20Poly1305 {
     fn suite(&self) -> CipherSuite {
         THIS_SUITE
-    }
-
-    fn hpke_ids(&self) -> HpkeIds {
-        HpkeIds { kem: KEM_ID, kdf: KDF_ID, aead: AEAD_ID }
     }
 
     fn private_lengths(&self) -> PrivateLengths {
@@ -177,9 +169,9 @@ impl SuiteCrypto for P256ChaCha20Poly1305 {
         check_length(public, POINT_LENGTH)?;
         let suite_id = kem_suite_id(KEM_ID);
         let mut prk = Zeroizing::new([0; HASH_LENGTH]);
-        let found = labeled_extract(self, &suite_id, &[], b"dkp_prk", &[ikm], &mut *prk).and_then(|()| {
+        let found = labeled_extract(self, &suite_id, b"dkp_prk", ikm, &mut *prk).and_then(|()| {
             for counter in 0..=LAST_CANDIDATE {
-                labeled_expand(self, &suite_id, &*prk, b"candidate", &[&[counter]], private)?;
+                labeled_expand(self, &suite_id, &*prk, b"candidate", [&[counter], &[]], private)?;
                 if let Some(byte) = private.first_mut() {
                     *byte &= CANDIDATE_BITMASK;
                 }

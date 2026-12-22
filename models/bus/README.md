@@ -222,23 +222,26 @@ seeds in the way described below for a question about a proof, and of CVC4 besid
 after twenty seconds for a run that must not exist. In the second pass `bus_other.py` puts each of
 these questions to the solver whose answer was not taken, from nothing. The check passes only if
 both solvers have answered every question and their answers are the same: a run found or absent, a
-property lost or kept. No question has a limit of time. Every question first has a short attempt,
-the longest questions of an earlier check first (`TIMES`), and then, where the solver has not
-answered, longer ones. Once no question waits for a place, no attempt is stopped, and the free
-places go to more attempts on the questions still open, beside each other: the first of them to
-answer answers the question. The questions that had no answer in the earlier check, and then those
-that took long there, are asked so from the start: as many of them as get two attempts each on two
-thirds of the places. The attempts on one question differ in the order of the search: Z3 has another
-random seed in each; CVC4 is asked with finite model finding, then once with enumerative
-instantiation in its place ([18] in [`../README.md`](../README.md#tools-methods-and-references)),
-and then with finite model finding and random decisions of its SAT solver. Every minute the check
-says how many questions are not asked yet and names those open for longest, with the attempts under
-way. Stopped by hand, the check prints what both solvers have confirmed, the questions with no
-second answer and the answers that differ. For a single removal the second solver is asked on the
-property the first one found lost. Three kinds of lines have no second answer: a step that a run of
-check 2 takes, a single removal that gives the same model as a removal of check 5, and the control
-of check 3. Without `CVC4` every run is asked of Z3 alone, under its seeds. A solver that gives no
-answer on a run is reported as such, not as a run that does not exist.
+property lost or kept. No question has a limit of time. Every question is asked once before any is
+asked again, the longest questions of an earlier check first (`TIMES`), those that had no answer
+there before all others. While questions wait for a place, an attempt has a limit, short at first
+and longer each time. An attempt at its limit goes on as long as such attempts hold no more than
+four fifths of the places, so that a long question is not begun anew; beyond that it is stopped for
+a question that was given less time. Once no question waits, the free places go to more attempts on
+the questions still open, beside each other: the first of them to answer answers the question. A
+question that waits again takes the place of such an additional attempt, never that of the only
+attempt on another question while there is one to take. The attempts on one question differ in the
+order of the search: Z3 has another random seed in each; CVC4 is asked with finite model finding,
+then once with enumerative instantiation in its place ([18] in
+[`../README.md`](../README.md#tools-methods-and-references)), and then with finite model finding and
+random decisions of its SAT solver. Every minute the check says how many questions are not asked yet
+and names those open for a minute or more, or the longest of them, with the attempts under way.
+Stopped by hand, the check prints what both solvers have confirmed, the questions with no second
+answer and the answers that differ. For a single removal the second solver is asked on the property
+the first one found lost. Three kinds of lines have no second answer: a step that a run of check 2
+takes, a single removal that gives the same model as a removal of check 5, and the control of check
+3. Without `CVC4` every run is asked of Z3 alone, under its seeds. A solver that gives no answer on
+a run is reported as such, not as a run that does not exist.
 
 A run is asked on the cone of influence of the run (`bus_slice.py`): the copy of the model given to
 the solver leaves out the memory cells that nothing in the run reads, that is no condition of a step,

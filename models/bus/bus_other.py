@@ -14,16 +14,18 @@ question itself, with tabs between them. The answers are `found` and `absent` fo
 not taken, PLACES solvers at a time, so that every such question is answered by each of the two by
 itself. It starts from nothing: the solver is told neither the first answer nor that there is one.
 
-No question has a limit. While questions wait for a place, an attempt has one: the solver is stopped and
-the question waits again, for a longer attempt. The first attempt is short, and every question has its
-first attempt before any has a second one, so what a solver answers quickly is answered first. Attempts
-that are equal in this go in the order of the seconds the question took in an earlier check (EARLIER is
-the TIMES_FILE of one), or else of the seconds its check took in this one, the longest first. Once no
-question waits, no attempt is stopped, and a free place goes to one more attempt on a question that is
-still open, beside those under way: the first of them to answer answers the question, and the others are
-stopped. The questions that had no answer in the earlier check, and then those that took long there, are
-asked so from the start: as many of them as get two attempts each on two thirds of the places. The others
-wait for their turn.
+No question has a limit. Every question is asked once before any is asked again, those that took longest
+first: by the seconds of an earlier check (EARLIER is the TIMES_FILE of one, and a question that had no
+answer there goes before all others), or else by those its check took in this one. While questions wait for
+a place, an attempt has a limit, short at first and longer each time the question is asked again. At its
+limit an attempt goes on as long as no more than four fifths of the places are held by attempts past their
+limits, the oldest of them first, so that a long question loses nothing of what its solver has done. Beyond
+that the solver is stopped for a question that was given less time so far, and its own waits again.
+
+Once no question waits, no attempt is stopped, and a free place goes to one more attempt on the question
+that has fewest under way: the first of them to answer answers the question, and the others are stopped.
+Such an attempt is lent: when a question waits again, the place is taken from the question with most
+attempts, and never from one that has a single attempt while another has more.
 
 The attempts on one question differ. Z3 has another random seed in each. CVC4 is asked first as mypyvy
 starts it, with finite model finding, then once with enumerative instantiation in its place
@@ -31,10 +33,10 @@ starts it, with finite model finding, then once with enumerative instantiation i
 finding and a part of the decisions of its SAT solver made at random, under another seed each time. An
 answer is an answer under each of these: they change the order of the search and not what is asked.
 
-Every minute the check says how many questions are still open and names those open for longest, each with
-its solver, the minutes and the attempts under way. At the end, or when stopped by hand, a table counts
-the questions both solvers confirm and names those that have no second answer and those on which the two
-differ.
+Every minute the check says how many questions are still open and names them, or those open for longest
+if there are many, each with its solver, the minutes, the attempts under way and the minutes of the longest.
+At the end, or when stopped by hand, a table counts the questions both solvers confirm and names those that
+have no second answer and those on which the two differ.
 
 The lines of the failures are written to FOLDER/other.fail as well. FULL_FOLDER gets the names of all
 questions not asked yet (`not_asked.txt`) and each run that is found. TIMES_FILE keeps the seconds of each
@@ -69,20 +71,18 @@ FOUND, ABSENT, LOST, KEPT = 'found', 'absent', 'lost', 'kept'
 FIRST_SEEDS = {Z3: 4, CVC4: 1}
 FIRST_LIMITS = (20, 120)             # in seconds
 DOUBLED_FROM = 240
-LONG_SECONDS = 60                    # a question that took so long in an earlier check is asked by several at once
-SHARE_OF_LONG = Fraction(2, 3)       # the part of the places that is theirs while other questions wait
-ATTEMPTS_FROM_THE_START = 2          # that each of them has at least
+PAST_LIMITS = Fraction(4, 5)         # the part of the places that attempts past their limits may hold while others wait
 ATTEMPTS_AT_ONCE = 8                 # on one question
 INSTANTIATION = '--no-finite-model-find --full-saturate-quant'
 RANDOM_DECISIONS = '--random-freq=0.05 --random-seed=%d'
 UNKNOWN_ENDS = 8                     # a solver has no answer once so many attempts have ended by themselves without one
 ALIVE_SECONDS, PAUSE_SECONDS, MINUTE = 60, 0.1, 60
-NAMED_WHILE_WAITING = 5              # of the open questions, those named every minute
+NAMED_ALL, NAMED_OF_MORE = 20, 5     # open questions named every minute: so many or fewer all, of more the oldest
 STOPPED_BY_HAND = 130
 NOT_ANSWERED = '-'                   # in a times file
 NEVER_ANSWERED_FIRST = 10 ** 6       # seconds: a question with no answer goes before all that had one
 
-Attempt = collections.namedtuple('Attempt', 'question proc out began until')
+Attempt = collections.namedtuple('Attempt', 'question variant proc out began until')
 Taken = collections.namedtuple('Taken', 'check solver kind answer question')
 
 
@@ -93,10 +93,10 @@ class Question:
         self.twofold = len({(answer.solver, answer.answer) for answer in taken}) > len(self.said)
         self.solver = OTHER_SOLVER[taken[0].solver] if len(self.said) == 1 else None
         self.seconds = seconds       # of the longest check that asks it, or of the question in an earlier check
-        self.long = False            # one of those asked by several attempts from the start
         self.attempts, self.unknown_ends, self.spent, self.since, self.ended = 0, 0, 0.0, None, False
-        self.under_way = 0           # attempts at this moment
-        self.given = 0               # the seconds of all its attempts so far, by their limits
+        self.under_way = []          # attempts at this moment
+        self.turns = 0               # its attempts taken in turn, not lent
+        self.tried = set()           # what made its attempts differ
         self.output = ''
         self.part = PART_OF_CHECK[self.checks[0].split()[0]]
 
@@ -112,20 +112,26 @@ class Question:
     def confirmed(self):
         return len(self.said) == len(OTHER_SOLVER) and not self.differs()
 
-    def attempt(self):
-        """The limit in seconds of the next attempt, and what makes it differ from the others."""
+    def turn(self):
+        """The limit in seconds of the next attempt taken in turn, and what makes it differ from the others."""
         seeds = FIRST_SEEDS[self.solver]
-        # a question that took long needs no short attempts
-        number = self.attempts + (seeds * (len(FIRST_LIMITS) - 1) if self.long else 0)
-        later = number - seeds * len(FIRST_LIMITS)
-        limit = FIRST_LIMITS[number // seeds] if later < 0 else DOUBLED_FROM * 2 ** later
+        later = self.turns - seeds * len(FIRST_LIMITS)
+        if later < 0:
+            return FIRST_LIMITS[self.turns // seeds], self.variant(self.turns % seeds)
+        return DOUBLED_FROM * 2 ** later, self.variant(seeds + later)
+
+    def variant(self, number):
+        """What makes an attempt differ: a seed of Z3, or the options CVC4 is given beside those of mypyvy."""
         if self.solver == Z3:
-            return limit, str(number % seeds if later < 0 else seeds + later)
-        return limit, '' if later < 0 else RANDOM_DECISIONS % later if later else INSTANTIATION
+            return str(number)
+        return ('', INSTANTIATION)[number] if number < 2 else RANDOM_DECISIONS % (number - 1)
+
+    def not_tried(self):
+        return next(variant for variant in map(self.variant, itertools.count()) if variant not in self.tried)
 
     def place(self):
         """Its place among the questions that wait: the one that was given least time so far goes first."""
-        return self.given, self.attempt()[0], -self.seconds
+        return self.spent, self.turn()[0], -self.seconds
 
     def answer_in(self, output):
         """The answer a solver printed, or None: the words of mypyvy, read as check_bus.sh reads them."""
@@ -169,24 +175,18 @@ def earlier_times(path):
     return found
 
 
-def places_of_long(places):
-    return int(places * SHARE_OF_LONG)
-
-
-def order_by(earlier, asked, places):
-    """Puts the seconds of an earlier check in place of those of this one, and marks the questions asked at once."""
-    long = []
+def order_by(earlier, asked):
+    """Puts the seconds of an earlier check in place of those of this one; how many had no answer there."""
+    asked_in_vain = 0
     for question in asked:
         seconds, answered = earlier.get((question.solver, question.name()), (None, True))
         if seconds is None:
             continue
-        was_asked_in_vain = seconds > 0 and not answered
-        question.seconds = seconds + NEVER_ANSWERED_FIRST if was_asked_in_vain else seconds
-        if seconds >= LONG_SECONDS:
-            long.append(question)
-    long.sort(key=lambda question: -question.seconds)
-    for question in long[:places_of_long(places) // ATTEMPTS_FROM_THE_START]:
-        question.long = True
+        question.seconds = seconds
+        if seconds > 0 and not answered:
+            question.seconds += NEVER_ANSWERED_FIRST
+            asked_in_vain += 1
+    return asked_in_vain
 
 
 def questions(folder, spent):
@@ -213,8 +213,7 @@ def without_question(everything, spent):
                   and not check.startswith('fire '))
 
 
-def start(question, cvc4_folder):
-    limit, variant = question.attempt()
+def start(question, limit, variant, cvc4_folder):
     command = shlex.split(os.environ[question.kind.upper()])
     environment = dict(os.environ)
     if question.solver == CVC4:
@@ -226,12 +225,13 @@ def start(question, cvc4_folder):
     # a session of its own, so that the solver and the programs it starts are stopped together
     proc = subprocess.Popen(command + question.text.split(), stdout=out, stderr=subprocess.STDOUT,
                             env=environment, start_new_session=True)
-    question.attempts += 1
-    question.under_way += 1
-    question.given += limit
     now = time.time()
+    question.attempts += 1
+    question.tried.add(variant)
     question.since = question.since or now
-    return Attempt(question, proc, out, now, now + limit)
+    attempt = Attempt(question, variant, proc, out, now, now + limit)
+    question.under_way.append(attempt)
+    return attempt
 
 
 def with_options(folder, cvc4_folder):
@@ -267,8 +267,11 @@ def ended(question, output):
 
 
 def minutes(question):
-    return ('%s %s, %d min, attempts at this moment: %d'
-            % (question.solver, question.name(), (time.time() - question.since) // MINUTE, question.under_way))
+    now = time.time()
+    longest = max((now - attempt.began for attempt in question.under_way), default=0)
+    return ('%s %s, %d min, attempts at this moment: %d, the longest %d min'
+            % (question.solver, question.name(), (now - question.since) // MINUTE, len(question.under_way),
+               longest // MINUTE))
 
 
 class Asking:
@@ -276,62 +279,77 @@ class Asking:
 
     def __init__(self, asked, places, cvc4_folder):
         self.asked, self.places, self.cvc4_folder = asked, places, cvc4_folder
-        self.order, self.under_way = itertools.count(), []
-        self.share = places_of_long(places)
-        self.long = [question for question in asked if question.long]
-        self.waiting = []
+        self.order, self.under_way, self.waiting = itertools.count(), [], []
         for question in asked:
-            if not question.long:
-                self.wait(question)
+            self.wait(question)
 
     def wait(self, question):
         heapq.heappush(self.waiting, (question.place(), next(self.order), question))
 
-    def begin(self, question):
-        self.under_way.append(start(question, self.cvc4_folder))
+    def take_turn(self):
+        """The first of the questions that wait is asked."""
+        question = heapq.heappop(self.waiting)[-1]
+        limit, variant = question.turn()
+        question.turns += 1
+        self.under_way.append(start(question, limit, variant, self.cvc4_folder))
 
-    def one_more(self, among):
+    def lend(self):
         """One more attempt on the open question that has fewest under way, the longest first; False if none."""
-        able = [question for question in among if is_open(question) and question.under_way < ATTEMPTS_AT_ONCE]
+        able = [question for question in self.asked if is_open(question) and len(question.under_way) < ATTEMPTS_AT_ONCE]
         if not able:
             return False
-        self.begin(min(able, key=lambda one: (one.under_way, -one.seconds)))
+        question = min(able, key=lambda one: (len(one.under_way), -one.seconds))
+        self.under_way.append(start(question, 0, question.not_tried(), self.cvc4_folder))
+        return True
+
+    def take_back(self):
+        """Stops the newest attempt on the question that has most under way; False if none has more than one."""
+        most = max((attempt.question for attempt in self.under_way), key=lambda one: len(one.under_way))
+        if len(most.under_way) == 1:
+            return False
+        self.end(most.under_way[-1])
         return True
 
     def fill(self):
-        """Gives the free places away."""
-        while sum(question.under_way for question in self.long) < self.share and self.one_more(self.long):
+        """Gives the places away: to the questions that wait, and then to more attempts on those that are open."""
+        while self.waiting and (len(self.under_way) < self.places or self.take_back()):
+            self.take_turn()
+        while len(self.under_way) < self.places and self.lend():
             pass
-        while len(self.under_way) < self.places:
-            if self.waiting:
-                self.begin(heapq.heappop(self.waiting)[-1])
-            elif not self.one_more(self.asked):
-                break
 
     def end(self, attempt):
         stop(attempt.proc)
         self.under_way.remove(attempt)
-        attempt.question.under_way -= 1
+        attempt.question.under_way.remove(attempt)
         attempt.question.spent += time.time() - attempt.began
 
     def look(self):
-        """Takes the answers that have come, and the places of the attempts at their limit while others wait."""
+        """Takes the answers that have come, and places of attempts past their limits while questions wait."""
         for attempt in list(self.under_way):
             question = attempt.question
-            if attempt not in self.under_way:
-                continue   # another attempt has answered its question meanwhile
-            if attempt.proc.poll() is not None:
+            if attempt not in self.under_way or attempt.proc.poll() is None:
+                continue   # another attempt has answered its question meanwhile, or it goes on
+            self.end(attempt)
+            attempt.out.seek(0)
+            if ended(question, attempt.out.read().decode('utf-8', 'replace')):
+                for other in list(question.under_way):
+                    self.end(other)
+            elif not question.under_way:
+                self.wait(question)
+        self.change_places()
+
+    def change_places(self):
+        """Stops attempts past their limits, beyond the part of the places these may hold, for questions that wait."""
+        if len(self.under_way) < self.places or any(len(one.question.under_way) > 1 for one in self.under_way):
+            return   # there is a free place, or one that is lent: `fill` gives it to a question that waits
+        now = time.time()
+        past_limit = sorted((one for one in self.under_way if now >= one.until), key=lambda one: one.began)
+        for attempt in reversed(past_limit[int(self.places * PAST_LIMITS):]):
+            given = attempt.question.spent + now - attempt.began
+            if self.waiting and self.waiting[0][-1].spent < given:
                 self.end(attempt)
-                attempt.out.seek(0)
-                if ended(question, attempt.out.read().decode('utf-8', 'replace')):
-                    for other in [one for one in self.under_way if one.question is question]:
-                        self.end(other)
-                elif not question.under_way and not question.long:
-                    self.wait(question)
-            elif self.waiting and not question.long and time.time() >= attempt.until:
-                self.end(attempt)
-                if not question.under_way:
-                    self.wait(question)
+                self.take_turn()
+                self.wait(attempt.question)
 
 
 def is_open(question):
@@ -344,10 +362,12 @@ def say_alive(asked):
                     and is_open(question)), key=lambda question: question.since)
     of_each = ', '.join('%s %d' % (solver, sum(one.solver == solver for one in still)) for solver in OTHER_SOLVER)
     answered, not_asked = sum(len(one.said) > 1 for one in asked), sum(not one.since for one in asked)
+    named = still if len(still) <= NAMED_ALL else still[:NAMED_OF_MORE]
+    title = '' if not still else ':' if len(named) == len(still) else ', the longest:'
     print('alive %d of %d questions answered by the other solver; not asked yet: %d; '
           'open for a minute or more: %d (%s)%s'
-          % (answered, len(asked), not_asked, len(still), of_each, ', the longest:' if still else ''))
-    for question in still[:NAMED_WHILE_WAITING]:
+          % (answered, len(asked), not_asked, len(still), of_each, title))
+    for question in named:
         print('alive   ' + minutes(question))
 
 
@@ -415,10 +435,9 @@ def main():
     print('second answers: %d questions, %d of them for CVC4 and %d for Z3, %d solvers at a time'
           % (len(asked), sum(question.solver == CVC4 for question in asked),
              sum(question.solver == Z3 for question in asked), places))
-    order_by(earlier_times(os.environ.get('EARLIER', '')), asked, places)
-    if any(question.long for question in asked):
-        print('second answers: %d of these took longest in the earlier check: asked from the start, '
-              'several attempts at once' % sum(question.long for question in asked))
+    asked_in_vain = order_by(earlier_times(os.environ.get('EARLIER', '')), asked)
+    if asked_in_vain:
+        print('second answers: %d of these had no answer in the earlier check: asked first' % asked_in_vain)
     stopped = ask_all(asked, places, with_options(folder, cvc4_folder))
     if stopped:
         print('stopped by hand before every question had its second answer')

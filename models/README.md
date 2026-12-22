@@ -24,7 +24,7 @@ prover builds. A sentence that says that a device or the group owner does someth
 `runs`, a run of a model in which it does it: a run the keys prover builds or a satisfiable trace of
 the bus model. `python3 .github/scripts/check_goals_trace.py` checks the table in both directions,
 and a sentence that changes leaves its row stale and fails the check. That a property says what
-its sentence says is a judgment the check cannot make. 0 of the 224 sentences of the goals are
+its sentence says is a judgment the check cannot make. 0 of the 225 sentences of the goals are
 open; the check prints them on every run.
 
 ## Names in the models

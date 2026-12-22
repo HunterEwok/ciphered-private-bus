@@ -959,8 +959,9 @@ for and does what the core says; this section lists where an application can bre
   ([GOALS], assumption 1). The application SHOULD keep it where the owner key of the current epoch is
   not, for example in another key store.
 - **Owner keys of ended epochs.** A stolen owner key of an epoch the group has left gives the
-  attacker the group members still in that epoch ([GOALS], Attacker and Assumptions). The bus holds
-  no copy of it; the group owner destroys every copy once the owner key update is made.
+  attacker the group members still in that epoch or in an earlier one ([GOALS], Attacker and
+  Assumptions). The bus holds no copy of it; the group owner destroys every copy once the owner key
+  update is made.
 - **Group copy.** A group copy shows every device of the group and its display name to whoever reads
   it. An application that confirms a copy it has not saved outside the device leaves the group owner
   without one when the host is lost. A copy can lag behind the last change of the group; the draft

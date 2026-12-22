@@ -2552,6 +2552,10 @@ has removed it and takes no further step in the group, as after a removal notice
 group member that holds an earlier group state takes the new one from a HostLine too, so the group
 does not depend on the former host being reached.
 
+A host without a group state takes nothing from the network and no other group copy (Section 11.5).
+If the group owner continues the group on another device instead, this device has no further part in
+it, and enters the group only by bootstrapping as a new device with a new device key (Section 8).
+
 ## 12. Transport Requirements
 
 The transport carries bus messages between devices and is outside the bus.
@@ -2956,18 +2960,22 @@ The values each place assigns are kept in the registries of Section 16.
   move the group to a key of its own nor close it, nor make another device the host for a device
   that holds a group state of that epoch (Section 7.4). The group owner destroys that key once the
   update is made (Section 6.5), but a copy of it obtained before still approves group states of that
-  epoch: whoever holds it can lead a group member still in that epoch into a branch of the group of
-  its own, naming any key as host there if that member holds no group state of the epoch, or close
-  the group for it, without capturing the host. Such a group member does not return by itself; it
-  returns only by bootstrapping with a new device key ([GOALS], Assumptions). It takes no group copy
-  of the group, whose Groups are not those of the branch (Section 11.5), so the group owner is asked
-  on it for no signature of the next owner key; such a signature covers the Group it is made for
-  (Section 3.4) and is taken in no other. A party that obtains the next owner key controls the group
-  from the next epoch on, as a stolen owner key does without pre-rotation ([GOALS], Assumptions). A
-  closure signed in advance reveals the next owner key of its epoch to whoever holds it, before the
-  update does; the hash hides the next owner key from everyone else. A device that stays in an epoch
-  the group has left takes the closure signed in advance for that epoch, if someone delivers it, and
-  stops; the group owner can keep such closures from being delivered only by keeping them to itself.
+  epoch and, for a device of an earlier epoch, signs the owner key update that leads into that epoch
+  and the group closure of the epoch before it: whoever holds it can lead a group member still in
+  that epoch or in an earlier one into a branch of the group of its own, naming any key as host
+  there if that member holds no group state of the epoch, or close the group for a group member in
+  an earlier one, without capturing the host. A party that obtains the owner key of the current
+  epoch can do the same to a group member still in an earlier one. Such a group member does not
+  return by itself; it returns only by bootstrapping with a new device key ([GOALS], Assumptions).
+  It takes no group copy of the group, whose Groups are not those of the branch (Section 11.5), so
+  the group owner is asked on it for no signature of the next owner key; such a signature covers the
+  Group it is made for (Section 3.4) and is taken in no other. A party that obtains the next owner
+  key controls the group from the next epoch on, as a stolen owner key does without pre-rotation
+  ([GOALS], Assumptions). A closure signed in advance reveals the next owner key of its epoch to
+  whoever holds it, before the update does; the hash hides the next owner key from everyone else. A
+  device that stays in an epoch the group has left takes the closure signed in advance for that
+  epoch, if someone delivers it, and stops; the group owner can keep such closures from being
+  delivered only by keeping them to itself.
 - **Non-extractable device keys.** An implementation SHOULD keep the device key in storage from
   which it cannot be extracted, such as a secure element or a TPM. The bus detects a copied device
   key only when the device can reach at least one group member ([GOALS], goal 8); a copied key together with

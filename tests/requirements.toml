@@ -714,7 +714,7 @@ tests = ["tests/conformance/tests/captured_host_lines.rs::a_host_line_that_fails
 id = "R-032"
 section = "7.4"
 phrase = "A device that `group_state` names as host takes that group state only from the group owner's tool, in a FullGroupState with the lines it hosts with (Sections 6.4 and 11), and discards a HostLine whose `group_state` names it as host."
-tests = ["tests/conformance/tests/group_states.rs::a_host_line_is_taken_only_when_later_and_not_by_its_host"]
+tests = ["tests/conformance/tests/captured_host_lines.rs::a_host_takes_no_host_line_that_names_it_as_host", "tests/conformance/tests/group_states.rs::a_host_line_is_taken_only_when_later_and_not_by_its_host"]
 
 [[receiver_check]]
 id = "R-033"
@@ -798,7 +798,7 @@ tests = ["tests/conformance/tests/short_codes.rs::a_device_confirmation_with_a_f
 id = "R-046"
 section = "9.5"
 phrase = "A receiver takes a setup or data packet only if its `group_state_number` is that of the group state the receiver holds (Section 9.13)."
-tests = ["tests/conformance/tests/group_states.rs::devices_take_announcements_and_packets_of_their_own_group_state"]
+tests = ["tests/conformance/tests/captured_model.rs::setup_and_data_packets_name_the_group_state_the_receiver_holds", "tests/conformance/tests/group_states.rs::devices_take_announcements_and_packets_of_their_own_group_state"]
 
 [[receiver_check]]
 id = "R-047"
@@ -834,7 +834,7 @@ tests = ["tests/conformance/tests/captured_group_states.rs::new_device_discards_
 id = "R-052"
 section = "9.7"
 phrase = "A new device that no group state it held has named (Section 9.9) is not removed: it discards the packet and waits for a group state that names it."
-tests = ["tests/conformance/tests/group_states.rs::a_state_without_a_bootstrapped_device_does_not_remove_it"]
+tests = ["tests/conformance/tests/captured_group_states.rs::a_bootstrapped_device_shown_its_absence_waits_to_be_named", "tests/conformance/tests/group_states.rs::a_state_without_a_bootstrapped_device_does_not_remove_it"]
 
 [[receiver_check]]
 id = "R-053"
@@ -1081,7 +1081,7 @@ tests = ["tests/conformance/tests/captured_host_lines.rs::a_first_host_takes_a_h
 id = "T-025"
 state = "Bootstrapped"
 input = "`host_line`"
-tests = ["tests/conformance/tests/captured_host_lines.rs::a_bootstrapped_device_takes_a_host_line_that_names_it", "tests/conformance/tests/evidence_and_removal.rs::host_lines_not_for_the_receiver_change_nothing"]
+tests = ["tests/conformance/tests/captured_group_states.rs::a_bootstrapped_device_shown_its_absence_waits_to_be_named", "tests/conformance/tests/captured_host_lines.rs::a_bootstrapped_device_takes_a_host_line_that_names_it", "tests/conformance/tests/evidence_and_removal.rs::host_lines_not_for_the_receiver_change_nothing"]
 
 [[transition]]
 id = "T-026"
@@ -1093,19 +1093,19 @@ tests = ["tests/conformance/tests/evidence_and_removal.rs::a_removed_member_lear
 id = "T-027"
 state = "Host without a group state certificate, Host"
 input = "`host_line`"
-tests = ["tests/conformance/tests/captured_host_lines.rs::a_host_takes_a_host_line_that_names_another_host", "tests/conformance/tests/evidence_and_removal.rs::host_lines_not_for_the_receiver_change_nothing"]
+tests = ["tests/conformance/tests/captured_host_lines.rs::a_host_takes_a_host_line_that_names_another_host", "tests/conformance/tests/captured_host_lines.rs::a_host_takes_no_host_line_that_names_it_as_host", "tests/conformance/tests/evidence_and_removal.rs::host_lines_not_for_the_receiver_change_nothing"]
 
 [[transition]]
 id = "T-028"
 state = "Bootstrapped"
 input = "`key_not_in_group`"
-tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_does_not_take"]
+tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_does_not_take", "tests/conformance/tests/discards.rs::only_a_group_member_takes_a_key_not_in_group_about_itself"]
 
 [[transition]]
 id = "T-029"
 state = "First host without a group state"
 input = "`key_not_in_group`, `announcement_with_line`"
-tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_does_not_take"]
+tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_does_not_take", "tests/conformance/tests/discards.rs::only_a_group_member_takes_a_key_not_in_group_about_itself"]
 
 [[transition]]
 id = "T-030"
@@ -1117,7 +1117,7 @@ tests = ["tests/conformance/tests/evidence_and_removal.rs::a_removed_member_lear
 id = "T-031"
 state = "Host without a group state certificate, Host"
 input = "`key_not_in_group`"
-tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_does_not_take"]
+tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_does_not_take", "tests/conformance/tests/discards.rs::only_a_group_member_takes_a_key_not_in_group_about_itself"]
 
 [[transition]]
 id = "T-032"

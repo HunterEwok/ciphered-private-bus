@@ -21,6 +21,8 @@ pub const CODE_VALID_SECONDS: u32 = 600;
 /// The greatest session lifetime of the first group state, in seconds: above every lifetime a test
 /// sets a device to and every time a test lets pass within one session.
 pub const GROUP_SESSION_LIFETIME_SECONDS: u32 = 86_400;
+/// The greatest session lifetime of the next group state `next_group_state` makes, in seconds.
+pub const NEXT_SESSION_LIFETIME_SECONDS: u32 = 1800;
 /// The display name the tool gives the host.
 pub const HOST_NAME: &[u8] = b"host";
 /// The display name of the group.
@@ -407,6 +409,31 @@ pub fn approve_held_devices_in_flight(
     let call = world.approve_draft(group.tool)?;
     step_ok(world, test, "api.md 8, format 6.1", call)?;
     Ok(added)
+}
+
+/// The tool approves the next group state of `group`, with another session lifetime; the messages
+/// stay in flight.
+///
+/// # Errors
+///
+/// A step did not give what the text says.
+pub fn next_group_state_in_flight(world: &mut World, test: &str, group: &Group) -> Result<(), Failure> {
+    let call = world.draft_begin(group.tool, cpb_draft_kind::CPB_DRAFT_NEXT)?;
+    step_ok(world, test, "api.md 8", call)?;
+    let call = world.draft_set_session_lifetime(group.tool, NEXT_SESSION_LIFETIME_SECONDS)?;
+    step_ok(world, test, "api.md 8", call)?;
+    let call = world.approve_draft(group.tool)?;
+    step_ok(world, test, "api.md 8, format 6.1", call)
+}
+
+/// As `next_group_state_in_flight`, and the network settles.
+///
+/// # Errors
+///
+/// A step did not give what the text says.
+pub fn next_group_state(world: &mut World, test: &str, group: &Group) -> Result<(), Failure> {
+    next_group_state_in_flight(world, test, group)?;
+    settle_network(world, test)
 }
 
 /// A group with its host and `count` group members, each bootstrapped with a code the host issued

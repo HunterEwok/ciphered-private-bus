@@ -19,22 +19,24 @@
 )]
 
 use cpb_conformance::captured::{
-    BOOTSTRAPPING, CLEAR, Captured, CapturedDevice, Content, OwnerKeys, PAIR, SIGNED_BY_SENDER,
+    BOOTSTRAPPING, CLEAR, Captured, CapturedDevice, Content, OwnerKeys, PAIR, SIGNED_BY_SENDER, TAG_CHANGED,
     bootstrap_with_captured_code, bytes_change, bytes_of, captured_host_group, captured_host_with_members, flip, join,
-    latest_announcement, owner_held_group, sealed, sealed_bytes, supported_suites,
+    join_captured_host, latest_announcement, owner_held_group, sealed, sealed_bytes, start_and_pair, supported_suites,
 };
 use cpb_conformance::catalog::remove_member;
 use cpb_conformance::group::{
-    Group, HOST_NAME, approve_held_devices, event_kinds, group_with_members, new_device, reported, settle_network,
-    state_of, step, step_ok,
+    Group, HOST_NAME, Member, approve_held_devices, event_kinds, group_with_members, new_device, next_group_state,
+    reported, settle_network, state_of, step, step_ok,
 };
 use cpb_conformance::json::{self, Value};
-use cpb_conformance::states::{discard_claim, discards, discards_naming, message_kind, takes_nothing};
+use cpb_conformance::states::{discard_claim, discards, discards_naming, message_kind, stops_for_good, takes_nothing};
 use cpb_conformance::vectors::{self, Outcome as VectorOutcome, ReadAs, Vector};
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
 use cpb_simulator::results::Outcome;
 use cpb_simulator::{Participant, Start, World};
-use cpb_sys::{cpb_check, cpb_draft_kind, cpb_event_kind, cpb_message_kind, cpb_role};
+use cpb_sys::{
+    cpb_check, cpb_core_state, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_stop_reason,
+};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x0047_524f_5550_5354;
@@ -45,9 +47,6 @@ const OWNER_ADDRESS: &[u8] = b"owner";
 const NEXT_GROUP_STATE: u32 = 2;
 /// The host responses a host sends to one owner request (format C.3).
 const ONE_HOST_RESPONSE: usize = 1;
-/// The maximum session lifetime of the next group state, in seconds: any value above
-/// `min_session_lifetime` that differs from the first.
-const NEXT_SESSION_LIFETIME: u32 = 1800;
 /// Two owner request authorizations in one request, one more than format 11.3 allows.
 const TWO_AUTHORIZATIONS: i128 = 2;
 /// The one authorization of an honest request for the admission requests.
@@ -446,6 +445,63 @@ fn member_discards_host_lines_whose_host_line_proof_fails() -> Result<(), Failur
     fail_if_any(TEST, SEED, &failed)
 }
 
+/// The group owner approves a next group state without a device that is bootstrapped and not yet
+/// admitted. The captured host gives the device that group state all the same, in a group state update
+/// packet and in a `HostLine`, each with the proof that the key of the device is absent: the device,
+/// which no group state has named, discards both, is not removed, and takes the group state that names
+/// it after (format 7.4, 9.7).
+///
+/// Requirement: R-052
+/// Requirement: T-025
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_bootstrapped_device_shown_its_absence_waits_to_be_named() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/captured_group_states.rs::a_bootstrapped_device_shown_its_absence_waits_to_be_named";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let (mut group, host) = captured_host_group(&mut world, TEST, &captured, suite)?;
+        let device = new_device(&mut world, TEST, "new device", suite)?;
+        bootstrap_with_captured_code(&mut world, TEST, &captured, &host, device, NEW_DEVICE_NAME)?;
+        next_group_state(&mut world, TEST, &group)?;
+        let reference = world.key_reference_of(device)?;
+        let packet = update_packet(&mut world, &captured, &host, &reference, json::object([]), json::object([]), 0)?;
+        let line = host_line(&mut world, &captured, &host, &reference, json::object([]))?;
+        for (what, message) in [("group state update packet", packet), ("HostLine", line)] {
+            let expected = format!(
+                "a bootstrapped device that no group state has named discards a {what} of a later group state whose \
+                 own_absence shows its key absent, and is not removed: CPB_STATUS_DISCARDED, nothing sent, stored \
+                 or reported"
+            );
+            let claim = discard_claim(TEST, &["R-052", "T-025"], "format 9.7, 7.4, C.3", &expected);
+            if !discards(&mut world, claim, device, &host.address, message)? {
+                failed.push(format!("R-052 {suite:?}: the {what} that shows its key absent changed something"));
+            }
+        }
+        let mark = world.mark();
+        approve_held_devices(&mut world, TEST, &mut group)?;
+        let after = state_of(&mut world, device)?;
+        let claim = Claim {
+            test: TEST,
+            requirements: &["R-052"],
+            section: "format 9.7, 9.9",
+            expected: "the device then takes the group state that names it and is a group member: \
+                       CPB_EVENT_GROUP_STATE_ACCEPTED",
+            strength: Strength::Required,
+        };
+        let observed =
+            format!("role {:?}; events: {}", after.role, event_kinds(&world, Participant::Device(device), mark));
+        let named = after.role == cpb_role::CPB_ROLE_MEMBER
+            && reported(&world, Participant::Device(device), mark, cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED);
+        if record(&world, claim, &observed, named)? == Outcome::Failed {
+            failed.push(format!("R-052 {suite:?}: {observed}"));
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
 /// A bootstrapped device discards a group state update packet whose group state certificate has a
 /// malformed suspended set, which it checks only there since it held no line count before; one
 /// with neither its line nor a proof of absence; and one whose group name or own name does not
@@ -758,9 +814,84 @@ fn member_discards_update_unavailable_packets_of_another_member() -> Result<(), 
     fail_if_any(TEST, SEED, &failed)
 }
 
-/// A group member discards the content of a state packet of its host in the clear, from the host's
-/// address, with nothing else changed: a certificate packet with the next group state certificate
-/// the host issued and an update unavailable packet (format 9.4, 9.6, 9.8). The same certificate
+/// A group member passes on what the host would send another member: the next group state
+/// certificate the host issued, and the group state update packet of a later group state. Under the
+/// keys of its own pipe with that member they are discarded, though the host signed the one and the
+/// owner the other; from the host itself the member takes both (format 9.6, 9.7).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn member_discards_state_packets_another_member_passes_on() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/captured_group_states.rs::member_discards_state_packets_another_member_passes_on";
+    const ONE_MEMBER: usize = 1;
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let (mut group, host) = captured_host_with_members(&mut world, TEST, &captured, suite, ONE_MEMBER)?;
+        let sender = join_captured_host(&mut world, TEST, &captured, &mut group, &host, "captured member")?;
+        let member = group.members.first().ok_or("the group has no member")?.clone();
+        start_and_pair(&mut world, TEST, &captured, &sender, &member.reference)?;
+
+        captured.quietly(&mut world, &host, "certify", [])?;
+        let certificate = Content::honest("CertificatePacketContent", json::object([]));
+        if !takes_only_from_its_host(&mut world, TEST, &captured, [&sender, &host], &member, certificate)? {
+            failed.push(format!("{suite:?}: a certificate packet another member passed on was not discarded"));
+        }
+
+        let participant = Participant::Device(member.device);
+        world.isolated.push(participant);
+        next_group_state(&mut world, TEST, &group)?;
+        world.isolated.retain(|isolated| *isolated != participant);
+        let held = state_of(&mut world, member.device)?.group_state_number;
+        let number = json::object([("group_state_number", Value::Number(i128::from(held)))]);
+        let update = Content::honest("GroupStateUpdatePacketContent", number);
+        if !takes_only_from_its_host(&mut world, TEST, &captured, [&sender, &host], &member, update)? {
+            failed.push(format!("{suite:?}: a group state update packet another member passed on was not discarded"));
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// The group member discards `content`, which its host makes, from another group member, the first of
+/// `senders`, and takes it from the host, the second. Gives whether it discarded it.
+fn takes_only_from_its_host(
+    world: &mut World,
+    test: &str,
+    captured: &Captured,
+    senders: [&CapturedDevice; 2],
+    member: &Member,
+    content: Content<'_>,
+) -> Result<bool, Failure> {
+    let [another, host] = senders;
+    let before = state_of(world, member.device)?;
+    let passed_on = sealed(world, captured, another, &member.reference, content.clone().made_by(host))?;
+    let expected = "a group member discards a newer certificate packet or group state update packet that its host \
+                    made for it when another group member passes it on under the key of their own pipe: \
+                    CPB_STATUS_DISCARDED, nothing sent, stored or reported";
+    let claim = discard_claim(test, &[], "format 9.4, 9.6, 9.7, 6.7", expected);
+    let discarded = discards(world, claim, member.device, &another.address, passed_on)?;
+    let type_name = content.type_name;
+    let from_the_host = sealed(world, captured, host, &member.reference, content)?;
+    world.inject(Participant::Device(member.device), &host.address, from_the_host)?;
+    settle_network(world, test)?;
+    let after = state_of(world, member.device)?;
+    let numbers = |state: &cpb_core_state| (state.group_state_number, state.host_number);
+    step(
+        world,
+        test,
+        "format 9.6, 9.7, 6.7",
+        "the group member takes the same content from its host: its group state number or its host number moves on",
+        &format!("{type_name}: {:?} then {:?}", numbers(&before), numbers(&after)),
+        numbers(&after) > numbers(&before),
+    )?;
+    Ok(discarded)
+}
+
+/// A group member discards a packet of its host's session, from the host's address, that only its
+/// authentication tag shows to be wrong: its content in the clear, or the right packet with another
+/// tag, for a certificate packet with the next group state certificate
+/// the host issued and an update unavailable packet (format 9.1, 9.4, 9.6, 9.8). The same certificate
 /// packet, sealed under the key of their pipe, it then takes: its host number moves on.
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
@@ -777,14 +908,18 @@ fn member_discards_state_packets_of_its_host_in_the_clear() -> Result<(), Failur
         let (device, reference) = (member.device, member.reference.clone());
         let before = state_of(&mut world, device)?.host_number;
         let (_, sealed_certificates) = captured.quietly(&mut world, &host, "certify", [])?;
-        let expected = "a group member discards the content of a state packet of its host's session in the clear: \
-                        CPB_STATUS_DISCARDED, nothing sent, stored or reported";
-        let claim = discard_claim(TEST, &[], "format 9.4, 9.6, 9.8", expected);
+        let expected = "a group member discards a packet of its host's session whose content is in the clear, or \
+                        whose authentication tag is changed, everything else in it being right: \
+                        CPB_STATUS_DISCARDED, the log names CPB_CHECK_PACKET_KEY, nothing sent, stored or reported";
+        let claim = discard_claim(TEST, &[], "format 9.1, 9.4, 9.6, 9.8; api.md A.6", expected);
         for type_name in ["CertificatePacketContent", "UpdateUnavailablePacketContent"] {
-            let content = Content::honest(type_name, json::object([])).with_variant(CLEAR);
-            let bytes = sealed(&mut world, &captured, &host, &reference, content)?;
-            if !discards(&mut world, claim, device, &host.address, bytes)? {
-                failed.push(format!("{suite:?}: {type_name} of its host in the clear was not discarded"));
+            for variant in [CLEAR, TAG_CHANGED] {
+                let content = Content::honest(type_name, json::object([])).with_variant(variant);
+                let bytes = sealed(&mut world, &captured, &host, &reference, content)?;
+                let check = cpb_check::CPB_CHECK_PACKET_KEY;
+                if !discards_naming(&mut world, claim, device, &host.address, bytes, check)? {
+                    failed.push(format!("{suite:?}: {type_name} of its host, {variant}, was not discarded"));
+                }
             }
         }
         let mark = world.mark();
@@ -976,18 +1111,6 @@ fn host_line(
     Ok(bytes_of(&result, "bytes")?)
 }
 
-/// The tool approves the next group state of `group`, with another session lifetime, and the
-/// network settles.
-fn next_group_state(world: &mut World, test: &str, group: &Group) -> Result<(), Failure> {
-    let call = world.draft_begin(group.tool, cpb_draft_kind::CPB_DRAFT_NEXT)?;
-    step_ok(world, test, "api.md 8", call)?;
-    let call = world.draft_set_session_lifetime(group.tool, NEXT_SESSION_LIFETIME)?;
-    step_ok(world, test, "api.md 8", call)?;
-    let call = world.approve_draft(group.tool)?;
-    step_ok(world, test, "api.md 8, format 6.1", call)?;
-    settle_network(world, test)
-}
-
 /// A full group state the key store `owner` signs under `number` with `members`, with
 /// `full_changes` made after the signature; the oracle learns that the group owner approved it.
 fn full_group_state(
@@ -1041,29 +1164,14 @@ fn member_pair(
     let sender = join(world, test, captured, &mut group, "captured member")?;
     let device = group.members.first().ok_or("the group has no member")?.device;
     let reference = world.key_reference_of(device)?;
-    captured.command(world, &sender, "start_session", [])?;
-    settle_network(world, test)?;
-    let state = captured.command(world, &sender, "state", [])?;
-    let paired = state.get("pipes").and_then(Value::as_array).unwrap_or_default().iter().any(|pipe| {
-        pipe.get("device").and_then(Value::as_text) == Some(json::hex(&reference).as_text().unwrap_or_default())
-            && pipe.get("exchange").and_then(Value::as_text) == Some(PAIR)
-            && pipe.get("ready") == Some(&Value::Bool(true))
-    });
-    step(
-        world,
-        test,
-        "format 7.2, 7.5",
-        "a group member that begins a session holds a pipe with each group member its permissions link it with",
-        &state.to_text(),
-        paired,
-    )?;
+    start_and_pair(world, test, captured, &sender, &reference)?;
     Ok((sender, device, reference))
 }
 
 /// A group member takes its removal only from a group state the group owner signed: a host line
 /// whose group state no longer names it, with the proof that its key is absent, changes nothing
 /// while the owner signature of that group state does not verify; with the signature it stops as a
-/// removed device (format 6.8, 7.4).
+/// removed device, for good (format 6.8, 7.4).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn member_takes_its_removal_only_under_the_owner_signature() -> Result<(), Failure> {
@@ -1089,16 +1197,8 @@ fn member_takes_its_removal_only_under_the_owner_signature() -> Result<(), Failu
         let mark = world.mark();
         world.inject(Participant::Device(member.device), &host.address, message)?;
         settle_network(&mut world, TEST)?;
-        let participant = Participant::Device(member.device);
-        step(
-            &world,
-            TEST,
-            "format 6.8, 7.4; api.md A.2",
-            "the group member takes the honest host line with the proof that its key is absent and stops as a \
-             removed device: CPB_EVENT_STOPPED",
-            &event_kinds(&world, participant, mark),
-            reported(&world, participant, mark, cpb_event_kind::CPB_EVENT_STOPPED),
-        )?;
+        let (reason, kept) = (cpb_stop_reason::CPB_STOP_REMOVED, cpb_record_kind::CPB_RECORD_REMOVED);
+        stops_for_good(&mut world, TEST, member.device, mark, reason, kept)?;
     }
     fail_if_any(TEST, SEED, &failed)
 }

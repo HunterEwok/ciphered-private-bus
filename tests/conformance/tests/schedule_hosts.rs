@@ -30,11 +30,13 @@ use cpb_conformance::observe::{deliver_holding, holds_record, required};
 use cpb_conformance::runs::{
     RUN_TRANSFER_LENGTH, member_at, open_run_transfer, run_suite, transfer_goes_through, transfers_taken,
 };
-use cpb_conformance::states::{discard_claim, discards, message_kind, takes_nothing};
+use cpb_conformance::states::{
+    discard_claim, discards, message_kind, sends_back, stays_stopped, stop_reasons, takes_nothing,
+};
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
 use cpb_simulator::interface::Destination;
 use cpb_simulator::results::Outcome;
-use cpb_simulator::{Envelope, Participant, Start, World};
+use cpb_simulator::{Envelope, Participant, World};
 use cpb_sys::{
     cpb_draft_kind, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_status, cpb_stop_reason,
 };
@@ -382,10 +384,13 @@ fn the_former_host_left_out_of_the_new_group_state_stops_as_removed() -> Result<
         &[],
         "models/bus/bus_traces.pyv.part, run 76; format 11, 7.6; api.md 7.1",
         "the group member named as host becomes the host; the former host, which the group state does not name, \
-         stops as a removed device: CPB_EVENT_HOST_LOST, CPB_RECORD_REMOVED, CPB_STOP_REMOVED",
+         stops as a removed device: CPB_EVENT_HOST_LOST, one CPB_EVENT_STOPPED with CPB_STOP_REMOVED, \
+         CPB_RECORD_REMOVED",
     );
+    let reasons = stop_reasons(&world, former, mark);
     let observed = format!(
-        "new host role {:?}; former host role {:?}, stop reason {:?}, removal kept {removed}; events: {}",
+        "new host role {:?}; former host role {:?}, stop reason {:?}, removal kept {removed}, reasons of the events \
+         {reasons:?}; events: {}",
         new_host.role,
         after.role,
         after.stop_reason,
@@ -395,28 +400,25 @@ fn the_former_host_left_out_of_the_new_group_state_stops_as_removed() -> Result<
     let held = new_host.role == cpb_role::CPB_ROLE_HOST
         && after.role == cpb_role::CPB_ROLE_STOPPED
         && after.stop_reason == cpb_stop_reason::CPB_STOP_REMOVED
+        && reasons == [cpb_stop_reason::CPB_STOP_REMOVED.0]
         && removed
         && host_lost;
     if record(&world, claim, &observed, held)? == Outcome::Failed {
         failed.push(observed);
     }
-    world.lose_power(former)?;
-    let start = world.start_device(former, Start::default())?;
-    settle_network(&mut world, TEST)?;
+    stays_stopped(&mut world, TEST, former, cpb_stop_reason::CPB_STOP_REMOVED)?;
     let certify = world.certify_group_state(former)?;
     let restarted = state_of(&mut world, former)?;
     let claim = required(
         TEST,
         &[],
-        "models/bus/bus_impossible.pyv.part, run 73; format 7.6, 11",
+        "models/bus/bus_impossible.pyv.part, run 73; format 7.6, 11; api.md 3.3, A.5",
         "the former host that holds itself removed does not go on as the host after a restart: it is still stopped \
-         with CPB_STOP_REMOVED and cpb_core_certify_group_state does not return CPB_STATUS_OK",
+         with CPB_STOP_REMOVED and cpb_core_certify_group_state returns CPB_STATUS_STOPPED",
     );
-    let observed = format!(
-        "start {:?}; certify {:?}; role {:?}, stop reason {:?}",
-        start.status, certify.status, restarted.role, restarted.stop_reason
-    );
-    let held = Refusal::AnyRefusal.admits(certify.status)
+    let observed =
+        format!("certify {:?}; role {:?}, stop reason {:?}", certify.status, restarted.role, restarted.stop_reason);
+    let held = certify.status == cpb_status::CPB_STATUS_STOPPED
         && restarted.role == cpb_role::CPB_ROLE_STOPPED
         && restarted.stop_reason == cpb_stop_reason::CPB_STOP_REMOVED;
     if record(&world, claim, &observed, held)? == Outcome::Failed {
@@ -644,29 +646,20 @@ fn a_member_accepts_nothing_of_an_earlier_session_after_the_sender_is_named_agai
         let boot_count = earlier.get("boot_count").cloned().ok_or("the announcement has no boot count")?;
         let fields = json::object([("session_key", bytes_change(&session_key)), ("boot_count", boot_count)]);
         let again = bytes_of(&captured.command(&mut world, &sender, "announcement", [("changes", fields)])?, "bytes")?;
-        let mark = world.mark();
-        world.inject(participant, &sender.address, again)?;
-        settle_network(&mut world, TEST)?;
-        let answers = sent_to(&world, participant, mark, &sender.reference);
-        let sent_back = answers.iter().any(|envelope| later.contains(&envelope.bytes));
         let claim = Claim {
             test: TEST,
             requirements: &[],
             section: "models/bus/bus_traces.pyv.part, run 82; format 7.3, 7.5",
             expected: "a group member keeps the session of a device it took in its own session across group states \
                        that left the device out and named it again: given the announcement of an earlier session \
-                       of that device it takes none and sends the device, as it is, the announcement it holds",
+                       of that device it takes none and sends the device, as it is, the announcement it holds, one \
+                       message, with no event, no write and no other change",
             strength: Strength::Required,
         };
-        let observed = format!(
-            "sent back the announcement of the later session: {sent_back}; messages to the captured member {}; \
-             events: {}",
-            answers.len(),
-            event_kinds(&world, participant, mark)
-        );
-        if record(&world, claim, &observed, sent_back)? == Outcome::Failed {
-            failed.push(format!("{suite:?}: {observed}"));
+        if !sends_back(&mut world, claim, receiver.device, &sender.address, again, &later)? {
+            failed.push(format!("{suite:?}: the announcement of the later session was not sent back alone"));
         }
+        settle_network(&mut world, TEST)?;
         let expected = "a group member accepts no setup packet made in an earlier session of a device than one it \
                         took in its own session, after group states that left that device out and named it again: \
                         CPB_STATUS_DISCARDED, nothing sent, stored or reported";

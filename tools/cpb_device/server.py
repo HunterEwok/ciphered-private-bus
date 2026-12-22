@@ -142,6 +142,10 @@ class Server:
                     own_line_of=optional_raw(request, "own_line_of"),
                 ).hex()
             },
+            "host_line_of": lambda device, request: {
+                "bytes": device.host_line_of(raw(request, "full_group_state"), raw(request, "peer")).hex()
+            },
+            "pass_epoch": lambda device, request: device.pass_epoch(raw(request, "update")),
             "announcement": lambda device, request: {
                 "bytes": device.announcement(
                     raw(request, "peer") if "peer" in request else None,
@@ -149,6 +153,9 @@ class Server:
                     from_changes(request.get("signed_changes", {})),
                     fresh_session_key=request.get("fresh_session_key", False),
                 ).hex()
+            },
+            "key_not_in_group": lambda device, request: {
+                "bytes": device.key_not_in_group(raw(request, "announcement")).hex()
             },
             "rejected_session_key": self.rejected_session_key,
             "rejected_encapsulation": self.rejected_encapsulation,
@@ -184,6 +191,9 @@ class Server:
         if command == "owner_admission_requests":
             owner = self.owners[request["device"]]
             return {"ok": True, "result": {"count": len(owner.admission_requests(raw(request, "response")))}}
+        if command == "owner_admission_epochs":
+            owner = self.owners[request["device"]]
+            return {"ok": True, "result": {"epochs": owner.admission_epochs(raw(request, "response"))}}
         if command == "new_owner_key":
             return {"ok": True, "result": {"key": self.owners[request["device"]].new_key().hex()}}
         if command in OWNER_COMMANDS:
@@ -256,6 +266,7 @@ class Server:
             authorization_fields=from_changes(request.get("authorization_fields", {})),
             authorization_changes=from_changes(request.get("authorization_changes", {})),
             to_another_key=request.get("to_another_key", False),
+            in_previous_epoch=request.get("in_previous_epoch", False),
             content=optional_raw(request, "content"),
         )
 
@@ -332,8 +343,7 @@ class Server:
     def answer_everyone(device: Device, request: dict[str, Any]) -> None:
         device.answer_everyone = bool(request.get("value", True))
 
-    @staticmethod
-    def send_content(device: Device, request: dict[str, Any]) -> dict[str, Any]:
+    def send_content(self, device: Device, request: dict[str, Any]) -> dict[str, Any]:
         packet = device.send_content(
             raw(request, "peer"),
             request.get("type", ""),
@@ -343,6 +353,7 @@ class Server:
             optional_raw(request, "raw"),
             sample=bool(request.get("sample", False)),
             variant=request.get("variant", ""),
+            lender=self.devices[request["lender"]] if "lender" in request else None,
         )
         return {"packet": packet.hex()}
 

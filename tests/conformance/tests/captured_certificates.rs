@@ -30,7 +30,7 @@ use cpb_conformance::group::{
     GROUP_NAME, Group, Member, event_kinds, group_with_members, settle_network, state_of, step, step_ok,
 };
 use cpb_conformance::json::{self, Value};
-use cpb_conformance::observe::required;
+use cpb_conformance::observe::{devices_named, required};
 use cpb_conformance::runs::{open_run_transfer, transfers_taken};
 use cpb_conformance::states::snapshot;
 use cpb_conformance::{Failure, fail_if_any, record};
@@ -45,6 +45,8 @@ const SEED: u64 = 0x4345_5254_4c49_4e45;
 const TWO_MEMBERS: usize = 2;
 /// One group member besides the captured ones, which takes their line packets.
 const ONE_MEMBER: usize = 1;
+/// The host number a group member holds while it has taken no certificate (format 6.7).
+const NO_CERTIFICATE: u32 = 0;
 /// The step from a number the member holds to the next one, or back to the one before it.
 const ONE_STEP: u32 = 1;
 /// A line index beyond the lines of the group, in the `list` of a `LineSet`, which also is not the
@@ -149,7 +151,11 @@ fn certificate_faults(
     member_line: u16,
 ) -> Result<Vec<Fault>, Failure> {
     let earlier = held.checked_sub(ONE_STEP).ok_or("the member holds the first group state number")?;
-    let lower = host_number.checked_sub(ONE_STEP).ok_or("the member holds host number 0")?;
+    // Host number 0 is that of no certificate at all, so the lower one is above it.
+    let lower = host_number
+        .checked_sub(ONE_STEP)
+        .filter(|lower| *lower > NO_CERTIFICATE)
+        .ok_or("the member holds a host number with none above 0 below it")?;
     let number = |value: u32| Value::Number(i128::from(value));
     let none = || json::object([]);
     let malformed_set = json::object([
@@ -258,6 +264,8 @@ fn member_names_the_check_of_each_certificate_it_discards() -> Result<(), Failur
         let (Some(member), Some(other)) = (group.members.first().cloned(), group.members.get(1).cloned()) else {
             return Err(Failure::from("the group has fewer than two group members"));
         };
+        captured.command(&mut world, &host, "certify", [])?;
+        settle_network(&mut world, TEST)?;
         let state = state_of(&mut world, member.device)?;
         let faults =
             certificate_faults(state.group_state_number, state.epoch, state.host_number, other.line, member.line)?;
@@ -340,21 +348,10 @@ fn certify(
 /// The events one certificate made `device` report: how many `CPB_EVENT_READY`, and each
 /// `CPB_EVENT_SUSPENSION_CHANGED` and `CPB_EVENT_KEY_REVOCATION_CHANGED` with its device and flag.
 fn certificate_events(world: &World, device: usize, mark: usize) -> CertificateEvents {
-    let changes_of = |kind: cpb_event_kind| -> Vec<(Vec<u8>, bool)> {
-        world
-            .events_since(Participant::Device(device), mark)
-            .iter()
-            .filter(|event| event.kind == kind)
-            .map(|event| match &event.detail {
-                EventDetail::Device { device, suspended, .. } => (device.clone(), *suspended),
-                _ => (Vec::new(), false),
-            })
-            .collect()
-    };
     CertificateEvents {
         ready: reported_count(world, device, mark, cpb_event_kind::CPB_EVENT_READY),
-        suspensions: changes_of(cpb_event_kind::CPB_EVENT_SUSPENSION_CHANGED),
-        revocations: changes_of(cpb_event_kind::CPB_EVENT_KEY_REVOCATION_CHANGED),
+        suspensions: devices_named(world, device, mark, cpb_event_kind::CPB_EVENT_SUSPENSION_CHANGED),
+        revocations: devices_named(world, device, mark, cpb_event_kind::CPB_EVENT_KEY_REVOCATION_CHANGED),
     }
 }
 

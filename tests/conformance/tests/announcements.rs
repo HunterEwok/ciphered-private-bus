@@ -263,7 +263,7 @@ fn answers_host_in_state(test: &str, suite: cpb_cipher_suite, state: DeviceState
         state.name()
     );
     let claim = required(test, std::slice::from_ref(&row), "format C.3, 7.3", &expected);
-    if !sends_back(&mut world, claim, device, &older, &held)? {
+    if !sends_back(&mut world, claim, device, &older.from_address, older.bytes, &held)? {
         return Err(Failure::from(format!(
             "{test}: {row} {} did not send back the announcement it holds, or did more",
             state.name()

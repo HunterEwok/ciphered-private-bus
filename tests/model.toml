@@ -73,7 +73,7 @@ tests = ["tests/conformance/tests/schedule_epochs.rs::a_closure_of_an_epoch_reac
 
 [[property]]
 name = "own_epoch"
-tests = ["tests/conformance/tests/schedule_epochs.rs::a_member_that_passed_by_the_update_alone_waits_for_a_group_state_of_its_epoch"]
+tests = ["tests/conformance/tests/schedule_epochs.rs::a_member_that_passed_by_the_update_alone_waits_for_a_group_state_of_its_epoch", "tests/conformance/tests/schedule_epochs.rs::a_pipe_of_the_next_epoch_carries_nothing_before_its_group_state"]
 
 [[property]]
 name = "epoch_by_epoch"
@@ -425,11 +425,11 @@ oracle = true
 
 [[property]]
 name = "limit_one_rank_one_packet"
-outside = "the rank a receiver gives a packet under its limit is its memory; the interface shows the numbers of the packets accepted, which the oracle checks against the limit (limit_below) and against packets taken twice (at_most_once)"
+outside = "the rank of a packet is only the order in which the receiver took it, a count of the model that no field of the interface shows; the oracle checks the number of each accepted packet against the limit (limit_below) and against packets taken twice (at_most_once)"
 
 [[property]]
 name = "limit_one_packet_one_rank"
-outside = "the rank a receiver gives a packet under its limit is its memory; the interface shows the numbers of the packets accepted, which the oracle checks against the limit (limit_below) and against packets taken twice (at_most_once)"
+outside = "the rank of a packet is only the order in which the receiver took it, a count of the model that no field of the interface shows; the oracle checks the number of each accepted packet against the limit (limit_below) and against packets taken twice (at_most_once)"
 
 [[run]]
 file = "bus_traces.pyv.part"
@@ -1585,22 +1585,22 @@ refused_by = "a group member accepts packets only under the pipe of the session 
 file = "bus_impossible.pyv.part"
 number = 91
 says = "a member that passed into the next epoch by the owner key update record alone takes the group state certificate of the group state it holds, of the epoch it left"
-tests = ["tests/conformance/tests/schedule_epochs.rs::a_member_that_passed_by_the_update_alone_waits_for_a_group_state_of_its_epoch"]
-refused_by = "a group member that passed into the next epoch by the owner key update alone ended the session of the epoch it left and erased the keys of its pipes, so it takes nothing its host still in that epoch sends there, its certificate packets included (format 6.5, 7.1)"
+tests = ["tests/conformance/tests/schedule_epochs.rs::a_member_that_passed_by_the_update_alone_waits_for_a_group_state_of_its_epoch", "tests/conformance/tests/schedule_epochs.rs::a_pipe_of_the_next_epoch_carries_nothing_before_its_group_state"]
+refused_by = "a group member that passed into the next epoch by the owner key update alone ended the session of the epoch it left and erased the keys of its pipes, so it takes nothing its host still in that epoch sends there, its certificate packets included (format 6.5, 7.1); a device that holds no group state of its epoch takes no certificate, opens no transfer and accepts no setup packet, also over a pipe of that epoch (format C.1, `own_epoch`)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 92
 says = "a member that passed into the next epoch by the owner key update record alone opens a transfer before it holds a group state of its epoch"
-tests = ["tests/conformance/tests/schedule_epochs.rs::a_member_that_passed_by_the_update_alone_waits_for_a_group_state_of_its_epoch"]
-refused_by = "a group member without a group state certificate in its session opens no transfer (format C.3, 9.5; api.md 4)"
+tests = ["tests/conformance/tests/schedule_epochs.rs::a_member_that_passed_by_the_update_alone_waits_for_a_group_state_of_its_epoch", "tests/conformance/tests/schedule_epochs.rs::a_pipe_of_the_next_epoch_carries_nothing_before_its_group_state"]
+refused_by = "a group member without a group state certificate in its session opens no transfer (format C.3, 9.5; api.md 4); a device that holds no group state of its epoch takes no certificate, opens no transfer and accepts no setup packet, also over a pipe of that epoch (format C.1, `own_epoch`)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 93
 says = "a member that passed into the next epoch by the owner key update record alone accepts a setup packet of its host before it holds a group state of its epoch"
-tests = ["tests/conformance/tests/schedule_epochs.rs::a_member_that_passed_by_the_update_alone_waits_for_a_group_state_of_its_epoch"]
-refused_by = "a group member that passed into the next epoch by the owner key update alone ended the session of the epoch it left, and its host still there holds no session of it in the new epoch, so the member takes no setup packet of that host (format 6.5, 7.1, 9.5)"
+tests = ["tests/conformance/tests/schedule_epochs.rs::a_member_that_passed_by_the_update_alone_waits_for_a_group_state_of_its_epoch", "tests/conformance/tests/schedule_epochs.rs::a_pipe_of_the_next_epoch_carries_nothing_before_its_group_state"]
+refused_by = "a group member that passed into the next epoch by the owner key update alone ended the session of the epoch it left, and its host still there holds no session of it in the new epoch, so the member takes no setup packet of that host (format 6.5, 7.1, 9.5); a device that holds no group state of its epoch takes no certificate, opens no transfer and accepts no setup packet, also over a pipe of that epoch (format C.1, `own_epoch`)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
@@ -1877,7 +1877,7 @@ tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_stat
 name = "STATE_PACKET_ANY_SENDER"
 falsifies = "state_packet_from_host"
 says = "a state packet is taken from the session of any member"
-tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_update_unavailable_packets_of_another_member"]
+tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_state_packets_another_member_passes_on", "tests/conformance/tests/captured_group_states.rs::member_discards_update_unavailable_packets_of_another_member"]
 
 [[keys_variant]]
 name = "UNAVAILABLE_OPEN"

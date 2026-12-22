@@ -15,6 +15,7 @@
 )]
 
 use cpb_conformance::group::{Group, group_with_members, hosted_group, settle_network, state_of, step_ok};
+use cpb_conformance::observe::{announced_session, suite_lengths};
 use cpb_conformance::states::{message_kind, snapshot};
 use cpb_conformance::{Claim, Failure, Strength, check, life_cycle_suite};
 use cpb_simulator::device::{Call, StoreRequest};
@@ -23,7 +24,7 @@ use cpb_simulator::storage::{Record, RecordName};
 use cpb_simulator::{DeviceConfig, Participant, RecordOrder, Start, World};
 use cpb_sys::{
     CPB_MIN_ENTROPY_LENGTH, cpb_draft_kind, cpb_event_kind, cpb_log_level, cpb_message_kind, cpb_record_kind,
-    cpb_status,
+    cpb_status, cpb_suite_lengths,
 };
 
 /// The seed of every run in this file.
@@ -209,6 +210,109 @@ fn a_failed_write_is_confirmed_and_logged_as_a_warning() -> Result<(), Failure> 
     check(&world, claim, &observed, held)
 }
 
+/// A group member and a host whose write of the boot count and the random seed fails announce no
+/// session and send nothing else, until the application begins the session again: then the write is
+/// made and the session is announced under a boot count above every one announced before (api.md 2.5,
+/// 5.2; format 15).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_session_whose_boot_count_was_not_written_is_not_announced() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/records.rs::a_session_whose_boot_count_was_not_written_is_not_announced";
+    let mut world = World::new(SEED);
+    let suite = life_cycle_suite();
+    let lengths = suite_lengths(suite).ok_or("the library gives no lengths for a suite it supports")?;
+    let group = group_with_members(&mut world, TEST, suite, 1)?;
+    let member = group.members.first().cloned().ok_or("the group has no member")?;
+    for device in [member.device, group.host.device] {
+        let participant = Participant::Device(device);
+        let before = highest_announced(&world, device, 0, &lengths);
+        world.store_policy.failure_one_in = 1;
+        let mark = world.mark();
+        let failed = world.start_session(device)?;
+        settle_network(&mut world, TEST)?;
+        let writes = world.writes_since(participant, mark);
+        let sent = world.sent_since(participant, mark).len();
+        world.store_policy.failure_one_in = 0;
+        let mark = world.mark();
+        let again = world.start_session(device)?;
+        settle_network(&mut world, TEST)?;
+        let after = highest_announced(&world, device, mark, &lengths);
+        let claim = Claim {
+            test: TEST,
+            requirements: &[],
+            section: "api.md 5.2, 2.5; format 7.1, 15",
+            expected: "a group member or host whose write of the boot count and the random seed fails sends nothing; \
+                       the session begun again is announced under a boot count above every one announced before",
+            strength: Strength::Required,
+        };
+        let observed = format!(
+            "device {device}: start {:?}, writes answered {writes:?}, messages sent {sent}; start again {:?}; boot \
+             count announced before {before:?}, after {after:?}",
+            failed.status, again.status
+        );
+        let held = failed.is_ok()
+            && !writes.is_empty()
+            && writes.iter().all(|made| !*made)
+            && sent == 0
+            && again.is_ok()
+            && before.is_some()
+            && after > before;
+        check(&world, claim, &observed, held)?;
+    }
+    Ok(())
+}
+
+/// The highest boot count under which `device` announced a session since `mark`.
+fn highest_announced(world: &World, device: usize, mark: usize, lengths: &cpb_suite_lengths) -> Option<u32> {
+    world
+        .sent_since(Participant::Device(device), mark)
+        .iter()
+        .filter_map(|envelope| announced_session(&envelope.bytes, lengths))
+        .map(|session| session.boot_count)
+        .max()
+}
+
+/// A startup whose first write of the random seed fails makes no device key: every call of
+/// `cpb_core_generate_device_key` returns `CPB_STATUS_SEED_NOT_STORED` and asks to write a seed again,
+/// until one is written (api.md 2.5, 5.2).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn no_device_key_is_made_before_a_random_seed_is_written() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/records.rs::no_device_key_is_made_before_a_random_seed_is_written";
+    const FAILED_WRITES: usize = 2;
+    let mut world = World::new(SEED);
+    let device = world.add_device("device", DeviceConfig::new(life_cycle_suite()));
+    let participant = Participant::Device(device);
+    let prepared = world.prepare_device(device, Start::default())?;
+    step_ok(&world, TEST, "api.md 3.1", prepared)?;
+    let mut attempts = Vec::new();
+    for failure_one_in in std::iter::repeat_n(1, FAILED_WRITES).chain([0]) {
+        world.store_policy.failure_one_in = failure_one_in;
+        let mark = world.mark();
+        let holder = world.devices.get_mut(device).ok_or("no such device")?;
+        let made = holder.generate_device_key(life_cycle_suite())?;
+        world.settle(participant)?;
+        attempts.push((made.status, world.writes_since(participant, mark)));
+    }
+    let holder = world.devices.get_mut(device).ok_or("no such device")?;
+    let made = holder.generate_device_key(life_cycle_suite())?;
+    world.settle(participant)?;
+    let claim = Claim {
+        test: TEST,
+        requirements: &[],
+        section: "api.md 2.5, 5.2",
+        expected: "while no random seed of the startup is written, cpb_core_generate_device_key returns \
+                   CPB_STATUS_SEED_NOT_STORED and the core asks once to write one, also after such a write failed; \
+                   once one is written it returns CPB_STATUS_OK",
+        strength: Strength::Required,
+    };
+    let refused = cpb_status::CPB_STATUS_SEED_NOT_STORED;
+    let expected = [(refused, vec![false]), (refused, vec![false]), (refused, vec![true])];
+    let observed = format!("statuses and writes answered: {attempts:?}; then {:?}", made.status);
+    check(&world, claim, &observed, attempts == expected && made.is_ok())
+}
+
 /// A core given at its start a record it refuses goes no further (api.md 5.2): a kind no value of
 /// `cpb_record_kind` of this library names gives `CPB_STATUS_RECORD_TOO_NEW`, a kind of the tool
 /// `CPB_STATUS_INVALID_RECORD`. Afterwards `cpb_core_start_session` and a further
@@ -235,7 +339,11 @@ fn a_refused_record_leaves_the_core_able_only_to_report_and_be_wiped() -> Result
         let holder = world.devices.get_mut(device).ok_or("no such device")?;
         holder.store.put(name, record);
         let known = holder.store.records().map(|(name, record)| (*name, record.bytes.clone())).next();
+        let mark = world.mark();
         let loaded = world.prepare_device(device, Start::default())?;
+        let mut logged: Vec<cpb_status> =
+            world.logs_since(Participant::Device(device), mark).iter().map(|record| record.status).collect();
+        let last = last_error(&mut world, device)?;
         let now = world.now;
         let holder = world.devices.get_mut(device).ok_or("no such device")?;
         let started = holder.start_session(now)?;
@@ -246,32 +354,31 @@ fn a_refused_record_leaves_the_core_able_only_to_report_and_be_wiped() -> Result
             }
             None => None,
         };
-        let (last, _) = holder.last_error()?;
-        let last_status = last.status;
         let state = holder.state().is_ok();
-        let logs = holder.poll_logs().is_ok();
+        logged.extend(holder.poll_logs()?.iter().map(|record| record.status));
         let (wiped, _) = world.wipe_device(device)?;
         let claim = Claim {
             test: TEST,
             requirements: &[],
             section: "api.md 5.2, 9.2, A.5",
-            expected: "a refused record goes no further: cpb_core_load_record returns its refusal, then \
+            expected: "a refused record goes no further: cpb_core_load_record returns its refusal, which \
+                       cpb_core_last_error then gives and cpb_core_poll_log among its log records; then \
                        cpb_core_start_session and cpb_core_load_record return CPB_STATUS_WRONG_STATE, while \
-                       cpb_core_last_error, cpb_core_get_state, cpb_core_poll_log and cpb_core_wipe work",
+                       cpb_core_get_state and cpb_core_wipe work",
             strength: Strength::Required,
         };
         let observed = format!(
-            "a record {what}: load {:?}; start {:?}; further load {further:?}; last error {last_status:?}; state \
-             {state}; log {logs}; wipe {:?}",
+            "a record {what}: load {:?}; start {:?}; further load {further:?}; last error {last:?}; state \
+             {state}; statuses of the log {logged:?}; wipe {:?}",
             loaded.status, started.status, wiped.status
         );
         let wrong_state = cpb_status::CPB_STATUS_WRONG_STATE;
         let held = loaded.status == refusal
             && started.status == wrong_state
             && further.is_none_or(|status| status == wrong_state)
-            && last_status == cpb_status::CPB_STATUS_OK
+            && last == (cpb_status::CPB_STATUS_OK, Some(refusal))
             && state
-            && logs
+            && logged.contains(&refusal)
             && wiped.is_ok();
         check(&world, claim, &observed, held)?;
     }

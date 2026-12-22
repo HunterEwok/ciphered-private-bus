@@ -327,6 +327,22 @@ impl Captured {
         world.signer = Box::new(CapturedSigner { captured: self.clone(), held_back: Some(kind) });
     }
 
+    /// Signs the request that has waited longest, and lets the signer go on holding back what it
+    /// holds back; gives whether one waited whose key a captured device or key store holds.
+    ///
+    /// # Errors
+    ///
+    /// The participant that asked has no power.
+    pub fn sign_oldest_held(&self, world: &mut World) -> Result<bool, Failure> {
+        if world.held_signatures.is_empty() {
+            return Ok(false);
+        }
+        let (participant, request) = world.held_signatures.remove(0);
+        let Some(signature) = self.sign_with(&request.public_key, &request.signed_content) else { return Ok(false) };
+        world.supply_signature(participant, request.request_id, &signature)?;
+        Ok(true)
+    }
+
     /// Signs from now on as `sign_for`, and answers the requests that wait; gives how many it signed.
     ///
     /// # Errors
@@ -743,12 +759,36 @@ impl Captured {
         ]))?;
         answer.result.get("count").and_then(Value::as_number).ok_or_else(|| Failure::from("no count"))
     }
+
+    /// The epoch of the Group of each admission request the key store `owner` takes from the host
+    /// response `response`: the Group it holds or the one before (`owner_admission_epochs` of
+    /// `tools/cpb_device/server.py`).
+    ///
+    /// # Errors
+    ///
+    /// The process failed, the key store could not open the response, or an admission request names
+    /// another Group.
+    pub fn owner_admission_epochs(&self, owner: &OwnerKeys, response: &[u8]) -> Result<Vec<i128>, Failure> {
+        let answer = self.request(&json::object([
+            ("command", Value::Text("owner_admission_epochs".to_owned())),
+            ("device", Value::Text(owner.name.clone())),
+            ("response", json::hex(response)),
+        ]))?;
+        match answer.result.get("epochs") {
+            Some(Value::Array(epochs)) => Ok(epochs.iter().filter_map(Value::as_number).collect()),
+            _ => Err(Failure::from("no epochs")),
+        }
+    }
 }
 
-/// The sealing variants of `tools/cpb_device/device.py`: the content in the clear; the packet key of
-/// the sender's secret alone, or of a context with another group; the header left out of the
-/// associated data; a group state certificate signed by the device itself.
+/// The sealing variants of `tools/cpb_device/device.py`: the content in the clear between the right
+/// header and a filler in place of the authentication tag; the right packet with another
+/// authentication tag; the packet key of the sender's secret alone, or of a context with another
+/// group; the header left out of the associated data; a group state certificate signed by the device
+/// itself.
 pub const CLEAR: &str = "clear";
+/// See `CLEAR`.
+pub const TAG_CHANGED: &str = "tag_changed";
 /// See `CLEAR`.
 pub const SENDER_ONLY: &str = "sender_only";
 /// See `CLEAR`.
@@ -780,19 +820,18 @@ pub fn sealed(
     peer: &[u8],
     content: Content<'_>,
 ) -> Result<Vec<u8>, Failure> {
-    let (result, _) = captured.quietly(
-        world,
-        sender,
-        "send_content",
-        [
-            ("peer", json::hex(peer)),
-            ("type", Value::Text(content.type_name.to_owned())),
-            ("exchange", Value::Text(content.exchange.to_owned())),
-            ("changes", content.changes),
-            ("sample", Value::Bool(content.sample)),
-            ("variant", Value::Text(content.variant.to_owned())),
-        ],
-    )?;
+    let mut request = vec![
+        ("peer", json::hex(peer)),
+        ("type", Value::Text(content.type_name.to_owned())),
+        ("exchange", Value::Text(content.exchange.to_owned())),
+        ("changes", content.changes),
+        ("sample", Value::Bool(content.sample)),
+        ("variant", Value::Text(content.variant.to_owned())),
+    ];
+    if let Some(maker) = content.maker {
+        request.push(("lender", Value::Text(maker.name.clone())));
+    }
+    let (result, _) = captured.quietly(world, sender, "send_content", request)?;
     Ok(bytes_of(&result, "packet")?)
 }
 
@@ -832,19 +871,22 @@ pub struct Content<'a> {
     /// A change to the sealing that a variant of the keys model makes (`tools/cpb_device/device.py`):
     /// empty for the sealing of the format.
     pub variant: &'a str,
+    /// The captured device that would send the content itself, when the one that seals it passes it
+    /// on.
+    pub maker: Option<&'a CapturedDevice>,
 }
 
 impl<'a> Content<'a> {
     /// A well-formed sample of `type_name` under the key of `exchange`.
     #[must_use]
     pub fn sample(type_name: &'a str, exchange: &'a str) -> Self {
-        Self { type_name, exchange, changes: json::object([]), sample: true, variant: "" }
+        Self { type_name, exchange, changes: json::object([]), sample: true, variant: "", maker: None }
     }
 
     /// What an honest device would seal under the key of `exchange`, with `changes`.
     #[must_use]
     pub fn under(type_name: &'a str, exchange: &'a str, changes: Value) -> Self {
-        Self { type_name, exchange, changes, sample: false, variant: "" }
+        Self { type_name, exchange, changes, sample: false, variant: "", maker: None }
     }
 
     /// The same content with the sealing of a variant of the keys model.
@@ -853,10 +895,16 @@ impl<'a> Content<'a> {
         Self { variant, ..self }
     }
 
+    /// The same content as `maker` would send it, passed on by the device that seals it.
+    #[must_use]
+    pub fn made_by(self, maker: &'a CapturedDevice) -> Self {
+        Self { maker: Some(maker), ..self }
+    }
+
     /// What an honest device would seal under the pair key, with `changes`.
     #[must_use]
     pub fn honest(type_name: &'a str, changes: Value) -> Self {
-        Self { type_name, exchange: PAIR, changes, sample: false, variant: "" }
+        Self { type_name, exchange: PAIR, changes, sample: false, variant: "", maker: None }
     }
 }
 
@@ -952,6 +1000,85 @@ pub fn bootstrap_with_captured_code(
         reported(world, participant, mark, cpb_event_kind::CPB_EVENT_BOOTSTRAPPED)
             && took_step(world, host, mark, "admission_request_held"),
     )
+}
+
+/// Whether the captured device holds a pipe with the device of `peer` whose keys both have.
+///
+/// # Errors
+///
+/// The captured device failed.
+pub fn holds_pipe_with(
+    world: &mut World,
+    captured: &Captured,
+    device: &CapturedDevice,
+    peer: &[u8],
+) -> Result<bool, Failure> {
+    let state = captured.command(world, device, "state", [])?;
+    let wanted = json::hex(peer);
+    Ok(state.get("pipes").and_then(Value::as_array).unwrap_or_default().iter().any(|pipe| {
+        pipe.get("device") == Some(&wanted)
+            && pipe.get("exchange").and_then(Value::as_text) == Some(PAIR)
+            && pipe.get("ready") == Some(&Value::Bool(true))
+    }))
+}
+
+/// The captured device begins a session and then holds a pipe with the device of `peer`.
+///
+/// # Errors
+///
+/// It holds none, or the captured device failed.
+pub fn start_and_pair(
+    world: &mut World,
+    test: &str,
+    captured: &Captured,
+    device: &CapturedDevice,
+    peer: &[u8],
+) -> Result<(), Failure> {
+    captured.command(world, device, "start_session", [])?;
+    settle_network(world, test)?;
+    let paired = holds_pipe_with(world, captured, device, peer)?;
+    let state = captured.command(world, device, "state", [])?;
+    step(
+        world,
+        test,
+        "format 7.2, 7.5",
+        "a device that begins a session holds a pipe with each device its group state links it with",
+        &state.to_text(),
+        paired,
+    )
+}
+
+/// Brings a captured device into a group with a captured host, as `join` does into a group with a
+/// core host.
+///
+/// # Errors
+///
+/// A step did not give what the text says, or a captured device failed.
+pub fn join_captured_host(
+    world: &mut World,
+    test: &str,
+    captured: &Captured,
+    group: &mut Group,
+    host: &CapturedDevice,
+    name: &str,
+) -> Result<CapturedDevice, Failure> {
+    let device = captured.add(world, name, group.suite)?;
+    let issued = captured.command(world, host, "issue_code", [])?;
+    let code = json::hex(&bytes_of(&issued, "code")?);
+    let mark = world.mark();
+    captured.command(world, &device, "accept_code", [("code", code), ("proposed_name", json::hex(name.as_bytes()))])?;
+    settle_network(world, test)?;
+    approve_held_devices(world, test, group)?;
+    let named = is_named(captured, world, &device)?;
+    step(
+        world,
+        test,
+        "format 8.2 to 8.4, 9.7, 6.7",
+        "a captured device bootstraps with a captured host and takes the group state that names it",
+        &steps_since(world, &device, mark),
+        named && took_step(world, &device, mark, "certificate_taken"),
+    )?;
+    Ok(device)
 }
 
 /// A group with a captured host and `count` core group members, each bootstrapped with a code the

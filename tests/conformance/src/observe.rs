@@ -4,12 +4,20 @@
 //! What a test reads of a run at the interface: the cipher suites the library supports, the
 //! messages, records and events of a device, and the time.
 
+use cpb_simulator::interface::EventDetail;
+use cpb_simulator::storage::Pending;
 use cpb_simulator::{Envelope, Participant, World};
-use cpb_sys::{CPB_MILLISECONDS_PER_SECOND, cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_record_kind};
+use cpb_sys::{
+    CPB_MILLISECONDS_PER_SECOND, cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_record_kind,
+    cpb_tool_event_kind,
+};
 
 use crate::group::{SETTLE_STEPS, state_of};
 use crate::states::message_kind;
 use crate::{Claim, Failure, SUITES, Strength, supports};
+
+/// The record of the last group state certificate a host issued.
+const CERTIFICATE: cpb_record_kind = cpb_record_kind::CPB_RECORD_GROUP_STATE_CERTIFICATE;
 
 /// The cipher suites the library supports, as `cpb_get_suite_lengths` says.
 #[must_use]
@@ -63,10 +71,100 @@ pub fn sent_kinds(world: &World, device: usize, mark: usize) -> Vec<cpb_message_
 /// message kind of one byte has this value, so the message still counts as sent.
 pub const TOO_SHORT_FOR_A_KIND: cpb_message_kind = cpb_message_kind(u32::MAX);
 
+/// Takes every message in flight; gives `to` those that `from` sent, in order; gives back what
+/// `from` sent.
+///
+/// # Errors
+///
+/// A device does not exist or broke a rule of the interface.
+pub fn relay(world: &mut World, from: usize, to: usize) -> Result<Vec<Envelope>, Failure> {
+    let mut relayed = Vec::new();
+    for envelope in world.take_in_flight() {
+        if envelope.from == Participant::Device(from) {
+            let _ = world.inject(Participant::Device(to), &envelope.from_address, envelope.bytes.clone())?;
+            relayed.push(envelope);
+        }
+    }
+    Ok(relayed)
+}
+
+/// The first message of `kind` among `envelopes`.
+#[must_use]
+pub fn first_of_kind(envelopes: Vec<Envelope>, kind: cpb_message_kind) -> Option<Envelope> {
+    envelopes.into_iter().find(|envelope| message_kind(&envelope.bytes) == Some(kind))
+}
+
 /// Whether a device holds a record of `kind`.
 #[must_use]
 pub fn holds_record(world: &World, device: usize, kind: cpb_record_kind) -> bool {
     world.devices.get(device).is_some_and(|holder| holder.store.records().any(|(name, _)| name.kind == kind.0))
+}
+
+/// The devices the events of `kind` a device reported since `mark` name, and the flag each gives:
+/// whether that device is suspended, or its key revoked.
+#[must_use]
+pub fn devices_named(world: &World, device: usize, mark: usize, kind: cpb_event_kind) -> Vec<(Vec<u8>, bool)> {
+    world
+        .events_since(Participant::Device(device), mark)
+        .iter()
+        .filter(|event| event.kind == kind)
+        .filter_map(|event| match &event.detail {
+            EventDetail::Device { device, suspended, .. } => Some((device.clone(), *suspended)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// An admission request a tool reported (`cpb_tool_admission_request`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GivenAdmissionRequest {
+    /// The key reference of the new device.
+    pub device: Vec<u8>,
+    /// Its public device key.
+    pub device_key: Vec<u8>,
+    /// The display name it proposed.
+    pub proposed_name: Vec<u8>,
+    /// The number of the bootstrapping code it used.
+    pub code_number: Vec<u8>,
+}
+
+/// The admission requests a tool reported since `mark`, in order.
+#[must_use]
+pub fn admission_requests_given(world: &World, tool: usize, mark: usize) -> Vec<GivenAdmissionRequest> {
+    world
+        .tool_events_since(Participant::Tool(tool), mark)
+        .iter()
+        .filter(|event| event.kind == cpb_tool_event_kind::CPB_TOOL_EVENT_ADMISSION_REQUEST.0)
+        .map(|event| GivenAdmissionRequest {
+            device: event.admission_device.clone(),
+            device_key: event.admission_device_key.clone(),
+            proposed_name: event.admission_display_name.clone(),
+            code_number: event.admission_code_number.clone(),
+        })
+        .collect()
+}
+
+/// Whether `given` says of `device` what its bootstrapping with `proposed_name` showed: its key and
+/// key reference, that name, and the code number its new device announcement carries (format 8.2,
+/// 8.5).
+///
+/// # Errors
+///
+/// The device does not exist or has no power.
+pub fn is_of_the_bootstrapping(
+    world: &mut World,
+    given: &GivenAdmissionRequest,
+    device: usize,
+    proposed_name: &[u8],
+) -> Result<bool, Failure> {
+    let announced = sent_by_device(world, device, cpb_message_kind::CPB_MESSAGE_NEW_DEVICE_ANNOUNCEMENT);
+    let number = given.code_number.as_slice();
+    let used = !number.is_empty()
+        && announced.iter().any(|envelope| envelope.bytes.windows(number.len()).any(|bytes| bytes == number));
+    Ok(used
+        && given.proposed_name == proposed_name
+        && given.device_key == world.device_key(device)?
+        && given.device == world.key_reference_of(device)?)
 }
 
 /// Whether a device asked to write a record of `kind` that is not confirmed yet.
@@ -75,7 +173,38 @@ pub fn asks_to_store(world: &World, device: usize, kind: cpb_record_kind) -> boo
     world
         .devices
         .get(device)
-        .is_some_and(|holder| holder.store.pending().iter().any(|pending| pending.name.kind == kind.0))
+        .is_some_and(|holder| holder.store.pending().iter().any(|pending| names_kind(pending, kind)))
+}
+
+/// Whether a store request names a record of this kind.
+#[must_use]
+pub fn names_kind(pending: &Pending, kind: cpb_record_kind) -> bool {
+    pending.name.kind == kind.0
+}
+
+/// Answers every write the devices ask for but the group state certificate of the host, and
+/// delivers the messages, until nothing else is left; gives whether the host asked to write it.
+///
+/// # Errors
+///
+/// A participant broke a rule of the interface.
+pub fn confirm_all_but_the_certificate(world: &mut World, host: usize) -> Result<bool, Failure> {
+    let answered = |device: usize, pending: &Pending| device != host || !names_kind(pending, CERTIFICATE);
+    for _ in 0..SETTLE_STEPS {
+        let others = world
+            .devices
+            .iter()
+            .enumerate()
+            .any(|(device, holder)| holder.store.pending().iter().any(|pending| answered(device, pending)));
+        if !others && world.network.is_empty() {
+            break;
+        }
+        for device in 0..world.devices.len() {
+            world.answer_picked_stores(device, |pending| answered(device, pending))?;
+        }
+        let _ = world.run_messages(SETTLE_STEPS)?;
+    }
+    Ok(asks_to_store(world, host, CERTIFICATE))
 }
 
 /// Whether a device reported an event of `kind` since `mark`.

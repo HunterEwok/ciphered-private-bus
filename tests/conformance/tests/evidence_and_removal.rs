@@ -22,7 +22,9 @@ use cpb_conformance::group::{
 use cpb_conformance::observe::{
     holds_record, reported_kind, require_suites, required, sent_by_device, sent_kinds, supported_suites,
 };
-use cpb_conformance::states::{DeviceState, discard_claim, discards, message_kind, reach, snapshot};
+use cpb_conformance::states::{
+    DeviceState, discard_claim, discards, message_kind, reach, snapshot, stays_stopped, stop_reasons,
+};
 use cpb_conformance::{Failure, check};
 use cpb_simulator::world::Happening;
 use cpb_simulator::{DeviceConfig, Envelope, Participant, World};
@@ -114,8 +116,11 @@ fn a_copied_key_is_passed_to_the_host_and_stops_the_copy() -> Result<(), Failure
                 after.role,
                 after.stop_reason
             ),
-            after.role == cpb_role::CPB_ROLE_STOPPED && after.stop_reason == cpb_stop_reason::CPB_STOP_OWN_KEY_COPIED,
+            after.role == cpb_role::CPB_ROLE_STOPPED
+                && after.stop_reason == cpb_stop_reason::CPB_STOP_OWN_KEY_COPIED
+                && stop_reasons(&world, copied.device, mark) == [cpb_stop_reason::CPB_STOP_OWN_KEY_COPIED.0],
         )?;
+        stays_stopped(&mut world, TEST, copied.device, cpb_stop_reason::CPB_STOP_OWN_KEY_COPIED)?;
     }
     Ok(())
 }
@@ -284,23 +289,28 @@ fn a_host_shown_its_own_key_copied_stops() -> Result<(), Failure> {
         let mark = world.mark();
         start_from_older_records(&mut world, TEST, group.host.device)?;
         let after = state_of(&mut world, group.host.device)?;
+        let reasons = stop_reasons(&world, group.host.device, mark);
         check(
             &world,
             required(
                 TEST,
                 &["T-023"],
-                "format C.3, 6.7, 7.3",
-                "a host given valid evidence that its own key is copied stops with CPB_STOP_OWN_KEY_COPIED, also \
-                 with room for no copied key of others (max_copied_keys 0)",
+                "format C.3, 6.7, 7.3; api.md 3.3, A.2",
+                "a host given valid evidence that its own key is copied stops with CPB_STOP_OWN_KEY_COPIED and \
+                 reports one CPB_EVENT_STOPPED with that reason, also with room for no copied key of others \
+                 (max_copied_keys 0)",
             ),
             &format!(
-                "max_copied_keys {max_copied_keys}; host events: {}; role {:?}, stop reason {:?}",
+                "max_copied_keys {max_copied_keys}; host events: {}, reasons {reasons:?}; role {:?}, stop reason {:?}",
                 event_kinds(&world, Participant::Device(group.host.device), mark),
                 after.role,
                 after.stop_reason
             ),
-            after.role == cpb_role::CPB_ROLE_STOPPED && after.stop_reason == cpb_stop_reason::CPB_STOP_OWN_KEY_COPIED,
+            after.role == cpb_role::CPB_ROLE_STOPPED
+                && after.stop_reason == cpb_stop_reason::CPB_STOP_OWN_KEY_COPIED
+                && reasons == [cpb_stop_reason::CPB_STOP_OWN_KEY_COPIED.0],
         )?;
+        stays_stopped(&mut world, TEST, group.host.device, cpb_stop_reason::CPB_STOP_OWN_KEY_COPIED)?;
     }
     Ok(())
 }
@@ -448,8 +458,11 @@ fn host_answers_with_the_removal(
             after.role,
             after.stop_reason
         ),
-        kept && after.role == cpb_role::CPB_ROLE_STOPPED && after.stop_reason == cpb_stop_reason::CPB_STOP_REMOVED,
-    )
+        kept && after.role == cpb_role::CPB_ROLE_STOPPED
+            && after.stop_reason == cpb_stop_reason::CPB_STOP_REMOVED
+            && stop_reasons(world, removed.device, mark) == [cpb_stop_reason::CPB_STOP_REMOVED.0],
+    )?;
+    stays_stopped(world, test, removed.device, cpb_stop_reason::CPB_STOP_REMOVED)
 }
 
 /// Gives `device` the `HostLine` and records whether it changed nothing: nothing sent, stored or

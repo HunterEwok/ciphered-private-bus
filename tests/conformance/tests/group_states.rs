@@ -102,6 +102,7 @@ fn devices_take_announcements_and_packets_of_their_own_group_state() -> Result<(
         let (call, _) = world.open_transfer(behind.device, &ahead.reference, TRANSFER_LENGTH, TRANSFER_PROTOCOL)?;
         let setup_sent = sent_kinds(&world, behind.device, mark).contains(&cpb_message_kind::CPB_MESSAGE_PACKET);
         settle_network(&mut world, TEST)?;
+        let setup_checks = checks_logged(&world, ahead.device, mark);
         check(
             &world,
             required(
@@ -109,14 +110,20 @@ fn devices_take_announcements_and_packets_of_their_own_group_state() -> Result<(
                 &["R-046"],
                 "format 9.5, 9.13",
                 "a group member discards a setup packet whose group_state_number is not that of the group state it \
-                 holds: a member of an earlier group state sends it one, and it reports no CPB_EVENT_TRANSFER_OPENED",
+                 holds: a member of an earlier group state sends it one, it reports no CPB_EVENT_TRANSFER_OPENED, and \
+                 its log names CPB_CHECK_GROUP_STATE_NUMBER, or CPB_CHECK_LINE_NOT_HELD since it holds no line of \
+                 the sender in its own group state either",
             ),
             &format!(
-                "open_transfer {:?}, setup packet sent: {setup_sent}; receiver: {}",
+                "open_transfer {:?}, setup packet sent: {setup_sent}; receiver: {}; checks logged {setup_checks:?}",
                 call.status,
                 event_kinds(&world, Participant::Device(ahead.device), mark)
             ),
-            setup_sent && !reported_kind(&world, ahead.device, mark, cpb_event_kind::CPB_EVENT_TRANSFER_OPENED),
+            call.is_ok()
+                && setup_sent
+                && (setup_checks.contains(&cpb_check::CPB_CHECK_GROUP_STATE_NUMBER)
+                    || setup_checks.contains(&cpb_check::CPB_CHECK_LINE_NOT_HELD))
+                && !reported_kind(&world, ahead.device, mark, cpb_event_kind::CPB_EVENT_TRANSFER_OPENED),
         )?;
         let host = state_of(&mut world, group.host.device)?;
         let mark = world.mark();

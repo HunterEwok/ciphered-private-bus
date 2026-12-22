@@ -26,7 +26,7 @@ use cpb_conformance::states::{discard_claim, discards, message_kind};
 use cpb_conformance::{Failure, check};
 use cpb_simulator::interface::{Destination, EventDetail};
 use cpb_simulator::{DeviceConfig, Envelope, Participant, Start, World};
-use cpb_sys::{cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_status, cpb_stop_reason};
+use cpb_sys::{cpb_check, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_status, cpb_stop_reason};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x5041_434B_4554_5321;
@@ -49,6 +49,8 @@ const MISSED_UPDATES: usize = 2;
 /// Group members of the evidence test: the receiver of the evidence and the device whose key is
 /// copied.
 const MEMBERS_FOR_EVIDENCE: usize = 2;
+/// The packets a host sends a group member unasked when it certifies its group state again.
+const ONE_CERTIFICATE_PACKET: usize = 1;
 /// The new display name of the group in a next group state.
 const NEW_GROUP_NAME: &[u8] = b"renamed group";
 
@@ -296,6 +298,9 @@ fn member_without_certificate_takes_no_transfer_of_another_member() -> Result<()
         )?;
         let mark = world.mark();
         let opened = send_transfer(&mut world, TEST, &sender, &receiver)?;
+        let packets = packets_to(&world, sender.device, mark, &receiver.reference).len();
+        let checks: Vec<cpb_check> =
+            world.logs_since(Participant::Device(receiver.device), mark).iter().map(|log| log.check).collect();
         check(
             &world,
             required(
@@ -303,13 +308,18 @@ fn member_without_certificate_takes_no_transfer_of_another_member() -> Result<()
                 &["T-056"],
                 "format C.3, 9.5",
                 "a group member without a group state certificate discards a setup packet of a device other than \
-                 the host, and so takes none of its data packets",
+                 the host, naming CPB_CHECK_CERTIFICATE_FIRST, and so takes none of its data packets, though the other \
+                 group member, which is ready and holds its line, opens the transfer and sends it",
             ),
             &format!(
-                "open_transfer {opened:?}; receiver: {}",
+                "open_transfer {opened:?}, packets sent {packets}; checks logged by the receiver {checks:?}; receiver: \
+                 {}",
                 event_kinds(&world, Participant::Device(receiver.device), mark)
             ),
-            !opened_from(&world, receiver.device, mark, &sender.reference)
+            opened == cpb_status::CPB_STATUS_OK
+                && packets > 0
+                && checks.contains(&cpb_check::CPB_CHECK_CERTIFICATE_FIRST)
+                && !opened_from(&world, receiver.device, mark, &sender.reference)
                 && accepted_from(&world, receiver.device, mark, &sender.reference) == 0,
         )?;
         let sent = packets_to(&world, receiver.device, session_mark, &sender.reference).len();
@@ -358,19 +368,32 @@ fn a_certificate_of_a_later_group_state_brings_the_member_forward() -> Result<()
         step_ok(&world, TEST, "api.md 7.1, format 6.7", call)?;
         settle_network(&mut world, TEST)?;
         let after = state_of(&mut world, member.device)?;
-        let accepted = reported_kind(&world, member.device, mark, cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED);
+        let order = [cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED, cpb_event_kind::CPB_EVENT_READY];
+        let taken: Vec<cpb_event_kind> = world
+            .events_since(participant, mark)
+            .iter()
+            .map(|event| event.kind)
+            .filter(|kind| order.contains(kind))
+            .collect();
+        let asked =
+            world.logs_since(participant, mark).iter().any(|log| log.check == cpb_check::CPB_CHECK_GROUP_STATE_NUMBER);
+        let request = packets_to(&world, member.device, mark, &group.host.reference).first().map(|packet| packet.id);
+        let answers = packets_to(&world, group.host.device, mark, &member.reference);
+        let unasked = answers.iter().filter(|packet| request.is_none_or(|request| packet.id < request)).count();
         check(
             &world,
             required(
                 TEST,
                 &["T-061", "T-069"],
                 "format C.3, 9.6, 9.7, 9.11",
-                "a group member given a group state certificate of a later group state sends the host a state request; \
-                 the host answers with a group state update packet, which brings the member to the host's group \
-                 state (CPB_EVENT_GROUP_STATE_ACCEPTED) with its group state certificate: ready",
+                "a group member given a group state certificate of a later group state, the one packet the host sends \
+                 unasked, discards it naming CPB_CHECK_GROUP_STATE_NUMBER and sends the host a state request; the \
+                 host answers with a group state update packet, which brings the member to the host's group state \
+                 with its group state certificate: CPB_EVENT_GROUP_STATE_ACCEPTED, then CPB_EVENT_READY",
             ),
             &format!(
-                "member held group state {} while the host held {}; after: group state {}, ready {}; events: {}",
+                "packets of the host before the member's first {unasked}, in all {}; check named: {asked}; member held group state {} while the host held {}; after: group state {}, ready {}; events: {}",
+                answers.len(),
                 behind.group_state_number,
                 host.group_state_number,
                 after.group_state_number,
@@ -378,7 +401,11 @@ fn a_certificate_of_a_later_group_state_brings_the_member_forward() -> Result<()
                 event_kinds(&world, participant, mark)
             ),
             behind.group_state_number < host.group_state_number
-                && accepted
+                && request.is_some()
+                && unasked == ONE_CERTIFICATE_PACKET
+                && answers.len() > unasked
+                && asked
+                && taken == order
                 && after.group_state_number == host.group_state_number
                 && after.ready,
         )?;

@@ -719,6 +719,14 @@ fn snapshot(view: &View, device: usize, state: &cpb_core_state, broken: &mut Vec
             observed: format!("device {device} reported a key revocation of the host of its group state"),
         });
     }
+    let host_suspended = view.host.as_ref().is_some_and(|host| view.suspended.contains(host));
+    if state.role == cpb_role::CPB_ROLE_MEMBER && host_suspended {
+        broken.push(Broken {
+            property: "suspended_host_refused",
+            expected: "a device takes no group state certificate that suspends its own host",
+            observed: format!("device {device} reported a suspension of the host of its group state"),
+        });
+    }
     if state.group_state_number != 0 && state.role == cpb_role::CPB_ROLE_OUTSIDE {
         broken.push(Broken {
             property: "bind_first",
@@ -932,11 +940,18 @@ mod tests {
     }
 
     #[test]
-    fn a_revocation_of_the_host_shows_whoever_the_host_is() {
-        for (peer, broken) in [(OTHER_MEMBER, &[][..]), (CAPTURED_HOST, &["revoked_host_refused"][..])] {
+    fn a_revocation_or_suspension_of_the_host_shows_whoever_the_host_is() {
+        const REVOKED: cpb_event_kind = cpb_event_kind::CPB_EVENT_KEY_REVOCATION_CHANGED;
+        const SUSPENDED: cpb_event_kind = cpb_event_kind::CPB_EVENT_SUSPENSION_CHANGED;
+        for (kind, peer, broken) in [
+            (REVOKED, OTHER_MEMBER, &[][..]),
+            (REVOKED, CAPTURED_HOST, &["revoked_host_refused"][..]),
+            (SUSPENDED, OTHER_MEMBER, &[][..]),
+            (SUSPENDED, CAPTURED_HOST, &["suspended_host_refused"][..]),
+        ] {
             let mut oracle = oracle();
             let detail = EventDetail::Device { device: peer.to_vec(), display_name: Vec::new(), suspended: true };
-            let step = event(cpb_event_kind::CPB_EVENT_KEY_REVOCATION_CHANGED, detail);
+            let step = event(kind, detail);
             assert!(broken_by(&mut oracle, [step]).is_empty());
             let state = cpb_core_state { role: cpb_role::CPB_ROLE_MEMBER, ..Default::default() };
             let mut found = Vec::new();

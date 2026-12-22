@@ -244,23 +244,27 @@ class Owner:
         authorization_fields: dict[str, Any] | None = None,
         authorization_changes: dict[str, Any] | None = None,
         to_another_key: bool = False,
+        in_previous_epoch: bool = False,
         content: bytes | None = None,
     ) -> bytes:
         """An owner request to the session of `announcement` with `messages` and, after them, as many
         authorizations as asked (one if `authorized`) (Section 11.3), each with
         `authorization_fields` made before its signature and `authorization_changes` after it. With
         `to_another_key` it is sealed to a new key pair of its own, so the secret it encapsulates is
-        not one the session can take. With `content`, those bytes are sealed as the
-        OwnerRequestContent in place of the messages."""
+        not one the session can take. With `in_previous_epoch` the request and its authorizations are
+        of the Group before the last update that moved the store, as a request that carries that update
+        is. With `content`, those bytes are sealed as the OwnerRequestContent in place of the
+        messages."""
+        group = self.previous[0] if in_previous_epoch and self.previous is not None else self.group
         value = self.wire.read("SessionAnnouncement", announcement)
-        if not self.wire.verifies("SessionAnnouncement", announcement, host_key, self.group):
+        if not self.wire.verifies("SessionAnnouncement", announcement, host_key, group):
             raise ValueError("the session announcement is not signed by the host")
         info = self.wire.write(
             "OwnerRequestInfo",
             {
                 "label": OWNER_REQUEST_LABEL,
                 "cipher_suite": self.wire.suite_number,
-                "group": self.group,
+                "group": group,
                 "recipient": value["device"],
                 "recipient_session": self.wire.session_reference(value["session_key"]),
             },
@@ -280,9 +284,8 @@ class Owner:
                 "owner_signature": b"",
             }
             authorization = merge(authorization, authorization_fields or {})
-            signed = self.wire.signed(
-                "OwnerRequestAuthorization", authorization, self.private_key, self.group, by_owner=True
-            )
+            private_key = self.private_keys[group["owner_key"]] if in_previous_epoch else self.private_key
+            signed = self.wire.signed("OwnerRequestAuthorization", authorization, private_key, group, by_owner=True)
             if authorization_changes:
                 written = merge(self.wire.read("OwnerRequestAuthorization", signed), authorization_changes)
                 signed = self.wire.write("OwnerRequestAuthorization", written)
@@ -303,6 +306,17 @@ class Owner:
         aad = unsealed[: len(unsealed) - len(placeholder)]
         self.requests[self.wire.ref(REQUEST_REFERENCE, enc)] = (enc, sender)
         return aad + sender.seal(aad, content)
+
+    def admission_epochs(self, response: bytes) -> list[int]:
+        """The epoch of the Group of each admission request in the response to one of its requests: the
+        Group it holds, or the one before (Section 11.4)."""
+        groups = [self.group] if self.previous is None else [self.group, self.previous[0]]
+        epochs = []
+        for request in self.admission_requests(response):
+            if request["group"] not in groups:
+                raise ValueError("an admission request names a Group the store never held")
+            epochs.append(request["group"]["epoch"])
+        return epochs
 
     def admission_requests(self, response: bytes) -> list[dict[str, Any]]:
         value = self.wire.read("HostResponse", response)

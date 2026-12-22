@@ -42,10 +42,12 @@ PAIR = "pair"
 # attacker who holds the device still has (format.md, Section 7.1).
 ENDED = "ended"
 # What a test asks of the sealing of a content, where the keys model has a variant that leaves out a
-# check (models/keys/keys.spthy): the content in the clear; the packet key of the sender's secret
-# alone, or of a context with another group; the header left out of the associated data; a group
-# state certificate signed by the device itself.
+# check (models/keys/keys.spthy): the content in the clear between the right header and a filler in
+# place of the authentication tag; the right packet with another authentication tag; the packet key of
+# the sender's secret alone, or of a context with another group; the header left out of the associated
+# data; a group state certificate signed by the device itself.
 CLEAR = "clear"
+TAG_CHANGED = "tag_changed"
 SENDER_ONLY = "sender_only"
 OTHER_GROUP = "other_group"
 HEADER_OPEN = "header_open"
@@ -1682,6 +1684,17 @@ class Device:
             self.host, self.group_state = current, current_state
         return self.seal_content(self.pipe_with(device), content)
 
+    def key_not_in_group(self, announcement: bytes) -> bytes:
+        """The KeyNotInGroup a host answers `announcement` with whose device it does not know (Section
+        7.6): it has no signature, so anyone can make it."""
+        _, value = self.wire.read_any(announcement)
+        message = {
+            "header": {},
+            "device": value["device"],
+            "session": self.wire.session_reference(value["session_key"]),
+        }
+        return self.wire.write("KeyNotInGroup", message)
+
     def host_line_message(
         self,
         device: bytes,
@@ -1709,6 +1722,28 @@ class Device:
             "own_absence": value["own_absence"] if absent is None else self.absence_proof(absent),
         }
         return self.wire.write("HostLine", merge(message, changes))
+
+    def host_line_of(self, full_group_state: bytes, device: bytes) -> bytes:
+        """The HostLine for `device` of any full group state that names it (Section 7.4), whoever is
+        its host: anyone who holds the lines can make it, since only the group owner signs in it."""
+        value = self.wire.read("FullGroupState", full_group_state)
+        state, lines = value["group_state"], value["lines"]
+        keys = [self.wire.key_reference(line["member_key"]) for line in lines]
+        message = {
+            "header": {},
+            "owner_key_updates": [],
+            "group_state": state,
+            "host_line": self.proven_among(lines, state["host"]),
+            "own_line": [self.proven_among(lines, keys.index(device))],
+            "own_absence": NO_NEIGHBORS,
+        }
+        return self.wire.write("HostLine", message)
+
+    def pass_epoch(self, update: bytes) -> None:
+        """Takes an owner key update on its own, whoever delivers it: it moves to the next epoch with
+        the group state it holds and begins a new session there (Section 6.5)."""
+        if self.take_owner_key_update(self.wire.read("OwnerKeyUpdate", update)):
+            self.start_session()
 
     def send_host_line(self, device: bytes, address: bytes, epoch: int) -> None:
         """Brings the group member `device`, of `epoch`, to the group state it hosts, if it holds the
@@ -1797,23 +1832,25 @@ class Device:
         *,
         sample: bool = False,
         variant: str = "",
+        lender: Device | None = None,
     ) -> bytes:
         """Seals to the session of `device` a content of `type_name` with `changes`, or `raw`
         bytes as they are, whatever its kind and its key (Section 9.4). With `sample`, the content
         is a well-formed sample of its structure (tools/cpb_format/samples.py) in place of what an
-        honest device would send: for a test of a kind that a key does not carry. `variant` names one
-        of the changes to the sealing above (CLEAR, SENDER_ONLY, ...)."""
+        honest device would send: for a test of a kind that a key does not carry. With `lender`, the
+        content is what that device would send `device`, passed on by this one. `variant` names one of
+        the changes to the sealing above (CLEAR, SENDER_ONLY, ...)."""
         pipe = self.pipe_with(device, exchange)
         if raw is None:
             base = (
-                samples.sample(type_name, self.wire.suite_number) if sample else self.honest_content(type_name, device)
+                samples.sample(type_name, self.wire.suite_number)
+                if sample
+                else (lender or self).honest_content(type_name, device)
             )
             if variant == SIGNED_BY_SENDER:
                 base = {**base, "group_state_certificate": self.signed_by_self(base["group_state_certificate"])}
             raw = self.wire.write(type_name, merge(base, changes))
-        if variant == CLEAR:
-            return raw
-        if variant in {SENDER_ONLY, OTHER_GROUP, HEADER_OPEN, TAG_ONLY_KEYS, SECOND_ANNOUNCEMENT}:
+        if variant in {CLEAR, TAG_CHANGED, SENDER_ONLY, OTHER_GROUP, HEADER_OPEN, TAG_ONLY_KEYS, SECOND_ANNOUNCEMENT}:
             return self.seal_variant(pipe, raw, variant)
         return self.seal_content(pipe, raw, sequence_number)
 
@@ -1823,8 +1860,9 @@ class Device:
         return self.wire.read("GroupStateCertificate", data)
 
     def seal_variant(self, pipe: Pipe, content: bytes, variant: str) -> bytes:
-        """Seals a content as a variant of the keys model would: under the key it derives, or with
-        the header left out of the associated data; sends it as `seal_content` does."""
+        """Seals a content as a variant of the keys model would: under the key it derives, with the
+        header left out of the associated data, or in a packet only its authentication tag shows to
+        be wrong; sends it as `seal_content` does."""
         if pipe.send is None:
             raise ValueError("the pipe has no keys yet")
         number = pipe.send.next_sequence_number
@@ -1833,6 +1871,12 @@ class Device:
             header = self.wire.packet_header(pipe.send.pointer, number)
             sealed = self.wire.suite.packet_aead.seal(pipe.send.key, pipe.send.iv, number, b"", content)
             packet = header + sealed
+        elif variant == CLEAR:
+            filler = bytes(self.wire.suite.aead.tag_length)
+            packet = self.wire.packet_header(pipe.send.pointer, number) + content + filler
+        elif variant == TAG_CHANGED:
+            sealed = self.wire.seal(pipe.send.key, pipe.send.iv, pipe.send.pointer, number, content)
+            packet = merge(sealed, FLIP)
         else:
             keys = self.direction(pipe, sending=True, variant=variant)
             packet = self.wire.seal(keys.key, keys.iv, keys.pointer, number, content)

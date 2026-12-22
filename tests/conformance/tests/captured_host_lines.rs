@@ -16,11 +16,11 @@
 
 use cpb_conformance::captured::{
     Captured, CapturedDevice, bootstrap_with_captured_code, bytes_of, captured_host_group, captured_host_with_members,
-    flip, group_value, join, supported_suites, took_step,
+    flip, group_value, join, latest_announcement, owner_held_group, supported_suites, took_step,
 };
 use cpb_conformance::group::{
-    Member, approve_held_devices, event_kinds, group_with_members, new_device, reported, settle_network, state_of,
-    step, step_ok,
+    Member, admit_held_devices, approve_held_devices, bootstrap_with_host_code, event_kinds, group_with_members,
+    new_device, reported, settle_network, state_of, step, step_ok,
 };
 use cpb_conformance::json::{self, Value};
 use cpb_conformance::states::{discard_claim, discards};
@@ -548,6 +548,93 @@ fn a_host_takes_a_host_line_that_names_another_host() -> Result<(), Failure> {
             if record(&world, claim, &observed, held && lost)? == Outcome::Failed {
                 failed.push(format!("T-027 {suite:?}, removed {removed}: {observed}"));
             }
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// The group owner approves a later group state that names the same host. Anyone brings the host the
+/// `HostLine` of it with the host's own line in it, right in every part: the host discards it, since
+/// it takes such a group state only from an owner request, with the lines it hosts with. It then takes
+/// that group state from the owner request, and a group member takes the `HostLine` made in the same
+/// way for itself (format 7.4, 11).
+///
+/// Requirement: R-032
+/// Requirement: T-027
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_host_takes_no_host_line_that_names_it_as_host() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/captured_host_lines.rs::a_host_takes_no_host_line_that_names_it_as_host";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let (mut group, owner) = owner_held_group(&mut world, TEST, &captured, suite)?;
+        let device = new_device(&mut world, TEST, "member", suite)?;
+        bootstrap_with_host_code(&mut world, TEST, &group, device, b"member")?;
+        admit_held_devices(&mut world, TEST, &mut group)?;
+        let member = group.members.first().cloned().ok_or("the group has no member")?;
+        let host = group.host.device;
+        let bearer = captured.add(&mut world, "bearer", suite)?;
+        let later = state_of(&mut world, host)?.group_state_number.saturating_add(1);
+        let line = |member: &Member| json::object([("key", json::hex(&member.key)), ("name", json::hex(&member.name))]);
+        let members = Value::Array(vec![line(&group.host), line(&member)]);
+        world.owner_signed_group_state(later);
+        let state = captured.owner_message(
+            &owner,
+            "owner_full_group_state",
+            [("members", members), ("number", number(i128::from(later)))],
+        )?;
+        let host_line_of = |world: &mut World, reference: &[u8]| -> Result<Vec<u8>, Failure> {
+            let request = [("full_group_state", json::hex(&state)), ("peer", json::hex(reference))];
+            Ok(bytes_of(&captured.command(world, &bearer, "host_line_of", request)?, "bytes")?)
+        };
+        let to_the_host = host_line_of(&mut world, &group.host.reference)?;
+        let to_the_member = host_line_of(&mut world, &member.reference)?;
+        let expected = "the host discards a HostLine of a later group state, approved by the group owner and with \
+                        right proofs, that names it as host and gives its own line: CPB_STATUS_DISCARDED, nothing \
+                        sent, stored or reported";
+        let claim = discard_claim(TEST, &["R-032", "T-027"], "format 7.4, C.3", expected);
+        if !discards(&mut world, claim, host, ANYONE_ADDRESS, to_the_host)? {
+            failed.push(format!("R-032 {suite:?}: the host took a HostLine that names it as host"));
+        }
+        let participant = Participant::Device(member.device);
+        world.isolated.push(participant);
+        let announcement = latest_announcement(&world, host).ok_or("the host announced no session")?;
+        let request = captured.owner_message(
+            &owner,
+            "owner_request",
+            [
+                ("announcement", json::hex(&announcement)),
+                ("host_key", json::hex(&group.host.key)),
+                ("messages", Value::Array(vec![json::hex(&state)])),
+            ],
+        )?;
+        world.inject(Participant::Device(host), OWNER_ADDRESS, request)?;
+        settle_network(&mut world, TEST)?;
+        let hosted = state_of(&mut world, host)?;
+        world.isolated.retain(|isolated| *isolated != participant);
+        world.inject(participant, ANYONE_ADDRESS, to_the_member)?;
+        let taken = state_of(&mut world, member.device)?;
+        let claim = Claim {
+            test: TEST,
+            requirements: &["R-032", "T-027"],
+            section: "format 7.4, 11, C.3",
+            expected: "the host takes the same group state from an owner request and hosts it; a group member that \
+                       missed it takes it from the HostLine made in the same way for itself",
+            strength: Strength::Required,
+        };
+        let observed = format!(
+            "group state {later}: the host holds {}, role {:?}; the member holds {}, role {:?}",
+            hosted.group_state_number, hosted.role, taken.group_state_number, taken.role
+        );
+        let held = hosted.group_state_number == later
+            && hosted.role == cpb_role::CPB_ROLE_HOST
+            && taken.group_state_number == later
+            && taken.role == cpb_role::CPB_ROLE_MEMBER;
+        if record(&world, claim, &observed, held)? == Outcome::Failed {
+            failed.push(format!("R-032 {suite:?}: {observed}"));
         }
     }
     fail_if_any(TEST, SEED, &failed)

@@ -15,16 +15,20 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
-use cpb_conformance::captured::{Captured, bytes_of, device_with_held_key, join};
+use cpb_conformance::captured::{
+    Captured, CapturedDevice, OwnerKeys, bytes_of, device_with_held_key, join, latest_announcement, owner_held_group,
+    steps_since, took_step,
+};
 use cpb_conformance::catalog::update_owner_key;
 use cpb_conformance::group::{
     Group, Member, admit_held_devices, approve_held_devices_in_flight, begin_member_sessions, bootstrap_with_host_code,
-    event_kinds, group_with_members, hosted_group, new_device, new_device_with, reported, settle_network, state_of,
-    step, step_ok,
+    event_kinds, group_with_members, hosted_group, new_device, new_device_with, next_group_state, reported,
+    settle_network, state_of, step, step_ok,
 };
-use cpb_conformance::json::Value;
+use cpb_conformance::json::{self, Value};
 use cpb_conformance::observe::{
-    deliver_holding, reported_kind, require_suites, required, session_announcement, supported_suites,
+    confirm_all_but_the_certificate, deliver_holding, reported_kind, require_suites, required, session_announcement,
+    supported_suites,
 };
 use cpb_conformance::runs::{member_at, transfer_goes_through};
 use cpb_conformance::states::{TOO_FEW_HOSTED_MEMBERS, message_kind};
@@ -56,8 +60,8 @@ const TWO_UPDATES: usize = 2;
 /// The sessions a late group member begins while the host awaits its certificate.
 const ONE_SESSION: usize = 1;
 const TWO_SESSIONS: usize = 2;
-/// The greatest session lifetime of a next group state, in seconds.
-const NEXT_SESSION_LIFETIME: u32 = 1800;
+/// The transport address the owner requests of a key store come from.
+const OWNER_ADDRESS: &[u8] = b"owner";
 /// The new display name of the renamed group member.
 const NEW_NAME: &[u8] = b"renamed member";
 /// How often a host sends its addressed announcement to a group member it brings forward: in answer
@@ -731,16 +735,134 @@ fn a_host_that_awaits_its_certificate_tells_a_late_member_afterwards() -> Result
             name_host(world, TEST, &group, host.line, NamedIn::Next)
         })?;
         told_once_the_certificate_is_stored(&mut world, TEST, &captured, pair, TWO_SESSIONS, |world| {
-            let call = world.draft_begin(group.tool, cpb_draft_kind::CPB_DRAFT_NEXT)?;
-            step_ok(world, TEST, "api.md 8", call)?;
-            let call = world.draft_set_session_lifetime(group.tool, NEXT_SESSION_LIFETIME)?;
-            step_ok(world, TEST, "api.md 8", call)?;
-            let call = world.approve_draft(group.tool)?;
-            step_ok(world, TEST, "api.md 8, format 6.1", call)?;
-            settle_network(world, TEST)
+            next_group_state(world, TEST, &group)
         })?;
     }
     Ok(())
+}
+
+/// What happens to a group member whose `HostLine` waits for the certificate of the host.
+#[derive(Clone, Copy, Debug)]
+enum WhileItWaits {
+    /// Nothing.
+    Nothing,
+    /// The group member takes the group state from another `HostLine` and announces its new line.
+    ShowsItsNewLine,
+    /// The host takes evidence that the key of the group member is copied.
+    KeyIsCopied,
+}
+
+/// A captured group member with its line of the earlier group state begins a session while the host's
+/// first certificate of a next group state is not written yet, so the host owes it a `HostLine`. When
+/// the group member shows its line of that group state before the certificate is written, or the host
+/// takes evidence that its key is copied and so revokes it, the host owes it nothing any more and
+/// sends none; when nothing happens, it sends one.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_host_line_owed_is_dropped_when_its_reason_is_gone() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/new_group_states.rs::a_host_line_owed_is_dropped_when_its_reason_is_gone";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    for suite in suites {
+        for happening in [WhileItWaits::Nothing, WhileItWaits::ShowsItsNewLine, WhileItWaits::KeyIsCopied] {
+            let mut world = World::new(SEED);
+            let captured = Captured::attach(&mut world)?;
+            let (mut group, owner) = owner_held_group(&mut world, TEST, &captured, suite)?;
+            let member = join(&mut world, TEST, &captured, &mut group, "captured member")?;
+            owed_host_line(&mut world, TEST, &captured, (&owner, &group), &member, happening)?;
+        }
+    }
+    Ok(())
+}
+
+/// One run of `a_host_line_owed_is_dropped_when_its_reason_is_gone`.
+fn owed_host_line(
+    world: &mut World,
+    test: &str,
+    captured: &Captured,
+    (owner, group): (&OwnerKeys, &Group),
+    member: &CapturedDevice,
+    happening: WhileItWaits,
+) -> Result<(), Failure> {
+    let host = group.host.device;
+    let bytes = give_next_group_state(world, captured, (owner, group), member)?;
+    let asked = confirm_all_but_the_certificate(world, host)?;
+    let mark = world.mark();
+    captured.command(world, member, "start_session", [])?;
+    let asked = confirm_all_but_the_certificate(world, host)? && asked;
+    let answered = sent_to(world, host, mark, ADDRESSED_ANNOUNCEMENT, &member.reference).len();
+    match happening {
+        WhileItWaits::Nothing => {}
+        WhileItWaits::ShowsItsNewLine => {
+            let request = [("full_group_state", json::hex(&bytes)), ("peer", json::hex(&member.reference))];
+            let line = bytes_of(&captured.command(world, member, "host_line_of", request)?, "bytes")?;
+            world.inject(Participant::Captured(member.position), OWNER_ADDRESS, line)?;
+        }
+        WhileItWaits::KeyIsCopied => {
+            let evidence = bytes_of(&captured.command(world, member, "evidence", [])?, "bytes")?;
+            world.inject(Participant::Device(host), &member.address, evidence)?;
+        }
+    }
+    let asked = confirm_all_but_the_certificate(world, host)? && asked;
+    let happened = match happening {
+        WhileItWaits::Nothing => true,
+        WhileItWaits::ShowsItsNewLine => took_step(world, member, mark, "group_state_taken"),
+        WhileItWaits::KeyIsCopied => reported_kind(world, host, mark, cpb_event_kind::CPB_EVENT_COPIED_KEY_EVIDENCE),
+    };
+    let early = sent_to(world, host, mark, HOST_LINE, &member.reference).len();
+    step(
+        world,
+        test,
+        "format 6.7, 7.2, 7.3, 7.4",
+        "while the write of its certificate waits, the host answers the announcement of a group member with a line of \
+         the earlier group state with its addressed announcement and no HostLine",
+        &format!(
+            "{happening:?}: asked to write {asked}; addressed announcements {answered}; HostLine messages {early}; \
+             happened {happened}; captured member: {}",
+            steps_since(world, member, mark)
+        ),
+        asked && answered > 0 && early == 0 && happened,
+    )?;
+    let mark = world.mark();
+    world.store_policy.hold = false;
+    for device in 0..world.devices.len() {
+        world.answer_held_stores(device)?;
+    }
+    settle_network(world, test)?;
+    let (whom, expected) = match happening {
+        WhileItWaits::Nothing => ("a group member that fell behind while its certificate waited", 1),
+        WhileItWaits::ShowsItsNewLine => ("a group member that showed its line of the group state meanwhile", 0),
+        WhileItWaits::KeyIsCopied => ("a group member whose key it learned is copied meanwhile", 0),
+    };
+    host_lines(world, test, host, mark, (whom, &member.reference), expected)
+}
+
+/// The key store `owner` gives the host the next group state of the host and `member`, and from then
+/// on the writes of every device wait; gives the full group state.
+fn give_next_group_state(
+    world: &mut World,
+    captured: &Captured,
+    (owner, group): (&OwnerKeys, &Group),
+    member: &CapturedDevice,
+) -> Result<Vec<u8>, Failure> {
+    let host = group.host.device;
+    let number = state_of(world, host)?.group_state_number.saturating_add(1);
+    let line = |key: &[u8], name: &[u8]| json::object([("key", json::hex(key)), ("name", json::hex(name))]);
+    let members = Value::Array(vec![line(&group.host.key, &group.host.name), line(&member.key, NEW_NAME)]);
+    world.owner_signed_group_state(number);
+    let fields = [("members", members), ("number", Value::Number(i128::from(number)))];
+    let state = captured.owner_message(owner, "owner_full_group_state", fields)?;
+    let announcement = latest_announcement(world, host).ok_or("the host announced no session")?;
+    let fields = [
+        ("announcement", json::hex(&announcement)),
+        ("host_key", json::hex(&group.host.key)),
+        ("messages", Value::Array(vec![json::hex(&state)])),
+    ];
+    let request = captured.owner_message(owner, "owner_request", fields)?;
+    world.store_policy.hold = true;
+    world.inject(Participant::Device(host), OWNER_ADDRESS, request)?;
+    Ok(state)
 }
 
 /// Whether `device` took `updates` owner key updates one after another from `first_epoch`, then a
@@ -841,7 +963,7 @@ fn owner_messages(world: &World, position: usize, mark: usize) -> Vec<i128> {
     world
         .captured_events_since(position, mark)
         .iter()
-        .filter_map(|step| cpb_conformance::json::parse(step).ok())
+        .filter_map(|step| json::parse(step).ok())
         .filter(|step| step.get("event").and_then(Value::as_text) == Some(EVENT))
         .filter_map(|step| step.get("kind").and_then(Value::as_number))
         .collect()

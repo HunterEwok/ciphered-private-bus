@@ -16,6 +16,8 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
+use std::cell::Cell;
+
 use cpb_conformance::catalog::update_owner_key;
 use cpb_conformance::group::{
     Member, begin_member_sessions, event_kinds, group_with_members, settle_network, state_of, step_ok,
@@ -269,10 +271,11 @@ fn the_longest_failed_packet_leaves_the_key() -> Result<(), Failure> {
 }
 
 /// A group member misses an owner key update and begins a new session in its old epoch. The network
-/// loses the `HostLine` with which the host answers first (format 7.4); the host's group state update
-/// packet, with a valid list of owner key updates, reaches it with its
-/// tag broken: the member discards it and stays as it was, epoch, owner key, records and state
-/// alike. The unbroken packet then brings it to the new epoch.
+/// loses the `HostLine` with which the host answers first (format 7.4), and the member takes the
+/// certificate packet and asks the host for the later group state. The host's group state update
+/// packet, with a valid list of owner key updates, reaches it with its tag broken: the member discards
+/// it and stays as it was, epoch, owner key, records and state alike. That packet unbroken then brings
+/// it to the new epoch, so it is the one that carries the owner key updates.
 ///
 /// Requirement: R-054
 #[test]
@@ -294,17 +297,30 @@ fn an_update_packet_with_a_broken_tag_leaves_the_epoch() -> Result<(), Failure> 
         step_ok(&world, TEST, "api.md 3.1", call)?;
         let host = Participant::Device(group.host.device);
         let reference = member.reference.clone();
-        let mut held = deliver_holding(&mut world, |envelope| {
+        let to_the_member = |envelope: &Envelope| {
             envelope.from == host
-                && [Some(PACKET), Some(HOST_LINE)].contains(&message_kind(&envelope.bytes))
                 && matches!(&envelope.destination, Destination::Device { key_reference, .. } if *key_reference == reference)
+        };
+        let certificate_passed = Cell::new(false);
+        let state_requested = Cell::new(false);
+        let held = deliver_holding(&mut world, |envelope| {
+            let kind = message_kind(&envelope.bytes);
+            if envelope.from == participant && kind == Some(PACKET) && certificate_passed.get() {
+                state_requested.set(true);
+            }
+            if !to_the_member(envelope) {
+                return false;
+            }
+            if kind == Some(PACKET) && !state_requested.get() {
+                certificate_passed.set(true);
+                return false;
+            }
+            [Some(PACKET), Some(HOST_LINE)].contains(&kind)
         })?;
-        held.retain(|envelope| message_kind(&envelope.bytes) == Some(PACKET));
         let update = held
-            .iter()
-            .max_by_key(|envelope| envelope.bytes.len())
-            .cloned()
-            .ok_or("the host sent the member no packet")?;
+            .into_iter()
+            .find(|envelope| message_kind(&envelope.bytes) == Some(PACKET))
+            .ok_or("the host answered the member's state request with no packet")?;
         let mut broken = update.bytes.clone();
         if let Some(last) = broken.last_mut() {
             *last ^= TAG_BIT;
@@ -336,9 +352,9 @@ fn an_update_packet_with_a_broken_tag_leaves_the_epoch() -> Result<(), Failure> 
                 && before == after,
         )?;
         let mark = world.mark();
-        for envelope in held {
-            let _ = world.inject(participant, &envelope.from_address, envelope.bytes)?;
-        }
+        let call = world.inject(participant, &update.from_address, update.bytes)?;
+        let at_once = reported_kind(&world, member.device, mark, cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED)
+            && reported_kind(&world, member.device, mark, cpb_event_kind::CPB_EVENT_EPOCH_CHANGED);
         settle_network(&mut world, TEST)?;
         let now = state_of(&mut world, member.device)?;
         let host_epoch = state_of(&mut world, group.host.device)?.epoch;
@@ -348,11 +364,16 @@ fn an_update_packet_with_a_broken_tag_leaves_the_epoch() -> Result<(), Failure> 
                 TEST,
                 &["R-054"],
                 "format 9.7, 13.3",
-                "the unbroken packets then bring the member to the host's epoch: CPB_EVENT_EPOCH_CHANGED",
+                "the same packet unbroken then brings the member to the host's epoch: on it the member reports \
+                 CPB_EVENT_EPOCH_CHANGED and CPB_EVENT_GROUP_STATE_ACCEPTED",
             ),
-            &format!("epoch {} (host {host_epoch}); events: {}", now.epoch, event_kinds(&world, participant, mark)),
-            now.epoch == host_epoch
-                && reported_kind(&world, member.device, mark, cpb_event_kind::CPB_EVENT_EPOCH_CHANGED),
+            &format!(
+                "{:?}; both events on the packet: {at_once}; epoch {} (host {host_epoch}); events: {}",
+                call.status,
+                now.epoch,
+                event_kinds(&world, participant, mark)
+            ),
+            call.is_ok() && at_once && now.epoch == host_epoch,
         )?;
     }
     Ok(())

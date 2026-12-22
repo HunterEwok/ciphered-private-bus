@@ -39,8 +39,10 @@ from cpb_device.device import (
     SECOND_SIGNER,
     SENDER_ONLY,
     SIGNED_BY_SENDER,
+    TAG_CHANGED,
     TWO_BOOT_COUNTS,
     Device,
+    merge,
     reply_to,
     split_messages,
 )
@@ -238,14 +240,19 @@ class GroupLifeTest(unittest.TestCase):
         update = owner.key_update(advance=True)
         first, second = host.admission_requests
         host.admission_requests = [first]
-        host.receive(OWNER_ADDRESS, before.request(announcement, host.public_key, [update], authorized=True))
+        with_the_update = owner.request(
+            announcement, host.public_key, [update], authorized=True, in_previous_epoch=True
+        )
+        host.receive(OWNER_ADDRESS, with_the_update)
         response = next(data for destination, data in host.outputs if destination == reply_to(OWNER_ADDRESS))
-        self.assertEqual([request["group"] for request in before.admission_requests(response)], [before.group])
+        self.assertEqual(copy.deepcopy(owner).admission_epochs(response), [before.group["epoch"]])
+        self.assertEqual([request["group"] for request in owner.admission_requests(response)], [before.group])
         network.to_owner.clear()
         network.run()
         host.admission_requests = [second]
         host.receive(OWNER_ADDRESS, owner.request(network.to_owner[-1], host.public_key, [], authorized=True))
         response = host.take_outputs()[-1][1]
+        self.assertEqual(copy.deepcopy(owner).admission_epochs(response), [owner.group["epoch"]])
         (request,) = owner.admission_requests(response)
         self.assertEqual(request["group"], owner.group)
         written = owner.wire.write("AdmissionRequest", request)
@@ -305,19 +312,33 @@ class GroupLifeTest(unittest.TestCase):
             self.assertNotEqual(changed, honest_update)
         self.assertTrue(host.certificate_to(member.reference, {"host_number": FIRST_STATE}, {"host_signature": FLIP}))
         self.assertTrue(member.send_content(host.reference, "SetupPacketContent", {}, ENDED))
-        for variant in (SENDER_ONLY, OTHER_GROUP, HEADER_OPEN):
+        for variant in (CLEAR, TAG_CHANGED, SENDER_ONLY, OTHER_GROUP, HEADER_OPEN):
             with self.subTest(variant=variant):
                 packet = member.send_content(host.reference, "SetupPacketContent", {}, variant=variant)
                 host.receive(MEMBER_ADDRESS, packet)
                 self.assertEqual(kinds(host)[-1], "packet_not_opened")
         clear = member.send_content(host.reference, "UpdateUnavailablePacketContent", {}, variant=CLEAR)
-        self.assertEqual(member.wire.read_packet_content(clear)[0], "UpdateUnavailablePacketContent")
+        tag_length = member.wire.suite.aead.tag_length
+        content = member.wire.write("UpdateUnavailablePacketContent", {"packet_kind": "update_unavailable"})
+        self.assertEqual(clear[-tag_length - len(content) : -tag_length], content)
+        pipe = member.pipe_with(host.reference)
+        self.assertEqual(member.wire.packet_pointer(clear), pipe.send.pointer)
+        self.assertEqual(member.wire.packet_sequence_number(clear), pipe.send.next_sequence_number - 1)
+        changed_tag = member.send_content(host.reference, "UpdateUnavailablePacketContent", {}, variant=TAG_CHANGED)
+        self.assertIsNone(member.wire.open(pipe.send.key, pipe.send.iv, changed_tag))
+        self.assertEqual(member.wire.open(pipe.send.key, pipe.send.iv, merge(changed_tag, FLIP)), content)
+        passed_on = member.send_content(host.reference, "GroupStateUpdatePacketContent", {}, lender=host)
+        host_content = host.group_state_update(host.reference, held)
+        self.assertEqual(member.wire.open(pipe.send.key, pipe.send.iv, passed_on), host_content)
         resigned = host.send_content(member.reference, "CertificatePacketContent", {}, variant=SIGNED_BY_SENDER)
         self.assertTrue(resigned)
         self.assertIn("FullGroupState", [type_name for type_name, _ in host.owner_messages])
         for changes in ({"host_line": {"proof": {"line_index": 1}}}, {"host_line": {"proof": {"path": [FLIP]}}}):
             changed = member.wire.read("HostLine", host.host_line_message(member.reference, changes))
             self.assertNotEqual(changed["host_line"], host.proven_line(host.group_state["host"]))
+        notice = host.key_not_in_group(member.session_announcement())
+        named = host.wire.read("KeyNotInGroup", notice)
+        self.assertEqual((named["device"], named["session"]), (member.reference, member.require_session().reference))
         honest_bootstrap = host.bootstrap_packet()
         for changes in (
             {"group_state": {"owner_signature": FLIP}},
@@ -739,6 +760,39 @@ class NewGroupStateTest(unittest.TestCase):
                 carried = member.wire.read("HostLine", brought[0])["owner_key_updates"]
                 self.assertEqual([link["group"] for link in carried], [before])
                 self.check_member_of(member, host)
+
+    def test_a_host_and_a_member_hold_a_pipe_after_the_update_alone(self) -> None:
+        """Both take the owner key update on its own: they begin sessions in the next epoch, hold a
+        pipe there, and the host still hosts the group state of the epoch they left."""
+        group = JoinedGroup((FIRST_NAME,))
+        (member,) = group.members
+        held = member.state_order
+        update = group.owner.key_update(advance=True)
+        for device in (group.host, member):
+            device.pass_epoch(update)
+        group.network.run()
+        self.assertEqual([device.epoch for device in (group.host, member)], [1, 1])
+        for device, peer in ((group.host, member), (member, group.host)):
+            pipe = device.pipe_with(peer.reference)
+            self.assertEqual(pipe.group["epoch"], 1)
+        self.assertEqual((member.state_order, group.host.state_order), (held, held))
+        sessions = group.host.boot_count
+        group.host.pass_epoch(update)
+        self.assertEqual((group.host.epoch, group.host.boot_count), (1, sessions))
+
+    def test_a_host_line_of_any_group_state_names_whom_a_test_wants(self) -> None:
+        """A HostLine made from a full group state that the host has not taken names the host itself
+        as the receiver; the one for the group member brings that member to the group state."""
+        group = JoinedGroup((FIRST_NAME,))
+        (member,) = group.members
+        group.number += NEXT_STATE_STEP
+        state = group.owner.full_group_state(group.number, group.lines(group.devices))
+        value = member.wire.read("HostLine", member.host_line_of(state, group.host.reference))
+        self.assertEqual(value["own_line"][0], value["host_line"])
+        self.assertEqual(value["own_line"][0]["line"]["member_key"], group.host.public_key)
+        member.receive(b"anyone", group.host.host_line_of(state, member.reference))
+        self.assertEqual(member.state_order, (0, group.number))
+        self.assertLess(group.host.state_order, member.state_order)
 
     def test_a_member_two_epochs_behind_is_shown_what_a_test_changes(self) -> None:
         """A member that missed two owner key updates holds a pipe with the host in its own epoch; the

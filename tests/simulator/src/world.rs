@@ -8,7 +8,7 @@
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-use cpb_sys::{CPB_MIN_ENTROPY_LENGTH, cpb_cipher_suite, cpb_record_kind, cpb_status, cpb_tool_event_kind};
+use cpb_sys::{CPB_MIN_ENTROPY_LENGTH, cpb_cipher_suite, cpb_record_kind, cpb_role, cpb_status, cpb_tool_event_kind};
 
 use crate::captured::{CapturedDevices, CapturedOutputs, CapturedSlot};
 use crate::device::{Call, Device, DeviceConfig, Outputs, StoreRequest};
@@ -618,7 +618,8 @@ impl World {
     /// A message for one device carries the address the last message of that device came from, or
     /// none (api.md 5.1): an address the sender was never given a message from, or one only other
     /// participants sent from, breaks the rule. A device whose session the sender holds sent it a
-    /// message, so there the address is the one `cpb_core_get_peer_address` gives first.
+    /// message, so there the address is the one `cpb_core_get_peer_address` gives first. A group
+    /// member sends nothing at all to a device whose key it keeps as copied (format 7.3).
     fn check_device_address(&mut self, position: usize, destination: &Destination) -> Result<(), String> {
         let Destination::Device { key_reference, address } = destination else {
             return Ok(());
@@ -626,25 +627,20 @@ impl World {
         let sender = Participant::Device(position);
         let device = self.device(position)?;
         let never_given = !address.is_empty() && !device.heard_from.contains(address);
-        let is_held = device.peer_named(key_reference)?.is_some();
+        let is_member = device.state()?.role == cpb_role::CPB_ROLE_MEMBER;
+        let peer = device.peer_named(key_reference)?;
         let (latest_call, latest, _) = device.peer_address(key_reference, MOST_RECENT_ADDRESS)?;
+        let shown = ShownPeer {
+            is_member,
+            keeps_key_as_copied: peer.is_some_and(|peer| peer.key_copied),
+            is_listed: peer.is_some(),
+            latest: (latest_call.status, latest),
+        };
+        if let Some(violation) = shown.sent_to_a_copied_key(key_reference) {
+            return Err(self.broken(sender, violation));
+        }
         self.check_origin(sender, "cpb_core_poll_transmit", key_reference, address, never_given)?;
-        if is_held && (!latest_call.is_ok() || latest.is_empty()) {
-            let detail = format!(
-                "returned {:?} and the address {latest:02x?} for the device {key_reference:02x?}, whose session the \
-                 core holds",
-                latest_call.status
-            );
-            return Err(self.broken(sender, Violation { function: latest_call.function, detail }));
-        }
-        if latest_call.is_ok() && &latest != address {
-            let detail = format!(
-                "a message for the device {key_reference:02x?} carries the address {address:02x?}, not {latest:02x?}, \
-                 the address of its last message that cpb_core_get_peer_address gives first"
-            );
-            return Err(self.broken(sender, Violation { function: "cpb_core_poll_transmit", detail }));
-        }
-        Ok(())
+        shown.wrong_address(key_reference, address).map_or(Ok(()), |violation| Err(self.broken(sender, violation)))
     }
 
     /// As `check_device_address`, for a tool: it seals a request to a session of the host it was
@@ -1466,11 +1462,58 @@ impl World {
     }
 }
 
+/// What a device shows of another when it sends it a message.
+struct ShownPeer {
+    /// Whether the device that sends is a group member and not the host.
+    is_member: bool,
+    /// Whether it keeps the other's key as copied: the other then stays among the devices
+    /// `cpb_core_get_peer` gives, without a session and without an address (api.md 5.3).
+    keeps_key_as_copied: bool,
+    /// Whether `cpb_core_get_peer` gives the other.
+    is_listed: bool,
+    /// What `cpb_core_get_peer_address` gives as its most recent address.
+    latest: (cpb_status, Vec<u8>),
+}
+
+impl ShownPeer {
+    /// The rule a group member breaks that sends a message to a device whose key it keeps as copied.
+    fn sent_to_a_copied_key(&self, key_reference: &[u8]) -> Option<Violation> {
+        (self.is_member && self.keeps_key_as_copied).then(|| Violation {
+            function: "cpb_core_poll_transmit",
+            detail: format!(
+                "gave a message for the device {key_reference:02x?}, whose key the group member keeps as copied and \
+                 to which it sends nothing (format 7.3)"
+            ),
+        })
+    }
+
+    /// The rule broken by a message that carries `address`: a device whose session is held has an
+    /// address, and the message carries the most recent one.
+    fn wrong_address(&self, key_reference: &[u8], address: &[u8]) -> Option<Violation> {
+        let (status, latest) = &self.latest;
+        let is_given = *status == cpb_status::CPB_STATUS_OK;
+        if self.is_listed && !self.keeps_key_as_copied && (!is_given || latest.is_empty()) {
+            let detail = format!(
+                "returned {status:?} and the address {latest:02x?} for the device {key_reference:02x?}, whose session \
+                 the core holds"
+            );
+            return Some(Violation { function: "cpb_core_get_peer_address", detail });
+        }
+        (is_given && latest != address).then(|| Violation {
+            function: "cpb_core_poll_transmit",
+            detail: format!(
+                "a message for the device {key_reference:02x?} carries the address {address:02x?}, not {latest:02x?}, \
+                 the address of its last message that cpb_core_get_peer_address gives first"
+            ),
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use cpb_sys::cpb_cipher_suite;
+    use cpb_sys::{cpb_cipher_suite, cpb_status};
 
-    use super::{DEFAULT_STORAGE_FAILURE_CODE, World};
+    use super::{DEFAULT_STORAGE_FAILURE_CODE, ShownPeer, World};
     use crate::device::{DeviceConfig, StoreRequest};
     use crate::interface::Destination;
     use crate::network::{Envelope, Participant};
@@ -1500,6 +1543,37 @@ mod tests {
             assert!(broken.iter().all(|violation| violation.ends_with(&format!("code {code}"))), "{broken:?}");
         }
         Ok(())
+    }
+
+    /// The key reference and the address of the other device in the tests of `ShownPeer`.
+    const OTHER: &[u8] = b"other";
+    const OTHER_ADDRESS: &[u8] = b"address";
+
+    fn without_an_address(is_member: bool, keeps_key_as_copied: bool) -> ShownPeer {
+        let latest = (cpb_status::CPB_STATUS_EMPTY, Vec::new());
+        ShownPeer { is_member, keeps_key_as_copied, is_listed: true, latest }
+    }
+
+    #[test]
+    fn a_member_that_sends_to_a_copied_key_breaks_a_rule_of_its_own() {
+        let broken = without_an_address(true, true).sent_to_a_copied_key(OTHER);
+        assert!(broken.is_some_and(|violation| violation.detail.contains("keeps as copied")));
+        assert!(without_an_address(true, false).sent_to_a_copied_key(OTHER).is_none());
+        // The text does not say that the host sends such a device nothing.
+        assert!(without_an_address(false, true).sent_to_a_copied_key(OTHER).is_none());
+    }
+
+    #[test]
+    fn a_device_whose_key_is_kept_as_copied_has_no_session_and_no_address() {
+        let copied = without_an_address(false, true);
+        assert!(copied.wrong_address(OTHER, OTHER_ADDRESS).is_none());
+        let held = without_an_address(false, false);
+        let broken = held.wrong_address(OTHER, OTHER_ADDRESS);
+        assert!(broken.is_some_and(|violation| violation.detail.contains("whose session the core holds")));
+        let latest = (cpb_status::CPB_STATUS_OK, OTHER_ADDRESS.to_vec());
+        let held = ShownPeer { latest, ..held };
+        assert!(held.wrong_address(OTHER, OTHER_ADDRESS).is_none());
+        assert!(held.wrong_address(OTHER, OTHER).is_some());
     }
 
     #[test]

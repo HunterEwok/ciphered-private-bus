@@ -15,21 +15,23 @@
 
 use cpb_conformance::catalog::{SHORT_CODE_WINDOW_SECONDS, short_code_suites, skip_without_short_code};
 use cpb_conformance::group::{CODE_VALID_SECONDS, hosted_group, new_device, reported, settle_network, step, step_ok};
-use cpb_conformance::observe::required;
+use cpb_conformance::observe::{first_of_kind, relay, required};
 use cpb_conformance::runs::run_suite;
-use cpb_conformance::states::message_kind;
+use cpb_conformance::states::{discard_claim, discards, message_kind};
 use cpb_conformance::{Failure, check, fail_if_any, record};
 use cpb_simulator::interface::EventDetail;
 use cpb_simulator::{Envelope, Participant, World};
 use cpb_sys::{
-    CPB_MIN_PBKDF_ITERATIONS, cpb_code_close_reason, cpb_event_kind, cpb_message_kind, cpb_short_code_close_reason,
-    cpb_status, cpb_tool_event_kind,
+    CPB_MIN_PBKDF_ITERATIONS, cpb_cipher_suite, cpb_code_close_reason, cpb_event_kind, cpb_message_kind,
+    cpb_short_code_close_reason, cpb_status, cpb_tool_event_kind,
 };
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x434c_4f53_4543_4f44;
 /// The failed attempts of a short code no one has tried.
 const NO_ATTEMPTS: u32 = 0;
+/// The bit flipped in the last byte of a `ShortCodeConfirmation`, part of `confirm_p`.
+const CONFIRMATION_BIT: u8 = 1;
 /// The display name the new device proposes when it opens its window.
 const PROPOSED_NAME: &[u8] = b"new device";
 
@@ -86,9 +88,9 @@ enum RevokedWhen {
 
 /// The host revokes a bootstrapping code before any new device uses it, or while a bootstrapping
 /// begun with it waits for its last message: the code bootstraps no device. The host reports no
-/// admission request held, closes the code once with `CPB_CODE_REVOKED` and not as used, and the tool
-/// is given no admission request; a new device that begins after the revocation does not report
-/// `CPB_EVENT_BOOTSTRAPPED` (api.md 7.2: a bootstrapping begun with a revoked code and not yet ended
+/// admission request held, closes the code once with `CPB_CODE_REVOKED` and not as used, and the tool,
+/// which asks for them, is given no admission request; the new device does not report
+/// `CPB_EVENT_BOOTSTRAPPED` in either case (api.md 7.2: a bootstrapping begun with a revoked code and not yet ended
 /// ends as failed).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
@@ -122,6 +124,9 @@ fn a_revoked_code_bootstraps_no_device() -> Result<(), Failure> {
             }
         };
         settle_network(&mut world, TEST)?;
+        let asked = world.request_admission_requests(group.tool)?;
+        step_ok(&world, TEST, "api.md 8, format 11.3", asked)?;
+        settle_network(&mut world, TEST)?;
         let closed: Vec<(u32, u32)> = world
             .events_since(Participant::Device(host), mark)
             .iter()
@@ -139,15 +144,11 @@ fn a_revoked_code_bootstraps_no_device() -> Result<(), Failure> {
             .filter(|event| event.kind == cpb_tool_event_kind::CPB_TOOL_EVENT_ADMISSION_REQUEST.0)
             .count();
         let bootstrapped = reported(&world, Participant::Device(device), mark, cpb_event_kind::CPB_EVENT_BOOTSTRAPPED);
-        let device_failed = match when {
-            RevokedWhen::BeforeUse => !bootstrapped,
-            RevokedWhen::MidBootstrapping => true,
-        };
         let held = revoked.is_ok()
             && closed == [(code.code_id, cpb_code_close_reason::CPB_CODE_REVOKED.0)]
             && !held_request
             && tool_requests == 0
-            && device_failed;
+            && !bootstrapped;
         let observed = format!(
             "revoked {when:?}: revoke {:?}; closed (code_id, reason) {closed:?} for code_id {}; admission request \
              held {held_request}; admission requests given to the tool {tool_requests}; the new device reported \
@@ -161,8 +162,8 @@ fn a_revoked_code_bootstraps_no_device() -> Result<(), Failure> {
                 &[],
                 "api.md 7.2, A.1, A.2; format 8.1",
                 "a code the host revoked bootstraps no device: the host closes it once with CPB_CODE_REVOKED, holds \
-                 no admission request and gives the tool none, and a new device that begins after the revocation \
-                 does not report CPB_EVENT_BOOTSTRAPPED",
+                 no admission request and gives the tool, which asks for them, none, and the new device does not \
+                 report CPB_EVENT_BOOTSTRAPPED, whether it begins after the revocation or was under way",
             ),
             &observed,
             held,
@@ -204,9 +205,41 @@ fn hold_the_device_announcement(world: &mut World, test: &str) -> Result<Vec<Env
     Ok(world.take_in_flight())
 }
 
+/// The counts of failed attempts of a new device, all and in a row, and why its window closed.
+type ShortCodeCounts = (u32, u32, u32);
+
+/// What the events of `kind` a new device reported since `mark` say of its short code.
+fn short_code_events(world: &World, device: usize, mark: usize, kind: cpb_event_kind) -> Vec<ShortCodeCounts> {
+    world
+        .events_since(Participant::Device(device), mark)
+        .iter()
+        .filter(|event| event.kind == kind)
+        .filter_map(|event| match &event.detail {
+            EventDetail::ShortCode { failures, failures_in_a_row, close_reason } => {
+                Some((*failures, *failures_in_a_row, *close_reason))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// How the window of a short code stands when the new device closes it early.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ClosedWhen {
+    /// The host has answered the device, which has not taken the answer: no attempt was made.
+    Untried,
+    /// One attempt failed on the changed confirmation of the host.
+    AttemptFailed,
+    /// The device took the host's answer and waits for its confirmation, which the network holds.
+    UnderWay,
+}
+
 /// A new device closes the window of its short code: `cpb_core_close_short_code_window` returns
 /// `CPB_STATUS_OK` and the device reports `CPB_EVENT_SHORT_CODE_WINDOW_CLOSED` once with
-/// `CPB_SHORT_CODE_CLOSED_EARLY` and its counts of failed attempts as they were, none.
+/// `CPB_SHORT_CODE_CLOSED_EARLY` and its counts of failed attempts as they were: none, or those of
+/// the attempt that failed; an attempt in progress ends as failed. The window is closed: given the
+/// host's answer, or the right confirmation of the attempt that was in progress, the device discards it
+/// (api.md 7.3, A.1).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_new_device_closes_its_short_code_window_early() -> Result<(), Failure> {
@@ -217,40 +250,88 @@ fn a_new_device_closes_its_short_code_window_early() -> Result<(), Failure> {
     }
     let mut failed = Vec::new();
     for suite in suites {
-        let mut world = World::new(SEED);
-        let device = new_device(&mut world, TEST, "new device", suite)?;
-        let (issued, _) = world.issue_short_code(device, CPB_MIN_PBKDF_ITERATIONS)?;
-        step_ok(&world, TEST, "api.md 7.3", issued)?;
-        let opened = world.open_short_code_window(device, SHORT_CODE_WINDOW_SECONDS, PROPOSED_NAME)?;
-        step_ok(&world, TEST, "api.md 7.3", opened)?;
-        let mark = world.mark();
-        let closed_call = world.close_short_code_window(device)?;
-        let closed: Vec<(u32, u32, u32)> = world
-            .events_since(Participant::Device(device), mark)
-            .iter()
-            .filter(|event| event.kind == cpb_event_kind::CPB_EVENT_SHORT_CODE_WINDOW_CLOSED)
-            .filter_map(|event| match &event.detail {
-                EventDetail::ShortCode { failures, failures_in_a_row, close_reason } => {
-                    Some((*failures, *failures_in_a_row, *close_reason))
-                }
-                _ => None,
-            })
-            .collect();
-        let claim = required(
-            TEST,
-            &[],
-            "api.md 7.3, A.1, A.2",
-            "cpb_core_close_short_code_window on the open window returns CPB_STATUS_OK and the device reports \
-             CPB_EVENT_SHORT_CODE_WINDOW_CLOSED once with CPB_SHORT_CODE_CLOSED_EARLY and no failed attempts",
-        );
-        let held = closed_call.status == cpb_status::CPB_STATUS_OK
-            && closed == [(NO_ATTEMPTS, NO_ATTEMPTS, cpb_short_code_close_reason::CPB_SHORT_CODE_CLOSED_EARLY.0)];
-        let observed =
-            format!("{suite:?}: close {:?}; closed (failures, in a row, reason) {closed:?}", closed_call.status);
-        record(&world, claim, &observed, held)?;
-        if !held {
-            failed.push(observed);
+        for when in [ClosedWhen::Untried, ClosedWhen::AttemptFailed, ClosedWhen::UnderWay] {
+            if let Some(observed) = window_closed_early(TEST, suite, when)? {
+                failed.push(format!("{suite:?}, {when:?}: {observed}"));
+            }
         }
     }
     fail_if_any(TEST, SEED, &failed)
+}
+
+/// One run of `a_new_device_closes_its_short_code_window_early`; what was observed when it did not
+/// hold.
+fn window_closed_early(test: &str, suite: cpb_cipher_suite, when: ClosedWhen) -> Result<Option<String>, Failure> {
+    const ATTEMPT_FAILED: cpb_event_kind = cpb_event_kind::CPB_EVENT_SHORT_CODE_ATTEMPT_FAILED;
+    let mut world = World::new(SEED);
+    let group = hosted_group(&mut world, test, suite)?;
+    let host = group.host.device;
+    let device = new_device(&mut world, test, "new device", suite)?;
+    let participant = Participant::Device(device);
+    let (issued, digits) = world.issue_short_code(device, CPB_MIN_PBKDF_ITERATIONS)?;
+    step_ok(&world, test, "api.md 7.3", issued)?;
+    let (entered, _) = world.enter_short_code(host, CODE_VALID_SECONDS, &digits)?;
+    step_ok(&world, test, "api.md 7.3", entered)?;
+    let opened = world.open_short_code_window(device, SHORT_CODE_WINDOW_SECONDS, PROPOSED_NAME)?;
+    step_ok(&world, test, "api.md 7.3", opened)?;
+    let begun = world.mark();
+    let _ = relay(&mut world, device, host)?;
+    let answer = first_of_kind(world.take_in_flight(), cpb_message_kind::CPB_MESSAGE_SHORT_CODE_HOST_ANNOUNCEMENT)
+        .ok_or("the host did not answer the device's ShortCodeAnnouncement")?;
+    let mut late = answer.clone();
+    if when != ClosedWhen::Untried {
+        let _ = world.inject(participant, &answer.from_address, answer.bytes)?;
+        let _ = relay(&mut world, device, host)?;
+        let confirmation = first_of_kind(world.take_in_flight(), cpb_message_kind::CPB_MESSAGE_SHORT_CODE_CONFIRMATION)
+            .ok_or("the host sent no ShortCodeConfirmation")?;
+        if when == ClosedWhen::UnderWay {
+            late = confirmation;
+        } else {
+            let mut forged = confirmation.bytes;
+            if let Some(last) = forged.last_mut() {
+                *last ^= CONFIRMATION_BIT;
+            }
+            let _ = world.inject(participant, &confirmation.from_address, forged)?;
+        }
+    }
+    let failed_before = short_code_events(&world, device, begun, ATTEMPT_FAILED);
+    let mark = world.mark();
+    let closed_call = world.close_short_code_window(device)?;
+    let closed = short_code_events(&world, device, mark, cpb_event_kind::CPB_EVENT_SHORT_CODE_WINDOW_CLOSED);
+    let failed_all = short_code_events(&world, device, begun, ATTEMPT_FAILED);
+    let expected_attempts = usize::from(when != ClosedWhen::Untried);
+    let failed_before_closing = usize::from(when == ClosedWhen::AttemptFailed);
+    let (failures, in_a_row) =
+        failed_all.last().map_or((NO_ATTEMPTS, NO_ATTEMPTS), |(failures, in_a_row, _)| (*failures, *in_a_row));
+    let claim = required(
+        test,
+        &[],
+        "api.md 7.3, A.1, A.2",
+        "cpb_core_close_short_code_window on the open window returns CPB_STATUS_OK and the device reports \
+         CPB_EVENT_SHORT_CODE_WINDOW_CLOSED once with CPB_SHORT_CODE_CLOSED_EARLY and the counts of failed attempts \
+         as they stand: none before any attempt; after one failed attempt those of its \
+         CPB_EVENT_SHORT_CODE_ATTEMPT_FAILED, one failure; an attempt in progress ends as failed, with that event \
+         and one failure",
+    );
+    let held = closed_call.status == cpb_status::CPB_STATUS_OK
+        && failed_before.len() == failed_before_closing
+        && failed_all.len() == expected_attempts
+        && usize::try_from(failures).ok() == Some(expected_attempts)
+        && closed == [(failures, in_a_row, cpb_short_code_close_reason::CPB_SHORT_CODE_CLOSED_EARLY.0)];
+    let observed = format!(
+        "{suite:?}, closed {when:?}: close {:?}; closed (failures, in a row, reason) {closed:?}; attempts failed before \
+         it {failed_before:?}, with it {failed_all:?}",
+        closed_call.status
+    );
+    record(&world, claim, &observed, held)?;
+    let _ = world.take_in_flight();
+    let claim = discard_claim(
+        test,
+        &[],
+        "api.md 7.3; format 8.6",
+        "after the window was closed early the device takes no attempt and ends none: it discards the host's answer \
+         and the right confirmation of the attempt that was in progress",
+    );
+    let shut = discards(&mut world, claim, device, &late.from_address, late.bytes)?;
+    Ok((!(held && shut)).then(|| format!("{observed}; a late message of the host discarded {shut}")))
 }

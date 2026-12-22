@@ -22,7 +22,9 @@ use cpb_conformance::group::{
     CODE_VALID_SECONDS, Group, event_kinds, hosted_group, new_device, settle_network, step_ok,
 };
 use cpb_conformance::json;
-use cpb_conformance::observe::{asks_to_store, reported_kind, required, sent_by_device, sent_kinds, supported_suites};
+use cpb_conformance::observe::{
+    asks_to_store, first_of_kind, relay, reported_kind, required, sent_by_device, sent_kinds, supported_suites,
+};
 use cpb_conformance::states::{discard_claim, discards, message_kind};
 use cpb_conformance::{Failure, check, fail_if_any, record, skip};
 use cpb_simulator::interface::EventDetail;
@@ -48,19 +50,6 @@ const HOST_ANNOUNCEMENT: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_SHORT_
 const DEVICE_ANNOUNCEMENT: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_SHORT_CODE_DEVICE_ANNOUNCEMENT;
 const CONFIRMATION: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_SHORT_CODE_CONFIRMATION;
 const DEVICE_CONFIRMATION: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_SHORT_CODE_DEVICE_CONFIRMATION;
-
-/// Takes every message in flight; gives `to` those that `from` sent, in order; gives back what
-/// `from` sent.
-fn relay(world: &mut World, from: usize, to: usize) -> Result<Vec<Envelope>, Failure> {
-    let mut relayed = Vec::new();
-    for envelope in world.take_in_flight() {
-        if envelope.from == Participant::Device(from) {
-            let _ = world.inject(Participant::Device(to), &envelope.from_address, envelope.bytes.clone())?;
-            relayed.push(envelope);
-        }
-    }
-    Ok(relayed)
-}
 
 fn kinds(envelopes: &[Envelope]) -> Vec<Option<cpb_message_kind>> {
     envelopes.iter().map(|envelope| message_kind(&envelope.bytes)).collect()
@@ -446,11 +435,6 @@ fn short_code_messages_out_of_turn_are_discarded() -> Result<(), Failure> {
 /// row, in other suites those of the window (format 8.6).
 fn window_failure_limit(suite: cpb_cipher_suite) -> u32 {
     if suite == SESPAKE_SUITE { CPB_MAX_SHORT_CODE_FAILURES_IN_A_ROW } else { CPB_MAX_SHORT_CODE_FAILURES }
-}
-
-/// The first message of `kind` among `envelopes`.
-fn first_of_kind(envelopes: Vec<Envelope>, kind: cpb_message_kind) -> Option<Envelope> {
-    envelopes.into_iter().find(|envelope| message_kind(&envelope.bytes) == Some(kind))
 }
 
 /// A copy of `envelope` whose last byte has one bit changed: the last field of a

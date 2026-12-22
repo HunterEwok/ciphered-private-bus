@@ -20,7 +20,7 @@ use cpb_conformance::group::{
     Group, Member, admit_held_devices, begin_member_sessions, bootstrap_with_host_code, event_kinds,
     group_with_members, hosted_group, new_device, reported, settle_network, state_of, step_ok,
 };
-use cpb_conformance::observe::sent_kinds;
+use cpb_conformance::observe::{admission_requests_given, is_of_the_bootstrapping, sent_kinds};
 use cpb_conformance::{Claim, Failure, Strength, check, life_cycle_suite};
 use cpb_simulator::interface::EventDetail;
 use cpb_simulator::{Participant, World};
@@ -109,7 +109,8 @@ fn new_device_bootstraps_with_a_code_of_the_host() -> Result<(), Failure> {
 
 /// The tool asks the host for the admission requests it holds: the host answers with one host
 /// response, and that response holds the admission request of the device it bootstrapped, with the
-/// display name the device proposed; the tool reports it and the answer.
+/// key of the device, the display name it proposed and the number of the code it used; the tool
+/// reports it and the answer.
 ///
 /// Requirement: T-048
 #[test]
@@ -129,26 +130,65 @@ fn host_response_holds_the_admission_request_it_keeps() -> Result<(), Failure> {
         .into_iter()
         .filter(|kind| *kind == cpb_message_kind::CPB_MESSAGE_HOST_RESPONSE)
         .count();
-    let tool_events = world.tool_events_since(Participant::Tool(group.tool), mark);
-    let names: Vec<String> = tool_events
+    let answered = world
+        .tool_events_since(Participant::Tool(group.tool), mark)
         .iter()
-        .filter(|event| event.kind == cpb_tool_event_kind::CPB_TOOL_EVENT_ADMISSION_REQUEST.0)
-        .map(|event| String::from_utf8_lossy(&event.admission_display_name).into_owned())
-        .collect();
-    let answered = tool_events.iter().any(|event| event.kind == cpb_tool_event_kind::CPB_TOOL_EVENT_REQUEST_ANSWERED.0);
+        .any(|event| event.kind == cpb_tool_event_kind::CPB_TOOL_EVENT_REQUEST_ANSWERED.0);
+    let given = admission_requests_given(&world, group.tool, mark);
+    let of_the_device = match given.as_slice() {
+        [only] => is_of_the_bootstrapping(&mut world, only, device, PROPOSED_NAME)?,
+        _ => false,
+    };
     let claim = Claim {
         test: TEST,
         requirements: &["T-048"],
         section: "format 11.3, 11.4, 8.5; api.md A.4",
         expected: "the host answers the tool's owner request with one HostResponse that holds the one admission \
-                   request it keeps: the tool reports CPB_TOOL_EVENT_ADMISSION_REQUEST once, with the display name \
-                   the device proposed, and CPB_TOOL_EVENT_REQUEST_ANSWERED",
+                   request it keeps: the tool reports CPB_TOOL_EVENT_ADMISSION_REQUEST once, with the key of the \
+                   device, the display name it proposed and the number of the code it used, and \
+                   CPB_TOOL_EVENT_REQUEST_ANSWERED",
         strength: Strength::Required,
     };
     let observed =
-        format!("host responses sent: {responses}; admission requests given: {names:?}; tool answered: {answered}");
-    let proposed = String::from_utf8_lossy(PROPOSED_NAME).into_owned();
-    check(&world, claim, &observed, responses == 1 && names == [proposed] && answered)
+        format!("host responses sent: {responses}; admission requests given: {given:?}; tool answered: {answered}");
+    check(&world, claim, &observed, responses == 1 && of_the_device && answered)
+}
+
+/// An admission request that the host holds when the group moves to the next owner key is not lost:
+/// the host keeps what it says of the new device and gives it afterwards in the Group of the next
+/// epoch, the only one in which the tool then takes it.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn an_admission_request_outlasts_an_owner_key_update() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/life_cycle.rs::an_admission_request_outlasts_an_owner_key_update";
+    const PROPOSED_NAME: &[u8] = b"device before the update";
+    let mut world = World::new(SEED);
+    let group = hosted_group(&mut world, TEST, life_cycle_suite())?;
+    let device = new_device(&mut world, TEST, "new device", life_cycle_suite())?;
+    bootstrap_with_host_code(&mut world, TEST, &group, device, PROPOSED_NAME)?;
+    let before = state_of(&mut world, group.host.device)?.epoch;
+    let mark = world.mark();
+    update_owner_key(&mut world, TEST, &group)?;
+    let after = state_of(&mut world, group.host.device)?.epoch;
+    let call = world.request_admission_requests(group.tool)?;
+    step_ok(&world, TEST, "api.md 8, format 11.3", call)?;
+    settle_network(&mut world, TEST)?;
+    let given = admission_requests_given(&world, group.tool, mark);
+    let of_the_device = match given.as_slice() {
+        [only] => is_of_the_bootstrapping(&mut world, only, device, PROPOSED_NAME)?,
+        _ => false,
+    };
+    let claim = Claim {
+        test: TEST,
+        requirements: &[],
+        section: "format 8.5, 11.4; api.md A.4",
+        expected: "the host gives the tool the admission request of a device bootstrapped before the owner key \
+                   update: the tool reports CPB_TOOL_EVENT_ADMISSION_REQUEST once, with the key of the device, the \
+                   display name it proposed and the number of the code it used",
+        strength: Strength::Required,
+    };
+    let observed = format!("host moved from epoch {before} to {after}; admission requests given: {given:?}");
+    check(&world, claim, &observed, after > before && of_the_device)
 }
 
 /// The tool does not approve a group state in which two lines hold one device key: a draft that

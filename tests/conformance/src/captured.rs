@@ -425,6 +425,18 @@ impl Captured {
         )
     }
 
+    /// The owner key updates the captured host `host` keeps, in order of epoch (format 13.3).
+    ///
+    /// # Errors
+    ///
+    /// The device hosts no group state, or the process failed.
+    pub fn updates_kept_by(&self, world: &mut World, host: &CapturedDevice) -> Result<Vec<Vec<u8>>, Failure> {
+        let hosted = self.command(world, host, "hosted", [])?;
+        let updates = hosted.get("updates").and_then(Value::as_array).ok_or("the host named no updates it keeps")?;
+        let bytes = |update: &Value| crate::vectors::hex(update.as_text().ok_or("an update that is no text")?);
+        Ok(updates.iter().map(bytes).collect::<Result<_, String>>()?)
+    }
+
     /// The group copy with the full group state `full_group_state`, the owner key updates `updates` and the
     /// next owner key proof the key store `owner` signs (format 11.5).
     ///

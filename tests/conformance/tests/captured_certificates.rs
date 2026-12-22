@@ -380,11 +380,14 @@ fn taken_certificates_report_ready_once_and_what_they_change() -> Result<(), Fai
     for suite in supported_suites(TEST, &mut failed) {
         let mut world = World::new(SEED);
         let captured = Captured::attach(&mut world)?;
-        let first = world.mark();
         let (group, host) = captured_host_with_members(&mut world, TEST, &captured, suite, TWO_MEMBERS)?;
         let (Some(member), Some(other)) = (group.members.first().cloned(), group.members.get(1).cloned()) else {
             return Err(Failure::from("the group has fewer than two group members"));
         };
+        let first = world.mark();
+        let call = world.start_session(member.device)?;
+        step_ok(&world, TEST, "api.md 3.1", call)?;
+        settle_network(&mut world, TEST)?;
         let other_set = || json::object([("lines", Value::Array(vec![Value::Number(i128::from(other.line))]))]);
         let empty_set = || json::object([("lines", Value::Array(Vec::new()))]);
         let mut seen = vec![("first certificates of the session", certificate_events(&world, member.device, first))];

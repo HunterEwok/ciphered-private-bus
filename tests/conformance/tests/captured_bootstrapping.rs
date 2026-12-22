@@ -25,7 +25,9 @@ use cpb_conformance::group::{
 };
 use cpb_conformance::json::{self, Value};
 use cpb_conformance::observe::deliver_holding;
-use cpb_conformance::states::{discard_claim, discards, discards_naming, message_kind, seen_of_kind};
+use cpb_conformance::states::{
+    discard_claim, discards, discards_naming, discards_naming_one_of, message_kind, seen_of_kind,
+};
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
 use cpb_simulator::results::Outcome;
 use cpb_simulator::{Envelope, Participant, World};
@@ -91,25 +93,26 @@ fn new_device_bootstraps_only_with_the_host_the_code_names() -> Result<(), Failu
             (
                 "a bootstrap host announcement whose signature does not verify",
                 message_changes("BootstrapHostAnnouncement", "signed_changes", broken_signature()),
-                cpb_check::CPB_CHECK_SIGNATURE,
+                vec![cpb_check::CPB_CHECK_SIGNATURE],
             ),
             (
                 "a bootstrap host announcement of another Group than the code names, signed as it is",
                 message_changes("BootstrapHostAnnouncement", "changes", another_group),
-                cpb_check::CPB_CHECK_EPOCH,
+                // The Group is not that of the code (format 8.3), and it differs from it in the epoch.
+                vec![cpb_check::CPB_CHECK_EPOCH, cpb_check::CPB_CHECK_BOOTSTRAPPING_CODE],
             ),
         ];
-        for (index, (what, changes, check)) in cases.into_iter().enumerate() {
+        for (index, (what, changes, checks)) in cases.into_iter().enumerate() {
             captured.set(&mut world, &host, "message_changes", changes)?;
             let device = new_device(&mut world, TEST, &format!("new device {index}"), suite)?;
             start_with_captured_code(&mut world, &captured, &host, device)?;
             let answer = held_message(&mut world, cpb_message_kind::CPB_MESSAGE_BOOTSTRAP_HOST_ANNOUNCEMENT)?;
             let expected = format!(
-                "a new device discards {what}: CPB_STATUS_DISCARDED, the log names {check:?}, nothing sent, stored or \
-                 reported"
+                "a new device discards {what}: CPB_STATUS_DISCARDED, the log names one of {checks:?}, nothing sent, \
+                 stored or reported"
             );
             let claim = discard_claim(TEST, &[], "format 8.3, 8.4; api.md A.5", &expected);
-            if !discards_naming(&mut world, claim, device, &host.address, answer.bytes, check)? {
+            if !discards_naming_one_of(&mut world, claim, device, &host.address, answer.bytes, &checks)? {
                 failed.push(format!("{suite:?}: {what} was not discarded"));
             }
         }

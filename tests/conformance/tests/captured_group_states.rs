@@ -653,6 +653,8 @@ type DataPacket = (u32, bool, bool);
 fn a_transfer_has_no_data_packet_above_the_one_marked_last() -> Result<(), Failure> {
     const TEST: &str =
         "tests/conformance/tests/captured_group_states.rs::a_transfer_has_no_data_packet_above_the_one_marked_last";
+    /// Longer than every packet number below, so that the length of the transfer refuses none.
+    const TRANSFER_LENGTH: i128 = 8;
     const END_THEN_MORE: [DataPacket; 4] = [(2, true, true), (3, false, false), (3, true, false), (1, false, true)];
     const END_BELOW: [DataPacket; 4] = [(2, false, true), (1, true, false), (1, false, true), (3, true, true)];
     let mut failed = Vec::new();
@@ -662,7 +664,8 @@ fn a_transfer_has_no_data_packet_above_the_one_marked_last() -> Result<(), Failu
         let (sender, device, reference) = member_pair(&mut world, TEST, &captured, suite)?;
         for (transfer, packets) in [(1_u32, END_THEN_MORE), (2, END_BELOW)] {
             let number = ("transfer_number", Value::Number(i128::from(transfer)));
-            let content = Content::honest("SetupPacketContent", json::object([number.clone()]));
+            let length = ("max_transfer_length", Value::Number(TRANSFER_LENGTH));
+            let content = Content::honest("SetupPacketContent", json::object([number.clone(), length]));
             let setup = sealed(&mut world, &captured, &sender, &reference, content)?;
             let call = world.inject(Participant::Device(device), &sender.address, setup)?;
             step_ok(&world, TEST, "format 9.5", call)?;

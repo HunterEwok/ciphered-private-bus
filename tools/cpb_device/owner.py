@@ -33,6 +33,8 @@ FIRST_GROUP_STATE = 1
 NEXT_KEY = "next"
 CURRENT_KEY = "current"
 FRESH_KEY = "fresh"
+# The field of a group copy that holds the group state (Section 11.5).
+FULL_GROUP_STATE_FIELD = "full_group_state"
 
 
 @dataclass
@@ -372,12 +374,17 @@ class Owner:
         changes: dict[str, Any] | None = None,
     ) -> bytes:
         """The group copy of `full_group_state` with `updates` (Section 11.5) and `proof`, or the proof
-        of the Group it holds, with `changes` made to the whole, which has no signature of its own."""
+        of the Group it holds, with `changes` made to the whole, which has no signature of its own. A
+        full group state without changes goes in as it is, also one that breaks a rule."""
+        changes = changes or {}
+        kept_whole = FULL_GROUP_STATE_FIELD not in changes
         copied = {
             "header": {},
             "cipher_suite": self.wire.suite_number,
             "owner_key_updates": [self.wire.read("OwnerKeyUpdate", update) for update in updates],
-            "full_group_state": self.wire.read("FullGroupState", full_group_state),
+            FULL_GROUP_STATE_FIELD: full_group_state
+            if kept_whole
+            else self.wire.read("FullGroupState", full_group_state),
             "next_owner_key_proof": self.wire.read("NextOwnerKeyProof", proof or self.next_owner_key_proof()),
         }
-        return self.wire.write("GroupCopy", merge(copied, changes or {}))
+        return self.wire.write("GroupCopy", merge(copied, changes))

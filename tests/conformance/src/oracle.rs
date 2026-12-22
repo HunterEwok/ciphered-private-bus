@@ -793,7 +793,9 @@ fn snapshot(view: &View, device: usize, state: &cpb_core_state, broken: &mut Vec
             ),
         });
     }
-    let Some(before) = view.last.as_ref() else {
+    // A stopped device takes no further step and need keep only that it has stopped, so what it shows of
+    // the group state it held is not compared (api.md 3.3).
+    let Some(before) = view.last.as_ref().filter(|_| state.role != cpb_role::CPB_ROLE_STOPPED) else {
         return;
     };
     let same_state_epoch = view.snapshot_state_epoch == view.state_epoch;
@@ -1060,6 +1062,19 @@ mod tests {
         }
         view.state_epoch = 1;
         assert_eq!(former_host_of(view, &of(cpb_role::CPB_ROLE_MEMBER, 1, 0)), None);
+    }
+
+    #[test]
+    fn a_stopped_device_need_not_show_what_it_held() {
+        let held = cpb_core_state { group_state_number: GROUP_STATE, host_number: 1, ..Default::default() };
+        let mut oracle = oracle();
+        let view = oracle.view(DEVICE);
+        for (role, is_seen) in [(cpb_role::CPB_ROLE_NEW_DEVICE, true), (cpb_role::CPB_ROLE_STOPPED, false)] {
+            view.last = Some(cpb_core_state { role: cpb_role::CPB_ROLE_MEMBER, ..held });
+            let mut found = Vec::new();
+            snapshot(view, DEVICE, &cpb_core_state { role, ..Default::default() }, &mut found);
+            assert_eq!(!found.is_empty(), is_seen, "{role:?}");
+        }
     }
 
     #[test]

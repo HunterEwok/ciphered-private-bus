@@ -664,20 +664,22 @@ class Device:
             self.tell("content", device=pipe.peer.device, type=type_name, length=len(data))
 
     def may_send_line(self, pipe: Pipe) -> bool:
-        """Whether this group member sends its line packet over `pipe`: to a device other than the
-        host, once it holds the group state certificate of its group state taken in its session, only
+        """Whether this group member sends its line packet over `pipe`: to the host at once, to another
+        device once it holds the group state certificate of its group state taken in its session, only
         when it holds the line of that device in the same group state, so that a device the group
         state no longer names gets no name of it, and at most MOST_LINE_PACKETS times in one group
         state (Section 9.13). The captured host sends none: a test that needs its name sends one."""
+        holds_what_it_needs = self.is_held_host(pipe.peer.device) or (
+            self.certificate_in_session
+            and pipe.peer.line_of_state == self.state_order
+            and self.exchanges_with(pipe.peer, pipe.peer.line)
+        )
         return (
             pipe.ready
             and not self.is_host
             and self.own_line is not None
             and self.own_name is not None
-            and self.certificate_in_session
-            and not self.is_held_host(pipe.peer.device)
-            and pipe.peer.line_of_state == self.state_order
-            and self.exchanges_with(pipe.peer, pipe.peer.line)
+            and holds_what_it_needs
             and pipe.line_packets_sent[self.state_order] < MOST_LINE_PACKETS
         )
 
@@ -724,6 +726,8 @@ class Device:
         if value["group_state_number"] != self.group_state["group_state_number"]:
             self.tell("line_packet_of_another_state", device=pipe.peer.device)
             return
+        # A device that sends its line is a group member and no longer a new device (Section 9.9).
+        self.new_devices.pop(pipe.peer.device, None)
         pipe.peer.line, pipe.peer.line_of_state = value["named_line"]["line"], state
         pipe.line_packets_taken[state] += 1
         first_after_its_own = pipe.line_packets_taken[state] == 1 and pipe.line_packets_sent[state] == 1
@@ -1214,6 +1218,7 @@ class Device:
         own_index = next((index for index, line in enumerate(lines) if line["member_key"] == self.public_key), None)
         own_line = None if own_index is None else self.proven_among(lines, own_index)
         host_line = self.proven_among(lines, state["host"])
+        epoch_before = self.group_state["group"]["epoch"] if self.group_state else self.epoch
         self.hold_group_state([], self.require_group(), state, host_line, own_line)
         names = value["display_names"]
         self.group_name = names["group_name"]
@@ -1230,7 +1235,7 @@ class Device:
             for line in lines:
                 device = self.wire.key_reference(line["member_key"])
                 if device != self.reference and not self.keeps_from(device):
-                    self.send_host_line(device, b"", self.epoch)
+                    self.send_host_line(device, b"", epoch_before)
         self.send_to_pipes()
         return True
 
@@ -1286,7 +1291,8 @@ class Device:
         }
         value = merge(value, self.with_line_sets(changes))
         data = self.wire.signed("GroupStateCertificate", value, self.private_key, value["group"])
-        return self.wire.read("GroupStateCertificate", data)
+        # Not read back: a test may ask for a certificate that breaks a rule.
+        return value | {"host_signature": data[len(data) - self.wire.signature_length("GroupStateCertificate") :]}
 
     def with_line_sets(self, changes: dict[str, Any]) -> dict[str, Any]:
         """`changes` with each {"lines": [...]} written as the one encoding of that set of line

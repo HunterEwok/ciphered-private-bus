@@ -20,6 +20,8 @@ use crate::owner::{GroupOwner, GroupStateOrder, OwnerAnswer, OwnerKeyPair};
 use crate::random::Random;
 use crate::storage::{AfterPowerLoss, Pending, RecordName};
 
+/// Where the kind of a message stands in its bytes (format 3.1).
+const KIND_OFFSET: usize = 2;
 /// The part size of messages and records the simulator gives whole.
 pub const WHOLE: usize = usize::MAX;
 /// The position of the most recent address of a device in `cpb_core_get_peer_address`.
@@ -601,7 +603,7 @@ impl World {
                 self.given_to_application.push((position, transmit.bytes));
                 continue;
             }
-            self.check_device_address(position, &transmit.destination)?;
+            self.check_device_address(position, &transmit.destination, &transmit.bytes)?;
             self.put_in_flight(participant, &address, transmit.destination, transmit.bytes);
         }
         for event in outputs.events {
@@ -620,8 +622,14 @@ impl World {
     /// none (api.md 5.1): an address the sender was never given a message from, or one only other
     /// participants sent from, breaks the rule. A device whose session the sender holds sent it a
     /// message, so there the address is the one `cpb_core_get_peer_address` gives first. A group
-    /// member sends nothing at all to a device whose key it keeps as copied (format 7.3).
-    fn check_device_address(&mut self, position: usize, destination: &Destination) -> Result<(), String> {
+    /// member sends a device whose key it keeps as copied nothing but the evidence, to the host (format
+    /// 7.3, C.3).
+    fn check_device_address(
+        &mut self,
+        position: usize,
+        destination: &Destination,
+        message: &[u8],
+    ) -> Result<(), String> {
         let Destination::Device { key_reference, address } = destination else {
             return Ok(());
         };
@@ -637,7 +645,9 @@ impl World {
             is_listed: peer.is_some(),
             latest: (latest_call.status, latest),
         };
-        if let Some(violation) = shown.sent_to_a_copied_key(key_reference) {
+        let to_the_host = peer.is_some_and(|peer| peer.is_host);
+        let copied = shown.sent_to_a_copied_key(key_reference).filter(|_| !(to_the_host && is_evidence(message)));
+        if let Some(violation) = copied {
             return Err(self.broken(sender, violation));
         }
         self.check_origin(sender, "cpb_core_poll_transmit", key_reference, address, never_given)?;
@@ -1398,6 +1408,13 @@ impl World {
     }
 }
 
+/// Whether `message` is copied key evidence, which a group member sends to the host also when it is about
+/// the key of the host (format C.3).
+fn is_evidence(message: &[u8]) -> bool {
+    let kind = cpb_message_kind::CPB_MESSAGE_COPIED_KEY_EVIDENCE.0.to_le_bytes();
+    message.get(KIND_OFFSET) == kind.first()
+}
+
 /// What a device shows of another when it sends it a message.
 struct ShownPeer {
     /// Whether the device that sends is a group member and not the host.
@@ -1449,7 +1466,7 @@ impl ShownPeer {
 mod tests {
     use cpb_sys::{cpb_cipher_suite, cpb_status};
 
-    use super::{DEFAULT_STORAGE_FAILURE_CODE, ShownPeer, World};
+    use super::{DEFAULT_STORAGE_FAILURE_CODE, ShownPeer, World, is_evidence};
     use crate::device::{DeviceConfig, StoreRequest};
     use crate::interface::Destination;
     use crate::network::{Envelope, Participant};
@@ -1484,6 +1501,9 @@ mod tests {
     /// The key reference and the address of the other device in the tests of `ShownPeer`.
     const OTHER: &[u8] = b"other";
     const OTHER_ADDRESS: &[u8] = b"address";
+    /// The version and the kind at the start of two messages.
+    const EVIDENCE: [u8; 3] = [1, 0, 0x0A];
+    const ANNOUNCEMENT: [u8; 3] = [1, 0, 0x08];
 
     fn without_an_address(is_member: bool, keeps_key_as_copied: bool) -> ShownPeer {
         let latest = (cpb_status::CPB_STATUS_EMPTY, Vec::new());
@@ -1497,6 +1517,7 @@ mod tests {
         assert!(without_an_address(true, false).sent_to_a_copied_key(OTHER).is_none());
         // The text does not say that the host sends such a device nothing.
         assert!(without_an_address(false, true).sent_to_a_copied_key(OTHER).is_none());
+        assert!(is_evidence(&EVIDENCE) && !is_evidence(&ANNOUNCEMENT));
     }
 
     #[test]

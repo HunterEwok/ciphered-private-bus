@@ -26,16 +26,11 @@ use cpb_conformance::group::{
 use cpb_conformance::json::{self, Value};
 use cpb_conformance::manage::{FormerHost, group_closure, move_host_to_captured};
 use cpb_conformance::observe::required;
-use cpb_conformance::states::{
-    discard_claim, discards, discards_naming, message_kind, only_waits_for_owner_key_updates, snapshot,
-};
+use cpb_conformance::states::{discard_claim, discards, discards_naming, only_waits_for_owner_key_updates, snapshot};
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, life_cycle_suite, record};
 use cpb_simulator::results::Outcome;
 use cpb_simulator::{Participant, World};
-use cpb_sys::{
-    cpb_check, cpb_cipher_suite, cpb_core_state, cpb_event_kind, cpb_message_kind, cpb_role, cpb_status,
-    cpb_stop_reason,
-};
+use cpb_sys::{cpb_check, cpb_cipher_suite, cpb_core_state, cpb_event_kind, cpb_role, cpb_status, cpb_stop_reason};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x0048_4f53_544c_494e;
@@ -144,17 +139,10 @@ fn member_two_epochs_behind(test: &str, suite: cpb_cipher_suite) -> Result<Behin
     let held = state_of(&mut world, member.device)?;
     let participant = Participant::Device(member.device);
     world.isolated.push(participant);
-    let mark = world.mark();
     for _ in 0..MISSED_UPDATES {
         update_owner_key(&mut world, test, &group)?;
     }
-    let mut updates: Vec<Vec<u8>> = world
-        .sent_since(Participant::Device(host.position), mark)
-        .into_iter()
-        .filter(|envelope| message_kind(&envelope.bytes) == Some(cpb_message_kind::CPB_MESSAGE_OWNER_KEY_UPDATE))
-        .map(|envelope| envelope.bytes.clone())
-        .collect();
-    updates.dedup();
+    let updates = captured.updates_kept_by(&mut world, &host)?;
     next_group_state(&mut world, test, &group)?;
     world.isolated.retain(|isolated| *isolated != participant);
     let state = captured.command(&mut world, &host, "state", [])?;

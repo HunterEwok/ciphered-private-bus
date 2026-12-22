@@ -377,6 +377,8 @@ class Writer:
         if kind in writers:
             return writers[kind]()
         if is_message(self.schema, field["type"]):
+            if isinstance(value, bytes):  # a message written before, kept as it is
+                return value
             return write(field["type"], value, Context(suite_box[0], self.context.minor_version), self.schema)
         return self.write_struct(field["type"], value, [suite_box[0]])
 

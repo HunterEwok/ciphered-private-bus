@@ -176,6 +176,8 @@ class GroupLifeTest(unittest.TestCase):
         network.run()
         self.assertIsNotNone(member.own_line)
         self.assertTrue(member.certificate_in_session)
+        self.assertEqual(member.pipes[(host.reference, "pair")].line_packets_sent[member.state_order], 1)
+        self.assertEqual(host.new_devices, {})
 
         return owner, host, member, network
 
@@ -295,6 +297,8 @@ class GroupLifeTest(unittest.TestCase):
             changed = host.update_to(member.reference, changes, certificate_changes, held)
             self.assertNotEqual(changed, honest_update)
         self.assertTrue(host.certificate_to(member.reference, {"host_number": FIRST_STATE}, {"host_signature": FLIP}))
+        host_line = host.index_of(host.reference)
+        self.assertTrue(host.certificate_to(member.reference, {"revoked": {"lines": [host_line]}}))
         self.assertTrue(member.send_content(host.reference, "SetupPacketContent", {}, ENDED))
         for variant in (CLEAR, TAG_CHANGED, SENDER_ONLY, OTHER_GROUP, HEADER_OPEN):
             with self.subTest(variant=variant):
@@ -528,6 +532,9 @@ class OwnerKeyMessagesTest(unittest.TestCase):
             changed = owner.wire.read("GroupCopy", owner.group_copy(full, [update], **arguments))
             differing = [name for name in value if value[name] != changed[name]]
             self.assertEqual(differing, ["next_owner_key_proof"], arguments)
+        host = (Device(1, b"host", b"host").public_key, b"host")
+        two_lines_of_one_key = owner.full_group_state(FIRST_STATE, [host, host])
+        self.assertIn(two_lines_of_one_key, owner.group_copy(two_lines_of_one_key, []))
 
 
 class GroupCopyTest(unittest.TestCase):
@@ -867,10 +874,12 @@ class NewGroupStateTest(unittest.TestCase):
                 )
                 after, group.owner.group = group.owner.group, before
                 sessions = host.boot_count
+                mark = group.marked()
                 group.give_state(host, update, state)
                 group.owner.group = after
                 self.assertEqual((host.epoch, host.boot_count), (1, sessions + 1))
-                mark = group.marked()
+                # A new host brings the members at once, the same host with their next announcement.
+                self.assertEqual(member.epoch, 1 if change_host else 0)
                 member.start_session()
                 group.network.run()
                 brought = group.messages(mark, host, member, "HostLine")

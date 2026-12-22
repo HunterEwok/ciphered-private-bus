@@ -428,7 +428,11 @@ fn host_answers_strangers_once_and_old_addresses_not_at_all() -> Result<(), Fail
         begin_member_sessions(&mut world, TEST, &other)?;
         let stranger = other.members.first().cloned().ok_or("the other group has no member")?;
         let line_announcement =
-            sent_by_device(&world, stranger.device, ANNOUNCEMENT_WITH_LINE).pop().ok_or("no announcement")?;
+            // With its line the member sends addressed announcements too, which name another device.
+            sent_by_device(&world, stranger.device, ANNOUNCEMENT_WITH_LINE)
+                .into_iter()
+                .rfind(|envelope| session_announcement(&envelope.bytes).is_some())
+                .ok_or("the stranger announced no session")?;
         let group = group_with_members(&mut world, TEST, suite, 1)?;
         let host = group.host.device;
         let mut answers = Vec::new();

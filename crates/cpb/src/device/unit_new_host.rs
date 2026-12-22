@@ -23,7 +23,7 @@ use super::events::EVENT_KIND_TRANSFER_OPENED;
 use super::host::FIRST_HOST_NUMBER;
 use super::log::KeyReference;
 use super::names::{KeyLocation, RecordKind, Rule};
-use super::peers::kept_signature;
+use super::peers::{GroupStateShown, kept_signature};
 use super::transmit::Destination;
 use super::unit_copied::{copied_host_config, reference_record, second_session};
 use super::unit_group_support::{Bytes, TestGroup, key_pair_from};
@@ -595,14 +595,18 @@ fn a_host_that_stays_the_host_tells_a_member_behind_of_itself_once_its_certifica
 
 #[test]
 fn a_member_that_shows_its_line_in_the_group_state_of_the_host_is_owed_no_host_line_any_more() {
-    // Whether the member announces itself beside its earlier line once more after that.
-    for behind_again in [false, true] {
+    // Whether the member announces itself beside a line of another group state once more after that:
+    // the one before, and one of the same number.
+    for (behind_again, same_number) in [(false, false), (true, false), (true, true)] {
         let mut memories = memories(&keeping_one(&state_config()), DEVICES);
         let mut nodes = nodes_in(&mut memories, keeping_one(&state_config()));
         let (certificate, last) = stays_host(&mut nodes, false);
         let first = nodes[FIRST].device();
         let behind = poll_message(&mut nodes[FIRST].core).unwrap().bytes;
         let current = beside_line_in(&last, &behind);
+        let mut other = last.clone();
+        other.lines[usize::from(NEW_HOST_LINE)].name.clear();
+        let behind = if same_number { beside_line_in(&other, &behind) } else { behind };
         give_to(&mut nodes, NEW_HOST, FIRST, &behind).unwrap();
         give_to(&mut nodes, NEW_HOST, FIRST, &current).unwrap();
         if behind_again {
@@ -615,6 +619,10 @@ fn a_member_that_shows_its_line_in_the_group_state_of_the_host_is_owed_no_host_l
         give_to(&mut nodes, NEW_HOST, FIRST, &current).unwrap();
         give_to(&mut nodes, NEW_HOST, FIRST, &behind).unwrap();
         assert_eq!(told_first(&mut nodes), usize::from(!behind_again));
+        // The host remembers that the member showed its line once.
+        let core = &nodes[NEW_HOST].core;
+        let peer = core.peer_table[slot_of(core, &first)].peer.as_ref().unwrap();
+        assert_eq!(peer.shown, GroupStateShown::Hosted);
     }
 }
 

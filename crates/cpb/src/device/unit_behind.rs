@@ -21,7 +21,7 @@ use super::group::decode_own_line;
 use super::kept::{longest_kept_update, message_part_length};
 use super::log::KeyReference;
 use super::names::{KeyLocation, RecordKind, Role, Rule};
-use super::peers::Peer;
+use super::peers::{GroupStateShown, HostLineAnswer, Peer};
 use super::transmit::Destination;
 use super::unit_chain::{epochs, links_of, write_records};
 use super::unit_copied::{TEST_COPIED_KEYS, evidence_between, second_session, with_line_of};
@@ -392,6 +392,8 @@ fn a_host_between_epochs_serves_the_members_of_both_epochs() {
         let peer = peer_of(&nodes, HOST, member);
         assert!(peer.pipe.keys.is_some());
         assert_eq!(peer.epoch, group.epoch);
+        // Neither lacks a group state the host could tell it of.
+        assert_eq!((peer.shown, peer.host_line), (GroupStateShown::Hosted, HostLineAnswer::NotOwed));
     }
     // The packets that name a group state are of the one of their number in the epoch of their key: the
     // host has that of the second member's pipe alone (format 9.5, 9.11, 9.13).

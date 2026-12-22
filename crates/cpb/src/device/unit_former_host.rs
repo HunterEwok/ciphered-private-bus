@@ -18,9 +18,10 @@
 use super::Core;
 use super::config::{Config, Limits};
 use super::events::{EVENT_KIND_COPIED_KEY_EVIDENCE, EVENT_KIND_HOST_LOST, EVENT_KIND_STOPPED, Event};
-use super::group::NEXT_INDEX;
+use super::group::{NEXT_INDEX, decode_own_line};
 use super::names::{KeyLocation, RecordKind, Role, Rule, StopReason, StoreOperation};
 use super::records::ONLY_INDEX;
+use super::store::StoreContent;
 use super::transmit::{Destination, TransportAddress};
 use super::unit_behind::{KEPT, load_kept, sent_by};
 use super::unit_chain::{epochs, host_line_with, links_of, write_records};
@@ -262,6 +263,23 @@ fn a_host_that_cannot_write_what_it_goes_on_from_stays_the_host_and_takes_the_up
     give(&mut host.core, &anyone(), &update).unwrap();
     confirm_all(&mut host.core);
     assert_eq!(host.core.state().role, Role::Member);
+}
+
+#[test]
+fn a_host_takes_no_update_that_ends_its_part_without_room_for_every_record_before_it() {
+    let mut memories = memories(&former_config(), DEVICES);
+    let (mut nodes, group, _) = settled(&mut memories, former_config());
+    let update = group.owner_key_update(&later_group(&nodes));
+    let host = &mut nodes[HOST];
+    let state = host.core.state();
+    while host.core.store.has_room(host.core.store_table, GENERATION.len()) {
+        host.core.store.queue(host.core.store_table, StoreContent::CertificateNumber).unwrap();
+    }
+    assert!(host.core.store.has_room(host.core.store_table, 1), "room for one of them");
+    assert_eq!(give(&mut host.core, &anyone(), &update), Err(Status::Discarded));
+    assert_eq!(discarded_by(&host.core), Rule::Capacity);
+    assert_eq!(host.core.state(), state);
+    assert!(host.core.pending_epoch.is_none() && host.core.group_records.next_group_state.is_none());
 }
 
 /// The records in the storage of a device, by kind and index.
@@ -845,6 +863,8 @@ fn a_former_host_that_took_the_update_alone_writes_each_generation_beside_the_on
         generation_written(&mut node.core, index);
         generation += 1;
         assert_eq!(node.core.group.unwrap().generation, generation);
+        let own_line = node.core.areas.own_line.get(..node.core.group_records.own_line.unwrap()).unwrap();
+        assert_eq!(decode_own_line(own_line, &former_config()).unwrap().generation, generation);
         assert_eq!(node.core.group_records.next_group_state, None);
         assert!(node.core.areas.next_group_state.iter().all(|byte| *byte == 0));
         let next_group = poll_record(&mut node.core).unwrap();

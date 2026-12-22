@@ -958,7 +958,7 @@ fn host_certifies_and_spares_itself(world: &mut World, test: &str, group: &Group
              issues no certificate",
         ),
         &format!("{status:?}; host number {after} then {after_self}; sent {:?}", sent_kinds(world, host, mark)),
-        status != cpb_status::CPB_STATUS_OK && after_self == after && sent_kinds(world, host, mark).is_empty(),
+        Refusal::AnyRefusal.admits(status) && after_self == after && sent_kinds(world, host, mark).is_empty(),
     )?;
     Ok(())
 }

@@ -6,6 +6,7 @@
 //! and changed nothing (format C.3, "refuses it"; api.md 4).
 
 use cpb_simulator::device::Call;
+use cpb_simulator::interface::LogRecord;
 use cpb_simulator::{GroupBinding, Participant, World};
 use cpb_sys::{CPB_MIN_PBKDF_ITERATIONS, cpb_status};
 
@@ -256,14 +257,25 @@ pub fn invoke(world: &mut World, device: usize, command: Command, arguments: &Ar
     Ok(call)
 }
 
+/// The statuses that are no answer to a command (api.md 2.7, A.5): two speak of a poll function and
+/// of a message, one of a defect of the library, and one of a build without the function, which the
+/// builds these tests run on have.
+const NO_ANSWER_TO_A_COMMAND: [cpb_status; 4] = [
+    cpb_status::CPB_STATUS_EMPTY,
+    cpb_status::CPB_STATUS_DISCARDED,
+    cpb_status::CPB_STATUS_INTERNAL,
+    cpb_status::CPB_STATUS_NOT_BUILT,
+];
+
 /// The status a refusal must give.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
     /// The text names this status.
     Status(cpb_status),
-    /// The text says the device refuses and names no status: any but `CPB_STATUS_OK`.
+    /// The text says the device refuses and names no status: any that refuses a command.
     AnyRefusal,
-    /// The text says the command changes nothing and names no status: any status.
+    /// The text says the command changes nothing and names no status: `CPB_STATUS_OK` or any that
+    /// refuses a command.
     AnyStatus,
 }
 
@@ -273,8 +285,8 @@ impl Refusal {
     pub fn admits(self, status: cpb_status) -> bool {
         match self {
             Self::Status(named) => status == named,
-            Self::AnyRefusal => status != cpb_status::CPB_STATUS_OK,
-            Self::AnyStatus => true,
+            Self::AnyRefusal => status != cpb_status::CPB_STATUS_OK && Self::AnyStatus.admits(status),
+            Self::AnyStatus => !NO_ANSWER_TO_A_COMMAND.contains(&status),
         }
     }
 
@@ -283,15 +295,34 @@ impl Refusal {
     pub fn describe(self) -> String {
         match self {
             Self::Status(named) => format!("{named:?}"),
-            Self::AnyRefusal => "a status other than CPB_STATUS_OK".to_owned(),
-            Self::AnyStatus => "any status".to_owned(),
+            Self::AnyRefusal => {
+                format!("a status that refuses a command: not CPB_STATUS_OK and none of {NO_ANSWER_TO_A_COMMAND:?}")
+            }
+            Self::AnyStatus => format!("a status of a command: none of {NO_ANSWER_TO_A_COMMAND:?}"),
         }
     }
 }
 
+/// Whether a call that returned `status` left the trace of a failed call: a log record of that
+/// status among `logged`, which `cpb_core_last_error` gives too; and a call that did not fail none,
+/// with the last error as it was `before` (api.md 9.2).
+#[must_use]
+pub fn is_traced(
+    status: cpb_status,
+    logged: &[cpb_status],
+    before: Option<&LogRecord>,
+    after: Option<&LogRecord>,
+) -> bool {
+    if status == cpb_status::CPB_STATUS_OK {
+        return before == after;
+    }
+    logged.contains(&status) && after.is_some_and(|record| record.status == status)
+}
+
 /// Calls `command` on `device` and records whether it was refused as `refusal` says and changed
-/// nothing: the device sends nothing, reports no event, asks to write nothing, and its snapshot and
-/// records stay as they were. Gives whether that held.
+/// nothing: the device sends nothing, reports no event, asks for no signature and to write nothing,
+/// and its snapshot, the devices whose sessions it holds, its records and its deadline stay as they
+/// were; and whether the refusal is in its log and is its last error. Gives whether that held.
 ///
 /// # Errors
 ///
@@ -305,20 +336,67 @@ pub fn refuses(
     refusal: Refusal,
 ) -> Result<bool, Failure> {
     let before = snapshot(world, device)?;
+    let error_before = last_error(world, device)?;
+    let deadline_before = world.deadlines.get(device).copied().flatten();
     let mark = world.mark();
     let participant = Participant::Device(device);
     let call = invoke(world, device, command, arguments)?;
     let after = snapshot(world, device)?;
+    let error_after = last_error(world, device)?;
+    let deadline = world.deadlines.get(device).copied().flatten();
+    let logged: Vec<cpb_status> = world.logs_since(participant, mark).iter().map(|log| log.status).collect();
+    let traced = is_traced(call.status, &logged, error_before.as_ref(), error_after.as_ref());
+    let signatures = world.signature_requests_since(participant, mark).len();
     let sent = world.sent_since(participant, mark).len();
     let events = event_kinds(world, participant, mark);
-    let quiet = sent == 0 && world.events_since(participant, mark).is_empty();
-    let held = refusal.admits(call.status) && quiet && before == after;
+    let quiet =
+        sent == 0 && signatures == 0 && deadline == deadline_before && world.events_since(participant, mark).is_empty();
+    let held = refusal.admits(call.status) && quiet && traced && before == after;
     let observed = format!(
-        "{} returned {:?}; sent {sent}; events: {events}; snapshot and records unchanged: {}",
+        "{} returned {:?}; logged {logged:?}, last error {:?}; sent {sent}; signature requests {signatures}; \
+         events: {events}; deadline {deadline_before:?} then {deadline:?}; snapshot, sessions held and records \
+         unchanged: {}",
         call.function,
         call.status,
+        error_after.map(|record| record.status),
         before == after
     );
     record(world, claim, &observed, held)?;
     Ok(held)
+}
+
+/// The record of the last call that failed on a device (`cpb_core_last_error`).
+fn last_error(world: &mut World, device: usize) -> Result<Option<LogRecord>, Failure> {
+    let holder = world.devices.get_mut(device).ok_or("no such device")?;
+    Ok(holder.last_error()?.1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Refusal, is_traced};
+    use cpb_sys::cpb_status;
+
+    #[test]
+    fn a_defect_and_the_answers_of_other_functions_refuse_no_command() {
+        for status in [
+            cpb_status::CPB_STATUS_EMPTY,
+            cpb_status::CPB_STATUS_DISCARDED,
+            cpb_status::CPB_STATUS_INTERNAL,
+            cpb_status::CPB_STATUS_NOT_BUILT,
+        ] {
+            assert!(!Refusal::AnyRefusal.admits(status), "{status:?}");
+            assert!(!Refusal::AnyStatus.admits(status), "{status:?}");
+        }
+        assert!(Refusal::AnyRefusal.admits(cpb_status::CPB_STATUS_WRONG_STATE));
+        assert!(!Refusal::AnyRefusal.admits(cpb_status::CPB_STATUS_OK));
+        assert!(Refusal::AnyStatus.admits(cpb_status::CPB_STATUS_OK));
+    }
+
+    #[test]
+    fn a_refusal_without_its_log_record_or_last_error_is_seen() {
+        let refused = cpb_status::CPB_STATUS_WRONG_STATE;
+        assert!(!is_traced(refused, &[], None, None));
+        assert!(!is_traced(refused, &[refused], None, None));
+        assert!(is_traced(cpb_status::CPB_STATUS_OK, &[], None, None));
+    }
 }

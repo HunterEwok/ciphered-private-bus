@@ -162,7 +162,7 @@ pub fn reach(world: &mut World, test: &str, state: DeviceState, suite: cpb_ciphe
             Subject { group, device: member.device, state, held: Vec::new() }
         }
     };
-    expect_role(world, test, &subject)?;
+    expect_state(world, test, subject.device, subject.state)?;
     Ok(subject)
 }
 
@@ -210,23 +210,69 @@ fn expected_role(state: DeviceState) -> (cpb_sys::cpb_role, Option<bool>) {
     }
 }
 
-fn expect_role(world: &mut World, test: &str, subject: &Subject) -> Result<(), Failure> {
-    let state = state_of(world, subject.device)?;
-    let (role, ready) = expected_role(subject.state);
+/// Checks that `device` shows itself in `expected_state`: its role and whether it is ready.
+///
+/// # Errors
+///
+/// It shows another state, or has no power.
+pub fn expect_state(world: &mut World, test: &str, device: usize, expected_state: DeviceState) -> Result<(), Failure> {
+    let state = state_of(world, device)?;
+    let (role, ready) = expected_role(expected_state);
     let expected = match ready {
-        Some(ready) => format!("a device in the state {} shows {role:?} and ready {ready}", subject.state.name()),
-        None => format!("a device in the state {} shows {role:?}", subject.state.name()),
+        Some(ready) => format!("a device in the state {} shows {role:?} and ready {ready}", expected_state.name()),
+        None => format!("a device in the state {} shows {role:?}", expected_state.name()),
     };
     let held = state.role == role && ready.is_none_or(|ready| state.ready == ready);
     let observed = format!("role {:?}, ready {}", state.role, state.ready);
     step(world, test, "api.md 5.3, format C.1", &expected, &observed, held)
 }
 
-/// What a device shows of itself: its snapshot and its records.
+/// What a device shows of another whose session it holds (api.md 5.3, `cpb_peer_state`), without the
+/// time of its last message, its addresses and its display name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PeerView {
+    /// The status of `cpb_core_get_peer`.
+    pub status: cpb_status,
+    /// Its key reference.
+    pub device: Vec<u8>,
+    /// Whether it is the host, whether the device may send to it and receive from it, and whether it
+    /// is suspended, its key revoked and its key kept as copied.
+    pub marks: [bool; 6],
+    /// The boot count of its session.
+    pub boot_count: u32,
+}
+
+/// The devices whose sessions a device holds, in the order it gives them.
+fn peers_of(world: &mut World, device: usize, count: u32) -> Result<Vec<PeerView>, Failure> {
+    let holder = world.devices.get_mut(device).ok_or("no such device")?;
+    let mut peers = Vec::new();
+    for position in 0..count {
+        let (call, peer) = holder.peer(position)?;
+        peers.push(PeerView {
+            status: call.status,
+            device: peer.device.bytes.iter().copied().take(usize::from(peer.device.length)).collect(),
+            marks: [
+                peer.is_host,
+                peer.may_send_to,
+                peer.may_receive_from,
+                peer.suspended,
+                peer.key_revoked,
+                peer.key_copied,
+            ],
+            boot_count: peer.boot_count,
+        });
+    }
+    Ok(peers)
+}
+
+/// What a device shows of itself: its snapshot, the devices whose sessions it holds, and its
+/// records.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Snapshot {
     /// The state snapshot, without the time of the last message from each device.
     pub state: (cpb_sys::cpb_role, cpb_sys::cpb_stop_reason, u16, u32, u32, u32, bool, bool, u64, u32),
+    /// The devices whose sessions it holds.
+    pub peers: Vec<PeerView>,
     /// The records the device holds.
     pub records: BTreeMap<RecordName, Record>,
     /// The writes it asked for so far.
@@ -240,6 +286,7 @@ pub struct Snapshot {
 /// The device has no power or `cpb_core_get_state` failed.
 pub fn snapshot(world: &mut World, device: usize) -> Result<Snapshot, Failure> {
     let state: cpb_core_state = state_of(world, device)?;
+    let peers = peers_of(world, device, state.peer_count)?;
     let holder = world.devices.get(device).ok_or("no such device")?;
     Ok(Snapshot {
         state: (
@@ -254,6 +301,7 @@ pub fn snapshot(world: &mut World, device: usize) -> Result<Snapshot, Failure> {
             state.state_version,
             state.peer_count,
         ),
+        peers,
         records: holder.store.records().map(|(name, record)| (*name, record.clone())).collect(),
         writes: holder.store.writes(),
     })

@@ -15,6 +15,7 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
+use cpb_conformance::core_commands::Refusal;
 use cpb_conformance::group::{
     Member, begin_member_sessions, event_kinds, group_with_members, settle_network, state_of, step, step_ok,
 };
@@ -286,7 +287,7 @@ fn a_sender_sends_only_to_the_newest_session_of_its_receiver() -> Result<(), Fai
              older one: cpb_core_send_data does not return CPB_STATUS_OK, and the receiver accepts nothing",
         ),
         &format!("open {opened:?}; send_data in the old transfer {old:?}; the receiver accepted {packets:?}"),
-        opened == cpb_status::CPB_STATUS_OK && old != cpb_status::CPB_STATUS_OK && packets.is_empty(),
+        opened == cpb_status::CPB_STATUS_OK && Refusal::AnyRefusal.admits(old) && packets.is_empty(),
     )?;
     transfer_goes_through(
         &mut world,

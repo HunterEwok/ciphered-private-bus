@@ -177,9 +177,9 @@ pub fn suite_lengths(suite: cpb_cipher_suite) -> Option<cpb_sys::cpb_suite_lengt
 }
 
 /// The bytes of a message header (format 3.1).
-const MESSAGE_HEADER_LENGTH: usize = 7;
+pub(crate) const MESSAGE_HEADER_LENGTH: usize = 7;
 /// Where `length` is in a message header.
-const LENGTH_OFFSET: usize = 3;
+pub(crate) const LENGTH_OFFSET: usize = 3;
 /// The bytes of `epoch` in a session announcement (format 7.1).
 const EPOCH_LENGTH: usize = 2;
 /// The bytes of `boot_count` in a session announcement.
@@ -200,14 +200,24 @@ pub struct AnnouncedSession {
 const ANNOUNCEMENT_KINDS: [cpb_message_kind; 2] =
     [cpb_message_kind::CPB_MESSAGE_SESSION_ANNOUNCEMENT, cpb_message_kind::CPB_MESSAGE_ADDRESSED_SESSION_ANNOUNCEMENT];
 
-/// The announcement of one of `kinds` inside `bytes`: the message itself, or the one an announcement
-/// with line ends with (format 7.5); none for other messages.
-fn announcement_of<'a>(bytes: &'a [u8], kinds: &[cpb_message_kind]) -> Option<&'a [u8]> {
+/// The kinds of the messages that end with an announcement (format 7.5, 7.6).
+const ANNOUNCEMENT_CARRIERS: [cpb_message_kind; 2] =
+    [cpb_message_kind::CPB_MESSAGE_ANNOUNCEMENT_WITH_LINE, cpb_message_kind::CPB_MESSAGE_ANNOUNCEMENT_WITH_STATE];
+
+/// The announcement inside `bytes`, addressed or not: the message itself, or the one an announcement
+/// with line or with state ends with (format 7.5, 7.6); none for other messages.
+#[must_use]
+pub fn announcement_of(bytes: &[u8]) -> Option<&[u8]> {
+    announcement_of_kinds(bytes, &ANNOUNCEMENT_KINDS)
+}
+
+/// As `announcement_of`, for an announcement of one of `kinds`.
+fn announcement_of_kinds<'a>(bytes: &'a [u8], kinds: &[cpb_message_kind]) -> Option<&'a [u8]> {
     let is_wanted = |message: &[u8]| message_kind(message).is_some_and(|kind| kinds.contains(&kind));
     if is_wanted(bytes) {
         return Some(bytes);
     }
-    if message_kind(bytes) != Some(cpb_message_kind::CPB_MESSAGE_ANNOUNCEMENT_WITH_LINE) {
+    if !message_kind(bytes).is_some_and(|kind| ANNOUNCEMENT_CARRIERS.contains(&kind)) {
         return None;
     }
     (MESSAGE_HEADER_LENGTH..bytes.len()).find_map(|start| {
@@ -222,7 +232,7 @@ fn announcement_of<'a>(bytes: &'a [u8], kinds: &[cpb_message_kind]) -> Option<&'
 /// line ends with (format 7.5); none for other messages.
 #[must_use]
 pub fn session_announcement(bytes: &[u8]) -> Option<&[u8]> {
-    announcement_of(bytes, &[cpb_message_kind::CPB_MESSAGE_SESSION_ANNOUNCEMENT])
+    announcement_of_kinds(bytes, &[cpb_message_kind::CPB_MESSAGE_SESSION_ANNOUNCEMENT])
 }
 
 /// Every announcement of its latest session that device `holder` may hold of device `sender`: its
@@ -247,7 +257,7 @@ pub fn held_announcements(
     };
     let mut held = Vec::new();
     for envelope in sent {
-        let Some(announcement) = announcement_of(&envelope.bytes, &ANNOUNCEMENT_KINDS) else { continue };
+        let Some(announcement) = announcement_of(&envelope.bytes) else { continue };
         let of_session = announcement.get(MESSAGE_HEADER_LENGTH..).is_some_and(|body| body.starts_with(&session));
         if of_session && world.recipients(&envelope).contains(&Participant::Device(holder)) {
             held.push(announcement.to_vec());

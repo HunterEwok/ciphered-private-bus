@@ -20,6 +20,7 @@ use cpb_conformance::captured::{
     sealed, steps_since, supported_suites, took_step,
 };
 use cpb_conformance::catalog::{remove_member, rename_group};
+use cpb_conformance::core_commands::Refusal;
 use cpb_conformance::group::{
     Group, Member, admit_held_devices, approve_held_devices, bootstrap_with_host_code, event_kinds, group_with_members,
     hosted_group, new_device, reported, settle_network, state_of, step, step_ok,
@@ -107,7 +108,7 @@ fn a_host_that_holds_evidence_sends_nothing_to_the_copied_member() -> Result<(),
              return CPB_STATUS_OK",
         );
         let observed = format!("suspend_member {:?}", call.status);
-        if record(&world, claim, &observed, call.status != cpb_status::CPB_STATUS_OK)? == Outcome::Failed {
+        if record(&world, claim, &observed, Refusal::AnyRefusal.admits(call.status))? == Outcome::Failed {
             failed.push(format!("{suite:?}: {observed}"));
         }
         first_state_and_the_copied_member(&mut world, TEST, &captured, &mut group, device, &copied)?;
@@ -245,7 +246,7 @@ fn nothing_to_the_copied_member(
              cpb_core_open_transfer does not return CPB_STATUS_OK and no packet is sent",
         );
         let observed = format!("open_transfer {status:?}; packets sent {sent}");
-        if record(world, claim, &observed, status != cpb_status::CPB_STATUS_OK && sent == 0)? == Outcome::Failed {
+        if record(world, claim, &observed, Refusal::AnyRefusal.admits(status) && sent == 0)? == Outcome::Failed {
             failed.push(observed);
         }
     }
@@ -415,7 +416,7 @@ fn the_former_host_left_out_of_the_new_group_state_stops_as_removed() -> Result<
         "start {:?}; certify {:?}; role {:?}, stop reason {:?}",
         start.status, certify.status, restarted.role, restarted.stop_reason
     );
-    let held = certify.status != cpb_status::CPB_STATUS_OK
+    let held = Refusal::AnyRefusal.admits(certify.status)
         && restarted.role == cpb_role::CPB_ROLE_STOPPED
         && restarted.stop_reason == cpb_stop_reason::CPB_STOP_REMOVED;
     if record(&world, claim, &observed, held)? == Outcome::Failed {

@@ -25,6 +25,7 @@ pub mod core_commands;
 pub mod fuzz;
 pub mod group;
 pub mod json;
+pub mod judge;
 pub mod observe;
 pub mod oracle;
 pub mod runs;

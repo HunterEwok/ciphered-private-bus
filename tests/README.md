@@ -255,10 +255,14 @@ bootstrapping codes a run of the bus gave and give them to the implementation th
 which bytes enter it (`docs/spec/api.md`, Sections 4.1, 5.2 and 7.2), and play random schedules of a
 group: deliveries in any order, lost and repeated messages, transfers, new sessions, power failures,
 the next deadline, suspensions, next group states and owner key updates, with the oracle of the bus
-model after every step. Everything comes from the seed of the run, so an input repeats from the seed
+model after every step. A message or a code that is taken is judged as well as one that is refused:
+what a signature or an authentication tag covers has to be what a participant made, and a refusal has
+to name its check and to change nothing. What is right is given too, a record or a code as it was
+made or the next step of the bus after the inputs, so an implementation that answers every input
+alike does not pass. Everything comes from the seed of the run, so an input repeats from the seed
 and its number in the result line. Each fuzzer gives 200 inputs in that run; `CPB_FUZZ_INPUTS` before
 the command sets another number for a long run, and `CPB_CONFORMANCE_FILTER=fuzz_` runs the fuzzers
-alone. A call on one input that has not returned within the limit, five seconds unless
+alone. An input whose calls have not returned within the limit, five seconds unless
 `CPB_FUZZ_INPUT_SECONDS` sets another, ends the run with the result line of that input, which names
 the limit, as a fuzzer does with a hang. With `CPB_FUZZ_PROGRESS` naming a file, each fuzzer appends
 to it how many of its inputs it has given, every thousand.

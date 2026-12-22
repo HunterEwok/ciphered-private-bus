@@ -6,19 +6,27 @@
 //! message, record or code of a run of the bus, changed (`cpb_conformance::fuzz`); a run gives
 //! `CPB_FUZZ_INPUTS` inputs to each, 200 unless set.
 //!
-//! On every input: the call returns within the time limit of the run (`CPB_FUZZ_INPUT_SECONDS`,
-//! 5 unless set), else the run ends with the result line of that input, which names the limit; it returns no status the text gives for a defect of the library
-//! (`CPB_STATUS_INTERNAL`); the simulator's checks of the interface hold; and the oracle of the bus
-//! model holds after it. A message the core does not accept is discarded (api.md 4.1, format 3.5):
-//! `cpb_core_receive` returns `CPB_STATUS_DISCARDED` or takes it, and a discarded one changes
-//! nothing: no write, event or signature request, the same state snapshot, and no message but at
-//! most one of the three answers the format gives to a message the device does not take (a session
-//! announcement; `KeyNotInGroup` from the host, to an announcement of a key outside the group, naming
-//! that key; a state request to the host). A changed
-//! record is checked only by what api.md 5.2 names (`CPB_STATUS_INVALID_RECORD`,
-//! `CPB_STATUS_RECORD_TOO_NEW`, `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE`): the text gives no other
-//! outcome for a record the core did not write. A message with a tail of a later minor version is
-//! neither required to be taken nor to be discarded (format 3.3).
+//! On every input the calls return within the time limit of the run (`CPB_FUZZ_INPUT_SECONDS`, 5
+//! unless set), else the run ends with the result line of that input, which names the limit; the
+//! simulator's checks of the interface hold; and the oracle of the bus model holds after it.
+//!
+//! A message is judged both ways (`cpb_conformance::judge`). One that `cpb_core_receive` discards
+//! has its check named in the log and changes nothing: no write, event or signature request, the
+//! same state snapshot, and no message but one of the three answers the format gives to a message
+//! the device does not take. One that it takes is a message the text lets it take: its header is
+//! right, and what a signature or a tag covers is byte for byte what a participant made; a stopped
+//! device takes none. Whatever is left of a taken message, such as the tail of a later minor version
+//! around a signed announcement (format 3.3), is neither required to be taken nor to be discarded.
+//!
+//! A changed record is judged by what api.md 5.2 names (`CPB_STATUS_INVALID_RECORD`,
+//! `CPB_STATUS_RECORD_TOO_NEW`) and by the cipher suites of the configuration: the core defines the
+//! forms of its records, so the text says of no changed record but an empty one that it is refused.
+//! A changed code is refused where its header, its fields or its side are wrong; no signature
+//! covers a code, so any other may be taken.
+//!
+//! A library that answers every input alike passes none of them: each fuzzer also gives what is
+//! right, a record or a code as it was made or the next step of the bus, and expects it to be taken.
+//! An input that was taken may have changed the device, so the next goes to a device made anew.
 
 #![deny(
     clippy::unwrap_used,
@@ -27,15 +35,26 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
+use std::collections::BTreeSet;
+
+use cpb_conformance::core_commands::Refusal;
 use cpb_conformance::fuzz::{self, Watchdog, mutate, too_long};
-use cpb_conformance::group::{hosted_group, new_device};
+use cpb_conformance::group::{
+    Group, admit_held_devices, begin_member_sessions, bootstrap_with_host_code, hosted_group, new_device,
+    settle_network, step_ok,
+};
+use cpb_conformance::judge::{
+    CodeReader, Genuine, Given, Lengths, code_fault, header_fault, lawful_answer, must_discard, named_key,
+    names_a_check, tool_must_discard,
+};
 use cpb_conformance::observe::{suite_lengths, supported_suites};
-use cpb_conformance::states::{DeviceState, Subject, message_kind, reach, snapshot};
+use cpb_conformance::states::{DeviceState, Snapshot, Subject, expect_state, message_kind, reach, snapshot};
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
-use cpb_simulator::interface::{Destination, Transmit};
-use cpb_simulator::world::Happening;
-use cpb_simulator::{Participant, Random, Start, World};
-use cpb_sys::{cpb_cipher_suite, cpb_message_kind, cpb_status};
+use cpb_simulator::device::Call;
+use cpb_simulator::storage::{Record, RecordName, RecordStore};
+use cpb_simulator::world::QuietDelivery;
+use cpb_simulator::{DeviceConfig, Participant, Random, Start, World};
+use cpb_sys::{cpb_check, cpb_cipher_suite, cpb_message_kind, cpb_status};
 
 /// The seed of every run in this file; each fuzzer mixes in its own number.
 const SEED: u64 = 0x4655_5A5A_494E_5055;
@@ -47,20 +66,81 @@ const CODE_SECONDS: u32 = 3600;
 const PROPOSED_NAME: &[u8] = b"fuzzed device";
 /// The function by which a core takes a record.
 const LOAD_RECORD: &str = "cpb_core_load_record";
+/// Of every so many inputs of the codes the first are the codes as they were issued.
+const UNCHANGED_EVERY: u64 = 10;
+/// A tool gets this many inputs before the next takes its place: its world keeps every message it
+/// was given.
+const INPUTS_OF_ONE_TOOL: u64 = 1000;
+/// A world of the codes gets this many devices before the next world takes its place.
+const DEVICES_OF_ONE_WORLD: usize = 32;
 
-/// The cipher suite of these runs: the first the library supports.
-fn run_suite(test: &str) -> Result<cpb_cipher_suite, Failure> {
-    supported_suites()
-        .first()
-        .copied()
-        .ok_or_else(|| Failure::from(format!("{test}: the library supports no cipher suite (format 4.11)")))
+/// What an input showed that the text does not allow.
+struct Broken {
+    section: &'static str,
+    expected: &'static str,
+    observed: String,
 }
 
-/// A check of one input that failed, written as its result line; gives its text for the end of the
-/// test.
-fn finding(world: &World, claim: Claim<'_>, observed: &str) -> Result<String, Failure> {
-    record(world, claim, observed, false)?;
-    Ok(format!("{}: {observed}", claim.expected))
+/// What came of one input: what it broke, and whether the next needs a device made anew.
+#[derive(Default)]
+struct Judged {
+    broken: Vec<Broken>,
+    is_spent: bool,
+}
+
+impl Judged {
+    fn breaks(&mut self, section: &'static str, expected: &'static str, observed: String) {
+        self.broken.push(Broken { section, expected, observed });
+    }
+
+    /// A call broke a rule of the interface, or the oracle a property: the world is spent, since
+    /// every later check in it would fail with this one.
+    fn breaks_a_rule(&mut self, error: &str) {
+        self.breaks(
+            "api.md 4.1, 9.1; models/bus/bus.pyv",
+            "the calls on an input keep the rules of the interface and the properties of the bus model",
+            error.to_owned(),
+        );
+        self.is_spent = true;
+    }
+}
+
+/// Judges the wipe that ends a device or a tool after its inputs, as an application ends it (api.md
+/// 3.4).
+fn wipe_of(given: Result<(Call, usize), String>) -> Judged {
+    let mut judged = Judged::default();
+    match given {
+        Ok((call, _)) if call.is_ok() => {}
+        other => judged.breaks(
+            "api.md 3.4",
+            "after its inputs the object is wiped: cpb_core_wipe or cpb_tool_wipe returns CPB_STATUS_OK",
+            format!("{:?}", other.map(|(call, _)| call)),
+        ),
+    }
+    judged
+}
+
+/// The cipher suite of these runs: the first the library supports, with its lengths.
+fn run_suite(test: &str) -> Result<(cpb_cipher_suite, Lengths), Failure> {
+    let suite = supported_suites()
+        .first()
+        .copied()
+        .ok_or_else(|| Failure::from(format!("{test}: the library supports no cipher suite (format 4.11)")))?;
+    let lengths = suite_lengths(suite)
+        .and_then(|lengths| Lengths::of(&lengths))
+        .ok_or("the library gives no lengths of the run's cipher suite")?;
+    Ok((suite, lengths))
+}
+
+/// Writes the result line of everything an input broke; gives the texts for the end of the test.
+fn findings(world: &World, test: &str, label: &str, broken: Vec<Broken>) -> Result<Vec<String>, Failure> {
+    let mut texts = Vec::new();
+    for Broken { section, expected, observed } in broken {
+        let claim = Claim { test, requirements: &[], section, expected, strength: Strength::Required };
+        record(world, claim, &format!("{label}: {observed}"), false)?;
+        texts.push(format!("{expected}: {label}: {observed}"));
+    }
+    Ok(texts)
 }
 
 /// The line that says the fuzzer ran its inputs, with the time limit of each.
@@ -77,178 +157,324 @@ fn ran(world: &World, test: &str, section: &str, inputs: u64, watchdog: &Watchdo
     Ok(())
 }
 
-/// The bytes of a message header (format 3.6, 5): major and minor version, kind and length.
-const MESSAGE_HEADER_LENGTH: usize = 7;
-/// The bytes of the epoch between the header and `device` of a session announcement (format 7.1,
-/// 7.2).
-const EPOCH_LENGTH: usize = 2;
-
-/// The key reference `device` of a session announcement, addressed or not (format 7.1, 7.2); none for
-/// a message of another kind or one too short to hold it.
-fn announced_device(bytes: &[u8], hash: usize) -> Option<&[u8]> {
-    match message_kind(bytes) {
-        Some(
-            cpb_message_kind::CPB_MESSAGE_SESSION_ANNOUNCEMENT
-            | cpb_message_kind::CPB_MESSAGE_ADDRESSED_SESSION_ANNOUNCEMENT,
-        ) => {
-            let start = MESSAGE_HEADER_LENGTH.saturating_add(EPOCH_LENGTH);
-            bytes.get(start..start.saturating_add(hash))
-        }
-        _ => None,
-    }
-}
-
-/// The key reference a `KeyNotInGroup` names in `device` (format 7.6).
-fn key_not_in_group_names(bytes: &[u8], hash: usize) -> Option<&[u8]> {
-    bytes.get(MESSAGE_HEADER_LENGTH..MESSAGE_HEADER_LENGTH.saturating_add(hash))
-}
-
-/// What a device was given, to judge what it sent with a discard.
-struct Given<'a> {
-    /// The bytes of the message.
-    input: &'a [u8],
-    /// The position of the device.
-    device: usize,
-    /// The device's state and group.
-    subject: &'a Subject,
-    /// The hash length `Nh` of the group's cipher suite.
-    hash: usize,
-}
-
-/// Whether what a device sent with a discard is a lawful answer (format 3.5, 7.3,
-/// 7.6, 9.6): nothing, or one message that is a session announcement, addressed or not, without a
-/// line (7.3); a `KeyNotInGroup` (7.6) only from the host, only to a session announcement whose
-/// `device` is no line of the group, and naming that `device`; or a packet of a group member to its
-/// host, which is the state request of 9.6.
-fn lawful_answer(transmits: &[Transmit], given: &Given<'_>) -> bool {
-    let group = &given.subject.group;
-    let to_host = |destination: &Destination| matches!(destination, Destination::Device { key_reference, .. } if *key_reference == group.host.reference);
-    let in_group = |reference: &[u8]| {
-        std::iter::once(&group.host)
-            .chain(&group.members)
-            .chain(&group.captured)
-            .any(|member| member.reference.as_slice() == reference)
-    };
-    match transmits {
-        [] => true,
-        [answer] => match message_kind(&answer.bytes) {
-            Some(
-                cpb_message_kind::CPB_MESSAGE_SESSION_ANNOUNCEMENT
-                | cpb_message_kind::CPB_MESSAGE_ADDRESSED_SESSION_ANNOUNCEMENT,
-            ) => true,
-            Some(cpb_message_kind::CPB_MESSAGE_KEY_NOT_IN_GROUP) => {
-                given.device == group.host.device
-                    && announced_device(given.input, given.hash).is_some_and(|announced| {
-                        !in_group(announced) && key_not_in_group_names(&answer.bytes, given.hash) == Some(announced)
-                    })
-            }
-            Some(cpb_message_kind::CPB_MESSAGE_PACKET) => {
-                given.device != group.host.device && to_host(&answer.destination)
-            }
-            _ => false,
-        },
-        _ => false,
-    }
-}
-
 /// The bytes of every message the run carried, the seeds of the fuzzer.
 fn carried(world: &World) -> Vec<Vec<u8>> {
     world.seen.iter().map(|envelope| envelope.bytes.clone()).filter(|bytes| !bytes.is_empty()).collect()
 }
 
-/// Changed messages given to a device in each state of C.1: each is discarded unchanged or taken.
+/// One of `seeds`, changed, and what names it in a result line.
+fn changed_input(random: &mut Random, seeds: &[Vec<u8>], input: u64) -> (Vec<u8>, String) {
+    let index = usize::try_from(random.below(u64::try_from(seeds.len()).unwrap_or(1))).unwrap_or(0);
+    let seed = seeds.get(index).cloned().unwrap_or_default();
+    let (bytes, changes) = mutate(random, &seed, seeds);
+    (bytes, format!("input {input} (message {index} changed by {changes:?})"))
+}
+
+/// A device brought into a state, for the inputs until one changes it.
+struct FuzzedDevice {
+    world: World,
+    subject: Subject,
+    own: Vec<u8>,
+    seeds: Vec<Vec<u8>>,
+    /// The messages made before the inputs. What the device sends to an input it discards is one of
+    /// them or serves no later input, and after one it takes comes a device made anew.
+    genuine: Genuine,
+    /// The keys it has answered with a `KeyNotInGroup` in its session.
+    answered: BTreeSet<Vec<u8>>,
+}
+
+impl FuzzedDevice {
+    /// The same seed makes the same device and the same messages, so the number of an input names
+    /// the same bytes whichever inputs came before it.
+    fn reach(
+        test: &str,
+        seed: u64,
+        state: DeviceState,
+        (suite, lengths): (cpb_cipher_suite, Lengths),
+    ) -> Result<Self, Failure> {
+        let mut world = World::new(seed);
+        let subject = reach(&mut world, test, state, suite)?;
+        let own = world.key_reference_of(subject.device)?;
+        let mut seeds = carried(&world);
+        seeds.extend(subject.held.iter().map(|envelope| envelope.bytes.clone()));
+        let genuine = Genuine::of(&world, lengths);
+        Ok(Self { world, subject, own, seeds, genuine, answered: BTreeSet::new() })
+    }
+
+    /// Gives the device one input and judges what it did with it.
+    fn judge(&mut self, bytes: &[u8]) -> Result<Judged, Failure> {
+        let device = self.subject.device;
+        let mut judged = Judged::default();
+        let before = snapshot(&mut self.world, device)?;
+        let delivery = match self.world.inject_quietly(device, FUZZ_ADDRESS, bytes) {
+            Ok(delivery) => delivery,
+            Err(error) => {
+                judged.breaks_a_rule(&error);
+                return Ok(judged);
+            }
+        };
+        if let Err(error) = self.world.observe() {
+            judged.breaks_a_rule(&error);
+        }
+        self.world.take_in_flight();
+        let after = snapshot(&mut self.world, device)?;
+        judged.is_spent |= delivery.changed || after != before;
+        match delivery.call.status {
+            cpb_status::CPB_STATUS_OK => {
+                judged.is_spent |= delivery.more;
+                if let Some(reason) = must_discard(bytes, self.subject.state, &self.own, &self.genuine) {
+                    judged.breaks(
+                        "api.md 4.1; format 3.5, 3.6",
+                        "cpb_core_receive discards a message that every device in this state discards, or whose \
+                         signature or tag does not verify",
+                        format!("CPB_STATUS_OK, but {reason}"),
+                    );
+                }
+            }
+            cpb_status::CPB_STATUS_DISCARDED => {
+                self.judge_discard(&mut judged, bytes, (&before, &after), &delivery);
+            }
+            cpb_status::CPB_STATUS_CAPACITY => {
+                let fault = header_fault(bytes);
+                let quiet = !delivery.more && after == before;
+                if fault.is_some() || self.subject.state == DeviceState::Stopped || !quiet {
+                    judged.breaks(
+                        "api.md 2.2, 4.1",
+                        "a table of the core is full only for a message the device would take otherwise, which \
+                         changes nothing then",
+                        format!("CPB_STATUS_CAPACITY; its header: {fault:?}; changed nothing: {quiet}"),
+                    );
+                }
+            }
+            other => judged.breaks(
+                "api.md 4.1",
+                "cpb_core_receive takes a message (CPB_STATUS_OK), discards it (CPB_STATUS_DISCARDED) or finds a \
+                 table full (CPB_STATUS_CAPACITY, api.md 2.2); any other status, such as one of a device that \
+                 stopped, is listed with the input and the run goes on",
+                format!("{other:?}"),
+            ),
+        }
+        Ok(judged)
+    }
+
+    fn judge_discard(
+        &mut self,
+        judged: &mut Judged,
+        bytes: &[u8],
+        (before, after): (&Snapshot, &Snapshot),
+        delivery: &QuietDelivery,
+    ) {
+        let is_lawful = delivery.transmits.is_empty() || {
+            let group = &self.subject.group;
+            let lines: Vec<&[u8]> = std::iter::once(&group.host)
+                .chain(&group.members)
+                .chain(&group.captured)
+                .map(|member| member.reference.as_slice())
+                .collect();
+            let given = Given {
+                input: bytes,
+                state: self.subject.state,
+                own: &self.own,
+                host: &group.host.reference,
+                lines: &lines,
+                held: (before.state.2, before.state.3),
+                answered: &self.answered,
+                checks: &delivery.checks,
+                genuine: &self.genuine,
+            };
+            lawful_answer(&delivery.transmits, &given)
+        };
+        if delivery.changed || after != before || !is_lawful {
+            let kinds: Vec<_> = delivery.transmits.iter().map(|transmit| message_kind(&transmit.bytes)).collect();
+            judged.breaks(
+                "api.md 4.1; format 3.5, 7.2, 7.3, 7.5, 7.6, 9.6",
+                "a discarded message changes nothing: no write, event or signature request, the same state snapshot, \
+                 and no message but one of the answers the format gives to a message the device does not take: the \
+                 later announcement it holds, back to the device of an earlier one; a KeyNotInGroup of the host \
+                 naming the key of an announcement outside the group, once in a session; or the state request of a \
+                 group member to its host after a later group state number",
+                format!(
+                    "discarded, checks {:?}, wrote, reported or asked {}, sent {kinds:?}, same snapshot {}",
+                    delivery.checks,
+                    delivery.changed,
+                    after == before
+                ),
+            );
+        }
+        if !names_a_check(&delivery.checks) {
+            judged.breaks(
+                "api.md 4.1, 9.2, A.6",
+                "the log record of a discarded message names the check that failed",
+                format!("discarded, checks {:?}", delivery.checks),
+            );
+        }
+        for answer in &delivery.transmits {
+            if message_kind(&answer.bytes) == Some(cpb_message_kind::CPB_MESSAGE_KEY_NOT_IN_GROUP) {
+                self.answered.extend(named_key(&answer.bytes, self.own.len()).map(<[u8]>::to_vec));
+            }
+        }
+    }
+
+    fn wipe(&mut self) -> Judged {
+        wipe_of(self.world.wipe_device(self.subject.device))
+    }
+
+    /// The device goes on from its state as the text says, after inputs that changed nothing: a
+    /// library that discards everything stops here. A stopped device has no next step, and the two
+    /// hosts that certify nothing leave no group member ready.
+    fn goes_on(&mut self, test: &str) -> Result<(), Failure> {
+        let device = self.subject.device;
+        let world = &mut self.world;
+        match self.subject.state {
+            DeviceState::NewDevice => {
+                bootstrap_with_host_code(world, test, &self.subject.group, device, PROPOSED_NAME)?;
+                expect_state(world, test, device, DeviceState::Bootstrapped)
+            }
+            DeviceState::Bootstrapped => {
+                admit_held_devices(world, test, &mut self.subject.group)?;
+                expect_state(world, test, device, DeviceState::Member)
+            }
+            DeviceState::FirstHostWithoutGroupState | DeviceState::MemberWithoutCertificate => {
+                for envelope in &self.subject.held {
+                    for recipient in world.recipients(envelope) {
+                        world.deliver_to(envelope, recipient)?;
+                    }
+                }
+                settle_network(world, test)?;
+                let next = if self.subject.state == DeviceState::MemberWithoutCertificate {
+                    DeviceState::Member
+                } else {
+                    DeviceState::Host
+                };
+                expect_state(world, test, device, next)
+            }
+            DeviceState::Member | DeviceState::Host => begin_member_sessions(world, test, &self.subject.group),
+            DeviceState::HostWithoutCertificate | DeviceState::HostAfterClosure | DeviceState::Stopped => Ok(()),
+        }
+    }
+}
+
+/// Changed messages given to a device in each state of C.1: each is discarded unchanged, or is one
+/// the text lets it take; afterwards the device goes on.
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn fuzz_messages_to_a_device_in_each_state() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/fuzz_inputs.rs::fuzz_messages_to_a_device_in_each_state";
     const SECTION: &str = "api.md 4.1; format 3.5";
     let suite = run_suite(TEST)?;
-    let hash = suite_lengths(suite)
-        .and_then(|lengths| usize::try_from(lengths.hash).ok())
-        .ok_or("the library gives no lengths of the run's cipher suite")?;
     let watchdog = Watchdog::start();
     let mut failed = Vec::new();
     for (number, state) in (0_u64..).zip(DeviceState::ALL) {
-        let mut world = World::new(SEED ^ number);
-        let subject = reach(&mut world, TEST, state, suite)?;
-        let device = subject.device;
-        let mut seeds = carried(&world);
-        seeds.extend(subject.held.iter().map(|envelope| envelope.bytes.clone()));
-        if seeds.is_empty() {
-            continue;
-        }
-        let mut random = Random::new(world.seed);
+        let seed = SEED ^ number;
+        let mut fuzzed = FuzzedDevice::reach(TEST, seed, state, suite)?;
+        let mut random = Random::new(seed);
         let inputs = fuzz::inputs();
         for input in 0..inputs {
-            let index = usize::try_from(random.below(u64::try_from(seeds.len()).unwrap_or(1))).unwrap_or(0);
-            let seed = seeds.get(index).cloned().unwrap_or_default();
-            let (bytes, changes) = mutate(&mut random, &seed, &seeds);
-            let label = format!("{}, input {input} (message {index} changed by {changes:?})", state.name());
-            let before = snapshot(&mut world, device)?;
-            watchdog.begin(too_long(TEST, SECTION, world.seed, &label));
-            let delivered = world.inject_quietly(device, FUZZ_ADDRESS, &bytes);
-            watchdog.end();
-            fuzz::progress(TEST, input.saturating_add(1), inputs);
-            let delivery = match delivered {
-                Ok(delivery) => delivery,
-                Err(error) => {
-                    let claim = Claim {
-                        test: TEST,
-                        requirements: &[],
-                        section: "api.md 4.1, 9.1",
-                        expected: "a call on a message keeps the rules of the interface",
-                        strength: Strength::Required,
-                    };
-                    failed.push(finding(&world, claim, &format!("{label}: {error}"))?);
-                    continue;
-                }
-            };
-            world.observe()?;
-            world.take_in_flight();
-            let status = delivery.call.status;
-            if status == cpb_status::CPB_STATUS_DISCARDED {
-                let after = snapshot(&mut world, device)?;
-                let given = Given { input: &bytes, device, subject: &subject, hash };
-                let answer = lawful_answer(&delivery.transmits, &given);
-                if delivery.changed || after != before || !answer {
-                    let claim = Claim {
-                        test: TEST,
-                        requirements: &[],
-                        section: "api.md 4.1; format 3.5, 7.3, 7.6, 9.6",
-                        expected: "a discarded message changes nothing: no write, event or signature request, the same \
-                                   state snapshot, and no message but at most one of the answers the format gives to a \
-                                   message the device does not take: its session announcement, a KeyNotInGroup of the \
-                                   host naming the key of an announcement outside the group, or a packet to its host",
-                        strength: Strength::Required,
-                    };
-                    let kinds: Vec<_> =
-                        delivery.transmits.iter().map(|transmit| message_kind(&transmit.bytes)).collect();
-                    let observed = format!(
-                        "{label}: discarded, wrote, reported or asked {}, sent {kinds:?}, same snapshot {}",
-                        delivery.changed,
-                        after == before
-                    );
-                    failed.push(finding(&world, claim, &observed)?);
-                }
-            } else if status != cpb_status::CPB_STATUS_OK && status != cpb_status::CPB_STATUS_CAPACITY {
-                let claim = Claim {
-                    test: TEST,
-                    requirements: &[],
-                    section: SECTION,
-                    expected: "cpb_core_receive takes a message (CPB_STATUS_OK), discards it (CPB_STATUS_DISCARDED) or \
-                               finds a table full (CPB_STATUS_CAPACITY, api.md 2.2); any other status, such as one of a \
-                               device that stopped, is listed with the input and the run goes on",
-                    strength: Strength::Required,
-                };
-                failed.push(finding(&world, claim, &format!("{label}: {status:?}"))?);
+            let (bytes, name) = changed_input(&mut random, &fuzzed.seeds, input);
+            let label = format!("{}, {name}", state.name());
+            let watched = too_long(TEST, SECTION, seed, &label);
+            let judged = watchdog.watch(watched.clone(), || fuzzed.judge(&bytes))?;
+            failed.extend(findings(&fuzzed.world, TEST, &label, judged.broken)?);
+            if judged.is_spent {
+                let next = FuzzedDevice::reach(TEST, seed, state, suite)?;
+                let mut spent = std::mem::replace(&mut fuzzed, next);
+                let ended = watchdog.watch(watched, || spent.wipe());
+                failed.extend(findings(&spent.world, TEST, &label, ended.broken)?);
             }
+            fuzz::progress(TEST, input.saturating_add(1), inputs);
         }
-        ran(&world, TEST, SECTION, inputs, &watchdog)?;
+        fuzzed.goes_on(TEST)?;
+        ran(&fuzzed.world, TEST, SECTION, inputs, &watchdog)?;
     }
     fail_if_any(TEST, SEED, &failed)
 }
 
-/// Changed messages given to the group owner's tool: each is taken or discarded, never a defect.
+/// The group owner's tool of a group with a host and group members.
+struct FuzzedTool {
+    world: World,
+    group: Group,
+    seeds: Vec<Vec<u8>>,
+    /// The messages made before the inputs.
+    genuine: Genuine,
+}
+
+impl FuzzedTool {
+    fn reach(test: &str, (suite, lengths): (cpb_cipher_suite, Lengths)) -> Result<Self, Failure> {
+        let mut world = World::new(SEED);
+        let group = reach(&mut world, test, DeviceState::Host, suite)?.group;
+        let seeds = carried(&world);
+        let genuine = Genuine::of(&world, lengths);
+        Ok(Self { world, group, seeds, genuine })
+    }
+
+    fn records(&self) -> Vec<(RecordName, Record)> {
+        self.world.tools.get(self.group.tool).map(|tool| records_of(&tool.store)).unwrap_or_default()
+    }
+
+    fn wipe(&mut self) -> Judged {
+        wipe_of(self.world.wipe_tool(self.group.tool))
+    }
+
+    /// Gives the tool one input and judges what it did with it.
+    fn judge(&mut self, bytes: &[u8]) -> Judged {
+        let tool = Participant::Tool(self.group.tool);
+        let mut judged = Judged::default();
+        let before = self.records();
+        let mark = self.world.mark();
+        // `inject` runs the oracle as well.
+        let call = match self.world.inject(tool, FUZZ_ADDRESS, bytes.to_vec()) {
+            Ok(call) => call,
+            Err(error) => {
+                judged.breaks_a_rule(&error);
+                return judged;
+            }
+        };
+        self.world.take_in_flight();
+        let sent = self.world.sent_since(tool, mark).len();
+        let events = self.world.tool_events_since(tool, mark).len();
+        let asked = self.world.signature_requests_since(tool, mark).len()
+            + self.world.writes_since(tool, mark).len()
+            + self.world.key_erasures_since(tool, mark).len();
+        let quiet = sent == 0 && events == 0 && asked == 0 && self.records() == before;
+        let checks: Vec<cpb_check> = self.world.logs_since(tool, mark).iter().map(|log| log.check).collect();
+        judged.is_spent = !quiet;
+        let did = format!(
+            "{:?}; checks {checks:?}; sent {sent}, events {events}, writes and requests {asked}, same records {}",
+            call.status,
+            self.records() == before
+        );
+        match call.status {
+            cpb_status::CPB_STATUS_OK => {
+                if let Some(reason) = tool_must_discard(bytes, &self.genuine) {
+                    judged.breaks(
+                        "api.md 4.1, 8; format 3.5, 11.1, 11.4",
+                        "cpb_tool_receive takes the session announcement of the host and a host response, each as it \
+                         was made, and discards every other message",
+                        format!("{did}; but {reason}"),
+                    );
+                }
+            }
+            cpb_status::CPB_STATUS_DISCARDED if !quiet || !names_a_check(&checks) => judged.breaks(
+                "api.md 4.1, 8, 9.2; format 3.5",
+                "a message the tool discards changes nothing: no message, event, write or request, the same records; \
+                 and its log record names the check that failed",
+                did,
+            ),
+            cpb_status::CPB_STATUS_DISCARDED => {}
+            cpb_status::CPB_STATUS_CAPACITY if quiet && header_fault(bytes).is_none() => {}
+            _ => judged.breaks(
+                "api.md 4.1, 8",
+                "cpb_tool_receive takes a message (CPB_STATUS_OK), discards it (CPB_STATUS_DISCARDED) or finds a \
+                 table full for a well-formed one, which changes nothing then (CPB_STATUS_CAPACITY, api.md 2.2)",
+                did,
+            ),
+        }
+        judged
+    }
+}
+
+/// Changed messages given to the group owner's tool: each is discarded unchanged, or is one it takes;
+/// afterwards the tool still admits a device.
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn fuzz_messages_to_the_tool() -> Result<(), Failure> {
@@ -256,171 +482,330 @@ fn fuzz_messages_to_the_tool() -> Result<(), Failure> {
     const SECTION: &str = "api.md 4.1, 8; format 3.5";
     let suite = run_suite(TEST)?;
     let watchdog = Watchdog::start();
-    let mut world = World::new(SEED);
-    let subject = reach(&mut world, TEST, DeviceState::Host, suite)?;
-    let tool = Participant::Tool(subject.group.tool);
-    let seeds = carried(&world);
-    let mut random = Random::new(world.seed);
+    let mut fuzzed = FuzzedTool::reach(TEST, suite)?;
+    let mut random = Random::new(SEED);
     let mut failed = Vec::new();
     let inputs = fuzz::inputs();
     for input in 0..inputs {
-        let index = usize::try_from(random.below(u64::try_from(seeds.len()).unwrap_or(1))).unwrap_or(0);
-        let seed = seeds.get(index).cloned().unwrap_or_default();
-        let (bytes, changes) = mutate(&mut random, &seed, &seeds);
-        let label = format!("input {input} (message {index} changed by {changes:?})");
-        watchdog.begin(too_long(TEST, SECTION, world.seed, &label));
-        let call = world.inject(tool, FUZZ_ADDRESS, bytes)?;
-        watchdog.end();
-        fuzz::progress(TEST, input.saturating_add(1), inputs);
-        world.take_in_flight();
-        let answers = [cpb_status::CPB_STATUS_OK, cpb_status::CPB_STATUS_DISCARDED, cpb_status::CPB_STATUS_CAPACITY];
-        if !answers.contains(&call.status) {
-            let claim = Claim {
-                test: TEST,
-                requirements: &[],
-                section: SECTION,
-                expected: "cpb_tool_receive takes a message (CPB_STATUS_OK), discards it (CPB_STATUS_DISCARDED) or \
-                           finds a table full (CPB_STATUS_CAPACITY, api.md 2.2)",
-                strength: Strength::Required,
-            };
-            failed.push(finding(&world, claim, &format!("{label}: {:?}", call.status))?);
+        let (bytes, label) = changed_input(&mut random, &fuzzed.seeds, input);
+        let watched = too_long(TEST, SECTION, SEED, &label);
+        let judged = watchdog.watch(watched.clone(), || fuzzed.judge(&bytes));
+        failed.extend(findings(&fuzzed.world, TEST, &label, judged.broken)?);
+        if judged.is_spent || input % INPUTS_OF_ONE_TOOL == INPUTS_OF_ONE_TOOL - 1 {
+            let next = FuzzedTool::reach(TEST, suite)?;
+            let mut spent = std::mem::replace(&mut fuzzed, next);
+            let ended = watchdog.watch(watched, || spent.wipe());
+            failed.extend(findings(&spent.world, TEST, &label, ended.broken)?);
         }
+        fuzz::progress(TEST, input.saturating_add(1), inputs);
     }
-    ran(&world, TEST, SECTION, inputs, &watchdog)?;
+    let device = new_device(&mut fuzzed.world, TEST, "device after the inputs", suite.0)?;
+    bootstrap_with_host_code(&mut fuzzed.world, TEST, &fuzzed.group, device, PROPOSED_NAME)?;
+    admit_held_devices(&mut fuzzed.world, TEST, &mut fuzzed.group)?;
+    ran(&fuzzed.world, TEST, SECTION, inputs, &watchdog)?;
     fail_if_any(TEST, SEED, &failed)
 }
 
-/// The statuses of the calls of `cpb_core_load_record` of a device since `mark`, and whether any
-/// call returned `CPB_STATUS_INTERNAL`.
-fn load_statuses(world: &World, device: usize, mark: usize) -> (Vec<cpb_status>, bool) {
-    let mut loads = Vec::new();
-    let mut internal = false;
-    for entry in world.history.get(mark..).unwrap_or_default() {
-        if entry.participant != Participant::Device(device) {
-            continue;
-        }
-        if let Happening::Call(call) = &entry.happening {
-            if call.function == LOAD_RECORD {
-                loads.push(call.status);
-            }
-            internal |= call.status == cpb_status::CPB_STATUS_INTERNAL;
-        }
+/// The records of a store, with their names.
+fn records_of(store: &RecordStore) -> Vec<(RecordName, Record)> {
+    store.records().map(|(name, record)| (*name, record.clone())).collect()
+}
+
+/// A device that is started again and again with the records of another, one of them changed.
+struct FuzzedStart {
+    world: World,
+    copy: usize,
+    store: RecordStore,
+}
+
+impl FuzzedStart {
+    fn reach(test: &str, seed: u64, state: DeviceState, suite: cpb_cipher_suite) -> Result<Self, Failure> {
+        let mut world = World::new(seed);
+        let subject = reach(&mut world, test, state, suite)?;
+        let holder = world.devices.get(subject.device).ok_or("no such device")?;
+        let (config, store): (DeviceConfig, RecordStore) = (holder.config.clone(), holder.store.clone());
+        let copy = world.add_device("device with a changed record", config);
+        Ok(Self { world, copy, store })
     }
-    (loads, internal)
+
+    /// Starts the device with `records`; gives the calls of its start, or what it broke.
+    fn start(&mut self, records: &RecordStore) -> Result<(Call, Vec<Call>), String> {
+        self.world.restore_records(self.copy, records)?;
+        let mark = self.world.mark();
+        let started = self.world.start_device(self.copy, Start::default())?;
+        self.world.observe()?;
+        self.world.take_in_flight();
+        let calls = self.world.calls_since(Participant::Device(self.copy), mark).into_iter().copied().collect();
+        // A library that gave the device no core has nothing to wipe.
+        if self.world.devices.get(self.copy).is_some_and(cpb_simulator::Device::is_powered) {
+            let (wiped, _) = self.world.wipe_device(self.copy)?;
+            if !wiped.is_ok() {
+                return Err(format!("cpb_core_wipe returned {:?}", wiped.status));
+            }
+        }
+        if let Some(device) = self.world.devices.get_mut(self.copy) {
+            device.power_off();
+        }
+        Ok((started, calls))
+    }
+
+    /// Starts the device with the record `name` changed to `bytes`, and judges its calls.
+    fn judge(&mut self, name: RecordName, bytes: Vec<u8>) -> Judged {
+        let mut judged = Judged::default();
+        let is_empty = bytes.is_empty();
+        let mut given_back = self.store.clone();
+        if let Some(original) = self.store.get(name).cloned() {
+            given_back.put(name, Record { bytes, ..original });
+        }
+        let (started, calls) = match self.start(&given_back) {
+            Ok(outcome) => outcome,
+            Err(error) => {
+                judged.breaks_a_rule(&error);
+                return judged;
+            }
+        };
+        let loads: Vec<cpb_status> =
+            calls.iter().filter(|call| call.function == LOAD_RECORD).map(|call| call.status).collect();
+        let is_named = loads.iter().all(|status| {
+            [
+                cpb_status::CPB_STATUS_OK,
+                cpb_status::CPB_STATUS_INVALID_RECORD,
+                cpb_status::CPB_STATUS_RECORD_TOO_NEW,
+                cpb_status::CPB_STATUS_UNSUPPORTED_CIPHER_SUITE,
+            ]
+            .contains(status)
+        });
+        let has_defect = calls.iter().any(|call| call.status == cpb_status::CPB_STATUS_INTERNAL);
+        if loads.is_empty() || !is_named || has_defect {
+            judged.breaks(
+                "api.md 3.1, 5.2, A.5",
+                "cpb_core_load_record takes a record or refuses it with CPB_STATUS_INVALID_RECORD, \
+                 CPB_STATUS_RECORD_TOO_NEW or CPB_STATUS_UNSUPPORTED_CIPHER_SUITE, and no call returns \
+                 CPB_STATUS_INTERNAL",
+                format!("load_record {loads:?}; the start ended with {started:?}"),
+            );
+        }
+        if is_empty && !loads.contains(&cpb_status::CPB_STATUS_INVALID_RECORD) {
+            judged.breaks(
+                "api.md 5.2, A.5",
+                "a record begins with its kind and the version of its form, so an empty one is malformed: \
+                 CPB_STATUS_INVALID_RECORD",
+                format!("load_record {loads:?}"),
+            );
+        }
+        judged
+    }
 }
 
 /// The records of a group member and of the host given back at a start, one of them changed, to a
-/// core with the same configuration: it loads each or refuses it as api.md 5.2 names, and no call
-/// returns a defect of the library.
+/// core with the same configuration: it loads each or refuses it as api.md 5.2 names. The records as
+/// they were are taken, before the changed ones and after them.
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn fuzz_records_given_back_at_a_start() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/fuzz_inputs.rs::fuzz_records_given_back_at_a_start";
     const SECTION: &str = "api.md 3.1, 5.2, A.5";
-    let suite = run_suite(TEST)?;
+    let (suite, _) = run_suite(TEST)?;
     let watchdog = Watchdog::start();
     let mut failed = Vec::new();
     for (number, state) in (0_u64..).zip([DeviceState::Member, DeviceState::Host]) {
-        let mut world = World::new(SEED ^ number);
-        let subject = reach(&mut world, TEST, state, suite)?;
-        let holder = world.devices.get(subject.device).ok_or("no such device")?;
-        let config = holder.config.clone();
-        let store = holder.store.clone();
-        let records: Vec<_> = store.records().map(|(name, record)| (*name, record.clone())).collect();
+        let seed = SEED ^ number;
+        let mut fuzzed = FuzzedStart::reach(TEST, seed, state, suite)?;
+        let unchanged = fuzzed.store.clone();
+        let records = records_of(&unchanged);
         let seeds: Vec<Vec<u8>> = records.iter().map(|(_, record)| record.bytes.clone()).collect();
-        let mut random = Random::new(world.seed);
+        let (started, _) = fuzzed.start(&unchanged)?;
+        step_ok(&fuzzed.world, TEST, SECTION, started)?;
+        let mut random = Random::new(seed);
         let inputs = fuzz::inputs();
         for input in 0..inputs {
             let index = usize::try_from(random.below(u64::try_from(records.len()).unwrap_or(1))).unwrap_or(0);
-            let Some((name, original)) = records.get(index).cloned() else {
+            let Some((name, original)) = records.get(index) else {
                 break;
             };
-            let (bytes, changes) = mutate(&mut random, &original.bytes, &seeds);
-            let label =
-                format!("{}, input {input} (record of kind {} changed by {changes:?})", state.name(), name.kind);
-            let mut given_back = store.clone();
-            given_back.put(name, cpb_simulator::storage::Record { bytes, ..original });
-            let copy = world.add_device("device with a changed record", config.clone());
-            world.restore_records(copy, &given_back)?;
-            let mark = world.mark();
-            watchdog.begin(too_long(TEST, SECTION, world.seed, &label));
-            world.start_device(copy, Start::default())?;
-            watchdog.end();
+            // The first input of each state is the one changed record whose outcome the text names.
+            let (bytes, changes) =
+                if input == 0 { (Vec::new(), Vec::new()) } else { mutate(&mut random, &original.bytes, &seeds) };
+            let label = format!(
+                "{}, input {input} (record of kind {}, {} bytes, changed by {changes:?})",
+                state.name(),
+                name.kind,
+                bytes.len()
+            );
+            let watched = too_long(TEST, SECTION, seed, &label);
+            let judged = watchdog.watch(watched, || fuzzed.judge(*name, bytes));
+            failed.extend(findings(&fuzzed.world, TEST, &label, judged.broken)?);
+            if judged.is_spent {
+                fuzzed = FuzzedStart::reach(TEST, seed, state, suite)?;
+            }
             fuzz::progress(TEST, input.saturating_add(1), inputs);
-            world.take_in_flight();
-            let (loads, internal) = load_statuses(&world, copy, mark);
-            let named = loads.iter().all(|status| {
-                [
-                    cpb_status::CPB_STATUS_OK,
-                    cpb_status::CPB_STATUS_INVALID_RECORD,
-                    cpb_status::CPB_STATUS_RECORD_TOO_NEW,
-                    cpb_status::CPB_STATUS_UNSUPPORTED_CIPHER_SUITE,
-                ]
-                .contains(status)
-            });
-            if internal || !named {
-                let claim = Claim {
-                    test: TEST,
-                    requirements: &[],
-                    section: SECTION,
-                    expected: "cpb_core_load_record takes a record or refuses it with CPB_STATUS_INVALID_RECORD, \
-                               CPB_STATUS_RECORD_TOO_NEW or CPB_STATUS_UNSUPPORTED_CIPHER_SUITE, and no call returns \
-                               CPB_STATUS_INTERNAL",
-                    strength: Strength::Required,
-                };
-                failed.push(finding(&world, claim, &format!("{label}: load_record {loads:?}, internal {internal}"))?);
-            }
-            if let Some(device) = world.devices.get_mut(copy) {
-                device.power_off();
-            }
         }
-        ran(&world, TEST, SECTION, inputs, &watchdog)?;
+        let (started, _) = fuzzed.start(&unchanged)?;
+        step_ok(&fuzzed.world, TEST, SECTION, started)?;
+        ran(&fuzzed.world, TEST, SECTION, inputs, &watchdog)?;
     }
     fail_if_any(TEST, SEED, &failed)
 }
 
+/// A host and a new device, each with a code it issued.
+struct FuzzedCodes {
+    world: World,
+    host: usize,
+    host_code: Vec<u8>,
+    device: usize,
+    own: Vec<u8>,
+    device_code: Vec<u8>,
+}
+
+impl FuzzedCodes {
+    fn reach(test: &str, suite: cpb_cipher_suite) -> Result<Self, Failure> {
+        let mut world = World::new(SEED);
+        let host = hosted_group(&mut world, test, suite)?.host.device;
+        let (issued, code) = world.issue_bootstrapping_code(host, CODE_SECONDS, None)?;
+        step_ok(&world, test, "api.md 7.2, format 8.1", issued)?;
+        let mut fuzzed =
+            Self { world, host, host_code: code.code, device: host, own: Vec::new(), device_code: Vec::new() };
+        fuzzed.take_a_new_device(test, suite)?;
+        Ok(fuzzed)
+    }
+
+    /// The next new device, which has begun nothing, issues a code of its own.
+    fn take_a_new_device(&mut self, test: &str, suite: cpb_cipher_suite) -> Result<(), Failure> {
+        self.device = new_device(&mut self.world, test, "fuzzed new device", suite)?;
+        self.own = self.world.key_reference_of(self.device)?;
+        let (issued, code) = self.world.issue_device_bootstrapping_code(self.device)?;
+        step_ok(&self.world, test, "api.md 7.2, format 8.1", issued)?;
+        self.device_code = code;
+        Ok(())
+    }
+
+    /// Gives `code` to the new device, which begins with it or refuses it.
+    fn judge_start(&mut self, code: &[u8], is_unchanged: bool, fault: Option<&str>) -> Result<Judged, Failure> {
+        let device = Participant::Device(self.device);
+        let before = snapshot(&mut self.world, self.device)?;
+        let mark = self.world.mark();
+        let started = self.world.start_bootstrapping(self.device, code, PROPOSED_NAME)?;
+        let kinds: Vec<_> =
+            self.world.sent_since(device, mark).iter().map(|envelope| message_kind(&envelope.bytes)).collect();
+        let did = format!("start_bootstrapping {:?}, sent {kinds:?}", started.status);
+        let begins = kinds == [Some(cpb_message_kind::CPB_MESSAGE_NEW_DEVICE_ANNOUNCEMENT)];
+        let mut judged = judge_code(started, is_unchanged, fault, &did);
+        judged.is_spent = started.is_ok();
+        let is_quiet = kinds.is_empty() && snapshot(&mut self.world, self.device)? == before;
+        if (started.is_ok() && !begins) || (!started.is_ok() && !is_quiet) {
+            judged.breaks(
+                "api.md 4, 7.2; format 8.2",
+                "a new device that takes a code sends its new device announcement; one that refuses it changes nothing",
+                format!("{did}; changed nothing: {is_quiet}"),
+            );
+        }
+        Ok(judged)
+    }
+
+    /// Gives `code` to the host, which keeps it open or refuses it, and closes it again, so that the
+    /// open codes of earlier inputs take no place.
+    fn judge_acceptance(&mut self, code: &[u8], is_unchanged: bool, fault: Option<&str>) -> Result<Judged, Failure> {
+        let before = snapshot(&mut self.world, self.host)?;
+        let (accepted, issued) = self.world.accept_bootstrapping_code(self.host, CODE_SECONDS, code)?;
+        let did = format!("accept_bootstrapping_code {:?}", accepted.status);
+        let mut judged = judge_code(accepted, is_unchanged, fault, &did);
+        if accepted.is_ok() {
+            let closed = self.world.revoke_bootstrapping_code(self.host, issued.code_id)?;
+            if !closed.is_ok() {
+                judged.breaks(
+                    "api.md 7.2",
+                    "the host closes a code it accepted: cpb_core_revoke_bootstrapping_code returns CPB_STATUS_OK",
+                    format!("{did}, revoke_bootstrapping_code {:?}", closed.status),
+                );
+            }
+        } else if snapshot(&mut self.world, self.host)? != before {
+            judged.breaks("api.md 4", "a host that refuses a code changes nothing", did);
+        }
+        Ok(judged)
+    }
+
+    /// Gives `code` to the new device and to the host.
+    fn judge(
+        &mut self,
+        code: &[u8],
+        unchanged: [bool; 2],
+        suite: cpb_cipher_suite,
+        lengths: Lengths,
+    ) -> Result<Judged, Failure> {
+        let [of_host, of_device] = unchanged;
+        let device_fault = code_fault(code, CodeReader::NewDevice(&self.own), suite, lengths);
+        let mut judged = self.judge_start(code, of_host || of_device, device_fault)?;
+        let host_fault = code_fault(code, CodeReader::Host, suite, lengths);
+        let accepted = self.judge_acceptance(code, of_device, host_fault)?;
+        judged.broken.extend(accepted.broken);
+        if let Err(error) = self.world.observe() {
+            judged.breaks_a_rule(&error);
+        }
+        self.world.take_in_flight();
+        Ok(judged)
+    }
+}
+
+/// Judges the status a call gave to a code: a code as it was issued is taken, one with a fault
+/// refused, and any other taken or refused. A code is a message (format 8.1), so a refusal can say
+/// `CPB_STATUS_DISCARDED`.
+fn judge_code(call: Call, is_unchanged: bool, fault: Option<&str>, did: &str) -> Judged {
+    let mut judged = Judged::default();
+    let is_refusal = Refusal::AnyRefusal.admits(call.status) || call.status == cpb_status::CPB_STATUS_DISCARDED;
+    if is_unchanged && !call.is_ok() {
+        judged.breaks(
+            "api.md 7.2; format 8.1",
+            "a bootstrapping code is taken as it was issued: CPB_STATUS_OK",
+            did.to_owned(),
+        );
+    }
+    if let (Some(fault), true) = (fault, call.is_ok()) {
+        judged.breaks("api.md 7.2; format 3.5, 8.1", "a malformed code is refused", format!("{did}, but {fault}"));
+    }
+    if !call.is_ok() && !is_refusal {
+        judged.breaks("api.md 2.7, 7.2, A.5", REFUSES_A_CODE, did.to_owned());
+    }
+    judged
+}
+
+/// What a status given to a code must be when it is not `CPB_STATUS_OK`.
+const REFUSES_A_CODE: &str = "a code that is not taken is refused with a status of a command, never with \
+                              CPB_STATUS_INTERNAL, CPB_STATUS_NOT_BUILT or CPB_STATUS_EMPTY";
+
 /// Changed bootstrapping codes (format 8.1) given to a new device that starts bootstrapping and
-/// to the host that takes a code of a new device: no call returns a defect of the library.
+/// to the host that takes a code of a new device, and among them the codes as they were issued.
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn fuzz_bootstrapping_codes() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/fuzz_inputs.rs::fuzz_bootstrapping_codes";
     const SECTION: &str = "api.md 7.2; format 8.1";
-    let suite = run_suite(TEST)?;
+    let (suite, lengths) = run_suite(TEST)?;
     let watchdog = Watchdog::start();
-    let mut world = World::new(SEED);
-    let group = hosted_group(&mut world, TEST, suite)?;
-    let host = group.host.device;
-    let device = new_device(&mut world, TEST, "fuzzed new device", suite)?;
-    let (_, host_code) = world.issue_bootstrapping_code(host, CODE_SECONDS, None)?;
-    let (_, device_code) = world.issue_bootstrapping_code(device, CODE_SECONDS, None)?;
-    let seeds = vec![host_code.code, device_code.code];
-    let mut random = Random::new(world.seed);
+    let mut fuzzed = FuzzedCodes::reach(TEST, suite)?;
+    let mut random = Random::new(SEED);
     let mut failed = Vec::new();
     let inputs = fuzz::inputs();
     for input in 0..inputs {
-        let index = usize::try_from(random.below(u64::try_from(seeds.len()).unwrap_or(1))).unwrap_or(0);
-        let seed = seeds.get(index).cloned().unwrap_or_default();
-        let (bytes, changes) = mutate(&mut random, &seed, &seeds);
-        let label = format!("input {input} (code {index} changed by {changes:?})");
-        watchdog.begin(too_long(TEST, SECTION, world.seed, &label));
-        let started = world.start_bootstrapping(device, &bytes, PROPOSED_NAME)?;
-        let (accepted, _) = world.accept_bootstrapping_code(host, CODE_SECONDS, &bytes)?;
-        watchdog.end();
-        fuzz::progress(TEST, input.saturating_add(1), inputs);
-        world.take_in_flight();
-        if started.status == cpb_status::CPB_STATUS_INTERNAL || accepted.status == cpb_status::CPB_STATUS_INTERNAL {
-            let claim = Claim {
-                test: TEST,
-                requirements: &[],
-                section: SECTION,
-                expected: "no call on a code returns CPB_STATUS_INTERNAL",
-                strength: Strength::Required,
-            };
-            let observed = format!("{label}: start_bootstrapping {:?}, accept {:?}", started.status, accepted.status);
-            failed.push(finding(&world, claim, &observed)?);
+        let seeds = [fuzzed.host_code.clone(), fuzzed.device_code.clone()];
+        // The inputs begin with the two codes as they were issued.
+        let turn = input % UNCHANGED_EVERY;
+        let (code, name) = match usize::try_from(turn).ok().and_then(|turn| seeds.get(turn)) {
+            Some(unchanged) => (unchanged.clone(), format!("input {input} (code {turn} as issued)")),
+            None => changed_input(&mut random, &seeds, input),
+        };
+        let unchanged = seeds.each_ref().map(|seed| *seed == code);
+        let watched = too_long(TEST, SECTION, SEED, &name);
+        let judged = watchdog.watch(watched, || fuzzed.judge(&code, unchanged, suite, lengths))?;
+        failed.extend(findings(&fuzzed.world, TEST, &name, judged.broken)?);
+        if judged.is_spent {
+            if fuzzed.world.devices.len() < DEVICES_OF_ONE_WORLD && fuzzed.world.violations().is_empty() {
+                fuzzed.take_a_new_device(TEST, suite)?;
+            } else {
+                fuzzed = FuzzedCodes::reach(TEST, suite)?;
+            }
         }
+        fuzz::progress(TEST, input.saturating_add(1), inputs);
     }
-    ran(&world, TEST, SECTION, inputs, &watchdog)?;
+    ran(&fuzzed.world, TEST, SECTION, inputs, &watchdog)?;
     fail_if_any(TEST, SEED, &failed)
 }

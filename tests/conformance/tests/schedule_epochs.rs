@@ -20,6 +20,7 @@ use cpb_conformance::captured::{
     Captured, OwnerKeys, bytes_of, join, latest_announcement, owner_held_group, supported_suites,
 };
 use cpb_conformance::catalog::{remove_member, rename_group, update_owner_key};
+use cpb_conformance::core_commands::Refusal;
 use cpb_conformance::group::{
     Group, Member, admit_held_devices, bootstrap_with_host_code, epochs_changed_to, event_kinds, group_with_members,
     hosted_group_with, new_device, reported, settle_network, state_of, step, step_ok,
@@ -34,7 +35,7 @@ use cpb_conformance::{Failure, fail_if_any, record};
 use cpb_simulator::interface::Destination;
 use cpb_simulator::results::Outcome;
 use cpb_simulator::{DeviceConfig, Envelope, Participant, Start, World};
-use cpb_sys::{cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_status, cpb_stop_reason};
+use cpb_sys::{cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_stop_reason};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x4550_4f43_4853_3031;
@@ -222,7 +223,7 @@ fn nothing_before_a_group_state_of_its_epoch(
          return CPB_STATUS_OK and no packet is sent",
     );
     let observed = format!("open_transfer {status:?}; packets sent {packets}");
-    if record(world, claim, &observed, status != cpb_status::CPB_STATUS_OK && packets == 0)? == Outcome::Failed {
+    if record(world, claim, &observed, Refusal::AnyRefusal.admits(status) && packets == 0)? == Outcome::Failed {
         failed.push(observed);
     }
     let mark = world.mark();

@@ -15,6 +15,7 @@
 use cpb_conformance::catalog::{
     bootstrap_with_short_code, remove_member_and_tell_it, rename_group, short_code_digits, update_owner_key,
 };
+use cpb_conformance::core_commands::Refusal;
 use cpb_conformance::group::{
     Group, Member, admit_held_devices, begin_member_sessions, bootstrap_with_host_code, event_kinds,
     group_with_members, hosted_group, new_device, reported, settle_network, state_of, step_ok,
@@ -192,7 +193,8 @@ fn tool_approves_no_group_state_with_two_lines_of_one_key() -> Result<(), Failur
         added.status,
         approved.map(|call| call.status)
     );
-    let refused = !added.is_ok() || approved.is_some_and(|call| !call.is_ok());
+    let last = approved.unwrap_or(added);
+    let refused = Refusal::AnyRefusal.admits(last.status);
     check(&world, claim, &observed, refused && sent == 0 && !reported_approval && after == before)
 }
 

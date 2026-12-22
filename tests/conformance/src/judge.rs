@@ -58,10 +58,12 @@ const WHOLLY_AUTHENTICATED: [cpb_message_kind; 13] = [
 ];
 
 /// The lengths of a suite that these judgements use, in bytes (format 4.2).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Lengths {
     /// `Nh`.
     pub hash: usize,
+    /// `Nkd`.
+    pub device_key: usize,
     /// `Nko`.
     pub owner_key: usize,
     /// `Nso`.
@@ -76,6 +78,7 @@ impl Lengths {
     pub fn of(lengths: &cpb_suite_lengths) -> Option<Self> {
         Some(Self {
             hash: usize::try_from(lengths.hash).ok()?,
+            device_key: usize::try_from(lengths.device_public_key).ok()?,
             owner_key: usize::try_from(lengths.owner_public_key).ok()?,
             owner_signature: usize::try_from(lengths.owner_signature).ok()?,
             device_signature: usize::try_from(lengths.device_signature).ok()?,
@@ -166,6 +169,7 @@ pub struct Genuine {
     whole: BTreeSet<Vec<u8>>,
     announcements: Vec<Announcement>,
     group_states: BTreeSet<Vec<u8>>,
+    lengths: Lengths,
 }
 
 impl Genuine {
@@ -214,7 +218,7 @@ impl Genuine {
             })
             .collect();
         let group_states = whole.iter().flat_map(|bytes| group_states_in(bytes, lengths)).collect();
-        Self { whole, announcements, group_states }
+        Self { whole, announcements, group_states, lengths }
     }
 
     /// Whether a participant made exactly these bytes.
@@ -229,9 +233,33 @@ impl Genuine {
         self.announcements.iter().find(|announcement| contains(bytes, &announcement.bytes))
     }
 
+    /// Whether the two announcements of copied key evidence are two that devices made: the signature
+    /// of each has to verify, so one that nobody made spoils the evidence (format 7.3).
+    fn both_announcements_of_evidence(&self, bytes: &[u8]) -> bool {
+        let made = |wanted: &[u8]| self.announcements.iter().any(|announcement| announcement.bytes == wanted);
+        announcements_of_evidence(bytes, self.lengths)
+            .is_some_and(|(first, second)| first != second && made(first) && made(second))
+    }
+
     fn group_state_in(&self, bytes: &[u8]) -> bool {
         self.group_states.iter().any(|state| contains(bytes, state))
     }
+}
+
+/// The `announcement` of `first` and of `second` of a `CopiedKeyEvidence`, each behind its `Group`
+/// and as long as its own header says (format 7.3).
+fn announcements_of_evidence(bytes: &[u8], lengths: Lengths) -> Option<(&[u8], &[u8])> {
+    let announced_session = |bytes: &'_ [u8]| -> Option<(usize, usize)> {
+        let start = lengths.group();
+        let length = stated_length(bytes.get(start..)?)?;
+        Some((start, start.checked_add(MESSAGE_HEADER_LENGTH)?.checked_add(length)?))
+    };
+    let sessions = bytes.get(MESSAGE_HEADER_LENGTH + TWO_BYTES + lengths.device_key..)?;
+    let (start, end) = announced_session(sessions)?;
+    let first = sessions.get(start..end)?;
+    let rest = sessions.get(end..)?;
+    let (start, end) = announced_session(rest)?;
+    Some((first, rest.get(start..end)?))
 }
 
 /// Every whole `GroupState` that stands inside `bytes`, found by its header, whose length the
@@ -279,9 +307,11 @@ fn unauthentic(bytes: &[u8], own: &[u8], genuine: &Genuine) -> Option<&'static s
         return (!genuine.made(bytes)).then_some("its signature or its tag does not verify: no participant made it");
     }
     match kind {
+        cpb_message_kind::CPB_MESSAGE_COPIED_KEY_EVIDENCE if !genuine.both_announcements_of_evidence(bytes) => {
+            Some("the signatures of the two announcements in it do not both verify: no participant made one of them")
+        }
         cpb_message_kind::CPB_MESSAGE_ANNOUNCEMENT_WITH_LINE
         | cpb_message_kind::CPB_MESSAGE_ANNOUNCEMENT_WITH_STATE
-        | cpb_message_kind::CPB_MESSAGE_COPIED_KEY_EVIDENCE
             if genuine.announcement_in(bytes).is_none() =>
         {
             Some("the signature of the announcement in it does not verify: no participant made it")
@@ -531,7 +561,7 @@ mod tests {
     use cpb_sys::{cpb_check, cpb_cipher_suite, cpb_message_kind, cpb_status};
     use std::collections::BTreeSet;
 
-    const LENGTHS: Lengths = Lengths { hash: 4, owner_key: 5, owner_signature: 6, device_signature: 7 };
+    const LENGTHS: Lengths = Lengths { hash: 4, device_key: 3, owner_key: 5, owner_signature: 6, device_signature: 7 };
     const HOST: &[u8] = b"host";
     const MEMBER: &[u8] = b"self";
     const OTHER: &[u8] = b"near";
@@ -664,6 +694,31 @@ mod tests {
         assert_eq!(must_discard(&with_line(1, &announcement), DeviceState::Member, MEMBER, &known), None);
         let forged = with_line(HELD_NUMBER, &announced(OTHER, 2, None));
         assert!(must_discard(&forged, DeviceState::Member, MEMBER, &known).is_some());
+    }
+
+    #[test]
+    fn evidence_needs_two_announcements_that_devices_made() {
+        let (first, second) = (announced(OTHER, 1, None), announced(OTHER, 1, Some(MEMBER)));
+        let evidence = |first: &[u8], second: &[u8], tail: &[u8]| {
+            let mut body = vec![0; 2 + LENGTHS.device_key];
+            for announcement in [first, second] {
+                body.extend_from_slice(&vec![0; LENGTHS.group()]);
+                body.extend_from_slice(announcement);
+            }
+            body.extend_from_slice(tail);
+            message(cpb_message_kind::CPB_MESSAGE_COPIED_KEY_EVIDENCE, &body)
+        };
+        let known = genuine(&[first.clone(), second.clone()]);
+        let judged = |bytes: &[u8]| must_discard(bytes, DeviceState::Member, MEMBER, &known);
+        assert_eq!(judged(&evidence(&first, &second, b"")), None);
+        assert_eq!(judged(&evidence(&second, &first, b"a tail")), None);
+        let forged = flipped(&second, second.len() - 1);
+        assert!(judged(&evidence(&first, &forged, b"")).is_some());
+        assert!(judged(&evidence(&forged, &first, b"")).is_some());
+        // The genuine second announcement behind the forged one is no part of the evidence.
+        assert!(judged(&evidence(&first, &forged, &second)).is_some());
+        assert!(judged(&evidence(&first, &first, b"")).is_some());
+        assert!(judged(shortened(&evidence(&first, &second, b""))).is_some());
     }
 
     #[test]

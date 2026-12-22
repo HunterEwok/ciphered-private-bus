@@ -106,7 +106,9 @@ each file names, since the format does not define one.
 `tools/crypto_tests/test_bus_vectors.py` checks every file a second way: it reads each structure
 back with the reader of `tools/cpb_format/`, computes every hash, HMAC and HKDF value with other
 libraries, verifies every signature, opens every encapsulation and packet, and opens the owner
-request and the host response from the side of the receiver.
+request and the host response from the side of the receiver. `test_second_implementations.py` beside
+it opens the packets and verifies the signatures whose keys are points with code apart from
+`tools/cpb_crypto/`, which first passes the published examples.
 
 ## Message Vectors
 
@@ -127,7 +129,8 @@ The expected outcome of each vector is written by hand in `tools/make_vectors.py
 the reader of `tools/cpb_format/` must agree with it before the file is written. Every signature in
 an accepted vector verifies, by the algorithms of `tools/cpb_crypto/`, under one of three signing keys
 that the file lists, and every field that names a signing key holds it; an accepted signed structure
-also gives the content its signature covers (Section 3.4), and `tools/crypto_tests/` verifies each.
+also gives the content its signature covers (Section 3.4), and `tools/crypto_tests/` verifies each, and
+each signature inside an accepted vector over the Group the text gives it.
 A signature here is an input to signature verification: an implementation signs with its own fresh
 randomness, and those bytes are never compared with these. The other bytes, such as hashes, come
 from SHAKE256 of a label and do not match what they name, so the files are the same on every run.

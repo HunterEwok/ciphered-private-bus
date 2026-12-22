@@ -53,6 +53,9 @@ LONG_CONTEXT_LENGTH = 300
 SAMPLE_VALUE_LENGTH = 40
 CONTENT_LENGTHS = (1, 64, 1000)
 BITS_PER_BYTE = 8
+COORDINATES = 2
+X_NOT_BELOW_P = "is p more than x of a point on the curve"
+HEXADECIMAL = 16
 # The lowest bit of the sequence number that each mask of TLSTREE in suite 0x0005 keeps: C_3, C_2
 # and C_1 of TLS_GOSTR341112_256_WITH_KUZNYECHIK_MGM_S ([RFC9367], Section 4.1.2); the key changes
 # where a bit at or above one of them changes.
@@ -139,6 +142,27 @@ def points_by_x(curve: PrimeCurve, below: int) -> Iterator[tuple[int, int]]:
         y = square_root(curve, x * x * x + curve.a * x + curve.b)
         if y is not None:
             yield x, y
+
+
+def point_with_x_not_below_p(curve: PrimeCurve, encode: Callable[[Point], bytes]) -> bytes:
+    """A point of the curve in the subgroup of order q or outside it, but of no small order, written
+    with x + p in the place of x: the bytes hold that number, and read modulo p they are the point."""
+    room = (1 << (curve.element_length * BITS_PER_BYTE)) - curve.p
+    for x, y in points_by_x(curve, room):
+        if curve.multiply(curve.cofactor, (x, y)) is not None:
+            return encode((x + curve.p, y))
+    raise AssertionError(f"{curve.name}: no point has an x below 2^n - p")
+
+
+def read_modulo_p(curve: PrimeCurve, encoding: bytes, *, little_endian: bool) -> Point:
+    """The point a reader takes from the encoding if it reduces x modulo p and checks no range."""
+    byte_order = "little" if little_endian else "big"
+    body = encoding[-COORDINATES * curve.element_length :]
+    x, y = (int.from_bytes(half, byte_order) for half in (body[: len(body) // 2], body[len(body) // 2 :]))
+    point = (x % curve.p, y)
+    if x < curve.p or not curve.contains(point):
+        raise AssertionError(f"{curve.name}: the encoding is not a point whose x is written as x + p")
+    return point
 
 
 def point_of_order_three(curve: PrimeCurve) -> tuple[int, int]:
@@ -480,6 +504,10 @@ class SuiteVectors:
         wrong = self.spake2plus_run(SHORT_CODE, OTHER_SHORT_CODE)
         if wrong["result"] != INVALID:
             raise AssertionError("SPAKE2+: another code gave the same keys")
+        exchange = SPAKE2PLUS_OF_SUITE[self.suite.number]
+        beyond = point_with_x_not_below_p(exchange.curve, exchange.encode)
+        self.check_shares_read_modulo_p(exchange, run, beyond)
+        w0 = int(run["w0"], HEXADECIMAL)
         return [
             {
                 "description": "the host was given another code: the confirmV of the new device does not verify",
@@ -491,6 +519,30 @@ class SuiteVectors:
                 "description": "shareP is not a point of the curve: the new device refuses it",
                 "refused_by": "new device",
                 "case": {"share_p": flip(bytes.fromhex(run["share_p"]), -1).hex()},
+                "result": INVALID,
+            },
+            {
+                "description": f"x of shareP {X_NOT_BELOW_P}: the new device refuses it",
+                "refused_by": "new device",
+                "case": {"share_p": beyond.hex()},
+                "result": INVALID,
+            },
+            {
+                "description": f"x of shareV {X_NOT_BELOW_P}: the host refuses it",
+                "refused_by": "host",
+                "case": {"share_v": beyond.hex()},
+                "result": INVALID,
+            },
+            {
+                "description": "shareP is w0 * M, so Z is the point at infinity: the new device refuses it",
+                "refused_by": "new device",
+                "case": {"share_p": exchange.encode(exchange.curve.multiply(w0, exchange.m)).hex()},
+                "result": INVALID,
+            },
+            {
+                "description": "shareV is w0 * N, so Z and V are the point at infinity: the host refuses it",
+                "refused_by": "host",
+                "case": {"share_v": exchange.encode(exchange.curve.multiply(w0, exchange.n)).hex()},
                 "result": INVALID,
             },
             {
@@ -506,6 +558,14 @@ class SuiteVectors:
                 "result": INVALID,
             },
         ]
+
+    @staticmethod
+    def check_shares_read_modulo_p(exchange: pake.Spake2Plus, run: dict[str, Any], share: bytes) -> None:
+        """Each side goes on with the share if it reads it modulo p, so only the range check refuses it."""
+        reduced = exchange.encode(read_modulo_p(exchange.curve, share, little_endian=False))
+        w0, w1, x, y = (int(run[name], HEXADECIMAL) for name in ("w0", "w1", "x", "y"))
+        exchange.prover_values(w0, w1, x, reduced)
+        exchange.verifier_values(w0, bytes.fromhex(run["L"]), y, reduced)
 
     def sespake_run(self, code_of_host: bytes) -> dict[str, Any]:
         """SESPAKE ([RFC8133]) as Section 8.6 uses it in suite 0x0005: the host is subject A with
@@ -558,6 +618,10 @@ class SuiteVectors:
         key_a, small_case_of_host = exchange.key_of_a(password_point, share_b, alpha)
         if not (small_case and small_case_of_host):
             raise AssertionError("SESPAKE: the small-order case was not reached")
+        beyond = point_with_x_not_below_p(exchange.curve, exchange.encode)
+        reduced = exchange.encode(read_modulo_p(exchange.curve, beyond, little_endian=True))
+        if exchange.key_of_b(password_point, reduced, beta)[1] or exchange.key_of_a(password_point, reduced, alpha)[1]:
+            raise AssertionError("SESPAKE: a side that reads the share modulo p does not go on with it")
         return [
             {
                 "description": "the host was given another code: MAC_A does not verify at the new device",
@@ -572,6 +636,12 @@ class SuiteVectors:
                 "result": INVALID,
             },
             {
+                "description": f"x of u_1 {X_NOT_BELOW_P}: the new device refuses it (Step 10)",
+                "refused_by": "new device",
+                "case": {"u_1": beyond.hex()},
+                "result": INVALID,
+            },
+            {
                 "description": "u_1 + Q_PW has small order: the new device takes z_B = 1 and refuses at Step 24",
                 "refused_by": "new device",
                 "case": {"u_1": share_a.hex(), "K_B": key_b.hex()},
@@ -581,6 +651,12 @@ class SuiteVectors:
                 "description": "u_2 is not a point of the curve: the host refuses it (Step 15)",
                 "refused_by": "host",
                 "case": {"u_2": flip(bytes.fromhex(run["u_2"]), 0).hex()},
+                "result": INVALID,
+            },
+            {
+                "description": f"x of u_2 {X_NOT_BELOW_P}: the host refuses it (Step 15)",
+                "refused_by": "host",
+                "case": {"u_2": beyond.hex()},
                 "result": INVALID,
             },
             {
@@ -834,6 +910,11 @@ class SuiteVectors:
             if scheme.decap(small, device["session_private_key"]) is not None:
                 raise AssertionError(f"{self.label('Decap')} took a point of small order")
             cases.append(self.encapsulation_case(SMALL_ORDER_DESCRIPTION, small, None, INVALID))
+        beyond = self.encoding_with_x_not_below_p()
+        if beyond is not None:
+            if scheme.decap(beyond, device["session_private_key"]) is not None:
+                raise AssertionError(f"{self.label('Decap')} took a point whose x is not below p")
+            cases.append(self.encapsulation_case(f"x of the point {X_NOT_BELOW_P}", beyond, None, INVALID))
         if isinstance(scheme, kem.XWing):
             cases.extend(self.x25519_part_cases(encapsulation))
         cases.extend(self.public_key_cases())
@@ -870,6 +951,21 @@ class SuiteVectors:
             return None
         return scheme.group.encode(self.small_order_point(curve))
 
+    def encoding_with_x_not_below_p(self) -> bytes | None:
+        """In a suite whose keys are points, the encoding of a point with x + p in the place of x
+        (format.md, Sections 4.3, 4.7 and 4.8). A reader that takes x modulo p gets a point with which
+        Encap and Decap give a secret, so only the range check refuses it."""
+        if not isinstance(self.suite.kem, kem.Dhkem):
+            return None
+        group = self.suite.kem.group
+        if not isinstance(group, kem.WeierstrassGroup):
+            group = kem.P256_OWN_ARITHMETIC
+        encoding = point_with_x_not_below_p(group.curve, group.encode)
+        reduced = read_modulo_p(group.curve, encoding, little_endian=group.little_endian)
+        # Raises KemError if the point read modulo p gives no secret.
+        group.shared_value(self.devices["B"]["session_private_key"], group.encode(reduced))
+        return encoding
+
     def encapsulation_case(
         self, description: str, encapsulation: bytes, secret: str | None, result: str
     ) -> dict[str, Any]:
@@ -893,6 +989,9 @@ class SuiteVectors:
             small = self.small_order_encoding()
             if small is not None:
                 refused.append((SMALL_ORDER_DESCRIPTION, small))
+            beyond = self.encoding_with_x_not_below_p()
+            if beyond is not None:
+                refused.append((f"x of the point {X_NOT_BELOW_P}", beyond))
         else:
             # The first coefficient of the ML-KEM key set to 4095, above q = 3329 ([FIPS203], Section 7.2).
             refused = [

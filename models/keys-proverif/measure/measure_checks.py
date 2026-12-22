@@ -10,6 +10,10 @@ solving the query, looking for a trace. At the end of a variant a line gives its
 seconds, its peak memory and the earlier answer that the list names. Ctrl-C stops every variant
 and prints the answers so far.
 
+A variant whose file has "set verboseRules = true." prints every rule it makes. Those rules are
+not written to its output: they are counted as they come, by the head of the conclusion, by the
+head of the selected fact and by size, and the alive lines and the last lines give the counts.
+
 Environment: PROVERIF (the program), MEASURE_WORK_DIR (where the outputs go), CHECKS_AT_ONCE and
 ALIVE_SECONDS (the seconds between alive lines).
 """
@@ -19,7 +23,9 @@ import resource
 import signal
 import subprocess
 import sys
+import threading
 import time
+from collections import Counter
 
 default_checks_at_once = 8
 memory_per_check_gib = 8
@@ -33,6 +39,10 @@ most_hypothesis_lines = 12
 read_size = 1 << 20
 carried_tail = 400
 no_core_file = (0, 0)
+rules_shown_setting = b"set verboseRules = true."
+large_rule_characters = 4000
+heads_shown = 4
+rules_between_kept_numbers = 200
 
 folder = os.path.dirname(os.path.abspath(__file__))
 library = os.path.join(os.path.dirname(folder), "primitives")
@@ -43,6 +53,11 @@ seconds_between_alive_lines = int(os.environ.get("ALIVE_SECONDS", default_second
 memory_limit_bytes = memory_per_check_gib * mebibytes_per_gibibyte * kibibytes_per_mebibyte * bytes_per_kibibyte
 
 rules_line = re.compile(rb"(\d+) rules inserted\. Base: (\d+) rules \((\d+) with conclusion selected\)\. Queue: (\d+) rules\.")
+first_word = re.compile(r"[A-Za-z][A-Za-z0-9_']*")
+numbered_word = re.compile(r"_[0-9]+$")
+selected_hypothesis = b"Rule with hypothesis fact "
+selected_conclusion = b"Rule with conclusion selected:"
+query_start = b"Starting query"
 markers = {"query": b"Starting query", "derivation": b"goal reachable: ",
            "trace not found": b"Could not find a trace", "trace found": b"A trace has been found"}
 
@@ -63,17 +78,65 @@ class Variant:
         self.rules = None
         self.counts = {marker: 0 for marker in markers}
         self.answer = None
+        with open(os.path.join(folder, name + ".pv"), "rb") as model:
+            self.counting = rules_shown_setting in model.read()
+        self.reader = None
+        self.conclusions, self.selected = Counter(), Counter()
+        self.rules_shown, self.longest_rule, self.large_rules = 0, 0, 0
 
     def start(self):
         def limits():
             resource.setrlimit(resource.RLIMIT_AS, (memory_limit_bytes, memory_limit_bytes))
             resource.setrlimit(resource.RLIMIT_CORE, no_core_file)
-        with open(self.output_name, "wb") as output:
-            self.process = subprocess.Popen([proverif, "-lib", library, os.path.join(folder, self.name + ".pv")],
-                                            stdout=output, stderr=subprocess.STDOUT, cwd=work_dir,
-                                            preexec_fn=limits)
+        command = [proverif, "-lib", library, os.path.join(folder, self.name + ".pv")]
+        if self.counting:
+            self.process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                            cwd=work_dir, preexec_fn=limits)
+            self.reader = threading.Thread(target=self.count_rules, daemon=True)
+            self.reader.start()
+        else:
+            with open(self.output_name, "wb") as output:
+                self.process = subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT, cwd=work_dir,
+                                                preexec_fn=limits)
         self.started = time.monotonic()
         say(f"start {self.name}; earlier: {self.earlier}")
+
+    def count_rules(self):
+        """Counts the rules that ProVerif prints and writes every other line to the output."""
+        stage = ""
+        rule_follows = False
+        with open(self.output_name, "wb") as output:
+            for raw in self.process.stdout:
+                if raw.startswith(selected_hypothesis):
+                    self.selected[stage + head(raw.split(b" selected: ", 1)[-1])] += 1
+                    rule_follows = True
+                elif raw.startswith(selected_conclusion):
+                    self.selected[stage + "conclusion"] += 1
+                    rule_follows = True
+                elif rule_follows:
+                    rule_follows = False
+                    rule = raw.rstrip()
+                    self.rules_shown += 1
+                    self.conclusions[stage + head(rule.rsplit(b" -> ", 1)[-1])] += 1
+                    self.longest_rule = max(self.longest_rule, len(rule))
+                    self.large_rules += len(rule) > large_rule_characters
+                elif rules_line.search(raw):
+                    if self.rules_shown % rules_between_kept_numbers == 0:
+                        output.write(raw)
+                        output.flush()
+                elif raw.strip():
+                    if raw.startswith(query_start):
+                        stage = "query: "
+                    output.write(raw)
+                    output.flush()
+
+    def count_lines(self):
+        def listed(counter):
+            return ", ".join(f"{name} {count}" for name, count in counter.most_common(heads_shown))
+        say(f"    {self.name}: rules shown {self.rules_shown}; longest {self.longest_rule} characters, "
+            f"{self.large_rules} over {large_rule_characters}")
+        say(f"    conclusions: {listed(self.conclusions)}")
+        say(f"    selected: {listed(self.selected)}")
 
     def seconds(self):
         return round(time.monotonic() - self.started)
@@ -123,8 +186,12 @@ class Variant:
         rules = ("no rules line yet" if self.rules is None else
                  "rules inserted {}, base {} ({} selected), queue {}".format(*(int(v) for v in self.rules)))
         say(f"  {self.name}: {self.seconds()} s, memory {now} MiB (peak {peak}); {self.stage()}; {rules}")
+        if self.counting:
+            self.count_lines()
 
     def finish(self, status, usage):
+        if self.reader:
+            self.reader.join()
         self.look()
         seconds = self.seconds()
         peak = usage.ru_maxrss // kibibytes_per_mebibyte
@@ -154,11 +221,26 @@ class Variant:
         verdict = "PASS" if self.expected in ("any", self.answer) else "FAIL"
         say(f"{verdict} {self.name}: {self.answer} (expected {self.expected}) in {seconds} s, peak {peak} MiB; "
             f"{self.stage()}; earlier: {self.earlier}")
+        if self.counting:
+            self.count_lines()
         if hypothesis:
             say(f"  the hypothesis of the trace of {self.name}:")
             for line in hypothesis:
                 say("    " + line.strip())
         return verdict
+
+
+def head(fact):
+    """The predicate and the first function of a fact, as in attacker(sign or event(TransferPacketAccepted.
+    A variable or a name stands as attacker(v), with its number left out; a tuple as attacker(tuple."""
+    words = fact.decode(errors="replace").strip().split("(")
+    if len(words) < 2:
+        return words[0]
+    found = first_word.match(words[1])
+    if not found:
+        return words[0] + "(tuple"
+    word = numbered_word.sub("", found.group(0))
+    return words[0] + "(" + (word if len(words) > 2 else word + ")")
 
 
 def main():

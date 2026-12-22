@@ -1,10 +1,10 @@
 (* SPDX-License-Identifier: MPL-2.0 *)
 (* SPDX-FileCopyrightText: 2026 HunterEwok *)
 
-(* Measuring variant transfer-1-sender-lists-no-device. Narrow form of the breakage of
+(* Measuring variant announcement-not-selected. Narrow code of the breakage of
    transfer_needs_permission_in_approved_group_state: the receiver accepts only from a sender whose
-   line lists no device. A receiver that does not check the sender's permissions accepts everything
-   this receiver accepts, so a trace found here is a trace of the full model with that breakage. *)
+   line lists no device. The announcement with a line is not selected. A hint changes only which
+   fact the resolution takes first; a false answer still comes with a trace of the process. *)
 
 (* Sessions and pipes: the session announcement and the addressed session announcement with the
    line of the sender (format, Sections 7.1, 7.2 and 7.5), the keys of a pipe (format, Section 10.2)
@@ -385,6 +385,9 @@ query receiver: verification_key, receiver_index: line_index, receiver_session: 
         sender_name_hash), lines)
       && (sender_index = host || index_in_list(receiver_index, sender_permissions)))
     || event(OwnerKeyStolen(held_group)).
+
+nounif number: bitstring, line: bitstring, lines: line_list, content: bitstring, signature: bitstring;
+  attacker(announcement_with_line( *number, *line, *lines, *content, *signature)).
 
 process
   ! new seed: group_seed;

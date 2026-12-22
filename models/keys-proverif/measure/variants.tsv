@@ -1,5 +1,8 @@
 name	expected answer	earlier answer
-transfer-1-sender-lists-no-device	false	none; the code that checks nothing: no answer in 35 min (block 6b)
-transfer-2-receiver-checks-its-own-line	false	none; the code that checks nothing: no answer in 35 min (block 6b)
-transfer-3-sender-lists-no-device-branches-left-out	false	none; the code that checks nothing: no answer in 600 s (transfer-1 of block 8)
-transfer-4-receiver-checks-its-own-line-branches-left-out	false	none; the code that checks nothing: no answer in 600 s (transfer-1 of block 8)
+rules-counted-branches-left-out	any	none; the same file without counting: transfer-3 of block 8b
+selection-term	false	none; without the hint: transfer-1 of block 8b
+packet-not-selected	false	none; without the hint: transfer-1 of block 8b
+announcement-not-selected	false	none; without the hint: transfer-1 of block 8b
+selection-term-branches-left-out	false	none; without the hint: transfer-3 of block 8b
+packet-not-selected-branches-left-out	false	none; without the hint: transfer-3 of block 8b
+announcement-not-selected-branches-left-out	false	none; without the hint: transfer-3 of block 8b

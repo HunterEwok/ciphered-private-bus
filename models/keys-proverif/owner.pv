@@ -4,7 +4,7 @@
 (* What the group owner signs and what the host signs: the group state (format, Section 6.1), the
    owner key update (format, Section 6.5), the group closure (format, Section 6.6), the next owner
    key proof and the group copy that a device continues the group from (format, Sections 6.9, 11.5
-   and 11.7), the group state certificate (format, Section 6.7) and the removal of a device by a
+   and 11.6), the group state certificate (format, Section 6.7) and the removal of a device by a
    group state whose key tree does not hold its key (format, Sections 6.8, 7.4 and 7.6).
 
    A device begins with the Group of an epoch of its group, as bootstrapping gives it, and follows
@@ -15,6 +15,9 @@
 (* Structures of this part. A group state keeps here its number, the line index of its host, the
    root of the tree of lines and the root of the key tree (format, Sections 6.1 and 6.8). *)
 
+(* The owner keys of a group, one for each epoch. The group owner makes one owner key update from
+   each Group: after an update that was dropped, it names the same new next owner key again (format,
+   Section 11.4), so an epoch never has a second key. *)
 type group_seed.
 fun owner_signing_key(group_seed, nat): signing_key [private].
 

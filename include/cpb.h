@@ -1210,9 +1210,10 @@ typedef enum cpb_record_kind {
     /**
      * Host: the group copy for a new host, which the application saves outside this device (format
      * 11.5). With index 0, the copy of the last approved group state or owner key update; with
-     * index 1, the copy that holds an alternate group state. The record holds every display name
-     * and no private key. cpb_core_take_group_copy takes it on the new host; cpb_core_load_record
-     * refuses it with CPB_STATUS_INVALID_ARGUMENT.
+     * index 1, the copy that holds an alternate group state, which the core asks to delete, if it
+     * gave one, when the host takes the next group state, moves to another epoch or stops being the
+     * host. The record holds every display name and no private key. cpb_core_take_group_copy takes
+     * it on the new host; cpb_core_load_record refuses it with CPB_STATUS_INVALID_ARGUMENT.
      */
     CPB_RECORD_GROUP_COPY = 33,
     /** Makes the enumeration 32 bits wide; never a value. */
@@ -3053,7 +3054,9 @@ cpb_status cpb_core_drop_admission_request(
  * session lifetime and the display name of the group. CPB_STATUS_WRONG_STATE while something the
  * group owner approved is not yet taken; after a group copy taken to continue the group, until the
  * owner key is updated (format 11.7); and for an alternate group state on a host without a group
- * state. Not thread-safe: call it for one object from one thread at a time.
+ * state. On a host that took an owner key update from the network it gives CPB_STATUS_WRONG_STATE
+ * until the host takes a group copy that brings the next owner key proof of its Group (format
+ * 11.5). Not thread-safe: call it for one object from one thread at a time.
  *
  * @param core The core.
  * @param kind The next group state, or an alternate one.
@@ -3169,7 +3172,9 @@ cpb_status cpb_core_draft_set_group_name(
  * group copy with index 1 holds it. CPB_STATUS_WRONG_STATE without a draft that names a host and
  * holds a session lifetime and the display name of the group, for an alternate group state that
  * names the current host, for one while one is approved under the same number, and on a device that
- * took a group copy to continue the group, until the owner key is updated. Not thread-safe: call it
+ * took a group copy to continue the group, until the owner key is updated. On a host that took an
+ * owner key update from the network it gives CPB_STATUS_WRONG_STATE until the host takes a group
+ * copy that brings the next owner key proof of its Group (format 11.5). Not thread-safe: call it
  * for one object from one thread at a time.
  *
  * @param core The core.
@@ -3188,7 +3193,9 @@ cpb_status cpb_core_approve_draft(cpb_core *core, uint64_t now);
  * gives CPB_STATUS_NOT_HOST. The update changes neither the host, nor the group members, nor the
  * permissions. A next owner key that is not the one the Group names gives
  * CPB_STATUS_INVALID_ARGUMENT. CPB_STATUS_WRONG_STATE on a device that created the group, before
- * its first group state, and while something the group owner approved is not yet taken. Not thread-
+ * its first group state, and while something the group owner approved is not yet taken. On a host
+ * that took an owner key update from the network it gives CPB_STATUS_WRONG_STATE until the host
+ * takes a group copy that brings the next owner key proof of its Group (format 11.5). Not thread-
  * safe: call it for one object from one thread at a time.
  *
  * @param core The core.

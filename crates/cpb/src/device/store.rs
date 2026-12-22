@@ -89,8 +89,7 @@ pub enum StoreContent {
     },
     /// The deletion of `CPB_RECORD_OLDEST_KEPT_EPOCH` of a former host.
     DeleteOldestKeptEpoch,
-    /// The deletion of `CPB_RECORD_GROUP_STATE_CERTIFICATE` of a former host (see
-    /// [`super::former_host`]).
+    /// The deletion of `CPB_RECORD_GROUP_STATE_CERTIFICATE` of a former host.
     DeleteIssuedCertificate,
     /// The deletion of `CPB_RECORD_FULL_GROUP_STATE` of a former host, the last of its records.
     DeleteFullGroupState,

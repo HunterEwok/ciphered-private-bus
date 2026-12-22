@@ -49,6 +49,15 @@ assertion inside a step. It prints one line for each check and at the end `ALL P
 `SOME FAILED`. `ivy_check summary=true bus.ivy` only reads the model: it checks that the conditions
 are in the decidable fragment of the tool and lists what is assumed and what is to be proved.
 
+```sh
+python3 models/bus-ivy/bus_ivy_controls.py
+```
+
+This script shows that the proof is not an empty one: it changes the model in one named place at a
+time and expects the tool to refuse each variant. The start exists and the axioms hold together,
+every step and every branch of a step can happen where all conditions hold, and a property fails
+when the rule it rests on is taken away.
+
 ## What it does not have yet
 
 `bus.ivy` declares the state of the bus, its steps, the properties named from the goals above and the

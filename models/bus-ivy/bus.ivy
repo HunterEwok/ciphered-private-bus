@@ -695,13 +695,14 @@ action take_evidence_about_itself(d:device, n1:session, g1:group, n2:session, g2
 ################################################################################
 
 # A later group state that names the device and another host, whoever delivers it, with the owner
-# key updates from the Group the device holds (Format 7.4, 9.7). A host stops being the host.
+# key updates from the Group the device holds (Format 7.4, 9.7). A host stops being the host. A new
+# session begins only in a later epoch.
 action take_state_as_member(d:device, g:group, s:group_state, m:session) = {
     require in_group(d) | role(d) = bootstrapped | role(d) = first_host;
     require held_group(d, g) & updates_lead(g, state_group(s)) & state_signed(s);
     require later_than_held(d, s);
     require state_names(s, d) & state_host(s) ~= d;
-    require fresh_session(d, m);
+    require state_group(s) ~= g -> fresh_session(d, m);
     call leave_host_role(d);
     role(d) := group_member;
     call hold_state(d, s);
@@ -732,7 +733,7 @@ action take_state_as_host(d:device, g:group, s:group_state, m:session) = {
     require held_group(d, g) & updates_lead(g, state_group(s)) & state_signed(s);
     require later_than_held(d, s);
     require state_host(s) = d;
-    require fresh_session(d, m);
+    require state_group(s) ~= g -> fresh_session(d, m);
     role(d) := host;
     hosted_group(d, state_group(s)) := true;
     bootstrapped_by_host(d, X) := bootstrapped_by_host(d, X) & ~state_names(s, X);

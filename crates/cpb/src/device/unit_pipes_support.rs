@@ -288,10 +288,22 @@ pub(super) fn give_to(nodes: &mut [Node<'_>], to: usize, from: usize, bytes: &[u
 }
 
 /// Checks that node `from` sends one message now: the announcement it holds of the session of
-/// node `to` with `boot_count`, as it came, to that node at its address (format 7.3).
+/// node `to` with `boot_count`, byte for byte as it came, to that node at its address, with no
+/// record and no event (format 7.3).
 pub(super) fn assert_sent_back(nodes: &mut [Node<'_>], from: usize, to: usize, boot_count: u32) {
     let sent = poll_message(&mut nodes[from].core).unwrap();
     assert!(poll_message(&mut nodes[from].core).is_none());
+    assert_eq!(nodes[from].core.poll_event().unwrap(), None);
+    assert!(super::unit_support::poll_record(&mut nodes[from].core).is_none());
+    let slot = slot_of(&nodes[from].core, &nodes[to].device());
+    let length = nodes[from].core.peer_table[slot].peer.as_ref().unwrap().announcement_length;
+    let held = super::peers::peer_part(
+        nodes[from].core.areas.peer_bytes,
+        first_suite(),
+        slot,
+        super::peers::PeerPart::Announcement { length },
+    );
+    assert_eq!(held, Some(sent.bytes.as_slice()));
     assert_eq!(sent.destination, Destination::Device { device: nodes[to].device(), address: nodes[to].address });
     let announcement = match AnyMessage::decode(&sent.bytes, first_suite()).unwrap() {
         AnyMessage::SessionAnnouncement(message) => Announcement::Session(message),

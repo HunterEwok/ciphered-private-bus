@@ -1142,3 +1142,16 @@ fn before_its_certificate_a_member_knows_the_host_by_its_line_and_takes_referenc
         assert_eq!(refused, [Err(Status::InvalidArgument); COMMANDS], "{} bytes", reference.len());
     }
 }
+
+#[test]
+fn a_transfer_shorter_than_the_queue_is_reported_with_every_free_place() {
+    let mut memories = memories(&transfer_config(), DEVICES);
+    let (mut nodes, _) = ready(&mut memories);
+    let second = nodes[SECOND].device();
+    let shortest = FIRST_PACKET;
+    assert!(shortest < QUEUED_PACKETS);
+    nodes[FIRST].core.open_transfer(MESSAGE_TIME, second.as_bytes(), shortest, PROTOCOL).unwrap();
+    let (events, _) = events_of(&mut nodes, FIRST);
+    let [Event::TransferWritable { writable_packets, .. }] = events[..] else { panic!("{events:?}") };
+    assert_eq!(writable_packets, QUEUED_PACKETS);
+}

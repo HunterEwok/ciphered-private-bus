@@ -260,6 +260,8 @@ fn the_announcement_held_of_a_revoked_device_goes_back_to_an_earlier_session() {
     let earlier = from_node(&first_round, SECOND);
     assert_eq!(give_to(&mut nodes, FIRST, SECOND, &earlier), Err(Status::Discarded));
     assert_eq!(refused(&nodes, FIRST), Rule::Session);
+    nodes[FIRST].take_events();
+    super::unit_session_support::confirm_records(&mut nodes[FIRST].core);
     assert_sent_back(&mut nodes, FIRST, SECOND, boot_count + 1);
 }
 

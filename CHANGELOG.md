@@ -19,7 +19,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   keys, group state certificate and line packets, and transfers of data packets with flow
   control and receive limits; for a host, the whole group state, group state certificates with
   suspensions and key revocations, the host lines, update packets and requests for the group
-  state it answers, and the removal notice to a device its group state no longer names; and,
+  state it answers, the host lines by which a new host makes itself known to the group members,
+  and the removal notice to a device its group state no longer names; and,
   for every device, a later group state taken from an update packet or a host line, which ends
   the transfers open under the earlier one, and the evidence of a copied device key, kept in
   its records, passed on to the host and its members, and refusing that device for good, the

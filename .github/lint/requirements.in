@@ -4,6 +4,6 @@
 # Linters installed from PyPI; requirements.txt pins them and their dependencies with hashes.
 ruff==0.17.7
 flake8==7.5.0
-wemake-python-styleguide==1.9.0
+wemake-python-styleguide==1.9.1
 typos==1.53.0
 shellcheck-py==0.11.0.1

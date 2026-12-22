@@ -19,7 +19,7 @@
 
 use super::events::{EVENT_KIND_GROUP_STATE_ACCEPTED, Event};
 use super::host::FIRST_HOST_NUMBER;
-use super::names::Rule;
+use super::names::{RecordKind, Rule};
 use super::peers::{Peer, PeerLink, PeerPart, peer_part};
 use super::unit_group_support::Bytes;
 use super::unit_group_support::TestGroup;
@@ -27,8 +27,8 @@ use super::unit_packets_support::{CertificateFields, certificate, certificate_pa
 use super::unit_pipes_support::*;
 use super::unit_session_support::join;
 use super::unit_state::{
-    EARLIER, LATER, anyone, confirm_with, fields_of, host_joins, host_line_of_lines, number_and_ready, numbered,
-    sealed_between, state_config, update_with,
+    EARLIER, LATER, anyone, confirm_with, fields_of, host_joins, host_line_message, host_line_of_lines,
+    number_and_ready, numbered, sealed_between, state_config, update_with,
 };
 use super::unit_support::*;
 use crate::codec::{
@@ -53,7 +53,7 @@ const FORGOTTEN_TRANSFERS: u32 = 5;
 
 /// Two group members and the host on the group state [`EARLIER`], their pipes made and the
 /// host's certificate taken by both.
-fn on_earlier(memories: &mut [Memory]) -> Vec<Node<'_>> {
+pub(super) fn on_earlier(memories: &mut [Memory]) -> Vec<Node<'_>> {
     let mut nodes = nodes_in(memories, state_config());
     let earlier = numbered(group_of(&nodes, HOST_LINE), EARLIER);
     for member in [FIRST, SECOND] {
@@ -69,7 +69,7 @@ fn on_earlier(memories: &mut [Memory]) -> Vec<Node<'_>> {
 
 /// The first member takes `later`, in which it stands at line `own`, from an update of the host
 /// with a certificate of `fields`, and writes its records.
-fn first_takes(nodes: &mut [Node<'_>], later: &TestGroup, own: u16, fields: CertificateFields) {
+pub(super) fn first_takes(nodes: &mut [Node<'_>], later: &TestGroup, own: u16, fields: CertificateFields) {
     let host_private = device_private(&nodes[HOST].core);
     let update = update_with(&host_private, later, FIRST, |parts| {
         parts.number = EARLIER;
@@ -81,6 +81,32 @@ fn first_takes(nodes: &mut [Node<'_>], later: &TestGroup, own: u16, fields: Cert
     give_to(nodes, FIRST, HOST, &packet).unwrap();
     confirm_with(&mut nodes[FIRST].core, Status::Ok);
     assert_eq!(nodes[FIRST].core.state().group_state_number, LATER);
+}
+
+/// The announcement the first member holds of the session of the second, beside line `index` of
+/// `later`.
+pub(super) fn second_beside_line(nodes: &[Node<'_>], later: &TestGroup, index: u16) -> Vec<u8> {
+    let peer = peer_of(nodes, SECOND);
+    let slot = slot_of(&nodes[FIRST].core, &peer.device);
+    let length = peer.announcement_length;
+    let area = &*nodes[FIRST].core.areas.peer_bytes;
+    let held = peer_part(area, later.suite, slot, PeerPart::Announcement { length }).unwrap();
+    let announcement = match AnyMessage::decode(held, later.suite).unwrap() {
+        AnyMessage::SessionAnnouncement(session) => crate::codec::Announcement::Session(session),
+        AnyMessage::AddressedSessionAnnouncement(addressed) => crate::codec::Announcement::Addressed(addressed),
+        other => panic!("not an announcement: {other:?}"),
+    };
+    let line = later.proven_line(index);
+    let message = AnnouncementWithLine {
+        minor_version: OWN_MINOR_VERSION,
+        group_state_number: LATER,
+        line: ProvenLine::read(&mut Reader::new(&line), later.suite).unwrap(),
+        announcement,
+        tail: &[],
+    };
+    let mut bytes = Bytes::default();
+    message.write(later.suite, &mut bytes).unwrap();
+    bytes.0
 }
 
 /// What the first member holds of node `other`.
@@ -230,6 +256,25 @@ fn a_new_group_state_and_its_certificate_wait_for_room_for_every_event_they_repo
     assert!(after.contains(&Event::SuspensionChanged { device: nodes[FIRST].device(), suspended: true }));
 }
 
+#[test]
+fn the_number_of_a_certificate_taken_while_a_new_group_state_is_written_is_not_written_after_it() {
+    let mut memories = memories(&state_config(), DEVICES);
+    let mut nodes = on_earlier(&mut memories);
+    confirm_with(&mut nodes[FIRST].core, Status::Ok);
+    let later = numbered(group_of(&nodes, HOST_LINE), LATER);
+    give(&mut nodes[FIRST].core, &anyone(), &host_line_message(&later, FIRST_LINE)).unwrap();
+    // The host certifies the earlier group state again meanwhile.
+    let earlier = numbered(group_of(&nodes, HOST_LINE), EARLIER);
+    let fields = CertificateFields { host_number: NEXT_HOST_NUMBER, ..fields_of(&earlier) };
+    let issued = certificate(&earlier, &fields, &device_private(&nodes[HOST].core));
+    let first = nodes[FIRST].device();
+    let packet = certificate_packet(&mut nodes[HOST].core, &first, &issued);
+    give_to(&mut nodes, FIRST, HOST, &packet).unwrap();
+    let written = confirm_with(&mut nodes[FIRST].core, Status::Ok);
+    assert_eq!(number_and_ready(&nodes, FIRST), (LATER, false));
+    assert!(written.iter().all(|(kind, _)| *kind != RecordKind::CertificateNumber), "{written:?}");
+}
+
 /// What the certificate of the later group state of the tests of marks says of the second member.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mark {
@@ -301,29 +346,8 @@ fn a_device_gets_its_place_in_the_new_group_state_also_from_an_announcement_of_i
     let mut nodes = on_earlier(&mut memories);
     // A certificate that revokes its key would refuse its announcement (format 6.7, 7.5).
     let later = places_changed(&mut nodes, Mark::Suspended);
-    // The announcement held of the session of the second member, now beside its later line.
-    let peer = peer_of(&nodes, SECOND);
-    let slot = slot_of(&nodes[FIRST].core, &peer.device);
-    let length = peer.announcement_length;
-    let held = peer_part(nodes[FIRST].core.areas.peer_bytes, later.suite, slot, PeerPart::Announcement { length })
-        .unwrap()
-        .to_vec();
-    let announcement = match AnyMessage::decode(&held, later.suite).unwrap() {
-        AnyMessage::SessionAnnouncement(session) => crate::codec::Announcement::Session(session),
-        AnyMessage::AddressedSessionAnnouncement(addressed) => crate::codec::Announcement::Addressed(addressed),
-        other => panic!("not an announcement: {other:?}"),
-    };
-    let line = later.proven_line(FIRST_LINE);
-    let message = AnnouncementWithLine {
-        minor_version: OWN_MINOR_VERSION,
-        group_state_number: LATER,
-        line: ProvenLine::read(&mut Reader::new(&line), later.suite).unwrap(),
-        announcement,
-        tail: &[],
-    };
-    let mut bytes = Bytes::default();
-    message.write(later.suite, &mut bytes).unwrap();
-    give_to(&mut nodes, FIRST, SECOND, &bytes.0).unwrap();
+    let message = second_beside_line(&nodes, &later, FIRST_LINE);
+    give_to(&mut nodes, FIRST, SECOND, &message).unwrap();
     assert_placed_and_marked(&mut nodes, Mark::Suspended);
 }
 

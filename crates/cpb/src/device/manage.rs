@@ -9,7 +9,7 @@
 //!
 //! 1. [`Step::Salting`]: a draft that is approved waits for random bytes for the salts of its new names.
 //! 2. [`Step::Signing`]: the group owner is asked for the owner signatures of what is to be approved,
-//!    which lies in its area with zeros in place of them.
+//!    which lies in its area with room for them.
 //! 3. [`Step::Approving`]: `CPB_RECORD_APPROVED_CHANGE` is written.
 //! 4. [`Step::Copying`]: the group copy is written ([`super::group_copy`]).
 //! 5. [`Step::Taking`]: the records of what the core holds then are written, in an order that a loss
@@ -364,11 +364,9 @@ impl Core<'_> {
         Err(Failure::new(Status::NotHost, section, here!()))
     }
 
-    /// Whether a group member holds a group copy, or an owner key update made on it that it has not
-    /// taken yet.
-    pub(super) fn holds_copy(&self) -> bool {
-        let update = |change: Change| change.subject == Subject::OwnerKeyUpdate;
-        self.management.proof.is_some() || self.management.change.is_some_and(update)
+    /// Whether a group member holds a group copy: its next owner key proof is the last of its records.
+    pub(super) const fn holds_copy(&self) -> bool {
+        self.management.proof.is_some()
     }
 
     /// The cipher suite of the group held, also by a host without a group state.
@@ -417,7 +415,6 @@ impl Core<'_> {
         let group = Group { owner_key, epoch: FIRST_EPOCH, next_owner_key_hash };
         self.management.incoming = None;
         let areas = &mut self.areas;
-        areas.owner_scratch.fill(0);
         let proof = NextOwnerKeyProof {
             minor_version: OWN_MINOR_VERSION,
             cipher_suite: suite,
@@ -474,7 +471,6 @@ impl Core<'_> {
             Err(failure) if failure.status != Status::SeedNotStored => return Err(failure),
             _ => {}
         }
-        self.management.incoming = None;
         self.management.change = Some(Change::at(Subject::GroupState, Step::Salting, 0));
         self.step(SECTION_MANAGEMENT, here!());
         Ok(())
@@ -520,7 +516,6 @@ impl Core<'_> {
         self.management.incoming = None;
         let areas = &mut self.areas;
         let group = held_group(areas.group, self.group_records.group, &self.config)?;
-        areas.owner_scratch.fill(0);
         let owner_signature = areas.owner_scratch.get(..lengths.owner_signature).ok_or_else(|| internal(here!()))?;
         let update = OwnerKeyUpdate {
             minor_version: OWN_MINOR_VERSION,
@@ -571,7 +566,6 @@ impl Core<'_> {
         self.management.incoming = None;
         let areas = &mut self.areas;
         let group = held_group(areas.group, self.group_records.group, &self.config)?;
-        areas.owner_scratch.fill(0);
         let owner_signature = areas.owner_scratch.get(..suite.lengths().owner_signature);
         let closure = GroupClosure {
             minor_version: OWN_MINOR_VERSION,
@@ -909,7 +903,6 @@ impl Core<'_> {
     /// further; a record of what was approved is lent to its end.
     pub(super) fn drop_change(&mut self) {
         self.management.change = None;
-        self.management.incoming = None;
         self.areas.next_owner_key.zeroize();
         self.store.unqueue(self.store_table, StoreContent::is_managed);
         self.store.abandon(self.store_table, |content| *content == StoreContent::Managed(ManagedRecord::GroupCopy));

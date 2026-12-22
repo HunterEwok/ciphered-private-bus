@@ -98,6 +98,8 @@ mod unit_interface_group;
 #[cfg(test)]
 mod unit_kept;
 #[cfg(test)]
+mod unit_load_managed;
+#[cfg(test)]
 mod unit_long_message;
 #[cfg(test)]
 mod unit_manage;
@@ -113,6 +115,8 @@ mod unit_no_suite;
 mod unit_offer;
 #[cfg(test)]
 mod unit_owner_update;
+#[cfg(test)]
+mod unit_owner_work;
 #[cfg(test)]
 mod unit_packets;
 #[cfg(test)]

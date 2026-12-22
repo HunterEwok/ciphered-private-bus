@@ -541,8 +541,7 @@ impl Core<'_> {
         let lengths = suite.lengths();
         let group = held_group(areas.group, self.group_records.group, &self.config)?;
         let group_name = areas.draft.get(..NAME_ROOM).and_then(name_in).ok_or_else(|| internal(here!()))?;
-        // The owner signature and the roots are zeros until they are known.
-        areas.owner_scratch.fill(0);
+        // The owner signature is room, and the roots are zeros, until they are known.
         let signature = areas.owner_scratch.get(..lengths.owner_signature).ok_or_else(|| internal(here!()))?;
         let mut name_hash = [0; MAX_HASH_LENGTH];
         let name = RefHashValue::Written(&|sink| group_name.write(suite, sink));

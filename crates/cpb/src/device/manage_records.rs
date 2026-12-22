@@ -6,7 +6,7 @@
 //!
 //! A change goes in this order, each record only once the one before it is confirmed: what the group
 //! owner approved, then the group copy, then the records of what the core holds once it takes the change.
-//! Only then does the core take it (see [`super::take_change`]). The record of what was approved is
+//! Only then does the core take it (see `crates/cpb/src/device/take_change.rs`). The record of what was approved is
 //! deleted last, so that a start of the device after a loss of power at any point finds either a change
 //! still to be taken or one that is taken.
 //!
@@ -377,10 +377,8 @@ impl Core<'_> {
         let leftovers = &mut self.management.leftovers;
         match kind {
             RecordKind::FullGroupState => leftovers.remove(Leftover::FullGroupState),
-            RecordKind::OldestKeptEpoch => {
-                leftovers.remove(Leftover::OldestEpoch);
-                self.oldest_epoch_deleted();
-            }
+            // Without that record it is no leftover any more.
+            RecordKind::OldestKeptEpoch => self.oldest_epoch_deleted(),
             RecordKind::NextOwnerKeyProof => leftovers.remove(Leftover::Proof),
             RecordKind::ApprovedChange => leftovers.remove(Leftover::Approved),
             _ => self.note_member_record(kind, index, false),

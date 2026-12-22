@@ -124,6 +124,11 @@ impl Storage {
     /// Writes the next record of `core` and confirms it; `None` if none waits.
     pub(super) fn store_next(&mut self, core: &mut Core<'_>) -> Option<Written> {
         let polled = poll_record(core)?;
+        Some(self.confirm(core, polled))
+    }
+
+    /// Writes or deletes `polled` and confirms it to `core`.
+    pub(super) fn confirm(&mut self, core: &mut Core<'_>, polled: Polled) -> Written {
         let deleted = polled.operation == StoreOperation::Delete;
         let place = (polled.kind.value(), polled.index);
         if deleted {
@@ -134,7 +139,7 @@ impl Storage {
             self.records.insert(place, polled.bytes);
         }
         core.confirm_store(polled.store_id, Status::Ok.value(), 0).unwrap();
-        Some((polled.kind, polled.index, deleted))
+        (polled.kind, polled.index, deleted)
     }
 
     /// Lets the next record of `core` fail; its kind, or `None` if none waits.
@@ -161,6 +166,11 @@ impl Storage {
     /// Whether a record of `kind` is kept.
     pub(super) fn has(&self, kind: RecordKind) -> bool {
         self.kept().iter().any(|(kept, _)| *kept == kind)
+    }
+
+    /// The bytes of the record of `kind` under `index`.
+    pub(super) fn bytes_of(&self, kind: RecordKind, index: u32) -> Vec<u8> {
+        self.records[&(kind.value(), index)].clone()
     }
 
     /// Puts the record `bytes` of `kind` under `index` into it.

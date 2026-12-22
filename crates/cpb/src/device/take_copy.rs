@@ -201,7 +201,6 @@ impl Core<'_> {
             || self.deletes_leftovers()
             || self.former_host.deletes()
             || self.writes_group_change()
-            || self.lends_approved()
             || self.store.holds(self.store_table, StoreContent::is_managed);
         if given || is_host || is_busy {
             return Err(refuse(Status::WrongState, here!()));
@@ -229,7 +228,6 @@ impl Core<'_> {
         let key = self.areas.next_owner_key.get_mut(..next_owner_key.len()).ok_or_else(|| internal(here!()))?;
         let mut copy = if offset == 0 {
             key.copy_from_slice(next_owner_key);
-            self.areas.copy_updates.fill(0);
             IncomingCopy::new(copy_length)
         } else {
             let same = |copy: &IncomingCopy| copy.length == copy_length && copy.received == offset;
@@ -267,13 +265,9 @@ impl Core<'_> {
                 }
                 return Ok(());
             }
-            // The header of a message gives its length.
-            let mut wanted = self.wanted_of_copy(copy, suite)?;
-            if let Err(refused) = wanted {
-                copy.dropped = Some(refused);
-                return Ok(());
-            }
-            let needed = wanted.unwrap_or(0).saturating_sub(copy.held).min(left.len());
+            // A message whose header is refused is dropped below, once that is whole.
+            let wanted = self.wanted_of_copy(copy, suite)?.unwrap_or(0);
+            let needed = wanted.saturating_sub(copy.held).min(left.len());
             let (taken, rest) = left.split_at_checked(needed).ok_or_else(|| internal(here!()))?;
             let target_end = copy.held.saturating_add(needed);
             let target = self.areas.owner_scratch.get_mut(copy.held..target_end);
@@ -286,9 +280,8 @@ impl Core<'_> {
             }
             copy.held = target_end;
             left = rest;
-            // The header may just have come whole.
-            wanted = self.wanted_of_copy(copy, suite)?;
-            match wanted {
+            // The header of a message, which gives its length, may just have come whole.
+            match self.wanted_of_copy(copy, suite)? {
                 Err(refused) => copy.dropped = Some(refused),
                 Ok(wanted) if wanted == copy.held => {
                     if let Err(refused) = self.read_copied_message(copy, suite)? {

@@ -26,8 +26,6 @@ use crate::manage_api::*;
 
 /// A number of bytes that a null pointer cannot have.
 const SOME_LENGTH: usize = 4;
-/// A line no group of these tests has.
-const NO_LINE: u16 = 9;
 /// A line index before a call writes it.
 const UNWRITTEN: u16 = 0x5A5A;
 
@@ -162,6 +160,8 @@ mod life {
     const OWNER_KEYS: [u8; 3] = [0x20, 0x28, 0x30];
     /// The session lifetime of the group, in seconds.
     const LIFETIME: u32 = 600;
+    /// A line no group of these tests has.
+    const NO_LINE: u16 = 9;
     /// The random bytes of the two devices: another device key for each.
     const ENTROPY: [u8; 2] = [0x11, 0x22];
 

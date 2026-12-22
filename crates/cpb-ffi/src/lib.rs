@@ -252,4 +252,6 @@ mod group_tests;
 #[cfg(test)]
 mod layout_tests;
 #[cfg(test)]
+mod manage_tests;
+#[cfg(test)]
 mod owner_key_tests;

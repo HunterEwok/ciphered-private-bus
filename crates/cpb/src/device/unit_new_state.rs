@@ -19,7 +19,7 @@
 
 use super::events::{EVENT_KIND_GROUP_STATE_ACCEPTED, Event};
 use super::host::FIRST_HOST_NUMBER;
-use super::names::Rule;
+use super::names::{RecordKind, Rule};
 use super::peers::{Peer, PeerLink, PeerPart, peer_part};
 use super::unit_group_support::Bytes;
 use super::unit_group_support::TestGroup;
@@ -27,8 +27,8 @@ use super::unit_packets_support::{CertificateFields, certificate, certificate_pa
 use super::unit_pipes_support::*;
 use super::unit_session_support::join;
 use super::unit_state::{
-    EARLIER, LATER, anyone, confirm_with, fields_of, host_joins, host_line_of_lines, number_and_ready, numbered,
-    sealed_between, state_config, update_with,
+    EARLIER, LATER, anyone, confirm_with, fields_of, host_joins, host_line_message, host_line_of_lines,
+    number_and_ready, numbered, sealed_between, state_config, update_with,
 };
 use super::unit_support::*;
 use crate::codec::{
@@ -254,6 +254,25 @@ fn a_new_group_state_and_its_certificate_wait_for_room_for_every_event_they_repo
     let after = &events[accepted..];
     assert!(after.contains(&Event::Ready));
     assert!(after.contains(&Event::SuspensionChanged { device: nodes[FIRST].device(), suspended: true }));
+}
+
+#[test]
+fn the_number_of_a_certificate_taken_while_a_new_group_state_is_written_is_not_written_after_it() {
+    let mut memories = memories(&state_config(), DEVICES);
+    let mut nodes = on_earlier(&mut memories);
+    confirm_with(&mut nodes[FIRST].core, Status::Ok);
+    let later = numbered(group_of(&nodes, HOST_LINE), LATER);
+    give(&mut nodes[FIRST].core, &anyone(), &host_line_message(&later, FIRST_LINE)).unwrap();
+    // The host certifies the earlier group state again meanwhile.
+    let earlier = numbered(group_of(&nodes, HOST_LINE), EARLIER);
+    let fields = CertificateFields { host_number: NEXT_HOST_NUMBER, ..fields_of(&earlier) };
+    let issued = certificate(&earlier, &fields, &device_private(&nodes[HOST].core));
+    let first = nodes[FIRST].device();
+    let packet = certificate_packet(&mut nodes[HOST].core, &first, &issued);
+    give_to(&mut nodes, FIRST, HOST, &packet).unwrap();
+    let written = confirm_with(&mut nodes[FIRST].core, Status::Ok);
+    assert_eq!(number_and_ready(&nodes, FIRST), (LATER, false));
+    assert!(written.iter().all(|(kind, _)| *kind != RecordKind::CertificateNumber), "{written:?}");
 }
 
 /// What the certificate of the later group state of the tests of marks says of the second member.

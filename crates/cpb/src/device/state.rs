@@ -772,6 +772,9 @@ impl Core<'_> {
             // reports the marks it sets (format 6.7).
             self.certificate = CertificateHeld::default();
             self.areas.certificate.zeroize();
+            // The number of a certificate taken while the records were written is of the group state
+            // before: none is held to write any more.
+            self.store.unqueue(self.store_table, |content| *content == StoreContent::CertificateNumber);
             self.end_transfers(None, EndReason::GroupStateChanged);
             self.restart_transfer_numbers();
             let role = if held.is_host() { Role::Host } else { Role::Member };

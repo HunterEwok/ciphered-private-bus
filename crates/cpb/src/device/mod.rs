@@ -103,6 +103,8 @@ mod unit_bootstrap_rows;
 #[cfg(test)]
 mod unit_bootstrap_shown;
 #[cfg(test)]
+mod unit_bootstrap_state;
+#[cfg(test)]
 mod unit_bootstrap_support;
 #[cfg(test)]
 mod unit_bootstrapped;

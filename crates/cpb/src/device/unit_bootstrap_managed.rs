@@ -46,6 +46,8 @@ const GIVEN_NAME: &[u8] = b"lamp";
 const VALID_SECONDS: u32 = 600;
 /// The parts a group copy is given in.
 const COPY_PART: usize = 512;
+/// The index of the record with the number of the group state shown.
+const ONLY_INDEX: u32 = 0;
 /// More rounds of messages than any test needs.
 const MOST_ROUNDS: usize = 64;
 /// Bytes of a transfer.
@@ -183,11 +185,20 @@ fn a_device_not_admitted_yet_keeps_its_request_and_its_session() {
     let device = nodes[OTHER].device();
     admit(&mut nodes, &mut storages, &keys, NEW);
     assert!(nodes[HOST].core.peer_slot(device.as_bytes()).is_some());
+    let named_from = |nodes: &[Node<'_>], node: usize| {
+        let slot = nodes[HOST].core.peer_slot(nodes[node].device().as_bytes()).unwrap();
+        let peer = nodes[HOST].core.peer_table[slot].peer.as_ref().unwrap();
+        (peer.unnamed_from, peer.update_owed)
+    };
+    // The host owes the device the group state that names it from the one it was shown.
+    assert_eq!(named_from(&nodes, NEW), (Some(FIRST_GROUP_STATE_NUMBER), Some(FIRST_GROUP_STATE_NUMBER)));
     settle(&mut nodes, &mut storages);
     assert_eq!(nodes[NEW].core.state().role, Role::Member);
     assert_eq!(nodes[OTHER].core.state().role, Role::NewDevice);
     assert_eq!(nodes[HOST].core.admission_request(0).unwrap().device, device);
     assert_eq!(admit(&mut nodes, &mut storages, &keys, OTHER), OTHER_LINE);
+    // One that is a group member already takes the certificate, and asks for the group state itself.
+    assert_eq!(named_from(&nodes, NEW), (None, None));
     settle(&mut nodes, &mut storages);
     assert!(nodes.iter().all(|node| node.core.state().ready));
     assert_eq!(nodes[OTHER].core.state().role, Role::Member);
@@ -320,6 +331,34 @@ fn a_bootstrapped_device_that_takes_a_copy_loses_nothing_with_the_power() {
     assert!(reached.iter().all(|held| [&with_copy, &last].contains(&held)), "{reached:?}");
     assert_eq!((last.0, last.1), (Role::HostWithoutGroupState, NEXT_EPOCH));
     assert!(!last.3.iter().any(|(kind, _)| [RecordKind::ShownGroupState, RecordKind::HostLine].contains(kind)));
+}
+
+#[test]
+fn a_copy_given_to_a_device_whose_group_shown_is_not_whole_is_deleted_with_it() {
+    let keys = OwnerKeys::new();
+    let mut memories = memories(&config(), PAIR);
+    let (mut nodes, mut storages) = created_group(&mut memories, &keys);
+    bootstrap(&mut nodes, &mut storages, NEW);
+    let before = storages[NEW].kept();
+    give_copy(&mut nodes[NEW].core, &copy_of(&storages[HOST]), keys.public(1), COPY_PART).unwrap();
+    storages[NEW].store_all(&mut nodes[NEW]);
+    // What the owner approved with the copy is written first, and the power is lost.
+    update(&mut nodes[NEW], &keys, 0);
+    keys.answer(&mut nodes[NEW].core);
+    let (kind, index, _) = storages[NEW].store_next(&mut nodes[NEW].core).unwrap();
+    assert_eq!(kind, RecordKind::ApprovedChange);
+    assert!(storages[NEW].kept().contains(&(kind, index)));
+    let of_copy: Vec<_> = storages[NEW].kept().into_iter().filter(|record| !before.contains(record)).collect();
+    assert!(!of_copy.is_empty());
+    // The record says that another group state was shown, whose records were not written.
+    let mut number = storages[NEW].bytes_of(RecordKind::ShownGroupState, ONLY_INDEX);
+    super::records::encode_shown_group_state(NEXT_STATE_NUMBER, &mut number).unwrap();
+    storages[NEW].put(RecordKind::ShownGroupState, ONLY_INDEX, number);
+    let mut memory = Memory::new(&config(), 0);
+    let mut node = storages[NEW].start(&mut memory, config());
+    storages[NEW].store_all(&mut node);
+    assert_eq!(node.core.state().role, Role::Outside);
+    assert!(!of_copy.iter().any(|record| storages[NEW].kept().contains(record)));
 }
 
 #[test]

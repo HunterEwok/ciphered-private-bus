@@ -171,9 +171,13 @@ fn a_device_is_owed_the_certificate_or_the_group_state_that_names_it() {
     (peer.certificate_owed, peer.update_owed, peer.unnamed_from) = (false, Some(STATE_NUMBER), None);
     peer.owe_certificate();
     assert_eq!((peer.certificate_owed, peer.update_owed), (true, Some(STATE_NUMBER)));
-    (peer.update_owed, peer.unnamed_from) = (None, Some(STATE_NUMBER));
+    // One that has shown none yet gets the group state, and once that went, the certificate too.
+    peer.unnamed_from = Some(STATE_NUMBER);
     peer.owe_certificate();
     assert_eq!((peer.certificate_owed, peer.update_owed), (false, Some(STATE_NUMBER)));
+    peer.update_owed = None;
+    peer.owe_certificate();
+    assert_eq!((peer.certificate_owed, peer.update_owed), (true, Some(STATE_NUMBER)));
 }
 
 #[test]

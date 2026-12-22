@@ -242,8 +242,11 @@ impl Core<'_> {
             };
             let (_, key_revoked) = self.hosted_marks_of(line_index);
             let Some(peer) = self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()) else { continue };
+            // What was owed is of the group state before: the certificate of this one asks again.
+            peer.update_owed = None;
             if peer.is_bootstrapped() {
                 peer.unnamed_from = Some(before);
+                peer.update_owed = peer.unnamed_from;
             }
             peer.line_index = line_index;
             peer.link = rights;
@@ -252,9 +255,6 @@ impl Core<'_> {
             peer.line_held = false;
             peer.lines_sent = 0;
             peer.lines_owed = u8::from(peer.pipe.keys.is_some());
-            // What was owed is of the group state before: the certificate of this one asks again,
-            // except of a device that takes no certificate yet.
-            peer.update_owed = peer.unnamed_from;
             peer.evidence_from = None;
             peer.certificate_owed = false;
         }

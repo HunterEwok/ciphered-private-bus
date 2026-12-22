@@ -325,7 +325,8 @@ impl Core<'_> {
             return Err(refuse(Status::PeerKeyCopied, here!()));
         }
         // Before a group state certificate is taken in the session, a member sends only to the
-        // host (format 9.5; goal 9); the host is known by its line before its session is.
+        // host (format 9.5; goal 9); the host is known by its line before its session is. The host
+        // sends once it issued one.
         if !self.is_ready() {
             let to_host = match peer {
                 Some(peer) => peer.link.is_host,
@@ -427,6 +428,10 @@ impl Core<'_> {
             return Err(refuse(Status::InvalidArgument, here!()));
         }
         let device = self.reference_given(receiver).ok_or_else(|| refuse(Status::InvalidArgument, here!()))?;
+        // What the state of this device refuses comes before what the transfer does.
+        if self.sends_suspended() {
+            return Err(refuse(Status::Suspended, here!()));
+        }
         let slot = self
             .find_transfer(&device, Direction::Outgoing, transfer_number)
             .ok_or_else(|| refuse(Status::UnknownTransfer, here!()))?;
@@ -443,9 +448,6 @@ impl Core<'_> {
         }
         if end_of_transfer && packet_number <= highest_given {
             return Err(refuse(Status::InvalidArgument, here!()));
-        }
-        if self.sends_suspended() {
-            return Err(refuse(Status::Suspended, here!()));
         }
         let Some(index) = self.queue_table.iter().position(|entry| entry.entry.is_none()) else {
             if let Some(Transfer { side: Side::Outgoing { blocked, .. }, .. }) =
@@ -916,7 +918,7 @@ impl Core<'_> {
     fn sending_peer(&self, device: &KeyReference) -> Option<usize> {
         let slot = self.peer_slot(device.as_bytes())?;
         let peer = self.peer_table.get(slot)?.peer.as_ref()?;
-        let ready = self.is_ready() || peer.link.is_host;
+        let ready = self.sends_to_any_member() || peer.link.is_host;
         (ready && peer.pipe.keys.is_some() && !peer.marks.key_revoked).then_some(slot)
     }
 

@@ -86,6 +86,14 @@ pub(super) fn peer_bytes(area: &mut [u8], suite: CipherSuite, slot: usize) -> Op
     Some(PeerBytes { session_key, own_secret, their_secret, own_encapsulation, display_name, announcement })
 }
 
+/// The place in `area` of the signature kept of the own addressed session announcement to the
+/// device of slot `slot`, for the group suite `suite`; `None` in a core that never hosts.
+pub(super) fn kept_signature(area: &mut [u8], suite: CipherSuite, slot: usize) -> Option<&mut [u8]> {
+    let length = suite.lengths().device_signature;
+    let start = length.checked_mul(slot)?;
+    area.get_mut(start..start.checked_add(length)?)
+}
+
 /// One part of the bytes of a peer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum PeerPart {
@@ -151,6 +159,43 @@ pub(super) enum Answer {
     Cancelled,
 }
 
+/// What a host keeps of its addressed session announcement once it is sent (format 7.2).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum KeptAnswer {
+    /// Nothing: the device takes it as it comes.
+    #[default]
+    Nothing,
+    /// Its encapsulation and signature, to send the same bytes again: the device may have discarded
+    /// it, not knowing this host yet.
+    Kept,
+    /// The same, to be sent again now.
+    Again,
+}
+
+/// Which group state a device showed its host with the line beside its announcement (format 7.5).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum GroupStateShown {
+    /// Not an earlier one.
+    #[default]
+    NotEarlier,
+    /// One before the host's: it may not know this device as its host yet (format 7.4).
+    Earlier,
+}
+
+/// Where the `HostLine` of a host to a session announced beside the line of an earlier group
+/// state stands: one for each session (format 7.4, 11).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum HostLineAnswer {
+    /// The session was not announced beside such a line, or beside a line of the host's group
+    /// state since.
+    #[default]
+    NotOwed,
+    /// To be sent, once the host has issued its group state certificate.
+    Owed,
+    /// Sent.
+    Sent,
+}
+
 /// The kinds of packet without a number of their own that a pair exchange carries, each with
 /// its place in [`ReceiveKey::taken`] (format 9.12).
 pub(super) const ONCE_KINDS: [PacketKind; 4] =
@@ -195,6 +240,8 @@ pub(super) struct Pipe {
     pub(super) their_encapsulation: [u8; MAX_HASH_LENGTH],
     /// The keys, once both secrets are held.
     pub(super) keys: Option<PipeKeys>,
+    /// Host: what is kept of the own addressed session announcement once it is sent.
+    pub(super) kept_answer: KeptAnswer,
     /// The threshold of the transfer numbers of the other device in this pipe (goal 4).
     pub(super) transfer_threshold: u32,
 }
@@ -209,6 +256,7 @@ impl Pipe {
             own_encapsulation: [0; MAX_HASH_LENGTH],
             their_encapsulation: [0; MAX_HASH_LENGTH],
             keys: None,
+            kept_answer: KeptAnswer::Nothing,
             transfer_threshold: 0,
         }
     }
@@ -223,6 +271,14 @@ pub struct PeerLink {
     pub may_send_to: bool,
     /// The group state permits it to send transfers to this device.
     pub may_receive_from: bool,
+}
+
+impl PeerLink {
+    /// Whether the two devices exchange packets: one of them is the host, or a permission links
+    /// them (format 7.2).
+    pub(super) const fn lets_packets_pass(self) -> bool {
+        self.is_host || self.may_send_to || self.may_receive_from
+    }
 }
 
 /// What keeps this device from another (`api.md` 5.3; goals 8, 9).
@@ -275,6 +331,10 @@ pub(super) struct Peer {
     /// Host: evidence packets are owed to it after the certificate it was sent, about the copied
     /// keys from this slot of the table of copied keys on (format 9.14).
     pub(super) evidence_from: Option<usize>,
+    /// Host: which group state the last line its session was announced beside is of.
+    pub(super) shown: GroupStateShown,
+    /// Host: the `HostLine` that answers an announcement of this session beside such a line.
+    pub(super) host_line: HostLineAnswer,
     /// What keeps this device from it.
     pub(super) marks: PeerMarks,
     /// The pipe with that session.
@@ -376,6 +436,9 @@ impl Core<'_> {
             bytes.their_secret.zeroize();
             bytes.own_encapsulation.zeroize();
         }
+        if let Some(signature) = kept_signature(self.areas.kept_signatures, group.suite, slot) {
+            signature.zeroize();
+        }
         if let Some(peer) = self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()) {
             peer.pipe.own_secret = false;
             peer.pipe.their_secret = false;
@@ -412,6 +475,24 @@ impl Core<'_> {
         self.areas.answer_signature.zeroize();
     }
 
+    /// Forgets the display name and the addresses of the device of slot `slot`, and when it was
+    /// last heard.
+    pub(super) fn forget_contact(&mut self, slot: usize) {
+        if let Some(group) = self.group
+            && let Some(bytes) = peer_bytes(self.areas.peer_bytes, group.suite, slot)
+        {
+            bytes.display_name.zeroize();
+        }
+        if let Some(addresses) = self.addresses_of(slot) {
+            addresses.fill(AddressSlot::default());
+        }
+        if let Some(peer) = self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()) {
+            peer.display_name = None;
+            peer.address_count = 0;
+            peer.last_received = 0;
+        }
+    }
+
     /// Forgets the peer of slot `slot`, its bytes and its addresses.
     pub(super) fn forget_peer(&mut self, slot: usize) {
         self.end_pipe(slot);
@@ -419,12 +500,9 @@ impl Core<'_> {
             && let Some(bytes) = peer_bytes(self.areas.peer_bytes, group.suite, slot)
         {
             bytes.session_key.zeroize();
-            bytes.display_name.zeroize();
             bytes.announcement.zeroize();
         }
-        if let Some(addresses) = self.addresses_of(slot) {
-            addresses.fill(AddressSlot::default());
-        }
+        self.forget_contact(slot);
         if let Some(entry) = self.peer_table.get_mut(slot) {
             entry.peer = None;
         }
@@ -468,7 +546,8 @@ impl Core<'_> {
             link: peer.link,
             marks: peer.marks,
             display_name,
-            boot_count: peer.boot_count,
+            // The announcement of a copied key is held, but no session goes with it (format 7.3).
+            boot_count: if peer.marks.key_copied { 0 } else { peer.boot_count },
             last_received: peer.last_received,
             address_count: u32::try_from(peer.address_count).map_err(|_| Status::Internal)?,
         })

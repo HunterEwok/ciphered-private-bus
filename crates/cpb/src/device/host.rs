@@ -123,6 +123,13 @@ pub fn issued_certificate_record_length(suite: CipherSuite, members: u16) -> usi
     with_header(longest_certificate(suite))
 }
 
+/// Bytes of the signature a host of `suite` keeps of the addressed session announcement it sent to
+/// a device, to send it again (format 7.2); 0 for a device that never hosts.
+#[must_use]
+pub fn kept_signature_length(suite: CipherSuite, members: u16) -> usize {
+    if members == 0 { 0 } else { suite.lengths().device_signature }
+}
+
 /// Bytes of the longest `SignatureContent` of a group state certificate a host of `suite` signs; 0
 /// for a device that never hosts (format 3.4, 6.7).
 #[must_use]
@@ -279,6 +286,15 @@ pub struct Hosted {
     pub last_drafted: Option<u32>,
     /// The record of `signed` waits for room in the table of records.
     pub record_owed: bool,
+    /// Another certificate was asked for while the first of this group state is still to be issued:
+    /// it is drafted once that one is (format 6.7).
+    pub next_owed: bool,
+    /// This device was not the host before this group state: once it issues the first group state
+    /// certificate of it, it tells every other group member that it is.
+    pub became_host: bool,
+    /// The line from which on the group members are still to be told so, each with a `HostLine`
+    /// (format 7.4, 11); none before and after.
+    pub untold_from: Option<u16>,
 }
 
 /// The records of the group a host holds as given back.
@@ -632,6 +648,9 @@ pub fn take_hosted_group(
             draft: None,
             last_drafted: None,
             record_owed: false,
+            next_owed: false,
+            became_host: false,
+            untold_from: None,
         },
     })
 }

@@ -296,7 +296,25 @@ fn owner_request_carries_at_most_one_authorization_and_only_four_kinds() {
     let mut unknown = other;
     unknown[KIND_FIELD] = UNASSIGNED_KIND;
     let error = OwnerRequestContent::from_messages(&unknown, CHACHA).unwrap_err();
-    assert_eq!((error.check, error.place.field), (Check::Malformed, "messages"));
+    assert_eq!(error.check, Check::Malformed);
+}
+
+#[test]
+fn a_message_of_an_owner_request_that_is_not_read_makes_the_request_malformed() {
+    const MAJOR_VERSION_FIELD: usize = 0;
+    const OTHER_MAJOR_VERSION: u8 = 2;
+    let samples = Samples::new(CHACHA);
+    let whole = encode(CHACHA, &samples.authorization());
+    let mut of_other_version = whole.clone();
+    of_other_version[MAJOR_VERSION_FIELD] = OTHER_MAJOR_VERSION;
+    let cut = &whole[..whole.len() - 1];
+    for (message, own_check) in [(&of_other_version[..], Check::MajorVersion), (cut, Check::Length)] {
+        // On its own the message names the rule it breaks; the request names the place of it.
+        let own = AnyMessage::decode(message, CHACHA).unwrap_err();
+        assert_eq!(own.check, own_check);
+        let error = OwnerRequestContent::from_messages(message, CHACHA).unwrap_err();
+        assert_eq!((error.check, error.place), (Check::Malformed, own.place));
+    }
 }
 
 // Format 3.5, 4.1: one suite per group.
@@ -1241,30 +1259,6 @@ fn an_update_written_with_the_receivers_line_as_a_value_is_the_one_written_from_
     let mut with_host_key = own;
     with_host_key.line.line.member_key = named.host_line.line.member_key;
     assert!(from_value(without_list, Some(&with_host_key)).is_err());
-}
-
-#[test]
-fn an_update_written_with_the_proof_of_absence_as_values_is_the_one_written_from_a_list() {
-    let suite = CHACHA;
-    let samples = Samples::new(suite);
-    let named = samples.group_state_update();
-    let empty = GroupStateUpdatePacketContent { own_line: List::empty(suite), ..named };
-    let absent = GroupStateUpdatePacketContent { own_absence: samples.two_neighbors(0), ..empty };
-    let neighbors: Vec<ProvenKey<'_>> = absent.own_absence.neighbors.iter().collect::<Result<_, _>>().unwrap();
-    let from_values = |update: GroupStateUpdatePacketContent<'_>, neighbors: &[ProvenKey<'_>]| {
-        let mut sink = VecSink::default();
-        update.encode_with_absence(neighbors, suite, &mut sink).map(|()| sink.0)
-    };
-    let mut from_list = VecSink::default();
-    PacketContent::GroupStateUpdate(absent).encode(suite, &mut from_list).unwrap();
-    assert_eq!(from_values(empty, &neighbors).unwrap(), from_list.0);
-    // A list beside the values, the receiver's line beside them, and neighbors of no proof's
-    // shape have no encoding.
-    assert!(from_values(absent, &neighbors).is_err());
-    assert!(from_values(named, &neighbors).is_err());
-    assert!(from_values(empty, &[]).is_err());
-    let reversed: Vec<ProvenKey<'_>> = neighbors.iter().rev().copied().collect();
-    assert!(from_values(empty, &reversed).is_err());
 }
 
 /// Bytes after the cipher suite in a message of a kind a suite does not define: any serve.

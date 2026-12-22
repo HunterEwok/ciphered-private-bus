@@ -609,8 +609,15 @@ fn the_host_sends_transfers_to_a_member_and_takes_them_from_one() {
     let mut memories = memories(&transfer_config(), DEVICES);
     let (mut nodes, _) = ready(&mut memories);
     let host = nodes[HOST].device();
-    // The host is ready from its start: a member takes its transfer, and it takes one from a
-    // member (format 9.5).
+    // Before it issues a certificate, the host opens none, and a session it does not hold is no
+    // matter yet.
+    for receiver in [nodes[FIRST].device(), host] {
+        let opened = nodes[HOST].core.open_transfer(MESSAGE_TIME, receiver.as_bytes(), LENGTH, PROTOCOL);
+        assert_eq!(opened, Err(Status::NotReady));
+    }
+    // The test signs the certificates of this host itself. A member takes its transfer, and it
+    // takes one from a member (format 9.5).
+    nodes[HOST].core.certificate.in_session = true;
     let to_member = open(&mut nodes, HOST, FIRST).unwrap();
     send(&mut nodes, (HOST, FIRST, to_member), FIRST_PACKET, true, PAYLOAD).unwrap();
     assert_eq!(settle(&mut nodes), []);
@@ -639,6 +646,13 @@ fn the_sender_gives_nothing_while_suspended_and_marks_last_above_every_number_gi
     suspending.suspended = vec![FIRST_LINE];
     certify(&mut nodes, &group, &suspending, FIRST);
     assert_eq!(send(&mut nodes, to_second, highest + 1, true, PAYLOAD), Err(Status::Suspended));
+    // The suspension comes before what the transfer or a session not held would refuse.
+    assert_eq!(send(&mut nodes, to_second, LENGTH + 1, false, PAYLOAD), Err(Status::Suspended));
+    let unknown = (FIRST, SECOND, number + 1);
+    assert_eq!(send(&mut nodes, unknown, FIRST_PACKET, false, PAYLOAD), Err(Status::Suspended));
+    let own = nodes[FIRST].device();
+    let opened = nodes[FIRST].core.open_transfer(MESSAGE_TIME, own.as_bytes(), LENGTH, PROTOCOL);
+    assert_eq!(opened, Err(Status::Suspended));
     assert_eq!(settle(&mut nodes), []);
     let (events, _) = events_of(&mut nodes, SECOND);
     assert!(events.is_empty(), "{events:?}");
@@ -1127,4 +1141,17 @@ fn before_its_certificate_a_member_knows_the_host_by_its_line_and_takes_referenc
         ];
         assert_eq!(refused, [Err(Status::InvalidArgument); COMMANDS], "{} bytes", reference.len());
     }
+}
+
+#[test]
+fn a_transfer_shorter_than_the_queue_is_reported_with_every_free_place() {
+    let mut memories = memories(&transfer_config(), DEVICES);
+    let (mut nodes, _) = ready(&mut memories);
+    let second = nodes[SECOND].device();
+    let shortest = FIRST_PACKET;
+    assert!(shortest < QUEUED_PACKETS);
+    nodes[FIRST].core.open_transfer(MESSAGE_TIME, second.as_bytes(), shortest, PROTOCOL).unwrap();
+    let (events, _) = events_of(&mut nodes, FIRST);
+    let [Event::TransferWritable { writable_packets, .. }] = events[..] else { panic!("{events:?}") };
+    assert_eq!(writable_packets, QUEUED_PACKETS);
 }

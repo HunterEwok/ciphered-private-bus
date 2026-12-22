@@ -28,11 +28,11 @@ use super::transmit::TransportAddress;
 use super::unit_group_support::*;
 use super::unit_packets_support::{CertificateFields, certificate, certificate_packet, device_private, sealed_by};
 use super::unit_pipes_support::*;
-use super::unit_session_support::{SESSION_LOAD_PART, START, join};
+use super::unit_session_support::{SESSION_LOAD_PART, START, join, poll_message};
 use super::unit_support::*;
 use crate::codec::{
-    Element, GroupState, HostLine, KeyAbsenceProof, List, MAX_OWN_LINE_ELEMENTS, MessageKind, OWN_MINOR_VERSION,
-    PacketContent, PacketKind, Place, ProvenLine, Reader, StateRequestPacketContent,
+    AnyMessage, Element, GroupState, HostLine, KeyAbsenceProof, List, MAX_OWN_LINE_ELEMENTS, MessageKind,
+    OWN_MINOR_VERSION, PacketContent, PacketKind, Place, ProvenLine, Reader, StateRequestPacketContent,
 };
 use crate::status::Status;
 
@@ -84,8 +84,33 @@ pub(super) fn host_joins(core: &mut Core<'_>, group: &TestGroup) {
     }
 }
 
+/// Gives the host its records of `group`, starts its session and passes messages among the nodes
+/// until none is left before the record of its first certificate is written: the group members, on
+/// an earlier group state, made their pipes with it. The `HostLine`s it owes them then are lost on
+/// the way, so that they learn of the later group state from that certificate (format 9.6, 9.11).
+pub(super) fn host_joins_pipes(nodes: &mut [Node<'_>], group: &TestGroup) {
+    for (kind, bytes) in group.host_records() {
+        load(&mut nodes[HOST].core, kind, &bytes, SESSION_LOAD_PART).unwrap();
+    }
+    nodes[HOST].core.start_session(START).unwrap();
+    let mut certificate = None;
+    while let Some(polled) = poll_record(&mut nodes[HOST].core) {
+        if polled.kind == RecordKind::GroupStateCertificate {
+            certificate = Some(polled.store_id);
+        } else {
+            nodes[HOST].core.confirm_store(polled.store_id, Status::Ok.value(), 0).unwrap();
+        }
+    }
+    settle_apart(nodes);
+    nodes[HOST].core.confirm_store(certificate.unwrap(), Status::Ok.value(), 0).unwrap();
+    for _ in 0..HOST {
+        let lost = poll_message(&mut nodes[HOST].core).unwrap();
+        assert!(matches!(AnyMessage::decode(&lost.bytes, group.suite).unwrap(), AnyMessage::HostLine(_)));
+    }
+}
+
 /// Two group members on the group state [`EARLIER`] and the host on [`LATER`] of the same lines,
-/// their sessions started; and the group of the host.
+/// their pipes with the host made by [`host_joins_pipes`]; and the group of the host.
 pub(super) fn members_behind(memories: &mut [Memory]) -> (Vec<Node<'_>>, TestGroup) {
     members_behind_with(memories, host_config())
 }
@@ -98,7 +123,7 @@ fn members_behind_with(memories: &mut [Memory], config: Config) -> (Vec<Node<'_>
         join(&mut nodes[member].core, &earlier, u16::try_from(member).unwrap());
     }
     let later = numbered(earlier, LATER);
-    host_joins(&mut nodes[HOST].core, &later);
+    host_joins_pipes(&mut nodes, &later);
     (nodes, later)
 }
 
@@ -237,7 +262,7 @@ fn transfers_end_when_the_member_takes_a_later_group_state() {
         join(&mut nodes[member].core, &earlier, u16::try_from(member).unwrap());
     }
     let later = numbered(group_of(&nodes, HOST_LINE), LATER);
-    host_joins(&mut nodes[HOST].core, &later);
+    host_joins_pipes(&mut nodes, &later);
     settle_apart(&mut nodes);
     // While their records of the later group state wait, both members take a certificate of the
     // earlier one from the host and open a transfer in it.
@@ -440,7 +465,7 @@ fn a_peer_takes_its_place_in_the_later_group_state_from_its_line() {
     later.lines[first].permissions = later.lines[second].permissions.clone();
     later.lines[second].permissions = permissions;
     let later = numbered(later, LATER);
-    host_joins(&mut nodes[HOST].core, &later);
+    host_joins_pipes(&mut nodes, &later);
     settle_apart(&mut nodes);
     for member in [FIRST, SECOND] {
         confirm_with(&mut nodes[member].core, Status::Ok);
@@ -462,7 +487,7 @@ const FIRST_INDEX: u16 = 0;
 const SECOND_INDEX: u16 = 1;
 
 /// A `HostLine` of `group` for line `own` of it, in the clear.
-fn host_line_message(group: &TestGroup, own: u16) -> Vec<u8> {
+pub(super) fn host_line_message(group: &TestGroup, own: u16) -> Vec<u8> {
     host_line_of_lines(group, &group.proven_line(group.host), &group.proven_line(own))
 }
 

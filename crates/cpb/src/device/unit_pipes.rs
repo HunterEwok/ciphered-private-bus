@@ -472,6 +472,39 @@ fn an_answer_to_another_session_is_discarded() {
 }
 
 #[test]
+fn an_addressed_announcement_held_is_sent_back_as_it_came() {
+    let config = test_config();
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, _) = started_group(&mut memories, config);
+    let earlier = from_node(&announcements(&mut nodes), SECOND);
+    // The second member begins a session whose own announcement is lost: the first knows it by the
+    // answer to its own alone.
+    nodes[SECOND].core.start_session(START + 1).unwrap();
+    confirm_records(&mut nodes[SECOND].core);
+    collect(&mut nodes);
+    nodes[FIRST].core.start_session(START + 1).unwrap();
+    confirm_records(&mut nodes[FIRST].core);
+    let own = from_node(&announcements(&mut nodes), FIRST);
+    give_to(&mut nodes, SECOND, FIRST, &own).unwrap();
+    let answer = from_node(&collect(&mut nodes), SECOND);
+    give_to(&mut nodes, FIRST, SECOND, &answer).unwrap();
+    collect(&mut nodes);
+    nodes[FIRST].event_kinds();
+    let Ok(AnyMessage::AnnouncementWithLine(with_line)) = AnyMessage::decode(&answer, first_suite()) else {
+        panic!("a member answers with its line")
+    };
+    let Announcement::Addressed(addressed) = with_line.announcement else { panic!("not addressed") };
+    assert_eq!(give_to(&mut nodes, FIRST, SECOND, &earlier), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[FIRST].core), Rule::Session);
+    let slot = slot_of(&nodes[FIRST].core, &nodes[SECOND].device());
+    let length = nodes[FIRST].core.peer_table[slot].peer.as_ref().unwrap().announcement_length;
+    let part = super::peers::PeerPart::Announcement { length };
+    let held = super::peers::peer_part(nodes[FIRST].core.areas.peer_bytes, first_suite(), slot, part).unwrap();
+    assert_eq!(held, encode(&AnyMessage::AddressedSessionAnnouncement(addressed)));
+    assert_sent_back(&mut nodes, FIRST, SECOND, addressed.boot_count);
+}
+
+#[test]
 fn a_member_takes_alone_only_the_hosts_announcement() {
     let config = test_config();
     let mut memories = memories(&config, DEVICES);

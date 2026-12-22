@@ -7,7 +7,7 @@
 
 use super::failure::{Failure, SECTION_SESSION, SECTION_TRANSMIT, here};
 use super::log::KeyReference;
-use super::peers::peer_bytes;
+use super::peers::{GroupStateShown, KeptAnswer, PeerSlot, kept_signature, peer_bytes};
 use super::pipes::{AnswerFrom, AnswerStage, SECTION_PIPES, answer};
 use super::session::{Announcing, held_group};
 use super::{Core, Phase, group};
@@ -123,6 +123,15 @@ pub(super) struct Lending {
     offset: usize,
 }
 
+/// Where the signature of the own addressed session announcement being written lies.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AnswerSignature {
+    /// In the area of the one just made.
+    Made,
+    /// Among those a host keeps.
+    Kept,
+}
+
 impl Core<'_> {
     /// The next part of a message to send (`cpb_core_poll_transmit`), or `None`. The bytes stay
     /// valid until the next call into the core. A message that waits for a record to be confirmed
@@ -171,8 +180,18 @@ impl Core<'_> {
             return Ok(None);
         };
         if session.announcing == (Announcing::Made { queued: false }) {
+            // A member that may not know this host learns of it before it is answered.
+            if let Some(host_line) = self.write_owed_host_line()? {
+                return Ok(Some(host_line));
+            }
             if let Some(answer) = self.write_answer()? {
                 return Ok(Some(answer));
+            }
+            if let Some(again) = self.write_answer_again()? {
+                return Ok(Some(again));
+            }
+            if let Some(host_line) = self.write_next_host_line()? {
+                return Ok(Some(host_line));
             }
             if let Some(reply) = self.write_clear_reply()? {
                 return Ok(Some(reply));
@@ -192,13 +211,66 @@ impl Core<'_> {
 
     /// Writes the own addressed session announcement that is signed, if any, to its device with
     /// the address of its last message (format 7.2, `api.md` 5.1); its encapsulation is erased
-    /// then.
+    /// then. A host keeps both for a device that may not know it as its host yet and so discards
+    /// the announcement.
     fn write_answer(&mut self) -> Result<Option<(Destination, usize)>, Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_PIPES, location);
         let Some(answering) = self.answering.filter(|answering| answering.stage == AnswerStage::Signed) else {
             return Ok(None);
         };
         let slot = answering.slot;
+        let written = self.write_addressed_announcement(slot, AnswerSignature::Made)?;
+        self.answering = None;
+        let suite = self.group.ok_or_else(|| internal(here!()))?.suite;
+        let areas = &mut self.areas;
+        let peer =
+            self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()).ok_or_else(|| internal(here!()))?;
+        if peer.shown == GroupStateShown::Earlier {
+            let signature =
+                areas.answer_signature.get(..suite.lengths().device_signature).ok_or_else(|| internal(here!()))?;
+            kept_signature(areas.kept_signatures, suite, slot)
+                .ok_or_else(|| internal(here!()))?
+                .copy_from_slice(signature);
+            peer.pipe.kept_answer = KeptAnswer::Kept;
+        } else if let Some(bytes) = peer_bytes(areas.peer_bytes, suite, slot) {
+            bytes.own_encapsulation.zeroize();
+        }
+        areas.answer_signature.zeroize();
+        self.step(SECTION_PIPES, here!());
+        Ok(Some(written))
+    }
+
+    /// Host: writes the own addressed session announcement kept for a device that now shows it
+    /// knows this host, the same bytes as before (format 7.2, 7.5); what was kept is erased.
+    fn write_answer_again(&mut self) -> Result<Option<(Destination, usize)>, Failure> {
+        let internal = |location| Failure::new(Status::Internal, SECTION_PIPES, location);
+        let wanted =
+            |entry: &PeerSlot| entry.peer.as_ref().is_some_and(|peer| peer.pipe.kept_answer == KeptAnswer::Again);
+        let Some(slot) = self.peer_table.iter().position(wanted) else { return Ok(None) };
+        let written = self.write_addressed_announcement(slot, AnswerSignature::Kept)?;
+        let suite = self.group.ok_or_else(|| internal(here!()))?.suite;
+        if let Some(signature) = kept_signature(self.areas.kept_signatures, suite, slot) {
+            signature.zeroize();
+        }
+        if let Some(bytes) = peer_bytes(self.areas.peer_bytes, suite, slot) {
+            bytes.own_encapsulation.zeroize();
+        }
+        if let Some(peer) = self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()) {
+            peer.pipe.kept_answer = KeptAnswer::Nothing;
+        }
+        self.step(SECTION_PIPES, here!());
+        Ok(Some(written))
+    }
+
+    /// Writes the own addressed session announcement to the device of slot `slot` with the
+    /// encapsulation in its bytes and the signature `from`, a group member's beside its line (format
+    /// 7.2, 7.5): its destination and length.
+    fn write_addressed_announcement(
+        &mut self,
+        slot: usize,
+        from: AnswerSignature,
+    ) -> Result<(Destination, usize), Failure> {
+        let internal = |location| Failure::new(Status::Internal, SECTION_PIPES, location);
         let held = self.group.ok_or_else(|| internal(here!()))?;
         let suite = held.suite;
         let device = self.device_reference().ok_or_else(|| internal(here!()))?;
@@ -208,8 +280,11 @@ impl Core<'_> {
         let destination = Destination::Device { device: peer.device, address };
         let areas = &mut self.areas;
         let group = held_group(areas.group, self.group_records.group, &self.config)?;
-        let signature =
-            areas.answer_signature.get(..suite.lengths().device_signature).ok_or_else(|| internal(here!()))?;
+        let signature = match from {
+            AnswerSignature::Made => areas.answer_signature.get(..suite.lengths().device_signature),
+            AnswerSignature::Kept => kept_signature(areas.kept_signatures, suite, slot).map(|signature| &*signature),
+        }
+        .ok_or_else(|| internal(here!()))?;
         let announcement = answer(
             suite,
             &AnswerFrom {
@@ -243,14 +318,7 @@ impl Core<'_> {
             };
             message.write(suite, &mut writer).map_err(|_| internal(here!()))?;
         }
-        let length = writer.written();
-        self.answering = None;
-        self.areas.answer_signature.zeroize();
-        if let Some(bytes) = peer_bytes(self.areas.peer_bytes, suite, slot) {
-            bytes.own_encapsulation.zeroize();
-        }
-        self.step(SECTION_PIPES, here!());
-        Ok(Some((destination, length)))
+        Ok((destination, writer.written()))
     }
 
     /// Writes the own session announcement: a group member's inside an `AnnouncementWithLine`

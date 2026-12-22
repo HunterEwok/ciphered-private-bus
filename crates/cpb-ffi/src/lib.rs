@@ -70,7 +70,10 @@ pub const BUILD_FEATURE_KEY_IN_LIBRARY: u32 = 4;
 
 /// Every function of the host part is written in this version of the library; until then the
 /// part is not named, though the build feature is on, since its functions return
-/// `CPB_STATUS_NOT_BUILT` (`api.md` 2.7).
+/// `CPB_STATUS_NOT_BUILT` (`api.md` 2.7). The host part is `cpb_core_bind_group`,
+/// `cpb_core_suspend_member`, `cpb_core_cancel_suspension`, `cpb_core_certify_group_state`,
+/// `cpb_core_issue_bootstrapping_code`, `cpb_core_accept_bootstrapping_code`,
+/// `cpb_core_revoke_bootstrapping_code` and `cpb_core_enter_short_code`.
 const HOST_PART_WRITTEN: bool = false;
 /// Every function of the group owner's tool is written in this version of the library.
 const TOOL_PART_WRITTEN: bool = false;

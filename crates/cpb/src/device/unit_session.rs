@@ -314,7 +314,10 @@ fn the_session_ends_at_its_lifetime_and_a_new_one_is_announced() {
     assert_eq!(core.poll_deadline(), Ok(Some(START + short)));
     core.set_session_lifetime(u32::MAX).unwrap();
     assert_eq!(core.poll_deadline(), Ok(Some(START + full)), "the lower of the two holds");
+    // A lifetime set while the session runs counts from the start of the session.
+    core.handle_timeout(START + MILLISECONDS_PER_SECOND).unwrap();
     core.set_session_lifetime(SHORT_LIFETIME).unwrap();
+    assert_eq!(core.poll_deadline(), Ok(Some(START + short)));
 
     core.handle_timeout(START + short - 1).unwrap();
     assert!(poll_record(&mut core).is_none(), "the session goes on before its deadline");

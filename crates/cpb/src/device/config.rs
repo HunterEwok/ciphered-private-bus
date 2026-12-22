@@ -204,6 +204,9 @@ impl Config {
                 .max(largest_hosted(messages::longest_host_message_sent)),
             message_in: largest(messages::longest_message_taken),
             answer_signature: largest(|suite| suite.lengths().device_signature),
+            kept_signatures: largest_hosted(host::kept_signature_length)
+                .checked_mul(count(self.limits.max_peers)?)
+                .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))?,
             evidence: copied_slots
                 .checked_mul(largest(copied::held_evidence_room))
                 .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))?,
@@ -321,6 +324,9 @@ pub struct ByteAreas {
     pub message_in: usize,
     /// The signature of the addressed session announcement being made.
     pub answer_signature: usize,
+    /// Host: the signature of the addressed session announcement sent to each device that showed
+    /// the line of an earlier group state, `max_peers` times [`host::kept_signature_length`].
+    pub kept_signatures: usize,
     /// The copied key evidence the core holds, `max_copied_keys` + 1 times the longest
     /// [`copied::held_evidence_room`].
     pub evidence: usize,
@@ -378,6 +384,7 @@ impl ByteAreas {
             self.message_out,
             self.message_in,
             self.answer_signature,
+            self.kept_signatures,
             self.evidence,
             self.peer_bytes,
             self.certificate,

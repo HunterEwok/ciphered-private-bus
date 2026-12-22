@@ -275,6 +275,11 @@ mod life {
     }
 
     #[test]
+    #[cfg_attr(
+        miri,
+        ignore = "two cores and the group owner sign and check P-256 signatures, about half an hour under Miri; \
+                  the other tests call every function of the group owner under it"
+    )]
     fn a_group_is_created_and_moved_to_another_host_through_the_exported_functions() {
         let crypto = suite_crypto(first_suite()).unwrap();
         let keys = OWNER_KEYS.map(|first| owner_key(crypto, first));

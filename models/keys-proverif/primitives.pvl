@@ -1,0 +1,165 @@
+(* SPDX-License-Identifier: MPL-2.0 *)
+(* SPDX-FileCopyrightText: 2026 HunterEwok *)
+
+(* The network, the primitives of a cipher suite and the structures that every part of the model
+   shares. Each primitive is an ideal function in the symbolic model; the reference beside it says
+   where its model comes from, and README.md says what the model of each one does not capture. *)
+
+(* The transport, which the attacker controls ([GOALS], Attacker). *)
+free network: channel.
+
+(* ---------------------------------------------------------------------------------------------- *)
+(* Signature (format, Section 4.9): a signature with appendix, as in the ProVerif manual, Section
+   4.2.5. Only the attacker uses the two last destructors: a signature does not hide what it signs,
+   and a public key can be found from a signature and its content (format, Section 15, Group copy). *)
+
+type signing_key.
+type verification_key.
+fun verification_key_of(signing_key): verification_key.
+fun sign(signing_key, bitstring): bitstring.
+reduc forall private_key: signing_key, content: bitstring;
+  verify(verification_key_of(private_key), content, sign(private_key, content)) = true.
+reduc forall private_key: signing_key, content: bitstring;
+  content_of_signature(sign(private_key, content)) = content.
+reduc forall private_key: signing_key, content: bitstring;
+  key_of_signature(sign(private_key, content)) = verification_key_of(private_key).
+
+(* ---------------------------------------------------------------------------------------------- *)
+(* Key encapsulation (format, Section 4.9): Encap and Decap of the session key pair, an ideal KEM. *)
+
+type decapsulation_key.
+type encapsulation_key.
+type encapsulation_randomness.
+type shared_secret.
+fun encapsulation_key_of(decapsulation_key): encapsulation_key.
+fun encapsulation(encapsulation_key, encapsulation_randomness): bitstring.
+fun encapsulated_secret(encapsulation_key, encapsulation_randomness): shared_secret.
+reduc forall private_key: decapsulation_key, randomness: encapsulation_randomness;
+  decapsulate(encapsulation(encapsulation_key_of(private_key), randomness), private_key) =
+    encapsulated_secret(encapsulation_key_of(private_key), randomness).
+
+(* ---------------------------------------------------------------------------------------------- *)
+(* Authenticated encryption with associated data (format, Sections 4.9 and 9.1). The nonce is made
+   from the IV of the key and the sequence number (format, Section 9.2); a sequence number is a fresh
+   value for each packet, since a sender never seals two packets under one key and number. *)
+
+type aead_key.
+type aead_iv.
+type sequence_number.
+fun packet_nonce(aead_iv, sequence_number): bitstring.
+fun aead_seal(aead_key, bitstring, bitstring, bitstring): bitstring.
+reduc forall key: aead_key, nonce: bitstring, associated_data: bitstring, plaintext: bitstring;
+  aead_open(key, nonce, associated_data, aead_seal(key, nonce, associated_data, plaintext)) =
+    plaintext.
+
+(* ---------------------------------------------------------------------------------------------- *)
+(* Hash, HKDF and HMAC (format, Sections 4.9 and 10): functions without destructors, the model of a
+   hash and of a pseudorandom function in the ProVerif manual, Section 4.2.5. *)
+
+type pseudorandom_key.
+type key_pointer.
+fun hkdf_extract(bitstring): pseudorandom_key.
+fun expand_packet_key(pseudorandom_key, bitstring): aead_key.
+fun expand_packet_iv(pseudorandom_key, bitstring): aead_iv.
+fun expand_key_pointer(pseudorandom_key, bitstring): key_pointer.
+
+(* RefHash of format, Section 10.4: one function for each label, so that hashes with different labels
+   are different terms. *)
+type code_secret.
+fun key_reference(verification_key): bitstring.
+fun session_reference(encapsulation_key): bitstring.
+fun code_number(code_secret): bitstring.
+fun next_owner_key_hash(verification_key): bitstring.
+fun display_name_hash(bitstring): bitstring.
+fun group_name_hash(bitstring): bitstring.
+
+(* HMAC of the binder (format, Section 10.3). *)
+fun binder(code_secret, bitstring): bitstring.
+
+(* ---------------------------------------------------------------------------------------------- *)
+(* The group in one epoch (format, Section 5) and the signed content (format, Section 3.4). A group
+   uses one cipher suite (format, Section 4.1), so the cipher suite is one constant. Every signed
+   content begins with the kind of its message, so that a signature of one kind is never taken for a
+   signature of another. *)
+
+type cipher_suite.
+const group_cipher_suite: cipher_suite.
+
+type group.
+fun group_of(verification_key, nat, bitstring): group [data].
+
+type message_kind.
+const kind_group_state: message_kind.
+const kind_group_closure: message_kind.
+const kind_owner_key_update: message_kind.
+const kind_group_state_certificate: message_kind.
+const kind_session_announcement: message_kind.
+const kind_addressed_session_announcement: message_kind.
+const kind_new_device_announcement: message_kind.
+const kind_bootstrap_host_announcement: message_kind.
+const kind_bootstrap_device_announcement: message_kind.
+const kind_short_code_announcement: message_kind.
+const kind_short_code_host_announcement: message_kind.
+const kind_short_code_device_announcement: message_kind.
+const kind_short_code_device_confirmation: message_kind.
+const kind_next_owner_key_proof: message_kind.
+
+fun signature_content(cipher_suite, group, message_kind, bitstring): bitstring [data].
+
+(* What a new device signs before it may know the group (format, Section 8.2): NewDeviceContentNamed
+   for a code issued by the host, NewDeviceContentUnnamed for a code issued by the new device and for
+   a short bootstrapping code. The kind of code stands where SignatureContent has its cipher suite
+   no_suite, so neither is ever a SignatureContent. *)
+const kind_bootstrapping_code: message_kind.
+const kind_bootstrapping_code_named_device: message_kind.
+const kind_bootstrapping_code_from_device: message_kind.
+fun new_device_content_named(message_kind, cipher_suite, group, bitstring): bitstring [data].
+fun new_device_content_unnamed(message_kind, bitstring): bitstring [data].
+
+(* Every signature of a device key over a new device content, for the parts that do not model
+   bootstrapping (the split of the model into parts, see README). *)
+let NewDeviceSignatures(device_signing_key: signing_key) =
+  ( ! in(network, (code_kind: message_kind, code_group: group, content: bitstring));
+      out(network, sign(device_signing_key,
+        new_device_content_named(code_kind, group_cipher_suite, code_group, content))) )
+  | ( ! in(network, (code_kind: message_kind, content: bitstring));
+      out(network, sign(device_signing_key, new_device_content_unnamed(code_kind, content))) ).
+
+(* The epoch after a given one (format, Section 6.5: "It does not state w + 1: the device counts
+   it"). *)
+letfun next_epoch(epoch: nat) = epoch + 1.
+
+(* ---------------------------------------------------------------------------------------------- *)
+(* Group state lines and the tree over them (format, Sections 6.2 and 6.8). The root of the tree is
+   the hash of the list of lines. An inclusion proof is modelled by the list itself, and its check by
+   membership of the line in a list whose hash is the root: a hash has no destructor, so only the
+   party that made the list can show that a line is in it, as only lines of the tree have inclusion
+   proofs that lead to its root. *)
+
+type line_list.
+fun line_list_cons(bitstring, line_list): line_list [data].
+const empty_line_list: line_list [data].
+fun lines_root(line_list): bitstring.
+
+pred line_in_list(bitstring, line_list) [memberOptim].
+clauses
+  forall line: bitstring, rest: line_list;
+    line_in_list(line, line_list_cons(line, rest));
+  forall line: bitstring, other: bitstring, rest: line_list;
+    line_in_list(line, rest) -> line_in_list(line, line_list_cons(other, rest)).
+
+(* A line names the line index, the device key, the set of line indexes it may send to and the hash
+   of the display name (format, Section 6.2). *)
+type line_index.
+type index_list.
+fun index_list_cons(line_index, index_list): index_list [data].
+const empty_index_list: index_list [data].
+
+pred index_in_list(line_index, index_list) [memberOptim].
+clauses
+  forall index: line_index, rest: index_list;
+    index_in_list(index, index_list_cons(index, rest));
+  forall index: line_index, other: line_index, rest: index_list;
+    index_in_list(index, rest) -> index_in_list(index, index_list_cons(other, rest)).
+
+fun group_state_line(line_index, verification_key, index_list, bitstring): bitstring [data].

@@ -305,12 +305,20 @@ import sys
 import time
 
 limit_bytes, output_name, *command = sys.argv[1:]
-limits = (int(limit_bytes), int(limit_bytes))
+memory_limits = (int(limit_bytes), int(limit_bytes))
+no_core_file = (0, 0)
+
+
+def set_limits():
+    resource.setrlimit(resource.RLIMIT_AS, memory_limits)
+    resource.setrlimit(resource.RLIMIT_CORE, no_core_file)
+
+
 signal.signal(signal.SIGINT, signal.SIG_DFL)
 started = time.monotonic()
 with open(output_name, "wb") as output:
     status = subprocess.run(command, stdout=output, stderr=subprocess.STDOUT, check=False,
-                            preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_AS, limits)).returncode
+                            preexec_fn=set_limits).returncode
 seconds = round(time.monotonic() - started)
 peak_kibibytes = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
 ending = signal.Signals(-status).name if status < 0 else str(status)

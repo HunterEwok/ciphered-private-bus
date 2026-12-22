@@ -1,6 +1,6 @@
 name	expected answer	earlier answer
 captured-1-unchanged	false	cannot be proved in 1195 s, peak 2375 MiB
-transfer-1-unchanged	false	no answer after 25 min
+transfer-1-unchanged	false	no answer after 35 min
 captured-2-root-not-compared	false	none
 captured-3-line-not-looked-for	false	none
 captured-4-branches-left-out	false	none

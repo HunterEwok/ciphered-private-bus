@@ -36,13 +36,15 @@ use crate::transfer_api::{
 /// The records of the group, as `cpb` writes them (`crates/cpb/src/device/unit_interface_group.rs`).
 const GROUP_FILE: &[u8] = include_bytes!("../testdata/group-of-four.bin");
 /// The suite of the group.
-const SUITE: CipherSuite = CipherSuite::P256ChaCha20Poly1305Sha256;
+pub(crate) const SUITE: CipherSuite = CipherSuite::P256ChaCha20Poly1305Sha256;
 /// The devices, by their line.
-const HOST: usize = 0;
+pub(crate) const HOST: usize = 0;
 const FIRST_MEMBER: usize = 1;
 const SECOND_MEMBER: usize = 2;
 const EXTERNAL_MEMBER: usize = 3;
 const DEVICES: usize = 4;
+/// The place of a device outside the group.
+const OUTSIDE: usize = 4;
 /// What an entry of the file is.
 const ENTRY_RECORD: u8 = 1;
 const ENTRY_EXTERNAL_KEY: u8 = 2;
@@ -54,9 +56,9 @@ const ENTRY_INDEX: core::ops::Range<usize> = 4..8;
 const ENTRY_LENGTH: core::ops::Range<usize> = 8..12;
 const ENTRY_HEADER: usize = ENTRY_LENGTH.end;
 /// Random bytes the application gives: the least a core takes for its first seed.
-const ENTROPY_LENGTH: usize = 48;
-/// The random bytes of each device: another byte for each.
-const ENTROPY_BYTES: [u8; DEVICES] = [0x11, 0x22, 0x33, 0x44];
+pub(crate) const ENTROPY_LENGTH: usize = 48;
+/// The random bytes of each device, and of the one outside: another byte for each.
+const ENTROPY_BYTES: [u8; OUTSIDE + 1] = [0x11, 0x22, 0x33, 0x44, 0x55];
 /// The devices of the group, as a limit.
 const GROUP_SIZE: u32 = 4;
 /// Transfers, queued packets and the receive window of each core.
@@ -68,7 +70,7 @@ const QUEUED_OUTPUTS: u32 = 8;
 /// Transport addresses each core keeps of a peer.
 const ADDRESSES_PER_PEER: u32 = 2;
 /// The limits of the cores: room for the whole group, its transfers and its records in parts.
-const GROUP_LIMITS: CoreLimits = CoreLimits {
+pub(crate) const GROUP_LIMITS: CoreLimits = CoreLimits {
     max_peers: GROUP_SIZE,
     max_open_transfers: TRANSFERS,
     max_queued_packets: TRANSFERS,
@@ -93,8 +95,8 @@ const ADDRESSES_SEEN: u32 = 1;
 /// The code of the storage under a store that succeeded.
 const NO_UNDERLYING_CODE: i32 = 0;
 /// The time of the sessions, in milliseconds, and the time of each later call.
-const START_TIME: u64 = 1_000;
-const LATER_TIME: u64 = 2_000;
+pub(crate) const START_TIME: u64 = 1_000;
+pub(crate) const LATER_TIME: u64 = 2_000;
 /// The most rounds of carrying messages before the group is taken as settled.
 const MOST_ROUNDS: usize = 16;
 /// The application protocol and the length of the transfer of the test.
@@ -145,31 +147,31 @@ fn entries() -> Vec<Entry> {
 struct Block([u8; MEMORY_ALIGNMENT]);
 
 /// One device of the group: its memory, its core, its transport address and its key reference.
-struct Device {
+pub(crate) struct Device {
     _memory: Vec<Block>,
-    core: *mut CoreHandle,
+    pub(crate) core: *mut CoreHandle,
     address: TransportAddressFields,
-    reference: KeyReferenceFields,
+    pub(crate) reference: KeyReferenceFields,
 }
 
-fn status(value: u32) -> Status {
+pub(crate) fn status(value: u32) -> Status {
     Status::from_value(value).unwrap()
 }
 
 /// The configuration of a device of the group with its key at `location`.
-fn config(suites: &[u32], location: KeyLocation) -> CoreConfig {
+fn config(suites: &[u32], location: KeyLocation, limits: CoreLimits) -> CoreConfig {
     CoreConfig {
         struct_size: u32::try_from(size_of::<CoreConfig>()).unwrap(),
         cipher_suites: suites.as_ptr(),
         cipher_suite_count: u32::try_from(suites.len()).unwrap(),
-        limits: GROUP_LIMITS,
+        limits,
         device_key_location: location.value(),
         default_receive_limit: 0,
     }
 }
 
 /// Polls and confirms every record `core` has waiting.
-fn store_all(core: *mut CoreHandle) {
+pub(crate) fn store_all(core: *mut CoreHandle) {
     loop {
         // SAFETY: `Store` is plain data; the size is set as the caller sets it.
         let mut store: Store = unsafe { core::mem::zeroed() };
@@ -192,61 +194,77 @@ fn store_all(core: *mut CoreHandle) {
 
 /// The four devices of the group, each with its records given back and its session started.
 fn group() -> Vec<Device> {
-    let suites = [u32::from(SUITE.value())];
-    let entries = entries();
-    (0..DEVICES)
-        .map(|device| {
-            let location = if device == EXTERNAL_MEMBER { KeyLocation::External } else { KeyLocation::InLibrary };
-            let config = config(&suites, location);
-            let mut size = 0;
-            // SAFETY: both pointers are to values of the test.
-            assert_eq!(status(unsafe { cpb_core_memory_size(&raw const config, &raw mut size) }), Status::Ok);
-            let mut memory = vec![Block([0; MEMORY_ALIGNMENT]); size.div_ceil(MEMORY_ALIGNMENT)];
-            let mut core = null_mut();
-            // SAFETY: the memory is aligned, has `size` bytes and lives as long as the device.
-            let made =
-                unsafe { cpb_core_init(&raw mut core, memory.as_mut_ptr().cast::<c_void>(), size, &raw const config) };
-            assert_eq!(status(made), Status::Ok);
-            let entropy = [ENTROPY_BYTES[device]; ENTROPY_LENGTH];
-            // SAFETY: the core is live and the bytes are the test's.
-            assert_eq!(status(unsafe { cpb_core_add_entropy(core, entropy.as_ptr(), entropy.len()) }), Status::Ok);
-            for entry in entries.iter().filter(|entry| entry.device == device) {
-                // SAFETY: the core is live and the bytes are the file's.
-                let given = unsafe {
-                    if entry.what == ENTRY_EXTERNAL_KEY {
-                        store_all(core);
-                        cpb_core_set_external_device_key(core, suites[0], entry.bytes.as_ptr(), entry.bytes.len())
-                    } else {
-                        assert_eq!(entry.what, ENTRY_RECORD);
-                        let length = u64::try_from(entry.bytes.len()).unwrap();
-                        cpb_core_load_record(
-                            core,
-                            entry.kind,
-                            entry.index,
-                            length,
-                            0,
-                            entry.bytes.as_ptr(),
-                            entry.bytes.len(),
-                        )
-                    }
-                };
-                assert_eq!(status(given), Status::Ok, "entry of kind {} of device {device}", entry.kind);
+    (0..DEVICES).map(|device| device_of_group(device, GROUP_LIMITS)).collect()
+}
+
+/// The device of line `device` of the group, with `limits`, with its records given back and its session
+/// started.
+pub(crate) fn device_of_group(device: usize, limits: CoreLimits) -> Device {
+    let location = if device == EXTERNAL_MEMBER { KeyLocation::External } else { KeyLocation::InLibrary };
+    let made = fresh_device(device, location, limits);
+    let core = made.core;
+    for entry in entries().iter().filter(|entry| entry.device == device) {
+        // SAFETY: the core is live and the bytes are the file's.
+        let given = unsafe {
+            if entry.what == ENTRY_EXTERNAL_KEY {
+                store_all(core);
+                cpb_core_set_external_device_key(
+                    core,
+                    u32::from(SUITE.value()),
+                    entry.bytes.as_ptr(),
+                    entry.bytes.len(),
+                )
+            } else {
+                assert_eq!(entry.what, ENTRY_RECORD);
+                let length = u64::try_from(entry.bytes.len()).unwrap();
+                cpb_core_load_record(core, entry.kind, entry.index, length, 0, entry.bytes.as_ptr(), entry.bytes.len())
             }
-            store_all(core);
-            // SAFETY: the core is live.
-            assert_eq!(status(unsafe { cpb_core_start_session(core, START_TIME) }), Status::Ok);
-            store_all(core);
-            let mut address =
-                TransportAddressFields { length: ADDRESS_LENGTH, bytes: [0; MAX_TRANSPORT_ADDRESS_LENGTH] };
-            address.bytes[..usize::from(ADDRESS_LENGTH)].fill(u8::try_from(device).unwrap());
-            let reference = state_of(core).device;
-            Device { _memory: memory, core, address, reference }
-        })
-        .collect()
+        };
+        assert_eq!(status(given), Status::Ok, "entry of kind {} of device {device}", entry.kind);
+    }
+    store_all(core);
+    // SAFETY: the core is live.
+    assert_eq!(status(unsafe { cpb_core_start_session(core, START_TIME) }), Status::Ok);
+    store_all(core);
+    Device { reference: state_of(core).device, ..made }
+}
+
+/// A new core with `limits` and random bytes of its own, at the transport address of `device`, without a
+/// device key.
+fn fresh_device(device: usize, location: KeyLocation, limits: CoreLimits) -> Device {
+    let suites = [u32::from(SUITE.value())];
+    let config = config(&suites, location, limits);
+    let mut size = 0;
+    // SAFETY: both pointers are to values of the test.
+    assert_eq!(status(unsafe { cpb_core_memory_size(&raw const config, &raw mut size) }), Status::Ok);
+    let mut memory = vec![Block([0; MEMORY_ALIGNMENT]); size.div_ceil(MEMORY_ALIGNMENT)];
+    let mut core = null_mut();
+    // SAFETY: the memory is aligned, has `size` bytes and lives as long as the device.
+    let made = unsafe { cpb_core_init(&raw mut core, memory.as_mut_ptr().cast::<c_void>(), size, &raw const config) };
+    assert_eq!(status(made), Status::Ok);
+    let entropy = [ENTROPY_BYTES[device]; ENTROPY_LENGTH];
+    // SAFETY: the core is live and the bytes are the test's.
+    assert_eq!(status(unsafe { cpb_core_add_entropy(core, entropy.as_ptr(), entropy.len()) }), Status::Ok);
+    let mut address = TransportAddressFields { length: ADDRESS_LENGTH, bytes: [0; MAX_TRANSPORT_ADDRESS_LENGTH] };
+    address.bytes[..usize::from(ADDRESS_LENGTH)].fill(u8::try_from(device).unwrap());
+    Device { _memory: memory, core, address, reference: state_of(core).device }
+}
+
+/// A device outside any group, with `limits` and a device key made in the library.
+pub(crate) fn device_outside(limits: CoreLimits) -> Device {
+    let made = fresh_device(OUTSIDE, KeyLocation::InLibrary, limits);
+    let suite = u32::from(SUITE.value());
+    // SAFETY: the core is live.
+    assert_eq!(status(unsafe { cpb_core_generate_device_key(made.core, suite) }), Status::SeedNotStored);
+    store_all(made.core);
+    // SAFETY: the core is live.
+    assert_eq!(status(unsafe { cpb_core_generate_device_key(made.core, suite) }), Status::Ok);
+    store_all(made.core);
+    Device { reference: state_of(made.core).device, ..made }
 }
 
 /// The state of `core`.
-fn state_of(core: *mut CoreHandle) -> CoreStateFields {
+pub(crate) fn state_of(core: *mut CoreHandle) -> CoreStateFields {
     // SAFETY: plain data, filled by the call.
     let mut state: CoreStateFields = unsafe { core::mem::zeroed() };
     state.struct_size = u32::try_from(size_of::<CoreStateFields>()).unwrap();
@@ -256,14 +274,14 @@ fn state_of(core: *mut CoreHandle) -> CoreStateFields {
 }
 
 /// Whether two key references name the same device.
-fn same_device(first: &KeyReferenceFields, second: &KeyReferenceFields) -> bool {
+pub(crate) fn same_device(first: &KeyReferenceFields, second: &KeyReferenceFields) -> bool {
     first.length == second.length
         && first.bytes[..usize::from(first.length)] == second.bytes[..usize::from(first.length)]
 }
 
 /// Carries the messages of every device to the devices they are for until none sends more, and
 /// confirms the records each writes; the number of parts carried.
-fn settle(devices: &[Device], now: u64) -> usize {
+pub(crate) fn settle(devices: &[Device], now: u64) -> usize {
     let mut carried = 0_usize;
     for _ in 0..MOST_ROUNDS {
         let mut moved = false;

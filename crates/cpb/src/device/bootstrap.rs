@@ -64,7 +64,8 @@ impl Core<'_> {
         self.sign_exchange_answers()?;
         self.advance_admission_requests()?;
         self.report_closed_codes()?;
-        self.advance_group_shown()
+        self.advance_group_shown()?;
+        self.advance_shown_record()
     }
 
     /// The bootstrapping ends with the own session: every exchange, and at a new device the code it began
@@ -74,6 +75,7 @@ impl Core<'_> {
         self.end_exchanges();
         self.end_own_bootstrapping();
         self.retry_admission_requests();
+        self.retry_shown_record();
     }
 
     /// Forgets everything of bootstrapping, the codes and admission requests of a host included, when the

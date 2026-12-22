@@ -21,12 +21,10 @@
 //! | `CPB_RECORD_SHOWN_GROUP_STATE`: the number of the group state it was shown | first, alone |
 //! | `CPB_RECORD_HOST_LINE`, `CPB_RECORD_GROUP_STATE`, `CPB_RECORD_GROUP` | after it is written |
 //!
-//! The first record tells the others from those of a group member, which has an own line beside
-//! them: a set with it that is not whole is that of a new device whose bootstrapping did not end.
+//! What becomes of them after a restart is in [`super::bootstrap_shown`].
 
 use zeroize::Zeroize;
 
-use super::bootstrap::NO_LINE;
 use super::bootstrap_checks::{
     AnsweringHost, ExchangeSide, check_bootstrap_packet, check_host_answer, write_new_device_content,
 };
@@ -35,9 +33,10 @@ use super::bootstrap_exchange::{
     OWN_EXCHANGE, OtherSide, OwnAnswer, OwnPacket, SECTION_BOOTSTRAPPING, exchange_view, internal,
 };
 use super::bootstrap_host::refusal;
+use super::bootstrap_shown::ShownRecord;
 use super::events::Event;
 use super::failure::{Failure, SECTION_ARGUMENTS, SECTION_RANDOMNESS, SECTION_START, here};
-use super::group::{HeldGroup, encode_group_record, encode_group_state_record, encode_host_line_record};
+use super::group::{encode_group_record, encode_group_state_record, encode_host_line_record};
 use super::log::{KeyReference, MAX_HASH_LENGTH};
 use super::names::{RecordKind, Rule};
 use super::packets::seal_into;
@@ -50,7 +49,7 @@ use super::{Core, Phase, TakenGroup};
 use crate::codec::{
     AnyMessage, BootstrapAckPacketContent, BootstrapHostAnnouncement, BootstrapPacketContent, CODE_SECRET_LENGTH,
     CipherSuite, Counter, DisplayName, Element, MAX_DISPLAY_NAME_LENGTH, NewDeviceAnnouncement, OWN_MINOR_VERSION,
-    PacketContent, ProvenLine, Sink, SliceWriter, label, split_signature,
+    PacketContent, ProvenLine, Sink, SliceWriter, label,
 };
 use crate::status::Status;
 
@@ -548,6 +547,7 @@ impl Core<'_> {
         }
         if marks {
             shown.marked = true;
+            self.shown_record = ShownRecord::Held;
         } else {
             shown.written = shown.written.saturating_add(1);
         }
@@ -591,44 +591,6 @@ impl Core<'_> {
         self.restart_repeats();
         self.step(SECTION_SHOWN, here!());
         Ok(())
-    }
-
-    /// The group of a bootstrapped device: of the Group and the group state in their areas, which name
-    /// no line of it.
-    fn shown_group(&self) -> Result<HeldGroup, Failure> {
-        let group = held_group(self.areas.group, self.group_records.group, &self.config)?;
-        let record = self
-            .group_records
-            .group_state
-            .and_then(|length| self.areas.group_state.get(..length))
-            .and_then(|record| super::group::decode_group_state(record, &self.config).ok())
-            .ok_or_else(|| internal(here!()))?;
-        let (suite, state) = (record.suite, record.state);
-        let (to_be_signed, _) =
-            split_signature(record.message, suite.lengths().owner_signature).map_err(|_| internal(here!()))?;
-        let crypto = crate::crypto::suite_crypto(suite).ok_or_else(|| internal(here!()))?;
-        let mut group_state_hash = [0; MAX_HASH_LENGTH];
-        super::group::reference(
-            crypto,
-            label::GROUP_STATE,
-            crate::codec::RefHashValue::Bytes(to_be_signed),
-            &mut group_state_hash,
-        )?;
-        Ok(HeldGroup {
-            suite,
-            epoch: group.epoch,
-            state_epoch: state.group.epoch,
-            group_state_number: state.group_state_number,
-            host: state.host,
-            line_count: state.line_count,
-            own_index: NO_LINE,
-            max_session_lifetime: state.max_session_lifetime,
-            group_state_hash,
-            certificate: None,
-            generation: record.generation,
-            names: false,
-            hosts: false,
-        })
     }
 
     /// Writes the bootstrap acknowledgement of the exchange of slot `slot`, with the display name the

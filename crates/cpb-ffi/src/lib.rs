@@ -39,6 +39,7 @@ use core::ffi::c_char;
 use cpb::codec::CipherSuite;
 use cpb::status::{ErrorClass, Status};
 
+pub mod bootstrap_api;
 pub mod core_api;
 mod fields;
 pub mod host_api;
@@ -244,6 +245,8 @@ fn stop_on_panic(_info: &core::panic::PanicInfo<'_>) -> ! {
 #[cfg(test)]
 mod tests;
 
+#[cfg(test)]
+mod bootstrap_tests;
 #[cfg(test)]
 mod core_tests;
 #[cfg(test)]

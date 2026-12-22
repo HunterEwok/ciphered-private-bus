@@ -66,16 +66,9 @@ fn build_features_are_the_bits_of_the_header() {
     // The parts this build was made with whose functions are written, by the values of the
     // header: a part named answers its functions with something other than NOT_BUILT.
     let unwritten = Status::NotBuilt.value();
-    let host_written = not_built::cpb_core_issue_bootstrapping_code(
-        core::ptr::null_mut(),
-        0,
-        0,
-        core::ptr::null(),
-        core::ptr::null_mut(),
-        0,
-        core::ptr::null_mut(),
-        core::ptr::null_mut(),
-    ) != unwritten;
+    let host_written =
+        not_built::cpb_core_enter_short_code(core::ptr::null_mut(), 0, 0, core::ptr::null(), 0, core::ptr::null_mut())
+            != unwritten;
     let part = |built: bool, name: &str| if built { enumerated(name) } else { 0 };
     let expected = part(cfg!(feature = "host") && host_written, "CPB_BUILD_FEATURE_HOST")
         | part(cfg!(feature = "key-in-library"), "CPB_BUILD_FEATURE_KEY_IN_LIBRARY");

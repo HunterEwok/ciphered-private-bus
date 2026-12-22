@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 
 use crate::SuiteLengths;
+use crate::bootstrap_api::AdmissionRequestFields;
 use crate::core_api::*;
 use crate::peer_api::PeerStateFields;
 use crate::session_api::{DestinationFields, SignatureRequestFields, Transmit};
@@ -16,10 +17,6 @@ const HEADER: &str = include_str!("../../../include/cpb.h");
 
 /// The count of a field that is not an array.
 const ONE_VALUE: usize = 1;
-
-/// The structures of the header the library has no functions for yet: their functions answer
-/// `CPB_STATUS_NOT_BUILT`, so no type of the library stands for them.
-const NOT_WRITTEN: [&str; 1] = ["cpb_admission_request"];
 
 /// What a structure of the library is, to compare with the header.
 struct Rust {
@@ -310,6 +307,10 @@ fn event_structures() -> Vec<Rust> {
                 short_code,
             }
         ),
+        rust!(
+            "cpb_admission_request",
+            AdmissionRequestFields { struct_size, device, device_key, proposed_display_name, code_number }
+        ),
         rust!("cpb_event", EventFields { struct_size, kind, state_version, detail }),
         rust!(
             "cpb_signature_request",
@@ -332,7 +333,7 @@ fn every_structure_is_laid_out_as_the_header_lays_it_out() {
     let (types, enumerations) = header_types();
     let structures: Vec<Rust> =
         [buffer_structures(), state_structures(), event_structures()].into_iter().flatten().collect();
-    let mut named: Vec<&str> = structures.iter().map(|structure| structure.name).chain(NOT_WRITTEN).collect();
+    let mut named: Vec<&str> = structures.iter().map(|structure| structure.name).collect();
     named.sort_unstable();
     assert_eq!(named, types.keys().map(String::as_str).collect::<Vec<_>>());
     for structure in structures {

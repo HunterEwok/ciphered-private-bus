@@ -31,6 +31,7 @@ mod bootstrap_device;
 pub mod bootstrap_exchange;
 mod bootstrap_host;
 pub mod bootstrap_requests;
+mod bootstrap_shown;
 mod certify;
 mod closure;
 pub mod config;
@@ -82,6 +83,8 @@ mod unit_bootstrap_repeats;
 mod unit_bootstrap_requests;
 #[cfg(test)]
 mod unit_bootstrap_support;
+#[cfg(test)]
+mod unit_bootstrapped;
 #[cfg(test)]
 mod unit_certify;
 #[cfg(test)]
@@ -737,6 +740,8 @@ pub struct Core<'m> {
     /// The number of the group state it was shown in bootstrapping, from its record given back, until
     /// the first session takes the records (goal 2).
     shown_group_state: Option<u32>,
+    /// Where that record stands in nonvolatile memory.
+    shown_record: bootstrap_shown::ShownRecord,
     /// Whether the host took the group closure (see [`closure`]).
     closure: closure::Closure,
     /// Whether it waits for owner key updates the host no longer keeps (see [`waiting`]).
@@ -850,6 +855,7 @@ impl<'m> Core<'m> {
             removed_by: None,
             polled_code_number: KeyReference::default(),
             shown_group_state: None,
+            shown_record: bootstrap_shown::ShownRecord::None,
             closure: closure::Closure::NotTaken,
             missing_updates: waiting::MissingUpdates::None,
             copied_suite: None,
@@ -1335,6 +1341,12 @@ impl<'m> Core<'m> {
     fn take_group_set(&mut self, key: DeviceKey) -> Result<Option<HeldGroup>, Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_RECORDS, location);
         let generation = self.choose_generation();
+        if let Some(number) = self.shown_group_state {
+            self.shown_record = bootstrap_shown::ShownRecord::Held;
+            if generation.is_none() && self.group_records.full_group_state.is_none() {
+                return self.take_shown_set(key, number);
+            }
+        }
         let became_host = self.became_host()?;
         let lengths = self.group_records;
         let public_length = key.suite.lengths().device_key;
@@ -2129,7 +2141,8 @@ impl<'m> Core<'m> {
             // The core goes on with the group state certificate it took: a number not stored lets
             // it take, after a restart, only the certificate stored before or a later one. The record of
             // the group state held carries its Group too: one not stored changes nothing.
-            (StoreContent::CertificateNumber | StoreContent::Group | StoreContent::DeleteShownGroupState, _) => {}
+            (StoreContent::DeleteShownGroupState, written) => self.shown_record_deleted(written),
+            (StoreContent::CertificateNumber | StoreContent::Group, _) => {}
             (StoreContent::Ending(ending), written) => self.ending_record_stored(ending, written),
             (
                 StoreContent::CopiedEvidence { .. }
@@ -2292,6 +2305,7 @@ impl<'m> Core<'m> {
         self.removed_by = None;
         self.polled_code_number = KeyReference::default();
         self.shown_group_state = None;
+        self.shown_record = bootstrap_shown::ShownRecord::None;
         self.codes = OpenCodes::default();
         self.bootstrapping = None;
         self.closure = closure::Closure::NotTaken;

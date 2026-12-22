@@ -17,18 +17,18 @@ const fn check_built() -> Result<(), Status> {
 /// A buffer the caller gives to be filled: where it is, how much it holds, and where its length
 /// goes.
 #[derive(Clone, Copy)]
-struct Output {
+pub(crate) struct Output {
     /// The buffer; null only with a capacity of 0.
-    bytes: *mut u8,
+    pub(crate) bytes: *mut u8,
     /// How many bytes it holds.
-    capacity: usize,
+    pub(crate) capacity: usize,
     /// Where the length is written.
-    length: *mut usize,
+    pub(crate) length: *mut usize,
 }
 
 impl Output {
     /// Whether the pointers are ones the call takes.
-    fn is_valid(self) -> bool {
+    pub(crate) fn is_valid(self) -> bool {
         !self.length.is_null() && self.length.is_aligned() && (!self.bytes.is_null() || self.capacity == 0)
     }
 
@@ -38,7 +38,7 @@ impl Output {
     ///
     /// The output is valid ([`Self::is_valid`]) and its length points to a `size_t` nothing else uses.
     #[allow(unsafe_code, reason = "writes a length the caller asks for")]
-    unsafe fn give_length(self, length: usize) {
+    pub(crate) unsafe fn give_length(self, length: usize) {
         // SAFETY: not null and aligned; the caller keeps the rest.
         unsafe { self.length.write(length) };
     }
@@ -50,7 +50,7 @@ impl Output {
     /// The output is valid ([`Self::is_valid`]) and points to `capacity` writable bytes that nothing
     /// else reads or writes while the slice is used.
     #[allow(unsafe_code, reason = "makes a slice of the buffer the caller passes")]
-    unsafe fn first<'a>(self, length: usize) -> Option<&'a mut [u8]> {
+    pub(crate) unsafe fn first<'a>(self, length: usize) -> Option<&'a mut [u8]> {
         if self.capacity < length || self.bytes.is_null() {
             return None;
         }

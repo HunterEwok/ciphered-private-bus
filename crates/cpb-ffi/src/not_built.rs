@@ -11,63 +11,6 @@ use core::ffi::{c_char, c_void};
 
 use cpb::status::Status;
 
-/// `cpb_core_issue_bootstrapping_code`: not carried by this version of the library.
-#[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
-#[allow(clippy::too_many_arguments, reason = "the parameters are those the header declares")]
-#[unsafe(no_mangle)]
-pub extern "C" fn cpb_core_issue_bootstrapping_code(
-    _core: *mut c_void,
-    _now: u64,
-    _valid_seconds: u32,
-    _new_device: *const c_void,
-    _code: *mut u8,
-    _capacity: usize,
-    _length: *mut usize,
-    _code_id: *mut u32,
-) -> u32 {
-    Status::NotBuilt.value()
-}
-
-/// `cpb_core_accept_bootstrapping_code`: not carried by this version of the library.
-#[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
-#[unsafe(no_mangle)]
-pub extern "C" fn cpb_core_accept_bootstrapping_code(
-    _core: *mut c_void,
-    _now: u64,
-    _valid_seconds: u32,
-    _code: *const u8,
-    _length: usize,
-    _code_id: *mut u32,
-) -> u32 {
-    Status::NotBuilt.value()
-}
-
-/// `cpb_core_issue_device_bootstrapping_code`: not carried by this version of the library.
-#[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
-#[unsafe(no_mangle)]
-pub extern "C" fn cpb_core_issue_device_bootstrapping_code(
-    _core: *mut c_void,
-    _code: *mut u8,
-    _capacity: usize,
-    _length: *mut usize,
-) -> u32 {
-    Status::NotBuilt.value()
-}
-
-/// `cpb_core_start_bootstrapping`: not carried by this version of the library.
-#[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
-#[unsafe(no_mangle)]
-pub extern "C" fn cpb_core_start_bootstrapping(
-    _core: *mut c_void,
-    _now: u64,
-    _code: *const u8,
-    _code_length: usize,
-    _proposed_display_name: *const u8,
-    _name_length: usize,
-) -> u32 {
-    Status::NotBuilt.value()
-}
-
 /// `cpb_core_issue_short_code`: not carried by this version of the library.
 #[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
 #[unsafe(no_mangle)]
@@ -115,13 +58,6 @@ pub extern "C" fn cpb_core_enter_short_code(
     Status::NotBuilt.value()
 }
 
-/// `cpb_core_revoke_bootstrapping_code`: not carried by this version of the library.
-#[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
-#[unsafe(no_mangle)]
-pub extern "C" fn cpb_core_revoke_bootstrapping_code(_core: *mut c_void, _now: u64, _code_id: u32) -> u32 {
-    Status::NotBuilt.value()
-}
-
 /// `cpb_core_create_group`: not carried by this version of the library.
 #[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
 #[unsafe(no_mangle)]
@@ -150,20 +86,6 @@ pub extern "C" fn cpb_core_take_group_copy(
     _next_owner_key: *const u8,
     _next_owner_key_length: usize,
 ) -> u32 {
-    Status::NotBuilt.value()
-}
-
-/// `cpb_core_get_admission_request`: not carried by this version of the library.
-#[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
-#[unsafe(no_mangle)]
-pub extern "C" fn cpb_core_get_admission_request(_core: *const c_void, _position: u32, _request: *mut c_void) -> u32 {
-    Status::NotBuilt.value()
-}
-
-/// `cpb_core_drop_admission_request`: not carried by this version of the library.
-#[allow(unsafe_code, reason = "the name is the one the header declares; nothing is read")]
-#[unsafe(no_mangle)]
-pub extern "C" fn cpb_core_drop_admission_request(_core: *mut c_void, _code_number: *const u8, _length: usize) -> u32 {
     Status::NotBuilt.value()
 }
 

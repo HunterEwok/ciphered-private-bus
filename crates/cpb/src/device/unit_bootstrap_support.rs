@@ -16,12 +16,15 @@ use super::bootstrap_codes::CodeCloseReason;
 use super::config::{Config, Limits};
 use super::events::Event;
 use super::log::KeyReference;
-use super::names::{KeyLocation, Rule};
-use super::transmit::Destination;
+use super::names::{KeyLocation, RecordKind, Role, Rule, StoreOperation};
+use super::transmit::{Destination, TransportAddress};
 use super::unit_group_support::TestGroup;
 use super::unit_pipes_support::{Node, Passed, collect, device_core, discarded_by};
-use super::unit_session_support::{START, join, join_as_host};
-use super::unit_support::{Memory, Polled, config_with, first_suite, poll_record, test_limits};
+use super::unit_session_support::{SESSION_LOAD_PART, START, join, join_as_host};
+use super::unit_state::numbered;
+use super::unit_support::{
+    Memory, Polled, config_with, entropy, first_suite, index_of, load, load_at, poll_record, store_next, test_limits,
+};
 use crate::codec::{MessageKind, read_message_header};
 use crate::status::Status;
 
@@ -45,6 +48,10 @@ pub(super) const TEST_CODES: u32 = 2;
 pub(super) const TEST_REQUESTS: u32 = 2;
 /// Copied keys a core of the tests keeps.
 const TEST_COPIED_KEYS: u32 = 1;
+/// The first byte of the entropy of the devices; each adds its position.
+const FIRST_ENTROPY_BYTE: u8 = 0x41;
+/// A byte of the entropy of a device after a restart.
+const RESTART_ENTROPY_BYTE: u8 = 0x6D;
 /// Records of one device the tests expect between two messages, at most.
 const MOST_RECORDS: usize = 32;
 /// Rounds of messages of a bootstrapping, at most.
@@ -253,4 +260,146 @@ pub(super) fn closed_codes(node: &mut Node<'_>) -> Vec<(u32, CodeCloseReason)> {
             _ => None,
         })
         .collect()
+}
+
+/// The nonvolatile memory of a device: the records its core had written, by kind and index.
+#[derive(Clone, Debug, Default)]
+pub(super) struct Disk {
+    records: Vec<(RecordKind, u32, Vec<u8>)>,
+}
+
+impl Disk {
+    /// Does what `polled` asks for.
+    pub(super) fn apply(&mut self, polled: Polled) {
+        self.records.retain(|(kind, index, _)| (*kind, *index) != (polled.kind, polled.index));
+        if polled.operation == StoreOperation::Write {
+            self.records.push((polled.kind, polled.index, polled.bytes));
+        }
+    }
+
+    /// Whether a record of `kind` is there.
+    pub(super) fn holds(&self, kind: RecordKind) -> bool {
+        self.records.iter().any(|(held, _, _)| *held == kind)
+    }
+
+    /// The bytes of the first record of `kind`, to change.
+    pub(super) fn bytes_mut(&mut self, kind: RecordKind) -> &mut Vec<u8> {
+        &mut self.records.iter_mut().find(|(held, _, _)| *held == kind).unwrap().2
+    }
+
+    /// Adds `records`, each at index 0, and removes the others of their kinds.
+    pub(super) fn put(&mut self, records: Vec<(RecordKind, Vec<u8>)>, config: &Config) {
+        for (kind, bytes) in records {
+            self.records.retain(|(held, _, _)| *held != kind);
+            let index = index_of(kind, &bytes, config);
+            self.records.push((kind, index, bytes));
+        }
+    }
+
+    /// Removes the records that only a host has.
+    pub(super) fn forget_host(&mut self) {
+        let of_host = [RecordKind::FullGroupState, RecordKind::HostedGroup, RecordKind::GroupStateCertificate];
+        self.records.retain(|(kind, _, _)| !of_host.contains(kind));
+    }
+
+    /// The core of a device after a restart: it is given back every record.
+    pub(super) fn restart<'m>(&self, memory: &'m mut Memory, before: &Node<'_>) -> Node<'m> {
+        self.try_restart(memory, before).unwrap()
+    }
+
+    /// As [`Self::restart`]; the status of the first record refused.
+    pub(super) fn try_restart<'m>(&self, memory: &'m mut Memory, before: &Node<'_>) -> Result<Node<'m>, Status> {
+        let mut core = memory.core(bootstrap_config());
+        for (kind, index, bytes) in &self.records {
+            load_at(&mut core, *kind, *index, bytes, SESSION_LOAD_PART)?;
+        }
+        core.add_entropy(&entropy(RESTART_ENTROPY_BYTE)).unwrap();
+        Ok(Node {
+            core,
+            public: before.public.clone(),
+            address: before.address,
+            events: Vec::new(),
+            payloads: Vec::new(),
+        })
+    }
+}
+
+/// Starts the session of `node` and writes the records of it.
+pub(super) fn start_on(node: &mut Node<'_>, disk: &mut Disk) -> Result<(), Status> {
+    let started = node.core.start_session(START);
+    store_on(node, disk);
+    started
+}
+
+/// Writes every record waiting in `node` to `disk`; their kinds.
+pub(super) fn store_on(node: &mut Node<'_>, disk: &mut Disk) -> Vec<RecordKind> {
+    let records = store_all(node);
+    let kinds = records.iter().map(|polled| polled.kind).collect();
+    for polled in records {
+        disk.apply(polled);
+    }
+    kinds
+}
+
+/// A core with a device key of its own whose records are on `disk`.
+fn device_on<'m>(memory: &'m mut Memory, position: usize, disk: &mut Disk) -> Node<'m> {
+    let mut core = memory.core(bootstrap_config());
+    core.add_entropy(&entropy(FIRST_ENTROPY_BYTE.checked_add(u8::try_from(position).unwrap()).unwrap())).unwrap();
+    let suite = u32::from(first_suite().value());
+    assert_eq!(core.generate_device_key(suite), Err(Status::SeedNotStored));
+    disk.apply(store_next(&mut core));
+    core.generate_device_key(suite).unwrap();
+    disk.apply(store_next(&mut core));
+    let public = core.device_public_key().unwrap().to_vec();
+    let address = TransportAddress::new(format!("device {position}").as_bytes()).unwrap();
+    Node { core, public, address, events: Vec::new(), payloads: Vec::new() }
+}
+
+/// As [`settle_all`], with the records of each node on its disk.
+pub(super) fn settle_on(nodes: &mut [Node<'_>], disks: &mut [Disk]) -> (SentKinds, Discards) {
+    let (mut kinds, mut discarded) = (Vec::new(), Vec::new());
+    for _ in 0..MOST_ROUNDS {
+        for (node, disk) in nodes.iter_mut().zip(disks.iter_mut()) {
+            store_on(node, disk);
+        }
+        let messages = collect(nodes);
+        for node in nodes.iter_mut() {
+            node.take_events();
+        }
+        if messages.is_empty() {
+            return (kinds, discarded);
+        }
+        kinds.extend(messages.iter().map(|message| (message.from, kind_of(&message.bytes))));
+        discarded.extend(deliver_all(nodes, &messages));
+    }
+    panic!("messages without end: {kinds:?}");
+}
+
+/// A host whose group of the group state `number` holds it alone, and a new device, each with its disk.
+pub(super) fn pair_on_disks(memories: &mut [Memory], number: u32) -> (Vec<Node<'_>>, Vec<Disk>, TestGroup) {
+    let mut disks = vec![Disk::default(); memories.len()];
+    let mut nodes: Vec<Node<'_>> = memories
+        .iter_mut()
+        .zip(disks.iter_mut())
+        .enumerate()
+        .map(|(position, (memory, disk))| device_on(memory, position, disk))
+        .collect();
+    let group = TestGroup::new(first_suite(), &[nodes[HOST].public.clone()], HOST_LINE).naming_next_owner();
+    let group = numbered(group, number);
+    disks[HOST].put(group.host_records(), &bootstrap_config());
+    for (kind, bytes) in group.host_records() {
+        load(&mut nodes[HOST].core, kind, &bytes, SESSION_LOAD_PART).unwrap();
+    }
+    start_on(&mut nodes[HOST], &mut disks[HOST]).unwrap();
+    settle_on(&mut nodes, &mut disks);
+    nodes[HOST].event_kinds();
+    (nodes, disks, group)
+}
+
+/// Bootstraps the new device of such a pair.
+pub(super) fn bootstrap_on(nodes: &mut [Node<'_>], disks: &mut [Disk]) {
+    let (code, _) = issue(&mut nodes[HOST], None);
+    start(&mut nodes[NEW], &code);
+    assert_eq!(settle_on(nodes, disks).1, []);
+    assert_eq!(nodes[NEW].core.state().role, Role::NewDevice);
 }

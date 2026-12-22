@@ -1030,7 +1030,7 @@ pub(crate) struct EventLent<'a> {
 }
 
 /// `bytes` lent: a null pointer for none.
-fn lent(bytes: &[u8]) -> LentBytes {
+pub(crate) fn lent(bytes: &[u8]) -> LentBytes {
     LentBytes { bytes: if bytes.is_empty() { core::ptr::null() } else { bytes.as_ptr() }, length: bytes.len() }
 }
 

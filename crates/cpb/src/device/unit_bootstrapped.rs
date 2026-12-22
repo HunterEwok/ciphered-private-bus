@@ -1,0 +1,366 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! A bootstrapped device until a group state names it, and the restarts of both sides (goal 2; format 8.5,
+//! 9.7, 9.9; C.1 and C.3, rows of the bootstrapped device and of the host).
+
+#![cfg(any(
+    feature = "suite-0x0001",
+    feature = "suite-0x0002",
+    feature = "suite-0x0003",
+    feature = "suite-0x0004",
+    feature = "suite-0x0005",
+    feature = "suite-0x0006"
+))]
+
+use super::events::{EVENT_KIND_GROUP_STATE_ACCEPTED, EVENT_KIND_HOST_LOST};
+use super::names::{RecordKind, Role, Rule, StopReason};
+use super::unit_bootstrap_support::*;
+use super::unit_group_support::TestGroup;
+use super::unit_packets_support::{device_private, sealed_by};
+use super::unit_pipes_support::{Node, memories, signed_with};
+use super::unit_removal::absence_host_line;
+use super::unit_session_support::{START, poll_message};
+use super::unit_state::{decoded, host_line_message, numbered, update_with};
+use super::unit_support::{Memory, first_suite};
+use crate::codec::{Announcement, AnyMessage, MessageKind, OWN_MINOR_VERSION, SessionAnnouncement};
+use crate::status::Status;
+
+/// A host and one new device.
+const PAIR: usize = 2;
+/// The group state of the host when it bootstraps the device.
+const SHOWN: u32 = 2;
+/// The group state that names the device.
+const NAMING: u32 = 3;
+/// The line of the device in it.
+const NEW_LINE: u16 = 1;
+/// The records of a group state shown, in the order in which they are written.
+const SHOWN_KINDS: [RecordKind; 4] =
+    [RecordKind::ShownGroupState, RecordKind::HostLine, RecordKind::GroupState, RecordKind::Group];
+
+/// The group of `nodes` in the group state `number`, which names the new device.
+fn with_new_device(nodes: &[Node<'_>], number: u32) -> TestGroup {
+    let members = [nodes[HOST].public.clone(), nodes[NEW].public.clone()];
+    numbered(TestGroup::new(first_suite(), &members, HOST_LINE).naming_next_owner(), number)
+}
+
+/// Gives `bytes` to the new device as from anyone; the check, if it was discarded.
+fn give_new(nodes: &mut [Node<'_>], bytes: &[u8]) -> Result<(), Rule> {
+    deliver(nodes, NEW, HOST, bytes)
+}
+
+#[test]
+fn a_bootstrapped_device_goes_on_after_a_restart() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let mut again = Memory::new(&bootstrap_config(), 0);
+    let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
+    bootstrap_on(&mut nodes, &mut disks);
+    nodes[NEW] = disks[NEW].restart(&mut again, &nodes[NEW]);
+    start_on(&mut nodes[NEW], &mut disks[NEW]).unwrap();
+    store_on(&mut nodes[NEW], &mut disks[NEW]);
+    let state = nodes[NEW].core.state();
+    assert_eq!((state.role, state.group_state_number, state.ready), (Role::NewDevice, SHOWN, false));
+    // It is no new device any more, for a code and for the host.
+    assert_eq!(nodes[NEW].core.device_code_length().map(|length| length > 0), Some(true));
+    assert_eq!(nodes[NEW].core.start_bootstrapping(START, &[], PROPOSED_NAME), Err(Status::WrongState));
+    let (kinds, discarded) = settle_on(&mut nodes, &mut disks);
+    assert_eq!(discarded, []);
+    // It announces its session alone, and the host answers it as it does a group member.
+    assert_eq!(
+        kinds,
+        [
+            (NEW, MessageKind::SessionAnnouncement),
+            (HOST, MessageKind::AddressedSessionAnnouncement),
+            (NEW, MessageKind::AddressedSessionAnnouncement),
+        ]
+    );
+    let host = nodes[HOST].device();
+    let slot = nodes[NEW].core.peer_slot(host.as_bytes()).unwrap();
+    assert!(nodes[NEW].core.peer_table[slot].peer.as_ref().unwrap().pipe.keys.is_some());
+}
+
+#[test]
+fn a_bootstrapping_whose_records_are_not_all_written_begins_again() {
+    for written in 0..SHOWN_KINDS.len() {
+        let mut memories = memories(&bootstrap_config(), PAIR);
+        let mut again = Memory::new(&bootstrap_config(), 0);
+        let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
+        let (code, _) = issue(&mut nodes[HOST], None);
+        start(&mut nodes[NEW], &code);
+        store_on(&mut nodes[NEW], &mut disks[NEW]);
+        let packet = message_of_bootstrapping(&mut nodes, HOST, MessageKind::Packet);
+        assert_eq!(give_new(&mut nodes, &packet.bytes), Ok(()));
+        let records = store_all(&mut nodes[NEW]);
+        assert_eq!(records.iter().map(|record| record.kind).collect::<Vec<_>>(), SHOWN_KINDS);
+        records.into_iter().take(written).for_each(|record| disks[NEW].apply(record));
+        nodes[NEW] = disks[NEW].restart(&mut again, &nodes[NEW]);
+        nodes[NEW].core.start_bootstrapping(START, &code, PROPOSED_NAME).unwrap();
+        assert_eq!(nodes[NEW].core.state().role, Role::Outside);
+        assert_eq!(settle_on(&mut nodes, &mut disks).1, [], "after {written} records");
+        assert_eq!(nodes[NEW].core.state().role, Role::NewDevice);
+        assert!(nodes[HOST].core.admission_request(0).is_ok());
+    }
+}
+
+#[test]
+fn a_changed_record_of_a_bootstrapped_device_is_refused() {
+    let changes = [RecordKind::GroupState, RecordKind::HostLine, RecordKind::Group];
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
+    bootstrap_on(&mut nodes, &mut disks);
+    for kind in changes {
+        let mut again = Memory::new(&bootstrap_config(), 0);
+        let mut disk = disks[NEW].clone();
+        *disk.bytes_mut(kind).last_mut().unwrap() ^= 1;
+        let refused = disk.try_restart(&mut again, &nodes[NEW]).and_then(|mut node| {
+            let refused = start_on(&mut node, &mut disk);
+            assert_eq!(start_on(&mut node, &mut disk), Err(Status::WrongState), "the core goes no further");
+            refused
+        });
+        assert_eq!(refused.err(), Some(Status::InvalidRecord), "{kind:?}");
+    }
+}
+
+/// How the group state that names the device comes to it.
+#[derive(Clone, Copy, Debug)]
+enum Naming {
+    /// In a `HostLine`.
+    HostLine,
+    /// In a group state update of the host.
+    Update,
+}
+
+/// The message in which the device gets `group` in this way.
+fn naming_message(nodes: &mut [Node<'_>], group: &TestGroup, naming: Naming) -> Vec<u8> {
+    match naming {
+        Naming::HostLine => host_line_message(group, NEW_LINE),
+        Naming::Update => {
+            let private = device_private(&nodes[HOST].core);
+            let content = update_with(&private, group, NEW, |parts| parts.number = SHOWN);
+            let new = nodes[NEW].device();
+            sealed_by(&mut nodes[HOST].core, &new, &decoded(&content))
+        }
+    }
+}
+
+#[test]
+fn a_group_state_that_names_the_device_makes_it_a_group_member() {
+    for naming in [Naming::HostLine, Naming::Update] {
+        let mut memories = memories(&bootstrap_config(), PAIR);
+        let mut again = Memory::new(&bootstrap_config(), 0);
+        let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
+        bootstrap_on(&mut nodes, &mut disks);
+        nodes[NEW].event_kinds();
+        let group = with_new_device(&nodes, NAMING);
+        let message = naming_message(&mut nodes, &group, naming);
+        assert_eq!(give_new(&mut nodes, &message), Ok(()), "{naming:?}");
+        assert_eq!(nodes[NEW].core.state().role, Role::NewDevice, "not before its records are written");
+        store_on(&mut nodes[NEW], &mut disks[NEW]);
+        let state = nodes[NEW].core.state();
+        assert_eq!((state.role, state.group_state_number), (Role::Member, NAMING));
+        assert!(nodes[NEW].event_kinds().contains(&EVENT_KIND_GROUP_STATE_ACCEPTED));
+        store_on(&mut nodes[NEW], &mut disks[NEW]);
+        assert!(!disks[NEW].holds(RecordKind::ShownGroupState), "{naming:?}");
+        // The same after a restart.
+        nodes[NEW] = disks[NEW].restart(&mut again, &nodes[NEW]);
+        start_on(&mut nodes[NEW], &mut disks[NEW]).unwrap();
+        assert_eq!(nodes[NEW].core.state().role, Role::Member);
+    }
+}
+
+#[test]
+fn a_restart_while_the_records_of_a_member_are_written_loses_nothing() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
+    bootstrap_on(&mut nodes, &mut disks);
+    let group = with_new_device(&nodes, NAMING);
+    let message = host_line_message(&group, NEW_LINE);
+    assert_eq!(give_new(&mut nodes, &message), Ok(()));
+    let mut records = store_all(&mut nodes[NEW]);
+    records.extend(store_all(&mut nodes[NEW]));
+    let member_kinds = [RecordKind::GroupState, RecordKind::OwnLine, RecordKind::HostLine];
+    let whole = member_kinds.len();
+    assert!(records[..whole].iter().all(|record| member_kinds.contains(&record.kind)), "{records:?}");
+    assert!(records[whole..].iter().any(|record| record.kind == RecordKind::ShownGroupState));
+    for written in 0..=records.len() {
+        let mut again = Memory::new(&bootstrap_config(), 0);
+        let mut disk = disks[NEW].clone();
+        records[..written].iter().for_each(|record| disk.apply(record.clone()));
+        let mut node = disk.restart(&mut again, &nodes[NEW]);
+        start_on(&mut node, &mut disk).unwrap();
+        let expected = if written < whole { (Role::NewDevice, SHOWN) } else { (Role::Member, NAMING) };
+        assert_eq!((node.core.state().role, node.core.state().group_state_number), expected, "{written} records");
+        store_on(&mut node, &mut disk);
+        assert_eq!(disk.holds(RecordKind::ShownGroupState), written < whole);
+    }
+}
+
+#[test]
+fn a_group_state_that_does_not_name_the_device_changes_nothing() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let (mut nodes, mut disks, group) = pair_on_disks(&mut memories, SHOWN);
+    bootstrap_on(&mut nodes, &mut disks);
+    let later = numbered(group, NAMING);
+    let message = absence_host_line(&later, &[HOST_LINE]);
+    assert_eq!(give_new(&mut nodes, &message), Err(Rule::None));
+    let state = nodes[NEW].core.state();
+    assert_eq!((state.role, state.group_state_number), (Role::NewDevice, SHOWN));
+    assert!(store_all(&mut nodes[NEW]).is_empty());
+    assert!(!nodes[NEW].event_kinds().contains(&EVENT_KIND_HOST_LOST));
+}
+
+#[test]
+fn a_bootstrapped_device_follows_the_owner_into_the_next_epoch() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let mut again = Memory::new(&bootstrap_config(), 0);
+    let (mut nodes, mut disks, group) = pair_on_disks(&mut memories, SHOWN);
+    bootstrap_on(&mut nodes, &mut disks);
+    let next = group.in_next_epoch(SHOWN);
+    assert_eq!(give_new(&mut nodes, &group.owner_key_update(&next)), Ok(()));
+    store_on(&mut nodes[NEW], &mut disks[NEW]);
+    let expected = (Role::NewDevice, next.group().epoch);
+    assert_eq!((nodes[NEW].core.state().role, nodes[NEW].core.state().epoch), expected);
+    nodes[NEW] = disks[NEW].restart(&mut again, &nodes[NEW]);
+    start_on(&mut nodes[NEW], &mut disks[NEW]).unwrap();
+    assert_eq!((nodes[NEW].core.state().role, nodes[NEW].core.state().epoch), expected, "after a restart");
+}
+
+#[test]
+fn the_group_closure_stops_a_bootstrapped_device_for_good() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let mut again = Memory::new(&bootstrap_config(), 0);
+    let (mut nodes, mut disks, group) = pair_on_disks(&mut memories, SHOWN);
+    bootstrap_on(&mut nodes, &mut disks);
+    assert_eq!(give_new(&mut nodes, &group.group_closure()), Ok(()));
+    store_on(&mut nodes[NEW], &mut disks[NEW]);
+    assert_eq!(nodes[NEW].core.state().stop_reason, StopReason::GroupClosed);
+    nodes[NEW] = disks[NEW].restart(&mut again, &nodes[NEW]);
+    assert_eq!(start_on(&mut nodes[NEW], &mut disks[NEW]), Err(Status::Stopped));
+}
+
+#[test]
+fn a_later_session_of_the_own_key_stops_a_bootstrapped_device() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let (mut nodes, mut disks, group) = pair_on_disks(&mut memories, SHOWN);
+    bootstrap_on(&mut nodes, &mut disks);
+    let state = nodes[NEW].core.state();
+    let session_key = nodes[NEW].core.areas.session_public.to_vec();
+    let device = nodes[NEW].device();
+    let session = SessionAnnouncement {
+        minor_version: OWN_MINOR_VERSION,
+        epoch: group.group().epoch,
+        device: device.as_bytes(),
+        session_key: &session_key[..first_suite().lengths().session_key],
+        boot_count: state.boot_count + 1,
+        tail: &[],
+        device_signature: &[],
+    };
+    let copied = signed_with(&device_private(&nodes[NEW].core), &group, &session);
+    assert_eq!(give_new(&mut nodes, &copied), Ok(()));
+    settle_on(&mut nodes, &mut disks);
+    assert_eq!(nodes[NEW].core.state().stop_reason, StopReason::OwnKeyCopied);
+}
+
+#[test]
+fn the_host_keeps_its_admission_requests_over_a_restart() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let mut again = Memory::new(&bootstrap_config(), 0);
+    let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
+    bootstrap_on(&mut nodes, &mut disks);
+    let number = nodes[HOST].core.admission_request(0).unwrap().code_number.to_vec();
+    nodes[HOST] = disks[HOST].restart(&mut again, &nodes[HOST]);
+    assert_eq!(nodes[HOST].core.admission_request(0), Err(Status::WrongState), "no session yet");
+    start_on(&mut nodes[HOST], &mut disks[HOST]).unwrap();
+    store_on(&mut nodes[HOST], &mut disks[HOST]);
+    let request = nodes[HOST].core.admission_request(0).unwrap();
+    assert_eq!((request.device, request.code_number), (nodes[NEW].device(), &number[..]));
+    assert_eq!((request.device_key, request.proposed_display_name), (&nodes[NEW].public[..], PROPOSED_NAME));
+    let by_number = nodes[HOST].core.admission_request_of(&number).unwrap();
+    assert_eq!(by_number, request);
+    // The two find each other again.
+    let (kinds, discarded) = settle_on(&mut nodes, &mut disks);
+    assert_eq!(discarded, []);
+    assert!(kinds.contains(&(NEW, MessageKind::AddressedSessionAnnouncement)), "{kinds:?}");
+    // The group owner refuses the device.
+    nodes[HOST].core.drop_admission_request(&number).unwrap();
+    assert_eq!(nodes[HOST].core.admission_request(0), Err(Status::Empty));
+    store_on(&mut nodes[HOST], &mut disks[HOST]);
+    assert!(!disks[HOST].holds(RecordKind::AdmissionRequest));
+    assert_eq!(nodes[HOST].core.drop_admission_request(&number), Err(Status::InvalidArgument));
+}
+
+#[test]
+fn a_request_that_ended_while_the_host_was_off_is_deleted() {
+    // The group state it hosts names the device, or the device is the host no longer.
+    for hosts in [true, false] {
+        let mut memories = memories(&bootstrap_config(), PAIR);
+        let mut again = Memory::new(&bootstrap_config(), 0);
+        let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
+        bootstrap_on(&mut nodes, &mut disks);
+        let mut group = with_new_device(&nodes, NAMING);
+        let mut disk = disks[HOST].clone();
+        if hosts {
+            disk.put(group.host_records(), &bootstrap_config());
+        } else {
+            group = numbered(
+                TestGroup::new(
+                    first_suite(),
+                    &group.lines.iter().map(|line| line.member_key.clone()).collect::<Vec<_>>(),
+                    NEW_LINE,
+                ),
+                NAMING,
+            );
+            disk.forget_host();
+            disk.put(group.member_records(HOST_LINE), &bootstrap_config());
+        }
+        nodes[HOST] = disk.restart(&mut again, &nodes[HOST]);
+        start_on(&mut nodes[HOST], &mut disk).unwrap();
+        store_on(&mut nodes[HOST], &mut disk);
+        assert!(!disk.holds(RecordKind::AdmissionRequest), "hosts: {hosts}");
+        let expected = if hosts { Status::Empty } else { Status::NotHost };
+        assert_eq!(nodes[HOST].core.admission_request(0), Err(expected));
+    }
+}
+
+#[test]
+fn a_changed_admission_request_is_refused() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let mut again = Memory::new(&bootstrap_config(), 0);
+    let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
+    bootstrap_on(&mut nodes, &mut disks);
+    disks[HOST].bytes_mut(RecordKind::AdmissionRequest).push(0);
+    let mut core = again.core(bootstrap_config());
+    let bytes = disks[HOST].bytes_mut(RecordKind::AdmissionRequest).clone();
+    let length = u64::try_from(bytes.len()).unwrap();
+    let loaded = core.load_record(RecordKind::AdmissionRequest.value(), 0, length, 0, &bytes);
+    assert_eq!(loaded, Err(Status::InvalidRecord));
+}
+
+#[test]
+fn a_bootstrapped_device_discards_what_only_a_group_member_takes() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let (mut nodes, mut disks, group) = pair_on_disks(&mut memories, SHOWN);
+    bootstrap_on(&mut nodes, &mut disks);
+    // The announcement of the host beside its line, as a group member sends it.
+    nodes[HOST].core.start_session(START).unwrap();
+    store_on(&mut nodes[HOST], &mut disks[HOST]);
+    let announced = poll_message(&mut nodes[HOST].core).unwrap();
+    let AnyMessage::SessionAnnouncement(session) = AnyMessage::decode(&announced.bytes, first_suite()).unwrap() else {
+        panic!()
+    };
+    let line = group.proven_line(HOST_LINE);
+    let mut reader = crate::codec::Reader::new(&line);
+    let message = crate::codec::AnnouncementWithLine {
+        minor_version: OWN_MINOR_VERSION,
+        group_state_number: SHOWN,
+        line: crate::codec::Element::read(&mut reader, first_suite()).unwrap(),
+        announcement: Announcement::Session(session),
+        tail: &[],
+    };
+    let mut bytes = super::unit_group_support::Bytes::default();
+    crate::codec::Element::write(&message, first_suite(), &mut bytes).unwrap();
+    assert_eq!(give_new(&mut nodes, &bytes.0), Err(Rule::None));
+    // Alone it is taken: the host has a new session.
+    assert_eq!(give_new(&mut nodes, &announced.bytes), Ok(()));
+    assert_eq!(settle_on(&mut nodes, &mut disks).1, []);
+}

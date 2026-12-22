@@ -82,6 +82,8 @@ mod unit_bootstrap_repeats;
 #[cfg(test)]
 mod unit_bootstrap_requests;
 #[cfg(test)]
+mod unit_bootstrap_rows;
+#[cfg(test)]
 mod unit_bootstrap_support;
 #[cfg(test)]
 mod unit_bootstrapped;

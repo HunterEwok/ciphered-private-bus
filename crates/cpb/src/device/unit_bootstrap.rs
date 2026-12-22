@@ -14,6 +14,10 @@
 ))]
 
 use super::bootstrap_codes::CodeCloseReason;
+use super::bootstrap_exchange::{
+    device_answer_length, host_answer_length, longest_bootstrap_ack, longest_bootstrap_packet,
+    longest_bootstrapping_message, new_device_announcement_length, own_code_length,
+};
 use super::events::Event;
 use super::names::{RecordKind, Rule, StoreOperation};
 use super::transmit::{Destination, TransportAddress};
@@ -22,7 +26,7 @@ use super::unit_group_support::{TestGroup, key_pair_from};
 use super::unit_pipes_support::{Node, memories};
 use super::unit_session_support::{START, external_core, join_as_host};
 use super::unit_support::{Memory, first_suite};
-use crate::codec::MessageKind;
+use crate::codec::{MAX_DISPLAY_NAME_LENGTH, MessageKind};
 use crate::crypto::{Signer, suite_crypto};
 use crate::status::Status;
 
@@ -263,4 +267,35 @@ fn a_cancelled_signature_answers_that_session_no_more_and_the_code_stays_open() 
     assert_eq!(deliver(&mut nodes, HOST, NEW, &announcement.bytes), Ok(()));
     assert_eq!(sign_requests(&mut nodes[HOST], &private), [MessageKind::BootstrapHostAnnouncement]);
     nodes[HOST].core.revoke_bootstrapping_code(START, code_id).unwrap();
+}
+
+#[test]
+fn the_lengths_of_the_messages_are_those_the_memory_is_made_for() {
+    let suite = first_suite();
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let (mut nodes, _) = host_and_new(&mut memories);
+    let device = nodes[NEW].device();
+    let (code, _) = issue(&mut nodes[HOST], Some(&device));
+    let longest_name = vec![b'n'; MAX_DISPLAY_NAME_LENGTH];
+    assert_eq!(code.len() + longest_name.len(), own_code_length(suite), "the longest code");
+    nodes[NEW].core.start_bootstrapping(START, &code, &longest_name).unwrap();
+    for (from, kind, length) in [
+        (NEW, MessageKind::NewDeviceAnnouncement, new_device_announcement_length(suite)),
+        (HOST, MessageKind::BootstrapHostAnnouncement, host_answer_length(suite)),
+        (NEW, MessageKind::BootstrapDeviceAnnouncement, device_answer_length(suite)),
+        (HOST, MessageKind::Packet, longest_bootstrap_packet(suite)),
+        (NEW, MessageKind::Packet, longest_bootstrap_ack(suite)),
+    ] {
+        let message = message_of_bootstrapping(&mut nodes, from, kind);
+        if from == HOST && kind == MessageKind::Packet {
+            // A group of one device has the shortest proof.
+            assert!(message.bytes.len() <= length);
+        } else {
+            assert_eq!(message.bytes.len(), length, "{kind:?}");
+        }
+        assert!(message.bytes.len() <= longest_bootstrapping_message(suite));
+        assert_eq!(deliver_all(&mut nodes, &[message]), []);
+    }
+    settle_all(&mut nodes);
+    assert_eq!(nodes[HOST].core.admission_request(0).unwrap().proposed_display_name, longest_name);
 }

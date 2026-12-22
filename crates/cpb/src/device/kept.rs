@@ -410,12 +410,10 @@ impl KeptEpochs {
     /// ones still to be deleted stay, and no start of the device takes them.
     pub(super) fn drop_before(&mut self, from: u32) {
         let dropped = Epochs { from: self.kept.from, end: self.kept.end.min(from) };
-        if !dropped.is_empty() {
-            if self.dropped.is_empty() {
-                self.dropped = dropped;
-            } else if self.dropped.end == dropped.from {
-                self.dropped.end = dropped.end;
-            }
+        if self.dropped.is_empty() {
+            self.dropped = dropped;
+        } else if self.dropped.end == dropped.from {
+            self.dropped.end = dropped.end;
         }
         self.kept.from = from;
     }

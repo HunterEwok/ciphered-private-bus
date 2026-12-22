@@ -251,3 +251,32 @@ fn long_update(groups: &[TestGroup]) -> Vec<u8> {
         &[FLIPPED_BIT; TAIL_ALLOWANCE + 1],
     )
 }
+
+#[test]
+fn the_last_epoch_not_hosted_is_the_latest_one_left_as_a_group_member() {
+    /// The owner key updates given back.
+    const UPDATES: u32 = 3;
+    // The mark of each update, and the epochs after the first of the last one not hosted.
+    let cases = [
+        ([MEMBER_MARK, MEMBER_MARK, MEMBER_MARK], Some(2)),
+        ([MEMBER_MARK, MEMBER_MARK, HOST_MARK], Some(1)),
+        ([HOST_MARK, MEMBER_MARK, HOST_MARK], Some(1)),
+        ([MEMBER_MARK, HOST_MARK, HOST_MARK], Some(0)),
+        ([HOST_MARK, HOST_MARK, HOST_MARK], None),
+    ];
+    for (marks, last) in cases {
+        let config = keeping(UPDATES, EPOCHS);
+        let mut memories = memories(&config, DEVICES);
+        let mut nodes = nodes_in(&mut memories, config);
+        let groups = epochs(&nodes, marks.len());
+        let core = &mut nodes[HOST].core;
+        for ((group, update), mark) in groups.iter().zip(links_of(&groups)).zip(marks) {
+            load_records(
+                core,
+                &[(RecordKind::OwnerKeyUpdate, u32::from(group.epoch), update_record(group, mark, &update))],
+            );
+        }
+        host_joins(core, groups.last().unwrap());
+        assert_eq!(core.last_epoch_not_hosted().map(u32::from), last.map(index), "{marks:?}");
+    }
+}

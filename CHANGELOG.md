@@ -77,13 +77,13 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   revokes its own host is malformed. A host issues the first group state certificate of a group
   state at once and keeps the full group state it hosts in nonvolatile memory; any device but the host stops on
   the group closure; a device that takes the first line packet of a group state from a session it
-  has already sent its own to sends its own once more. The number of an alternate group state goes
-  to no other group state, and a new group state or an owner key update makes the alternate group
-  state approved before it unusable. The group owner approves group states, updates the owner key
+  has already sent its own to sends its own once more. All group states of one epoch name one
+  host. The group owner approves group states, updates the owner key
   and closes the group on the host, and holds the owner keys outside the bus. A group copy, which
   the application carries to a new host, holds the group state, the display names, the owner key
-  updates and a proof made with the next owner key; a device that takes it with that key can
-  continue the group when the host is lost.
+  updates and a proof made with the next owner key; a device that takes it with that key becomes
+  the host once the group owner updates the owner key and approves a group state on it, whether
+  the former host works or is lost.
 - C interface of the bus in `docs/spec/api.md`, part of the specification with the goals, the
   glossary and the message format: a core without input or output that the
   application drives with messages, time, random bytes and commands, and that answers with
@@ -94,8 +94,7 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   Each approval gives the application a group copy to keep outside the host. Records stay on the device and carry the version of their form.
   The sender can cancel a transfer it opened, the host can revoke a bootstrapping code and a new
   device can close the window of its short code before their time, and the application wipes a
-  core before it frees its memory. An alternate group state approved in advance names another host
-  and stays in a group copy until it is needed. The core keeps a random seed in one record with the
+  core before it frees its memory. The core keeps a random seed in one record with the
   boot count, writes a new one at each startup before it makes any key or random value, and needs
   bytes from a random source only for its first one.
   `docs/spec/api.toml` describes it; `check_api.py`

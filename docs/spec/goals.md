@@ -158,7 +158,7 @@ The host records suspensions in the group state certificate under a host number.
 
 ### 10. Recovery, Owner Key Update and Group Closure
 
-With a new group state, the group owner makes any device named as a group member in that state the host, even if the former host is lost entirely. The new host receives the full group state as a copy that the group owner signed: from the former host or, if that host is lost, a copy saved before. After the loss of the former host, the group owner, on a group member or a new device, moves the group to a new epoch with the next owner key and approves a group state that names this device as host. The group owner may also approve a group state with a different host in advance.
+The group owner makes any device the host, a group member or a new device. The device receives the full group state as a copy that the group owner signed, saved outside the host. On that device the group owner moves the group to a new epoch with the next owner key and approves a group state that names it as host. The former host takes no part in this: it learns from the new host that it is no longer the host.
 
 The group owner can move the group to a new owner key through an owner key update. Each epoch names, by its hash, the owner key of the next epoch, which the group owner keeps apart; that key signs only three things: once, when it is made, the confirmation that it is the next owner key of this group; the owner key update into the next epoch; and group closure, which the group owner may sign with it in advance. The owner key of an epoch approves only the group states of that epoch. The bus holds no copies of the owner keys. Once the owner key update is made, the group owner destroys the owner key of the epoch that has ended.
 
@@ -214,13 +214,13 @@ The group owner can close the group and may approve group closure in advance. Gr
 
 ## Group Life Cycle
 
-1. Creation. On the device that will be the first host, the group owner creates the group: makes the owner key and the next owner key, takes them away and approves the first group state with this host. At the same time, the group owner may approve both group closure and an alternate group state with a different host in advance.
+1. Creation. On the device that will be the first host, the group owner creates the group: makes the owner key and the next owner key, takes them away and approves the first group state with this host. At the same time, the group owner may approve group closure in advance.
 2. Bootstrapping. The host performs bootstrapping with the new device using a bootstrapping code. During bootstrapping, the device learns the group and its owner key, and the host learns the device.
 3. Admission. The host shows the new device to the group owner. The group owner, on the host, approves a new group state naming the device as a group member with permissions. The group members accept that state.
 4. Session. At each startup, a group member begins a session, announces it, and receives session announcements from group members linked to it by a permission. In response, it obtains the group state certificate from the host.
 5. Transfer. The sender begins the transfer with a setup packet that states the maximum transfer length, then sends the packets and marks the last one. The receiver accepts packets as goal 7 says and within the limits in goal 4.
 6. Restart. The group member begins a new session at step 4.
-7. Change. Permissions, group membership, and the host change only through a new group state from the group owner, and all transfers start again. Between group states, the host can suspend a group member.
+7. Change. Permissions and group membership change only through a new group state from the group owner, and all transfers start again. The host changes only together with an owner key update, on the device that becomes the host (goal 10). Between group states, the host can suspend a group member.
 8. Owner key update. The group owner can replace the owner key with a new owner key whose hash the group received in advance: when the group was created or in the record of the previous owner key update. The new owner key signs the record of the update. At each update the group owner at once creates the next owner key and names its hash in the record of the update. The update begins a new epoch and changes only the owner key: the host, the group members and their permissions stay as they were, and the new owner key approves the group states from then on. A group member verifies the record of the update and passes into the new epoch without going through bootstrapping again. If it has missed several updates, the host gives it their records as long as it keeps them from that group member's epoch on (goal 10).
 9. Group closure. The group owner makes group closure known, signed with the next owner key, and it ends the group (goal 10).
 

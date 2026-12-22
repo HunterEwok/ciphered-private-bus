@@ -810,7 +810,7 @@ note = "the model has no clock: a session may run out at any time (`expire`)"
 
 [[sentence]]
 section = "10. Recovery, Owner Key Update and Group Closure"
-phrase = "With a new group state, the group owner makes any device named as a"
+phrase = "The group owner makes any device the host, a group member or a new device."
 status = "proven"
 properties = ["host_is_member", "replaced_host_silent", "state_authentic"]
 runs = ["a member becomes the host of a new group state and certifies it", "the group owner approves in advance a second group state with another host; the first host is lost"]
@@ -818,21 +818,23 @@ event = true
 
 [[sentence]]
 section = "10. Recovery, Owner Key Update and Group Closure"
-phrase = "The new host receives the full group state as a copy that the"
+phrase = "The device receives the full group state as a copy that the group owner"
 status = "outside"
-note = "how the copy reaches the new host is not in the models; its checks are in docs/spec/format.md, Section 11.5"
+note = "how the copy reaches the device is not in the models; its checks are in docs/spec/format.md, Section 11.5"
 
 [[sentence]]
 section = "10. Recovery, Owner Key Update and Group Closure"
-phrase = "After the loss of the former host, the group owner, on a group member or a new device,"
+phrase = "On that device the group owner moves the group to a new epoch with the next"
 status = "outside"
-note = "the steps on that device are in docs/spec/format.md, Section 11.7"
+note = "the steps on that device are in docs/spec/format.md, Section 11.6"
 
 [[sentence]]
 section = "10. Recovery, Owner Key Update and Group Closure"
-phrase = "The group owner may also approve a group state with a different host"
-status = "text"
-note = "the group owner signs any group state asked of it in the keys model"
+phrase = "The former host takes no part in this: it learns from the new host"
+status = "proven"
+properties = ["replaced_host_silent"]
+runs = ["a member becomes the host of a new group state and certifies it"]
+event = true
 
 [[sentence]]
 section = "10. Recovery, Owner Key Update and Group Closure"
@@ -1212,7 +1214,7 @@ status = "text"
 
 [[sentence]]
 section = "Group Life Cycle"
-phrase = "At the same time, the group owner may approve both group closure and"
+phrase = "At the same time, the group owner may approve group closure in advance."
 status = "text"
 
 [[sentence]]
@@ -1315,9 +1317,16 @@ status = "text"
 
 [[sentence]]
 section = "Group Life Cycle"
-phrase = "Permissions, group membership, and the host change only through a new"
+phrase = "Permissions and group membership change only through a new group state"
 status = "proven"
 properties = ["only_owner"]
+
+[[sentence]]
+section = "Group Life Cycle"
+phrase = "The host changes only together with an owner key update, on the device that"
+status = "wider"
+properties = ["only_owner", "replaced_host_silent"]
+note = "the model also lets the group owner name another host within an epoch; docs/spec/format.md, Section 7.4, does not"
 
 [[sentence]]
 section = "Group Life Cycle"

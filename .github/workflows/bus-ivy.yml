@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# Proves the model of the bus in Ivy (models/bus-ivy/), checks that its proof is not an empty one
+# and that the situations its properties speak about can be reached. The whole of the three
+# checks runs, with the versions that models/bus-ivy/requirements.txt pins.
+
+name: bus-ivy
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: bus-ivy-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bus-ivy:
+    name: bus-ivy
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      # Ivy is published for CPython 3.10 alone; uv installs that version.
+      UV_VERSION: 0.11.32
+      UV_NAME: uv-x86_64-unknown-linux-gnu
+      UV_SHA256: aab924fd522efd06f1c5f3b93a243864fc453132c94b2dc49f1371b528a4b967
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # tarjan, which Ivy needs, is published as source alone.
+      - name: Install Ivy, each package pinned by hash
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSLO "https://github.com/astral-sh/uv/releases/download/$UV_VERSION/$UV_NAME.tar.gz"
+          echo "$UV_SHA256  $UV_NAME.tar.gz" | sha256sum --check
+          tar -xzf "$UV_NAME.tar.gz"
+          "$UV_NAME/uv" venv --python-preference only-managed --python 3.10 ivy
+          "$UV_NAME/uv" pip install --python ivy --require-hashes --only-binary :all: \
+            --no-binary tarjan -r "$GITHUB_WORKSPACE/models/bus-ivy/requirements.txt"
+          echo "$RUNNER_TEMP/ivy/bin" >> "$GITHUB_PATH"
+      - name: Prove every property
+        run: python3 models/bus-ivy/check_bus_ivy.py
+      - name: Check that each property fails when a rule it rests on is taken away
+        run: python3 models/bus-ivy/bus_ivy_controls.py
+      - name: Check that each run is possible
+        run: python3 models/bus-ivy/bus_ivy_reachability.py

@@ -479,7 +479,7 @@ RUNS = (
     ),
     Run(
         name="host_transfer_ends",
-        address="goal 4: a transfer from the host arrives whole and both sides forget it",
+        address="goal 4: a transfer from the host, one packet of it sent again, arrives whole and is forgotten",
         steps=ADMIT_LAMP
         + "issue_certificate(hub, second_state, second_certificate)"
         + link("hub", "lamp", "second_state")
@@ -487,6 +487,8 @@ RUNS = (
             open_transfer(hub, hub_session, second_state, lamp_session, transfer, last_packet)
             take_setup(lamp, lamp_session, second_state, hub_session, transfer, last_packet,
                        own_limit)
+            send_data(hub, hub_session, second_state, lamp_session, transfer, last_packet,
+                      first_packet, more_packets)
             send_data(hub, hub_session, second_state, lamp_session, transfer, last_packet,
                       first_packet, more_packets)
             take_data(lamp, lamp_session, second_state, hub_session, transfer, first_packet,

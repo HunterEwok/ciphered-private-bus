@@ -479,6 +479,14 @@ BREAKAGES = (
         step="sign_group_closure",
     ),
     Breakage(
+        condition="copied_key_is_not_bootstrapped",
+        left_out="the memory of copied keys",
+        part="action bootstrap_device(",
+        rule="    require ~refuses(h, d);\n",
+        without="",
+        step="bootstrap_device",
+    ),
+    Breakage(
         condition="copied_keys_are_revoked",
         left_out="the keys that the host holds by a reference alone",
         part="action issue_certificate(",

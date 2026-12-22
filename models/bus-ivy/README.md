@@ -2,17 +2,17 @@
 <!-- SPDX-FileCopyrightText: 2026 HunterEwok -->
 # The bus model in Ivy
 
-This model is in development and proves nothing yet.
-
-`bus.ivy` will be a second, independent model of the rules of the bus, written from the text of the
+`bus.ivy` is a second, independent model of the rules of the bus, written from the text of the
 specification ([goals](../../docs/spec/goals.md), [glossary](../../docs/spec/glossary.md),
-[message format](../../docs/spec/format.md)) in another tool, Ivy [1]. Like the model in
-[`../bus/`](../bus/README.md), it is to prove its properties for any number of devices, sessions and
-transfers by an inductive invariant in first-order logic.
+[message format](../../docs/spec/format.md), [interface](../../docs/spec/api.md)) in another
+language and proved by another tool, Ivy [1], than the model in [`../bus/`](../bus/README.md). It
+proves its properties for any number of devices, group states, epochs, sessions, transfers and
+packets.
 
-## What it is to check
+## What it checks
 
-The goals that bear on the rules of the bus:
+Each property and each assertion states one sentence of the goals or of their assumptions; the
+comment above it names the place. They cover:
 
 - the [axioms](../../docs/spec/goals.md#axioms): a device performs only permitted actions, only
   group members exchange packets, a device accepts a signature of one above it only if it is
@@ -26,65 +26,112 @@ The goals that bear on the rules of the bus:
   group state or a restart of its sender or receiver, and the receiver accepts no packet beyond the
   transfer length, its own limit or its threshold;
 - [limiting damage](../../docs/spec/goals.md#8-limiting-damage): sessions and boot counts,
-  evidence of a copied key and key revocation;
+  evidence of a copied key, key revocation, and no return of a copied key by bootstrapping;
 - [suspension](../../docs/spec/goals.md#9-suspension): suspensions the host records under a host
   number, and no exchange with devices other than the host before the group state certificate;
 - [recovery, owner key update and group closure](../../docs/spec/goals.md#10-recovery-owner-key-update-and-group-closure):
-  the change of the host, epochs and the owner key updates the host keeps, and group closure.
+  the change of the host by the approval of the group owner on the new host, epochs and the owner
+  key updates the host keeps, a group member that waits for missing ones, and group closure.
 
-## Tool
+The attacker owns the network: it delivers any message at any time, in any order, any number of
+times, or never. It may compromise any device, the host included, at any time and as often as it
+likes, and act with its keys. It may steal the owner key of any epoch the group owner has opened.
+
+## How to run it
+
+Ivy needs CPython 3.10; [`requirements.txt`](requirements.txt) pins the packages by version and
+hash.
 
 | Program | Version | Source |
 | --- | --- | --- |
-| Ivy | 1.8.26 (Python package `ms-ivy`, with Z3 5.5.0) | <https://github.com/microsoft/ivy> |
+| Ivy | 1.8.26 (Python package `ms-ivy`) | <https://github.com/microsoft/ivy> |
+| Z3 [3] | 5.5.0 (Python package `z3-solver`) | <https://github.com/Z3Prover/z3> |
 
-[`requirements.txt`](requirements.txt) pins the packages by version and hash.
+With `ivy_check` of that package on the `PATH`:
 
 ```sh
 python3 models/bus-ivy/check_bus_ivy.py
-```
-
-The script proves every condition of the invariant at the start and after each step, and every
-assertion inside a step. It prints a line for each step as soon as it is done, then one line for
-each condition with its address, the sentence of the goals that it states or the property that it
-helps to prove, and at the end `ALL PASS` or `SOME FAILED`. The address comes from the comment
-above the condition in the model; a condition without one is an error. `ivy_check summary=true
-bus.ivy` only reads the model: it checks that the conditions are in the decidable fragment of the
-tool and lists what is assumed and what is to be proved.
-
-```sh
 python3 models/bus-ivy/bus_ivy_controls.py
-```
-
-This script shows that the proof is not an empty one: it changes the model in one named place at a
-time and expects the tool to refuse each variant. The start exists and the axioms hold together,
-every step and every branch of a step can happen where all conditions hold, and each property fails
-when a rule it rests on is taken away. The last shows that the induction breaks without the rule,
-not that the violation is reachable from the start.
-
-```sh
 python3 models/bus-ivy/bus_ivy_reachability.py
 ```
 
-This script shows that what the properties speak about does happen: it asks the tool for runs from
-the creation of the group on, among them a transfer between two group members, a new host on a new
-device, on a bootstrapped device and on a group member, a former host that learns of the change, a
-group member that passes through the epochs it missed, one that waits for owner key updates the host
-no longer keeps, a copied key that the host revokes, a
-suspension that is lifted, the group closure, and what the thief of an owner key can do. Every
-step of the model is in at least one run.
+Each prints one `PASS` or `FAIL` line for each check, with the place in the goals that it is about,
+and ends with `ALL PASS` or `SOME FAILED`. A property, a step, a control or a run without a place
+is an error. CI runs all three on every change
+([`bus-ivy.yml`](../../.github/workflows/bus-ivy.yml)).
+
+**The proof**, `check_bus_ivy.py`. The properties, together with auxiliary conditions, hold at the
+start and are preserved by every step, so they hold in every state that the steps can reach. Every
+assertion inside a step holds where the step meets it. The conditions stay in a fragment of
+first-order logic that the solver decides [2], so a failure comes with a counterexample. The script
+prints the hash of the code of the model without its comments.
+
+**The controls**, `bus_ivy_controls.py`. The proof must not hold for an empty reason, so the script
+changes the model in one named place at a time and expects the tool to refuse each variant. The
+start exists and the axioms hold together; every step and every branch of a step can happen where
+all conditions hold; and each property and each assertion fails when a rule it rests on is taken
+away. The last shows that the induction breaks without the rule, not that the violation can be
+reached from the start.
+
+**The runs**, `bus_ivy_reachability.py`. The script asks the tool for sequences of steps from the
+creation of the group on, to show that what the properties speak about does happen: a transfer
+between two group members, a new host on a new device, on a bootstrapped device and on a group
+member, a former host that learns of the change, a group member that passes through the epochs it
+missed, one that waits for owner key updates the host no longer keeps, a copied key that the host
+revokes, a suspension that is lifted, the group closure, and what the goals name as residual risk
+of a stolen owner key. Every step of the model is in at least one run.
 
 The last two scripts check several variants at a time, half as many as there are processors;
 `--jobs` sets another number.
 
-## What it does not have yet
+## What it assumes
 
-`bus.ivy` declares the state of the bus, its steps, the properties named from the goals above and the
-auxiliary conditions of the inductive invariant. They are not proved yet, and there is no check in
-CI.
+The numbers are those of the
+[assumptions of the goals](../../docs/spec/goals.md#attacker-and-assumptions).
+
+- **1.** A next owner key is new and unknown to the attacker until the owner key update that
+  reveals it. The group owner approves the first group state of an epoch on one device alone, and a
+  second owner key update from the same epoch names the same new key. That no number of a group
+  state is approved twice, and that an epoch has one host, is then proved.
+- **2.** A signature exists only if its owner or someone with the key made it. A packet opens only
+  in the pipe it was sealed for, and only who knows a session of the pipe seals one. A hash names
+  one key.
+- **3, 10.** The keys of an ended session are gone, and no two sessions have the same keys.
+- **4, 5, 7.** A device keeps in nonvolatile memory what the message format lists, and loses
+  nothing within a session.
+- **6.** A group member holds its group state whole.
+- **8.** Only the host and the new device know a bootstrapping code; a compromised host may use it.
+
+Numbers of epochs, group states, sessions, transfers and packets are ordered and do not wrap. A
+group state and a group state certificate are well formed, as Sections 6.1, 6.2 and 6.7 of the
+message format require.
+
+## What it leaves out
+
+- **Safety alone.** The model shows that nothing bad happens, not that an exchange succeeds: the
+  attacker may stop any message.
+- **Cryptography and bytes.** Encodings, lengths, sequence numbers and the exchange of
+  bootstrapping belong to the message format and to the models of the keys.
+- **Inclusion proofs.** A device reads names and permissions from the signed group state itself.
+- **Time, queues and limits of memory**, display names, application protocols, admission requests
+  and the count of packets that fail authentication.
+- **Messages that only ask for another one**: a state request packet, `KeyNotInGroup` and
+  `AnnouncementWithState`. What they ask for may be delivered at any time without them.
+- **What a session stands for.** One step begins a new session both after a restart and within
+  one startup.
+
+The model is written by hand from the specification. That it says what the specification says is a
+matter of reading it, which the comments with the sections of the message format make easier; no
+tool checks it.
 
 ## References
 
 1. O. Padon, K. L. McMillan, A. Panda, M. Sagiv, S. Shoham. Ivy: safety verification by
    interactive generalization. Proceedings of the 37th ACM SIGPLAN Conference on Programming
    Language Design and Implementation (PLDI 2016), pp. 614-630. doi:10.1145/2908080.2908118
+2. K. L. McMillan, O. Padon. Deductive Verification in Decidable Fragments with Ivy. Static
+   Analysis (SAS 2018), Lecture Notes in Computer Science, pp. 43-55.
+   doi:10.1007/978-3-319-99725-4_4
+3. L. de Moura, N. Bjorner. Z3: An Efficient SMT Solver. Tools and Algorithms for the Construction
+   and Analysis of Systems (TACAS 2008), Lecture Notes in Computer Science, pp. 337-340.
+   doi:10.1007/978-3-540-78800-3_24

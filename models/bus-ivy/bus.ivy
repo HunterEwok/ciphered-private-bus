@@ -4,7 +4,7 @@
 
 # The rules of the bus: types, state, steps, the properties to prove and the auxiliary conditions
 # that make them inductive, for any number of devices, group states, epochs, sessions, transfers and
-# packets. In development: not proved yet.
+# packets.
 #
 # "Goals" is docs/spec/goals.md, "Format" is docs/spec/format.md and "API" is docs/spec/api.md; a
 # number after "Format" or "API" is a section, a letter its appendix. "Assumption n" is the numbered
@@ -815,11 +815,16 @@ action attacker_bootstraps_device(d:device, s:group_state, m:session) = {
 ################################################################################
 
 # The host bootstraps a new device with the group state it holds, which verifies over the Group of
-# its epoch (Format 9.9). The exchange itself is one step.
+# its epoch (Format 9.9). The exchange itself is one step. A device whose key the host keeps as
+# copied comes back only with a new device key (Format 7.3; Goals, goal 8).
 action bootstrap_device(h:device, d:device, s:group_state, m:session) = {
     require role(h) = host & held_state(h, s) & held_group(h, state_group(s));
     require role(d) = new_device & d ~= h;
+    require ~refuses(h, d);
     require fresh_session(d, m);
+    # goal 8: the host bootstraps no device whose key it knows to be copied. The evidence "closes the
+    # exchange for good".
+    assert [copied_key_is_not_bootstrapped] ~was_refused(h, d);
     bootstrapped_by_host(h, d) := true;
     role(d) := bootstrapped;
     call hold_group(d, state_group(s));
@@ -1143,15 +1148,16 @@ action open_transfer(d:device, m:session, s:group_state, n:session, t:transfer_n
     made_setup(m, n, state_group(s), state_number(s), t, l) := true
 }
 
-# A data packet, not beyond the declared length and not after the one with the end-of-transfer
-# flag; the application may send one again (Format 9.5; API 6.1).
+# A data packet, not beyond the declared length. The application may send a lost one again until it
+# sends the one with the end-of-transfer flag, which has the highest number; after that it sends no
+# packet of the transfer, whatever its number (Format 9.5; API 6.1).
 action send_data(d:device, m:session, s:group_state, n:session, t:transfer_number,
                  l:packet_number, p:packet_number, f:end_flag) = {
     require in_group(d) & current_session(d, m) & held_state(d, s);
     require held_group(d, state_group(s)) & pipe(d, n, state_group(s));
     require transfer_opened(d, n, t, l) & p <= l;
-    require end_sent(d, n, t, P) -> p < P & f = more_packets | p = P & f = end_of_transfer;
-    require packet_sent(d, n, t, P) & f = end_of_transfer -> P < p | end_sent(d, n, t, p);
+    require ~end_sent(d, n, t, P);
+    require packet_sent(d, n, t, P) & f = end_of_transfer -> P < p;
     require in_force(d, C)
             -> ~certificate_suspends(C, d) & ~certificate_revokes(C, session_device(n));
     require ~refuses(d, session_device(n));

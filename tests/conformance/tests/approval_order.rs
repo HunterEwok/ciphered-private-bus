@@ -172,12 +172,15 @@ impl Scene {
             && !reported_kind(&self.world, self.device, mark, self.approved.event()))
     }
 
-    /// Whether the device took what was approved, as the host, and brought the group member to it.
+    /// Whether the device took what was approved, as the host, and brought the group member to it: a group
+    /// state has the number after the one before, also when an approval of that number was lost.
     fn taken(&mut self) -> Result<bool, Failure> {
         let state = state_of(&mut self.world, self.device)?;
         let place = (state.epoch, state.group_state_number);
         let moved = match self.approved {
-            Approved::FirstGroupState | Approved::NextGroupState => place.0 == self.before.0 && place.1 > self.before.1,
+            Approved::FirstGroupState | Approved::NextGroupState => {
+                place == (self.before.0, self.before.1.saturating_add(1))
+            }
             Approved::OwnerKeyUpdate => place.0 == self.before.0.saturating_add(1),
         };
         let mut followed = true;
@@ -282,7 +285,7 @@ const CUTS: [(Stage, AfterPowerLoss); 5] = [
 ];
 
 /// The power fails before what was approved is stored: the device started again has nothing of it, no
-/// draft either; the group owner approves again and it is taken.
+/// draft either; the group owner approves again, a group state under the same number, and it is taken.
 fn left_nothing(scene: &mut Scene, test: &str, mark: usize) -> Result<(bool, String), Failure> {
     let copy_asked = asked_to_write(&scene.world, scene.device, GROUP_COPY).is_some();
     let as_before = scene.nothing_taken(mark)? && state_of(&mut scene.world, scene.device)?.role == scene.role_before;

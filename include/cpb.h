@@ -85,6 +85,11 @@ extern "C" {
 #define CPB_MAX_EPOCH 65535u
 
 /**
+ * The group state number of the first group state of each epoch (format 2.4).
+ */
+#define CPB_FIRST_GROUP_STATE_NUMBER 1u
+
+/**
  * The group state number of a group closure (format 2.4).
  */
 #define CPB_CLOSURE_STATE_NUMBER 4294967295u

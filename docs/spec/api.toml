@@ -116,6 +116,13 @@ format_number = "max_epoch"
 description = "The greatest epoch number (format 2.4)."
 
 [[constant]]
+name = "CPB_FIRST_GROUP_STATE_NUMBER"
+group = "common"
+value = 1
+format_number = "first_group_state_number"
+description = "The group state number of the first group state of each epoch (format 2.4)."
+
+[[constant]]
 name = "CPB_CLOSURE_STATE_NUMBER"
 group = "common"
 value = 4294967295

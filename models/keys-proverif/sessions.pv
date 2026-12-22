@@ -210,7 +210,8 @@ let GroupOwner(seed: group_seed) =
       event OwnerKeyStolen(group_in_epoch(seed, epoch));
       out(network, owner_signing_key(seed, epoch)) )
   | ( ! in(network, (epoch: nat, any_group: group, kind: message_kind, content: bitstring));
-      if kind <> kind_group_state then
+      if kind = kind_owner_key_update || kind = kind_group_closure
+        || kind = kind_next_owner_key_proof then
       out(network, sign(owner_signing_key(seed, epoch),
         signature_content(group_cipher_suite, any_group, kind, content))) ).
 

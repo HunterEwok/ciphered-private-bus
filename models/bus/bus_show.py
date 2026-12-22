@@ -3,17 +3,22 @@
 
 """Prints a run the solver found so that it can be read: the start, and then what each step changes.
 
-usage: python3 bus_show.py PREFIX < the output of `mypyvy trace`
+usage: python3 bus_show.py PREFIX FILE < the output of `mypyvy trace`
 
 mypyvy prints a run it finds as whole states, one after another. Here the first state is printed as it
 is and, for every later one, the step that leads to it with the cells that differ: a relation that holds
 from now on, one that holds no longer (`no longer`), and the new value of a function or a constant. Of a
 relation only the elements it holds of are printed. PREFIX goes in front of every line, so that the lines
-of several checks that end together can be told apart; each line is written at once.
+of several checks that end together can be told apart; each line is written at once. A long line is broken,
+and no more lines are printed than `bus_print.py` allows for one run; the last one names FILE, which holds
+the whole run and, after it, the states as the solver gave them.
 Exit status: 0 a run was printed, 1 the output holds no run.
 """
 import re
 import sys
+import textwrap
+
+import bus_print
 
 WORLD, STATE = 'world', 'state'
 
@@ -57,15 +62,30 @@ def show(world, states):
         before = after
 
 
-def main():
-    prefix = sys.argv[1]
-    world, states = read(sys.stdin)
+def printed(prefix, output, path):
+    """The lines to print of the run in `output`, none if it holds no run; the whole run goes to `path`."""
+    world, states = read(output.splitlines())
     if not states:
-        return 1
+        return []
+    whole = list(show(world, states))
+    with open(path, 'w') as full:
+        full.write('\n'.join(whole) + '\n\n' + output)
+    width = bus_print.LINE_LIMIT - len(prefix)
+    lines = [part for line in whole for part in textwrap.wrap(line, width, subsequent_indent='  ')]
+    left = len(lines) - (bus_print.RUN_LINES - 1)
+    if left > 0:
+        lines = lines[:-left]
+    lines.append('%sthe whole run: %s' % ('%d lines more; ' % left if left > 0 else '', path))
+    return [prefix + line for line in lines]
+
+
+def main():
+    prefix, path = sys.argv[1:]
+    lines = printed(prefix, sys.stdin.read(), path)
     sys.stdout.reconfigure(line_buffering=True)
-    for line in show(world, states):
-        print(prefix + line)
-    return 0
+    for line in lines:
+        print(line)
+    return 0 if lines else 1
 
 
 if __name__ == '__main__':

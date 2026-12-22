@@ -3,7 +3,7 @@
 
 """Asks of the other solver every question on a run and on a breakage that one solver has answered.
 
-usage: TRACE=COMMAND VERIFY=COMMAND python3 bus_other.py FOLDER PLACES CVC4_FOLDER [TIMES_FILE]
+usage: TRACE=COMMAND VERIFY=COMMAND python3 bus_other.py FOLDER PLACES CVC4_FOLDER FULL_FOLDER [TIMES_FILE]
 
 check_bus.sh takes the first answer of Z3 and CVC4 on a run (checks 2 and 3), on a step no run names
 (check 4) and on a breakage (checks 3, 5 and 6), and writes each answer it takes as a line of
@@ -16,11 +16,12 @@ itself. It starts from nothing: the solver is told neither the first answer nor 
 No question has a limit. A solver that has not answered is stopped after a while and asked anew, with
 twice the time and, for Z3, another seed, so a question it needs long for leaves its place to the others
 between two attempts. The first attempts go in the order of the seconds the check took, the longest
-first. Every minute a line says which questions are still open, of which solver, and for how long. At
-the end, or when stopped by hand, a table counts the questions both solvers confirm and names those that
+first. Every minute the check says how many questions are still open and names those open for longest, each
+with its solver and the minutes. At the end, or when stopped by hand, a table counts the questions both solvers confirm and names those that
 have no second answer and those on which the two differ.
 
-The lines of the failures are written to FOLDER/other.fail as well. TIMES_FILE keeps the seconds of each
+The lines of the failures are written to FOLDER/other.fail as well. FULL_FOLDER gets the names of all
+questions not asked yet (`not_asked.txt`) and each run that is found. TIMES_FILE keeps the seconds of each
 question. Exit status: 0 both solvers gave the same answer on every question, 1 they did not, 130 it was
 stopped by hand.
 """
@@ -51,6 +52,7 @@ Z3_SEEDS, Z3_LIMITS = 4, (20, 120)
 FIRST_LIMIT = {Z3: 240, CVC4: 120}   # the seconds of the attempt from which on each has twice the time of the last
 UNKNOWN_ENDS = 8                     # Z3 has no answer once it has ended by itself without one under so many seeds
 ALIVE_SECONDS, PAUSE_SECONDS, MINUTE = 60, 0.1, 60
+NAMED_WHILE_WAITING = 5              # of the open questions, those named every minute
 STOPPED_BY_HAND = 130
 
 Taken = collections.namedtuple('Taken', 'check solver kind answer question')
@@ -215,17 +217,20 @@ def ask_all(asked, places, cvc4_folder):
                 still = [question for question in asked if question.since and now - question.since >= MINUTE
                          and len(question.said) == 1 and not question.ended]
                 still.sort(key=lambda question: question.since)
+                more = len(still) - NAMED_WHILE_WAITING
                 print('alive %d of %d questions answered by the other solver; open for a minute or more: %d%s'
-                      % (done, len(asked), len(still), ''.join('; ' + minutes(question) for question in still)))
+                      % (done, len(asked), len(still), ', %d of them not named here' % more if more > 0 else ''))
+                for question in still[:NAMED_WHILE_WAITING]:
+                    print('alive   ' + minutes(question))
     finally:
         for question, (proc, _, began, _) in under_way.items():
             stop(proc)
             question.spent += time.time() - began
 
 
-def table(everything):
+def table(everything, full_folder):
     """Prints the table; the lines of the failures."""
-    failures = []
+    failures, never_asked = [], os.path.join(full_folder, 'not_asked.txt')
     for part in (REACHABLE, FORBIDDEN, BREAKAGES):
         those = [question for question in everything if question.part == part]
         open_ones = [question for question in those if len(question.said) == 1]
@@ -234,8 +239,9 @@ def table(everything):
                  sum(question.differs() for question in those)))
         not_asked = [question for question in open_ones if not question.since]
         if not_asked:
-            print('both  not asked yet: %d: %s'
-                  % (len(not_asked), '; '.join('%s %s' % (question.solver, question.name()) for question in not_asked)))
+            with open(never_asked, 'a') as names:
+                names.writelines('%s %s\n' % (question.solver, question.name()) for question in not_asked)
+            print('both  not asked yet: %d, named in %s' % (len(not_asked), never_asked))
         for question in sorted(open_ones, key=lambda one: -one.spent):
             why = 'ended without an answer' if question.ended else 'no answer yet' if question.since else 'not asked yet'
             if question.since:
@@ -247,14 +253,15 @@ def table(everything):
             said = ', '.join('%s says %s' % pair for pair in sorted(question.said.items()))
             failures.append('FAIL the two solvers differ on %s: %s' % ('; '.join(question.checks), said))
             if FOUND in question.said.values() and question.output:
-                world, states = bus_show.read(question.output.splitlines())
-                for line in bus_show.show(world, states) if states else ():
-                    print('found run of %s, %s, %s' % (question.solver, question.checks[0], line))
+                name = question.checks[0].split()[-1]
+                path = os.path.join(full_folder, 'run_%s_%s.txt' % (name, question.solver))
+                for line in bus_show.printed('found run %s, ' % name, question.output, path):
+                    print(line)
     return failures
 
 
 def main():
-    folder, places, cvc4_folder = sys.argv[1], int(sys.argv[2]), sys.argv[3]
+    folder, places, cvc4_folder, full_folder = sys.argv[1], int(sys.argv[2]), *sys.argv[3:5]
     sys.stdout.reconfigure(line_buffering=True)
     spent = seconds_of_checks(folder)
     everything = questions(folder, spent)
@@ -271,11 +278,11 @@ def main():
         signal.signal(signal.SIGINT, signal.SIG_IGN)
         stopped = True
         print('stopped by hand before every question had its second answer')
-    failures = table(everything)
+    failures = table(everything, full_folder)
     failures += ['FAIL no answer of the first solver to compare on ' + check
                  for check in without_question(everything, spent)]
-    if len(sys.argv) > 4:
-        with open(sys.argv[4], 'w') as times:
+    if len(sys.argv) > 5:
+        with open(sys.argv[5], 'w') as times:
             for question in sorted(asked, key=lambda one: -one.spent):
                 times.write('%d %s %s %s\n' % (question.spent, question.solver, question.said.get(question.solver, '-'),
                                                question.name()))

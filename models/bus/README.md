@@ -109,7 +109,9 @@ longer than 64 characters.
 file of its own, so it changes no answer. All checks wait in one queue, whatever their kind, half as
 many of them under way at once as there are solvers, since a question is asked under two seeds.
 `TIMES_OUT` names a file that keeps the seconds of each check, and `TIMES` such a file of an earlier
-run: the longest checks then start first. Neither changes any answer.
+run: the longest checks then start first. Neither changes any answer. A line too long for a terminal is
+printed without its middle and a run that is found has a limit of lines (`bus_print.py`); `FULL_OUT` names
+a folder that gets them whole.
 
 1. **Proof.** Every `safety` and `invariant` line of `bus.pyv` holds in the initial state and is
    preserved by every step. The `safety` lines are the properties of the bus; the `invariant` lines
@@ -222,7 +224,7 @@ these questions to the solver whose answer was not taken, from nothing. The chec
 both solvers have answered every question and their answers are the same: a run found or absent, a
 property lost or kept. A solver that has not answered is stopped after a while and asked again with
 twice the time, with no limit on the whole, so that a question it needs long for does not hold up
-the others; every minute a line names the questions still open. Stopped by hand, the check prints
+the others; every minute the check names the questions open for longest. Stopped by hand, the check prints
 what both solvers have confirmed, the questions with no second answer and the answers that differ.
 For a single removal the second solver is asked on the property the first one found lost. Three
 kinds of lines have no second answer: a step that a run of check 2 takes, a single removal that
@@ -278,3 +280,7 @@ property (`--check-invariant`) or one step (`--check-transition`) at a time wher
 - The host of the model never forgets that a key is copied, nor the evidence. The format has it keep the
   evidence as long as the group state it hosts has a line of that key (Section 7.3), so the model is
   narrower there: it has no run in which a host accepts such a key again after the evidence is dropped.
+- The announcement of a session has no epoch in the model, so a member of an earlier epoch may take the
+  one the host makes in its own epoch. In the format (Section 7.1) that member learns of a new session of
+  the host only from the addressed session announcement that answers its own announcement. The model is
+  wider there: every run of the bus is in it, and some more.

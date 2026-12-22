@@ -23,8 +23,10 @@
 # With CVC4, the check has two results. The first rests on those first answers. Then each question about a run or a
 # variant is put to the solver whose answer was not taken (`bus_other.py`), so that each solver has answered it by itself;
 # the check passes only if both answers are there and are the same. That solver has no limit, so the second result may take
-# long: every minute a line names the questions still open, and stopped by hand the check prints what has two answers.
+# long: every minute the check names the questions open for longest, and stopped by hand the check prints what has two answers.
 # A forbidden run (check 3) that is found is printed step by step (`bus_show.py`), in lines that begin with "found run".
+# No printed line is longer than a terminal shows well, and the lines of one run have a limit too (`bus_print.py`).
+# FULL_OUT=/path/to/folder gets the whole of each line and run that was cut; without it, a folder of the check does.
 # TIMES_OUT=/path/to/file keeps the seconds of each check; TIMES=/path/to/file, such a file of an earlier run, starts
 # the longest checks first. Neither changes any answer.
 # Needs python3 with z3-solver, typing_extensions, networkx; mypyvy from https://github.com/wilcoxjay/mypyvy
@@ -263,7 +265,7 @@ one() {
     case "$o" in
       *"checked 1 traces and found 0 errors") echo "PASS impossible $i $(says $i)";;
       *"trace declared unsat but was sat"*) echo "FAIL impossible $i $(says $i): there is such a run"
-        printf '%s\n' "$o" | python3 bus_show.py "found run $i, " || echo "found run $i, not in the output of the solver";;
+        printf '%s\n' "$o" | python3 bus_show.py "found run $i, " "$FULL/run_$i.txt" || echo "found run $i, not in the output of the solver";;
       *) echo "FAIL impossible $i $(says $i): no answer from the solver";;
     esac;;
   unguarded)   # 3, the other way round: each forbidden run is forbidden by what its comment names, a guard of a step
@@ -360,7 +362,13 @@ if [ "$1" = seek ]; then shift; seek "$@"; exit 0; fi
 # mypyvy asks a `cvc4` it finds on PATH by itself where Z3 ends with "unknown": with one there, an answer counted
 # as an answer of Z3 could come from the second solver, so the check does not start
 if command -v cvc4 > /dev/null; then echo "STOPPED: cvc4 is on PATH ($(command -v cvc4)); name its folder in CVC4 and take it off PATH"; exit 2; fi
-T=$(mktemp -d); mkdir $T/places; CHECK_BUS_DIR=$T; export CHECK_BUS_DIR MYPYVY CVC4
+T=$(mktemp -d); mkdir $T/places; CHECK_BUS_DIR=$T; FULL=${FULL_OUT:-$T/full}; export CHECK_BUS_DIR MYPYVY CVC4 FULL
+mkdir -p "$FULL" || { echo "STOPPED: no folder $FULL"; exit 2; }
+rm -f "$FULL"/lines.txt "$FULL"/not_asked.txt "$FULL"/run_*.txt
+# everything the check prints goes through bus_print.py, which ends after the last line of the check
+mkfifo $T/lines; python3 bus_print.py "$FULL" < $T/lines & _print=$!
+exec 3>&1 > $T/lines 2>&1
+trap 'exec >&3 2>&3; wait $_print' EXIT
 # stopped by hand, or by the program that started it: the solvers under way are stopped too
 trap 'trap "" INT TERM; pkill -f "$T/"; echo "STOPPED before the first result"; exit 130' INT TERM
 bad() { echo "FAIL $1" | tee -a $T/all.out; }
@@ -611,7 +619,7 @@ if [ -n "$CVC4" ]; then
   if [ $k = 0 ]; then echo "result by the first answer of either solver: every check passes"
   else echo "result by the first answer of either solver: $k failed"; grep '^FAIL' $T/all.out | sed 's/^FAIL/failed/'; fi
   trap : INT TERM; _asked=$(date +%s)   # stopped by hand, `bus_other.py` prints its table and the check ends
-  TRACE=$R VERIFY=$V python3 bus_other.py $T $J "$CVC4" ${TIMES_OUT:+"$TIMES_OUT.other"}; r=$?
+  TRACE=$R VERIFY=$V python3 bus_other.py $T $J "$CVC4" "$FULL" ${TIMES_OUT:+"$TIMES_OUT.other"}; r=$?
   echo "time  second answers: $(( $(date +%s) - _asked )) s by the clock"
   [ $r != 130 ] || { echo "STOPPED: not every question has an answer of both solvers"; exit $r; }
   if [ -s $T/other.fail ]; then cat $T/other.fail >> $T/all.out; elif [ $r != 0 ]; then bad "bus_other.py"

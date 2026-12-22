@@ -186,11 +186,11 @@ pub(super) enum GroupStateShown {
 /// state stands: one for each session (format 7.4, 11).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum HostLineAnswer {
-    /// The session was not announced beside such a line while the host held a group state
-    /// certificate it issued.
+    /// The session was not announced beside such a line, or beside a line of the host's group
+    /// state since.
     #[default]
     NotOwed,
-    /// To be sent.
+    /// To be sent, once the host has issued its group state certificate.
     Owed,
     /// Sent.
     Sent,

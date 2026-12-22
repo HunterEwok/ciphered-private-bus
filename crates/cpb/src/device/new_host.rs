@@ -7,13 +7,16 @@
 //! 1. A device that was not the host before the group state it hosts sends each other group member
 //!    one `HostLine` with that member's line, once the first group state certificate it issues for
 //!    the group state is written. A loss of power ends this: it is not begun again.
-//! 2. A host that issued a certificate answers the announcement of a session beside a line of an
-//!    earlier group state with a `HostLine`, once for each session, and then with its addressed
-//!    session announcement as ever. The member may discard that one, as it does not know its host
-//!    yet; once it announces the same session beside its line in the host's group state, the host
-//!    sends it the same bytes again.
+//! 2. A host answers the announcement of a session beside a line of an earlier group state with a
+//!    `HostLine`, once for each session, and with its addressed session announcement as ever. The
+//!    `HostLine` goes first; while the host has issued no certificate for its group state, it is
+//!    owed to the session and goes once the certificate is written, unless the member shows its
+//!    line in the host's group state before. The member may discard the addressed announcement, as
+//!    it does not know its host yet; once it announces the same session beside its line in the
+//!    host's group state, the host sends it the same bytes again.
 //!
-//! A device whose key the host revokes or keeps as copied gets no `HostLine`. The messages are
+//! What is owed is kept in memory alone. A member owed or sent a `HostLine` for its session is not
+//! told a second time as one of the other group members of a new host. A device whose key the host revokes or keeps as copied gets no `HostLine`. The messages are
 //! written one at a time as the application polls them, so that no table limits their number.
 
 use super::Core;
@@ -36,20 +39,23 @@ impl Core<'_> {
     }
 
     /// Host: the session held of `device` was announced beside a line of the group state `number`:
-    /// an earlier one is answered with a `HostLine`, once for the session, and the host's own
-    /// makes it send again the addressed session announcement the device may have discarded.
+    /// for an earlier one a `HostLine` is owed, once for the session; the host's own ends what is
+    /// owed and makes the host send again the addressed session announcement the device may have
+    /// discarded.
     pub(super) fn note_group_state_shown(&mut self, device: KeyReference, number: u32) {
         let Some(held) = self.group else { return };
-        let issued = self.has_issued();
         let Some(slot) = self.peer_slot(device.as_bytes()) else { return };
         let Some(peer) = self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()) else { return };
         if number < held.group_state_number {
             peer.shown = GroupStateShown::Earlier;
-            if issued && peer.host_line == HostLineAnswer::NotOwed {
+            if peer.host_line == HostLineAnswer::NotOwed {
                 peer.host_line = HostLineAnswer::Owed;
             }
         } else if number == held.group_state_number {
             peer.shown = GroupStateShown::NotEarlier;
+            if peer.host_line == HostLineAnswer::Owed {
+                peer.host_line = HostLineAnswer::NotOwed;
+            }
             if peer.pipe.kept_answer == KeptAnswer::Kept {
                 peer.pipe.kept_answer = KeptAnswer::Again;
             }
@@ -57,8 +63,11 @@ impl Core<'_> {
     }
 
     /// Host: writes the `HostLine` owed to a session announced beside a line of an earlier group
-    /// state, if one is, into the area of messages lent.
+    /// state, if one is and the host issued its certificate, into the area of messages lent.
     pub(super) fn write_owed_host_line(&mut self) -> Result<Option<(Destination, usize)>, Failure> {
+        if !self.has_issued() {
+            return Ok(None);
+        }
         let wanted = |entry: &PeerSlot| entry.peer.as_ref().is_some_and(|peer| peer.host_line == HostLineAnswer::Owed);
         while let Some(slot) = self.peer_table.iter().position(wanted) {
             let Some(peer) = self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()) else { break };
@@ -85,11 +94,19 @@ impl Core<'_> {
                 .and_then(|index| index.key_of_line(line))
                 .and_then(KeyReference::new)
                 .ok_or_else(|| internal(here!()))?;
-            if line != held.host && self.may_tell(line, device) {
+            if line != held.host && !self.told_in_session(device) && self.may_tell(line, device) {
                 return self.write_host_line_to(line, device).map(Some);
             }
         }
         Ok(None)
+    }
+
+    /// Whether the session the host holds of `device` was sent its `HostLine` already.
+    fn told_in_session(&self, device: KeyReference) -> bool {
+        self.peer_slot(device.as_bytes())
+            .and_then(|slot| self.peer_table.get(slot))
+            .and_then(|entry| entry.peer.as_ref())
+            .is_some_and(|peer| peer.host_line == HostLineAnswer::Sent)
     }
 
     /// Whether the host sends `device` of line `line` a `HostLine`: neither does its certificate

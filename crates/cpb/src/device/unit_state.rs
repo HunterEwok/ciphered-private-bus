@@ -28,11 +28,11 @@ use super::transmit::TransportAddress;
 use super::unit_group_support::*;
 use super::unit_packets_support::{CertificateFields, certificate, certificate_packet, device_private, sealed_by};
 use super::unit_pipes_support::*;
-use super::unit_session_support::{SESSION_LOAD_PART, START, join};
+use super::unit_session_support::{SESSION_LOAD_PART, START, join, poll_message};
 use super::unit_support::*;
 use crate::codec::{
-    Element, GroupState, HostLine, KeyAbsenceProof, List, MAX_OWN_LINE_ELEMENTS, MessageKind, OWN_MINOR_VERSION,
-    PacketContent, PacketKind, Place, ProvenLine, Reader, StateRequestPacketContent,
+    AnyMessage, Element, GroupState, HostLine, KeyAbsenceProof, List, MAX_OWN_LINE_ELEMENTS, MessageKind,
+    OWN_MINOR_VERSION, PacketContent, PacketKind, Place, ProvenLine, Reader, StateRequestPacketContent,
 };
 use crate::status::Status;
 
@@ -86,8 +86,8 @@ pub(super) fn host_joins(core: &mut Core<'_>, group: &TestGroup) {
 
 /// Gives the host its records of `group`, starts its session and passes messages among the nodes
 /// until none is left before the record of its first certificate is written: the group members, on
-/// an earlier group state, made their pipes with it, and learn of the later one from that
-/// certificate, as it certified nothing when they announced themselves (format 9.6, 9.11).
+/// an earlier group state, made their pipes with it. The `HostLine`s it owes them then are lost on
+/// the way, so that they learn of the later group state from that certificate (format 9.6, 9.11).
 pub(super) fn host_joins_pipes(nodes: &mut [Node<'_>], group: &TestGroup) {
     for (kind, bytes) in group.host_records() {
         load(&mut nodes[HOST].core, kind, &bytes, SESSION_LOAD_PART).unwrap();
@@ -103,6 +103,10 @@ pub(super) fn host_joins_pipes(nodes: &mut [Node<'_>], group: &TestGroup) {
     }
     settle_apart(nodes);
     nodes[HOST].core.confirm_store(certificate.unwrap(), Status::Ok.value(), 0).unwrap();
+    for _ in 0..HOST {
+        let lost = poll_message(&mut nodes[HOST].core).unwrap();
+        assert!(matches!(AnyMessage::decode(&lost.bytes, group.suite).unwrap(), AnyMessage::HostLine(_)));
+    }
 }
 
 /// Two group members on the group state [`EARLIER`] and the host on [`LATER`] of the same lines,

@@ -52,6 +52,14 @@ def failed_check(device: Device, data: bytes, next_owner_key: bytes) -> str | No
     return None
 
 
+def lines_named(device: Device, data: bytes) -> int | None:
+    """How many lines the group state of the group copy `data` has; None if the copy cannot be read."""
+    try:
+        return len(device.wire.read("GroupCopy", data)["full_group_state"]["lines"])
+    except FormatError:
+        return None
+
+
 def groups_of(
     device: Device, updates: list[dict[str, Any]], group_of_state: dict[str, Any]
 ) -> list[dict[str, Any]] | None:

@@ -537,7 +537,7 @@ impl CopyReader<'_> {
     ) -> Result<(), Failure> {
         let copy = saved_group_copy(world, device)?;
         let (next, _) = next_owner_keys(world, group)?;
-        let failed = self.captured.failed_check_of_copy(world, &self.reader, (&copy, &next))?;
+        let failed = self.captured.check_group_copy(world, &self.reader, (&copy, &next))?.failed;
         let value = self.captured.read(world, &self.reader, &copy)?.value;
         let found = (
             failed,

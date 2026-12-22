@@ -179,7 +179,8 @@ class Server:
                 [bytes.fromhex(message) for message in request["messages"]]
             ),
             "group_copy_check": lambda device, request: {
-                "failed": group_copy.failed_check(device, raw(request, "bytes"), raw(request, "next_owner_key"))
+                "failed": group_copy.failed_check(device, raw(request, "bytes"), raw(request, "next_owner_key")),
+                "lines": group_copy.lines_named(device, raw(request, "bytes")),
             },
             "take_admission_requests": lambda device, _request: {
                 "requests": [

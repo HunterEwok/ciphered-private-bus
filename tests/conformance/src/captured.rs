@@ -254,21 +254,24 @@ impl Captured {
         Ok(ReadMessage { type_name, value })
     }
 
-    /// The first check of format 11.5 that a group copy, given with the public `next_owner_key`, fails on
-    /// the captured device `reader`, if it fails one. The device takes nothing of the copy.
+    /// What the captured device `reader` finds in a group copy given with the public `next_owner_key`. The
+    /// device takes nothing of the copy.
     ///
     /// # Errors
     ///
-    /// The process failed or refused the copy as malformed.
-    pub fn failed_check_of_copy(
+    /// The process failed.
+    pub fn check_group_copy(
         &self,
         world: &mut World,
         reader: &CapturedDevice,
         (copy, next_owner_key): (&[u8], &[u8]),
-    ) -> Result<Option<String>, Failure> {
+    ) -> Result<CheckedCopy, Failure> {
         let fields = [("bytes", json::hex(copy)), ("next_owner_key", json::hex(next_owner_key))];
         let result = self.command(world, reader, "group_copy_check", fields)?;
-        Ok(result.get("failed").and_then(Value::as_text).map(str::to_owned))
+        Ok(CheckedCopy {
+            failed: result.get("failed").and_then(Value::as_text).map(str::to_owned),
+            lines: result.get("lines").and_then(Value::as_number),
+        })
     }
 
     /// Makes a group owner's key store of `tools/cpb_device/owner.py` named `name`, which holds
@@ -577,6 +580,15 @@ pub struct ReadMessage {
     pub type_name: String,
     /// Its fields.
     pub value: Value,
+}
+
+/// What the second reader of the format finds in a group copy (`tools/cpb_device/group_copy.py`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CheckedCopy {
+    /// The first check of format 11.5 that the copy fails, if it fails one, or that it is malformed.
+    pub failed: Option<String>,
+    /// How many lines its group state has; none if the copy cannot be read.
+    pub lines: Option<i128>,
 }
 
 /// The owner keys of a key store the captured devices' process holds.

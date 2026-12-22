@@ -583,6 +583,8 @@ class GroupCopyTest(unittest.TestCase):
         copied = self.owner.group_copy(self.state(), [])
         for changed in (b"", copied[:-1], copied + b"\x00"):
             self.assertEqual(self.failed(self.new_device, changed), group_copy.MALFORMED)
+            self.assertIsNone(group_copy.lines_named(self.new_device, changed))
+        self.assertEqual(group_copy.lines_named(self.new_device, copied), len(self.group.devices))
 
     def test_a_copy_of_another_group_fails_on_a_group_member_alone(self) -> None:
         other = Owner(STATE_SUITE, b"another owner")

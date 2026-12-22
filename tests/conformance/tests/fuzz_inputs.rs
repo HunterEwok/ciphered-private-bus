@@ -40,7 +40,7 @@
 
 use std::collections::BTreeSet;
 
-use cpb_conformance::captured::{Captured, CapturedDevice};
+use cpb_conformance::captured::{Captured, CapturedDevice, CheckedCopy};
 use cpb_conformance::catalog::update_owner_key;
 use cpb_conformance::core_commands::Refusal;
 use cpb_conformance::fuzz::{self, Watchdog, mutate, too_long};
@@ -741,14 +741,20 @@ impl FuzzedCopies {
         settle_network(&mut self.world, test)
     }
 
-    /// Gives `copy` to the device, and judges what it did with it: `fault` is the check that every device
-    /// refuses the copy by, if the second reader found one.
+    /// Whether the full group state of a copy can be beyond the limits of the device: it says it has more
+    /// lines than the device holds, or it cannot be read, and then nobody can say how many it has.
+    fn can_exceed_the_limits(&self, device: usize, checked: &CheckedCopy) -> bool {
+        let held = self.world.devices.get(device).map(|device| i128::from(device.config.limits.max_hosted_members));
+        checked.lines.is_none_or(|lines| held.is_some_and(|held| lines > held))
+    }
+
+    /// Gives `copy` to the device, and judges what it did with it by what the second reader found.
     fn judge_copy(
         &mut self,
         device: usize,
         (copy, part_size): (&[u8], usize),
         is_unchanged: bool,
-        fault: Option<&str>,
+        checked: &CheckedCopy,
     ) -> Result<Judged, Failure> {
         const SECTION: &str = "api.md 8.5; format 3.5, 11.5";
         let mut judged = Judged::default();
@@ -774,17 +780,17 @@ impl FuzzedCopies {
         if is_unchanged && !call.is_ok() {
             judged.breaks(SECTION, "a group copy is taken as the host made it: CPB_STATUS_OK", did.clone());
         }
-        if let (Some(fault), true) = (fault, call.is_ok()) {
+        if let (Some(fault), true) = (&checked.failed, call.is_ok()) {
             judged.breaks(
                 SECTION,
                 "a group copy that fails a check of format 11.5 is not taken",
                 format!("{did}, but it fails the check {fault:?}"),
             );
         }
-        // Bytes that say the group has more lines than the core holds can be refused for that before a check;
+        // The text gives no order between the checks and the limits of the core (format 11.5, api.md A.1);
         // no bytes at all are no part of a copy.
         let is_named = call.status == cpb_status::CPB_STATUS_DISCARDED && names_a_check(&checks);
-        let is_full = call.status == cpb_status::CPB_STATUS_CAPACITY && fault.is_some();
+        let is_full = call.status == cpb_status::CPB_STATUS_CAPACITY && self.can_exceed_the_limits(device, checked);
         let is_empty = copy.is_empty() && Refusal::AnyRefusal.admits(call.status);
         if !call.is_ok() && !(quiet && (is_named || is_full || is_empty)) {
             judged.breaks(
@@ -800,10 +806,10 @@ impl FuzzedCopies {
 
     /// Gives `copy` to the group member and to the new device.
     fn judge(&mut self, copy: &[u8], part_size: usize) -> Result<Judged, Failure> {
-        let fault = self.captured.failed_check_of_copy(&mut self.world, &self.reader, (copy, &self.next_owner_key))?;
+        let checked = self.captured.check_group_copy(&mut self.world, &self.reader, (copy, &self.next_owner_key))?;
         let is_unchanged = self.copies.iter().any(|original| original == copy);
-        let of_member = self.judge_copy(self.member, (copy, part_size), is_unchanged, fault.as_deref())?;
-        let mut judged = self.judge_copy(self.new_device, (copy, part_size), is_unchanged, fault.as_deref())?;
+        let of_member = self.judge_copy(self.member, (copy, part_size), is_unchanged, &checked)?;
+        let mut judged = self.judge_copy(self.new_device, (copy, part_size), is_unchanged, &checked)?;
         judged.broken.extend(of_member.broken);
         judged.is_spent |= of_member.is_spent;
         self.world.take_in_flight();

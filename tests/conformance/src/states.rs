@@ -5,8 +5,9 @@
 //! that a device discarded an input and changed nothing (format 3.5, api.md 4.1).
 
 use std::collections::BTreeMap;
+use std::ops::RangeInclusive;
 
-use cpb_simulator::interface::EventDetail;
+use cpb_simulator::interface::{Destination, EventDetail};
 use cpb_simulator::storage::{Record, RecordName};
 use cpb_simulator::{Envelope, Participant, Start, World};
 use cpb_sys::{
@@ -516,18 +517,75 @@ pub fn discards_naming_one_of(
     bytes: Vec<u8>,
     allowed: &[cpb_check],
 ) -> Result<bool, Failure> {
+    discards_and_answers(world, claim, device, (from_address, bytes), allowed, None)
+}
+
+/// The packet a device sends again when it is given again a message of a bootstrapping exchange it has
+/// already taken: the one that follows that message, whose loss may be why it was given again.
+#[derive(Clone, Debug)]
+pub struct PacketAgain<'a> {
+    /// The key reference of the device it goes to.
+    pub to: &'a [u8],
+    /// How many such packets the device may send.
+    pub count: RangeInclusive<usize>,
+}
+
+impl PacketAgain<'_> {
+    /// Whether `sent` is a packet to that device, by its key reference or as a reply to `from_address`.
+    fn is(&self, sent: &Envelope, from_address: &[u8]) -> bool {
+        let to_it = match &sent.destination {
+            Destination::Device { key_reference, .. } => key_reference == self.to,
+            Destination::Reply { address } => address == from_address,
+            Destination::AllDevices | Destination::Application => false,
+        };
+        to_it && message_kind(&sent.bytes) == Some(cpb_message_kind::CPB_MESSAGE_PACKET)
+    }
+}
+
+/// As `discards_naming_one_of`, for a message of a bootstrapping exchange the device has already taken: it
+/// takes nothing from it, and sends nothing but the packet `again` tells of (format C.3, 9.9).
+///
+/// # Errors
+///
+/// The device does not exist or broke a rule of the interface, or the result line cannot be written.
+pub fn discards_and_sends_again(
+    world: &mut World,
+    claim: Claim<'_>,
+    device: usize,
+    message: (&[u8], Vec<u8>),
+    allowed: &[cpb_check],
+    again: &PacketAgain<'_>,
+) -> Result<bool, Failure> {
+    discards_and_answers(world, claim, device, message, allowed, Some(again))
+}
+
+/// Gives the device the bytes of `message` from its address and records whether it discarded them, changed
+/// nothing and sent nothing but the packet `again` tells of.
+fn discards_and_answers(
+    world: &mut World,
+    claim: Claim<'_>,
+    device: usize,
+    message: (&[u8], Vec<u8>),
+    allowed: &[cpb_check],
+    again: Option<&PacketAgain<'_>>,
+) -> Result<bool, Failure> {
+    let (from_address, bytes) = message;
     let before = snapshot(world, device)?;
     let mark = world.mark();
     let participant = Participant::Device(device);
     let call = world.inject(participant, from_address, bytes)?;
     let after = snapshot(world, device)?;
-    let sent = world.sent_since(participant, mark).len();
+    let answers = world.sent_since(participant, mark);
+    let sent = answers.len();
+    let sent_as_told = again.map_or(sent == 0, |packet| {
+        packet.count.contains(&sent) && answers.iter().all(|answer| packet.is(answer, from_address))
+    });
     let events = event_kinds(world, participant, mark);
     let signatures = world.signature_requests_since(participant, mark).len();
     let checks: Vec<cpb_check> = world.logs_since(participant, mark).iter().map(|log| log.check).collect();
     // Every discarded message queues a log record (api.md 4.1), also where the text gives no check.
     let named = !checks.is_empty() && (allowed.is_empty() || allowed.iter().any(|check| checks.contains(check)));
-    let quiet = sent == 0 && signatures == 0 && world.events_since(participant, mark).is_empty();
+    let quiet = sent_as_told && signatures == 0 && world.events_since(participant, mark).is_empty();
     let held = call.status == cpb_status::CPB_STATUS_DISCARDED && quiet && before == after && named;
     let observed = format!(
         "{} returned {:?}; checks {checks:?}; sent {sent}; signature requests {signatures}; events: {events}; \

@@ -26,7 +26,10 @@ use cpb_conformance::group::{
 };
 use cpb_conformance::json::{self, Value};
 use cpb_conformance::observe::CERTIFICATE;
-use cpb_conformance::states::{DeviceState, discard_claim, discards, discards_naming, expect_state, message_kind};
+use cpb_conformance::states::{
+    DeviceState, PacketAgain, discard_claim, discards, discards_and_sends_again, discards_naming, expect_state,
+    message_kind,
+};
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
 use cpb_simulator::results::Outcome;
 use cpb_simulator::storage::{Record, RecordName};
@@ -47,16 +50,19 @@ const ONLY_RECORD_INDEX: u32 = 0;
 const TWO_CORE_MEMBERS: usize = 2;
 
 /// The packet contents a bootstrapped device discards under any key (format C.3, T-053).
-const NOT_FOR_A_BOOTSTRAPPED_DEVICE: [&str; 8] = [
+const NOT_FOR_A_BOOTSTRAPPED_DEVICE: [&str; 7] = [
     "SetupPacketContent",
     "DataPacketContent",
     "CertificatePacketContent",
     "UpdateUnavailablePacketContent",
     "StateRequestPacketContent",
     "EvidencePacketContent",
-    "BootstrapPacketContent",
     "BootstrapAckPacketContent",
 ];
+/// The packet of the host that a bootstrapped device has taken already (T-053).
+const TAKEN_ALREADY: &str = "BootstrapPacketContent";
+/// The bootstrap acknowledgement it may send once more for it.
+const ONE_PACKET: usize = 1;
 /// The packet contents a group member discards under the pair key of its host (T-064, T-065).
 const NOT_FOR_A_MEMBER: [&str; 3] =
     ["BootstrapPacketContent", "BootstrapAckPacketContent", "StateRequestPacketContent"];
@@ -97,7 +103,8 @@ fn each_discarded(
 
 /// A bootstrapped device takes from its host nothing but the group state update packet that names
 /// it: every other packet, under the key of the bootstrapping exchange or of the pair exchange
-/// that follows it, it discards (format C.3, 9.4, 9.9).
+/// that follows it, it discards; for another bootstrap packet of that exchange it may send its
+/// bootstrap acknowledgement once more, which may have been lost (format C.3, 9.4, 9.9).
 /// Requirement: F-024
 /// Requirement: T-053
 #[test]
@@ -112,8 +119,8 @@ fn bootstrapped_device_discards_every_packet_but_its_group_state_update() -> Res
         let device = new_device(&mut world, TEST, "bootstrapped device", suite)?;
         bootstrap_with_captured_code(&mut world, TEST, &captured, &host, device, b"bootstrapped device")?;
         let expected = "a bootstrapped device discards setup, data, certificate, update unavailable, state request, \
-                        evidence, bootstrap and bootstrap acknowledgement packets of its host under either key: \
-                        CPB_STATUS_DISCARDED, nothing sent, stored or reported";
+                        evidence and bootstrap acknowledgement packets of its host under either key, and a bootstrap \
+                        packet under the key of their pipe: CPB_STATUS_DISCARDED, nothing sent, stored or reported";
         let claim = discard_claim(TEST, &["T-053", "F-024"], "format C.3, 9.4, 9.9", expected);
         for exchange in [BOOTSTRAPPING, PAIR] {
             each_discarded(
@@ -126,6 +133,17 @@ fn bootstrapped_device_discards_every_packet_but_its_group_state_update() -> Res
                 claim,
                 &mut failed,
             )?;
+        }
+        each_discarded(&mut world, &captured, &host, device, PAIR, &[TAKEN_ALREADY], claim, &mut failed)?;
+        let expected = "a bootstrapped device discards another bootstrap packet of the exchange in which it took one: \
+                        CPB_STATUS_DISCARDED, nothing stored or reported; while it holds the key of the exchange \
+                        it may send its bootstrap acknowledgement once more, and it sends nothing else";
+        let claim = discard_claim(TEST, &["T-053"], "format C.3, 9.9", expected);
+        let reference = world.key_reference_of(device)?;
+        let packet = sealed(&mut world, &captured, &host, &reference, Content::sample(TAKEN_ALREADY, BOOTSTRAPPING))?;
+        let again = PacketAgain { to: &host.reference, count: 0..=ONE_PACKET };
+        if !discards_and_sends_again(&mut world, claim, device, (&host.address, packet), &[], &again)? {
+            failed.push(format!("T-053 {suite:?}: another bootstrap packet was not discarded"));
         }
     }
     fail_if_any(TEST, SEED, &failed)

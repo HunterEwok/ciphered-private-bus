@@ -23,7 +23,7 @@ use cpb_conformance::group::{
     step, step_ok,
 };
 use cpb_conformance::json::{self, Value};
-use cpb_conformance::states::{discard_claim, discards};
+use cpb_conformance::states::{PacketAgain, discard_claim, discards, discards_and_sends_again};
 use cpb_conformance::{Failure, fail_if_any};
 use cpb_simulator::{Participant, World};
 use cpb_sys::{cpb_cipher_suite, cpb_event_kind, cpb_status};
@@ -38,6 +38,9 @@ struct InOrder<'a> {
     kind: &'a str,
     earlier: Vec<u8>,
     later: Vec<u8>,
+    /// The key reference of the sender, where the receiver may answer the earlier packet with the packet
+    /// it sent for the later one (format C.3).
+    answered_again: Option<Vec<u8>>,
 }
 
 /// Gives the device `receiver` the later of the two packets, which it takes as `taken` sees it, and
@@ -71,12 +74,24 @@ fn takes_the_later_alone(
         call.status == cpb_status::CPB_STATUS_OK && taken(world, mark),
     )?;
     settle_network(world, test)?;
+    let sent = if packets.answered_again.is_some() {
+        "nothing sent but the packet it answered the later one with"
+    } else {
+        "nothing sent"
+    };
     let expected = format!(
         "the receiver discards the earlier of two {kind}s given after the later, its sequence number being below \
-         that of one it took: CPB_STATUS_DISCARDED, nothing sent, stored or reported"
+         that of one it took: CPB_STATUS_DISCARDED, {sent}, nothing stored or reported"
     );
     let claim = discard_claim(test, &["F-031"], "format 9.12", &expected);
-    if !discards(world, claim, receiver, from_address, packets.earlier)? {
+    let discarded = match &packets.answered_again {
+        Some(sender) => {
+            let again = PacketAgain { to: sender, count: 0..=1 };
+            discards_and_sends_again(world, claim, receiver, (from_address, packets.earlier), &[], &again)?
+        }
+        None => discards(world, claim, receiver, from_address, packets.earlier)?,
+    };
+    if !discarded {
         failed.push(format!("F-031: the earlier of two {kind}s was taken after the later"));
     }
     Ok(())
@@ -93,7 +108,7 @@ fn two_of(
 ) -> Result<InOrder<'static>, Failure> {
     let earlier = sealed(world, captured, sender, peer, content.clone())?;
     let later = sealed(world, captured, sender, peer, content.clone())?;
-    Ok(InOrder { kind, earlier, later })
+    Ok(InOrder { kind, earlier, later, answered_again: None })
 }
 
 /// The host answers the later of two state request packets of a captured group member, and discards
@@ -200,6 +215,7 @@ fn an_earlier_evidence_packet_about_another_device_is_discarded() -> Result<(), 
             kind: "evidence packet",
             earlier: evidence_packet(&mut world, &captured, &host, &reference, about_the_first)?,
             later: evidence_packet(&mut world, &captured, &host, &reference, about_the_second)?,
+            answered_again: None,
         };
         let participant = Participant::Device(device);
         let copied =
@@ -236,8 +252,8 @@ fn evidence_packet(
 
 /// A new device takes the later of two bootstrap packets of its host, and a group member the later
 /// of two update unavailable packets; each discards the earlier one after it. Of the bootstrap
-/// packets the state alone would discard the second as well, a bootstrapped device takes none (format
-/// C.3); a group member that waits for owner key updates takes a further update unavailable packet, so
+/// packets the state alone would discard the second as well, a bootstrapped device takes none and may send
+/// its acknowledgement once more (format C.3, 9.9); a group member that waits for owner key updates takes a further update unavailable packet, so
 /// there the number is the reason.
 ///
 /// Requirement: F-031
@@ -260,7 +276,8 @@ fn an_earlier_bootstrap_or_update_unavailable_packet_is_discarded() -> Result<()
         settle_network(&mut world, TEST)?;
         let reference = world.key_reference_of(device)?;
         let content = Content::under("BootstrapPacketContent", BOOTSTRAPPING, json::object([]));
-        let packets = two_of(&mut world, &captured, &host, &reference, "bootstrap packet", &content)?;
+        let mut packets = two_of(&mut world, &captured, &host, &reference, "bootstrap packet", &content)?;
+        packets.answered_again = Some(host.reference.clone());
         let bootstrapped = |world: &World, mark| {
             reported(world, Participant::Device(device), mark, cpb_event_kind::CPB_EVENT_BOOTSTRAPPED)
         };

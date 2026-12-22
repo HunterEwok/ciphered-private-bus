@@ -771,7 +771,7 @@ tests = ["tests/conformance/tests/codes.rs::bootstrap_messages_reach_only_their_
 id = "R-043"
 section = "8.4"
 phrase = "The host takes it only if `code_number` is that of an open bootstrapping code of its own, `device`, `session_key` and `boot_count` are those of the new device announcement it answered for that code, `addressee` and `addressee_session` name the host and the session of its bootstrap host announcement, and `device_signature` verifies with the new device's key over the cipher suite and the Group of its bootstrap host announcement; it takes one for each new device announcement it answered, and none of a device whose key it keeps as copied (Section 7.3)."
-tests = ["tests/conformance/tests/codes.rs::bootstrap_messages_reach_only_their_addressee", "tests/conformance/tests/former_hosts.rs::a_host_bootstraps_no_device_whose_key_is_copied"]
+tests = ["tests/conformance/tests/codes.rs::a_new_session_of_the_host_ends_the_exchange_and_not_the_code", "tests/conformance/tests/codes.rs::bootstrap_messages_reach_only_their_addressee", "tests/conformance/tests/former_hosts.rs::a_host_bootstraps_no_device_whose_key_is_copied"]
 
 [[receiver_check]]
 id = "R-044"
@@ -1186,7 +1186,7 @@ tests = ["tests/conformance/tests/life_cycle.rs::new_device_bootstraps_with_a_co
 id = "T-035"
 state = "Host without a group state certificate, Host"
 input = "`bootstrap_device_announcement`"
-tests = ["tests/conformance/tests/life_cycle.rs::new_device_bootstraps_with_a_code_of_the_host"]
+tests = ["tests/conformance/tests/codes.rs::a_lost_bootstrap_acknowledgement_is_sent_again", "tests/conformance/tests/life_cycle.rs::new_device_bootstraps_with_a_code_of_the_host"]
 
 [[transition]]
 id = "T-036"
@@ -1252,7 +1252,7 @@ tests = ["tests/conformance/tests/life_cycle.rs::new_device_bootstraps_with_a_co
 id = "T-053"
 state = "Bootstrapped"
 input = "`setup`, `data`, `certificate`, `update_unavailable`, `state_request`, `evidence`, `bootstrap`, `bootstrap_ack`"
-tests = ["tests/conformance/tests/captured_sender.rs::bootstrapped_device_discards_every_packet_but_its_group_state_update"]
+tests = ["tests/conformance/tests/captured_sender.rs::bootstrapped_device_discards_every_packet_but_its_group_state_update", "tests/conformance/tests/codes.rs::a_lost_bootstrap_acknowledgement_is_sent_again"]
 
 [[transition]]
 id = "T-054"

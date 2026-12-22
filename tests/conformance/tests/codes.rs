@@ -18,14 +18,18 @@ use cpb_conformance::catalog::{
 };
 use cpb_conformance::group::{
     CODE_VALID_SECONDS, Group, admit_held_devices, bootstrap_with_host_code, event_kinds, hosted_group,
-    hosted_group_with, new_device, reported, settle_network, step_ok,
+    hosted_group_with, new_device, reported, settle_network, state_of, step_ok,
 };
-use cpb_conformance::observe::{reported_kind, require_suites, required, sent_kinds, suite_lengths, supported_suites};
-use cpb_conformance::states::{discard_claim, discards, message_kind};
+use cpb_conformance::observe::{
+    deliver_holding, reported_kind, require_suites, required, sent_kinds, suite_lengths, supported_suites,
+};
+use cpb_conformance::states::{PacketAgain, discard_claim, discards, discards_and_sends_again, message_kind};
 use cpb_conformance::{Failure, check, fail_if_any, record};
 use cpb_simulator::results::Outcome;
 use cpb_simulator::{DeviceConfig, Envelope, Participant, World};
-use cpb_sys::{CPB_MIN_PBKDF_ITERATIONS, cpb_check, cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_status};
+use cpb_sys::{
+    CPB_MIN_PBKDF_ITERATIONS, cpb_check, cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_role, cpb_status,
+};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x434F_4445_5321;
@@ -33,10 +37,14 @@ const SEED: u64 = 0x434F_4445_5321;
 const NEW_DEVICE_ANNOUNCEMENT: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_NEW_DEVICE_ANNOUNCEMENT;
 const BOOTSTRAP_HOST_ANNOUNCEMENT: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_BOOTSTRAP_HOST_ANNOUNCEMENT;
 const BOOTSTRAP_DEVICE_ANNOUNCEMENT: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_BOOTSTRAP_DEVICE_ANNOUNCEMENT;
+const PACKET: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_PACKET;
 /// The first message of a new device with a short bootstrapping code (format 8.6).
 const SHORT_CODE_ANNOUNCEMENT: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_SHORT_CODE_ANNOUNCEMENT;
 /// The host's answer to a short code announcement (format 8.6).
 const SHORT_CODE_HOST_ANNOUNCEMENT: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_SHORT_CODE_HOST_ANNOUNCEMENT;
+
+/// A packet sent once more in a bootstrapping exchange.
+const ONE_PACKET: usize = 1;
 
 /// The admission requests the host of the test of their limit holds at once.
 const ONE_ADMISSION_REQUEST: u32 = 1;
@@ -336,6 +344,154 @@ fn bootstrap_messages_reach_only_their_addressee() -> Result<(), Failure> {
         )?;
     }
     Ok(())
+}
+
+/// Whose packets the network loses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Loses {
+    PacketsOfTheHost,
+    PacketsOfTheNewDevice,
+}
+
+/// A host and a new device in a bootstrapping exchange of which the network lost the packets of one.
+struct LostPackets {
+    world: World,
+    group: Group,
+    device: usize,
+    code: Vec<u8>,
+    /// The new device's bootstrap device announcement, which the host has taken.
+    device_announcement: Envelope,
+    /// The packets, in the order they were sent, not delivered.
+    packets: Vec<Envelope>,
+}
+
+/// A new device bootstraps with a code of the host, and the packets of one of the two do not arrive.
+fn bootstrapping_that(loses: Loses, test: &str, suite: cpb_cipher_suite) -> Result<LostPackets, Failure> {
+    let mut world = World::new(SEED);
+    let group = hosted_group(&mut world, test, suite)?;
+    let device = new_device(&mut world, test, "new device", suite)?;
+    let (call, issued) = world.issue_bootstrapping_code(group.host.device, CODE_VALID_SECONDS, None)?;
+    step_ok(&world, test, "api.md 7.2", call)?;
+    let mark = world.mark();
+    let call = world.start_bootstrapping(device, &issued.code, b"new device")?;
+    step_ok(&world, test, "api.md 7.2", call)?;
+    let sender_of_the_lost =
+        Participant::Device(if loses == Loses::PacketsOfTheHost { group.host.device } else { device });
+    let packets = deliver_holding(&mut world, |envelope| {
+        envelope.from == sender_of_the_lost && message_kind(&envelope.bytes) == Some(PACKET)
+    })?;
+    let device_announcement = last_of(&world, Participant::Device(device), mark, BOOTSTRAP_DEVICE_ANNOUNCEMENT)?;
+    Ok(LostPackets { world, group, device, code: issued.code, device_announcement, packets })
+}
+
+/// The network loses the bootstrap acknowledgement of a new device. The host, given the bootstrap device
+/// announcement again, discards it, naming `CPB_CHECK_ONCE`, and sends its bootstrap packet once more;
+/// the new device, which took the first one, discards it and sends its acknowledgement once more, which
+/// the host takes: it holds one admission request, and the device was bootstrapped once (format 8.4, 9.9,
+/// C.3).
+///
+/// Requirement: T-035
+/// Requirement: T-053
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_lost_bootstrap_acknowledgement_is_sent_again() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/codes.rs::a_lost_bootstrap_acknowledgement_is_sent_again";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    let mut failed = Vec::new();
+    for suite in suites {
+        let lost = bootstrapping_that(Loses::PacketsOfTheNewDevice, TEST, suite)?;
+        let LostPackets { mut world, group, device, device_announcement, .. } = lost;
+        let (host, new_device_reference) = (group.host.device, world.key_reference_of(device)?);
+        let bootstrapped = state_of(&mut world, device)?.role == cpb_role::CPB_ROLE_NEW_DEVICE;
+        let requests = world.admission_requests(host)?.1.len();
+        if !bootstrapped || requests != 0 {
+            failed.push(format!("{suite:?}: bootstrapped {bootstrapped}, requests {requests} without the packet"));
+        }
+        let expected = "the host discards a bootstrap device announcement it has taken: CPB_STATUS_DISCARDED, the \
+                        log names CPB_CHECK_ONCE, nothing stored or reported; it sends its bootstrap packet once \
+                        more, one packet to the new device, and nothing else";
+        let claim = discard_claim(TEST, &["T-035"], "format 8.4, 9.9, C.3; api.md A.5", expected);
+        let again = PacketAgain { to: &new_device_reference, count: ONE_PACKET..=ONE_PACKET };
+        let (address, bytes) = (device_announcement.from_address.as_slice(), device_announcement.bytes);
+        let once = [cpb_check::CPB_CHECK_ONCE];
+        if !discards_and_sends_again(&mut world, claim, host, (address, bytes), &once, &again)? {
+            failed.push(format!("{suite:?}: {expected}"));
+        }
+        let packet = world.take_in_flight().into_iter().next().ok_or("the host sent no bootstrap packet again")?;
+        let expected = "the new device discards another bootstrap packet of the exchange in which it took one: \
+                        CPB_STATUS_DISCARDED, nothing stored or reported; it sends its bootstrap acknowledgement \
+                        once more, one packet to the host, and nothing else";
+        let claim = discard_claim(TEST, &["T-053"], "format 9.9, C.3", expected);
+        let again = PacketAgain { to: &group.host.reference, count: ONE_PACKET..=ONE_PACKET };
+        let message = (packet.from_address.as_slice(), packet.bytes);
+        if !discards_and_sends_again(&mut world, claim, device, message, &[], &again)? {
+            failed.push(format!("{suite:?}: {expected}"));
+        }
+        let mark = world.mark();
+        settle_network(&mut world, TEST)?;
+        let held = reported_kind(&world, host, mark, cpb_event_kind::CPB_EVENT_ADMISSION_REQUEST_HELD);
+        let requests = world.admission_requests(host)?.1.len();
+        let again_bootstrapped = reported_kind(&world, device, mark, cpb_event_kind::CPB_EVENT_BOOTSTRAPPED);
+        let expected = "the host takes the acknowledgement sent again: CPB_EVENT_ADMISSION_REQUEST_HELD and one \
+                        admission request; the new device reports no second CPB_EVENT_BOOTSTRAPPED";
+        let observed = format!("held {held}, requests {requests}, bootstrapped again {again_bootstrapped}");
+        let claim = required(TEST, &["T-035", "T-053"], "format 8.5, 9.9", expected);
+        let as_expected = held && requests == 1 && !again_bootstrapped;
+        if record(&world, claim, &observed, as_expected)? == Outcome::Failed {
+            failed.push(format!("{suite:?}: {observed}"));
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// The host begins a new session while a new device has not taken its bootstrap packet yet: the exchange,
+/// whose keys come from the two sessions, has ended. The host discards the bootstrap device announcement
+/// made for its ended session. The code stays open: the new device, on which the application begins
+/// bootstrapping again with it, is bootstrapped, and the host holds one admission request (format 8.1,
+/// 8.4, 10.2).
+///
+/// Requirement: R-043
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_new_session_of_the_host_ends_the_exchange_and_not_the_code() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/codes.rs::a_new_session_of_the_host_ends_the_exchange_and_not_the_code";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    let mut failed = Vec::new();
+    for suite in suites {
+        let lost = bootstrapping_that(Loses::PacketsOfTheHost, TEST, suite)?;
+        let LostPackets { mut world, group, device, code, device_announcement, packets } = lost;
+        if packets.is_empty() {
+            return Err(Failure::from(format!("{TEST}: the host sent no bootstrap packet to begin with")));
+        }
+        let host = group.host.device;
+        let call = world.start_session(host)?;
+        step_ok(&world, TEST, "api.md 3.1", call)?;
+        settle_network(&mut world, TEST)?;
+        let expected = "the host discards a bootstrap device announcement addressed to a session it has ended: \
+                        CPB_STATUS_DISCARDED, nothing sent, stored or reported";
+        let claim = discard_claim(TEST, &["R-043"], "format 8.4", expected);
+        let (address, bytes) = (device_announcement.from_address.as_slice(), device_announcement.bytes);
+        if !discards(&mut world, claim, host, address, bytes)? {
+            failed.push(format!("{suite:?}: {expected}"));
+        }
+        let mark = world.mark();
+        let call = world.start_bootstrapping(device, &code, b"new device")?;
+        step_ok(&world, TEST, "api.md 7.2", call)?;
+        settle_network(&mut world, TEST)?;
+        let bootstrapped = reported_kind(&world, device, mark, cpb_event_kind::CPB_EVENT_BOOTSTRAPPED);
+        let requests = world.admission_requests(host)?.1.len();
+        let expected = "the code is still open after a new session of the host: the new device that begins \
+                        bootstrapping with it again reports CPB_EVENT_BOOTSTRAPPED, and the host holds one admission \
+                        request";
+        let claim = required(TEST, &["R-043"], "format 8.1, 8.2, 9.9", expected);
+        let observed = format!("bootstrapped {bootstrapped}, admission requests {requests}");
+        if record(&world, claim, &observed, bootstrapped && requests == 1)? == Outcome::Failed {
+            failed.push(format!("{suite:?}: {observed}"));
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
 }
 
 /// A bootstrapping code ends with the bootstrapping it gave: a second new device that starts

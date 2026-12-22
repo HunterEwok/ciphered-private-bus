@@ -23,8 +23,8 @@ use cpb_conformance::captured::{
 use cpb_conformance::catalog::{remove_member, rename_group, update_owner_key};
 use cpb_conformance::core_commands::Refusal;
 use cpb_conformance::group::{
-    Group, Member, admit_held_devices, bootstrap_with_host_code, epochs_changed_to, event_kinds, group_with_members,
-    hosted_group_with, new_device, reported, settle_network, state_of, step, step_ok,
+    CODE_VALID_SECONDS, Group, Member, admit_held_devices, bootstrap_with_host_code, epochs_changed_to, event_kinds,
+    group_with_members, hosted_group_with, new_device, reported, settle_network, state_of, step, step_ok,
 };
 use cpb_conformance::json::{self, Value};
 use cpb_conformance::manage::{close_group, next_owner_keys, owner_moved};
@@ -32,7 +32,7 @@ use cpb_conformance::observe::{deliver_holding, holds_record, required, sent_by_
 use cpb_conformance::runs::{
     RUN_TRANSFER_LENGTH, member_at, open_run_transfer, run_suite, transfer_goes_through, transfers_taken,
 };
-use cpb_conformance::states::{discard_claim, discards, message_kind, takes_nothing};
+use cpb_conformance::states::{discard_claim, discards, discards_naming, message_kind, takes_nothing};
 use cpb_conformance::{Failure, fail_if_any, record};
 use cpb_simulator::results::Outcome;
 use cpb_simulator::{DeviceConfig, Envelope, Participant, Start, World};
@@ -45,6 +45,8 @@ use cpb_sys::{
 const SEED: u64 = 0x4550_4f43_4853_3031;
 /// One group member.
 const ONE_MEMBER: usize = 1;
+/// The display name of the group in the first group state of an epoch.
+const NAME_IN_THE_NEW_EPOCH: &[u8] = b"group of the new epoch";
 /// The owner key updates a member misses when it passes two epochs at once.
 const TWO_UPDATES: usize = 2;
 /// The owner key updates the host keeps when it is to drop the one a member needs (format 13.3).
@@ -499,10 +501,51 @@ fn a_host_after_the_closure_tells_a_member_it_cannot_bring_forward() -> Result<(
     fail_if_any(TEST, SEED, &if held { Vec::new() } else { vec![observed] })
 }
 
+/// The host, which has taken an owner key update and no group state of its new epoch yet, is given the
+/// new device announcement of `device` made with a code of its own: it discards it, naming
+/// `CPB_CHECK_EPOCH`. The group owner approves the first group state of the epoch, and the same
+/// announcement then bootstraps the device. Gives whether the host discarded it before.
+fn bootstraps_once_it_has_a_group_state(
+    world: &mut World,
+    test: &str,
+    group: &Group,
+    device: usize,
+) -> Result<bool, Failure> {
+    let host = group.host.device;
+    let (call, code) = world.issue_bootstrapping_code(host, CODE_VALID_SECONDS, None)?;
+    step_ok(world, test, "api.md 7.2, format 8.1", call)?;
+    let call = world.start_bootstrapping(device, &code.code, b"new device")?;
+    step_ok(world, test, "api.md 7.2, format 8.2", call)?;
+    let announcement = world.take_in_flight().into_iter().next().ok_or("the new device announced nothing")?;
+    let expected = "a host that has taken no group state of its epoch yet answers no new device: it discards the new \
+                    device announcement, CPB_STATUS_DISCARDED, the log names CPB_CHECK_EPOCH, nothing sent, stored \
+                    or reported";
+    let claim = discard_claim(test, &[], "format 6.5, 8.3, 9.9; api.md A.5", expected);
+    let address = &announcement.from_address;
+    let check = cpb_check::CPB_CHECK_EPOCH;
+    let discarded = discards_naming(world, claim, host, address, announcement.bytes.clone(), check)?;
+    rename_group(world, test, group, NAME_IN_THE_NEW_EPOCH)?;
+    let mark = world.mark();
+    world.inject(Participant::Device(host), address, announcement.bytes)?;
+    settle_network(world, test)?;
+    step(
+        world,
+        test,
+        "format 8.2 to 8.4, 9.9",
+        "the host that took the first group state of its epoch answers the same new device announcement, and the \
+         new device reports CPB_EVENT_BOOTSTRAPPED",
+        &event_kinds(world, Participant::Device(device), mark),
+        reported(world, Participant::Device(device), mark, cpb_event_kind::CPB_EVENT_BOOTSTRAPPED),
+    )?;
+    Ok(discarded)
+}
+
 /// A group member is cut off while the host takes an owner key update. The host has ended its
 /// session with the member, which is still in the epoch the host left: it opens no transfer to it and
-/// sends it no packet (impossible runs 41 and 42). A device the host bootstraps now is bootstrapped
-/// into the host's new epoch (impossible run 50). The group owner then removes the member; the member
+/// sends it no packet (impossible runs 41 and 42). While the host holds no group state of its new epoch
+/// it answers no new device; once the group owner has approved the first one it answers the same new
+/// device announcement, whose code is still open, and the device is bootstrapped into the host's new
+/// epoch (impossible run 50). The group owner then removes the member; the member
 /// begins a session in its old epoch and takes, across the epoch, the group state that does not
 /// name it, and stops as removed (run 74).
 #[test]
@@ -536,7 +579,9 @@ fn a_host_that_moved_acts_only_in_its_new_epoch() -> Result<(), Failure> {
         failed.push(observed);
     }
     let device = new_device(&mut world, TEST, "new device", suite)?;
-    bootstrap_with_host_code(&mut world, TEST, &group, device, b"new device")?;
+    if !bootstraps_once_it_has_a_group_state(&mut world, TEST, &group, device)? {
+        failed.push(String::from("the host without a group state of its epoch did not leave the announcement"));
+    }
     let bootstrapped = state_of(&mut world, device)?.epoch;
     let claim = required(
         TEST,

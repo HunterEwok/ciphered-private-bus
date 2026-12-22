@@ -12,9 +12,13 @@ from __future__ import annotations
 
 from typing import Any
 
+from cpb_format.errors import FormatError
+
 from cpb_device.device import Device, order_of
 from cpb_device.wire import NEXT_OWNER_KEY
 
+# A copy that its reader cannot read is discarded before the first check (Section 3.5).
+MALFORMED = "malformed"
 # The checks, by the number of Section 11.5 and what each is of.
 CIPHER_SUITE = "1: cipher suite"
 OWNER_KEY_UPDATES = "2: owner key updates"
@@ -27,7 +31,10 @@ LINE_OF_THE_DEVICE = "6: line of the device"
 def failed_check(device: Device, data: bytes, next_owner_key: bytes) -> str | None:
     """The first check that the group copy `data`, given with the public `next_owner_key`, fails on
     `device`, or None. The device takes nothing of the copy."""
-    copied = device.wire.read("GroupCopy", data)
+    try:
+        copied = device.wire.read("GroupCopy", data)
+    except FormatError:
+        return MALFORMED
     full = copied["full_group_state"]
     if copied["cipher_suite"] != device.wire.suite_name:
         return CIPHER_SUITE

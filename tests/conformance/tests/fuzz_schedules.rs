@@ -3,8 +3,8 @@
 
 //! A fuzzer of schedules: a group of a host and two group members lives through random steps
 //! (deliveries in any order, lost and repeated messages, transfers, new sessions, power failures,
-//! jumps to the next deadline, suspensions, next group states and owner key updates), each chosen
-//! by the seed of the schedule. The oracle of the bus model (`cpb_conformance::oracle`) checks its
+//! jumps to the next deadline, suspensions, next group states, owner key updates, group copies and
+//! new hosts), each chosen by the seed of the schedule. The oracle of the bus model (`cpb_conformance::oracle`) checks its
 //! properties after every step; the simulator checks the rules of the interface; every call, those
 //! of a restart after a power failure among them, returns a status the text gives it in a running
 //! group (`cpb_conformance::judge::a_running_group_admits`); and no step takes longer than the time
@@ -28,12 +28,15 @@ use cpb_conformance::group::{
     Group, begin_member_sessions, event_kinds, group_with_members, reported, settle_network, state_of, step, step_ok,
 };
 use cpb_conformance::judge::a_running_group_admits;
-use cpb_conformance::manage::{next_owner_keys, owner_moved};
+use cpb_conformance::manage::{
+    FormerHost, GROUP_COPY_PART, approve_on_new_host, last_group_copy, next_owner_keys, owner_moved,
+    update_owner_key_on,
+};
 use cpb_conformance::observe::supported_suites;
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
 use cpb_simulator::world::Happening;
 use cpb_simulator::{Faults, Participant, Random, Start, World};
-use cpb_sys::{cpb_cipher_suite, cpb_event_kind};
+use cpb_sys::{cpb_cipher_suite, cpb_event_kind, cpb_role, cpb_status};
 
 /// The seed of every run in this file; each schedule mixes in its number.
 const SEED: u64 = 0x5343_4845_4455_4C45;
@@ -77,10 +80,14 @@ enum Action {
     NextGroupState,
     /// The group owner moves the group to the next owner key.
     OwnerKeyUpdate,
+    /// A group member takes the group copy saved last, and nothing follows on it.
+    GroupCopy,
+    /// The group owner makes a group member the host with the group copy saved last.
+    NewHost,
 }
 
 /// The steps, weighted: most steps deliver.
-const ACTIONS: [Action; 16] = [
+const ACTIONS: [Action; 18] = [
     Action::Deliver,
     Action::Deliver,
     Action::Deliver,
@@ -97,6 +104,8 @@ const ACTIONS: [Action; 16] = [
     Action::Suspension,
     Action::NextGroupState,
     Action::OwnerKeyUpdate,
+    Action::GroupCopy,
+    Action::NewHost,
 ];
 
 /// The cipher suite of these runs: the first the library supports.
@@ -122,8 +131,46 @@ fn powered(world: &World, device: usize) -> bool {
     world.devices.get(device).is_some_and(cpb_simulator::Device::is_powered)
 }
 
+/// The group owner gives the group member `device` the group copy saved last with the public next owner
+/// key; gives whether the device took it. It does so unless it still holds
+/// itself the host: a former host that has not yet learned of the new one (api.md 8.5).
+fn give_last_copy(world: &mut World, group: &Group, device: usize) -> Result<bool, Failure> {
+    let role = state_of(world, device)?.role;
+    let copy = last_group_copy(world, group)?;
+    let (next, _) = next_owner_keys(world, group)?;
+    let status = world.take_group_copy(device, &copy, GROUP_COPY_PART, &next)?.status;
+    let wanted =
+        if role == cpb_role::CPB_ROLE_HOST { cpb_status::CPB_STATUS_WRONG_STATE } else { cpb_status::CPB_STATUS_OK };
+    if status != wanted {
+        let error = format!(
+            "the group copy saved last, given to device {device} with the role {role:?}: \
+             cpb_core_take_group_copy returned {status:?}, not {wanted:?} (api.md 8.5)"
+        );
+        return Err(Failure::from(error));
+    }
+    Ok(status == cpb_status::CPB_STATUS_OK)
+}
+
+/// The group owner makes the group member `device` the host with the group copy saved last (format
+/// 11.6), if the device takes the copy.
+fn make_host(world: &mut World, test: &str, group: &mut Group, device: usize) -> Result<(), Failure> {
+    let member = group.members.iter().find(|member| member.device == device).cloned();
+    let new_host = member.ok_or("the device is no group member")?;
+    if give_last_copy(world, group, device)? {
+        update_owner_key_on(world, test, group, device)?;
+        approve_on_new_host(world, test, group, &new_host, FormerHost::Stays)?;
+    }
+    Ok(())
+}
+
 /// Takes one step; the statuses of the calls are judged from the history afterwards.
-fn take(world: &mut World, random: &mut Random, group: &Group, action: Action, round: u64) -> Result<(), String> {
+fn take(
+    world: &mut World,
+    random: &mut Random,
+    (test, group): (&str, &mut Group),
+    action: Action,
+    round: u64,
+) -> Result<(), String> {
     let members = devices(group);
     let (device, _) = members.get(pick(random, members.len())).cloned().ok_or("no device")?;
     let (other, other_reference) = members.get(pick(random, members.len())).cloned().ok_or("no device")?;
@@ -170,6 +217,12 @@ fn take(world: &mut World, random: &mut Random, group: &Group, action: Action, r
             if world.update_owner_key(group.host.device, &next, &after)?.is_ok() {
                 owner_moved(world, group, &after).map_err(|failure| format!("{failure:?}"))?;
             }
+        }
+        Action::GroupCopy if device != group.host.device => {
+            give_last_copy(world, group, device).map_err(|failure| format!("{failure:?}"))?;
+        }
+        Action::NewHost if device != group.host.device => {
+            make_host(world, test, group, device).map_err(|failure| format!("{failure:?}"))?;
         }
         _ => {}
     }
@@ -262,7 +315,7 @@ fn fuzz_schedules_of_a_group() -> Result<(), Failure> {
     let mut failed = Vec::new();
     for schedule in 0..schedules {
         let mut world = World::new(SEED ^ schedule);
-        let group = group_with_members(&mut world, TEST, suite, MEMBERS)?;
+        let mut group = group_with_members(&mut world, TEST, suite, MEMBERS)?;
         world.faults = Faults { drop_one_in: DROP_ONE_IN, duplicate_one_in: DUPLICATE_ONE_IN, reorder: true };
         let mut random = Random::new(world.seed);
         let mark = world.mark();
@@ -273,7 +326,7 @@ fn fuzz_schedules_of_a_group() -> Result<(), Failure> {
             taken.push(action);
             let label = format!("schedule {schedule}, step {round} ({action:?})");
             watchdog.begin(too_long(TEST, SECTION, world.seed, &label));
-            let outcome = take(&mut world, &mut random, &group, action, round);
+            let outcome = take(&mut world, &mut random, (TEST, &mut group), action, round);
             watchdog.end();
             fuzz::progress(
                 TEST,

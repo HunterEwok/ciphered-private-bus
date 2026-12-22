@@ -260,16 +260,17 @@ The long tests, whose names begin with `long_`, such as the one that brings a ke
 to its limit of 2^21 failed packets, are left out of that run and are run with
 `CPB_CONFORMANCE_LONG=1` before the command.
 
-The fuzzers, in the test files whose names begin with `fuzz_`, change the messages, records and
-bootstrapping codes a run of the bus gave and give them to the implementation through every path by
-which bytes enter it (`docs/spec/api.md`, Sections 4.1, 5.2 and 7.2), and play random schedules of a
-group: deliveries in any order, lost and repeated messages, transfers, new sessions, power failures,
-the next deadline, suspensions, next group states and owner key updates, with the oracle of the bus
-model after every step. A message or a code that is taken is judged as well as one that is refused:
-what a signature or an authentication tag covers has to be what a participant made, and a refusal has
-to name its check and to change nothing. What is right is given too, a record or a code as it was
-made or the next step of the bus after the inputs, so an implementation that answers every input
-alike does not pass. Everything comes from the seed of the run, so an input repeats from the seed
+The fuzzers, in the test files whose names begin with `fuzz_`, change the messages, records,
+bootstrapping codes and group copies a run of the bus gave and give them to the implementation
+through every path by which bytes enter it (`docs/spec/api.md`, Sections 4.1, 5.2, 7.2 and 8.5), and
+play random schedules of a group: deliveries in any order, lost and repeated messages, transfers, new
+sessions, power failures, the next deadline, suspensions, next group states, owner key updates, group
+copies and changes of the host, with the oracle of the bus model after every step. A message or a code
+that is taken is judged as well as one that is refused: what a signature or an authentication tag
+covers has to be what a participant made, and a refusal has to name its check and to change nothing.
+A changed group copy goes to the second reader of the format too, and a copy that it finds wrong must
+not be taken. What is right is given too, a record, a code or a copy as it was made or the next step
+of the bus after the inputs, so an implementation that answers every input alike does not pass. Everything comes from the seed of the run, so an input repeats from the seed
 and its number in the result line. Each fuzzer gives 200 inputs in that run; `CPB_FUZZ_INPUTS` before
 the command sets another number for a long run, and `CPB_CONFORMANCE_FILTER=fuzz_` runs the fuzzers
 alone. An input whose calls have not returned within the limit, five seconds unless

@@ -579,6 +579,11 @@ class GroupCopyTest(unittest.TestCase):
         self.assertIsNone(self.failed(self.member, right))
         self.assertEqual(self.failed(self.member, right, self.owner.new_key()), group_copy.NEXT_OWNER_KEY_PROOF)
 
+    def test_a_copy_that_cannot_be_read_is_malformed(self) -> None:
+        copied = self.owner.group_copy(self.state(), [])
+        for changed in (b"", copied[:-1], copied + b"\x00"):
+            self.assertEqual(self.failed(self.new_device, changed), group_copy.MALFORMED)
+
     def test_a_copy_of_another_group_fails_on_a_group_member_alone(self) -> None:
         other = Owner(STATE_SUITE, b"another owner")
         state = other.full_group_state(FIRST_STATE, [(self.group.host.public_key, b"host")])

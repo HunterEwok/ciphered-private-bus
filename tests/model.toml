@@ -144,6 +144,10 @@ name = "suspension_certified"
 tests = ["tests/conformance/tests/commands.rs::host_suspends_and_certifies"]
 
 [[property]]
+name = "first_cstate_unsuspended"
+awaits = "a test in which the first group state certificate of a group state lists no member in `suspended`"
+
+[[property]]
 name = "state_by_host_key"
 tests = ["tests/conformance/tests/packets.rs::a_certificate_of_a_later_group_state_brings_the_member_forward", "tests/conformance/tests/life_cycle.rs::bootstrapped_device_becomes_a_group_member"]
 
@@ -252,6 +256,10 @@ name = "evidence_sent_real"
 tests = ["tests/conformance/tests/captured_model.rs::devices_take_only_evidence_the_captured_key_signed_twice"]
 
 [[property]]
+name = "evidence_sent_held"
+awaits = "a test in which a host that knows a key is copied only by its key reference sends no evidence packet about it"
+
+[[property]]
 name = "evidence_sent_to_peer"
 tests = ["tests/conformance/tests/packets.rs::a_member_takes_evidence_from_the_host_without_sending_it_back"]
 
@@ -338,6 +346,14 @@ oracle = true
 [[property]]
 name = "host_never_marked"
 tests = ["tests/conformance/tests/evidence_and_removal.rs::a_host_shown_its_own_key_copied_stops"]
+
+[[property]]
+name = "suspended_host_refused"
+awaits = "a test in which a member discards a group state certificate whose `suspended` names the host"
+
+[[property]]
+name = "host_never_suspended"
+awaits = "a test in which the group state certificate a member holds never names its host in `suspended`"
 
 [[property]]
 name = "accept_setup"
@@ -704,7 +720,7 @@ tests = ["tests/conformance/tests/captured_sender.rs::device_raised_to_the_large
 [[run]]
 file = "bus_traces.pyv.part"
 number = 46
-says = "the owner key changes and the group owner closes the group under the new key: a device that has not learned of the change takes the group closure, which carries the owner key update record, and holds the later epoch"
+says = "the owner key changes and the group owner closes the group under the new key: a device that has not learned of the change takes the owner key update record and the group closure, in one step of the model, and holds the later epoch"
 tests = ["tests/conformance/tests/closure_and_epochs.rs::member_passes_the_epochs_it_missed_before_the_closure"]
 
 [[run]]
@@ -955,6 +971,30 @@ says = "the host takes the group closure of its group and then evidence that its
 tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it"]
 
 [[run]]
+file = "bus_traces.pyv.part"
+number = 88
+says = "a member takes evidence that the key of its host is copied and keeps the key reference; a later group state names the member host, and the certified group state it makes revokes that key while it keeps no evidence to send"
+awaits = "a test in which a member that took evidence of its host's key as a group member becomes the host of a later group state: its first group state certificate lists that key in `revoked`, and it sends no evidence packet"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 89
+says = "a group member keeps only the key reference of the copied key of its host and becomes the host of a later group state; it then takes the evidence again by a step of its own and sends it to a member"
+awaits = "a test in which a host that knew a copied key only by its key reference takes the evidence again and then sends an evidence packet to a member"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 90
+says = "the first data packet a receiver accepts in a transfer is numbered at its own limit, below the declared length"
+awaits = "a test in which the first data packet a receiver accepts in a transfer is numbered at its own limit, below `max_transfer_length`"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 91
+says = "a receiver holds a transfer open and has taken the last packet of a later one; taking the setup packet of a third transfer, it raises its threshold for the sender to the number of the finished one, and then accepts a data packet of the transfer it holds open, though that is numbered below the threshold"
+awaits = "a test in which a receiver that frees the record of a finished transfer to make room still accepts a data packet of a transfer it holds open below the new threshold"
+
+[[run]]
 file = "bus_impossible.pyv.part"
 number = 1
 says = "a setup packet nobody sent is accepted"
@@ -964,7 +1004,7 @@ refused_by = "the packet does not open under the key of the pipe: it is discarde
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 2
-says = "a device that is not the host of a group state takes that state with no certificate packet of its host"
+says = "a device that is not the host of a group state takes a group state certificate of that state with no certificate packet of its host"
 tests = ["tests/conformance/tests/packets.rs::member_without_certificate_takes_no_transfer_of_another_member", "tests/conformance/tests/packets.rs::a_certificate_of_a_later_group_state_brings_the_member_forward"]
 refused_by = "a group member is ready only on the host's certificate packet for its session: no CPB_EVENT_READY before it (format 9.6); the oracle's state_first checks it at every step"
 
@@ -1622,6 +1662,24 @@ number = 96
 says = "a captured host signs a group state certificate that revokes its own key, and a member takes it"
 tests = ["tests/conformance/tests/captured_model.rs::member_takes_no_certificate_its_host_did_not_sign_or_that_revokes_the_host"]
 refused_by = "a certificate that revokes the key of its own host is malformed and is not taken (format 6.7)"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 97
+says = "a data packet numbered above the receiver's own limit for its transfer is accepted"
+awaits = "a test in which a data packet numbered above the receiver's own limit for its transfer is discarded"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 98
+says = "the first certified group state the honest host signs for its group state suspends a member"
+awaits = "a test in which the first group state certificate of a group state lists no member in `suspended`"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 99
+says = "a captured host signs a group state certificate that suspends the host itself, and a member takes it"
+awaits = "a test in which a member discards a group state certificate whose `suspended` names the host"
 
 [[keys_run]]
 lemma = "executable_bootstrapping"

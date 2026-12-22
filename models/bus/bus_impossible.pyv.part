@@ -14,7 +14,8 @@ unsat trace {
   recv_setup
   assert exists K, L. acc_setup(K, L)
 }
-# a device that is not the host of a group state takes that state with no certificate packet of its host
+# a device that is not the host of a group state takes a group state certificate of that state with no certificate
+#   packet of its host
 #   guard: take_cstate__g1
 unsat trace {
   owner_decide
@@ -26,7 +27,7 @@ unsat trace {
   take_announce
   take_state
   take_cstate
-  assert exists D. known(D) != zero & !host(known(D), D)
+  assert exists D. has_l(D) & !host(known(D), D)
 }
 # a new device, bootstrapped before any group state names it, takes a group state that does not name it as its removal
 #   guard: take_state__g6
@@ -45,6 +46,7 @@ unsat trace {
   owner_decide
   bind
   take_state
+  host_certify
   host_suspend
   assert exists E, H. susp(E, H) & host(E, H)
 }
@@ -54,6 +56,7 @@ unsat trace {
   owner_decide
   bind
   take_state
+  host_certify
   host_suspend
   assert exists E, R. susp(E, R) & !member(E, R)
 }
@@ -63,6 +66,7 @@ unsat trace {
   owner_decide
   bind
   take_state
+  host_certify
   host_suspend
   assert exists E, R. susp(E, R) & ltop(E) = zero_l
 }
@@ -72,6 +76,7 @@ unsat trace {
   owner_decide
   bind
   take_state
+  host_certify
   host_suspend
   compromise
   adv_send_setup
@@ -148,6 +153,7 @@ unsat trace {
 # a member holds a group state certificate of the honest host that suspends the host or a device outside the
 #   group
 #   guard: host_suspend__g2
+#   guard: take_cstate__g10
 unsat trace {
   owner_decide
   bind
@@ -267,7 +273,7 @@ unsat trace {
   adv_send_d
   forget_t
   recv_d
-  assert exists K, Q, C. acc_d(K, Q, C) & le_t(k_tid(K), threshold_t(k_to(K), k_from(K)))
+  assert exists K, Q, C. acc_d(K, Q, C) & le_t(k_tid(K), forgot_t(k_to(K), k_from(K)))
 }
 # a device restarts and is captured later; data it never sent is accepted in the transfer it opened before the
 #   restart
@@ -1351,7 +1357,7 @@ unsat trace {
 }
 # a member that passed into the next epoch by the owner key update record alone takes the group state certificate of
 #   the group state it holds, of the epoch it left
-#   guard: take_cstate__g10
+#   guard: take_cstate__g11
 unsat trace {
   owner_decide
   bind
@@ -1443,4 +1449,42 @@ unsat trace {
   adv_send_state
   take_cstate
   assert exists D, H. has_l(D) & host(known(D), H) & l_copied(the_l(D), H)
+}
+# a data packet numbered above the receiver's own limit for its transfer is accepted
+#   guard: recv_d__g8
+unsat trace {
+  owner_decide
+  bind
+  take_state
+  compromise
+  adv_send_setup
+  adv_announce
+  take_announce
+  recv_setup
+  adv_send_d
+  recv_d
+  assert exists K, Q, C. acc_d(K, Q, C) & !le_q(Q, lim(K))
+}
+# the first certified group state the honest host signs for its group state suspends a member
+#   guard: host_suspend__g8
+unsat trace {
+  owner_decide
+  bind
+  take_state
+  host_suspend
+  assert exists B, R. first_l(B) & l_susp(B, R)
+}
+# a captured host signs a group state certificate that suspends the host itself, and a member takes it
+#   guard: take_cstate__g10
+unsat trace {
+  owner_decide
+  bind
+  take_state
+  compromise
+  adv_announce
+  take_announce
+  adv_certify
+  adv_send_state
+  take_cstate
+  assert exists D, H. has_l(D) & host(known(D), H) & l_susp(the_l(D), H)
 }

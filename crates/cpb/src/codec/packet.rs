@@ -74,6 +74,23 @@ pub struct PacketHeader {
 }
 
 impl PacketHeader {
+    /// Reads the header at the start of `bytes`, which go on with the sealed bytes (format 9.1).
+    ///
+    /// # Errors
+    ///
+    /// Another major version, a kind other than `packet`, or a header cut short.
+    pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
+        let header = read_message_header(bytes)?;
+        if header.kind != MessageKind::Packet {
+            return Err(DecodeError::malformed(PACKET_HEADER));
+        }
+        let mut reader = Reader::new(bytes);
+        reader.bytes(INVARIANT_HEADER_LENGTH, PACKET_HEADER).map_err(as_length)?;
+        let key_pointer = reader.array::<KEY_POINTER_LENGTH>(PACKET_KEY_POINTER).map_err(as_length)?;
+        let sequence_number = reader.u64(PACKET_SEQUENCE).map_err(as_length)?;
+        Ok(Self { minor_version: header.minor_version, key_pointer, sequence_number })
+    }
+
     /// The 19 bytes of the header: the associated data of the sealing (format 9.1).
     #[must_use]
     pub fn to_bytes(&self) -> [u8; PACKET_HEADER_LENGTH] {
@@ -109,15 +126,8 @@ impl<'a> Packet<'a> {
     /// a packet longer than that: it is not opened and does not count as a failed packet, which
     /// is a check of form made before the key is looked for (format 9.2, 9.10).
     pub fn decode(bytes: &'a [u8], suite: CipherSuite) -> Result<Self, DecodeError> {
-        let header = read_message_header(bytes)?;
-        if header.kind != MessageKind::Packet {
-            return Err(DecodeError::malformed(PACKET_HEADER));
-        }
-        let mut reader = Reader::new(bytes);
-        reader.bytes(INVARIANT_HEADER_LENGTH, PACKET_HEADER).map_err(as_length)?;
-        let key_pointer = reader.array::<KEY_POINTER_LENGTH>(PACKET_KEY_POINTER).map_err(as_length)?;
-        let sequence_number = reader.u64(PACKET_SEQUENCE).map_err(as_length)?;
-        let sealed = reader.take_rest();
+        let header = PacketHeader::decode(bytes)?;
+        let sealed = bytes.get(PACKET_HEADER_LENGTH..).unwrap_or(&[]);
         // The plaintext of a packet holds at least its kind (format 9.1, 9.4): sealed bytes no
         // longer than the tag hold none, and are malformed before the key is looked for.
         if sealed.len() <= suite.lengths().aead_tag {
@@ -126,7 +136,7 @@ impl<'a> Packet<'a> {
         if longer_than_any_packet(sealed.len(), suite) {
             return Err(DecodeError::malformed(PACKET_SEALED));
         }
-        Ok(Self { header: PacketHeader { minor_version: header.minor_version, key_pointer, sequence_number }, sealed })
+        Ok(Self { header, sealed })
     }
 
     /// Writes the packet of a key of `suite`: its header, then the sealed bytes.

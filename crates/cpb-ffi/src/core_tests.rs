@@ -369,6 +369,31 @@ fn the_memory_size_refuses_what_is_not_a_configuration() {
 }
 
 #[test]
+fn a_core_lives_at_every_place_aligned_as_the_header_asks() {
+    /// The blocks from the start of the memory to each place tried.
+    const PLACES: usize = 2;
+    let suites = suite_values();
+    let config = config(&suites, KeyLocation::External);
+    let size = memory_size(&config).unwrap();
+    for place in 0..PLACES {
+        let before = place.checked_mul(MEMORY_ALIGNMENT).unwrap();
+        let mut memory = Memory::new(before.checked_add(size).unwrap());
+        // SAFETY: the memory has `size` bytes from `before` on.
+        let start = unsafe { memory.start().byte_add(before) };
+        let mut handle = null_mut();
+        // SAFETY: the memory from `start` is aligned, has `size` bytes and outlives the core.
+        let status = unsafe { cpb_core_init(&raw mut handle, start, size, &raw const config) };
+        assert_eq!(status, Status::Ok.value());
+        // SAFETY: the handle is that of the live core.
+        let status = unsafe { cpb_core_wipe(handle) };
+        assert_eq!(status, Status::Ok.value());
+        let (untouched, wiped) = memory.bytes().split_at(before);
+        assert!(untouched.iter().all(|byte| *byte == Memory::FILL));
+        assert!(wiped[size_of_val(&WIPED_MARK)..].iter().all(|byte| *byte == 0));
+    }
+}
+
+#[test]
 fn init_refuses_memory_that_is_misaligned_or_too_small() {
     let suites = suite_values();
     let config = config(&suites, KeyLocation::External);

@@ -59,9 +59,26 @@ pub(super) struct Receiving {
     length: u64,
     /// The bytes given so far.
     received: u64,
-    /// The first bytes of the message, up to its header, kept apart from the area of messages
-    /// received so that a message longer than the area is still read by its header.
-    header: [u8; MESSAGE_HEADER_LENGTH],
+    /// The first bytes of the message, up to the header of a packet, kept apart from the area of
+    /// messages received so that a message longer than the area is read by its header first.
+    header: [u8; PACKET_HEADER_LENGTH],
+}
+
+impl Receiving {
+    /// Where the message comes from.
+    pub(super) const fn from(&self) -> &TransportAddress {
+        &self.from
+    }
+
+    /// The length of the whole message.
+    pub(super) const fn length(&self) -> u64 {
+        self.length
+    }
+
+    /// The first bytes of the message, as far as they came.
+    pub(super) const fn header(&self) -> &[u8; PACKET_HEADER_LENGTH] {
+        &self.header
+    }
 }
 
 /// Why a message is discarded: the check and the section that states it, and the device if
@@ -135,7 +152,7 @@ pub(super) const fn rule_of(error: &DecodeError) -> Rule {
 
 /// Reads the header of a message of `message_length` bytes from `header`, its first bytes: the
 /// major version, the kind, and the length it gives (format 3.1, 3.5, 3.6).
-fn check_header(header: &[u8], message_length: u64) -> Result<(), Rule> {
+pub(super) fn check_header(header: &[u8], message_length: u64) -> Result<(), Rule> {
     let read = read_message_header(header).map_err(|error| rule_of(&error))?;
     let header_length = u64::try_from(MESSAGE_HEADER_LENGTH).unwrap_or(u64::MAX);
     let given = read.length.map(|length| u64::from(length).saturating_add(header_length));
@@ -147,7 +164,7 @@ fn check_header(header: &[u8], message_length: u64) -> Result<(), Rule> {
 
 /// Whether the message of `message_length` bytes whose header `header` holds is a packet longer
 /// than any packet of `suite` (format 9.2, 9.10): malformed however long the area for messages.
-fn packet_past_its_limit(header: &[u8], message_length: u64, suite: Option<CipherSuite>) -> bool {
+pub(super) fn packet_past_its_limit(header: &[u8], message_length: u64, suite: Option<CipherSuite>) -> bool {
     let packet = read_message_header(header).is_ok_and(|read| read.kind == MessageKind::Packet);
     let sealed_length = usize::try_from(message_length).unwrap_or(usize::MAX).saturating_sub(PACKET_HEADER_LENGTH);
     packet && suite.is_some_and(|suite| longer_than_any_packet(sealed_length, suite))
@@ -230,7 +247,7 @@ impl Core<'_> {
             }
         }
         let mut receiving = if offset == 0 {
-            Receiving { from: *from, length: message_length, received: 0, header: [0; MESSAGE_HEADER_LENGTH] }
+            Receiving { from: *from, length: message_length, received: 0, header: [0; PACKET_HEADER_LENGTH] }
         } else {
             match self.receiving {
                 Some(receiving)
@@ -249,13 +266,19 @@ impl Core<'_> {
             *place = *byte;
         }
         let area_length = u64::try_from(self.areas.message_in.len()).map_err(|_| invalid(here!()))?;
-        if end <= area_length {
+        let whole = message_length <= area_length;
+        if whole {
+            if offset == 0 {
+                self.drop_long_message();
+            }
             let place = self
                 .areas
                 .message_in
                 .get_mut(start..start.saturating_add(part.len()))
                 .ok_or_else(|| invalid(here!()))?;
             place.copy_from_slice(part);
+        } else {
+            self.take_long_part(&receiving, start, part)?;
         }
         if end < message_length {
             self.receiving = Some(Receiving { received: end, ..receiving });
@@ -264,18 +287,8 @@ impl Core<'_> {
         self.receiving = None;
         self.receiving_kind = read_message_header(&receiving.header).ok().map(|header| header.kind);
         self.receiving_packet_kind = None;
-        if message_length > area_length {
-            // Held whole up to the longest message of this minor version and the tail allowance
-            // (`group::TAIL_ALLOWANCE`); its header is read first (format 3.5). Nothing of it is
-            // kept.
-            zeroize::Zeroize::zeroize(&mut *self.areas.message_in);
-            if let Err(rule) = check_header(&receiving.header, message_length) {
-                return Ok(Some(Discard::new(rule, SECTION_READING, here!()).into()));
-            }
-            if packet_past_its_limit(&receiving.header, message_length, self.group.map(|held| held.suite)) {
-                return Ok(Some(Discard::new(Rule::Malformed, SECTION_READING, here!()).into()));
-            }
-            return Ok(Some(Discard::new(Rule::Capacity, SECTION_PARTS, here!()).into()));
+        if !whole {
+            return Ok(self.take_long_message(&receiving).err());
         }
         let length = usize::try_from(message_length).map_err(|_| invalid(here!()))?;
         // The area is taken out of the core while the message is read from it, so that the core
@@ -295,7 +308,7 @@ impl Core<'_> {
 
     /// Takes the whole message `bytes`; a packet is opened in place. The rules of reading come
     /// first, in every state (format 3.5).
-    fn take_message(&mut self, from: &TransportAddress, bytes: &mut [u8]) -> Result<(), Refusal> {
+    pub(super) fn take_message(&mut self, from: &TransportAddress, bytes: &mut [u8]) -> Result<(), Refusal> {
         self.receiving_kind = read_message_header(bytes).ok().map(|header| header.kind);
         self.receiving_packet_kind = None;
         let stopped = matches!(self.phase, Phase::Stopped(_));

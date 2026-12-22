@@ -448,6 +448,7 @@ impl Core<'_> {
     /// Ends the pipe of slot `slot` (format 7.2): its keys and secrets are erased, and the own
     /// answer is owed again for the next pipe.
     pub(super) fn end_pipe(&mut self, slot: usize) {
+        self.drop_long_packet_of(slot);
         self.erase_pipe_secrets(slot);
         if let Some(peer) = self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()) {
             peer.pipe = Pipe::new();

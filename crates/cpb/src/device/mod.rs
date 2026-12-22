@@ -32,6 +32,7 @@ pub mod failure;
 pub mod group;
 pub mod host;
 pub mod log;
+mod long_message;
 pub mod messages;
 pub mod names;
 mod new_host;
@@ -54,6 +55,8 @@ pub mod window;
 #[cfg(test)]
 mod unit_certify;
 #[cfg(test)]
+mod unit_chain;
+#[cfg(test)]
 mod unit_copied;
 #[cfg(test)]
 mod unit_core;
@@ -67,6 +70,8 @@ mod unit_group_support;
 mod unit_host;
 #[cfg(test)]
 mod unit_interface_group;
+#[cfg(test)]
+mod unit_long_message;
 #[cfg(test)]
 mod unit_new_host;
 #[cfg(test)]
@@ -601,6 +606,11 @@ pub struct Core<'m> {
     session_lifetime: Option<u32>,
     answering: Option<Answering>,
     receiving: Option<Receiving>,
+    /// The message longer than the area of messages received whose parts come.
+    long_message: Option<long_message::LongMessage>,
+    /// The first check that an owner key update of the message being taken failed, if it was read
+    /// before the rest of the message.
+    failed_link: Option<names::Rule>,
     receiving_kind: Option<MessageKind>,
     /// The kind of the opened packet being taken, for the log record of its discard.
     receiving_packet_kind: Option<crate::codec::PacketKind>,
@@ -692,6 +702,8 @@ impl<'m> Core<'m> {
             session_lifetime: None,
             answering: None,
             receiving: None,
+            long_message: None,
+            failed_link: None,
             receiving_kind: None,
             receiving_packet_kind: None,
             state_request_owed: false,
@@ -1160,6 +1172,8 @@ impl<'m> Core<'m> {
         if lengths.group.is_none() && (lengths.full_group_state.is_some() || lengths.issued_certificate.is_some()) {
             return Err(Failure::new(Status::InvalidRecord, SECTION_RECORDS, here!()).with_rule(names::Rule::None));
         }
+        self.adopt_group_of_state()?;
+        let lengths = self.group_records;
         let areas = &self.areas;
         let records = group::GroupRecords {
             group: lengths.group.and_then(|length| areas.group.get(..length)),
@@ -1170,6 +1184,39 @@ impl<'m> Core<'m> {
         };
         let public = areas.device_public.get(..public_length).ok_or_else(|| internal(here!()))?;
         group::take_group(&records, &self.config, key.suite, public)
+    }
+
+    /// Takes the Group of the group state given back in place of the Group record if it is of a later
+    /// epoch: the group state of a later epoch is written before its Group, and brings it. If the
+    /// epoch is the next one, its owner key is the one the Group given back names (format 6.5).
+    fn adopt_group_of_state(&mut self) -> Result<(), Failure> {
+        let internal = |location| Failure::new(Status::Internal, SECTION_RECORDS, location);
+        let lengths = self.group_records;
+        let (Some(group_length), Some(state_length)) = (lengths.group, lengths.group_state) else { return Ok(()) };
+        // Both were read alone when they were given back.
+        let state = self.areas.group_state.get(..state_length).ok_or_else(|| internal(here!()))?;
+        let state = group::decode_group_state(state, &self.config).map_err(|_| internal(here!()))?;
+        let record = self.areas.group.get(..group_length).ok_or_else(|| internal(here!()))?;
+        let (suite, group) = group::decode_group(record, &self.config).map_err(|_| internal(here!()))?;
+        let reached = state.state.group;
+        if suite != state.suite || reached.epoch <= group.epoch {
+            return Ok(());
+        }
+        let crypto = suite_crypto(suite).ok_or_else(|| internal(here!()))?;
+        if group.epoch.checked_add(1) == Some(reached.epoch)
+            && !epoch::is_next_owner_key(crypto, &group, reached.owner_key)?
+        {
+            return Err(group::refused_set(names::Rule::NextOwnerKey, here!()));
+        }
+        let length = group::encode_group_record(
+            RecordKind::Group,
+            suite,
+            &|sink| crate::codec::Element::write(&reached, suite, sink),
+            self.areas.group,
+        )
+        .map_err(|_| internal(here!()))?;
+        self.group_records.group = Some(length);
+        Ok(())
     }
 
     /// Chooses of the two generations of the records of a group state and its lines given back the
@@ -1490,6 +1537,7 @@ impl<'m> Core<'m> {
         self.pending_state = None;
         self.pending_removal = None;
         self.drop_next_group();
+        self.abandon_long_message();
         if let Some(hosted) = self.hosted.as_mut() {
             hosted.draft = None;
         }
@@ -1534,7 +1582,7 @@ impl<'m> Core<'m> {
                     StoreContent::BootCountAndSeed { .. } => {
                         (RecordKind::BootCountAndSeed, records::BOOT_COUNT_AND_SEED_FORM, true)
                     }
-                    StoreContent::NextGroup => {
+                    StoreContent::Group | StoreContent::NextGroup => {
                         (RecordKind::Group, records::current_form(RecordKind::Group).ok_or(Status::Internal)?, false)
                     }
                     StoreContent::CertificateNumber => {
@@ -1660,6 +1708,12 @@ impl<'m> Core<'m> {
             StoreContent::CopiedReference { slot } => Ok((content, self.write_reference_record(slot)?)),
             // A deletion has no bytes.
             StoreContent::DeleteCopiedEvidence { .. } => Ok((content, 0)),
+            StoreContent::Group => {
+                let length = self.group_records.group.ok_or(Status::Internal)?;
+                let out = self.areas.record_out.get_mut(..length).ok_or(Status::Internal)?;
+                out.copy_from_slice(self.areas.group.get(..length).ok_or(Status::Internal)?);
+                Ok((content, length))
+            }
             StoreContent::NextGroup => {
                 // Made when the owner key update was taken; unchanged while it is being written.
                 let length = self.group_records.next_group.ok_or(Status::Internal)?;
@@ -1751,8 +1805,9 @@ impl<'m> Core<'m> {
             }
             (StoreContent::NextGroup, written) => self.next_group_stored(written),
             // The core goes on with the group state certificate it took: a number not stored lets
-            // it take, after a restart, only the certificate stored before or a later one.
-            (StoreContent::CertificateNumber, _) => {}
+            // it take, after a restart, only the certificate stored before or a later one. The record of
+            // the group state held carries its Group too: one not stored changes nothing.
+            (StoreContent::CertificateNumber | StoreContent::Group, _) => {}
             (StoreContent::Removed { group_state_number }, written) => {
                 self.removal_record_stored(group_state_number, written);
             }
@@ -1906,6 +1961,7 @@ impl<'m> Core<'m> {
         self.session_lifetime = None;
         self.answering = None;
         self.receiving = None;
+        self.long_message = None;
         self.receiving_kind = None;
         self.receiving_packet_kind = None;
         self.state_request_owed = false;

@@ -19,7 +19,9 @@ use super::names::{RecordKind, Role, Rule};
 use super::receive::{Discard, Refusal};
 use super::session::held_group;
 use super::store::StoreContent;
-use crate::codec::{Element, Group, NextOwnerKey, OwnerKeyUpdate, RefHashInput, RefHashValue, label, split_signature};
+use crate::codec::{
+    Element, Group, List, NextOwnerKey, OwnerKeyUpdate, RefHashInput, RefHashValue, label, split_signature,
+};
 use crate::crypto::schedule::ref_hash;
 use crate::crypto::{Signer, SuiteCrypto};
 use crate::limits::next_epoch;
@@ -39,7 +41,7 @@ const EPOCH_EVENTS: usize = 1;
 const LAST_SESSION_EVENTS: usize = 2;
 
 /// The records of the new session the move begins: the boot count.
-const SESSION_RECORDS: usize = 1;
+pub(super) const SESSION_RECORDS: usize = 1;
 
 /// The Group of the next epoch, whose record is being written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -111,20 +113,64 @@ impl Core<'_> {
         if self.changes_group() || !self.store.has_room(self.store_table, 1) {
             return Err(discard(Rule::Capacity, SECTION_STORE, here!()));
         }
-        let (suite, crypto) = self.group_crypto()?;
-        let (to_be_signed, _) = split_signature(message, suite.lengths().owner_signature)
-            .map_err(|_| discard(Rule::Malformed, SECTION_EPOCH, here!()))?;
-        let group = held_group(self.areas.group, self.group_records.group, &self.config)?;
-        let next =
-            follow_link(crypto, &group, link, to_be_signed).map_err(|rule| discard(rule, SECTION_EPOCH, here!()))?;
-        let length =
-            encode_group_record(RecordKind::Group, suite, &|sink| next.write(suite, sink), self.areas.next_group)
-                .map_err(|_| internal(here!()))?;
-        self.group_records.next_group = Some(length);
+        let epoch = match self.follow(link, message) {
+            Ok(epoch) => epoch,
+            Err(rule) => {
+                self.drop_next_group();
+                return Err(discard(rule, SECTION_EPOCH, here!()));
+            }
+        };
         self.queue_record(StoreContent::NextGroup)?;
-        self.pending_epoch = Some(PendingEpoch { epoch: next.epoch, stored: false });
+        self.pending_epoch = Some(PendingEpoch { epoch, stored: false });
         self.step(SECTION_EPOCH, here!());
         Ok(())
+    }
+
+    /// Follows `link`, whose bytes are `encoded`, from the Group reached so far, and keeps the Group
+    /// it reaches as a candidate beside the one held (format 6.5, 13.3); returns its epoch.
+    pub(super) fn follow(&mut self, link: &OwnerKeyUpdate<'_>, encoded: &[u8]) -> Result<u16, Rule> {
+        let (suite, crypto) = self.group_crypto().map_err(|_| Rule::None)?;
+        let (to_be_signed, _) =
+            split_signature(encoded, suite.lengths().owner_signature).map_err(|_| Rule::Malformed)?;
+        let next = follow_link(crypto, &self.reached_group().map_err(|_| Rule::None)?, link, to_be_signed)?;
+        let length =
+            encode_group_record(RecordKind::Group, suite, &|sink| next.write(suite, sink), self.areas.next_group)
+                .map_err(|_| Rule::None)?;
+        self.group_records.next_group = Some(length);
+        Ok(next.epoch)
+    }
+
+    /// Follows the owner key updates `links` of an offer of a group state, one at a time and in
+    /// order, from the Group held (format 7.4, check 1; 13.3).
+    ///
+    /// Those of a message longer than the area for messages received were followed as they came
+    /// ([`super::long_message`]): the list is empty then, and the first check one failed is kept.
+    pub(super) fn follow_all(&mut self, links: &List<'_, OwnerKeyUpdate<'_>>) -> Result<(), Rule> {
+        if let Some(rule) = self.failed_link {
+            return Err(rule);
+        }
+        let mut links = links.iter();
+        while let Some(next) = links.next_with_encoding() {
+            let (link, encoded) = next.map_err(|_| Rule::Malformed)?;
+            self.follow(&link, encoded)?;
+        }
+        Ok(())
+    }
+
+    /// The Group the owner key updates taken so far reach: the candidate beside the Group held, or
+    /// the Group held if none was taken.
+    pub(super) fn reached_group(&self) -> Result<Group<'_>, Failure> {
+        match self.group_records.next_group {
+            Some(length) => held_group(self.areas.next_group, Some(length), &self.config),
+            None => held_group(self.areas.group, self.group_records.group, &self.config),
+        }
+    }
+
+    /// Holds the candidate Group in place of the one held.
+    pub(super) fn take_next_group(&mut self) {
+        self.areas.group.swap_with_slice(self.areas.next_group);
+        self.group_records.group = self.group_records.next_group;
+        self.drop_next_group();
     }
 
     /// Whether a change of the group held is being written: a group state, a removal, or the
@@ -149,7 +195,7 @@ impl Core<'_> {
         }
     }
 
-    /// Drops the Group of the next epoch that is being written.
+    /// Drops the candidate Group, of the next epoch or the one an offer reached.
     pub(super) fn drop_next_group(&mut self) {
         self.pending_epoch = None;
         self.group_records.next_group = None;
@@ -173,9 +219,7 @@ impl Core<'_> {
         let held = self.group.as_mut().ok_or_else(|| internal(here!()))?;
         held.epoch = pending.epoch;
         let held = *held;
-        self.areas.group.swap_with_slice(self.areas.next_group);
-        self.group_records.group = self.group_records.next_group;
-        self.drop_next_group();
+        self.take_next_group();
         // A table of one event holds only that the core stopped.
         if room >= events {
             let [own_name, group_name] = self.lay_held_names()?;

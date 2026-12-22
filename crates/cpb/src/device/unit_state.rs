@@ -56,14 +56,18 @@ const RECEIVE_WINDOW: u32 = 8;
 
 /// The configuration of a core that can host the group of the tests and hold transfers.
 pub(super) fn state_config() -> Config {
-    let limits = Limits {
+    config_with(state_limits(), KeyLocation::InLibrary)
+}
+
+/// The limits of [`state_config`].
+pub(super) fn state_limits() -> Limits {
+    Limits {
         max_hosted_members: TEST_HOSTED_MEMBERS,
         max_open_transfers: OPEN_TRANSFERS,
         max_queued_packets: QUEUED_PACKETS,
         receive_window: RECEIVE_WINDOW,
         ..test_limits()
-    };
-    config_with(limits, KeyLocation::InLibrary)
+    }
 }
 
 /// `group` with the group state number `number`, signed again.

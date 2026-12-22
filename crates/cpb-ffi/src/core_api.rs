@@ -6,8 +6,8 @@
 //! # Memory
 //!
 //! The memory the application gives to `cpb_core_init` holds a `CoreObject` at its start, then
-//! the tables of the core, each at the offset that [`cpb::device::config::MemoryPlan::layout`]
-//! gives. The handle `cpb_core *` is the address of that memory. Every table entry is written with
+//! the core, then the tables of the core, each at the offset that
+//! [`cpb::device::config::MemoryPlan::layout`] gives. The handle `cpb_core *` is the address of that memory. Every table entry is written with
 //! its empty value before the core takes the table, so that no entry is ever read uninitialized.
 //!
 //! # The mark after the wipe
@@ -52,17 +52,28 @@ pub struct CoreHandle {
     _opaque: [u8; 0],
 }
 
-/// The structure at the start of the memory of a core.
+/// The structure at the start of the memory of a core. The core itself lies behind it, at the first
+/// address of its alignment ([`core_of`]): the states of the ciphers it holds may need a larger
+/// alignment than `CPB_MEMORY_ALIGNMENT` gives the memory.
 #[derive(Debug)]
 #[repr(C)]
 struct CoreObject {
     mark: u32,
     memory_length: usize,
-    core: Core<'static>,
 }
+
+/// The bytes from the start of the memory within which the object and its core lie, wherever the
+/// memory begins.
+const OBJECT_ROOM: usize = size_of::<CoreObject>() + (align_of::<Core<'static>>() - 1) + size_of::<Core<'static>>();
 
 const _: () = assert!(align_of::<CoreObject>() <= MEMORY_ALIGNMENT, "the object fits the alignment of the memory");
 const _: () = assert!(core::mem::offset_of!(CoreObject, mark) == MARK_OFFSET, "the mark is the first field");
+
+/// The place of the core of `object`, within [`OBJECT_ROOM`] bytes from the start of its memory.
+fn core_of(object: *mut CoreObject) -> *mut Core<'static> {
+    let behind = object.wrapping_add(1).cast::<u8>();
+    behind.wrapping_add(behind.align_offset(align_of::<Core<'static>>())).cast()
+}
 
 /// `cpb_core_limits`, field for field.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -568,9 +579,8 @@ pub unsafe extern "C" fn cpb_core_memory_size(config: *const CoreConfig, size: *
         return Status::InvalidArgument.value();
     }
     // SAFETY: the caller keeps the contract of `# Safety`.
-    let needed = unsafe { read_config(config) }
-        .and_then(|config| config.plan())
-        .and_then(|plan| plan.layout(size_of::<CoreObject>()));
+    let needed =
+        unsafe { read_config(config) }.and_then(|config| config.plan()).and_then(|plan| plan.layout(OBJECT_ROOM));
     match needed {
         Ok(layout) => {
             // SAFETY: `size` is not null and aligned.
@@ -627,7 +637,7 @@ pub unsafe extern "C" fn cpb_core_init(
         Ok(config) => config,
         Err(failure) => return failure.status.value(),
     };
-    let layout = match config.plan().and_then(|plan| plan.layout(size_of::<CoreObject>())) {
+    let layout = match config.plan().and_then(|plan| plan.layout(OBJECT_ROOM)) {
         Ok(layout) => layout,
         Err(failure) => return failure.status.value(),
     };
@@ -660,9 +670,11 @@ pub unsafe extern "C" fn cpb_core_init(
         Err(failure) => return failure.status.value(),
     };
     let object = memory.cast::<CoreObject>();
-    // SAFETY: the object lies at the start of the memory, aligned, before the first table.
+    // SAFETY: the object lies at the start of the memory, aligned, and its core behind it, aligned,
+    // both before the first table.
     unsafe {
-        object.write(CoreObject { mark: LIVE_MARK, memory_length: memory_size, core: made });
+        object.write(CoreObject { mark: LIVE_MARK, memory_length: memory_size });
+        core_of(object).write(made);
         core.write(memory.cast::<CoreHandle>());
     }
     Status::Ok.value()
@@ -702,7 +714,7 @@ pub(crate) unsafe fn with_core(
     // SAFETY: the caller keeps the contract of `# Safety`.
     match unsafe { live_object(handle) } {
         // SAFETY: a live object holds a core, and no other reference to it exists during the call.
-        Ok(object) => work(unsafe { &mut (*object).core }).map_or_else(Status::value, |()| Status::Ok.value()),
+        Ok(object) => work(unsafe { &mut *core_of(object) }).map_or_else(Status::value, |()| Status::Ok.value()),
         Err(status) => status.value(),
     }
 }
@@ -721,7 +733,7 @@ pub(crate) unsafe fn left_out(handle: *mut CoreHandle, now: Option<u64>, failure
         Ok(object) => {
             // SAFETY: a live object holds a core, and no other reference to it exists during the
             // call.
-            let core = unsafe { &mut (*object).core };
+            let core = unsafe { &mut *core_of(object) };
             match now {
                 Some(now) => core.refuse_at(now, failure),
                 None => core.refuse(failure),
@@ -745,7 +757,7 @@ pub(crate) unsafe fn with_core_read(
     // SAFETY: the caller keeps the contract of `# Safety`.
     match unsafe { live_object(handle) } {
         // SAFETY: a live object holds a core, and nothing changes it during the call.
-        Ok(object) => work(unsafe { &(*object).core }).map_or_else(Status::value, |()| Status::Ok.value()),
+        Ok(object) => work(unsafe { &*core_of(object) }).map_or_else(Status::value, |()| Status::Ok.value()),
         Err(status) => status.value(),
     }
 }
@@ -768,7 +780,7 @@ pub unsafe extern "C" fn cpb_core_wipe(core: *mut CoreHandle) -> u32 {
     unsafe {
         let memory_length = core::ptr::addr_of!((*object).memory_length).read();
         // The core erases its keys, its records and its generators as it is dropped.
-        core::ptr::drop_in_place(core::ptr::addr_of_mut!((*object).core));
+        core::ptr::drop_in_place(core_of(object));
         let memory = core::slice::from_raw_parts_mut(object.cast::<u8>(), memory_length);
         cpb::device::erase(memory);
         object.cast::<u32>().write(WIPED_MARK);

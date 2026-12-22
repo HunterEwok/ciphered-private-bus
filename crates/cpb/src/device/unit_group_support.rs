@@ -40,11 +40,9 @@ const UNCHECKED_HASH_BYTE: u8 = 0x5A;
 const GROUP_NAME_SALT: u8 = 0x47;
 /// The name of the group.
 const GROUP_NAME: &[u8] = b"test group";
-/// The first byte of the candidates of the owner key of [`TEST_EPOCH`].
-const OWNER_CANDIDATE_BYTE: u8 = 1;
-/// The distance between the first bytes of the candidates of the owner keys of two epochs: more than
-/// the candidates in a row that are no key.
-const OWNER_CANDIDATE_GAP: u8 = 0x10;
+/// Where a candidate of an owner key holds the epochs after [`TEST_EPOCH`]: past the first byte, so that no byte order
+/// makes the candidates of one epoch larger than those of another by much.
+const EPOCH_IN_CANDIDATE: core::ops::Range<usize> = 1..3;
 /// A record of the group is written into a buffer this long, longer than any.
 const RECORD_BUFFER: usize = 1 << 16;
 /// The factor between the sizes of two levels of the tree.
@@ -81,6 +79,16 @@ const FIRST_CANDIDATE_BYTE: u8 = 1;
 /// A key pair made from the first candidate of bytes `first` or above that is a key: another
 /// `first` gives another key.
 pub(super) fn key_pair_from(crypto: &dyn SuiteCrypto, signer: Signer, first: u8) -> (Vec<u8>, Vec<u8>) {
+    key_pair_with(crypto, signer, first, |_| ())
+}
+
+/// [`key_pair_from`] with each candidate changed by `change`.
+fn key_pair_with(
+    crypto: &dyn SuiteCrypto,
+    signer: Signer,
+    first: u8,
+    change: impl Fn(&mut [u8]),
+) -> (Vec<u8>, Vec<u8>) {
     let lengths = crypto.private_lengths().signature(signer);
     let mut private = vec![0; lengths.private_key];
     let public_length = match signer {
@@ -89,17 +97,22 @@ pub(super) fn key_pair_from(crypto: &dyn SuiteCrypto, signer: Signer, first: u8)
     };
     let mut public = vec![0; public_length];
     let made = (first..=u8::MAX).any(|byte| {
-        crypto.signature_key_pair(signer, &vec![byte; lengths.candidate], &mut private, &mut public).is_ok()
+        let mut candidate = vec![byte; lengths.candidate];
+        change(&mut candidate);
+        crypto.signature_key_pair(signer, &candidate, &mut private, &mut public).is_ok()
     });
     assert!(made, "no candidate is a key");
     (private, public)
 }
 
-/// The key pair of the group owner in `epoch`, [`TEST_EPOCH`] or later.
+/// The key pair of the group owner in `epoch`, [`TEST_EPOCH`] or later: another one in every epoch.
 pub(super) fn owner_key_pair(crypto: &dyn SuiteCrypto, epoch: u16) -> (Vec<u8>, Vec<u8>) {
-    let after = u8::try_from(epoch.checked_sub(TEST_EPOCH).unwrap()).unwrap();
-    let first = OWNER_CANDIDATE_BYTE.checked_add(after.checked_mul(OWNER_CANDIDATE_GAP).unwrap()).unwrap();
-    key_pair_from(crypto, Signer::Owner, first)
+    let after = epoch.checked_sub(TEST_EPOCH).unwrap();
+    key_pair_with(crypto, Signer::Owner, FIRST_CANDIDATE_BYTE, |candidate| {
+        for (byte, epoch_byte) in candidate[EPOCH_IN_CANDIDATE].iter_mut().zip(after.to_be_bytes()) {
+            *byte ^= epoch_byte;
+        }
+    })
 }
 
 /// One line of the test group.

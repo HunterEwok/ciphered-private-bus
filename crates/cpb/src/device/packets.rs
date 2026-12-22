@@ -30,9 +30,11 @@ use super::store::StoreContent;
 use super::transfers::EndReason;
 use super::transmit::{Destination, TransportAddress};
 use crate::codec::{
-    AnyMessage, Element, GroupStateCertificate, LinePacketContent, NamedLine, OWN_MINOR_VERSION, PACKET_HEADER_LENGTH,
-    Packet, PacketContent, PacketHeader, PacketKind, SliceWriter, StateRequestPacketContent, label, split_signature,
+    AnyMessage, Element, GroupStateCertificate, KEY_POINTER_LENGTH, LinePacketContent, NamedLine, OWN_MINOR_VERSION,
+    PACKET_HEADER_LENGTH, Packet, PacketContent, PacketHeader, PacketKind, SliceWriter, StateRequestPacketContent,
+    label, split_signature,
 };
+use crate::crypto::aead_stream::AeadStream;
 use crate::crypto::hpke::{MAX_KEY_LENGTH, MAX_NONCE_LENGTH};
 use crate::crypto::schedule::{PacketKeys, packet_nonce};
 use crate::crypto::{CryptoError, Signer};
@@ -136,7 +138,7 @@ impl Core<'_> {
         let aad: &[u8] = aad;
         // A key that reaches Nfail is reported: the table of events has room for each key tried.
         // A packet whose pointer names no key is counted against none and discarded below.
-        if self.events.room(self.event_table) < self.slots_with_pointer(header.key_pointer) {
+        if !self.has_room_for_failure(header.key_pointer) {
             return Err(Discard::new(Rule::Capacity, SECTION_TABLES, here!()).into());
         }
         let mut opened = None;
@@ -155,13 +157,20 @@ impl Core<'_> {
         self.take_opened(from, slot, header.sequence_number, plaintext)
     }
 
-    /// The number of keys of pipes whose pointer is `pointer`.
-    fn slots_with_pointer(&self, pointer: [u8; crate::codec::KEY_POINTER_LENGTH]) -> usize {
-        (0..self.peer_table.len()).filter(|slot| self.receive_pointer(*slot) == Some(pointer)).count()
+    /// Whether the table of events has room for the drop of each key with `pointer`, if a packet
+    /// opens under none of them.
+    pub(super) fn has_room_for_failure(&self, pointer: [u8; KEY_POINTER_LENGTH]) -> bool {
+        let keys = (0..self.peer_table.len()).filter(|slot| self.receive_pointer(*slot) == Some(pointer)).count();
+        self.events.room(self.event_table) >= keys
+    }
+
+    /// The slot of the first pipe whose receiving key has `pointer`.
+    pub(super) fn slot_with_pointer(&self, pointer: [u8; KEY_POINTER_LENGTH]) -> Option<usize> {
+        (0..self.peer_table.len()).find(|slot| self.receive_pointer(*slot) == Some(pointer))
     }
 
     /// The key pointer of the receiving key of the pipe of slot `slot`, if it holds one.
-    fn receive_pointer(&self, slot: usize) -> Option<[u8; crate::codec::KEY_POINTER_LENGTH]> {
+    pub(super) fn receive_pointer(&self, slot: usize) -> Option<[u8; KEY_POINTER_LENGTH]> {
         let peer = self.peer_table.get(slot)?.peer.as_ref()?;
         let receive = peer.pipe.keys.as_ref()?.receive.as_ref()?;
         Some(*receive.keys.key_pointer())
@@ -170,6 +179,29 @@ impl Core<'_> {
     /// Opens `sealed` in place under the receiving key of slot `slot`; `false` if the tag does not
     /// match, and then `sealed` is as it came.
     fn open_under(&self, slot: usize, header: &PacketHeader, aad: &[u8], sealed: &mut [u8]) -> Result<bool, Failure> {
+        self.with_receiving_key(slot, header.sequence_number, |crypto, key, nonce| {
+            match crypto.aead_open(key, nonce, aad, sealed) {
+                Ok(()) => Ok(true),
+                Err(CryptoError::Open) => Ok(false),
+                Err(error) => Err(error),
+            }
+        })
+    }
+
+    /// Begins to open in parts the packet of `sequence_number` under the receiving key of slot
+    /// `slot`; `aad` is its header.
+    pub(super) fn opening_under(&self, slot: usize, sequence_number: u64, aad: &[u8]) -> Result<AeadStream, Failure> {
+        self.with_receiving_key(slot, sequence_number, |crypto, key, nonce| crypto.aead_stream(key, nonce, aad))
+    }
+
+    /// Gives `open` the key and nonce of the packet of `sequence_number` under the receiving key of
+    /// slot `slot`, and erases them.
+    fn with_receiving_key<T>(
+        &self,
+        slot: usize,
+        sequence_number: u64,
+        open: impl FnOnce(&dyn crate::crypto::SuiteCrypto, &[u8], &[u8]) -> Result<T, CryptoError>,
+    ) -> Result<T, Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_FAILED, location);
         let (suite, crypto) = self.group_crypto()?;
         let lengths = suite.lengths();
@@ -184,19 +216,15 @@ impl Core<'_> {
         let mut nonce = Zeroizing::new([0; MAX_NONCE_LENGTH]);
         let record_key = record_key.get_mut(..lengths.aead_key).ok_or_else(|| internal(here!()))?;
         let nonce = nonce.get_mut(..lengths.aead_nonce).ok_or_else(|| internal(here!()))?;
-        key_and_nonce(crypto, &keys.keys, header.sequence_number, record_key, nonce).map_err(|_| internal(here!()))?;
-        match crypto.aead_open(record_key, nonce, aad, sealed) {
-            Ok(()) => Ok(true),
-            Err(CryptoError::Open) => Ok(false),
-            Err(_) => Err(internal(here!())),
-        }
+        key_and_nonce(crypto, &keys.keys, sequence_number, record_key, nonce).map_err(|_| internal(here!()))?;
+        open(crypto, record_key, nonce).map_err(|_| internal(here!()))
     }
 
     /// Counts a packet of `sealed_length` bytes that opened under none of the keys with
     /// `pointer` against each of them, and drops each that reaches Nfail (format 9.10).
-    fn count_failed_packet(
+    pub(super) fn count_failed_packet(
         &mut self,
-        pointer: [u8; crate::codec::KEY_POINTER_LENGTH],
+        pointer: [u8; KEY_POINTER_LENGTH],
         sealed_length: usize,
     ) -> Result<Discard, Failure> {
         let mut discard = Discard::new(Rule::PacketKey, SECTION_POINTER, here!());
@@ -222,7 +250,7 @@ impl Core<'_> {
 
     /// Takes the opened content `plaintext` of the packet of `sequence_number` under the key of
     /// slot `slot`.
-    fn take_opened(
+    pub(super) fn take_opened(
         &mut self,
         from: &TransportAddress,
         slot: usize,

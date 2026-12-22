@@ -323,7 +323,7 @@ fn a_group_that_does_not_follow_that_of_the_group_state_is_refused_at_the_start(
         assert_eq!(start_with_group(&mut nodes[FIRST], &earlier, &record(&earlier, &next)), Err(Status::InvalidRecord));
         assert_eq!(nodes[FIRST].core.last_error().unwrap().rule, rule);
     };
-    // Two epochs after the group state, and an epoch before it.
+    // Two epochs after the group state, and the epoch before it, which does not name its owner key.
     refused(|_, next| next.in_next_epoch(LATER).group_record(), Rule::Epoch);
     refused(
         |earlier, _| {
@@ -331,7 +331,7 @@ fn a_group_that_does_not_follow_that_of_the_group_state_is_refused_at_the_start(
             before.epoch = TEST_EPOCH - 1;
             before.group_record()
         },
-        Rule::Epoch,
+        Rule::NextOwnerKey,
     );
     // The next epoch under an owner key the Group before does not name.
     refused(
@@ -395,7 +395,7 @@ const ONE_OUTPUT: u32 = 1;
 /// No event.
 const NONE: usize = 0;
 /// One event.
-const ONE: usize = 1;
+pub(super) const ONE: usize = 1;
 
 /// The group member moves by the owner key update in the session with the largest boot count, with
 /// `waiting` events in its table of `outputs` while the record is written: the events it then

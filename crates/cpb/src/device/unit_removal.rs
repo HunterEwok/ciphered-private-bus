@@ -48,7 +48,7 @@ fn without_first(nodes: &[Node<'_>], number: u32) -> TestGroup {
 }
 
 /// A `HostLine` of `group` without an own line, with the neighbors at `positions` of its key tree.
-fn absence_host_line(group: &TestGroup, positions: &[u16]) -> Vec<u8> {
+pub(super) fn absence_host_line(group: &TestGroup, positions: &[u16]) -> Vec<u8> {
     let suite = group.suite;
     let host_bytes = group.proven_line(group.host);
     let proof = group.absence_proof_at(positions);

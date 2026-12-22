@@ -8,7 +8,7 @@
 //! 800-38D; RFC 8998) and Kuznyechik-MGM (RFC 9058), have one form: a key stream that does not
 //! depend on the text, and a tag over 16-byte blocks of the associated data, then of the
 //! ciphertext, each padded with zeros to whole blocks, then of their lengths. So each is an
-//! [`Engine`], and [`AeadStream`] cuts the text into blocks whatever the parts. What it seals and
+//! `Engine`, and [`AeadStream`] cuts the text into blocks whatever the parts. What it seals and
 //! opens is the same bytes as [`super::SuiteCrypto::aead_seal`] and
 //! [`super::SuiteCrypto::aead_open`].
 //!

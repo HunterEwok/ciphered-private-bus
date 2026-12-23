@@ -369,6 +369,14 @@ party = "core"
 tests = ["tests/conformance/tests/short_code_records.rs::a_spent_code_stays_spent_when_its_deletion_is_undone", "tests/conformance/tests/short_codes.rs::a_short_code_is_spent_after_its_failed_attempts_in_all"]
 
 [[keyword]]
+id = "F-045"
+document = "format"
+section = "7.5"
+phrase = "If that announcement has passed the checks of this section and `Encap` accepts its `session_key` (Section 4.9), and the group member holds sessions of devices, other than the host, that have not shown their line in the group state it holds since it took that group state, in an AnnouncementWithLine or a line packet (Section 9.13), it MUST forget all those sessions, with their announcements and lines, and begin a new session."
+party = "core"
+tests = ["tests/conformance/tests/peer_capacity.rs::a_member_without_room_begins_one_new_session_not_two", "tests/conformance/tests/peer_capacity.rs::a_member_without_room_for_its_host_begins_a_new_session", "tests/conformance/tests/peer_capacity.rs::a_member_without_room_forgets_the_sessions_without_a_line", "tests/conformance/tests/peer_capacity.rs::an_announcement_that_fails_a_check_begins_no_session", "tests/conformance/tests/peer_capacity.rs::every_pipe_is_made_again_after_a_new_session_for_want_of_room"]
+
+[[keyword]]
 id = "A-001"
 document = "api"
 section = "2.3"
@@ -1074,6 +1082,12 @@ section = "7.5"
 phrase = "When there is no room to remember one more device key, the device discards the announcement and begins a new session, in which it remembers none yet."
 tests = ["tests/conformance/tests/peer_capacity.rs::no_room_for_one_more_boot_count_begins_a_new_session"]
 
+[[receiver_check]]
+id = "R-094"
+section = "7.5"
+phrase = "A group member that has no room for the session of one more device discards the announcement of a device whose session it does not hold."
+tests = ["tests/conformance/tests/peer_capacity.rs::a_full_table_of_sessions_takes_no_new_one_and_keeps_those_it_holds", "tests/conformance/tests/peer_capacity.rs::a_member_without_room_begins_one_new_session_not_two", "tests/conformance/tests/peer_capacity.rs::a_member_without_room_for_its_host_begins_a_new_session", "tests/conformance/tests/peer_capacity.rs::a_member_without_room_forgets_the_sessions_without_a_line"]
+
 [[transition]]
 id = "T-001"
 state = "New device"
@@ -1138,7 +1152,7 @@ tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_s
 id = "T-013"
 state = "Group member without a group state certificate, Group member"
 input = "`session_announcement`"
-tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it", "tests/conformance/tests/announcements.rs::devices_answer_their_host_and_send_back_the_newer_session"]
+tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it", "tests/conformance/tests/announcements.rs::devices_answer_their_host_and_send_back_the_newer_session", "tests/conformance/tests/peer_capacity.rs::a_member_without_room_for_its_host_begins_a_new_session"]
 
 [[transition]]
 id = "T-014"
@@ -1156,7 +1170,7 @@ tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_
 id = "T-016"
 state = "Group member without a group state certificate, Group member"
 input = "`announcement_with_line`"
-tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it", "tests/conformance/tests/life_cycle.rs::group_members_send_a_transfer"]
+tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it", "tests/conformance/tests/life_cycle.rs::group_members_send_a_transfer", "tests/conformance/tests/peer_capacity.rs::a_full_table_of_sessions_takes_no_new_one_and_keeps_those_it_holds", "tests/conformance/tests/peer_capacity.rs::a_member_without_room_forgets_the_sessions_without_a_line"]
 
 [[transition]]
 id = "T-017"

@@ -523,12 +523,12 @@ fn quietly_discarded(
     host: usize,
     from: &[u8],
     bytes: &[u8],
-    expected: cpb_check,
+    allowed: &[cpb_check],
 ) -> Result<Option<String>, Failure> {
     let delivery = world.inject_quietly(host, from, bytes)?;
     let held = delivery.call.status == cpb_status::CPB_STATUS_DISCARDED
         && !delivery.more
-        && delivery.checks.contains(&expected);
+        && allowed.iter().any(|check| delivery.checks.contains(check));
     Ok((!held).then(|| {
         format!(
             "{:?}; checks logged {:?}; did more than discard it: {}",
@@ -559,7 +559,14 @@ struct Flooded {
     sender: Vec<u8>,
     /// The packet of that device whose header they keep.
     real: Envelope,
+    /// The checks its log may name for a packet heavier than P.
+    heavier_checks: &'static [cpb_check],
 }
+
+/// The checks a new device may name for a packet heavier than P: that of its form, or that of the room it
+/// has for a message, which need not hold more than the longest one. The text does not say which it
+/// finds first.
+const OUT_OF_BOUNDS: [cpb_check; 2] = [cpb_check::CPB_CHECK_MALFORMED, cpb_check::CPB_CHECK_CAPACITY];
 
 /// Skips a test whose suite the library does not support.
 fn skip_without_the_suite(test: &str) -> Result<(), Failure> {
@@ -577,37 +584,36 @@ fn skip_without_the_suite(test: &str) -> Result<(), Failure> {
 /// count: each is discarded naming its check, and nothing more happens.
 fn one_failed_packet_below_the_limit(world: &mut World, test: &str, flooded: &Flooded) -> Result<(), Failure> {
     const SHORT_REAL: &str = "the real packet is shorter than its header";
-    let Flooded { receiver, real, .. } = flooded;
+    let Flooded { receiver, real, heavier_checks, .. } = flooded;
     let mut first_failure = None;
     for (sequence, count) in (FLOOD_START..).zip(1..FAILED_PACKET_LIMIT_KUZNYECHIK_MGM) {
         let bytes = failed_packet(&real.bytes, sequence, SHORTEST_PLAINTEXT).ok_or(SHORT_REAL)?;
         if let Some(observed) =
-            quietly_discarded(world, *receiver, &real.from_address, &bytes, cpb_check::CPB_CHECK_PACKET_KEY)?
+            quietly_discarded(world, *receiver, &real.from_address, &bytes, &[cpb_check::CPB_CHECK_PACKET_KEY])?
         {
             first_failure = Some(format!("failed packet {count}: {observed}"));
             break;
         }
     }
-    let heavier = HEAVIER_PLAINTEXTS.map(|plaintext| plaintext + TAG_LENGTH);
-    for sealed in SEALED_TOO_SHORT.into_iter().chain(heavier) {
+    let heavier = HEAVIER_PLAINTEXTS.map(|plaintext| (plaintext + TAG_LENGTH, *heavier_checks));
+    let too_short = SEALED_TOO_SHORT.map(|sealed| (sealed, &[cpb_check::CPB_CHECK_MALFORMED][..]));
+    for (sealed, checks) in too_short.into_iter().chain(heavier) {
         let bytes = packet_sealing(&real.bytes, FAILED_SEQUENCE_START, sealed).ok_or(SHORT_REAL)?;
-        if let Some(observed) =
-            quietly_discarded(world, *receiver, &real.from_address, &bytes, cpb_check::CPB_CHECK_MALFORMED)?
-        {
+        if let Some(observed) = quietly_discarded(world, *receiver, &real.from_address, &bytes, checks)? {
             first_failure.get_or_insert(format!("packet of {sealed} sealed bytes: {observed}"));
         }
     }
+    let named: Vec<&str> = heavier_checks.iter().filter_map(|check| check.name()).collect();
+    let expected = format!(
+        "the receiver discards 2^21 - 1 short failed packets under one key naming CPB_CHECK_PACKET_KEY, the later \
+         half of them with sequence numbers from 2^42 on; three packets heavier than P = 1 889 921 blocks, the \
+         first by one byte, naming {}; and three whose sealed part is a tag or less naming CPB_CHECK_MALFORMED; it \
+         does nothing more and drops no key",
+        named.join(" or ")
+    );
     check(
         world,
-        required(
-            test,
-            &["T-085", "F-028", "F-029"],
-            LIMIT_SECTION,
-            "the receiver discards 2^21 - 1 short failed packets under one key naming CPB_CHECK_PACKET_KEY, the later \
-             half of them with sequence numbers from 2^42 on, and naming CPB_CHECK_MALFORMED three packets heavier \
-             than P = 1 889 921 blocks, the first by one byte, and three whose sealed part is a tag or less; it does \
-             nothing more and drops no key",
-        ),
+        required(test, &["T-085", "F-028", "F-029"], LIMIT_SECTION, &expected),
         first_failure.as_deref().unwrap_or("every packet discarded as expected"),
         first_failure.is_none(),
     )
@@ -616,7 +622,7 @@ fn one_failed_packet_below_the_limit(world: &mut World, test: &str, flooded: &Fl
 /// The failed packet that makes 2^21 drops the key: the receiver reports `CPB_EVENT_KEY_DROPPED` naming
 /// the sender, and its log record of the packet names the limit.
 fn the_last_failed_packet_drops_the_key(world: &mut World, test: &str, flooded: &Flooded) -> Result<(), Failure> {
-    let Flooded { receiver, sender, real } = flooded;
+    let Flooded { receiver, sender, real, .. } = flooded;
     let last = failed_packet(&real.bytes, FLOOD_START + FAILED_PACKET_LIMIT_KUZNYECHIK_MGM, SHORTEST_PLAINTEXT)
         .ok_or("the real packet is shorter than its header")?;
     let participant = Participant::Device(*receiver);
@@ -650,7 +656,12 @@ fn flood_of_a_pipe(world: &mut World, test: &str, sender: &Member, receiver: &Me
     let real = packets_to(world, sender.device, mark, &receiver.reference)
         .pop()
         .ok_or("the sender sent the receiver no packet")?;
-    let flooded = Flooded { receiver: receiver.device, sender: sender.reference.clone(), real };
+    let flooded = Flooded {
+        receiver: receiver.device,
+        sender: sender.reference.clone(),
+        real,
+        heavier_checks: &[cpb_check::CPB_CHECK_MALFORMED],
+    };
     one_failed_packet_below_the_limit(world, test, &flooded)?;
     let kept = transfer_taken(world, test, sender, receiver)?;
     the_last_failed_packet_drops_the_key(world, test, &flooded)?;
@@ -748,7 +759,8 @@ fn long_failed_packets_reach_the_limit_at_a_new_device() -> Result<(), Failure> 
             .into_iter()
             .next()
             .ok_or("the host sent the new device no bootstrap packet")?;
-    let flooded = Flooded { receiver: device, sender: group.host.reference.clone(), real };
+    let flooded =
+        Flooded { receiver: device, sender: group.host.reference.clone(), real, heavier_checks: &OUT_OF_BOUNDS };
     one_failed_packet_below_the_limit(&mut world, TEST, &flooded)?;
     the_last_failed_packet_drops_the_key(&mut world, TEST, &flooded)?;
     let Flooded { real, .. } = flooded;

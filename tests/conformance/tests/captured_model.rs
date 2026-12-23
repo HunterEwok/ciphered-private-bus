@@ -16,6 +16,7 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
+use cpb_conformance::announcements::encapsulations_to;
 use cpb_conformance::captured::{
     BOOTSTRAPPING, Captured, CapturedDevice, Content, HEADER_OPEN, OTHER_GROUP, SENDER_ONLY,
     bootstrap_with_captured_code, bytes_change, bytes_of, captured_host_group, captured_host_with_members, flip,
@@ -913,33 +914,6 @@ fn an_ended_pipe_opens_nothing_and_is_made_again() -> Result<(), Failure> {
         }
     }
     fail_if_any(TEST, SEED, &failed)
-}
-
-/// The encapsulations in the addressed session announcements `device` sent to the captured device
-/// `addressee` since `mark`, as the second reader of the format reads them.
-fn encapsulations_to(
-    world: &mut World,
-    captured: &Captured,
-    addressee: &CapturedDevice,
-    device: usize,
-    mark: usize,
-) -> Result<Vec<Vec<u8>>, Failure> {
-    let sent: Vec<Vec<u8>> =
-        world.sent_since(Participant::Device(device), mark).iter().map(|envelope| envelope.bytes.clone()).collect();
-    let mut encapsulations = Vec::new();
-    for bytes in sent {
-        let mut message = captured.read(world, addressee, &bytes)?;
-        if message.type_name == "AnnouncementWithLine" {
-            let inner = bytes_of(&message.value, "announcement")?;
-            message = captured.read(world, addressee, &inner)?;
-        }
-        if message.type_name == "AddressedSessionAnnouncement"
-            && bytes_of(&message.value, "addressee")? == addressee.reference
-        {
-            encapsulations.push(bytes_of(&message.value, "encapsulation")?);
-        }
-    }
-    Ok(encapsulations)
 }
 
 /// The group owner approves the next group state with each pair of `lines` allowed, or not, to send to each

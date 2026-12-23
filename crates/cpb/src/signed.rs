@@ -57,6 +57,7 @@ pub fn verify_signed(
 ///
 /// [`CryptoError::Length`] if a field of `group` has the wrong length for the suite, and every
 /// error of [`SuiteCrypto::sign`].
+#[cfg(any(test, feature = "key-in-library"))]
 pub fn sign_signed(
     crypto: &dyn SuiteCrypto,
     signer: Signer,

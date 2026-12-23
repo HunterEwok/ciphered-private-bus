@@ -343,6 +343,7 @@ impl<const LIMBS: usize> Curve<LIMBS> {
     /// of the core, read little-endian and reduced modulo `q`. [`CryptoError::Sign`] if `k`, `r`
     /// or `s` is zero, which happens with a probability of about `1 / q`: the caller signs again
     /// with new bytes.
+    #[cfg(any(test, feature = "key-in-library"))]
     pub(super) fn sign_digest(
         &self,
         private: &Uint<LIMBS>,
@@ -362,6 +363,7 @@ impl<const LIMBS: usize> Curve<LIMBS> {
     }
 
     /// `(r, s)` with the given `k`, `0 < k < q`, written `r | s`, each little-endian.
+    #[cfg(any(test, feature = "key-in-library"))]
     pub(super) fn sign_with_k(
         &self,
         private: &Uint<LIMBS>,

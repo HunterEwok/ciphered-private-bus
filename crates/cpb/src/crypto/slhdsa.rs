@@ -12,9 +12,13 @@
 //!   Algorithm 22 and Section 9.2).
 //! - The message is `M' = 0 || 0 || M` (FIPS 205, Algorithm 22, with an empty context).
 
-use slh_dsa::{Sha2_192s, Signature, SigningKey, VerifyingKey};
+#[cfg(any(test, feature = "key-in-library"))]
+use slh_dsa::SigningKey;
+use slh_dsa::{Sha2_192s, Signature, VerifyingKey};
 
-use super::{CryptoError, MAX_SIGNED_PARTS, check_signed_parts, write_exact};
+#[cfg(any(test, feature = "key-in-library"))]
+use super::write_exact;
+use super::{CryptoError, MAX_SIGNED_PARTS, check_signed_parts};
 
 /// n of SLH-DSA-SHA2-192s, bytes of each seed and of the root (FIPS 205, Section 11, Table 2).
 const SECURITY_LENGTH: usize = 24;
@@ -58,6 +62,7 @@ fn with_prefix<'a, R>(
 }
 
 /// The key pair of three seeds (FIPS 205, Algorithm 21 through `slh_keygen_internal`).
+#[cfg(any(test, feature = "key-in-library"))]
 pub(super) fn key_pair(candidate: &[u8], private: &mut [u8], public: &mut [u8]) -> Result<(), CryptoError> {
     if candidate.len() != CANDIDATE_LENGTH || private.len() != PRIVATE_KEY_LENGTH {
         return Err(CryptoError::Length);
@@ -72,6 +77,7 @@ pub(super) fn key_pair(candidate: &[u8], private: &mut [u8], public: &mut [u8]) 
 
 /// A hedged signature under the context `context` (FIPS 205, Algorithm 22); the suite gives an
 /// empty context, the vectors of FIPS 205 others.
+#[cfg(any(test, feature = "key-in-library"))]
 pub(super) fn sign_with_context(
     private: &[u8],
     message: &[&[u8]],
@@ -88,6 +94,7 @@ pub(super) fn sign_with_context(
 }
 
 /// `slh_sign` with an empty context (format 4.4).
+#[cfg(any(test, feature = "key-in-library"))]
 pub(super) fn sign(
     private: &[u8],
     message: &[&[u8]],

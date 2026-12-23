@@ -11,6 +11,8 @@
 
 use ml_dsa::{MlDsa65, MlDsa87};
 
+#[cfg(any(test, feature = "key-in-library"))]
+use super::LibrarySigner;
 use super::aead_stream::AeadStream;
 use super::sha256_chacha20poly1305 as common;
 use super::short_code::ShortCodeCrypto;
@@ -108,31 +110,9 @@ impl SuiteCrypto for MlDsa65MlDsa87XWing {
         xwing::decapsulate(enc, private, public, shared)
     }
 
-    fn signature_key_pair(
-        &self,
-        signer: Signer,
-        candidate: &[u8],
-        private: &mut [u8],
-        public: &mut [u8],
-    ) -> Result<(), CryptoError> {
-        match signer {
-            Signer::Device => mldsa::key_pair::<MlDsa65>(candidate, private, public),
-            Signer::Owner => mldsa::key_pair::<MlDsa87>(candidate, private, public),
-        }
-    }
-
-    fn sign(
-        &self,
-        signer: Signer,
-        private: &[u8],
-        message: &[&[u8]],
-        randomness: &[u8],
-        signature: &mut [u8],
-    ) -> Result<(), CryptoError> {
-        match signer {
-            Signer::Device => mldsa::sign::<MlDsa65>(private, message, randomness, signature),
-            Signer::Owner => mldsa::sign::<MlDsa87>(private, message, randomness, signature),
-        }
+    #[cfg(any(test, feature = "key-in-library"))]
+    fn library_signer(&self) -> &'static dyn LibrarySigner {
+        &SUITE
     }
 
     fn verify(&self, signer: Signer, public: &[u8], message: &[&[u8]], signature: &[u8]) -> Result<(), CryptoError> {
@@ -144,5 +124,36 @@ impl SuiteCrypto for MlDsa65MlDsa87XWing {
 
     fn short_code(&self) -> Option<&'static dyn ShortCodeCrypto> {
         Some(&super::spake2plus::SPAKE2_PLUS_P256)
+    }
+}
+
+#[cfg(any(test, feature = "key-in-library"))]
+impl LibrarySigner for MlDsa65MlDsa87XWing {
+    fn device_key_pair(&self, candidate: &[u8], private: &mut [u8], public: &mut [u8]) -> Result<(), CryptoError> {
+        mldsa::key_pair::<MlDsa65>(candidate, private, public)
+    }
+
+    fn owner_key_pair(&self, candidate: &[u8], private: &mut [u8], public: &mut [u8]) -> Result<(), CryptoError> {
+        mldsa::key_pair::<MlDsa87>(candidate, private, public)
+    }
+
+    fn sign_as_device(
+        &self,
+        private: &[u8],
+        message: &[&[u8]],
+        randomness: &[u8],
+        signature: &mut [u8],
+    ) -> Result<(), CryptoError> {
+        mldsa::sign::<MlDsa65>(private, message, randomness, signature)
+    }
+
+    fn sign_as_owner(
+        &self,
+        private: &[u8],
+        message: &[&[u8]],
+        randomness: &[u8],
+        signature: &mut [u8],
+    ) -> Result<(), CryptoError> {
+        mldsa::sign::<MlDsa87>(private, message, randomness, signature)
     }
 }

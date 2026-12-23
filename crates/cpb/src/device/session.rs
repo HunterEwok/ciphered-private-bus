@@ -25,7 +25,7 @@ use super::{Core, Phase};
 use crate::codec::{
     CipherSuite, EncodeError, Group, MessageKind, OWN_MINOR_VERSION, SessionAnnouncement, Sink, SliceWriter,
 };
-use crate::crypto::{Signer, SuiteCrypto, suite_crypto};
+use crate::crypto::{Signer, SuiteCrypto, library_signer, suite_crypto};
 use crate::status::Status;
 
 /// The most bytes the core draws from its generator at once: the input of a session key pair or
@@ -200,14 +200,15 @@ pub(super) fn sign_in_library(
     random: &mut super::random::RandomSource,
     signature: &mut [u8],
 ) -> Result<(), Failure> {
+    let signer = library_signer(crypto).ok_or_else(|| Failure::new(Status::NotBuilt, SECTION_SIGNATURES, here!()))?;
     let lengths = crypto.private_lengths().signature(Signer::Device);
     let mut drawn = Zeroizing::new([0; MAX_DRAWN_BYTES]);
     let randomness = drawn
         .get_mut(..lengths.randomness)
         .ok_or_else(|| Failure::new(Status::Internal, SECTION_SIGNATURES, here!()))?;
     random.fill(randomness).map_err(|_| Failure::new(Status::NumberExhausted, SECTION_RANDOMNESS, here!()))?;
-    crypto
-        .sign(Signer::Device, private, &[content], randomness, signature)
+    signer
+        .sign_as_device(private, &[content], randomness, signature)
         .map_err(|_| Failure::new(Status::Internal, SECTION_SIGNATURES, here!()))
 }
 

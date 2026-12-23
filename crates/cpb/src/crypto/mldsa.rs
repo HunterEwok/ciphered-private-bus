@@ -17,14 +17,18 @@
 //! own that is never inlined: its memory is free again before the next part begins, and the
 //! parameter set that is not used takes none.
 
-use ml_dsa::{
-    EncodedSignature, EncodedVerifyingKey, ExpandedSigningKey, MlDsaParams, Seed, Signature, SigningKey, VerifyingKey,
-};
+use ml_dsa::{EncodedSignature, EncodedVerifyingKey, MlDsaParams, Signature, VerifyingKey};
+#[cfg(any(test, feature = "key-in-library"))]
+use ml_dsa::{ExpandedSigningKey, Seed, SigningKey};
 use shake::Update;
+#[cfg(any(test, feature = "key-in-library"))]
 use zeroize::Zeroizing;
 
+#[cfg(any(test, feature = "key-in-library"))]
 use super::one_shot_random::OneShotRandom;
-use super::{CryptoError, check_signed_parts, write_exact};
+#[cfg(any(test, feature = "key-in-library"))]
+use super::write_exact;
+use super::{CryptoError, check_signed_parts};
 
 /// Bytes of the seed xi (FIPS 204, Algorithm 1).
 pub(super) const SEED_LENGTH: usize = 32;
@@ -33,26 +37,31 @@ pub(super) const RANDOMNESS_LENGTH: usize = 32;
 /// The context string of every signature of the bus: empty (format 4.4).
 const EMPTY_CONTEXT: &[u8] = &[];
 /// Bytes of the message representative mu (FIPS 204, Algorithm 7).
+#[cfg(any(test, feature = "key-in-library"))]
 const REPRESENTATIVE_LENGTH: usize = 64;
 
 /// The seed of `bytes`; this copy is erased when it is dropped.
+#[cfg(any(test, feature = "key-in-library"))]
 fn seed_of(bytes: &[u8]) -> Result<Zeroizing<Seed>, CryptoError> {
     Seed::try_from(bytes).map(Zeroizing::new).map_err(|_| CryptoError::Length)
 }
 
 /// The signing key of a seed, written to its place in the caller: every seed is a key.
+#[cfg(any(test, feature = "key-in-library"))]
 #[inline(never)]
 fn signing_key<P: MlDsaParams>(seed: &Seed) -> SigningKey<P> {
     SigningKey::from_seed(seed)
 }
 
 /// Writes the public key of `key` into `public`.
+#[cfg(any(test, feature = "key-in-library"))]
 #[inline(never)]
 fn write_public_key<P: MlDsaParams>(key: &ExpandedSigningKey<P>, public: &mut [u8]) -> Result<(), CryptoError> {
     write_exact(public, &key.verifying_key().encode())
 }
 
 /// The key pair of `seed` (FIPS 204, Algorithm 6): the seed is the private key.
+#[cfg(any(test, feature = "key-in-library"))]
 #[inline(never)]
 pub(super) fn key_pair<P: MlDsaParams>(seed: &[u8], private: &mut [u8], public: &mut [u8]) -> Result<(), CryptoError> {
     let copy = seed_of(seed)?;
@@ -62,6 +71,7 @@ pub(super) fn key_pair<P: MlDsaParams>(seed: &[u8], private: &mut [u8], public: 
 }
 
 /// The message representative mu of `message` under the context `context` (FIPS 204, Algorithm 7).
+#[cfg(any(test, feature = "key-in-library"))]
 #[inline(never)]
 fn representative<P: MlDsaParams>(
     key: &ExpandedSigningKey<P>,
@@ -84,6 +94,7 @@ fn representative<P: MlDsaParams>(
 
 /// A hedged signature of `message` under the context `context` (FIPS 204, Algorithm 2) with an
 /// expanded signing key.
+#[cfg(any(test, feature = "key-in-library"))]
 #[inline(never)]
 pub(super) fn sign_with_key<P: MlDsaParams>(
     key: &ExpandedSigningKey<P>,
@@ -104,6 +115,7 @@ pub(super) fn sign_with_key<P: MlDsaParams>(
 
 /// A hedged signature of `message` under the context `context` with the key of a seed; the suites
 /// give an empty context, the vectors of FIPS 204 others.
+#[cfg(any(test, feature = "key-in-library"))]
 pub(super) fn sign_with_context<P: MlDsaParams>(
     seed: &[u8],
     message: &[&[u8]],
@@ -118,6 +130,7 @@ pub(super) fn sign_with_context<P: MlDsaParams>(
 }
 
 /// `ML-DSA.Sign` with an empty context (format 4.4).
+#[cfg(any(test, feature = "key-in-library"))]
 #[inline(never)]
 pub(super) fn sign<P: MlDsaParams>(
     seed: &[u8],

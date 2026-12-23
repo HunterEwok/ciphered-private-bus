@@ -235,7 +235,7 @@ use self::store::{StoreContent, StoreQueue, StoreSlot};
 use self::transfers::{QueueSlot, TransferSlot, TransferState};
 use self::transmit::Lending;
 use crate::codec::{CipherSuite, Label, MessageKind, RefHashInput, RefHashValue, label};
-use crate::crypto::{CryptoError, MAX_KEY_CANDIDATES, Signer, SuiteCrypto, suite_crypto};
+use crate::crypto::{CryptoError, MAX_KEY_CANDIDATES, Signer, SuiteCrypto, library_signer, suite_crypto};
 use crate::status::Status;
 
 /// The tables of a core, in the memory the application gives (`api.md` 2.2).
@@ -1767,6 +1767,7 @@ impl<'m> Core<'m> {
             return Err(Failure::new(Status::Capacity, SECTION_RECORDS, here!()));
         }
         let crypto = suite_crypto(suite).ok_or_else(|| Failure::new(Status::Internal, SECTION_SUITES, here!()))?;
+        let signer = library_signer(crypto).ok_or_else(|| Failure::new(Status::NotBuilt, SECTION_START, here!()))?;
         let lengths = crypto.private_lengths().signature(Signer::Device);
         let internal = |location| Failure::new(Status::Internal, SECTION_START, location);
         let candidate = self.areas.device_candidate.get_mut(..lengths.candidate).ok_or_else(|| internal(here!()))?;
@@ -1779,7 +1780,7 @@ impl<'m> Core<'m> {
                 made = Err(Failure::new(Status::NumberExhausted, SECTION_RANDOMNESS, here!()));
                 break;
             }
-            match crypto.signature_key_pair(Signer::Device, candidate, private, public) {
+            match signer.device_key_pair(candidate, private, public) {
                 Ok(()) => {
                     made = Ok(());
                     break;
@@ -2684,11 +2685,12 @@ fn take_device_key(
         }
         KeyLocation::InLibrary => {
             let crypto = suite_crypto(record.suite).ok_or(invalid("cipher_suite"))?;
+            let signer = library_signer(crypto).ok_or(RecordRefusal { status: Status::NotBuilt, field: "location" })?;
             let lengths = crypto.private_lengths().signature(Signer::Device);
             let candidate = candidate_area.get_mut(..record.candidate.len()).ok_or(invalid("candidate"))?;
             candidate.copy_from_slice(record.candidate);
             let private = private_area.get_mut(..lengths.private_key).ok_or(invalid("candidate"))?;
-            crypto.signature_key_pair(Signer::Device, candidate, private, public).map_err(|_| invalid("candidate"))?;
+            signer.device_key_pair(candidate, private, public).map_err(|_| invalid("candidate"))?;
             if !crate::crypto::equal_in_constant_time(public, record.public_key) {
                 return Err(invalid("public_key"));
             }

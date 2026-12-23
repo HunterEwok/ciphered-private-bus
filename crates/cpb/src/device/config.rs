@@ -28,7 +28,7 @@ use super::bootstrap_exchange::{self, ExchangeSlot};
 use super::bootstrap_requests;
 use super::copied::{self, CopiedSlot};
 use super::events::EventSlot;
-use super::failure::{Failure, SECTION_LIMITS, SECTION_MEMORY, SECTION_SUITES, here};
+use super::failure::{Failure, SECTION_LIMITS, SECTION_MEMORY, SECTION_START, SECTION_SUITES, here};
 use super::group;
 use super::host;
 use super::kept;
@@ -109,8 +109,9 @@ impl Config {
     /// # Errors
     ///
     /// `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE` for a suite this build does not carry;
-    /// `CPB_STATUS_INVALID_ARGUMENT` for no suite, a suite named twice, or a limit below its least
-    /// value.
+    /// `CPB_STATUS_NOT_BUILT` for a device key in the library in a build that holds none (`api.md`
+    /// 2.7); `CPB_STATUS_INVALID_ARGUMENT` for no suite, a suite named twice, or a limit below its
+    /// least value.
     pub fn new(
         suites: &[CipherSuite],
         limits: Limits,
@@ -118,6 +119,9 @@ impl Config {
         default_receive_limit: u32,
     ) -> Result<Self, Failure> {
         let invalid = |location| Failure::new(Status::InvalidArgument, SECTION_SUITES, location);
+        if device_key_location == KeyLocation::InLibrary && !cfg!(any(test, feature = "key-in-library")) {
+            return Err(Failure::new(Status::NotBuilt, SECTION_START, here!()));
+        }
         if suites.is_empty() {
             return Err(invalid(here!()));
         }

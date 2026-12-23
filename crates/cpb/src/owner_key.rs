@@ -16,7 +16,7 @@ use zeroize::{Zeroize, Zeroizing};
 
 use crate::codec::CipherSuite;
 use crate::crypto::drbg::HmacDrbg;
-use crate::crypto::{CryptoError, MAX_KEY_CANDIDATES, Signer, suite_crypto};
+use crate::crypto::{CryptoError, MAX_KEY_CANDIDATES, Signer, library_signer, suite_crypto};
 use crate::device::random::MIN_ENTROPY_LENGTH;
 use crate::status::Status;
 
@@ -71,6 +71,7 @@ pub fn owner_key_pair_lengths(cipher_suite: u32) -> Result<OwnerKeyPairLengths, 
 ///
 /// # Errors
 ///
+/// - `CPB_STATUS_NOT_BUILT` in a build that holds no private key in the library.
 /// - `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE` for a suite this build does not carry.
 /// - `CPB_STATUS_NEEDS_ENTROPY` for fewer than `CPB_MIN_ENTROPY_LENGTH` random bytes.
 /// - `CPB_STATUS_INTERNAL` for a buffer of another length, or if no candidate is a key.
@@ -92,6 +93,7 @@ pub fn make_owner_key_pair(
 fn make(cipher_suite: u32, random_bytes: &[u8], private_key: &mut [u8], public_key: &mut [u8]) -> Result<(), Status> {
     let suite = supported(cipher_suite)?;
     let crypto = suite_crypto(suite).ok_or(Status::UnsupportedCipherSuite)?;
+    let signer = library_signer(crypto).ok_or(Status::NotBuilt)?;
     let mut generator = generator_of(random_bytes, KEY_PAIR_PURPOSE)?;
     let (header, private) = private_key.split_at_mut_checked(HEADER_LENGTH).ok_or(Status::Internal)?;
     let (form, suite_place) = header.split_at_mut_checked(FORM_LENGTH).ok_or(Status::Internal)?;
@@ -102,7 +104,7 @@ fn make(cipher_suite: u32, random_bytes: &[u8], private_key: &mut [u8], public_k
     let candidate = drawn.get_mut(..length).ok_or(Status::Internal)?;
     for _ in 0..MAX_KEY_CANDIDATES {
         generator.generate(candidate, &[]).map_err(|_| Status::Internal)?;
-        match crypto.signature_key_pair(Signer::Owner, candidate, private, public_key) {
+        match signer.owner_key_pair(candidate, private, public_key) {
             Ok(()) => return Ok(()),
             Err(CryptoError::NotAKey) => {}
             Err(_) => return Err(Status::Internal),
@@ -126,6 +128,7 @@ pub fn owner_signature_length(cipher_suite: u32) -> Result<usize, Status> {
 ///
 /// # Errors
 ///
+/// - `CPB_STATUS_NOT_BUILT` in a build that holds no private key in the library.
 /// - `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE` for a suite this build does not carry.
 /// - `CPB_STATUS_INVALID_ARGUMENT` for a private key of another form or cipher suite, or one that
 ///   is none.
@@ -155,6 +158,7 @@ fn sign(
 ) -> Result<(), Status> {
     let suite = supported(cipher_suite)?;
     let crypto = suite_crypto(suite).ok_or(Status::UnsupportedCipherSuite)?;
+    let signer = library_signer(crypto).ok_or(Status::NotBuilt)?;
     let lengths = crypto.private_lengths().signature(Signer::Owner);
     let (header, private) = private_key.split_at_checked(HEADER_LENGTH).ok_or(Status::InvalidArgument)?;
     let (form, key_suite) = header.split_at_checked(FORM_LENGTH).ok_or(Status::Internal)?;
@@ -168,7 +172,7 @@ fn sign(
     let mut drawn = Zeroizing::new([0; MAX_DRAWN_BYTES]);
     let randomness = drawn.get_mut(..lengths.randomness).ok_or(Status::Internal)?;
     generator.generate(randomness, &[]).map_err(|_| Status::Internal)?;
-    crypto.sign(Signer::Owner, private, &[content], randomness, signature).map_err(|error| match error {
+    signer.sign_as_owner(private, &[content], randomness, signature).map_err(|error| match error {
         CryptoError::Encoding => Status::InvalidArgument,
         _ => Status::Internal,
     })

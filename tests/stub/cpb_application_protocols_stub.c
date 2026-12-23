@@ -1,0 +1,251 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (C) 2026 HunterEwok */
+
+/* Written by tools/make_ffi.py from include/cpb_application_protocols.toml; do not edit by hand. */
+
+/*
+ * A library of include/cpb_application_protocols.h that does nothing on the bus: it makes objects,
+ * gives nothing from its poll functions and answers every other call with
+ * CPB_PROTOCOLS_STATUS_CORE_REFUSED. The conformance suite runs its simulator on it while no
+ * implementation is given; a test of the bus fails on it.
+ */
+
+#include <stdint.h>
+#include <string.h>
+
+#include "cpb_application_protocols.h"
+
+/* The mark the stub writes at the start of the memory of an object it made. */
+#define STUB_MARK 0x53545542u
+#define STUB_WIPED 0u
+
+typedef struct stub_object {
+    uint32_t mark;
+} stub_object;
+
+static cpb_protocols_status stub_memory_size(const void *config, size_t *size) {
+    if (config == NULL || size == NULL) {
+        return CPB_PROTOCOLS_STATUS_INVALID_ARGUMENT;
+    }
+    *size = sizeof(stub_object);
+    return CPB_PROTOCOLS_STATUS_OK;
+}
+
+static cpb_protocols_status stub_init(void **object, void *memory, size_t memory_size, const void *config) {
+    if (object == NULL || memory == NULL || config == NULL) {
+        return CPB_PROTOCOLS_STATUS_INVALID_ARGUMENT;
+    }
+    if ((uintptr_t)memory % CPB_MEMORY_ALIGNMENT != 0u) {
+        return CPB_PROTOCOLS_STATUS_MISALIGNED_MEMORY;
+    }
+    if (memory_size < sizeof(stub_object)) {
+        return CPB_PROTOCOLS_STATUS_MEMORY_TOO_SMALL;
+    }
+    ((stub_object *)memory)->mark = STUB_MARK;
+    *object = memory;
+    return CPB_PROTOCOLS_STATUS_OK;
+}
+
+static cpb_protocols_status stub_wipe(void *object) {
+    if (object == NULL) {
+        return CPB_PROTOCOLS_STATUS_INVALID_ARGUMENT;
+    }
+    if (((stub_object *)object)->mark != STUB_MARK) {
+        return CPB_PROTOCOLS_STATUS_WRONG_STATE;
+    }
+    ((stub_object *)object)->mark = STUB_WIPED;
+    return CPB_PROTOCOLS_STATUS_OK;
+}
+
+static const char *stub_status_text(cpb_protocols_status status) {
+    switch (status) {
+    case CPB_PROTOCOLS_STATUS_OK: return "CPB_PROTOCOLS_STATUS_OK";
+    case CPB_PROTOCOLS_STATUS_EMPTY: return "CPB_PROTOCOLS_STATUS_EMPTY";
+    case CPB_PROTOCOLS_STATUS_INVALID_ARGUMENT: return "CPB_PROTOCOLS_STATUS_INVALID_ARGUMENT";
+    case CPB_PROTOCOLS_STATUS_MEMORY_TOO_SMALL: return "CPB_PROTOCOLS_STATUS_MEMORY_TOO_SMALL";
+    case CPB_PROTOCOLS_STATUS_MISALIGNED_MEMORY: return "CPB_PROTOCOLS_STATUS_MISALIGNED_MEMORY";
+    case CPB_PROTOCOLS_STATUS_WRONG_STATE: return "CPB_PROTOCOLS_STATUS_WRONG_STATE";
+    case CPB_PROTOCOLS_STATUS_BUFFER_TOO_SMALL: return "CPB_PROTOCOLS_STATUS_BUFFER_TOO_SMALL";
+    case CPB_PROTOCOLS_STATUS_UNKNOWN_PROTOCOL: return "CPB_PROTOCOLS_STATUS_UNKNOWN_PROTOCOL";
+    case CPB_PROTOCOLS_STATUS_INVALID_DEFINITION: return "CPB_PROTOCOLS_STATUS_INVALID_DEFINITION";
+    case CPB_PROTOCOLS_STATUS_TOO_LONG: return "CPB_PROTOCOLS_STATUS_TOO_LONG";
+    case CPB_PROTOCOLS_STATUS_NO_ROOM: return "CPB_PROTOCOLS_STATUS_NO_ROOM";
+    case CPB_PROTOCOLS_STATUS_NOT_HELD: return "CPB_PROTOCOLS_STATUS_NOT_HELD";
+    case CPB_PROTOCOLS_STATUS_STILL_SENDING: return "CPB_PROTOCOLS_STATUS_STILL_SENDING";
+    case CPB_PROTOCOLS_STATUS_ALREADY_DECIDED: return "CPB_PROTOCOLS_STATUS_ALREADY_DECIDED";
+    case CPB_PROTOCOLS_STATUS_SESSION_BEGAN_BEFORE: return "CPB_PROTOCOLS_STATUS_SESSION_BEGAN_BEFORE";
+    case CPB_PROTOCOLS_STATUS_EXCHANGE_NUMBERS_USED: return "CPB_PROTOCOLS_STATUS_EXCHANGE_NUMBERS_USED";
+    case CPB_PROTOCOLS_STATUS_NOT_READY: return "CPB_PROTOCOLS_STATUS_NOT_READY";
+    case CPB_PROTOCOLS_STATUS_NO_PEER_SESSION: return "CPB_PROTOCOLS_STATUS_NO_PEER_SESSION";
+    case CPB_PROTOCOLS_STATUS_SUSPENDED: return "CPB_PROTOCOLS_STATUS_SUSPENDED";
+    case CPB_PROTOCOLS_STATUS_PEER_SUSPENDED: return "CPB_PROTOCOLS_STATUS_PEER_SUSPENDED";
+    case CPB_PROTOCOLS_STATUS_PEER_KEY_REVOKED: return "CPB_PROTOCOLS_STATUS_PEER_KEY_REVOKED";
+    case CPB_PROTOCOLS_STATUS_PEER_KEY_COPIED: return "CPB_PROTOCOLS_STATUS_PEER_KEY_COPIED";
+    case CPB_PROTOCOLS_STATUS_NOT_PERMITTED: return "CPB_PROTOCOLS_STATUS_NOT_PERMITTED";
+    case CPB_PROTOCOLS_STATUS_RESPONSE_NOT_PERMITTED: return "CPB_PROTOCOLS_STATUS_RESPONSE_NOT_PERMITTED";
+    case CPB_PROTOCOLS_STATUS_CORE_BUSY: return "CPB_PROTOCOLS_STATUS_CORE_BUSY";
+    case CPB_PROTOCOLS_STATUS_CORE_REFUSED: return "CPB_PROTOCOLS_STATUS_CORE_REFUSED";
+    default: return "unknown status";
+    }
+}
+
+uint32_t cpb_protocols_api_version(void) {
+    return CPB_PROTOCOLS_API_VERSION;
+}
+
+const char *cpb_protocols_status_text(cpb_protocols_status status) {
+    return stub_status_text(status);
+}
+
+bool cpb_protocols_status_may_pass(cpb_protocols_status status) {
+    (void)status; return false;
+}
+
+const char *cpb_exchange_error_name(uint16_t error_code) {
+    (void)error_code; return "";
+}
+
+cpb_protocols_status cpb_protocols_memory_size(const cpb_protocols_config * config, size_t * size) {
+    return stub_memory_size(config, size);
+}
+
+cpb_protocols_status cpb_protocols_init(cpb_protocols ** protocols, void * memory, size_t memory_size, const cpb_protocols_config * config, cpb_core * core) {
+    return core == NULL ? CPB_PROTOCOLS_STATUS_INVALID_ARGUMENT
+                        : stub_init((void **)protocols, memory, memory_size, config);
+}
+
+cpb_protocols_status cpb_protocols_wipe(cpb_protocols * protocols) {
+    return stub_wipe(protocols);
+}
+
+cpb_protocols_status cpb_protocols_last_core_status(const cpb_protocols * protocols, cpb_status * core_status) {
+    (void)protocols; (void)core_status; return CPB_PROTOCOLS_STATUS_CORE_REFUSED;
+}
+
+cpb_protocols_status cpb_protocols_define_protocol(cpb_protocols * protocols, cpb_core * core, const cpb_protocol_definition * definition) {
+    (void)protocols; (void)core; (void)definition; return CPB_PROTOCOLS_STATUS_CORE_REFUSED;
+}
+
+cpb_protocols_status cpb_protocols_set_taken_from(cpb_protocols * protocols, uint16_t protocol, const cpb_key_reference * device, bool taken) {
+    (void)protocols; (void)protocol; (void)device; (void)taken; return CPB_PROTOCOLS_STATUS_CORE_REFUSED;
+}
+
+cpb_protocols_status cpb_protocols_set_diagnostics_mode(cpb_protocols * protocols, cpb_diagnostics_mode mode) {
+    (void)protocols; (void)mode; return CPB_PROTOCOLS_STATUS_CORE_REFUSED;
+}
+
+cpb_protocols_status cpb_protocols_forget_device(cpb_protocols * protocols, cpb_core * core, const cpb_key_reference * device) {
+    (void)protocols; (void)core; (void)device; return CPB_PROTOCOLS_STATUS_CORE_REFUSED;
+}
+
+cpb_protocols_status cpb_protocols_handle_event(cpb_protocols * protocols, cpb_core * core, uint64_t now, const cpb_event * event, bool * taken) {
+    (void)protocols; (void)core; (void)now; (void)event; (void)taken; return CPB_PROTOCOLS_STATUS_CORE_REFUSED;
+}
+
+cpb_protocols_status cpb_protocols_advance(cpb_protocols * protocols, cpb_core * core, uint64_t now) {
+    (void)protocols; (void)core; (void)now; return CPB_PROTOCOLS_STATUS_CORE_REFUSED;
+}
+
+cpb_protocols_status cpb_protocols_poll_event(cpb_protocols * protocols, cpb_protocols_event * event) {
+    (void)protocols; (void)event; return CPB_PROTOCOLS_STATUS_EMPTY;
+}
+
+cpb_protocols_status cpb_protocols_poll_log(cpb_protocols * protocols, cpb_protocols_log_record * record) {
+    (void)protocols; (void)record; return CPB_PROTOCOLS_STATUS_EMPTY;
+}
+
+cpb_protocols_status cpb_describe_protocols_log_record(const cpb_protocols_log_record * record, char * text, size_t capacity, size_t * length) {
+    (void)record; (void)text; (void)capacity; (void)length; return CPB_PROTOCOLS_STATUS_CORE_REFUSED;
+}
+
+cpb_protocols_status cpb_protocols_send_request(cpb_protocols * protocols, cpb_core * core, uint64_t now, const cpb_key_reference * responder, uint16_t protocol, uint32_t max_response_length, const uint8_t * body, size_t length, cpb_exchange_id * exchange) {
+    (void)protocols; (void)core; (void)now; (void)responder; (void)protocol; (void)max_response_length; (void)body; (void)length; (void)exchange; return CPB_PROTOCOLS_STATUS_CORE_REFUSED;
+}
+
+cpb_protocols_status cpb_protocols_repeat_request(cpb_protocols * protocols, cpb_core * core, uint64_t now, const cpb_exchange_id * exchange, uint32_t * copies) {
+    (void)protocols; (void)core; (void)now; (void)exchange; (void)copies; return CPB_PROTOCOLS_STATUS_CORE_REFUSED;
+}
+
+cpb_protocols_status cpb_protocols_stop_waiting(cpb_protocols * protocols, cpb_core * core, uint64_t now, const cpb_exchange_id * exchange, cpb_unknown_outcome * unknown) {
+    (void)protocols; (void)core; (void)now; (void)exchange; (void)unknown; return CPB_PROTOCOLS_STATUS_CORE_REFUSED;
+}
+
+cpb_protocols_status cpb_protocols_get_request_message(const cpb_protocols * protocols, const cpb_exchange_id * exchange, cpb_bytes * message) {
+    (void)protocols; (void)exchange; (void)message; return CPB_PROTOCOLS_STATUS_CORE_REFUSED;
+}
+
+cpb_protocols_status cpb_protocols_resume_request(cpb_protocols * protocols, cpb_core * core, uint64_t now, const cpb_key_reference * responder, uint16_t protocol, const uint8_t * message, size_t length, cpb_exchange_id * exchange) {
+    (void)protocols; (void)core; (void)now; (void)responder; (void)protocol; (void)message; (void)length; (void)exchange; return CPB_PROTOCOLS_STATUS_CORE_REFUSED;
+}
+
+cpb_protocols_status cpb_protocols_get_longest_request_body(const cpb_protocols * protocols, size_t * length) {
+    (void)protocols; (void)length; return CPB_PROTOCOLS_STATUS_CORE_REFUSED;
+}
+
+cpb_protocols_status cpb_protocols_get_request_body(const cpb_protocols * protocols, uint64_t request, cpb_bytes * body) {
+    (void)protocols; (void)request; (void)body; return CPB_PROTOCOLS_STATUS_CORE_REFUSED;
+}
+
+cpb_protocols_status cpb_protocols_send_response(cpb_protocols * protocols, cpb_core * core, uint64_t now, uint64_t request, const uint8_t * body, size_t length, bool * taken) {
+    (void)protocols; (void)core; (void)now; (void)request; (void)body; (void)length; (void)taken; return CPB_PROTOCOLS_STATUS_CORE_REFUSED;
+}
+
+cpb_protocols_status cpb_protocols_send_error(cpb_protocols * protocols, cpb_core * core, uint64_t now, uint64_t request, uint16_t error_code, const char * cause) {
+    (void)protocols; (void)core; (void)now; (void)request; (void)error_code; (void)cause; return CPB_PROTOCOLS_STATUS_CORE_REFUSED;
+}
+
+cpb_protocols_status cpb_protocols_send_notification(cpb_protocols * protocols, cpb_core * core, uint64_t now, const cpb_key_reference * receiver, uint16_t protocol, const uint8_t * body, size_t length, cpb_exchange_id * notification) {
+    (void)protocols; (void)core; (void)now; (void)receiver; (void)protocol; (void)body; (void)length; (void)notification; return CPB_PROTOCOLS_STATUS_CORE_REFUSED;
+}
+
+cpb_protocols_status cpb_protocols_repeat_notification(cpb_protocols * protocols, cpb_core * core, uint64_t now, const cpb_exchange_id * notification) {
+    (void)protocols; (void)core; (void)now; (void)notification; return CPB_PROTOCOLS_STATUS_CORE_REFUSED;
+}
+
+cpb_protocols_status cpb_protocols_define_echo(cpb_protocols * protocols, cpb_core * core, bool answers) {
+    (void)protocols; (void)core; (void)answers; return CPB_PROTOCOLS_STATUS_CORE_REFUSED;
+}
+
+cpb_protocols_status cpb_protocols_send_echo(cpb_protocols * protocols, cpb_core * core, uint64_t now, const cpb_key_reference * responder, const uint8_t * data, size_t length, cpb_exchange_id * exchange) {
+    (void)protocols; (void)core; (void)now; (void)responder; (void)data; (void)length; (void)exchange; return CPB_PROTOCOLS_STATUS_CORE_REFUSED;
+}
+
+cpb_protocols_status cpb_protocols_define_device_description(cpb_protocols * protocols, cpb_core * core, bool answers, uint32_t longest_response, cpb_notifications_taken notifications, uint32_t longest_notification) {
+    (void)protocols; (void)core; (void)answers; (void)longest_response; (void)notifications; (void)longest_notification; return CPB_PROTOCOLS_STATUS_CORE_REFUSED;
+}
+
+cpb_protocols_status cpb_protocols_set_description_texts(cpb_protocols * protocols, const char * manufacturer, const char * model, const char * software_version) {
+    (void)protocols; (void)manufacturer; (void)model; (void)software_version; return CPB_PROTOCOLS_STATUS_CORE_REFUSED;
+}
+
+cpb_protocols_status cpb_protocols_request_description(cpb_protocols * protocols, cpb_core * core, uint64_t now, const cpb_key_reference * responder, uint32_t max_response_length, const uint16_t * asked, size_t asked_count, cpb_exchange_id * exchange) {
+    (void)protocols; (void)core; (void)now; (void)responder; (void)max_response_length; (void)asked; (void)asked_count; (void)exchange; return CPB_PROTOCOLS_STATUS_CORE_REFUSED;
+}
+
+cpb_protocols_status cpb_protocols_send_description(cpb_protocols * protocols, cpb_core * core, uint64_t now, const cpb_key_reference * receiver, cpb_exchange_id * notification) {
+    (void)protocols; (void)core; (void)now; (void)receiver; (void)notification; return CPB_PROTOCOLS_STATUS_CORE_REFUSED;
+}
+
+cpb_protocols_status cpb_get_protocol_entry(const cpb_device_description * description, uint32_t position, cpb_protocol_entry * entry) {
+    (void)description; (void)position; (void)entry; return CPB_PROTOCOLS_STATUS_CORE_REFUSED;
+}
+
+cpb_protocols_status cpb_protocols_define_transfer_receipt(cpb_protocols * protocols, cpb_core * core, bool answers) {
+    (void)protocols; (void)core; (void)answers; return CPB_PROTOCOLS_STATUS_CORE_REFUSED;
+}
+
+cpb_protocols_status cpb_protocols_open_transfer(cpb_protocols * protocols, cpb_core * core, uint64_t now, const cpb_key_reference * receiver, uint32_t max_transfer_length, uint16_t protocol, cpb_transfer_name * transfer) {
+    (void)protocols; (void)core; (void)now; (void)receiver; (void)max_transfer_length; (void)protocol; (void)transfer; return CPB_PROTOCOLS_STATUS_CORE_REFUSED;
+}
+
+cpb_protocols_status cpb_protocols_get_notification_transfer(const cpb_protocols * protocols, const cpb_exchange_id * notification, cpb_transfer_name * transfer) {
+    (void)protocols; (void)notification; (void)transfer; return CPB_PROTOCOLS_STATUS_CORE_REFUSED;
+}
+
+cpb_protocols_status cpb_protocols_request_receipt(cpb_protocols * protocols, cpb_core * core, uint64_t now, const cpb_key_reference * receiver, const cpb_transfer_name * transfer, cpb_exchange_id * exchange) {
+    (void)protocols; (void)core; (void)now; (void)receiver; (void)transfer; (void)exchange; return CPB_PROTOCOLS_STATUS_CORE_REFUSED;
+}
+
+cpb_protocols_status cpb_protocols_discard_transfer(cpb_protocols * protocols, cpb_core * core, uint64_t now, const cpb_key_reference * sender, uint32_t transfer_number) {
+    (void)protocols; (void)core; (void)now; (void)sender; (void)transfer_number; return CPB_PROTOCOLS_STATUS_CORE_REFUSED;
+}

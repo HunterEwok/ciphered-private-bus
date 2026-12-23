@@ -7,7 +7,10 @@
 # shared library, so that the runtime of the library, which may be Rust without the standard
 # library, never meets the runtime of the suite in one link.
 #
-#   sh tools/wrap_library.sh STATIC_LIBRARY OUTPUT_FOLDER
+#   sh tools/wrap_library.sh STATIC_LIBRARY OUTPUT_FOLDER [DECLARATIONS]
+#
+# DECLARATIONS is the crate of tests/ whose exports.map lists the functions: cpb-sys by default, or
+# cpb-application-protocols-sys for a library of both headers of include/.
 #
 # NATIVE_LIBRARIES names the system libraries the static library needs besides the C library,
 # such as "-lgcc_s -lutil" for a Rust library that uses the standard library; rustc lists them
@@ -15,8 +18,8 @@
 
 set -eu
 
-if [ "$#" -ne 2 ]; then
-    echo "usage: sh tools/wrap_library.sh STATIC_LIBRARY OUTPUT_FOLDER" >&2
+if [ "$#" -ne 2 ] && [ "$#" -ne 3 ]; then
+    echo "usage: sh tools/wrap_library.sh STATIC_LIBRARY OUTPUT_FOLDER [DECLARATIONS]" >&2
     exit 2
 fi
 static_library=$1
@@ -24,8 +27,8 @@ output=$2
 root=$(cd "$(dirname "$0")/.." && pwd)
 compiler=${CC:-cc}
 
-exports=$root/tests/cpb-sys/exports.map
-# The linker takes from the archive what the functions of the header need, and nothing else, as it
+exports=$root/tests/${3:-cpb-sys}/exports.map
+# The linker takes from the archive what the functions of the headers need, and nothing else, as it
 # does for a C program that calls them.
 undefined=$(sed -n 's/^ *\(cpb_[a-z0-9_]*\);$/-Wl,--undefined=\1/p' "$exports")
 

@@ -2,16 +2,20 @@
 # SPDX-License-Identifier: MPL-2.0
 # Copyright (C) 2026 HunterEwok
 
-"""Writes, from docs/spec/api.toml, what the conformance suite needs to call include/cpb.h.
+"""Writes what the conformance suite needs to call the headers of include/: cpb.h, from
+docs/spec/api.toml, and cpb_application_protocols.h, from include/cpb_application_protocols.toml.
 
-- tests/cpb-sys/src/bindings.rs: the Rust declarations of every constant, enumeration, structure,
-  union and function of the header;
-- tests/cpb-sys/layout.c: a C program that prints the size and the field offsets of every
-  structure as the C compiler lays them out, as Rust assertions, which tests/cpb-sys/build.rs runs;
-- tests/cpb-sys/exports.map: the version script that keeps only the functions of the header
-  visible when tools/wrap_library.sh makes a shared library of a static one;
-- tests/stub/cpb_stub.c: a library of the header that does nothing on the bus, on which the
-  simulator is tested while no implementation is given.
+For each header, in tests/cpb-sys and tests/cpb-application-protocols-sys:
+
+- src/bindings.rs: the Rust declarations of every constant, enumeration, structure, union and
+  function of the header;
+- layout.c: a C program that prints the size and the field offsets of every structure as the C
+  compiler lays them out, as Rust assertions, which build.rs beside it runs;
+- exports.map: the version script that keeps only the functions of the header, and of the header
+  it is built on, visible when tools/wrap_library.sh makes a shared library of a static one;
+
+and in tests/stub a library of the header that does nothing on the bus, on which the simulator is
+tested while no implementation is given.
 
     python3 tools/make_ffi.py           writes the files
     python3 tools/make_ffi.py --check   fails if a file differs from what it would write
@@ -22,22 +26,19 @@ from __future__ import annotations
 import argparse
 import subprocess
 import sys
+import textwrap
 import tomllib
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
-API = ROOT / "docs" / "spec" / "api.toml"
-BINDINGS = ROOT / "tests" / "cpb-sys" / "src" / "bindings.rs"
-LAYOUT = ROOT / "tests" / "cpb-sys" / "layout.c"
-EXPORTS = ROOT / "tests" / "cpb-sys" / "exports.map"
-STUB = ROOT / "tests" / "stub" / "cpb_stub.c"
 RUSTFMT_CONFIG = ROOT / "rustfmt.toml"
 RUST_EDITION = "2024"
 
-GENERATED = "Written by tools/make_ffi.py from docs/spec/api.toml; do not edit by hand."
-RUST_HEADER = f"// SPDX-License-Identifier: MPL-2.0\n// Copyright (C) 2026 HunterEwok\n\n// {GENERATED}\n"
-C_HEADER = f"/* SPDX-License-Identifier: MPL-2.0 */\n/* Copyright (C) 2026 HunterEwok */\n\n/* {GENERATED} */\n"
+RUST_LICENSE = "// SPDX-License-Identifier: MPL-2.0\n// Copyright (C) 2026 HunterEwok\n\n"
+C_LICENSE = "/* SPDX-License-Identifier: MPL-2.0 */\n/* Copyright (C) 2026 HunterEwok */\n\n"
+VERSION_SHIFTS = "CPB_API_VERSION"
 
 SCALARS = {
     "uint8_t": "u8",
@@ -56,29 +57,96 @@ SCALARS = {
 ENUM_REPRESENTATION = "u32"
 POINTER = "*"
 CONST = "const "
-
-# What the stub returns: it holds no group, sends nothing and takes nothing.
-STATUS_OK = "CPB_STATUS_OK"
-STATUS_EMPTY = "CPB_STATUS_EMPTY"
-STATUS_NOT_BUILT = "CPB_STATUS_NOT_BUILT"
-STATUS_INVALID_ARGUMENT = "CPB_STATUS_INVALID_ARGUMENT"
-STATUS_MEMORY_TOO_SMALL = "CPB_STATUS_MEMORY_TOO_SMALL"
-STATUS_MISALIGNED_MEMORY = "CPB_STATUS_MISALIGNED_MEMORY"
-STATUS_WRONG_STATE = "CPB_STATUS_WRONG_STATE"
-# Functions whose result the stub gives as an object that works: so the simulator can make, poll
-# and wipe cores without an implementation.
-STUB_BODIES = {
-    "cpb_api_version": "return CPB_API_VERSION;",
-    "cpb_build_features": "return 0u;",
-    "cpb_core_memory_size": "return stub_memory_size(config, size);",
-    "cpb_core_init": "return stub_init((void **)core, memory, memory_size, config);",
-    "cpb_core_wipe": "return stub_wipe(core);",
-}
+# The widest line of a comment of the stub, without its margin.
+COMMENT_WIDTH = 96
 
 
-def load() -> dict[str, Any]:
-    with API.open("rb") as file:
+@dataclass(frozen=True)
+class Header:
+    """A header of include/, the description it is built from, and the files written for it."""
+
+    name: str
+    description: Path
+    crate: Path
+    stub: Path
+    # The status every function returns, and the beginning of the names of its values.
+    status: str
+    statuses: str
+    # What the stub returns from a function that would do something on the bus.
+    refusal: str
+    # Functions whose result the stub gives as an object that works, so that the simulator can make,
+    # poll and wipe objects without an implementation, or as a value that is right for any library.
+    bodies: dict[str, str]
+    # The crate whose types and constants the declarations use, and the header they are from.
+    base: Header | None = None
+    api: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def generated(self) -> str:
+        source = self.description.relative_to(ROOT).as_posix()
+        return f"Written by tools/make_ffi.py from {source}; do not edit by hand."
+
+    @property
+    def enums(self) -> set[str]:
+        return {enum["name"] for enum in self.api["enum"]}
+
+    @property
+    def functions(self) -> list[str]:
+        """The functions a library of the header has: its own and those of the header below."""
+        below = self.base.functions if self.base else []
+        return below + [function["name"] for function in self.api["function"]]
+
+
+def load(description: Path) -> dict[str, Any]:
+    with description.open("rb") as file:
         return tomllib.load(file)
+
+
+BUS_DESCRIPTION = ROOT / "docs" / "spec" / "api.toml"
+PROTOCOLS_DESCRIPTION = ROOT / "include" / "cpb_application_protocols.toml"
+BUS = Header(
+    name="cpb.h",
+    description=BUS_DESCRIPTION,
+    crate=ROOT / "tests" / "cpb-sys",
+    stub=ROOT / "tests" / "stub" / "cpb_stub.c",
+    status="cpb_status",
+    statuses="CPB_STATUS",
+    refusal="CPB_STATUS_NOT_BUILT",
+    bodies={
+        "cpb_api_version": "return CPB_API_VERSION;",
+        "cpb_build_features": "return 0u;",
+        "cpb_status_class": "return stub_status_class(status);",
+        "cpb_status_text": "return stub_status_text(status);",
+        "cpb_core_memory_size": "return stub_memory_size(config, size);",
+        "cpb_core_init": "return stub_init((void **)core, memory, memory_size, config);",
+        "cpb_core_wipe": "return stub_wipe(core);",
+    },
+    api=load(BUS_DESCRIPTION),
+)
+PROTOCOLS = Header(
+    name="cpb_application_protocols.h",
+    description=PROTOCOLS_DESCRIPTION,
+    crate=ROOT / "tests" / "cpb-application-protocols-sys",
+    stub=ROOT / "tests" / "stub" / "cpb_application_protocols_stub.c",
+    status="cpb_protocols_status",
+    statuses="CPB_PROTOCOLS_STATUS",
+    refusal="CPB_PROTOCOLS_STATUS_CORE_REFUSED",
+    bodies={
+        "cpb_protocols_api_version": "return CPB_PROTOCOLS_API_VERSION;",
+        "cpb_protocols_status_text": "return stub_status_text(status);",
+        "cpb_protocols_status_may_pass": "(void)status; return false;",
+        "cpb_exchange_error_name": '(void)error_code; return "";',
+        "cpb_protocols_memory_size": "return stub_memory_size(config, size);",
+        "cpb_protocols_init": (
+            "return core == NULL ? CPB_PROTOCOLS_STATUS_INVALID_ARGUMENT\n"
+            "                        : stub_init((void **)protocols, memory, memory_size, config);"
+        ),
+        "cpb_protocols_wipe": "return stub_wipe(protocols);",
+    },
+    base=BUS,
+    api=load(PROTOCOLS_DESCRIPTION),
+)
+HEADERS = (BUS, PROTOCOLS)
 
 
 def rust_type(c_type: str, enums: set[str]) -> str:
@@ -95,12 +163,13 @@ def rust_type(c_type: str, enums: set[str]) -> str:
 
 
 def rust_constants(api: dict[str, Any]) -> list[str]:
+    version = api["api"].get("version_prefix", VERSION_SHIFTS)
     lines = ["// ---------------------------------------------------------------- constants", ""]
     for constant in api["constant"]:
         lines.append(f"pub const {constant['name']}: u32 = {constant['value']};")
     lines.append(
-        "pub const CPB_API_VERSION: u32 = (CPB_API_VERSION_MAJOR << CPB_API_VERSION_MAJOR_SHIFT)"
-        " | (CPB_API_VERSION_MINOR << CPB_API_VERSION_MINOR_SHIFT) | CPB_API_VERSION_PATCH;"
+        f"pub const {version}: u32 = ({version}_MAJOR << {VERSION_SHIFTS}_MAJOR_SHIFT)"
+        f" | ({version}_MINOR << {VERSION_SHIFTS}_MINOR_SHIFT) | {version}_PATCH;"
     )
     return [*lines, ""]
 
@@ -179,11 +248,11 @@ def rust_aggregate(entry: dict[str, Any], keyword: str, enums: set[str], printab
     name = entry["name"]
     derives = "Clone, Copy, Debug" if printable else "Clone, Copy"
     lines = [f"/// `{name}` of the header.", "#[repr(C)]", f"#[derive({derives})]", f"pub {keyword} {name} {{"]
-    for field in entry["fields"]:
-        field_type = rust_type(field["type"], enums)
-        if field.get("length"):
-            field_type = f"[{field_type}; {field['length']} as usize]"
-        lines.append(f"    pub {field['name']}: {field_type},")
+    for member in entry["fields"]:
+        field_type = rust_type(member["type"], enums)
+        if member.get("length"):
+            field_type = f"[{field_type}; {member['length']} as usize]"
+        lines.append(f"    pub {member['name']}: {field_type},")
     lines += [
         "}",
         "",
@@ -199,19 +268,32 @@ def rust_aggregate(entry: dict[str, Any], keyword: str, enums: set[str], printab
     return lines
 
 
+def rust_parameters(function: dict[str, Any], enums: set[str]) -> str:
+    return ", ".join(f"{p['name']}: {rust_type(p['type'], enums)}" for p in function["parameters"])
+
+
 def rust_functions(api: dict[str, Any], enums: set[str]) -> list[str]:
     lines = ['unsafe extern "C" {']
     for function in api["function"]:
-        parameters = ", ".join(f"{p['name']}: {rust_type(p['type'], enums)}" for p in function["parameters"])
         returns = rust_type(function["returns"], enums)
-        lines.append(f"    pub fn {function['name']}({parameters}) -> {returns};")
+        lines.append(f"    pub fn {function['name']}({rust_parameters(function, enums)}) -> {returns};")
     return [*lines, "}", ""]
 
 
-def bindings(api: dict[str, Any]) -> str:
-    enums = {enum["name"] for enum in api["enum"]}
+def rust_callback(callback: dict[str, Any], enums: set[str]) -> list[str]:
+    returns = rust_type(callback["returns"], enums)
+    return [
+        f"/// `{callback['name']}` of the header: a function of the application, or None for NULL.",
+        f"pub type {callback['name']} =",
+        f'    Option<unsafe extern "C" fn({rust_parameters(callback, enums)}) -> {returns}>;',
+        "",
+    ]
+
+
+def bindings(header: Header) -> str:
+    api, enums = header.api, header.enums
     lines = [
-        RUST_HEADER,
+        f"{RUST_LICENSE}// {header.generated}\n",
         "#![allow(",
         "    non_camel_case_types,",
         "    non_upper_case_globals,",
@@ -221,6 +303,10 @@ def bindings(api: dict[str, Any]) -> str:
         "    clippy::pedantic",
         ")]",
         "",
+    ]
+    if header.base:
+        lines += [f"use {header.base.crate.name.replace('-', '_')}::*;", ""]
+    lines += [
         *rust_constants(api),
         "// ------------------------------------------------------------- enumerations",
         "",
@@ -238,6 +324,8 @@ def bindings(api: dict[str, Any]) -> str:
             "}",
             "",
         ]
+    for callback in api.get("callback", []):
+        lines += rust_callback(callback, enums)
     lines += ["// --------------------------------------------------------------- structures", ""]
     holding = holding_unions(api)
     for entry in api["struct"]:
@@ -249,14 +337,15 @@ def bindings(api: dict[str, Any]) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
-def layout(api: dict[str, Any]) -> str:
+def layout(header: Header) -> str:
     """A C program that prints, for every structure, Rust assertions of its size and field offsets."""
+    api = header.api
     lines = [
-        C_HEADER,
+        f"{C_LICENSE}/* {header.generated} */\n",
         "#include <stddef.h>",
         "#include <stdio.h>",
         "",
-        '#include "cpb.h"',
+        f'#include "{header.name}"',
         "",
         "#define SIZE(type) \\",
         '    printf("const _: () = assert!(size_of::<" #type ">() == %zu);\\n", sizeof(type))',
@@ -271,15 +360,15 @@ def layout(api: dict[str, Any]) -> str:
     for entry in api["struct"] + api["union"]:
         lines += [f"    SIZE({entry['name']});", f"    ALIGN({entry['name']});"]
         lines += [f"    OFFSET({entry['name']}, {field['name']});" for field in entry["fields"]]
-    for enum in api["enum"]:
-        lines.append(f"    SIZE({enum['name']});")
+    for entry in api["enum"] + api.get("callback", []):
+        lines.append(f"    SIZE({entry['name']});")
     lines += ["    return 0;", "}"]
     return "\n".join(lines) + "\n"
 
 
-def exports(api: dict[str, Any]) -> str:
-    names = "\n".join(f"    {function['name']};" for function in api["function"])
-    return f"/* {GENERATED} */\n{{\n  global:\n{names}\n  local:\n    *;\n}};\n"
+def exports(header: Header) -> str:
+    names = "\n".join(f"    {name};" for name in header.functions)
+    return f"/* {header.generated} */\n{{\n  global:\n{names}\n  local:\n    *;\n}};\n"
 
 
 def c_parameters(function: dict[str, Any]) -> str:
@@ -289,39 +378,53 @@ def c_parameters(function: dict[str, Any]) -> str:
     return ", ".join(f"{p['type']} {p['name']}" for p in parameters)
 
 
-def stub_body(function: dict[str, Any], api: dict[str, Any]) -> str:
+def stub_body(function: dict[str, Any], header: Header) -> str:
     name = function["name"]
-    if name in STUB_BODIES:
-        return STUB_BODIES[name]
+    if name in header.bodies:
+        return header.bodies[name]
+    if function["returns"] != header.status:
+        raise ValueError(f"the stub has no body for {name}")
     unused = "".join(f"(void){p['name']}; " for p in function["parameters"])
-    returns = function["returns"]
-    if name == "cpb_status_class":
-        return "return stub_status_class(status);"
-    if name == "cpb_status_text":
-        return "return stub_status_text(status);"
-    if returns == "cpb_status":
-        result = STATUS_EMPTY if "_poll_" in name else STATUS_NOT_BUILT
-        return f"{unused}return {result};"
-    raise ValueError(f"the stub has no body for {name}")
+    result = f"{header.statuses}_EMPTY" if "_poll_" in name else header.refusal
+    return f"{unused}return {result};"
 
 
-def stub(api: dict[str, Any]) -> str:
-    status = next(enum for enum in api["enum"] if enum["name"] == "cpb_status")
+def stub_class(header: Header, status: dict[str, Any]) -> list[str]:
+    """The function that gives the class of a status, for a header whose statuses have one."""
+    if "class_enum" not in status:
+        return []
     classes = "\n".join(f"    case {value['name']}: return {value['class']};" for value in status["values"])
+    return [
+        f"static cpb_error_class stub_status_class({header.status} status) {{",
+        "    switch (status) {",
+        classes,
+        "    default: return CPB_ERROR_CLASS_UNRECOVERABLE;",
+        "    }",
+        "}",
+        "",
+    ]
+
+
+def stub(header: Header) -> str:
+    api, statuses = header.api, header.statuses
+    status = next(enum for enum in api["enum"] if enum["name"] == header.status)
     texts = "\n".join(f'    case {value["name"]}: return "{value["name"]}";' for value in status["values"])
+    about = textwrap.wrap(
+        f"A library of include/{header.name} that does nothing on the bus: it makes objects, gives nothing from "
+        f"its poll functions and answers every other call with {header.refusal}. The conformance suite runs its "
+        "simulator on it while no implementation is given; a test of the bus fails on it.",
+        COMMENT_WIDTH,
+    )
     lines = [
-        C_HEADER,
+        f"{C_LICENSE}/* {header.generated} */\n",
         "/*",
-        " * A library of include/cpb.h that does nothing on the bus: it makes objects, gives nothing",
-        " * from its poll functions and answers every other call with CPB_STATUS_NOT_BUILT. The",
-        " * conformance suite runs its simulator on it while no implementation is given; a test of the",
-        " * bus fails on it.",
+        *(f" * {line}" for line in about),
         " */",
         "",
         "#include <stdint.h>",
         "#include <string.h>",
         "",
-        '#include "cpb.h"',
+        f'#include "{header.name}"',
         "",
         "/* The mark the stub writes at the start of the memory of an object it made. */",
         "#define STUB_MARK 0x53545542u",
@@ -331,48 +434,42 @@ def stub(api: dict[str, Any]) -> str:
         "    uint32_t mark;",
         "} stub_object;",
         "",
-        "static cpb_status stub_memory_size(const void *config, size_t *size) {",
+        f"static {header.status} stub_memory_size(const void *config, size_t *size) {{",
         "    if (config == NULL || size == NULL) {",
-        f"        return {STATUS_INVALID_ARGUMENT};",
+        f"        return {statuses}_INVALID_ARGUMENT;",
         "    }",
         "    *size = sizeof(stub_object);",
-        f"    return {STATUS_OK};",
+        f"    return {statuses}_OK;",
         "}",
         "",
-        "static cpb_status stub_init(void **object, void *memory, size_t memory_size, const void *config) {",
+        f"static {header.status} stub_init(void **object, void *memory, size_t memory_size, const void *config) {{",
         "    if (object == NULL || memory == NULL || config == NULL) {",
-        f"        return {STATUS_INVALID_ARGUMENT};",
+        f"        return {statuses}_INVALID_ARGUMENT;",
         "    }",
         "    if ((uintptr_t)memory % CPB_MEMORY_ALIGNMENT != 0u) {",
-        f"        return {STATUS_MISALIGNED_MEMORY};",
+        f"        return {statuses}_MISALIGNED_MEMORY;",
         "    }",
         "    if (memory_size < sizeof(stub_object)) {",
-        f"        return {STATUS_MEMORY_TOO_SMALL};",
+        f"        return {statuses}_MEMORY_TOO_SMALL;",
         "    }",
         "    ((stub_object *)memory)->mark = STUB_MARK;",
         "    *object = memory;",
-        f"    return {STATUS_OK};",
+        f"    return {statuses}_OK;",
         "}",
         "",
-        "static cpb_status stub_wipe(void *object) {",
+        f"static {header.status} stub_wipe(void *object) {{",
         "    if (object == NULL) {",
-        f"        return {STATUS_INVALID_ARGUMENT};",
+        f"        return {statuses}_INVALID_ARGUMENT;",
         "    }",
         "    if (((stub_object *)object)->mark != STUB_MARK) {",
-        f"        return {STATUS_WRONG_STATE};",
+        f"        return {statuses}_WRONG_STATE;",
         "    }",
         "    ((stub_object *)object)->mark = STUB_WIPED;",
-        f"    return {STATUS_OK};",
+        f"    return {statuses}_OK;",
         "}",
         "",
-        "static cpb_error_class stub_status_class(cpb_status status) {",
-        "    switch (status) {",
-        classes,
-        "    default: return CPB_ERROR_CLASS_UNRECOVERABLE;",
-        "    }",
-        "}",
-        "",
-        "static const char *stub_status_text(cpb_status status) {",
+        *stub_class(header, status),
+        f"static const char *stub_status_text({header.status} status) {{",
         "    switch (status) {",
         texts,
         '    default: return "unknown status";',
@@ -381,9 +478,11 @@ def stub(api: dict[str, Any]) -> str:
         "",
     ]
     for function in api["function"]:
+        returns = function["returns"]
+        declared = f"{returns}{'' if returns.endswith(POINTER) else ' '}{function['name']}"
         lines += [
-            f"{function['returns']} {function['name']}({c_parameters(function)}) {{",
-            f"    {stub_body(function, api)}",
+            f"{declared}({c_parameters(function)}) {{",
+            f"    {stub_body(function, header)}",
             "}",
             "",
         ]
@@ -400,12 +499,17 @@ def rust_formatted(text: str) -> str:
 
 
 def build() -> dict[Path, str]:
-    api = load()
-    return {BINDINGS: rust_formatted(bindings(api)), LAYOUT: layout(api), EXPORTS: exports(api), STUB: stub(api)}
+    files = {}
+    for header in HEADERS:
+        files[header.crate / "src" / "bindings.rs"] = rust_formatted(bindings(header))
+        files[header.crate / "layout.c"] = layout(header)
+        files[header.crate / "exports.map"] = exports(header)
+        files[header.stub] = stub(header)
+    return files
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description="Writes the declarations of the headers for the conformance suite.")
     parser.add_argument("--check", action="store_true", help="fail if a file differs from what would be written")
     arguments = parser.parse_args(argv)
     files = build()

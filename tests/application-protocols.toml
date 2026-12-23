@@ -1,0 +1,832 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# Every requirement of the application protocols (docs/spec/application-protocols.md) and the tests
+# that check it. .github/scripts/check_protocol_requirements.py checks that every requirement has
+# exactly one row, that the place of each row is in the text, and that each row names tests that
+# exist or says in `outside` why no test can check it through include/cpb_application_protocols.h;
+# `awaits` and `not_reached` mean what they mean in tests/requirements.toml. An identifier is never
+# reused.
+#
+#   [[keyword]]    a sentence with a key word of BCP 14
+#   [[statement]]  another sentence of Sections 2 to 7 on what a device discards, sends or executes
+#   [[table_row]]  a row of the tables of 3.5, 3.6, 3.9, 6.1 and Appendix B, by its first cell
+#   [[example]]    a section of Appendix A
+
+[[keyword]]
+id = "P-001"
+section = "2.3"
+phrase = "A device that takes such a body MUST read the fields it knows and skip the bytes after them, as a CPB logical device does with a message of a later minor version ([FORMAT], Section 3.3) and a USB host with a descriptor longer than defined ([USB2], Section 9.5)."
+tests = []
+
+[[keyword]]
+id = "P-002"
+section = "2.3"
+phrase = "A device MUST NOT send bytes after the fields this document defines."
+tests = []
+
+[[keyword]]
+id = "P-003"
+section = "3.2"
+phrase = "Every data packet but the last MUST carry exactly `max_payload_length` bytes."
+tests = []
+
+[[keyword]]
+id = "P-004"
+section = "3.2"
+phrase = "The last packet MAY carry fewer bytes or, after another data packet, none."
+tests = []
+
+[[keyword]]
+id = "P-005"
+section = "3.2"
+phrase = "A receiver MUST NOT treat a message as whole before that, and discards what it holds of a message when the transfer ends before."
+tests = []
+
+[[keyword]]
+id = "P-006"
+section = "3.2"
+phrase = "A device MUST discard, without an answer, a message whose packet 1 is shorter than `exchange_header_length` or whose `kind` is not one that Section 10.1 assigns, and SHOULD log it."
+tests = []
+
+[[keyword]]
+id = "P-007"
+section = "3.3"
+phrase = "A device that has used `max_exchange_number` MUST begin a new session before its next new exchange, as it does when it needs more transfer numbers ([FORMAT], Section 13.1)."
+tests = []
+
+[[keyword]]
+id = "P-008"
+section = "3.3"
+phrase = "A responder compares ExchangeIds and MUST NOT draw any other conclusion from their fields."
+tests = []
+
+[[keyword]]
+id = "P-009"
+section = "3.5"
+phrase = "If one of these fails, it MUST NOT send the request, and it tells the application the reason."
+tests = []
+
+[[keyword]]
+id = "P-010"
+section = "3.5"
+phrase = "MUST be ready to take a response of `max_response_length` data packets in a transfer of this protocol (Section 7.3);"
+tests = []
+
+[[keyword]]
+id = "P-011"
+section = "3.5"
+phrase = "MUST set `responder_boot_count` to the boot count of the session of the responder that it holds when it opens the transfer of the first copy;"
+tests = []
+
+[[keyword]]
+id = "P-012"
+section = "3.5"
+phrase = "MUST make every further copy of the request a new transfer with the same bytes as the first, `responder_boot_count` included, and MUST NOT send two different requests with one ExchangeId;"
+tests = []
+
+[[keyword]]
+id = "P-013"
+section = "3.5"
+phrase = "An application that repeats requests SHOULD take the lack of a response for congestion and lengthen the interval between copies ([RFC8085], Section 3.1.1)."
+tests = []
+
+[[keyword]]
+id = "P-014"
+section = "3.5"
+phrase = "The requester MUST discard every other response and error, and SHOULD log it."
+tests = []
+
+[[keyword]]
+id = "P-015"
+section = "3.5"
+phrase = "The implementation SHOULD give the application, together with the outcome, the cause that the CPB logical device has reported, if there is one, such as the end of a transfer, a new session of the other device or a key revocation."
+tests = []
+
+[[keyword]]
+id = "P-016"
+section = "3.5"
+phrase = "A device MUST NOT send any message in answer to a response, an error or a notification."
+tests = []
+
+[[keyword]]
+id = "P-017"
+section = "3.6"
+phrase = "It MAY act on lines 1 to 8 as soon as it has taken packet 1; it then ignores the packets that follow."
+tests = []
+
+[[keyword]]
+id = "P-018"
+section = "3.6"
+phrase = "The responder MUST remember the ExchangeId before it begins to execute a request of the mode at most once."
+tests = []
+
+[[keyword]]
+id = "P-019"
+section = "3.6"
+phrase = "The transfer of a response MUST NOT have a `max_transfer_length` above `max_response_length` of the request."
+tests = []
+
+[[keyword]]
+id = "P-020"
+section = "3.6"
+phrase = "A responder MAY discard any request without an answer."
+tests = []
+
+[[keyword]]
+id = "P-021"
+section = "3.7"
+phrase = "A responder that forgets a record MUST raise the threshold to its ExchangeId, unless the threshold is already above it."
+tests = []
+
+[[keyword]]
+id = "P-022"
+section = "3.7"
+phrase = "It MUST NOT forget the record of a request that is being executed."
+tests = []
+
+[[keyword]]
+id = "P-023"
+section = "3.7"
+phrase = "The responder MUST keep the thresholds until its session ends."
+tests = []
+
+[[keyword]]
+id = "P-024"
+section = "3.7"
+phrase = "It MAY then forget all records and thresholds, except the records of requests that are being executed, since line 6 refuses every copy that belongs to an earlier session."
+tests = []
+
+[[keyword]]
+id = "P-025"
+section = "3.7"
+phrase = "A responder MUST NOT execute a request that it has refused, whichever copy arrives later."
+tests = []
+
+[[keyword]]
+id = "P-026"
+section = "3.7"
+phrase = "When the responder refuses a request of the mode at most once with an error of lines 7 to 9, it MUST record the ExchangeId as refused or raise the threshold to it."
+tests = []
+
+[[keyword]]
+id = "P-027"
+section = "3.7"
+phrase = "A responder that has no room even for a threshold of a new requester MUST discard the request without an answer and MUST NOT execute it."
+tests = []
+
+[[keyword]]
+id = "P-028"
+section = "3.8"
+phrase = "A receiver MUST discard a notification whose `exchange` it has already taken from that sender in that protocol where the specification of the protocol asks for it."
+tests = []
+
+[[keyword]]
+id = "P-029"
+section = "3.8"
+phrase = "A receiver discards a notification in a protocol that defines none, and SHOULD log it."
+tests = []
+
+[[keyword]]
+id = "P-030"
+section = "3.9"
+phrase = "`diagnostic` is text for a log and MUST NOT be used to decide anything."
+tests = []
+
+[[keyword]]
+id = "P-031"
+section = "3.9"
+phrase = "A responder leaves it empty when its diagnostics are in release mode and MAY put the cause of the error there in debug mode ([API], Section 9.3); in both modes it SHOULD write the cause to its own log."
+tests = []
+
+[[keyword]]
+id = "P-032"
+section = "3.10"
+phrase = "The specification of a protocol that uses the form MUST state:"
+tests = []
+
+[[keyword]]
+id = "P-033"
+section = "3.10"
+phrase = "If it has requests of both modes, the responder MUST be able to tell the mode from the part of the body in packet 1."
+tests = []
+
+[[keyword]]
+id = "P-034"
+section = "4"
+phrase = "The responder MUST return `data` unchanged."
+tests = []
+
+[[keyword]]
+id = "P-035"
+section = "4"
+phrase = "If an exchange had several copies, the requester cannot tell which of them was answered, and MUST NOT measure the time of the exchange by it ([RFC8085], Section 3.1.1)."
+tests = []
+
+[[keyword]]
+id = "P-036"
+section = "4"
+phrase = "An application SHOULD look at that time before it sends a probe."
+tests = []
+
+[[keyword]]
+id = "P-037"
+section = "5.1"
+phrase = "Each MAY be empty, and an empty one means that the device does not state it."
+tests = []
+
+[[keyword]]
+id = "P-038"
+section = "5.1"
+phrase = "For a number between `private_use_first` and `private_use_last` it MUST NOT be empty, and for any other number it MUST be empty; a description that breaks this is malformed."
+tests = []
+
+[[keyword]]
+id = "P-039"
+section = "5.2"
+phrase = "The device MAY send its description as a notification, for example when it may not receive from the other device, or when its list has changed."
+tests = []
+
+[[keyword]]
+id = "P-040"
+section = "5.2"
+phrase = "An application that shows it to a person SHOULD show it as such, and MUST NOT grant anything on the strength of it."
+tests = []
+
+[[keyword]]
+id = "P-041"
+section = "5.2"
+phrase = "A requester SHOULD ask again when the other device begins a new session."
+tests = []
+
+[[keyword]]
+id = "P-042"
+section = "6.2"
+phrase = "The requester MAY ask at any time, also before it has sent the last packet."
+tests = []
+
+[[keyword]]
+id = "P-043"
+section = "6.2"
+phrase = "The answer changes with time, so each new question MUST be a new exchange."
+tests = []
+
+[[keyword]]
+id = "P-044"
+section = "6.2"
+phrase = "A requester MUST NOT take `unknown` as proof that the transfer did not arrive."
+tests = []
+
+[[keyword]]
+id = "P-045"
+section = "7.3"
+phrase = "It does not tell requests from responses, so a device that both sends requests and answers them in one protocol MUST set the limit to the greater of the longest request it takes and the largest `max_response_length` it sends."
+tests = []
+
+[[keyword]]
+id = "P-046"
+section = "7.3"
+phrase = "The implementation of the form, rather than the application above it, SHOULD forget the transfer of a message as soon as it has taken the message whole or discarded it."
+tests = []
+
+[[keyword]]
+id = "P-047"
+section = "7.3"
+phrase = "Forgetting raises the threshold of the sender and drops every transfer at or below it ([GOALS], goal 4), so the implementation MUST put this off while an earlier transfer of the same sender is still wanted, in whatever protocol."
+tests = []
+
+[[keyword]]
+id = "P-048"
+section = "9.3"
+phrase = "A responder MAY set a lower limit of its own and send the error `response_too_long`."
+tests = []
+
+[[keyword]]
+id = "P-049"
+section = "9.3"
+phrase = "The application chooses the path ([API], Section 11.1), and SHOULD NOT move to a new address because of a single message."
+tests = []
+
+[[keyword]]
+id = "P-050"
+section = "9.4"
+phrase = "Transfers of all senders share the places for open transfers ([API], Section 6.1), so an implementation SHOULD limit how many it holds for one sender."
+tests = []
+
+[[keyword]]
+id = "P-051"
+section = "9.4"
+phrase = "A responder that runs out of room for them refuses new requests; it MUST NOT make room by dropping a threshold."
+tests = []
+
+[[keyword]]
+id = "P-052"
+section = "9.5"
+phrase = "An implementation MUST compare each length with the bytes that remain before it reads or copies the content."
+tests = []
+
+[[statement]]
+id = "S-001"
+section = "3.1"
+phrase = "A response and an error carry that of the request unchanged."
+tests = []
+
+[[statement]]
+id = "S-002"
+section = "3.2"
+phrase = "The part of a RequestMessage before `body`, and the whole of an ErrorMessage, lie in packet 1."
+tests = []
+
+[[statement]]
+id = "S-003"
+section = "3.2"
+phrase = "`max_transfer_length` of the setup packet is the number of data packets of the message or, when the sender does not know that number yet, an upper bound of it."
+tests = []
+
+[[statement]]
+id = "S-004"
+section = "3.3"
+phrase = "Every ExchangeId that a device makes is thus greater than all it made before."
+tests = []
+
+[[statement]]
+id = "S-005"
+section = "3.3"
+phrase = "Every copy of a request carries the ExchangeId of the first copy, also when the requester has begun a new session since."
+tests = []
+
+[[statement]]
+id = "S-006"
+section = "3.4"
+phrase = "The responder answers every copy and need not remember any."
+tests = []
+
+[[statement]]
+id = "S-007"
+section = "3.4"
+phrase = "The responder remembers the exchange identifiers it has executed or refused (Section 3.7) and executes no copy of a request after the first."
+tests = []
+
+[[statement]]
+id = "S-008"
+section = "3.4"
+phrase = "The guarantee of the second mode is this: **a request, however many copies of it are sent, is executed at most once, provided that every copy has the same bytes.** The responder alone enforces it."
+tests = []
+
+[[statement]]
+id = "S-009"
+section = "3.4"
+phrase = "A pipe joins two current sessions, so the first copy carries the current boot count of the responder; a copy with another `responder_boot_count` is one that belongs to an earlier session of the responder, of which the responder may have forgotten the exchange identifiers, and the responder does not execute it (Section 3.6)."
+tests = []
+
+[[statement]]
+id = "S-010"
+section = "3.5"
+phrase = "remembers the ExchangeId, the responder and the protocol of the exchange until the exchange has an outcome;"
+tests = []
+
+[[statement]]
+id = "S-011"
+section = "3.5"
+phrase = "sends a further copy only when the application decides so."
+tests = []
+
+[[statement]]
+id = "S-012"
+section = "3.5"
+phrase = "The first whole ResponseMessage or ErrorMessage that comes from the responder, in the protocol of the request and with the ExchangeId of an exchange that has no outcome yet, decides the exchange."
+tests = []
+
+[[statement]]
+id = "S-013"
+section = "3.5"
+phrase = "In the mode at most once, a copy sent after the responder has begun a new session is not executed."
+tests = []
+
+[[statement]]
+id = "S-014"
+section = "3.6"
+phrase = "Lines 3 to 6 apply only to requests of the mode at most once; for an idempotent request the responder ignores `responder_boot_count`. \"Its error\" is an ErrorMessage with the code named (Section 3.9)."
+tests = []
+
+[[statement]]
+id = "S-015"
+section = "3.6"
+phrase = "The responder executes a request only when the message is whole (Section 3.2)."
+tests = []
+
+[[statement]]
+id = "S-016"
+section = "3.6"
+phrase = "If the response is longer, the responder sends the error `response_too_long` instead."
+tests = []
+
+[[statement]]
+id = "S-017"
+section = "3.6"
+phrase = "An ErrorMessage always fits in one data packet."
+tests = []
+
+[[statement]]
+id = "S-018"
+section = "3.6"
+phrase = "A device that does not implement a protocol sends nothing in answer to its messages: an answer in a form that the protocol does not define would itself break the protocol."
+tests = []
+
+[[statement]]
+id = "S-019"
+section = "3.7"
+phrase = "It finishes the requests that are being executed and sends their responses in the new session."
+tests = []
+
+[[statement]]
+id = "S-020"
+section = "3.8"
+phrase = "A sender that sends one notification again sends the same bytes in a new transfer."
+tests = []
+
+[[statement]]
+id = "S-021"
+section = "3.9"
+phrase = "A requester that takes an ErrorMessage whose `diagnostic` is longer than `max_diagnostic_length` or is not valid UTF-8 uses the code and ignores the diagnostic."
+tests = []
+
+[[statement]]
+id = "S-022"
+section = "3.10"
+phrase = "A responder that cannot tell it sends the error `malformed_request` and does not execute the request;"
+tests = []
+
+[[statement]]
+id = "S-023"
+section = "3.10"
+phrase = "its notifications, if it has any, with their bodies and whether the receiver discards one it has already taken."
+tests = []
+
+[[statement]]
+id = "S-024"
+section = "4"
+phrase = "Its length and that of the response are one data packet, and the requester sets `max_response_length` to one."
+tests = []
+
+[[statement]]
+id = "S-025"
+section = "4"
+phrase = "If the data of the response differ from those of the request, the outcome is \"response not understood\"."
+tests = []
+
+[[statement]]
+id = "S-026"
+section = "5"
+phrase = "Since a device sends nothing in answer to a protocol it does not implement (Section 3.6), this is how another device learns beforehand which protocols it can use."
+tests = []
+
+[[statement]]
+id = "S-027"
+section = "5.1"
+phrase = "`asked` names the protocols the requester asks about, in any order; a number that is repeated counts once."
+tests = []
+
+[[statement]]
+id = "S-028"
+section = "5.1"
+phrase = "`protocols` has at most one entry for each number."
+tests = []
+
+[[statement]]
+id = "S-029"
+section = "5.1"
+phrase = "A description whose entries are not in increasing order of `number`, or repeat one, is malformed."
+tests = []
+
+[[statement]]
+id = "S-030"
+section = "5.2"
+phrase = "The request is idempotent and is one data packet long."
+tests = []
+
+[[statement]]
+id = "S-031"
+section = "5.2"
+phrase = "The device lists only the protocols it takes from the device it answers."
+tests = []
+
+[[statement]]
+id = "S-032"
+section = "5.2"
+phrase = "A description with one entry always fits in one data packet (Section 7.2)."
+tests = []
+
+[[statement]]
+id = "S-033"
+section = "6.1"
+phrase = "A requester that takes any value other than those defined reads it as `unknown`."
+tests = []
+
+[[statement]]
+id = "S-034"
+section = "6.2"
+phrase = "It and the response are one data packet long, and the requester sets `max_response_length` to one."
+tests = []
+
+[[statement]]
+id = "S-035"
+section = "6.2"
+phrase = "The responder answers only about transfers that the requester sent to it."
+tests = []
+
+[[statement]]
+id = "S-036"
+section = "6.2"
+phrase = "The responder makes the name of a transfer when its CPB logical device reports that the transfer has opened."
+tests = []
+
+[[statement]]
+id = "S-037"
+section = "6.2"
+phrase = "A device does not send a receipt that was not asked for: the protocol has no notifications."
+tests = []
+
+[[statement]]
+id = "S-038"
+section = "7.3"
+phrase = "It then applies the smaller of the two itself: a request that is too long gets the error `request_too_long` (Section 3.6), and a response that is longer than the `max_response_length` of its request has the outcome \"response not understood\"."
+tests = []
+
+[[table_row]]
+id = "L-001"
+section = "3.5"
+first_cell = "response"
+tests = []
+
+[[table_row]]
+id = "L-002"
+section = "3.5"
+first_cell = "error"
+tests = []
+
+[[table_row]]
+id = "L-003"
+section = "3.5"
+first_cell = "response not understood"
+tests = []
+
+[[table_row]]
+id = "L-004"
+section = "3.5"
+first_cell = "unknown"
+tests = []
+
+[[table_row]]
+id = "L-005"
+section = "3.6"
+first_cell = "1"
+tests = []
+
+[[table_row]]
+id = "L-006"
+section = "3.6"
+first_cell = "2"
+tests = []
+
+[[table_row]]
+id = "L-007"
+section = "3.6"
+first_cell = "3"
+tests = []
+
+[[table_row]]
+id = "L-008"
+section = "3.6"
+first_cell = "4"
+tests = []
+
+[[table_row]]
+id = "L-009"
+section = "3.6"
+first_cell = "5"
+tests = []
+
+[[table_row]]
+id = "L-010"
+section = "3.6"
+first_cell = "6"
+tests = []
+
+[[table_row]]
+id = "L-011"
+section = "3.6"
+first_cell = "7"
+tests = []
+
+[[table_row]]
+id = "L-012"
+section = "3.6"
+first_cell = "8"
+tests = []
+
+[[table_row]]
+id = "L-013"
+section = "3.6"
+first_cell = "9"
+tests = []
+
+[[table_row]]
+id = "L-014"
+section = "3.6"
+first_cell = "10"
+tests = []
+
+[[table_row]]
+id = "L-015"
+section = "3.9"
+first_cell = "`malformed_request`"
+tests = []
+
+[[table_row]]
+id = "L-016"
+section = "3.9"
+first_cell = "`not_supported`"
+tests = []
+
+[[table_row]]
+id = "L-017"
+section = "3.9"
+first_cell = "`not_allowed`"
+tests = []
+
+[[table_row]]
+id = "L-018"
+section = "3.9"
+first_cell = "`request_too_long`"
+tests = []
+
+[[table_row]]
+id = "L-019"
+section = "3.9"
+first_cell = "`busy`"
+tests = []
+
+[[table_row]]
+id = "L-020"
+section = "3.9"
+first_cell = "`response_too_long`"
+tests = []
+
+[[table_row]]
+id = "L-021"
+section = "3.9"
+first_cell = "`execution_failed`"
+tests = []
+
+[[table_row]]
+id = "L-022"
+section = "3.9"
+first_cell = "`response_not_kept`"
+tests = []
+
+[[table_row]]
+id = "L-023"
+section = "3.9"
+first_cell = "`outcome_unknown`"
+tests = []
+
+[[table_row]]
+id = "L-024"
+section = "3.9"
+first_cell = "any other value below `protocol_specific_first`"
+tests = []
+
+[[table_row]]
+id = "L-025"
+section = "3.9"
+first_cell = "`protocol_specific_first` to `protocol_specific_last`"
+tests = []
+
+[[table_row]]
+id = "L-026"
+section = "6.1"
+first_cell = "`complete`"
+tests = []
+
+[[table_row]]
+id = "L-027"
+section = "6.1"
+first_cell = "`incomplete`"
+tests = []
+
+[[table_row]]
+id = "L-028"
+section = "6.1"
+first_cell = "`unknown`"
+tests = []
+
+[[table_row]]
+id = "L-029"
+section = "B"
+first_cell = "The request or part of it is lost."
+tests = []
+
+[[table_row]]
+id = "L-030"
+section = "B"
+first_cell = "The response is lost."
+tests = []
+
+[[table_row]]
+id = "L-031"
+section = "B"
+first_cell = "The network delivers a packet twice."
+tests = []
+
+[[table_row]]
+id = "L-032"
+section = "B"
+first_cell = "Two copies of the request arrive."
+tests = []
+
+[[table_row]]
+id = "L-033"
+section = "B"
+first_cell = "A data packet arrives before the setup packet."
+tests = []
+
+[[table_row]]
+id = "L-034"
+section = "B"
+first_cell = "Data packets arrive in another order after the setup packet."
+tests = []
+
+[[table_row]]
+id = "L-035"
+section = "B"
+first_cell = "Requests arrive in another order than they were sent."
+tests = []
+
+[[table_row]]
+id = "L-036"
+section = "B"
+first_cell = "The requester restarts."
+tests = []
+
+[[table_row]]
+id = "L-037"
+section = "B"
+first_cell = "The responder restarts."
+tests = []
+
+[[table_row]]
+id = "L-038"
+section = "B"
+first_cell = "The group state changes."
+tests = []
+
+[[table_row]]
+id = "L-039"
+section = "B"
+first_cell = "The requester begins a new session without a restart."
+tests = []
+
+[[table_row]]
+id = "L-040"
+section = "B"
+first_cell = "The responder begins a new session without a restart."
+tests = []
+
+[[table_row]]
+id = "L-041"
+section = "B"
+first_cell = "Only one direction is permitted."
+tests = []
+
+[[table_row]]
+id = "L-042"
+section = "B"
+first_cell = "A permission is withdrawn during the exchange."
+tests = []
+
+[[table_row]]
+id = "L-043"
+section = "B"
+first_cell = "One of the two devices is suspended."
+tests = []
+
+[[example]]
+id = "E-001"
+section = "A.1"
+tests = []
+
+[[example]]
+id = "E-002"
+section = "A.2"
+tests = []
+
+[[example]]
+id = "E-003"
+section = "A.3"
+tests = []
+
+[[example]]
+id = "E-004"
+section = "A.4"
+tests = []

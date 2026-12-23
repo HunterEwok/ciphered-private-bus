@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! What the tests of docs/spec/application-protocols.md share: a second writer and reader of its
+//! messages, and the protocols of a device behind `include/cpb_application_protocols.h`.
+
+pub mod messages;
+pub mod protocols;
+pub mod scenes;
+pub mod stand;
+pub mod wire;

@@ -1448,10 +1448,10 @@ device whose session it does not hold. If that announcement has passed the check
 and `Encap` accepts its `session_key` (Section 4.9), and the group member holds sessions of devices,
 other than the host, that have not shown their line in the group state it holds since it took that
 group state, in an AnnouncementWithLine or a line packet (Section 9.13), it MUST forget all those
-sessions, with their announcements and lines, and begin a new session. The device whose announcement
-it discarded answers the announcement of that session, and its answer finds room; a device whose
-session it forgot sees a higher `boot_count`, ends its pipe and answers too. If the group member
-holds no such session, it sends nothing and goes on with its own session.
+sessions, with their announcements and lines, and begin a new session. The device that found no room
+answers the announcement of that session, and then there is room for it; a device whose session it
+forgot sees a higher `boot_count`, ends its pipe and answers too. If the group member holds no such
+session, it sends nothing and goes on with its own session.
 
 A group member checks the announcement of the host of the group state it holds with the line of that
 host it holds (Sections 7.4 and 9.7), and takes it only if it does not keep the host's key as copied

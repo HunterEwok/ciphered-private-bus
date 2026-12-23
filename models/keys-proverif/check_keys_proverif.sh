@@ -22,7 +22,8 @@
 #                        replaces it.
 #
 # A breakage comment may also hold a line "breakage setting: set NAME = VALUE." for the file of
-# that breakage. Only settings of the search for a trace are taken (unifyDerivation,
+# that breakage, and a run comment a line "run setting: set NAME = VALUE." for the file of that run.
+# Only settings of the search for a trace are taken (unifyDerivation,
 # traceBacktracking, reconstructTrace): they change how ProVerif looks for a trace, never the model
 # or the answer true, and a trace it prints is still a trace of the whole model.
 #
@@ -131,11 +132,12 @@ import sys
 
 model_dir, work_dir = sys.argv[1], sys.argv[2]
 named_comment = re.compile(
-    r"\(\*\s*(property|run)\s+([a-z][a-z0-9_]*)\s*\n\s*([^\n:\"]+):\s*(\".*?\")\s*\*\)", re.S)
+    r"\(\*\s*(property|run)\s+([a-z][a-z0-9_]*)\s*\n\s*([^\n:\"]+):\s*(\".*?\")"
+    r"((?:\s*run setting:[^\n]*?)*)\s*\*\)", re.S)
 breakage_comment = re.compile(
     r"\(\*\s*breakage of ([a-z][a-z0-9_]*):\s*(.*?)(?:\n\s*breakage code:\s*(.*?))?\s*\*\)", re.S)
 narrow_comment = re.compile(r"in runs and breakages: ([a-z_]+) for ([a-z_]+)")
-setting_line = re.compile(r"\n\s*breakage setting:\s*(set ([A-Za-z]+) = [A-Za-z0-9]+\.)")
+setting_line = re.compile(r"\n\s*(?:breakage|run) setting:\s*(set ([A-Za-z]+) = [A-Za-z0-9]+\.)")
 trace_search_settings = {"unifyDerivation", "traceBacktracking", "reconstructTrace"}
 no_breakage_comment = re.compile(r"\(\*\s*no breakage of ([a-z][a-z0-9_]*):\s*(.*?)\s*\*\)", re.S)
 without_breakage = []
@@ -143,6 +145,16 @@ left_out_comment = re.compile(r"\(\*\s*not in the breakages of ([a-z0-9_, ]+?):.
 longest_name = 64
 errors = []
 checks = []
+
+
+def settings_of(comment, file_name, check):
+    """The lines that set the search for a trace in the comment of a run or a breakage."""
+    settings = []
+    for setting, setting_name in setting_line.findall(comment):
+        if setting_name not in trace_search_settings:
+            errors.append(f"{file_name}: {check}: not a setting of the search for a trace: {setting}")
+        settings.append(setting + "\n")
+    return "".join(settings)
 
 
 def without_queries(text):
@@ -234,14 +246,25 @@ def matching_parenthesis(text, start):
     raise ValueError("a branch that is left out in a breakage has no closing parenthesis")
 
 
+def after_comments(text, position):
+    """The position of the first code after position."""
+    while True:
+        while text[position] in " \t\n":
+            position += 1
+        if not text.startswith("(*", position):
+            return position
+        position = text.index("*)", position) + len("*)")
+
+
 def leave_out_branches(text, name):
-    """The text with each branch that is not in the breakages of name replaced by 0."""
+    """The text with each branch that is not in the breakages of name replaced by 0. A branch may
+    have several such comments, each with its own reason."""
     for found in reversed(list(left_out_comment.finditer(text))):
         names = {word.strip() for word in found.group(1).split(",")}
         if name not in names:
             continue
-        start = len(text) - len(text[found.end():].lstrip())
-        if not text.startswith("(", start) or text.startswith("(*", start):
+        start = after_comments(text, found.end())
+        if not text.startswith("(", start):
             raise ValueError("a comment \"not in the breakages of\" must stand before a branch ( ... )")
         text = text[:start] + "0" + text[matching_parenthesis(text, start):]
     return text
@@ -252,13 +275,7 @@ def break_statement(text, position, code):
     by `code` when the breakage gives one, otherwise an `if CONDITION then` becomes
     `if true then`. A statement ends with the first line that ends with "in", "then" or ";", and a
     declaration with the first line that ends with "."."""
-    start = position
-    while True:
-        while text[start] in " \t\n":
-            start += 1
-        if not text.startswith("(*", start):
-            break
-        start = text.index("*)", start) + len("*)")
+    start = after_comments(text, position)
     end = start
     for line in text[start:].splitlines(keepends=True):
         end += len(line)
@@ -285,7 +302,7 @@ for file_name in sorted(os.listdir(model_dir)):
             errors.append(f"{file_name}: line {line}: a process acts when {wide} does not hold")
     properties = {}
     for found in named_comment.finditer(text):
-        kind, name, address, sentence = found.groups()
+        kind, name, address, sentence, setting_lines = found.groups()
         if len(name) > longest_name:
             errors.append(f"{file_name}: name longer than {longest_name} characters: {name}")
         query = query_after(text, found.end())
@@ -293,7 +310,10 @@ for file_name in sorted(os.listdir(model_dir)):
         statement = " ".join(f"{address.strip()}: {sentence}".split())
         if kind == "property":
             properties.setdefault(name, []).append((query, statement))
-        checks.append((part, kind, name, statement, query, None))
+        if setting_lines and kind == "property":
+            errors.append(f"{file_name}: property {name} has a run setting")
+        settings = settings_of(setting_lines, file_name, f"run {name}")
+        checks.append((part, kind, name, statement, query, None, settings))
     for query_start in re.finditer(r"^(query|weaksecret)\b", text, re.M):
         before = text[: query_start.start()].rstrip()
         if not before.endswith("*)") or not named_comment.search(
@@ -303,12 +323,7 @@ for file_name in sorted(os.listdir(model_dir)):
     broken = set()
     for found in breakage_comment.finditer(text):
         name, changed, code = found.groups()
-        settings = []
-        for setting, setting_name in setting_line.findall(found.group(0)):
-            if setting_name not in trace_search_settings:
-                errors.append(f"{file_name}: breakage of {name}: not a setting of the search for a "
-                              f"trace: {setting}")
-            settings.append(setting)
+        settings = settings_of(found.group(0), file_name, f"breakage of {name}")
         changed = setting_line.sub("", "\n" + changed).strip()
         code = setting_line.sub("", "\n" + code).strip() if code else code
         if name not in properties:
@@ -316,14 +331,14 @@ for file_name in sorted(os.listdir(model_dir)):
             continue
         broken.add(name)
         try:
-            broken_body = "".join(setting + "\n" for setting in settings) + without_queries(
+            broken_body = without_queries(
                 leave_out_branches(break_statement(text, found.end(), code), name))
         except ValueError as error:
             errors.append(f"{file_name}: {error}")
             continue
         for query, statement in properties[name]:
             checks.append((part, "breakage", name, statement, query,
-                           (" ".join(changed.split()), broken_body)))
+                           (" ".join(changed.split()), broken_body), settings))
     for found in left_out_comment.finditer(text):
         for left_out_name in (word.strip() for word in found.group(1).split(",")):
             if left_out_name not in properties:
@@ -351,7 +366,7 @@ with open(os.path.join(work_dir, "without-breakage.tsv"), "w", encoding="utf-8")
     listing.writelines(f"{name}\t{why}\n" for name, why in without_breakage)
 
 with open(os.path.join(work_dir, "checks.tsv"), "w", encoding="utf-8") as listing:
-    for number, (part, kind, name, statement, query, breakage) in enumerate(checks):
+    for number, (part, kind, name, statement, query, breakage, settings) in enumerate(checks):
         check_id = f"{part}-{kind}-{name}-{number}"
         part_text = open(os.path.join(model_dir, part + ".pv"), encoding="utf-8").read()
         body = breakage[1] if breakage else without_queries(part_text)
@@ -359,7 +374,7 @@ with open(os.path.join(work_dir, "checks.tsv"), "w", encoding="utf-8") as listin
             body = narrowed(body, narrow_comment.findall(library + part_text))
         changed = breakage[0] if breakage else ""
         with open(os.path.join(work_dir, check_id + ".pv"), "w", encoding="utf-8") as check:
-            check.write(body.replace("\nprocess", "\n" + query + "\nprocess", 1))
+            check.write(settings + body.replace("\nprocess", "\n" + query + "\nprocess", 1))
         expected = "true" if kind == "property" else "false"
         listing.write("\t".join([check_id, kind, name, expected, statement, part, changed]) + "\n")
 PY

@@ -207,7 +207,10 @@ let GroupOwner(seed: group_seed) =
       event OwnerApprovedGroupState(held_group, state, lines);
       out(network, sign(owner_signing_key(seed, epoch),
         signature_content(group_cipher_suite, held_group, kind_group_state, state))) )
-  | ( ! in(network, epoch: nat);
+  |
+    (* not in the breakages of ended_session_payload_stays_secret: the group owner signs the group
+       state and the owner key update of the attack, so no owner key is stolen *)
+    ( ! in(network, epoch: nat);
       event OwnerKeyStolen(group_in_epoch(seed, epoch));
       out(network, owner_signing_key(seed, epoch)) )
   | ( ! in(network, (epoch: nat, any_group: group, kind: message_kind, content: bitstring));
@@ -336,6 +339,8 @@ let Pipe(held_group: group, state: bitstring, number: bitstring, host: line_inde
           sending_key, sending_iv, sending_pointer) )
     |
     (* Accepting, only with the peer's permission or from the host (format, Section 9.13). *)
+    (* not in the breakages of ended_session_payload_stays_secret: the attacker reads the packet
+       that one device of the pair sent, and no device needs to accept it *)
     ( if peer_index = host then
         AcceptTransferPackets(held_group, state, number, device_key, own_index, own_session, peer_key,
           peer_session, peer_line, receiving_key, receiving_iv, receiving_pointer)
@@ -350,6 +355,8 @@ let Pipe(held_group: group, state: bitstring, number: bitstring, host: line_inde
     |
     (* The attacker captures the state of the session: the session private key where the session
        begins, and here the secret from which, with that key, it computes the keys of the pipe. *)
+    (* not in the breakages of ended_session_payload_stays_secret: no session of the honest pair is
+       captured in phase 0 *)
     (* not in the breakages of transfer_sender_has_a_line_in_the_group_state: the attacker is the
        peer of this pipe and holds its keys without a capture *)
     ( if capturable then
@@ -357,6 +364,8 @@ let Pipe(held_group: group, state: bitstring, number: bitstring, host: line_inde
         out(network, own_secret) )
     |
     (* After the sender's session has ended, the receiver still holds the keys of the pipe. *)
+    (* not in the breakages of ended_session_payload_stays_secret: the attacker reads the packet
+       that one device of the pair sent, and no device needs to accept it *)
     (* not in the breakages of transfer_sender_has_a_line_in_the_group_state: the packet is accepted
        while both sessions go on *)
     ( phase 1;
@@ -403,6 +412,8 @@ let Device(seed: group_seed, device_signing_key: signing_key, partner: verificat
         sign(device_signing_key, signature_content(group_cipher_suite, held_group,
           kind_session_announcement, announcement))));
       (
+        (* not in the breakages of ended_session_payload_stays_secret: no session of the honest pair
+           is captured in phase 0 *)
         (* not in the breakages of transfer_sender_has_a_line_in_the_group_state: the attacker
            answers with a session key pair of its own and needs no captured one *)
         ( if capturable then
@@ -465,6 +476,8 @@ process
     ( ! new device_signing_key: signing_key;
         event DeviceKeyMade(verification_key_of(device_signing_key));
         out(network, verification_key_of(device_signing_key));
+        (* not in the breakages of ended_session_payload_stays_secret: the attack uses only the two
+           devices of the honest pair *)
         ( Device(seed, device_signing_key, verification_key_of(no_partner_signing_key), true)
         |
           (* not in the breakages of transfer_sender_has_a_line_in_the_group_state: the attacker
@@ -486,7 +499,10 @@ process
         verification_key_of(second_signing_key)));
       ( Device(seed, first_signing_key, verification_key_of(second_signing_key), false)
       | Device(seed, second_signing_key, verification_key_of(first_signing_key), false)
-      | OtherDeviceSignatures(first_signing_key)
-      | OtherDeviceSignatures(second_signing_key)
+      |
+        (* not in the breakages of ended_session_payload_stays_secret: the pair signs its
+           announcements itself *)
+        ( OtherDeviceSignatures(first_signing_key)
+        | OtherDeviceSignatures(second_signing_key) )
       | ( phase 1; out(network, (first_signing_key, second_signing_key))) ) )
   )

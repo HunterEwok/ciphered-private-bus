@@ -134,8 +134,14 @@ query host_key: verification_key, record: bitstring, device_key: verification_ke
     proposed_name: bitstring;
   event(HostHoldsAdmissionRequest(host_key, record, device_key, proposed_name)).
 
+(* The attacker owns the group of the host in this trace. When ProVerif unifies the inputs of the
+   derivation, it takes the owner key of the attacker for the key of the host, and the trace then
+   needs the attacker to know that key; so this run, and the breakage of
+   new_device_learns_by_short_code_the_state_of_its_host, look for their traces without that
+   heuristic. *)
 (* run a_new_device_takes_the_group_state_by_short_code
-   goal 2: "During bootstrapping, the new device learns the group state the host holds" *)
+   goal 2: "During bootstrapping, the new device learns the group state the host holds"
+   run setting: set unifyDerivation = false. *)
 query device_key: verification_key, host_key: verification_key, record: bitstring,
     host_group: group, state: bitstring;
   event(NewDeviceTookGroupState(device_key, host_key, record, host_group, state)).
@@ -202,7 +208,8 @@ let NewDevice(device_signing_key: signing_key) =
   in(network, (packet_pointer: key_pointer, sealed: bitstring, lines: line_list));
   (* breakage of new_device_learns_by_short_code_the_state_of_its_host: the new device takes the
      bootstrap packet without opening it with the key of the exchange
-     breakage code: let bootstrap_packet_content(state, owner_signature, host_line) = sealed in *)
+     breakage code: let bootstrap_packet_content(state, owner_signature, host_line) = sealed in
+     breakage setting: set unifyDerivation = false. *)
   let bootstrap_packet_content(state, owner_signature, host_line) = aead_open(
     expand_packet_key(receiving_secret, host_context),
     packet_nonce(expand_packet_iv(receiving_secret, host_context), bootstrap_sequence_number),

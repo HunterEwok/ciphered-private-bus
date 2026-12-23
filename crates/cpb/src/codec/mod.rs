@@ -80,11 +80,11 @@ pub use writer::{Counter, Sink, SliceWriter};
 #[cfg(test)]
 mod unit_limits;
 #[cfg(test)]
-pub(crate) mod unit_samples;
+mod unit_samples;
 #[cfg(test)]
 mod unit_sizes;
 #[cfg(test)]
-pub(crate) mod unit_vectors;
+mod unit_vectors;
 
 /// Proofs that reading never panics, for the Kani model checker: every input of up to a few bytes
 /// is tried, in every suite (format 3.5).

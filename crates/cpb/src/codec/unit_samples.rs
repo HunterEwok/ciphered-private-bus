@@ -47,7 +47,7 @@ pub(super) fn mul(a: usize, b: usize) -> usize {
 }
 
 /// The bytes of a value written alone.
-pub(crate) fn encode<'a, T: Element<'a>>(suite: CipherSuite, value: &T) -> Vec<u8> {
+pub(super) fn encode<'a, T: Element<'a>>(suite: CipherSuite, value: &T) -> Vec<u8> {
     let mut sink = VecSink::default();
     value.write(suite, &mut sink).unwrap();
     sink.0
@@ -81,13 +81,13 @@ pub(super) fn list_of<T: Element<'static>>(
 
 /// Sample values of one suite.
 #[derive(Clone, Copy)]
-pub(crate) struct Samples {
+pub(super) struct Samples {
     pub(super) suite: CipherSuite,
     pub(super) lengths: &'static SuiteLengths,
 }
 
 impl Samples {
-    pub(crate) fn new(suite: CipherSuite) -> Self {
+    pub(super) fn new(suite: CipherSuite) -> Self {
         Self { suite, lengths: suite.lengths() }
     }
 
@@ -287,7 +287,7 @@ impl Samples {
         }
     }
 
-    pub(crate) fn announcement_with_line(self, path_hashes: usize) -> AnnouncementWithLine<'static> {
+    pub(super) fn announcement_with_line(self, path_hashes: usize) -> AnnouncementWithLine<'static> {
         AnnouncementWithLine {
             minor_version: OWN_MINOR_VERSION,
             group_state_epoch: 0,

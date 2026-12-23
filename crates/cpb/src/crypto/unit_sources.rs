@@ -2,7 +2,7 @@
 // Copyright (C) 2026 HunterEwok
 
 //! The provider of suite 0x0001 against the vectors of its primary sources: Appendix A of
-//! RFC 9180 for DHKEM(P-256, HKDF-SHA256) and HPKE (`crates/cpb/testdata/vectors-c227b25/sources/`),
+//! RFC 9180 for DHKEM(P-256, HKDF-SHA256) and HPKE (`crates/cpb/testdata/vectors-2641baa/sources/`),
 //! and, built with the cfg `cpb_published_vectors`, Project Wycheproof for ECDSA, ECDH,
 //! ChaCha20-Poly1305, HKDF-SHA256 and HMAC-SHA256 (`crates/cpb/testdata/sources.txt`).
 //!
@@ -48,7 +48,7 @@ const SECOND_RANDOMNESS_BYTE: u8 = 5;
 fn sha256_gives_the_digests_of_rfc_6234() {
     let crypto = crypto();
     let mut checked = 0_usize;
-    for case in cases(include_str!("../../testdata/vectors-c227b25/sources/rfc6234.json")) {
+    for case in cases(include_str!("../../testdata/vectors-2641baa/sources/rfc6234.json")) {
         if case["hash"] != "SHA-256" {
             continue;
         }
@@ -66,7 +66,7 @@ fn sha256_gives_the_digests_of_rfc_6234() {
 fn hmac_sha256_gives_the_codes_of_rfc_4231() {
     let crypto = crypto();
     let mut checked = 0_usize;
-    for case in cases(include_str!("../../testdata/vectors-c227b25/sources/rfc4231.json")) {
+    for case in cases(include_str!("../../testdata/vectors-2641baa/sources/rfc4231.json")) {
         // Section 4.6 gives a code cut to its first bytes: the full code begins with them.
         let expected = hex(&case["hmac_sha256"]);
         let mut code = [0; SCALAR];
@@ -81,7 +81,7 @@ fn hmac_sha256_gives_the_codes_of_rfc_4231() {
 fn hkdf_sha256_gives_the_test_cases_of_rfc_5869() {
     let crypto = crypto();
     let mut checked = 0_usize;
-    for case in cases(include_str!("../../testdata/vectors-c227b25/sources/rfc5869.json")) {
+    for case in cases(include_str!("../../testdata/vectors-2641baa/sources/rfc5869.json")) {
         assert_eq!(case["hash"], "SHA-256");
         let mut prk = [0; SCALAR];
         crypto.hkdf_extract(&hex(&case["salt"]), &[&hex(&case["ikm"])], &mut prk).unwrap();
@@ -99,7 +99,7 @@ fn hkdf_sha256_gives_the_test_cases_of_rfc_5869() {
 fn chacha20_poly1305_seals_and_opens_the_example_of_rfc_8439() {
     let crypto = crypto();
     let mut checked = 0_usize;
-    for case in cases(include_str!("../../testdata/vectors-c227b25/sources/rfc8439.json")) {
+    for case in cases(include_str!("../../testdata/vectors-2641baa/sources/rfc8439.json")) {
         let (key, nonce, aad) = (hex(&case["key"]), hex(&case["nonce"]), hex(&case["aad"]));
         let sealed = [hex(&case["ciphertext"]), hex(&case["tag"])].concat();
         let mut buffer = hex(&case["plaintext"]);
@@ -118,7 +118,7 @@ fn chacha20_poly1305_seals_and_opens_the_example_of_rfc_8439() {
 fn ecdsa_gives_the_deterministic_signatures_of_rfc_6979_and_verifies_them() {
     let crypto = crypto();
     let mut checked = 0_usize;
-    for case in cases(include_str!("../../testdata/vectors-c227b25/sources/rfc6979.json")) {
+    for case in cases(include_str!("../../testdata/vectors-2641baa/sources/rfc6979.json")) {
         assert_eq!((case["curve"].as_str(), case["hash"].as_str()), (Some("P-256"), Some("SHA-256")));
         let (private, message, signature) = (hex(&case["private_key"]), hex(&case["message"]), hex(&case["signature"]));
         // The key pair from the private key as its candidate.
@@ -138,7 +138,7 @@ fn ecdsa_gives_the_deterministic_signatures_of_rfc_6979_and_verifies_them() {
 
 #[test]
 fn dhkem_of_rfc_9180() {
-    let file = source(include_str!("../../testdata/vectors-c227b25/sources/rfc9180.json"));
+    let file = source(include_str!("../../testdata/vectors-2641baa/sources/rfc9180.json"));
     let crypto = crypto();
     let cases = file["cases"].as_array().unwrap();
     let mut checked = 0_usize;

@@ -11,7 +11,7 @@ use super::*;
 
 /// The example of RFC 9383, Appendix C, for the ciphersuite `name`.
 fn example(name: &str) -> Value {
-    let cases = cases(include_str!("../../../testdata/vectors-c227b25/sources/rfc9383.json"));
+    let cases = cases(include_str!("../../../testdata/vectors-2641baa/sources/rfc9383.json"));
     cases.into_iter().find(|case| case["ciphersuite"] == name).unwrap()
 }
 

@@ -59,7 +59,7 @@ pub(super) fn source(text: &str) -> Value {
     feature = "suite-0x0005",
     feature = "suite-0x0006"
 ))]
-/// The cases of a source file under `crates/cpb/testdata/vectors-c227b25/sources/`.
+/// The cases of a source file under `crates/cpb/testdata/vectors-2641baa/sources/`.
 pub(super) fn cases(text: &str) -> Vec<Value> {
     source(text)["cases"].as_array().unwrap().clone()
 }

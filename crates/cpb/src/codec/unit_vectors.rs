@@ -19,55 +19,12 @@ use super::frame::read_whole;
 use super::unit_samples::{VecSink, add, keep};
 use super::*;
 
-/// The released set of vectors this module reads.
-const RELEASE: &str = "vectors-c227b25";
-const VECTOR_DIRECTORY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/vectors-c227b25/format");
+const VECTOR_DIRECTORY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/vectors-2641baa/format");
 
 /// Characters of one byte written in hexadecimal.
 const HEX_DIGITS_PER_BYTE: usize = 2;
 /// The base of hexadecimal.
 const HEX_RADIX: u32 = 16;
-
-/// Vectors withdrawn from [`RELEASE`] until the next release, which leaves them out or writes them anew:
-/// the release, the file and the id. Each must still be in its file, so that the list is emptied when
-/// they go.
-///
-/// In this release `AnnouncementWithLine` has no `group_state_epoch` yet (format 7.5): each vector whose
-/// fields are read is withdrawn; those discarded by the header of the message alone hold as they are.
-const WITHDRAWN: &[(&str, &str, &str)] = &[
-    ("vectors-c227b25", "0x0001", "AnnouncementWithLine/bytes-beyond-last-field"),
-    ("vectors-c227b25", "0x0001", "AnnouncementWithLine/tail-of-later-minor-version"),
-    ("vectors-c227b25", "0x0001", "AnnouncementWithLine/length-of-list-at-76-beyond-input"),
-    ("vectors-c227b25", "0x0001", "AnnouncementWithLine/length-of-list-at-76-at-type-maximum"),
-    ("vectors-c227b25", "0x0001", "AnnouncementWithLine/length-of-runs-at-78-beyond-input"),
-    ("vectors-c227b25", "0x0001", "AnnouncementWithLine/length-of-runs-at-78-at-type-maximum"),
-    ("vectors-c227b25", "0x0001", "AnnouncementWithLine/length-of-bitmap-at-80-beyond-input"),
-    ("vectors-c227b25", "0x0001", "AnnouncementWithLine/length-of-bitmap-at-80-at-type-maximum"),
-    ("vectors-c227b25", "0x0001", "AnnouncementWithLine/length-of-path-at-116-beyond-input"),
-    ("vectors-c227b25", "0x0001", "AnnouncementWithLine/length-of-path-at-116-at-type-maximum"),
-    ("vectors-c227b25", "0x0001", "AnnouncementWithLine/group-state-number-of-closure"),
-    ("vectors-c227b25", "0x0001", "AnnouncementWithLine/group-state-number-before-the-first"),
-    ("vectors-c227b25", "0x0001", "AnnouncementWithLine/addressed"),
-    ("vectors-c227b25", "0x0001", "AnnouncementWithLine/announcement-runs-past-field"),
-    ("vectors-c227b25", "0x0001", "AnnouncementWithLine/announcement-of-major-version-2"),
-    ("vectors-c227b25", "0x0001", "AnnouncementWithLine/well-formed"),
-    ("vectors-c227b25", "0x0001", "AnnouncementWithLine/announcement-has-a-byte-beyond-its-last-field"),
-    ("vectors-c227b25", "0x0002", "AnnouncementWithLine/well-formed"),
-    ("vectors-c227b25", "0x0002", "AnnouncementWithLine/announcement-has-a-byte-beyond-its-last-field"),
-    ("vectors-c227b25", "0x0003", "AnnouncementWithLine/well-formed"),
-    ("vectors-c227b25", "0x0003", "AnnouncementWithLine/announcement-has-a-byte-beyond-its-last-field"),
-    ("vectors-c227b25", "0x0004", "AnnouncementWithLine/well-formed"),
-    ("vectors-c227b25", "0x0004", "AnnouncementWithLine/announcement-has-a-byte-beyond-its-last-field"),
-    ("vectors-c227b25", "0x0005", "AnnouncementWithLine/well-formed"),
-    ("vectors-c227b25", "0x0005", "AnnouncementWithLine/announcement-has-a-byte-beyond-its-last-field"),
-    ("vectors-c227b25", "0x0006", "AnnouncementWithLine/well-formed"),
-    ("vectors-c227b25", "0x0006", "AnnouncementWithLine/announcement-has-a-byte-beyond-its-last-field"),
-];
-
-/// Whether the vector `id` of `file` is withdrawn from [`RELEASE`].
-pub(crate) fn withdrawn(file: &str, id: &str) -> bool {
-    WITHDRAWN.iter().any(|&(release, name, withdrawn_id)| release == RELEASE && name == file && withdrawn_id == id)
-}
 
 /// The names of the cipher suites (format 16.3).
 fn suite_name(suite: CipherSuite) -> &'static str {
@@ -661,7 +618,6 @@ struct Outcome {
     disagreements: Vec<String>,
     named_where_the_text_names_none: BTreeMap<String, usize>,
     vectors: usize,
-    withdrawn: usize,
 }
 
 fn run_vector(vector: &Vector<'_>, suite: CipherSuite, outcome: &mut Outcome) -> Result<(), String> {
@@ -715,10 +671,6 @@ fn run_file(name: &str) -> Outcome {
     let suite = CipherSuite::from_value(suite_value).unwrap();
     let mut outcome = Outcome::default();
     for raw in file["vectors"].as_array().unwrap() {
-        if withdrawn(name, raw["id"].as_str().unwrap()) {
-            outcome.withdrawn = add(outcome.withdrawn, 1);
-            continue;
-        }
         let vector = Vector::new(raw);
         outcome.vectors = add(outcome.vectors, 1);
         if let Err(problem) = run_vector(&vector, suite, &mut outcome) {
@@ -733,8 +685,8 @@ fn check_file(name: &str) {
     let outcome = run_file(name);
     assert!(outcome.vectors > 0);
     println!(
-        "{name}: {} vectors, {} withdrawn; checks named where the text names none: {:?}",
-        outcome.vectors, outcome.withdrawn, outcome.named_where_the_text_names_none
+        "{name}: {} vectors; checks named where the text names none: {:?}",
+        outcome.vectors, outcome.named_where_the_text_names_none
     );
     assert!(
         outcome.disagreements.is_empty(),
@@ -773,15 +725,4 @@ fn vectors_of_suite_0x0005() {
 #[test]
 fn vectors_of_suite_0x0006() {
     check_file("0x0006");
-}
-
-#[test]
-fn every_withdrawn_vector_is_in_its_release() {
-    for &(release, name, id) in WITHDRAWN {
-        assert_eq!(release, RELEASE, "the withdrawn vector {name} {id} is of another release");
-        let path = format!("{VECTOR_DIRECTORY}/{name}.json");
-        let file: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        let present = file["vectors"].as_array().unwrap().iter().any(|vector| vector["id"].as_str() == Some(id));
-        assert!(present, "{name} {id} is no longer in {release}: take it off the list of withdrawn vectors");
-    }
 }

@@ -16,8 +16,14 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
+use std::collections::BTreeSet;
+
+use cpb_conformance::announcements::{
+    all_announced, alone, announced, announced_again, encapsulations_to, held_boot_count, hold_announcements_of,
+    release,
+};
 use cpb_conformance::captured::{
-    Captured, CapturedDevice, Content, bytes_change, bytes_of, holds_pipe_with, is_named, join, sealed, start_and_pair,
+    Captured, CapturedDevice, Content, bytes_of, holds_pipe_with, is_named, join, sealed, start_and_pair,
     supported_suites,
 };
 use cpb_conformance::catalog::{remove_member, restart};
@@ -27,13 +33,13 @@ use cpb_conformance::group::{
 };
 use cpb_conformance::json::{self, Value};
 use cpb_conformance::manage::{Change, approve, approve_in_flight};
-use cpb_conformance::observe::{deliver_holding, holds_record, required, sent_kinds};
-use cpb_conformance::states::{discard_claim, discards, message_kind, sends_back};
+use cpb_conformance::observe::{holds_record, required, sent_kinds};
+use cpb_conformance::states::{discard_claim, discards, sends_back};
 use cpb_conformance::{Failure, fail_if_any, record};
 use cpb_simulator::interface::EventDetail;
 use cpb_simulator::results::Outcome;
 use cpb_simulator::{Envelope, Participant, World};
-use cpb_sys::{cpb_check, cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_record_kind};
+use cpb_sys::{cpb_check, cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_status};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x424f_4f54_434f_554e;
@@ -43,16 +49,6 @@ const ONE_MEMBER: usize = 1;
 const FIRST_TRANSFER: i128 = 1;
 /// The display name of the captured group member.
 const CAPTURED_NAME: &str = "captured member";
-/// The three kinds of message that carry a session announcement (format 7.1, 7.2, 7.5).
-const ANNOUNCEMENTS: [cpb_message_kind; 3] = [
-    cpb_message_kind::CPB_MESSAGE_SESSION_ANNOUNCEMENT,
-    cpb_message_kind::CPB_MESSAGE_ADDRESSED_SESSION_ANNOUNCEMENT,
-    cpb_message_kind::CPB_MESSAGE_ANNOUNCEMENT_WITH_LINE,
-];
-
-/// The boot count a peer without a session is shown with.
-const NO_SESSION: u32 = 0;
-
 /// What a receiver did with an announcement it was given.
 struct Given {
     /// Whether it took it.
@@ -84,80 +80,6 @@ struct Pair {
     sent_in_the_later: Vec<Vec<u8>>,
     /// The checks the receiver logged when it was given the earlier session while it held the later one.
     named_while_held: Vec<cpb_check>,
-}
-
-/// The last session announcement the captured device sent since `mark`, as read, without the line that
-/// may stand beside it.
-fn announced(world: &mut World, captured: &Captured, device: &CapturedDevice, mark: usize) -> Result<Value, Failure> {
-    let last = world
-        .sent_since(Participant::Captured(device.position), mark)
-        .into_iter()
-        .rfind(|envelope| is_announcement(envelope))
-        .map(|envelope| envelope.bytes.clone())
-        .ok_or("the captured device announced no session")?;
-    let inner = alone(world, captured, device, last)?;
-    Ok(captured.read(world, device, &inner)?.value)
-}
-
-/// Every session announcement the captured device sent since `mark`, as bytes, each without its line.
-fn all_announced(
-    world: &mut World,
-    captured: &Captured,
-    device: &CapturedDevice,
-    mark: usize,
-) -> Result<Vec<Vec<u8>>, Failure> {
-    let sent: Vec<Vec<u8>> = world
-        .sent_since(Participant::Captured(device.position), mark)
-        .into_iter()
-        .filter(|envelope| is_announcement(envelope))
-        .map(|envelope| envelope.bytes.clone())
-        .collect();
-    sent.into_iter().map(|bytes| alone(world, captured, device, bytes)).collect()
-}
-
-/// The session announcement in `bytes`, without the line that may stand beside it.
-fn alone(world: &mut World, captured: &Captured, device: &CapturedDevice, bytes: Vec<u8>) -> Result<Vec<u8>, Failure> {
-    let message = captured.read(world, device, &bytes)?;
-    if message.type_name == "AnnouncementWithLine" {
-        return Ok(bytes_of(&message.value, "announcement")?);
-    }
-    Ok(bytes)
-}
-
-/// The session `session` of the captured device announced once more, with its line in the group state it
-/// holds now.
-fn announced_again(
-    world: &mut World,
-    captured: &Captured,
-    device: &CapturedDevice,
-    session: &Value,
-) -> Result<Vec<u8>, Failure> {
-    let session_key = bytes_of(session, "session_key")?;
-    let boot_count = session.get("boot_count").cloned().ok_or("the announcement has no boot count")?;
-    let changes = json::object([("session_key", bytes_change(&session_key)), ("boot_count", boot_count)]);
-    let answer = captured.command(world, device, "announcement", [("changes", changes)])?;
-    Ok(bytes_of(&answer, "bytes")?)
-}
-
-fn is_announcement(envelope: &Envelope) -> bool {
-    message_kind(&envelope.bytes).is_some_and(|kind| ANNOUNCEMENTS.contains(&kind))
-}
-
-/// Delivers what is in flight and what follows, but for the session announcements of `device`, which it
-/// gives.
-fn hold_announcements_of(world: &mut World, device: &CapturedDevice) -> Result<Vec<Envelope>, Failure> {
-    let sender = Participant::Captured(device.position);
-    deliver_holding(world, |envelope| envelope.from == sender && is_announcement(envelope))
-}
-
-/// Delivers the messages `held` back, each to whom it was sent, and what follows.
-fn release(world: &mut World, test: &str, held: &[Envelope]) -> Result<(), Failure> {
-    for envelope in held {
-        for recipient in world.recipients(envelope) {
-            let _ = world.deliver_to(envelope, recipient)?;
-        }
-    }
-    settle_network(world, test)
 }
 
 /// The checks `device` logged since `mark`.
@@ -261,11 +183,15 @@ impl Pair {
         Ok(Given { taken: call.is_ok() && sent.contains(&addressed), observed })
     }
 
-    /// The boot count of the session of the captured device the receiver shows, if it holds one.
+    /// The encapsulations in the addressed session announcements the receiver sent the captured device
+    /// since `mark`.
+    fn encapsulations_since(&mut self, mark: usize) -> Result<Vec<Vec<u8>>, Failure> {
+        encapsulations_to(&mut self.world, &self.captured, &self.sender, self.receiver.device, mark)
+    }
+
+    /// The boot count of the session of the captured device the receiver holds, if it holds one.
     fn held_boot_count(&mut self) -> Result<Option<u32>, Failure> {
-        let receiver = self.world.devices.get_mut(self.receiver.device).ok_or("no receiver")?;
-        let peer = receiver.peer_named(&self.sender.reference)?;
-        Ok(peer.map(|peer| peer.boot_count).filter(|boot_count| *boot_count != NO_SESSION))
+        held_boot_count(&mut self.world, self.receiver.device, &self.sender.reference)
     }
 
     /// What the receiver sent since `mark`: of each message its type, whose announcement it is and to
@@ -513,7 +439,8 @@ fn begin_session(test: &str, two: &mut Pair) -> Result<(), Failure> {
 /// A group member and a host that hold a session of a captured group member each begin a new session of
 /// their own without a restart, while the captured device is silent. Their pipe with it ends, and its
 /// session, which did not end, they still hold: given its earlier session, they send back the
-/// announcement they hold; given the held one again, they answer it as for a new pipe (format 7.2, 7.3, 7.5).
+/// announcement they hold. They answer the held one once in the new session, as for a new pipe: as soon as
+/// the session has begun or when that announcement comes again (format 7.2, 7.3, 7.5).
 ///
 /// Requirement: R-033
 #[test]
@@ -526,6 +453,8 @@ fn a_new_session_of_the_receiver_keeps_the_sessions_it_holds() -> Result<(), Fai
         for is_host in [false, true] {
             let mut two = pair(TEST, suite, is_host)?;
             two.captured.set(&mut two.world, &two.sender, "answer_announcements", Value::Bool(false))?;
+            let before = two.encapsulations_since(0)?;
+            let mark = two.world.mark();
             begin_session(TEST, &mut two)?;
             let lower = announced_again(&mut two.world, &two.captured, &two.sender, &two.earlier)?;
             let claim = required(
@@ -541,16 +470,33 @@ fn a_new_session_of_the_receiver_keeps_the_sessions_it_holds() -> Result<(), Fai
                 failed.push(format!("{suite:?}, host {is_host}: the announcement held was not sent back alone"));
             }
             settle_network(&mut two.world, TEST)?;
-            let Given { taken, observed } = give_the_same_session(TEST, &mut two)?;
+            let unasked = two.encapsulations_since(mark)?.len();
+            let repeated = two.world.mark();
+            let Given { observed, .. } = give_the_same_session(TEST, &mut two)?;
+            let discarded = two
+                .world
+                .logs_since(Participant::Device(two.receiver.device), repeated)
+                .iter()
+                .any(|log| log.status == cpb_status::CPB_STATUS_DISCARDED);
+            let answers = two.encapsulations_since(mark)?;
+            let distinct: BTreeSet<_> = answers.iter().collect();
             let claim = required(
                 TEST,
                 &["R-033"],
                 "format 7.2, 7.5",
-                "in its new session the device takes the announcement of the session it holds again and answers it \
-                 as for a new pipe, with an addressed session announcement to that device",
+                "in its new session the device takes the announcement of the session it holds again and answers that \
+                 session once, as for a new pipe: from the start of its new session until after the announcement came \
+                 again it makes one addressed session announcement to that device, with a new encapsulation, which it may \
+                 send again as it is",
             );
-            let observed = format!("host {is_host}: taken {taken}; {observed}");
-            if record(&two.world, claim, &observed, taken)? == Outcome::Failed {
+            let observed = format!(
+                "host {is_host}: addressed session announcements to that device in the new session before its \
+                 announcement came again {unasked}, in all {}, with {} encapsulations; at the repeated one: {observed}",
+                answers.len(),
+                distinct.len()
+            );
+            let answered = distinct.len() == 1 && answers.iter().all(|answer| !before.contains(answer));
+            if record(&two.world, claim, &observed, answered && !discarded)? == Outcome::Failed {
                 failed.push(format!("{suite:?}: {observed}"));
             }
         }

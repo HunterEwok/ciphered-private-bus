@@ -20,6 +20,7 @@
 )]
 
 pub mod account;
+pub mod announcements;
 pub mod captured;
 pub mod catalog;
 pub mod core_commands;

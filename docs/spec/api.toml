@@ -528,7 +528,7 @@ values = [
   { name = "CPB_SHORT_CODE_SUCCEEDED", value = 0, description = "The bootstrapping succeeded." },
   { name = "CPB_SHORT_CODE_TIME_PASSED", value = 1, description = "The window's time passed." },
   { name = "CPB_SHORT_CODE_FAILURES_IN_A_ROW", value = 2, description = "CPB_MAX_SHORT_CODE_FAILURES_IN_A_ROW failed attempts in a row (suite 0x0005); a person may open a new window with the same code." },
-  { name = "CPB_SHORT_CODE_SPENT", value = 3, description = "CPB_MAX_SHORT_CODE_FAILURES failed attempts: the code is spent. A device that shows its code issues a new one; a device whose code is printed is bootstrapped with a long bootstrapping code." },
+  { name = "CPB_SHORT_CODE_SPENT", value = 3, description = "CPB_MAX_SHORT_CODE_FAILURES failed attempts. With SPAKE2+ (suites 0x0001 to 0x0004) a person may open a new window with the same code, which sets the count back to zero. With SESPAKE (suite 0x0005) the code is spent: a device that shows its code issues a new one, and a device whose code is printed is bootstrapped with a long bootstrapping code." },
   { name = "CPB_SHORT_CODE_CLOSED_EARLY", value = 4, description = "The application closed the window before its time (cpb_core_close_short_code_window); the counts of failed attempts stay as they are." },
 ]
 
@@ -571,8 +571,8 @@ values = [
   { name = "CPB_RECORD_COPIED_KEY_EVIDENCE", value = 9, description = "Copied key evidence about one device, held until it is passed to the host; the host keeps it while the device is in the group (goal 8). The index is the slot." },
   { name = "CPB_RECORD_COPIED_KEY_REFERENCE", value = 10, description = "The key reference of a device whose key is copied, kept after the evidence is passed to the host (goal 8). The index is the slot." },
   { name = "CPB_RECORD_REMOVED", value = 26, description = "That the group owner removed the device (assumption 5: that it has stopped; format 7.4, 9.7)." },
-  { name = "CPB_RECORD_SHORT_CODE_REGISTRATION", value = 27, description = "New device: the registration of its short bootstrapping code, the salt and iterations and w0 and L, or Q_PW with SESPAKE; not the code. Deleted once the device is bootstrapped with any code or, with SESPAKE, once the code is spent (format 8.6)." },
-  { name = "CPB_RECORD_SHORT_CODE_FAILURES", value = 28, description = "New device: its counts of failed attempts with the short bootstrapping code, written before each attempt. Deleted once the device is bootstrapped with any code; those of a spent code stay until the device issues a new one (format 8.6)." },
+  { name = "CPB_RECORD_SHORT_CODE_REGISTRATION", value = 27, description = "New device: the registration of its short bootstrapping code, the salt and iterations and w0 and L, or Q_PW with SESPAKE; not the code. Deleted once the device is bootstrapped with any code, creates a group or takes a group copy, and, with SESPAKE, once the code is spent (format 8.6)." },
+  { name = "CPB_RECORD_SHORT_CODE_FAILURES", value = 28, description = "New device: its counts of failed attempts with the short bootstrapping code, written before each attempt. Deleted once the device is bootstrapped with any code, creates a group or takes a group copy; those of a spent code stay until the device issues a new one (format 8.6)." },
   { name = "CPB_RECORD_GROUP_CLOSURE", value = 12, description = "The group closure the device took. A group member has stopped; the host brings group members that fell behind to its epoch and gives it to them (assumption 5, goal 10, format 6.6)." },
   { name = "CPB_RECORD_FULL_GROUP_STATE", value = 13, description = "Host: the full group state it hosts. On a device that took a group copy, the one of the copy, from which it begins its draft; it does not make the device the host (format 6.4, 11.5)." },
   { name = "CPB_RECORD_GROUP_STATE_CERTIFICATE", value = 15, description = "Host: the last group state certificate it issued, with its suspensions and key revocations, written before it is sent (assumption 5)." },
@@ -908,7 +908,7 @@ name = "cpb_event_short_code"
 group = "core"
 description = "Detail of the events of a short bootstrapping code."
 fields = [
-  { name = "failures", type = "uint32_t", description = "Failed attempts with this code; at CPB_MAX_SHORT_CODE_FAILURES it is spent." },
+  { name = "failures", type = "uint32_t", description = "Failed attempts: with SPAKE2+ those in this window, with SESPAKE all those with this code. At CPB_MAX_SHORT_CODE_FAILURES the window closes with CPB_SHORT_CODE_SPENT." },
   { name = "failures_in_a_row", type = "uint32_t", description = "Failed attempts in a row in this window (suite 0x0005)." },
   { name = "close_reason", type = "cpb_short_code_close_reason", description = "For CPB_EVENT_SHORT_CODE_WINDOW_CLOSED: why." },
 ]

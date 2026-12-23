@@ -126,10 +126,12 @@ pub(super) struct OwnShortCode {
     stored_version: u32,
     /// The time at which the open window closes, in milliseconds.
     window: Option<u64>,
+    /// Whether an attempt is in progress: counted, and not verified yet.
+    attempts: bool,
     /// The counts after a failed attempt that is still to be reported.
     failed: Option<ShortCodeFailures>,
-    /// Why the last window closed, while that is still to be reported.
-    closed: Option<WindowCloseReason>,
+    /// Why the last window closed and the counts then, while that is still to be reported.
+    closed: Option<(WindowCloseReason, ShortCodeFailures)>,
 }
 
 impl OwnShortCode {
@@ -138,6 +140,19 @@ impl OwnShortCode {
         self.failures = failures;
         self.version = self.version.wrapping_add(1);
         self.record_owed = true;
+    }
+
+    /// Closes the window for `reason`, if one is open: an attempt in progress fails with it, and the counts
+    /// stay (`api.md` 7.3). Whether one was open.
+    fn close(&mut self, reason: WindowCloseReason) -> bool {
+        if self.window.take().is_none() {
+            return false;
+        }
+        if core::mem::take(&mut self.attempts) {
+            self.failed = Some(self.failures);
+        }
+        self.closed = Some((reason, self.failures));
+        true
     }
 }
 
@@ -362,8 +377,7 @@ impl Core<'_> {
     /// Closes the window for `reason`, if one is open: the attempt in progress and the own session end, and
     /// the counts stay (format 8.6).
     fn close_window(&mut self, reason: WindowCloseReason) {
-        if self.short_code.window.take().is_some() {
-            self.short_code.closed = Some(reason);
+        if self.short_code.close(reason) {
             self.end_own_session();
             self.step(SECTION_SHORT_CODE, here!());
         }
@@ -371,16 +385,12 @@ impl Core<'_> {
 
     /// The bootstrapping with the short code ends because something else begins on the device.
     pub(super) fn end_window(&mut self) {
-        if self.short_code.window.take().is_some() {
-            self.short_code.closed = Some(WindowCloseReason::ClosedEarly);
-        }
+        self.short_code.close(WindowCloseReason::ClosedEarly);
     }
 
     /// The device is bootstrapped: the window closes, and the registration is not needed any more.
     pub(super) fn end_short_code_with_group(&mut self) {
-        if self.short_code.window.take().is_some() {
-            self.short_code.closed = Some(WindowCloseReason::Succeeded);
-        }
+        self.short_code.close(WindowCloseReason::Succeeded);
         self.short_code.registration = None;
         self.areas.own_short_code.zeroize();
     }
@@ -496,6 +506,7 @@ impl Core<'_> {
         let exchange = self.exchange_mut(OWN_EXCHANGE).ok_or_else(|| internal(here!()))?;
         exchange.short = Some(short);
         exchange.answer = OwnAnswer::Counted;
+        self.short_code.attempts = true;
         self.short_code.set_failures(self.short_code.failures.raised(suite));
         self.restart_repeats();
         self.step(SECTION_SHORT_CODE, here!());
@@ -539,9 +550,9 @@ impl Core<'_> {
         }
         if self.events.has_room(self.event_table)
             && self.short_code.failed.is_none()
-            && let Some(reason) = self.short_code.closed.take()
+            && let Some((reason, counts)) = self.short_code.closed.take()
         {
-            self.report(Event::ShortCodeWindowClosed { counts: self.short_code.failures, reason })?;
+            self.report(Event::ShortCodeWindowClosed { counts, reason })?;
         }
         Ok(())
     }
@@ -611,6 +622,7 @@ impl Core<'_> {
         let failures = self.short_code.failures;
         self.end_exchange(OWN_EXCHANGE);
         self.drop_next_group();
+        self.short_code.attempts = false;
         self.short_code.failed = Some(failures);
         if failures.is_spent() {
             self.close_window(WindowCloseReason::Spent);
@@ -655,6 +667,7 @@ impl Core<'_> {
             return Err(discard(Rule::ShortCode, here!()));
         };
         self.derive_exchange_keys(OWN_EXCHANGE, shared_key)?;
+        self.short_code.attempts = false;
         self.short_code.set_failures(self.short_code.failures.lowered());
         let exchange = self.exchange_mut(OWN_EXCHANGE).ok_or_else(|| internal(here!()))?;
         exchange.address = *from;

@@ -283,7 +283,10 @@ fn a_window_closes_at_its_end_with_the_attempt_in_it() {
             wait_until(&mut nodes, window_end());
             let counted = matches!(kind, MessageKind::ShortCodeDeviceAnnouncement | MessageKind::ShortCodeConfirmation);
             let counts = all_in_a_row(suite, u32::from(counted));
-            assert_eq!(short_code_events(&mut nodes[NEW]), [(counts, Some(WindowCloseReason::TimePassed))]);
+            // The attempt in progress failed first.
+            let failed = counted.then_some((counts, None));
+            let closed = (counts, Some(WindowCloseReason::TimePassed));
+            assert_eq!(short_code_events(&mut nodes[NEW]), failed.into_iter().chain([closed]).collect::<Vec<_>>());
             assert_eq!(nodes[NEW].core.poll_deadline(), Ok(None));
             // No further message of the attempt is taken, the bootstrap packet included.
             for message in waiting.iter().filter(|message| message.from == HOST) {
@@ -300,13 +303,36 @@ fn a_window_closes_at_its_end_with_the_attempt_in_it() {
 }
 
 #[test]
+fn an_attempt_in_progress_fails_before_a_window_that_closes_early() {
+    let closes: [&dyn Fn(&mut Node<'_>); 3] = [
+        &|new| new.core.close_short_code_window(START).unwrap(),
+        &|new| new.core.start_session(START).unwrap(),
+        &|new| {
+            issue_short(new, &mut Disk::default());
+        },
+    ];
+    for suite in short_code_suites() {
+        for close in closes {
+            let mut memories = memories(&bootstrap_config(), PAIR);
+            let (mut nodes, mut disk, _) = stop_at(suite, &mut memories, MessageKind::ShortCodeConfirmation);
+            store_to(&mut nodes[NEW], &mut disk);
+            assert_eq!(short_code_events(&mut nodes[NEW]), []);
+            close(&mut nodes[NEW]);
+            let reasons = [None, Some(WindowCloseReason::ClosedEarly)];
+            assert_eq!(short_code_events(&mut nodes[NEW]), reasons.map(|reason| (all_in_a_row(suite, 1), reason)));
+        }
+    }
+}
+
+#[test]
 fn a_message_that_comes_at_the_end_of_the_window_is_discarded() {
     for suite in short_code_suites() {
         let mut memories = memories(&bootstrap_config(), PAIR);
         let (mut nodes, _, waiting) = stop_at(suite, &mut memories, MessageKind::ShortCodeConfirmation);
         assert_eq!(pass_at(&mut nodes, &waiting[0], window_end()), Err(Rule::None));
         let counts = all_in_a_row(suite, 1);
-        assert_eq!(short_code_events(&mut nodes[NEW]), [(counts, Some(WindowCloseReason::TimePassed))]);
+        let reasons = [None, Some(WindowCloseReason::TimePassed)];
+        assert_eq!(short_code_events(&mut nodes[NEW]), reasons.map(|reason| (counts, reason)));
     }
 }
 

@@ -11,8 +11,9 @@
 //! limit of the run (`CPB_FUZZ_INPUT_SECONDS`, 5 unless set).
 //!
 //! While messages are lost, the group need not get anywhere. After the steps the network loses
-//! nothing and every device begins a session: then every group member is ready in the epoch and the
-//! group state of the host, and a transfer passes between two of them.
+//! nothing, the group owner approves a group state if the epoch has none yet, and every device begins a
+//! session: then every group member is ready in the epoch and the group state of the host, and a transfer
+//! passes between two of them.
 //!
 //! A run gives `CPB_FUZZ_INPUTS` steps in all, 200 unless set, in schedules of `SCHEDULE_STEPS`.
 
@@ -58,6 +59,9 @@ const PAYLOAD: &[u8] = b"schedule";
 const FIRST_DATA_PACKET: u32 = 1;
 /// The display names a next group state gives the group, in turn.
 const GROUP_NAMES: [&[u8]; 2] = [b"schedule, even state", b"schedule, odd state"];
+/// The display name in the group state that the group owner approves after a schedule that left the epoch
+/// without one.
+const FIRST_NAME_OF_THE_EPOCH: &[u8] = b"schedule, new epoch";
 /// A suspension step suspends one time in this many and cancels a suspension otherwise.
 const SUSPEND_ONE_IN: u64 = 2;
 
@@ -245,8 +249,19 @@ fn unlawful_calls(world: &World, mark: usize) -> Vec<String> {
         .collect()
 }
 
-/// The group after its schedule, on a network that loses nothing: with no suspension left and a new
-/// session of every device, the group members are where the host is, and a transfer passes.
+/// Whether the host moved to its epoch by an owner key update and the group owner has approved no group
+/// state there yet. No group member is ready then: a group state certificate names a group state of the
+/// epoch of the device that takes it (format 6.7, 9.6, 11.4).
+fn lacks_a_group_state(world: &World, host: usize) -> bool {
+    let of_the_epoch = [cpb_event_kind::CPB_EVENT_EPOCH_CHANGED, cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED];
+    let events = world.events_since(Participant::Device(host), 0);
+    let last = events.iter().map(|event| event.kind).rfind(|kind| of_the_epoch.contains(kind));
+    last == Some(cpb_event_kind::CPB_EVENT_EPOCH_CHANGED)
+}
+
+/// The group after its schedule, on a network that loses nothing: with a group state in the epoch of the
+/// host, no suspension left and a new session of every device, the group members are where the host is, and
+/// a transfer passes.
 fn works_again(world: &mut World, test: &str, group: &Group) -> Result<(), Failure> {
     const SECTION: &str = "goals 3, 9; format 7.1, 9.5, 9.6, 9.7";
     world.faults = Faults::default();
@@ -255,6 +270,9 @@ fn works_again(world: &mut World, test: &str, group: &Group) -> Result<(), Failu
     let call = world.start_session(host)?;
     step_ok(world, test, "api.md 3.1, 4.3", call)?;
     settle_network(world, test)?;
+    if lacks_a_group_state(world, host) {
+        approve(world, test, group, &[Change::GroupName(FIRST_NAME_OF_THE_EPOCH)])?;
+    }
     begin_member_sessions(world, test, group)?;
     for member in &group.members {
         // The device need not be suspended: what the call returns then is not said (api.md 7.1).

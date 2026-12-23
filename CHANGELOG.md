@@ -9,7 +9,7 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 ### Added
 
 - The keys and messages of the bus in ProVerif, `models/keys-proverif/`: a second model, written from
-  the specification, that proves 35 properties for any number of devices, groups and sessions,
+  the specification, that proves 34 properties for any number of devices, groups and sessions,
   reaches the events of each in 22 runs, and breaks each but one by removing a check or exposing a
   key it rests on; CI runs every check with ProVerif 2.05 when the model changes.
 - Reference implementation of the core in development: `crates/cpb` reads and writes every

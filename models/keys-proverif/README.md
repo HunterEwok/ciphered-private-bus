@@ -161,11 +161,10 @@ and the run `a_group_member_accepts_a_transfer` shows that a group member accept
 
 ## Run the checks
 
-The checks take about 1,700 seconds in all, one after another. The largest check needs about
-4.5 GiB of memory, and nine need more than 1.5 GiB; the others need less than 1.2 GiB. By default the
-script runs as many checks at once as the processors and the free memory allow, leaving 10 processors
-and 8 GiB free; `CHECKS_AT_ONCE` sets the number. With 12 checks at once, all checks end
-within about six minutes.
+The times of the checks add up to about 580 seconds. The longest check takes about 40 seconds, and the
+largest needs about 380 MiB of memory. By default the script runs as many checks at once as the
+processors and the free memory allow, leaving 10 processors and 8 GiB free; `CHECKS_AT_ONCE` sets the
+number. With 32 checks at once on 32 processors, all checks end within about 40 seconds.
 
 | Program | Version | Source |
 | --- | --- | --- |

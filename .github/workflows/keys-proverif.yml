@@ -3,9 +3,9 @@
 
 # The checks of the keys model in ProVerif (models/keys-proverif/README.md): every property, run and
 # breakage, with ProVerif 2.05 built from its pinned source. It runs when the model or this workflow
-# changes. A runner has 4 processors and 16 GiB of memory, so three checks run at once; the largest
-# check needs about 4.5 GiB. The job keeps the longest time GitHub allows, so that the workflow adds
-# no limit of its own to the checks.
+# changes. A runner has 4 processors and 16 GiB of memory, and the largest check needs about 380 MiB, so
+# four checks run at once. The job keeps the longest time GitHub allows, so that the workflow adds no
+# limit of its own to the checks.
 
 name: keys-proverif
 
@@ -30,7 +30,7 @@ concurrency:
 env:
   PROVERIF_URL: https://bblanche.gitlabpages.inria.fr/proverif/proverif2.05.tar.gz
   PROVERIF_SHA256: 4871f53c32ab4a04669a060c4886ba5d9080496963fb980a9a62d2c429ceabc4
-  CHECKS_AT_ONCE: "3"
+  CHECKS_AT_ONCE: "4"
 
 jobs:
   check:

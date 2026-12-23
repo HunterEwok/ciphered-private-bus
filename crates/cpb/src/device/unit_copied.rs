@@ -58,6 +58,11 @@ const TRANSFER_LENGTH: u32 = 64;
 /// The application protocol of that transfer.
 const PROTOCOL: u16 = 7;
 
+/// How often the record of a raised boot count fails to be written before it is written.
+const FAILED_WRITES: usize = 2;
+/// More outputs than a device has before it stops because its key is copied.
+const MOST_OUTPUTS: usize = 8;
+
 /// The configuration of these tests: that of most tests, with room for copied keys.
 fn copied_config() -> Config {
     config_with(Limits { max_copied_keys: TEST_COPIED_KEYS, ..test_limits() }, KeyLocation::InLibrary)
@@ -713,6 +718,59 @@ fn an_announcement_under_the_own_key_with_a_higher_boot_count_is_answered_and_th
     // Another device holds the copy: the announcement of the same boot count is evidence there.
     give_to(&mut nodes, FIRST, SECOND, &copy).unwrap();
     taken_as_evidence(&mut nodes, FIRST, SECOND, &announced.bytes);
+}
+
+#[test]
+fn a_raised_boot_count_that_cannot_be_written_is_as_before_and_raised_again_by_the_next_copy() {
+    let mut memories = memories(&copied_host_config(), DEVICES);
+    let (mut nodes, group, first_round) = settled_hosted_group(&mut memories);
+    for (copied, from) in [(SECOND, FIRST), (HOST, FIRST)] {
+        let own = from_node(&first_round, copied);
+        let own_boot_count = session_in(&own).boot_count;
+        let higher = own_boot_count.checked_add(TEST_COPIED_KEYS).unwrap();
+        let copy = if copied == HOST {
+            // The host announces its session without a line.
+            let copy = SessionAnnouncement { boot_count: higher, ..session_in(&own) };
+            signed_again(&nodes[HOST], &group, &copy)
+        } else {
+            with_boot_count(&nodes[copied], &group, &own, higher)
+        };
+        // Each time the record fails, nothing is announced and no evidence is written.
+        for _ in 0..FAILED_WRITES {
+            taken_as_evidence(&mut nodes, copied, from, &copy);
+            let raised = poll_record(&mut nodes[copied].core).unwrap();
+            assert_eq!(raised.kind, RecordKind::BootCountAndSeed);
+            nodes[copied].core.confirm_store(raised.store_id, Status::StorageFailed.value(), 0).unwrap();
+            assert_eq!(nodes[copied].core.state().boot_count, own_boot_count);
+            assert_eq!(nodes[copied].core.state().stop_reason, StopReason::None);
+            assert!(poll_message(&mut nodes[copied].core).is_none());
+            assert!(poll_record(&mut nodes[copied].core).is_none());
+            // Its own announcement come back is no reason to raise it.
+            assert_eq!(give_to(&mut nodes, copied, from, &own), Err(Status::Discarded));
+            assert_eq!(discarded_by(&nodes[copied].core), Rule::Session);
+        }
+        taken_as_evidence(&mut nodes, copied, from, &copy);
+        let raised = poll_record(&mut nodes[copied].core).unwrap();
+        assert_eq!(raised.kind, RecordKind::BootCountAndSeed);
+        assert!(poll_message(&mut nodes[copied].core).is_none(), "nothing before its record is confirmed");
+        written(&mut nodes[copied], &raised);
+        assert_eq!(nodes[copied].core.state().boot_count, higher);
+        let (mut announced, mut evidence) = (None, None);
+        for _ in 0..MOST_OUTPUTS {
+            if let Some(record) = poll_record(&mut nodes[copied].core) {
+                written(&mut nodes[copied], &record);
+                evidence = evidence.or((record.kind == RecordKind::CopiedKeyEvidence).then_some(record));
+            }
+            announced = announced.or(poll_message(&mut nodes[copied].core));
+            nodes[copied].take_events();
+        }
+        let announced = announced.unwrap();
+        assert_eq!(session_in(&announced.bytes).boot_count, higher);
+        let expected = evidence_of(&group, &nodes[copied].public, &copy, &announced.bytes);
+        assert_evidence_record(&evidence.unwrap(), OWN_SLOT, &expected);
+        let state = nodes[copied].core.state();
+        assert_eq!((state.role, state.stop_reason), (Role::Stopped, StopReason::OwnKeyCopied));
+    }
 }
 
 /// Restarts the second group member in `memory` with its device key, its records of `group` and the

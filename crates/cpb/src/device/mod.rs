@@ -188,6 +188,8 @@ mod unit_session_support;
 #[cfg(test)]
 mod unit_short_code;
 #[cfg(test)]
+mod unit_short_code_deletion;
+#[cfg(test)]
 mod unit_short_code_ends;
 #[cfg(test)]
 mod unit_short_code_records;
@@ -873,7 +875,10 @@ pub struct Core<'m> {
     time: u64,
     random: RandomSource,
     device_key: Option<DeviceKey>,
+    /// The boot count of the current session, or of the last one.
     boot_count: u32,
+    /// The highest boot count known to be in nonvolatile memory.
+    stored_boot_count: u32,
     boot_record_loaded: bool,
     /// The number of the group state that removed the device, from its record given back
     /// (format 7.6).
@@ -884,7 +889,7 @@ pub struct Core<'m> {
     /// the first session takes the records (goal 2).
     shown_group_state: Option<u32>,
     /// Where that record stands in nonvolatile memory.
-    shown_record: bootstrap_shown::ShownRecord,
+    shown_record: store::RecordPlace,
     /// Whether the host took the group closure (see [`closure`]).
     closure: closure::Closure,
     /// Whether it waits for owner key updates the host no longer keeps (see [`waiting`]).
@@ -999,11 +1004,12 @@ impl<'m> Core<'m> {
             random: RandomSource::new(),
             device_key: None,
             boot_count: 0,
+            stored_boot_count: 0,
             boot_record_loaded: false,
             removed_by: None,
             polled_code_number: KeyReference::default(),
             shown_group_state: None,
-            shown_record: bootstrap_shown::ShownRecord::None,
+            shown_record: store::RecordPlace::None,
             closure: closure::Closure::NotTaken,
             missing_updates: waiting::MissingUpdates::None,
             copied_suite: None,
@@ -1396,6 +1402,7 @@ impl<'m> Core<'m> {
                     records::decode_boot_count_and_seed(bytes).map_err(|refusal| record_failure(refusal, here!()))?;
                 self.random.load(persistent);
                 self.boot_count = boot_count;
+                self.stored_boot_count = boot_count;
                 self.boot_record_loaded = true;
                 Ok(())
             }
@@ -1510,7 +1517,7 @@ impl<'m> Core<'m> {
         let internal = |location| Failure::new(Status::Internal, SECTION_RECORDS, location);
         let generation = self.choose_generation();
         if let Some(number) = self.shown_group_state {
-            self.shown_record = bootstrap_shown::ShownRecord::Held;
+            self.shown_record = store::RecordPlace::Held;
             if generation.is_none() && (self.group_records.group.is_none() || !self.hosts_epoch_given()?) {
                 return self.take_shown_set(key, number);
             }
@@ -2100,7 +2107,9 @@ impl<'m> Core<'m> {
                     | StoreContent::DeleteIssuedCertificate
                     | StoreContent::DeleteFullGroupState
                     | StoreContent::DeleteAdmissionRequest { .. }
-                    | StoreContent::DeleteShownGroupState => StoreOperation::Delete,
+                    | StoreContent::DeleteShownGroupState
+                    | StoreContent::DeleteShortCodeRegistration
+                    | StoreContent::DeleteShortCodeFailures => StoreOperation::Delete,
                     StoreContent::Managed(record) if record.deletes() => StoreOperation::Delete,
                     _ => StoreOperation::Write,
                 };
@@ -2163,10 +2172,10 @@ impl<'m> Core<'m> {
             StoreContent::ShownGroupState { .. } | StoreContent::DeleteShownGroupState => {
                 (RecordKind::ShownGroupState, records::SHOWN_GROUP_STATE_FORM, false)
             }
-            StoreContent::ShortCodeRegistration { .. } => {
+            StoreContent::ShortCodeRegistration { .. } | StoreContent::DeleteShortCodeRegistration => {
                 (RecordKind::ShortCodeRegistration, short_code_records::SHORT_CODE_REGISTRATION_FORM, true)
             }
-            StoreContent::ShortCodeFailures { .. } => {
+            StoreContent::ShortCodeFailures { .. } | StoreContent::DeleteShortCodeFailures => {
                 (RecordKind::ShortCodeFailures, short_code_records::SHORT_CODE_FAILURES_FORM, false)
             }
             StoreContent::OldestKeptEpoch { .. } | StoreContent::DeleteOldestKeptEpoch => {
@@ -2283,7 +2292,9 @@ impl<'m> Core<'m> {
             | StoreContent::DeleteIssuedCertificate
             | StoreContent::DeleteFullGroupState
             | StoreContent::DeleteAdmissionRequest { .. }
-            | StoreContent::DeleteShownGroupState => Ok((content, 0)),
+            | StoreContent::DeleteShownGroupState
+            | StoreContent::DeleteShortCodeRegistration
+            | StoreContent::DeleteShortCodeFailures => Ok((content, 0)),
             StoreContent::AdmissionRequest { slot } => Ok((content, self.write_request_record(slot)?)),
             StoreContent::ShownGroupState { group_state_number } => {
                 Ok((content, records::encode_shown_group_state(group_state_number, self.areas.record_out)?))
@@ -2332,7 +2343,7 @@ impl<'m> Core<'m> {
     /// core holds nothing that depended on the record: a device key not yet stored is erased and
     /// the call that made it is made again; a seed of this startup not yet stored is erased and
     /// the next need makes another; a session whose boot count is not stored stays unannounced
-    /// until the next [`Self::start_session`] (`api.md` 5.2).
+    /// until the next [`Self::start_session`], and the boot count is the one stored (`api.md` 5.2).
     ///
     /// # Errors
     ///
@@ -2387,18 +2398,8 @@ impl<'m> Core<'m> {
                     self.areas.erase_device_key();
                 }
             }
-            (StoreContent::BootCountAndSeed { seed_number, .. }, true) => {
-                self.random.seed_stored(seed_number);
-                if let Some(session) = self.session.as_mut().filter(|session| session.store_id == store_id) {
-                    session.stored = true;
-                    session.announcing = Announcing::KeysNeeded;
-                }
-            }
-            (StoreContent::BootCountAndSeed { seed_number, .. }, false) => {
-                self.random.seed_not_stored(seed_number);
-                if self.session.is_some_and(|session| session.store_id == store_id) {
-                    self.session = None;
-                }
+            (StoreContent::BootCountAndSeed { boot_count, seed_number }, written) => {
+                self.boot_count_stored(store_id, boot_count, seed_number, written);
             }
             (StoreContent::IssuedCertificate { host_number }, written) => {
                 self.issued_record_stored(host_number, written);
@@ -2421,7 +2422,10 @@ impl<'m> Core<'m> {
                 | StoreContent::DeleteFullGroupState,
                 written,
             ) => self.kept_record_stored(content, written),
-            (StoreContent::DeleteShownGroupState, written) => self.shown_record_deleted(written),
+            (StoreContent::DeleteShownGroupState, written) => self.shown_record.deleted(written),
+            (StoreContent::DeleteShortCodeRegistration | StoreContent::DeleteShortCodeFailures, written) => {
+                self.short_code.records.deleted(&content, written);
+            }
             (StoreContent::CertificateNumber, written) => self.certificate_number_stored(store_id, written),
             // The record of the group state held carries its Group too: one not stored changes nothing.
             (StoreContent::Group, _) => {}
@@ -2443,6 +2447,27 @@ impl<'m> Core<'m> {
         }
         self.advance_and_log();
         Ok(())
+    }
+
+    /// Takes the confirmation of the record `store_id` of a boot count and a random seed.
+    fn boot_count_stored(&mut self, store_id: u32, boot_count: u32, seed_number: u32, written: bool) {
+        let session = self.session.as_mut().filter(|session| session.store_id == store_id);
+        if written {
+            self.random.seed_stored(seed_number);
+            self.stored_boot_count = self.stored_boot_count.max(boot_count);
+            if let Some(session) = session {
+                session.stored = true;
+                session.announcing = Announcing::KeysNeeded;
+            }
+            self.boot_count = self.boot_count.max(boot_count);
+            return;
+        }
+        self.random.seed_not_stored(seed_number);
+        if session.is_some() {
+            // Nothing was sent under the boot count that was not written: it is as before.
+            self.session = None;
+            self.boot_count = self.stored_boot_count;
+        }
     }
 
     /// The next event and the `state_version` after it (`cpb_core_poll_event`).
@@ -2590,11 +2615,12 @@ impl<'m> Core<'m> {
         self.clear_tables();
         self.device_key = None;
         self.boot_count = 0;
+        self.stored_boot_count = 0;
         self.boot_record_loaded = false;
         self.removed_by = None;
         self.polled_code_number = KeyReference::default();
         self.shown_group_state = None;
-        self.shown_record = bootstrap_shown::ShownRecord::None;
+        self.shown_record = store::RecordPlace::None;
         self.codes = OpenCodes::default();
         self.bootstrapping = None;
         self.short_code = short_code_device::OwnShortCode::default();

@@ -16,9 +16,9 @@
 
 use super::Core;
 use super::bootstrap_exchange::{OWN_EXCHANGE, OtherSide};
-use super::bootstrap_shown::ShownRecord;
 use super::log::KeyReference;
 use super::names::{RecordKind, Role, Rule};
+use super::store::RecordPlace;
 use super::unit_bootstrap_support::*;
 use super::unit_group_support::Bytes;
 use super::unit_manage_support::OwnerKeys;
@@ -72,14 +72,14 @@ fn a_wiped_core_holds_nothing_of_bootstrapping() {
     nodes[NEW] = disks[NEW].restart(&mut memory, &nodes[NEW]);
     assert!(nodes[NEW].core.shown_group_state.is_some());
     nodes[NEW].core.start_session(START).unwrap();
-    assert_ne!(nodes[NEW].core.shown_record, ShownRecord::None);
+    assert_ne!(nodes[NEW].core.shown_record, RecordPlace::None);
     for node in &mut nodes {
         let core = &mut node.core;
         core.wipe().unwrap();
         assert!(core.areas.admission_requests.iter().all(|byte| *byte == 0));
         assert!(core.request_table.iter().all(is_new));
         assert_eq!(core.polled_code_number, KeyReference::default());
-        assert_eq!((core.shown_group_state, core.shown_record), (None, ShownRecord::None));
+        assert_eq!((core.shown_group_state, core.shown_record), (None, RecordPlace::None));
         assert!(is_new(&core.codes));
         assert!(core.bootstrapping.is_none());
         assert!(holds_no_exchange(core));

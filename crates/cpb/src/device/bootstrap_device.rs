@@ -33,7 +33,6 @@ use super::bootstrap_exchange::{
     OWN_EXCHANGE, OtherSide, OwnAnswer, OwnPacket, SECTION_BOOTSTRAPPING, exchange_view, internal,
 };
 use super::bootstrap_host::refusal;
-use super::bootstrap_shown::ShownRecord;
 use super::events::Event;
 use super::failure::{Failure, SECTION_ARGUMENTS, SECTION_RANDOMNESS, SECTION_START, here};
 use super::group::{encode_group_record, encode_group_state_record, encode_host_line_record};
@@ -43,7 +42,7 @@ use super::packets::seal_into;
 use super::peers::PeerLink;
 use super::receive::{Discard, LineFacts, Refusal};
 use super::session::{Announcing, held_group};
-use super::store::StoreContent;
+use super::store::{RecordPlace, StoreContent};
 use super::transmit::TransportAddress;
 use super::{Core, Phase, TakenGroup};
 use crate::codec::{
@@ -585,7 +584,7 @@ impl Core<'_> {
         }
         if marks {
             shown.marked = true;
-            self.shown_record = ShownRecord::Held;
+            self.shown_record = RecordPlace::Held;
         } else {
             shown.written = shown.written.saturating_add(1);
         }

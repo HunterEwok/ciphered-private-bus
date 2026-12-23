@@ -115,11 +115,45 @@ pub enum StoreContent {
         /// The version of the counts written.
         version: u32,
     },
+    /// The deletion of `CPB_RECORD_SHORT_CODE_REGISTRATION` of a code that nothing takes any more.
+    DeleteShortCodeRegistration,
+    /// The deletion of `CPB_RECORD_SHORT_CODE_FAILURES` of a device that holds a group.
+    DeleteShortCodeFailures,
     /// A record of the management of the group (see [`super::manage_records`]).
     Managed(super::manage_records::ManagedRecord),
     /// `CPB_RECORD_REMOVED`, `CPB_RECORD_UPDATE_UNAVAILABLE` or `CPB_RECORD_GROUP_CLOSURE`: what ended
     /// the part of the device in the group (format 6.6, 7.6, 9.8).
     Ending(super::ending::Ending),
+}
+
+/// Where a record that the core deletes once it is of no use any more stands in nonvolatile memory.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum RecordPlace {
+    /// There is none.
+    #[default]
+    None,
+    /// It is written.
+    Held,
+    /// Its deletion is queued.
+    Deleting,
+    /// Its deletion failed: it is tried again later.
+    DeletionFailed,
+}
+
+impl RecordPlace {
+    /// Takes the confirmation of a deletion. One written since the deletion was queued stands.
+    pub fn deleted(&mut self, written: bool) {
+        if *self != Self::Held {
+            *self = if written { Self::None } else { Self::DeletionFailed };
+        }
+    }
+
+    /// Has a deletion that failed tried again, when a session begins.
+    pub fn retry(&mut self) {
+        if *self == Self::DeletionFailed {
+            *self = Self::Held;
+        }
+    }
 }
 
 /// Where a record is in its life.

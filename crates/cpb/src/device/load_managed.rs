@@ -18,7 +18,6 @@
 //!   they are deleted.
 
 use super::approved::{ApprovedChange, decode_approved_change, decode_next_owner_key_proof};
-use super::bootstrap_shown::ShownRecord;
 use super::failure::{Failure, here};
 use super::former_host::FormerHost;
 use super::group::{HeldGroup, decode_group_state, refused_set};
@@ -26,6 +25,7 @@ use super::host::decode_full_group_state;
 use super::manage::{Change, ProofHeld, Step, Subject, WithoutState};
 use super::manage_records::Leftover;
 use super::names::{Rule, StopReason};
+use super::store::RecordPlace;
 use super::{Core, DeviceKey, Phase, TakenGroup};
 use crate::codec::{CipherSuite, Group};
 use crate::status::Status;
@@ -194,7 +194,7 @@ impl Core<'_> {
         let taken = self.take_group_records(key)?;
         self.group_taken = TakenGroup::Taken(taken);
         if self.shown_group_state.is_some() {
-            self.shown_record = ShownRecord::Held;
+            self.shown_record = RecordPlace::Held;
         }
         let Some(WithoutState { suite, .. }) = self.management.without_state else { return Ok(()) };
         // Evidence that the own key is copied stops the device again (format 7.3).

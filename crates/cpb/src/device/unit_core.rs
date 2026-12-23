@@ -331,7 +331,7 @@ fn a_failed_write_leaves_nothing_that_depended_on_it() {
     assert_eq!(boot_count_of(&session), 1);
     core.confirm_store(session.store_id, Status::StorageFailed.value(), PLATFORM_CODE).unwrap();
     core.start_session(NOW).unwrap();
-    assert_eq!(boot_count_of(&store_next(&mut core)), 2, "a boot count only grows");
+    assert_eq!(boot_count_of(&store_next(&mut core)), 1, "nothing was sent under the count that was not written");
 }
 
 #[test]

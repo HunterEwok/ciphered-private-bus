@@ -36,8 +36,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   a signature request, the group copy the application saves with every change, and a
   device that takes a group copy and becomes the host; the bootstrapping of a new device by a
   bootstrapping code of the host or of the device, or by a short code, with SPAKE2+ or SESPAKE by
-  the cipher suite and the failed attempts counted in nonvolatile memory, and the admission
-  request the host keeps for the group owner; and
+  the cipher suite and the failed attempts counted in nonvolatile memory, where the records of a
+  short code are deleted once the device needs it no more, and the admission request the host keeps
+  for the group owner; and
   owner keys kept as bytes, a key pair made from random bytes and a
   signature with it. `crates/cpb-ffi` exports every
   function of `include/cpb.h`; one of a part left out of the build returns

@@ -338,13 +338,14 @@ impl Core<'_> {
         if !self.announcement_verifies(announcement, MemberKey::Own)? {
             return Err(discard(Rule::Signature, here!()));
         }
-        let Some(session) = self.session else { return Err(discard(Rule::Session, here!())) };
         let boot_count = announcement.boot_count();
         let received = self.reference(label::SESSION_REFERENCE, announcement.session_key())?;
-        match boot_count.cmp(&session.boot_count) {
+        // A session whose boot count could not be written is none; a higher boot count is raised to then too.
+        let own_boot_count = self.session.map_or(self.boot_count, |session| session.boot_count);
+        match boot_count.cmp(&own_boot_count) {
             core::cmp::Ordering::Less => return Err(discard(Rule::Session, here!())),
-            // The own announcement come back.
-            core::cmp::Ordering::Equal if received == session.reference => {
+            // The own announcement come back, or one of a session that has ended.
+            core::cmp::Ordering::Equal if self.session.is_none_or(|session| received == session.reference) => {
                 return Err(discard(Rule::Session, here!()));
             }
             _ => {}
@@ -361,7 +362,7 @@ impl Core<'_> {
         if whole.is_none_or(|whole| whole > self.areas.evidence_stride) {
             return Err(capacity());
         }
-        if boot_count > session.boot_count {
+        if boot_count > own_boot_count {
             // The boot count is raised to that of the announcement, and a session announced with
             // it (format 7.3).
             let kept = self.boot_count;

@@ -880,16 +880,13 @@ impl Core<'_> {
         // A former host has the record of the full group state it hosted deleted with its others.
         let copied = self.hosted.is_none() && self.management.proof.is_some();
         let leftovers = &mut self.management.leftovers;
-        // One that is still being written is deleted once it is.
-        let written = |change: Change| matches!(change.step, Step::Copying | Step::Taking(_));
-        leftovers.add(Leftover::Approved, self.management.change.is_some_and(written));
         leftovers.add(Leftover::Proof, self.management.proof.is_some());
         leftovers.add(Leftover::FullGroupState, copied);
         leftovers.add(Leftover::OldestEpoch, copied);
         if copied {
             self.drop_every_update();
         }
-        self.drop_change();
+        self.drop_approved();
         self.management.proof = None;
         self.management.draft = None;
         self.management.closure = None;
@@ -897,6 +894,17 @@ impl Core<'_> {
         self.management.incoming = None;
         self.group_records.full_group_state = None;
         self.areas.erase_management();
+    }
+
+    /// Drops what the group owner approved on this device and it has not taken (format 11.3, 11.4), and has
+    /// its record deleted. The deletion does not wait for a later time as the group copy of it would, had
+    /// that not been saved.
+    pub(super) fn drop_approved(&mut self) {
+        // One that is still being written is deleted once it is.
+        let written = |change: Change| matches!(change.step, Step::Copying | Step::Taking(_));
+        self.management.leftovers.add(Leftover::Approved, self.management.change.is_some_and(written));
+        self.drop_change();
+        self.management.waits = false;
     }
 
     /// Drops the change being made. The group copy, which is lent from areas that change now, is lent no

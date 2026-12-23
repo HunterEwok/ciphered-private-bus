@@ -169,6 +169,11 @@ impl StoreContent {
     pub(super) const fn is_managed(&self) -> bool {
         matches!(self, Self::Managed(_))
     }
+
+    /// Whether it is one of them that the core holds: all but the group copy.
+    const fn is_managed_record(&self) -> bool {
+        self.is_managed() && !matches!(self, Self::Managed(ManagedRecord::GroupCopy))
+    }
 }
 
 impl Core<'_> {
@@ -186,7 +191,7 @@ impl Core<'_> {
             self.step(SECTION_ORDER, here!());
         }
         if self.management.waits
-            || self.store.holds(self.store_table, StoreContent::is_managed)
+            || self.store.holds(self.store_table, StoreContent::is_managed_record)
             || !self.store.has_room(self.store_table, 1)
         {
             return Ok(());
@@ -198,6 +203,11 @@ impl Core<'_> {
             return Ok(());
         }
         let Some(change) = self.management.change else { return Ok(()) };
+        // A group copy still to be confirmed is of this change, or of one dropped, whose confirmation must
+        // not count for this one.
+        if self.store.holds(self.store_table, StoreContent::is_managed) {
+            return Ok(());
+        }
         let record = match change.step {
             Step::Salting | Step::Signing => return Ok(()),
             Step::Approving => ManagedRecord::ApprovedChange,
@@ -350,7 +360,7 @@ impl Core<'_> {
         if !written {
             if record == ManagedRecord::ApprovedChange && step == Some(Step::Approving) {
                 self.drop_change();
-            } else {
+            } else if record.deletes() || step.is_some() {
                 self.management.waits = true;
             }
             return;

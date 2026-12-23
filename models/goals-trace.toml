@@ -373,7 +373,7 @@ section = "Axioms"
 phrase = "A device accepts a packet only if it belongs to its current pipe with the sender"
 status = "proven"
 properties = ["at_most_once", "this_session", "held_session", "peer_session", "receiver_session", "announced_first", "ended_session_setup", "ended_session_d", "accepted_packet_is_made_by_its_sender", "no_packet_is_accepted_under_an_ended_pipe"]
-runs = ["two_group_members_make_a_new_pipe_after_the_first_ended"]
+runs = ["two_group_members_make_a_new_pipe_after_the_first_ended", "pipe_made_after_an_end_carries_a_setup_packet"]
 # ---------- 1. Interoperability
 
 [[sentence]]

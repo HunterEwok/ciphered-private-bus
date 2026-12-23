@@ -713,6 +713,17 @@ pub fn took_step(world: &World, device: &CapturedDevice, mark: usize, name: &str
     world.captured_events_since(device.position, mark).iter().any(|step| step.contains(&wanted))
 }
 
+/// The steps named `name` of a captured device since `mark`, oldest first.
+#[must_use]
+pub fn steps_named(world: &World, device: &CapturedDevice, mark: usize, name: &str) -> Vec<Value> {
+    world
+        .captured_events_since(device.position, mark)
+        .iter()
+        .filter_map(|step| json::parse(step).ok())
+        .filter(|step| step.get("event").and_then(Value::as_text) == Some(name))
+        .collect()
+}
+
 /// Brings a captured device into `group` as a group member, as any new device comes: the host
 /// issues a code, the captured device bootstraps with it (format 8.2 to 8.4, 9.9), the group owner
 /// admits it, and it takes the group state update packet that names it with the group state certificate

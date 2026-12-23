@@ -39,7 +39,7 @@ The goals, the message format and the interface of the bus use the terms as defi
 - **Random seed.** A secret value that a device keeps in nonvolatile memory and mixes, at each startup, with the random input it has, to make its keys and random values and a new random seed from which the earlier one cannot be recovered. (NIST SP 800-90A: approx. seed; Mbed TLS: NV seed; USB: none; D-Bus: none)
 - **Receiver.** The device that a message is made for; in a transfer, the group member that the sender names. (USB: approx. sink; D-Bus: approx. destination)
 - **Sender.** The device that makes a message; in a transfer, the group member that begins it with a setup packet. (USB: approx. source; D-Bus: approx. sender)
-- **Session.** The operation of a device between two successive events of these kinds: a startup, an owner key update, the end of the session lifetime, a key of the session reaching its limit, a raise of its boot count, a lack of room to remember the boot count of one more device key.
+- **Session.** The operation of a device between two successive events of these kinds: a startup, an owner key update, the end of the session lifetime, a key of the session reaching its limit, a raise of its boot count, a lack of room for one more device that calls for a new session.
 - **Session announcement.** A message from a device about its new session.
 - **Session key pair.** A key pair that a device generates for one session and keeps only in volatile memory.
 - **Session lifetime.** The maximum duration of operation within a single session.

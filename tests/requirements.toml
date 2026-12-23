@@ -197,7 +197,7 @@ document = "format"
 section = "9.2"
 phrase = "`sequence_number` is 0 for the first packet sealed with a key and grows by 1 with each packet sealed with that key; a sender MUST NOT seal two packets with the same key and sequence number."
 party = "core"
-tests = ["tests/conformance/tests/power_loss.rs::packets_are_numbered_from_zero_by_one_under_each_key", "tests/conformance/tests/power_loss.rs::power_lost_at_writes_reuses_no_number"]
+tests = ["tests/conformance/tests/power_loss.rs::a_packet_sent_again_is_the_same_or_has_the_next_number", "tests/conformance/tests/power_loss.rs::packets_are_numbered_from_zero_by_one_under_each_key", "tests/conformance/tests/power_loss.rs::power_lost_at_writes_reuses_no_number"]
 
 [[keyword]]
 id = "F-023"
@@ -845,7 +845,7 @@ tests = ["tests/conformance/tests/captured_group_states.rs::new_device_discards_
 id = "R-054"
 section = "9.7"
 phrase = "The receiver takes the packet only if `owner_key_updates`, `group_state`, `host_line`, `own_line` and `own_absence` pass the checks 1, 2, 4 and 5 of a HostLine (Section 7.4), and discards the whole packet otherwise; in place of check 3, the last item below says what it takes when `group_state` is not later than the group state it holds."
-tests = ["tests/conformance/tests/captured_group_states.rs::member_takes_no_group_state_signed_for_another_group", "tests/conformance/tests/captured_host_lines.rs::an_update_packet_that_fails_a_check_moves_the_member_nowhere", "tests/conformance/tests/failed_packets.rs::an_update_packet_with_a_broken_tag_leaves_the_epoch"]
+tests = ["tests/conformance/tests/captured_group_states.rs::member_takes_no_group_state_signed_for_another_group", "tests/conformance/tests/captured_host_lines.rs::an_update_packet_that_fails_a_check_moves_the_member_nowhere", "tests/conformance/tests/failed_packets.rs::an_update_packet_in_parts_with_a_broken_tag_leaves_no_trace", "tests/conformance/tests/failed_packets.rs::an_update_packet_with_a_broken_tag_leaves_the_epoch"]
 
 [[receiver_check]]
 id = "R-055"

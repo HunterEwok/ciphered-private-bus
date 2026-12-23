@@ -54,6 +54,8 @@ const WEIGHT_BEYOND_PLAINTEXT: usize = 2;
 const LONGEST_PACKET_WEIGHT: usize = 1_889_921;
 /// The shortest plaintext of a packet: one byte (format 9.1).
 const SHORTEST_PLAINTEXT: usize = 1;
+/// The bytes of a part of a packet given in parts.
+const PART_LENGTH: usize = 97;
 /// The sequence numbers of the failed packets begin here, far above any the sender used.
 const FAILED_SEQUENCE_START: u64 = 1 << 40;
 /// Short failed packets given under one key: far below any limit, and enough to show that none of
@@ -391,6 +393,117 @@ fn an_update_packet_with_a_broken_tag_leaves_the_epoch() -> Result<(), Failure> 
         )?;
     }
     Ok(())
+}
+
+/// The packet of `an_update_packet_with_a_broken_tag_leaves_the_epoch` comes in parts, as a transport with
+/// short messages gives it: the member takes each part, and with the last one, which makes the packet whole,
+/// discards it. It reports nothing, writes nothing, asks for no signature, sends nothing and shows what it
+/// showed; the only trace is the count of failed packets of that key. The unbroken packet in the same parts
+/// then brings the member to the host's epoch (format 9.7, 9.10, 13.3; api.md 2.6, 4.1).
+///
+/// Requirement: R-054
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn an_update_packet_in_parts_with_a_broken_tag_leaves_no_trace() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/failed_packets.rs::an_update_packet_in_parts_with_a_broken_tag_leaves_no_trace";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    for suite in suites {
+        let mut world = World::new(SEED);
+        let group = group_with_members(&mut world, TEST, suite, 1)?;
+        begin_member_sessions(&mut world, TEST, &group)?;
+        let member = group.members.first().cloned().ok_or("the group has no member")?;
+        let participant = Participant::Device(member.device);
+        world.isolated.push(participant);
+        update_owner_key(&mut world, TEST, &group)?;
+        next_group_state(&mut world, TEST, &group)?;
+        world.isolated.retain(|isolated| *isolated != participant);
+        let call = world.start_session(member.device)?;
+        step_ok(&world, TEST, "api.md 3.1", call)?;
+        let update = held_group_state_update(&mut world, group.host.device, &member)?;
+        let mut broken = update.bytes.clone();
+        if let Some(last) = broken.last_mut() {
+            *last ^= TAG_BIT;
+        }
+        let before = snapshot(&mut world, member.device)?;
+        let mark = world.mark();
+        let (parts, last) = given_in_parts(&mut world, member.device, &update.from_address, &broken)?;
+        let after = snapshot(&mut world, member.device)?;
+        let checks: Vec<cpb_check> = world.logs_since(participant, mark).iter().map(|log| log.check).collect();
+        let sent = world.sent_since(participant, mark).len();
+        let asked = world.signature_requests_since(participant, mark).len();
+        let is_quiet = world.events_since(participant, mark).is_empty() && sent == 0 && asked == 0;
+        check(
+            &world,
+            required(
+                TEST,
+                &["R-054"],
+                "format 9.7, 9.10, 13.3; api.md 2.6, 4.1",
+                "a group member takes each part of a group state update packet with valid owner key updates and a \
+                 broken tag (CPB_STATUS_OK) and discards the packet with the last one (CPB_STATUS_DISCARDED, the log \
+                 names CPB_CHECK_PACKET_KEY): no event, no record written, no signature asked for, nothing sent, its \
+                 state unchanged",
+            ),
+            &format!(
+                "{suite:?}: {} parts before the last, all CPB_STATUS_OK: {}; the last {last:?}; checks logged \
+                 {checks:?}; events: {}; sent {sent}, signatures asked for {asked}; snapshot, records and writes \
+                 unchanged: {}",
+                parts.len(),
+                parts.iter().all(|status| *status == cpb_status::CPB_STATUS_OK),
+                event_kinds(&world, participant, mark),
+                before == after
+            ),
+            parts.len() > 1
+                && parts.iter().all(|status| *status == cpb_status::CPB_STATUS_OK)
+                && last == cpb_status::CPB_STATUS_DISCARDED
+                && checks.contains(&cpb_check::CPB_CHECK_PACKET_KEY)
+                && is_quiet
+                && before == after,
+        )?;
+        let mark = world.mark();
+        let (_, last) = given_in_parts(&mut world, member.device, &update.from_address, &update.bytes)?;
+        let at_once = reported_kind(&world, member.device, mark, cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED);
+        settle_network(&mut world, TEST)?;
+        let epoch = state_of(&mut world, member.device)?.epoch;
+        let host_epoch = state_of(&mut world, group.host.device)?.epoch;
+        check(
+            &world,
+            required(
+                TEST,
+                &["R-054"],
+                "format 9.7, 13.3",
+                "the same packet unbroken, in the same parts, then brings the member to the host's epoch: with its \
+                 last part the member reports CPB_EVENT_GROUP_STATE_ACCEPTED",
+            ),
+            &format!("{suite:?}: the last part {last:?}; the event: {at_once}; epoch {epoch} (host {host_epoch})"),
+            last == cpb_status::CPB_STATUS_OK && at_once && epoch == host_epoch,
+        )?;
+    }
+    Ok(())
+}
+
+/// Gives `device` a message in parts of `PART_LENGTH` bytes and lets it act on it: the statuses of the
+/// parts before the last, and that of the last.
+fn given_in_parts(
+    world: &mut World,
+    device: usize,
+    from: &[u8],
+    message: &[u8],
+) -> Result<(Vec<cpb_status>, cpb_status), Failure> {
+    let now = world.now;
+    let length_of = |bytes: &[u8]| u64::try_from(bytes.len()).unwrap_or(u64::MAX);
+    let whole = length_of(message);
+    let core = world.devices.get_mut(device).ok_or("no such device")?;
+    let mut statuses = Vec::new();
+    let mut offset: u64 = 0;
+    for part in message.chunks(PART_LENGTH) {
+        statuses.push(core.receive_part(now, from, whole, offset, part)?.status);
+        offset = offset.saturating_add(length_of(part));
+    }
+    world.settle(Participant::Device(device))?;
+    let last = statuses.pop().ok_or("an empty message has no parts")?;
+    Ok((statuses, last))
 }
 
 /// The limit of failed packets under one key in suite 0x0005, counted one per packet whatever its

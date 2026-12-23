@@ -88,9 +88,10 @@ whether a suite of real algorithms meets that idealisation is outside the model.
   the group owner gave, and a member, or the group, has one name under one number of a group state at
   every device. A group state
   certificate is signed as a whole, with the group state and its number, and the host signs one whole
-  under one number; which one is the newer is in `../bus/bus.pyv`. The host tells a member in a message of the same kind that it
-  cannot bring it to its epoch (update unavailable); the member stops nothing by it, waits, and goes on
-  once anybody brings it the records it lacks, which is a run the prover must build.
+  under one number; which one is the newer is in `../bus/bus.pyv`. The host tells a member in a message
+  of the same kind that it cannot bring it to its epoch (update unavailable); the member stops nothing
+  by it, waits, and goes on once anybody brings it the records it lacks, which is a run the prover must
+  build.
 - An owner key update, by pre-rotation (KERI: draft-ssmith-keri, 'Pre-rotation'). The record of the
   update names the group it leaves, with its epoch, the new owner key with its cipher suite, and the hash
   of the owner key after it, and nothing else: no host, no members and no new epoch, which a device counts

@@ -1124,7 +1124,7 @@ restriction NoSessionCapture:
 restriction MembersAreDevices:
   "All O e H D #i. Approved(O, e, H, D) @ i ==> Ex #j. Device(D) @ j"
 #endif
-#ifdef WITHOUT_CHECK_THAT_THE_HOST_SIGNED | WITHOUT_HOST_SIGNATURE_ON_CERTIFICATE | WITHOUT_HOST_NUMBER_IN_CERTIFICATE_SIGNATURE | WITHOUT_ONE_CERTIFICATE_UNDER_ONE_NUMBER | WITHOUT_SEALING_OF_CERTIFICATE_PACKET | WITHOUT_CHECK_OF_CERTIFICATE_SENDER | WITHOUT_BOOT_COUNT_IN_ANNOUNCEMENT_SIGNATURE | WITHOUT_INCREASE_OF_BOOT_COUNT | WITHOUT_ADDRESSEE_IN_ANNOUNCEMENT_SIGNATURE | WITHOUT_AUTHENTICATION_OF_PACKET_HEADER | WITHOUT_PACKET_KIND_IN_AUTHENTICATION | WITHOUT_GROUP_IN_ANNOUNCEMENT_AND_PACKET_KEY | WITHOUT_GROUP_IN_ANNOUNCEMENT_ONLY | WITHOUT_GROUP_IN_PACKET_KEY_ONLY | WITHOUT_ENCRYPTION_OF_PACKET_CONTENT | WITHOUT_CLOSING_OF_A_USED_CODE | WITHOUT_SIGNATURE_ON_NEW_DEVICE_ANNOUNCEMENT | WITHOUT_CHECK_OF_DEVICE_NAMED_IN_CODE | WITHOUT_PROPOSER_AS_DEVICE_OF_THE_REQUEST | WITHOUT_GROUP_STATE_IN_BOOTSTRAPPING | WITHOUT_CHECK_OF_HOST_NAMED_IN_CODE | WITHOUT_CHECK_OF_GROUP_NAMED_IN_CODE | WITHOUT_REFUSAL_OF_OWN_ANNOUNCEMENT | WITHOUT_SEPARATE_KEY_FOR_BOOTSTRAPPING | WITHOUT_SIGNATURE_ON_OWNER_KEY_UPDATE | WITHOUT_EPOCH_IN_OWNER_KEY_UPDATE_SIGNATURE | WITHOUT_CHECK_OF_GROUP_IN_OWNER_KEY_UPDATE | WITHOUT_NEXT_OWNER_KEY_ON_OWNER_KEY_UPDATE | WITHOUT_CHECK_OF_NEXT_OWNER_KEY_ON_UPDATE | WITHOUT_NEXT_KEY_HASH_IN_UPDATE_SIGNATURE | WITHOUT_CHECK_OF_CIPHER_SUITE_IN_UPDATE | WITHOUT_STOP_AFTER_GROUP_CLOSURE | WITHOUT_LEAVING_THE_EARLIER_EPOCH | WITHOUT_CHECK_OF_GROUP_IN_GROUP_CLOSURE | WITHOUT_SIGNATURE_CHECK_BEFORE_RAISE | WITHOUT_UNUSED_BOOT_COUNT_FOR_RAISE | WITHOUT_EVERY_OWNER_KEY_UPDATE_IN_ORDER | WITHOUT_BOTH_SIGNATURES_OF_EVIDENCE | WITHOUT_EQUAL_BOOT_COUNTS_OF_EVIDENCE | WITHOUT_DIFFERENT_SESSION_KEYS_OF_EVIDENCE | WITHOUT_SEALING_OF_PROPOSED_NAME | WITHOUT_SEALING_OF_UPDATE_UNAVAILABLE | WITHOUT_CHECK_OF_UPDATE_UNAVAILABLE_SENDER | WITHOUT_ONE_DEVICE_KEY_OF_EVIDENCE | WITHOUT_CHECK_FOR_OWN_SESSION_BEFORE_RAISE | WITHOUT_STOP_AFTER_REMOVAL | WITHOUT_CHECK_OF_DISPLAY_NAMES | WITHOUT_CHECK_OF_GROUP_NAME | WITHOUT_ONE_LINE_PER_GROUP_MEMBER | WITHOUT_LINES_KEPT_APART_FROM_GROUP_NAME | WITHOUT_CHECK_THAT_THE_SENDER_IS_A_MEMBER | WITHOUT_ERASURE_OF_ENDED_PIPE_KEYS | WITHOUT_END_OF_EXCHANGE_IN_EARLIER_EPOCH | WITHOUT_ERASURE_OF_ENDED_SESSION | WITHOUT_END_OF_SESSION_AT_OWNER_KEY_UPDATE
+#ifdef WITHOUT_CHECK_THAT_THE_HOST_SIGNED | WITHOUT_HOST_SIGNATURE_ON_CERTIFICATE | WITHOUT_HOST_NUMBER_IN_CERTIFICATE_SIGNATURE | WITHOUT_ONE_CERTIFICATE_UNDER_ONE_NUMBER | WITHOUT_SEALING_OF_CERTIFICATE_PACKET | WITHOUT_CHECK_OF_CERTIFICATE_SENDER | WITHOUT_BOOT_COUNT_IN_ANNOUNCEMENT_SIGNATURE | WITHOUT_INCREASE_OF_BOOT_COUNT | WITHOUT_ADDRESSEE_IN_ANNOUNCEMENT_SIGNATURE | WITHOUT_AUTHENTICATION_OF_PACKET_HEADER | WITHOUT_PACKET_KIND_IN_AUTHENTICATION | WITHOUT_GROUP_IN_ANNOUNCEMENT_AND_PACKET_KEY | WITHOUT_GROUP_IN_ANNOUNCEMENT_ONLY | WITHOUT_GROUP_IN_PACKET_KEY_ONLY | WITHOUT_ENCRYPTION_OF_PACKET_CONTENT | WITHOUT_CLOSING_OF_A_USED_CODE | WITHOUT_SIGNATURE_ON_NEW_DEVICE_ANNOUNCEMENT | WITHOUT_CHECK_OF_DEVICE_NAMED_IN_CODE | WITHOUT_PROPOSER_AS_DEVICE_OF_THE_REQUEST | WITHOUT_GROUP_STATE_IN_BOOTSTRAPPING | WITHOUT_CHECK_OF_HOST_NAMED_IN_CODE | WITHOUT_CHECK_OF_GROUP_NAMED_IN_CODE | WITHOUT_REFUSAL_OF_OWN_ANNOUNCEMENT | WITHOUT_SEPARATE_KEY_FOR_BOOTSTRAPPING | WITHOUT_SIGNATURE_ON_OWNER_KEY_UPDATE | WITHOUT_EPOCH_IN_OWNER_KEY_UPDATE_SIGNATURE | WITHOUT_CHECK_OF_GROUP_IN_OWNER_KEY_UPDATE | WITHOUT_NEXT_OWNER_KEY_ON_OWNER_KEY_UPDATE | WITHOUT_CHECK_OF_NEXT_OWNER_KEY_ON_UPDATE | WITHOUT_NEXT_KEY_HASH_IN_UPDATE_SIGNATURE | WITHOUT_CHECK_OF_CIPHER_SUITE_IN_UPDATE | WITHOUT_STOP_AFTER_GROUP_CLOSURE | WITHOUT_LEAVING_THE_EARLIER_EPOCH | WITHOUT_CHECK_OF_GROUP_IN_GROUP_CLOSURE | WITHOUT_SIGNATURE_CHECK_BEFORE_RAISE | WITHOUT_UNUSED_BOOT_COUNT_FOR_RAISE | WITHOUT_EVERY_OWNER_KEY_UPDATE_IN_ORDER | WITHOUT_BOTH_SIGNATURES_OF_EVIDENCE | WITHOUT_EQUAL_BOOT_COUNTS_OF_EVIDENCE | WITHOUT_DIFFERENT_SESSION_KEYS_OF_EVIDENCE | WITHOUT_SEALING_OF_PROPOSED_NAME | WITHOUT_SEALING_OF_UPDATE_UNAVAILABLE | WITHOUT_CHECK_OF_UPDATE_UNAVAILABLE_SENDER | WITHOUT_ONE_DEVICE_KEY_OF_EVIDENCE | WITHOUT_CHECK_FOR_OWN_SESSION_BEFORE_RAISE | WITHOUT_STOP_AFTER_REMOVAL | WITHOUT_CHECK_OF_DISPLAY_NAMES | WITHOUT_CHECK_OF_GROUP_NAME | WITHOUT_LINES_KEPT_APART_FROM_GROUP_NAME | WITHOUT_CHECK_THAT_THE_SENDER_IS_A_MEMBER | WITHOUT_ERASURE_OF_ENDED_PIPE_KEYS | WITHOUT_END_OF_EXCHANGE_IN_EARLIER_EPOCH | WITHOUT_ERASURE_OF_ENDED_SESSION | WITHOUT_END_OF_SESSION_AT_OWNER_KEY_UPDATE
 restriction NoCapture:
   "All D #i. Captured(D) @ i ==> F"
 #endif
@@ -2559,24 +2559,52 @@ deprio:
 deprio:
   regex "!Bound\("
 
-// For the secrecy of a packet: the same, and how a device came into its group is asked last. The
-// counterexample of the variant is built faster in the first order.
-#ifdef WITHOUT_ENCRYPTION_OF_PACKET_CONTENT
-tactic: sessions
+// For the secrecy of what a packet of a pipe carries: first the body, the packet, its key, and which session made a
+// secret of that key; the lemma on the shared secret then speaks of it. How a device came to its secrets, a
+// bootstrapping code and its group are asked last.
+tactic: sender_of_the_secret
 presort: S
 prio:
-  regex "!KU\( senc\("
+  regex "!KU\( ~nm"
+prio:
+  regex "!KU\( ~m"
+prio:
+  regex "!KU\( senc\(<'data'"
+prio:
+  regex "!KU\( senc\(<'setup'"
+prio:
+  regex "!KU\( senc\(<'statepacket'"
+prio:
+  regex "!KU\( senc\(<'packet'"
 prio:
   regex "!KU\( h\(<'key'"
 prio:
-  regex "!KU\( ~code_secret"
+  regex "!Made\("
 prio:
   regex "!KU\( ~ss"
-prio:
-  regex "!KU\( ~sk"
-prio:
-  regex "!KU\( ~ltk"
-#else
+deprio:
+  regex "!Got\("
+deprio:
+  regex "!Entry\("
+deprio:
+  regex "!KU\( ~code_secret"
+deprio:
+  regex "!KU\( codekey\("
+deprio:
+  regex "!KU\( senc\(<'bootstrap"
+deprio:
+  regex "!KU\( sign\(<'state'"
+deprio:
+  regex "!Peer\("
+deprio:
+  regex "!CodeHost\("
+deprio:
+  regex "!CodeNew\("
+deprio:
+  regex "!Bound\("
+
+// For the secrecy of the name a new device proposes: the packet, its key and the secrets of the key first, and how a
+// device came into its group last.
 tactic: sessions
 presort: S
 prio:
@@ -2611,7 +2639,6 @@ deprio:
   regex "!CodeNew\("
 deprio:
   regex "!Bound\("
-#endif
 
 /* ------------------------------------------------------------------------------------------------ runs */
 
@@ -3558,13 +3585,13 @@ lemma display_name_is_given_by_the_group_owner [heuristic={names}]:
 // every device that takes it: one root under one number, one line of a key in a tree, and one name of the
 // group under a root, unless the owner key is revealed before one of the two. The variant
 // WITHOUT_ONE_LINE_PER_GROUP_MEMBER lets the group owner put two lines of one key into a tree; for it the lemma is
-// stated for one run, as display_name_is_given_by_the_group_owner for its variants, in which the device learns both
-// lines of the host and takes two state packets. The two steps that learn a line of the host are not stated to be the
-// only ones: they look alike, and the prover would try each for each. The variant WITHOUT_ONE_GROUP_STATE_PER_NUMBER
+// stated for one run, as display_name_is_given_by_the_group_owner for its variants, in which the host is captured and
+// has no session of its own: the device learns one line of the host, takes from the adversary, who holds the key of the
+// host, a state packet with the name of that line, then learns the other line and takes a state packet with the other
+// name, both with one certificate of the host. The variant WITHOUT_ONE_GROUP_STATE_PER_NUMBER
 // lets the group owner sign two roots under one number; for it the lemma is stated for one run in which the host is
-// captured and has no session of its own: the device learns the line of the host under one root and its own line
-// under the other, and takes from the adversary, who holds the key of the host, a state packet about each line, with
-// the name of the group under its root. The variant WITHOUT_LINES_KEPT_APART_FROM_GROUP_NAME lets a line name
+// captured as well: the device learns the line of the host under one root and its own line under the other, and takes
+// from the adversary a state packet about each line, with the name of the group under its root. The variant WITHOUT_LINES_KEPT_APART_FROM_GROUP_NAME lets a line name
 // 'group'; for it the lemma is stated for one run in which the device takes one state packet about that line from the
 // host. In both every other step is a case of the conclusion.
 // property (goal 2): two devices take one display name for one key in one group state.
@@ -3572,32 +3599,42 @@ lemma display_name_is_given_by_the_group_owner [heuristic={names}]:
 #ifdef WITHOUT_ONE_LINE_PER_GROUP_MEMBER
 // This form is weaker than the lemma: it assumes no less and has no fewer cases that make it hold.
 lemma display_name_is_the_same_for_all_group_members:
-  "All A O w e H n1 n2 ekA ekH l what ssA ssH t j1 j2 #i #j #o #l1 #l2 #l3 #l4 #a1 #a2 #a3 #a4 #e1 #f1 #f2 #r1 #p1 #p2 #p3.
-      NameTaken(A, <O, w>, e, H, n1) @ i & NameTaken(A, <O, w>, e, H, n2) @ j & Owner(O) @ o
-    & StatePacketTaken(A, ekA, H, ekH, <O, w>, e, <'cstate', l, H, what>) @ i
-    & StatePacketTaken(A, ekA, H, ekH, <O, w>, e, <'cstate', l, H, what>) @ j
-    & Listed(H, <O, w>, e, l, H, what) @ e1 & Founded(H, <O, w>) @ f1 & Founded(A, <O, w>) @ f2
-    & Learned(A, <O, w>, e, H, H) @ l1 & Learned(A, <O, w>, e, H, H) @ l2
-    & Learned(H, <O, w>, e, H, A) @ l4 & Learned(H, <O, w>, e, H, H) @ l3
-    & Answered(A, ekA, H, ekH, ssA) @ a1 & Answered(H, ekH, A, ekA, ssH) @ a2
-    & Accepted(A, ekA, H, ekH, ssH) @ a3 & Accepted(H, ekH, A, ekA, ssA) @ a4
-    & ApprovedRoot(<O, w>, e, H) @ r1 & Approved(<O, w>, e, H, H) @ p1 & Approved(<O, w>, e, H, H) @ p3
-    & Approved(<O, w>, e, H, A) @ p2 & NamedByOwner(<O, w>, e, H, n1) @ p1 & NamedByOwner(<O, w>, e, H, n2) @ p3
-    & Included(t, <'line', j1, H, h(n1)>) @ l1 & Included(t, <'line', j2, H, h(n2)>) @ l2 & #i < #j ==>
-      n1 = n2 | (Ex #r. RevealOwner(O) @ r & (#r < #i | #r < #j))
-    | (Ex v0 v1 v2 v3 v4 #x. Answered(v0, v1, v2, v3, v4) @ x & not (#x = #a1) & not (#x = #a2))
-    | (Ex v0 v1 v2 v3 v4 #x. Accepted(v0, v1, v2, v3, v4) @ x & not (#x = #a3) & not (#x = #a4))
-    | (Ex v0 v1 v2 v3 v4 v5 #x. Listed(v0, v1, v2, v3, v4, v5) @ x & not (#x = #e1))
-    | (Ex G2 e2 H2 #x. ApprovedRoot(G2, e2, H2) @ x & not (#x = #r1))
-    | (Ex G2 e2 H2 D2 #x. Approved(G2, e2, H2, D2) @ x & not (#x = #p1) & not (#x = #p2) & not (#x = #p3) & not (#x = #r1))
-    | (Ex O1 O3 #x #y. Owner(O1) @ x & Owner(O3) @ y & not (#x = #o) & not (#y = #o) & not (#x = #y))
-    | (Ex D2 ek1 ek2 #x #y. Start(D2, ek1) @ x & Start(D2, ek2) @ y & not (#x = #y))
-    | (Ex D2 #x. Captured(D2) @ x) | (Ex D2 ek #x. CapturedSess(D2, ek) @ x)
-    | (Ex O2 k2 h2 m2 #x. Sent(O2, k2, h2, m2) @ x)
-    | (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
-    | (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x) | (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    | (Ex A2 B c1 c2 #x. SentBack(A2, B, c1, c2) @ x) | (Ex D2 c #x. Raised(D2, c) @ x)
-    | (Ex t1 D1 #x. KeyOut(t1, D1) @ x) | (Ex c1 #x. CodeGuessed(c1) @ x) | (Ex t1 #x. AdvTree(t1) @ x)"
+  "All P w1 Q e A H n1 n2 ekA ekH l body ssA ssH tree j1 j2
+      #i #j #c #o1 #o2 #l1 #l2 #a1 #a2 #f1 #r1 #p1 #s1.
+      NameTaken(A, <P, w1, h(Q)>, e, H, n1) @ i & CertificateTaken(A, <P, w1, h(Q)>, e, H, l, body) @ i
+    & NameTaken(A, <P, w1, h(Q)>, e, H, n2) @ j & CertificateTaken(A, <P, w1, h(Q)>, e, H, l, body) @ j & #a2 < #l2 & #i < #l2 & #l2 < #j
+    & Owner(P) @ o1 & Owner(Q) @ o2 & Captured(H) @ c & not (A = H) & Start(A, ekA) @ s1 & Founded(A, <P, w1, h(Q)>) @ f1
+    & ApprovedRoot(<P, w1, h(Q)>, e, H) @ r1 & OwnerTree(tree) @ r1
+    & InTree(tree, <'line', j1, H, h(n1)>) @ r1 & NamedByOwner(<P, w1, h(Q)>, e, H, n1) @ r1
+    & Approved(<P, w1, h(Q)>, e, H, H) @ p1 & InTree(tree, <'line', j2, H, h(n2)>) @ p1 & NamedByOwner(<P, w1, h(Q)>, e, H, n2) @ p1 & not (#p1 = #r1)
+    & Learned(A, <P, w1, h(Q)>, e, H, H) @ l1 & Learned(A, <P, w1, h(Q)>, e, H, H) @ l2 & not (#l1 = #l2)
+    & Included(tree, <'line', j1, H, h(n1)>) @ l1 & Included(tree, <'line', j2, H, h(n2)>) @ l2
+    & Included(tree, <'line', j1, H, h(n1)>) @ l2
+    & Answered(A, ekA, H, ekH, ssA) @ a1 & Accepted(A, ekA, H, ekH, ssH) @ a2
+    & (All v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x ==> #x = #l1 | #x = #l2)
+    & (All v0 v1 v2 v3 v4 #x. Answered(v0, v1, v2, v3, v4) @ x ==> #x = #a1)
+    & (All v0 v1 v2 v3 v4 #x. Accepted(v0, v1, v2, v3, v4) @ x ==> #x = #a2)
+    & (All v0 v1 #x. Founded(v0, v1) @ x ==> #x = #f1)
+    & (All v0 v1 v2 #x. ApprovedRoot(v0, v1, v2) @ x ==> #x = #r1)
+    & (All v0 v1 v2 v3 #x. Approved(v0, v1, v2, v3) @ x ==> #x = #p1 | #x = #r1)
+    & (All v0 #x. Owner(v0) @ x ==> #x = #o1 | #x = #o2)
+    & (All v0 #x. Captured(v0) @ x ==> #x = #c)
+    & (All v0 v1 #x. Start(v0, v1) @ x ==> #x = #s1)
+    & not (Ex v0 v1 #x. CapturedSess(v0, v1) @ x)
+    & not (Ex v0 v1 v2 v3 #x. Sent(v0, v1, v2, v3) @ x)
+    & not (Ex v0 v1 v2 v3 v4 v5 #x. Listed(v0, v1, v2, v3, v4, v5) @ x)
+    & not (Ex v0 v1 #x. KeyOut(v0, v1) @ x)
+    & not (Ex v0 #x. AdvTree(v0) @ x)
+    & not (Ex v0 #x. RevealOwner(v0) @ x)
+    & not (Ex v0 v1 v2 v3 v4 v5 v6 #x. StatePacketSent(v0, v1, v2, v3, v4, v5, v6) @ x)
+    & not (Ex v0 v1 v2 v3 v4 v5 v6 #x. CodeIssued(v0, v1, v2, v3, v4, v5, v6) @ x)
+    & not (Ex v0 #x. CodeGuessed(v0) @ x)
+    & not (Ex v0 v1 v2 v3 #x. Moved(v0, v1, v2, v3) @ x)
+    & not (Ex v0 v1 v2 #x. ApprovedUpdate(v0, v1, v2) @ x)
+    & not (Ex v0 v1 v2 v3 #x. SentBack(v0, v1, v2, v3) @ x)
+    & not (Ex v0 v1 #x. Raised(v0, v1) @ x)
+    ==>
+      n1 = n2 | (Ex #r. RevealOwner(P) @ r & (#r < #i | #r < #j))"
 
 #endif
 #ifdef WITHOUT_ONE_GROUP_STATE_PER_NUMBER
@@ -4057,7 +4094,7 @@ lemma payload_is_read_only_by_sender_and_receiver:
     | ((Ex #x. Captured(B) @ x & #x < #i) & not (Ex #s. Start(B, ekB) @ s))"
 #endif
 #ifdef not WITHOUT_SIGNATURE_ON_SESSION_ANNOUNCEMENT & not WITHOUT_ENCRYPTION_OF_PACKET_CONTENT
-lemma payload_is_read_only_by_sender_and_receiver [heuristic={sessions}]:
+lemma payload_is_read_only_by_sender_and_receiver [heuristic={sender_of_the_secret}]:
   "All O kind e A ekA B ekB t q m #i #k #d.
       Sent(O, kind, <e, A, ekA, B, ekB, t, q>, m) @ i & K(m) @ k & Device(B) @ d ==>
       (Ex #x. CapturedSess(A, ekA) @ x & #x < #k)
@@ -4098,7 +4135,7 @@ lemma display_names_from_the_host_are_hidden_from_the_network:
     | (Ex A2 B2 c1 c2 #x. SentBack(A2, B2, c1, c2) @ x) | (Ex D2 c #x. Raised(D2, c) @ x)
     | (Ex t1 D1 #x. KeyOut(t1, D1) @ x) | (Ex c1 #x. CodeGuessed(c1) @ x) | (Ex t1 #x. AdvTree(t1) @ x)"
 #else
-lemma display_names_from_the_host_are_hidden_from_the_network [heuristic={sessions}]:
+lemma display_names_from_the_host_are_hidden_from_the_network [heuristic={sender_of_the_secret}]:
   "All H ekH A ekA nm #i #k #d. NamesSent(H, ekH, A, ekA, nm) @ i & K(nm) @ k & Device(A) @ d ==>
       (Ex #x. CapturedSess(H, ekH) @ x & #x < #k)
     | (Ex #x. CapturedSess(A, ekA) @ x & #x < #k)

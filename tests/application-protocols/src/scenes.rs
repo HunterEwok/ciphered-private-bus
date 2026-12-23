@@ -6,7 +6,7 @@
 
 use std::fmt::Write as _;
 
-use cpb_application_protocols_sys::cpb_exchange_outcome;
+use cpb_application_protocols_sys::{cpb_exchange_outcome, cpb_protocols_status};
 use cpb_conformance::Failure;
 use cpb_simulator::Envelope;
 
@@ -20,6 +20,13 @@ pub const ASKER: usize = 0;
 pub const ANSWERER: usize = 1;
 /// A third member.
 pub const THIRD: usize = 2;
+/// The statuses of a message between two devices of which neither may send to the other. The core can then
+/// hold no session of the receiver, and does not tell it from a device whose session has not come yet
+/// (`CPB_STATUS_NO_PEER_SESSION`).
+pub const NO_DIRECTION_PERMITTED: [cpb_protocols_status; 2] = [
+    cpb_protocols_status::CPB_PROTOCOLS_STATUS_NOT_PERMITTED,
+    cpb_protocols_status::CPB_PROTOCOLS_STATUS_NO_PEER_SESSION,
+];
 /// The two modes, as the first byte of a request of the test protocol names them.
 pub const MODES: [u8; 2] = [IDEMPOTENT, AT_MOST_ONCE];
 
@@ -185,11 +192,7 @@ impl Stand {
     /// # Errors
     ///
     /// The library refused.
-    pub fn sent(
-        &self,
-        function: &str,
-        status: cpb_application_protocols_sys::cpb_protocols_status,
-    ) -> Result<(), Failure> {
+    pub fn sent(&self, function: &str, status: cpb_protocols_status) -> Result<(), Failure> {
         self.check(
             &[],
             "3.5",

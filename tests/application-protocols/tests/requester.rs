@@ -13,7 +13,7 @@ use cpb_application_protocols_tests::messages::{
 };
 use cpb_application_protocols_tests::protocols::{AT_MOST_ONCE, IDEMPOTENT};
 use cpb_application_protocols_tests::scenes::{
-    ANSWERER, ASKER, MODES, THIRD, ended_with, lamp_body, told, told_outcome,
+    ANSWERER, ASKER, MODES, NO_DIRECTION_PERMITTED, THIRD, ended_with, lamp_body, told, told_outcome,
 };
 use cpb_application_protocols_tests::stand::{FILES, LAMP, LONGEST_RESPONSE, OK, SENSOR, Stand, everything};
 use cpb_application_protocols_tests::test_name;
@@ -141,7 +141,7 @@ fn a_request_is_not_sent_where_no_answer_can_come() -> Result<(), Failure> {
     let one_way = [Status::CPB_PROTOCOLS_STATUS_RESPONSE_NOT_PERMITTED];
     is_refused(&mut stand, "the responder may not send to the requester", &one_way)?;
     stand.permit(ASKER, ANSWERER, false)?;
-    is_refused(&mut stand, "no direction is permitted", &[Status::CPB_PROTOCOLS_STATUS_NOT_PERMITTED])?;
+    is_refused(&mut stand, "no direction is permitted", &NO_DIRECTION_PERMITTED)?;
     stand.permit(ANSWERER, ASKER, true)?;
     is_refused(&mut stand, "the requester may not send", &[Status::CPB_PROTOCOLS_STATUS_NOT_PERMITTED])?;
     stand.permit(ASKER, ANSWERER, true)?;

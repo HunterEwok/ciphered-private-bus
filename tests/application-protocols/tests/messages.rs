@@ -9,10 +9,11 @@ use cpb_application_protocols_tests::messages::{
     TRANSFER_RECEIPT, packets,
 };
 use cpb_application_protocols_tests::protocols::{AT_MOST_ONCE, Definition, Detail, ProtocolsEvent, Setup};
-use cpb_application_protocols_tests::scenes::{ANSWERER, ASKER, THIRD, lamp_body, told};
+use cpb_application_protocols_tests::scenes::{ANSWERER, ASKER, NO_DIRECTION_PERMITTED, THIRD, lamp_body, told};
 use cpb_application_protocols_tests::stand::{LAMP, LONGEST_NOTIFICATION, OK, SENSOR, Stand, everything, lamp};
 use cpb_application_protocols_tests::test_name;
 use cpb_conformance::Failure;
+use cpb_simulator::Participant;
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x4E4F_5445;
@@ -297,13 +298,16 @@ fn a_notification_needs_one_permission_and_keeps_its_bytes() -> Result<(), Failu
         status == cpb_protocols_status::CPB_PROTOCOLS_STATUS_UNKNOWN_PROTOCOL,
     )?;
     stand.permit(ASKER, ANSWERER, false)?;
+    let mark = stand.world.mark();
     let (status, _) = stand.notify(ASKER, ANSWERER, LAMP, b"news")?;
+    let asker = Participant::Device(stand.position(ASKER)?);
+    let sent = stand.world.sent_since(asker, mark).len();
     stand.check(
         &["L-041"],
         "3.8",
-        "without its permission it is not sent",
-        &format!("{status:?}"),
-        status == cpb_protocols_status::CPB_PROTOCOLS_STATUS_NOT_PERMITTED,
+        "with no direction permitted it is not sent",
+        &format!("{status:?}, {sent} messages sent"),
+        NO_DIRECTION_PERMITTED.contains(&status) && sent == 0,
     )?;
     stand.finish()
 }

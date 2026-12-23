@@ -15,7 +15,7 @@ TEST_FILE = """//! Tests of something.
 /// One test.
 ///
 /// Requirement: F-001
-/// Requirement: T-002
+/// Requirement: T-001
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn first_test() -> Result<(), Failure> {
@@ -36,7 +36,7 @@ id = "F-001"
 tests = []
 
 [[transition]]
-id = "T-002"
+id = "T-001"
 tests = ["tests/other.rs::kept"]
 
 [[transition]]
@@ -64,7 +64,7 @@ class LinkTest(unittest.TestCase):
         cited = link_requirements.citations_of_file(self.path)
         prefix = "tests/conformance/tests/sample.rs::"
         self.assertEqual(cited["F-001"], {prefix + "first_test"})
-        self.assertEqual(cited["T-002"], {prefix + "first_test"})
+        self.assertEqual(cited["T-001"], {prefix + "first_test"})
         self.assertNotIn("T-003", cited)
 
     def test_a_citation_of_a_whole_file_is_an_error(self) -> None:
@@ -80,7 +80,7 @@ class LinkTest(unittest.TestCase):
     def test_linking_adds_and_keeps(self) -> None:
         cited = link_requirements.citations_of_file(self.path)
         result, changed = link_requirements.linked(TABLE, cited)
-        self.assertEqual(changed, ["F-001", "T-002"])
+        self.assertEqual(changed, ["F-001", "T-001"])
         self.assertIn('tests = ["tests/conformance/tests/sample.rs::first_test", "tests/other.rs::kept"]', result)
         again, changed_again = link_requirements.linked(result, cited)
         self.assertEqual((again, changed_again), (result, []))

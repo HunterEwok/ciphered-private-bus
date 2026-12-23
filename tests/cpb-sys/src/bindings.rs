@@ -26,6 +26,7 @@ pub const CPB_CODE_SECRET_LENGTH: u32 = 32;
 pub const CPB_KEY_POINTER_LENGTH: u32 = 8;
 pub const CPB_MAX_MEMBERS: u32 = 65535;
 pub const CPB_MAX_EPOCH: u32 = 65535;
+pub const CPB_FIRST_GROUP_STATE_NUMBER: u32 = 1;
 pub const CPB_CLOSURE_STATE_NUMBER: u32 = 4294967295;
 pub const CPB_MAX_LINE_LIST_ENTRIES: u32 = 4096;
 pub const CPB_MAX_PATH_HASHES: u32 = 16;
@@ -83,19 +84,17 @@ impl cpb_status {
     pub const CPB_STATUS_INTERNAL: Self = Self(22);
     pub const CPB_STATUS_NOT_BUILT: Self = Self(23);
     pub const CPB_STATUS_SIGNATURE_CANCELLED: Self = Self(24);
-    pub const CPB_STATUS_HOST_MAY_LACK_MEMORY: Self = Self(26);
     pub const CPB_STATUS_NOT_IN_SUITE: Self = Self(27);
     pub const CPB_STATUS_RECORD_TOO_NEW: Self = Self(28);
     pub const CPB_STATUS_PEER_KEY_REVOKED: Self = Self(29);
     pub const CPB_STATUS_PEER_KEY_COPIED: Self = Self(30);
     pub const CPB_STATUS_SHORT_CODE_WINDOW_CLOSED: Self = Self(31);
-    pub const CPB_STATUS_KEY_NOT_ERASED: Self = Self(32);
     pub const CPB_STATUS_GROUP_CLOSED: Self = Self(33);
     pub const CPB_STATUS_SEED_NOT_STORED: Self = Self(34);
     pub const CPB_STATUS_BLOCKED: Self = Self(25);
 
     /// Every value of the header, in its order.
-    pub const ALL: [Self; 35] = [
+    pub const ALL: [Self; 33] = [
         Self::CPB_STATUS_OK,
         Self::CPB_STATUS_EMPTY,
         Self::CPB_STATUS_DISCARDED,
@@ -121,13 +120,11 @@ impl cpb_status {
         Self::CPB_STATUS_INTERNAL,
         Self::CPB_STATUS_NOT_BUILT,
         Self::CPB_STATUS_SIGNATURE_CANCELLED,
-        Self::CPB_STATUS_HOST_MAY_LACK_MEMORY,
         Self::CPB_STATUS_NOT_IN_SUITE,
         Self::CPB_STATUS_RECORD_TOO_NEW,
         Self::CPB_STATUS_PEER_KEY_REVOKED,
         Self::CPB_STATUS_PEER_KEY_COPIED,
         Self::CPB_STATUS_SHORT_CODE_WINDOW_CLOSED,
-        Self::CPB_STATUS_KEY_NOT_ERASED,
         Self::CPB_STATUS_GROUP_CLOSED,
         Self::CPB_STATUS_SEED_NOT_STORED,
         Self::CPB_STATUS_BLOCKED,
@@ -162,13 +159,11 @@ impl cpb_status {
             22 => Some("CPB_STATUS_INTERNAL"),
             23 => Some("CPB_STATUS_NOT_BUILT"),
             24 => Some("CPB_STATUS_SIGNATURE_CANCELLED"),
-            26 => Some("CPB_STATUS_HOST_MAY_LACK_MEMORY"),
             27 => Some("CPB_STATUS_NOT_IN_SUITE"),
             28 => Some("CPB_STATUS_RECORD_TOO_NEW"),
             29 => Some("CPB_STATUS_PEER_KEY_REVOKED"),
             30 => Some("CPB_STATUS_PEER_KEY_COPIED"),
             31 => Some("CPB_STATUS_SHORT_CODE_WINDOW_CLOSED"),
-            32 => Some("CPB_STATUS_KEY_NOT_ERASED"),
             33 => Some("CPB_STATUS_GROUP_CLOSED"),
             34 => Some("CPB_STATUS_SEED_NOT_STORED"),
             25 => Some("CPB_STATUS_BLOCKED"),
@@ -272,19 +267,16 @@ pub struct cpb_build_feature(pub u32);
 
 impl cpb_build_feature {
     pub const CPB_BUILD_FEATURE_HOST: Self = Self(1);
-    pub const CPB_BUILD_FEATURE_TOOL: Self = Self(2);
     pub const CPB_BUILD_FEATURE_KEY_IN_LIBRARY: Self = Self(4);
 
     /// Every value of the header, in its order.
-    pub const ALL: [Self; 3] =
-        [Self::CPB_BUILD_FEATURE_HOST, Self::CPB_BUILD_FEATURE_TOOL, Self::CPB_BUILD_FEATURE_KEY_IN_LIBRARY];
+    pub const ALL: [Self; 2] = [Self::CPB_BUILD_FEATURE_HOST, Self::CPB_BUILD_FEATURE_KEY_IN_LIBRARY];
 
     /// The name of the value in the header, or None for a value the header does not have.
     #[must_use]
     pub const fn name(self) -> Option<&'static str> {
         match self.0 {
             1 => Some("CPB_BUILD_FEATURE_HOST"),
-            2 => Some("CPB_BUILD_FEATURE_TOOL"),
             4 => Some("CPB_BUILD_FEATURE_KEY_IN_LIBRARY"),
             _ => None,
         }
@@ -371,11 +363,11 @@ impl cpb_check {
     pub const CPB_CHECK_LINE_NOT_HELD: Self = Self(26);
     pub const CPB_CHECK_BOOTSTRAPPING_CODE: Self = Self(27);
     pub const CPB_CHECK_HOST: Self = Self(28);
-    pub const CPB_CHECK_OWNER_REQUEST: Self = Self(29);
     pub const CPB_CHECK_KEY_REVOKED: Self = Self(31);
     pub const CPB_CHECK_SHORT_CODE: Self = Self(32);
     pub const CPB_CHECK_ABSENCE_PROOF: Self = Self(33);
     pub const CPB_CHECK_NEXT_OWNER_KEY: Self = Self(34);
+    pub const CPB_CHECK_OTHER_HOST_IN_EPOCH: Self = Self(35);
     pub const CPB_CHECK_CAPACITY: Self = Self(30);
 
     /// Every value of the header, in its order.
@@ -409,11 +401,11 @@ impl cpb_check {
         Self::CPB_CHECK_LINE_NOT_HELD,
         Self::CPB_CHECK_BOOTSTRAPPING_CODE,
         Self::CPB_CHECK_HOST,
-        Self::CPB_CHECK_OWNER_REQUEST,
         Self::CPB_CHECK_KEY_REVOKED,
         Self::CPB_CHECK_SHORT_CODE,
         Self::CPB_CHECK_ABSENCE_PROOF,
         Self::CPB_CHECK_NEXT_OWNER_KEY,
+        Self::CPB_CHECK_OTHER_HOST_IN_EPOCH,
         Self::CPB_CHECK_CAPACITY,
     ];
 
@@ -450,11 +442,11 @@ impl cpb_check {
             26 => Some("CPB_CHECK_LINE_NOT_HELD"),
             27 => Some("CPB_CHECK_BOOTSTRAPPING_CODE"),
             28 => Some("CPB_CHECK_HOST"),
-            29 => Some("CPB_CHECK_OWNER_REQUEST"),
             31 => Some("CPB_CHECK_KEY_REVOKED"),
             32 => Some("CPB_CHECK_SHORT_CODE"),
             33 => Some("CPB_CHECK_ABSENCE_PROOF"),
             34 => Some("CPB_CHECK_NEXT_OWNER_KEY"),
+            35 => Some("CPB_CHECK_OTHER_HOST_IN_EPOCH"),
             30 => Some("CPB_CHECK_CAPACITY"),
             _ => None,
         }
@@ -544,11 +536,7 @@ impl cpb_message_kind {
     pub const CPB_MESSAGE_NEW_DEVICE_ANNOUNCEMENT: Self = Self(14);
     pub const CPB_MESSAGE_BOOTSTRAP_HOST_ANNOUNCEMENT: Self = Self(15);
     pub const CPB_MESSAGE_BOOTSTRAP_DEVICE_ANNOUNCEMENT: Self = Self(16);
-    pub const CPB_MESSAGE_ADMISSION_REQUEST: Self = Self(17);
     pub const CPB_MESSAGE_PACKET: Self = Self(18);
-    pub const CPB_MESSAGE_OWNER_REQUEST: Self = Self(19);
-    pub const CPB_MESSAGE_HOST_RESPONSE: Self = Self(20);
-    pub const CPB_MESSAGE_OWNER_REQUEST_AUTHORIZATION: Self = Self(22);
     pub const CPB_MESSAGE_HOST_LINE: Self = Self(23);
     pub const CPB_MESSAGE_ANNOUNCEMENT_WITH_LINE: Self = Self(24);
     pub const CPB_MESSAGE_SHORT_CODE_ANNOUNCEMENT: Self = Self(25);
@@ -558,9 +546,11 @@ impl cpb_message_kind {
     pub const CPB_MESSAGE_KEY_NOT_IN_GROUP: Self = Self(29);
     pub const CPB_MESSAGE_ANNOUNCEMENT_WITH_STATE: Self = Self(30);
     pub const CPB_MESSAGE_SHORT_CODE_DEVICE_CONFIRMATION: Self = Self(31);
+    pub const CPB_MESSAGE_GROUP_COPY: Self = Self(32);
+    pub const CPB_MESSAGE_NEXT_OWNER_KEY_PROOF: Self = Self(33);
 
     /// Every value of the header, in its order.
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 27] = [
         Self::CPB_MESSAGE_GROUP_STATE,
         Self::CPB_MESSAGE_FULL_GROUP_STATE,
         Self::CPB_MESSAGE_DISPLAY_NAMES,
@@ -576,11 +566,7 @@ impl cpb_message_kind {
         Self::CPB_MESSAGE_NEW_DEVICE_ANNOUNCEMENT,
         Self::CPB_MESSAGE_BOOTSTRAP_HOST_ANNOUNCEMENT,
         Self::CPB_MESSAGE_BOOTSTRAP_DEVICE_ANNOUNCEMENT,
-        Self::CPB_MESSAGE_ADMISSION_REQUEST,
         Self::CPB_MESSAGE_PACKET,
-        Self::CPB_MESSAGE_OWNER_REQUEST,
-        Self::CPB_MESSAGE_HOST_RESPONSE,
-        Self::CPB_MESSAGE_OWNER_REQUEST_AUTHORIZATION,
         Self::CPB_MESSAGE_HOST_LINE,
         Self::CPB_MESSAGE_ANNOUNCEMENT_WITH_LINE,
         Self::CPB_MESSAGE_SHORT_CODE_ANNOUNCEMENT,
@@ -590,6 +576,8 @@ impl cpb_message_kind {
         Self::CPB_MESSAGE_KEY_NOT_IN_GROUP,
         Self::CPB_MESSAGE_ANNOUNCEMENT_WITH_STATE,
         Self::CPB_MESSAGE_SHORT_CODE_DEVICE_CONFIRMATION,
+        Self::CPB_MESSAGE_GROUP_COPY,
+        Self::CPB_MESSAGE_NEXT_OWNER_KEY_PROOF,
     ];
 
     /// The name of the value in the header, or None for a value the header does not have.
@@ -611,11 +599,7 @@ impl cpb_message_kind {
             14 => Some("CPB_MESSAGE_NEW_DEVICE_ANNOUNCEMENT"),
             15 => Some("CPB_MESSAGE_BOOTSTRAP_HOST_ANNOUNCEMENT"),
             16 => Some("CPB_MESSAGE_BOOTSTRAP_DEVICE_ANNOUNCEMENT"),
-            17 => Some("CPB_MESSAGE_ADMISSION_REQUEST"),
             18 => Some("CPB_MESSAGE_PACKET"),
-            19 => Some("CPB_MESSAGE_OWNER_REQUEST"),
-            20 => Some("CPB_MESSAGE_HOST_RESPONSE"),
-            22 => Some("CPB_MESSAGE_OWNER_REQUEST_AUTHORIZATION"),
             23 => Some("CPB_MESSAGE_HOST_LINE"),
             24 => Some("CPB_MESSAGE_ANNOUNCEMENT_WITH_LINE"),
             25 => Some("CPB_MESSAGE_SHORT_CODE_ANNOUNCEMENT"),
@@ -625,6 +609,8 @@ impl cpb_message_kind {
             29 => Some("CPB_MESSAGE_KEY_NOT_IN_GROUP"),
             30 => Some("CPB_MESSAGE_ANNOUNCEMENT_WITH_STATE"),
             31 => Some("CPB_MESSAGE_SHORT_CODE_DEVICE_CONFIRMATION"),
+            32 => Some("CPB_MESSAGE_GROUP_COPY"),
+            33 => Some("CPB_MESSAGE_NEXT_OWNER_KEY_PROOF"),
             _ => None,
         }
     }
@@ -707,10 +693,15 @@ impl cpb_destination_kind {
     pub const CPB_DESTINATION_ALL_DEVICES: Self = Self(0);
     pub const CPB_DESTINATION_DEVICE: Self = Self(1);
     pub const CPB_DESTINATION_REPLY: Self = Self(2);
+    pub const CPB_DESTINATION_APPLICATION: Self = Self(3);
 
     /// Every value of the header, in its order.
-    pub const ALL: [Self; 3] =
-        [Self::CPB_DESTINATION_ALL_DEVICES, Self::CPB_DESTINATION_DEVICE, Self::CPB_DESTINATION_REPLY];
+    pub const ALL: [Self; 4] = [
+        Self::CPB_DESTINATION_ALL_DEVICES,
+        Self::CPB_DESTINATION_DEVICE,
+        Self::CPB_DESTINATION_REPLY,
+        Self::CPB_DESTINATION_APPLICATION,
+    ];
 
     /// The name of the value in the header, or None for a value the header does not have.
     #[must_use]
@@ -719,6 +710,7 @@ impl cpb_destination_kind {
             0 => Some("CPB_DESTINATION_ALL_DEVICES"),
             1 => Some("CPB_DESTINATION_DEVICE"),
             2 => Some("CPB_DESTINATION_REPLY"),
+            3 => Some("CPB_DESTINATION_APPLICATION"),
             _ => None,
         }
     }
@@ -740,6 +732,7 @@ pub struct cpb_role(pub u32);
 
 impl cpb_role {
     pub const CPB_ROLE_OUTSIDE: Self = Self(0);
+    pub const CPB_ROLE_HOST_WITHOUT_GROUP_STATE: Self = Self(6);
     pub const CPB_ROLE_NEW_DEVICE: Self = Self(1);
     pub const CPB_ROLE_MEMBER: Self = Self(2);
     pub const CPB_ROLE_HOST: Self = Self(3);
@@ -747,8 +740,9 @@ impl cpb_role {
     pub const CPB_ROLE_STOPPED: Self = Self(4);
 
     /// Every value of the header, in its order.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 7] = [
         Self::CPB_ROLE_OUTSIDE,
+        Self::CPB_ROLE_HOST_WITHOUT_GROUP_STATE,
         Self::CPB_ROLE_NEW_DEVICE,
         Self::CPB_ROLE_MEMBER,
         Self::CPB_ROLE_HOST,
@@ -761,6 +755,7 @@ impl cpb_role {
     pub const fn name(self) -> Option<&'static str> {
         match self.0 {
             0 => Some("CPB_ROLE_OUTSIDE"),
+            6 => Some("CPB_ROLE_HOST_WITHOUT_GROUP_STATE"),
             1 => Some("CPB_ROLE_NEW_DEVICE"),
             2 => Some("CPB_ROLE_MEMBER"),
             3 => Some("CPB_ROLE_HOST"),
@@ -788,16 +783,14 @@ pub struct cpb_stop_reason(pub u32);
 impl cpb_stop_reason {
     pub const CPB_STOP_NONE: Self = Self(0);
     pub const CPB_STOP_OWN_KEY_COPIED: Self = Self(1);
-    pub const CPB_STOP_UPDATE_UNAVAILABLE: Self = Self(2);
     pub const CPB_STOP_GROUP_CLOSED: Self = Self(3);
     pub const CPB_STOP_REMOVED: Self = Self(5);
     pub const CPB_STOP_BOOT_COUNT_EXHAUSTED: Self = Self(4);
 
     /// Every value of the header, in its order.
-    pub const ALL: [Self; 6] = [
+    pub const ALL: [Self; 5] = [
         Self::CPB_STOP_NONE,
         Self::CPB_STOP_OWN_KEY_COPIED,
-        Self::CPB_STOP_UPDATE_UNAVAILABLE,
         Self::CPB_STOP_GROUP_CLOSED,
         Self::CPB_STOP_REMOVED,
         Self::CPB_STOP_BOOT_COUNT_EXHAUSTED,
@@ -809,7 +802,6 @@ impl cpb_stop_reason {
         match self.0 {
             0 => Some("CPB_STOP_NONE"),
             1 => Some("CPB_STOP_OWN_KEY_COPIED"),
-            2 => Some("CPB_STOP_UPDATE_UNAVAILABLE"),
             3 => Some("CPB_STOP_GROUP_CLOSED"),
             5 => Some("CPB_STOP_REMOVED"),
             4 => Some("CPB_STOP_BOOT_COUNT_EXHAUSTED"),
@@ -1070,11 +1062,9 @@ impl cpb_record_kind {
     pub const CPB_RECORD_SHOWN_GROUP_STATE: Self = Self(8);
     pub const CPB_RECORD_COPIED_KEY_EVIDENCE: Self = Self(9);
     pub const CPB_RECORD_COPIED_KEY_REFERENCE: Self = Self(10);
-    pub const CPB_RECORD_UPDATE_UNAVAILABLE: Self = Self(11);
     pub const CPB_RECORD_REMOVED: Self = Self(26);
     pub const CPB_RECORD_SHORT_CODE_REGISTRATION: Self = Self(27);
     pub const CPB_RECORD_SHORT_CODE_FAILURES: Self = Self(28);
-    pub const CPB_RECORD_NEXT_OWNER_KEY: Self = Self(29);
     pub const CPB_RECORD_GROUP_CLOSURE: Self = Self(12);
     pub const CPB_RECORD_FULL_GROUP_STATE: Self = Self(13);
     pub const CPB_RECORD_GROUP_STATE_CERTIFICATE: Self = Self(15);
@@ -1082,16 +1072,12 @@ impl cpb_record_kind {
     pub const CPB_RECORD_OLDEST_KEPT_EPOCH: Self = Self(17);
     pub const CPB_RECORD_HOSTED_GROUP: Self = Self(18);
     pub const CPB_RECORD_ADMISSION_REQUEST: Self = Self(19);
-    pub const CPB_RECORD_OWNER_KEY: Self = Self(20);
-    pub const CPB_RECORD_TOOL_GROUP: Self = Self(21);
-    pub const CPB_RECORD_TOOL_GROUP_STATE: Self = Self(22);
-    pub const CPB_RECORD_TOOL_OWNER_KEY_UPDATE: Self = Self(23);
-    pub const CPB_RECORD_TOOL_OWNER_KEY_UPDATES_HASH: Self = Self(24);
-    pub const CPB_RECORD_TOOL_RANDOM_SEED: Self = Self(30);
-    pub const CPB_RECORD_TOOL_GROUP_CLOSURE: Self = Self(25);
+    pub const CPB_RECORD_NEXT_OWNER_KEY_PROOF: Self = Self(31);
+    pub const CPB_RECORD_APPROVED_CHANGE: Self = Self(32);
+    pub const CPB_RECORD_GROUP_COPY: Self = Self(33);
 
     /// Every value of the header, in its order.
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 23] = [
         Self::CPB_RECORD_DEVICE_KEY,
         Self::CPB_RECORD_BOOT_COUNT_AND_SEED,
         Self::CPB_RECORD_GROUP,
@@ -1102,11 +1088,9 @@ impl cpb_record_kind {
         Self::CPB_RECORD_SHOWN_GROUP_STATE,
         Self::CPB_RECORD_COPIED_KEY_EVIDENCE,
         Self::CPB_RECORD_COPIED_KEY_REFERENCE,
-        Self::CPB_RECORD_UPDATE_UNAVAILABLE,
         Self::CPB_RECORD_REMOVED,
         Self::CPB_RECORD_SHORT_CODE_REGISTRATION,
         Self::CPB_RECORD_SHORT_CODE_FAILURES,
-        Self::CPB_RECORD_NEXT_OWNER_KEY,
         Self::CPB_RECORD_GROUP_CLOSURE,
         Self::CPB_RECORD_FULL_GROUP_STATE,
         Self::CPB_RECORD_GROUP_STATE_CERTIFICATE,
@@ -1114,13 +1098,9 @@ impl cpb_record_kind {
         Self::CPB_RECORD_OLDEST_KEPT_EPOCH,
         Self::CPB_RECORD_HOSTED_GROUP,
         Self::CPB_RECORD_ADMISSION_REQUEST,
-        Self::CPB_RECORD_OWNER_KEY,
-        Self::CPB_RECORD_TOOL_GROUP,
-        Self::CPB_RECORD_TOOL_GROUP_STATE,
-        Self::CPB_RECORD_TOOL_OWNER_KEY_UPDATE,
-        Self::CPB_RECORD_TOOL_OWNER_KEY_UPDATES_HASH,
-        Self::CPB_RECORD_TOOL_RANDOM_SEED,
-        Self::CPB_RECORD_TOOL_GROUP_CLOSURE,
+        Self::CPB_RECORD_NEXT_OWNER_KEY_PROOF,
+        Self::CPB_RECORD_APPROVED_CHANGE,
+        Self::CPB_RECORD_GROUP_COPY,
     ];
 
     /// The name of the value in the header, or None for a value the header does not have.
@@ -1137,11 +1117,9 @@ impl cpb_record_kind {
             8 => Some("CPB_RECORD_SHOWN_GROUP_STATE"),
             9 => Some("CPB_RECORD_COPIED_KEY_EVIDENCE"),
             10 => Some("CPB_RECORD_COPIED_KEY_REFERENCE"),
-            11 => Some("CPB_RECORD_UPDATE_UNAVAILABLE"),
             26 => Some("CPB_RECORD_REMOVED"),
             27 => Some("CPB_RECORD_SHORT_CODE_REGISTRATION"),
             28 => Some("CPB_RECORD_SHORT_CODE_FAILURES"),
-            29 => Some("CPB_RECORD_NEXT_OWNER_KEY"),
             12 => Some("CPB_RECORD_GROUP_CLOSURE"),
             13 => Some("CPB_RECORD_FULL_GROUP_STATE"),
             15 => Some("CPB_RECORD_GROUP_STATE_CERTIFICATE"),
@@ -1149,13 +1127,9 @@ impl cpb_record_kind {
             17 => Some("CPB_RECORD_OLDEST_KEPT_EPOCH"),
             18 => Some("CPB_RECORD_HOSTED_GROUP"),
             19 => Some("CPB_RECORD_ADMISSION_REQUEST"),
-            20 => Some("CPB_RECORD_OWNER_KEY"),
-            21 => Some("CPB_RECORD_TOOL_GROUP"),
-            22 => Some("CPB_RECORD_TOOL_GROUP_STATE"),
-            23 => Some("CPB_RECORD_TOOL_OWNER_KEY_UPDATE"),
-            24 => Some("CPB_RECORD_TOOL_OWNER_KEY_UPDATES_HASH"),
-            30 => Some("CPB_RECORD_TOOL_RANDOM_SEED"),
-            25 => Some("CPB_RECORD_TOOL_GROUP_CLOSURE"),
+            31 => Some("CPB_RECORD_NEXT_OWNER_KEY_PROOF"),
+            32 => Some("CPB_RECORD_APPROVED_CHANGE"),
+            33 => Some("CPB_RECORD_GROUP_COPY"),
             _ => None,
         }
     }
@@ -1220,11 +1194,11 @@ impl cpb_event_kind {
     pub const CPB_EVENT_SUSPENSION_CHANGED: Self = Self(9);
     pub const CPB_EVENT_COPIED_KEY_EVIDENCE: Self = Self(10);
     pub const CPB_EVENT_STOPPED: Self = Self(11);
+    pub const CPB_EVENT_UPDATE_UNAVAILABLE: Self = Self(23);
     pub const CPB_EVENT_KEY_DROPPED: Self = Self(12);
     pub const CPB_EVENT_BOOTSTRAPPED: Self = Self(13);
     pub const CPB_EVENT_ADMISSION_REQUEST_HELD: Self = Self(14);
     pub const CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED: Self = Self(15);
-    pub const CPB_EVENT_HOST_NEEDS_MEMORY: Self = Self(16);
     pub const CPB_EVENT_KEY_REVOCATION_CHANGED: Self = Self(18);
     pub const CPB_EVENT_SHORT_CODE_ATTEMPT_FAILED: Self = Self(19);
     pub const CPB_EVENT_SHORT_CODE_WINDOW_CLOSED: Self = Self(20);
@@ -1246,11 +1220,11 @@ impl cpb_event_kind {
         Self::CPB_EVENT_SUSPENSION_CHANGED,
         Self::CPB_EVENT_COPIED_KEY_EVIDENCE,
         Self::CPB_EVENT_STOPPED,
+        Self::CPB_EVENT_UPDATE_UNAVAILABLE,
         Self::CPB_EVENT_KEY_DROPPED,
         Self::CPB_EVENT_BOOTSTRAPPED,
         Self::CPB_EVENT_ADMISSION_REQUEST_HELD,
         Self::CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED,
-        Self::CPB_EVENT_HOST_NEEDS_MEMORY,
         Self::CPB_EVENT_KEY_REVOCATION_CHANGED,
         Self::CPB_EVENT_SHORT_CODE_ATTEMPT_FAILED,
         Self::CPB_EVENT_SHORT_CODE_WINDOW_CLOSED,
@@ -1275,11 +1249,11 @@ impl cpb_event_kind {
             9 => Some("CPB_EVENT_SUSPENSION_CHANGED"),
             10 => Some("CPB_EVENT_COPIED_KEY_EVIDENCE"),
             11 => Some("CPB_EVENT_STOPPED"),
+            23 => Some("CPB_EVENT_UPDATE_UNAVAILABLE"),
             12 => Some("CPB_EVENT_KEY_DROPPED"),
             13 => Some("CPB_EVENT_BOOTSTRAPPED"),
             14 => Some("CPB_EVENT_ADMISSION_REQUEST_HELD"),
             15 => Some("CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED"),
-            16 => Some("CPB_EVENT_HOST_NEEDS_MEMORY"),
             18 => Some("CPB_EVENT_KEY_REVOCATION_CHANGED"),
             19 => Some("CPB_EVENT_SHORT_CODE_ATTEMPT_FAILED"),
             20 => Some("CPB_EVENT_SHORT_CODE_WINDOW_CLOSED"),
@@ -1300,101 +1274,12 @@ impl core::fmt::Debug for cpb_event_kind {
     }
 }
 
-/// `cpb_tool_event_kind` of the header: a 32-bit number with named values.
-#[repr(transparent)]
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub struct cpb_tool_event_kind(pub u32);
-
-impl cpb_tool_event_kind {
-    pub const CPB_TOOL_EVENT_GROUP_STATE_APPROVED: Self = Self(0);
-    pub const CPB_TOOL_EVENT_EPOCH_STARTED: Self = Self(1);
-    pub const CPB_TOOL_EVENT_REQUEST_ANSWERED: Self = Self(2);
-    pub const CPB_TOOL_EVENT_ADMISSION_REQUEST: Self = Self(3);
-    pub const CPB_TOOL_EVENT_GROUP_CLOSURE_READY: Self = Self(4);
-    pub const CPB_TOOL_EVENT_OWNER_KEY_UPDATES_WANTED: Self = Self(6);
-    pub const CPB_TOOL_EVENT_OWNER_KEY_NOT_ERASED: Self = Self(5);
-
-    /// Every value of the header, in its order.
-    pub const ALL: [Self; 7] = [
-        Self::CPB_TOOL_EVENT_GROUP_STATE_APPROVED,
-        Self::CPB_TOOL_EVENT_EPOCH_STARTED,
-        Self::CPB_TOOL_EVENT_REQUEST_ANSWERED,
-        Self::CPB_TOOL_EVENT_ADMISSION_REQUEST,
-        Self::CPB_TOOL_EVENT_GROUP_CLOSURE_READY,
-        Self::CPB_TOOL_EVENT_OWNER_KEY_UPDATES_WANTED,
-        Self::CPB_TOOL_EVENT_OWNER_KEY_NOT_ERASED,
-    ];
-
-    /// The name of the value in the header, or None for a value the header does not have.
-    #[must_use]
-    pub const fn name(self) -> Option<&'static str> {
-        match self.0 {
-            0 => Some("CPB_TOOL_EVENT_GROUP_STATE_APPROVED"),
-            1 => Some("CPB_TOOL_EVENT_EPOCH_STARTED"),
-            2 => Some("CPB_TOOL_EVENT_REQUEST_ANSWERED"),
-            3 => Some("CPB_TOOL_EVENT_ADMISSION_REQUEST"),
-            4 => Some("CPB_TOOL_EVENT_GROUP_CLOSURE_READY"),
-            6 => Some("CPB_TOOL_EVENT_OWNER_KEY_UPDATES_WANTED"),
-            5 => Some("CPB_TOOL_EVENT_OWNER_KEY_NOT_ERASED"),
-            _ => None,
-        }
-    }
-}
-
-impl core::fmt::Debug for cpb_tool_event_kind {
-    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        match self.name() {
-            Some(name) => formatter.write_str(name),
-            None => write!(formatter, "cpb_tool_event_kind({})", self.0),
-        }
-    }
-}
-
-/// `cpb_draft_kind` of the header: a 32-bit number with named values.
-#[repr(transparent)]
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
-pub struct cpb_draft_kind(pub u32);
-
-impl cpb_draft_kind {
-    pub const CPB_DRAFT_NEXT: Self = Self(0);
-    pub const CPB_DRAFT_ALTERNATE: Self = Self(1);
-
-    /// Every value of the header, in its order.
-    pub const ALL: [Self; 2] = [Self::CPB_DRAFT_NEXT, Self::CPB_DRAFT_ALTERNATE];
-
-    /// The name of the value in the header, or None for a value the header does not have.
-    #[must_use]
-    pub const fn name(self) -> Option<&'static str> {
-        match self.0 {
-            0 => Some("CPB_DRAFT_NEXT"),
-            1 => Some("CPB_DRAFT_ALTERNATE"),
-            _ => None,
-        }
-    }
-}
-
-impl core::fmt::Debug for cpb_draft_kind {
-    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        match self.name() {
-            Some(name) => formatter.write_str(name),
-            None => write!(formatter, "cpb_draft_kind({})", self.0),
-        }
-    }
-}
-
 // ------------------------------------------------------------------ objects
 
 /// `cpb_core` of the header: an object the application never looks into.
 #[repr(C)]
 #[derive(Debug)]
 pub struct cpb_core {
-    _private: [u8; 0],
-}
-
-/// `cpb_tool` of the header: an object the application never looks into.
-#[repr(C)]
-#[derive(Debug)]
-pub struct cpb_tool {
     _private: [u8; 0],
 }
 
@@ -1606,24 +1491,6 @@ impl Default for cpb_core_config {
     }
 }
 
-/// `cpb_group_binding` of the header.
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct cpb_group_binding {
-    pub cipher_suite: cpb_cipher_suite,
-    pub owner_key: cpb_bytes,
-    pub next_owner_key_hash: cpb_bytes,
-    pub epoch: u16,
-}
-
-impl Default for cpb_group_binding {
-    fn default() -> Self {
-        // SAFETY: every field is a number, a bool, a pointer or a structure of them, for which
-        // all-zero bytes are a valid value: 0, false and NULL.
-        unsafe { core::mem::zeroed() }
-    }
-}
-
 /// `cpb_core_state` of the header.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -1638,6 +1505,7 @@ pub struct cpb_core_state {
     pub boot_count: u32,
     pub ready: bool,
     pub suspended: bool,
+    pub waits_for_owner_key_updates: bool,
     pub device: cpb_key_reference,
     pub state_version: u64,
     pub peer_count: u32,
@@ -1868,6 +1736,25 @@ impl Default for cpb_event {
     }
 }
 
+/// `cpb_admission_request` of the header.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct cpb_admission_request {
+    pub struct_size: u32,
+    pub device: cpb_key_reference,
+    pub device_key: cpb_bytes,
+    pub proposed_display_name: cpb_bytes,
+    pub code_number: cpb_bytes,
+}
+
+impl Default for cpb_admission_request {
+    fn default() -> Self {
+        // SAFETY: every field is a number, a bool, a pointer or a structure of them, for which
+        // all-zero bytes are a valid value: 0, false and NULL.
+        unsafe { core::mem::zeroed() }
+    }
+}
+
 /// `cpb_signature_request` of the header.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -1883,82 +1770,6 @@ pub struct cpb_signature_request {
 }
 
 impl Default for cpb_signature_request {
-    fn default() -> Self {
-        // SAFETY: every field is a number, a bool, a pointer or a structure of them, for which
-        // all-zero bytes are a valid value: 0, false and NULL.
-        unsafe { core::mem::zeroed() }
-    }
-}
-
-/// `cpb_key_erasure_request` of the header.
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct cpb_key_erasure_request {
-    pub struct_size: u32,
-    pub request_id: u32,
-    pub epoch: u16,
-    pub public_key: cpb_bytes,
-}
-
-impl Default for cpb_key_erasure_request {
-    fn default() -> Self {
-        // SAFETY: every field is a number, a bool, a pointer or a structure of them, for which
-        // all-zero bytes are a valid value: 0, false and NULL.
-        unsafe { core::mem::zeroed() }
-    }
-}
-
-/// `cpb_tool_config` of the header.
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct cpb_tool_config {
-    pub struct_size: u32,
-    pub cipher_suite: cpb_cipher_suite,
-    pub owner_key_location: cpb_key_location,
-    pub max_members: u32,
-    pub max_message_part: u32,
-    pub max_queued_outputs: u32,
-    pub max_log_records: u32,
-}
-
-impl Default for cpb_tool_config {
-    fn default() -> Self {
-        // SAFETY: every field is a number, a bool, a pointer or a structure of them, for which
-        // all-zero bytes are a valid value: 0, false and NULL.
-        unsafe { core::mem::zeroed() }
-    }
-}
-
-/// `cpb_tool_admission_request` of the header.
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct cpb_tool_admission_request {
-    pub device: cpb_key_reference,
-    pub device_key: cpb_bytes,
-    pub proposed_display_name: cpb_bytes,
-    pub code_number: cpb_bytes,
-}
-
-impl Default for cpb_tool_admission_request {
-    fn default() -> Self {
-        // SAFETY: every field is a number, a bool, a pointer or a structure of them, for which
-        // all-zero bytes are a valid value: 0, false and NULL.
-        unsafe { core::mem::zeroed() }
-    }
-}
-
-/// `cpb_tool_event` of the header.
-#[repr(C)]
-#[derive(Clone, Copy, Debug)]
-pub struct cpb_tool_event {
-    pub struct_size: u32,
-    pub kind: cpb_tool_event_kind,
-    pub epoch: u16,
-    pub group_state_number: u32,
-    pub admission_request: cpb_tool_admission_request,
-}
-
-impl Default for cpb_tool_event {
     fn default() -> Self {
         // SAFETY: every field is a number, a bool, a pointer or a structure of them, for which
         // all-zero bytes are a valid value: 0, false and NULL.
@@ -2003,6 +1814,29 @@ unsafe extern "C" {
         capacity: usize,
         length: *mut usize,
     ) -> cpb_status;
+    pub fn cpb_make_owner_key_pair(
+        cipher_suite: cpb_cipher_suite,
+        random_bytes: *const u8,
+        random_length: usize,
+        private_key: *mut u8,
+        private_key_capacity: usize,
+        private_key_length: *mut usize,
+        public_key: *mut u8,
+        public_key_capacity: usize,
+        public_key_length: *mut usize,
+    ) -> cpb_status;
+    pub fn cpb_sign_with_owner_key(
+        cipher_suite: cpb_cipher_suite,
+        private_key: *const u8,
+        private_key_length: usize,
+        random_bytes: *const u8,
+        random_length: usize,
+        content: *const u8,
+        content_length: usize,
+        signature: *mut u8,
+        signature_capacity: usize,
+        signature_length: *mut usize,
+    ) -> cpb_status;
     pub fn cpb_core_memory_size(config: *const cpb_core_config, size: *mut usize) -> cpb_status;
     pub fn cpb_core_init(
         core: *mut *mut cpb_core,
@@ -2035,7 +1869,6 @@ unsafe extern "C" {
         capacity: usize,
         length: *mut usize,
     ) -> cpb_status;
-    pub fn cpb_core_bind_group(core: *mut cpb_core, group: *const cpb_group_binding) -> cpb_status;
     pub fn cpb_core_start_session(core: *mut cpb_core, now: u64) -> cpb_status;
     pub fn cpb_core_set_session_lifetime(core: *mut cpb_core, seconds: u32) -> cpb_status;
     pub fn cpb_core_receive(
@@ -2172,110 +2005,70 @@ unsafe extern "C" {
         code_id: *mut u32,
     ) -> cpb_status;
     pub fn cpb_core_revoke_bootstrapping_code(core: *mut cpb_core, now: u64, code_id: u32) -> cpb_status;
-    pub fn cpb_tool_memory_size(config: *const cpb_tool_config, size: *mut usize) -> cpb_status;
-    pub fn cpb_tool_init(
-        tool: *mut *mut cpb_tool,
-        memory: *mut core::ffi::c_void,
-        memory_size: usize,
-        config: *const cpb_tool_config,
-    ) -> cpb_status;
-    pub fn cpb_tool_wipe(tool: *mut cpb_tool) -> cpb_status;
-    pub fn cpb_tool_set_diagnostics_mode(tool: *mut cpb_tool, mode: cpb_diagnostics_mode) -> cpb_status;
-    pub fn cpb_tool_add_entropy(tool: *mut cpb_tool, bytes: *const u8, length: usize) -> cpb_status;
-    pub fn cpb_tool_load_record(
-        tool: *mut cpb_tool,
-        record_kind: cpb_record_kind,
-        record_index: u32,
-        record_length: u64,
-        offset: u64,
-        bytes: *const u8,
-        length: usize,
-    ) -> cpb_status;
-    pub fn cpb_tool_set_external_owner_keys(
-        tool: *mut cpb_tool,
+    pub fn cpb_core_create_group(
+        core: *mut cpb_core,
+        cipher_suite: cpb_cipher_suite,
         owner_key: *const u8,
         owner_key_length: usize,
         next_owner_key: *const u8,
         next_owner_key_length: usize,
     ) -> cpb_status;
-    pub fn cpb_tool_set_external_next_owner_key(
-        tool: *mut cpb_tool,
-        public_key: *const u8,
+    pub fn cpb_core_take_group_copy(
+        core: *mut cpb_core,
+        now: u64,
+        copy_length: u64,
+        offset: u64,
+        bytes: *const u8,
         length: usize,
+        next_owner_key: *const u8,
+        next_owner_key_length: usize,
     ) -> cpb_status;
-    pub fn cpb_tool_poll_signature_request(tool: *mut cpb_tool, request: *mut cpb_signature_request) -> cpb_status;
-    pub fn cpb_tool_supply_signature(
-        tool: *mut cpb_tool,
-        request_id: u32,
-        signature: *const u8,
-        length: usize,
+    pub fn cpb_core_get_admission_request(
+        core: *const cpb_core,
+        position: u32,
+        request: *mut cpb_admission_request,
     ) -> cpb_status;
-    pub fn cpb_tool_cancel_signature_request(tool: *mut cpb_tool, request_id: u32) -> cpb_status;
-    pub fn cpb_tool_poll_key_erasure(tool: *mut cpb_tool, request: *mut cpb_key_erasure_request) -> cpb_status;
-    pub fn cpb_tool_confirm_key_erasure(
-        tool: *mut cpb_tool,
-        request_id: u32,
-        result: cpb_status,
-        underlying_code: i32,
-    ) -> cpb_status;
-    pub fn cpb_tool_create_group(
-        tool: *mut cpb_tool,
-        host_device_key: *const u8,
-        length: usize,
-        host_display_name: *const u8,
-        name_length: usize,
-    ) -> cpb_status;
-    pub fn cpb_tool_get_group(tool: *const cpb_tool, group: *mut cpb_group_binding) -> cpb_status;
-    pub fn cpb_tool_draft_begin(tool: *mut cpb_tool, kind: cpb_draft_kind) -> cpb_status;
-    pub fn cpb_tool_draft_add_member(
-        tool: *mut cpb_tool,
-        device_key: *const u8,
-        key_length: usize,
+    pub fn cpb_core_drop_admission_request(core: *mut cpb_core, code_number: *const u8, length: usize) -> cpb_status;
+    pub fn cpb_core_draft_begin(core: *mut cpb_core) -> cpb_status;
+    pub fn cpb_core_draft_add_member(
+        core: *mut cpb_core,
+        code_number: *const u8,
+        code_number_length: usize,
         display_name: *const u8,
         name_length: usize,
         line_index: *mut u16,
     ) -> cpb_status;
-    pub fn cpb_tool_draft_remove_member(tool: *mut cpb_tool, device: *const cpb_key_reference) -> cpb_status;
-    pub fn cpb_tool_draft_find_member(
-        tool: *const cpb_tool,
+    pub fn cpb_core_draft_remove_member(core: *mut cpb_core, device: *const cpb_key_reference) -> cpb_status;
+    pub fn cpb_core_draft_find_member(
+        core: *const cpb_core,
         device: *const cpb_key_reference,
         line_index: *mut u16,
     ) -> cpb_status;
-    pub fn cpb_tool_draft_set_permissions(
-        tool: *mut cpb_tool,
+    pub fn cpb_core_draft_set_permissions(
+        core: *mut cpb_core,
         sender_line: u16,
         first_receiver_line: u16,
         receiver_count: u16,
         allowed: bool,
     ) -> cpb_status;
-    pub fn cpb_tool_draft_set_host(tool: *mut cpb_tool, host_line: u16, host_max_members: u32) -> cpb_status;
-    pub fn cpb_tool_draft_set_session_lifetime(tool: *mut cpb_tool, seconds: u32) -> cpb_status;
-    pub fn cpb_tool_draft_set_group_name(
-        tool: *mut cpb_tool,
+    pub fn cpb_core_draft_set_session_lifetime(core: *mut cpb_core, seconds: u32) -> cpb_status;
+    pub fn cpb_core_draft_set_group_name(
+        core: *mut cpb_core,
         display_name: *const u8,
         name_length: usize,
     ) -> cpb_status;
-    pub fn cpb_tool_approve_draft(tool: *mut cpb_tool) -> cpb_status;
-    pub fn cpb_tool_update_owner_key(tool: *mut cpb_tool) -> cpb_status;
-    pub fn cpb_tool_close_group(tool: *mut cpb_tool) -> cpb_status;
-    pub fn cpb_tool_release_alternate_group_state(tool: *mut cpb_tool) -> cpb_status;
-    pub fn cpb_tool_give_owner_key_update(tool: *mut cpb_tool, bytes: *const u8, length: usize) -> cpb_status;
-    pub fn cpb_tool_request_admission_requests(tool: *mut cpb_tool) -> cpb_status;
-    pub fn cpb_tool_receive(
-        tool: *mut cpb_tool,
-        from: *const cpb_transport_address,
-        bytes: *const u8,
-        length: usize,
+    pub fn cpb_core_approve_draft(core: *mut cpb_core, now: u64) -> cpb_status;
+    pub fn cpb_core_update_owner_key(
+        core: *mut cpb_core,
+        now: u64,
+        next_owner_key: *const u8,
+        next_owner_key_length: usize,
+        new_next_owner_key: *const u8,
+        new_next_owner_key_length: usize,
     ) -> cpb_status;
-    pub fn cpb_tool_poll_transmit(tool: *mut cpb_tool, transmit: *mut cpb_transmit) -> cpb_status;
-    pub fn cpb_tool_poll_store(tool: *mut cpb_tool, store: *mut cpb_store) -> cpb_status;
-    pub fn cpb_tool_confirm_store(
-        tool: *mut cpb_tool,
-        store_id: u32,
-        result: cpb_status,
-        underlying_code: i32,
+    pub fn cpb_core_sign_group_closure(
+        core: *mut cpb_core,
+        next_owner_key: *const u8,
+        next_owner_key_length: usize,
     ) -> cpb_status;
-    pub fn cpb_tool_poll_event(tool: *mut cpb_tool, event: *mut cpb_tool_event) -> cpb_status;
-    pub fn cpb_tool_poll_log(tool: *mut cpb_tool, record: *mut cpb_log_record) -> cpb_status;
-    pub fn cpb_tool_last_error(tool: *const cpb_tool, record: *mut cpb_log_record) -> cpb_status;
 }

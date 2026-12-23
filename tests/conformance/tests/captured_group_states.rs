@@ -3,8 +3,8 @@
 
 //! What a device takes of the group state messages that a host, a group member or a group owner
 //! whose keys the attacker holds makes under those keys, where no honest one would send them (goals,
-//! Outside the Bus): display names whose hashes do not match, owner requests with a message of
-//! another kind or two authorizations, group state certificates that swap one under the same host
+//! Outside the Bus): a group copy with display names whose hashes do not match, a group state that
+//! differs from the one held under its number, group state certificates that swap one under the same host
 //! number, host lines and bootstrap packets whose proofs or keys do not match, group state update
 //! packets that are malformed or earlier than the group state the receiver holds, data packets with
 //! an end of transfer beyond its two values, and update unavailable packets from a group member.
@@ -21,44 +21,39 @@
 use cpb_conformance::captured::{
     BOOTSTRAPPING, CLEAR, Captured, CapturedDevice, Content, OwnerKeys, PAIR, SIGNED_BY_SENDER, TAG_CHANGED,
     bootstrap_with_captured_code, bytes_change, bytes_of, captured_host_group, captured_host_with_members, flip, join,
-    join_captured_host, latest_announcement, owner_held_group, owner_held_group_of_a_captured_host, sealed,
-    sealed_bytes, start_and_pair, supported_suites,
+    join_captured_host, owner_held_group, owner_held_group_of_a_captured_host, sealed, sealed_bytes, start_and_pair,
+    supported_suites,
 };
 use cpb_conformance::catalog::remove_member;
 use cpb_conformance::group::{
-    Group, HOST_NAME, Member, admit_held_devices, approve_held_devices, begin_member_sessions, event_kinds,
-    group_with_members, new_device, next_group_state, reported, settle_network, state_of, step, step_ok,
+    Group, Member, admit_held_devices, approve_held_devices, begin_member_sessions, bootstrap_with_host_code,
+    event_kinds, group_with_members, new_device, next_group_state, reported, settle_network, state_of, step, step_ok,
 };
 use cpb_conformance::json::{self, Value};
-use cpb_conformance::states::{discard_claim, discards, discards_naming, message_kind, stops_for_good, takes_nothing};
+use cpb_conformance::manage::{Change, approve, give_group_copy};
+use cpb_conformance::observe::required;
+use cpb_conformance::runs::transfers_taken;
+use cpb_conformance::states::{
+    discard_claim, discards, discards_group_copy, discards_naming, discards_naming_one_of, message_kind,
+    stops_for_good, takes_nothing,
+};
 use cpb_conformance::vectors::{self, Outcome as VectorOutcome, ReadAs, Vector};
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
 use cpb_simulator::results::Outcome;
 use cpb_simulator::{Participant, Start, World};
 use cpb_sys::{
-    cpb_check, cpb_core_state, cpb_draft_kind, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role,
-    cpb_stop_reason,
+    cpb_check, cpb_core_state, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_stop_reason,
 };
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x0047_524f_5550_5354;
-/// The address an owner request comes from: the network does not bind it to the tool.
-const OWNER_ADDRESS: &[u8] = b"owner";
-/// The step between the number of the group state a device holds and the next one the owner's
-/// application signs: one above it is the alternate group state with another host (format 6.1).
-const NEXT_GROUP_STATE: u32 = 2;
-/// The host responses a host sends to one owner request (format C.3).
-const ONE_HOST_RESPONSE: usize = 1;
-/// The receivers a change of permissions names.
-const ONE_RECEIVER: u16 = 1;
+/// What the log may name for a packet only the host sends that comes under the keys of another group
+/// member: its kind does not belong to that key, or it is not from the host (api.md A.5).
+const NOT_FROM_THE_HOST: [cpb_check; 2] = [cpb_check::CPB_CHECK_PACKET_KIND_FOR_KEY, cpb_check::CPB_CHECK_HOST];
 /// The data packets of the transfer a group member opens to a captured one.
 const TRANSFER_LENGTH: u32 = 1;
 /// The application protocol of that transfer.
 const TRANSFER_PROTOCOL: u16 = 9;
-/// Two owner request authorizations in one request, one more than format 11.3 allows.
-const TWO_AUTHORIZATIONS: i128 = 2;
-/// The one authorization of an honest request for the admission requests.
-const ONE_AUTHORIZATION: i128 = 1;
 /// A line index beyond the lines of a group of two, in the `list` of a `LineSet`, which also is not
 /// the form the set of one index takes (format 5).
 const LINE_BEYOND_THE_GROUP: i128 = 7;
@@ -66,8 +61,6 @@ const LINE_BEYOND_THE_GROUP: i128 = 7;
 const END_OF_TRANSFER_BEYOND_ITS_VALUES: i128 = 2;
 /// A display name of the host other than the one in the group state it holds.
 const ANOTHER_HOST_NAME: &[u8] = b"another host name";
-/// The structure of the content of an owner request (format 11.3).
-const OWNER_REQUEST_CONTENT: &str = "OwnerRequestContent";
 /// The name a new device of a test proposes.
 const NEW_DEVICE_NAME: &[u8] = b"new device";
 /// Two group members: one takes the certificates, the other is suspended in one.
@@ -76,87 +69,91 @@ const TWO_MEMBERS: usize = 2;
 /// the host's (format 6.1).
 const LINE_OF_THE_FIRST_MEMBER: i128 = 1;
 
-/// The host takes a full group state only with display names whose hashes match: a group name or a
-/// member's name under another salt than the one the owner signed the hash of makes it take
-/// nothing of the full group state, nor of one with two lines of one key; the honest one after them it
-/// takes (format 6.2, 6.3, 6.4).
+/// A device that is to become the host takes a group copy only with display names whose hashes match: a
+/// group name or a member's name under another salt than the one the owner signed the hash of makes it
+/// take nothing of the copy, nor of one with two lines of one key; the honest copy after them it takes
+/// (format 6.2, 6.3, 6.4, 11.5).
 /// Requirement: R-014
 /// Requirement: R-015
+/// Requirement: T-122
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
-fn host_takes_no_full_group_state_whose_display_names_do_not_match() -> Result<(), Failure> {
-    const TEST: &str = "tests/conformance/tests/captured_group_states.rs::host_takes_no_full_group_state_whose_display_names_do_not_match";
+fn a_group_copy_whose_display_names_do_not_match_is_not_taken() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/captured_group_states.rs::a_group_copy_whose_display_names_do_not_match_is_not_taken";
     let mut failed = Vec::new();
     for suite in supported_suites(TEST, &mut failed) {
         let mut world = World::new(SEED);
         let captured = Captured::attach(&mut world)?;
-        let (group, owner) = owner_held_group(&mut world, TEST, &captured, suite)?;
-        let host = group.host.device;
-        let held = state_of(&mut world, host)?.group_state_number;
-        let next = held.saturating_add(NEXT_GROUP_STATE);
-        let members =
-            Value::Array(vec![json::object([("key", json::hex(&group.host.key)), ("name", json::hex(HOST_NAME))])]);
-        let changed_names = [
-            json::object([("group_name", json::object([("salt", flip())]))]),
-            json::object([("member_names", Value::Array(vec![json::object([("salt", flip())])]))]),
-        ];
-        for display_names in changed_names {
-            let full = full_group_state(
-                &mut world,
-                &captured,
-                &owner,
-                &members,
-                next,
-                json::object([("display_names", display_names)]),
-            )?;
-            let request = owner_request(&world, &captured, &owner, &group, vec![json::hex(&full)], 0)?;
-            let mark = world.mark();
-            world.inject(Participant::Device(host), OWNER_ADDRESS, request)?;
-            settle_network(&mut world, TEST)?;
-            let participant = Participant::Device(host);
-            let number = state_of(&mut world, host)?.group_state_number;
-            let claim = Claim {
-                test: TEST,
-                requirements: &["R-015"],
-                section: "format 6.3, 6.4, 11.3",
-                expected: "the host takes no full group state whose group name or member name does not hash to the \
-                           value the owner signed: no CPB_EVENT_GROUP_STATE_ACCEPTED, its group state stays",
-                strength: Strength::Required,
-            };
-            let observed =
-                format!("group state {number}, held {held}; events: {}", event_kinds(&world, participant, mark));
-            let held_state =
-                number == held && !reported(&world, participant, mark, cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED);
-            if record(&world, claim, &observed, held_state)? == Outcome::Failed {
-                failed.push(format!("R-015 {suite:?}: {observed}"));
+        let (group, owner, member) = owner_held_group_with_a_member(&mut world, TEST, &captured, suite)?;
+        let later = state_of(&mut world, member.device)?.group_state_number.saturating_add(1);
+        let salt = || json::object([("salt", flip())]);
+        let honest_name = json::object([]);
+        for (what, display_names) in [
+            ("group name", json::object([("group_name", salt())])),
+            ("a member's name", json::object([("member_names", Value::Array(vec![salt(), honest_name]))])),
+        ] {
+            let changes = json::object([("display_names", display_names)]);
+            let full = changed_group_state(&mut world, &captured, &owner, &[&group.host, &member], later, changes)?;
+            let copy = captured.group_copy_with(&owner, &full, &[])?;
+            let expected = "a group member takes no group copy whose group name or member name does not hash to the \
+                            value the owner signed: CPB_STATUS_DISCARDED, nothing sent, stored or reported";
+            let claim = discard_claim(TEST, &["R-015"], "format 6.3, 6.4, 11.5", expected);
+            if !discards_group_copy(&mut world, claim, &group, member.device, &copy, &[])? {
+                failed.push(format!("R-015 {suite:?}: a group copy with another {what} was not discarded"));
             }
         }
-        let host_line = json::object([("key", json::hex(&group.host.key)), ("name", json::hex(HOST_NAME))]);
-        let twice = Value::Array(vec![host_line.clone(), host_line]);
-        let full = full_group_state(&mut world, &captured, &owner, &twice, next, json::object([]))?;
-        let request = owner_request(&world, &captured, &owner, &group, vec![json::hex(&full)], 0)?;
-        let claim = discard_claim(
-            TEST,
-            &["R-014"],
-            "format 6.2, 6.4",
-            "the host takes no full group state with two lines of one key: no CPB_EVENT_GROUP_STATE_ACCEPTED, its \
-             group state stays",
-        );
-        if !takes_nothing(&mut world, claim, host, OWNER_ADDRESS, request)? {
-            failed.push(format!("R-014 {suite:?}: a full group state with two lines of one key changed something"));
+        let twice = [&group.host, &member, &member];
+        let full = changed_group_state(&mut world, &captured, &owner, &twice, later, json::object([]))?;
+        let copy = captured.group_copy_with(&owner, &full, &[])?;
+        let expected = "a group member takes no group copy with two lines of one key: CPB_STATUS_DISCARDED, nothing \
+                        sent, stored or reported";
+        let claim = discard_claim(TEST, &["R-014"], "format 6.2, 6.4, 11.5", expected);
+        if !discards_group_copy(&mut world, claim, &group, member.device, &copy, &[])? {
+            failed.push(format!("R-014 {suite:?}: a group copy with two lines of one key was not discarded"));
         }
-        let full = full_group_state(&mut world, &captured, &owner, &members, next, json::object([]))?;
-        let request = owner_request(&world, &captured, &owner, &group, vec![json::hex(&full)], 0)?;
+        let full = captured.full_group_state(&mut world, &owner, &[&group.host, &member], later)?;
+        let copy = captured.group_copy_with(&owner, &full, &[])?;
+        give_group_copy(&mut world, TEST, &group, member.device, &copy)?;
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// A group member discards a `HostLine` whose group state stands under the number of the group state it
+/// holds and differs from it, naming `CPB_CHECK_CONFLICTING_GROUP_STATE`: its group state stays. The
+/// same devices under the next number it takes.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_group_state_that_differs_under_the_number_held_is_not_taken() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/captured_group_states.rs::a_group_state_that_differs_under_the_number_held_is_not_taken";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let (group, owner, member) = owner_held_group_with_a_member(&mut world, TEST, &captured, suite)?;
+        let bearer = captured.add(&mut world, "bearer", suite)?;
+        let held = state_of(&mut world, member.device)?.group_state_number;
+        let renamed = Member { name: ANOTHER_HOST_NAME.to_vec(), ..group.host.clone() };
+        let full = captured.full_group_state(&mut world, &owner, &[&renamed, &member], held)?;
+        let line = captured.host_line_of(&mut world, &bearer, &full, &member.reference, &[])?;
+        let expected = "a group member discards a HostLine whose group state stands under the number of the one it \
+                        holds and differs from it: CPB_STATUS_DISCARDED, the log names \
+                        CPB_CHECK_CONFLICTING_GROUP_STATE, nothing sent, stored or reported";
+        let claim = discard_claim(TEST, &["R-029"], "goal 2; format 7.4; api.md A.5", expected);
+        let check = cpb_check::CPB_CHECK_CONFLICTING_GROUP_STATE;
+        if !discards_naming(&mut world, claim, member.device, &bearer.address, line, check)? {
+            failed.push(format!("R-029 {suite:?}: another group state under the number held was not discarded"));
+        }
+        let full = captured.full_group_state(&mut world, &owner, &[&renamed, &member], held.saturating_add(1))?;
+        let line = captured.host_line_of(&mut world, &bearer, &full, &member.reference, &[])?;
         let mark = world.mark();
-        world.inject(Participant::Device(host), OWNER_ADDRESS, request)?;
-        settle_network(&mut world, TEST)?;
-        let participant = Participant::Device(host);
+        let participant = Participant::Device(member.device);
+        world.inject(participant, &bearer.address, line)?;
         step(
             &world,
             TEST,
-            "format 6.4, 11.3",
-            "the host takes the same full group state with the display names the owner signed: it reports \
-             CPB_EVENT_GROUP_STATE_ACCEPTED",
+            "format 7.4",
+            "the group member takes the same group state under the next number: CPB_EVENT_GROUP_STATE_ACCEPTED",
             &event_kinds(&world, participant, mark),
             reported(&world, participant, mark, cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED),
         )?;
@@ -164,102 +161,19 @@ fn host_takes_no_full_group_state_whose_display_names_do_not_match() -> Result<(
     fail_if_any(TEST, SEED, &failed)
 }
 
-/// The host discards a full group state under the number of the group state it holds whose
-/// content differs from it, naming `CPB_CHECK_CONFLICTING_GROUP_STATE`: its group state stays.
-#[test]
-#[ignore = "needs an implementation of include/cpb.h"]
-fn host_discards_a_full_group_state_that_differs_under_the_number_it_holds() -> Result<(), Failure> {
-    const TEST: &str = "tests/conformance/tests/captured_group_states.rs::host_discards_a_full_group_state_that_differs_under_the_number_it_holds";
-    let mut failed = Vec::new();
-    for suite in supported_suites(TEST, &mut failed) {
-        let mut world = World::new(SEED);
-        let captured = Captured::attach(&mut world)?;
-        let (group, owner) = owner_held_group(&mut world, TEST, &captured, suite)?;
-        let host = group.host.device;
-        let held = state_of(&mut world, host)?.group_state_number;
-        let members = Value::Array(vec![json::object([
-            ("key", json::hex(&group.host.key)),
-            ("name", json::hex(ANOTHER_HOST_NAME)),
-        ])]);
-        let full = full_group_state(&mut world, &captured, &owner, &members, held, json::object([]))?;
-        let request = owner_request(&world, &captured, &owner, &group, vec![json::hex(&full)], 0)?;
-        let mark = world.mark();
-        world.inject(Participant::Device(host), OWNER_ADDRESS, request)?;
-        settle_network(&mut world, TEST)?;
-        let participant = Participant::Device(host);
-        let number = state_of(&mut world, host)?.group_state_number;
-        let checks: Vec<cpb_check> = world.logs_since(participant, mark).iter().map(|log| log.check).collect();
-        let claim = Claim {
-            test: TEST,
-            requirements: &[],
-            section: "goal 2; format 6.1; api.md A.6",
-            expected: "the host discards a full group state under the number of the group state it holds that \
-                       differs from it, naming CPB_CHECK_CONFLICTING_GROUP_STATE: no CPB_EVENT_GROUP_STATE_ACCEPTED, \
-                       its group state stays",
-            strength: Strength::Required,
-        };
-        let observed = format!(
-            "group state {number}, held {held}; checks named {checks:?}; events: {}",
-            event_kinds(&world, participant, mark)
-        );
-        let kept = number == held
-            && !reported(&world, participant, mark, cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED)
-            && checks.contains(&cpb_check::CPB_CHECK_CONFLICTING_GROUP_STATE);
-        if record(&world, claim, &observed, kept)? == Outcome::Failed {
-            failed.push(format!("{suite:?}: {observed}"));
-        }
-    }
-    fail_if_any(TEST, SEED, &failed)
-}
-
-/// An owner request whose content holds a message of a kind format 11.3 does not name, or two
-/// owner request authorizations, is malformed: the host discards it. An honest request with one
-/// authorization after them it answers.
-/// Requirement: R-065
-#[test]
-#[ignore = "needs an implementation of include/cpb.h"]
-fn host_discards_owner_requests_with_a_message_of_another_kind_or_two_authorizations() -> Result<(), Failure> {
-    const TEST: &str = "tests/conformance/tests/captured_group_states.rs::host_discards_owner_requests_with_a_message_of_another_kind_or_two_authorizations";
-    let mut failed = Vec::new();
-    for suite in supported_suites(TEST, &mut failed) {
-        let mut world = World::new(SEED);
-        let captured = Captured::attach(&mut world)?;
-        let (group, owner) = owner_held_group(&mut world, TEST, &captured, suite)?;
-        let host = group.host.device;
-        let announcement = latest_announcement(&world, host).ok_or("the host announced no session")?;
-        let expected = "the host discards an owner request with a message of another kind, or with more than one \
-                        owner request authorization: CPB_STATUS_DISCARDED, the log names CPB_CHECK_OWNER_REQUEST, \
-                        nothing sent, stored or reported";
-        let claim = discard_claim(TEST, &["R-065"], "format 11.3, 3.5; api.md A.6", expected);
-        for (what, messages, authorizations) in [
-            ("a session announcement among its messages", vec![json::hex(&announcement)], 0),
-            ("two authorizations", Vec::new(), TWO_AUTHORIZATIONS),
-        ] {
-            let request = owner_request(&world, &captured, &owner, &group, messages, authorizations)?;
-            if !discards_naming(&mut world, claim, host, OWNER_ADDRESS, request, cpb_check::CPB_CHECK_OWNER_REQUEST)? {
-                failed.push(format!("R-065 {suite:?}: an owner request with {what} was not discarded"));
-            }
-        }
-        let request = owner_request(&world, &captured, &owner, &group, Vec::new(), ONE_AUTHORIZATION)?;
-        let mark = world.mark();
-        let participant = Participant::Device(host);
-        let call = world.inject(participant, OWNER_ADDRESS, request)?;
-        let responses = world
-            .sent_since(participant, mark)
-            .iter()
-            .filter(|envelope| message_kind(&envelope.bytes) == Some(cpb_message_kind::CPB_MESSAGE_HOST_RESPONSE))
-            .count();
-        step(
-            &world,
-            TEST,
-            "format 11.3, 11.4, C.3",
-            "the host takes an honest owner request with one authorization, CPB_STATUS_OK, and answers it with one \
-             host response",
-            &format!("{} returned {:?}; host responses sent {responses}", call.function, call.status),
-            call.is_ok() && responses == ONE_HOST_RESPONSE,
-        )?;
-    }
-    fail_if_any(TEST, SEED, &failed)
+/// A group whose owner keys stand in a key store, with a core host and one core group member.
+fn owner_held_group_with_a_member(
+    world: &mut World,
+    test: &str,
+    captured: &Captured,
+    suite: cpb_sys::cpb_cipher_suite,
+) -> Result<(Group, OwnerKeys, Member), Failure> {
+    let (mut group, owner) = owner_held_group(world, test, captured, suite)?;
+    let device = new_device(world, test, "member", suite)?;
+    bootstrap_with_host_code(world, test, &group, device, b"member")?;
+    admit_held_devices(world, test, &mut group)?;
+    let member = group.members.first().cloned().ok_or("the group has no member")?;
+    Ok((group, owner, member))
 }
 
 /// A group member takes a group state certificate of the group state it holds only under a higher
@@ -402,14 +316,15 @@ fn member_discards_host_lines_whose_host_line_proof_fails() -> Result<(), Failur
                         inclusion proof does not lead to group_state.root: CPB_STATUS_DISCARDED, nothing sent, \
                         stored or reported";
         let claim = discard_claim(TEST, &["R-026", "R-030"], "format 7.4, 6.2", expected);
-        let proofs = [
-            json::object([("line_index", Value::Number(LINE_OF_THE_FIRST_MEMBER))]),
-            json::object([("path", Value::Array(vec![flip()]))]),
+        // The text gives no name to a line at another index.
+        let proofs: [(Value, &[cpb_check]); 2] = [
+            (json::object([("line_index", Value::Number(LINE_OF_THE_FIRST_MEMBER))]), &[]),
+            (json::object([("path", Value::Array(vec![flip()]))]), &[cpb_check::CPB_CHECK_INCLUSION_PROOF]),
         ];
-        for proof in proofs {
+        for (proof, named) in proofs {
             let changes = json::object([("host_line", json::object([("proof", proof)]))]);
             let message = host_line(&mut world, &captured, &host, &reference, changes)?;
-            if !discards(&mut world, claim, device, &host.address, message)? {
+            if !discards_naming_one_of(&mut world, claim, device, &host.address, message, named)? {
                 failed.push(format!("R-030 {suite:?}: a host line with a failing host line proof was not discarded"));
             }
         }
@@ -418,7 +333,7 @@ fn member_discards_host_lines_whose_host_line_proof_fails() -> Result<(), Failur
         let expected = "a group member discards a host line whose group state the group owner did not sign: \
                         CPB_STATUS_DISCARDED, nothing sent, stored or reported";
         let claim = discard_claim(TEST, &[], "format 7.4, 6.2", expected);
-        if !discards(&mut world, claim, device, &host.address, message)? {
+        if !discards_naming(&mut world, claim, device, &host.address, message, cpb_check::CPB_CHECK_SIGNATURE)? {
             failed.push(format!("{suite:?}: a host line whose group state the owner did not sign was not discarded"));
         }
         let mut outsider = reference.clone();
@@ -435,7 +350,8 @@ fn member_discards_host_lines_whose_host_line_proof_fails() -> Result<(), Failur
                         line and, in its place, a proof that another key is absent, which does not prove its own key \
                         absent: CPB_STATUS_DISCARDED, nothing sent, stored or reported";
         let claim = discard_claim(TEST, &[], "format 7.4, 6.2", expected);
-        if !discards(&mut world, claim, device, &host.address, bytes_of(&result, "bytes")?)? {
+        let (bytes, named) = (bytes_of(&result, "bytes")?, cpb_check::CPB_CHECK_ABSENCE_PROOF);
+        if !discards_naming(&mut world, claim, device, &host.address, bytes, named)? {
             failed.push(format!("{suite:?}: a host line with a proof of absence of another key was not discarded"));
         }
         let message = host_line(&mut world, &captured, &host, &reference, json::object([]))?;
@@ -554,7 +470,8 @@ fn a_bootstrapped_device_shown_its_absence_waits_to_be_named() -> Result<(), Fai
         bootstrap_with_captured_code(&mut world, TEST, &captured, &host, device, NEW_DEVICE_NAME)?;
         next_group_state(&mut world, TEST, &group)?;
         let reference = world.key_reference_of(device)?;
-        let packet = update_packet(&mut world, &captured, &host, &reference, json::object([]), json::object([]), 0)?;
+        let held = state_of(&mut world, device)?.group_state_number;
+        let packet = update_packet(&mut world, &captured, &host, &reference, json::object([]), json::object([]), held)?;
         let line = host_line(&mut world, &captured, &host, &reference, json::object([]))?;
         for (what, message) in [("group state update packet", packet), ("HostLine", line)] {
             let expected = format!(
@@ -612,6 +529,7 @@ fn new_device_discards_update_packets_that_are_malformed_or_do_not_match() -> Re
         captured.set(&mut world, &host, "send_updates", Value::Bool(false))?;
         approve_held_devices(&mut world, TEST, &mut group)?;
         let reference = world.key_reference_of(device)?;
+        let held = state_of(&mut world, device)?.group_state_number;
         let malformed_set = json::object([
             ("list", Value::Array(vec![Value::Number(LINE_BEYOND_THE_GROUP)])),
             ("runs", Value::Array(Vec::new())),
@@ -637,12 +555,12 @@ fn new_device_discards_update_packets_that_are_malformed_or_do_not_match() -> Re
                             stored or reported";
             let rows = [row];
             let claim = discard_claim(TEST, &rows, "format 9.6, 9.7, 6.3, 5", expected);
-            let packet = update_packet(&mut world, &captured, &host, &reference, changes, certificate_changes, 0)?;
+            let packet = update_packet(&mut world, &captured, &host, &reference, changes, certificate_changes, held)?;
             if !discards(&mut world, claim, device, &host.address, packet)? {
                 failed.push(format!("{row} {suite:?}: the changed group state update packet was not discarded"));
             }
         }
-        let packet = update_packet(&mut world, &captured, &host, &reference, json::object([]), json::object([]), 0)?;
+        let packet = update_packet(&mut world, &captured, &host, &reference, json::object([]), json::object([]), held)?;
         let mark = world.mark();
         world.inject(Participant::Device(device), &host.address, packet)?;
         settle_network(&mut world, TEST)?;
@@ -718,7 +636,7 @@ fn member_discards_data_packets_with_an_end_of_transfer_beyond_its_values() -> R
         let expected = "a group member discards a data packet whose end_of_transfer is neither 0 nor 1: \
                         CPB_STATUS_DISCARDED, nothing sent, stored or reported";
         let claim = discard_claim(TEST, &["R-048"], "format 9.5, 3.5", expected);
-        if !discards(&mut world, claim, device, &sender.address, data)? {
+        if !discards_naming(&mut world, claim, device, &sender.address, data, cpb_check::CPB_CHECK_MALFORMED)? {
             failed.push(format!("R-048 {suite:?}: a data packet with end_of_transfer 2 was not discarded"));
         }
         let data =
@@ -729,10 +647,74 @@ fn member_discards_data_packets_with_an_end_of_transfer_beyond_its_values() -> R
     fail_if_any(TEST, SEED, &failed)
 }
 
+/// A data packet of the tests of the end of a transfer: its number, whether it is marked last, and
+/// whether a receiver takes it after the ones before it.
+type DataPacket = (u32, bool, bool);
+
+/// Once it took the packet marked last, a group member takes no data packet of a larger number, but one
+/// of a smaller number the network brought late; and it takes no packet marked last below a data packet
+/// it took, but the one marked last above it (format 9.5).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_transfer_has_no_data_packet_above_the_one_marked_last() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/captured_group_states.rs::a_transfer_has_no_data_packet_above_the_one_marked_last";
+    /// Longer than every packet number below, so that the length of the transfer refuses none.
+    const TRANSFER_LENGTH: i128 = 8;
+    const END_THEN_MORE: [DataPacket; 4] = [(2, true, true), (3, false, false), (3, true, false), (1, false, true)];
+    const END_BELOW: [DataPacket; 4] = [(2, false, true), (1, true, false), (1, false, true), (3, true, true)];
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let (sender, device, reference) = member_pair(&mut world, TEST, &captured, suite)?;
+        for (transfer, packets) in [(1_u32, END_THEN_MORE), (2, END_BELOW)] {
+            let number = ("transfer_number", Value::Number(i128::from(transfer)));
+            let length = ("max_transfer_length", Value::Number(TRANSFER_LENGTH));
+            let content = Content::honest("SetupPacketContent", json::object([number.clone(), length]));
+            let setup = sealed(&mut world, &captured, &sender, &reference, content)?;
+            let call = world.inject(Participant::Device(device), &sender.address, setup)?;
+            step_ok(&world, TEST, "format 9.5", call)?;
+            for (packet, last, taken) in packets {
+                let changes = json::object([
+                    number.clone(),
+                    ("packet_number", Value::Number(i128::from(packet))),
+                    ("end_of_transfer", Value::Number(i128::from(last))),
+                ]);
+                let content = Content::honest("DataPacketContent", changes);
+                let data = sealed(&mut world, &captured, &sender, &reference, content)?;
+                let what = format!("data packet {packet} of transfer {transfer}, marked last {last}");
+                if taken {
+                    let mark = world.mark();
+                    let call = world.inject(Participant::Device(device), &sender.address, data)?;
+                    let (_, accepted) = transfers_taken(&world, device, mark, &sender.reference);
+                    let expected = "a group member takes a data packet up to the one marked last, also after it, and the \
+                                    one marked last above every one it took: CPB_EVENT_PACKET_ACCEPTED";
+                    let observed = format!("{suite:?}, {what}: {:?}, accepted {accepted:?}", call.status);
+                    let held = accepted == [(transfer, u64::from(packet))];
+                    if record(&world, required(TEST, &[], "format 9.5", expected), &observed, held)? == Outcome::Failed
+                    {
+                        failed.push(observed);
+                    }
+                } else {
+                    let expected = "a group member discards a data packet above the one marked last that it took, and one \
+                                    marked last below one that it took: CPB_STATUS_DISCARDED, nothing sent, stored or \
+                                    reported";
+                    let claim = discard_claim(TEST, &[], "format 9.5, C.3", expected);
+                    if !discards(&mut world, claim, device, &sender.address, data)? {
+                        failed.push(format!("{suite:?}: {what} was not discarded"));
+                    }
+                }
+            }
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
 /// Every packet content the message vectors of the suite discard (`vectors/format/`, read as the
 /// plaintext of a packet), sealed by a captured group member to a core group member under the pair
 /// key of their pipe: the member discards each, its log record naming the check the vector names
-/// (format 9.4, 3.5; api.md A.6), and takes an honest setup packet after them. The content is read
+/// (format 9.4, 3.5; api.md A.5), and takes an honest setup packet after them. The content is read
 /// before any check of the receiver's state, so a content another member may not send is still
 /// named by what it breaks of the format.
 ///
@@ -766,55 +748,6 @@ fn member_discards_the_packet_contents_the_vectors_discard() -> Result<(), Failu
     fail_if_any(TEST, SEED, &failed)
 }
 
-/// Every owner request content the message vectors of the suite discard (`vectors/format/`, the
-/// `OwnerRequestContent` cases), sealed by the group owner's key store to the host's session as the
-/// content of an owner request: the host discards each, its log record naming
-/// `CPB_CHECK_OWNER_REQUEST` (format 11.3; api.md A.6), and answers an honest request after them.
-/// Requirement: R-065
-/// Requirement: R-006
-#[test]
-#[ignore = "needs an implementation of include/cpb.h"]
-fn host_discards_the_owner_request_contents_the_vectors_discard() -> Result<(), Failure> {
-    const TEST: &str = "tests/conformance/tests/captured_group_states.rs::host_discards_the_owner_request_contents_the_vectors_discard";
-    let mut failed = Vec::new();
-    for suite in supported_suites(TEST, &mut failed) {
-        let mut world = World::new(SEED);
-        let captured = Captured::attach(&mut world)?;
-        let (group, owner) = owner_held_group(&mut world, TEST, &captured, suite)?;
-        let host = group.host.device;
-        let contents = discarded_vectors(suite, ReadAs::Structure)?
-            .into_iter()
-            .filter(|vector| vector.type_name.as_deref() == Some(OWNER_REQUEST_CONTENT));
-        for vector in contents {
-            let announcement = latest_announcement(&world, host).ok_or("the host announced no session")?;
-            let request = captured.owner_message(
-                &owner,
-                "owner_request",
-                [
-                    ("announcement", json::hex(&announcement)),
-                    ("host_key", json::hex(&group.host.key)),
-                    ("messages", Value::Array(Vec::new())),
-                    ("content", json::hex(&vector.bytes)),
-                ],
-            )?;
-            let expected = format!(
-                "{} ({}): the host discards an owner request whose content is this: CPB_STATUS_DISCARDED, the log \
-                 names CPB_CHECK_OWNER_REQUEST, nothing sent, stored or reported",
-                vector.id, vector.description
-            );
-            let section = format!("format {}, 11.3; api.md A.6", vector.section);
-            let claim = discard_claim(TEST, &["R-065"], &section, &expected);
-            if !discards_naming(&mut world, claim, host, OWNER_ADDRESS, request, cpb_check::CPB_CHECK_OWNER_REQUEST)? {
-                failed.push(format!("R-065 {suite:?} {}: not discarded naming CPB_CHECK_OWNER_REQUEST", vector.id));
-            }
-        }
-        let request = owner_request(&world, &captured, &owner, &group, Vec::new(), ONE_AUTHORIZATION)?;
-        let call = world.inject(Participant::Device(host), OWNER_ADDRESS, request)?;
-        step_ok(&world, TEST, "format 11.3, 11.4", call)?;
-    }
-    fail_if_any(TEST, SEED, &failed)
-}
-
 /// The vectors of `suite` read as `read_as` that a receiver discards.
 fn discarded_vectors(suite: cpb_sys::cpb_cipher_suite, read_as: ReadAs) -> Result<Vec<Vector>, Failure> {
     Ok(vectors::load(suite)?
@@ -844,7 +777,7 @@ fn discards_as_the_vector_says(
         vector.description,
         named.and_then(cpb_check::name).map_or_else(String::new, |name| format!("the log names {name}, "))
     );
-    let section = format!("format {}, 9.4, 3.5; api.md A.6", vector.section);
+    let section = format!("format {}, 9.4, 3.5; api.md A.5", vector.section);
     let claim = discard_claim(test, &[], &section, &expected);
     match named {
         Some(check) => discards_naming(world, claim, device, from_address, packet, check),
@@ -876,7 +809,7 @@ fn member_discards_update_unavailable_packets_of_another_member() -> Result<(), 
         let expected = "a group member discards an update unavailable packet of a session that is not the host's: \
                         CPB_STATUS_DISCARDED, nothing sent, stored or reported";
         let claim = discard_claim(TEST, &["R-057"], "format 9.8, C.3", expected);
-        if !discards(&mut world, claim, device, &sender.address, packet)? {
+        if !discards_naming_one_of(&mut world, claim, device, &sender.address, packet, &NOT_FROM_THE_HOST)? {
             failed.push(format!("R-057 {suite:?}: an update unavailable packet of a group member was not discarded"));
         }
         let expected = "a group member discards a state packet that does not come under the key of its host's \
@@ -892,8 +825,10 @@ fn member_discards_update_unavailable_packets_of_another_member() -> Result<(), 
         ];
         for content in contents {
             let what = format!("{} {}", content.type_name, content.variant);
+            // A packet in the clear opens under no key; the text does not say what the device finds first in it.
+            let named: &[cpb_check] = if content.variant == CLEAR { &[] } else { &NOT_FROM_THE_HOST };
             let bytes = sealed(&mut world, &captured, &sender, &reference, content)?;
-            if !discards(&mut world, claim, device, &sender.address, bytes)? {
+            if !discards_naming_one_of(&mut world, claim, device, &sender.address, bytes, named)? {
                 failed.push(format!("{suite:?}: {what} of a group member was not discarded"));
             }
         }
@@ -957,7 +892,8 @@ fn takes_only_from_its_host(
                     made for it when another group member passes it on under the key of their own pipe: \
                     CPB_STATUS_DISCARDED, nothing sent, stored or reported";
     let claim = discard_claim(test, &[], "format 9.4, 9.6, 9.7, 6.7", expected);
-    let discarded = discards(world, claim, member.device, &another.address, passed_on)?;
+    let discarded =
+        discards_naming_one_of(world, claim, member.device, &another.address, passed_on, &NOT_FROM_THE_HOST)?;
     let type_name = content.type_name;
     let from_the_host = sealed(world, captured, host, &member.reference, content)?;
     world.inject(Participant::Device(member.device), &host.address, from_the_host)?;
@@ -998,7 +934,7 @@ fn member_discards_state_packets_of_its_host_in_the_clear() -> Result<(), Failur
         let expected = "a group member discards a packet of its host's session whose content is in the clear, or \
                         whose authentication tag is changed, everything else in it being right: \
                         CPB_STATUS_DISCARDED, the log names CPB_CHECK_PACKET_KEY, nothing sent, stored or reported";
-        let claim = discard_claim(TEST, &[], "format 9.1, 9.4, 9.6, 9.8; api.md A.6", expected);
+        let claim = discard_claim(TEST, &[], "format 9.1, 9.4, 9.6, 9.8; api.md A.5", expected);
         for type_name in ["CertificatePacketContent", "UpdateUnavailablePacketContent"] {
             for variant in [CLEAR, TAG_CHANGED] {
                 let content = Content::honest(type_name, json::object([])).with_variant(variant);
@@ -1198,45 +1134,23 @@ fn host_line(
     Ok(bytes_of(&result, "bytes")?)
 }
 
-/// A full group state the key store `owner` signs under `number` with `members`, with
-/// `full_changes` made after the signature; the oracle learns that the group owner approved it.
-fn full_group_state(
+/// As `Captured::full_group_state`, with `full_changes` made after the signature.
+fn changed_group_state(
     world: &mut World,
     captured: &Captured,
     owner: &OwnerKeys,
-    members: &Value,
+    members: &[&Member],
     number: u32,
     full_changes: Value,
 ) -> Result<Vec<u8>, Failure> {
-    world.owner_signed_group_state(number);
-    captured.owner_message(
-        owner,
-        "owner_full_group_state",
-        [("members", members.clone()), ("number", Value::Number(i128::from(number))), ("full_changes", full_changes)],
-    )
-}
-
-/// An owner request of the key store `owner` to the session the host of `group` announced last,
-/// with `messages` and `authorizations` owner request authorizations after them.
-fn owner_request(
-    world: &World,
-    captured: &Captured,
-    owner: &OwnerKeys,
-    group: &Group,
-    messages: Vec<Value>,
-    authorizations: i128,
-) -> Result<Vec<u8>, Failure> {
-    let announcement = latest_announcement(world, group.host.device).ok_or("the host announced no session")?;
-    captured.owner_message(
-        owner,
-        "owner_request",
-        [
-            ("announcement", json::hex(&announcement)),
-            ("host_key", json::hex(&group.host.key)),
-            ("messages", Value::Array(messages)),
-            ("authorizations", Value::Number(authorizations)),
-        ],
-    )
+    captured.owner_signed(world, owner, number)?;
+    let line = |member: &&Member| json::object([("key", json::hex(&member.key)), ("name", json::hex(&member.name))]);
+    let fields = [
+        ("members", Value::Array(members.iter().map(line).collect())),
+        ("number", Value::Number(i128::from(number))),
+        ("full_changes", full_changes),
+    ];
+    captured.owner_message(owner, "owner_full_group_state", fields)
 }
 
 /// A group member that may send to another but may not be sent to by it, though the two hold a pipe
@@ -1257,24 +1171,15 @@ fn member_takes_no_transfer_against_a_permission_one_way() -> Result<(), Failure
         let sender = join(&mut world, TEST, &captured, &mut group, "captured member")?;
         let device = group.members.first().ok_or("the group has no member")?.device;
         let reference = world.key_reference_of(device)?;
-        let call = world.draft_begin(group.tool, cpb_draft_kind::CPB_DRAFT_NEXT)?;
-        step_ok(&world, TEST, "api.md 8", call)?;
-        let (call, sender_line) = world.draft_find_member(group.tool, &sender.reference)?;
-        step_ok(&world, TEST, "api.md 8", call)?;
-        let (call, device_line) = world.draft_find_member(group.tool, &reference)?;
-        step_ok(&world, TEST, "api.md 8", call)?;
-        let call = world.draft_set_permissions(group.tool, sender_line, device_line, ONE_RECEIVER, false)?;
-        step_ok(&world, TEST, "api.md 8, format 6.3", call)?;
-        let call = world.approve_draft(group.tool)?;
-        step_ok(&world, TEST, "api.md 8, format 6.1", call)?;
-        settle_network(&mut world, TEST)?;
+        let one_way = Change::Permission { sender: &sender.reference, receiver: &reference, allowed: false };
+        approve(&mut world, TEST, &group, &[one_way])?;
         start_and_pair(&mut world, TEST, &captured, &sender, &reference)?;
         let content = Content::honest("SetupPacketContent", json::object([]));
         let setup = sealed(&mut world, &captured, &sender, &reference, content)?;
         let expected = "a group member discards the setup packet of a group member whose permissions do not contain \
                         its line index, though it may itself send to that member and holds a pipe with it: \
                         CPB_STATUS_DISCARDED, the log names CPB_CHECK_PERMISSION, nothing sent, stored or reported";
-        let claim = discard_claim(TEST, &["T-057"], "format 6.3, 7.2, 9.5, C.3; api.md A.6", expected);
+        let claim = discard_claim(TEST, &["T-057"], "format 6.3, 7.2, 9.5, C.3; api.md A.5", expected);
         let check = cpb_check::CPB_CHECK_PERMISSION;
         if !discards_naming(&mut world, claim, device, &sender.address, setup, check)? {
             failed.push(format!("{suite:?}: a transfer against a permission one way was taken"));
@@ -1289,7 +1194,7 @@ fn member_takes_no_transfer_against_a_permission_one_way() -> Result<(), Failure
         step(
             &world,
             TEST,
-            "format 6.3, 7.2; api.md 4.4",
+            "format 6.3, 7.2; api.md 6.1",
             "the same group member opens a transfer to the other: CPB_STATUS_OK and its setup packet is sent",
             &format!("{:?}; packets sent {packets}", call.status),
             call.is_ok() && packets == 1,
@@ -1336,7 +1241,8 @@ fn member_takes_its_removal_only_under_the_owner_signature() -> Result<(), Failu
                         signature of that group state does not verify: CPB_STATUS_DISCARDED, nothing sent, stored \
                         or reported";
         let claim = discard_claim(TEST, &[], "format 6.8, 7.4", expected);
-        if !discards(&mut world, claim, member.device, &host.address, message)? {
+        let named = cpb_check::CPB_CHECK_SIGNATURE;
+        if !discards_naming(&mut world, claim, member.device, &host.address, message, named)? {
             failed.push(format!("{suite:?}: a removal under a broken owner signature was taken"));
         }
         let message = host_line(&mut world, &captured, &host, &member.reference, json::object([]))?;

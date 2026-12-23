@@ -110,13 +110,17 @@ fn names_a_suite_not_implemented(vector: &Vector) -> bool {
 /// reading a message, those of a message inside it too, and `CPB_CHECK_CIPHER_SUITE` for a cipher
 /// suite the library does not implement, before any check of their state. A suite it implements that
 /// the group does not use fails a check of their state, whose order among the others is open, so its
-/// name is recorded and not held to (format 3.5, 4.11; api.md A.6 "or the group does not use"). Where the vector leaves the name open (`null`), none is asserted. A
+/// name is recorded and not held to (format 3.5, 4.11; api.md A.5 "or the group does not use"). Where the vector leaves the name open (`null`), none is asserted. A
 /// new device names the checks of the header of the message itself; whatever it would
 /// read from the body it may discard by its state instead, since in general it cannot read the body
 /// without the field lengths of a group's cipher suite, so those names are not asserted (format 3.5,
-/// 3.6; api.md A.6).
+/// 3.6; api.md A.5).
+///
+/// The same holds for each device and a message the transport never brings, a `FullGroupState`, which goes
+/// only inside a group copy (format 6.4, 11.5): it is discarded by its kind, whatever its body says.
 fn name_strength(receiver: Receiver, vector: &Vector, name: &str) -> Option<Strength> {
-    if receiver == Receiver::NewDevice && !checks_its_own_header(vector, name) {
+    let is_carried_only = message_kind(&vector.bytes) == Some(cpb_message_kind::CPB_MESSAGE_FULL_GROUP_STATE);
+    if (receiver == Receiver::NewDevice || is_carried_only) && !checks_its_own_header(vector, name) {
         return None;
     }
     match name {
@@ -150,7 +154,7 @@ fn reaction(entries: &[Entry], device: Participant, status: cpb_status) -> React
             Happening::Event(event) => outputs.push(format!("event {:?}", event.kind)),
             Happening::Sent { length, .. } => outputs.push(format!("a message of {length} bytes")),
             Happening::Stored { store_id, .. } => outputs.push(format!("store request {store_id}")),
-            Happening::SignatureRequest { request_id } => outputs.push(format!("signature request {request_id}")),
+            Happening::SignatureRequest { request_id, .. } => outputs.push(format!("signature request {request_id}")),
             _ => {}
         }
     }

@@ -6,7 +6,7 @@
 //! to a message the device does not take.
 //!
 //! A device takes a message only if its signature or its authentication tag verifies (format 3.5,
-//! 9.4, 11.3, 11.4), and both cover the whole message: everything before the signature, the tail
+//! 9.4), and both cover the whole message: everything before the signature, the tail
 //! included (3.4), or everything before the ciphertext as associated data. So a message of such a
 //! kind that differs in one byte from every message a participant made is discarded, whatever the
 //! change. A message that only carries signed messages is judged by those.
@@ -21,7 +21,7 @@ use cpb_sys::{
 };
 
 use crate::core_commands::Refusal;
-use crate::observe::{LENGTH_OFFSET, MESSAGE_HEADER_LENGTH, announcement_of};
+use crate::observe::{LENGTH_OFFSET, MESSAGE_HEADER_LENGTH, announced_epoch, announcement_of, group_state_of_line};
 use crate::states::{DeviceState, message_kind};
 
 /// The bytes of a `CipherSuite`, of an `epoch` and of a `LineIndex` or `line_count` (format 4.1, 5).
@@ -36,12 +36,38 @@ const MINOR_VERSION_OFFSET: usize = 1;
 /// The first message kind and the last (format 9.1).
 const FIRST_KIND: u32 = cpb_message_kind::CPB_MESSAGE_GROUP_STATE.0;
 /// See `FIRST_KIND`.
-const LAST_KIND: u32 = cpb_message_kind::CPB_MESSAGE_SHORT_CODE_DEVICE_CONFIRMATION.0;
-/// The kinds between them that the format does not use (format 16.2).
-const UNUSED_KINDS: [u32; 2] = [6, 21];
+const LAST_KIND: u32 = cpb_message_kind::CPB_MESSAGE_NEXT_OWNER_KEY_PROOF.0;
+/// The kinds between them that the format does not use (format 16.1).
+const UNUSED_KINDS: [u32; 6] = [6, 17, 19, 20, 21, 22];
+/// The kinds that no device takes from the network: a group copy comes only from the application, a
+/// next owner key proof only inside one (format 11.5, 6.9).
+const NEVER_ON_THE_NETWORK: [cpb_message_kind; 2] =
+    [cpb_message_kind::CPB_MESSAGE_GROUP_COPY, cpb_message_kind::CPB_MESSAGE_NEXT_OWNER_KEY_PROOF];
+
+/// The kinds that only a group member or the host takes, and a bootstrapped device does not (format C.3).
+const FOR_A_GROUP_MEMBER: [cpb_message_kind; 3] = [
+    cpb_message_kind::CPB_MESSAGE_ANNOUNCEMENT_WITH_LINE,
+    cpb_message_kind::CPB_MESSAGE_COPIED_KEY_EVIDENCE,
+    cpb_message_kind::CPB_MESSAGE_KEY_NOT_IN_GROUP,
+];
+/// The kinds that only the host takes (format C.3).
+const FOR_THE_HOST: [cpb_message_kind; 6] = [
+    cpb_message_kind::CPB_MESSAGE_ANNOUNCEMENT_WITH_STATE,
+    cpb_message_kind::CPB_MESSAGE_NEW_DEVICE_ANNOUNCEMENT,
+    cpb_message_kind::CPB_MESSAGE_BOOTSTRAP_DEVICE_ANNOUNCEMENT,
+    cpb_message_kind::CPB_MESSAGE_SHORT_CODE_ANNOUNCEMENT,
+    cpb_message_kind::CPB_MESSAGE_SHORT_CODE_DEVICE_ANNOUNCEMENT,
+    cpb_message_kind::CPB_MESSAGE_SHORT_CODE_DEVICE_CONFIRMATION,
+];
+/// The kinds that only a device in a bootstrapping of its own takes (format C.3).
+const FOR_A_NEW_DEVICE: [cpb_message_kind; 3] = [
+    cpb_message_kind::CPB_MESSAGE_BOOTSTRAP_HOST_ANNOUNCEMENT,
+    cpb_message_kind::CPB_MESSAGE_SHORT_CODE_HOST_ANNOUNCEMENT,
+    cpb_message_kind::CPB_MESSAGE_SHORT_CODE_CONFIRMATION,
+];
 
 /// The message kinds whose every byte a signature or an authentication tag covers.
-const WHOLLY_AUTHENTICATED: [cpb_message_kind; 13] = [
+const WHOLLY_AUTHENTICATED: [cpb_message_kind; 11] = [
     cpb_message_kind::CPB_MESSAGE_GROUP_STATE,
     cpb_message_kind::CPB_MESSAGE_GROUP_CLOSURE,
     cpb_message_kind::CPB_MESSAGE_OWNER_KEY_UPDATE,
@@ -52,8 +78,6 @@ const WHOLLY_AUTHENTICATED: [cpb_message_kind; 13] = [
     cpb_message_kind::CPB_MESSAGE_BOOTSTRAP_HOST_ANNOUNCEMENT,
     cpb_message_kind::CPB_MESSAGE_BOOTSTRAP_DEVICE_ANNOUNCEMENT,
     cpb_message_kind::CPB_MESSAGE_PACKET,
-    cpb_message_kind::CPB_MESSAGE_OWNER_REQUEST,
-    cpb_message_kind::CPB_MESSAGE_HOST_RESPONSE,
     cpb_message_kind::CPB_MESSAGE_SHORT_CODE_ANNOUNCEMENT,
 ];
 
@@ -285,24 +309,14 @@ pub fn must_discard(bytes: &[u8], state: DeviceState, own: &[u8], genuine: &Genu
     unauthentic(bytes, own, genuine)
 }
 
-/// Why the text has the group owner's tool discard `bytes`; none if these judgements give no
-/// reason. It takes a session announcement of the host, which the host sends alone, and a host
-/// response (format 11.1, 11.4).
-#[must_use]
-pub fn tool_must_discard(bytes: &[u8], genuine: &Genuine) -> Option<&'static str> {
-    header_fault(bytes).or_else(|| match message_kind(bytes) {
-        Some(cpb_message_kind::CPB_MESSAGE_SESSION_ANNOUNCEMENT | cpb_message_kind::CPB_MESSAGE_HOST_RESPONSE) => {
-            unauthentic(bytes, &[], genuine)
-        }
-        _ => Some("the tool takes no message of its kind"),
-    })
-}
-
 fn unauthentic(bytes: &[u8], own: &[u8], genuine: &Genuine) -> Option<&'static str> {
     if let Some(fault) = header_fault(bytes) {
         return Some(fault);
     }
     let kind = message_kind(bytes)?;
+    if NEVER_ON_THE_NETWORK.contains(&kind) {
+        return Some("no device takes a message of its kind from the network");
+    }
     if WHOLLY_AUTHENTICATED.contains(&kind) {
         return (!genuine.made(bytes)).then_some("its signature or its tag does not verify: no participant made it");
     }
@@ -319,13 +333,34 @@ fn unauthentic(bytes: &[u8], own: &[u8], genuine: &Genuine) -> Option<&'static s
         cpb_message_kind::CPB_MESSAGE_HOST_LINE | cpb_message_kind::CPB_MESSAGE_ANNOUNCEMENT_WITH_STATE
             if !genuine.group_state_in(bytes) =>
         {
-            Some("the owner signature of the group state in it does not verify: no tool made it")
+            Some("the owner signature of the group state in it does not verify: no group owner made it")
+        }
+        cpb_message_kind::CPB_MESSAGE_ANNOUNCEMENT_WITH_LINE if names_a_group_state_after_its_epoch(bytes) => {
+            Some("the group state of its line is of a later epoch than the announcement in it")
         }
         cpb_message_kind::CPB_MESSAGE_KEY_NOT_IN_GROUP if named_key(bytes, own.len()) != Some(own) => {
             Some("it names the key of another device")
         }
         _ => None,
     }
+}
+
+/// Whether an `AnnouncementWithLine` names a group state of a later epoch than that of its announcement, which
+/// no device can hold in the epoch of the announcement (format 7.5).
+fn names_a_group_state_after_its_epoch(bytes: &[u8]) -> bool {
+    group_state_of_line(bytes)
+        .zip(announced_epoch(bytes))
+        .is_some_and(|((of_state, _), announced)| of_state > announced)
+}
+
+/// The epoch and the number of the first whole `GroupState` in `bytes` (format 6.1): of a `HostLine`, those of
+/// the group state it brings.
+#[must_use]
+pub fn group_state_brought(bytes: &[u8], lengths: Lengths) -> Option<(u16, u32)> {
+    let state = group_states_in(bytes, lengths).into_iter().next()?;
+    let group = MESSAGE_HEADER_LENGTH.checked_add(TWO_BYTES)?;
+    let epoch = two_bytes_at(&state, group.checked_add(lengths.owner_key)?)?;
+    Some((epoch, four_bytes_at(&state, group.checked_add(lengths.group())?)?))
 }
 
 /// The key reference a `KeyNotInGroup` names in `device` (format 7.6).
@@ -347,7 +382,7 @@ pub struct Given<'a> {
     pub host: &'a [u8],
     /// The key references of the lines of its group state, the host's among them.
     pub lines: &'a [&'a [u8]],
-    /// The epoch and the group state number it holds.
+    /// The epoch and the number of the group state it holds: an owner key update alone moves neither.
     pub held: (u16, u32),
     /// The keys it has answered with a `KeyNotInGroup` in this session.
     pub answered: &'a BTreeSet<Vec<u8>>,
@@ -399,7 +434,7 @@ fn sends_back_the_later(answer: &Transmit, given: &Given<'_>) -> bool {
     let to_the_device = match &answer.destination {
         Destination::Device { key_reference, .. } => *key_reference == older.device,
         Destination::Reply { .. } => true,
-        Destination::AllDevices => false,
+        Destination::AllDevices | Destination::Application => false,
     };
     let is_later =
         given.genuine.announcements.iter().any(|held| {
@@ -428,24 +463,48 @@ fn names_a_key_outside(answer: &[u8], given: &Given<'_>) -> bool {
 }
 
 /// A certificate or an announcement with a line of a later group state is answered with a state
-/// request packet to the host, and the log names the group state number (format 7.5, 9.6, 9.11).
+/// request packet to the host, and the log names the group state number, or the epoch, which comes before the
+/// number among the group states of a group (format 6.1, 7.5, 9.6, 9.11).
 fn asks_the_host_for_a_later_state(answer: &Transmit, given: &Given<'_>) -> bool {
     let to_the_host = match &answer.destination {
         Destination::Device { key_reference, .. } => key_reference.as_slice() == given.host,
-        Destination::AllDevices | Destination::Reply { .. } => false,
+        Destination::AllDevices | Destination::Reply { .. } | Destination::Application => false,
     };
     let names_a_later_state = match message_kind(given.input) {
         Some(cpb_message_kind::CPB_MESSAGE_PACKET) => given.genuine.made(given.input),
         Some(cpb_message_kind::CPB_MESSAGE_ANNOUNCEMENT_WITH_LINE) => {
-            let number = four_bytes_at(given.input, MESSAGE_HEADER_LENGTH);
-            let epoch = announcement_of(given.input)
-                .and_then(|announcement| two_bytes_at(announcement, MESSAGE_HEADER_LENGTH))
-                .unwrap_or(given.held.0);
-            number.is_some_and(|number| (epoch, number) > given.held)
+            group_state_of_line(given.input).is_some_and(|of_line| of_line > given.held)
         }
         _ => false,
     };
-    to_the_host && names_a_later_state && given.checks.contains(&cpb_check::CPB_CHECK_GROUP_STATE_NUMBER)
+    let of_another_state = [cpb_check::CPB_CHECK_GROUP_STATE_NUMBER, cpb_check::CPB_CHECK_EPOCH];
+    to_the_host && names_a_later_state && given.checks.iter().any(|check| of_another_state.contains(check))
+}
+
+/// Whether the text has a check for the log to name when a device in `state` discards `bytes`. The checks
+/// of its header hold in every state (format 3.5). After them a device without a group, a bootstrapped
+/// device or one that is not bootstrapping may discard a message for its state alone, since it is not one
+/// to take its kind (format C.3), and A.5 of api.md has no name for that: the log may give
+/// `CPB_CHECK_NONE`.
+#[must_use]
+pub fn owes_a_check(bytes: &[u8], state: DeviceState) -> bool {
+    if header_fault(bytes).is_some() {
+        return true;
+    }
+    let Some(kind) = message_kind(bytes) else {
+        return true;
+    };
+    match state {
+        DeviceState::NewDevice | DeviceState::HostWithoutGroupState => false,
+        DeviceState::Stopped | DeviceState::HostAfterClosure => true,
+        DeviceState::Bootstrapped => {
+            !(FOR_A_GROUP_MEMBER.contains(&kind) || FOR_THE_HOST.contains(&kind) || FOR_A_NEW_DEVICE.contains(&kind))
+        }
+        DeviceState::MemberWithoutCertificate | DeviceState::Member => {
+            !(FOR_THE_HOST.contains(&kind) || FOR_A_NEW_DEVICE.contains(&kind))
+        }
+        DeviceState::HostWithoutCertificate | DeviceState::Host => !FOR_A_NEW_DEVICE.contains(&kind),
+    }
 }
 
 /// Whether the log records of a discard name the check that failed (api.md 4.1, 9.2).
@@ -454,21 +513,19 @@ pub fn names_a_check(checks: &[cpb_check]) -> bool {
     checks.iter().any(|check| *check != cpb_check::CPB_CHECK_NONE)
 }
 
-/// The calls that a device or a tool takes at any time in a running group: the text gives no state
+/// The calls that a device takes at any time in a running group: the text gives no state
 /// of these runs in which they are refused (api.md 3.1, 3.2, 5.2, 8).
-const ALWAYS_TAKEN: [&str; 12] = [
+const ALWAYS_TAKEN: [&str; 10] = [
     "cpb_core_init",
     "cpb_core_add_entropy",
     "cpb_core_load_record",
     "cpb_core_start_session",
     "cpb_core_handle_timeout",
     "cpb_core_confirm_store",
-    "cpb_tool_confirm_store",
-    "cpb_tool_draft_begin",
-    "cpb_tool_draft_set_group_name",
-    "cpb_tool_approve_draft",
-    "cpb_tool_update_owner_key",
-    "cpb_tool_give_owner_key_update",
+    "cpb_core_draft_begin",
+    "cpb_core_draft_set_group_name",
+    "cpb_core_approve_draft",
+    "cpb_core_update_owner_key",
 ];
 
 /// Whether the text lets `function` return `status` in a running group whose members have power,
@@ -478,7 +535,7 @@ const ALWAYS_TAKEN: [&str; 12] = [
 #[must_use]
 pub fn a_running_group_admits(function: &str, status: cpb_status) -> bool {
     match function {
-        "cpb_core_receive" | "cpb_tool_receive" => {
+        "cpb_core_receive" => {
             [cpb_status::CPB_STATUS_OK, cpb_status::CPB_STATUS_DISCARDED, cpb_status::CPB_STATUS_CAPACITY]
                 .contains(&status)
         }
@@ -553,9 +610,10 @@ pub fn code_fault(
 mod tests {
     use super::{
         Announcement, CodeReader, Genuine, Given, Lengths, MESSAGE_HEADER_LENGTH, MINOR_VERSION_OFFSET,
-        a_running_group_admits, code_fault, header_fault, lawful_answer, must_discard, names_a_check,
-        tool_must_discard,
+        a_running_group_admits, code_fault, group_state_brought, header_fault, lawful_answer, must_discard,
+        names_a_check, owes_a_check,
     };
+    use crate::observe::{group_state_of_line, with_group_state_of_line};
     use crate::states::DeviceState;
     use cpb_simulator::interface::{Destination, Transmit};
     use cpb_sys::{cpb_check, cpb_cipher_suite, cpb_message_kind, cpb_status};
@@ -615,7 +673,11 @@ mod tests {
     }
 
     fn with_line(number: u32, announcement: &[u8]) -> Vec<u8> {
-        let mut body = number.to_be_bytes().to_vec();
+        with_line_of((HELD_EPOCH, number), announcement)
+    }
+
+    fn with_line_of((epoch, number): (u16, u32), announcement: &[u8]) -> Vec<u8> {
+        let mut body = [epoch.to_be_bytes().as_slice(), number.to_be_bytes().as_slice()].concat();
         body.extend_from_slice(b"a line and its proof");
         body.extend_from_slice(announcement);
         message(cpb_message_kind::CPB_MESSAGE_ANNOUNCEMENT_WITH_LINE, &body)
@@ -663,7 +725,7 @@ mod tests {
     fn a_header_that_every_device_discards() {
         let whole = message(cpb_message_kind::CPB_MESSAGE_GROUP_CLOSURE, b"body");
         assert_eq!(header_fault(&whole), None);
-        for value in [0, 6, 21, 32] {
+        for value in [0, 6, 17, 19, 20, 21, 22, 34] {
             assert!(header_fault(&with_byte(&whole, KIND_OFFSET, value)).is_some(), "kind {value}");
         }
         assert!(header_fault(&flipped(&whole, MAJOR_VERSION_OFFSET)).is_some());
@@ -729,7 +791,17 @@ mod tests {
     }
 
     #[test]
-    fn a_host_line_needs_a_group_state_of_the_tool() {
+    fn a_group_copy_and_a_proof_come_from_no_network() {
+        for kind in [cpb_message_kind::CPB_MESSAGE_GROUP_COPY, cpb_message_kind::CPB_MESSAGE_NEXT_OWNER_KEY_PROOF] {
+            let whole = message(kind, b"signed");
+            assert_eq!(header_fault(&whole), None);
+            let known = genuine(std::slice::from_ref(&whole));
+            assert!(must_discard(&whole, DeviceState::Member, MEMBER, &known).is_some(), "{kind:?}");
+        }
+    }
+
+    #[test]
+    fn a_host_line_needs_a_group_state_of_the_group_owner() {
         let state = message(cpb_message_kind::CPB_MESSAGE_GROUP_STATE, &vec![7; LENGTHS.group_state() - 7]);
         let line = |state: &[u8]| {
             let mut body = 0_u32.to_be_bytes().to_vec();
@@ -741,18 +813,6 @@ mod tests {
         assert_eq!(must_discard(&line(&state), DeviceState::Member, MEMBER, &known), None);
         let forged = flipped(&state, state.len() / 2);
         assert!(must_discard(&line(&forged), DeviceState::Member, MEMBER, &known).is_some());
-    }
-
-    #[test]
-    fn the_tool_takes_the_announcement_of_the_host_and_its_response_alone() {
-        let announcement = announced(HOST, 1, None);
-        let response = message(cpb_message_kind::CPB_MESSAGE_HOST_RESPONSE, b"sealed");
-        let packet = message(cpb_message_kind::CPB_MESSAGE_PACKET, b"sealed");
-        let known = genuine(&[announcement.clone(), response.clone(), packet.clone()]);
-        assert_eq!(tool_must_discard(&announcement, &known), None);
-        assert_eq!(tool_must_discard(&response, &known), None);
-        assert!(tool_must_discard(&packet, &known).is_some());
-        assert!(tool_must_discard(&announced(HOST, 2, None), &known).is_some());
     }
 
     #[test]
@@ -827,10 +887,63 @@ mod tests {
     }
 
     #[test]
+    fn the_epoch_of_a_group_state_comes_before_its_number() {
+        let known = genuine(&[]);
+        let asked = sent(to_device(HOST), message(cpb_message_kind::CPB_MESSAGE_PACKET, b"sealed"));
+        let of = |epoch, number| with_line_of((epoch, number), &announced(OTHER, 1, None));
+        assert!(lawful(DeviceState::Member, &of(HELD_EPOCH + 1, 1), &asked, &known));
+        assert!(!lawful(DeviceState::Member, &of(HELD_EPOCH - 1, HELD_NUMBER + 1), &asked, &known));
+        assert_eq!(group_state_of_line(&of(HELD_EPOCH - 1, 1)), Some((HELD_EPOCH - 1, 1)));
+        assert_eq!(with_group_state_of_line(&of(HELD_EPOCH, 1), (1, HELD_NUMBER)), Some(of(1, HELD_NUMBER)));
+        assert_eq!(group_state_of_line(&announced(OTHER, 1, None)), None);
+    }
+
+    #[test]
+    fn a_line_of_a_later_epoch_than_its_announcement_is_not_taken() {
+        let announcement = announced(OTHER, 1, None);
+        let known = genuine(std::slice::from_ref(&announcement));
+        let judged = |epoch| {
+            must_discard(&with_line_of((epoch, HELD_NUMBER), &announcement), DeviceState::Member, MEMBER, &known)
+        };
+        assert_eq!(judged(HELD_EPOCH), None);
+        assert_eq!(judged(HELD_EPOCH - 1), None);
+        assert!(judged(HELD_EPOCH + 1).is_some());
+    }
+
+    #[test]
+    fn the_group_state_of_a_host_line_is_read_from_its_fields() {
+        let mut body = vec![0; 2 + LENGTHS.owner_key];
+        body.extend_from_slice(&HELD_EPOCH.to_be_bytes());
+        body.extend_from_slice(&[0; LENGTHS.hash]);
+        body.extend_from_slice(&HELD_NUMBER.to_be_bytes());
+        body.resize(LENGTHS.group_state() - MESSAGE_HEADER_LENGTH, 0);
+        let state = message(cpb_message_kind::CPB_MESSAGE_GROUP_STATE, &body);
+        let line = message(cpb_message_kind::CPB_MESSAGE_HOST_LINE, &[&[0; 4], state.as_slice(), b"lines"].concat());
+        assert_eq!(group_state_brought(&line, LENGTHS), Some((HELD_EPOCH, HELD_NUMBER)));
+        assert_eq!(group_state_brought(b"no group state", LENGTHS), None);
+    }
+
+    #[test]
     fn a_discard_names_its_check() {
         assert!(!names_a_check(&[]));
         assert!(!names_a_check(&[cpb_check::CPB_CHECK_NONE]));
         assert!(names_a_check(&[cpb_check::CPB_CHECK_NONE, cpb_check::CPB_CHECK_SIGNATURE]));
+    }
+
+    #[test]
+    fn a_check_is_owed_for_the_header_in_every_state_and_for_the_state_only_where_it_has_a_name() {
+        let update = message(cpb_message_kind::CPB_MESSAGE_OWNER_KEY_UPDATE, &[]);
+        let of_a_later_version = with_byte(&update, 0, u8::MAX);
+        for state in DeviceState::ALL {
+            assert!(owes_a_check(&of_a_later_version, state));
+        }
+        assert!(!owes_a_check(&update, DeviceState::NewDevice));
+        assert!(!owes_a_check(&update, DeviceState::HostWithoutGroupState));
+        assert!(owes_a_check(&update, DeviceState::Stopped));
+        assert!(owes_a_check(&update, DeviceState::Member));
+        let for_the_host = message(cpb_message_kind::CPB_MESSAGE_ANNOUNCEMENT_WITH_STATE, &[]);
+        assert!(!owes_a_check(&for_the_host, DeviceState::Member));
+        assert!(owes_a_check(&for_the_host, DeviceState::Host));
     }
 
     #[test]

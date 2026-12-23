@@ -8,7 +8,7 @@ the name of its value, a byte string bytes, a list a list and a structure a dict
 its header as the field `header`, a dict of the four header fields; `write` computes `length`
 unless the header gives it.
 
-`read` raises FormatError with the check of the interface (docs/spec/api.md, Appendix A.6) that a
+`read` raises FormatError with the check of the interface (docs/spec/api.md, Appendix A.5) that a
 receiver applies, and the section of the format that states it. It checks what the bytes and the
 schema show and the values each field allows (Sections 2.2, 3.3, 3.5 and the comments of each
 structure); it checks no signature, hash or proof.
@@ -31,7 +31,6 @@ SUITE_FIELD = "cipher_suite"
 CIPHER_SUITE_TYPE = "CipherSuite"
 MESSAGE_KIND_TYPE = "MessageKind"
 PACKET_KIND_TYPE = "PacketKind"
-OWNER_REQUEST_CONTENT = "OwnerRequestContent"
 # The bytes of a message header before `length`: major_version, minor_version and kind.
 HEADER_PREFIX_LENGTH = 3
 # Where `kind` stands in the header (Section 3.1).
@@ -208,33 +207,7 @@ class Reader:
         for field in fields:
             value[field["name"]] = self.read_field(cursor, field, suite_box, owner=type_name)
         rules.check_values(self.schema, type_name, value, suite_box[0])
-        if type_name == OWNER_REQUEST_CONTENT:
-            self.read_request_messages(value["messages"], suite_box[0])
         return value
-
-    def read_request_messages(self, data: bytes, suite: int) -> None:
-        """`messages` of an OwnerRequestContent: whole messages of four kinds, each by its own header (11.3).
-        A message that fails a check of Section 3.5 makes the whole content malformed."""
-        try:
-            self.read_each_request_message(data, suite)
-        except FormatError as error:
-            raise FormatError(rules.CHECK_MALFORMED, error.section, f"messages: {error.detail}") from error
-
-    def read_each_request_message(self, data: bytes, suite: int) -> None:
-        cursor = Cursor(data)
-        authorizations = 0
-        kinds = self.schema.enum_names(MESSAGE_KIND_TYPE)
-        while cursor.remaining():
-            # A message of a kind 11.3 does not allow is malformed, whether the kind is known or not.
-            kind_byte = cursor.data[cursor.position + KIND_OFFSET : cursor.position + KIND_OFFSET + 1]
-            kind = kinds.get(kind_byte[0]) if kind_byte else None
-            inner = next((name for name in rules.REQUEST_MESSAGES if rules.MESSAGE_KINDS[name] == kind), None)
-            if inner is None:
-                raise FormatError(rules.CHECK_MALFORMED, "11.3", f"messages holds a message of kind {kind_byte.hex()}")
-            authorizations += inner == rules.REQUEST_AUTHORIZATION
-            if authorizations > 1:
-                raise FormatError(rules.CHECK_MALFORMED, "11.3", "messages holds more than one authorization")
-            self.read_nested_message(cursor, inner, [suite])
 
 
 def read_header(data: bytes, schema: Schema) -> dict[str, Any]:
@@ -404,6 +377,8 @@ class Writer:
         if kind in writers:
             return writers[kind]()
         if is_message(self.schema, field["type"]):
+            if isinstance(value, bytes):  # a message written before, kept as it is
+                return value
             return write(field["type"], value, Context(suite_box[0], self.context.minor_version), self.schema)
         return self.write_struct(field["type"], value, [suite_box[0]])
 

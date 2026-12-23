@@ -210,7 +210,7 @@ fn a_full_table_forgets_a_transfer_taken_whole_and_keeps_open_ones() -> Result<(
         required(
             TEST,
             &[],
-            "goal 4; format 9.5; api.md A.6",
+            "goal 4; format 9.5; api.md A.5",
             "with both places held by open transfers, the host discards a new setup packet naming CPB_CHECK_CAPACITY \
              and the open transfers go on: a data packet of each is accepted",
         ),
@@ -398,7 +398,7 @@ fn the_limit_of_a_transfer_is_a_packet_number() -> Result<(), Failure> {
         required(
             TEST,
             &[],
-            "goal 4; format 9.5; api.md A.6",
+            "goal 4; format 9.5; api.md A.5",
             &format!(
                 "of a transfer of {BEYOND_THE_DEFAULT_LIMIT} data packets under a limit of {DEFAULT_LIMIT}, the host \
                  takes packet {DEFAULT_LIMIT} as the first one and discards the packet after it, naming \

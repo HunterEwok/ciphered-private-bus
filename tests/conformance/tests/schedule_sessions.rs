@@ -105,10 +105,10 @@ fn a_restarted_member_takes_the_host_messages_in_the_order_given() -> Result<(),
     let member = member_at(&group, 0)?;
     let host = group.host.device;
     let call = world.suspend_member(host, &member.reference)?;
-    step_ok(&world, TEST, "api.md 4.5, format 6.7", call)?;
+    step_ok(&world, TEST, "api.md 7.1, format 6.7", call)?;
     settle_network(&mut world, TEST)?;
     let call = world.cancel_suspension(host, &member.reference)?;
-    step_ok(&world, TEST, "api.md 4.5, format 6.7", call)?;
+    step_ok(&world, TEST, "api.md 7.1, format 6.7", call)?;
     settle_network(&mut world, TEST)?;
     let before = state_of(&mut world, member.device)?.host_number;
     world.lose_power(member.device)?;

@@ -14,7 +14,7 @@ from typing import Any
 from cpb_format.errors import FormatError
 from cpb_format.schema import Schema
 
-# The checks of the interface (docs/spec/api.md, Appendix A.6) that a reader of bytes applies.
+# The checks of the interface (docs/spec/api.md, Appendix A.5) that a reader of bytes applies.
 CHECK_MAJOR_VERSION = "CPB_CHECK_MAJOR_VERSION"
 CHECK_UNKNOWN_KIND = "CPB_CHECK_UNKNOWN_KIND"
 CHECK_CIPHER_SUITE = "CPB_CHECK_CIPHER_SUITE"
@@ -46,15 +46,13 @@ MESSAGE_KINDS = {
     "NewDeviceAnnouncement": "new_device_announcement",
     "BootstrapHostAnnouncement": "bootstrap_host_announcement",
     "BootstrapDeviceAnnouncement": "bootstrap_device_announcement",
-    "AdmissionRequest": "admission_request",
     "ShortCodeAnnouncement": "short_code_announcement",
     "ShortCodeHostAnnouncement": "short_code_host_announcement",
     "ShortCodeDeviceAnnouncement": "short_code_device_announcement",
     "ShortCodeConfirmation": "short_code_confirmation",
     "ShortCodeDeviceConfirmation": "short_code_device_confirmation",
-    "OwnerRequest": "owner_request",
-    "OwnerRequestAuthorization": "owner_request_authorization",
-    "HostResponse": "host_response",
+    "GroupCopy": "group_copy",
+    "NextOwnerKeyProof": "next_owner_key_proof",
     PACKET_TYPE: "packet",
 }
 
@@ -81,12 +79,14 @@ REST_HOLDS_MESSAGE = {
     ("AnnouncementWithState", "announcement"): ("7.6", ("SessionAnnouncement",)),
 }
 
-# The messages `messages` of an OwnerRequestContent holds, and the one it holds at most once (11.3).
-REQUEST_AUTHORIZATION = "OwnerRequestAuthorization"
-REQUEST_MESSAGES = ("FullGroupState", "OwnerKeyUpdate", "GroupClosure", REQUEST_AUTHORIZATION)
+# Where `epoch` stands in a SessionAnnouncement and an AddressedSessionAnnouncement: after the message
+# header (Sections 3.1, 7.1 and 7.2).
+MESSAGE_HEADER_LENGTH = 7
+EPOCH_LENGTH = 2
+ANNOUNCEMENT_EPOCH = slice(MESSAGE_HEADER_LENGTH, MESSAGE_HEADER_LENGTH + EPOCH_LENGTH)
 
-# Messages whose last field runs to their end, so that they have no tail (Section 3.3).
-NO_TAIL = frozenset({PACKET_TYPE, "OwnerRequest", "HostResponse"})
+# The one message whose last field runs to its end, so that it has no tail (Section 3.3).
+NO_TAIL = frozenset({PACKET_TYPE})
 
 # An application protocol takes every value (Sections 3.5 and 5).
 ENUMS_TAKING_EVERY_VALUE = frozenset({"ApplicationProtocol"})
@@ -99,6 +99,7 @@ RESERVED_SUITE_NAME = "reserved"
 SUITE_FIELD = "cipher_suite"
 
 # The ranges of Section 13.1 and the comments of the structures, beyond what the width allows.
+FIRST_GROUP_STATE_NUMBER_NAME = "first_group_state_number"
 LAST_GROUP_STATE_NUMBER_NAME = "closure_state_number"
 FIRST_NUMBER = 1
 END_OF_TRANSFER_VALUES = (0, 1)
@@ -111,10 +112,6 @@ WEIGHT_BLOCK_LENGTH = 16
 # heavier packet of that suite is malformed and is not opened (Sections 9.1 and 9.10).
 LONGEST_PACKET_WEIGHT_SESPAKE = 1_889_921
 SESPAKE_ITERATIONS = 2000
-# The sealed content of an OwnerRequest and a HostResponse opens with the 4-byte length of its list:
-# a ciphertext shorter than Nt + 4 bytes holds no content (Sections 11.3, 11.4 and 13.4).
-SEALED_LIST_LENGTH_BYTES = 4
-SEALED_CONTENT_TYPES = ("OwnerRequest", "HostResponse")
 # A proof of absence between two leaves (Section 6.8).
 TWO_NEIGHBORS = 2
 # A bitmap of a LineSet: line i is bit 7 - (i mod 8) of byte floor(i / 8) (Section 5).
@@ -249,6 +246,9 @@ def check_values(schema: Schema, type_name: str, value: dict[str, Any], suite: i
     last_group_state_number = schema.numbers[LAST_GROUP_STATE_NUMBER_NAME] - 1
     if "group_state_number" in value and value["group_state_number"] > last_group_state_number:
         raise _malformed("13.1", f"{type_name}.group_state_number is the number of the group closure")
+    first_group_state_number = schema.numbers[FIRST_GROUP_STATE_NUMBER_NAME]
+    if "group_state_number" in value and value["group_state_number"] < first_group_state_number:
+        raise _malformed("13.1", f"{type_name}.group_state_number is before the first of an epoch")
     for name in ("transfer_number", "packet_number", "max_transfer_length"):
         if name in value and value[name] < FIRST_NUMBER:
             raise _malformed("13.1", f"{type_name}.{name} is 0")
@@ -260,6 +260,7 @@ def check_values(schema: Schema, type_name: str, value: dict[str, Any], suite: i
         "DataPacketContent": _check_data_packet,
         "ShortCodeAnnouncement": _check_short_code_announcement,
         "HostLine": _check_host_line,
+        "AnnouncementWithLine": _check_announcement_with_line,
         "AnnouncementWithState": _check_announcement_with_state,
         "DisplayNames": _check_display_names,
         "GroupStateUpdatePacketContent": _check_group_state_update,
@@ -267,7 +268,6 @@ def check_values(schema: Schema, type_name: str, value: dict[str, Any], suite: i
         "FullGroupState": _check_full_group_state,
         "OwnerKeyUpdate": _check_owner_key_update,
         "GroupClosure": _check_group_closure,
-        **dict.fromkeys(SEALED_CONTENT_TYPES, _check_sealed_content),
     }
     check = checks.get(type_name)
     if check is None:
@@ -292,12 +292,6 @@ def _check_packet(schema: Schema, value: dict[str, Any], suite: int) -> None:
     weight = packet_weight(len(value["sealed"]), tag_length)
     if weight > LONGEST_PACKET_WEIGHT_SESPAKE:
         raise _malformed("9.1", f"a packet of weight {weight}, above the longest of the suite")
-
-
-def _check_sealed_content(schema: Schema, value: dict[str, Any], suite: int) -> None:
-    smallest = int(schema.suites[suite]["Nt"] or 0) + SEALED_LIST_LENGTH_BYTES
-    if len(value["ciphertext"]) < smallest:
-        raise _malformed("13.4", f"a ciphertext of {len(value['ciphertext'])} bytes, shorter than Nt + 4")
 
 
 def _check_group_state(schema: Schema, value: dict[str, Any], _suite: int) -> None:
@@ -376,6 +370,14 @@ def _check_host_line(schema: Schema, value: dict[str, Any], suite: int) -> None:
     line_count = value["group_state"]["line_count"]
     for proven in value["own_line"]:
         _check_proven_line(proven, line_count)
+
+
+def _check_announcement_with_line(_schema: Schema, value: dict[str, Any], _suite: int) -> None:
+    """The group state of the line is of no later epoch than the announcement (Section 7.5)."""
+    announced = int.from_bytes(value["announcement"][ANNOUNCEMENT_EPOCH], "big")
+    if value["group_state_epoch"] > announced:
+        detail = f"group_state_epoch {value['group_state_epoch']} is later than epoch {announced} of announcement"
+        raise _malformed("7.5", detail)
 
 
 def _check_announcement_with_state(_schema: Schema, value: dict[str, Any], _suite: int) -> None:

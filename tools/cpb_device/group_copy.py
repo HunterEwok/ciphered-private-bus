@@ -1,0 +1,98 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+"""The checks of a group copy (docs/spec/format.md, Section 11.5) on a device that is to become the
+host, in the order of that section.
+
+A device of the attacker needs none of them, since nobody makes it check what it takes: they read the
+copies that a host makes.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from cpb_format.errors import FormatError
+
+from cpb_device.device import Device, order_of
+from cpb_device.wire import NEXT_OWNER_KEY
+
+# A copy that its reader cannot read is discarded before the first check (Section 3.5).
+MALFORMED = "malformed"
+# The checks, by the number of Section 11.5 and what each is of.
+CIPHER_SUITE = "1: cipher suite"
+OWNER_KEY_UPDATES = "2: owner key updates"
+FULL_GROUP_STATE = "3: full group state"
+NEXT_OWNER_KEY_PROOF = "4: next owner key proof"
+GROUP_OF_THE_DEVICE = "5: Group of the device"
+LINE_OF_THE_DEVICE = "6: line of the device"
+
+
+def failed_check(device: Device, data: bytes, next_owner_key: bytes) -> str | None:
+    """The first check that the group copy `data`, given with the public `next_owner_key`, fails on
+    `device`, or None. The device takes nothing of the copy."""
+    try:
+        copied = device.wire.read("GroupCopy", data)
+    except FormatError:
+        return MALFORMED
+    full = copied["full_group_state"]
+    if copied["cipher_suite"] != device.wire.suite_name:
+        return CIPHER_SUITE
+    groups = groups_of(device, copied["owner_key_updates"], full["group_state"]["group"])
+    if groups is None:
+        return OWNER_KEY_UPDATES
+    if not device.full_group_state_holds(full, full["group_state"]["group"]):
+        return FULL_GROUP_STATE
+    if not proves(device, copied["next_owner_key_proof"], groups[-1], next_owner_key):
+        return NEXT_OWNER_KEY_PROOF
+    if device.group is not None and device.group not in groups:
+        return GROUP_OF_THE_DEVICE
+    if was_removed(device, full):
+        return LINE_OF_THE_DEVICE
+    return None
+
+
+def lines_named(device: Device, data: bytes) -> int | None:
+    """How many lines the group state of the group copy `data` has; None if the copy cannot be read."""
+    try:
+        return len(device.wire.read("GroupCopy", data)["full_group_state"]["lines"])
+    except FormatError:
+        return None
+
+
+def groups_of(
+    device: Device, updates: list[dict[str, Any]], group_of_state: dict[str, Any]
+) -> list[dict[str, Any]] | None:
+    """The Groups of a copy in order of epoch, the latest last: those its owner key updates begin at and
+    the one the last of them reaches. None if an update is no link, or none of them is at the Group of
+    the group state."""
+    if not updates:
+        return [group_of_state]
+    groups = [updates[0]["group"]]
+    for update in updates:
+        reached = device.next_group(groups[-1], update)
+        if reached is None:
+            return None
+        groups.append(reached)
+    return groups if group_of_state in groups else None
+
+
+def proves(device: Device, proof: dict[str, Any], latest: dict[str, Any], next_owner_key: bytes) -> bool:
+    """Whether `proof` is the next owner key proof of the Group `latest` (Section 6.9)."""
+    wire = device.wire
+    named = wire.write("NextOwnerKey", {"cipher_suite": wire.suite_name, "owner_key": next_owner_key})
+    data = wire.write("NextOwnerKeyProof", proof)
+    return (
+        proof["cipher_suite"] == wire.suite_name
+        and proof["group"] == latest
+        and wire.ref(NEXT_OWNER_KEY, named) == latest["next_owner_key_hash"]
+        and wire.verifies("NextOwnerKeyProof", data, next_owner_key, latest, by_owner=True)
+    )
+
+
+def was_removed(device: Device, full: dict[str, Any]) -> bool:
+    """Whether the device was named by the group state it holds and is not by the later one of `full`."""
+    held = device.group_state
+    if held is None or device.own_line is None or order_of(full["group_state"]) <= order_of(held):
+        return False
+    return all(line["member_key"] != device.public_key for line in full["lines"])

@@ -68,22 +68,20 @@ VARIANT_HEADER = " * Variants with one defect each"
 VARIANT_END = " * Variants that drop one of two lines"
 VARIANT_LINE = re.compile(r"^ \*   ([A-Z_]+)\s+(.*?)\s+-> (\w+)\s*$")
 TEST_NAME = re.compile(r"^([\w/.-]+\.rs)::(\w+)$")
-# What a test calls in place of the interface function cpb_core_<name> or cpb_tool_<name>:
+# What a test calls in place of the interface function cpb_core_<name>:
 # World::<name>.
-CORE_FUNCTION = re.compile(r"^cpb_(?:core|tool)_(\w+)$")
+CORE_FUNCTION = re.compile(r"^cpb_core_(\w+)$")
 LINE_COMMENT = re.compile(r"^\s*//.*$", re.MULTILINE)
 STRUCTURE_MEMBER = re.compile(r"^cpb_\w+\.(\w+)$")
 # What the simulator does as the application in every run, under every test: it sizes the memory,
-# polls every output, delivers messages to their destinations, tells the time, answers signature
-# requests, gives the tool the owner key updates it asks for and carries the group from the tool to
-# its first host. A test names none of these itself.
+# polls every output, delivers messages to their destinations, tells the time and answers signature
+# requests, those for the group owner with owner keys it makes. A test names none of these itself.
 APPLICATION_LOOP = frozenset(
     (
         "CPB_DESTINATION_ALL_DEVICES",
         "CPB_DESTINATION_DEVICE",
         "CPB_DESTINATION_REPLY",
         "CPB_MAX_HASH_LENGTH",
-        "CPB_TOOL_EVENT_OWNER_KEY_UPDATES_WANTED",
         "cpb_core_get_device_key",
         "cpb_core_handle_timeout",
         "cpb_core_memory_size",
@@ -93,16 +91,8 @@ APPLICATION_LOOP = frozenset(
         "cpb_core_poll_store",
         "cpb_core_poll_transmit",
         "cpb_core_supply_signature",
-        "cpb_tool_get_group",
-        "cpb_tool_give_owner_key_update",
-        "cpb_tool_memory_size",
-        "cpb_tool_poll_event",
-        "cpb_tool_poll_key_erasure",
-        "cpb_tool_poll_log",
-        "cpb_tool_poll_signature_request",
-        "cpb_tool_poll_store",
-        "cpb_tool_poll_transmit",
-        "cpb_tool_supply_signature",
+        "cpb_make_owner_key_pair",
+        "cpb_sign_with_owner_key",
         "cpb_transmit.message_length",
         "cpb_core_limits.max_message_part",
     ),

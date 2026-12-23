@@ -151,7 +151,7 @@ fn the_lengths_of_a_suite_are_those_of_the_format() -> Result<(), Failure> {
 fn the_lengths_of_a_suite_need_a_structure_of_full_size() -> Result<(), Failure> {
     let world = World::new(SEED);
     let suite = SUITES.iter().copied().find(|suite| supports(*suite).0).ok_or("the library supports no suite")?;
-    // SAFETY: the interface takes a NULL pointer and refuses it (api.md A.5).
+    // SAFETY: the interface takes a NULL pointer and refuses it (api.md A.4).
     let without = unsafe { cpb_sys::cpb_get_suite_lengths(suite, std::ptr::null_mut()) };
     let mut statuses = vec![("NULL".to_owned(), without, true)];
     for size in [0, full_size()?.saturating_sub(1)] {
@@ -173,7 +173,7 @@ fn the_lengths_of_a_suite_need_a_structure_of_full_size() -> Result<(), Failure>
     let claim = Claim {
         test: "tests/conformance/tests/suites.rs::the_lengths_of_a_suite_need_a_structure_of_full_size",
         requirements: &[],
-        section: "api.md 2.2, A.5",
+        section: "api.md 2.2, A.4",
         expected: "cpb_get_suite_lengths returns CPB_STATUS_INVALID_ARGUMENT for a NULL pointer and for a struct_size \
                    smaller than the structure, and writes nothing into it",
         strength: Strength::Required,

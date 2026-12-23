@@ -85,7 +85,7 @@ fn a_suspension_outlives_a_new_session_of_the_host_and_ends_with_its_group_state
     let host = group.host.device;
 
     let call = world.suspend_member(host, &member.reference)?;
-    step_ok(&world, TEST, "api.md 4.5, format 6.7", call)?;
+    step_ok(&world, TEST, "api.md 7.1, format 6.7", call)?;
     settle_network(&mut world, TEST)?;
     let mark = world.mark();
     let call = world.start_session(host)?;
@@ -133,11 +133,11 @@ fn a_transfer_goes_on_after_a_suspension_of_its_sender_is_cancelled() -> Result<
     let mark = world.mark();
     let (call, transfer) =
         world.open_transfer(member.device, &group.host.reference, RUN_TRANSFER_LENGTH, RUN_TRANSFER_PROTOCOL)?;
-    step_ok(&world, TEST, "api.md 4.4, format 9.5", call)?;
+    step_ok(&world, TEST, "api.md 6.1, format 9.5", call)?;
     settle_network(&mut world, TEST)?;
     let suspension = world.mark();
     let call = world.suspend_member(host, &member.reference)?;
-    step_ok(&world, TEST, "api.md 4.5, format 6.7", call)?;
+    step_ok(&world, TEST, "api.md 7.1, format 6.7", call)?;
     settle_network(&mut world, TEST)?;
     let changes = devices_named(&world, member.device, suspension, cpb_event_kind::CPB_EVENT_SUSPENSION_CHANGED);
     let suspended = state_of(&mut world, member.device)?.suspended;
@@ -149,7 +149,7 @@ fn a_transfer_goes_on_after_a_suspension_of_its_sender_is_cancelled() -> Result<
         required(
             TEST,
             &[],
-            "models/bus/bus_traces.pyv.part, run 16; format 6.7; api.md 4.4, 5.3",
+            "models/bus/bus_traces.pyv.part, run 16; format 6.7; api.md 5.3, 6.1",
             "the group member holds the certificate that suspends it: one CPB_EVENT_SUSPENSION_CHANGED that names its \
              own key as suspended, cpb_core_get_state shows it suspended, and cpb_core_send_data returns \
              CPB_STATUS_SUSPENDED",
@@ -160,7 +160,7 @@ fn a_transfer_goes_on_after_a_suspension_of_its_sender_is_cancelled() -> Result<
             && refused.status == cpb_status::CPB_STATUS_SUSPENDED,
     )?;
     let call = world.cancel_suspension(host, &member.reference)?;
-    step_ok(&world, TEST, "api.md 4.5, format 6.7", call)?;
+    step_ok(&world, TEST, "api.md 7.1, format 6.7", call)?;
     settle_network(&mut world, TEST)?;
     let mut statuses = Vec::new();
     for packet in FIRST_DATA_PACKET..=RUN_TRANSFER_LENGTH {

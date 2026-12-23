@@ -17,7 +17,10 @@
 # a [[keys_variant]] row is a variant listed in its header: the check the variant leaves out, which
 # the tests named make sure the core does. A [[keys_restriction]] row is a restriction of that model
 # that states what a device does and that no lemma or variant checks: the tests named do.
-# tools/check_model_table.py checks that every property, run, lemma and variant has its row.
+# In the model a member that takes an update unavailable packet stops. The text lets it wait and go on
+# (format 9.8), so of runs 61, 63, 65 and 81 the tests reach that packet and check there what the text
+# says.
+# .github/scripts/check_model_table.py checks that every property, run, lemma and variant has its row.
 
 [[property]]
 name = "only_owner"
@@ -33,11 +36,11 @@ oracle = true
 
 [[property]]
 name = "closed_is_last"
-tests = ["tests/conformance/tests/captured_model.rs::tool_writes_only_group_states_the_format_allows"]
+tests = ["tests/conformance/tests/captured_model.rs::host_makes_only_group_states_the_format_allows"]
 
 [[property]]
 name = "top_is_closure"
-tests = ["tests/conformance/tests/captured_model.rs::tool_writes_only_group_states_the_format_allows"]
+tests = ["tests/conformance/tests/captured_model.rs::host_makes_only_group_states_the_format_allows"]
 
 [[property]]
 name = "held_epoch"
@@ -77,15 +80,15 @@ tests = ["tests/conformance/tests/schedule_epochs.rs::a_member_that_passed_by_th
 
 [[property]]
 name = "epoch_by_epoch"
-tests = ["tests/conformance/tests/closure_and_epochs.rs::member_passes_the_epochs_it_missed_before_the_closure", "tests/conformance/tests/owner_requests.rs::the_former_host_takes_the_group_state_that_names_another_host"]
+tests = ["tests/conformance/tests/closure_and_epochs.rs::member_passes_the_epochs_it_missed_before_the_closure"]
 
 [[property]]
 name = "update_by_next_key"
-tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs", "tests/conformance/tests/stolen_owner_key.rs::a_copy_of_the_tools_records_moves_and_closes_the_group"]
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs", "tests/conformance/tests/stolen_owner_key.rs::a_stolen_next_owner_key_moves_and_closes_the_group"]
 
 [[property]]
 name = "closure_by_next_key"
-tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs", "tests/conformance/tests/stolen_owner_key.rs::a_copy_of_the_tools_records_moves_and_closes_the_group", "tests/conformance/tests/stolen_owner_key.rs::a_stolen_key_closes_the_group_only_for_the_epoch_it_was_next_in"]
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs", "tests/conformance/tests/stolen_owner_key.rs::a_stolen_next_owner_key_moves_and_closes_the_group", "tests/conformance/tests/stolen_owner_key.rs::a_stolen_key_closes_the_group_only_for_the_epoch_it_was_next_in"]
 
 [[property]]
 name = "bootstrapped_by_host"
@@ -121,15 +124,15 @@ tests = ["tests/conformance/tests/events.rs::sessions_end_at_their_lifetime", "t
 
 [[property]]
 name = "closed_empty"
-tests = ["tests/conformance/tests/captured_model.rs::tool_writes_only_group_states_the_format_allows"]
+tests = ["tests/conformance/tests/captured_model.rs::host_makes_only_group_states_the_format_allows"]
 
 [[property]]
 name = "host_is_member"
-tests = ["tests/conformance/tests/captured_model.rs::tool_writes_only_group_states_the_format_allows"]
+tests = ["tests/conformance/tests/captured_model.rs::host_makes_only_group_states_the_format_allows"]
 
 [[property]]
 name = "host_perm_all"
-tests = ["tests/conformance/tests/captured_model.rs::tool_writes_only_group_states_the_format_allows"]
+tests = ["tests/conformance/tests/captured_model.rs::host_makes_only_group_states_the_format_allows"]
 
 [[property]]
 name = "suspension_shape"
@@ -153,7 +156,7 @@ tests = ["tests/conformance/tests/packets.rs::a_certificate_of_a_later_group_sta
 
 [[property]]
 name = "replaced_host_silent"
-tests = ["tests/conformance/tests/owner_requests.rs::the_former_host_takes_the_group_state_that_names_another_host"]
+tests = ["tests/conformance/tests/schedule_hosts.rs::the_former_host_named_as_a_member_sends_as_one"]
 
 [[property]]
 name = "signed_by_host"
@@ -217,7 +220,7 @@ tests = ["tests/conformance/tests/group_states.rs::devices_take_announcements_an
 
 [[property]]
 name = "this_session"
-tests = ["tests/conformance/tests/owner_requests.rs::a_request_sealed_to_an_ended_session_is_discarded", "tests/conformance/tests/announcements.rs::host_answers_strangers_once_and_old_addresses_not_at_all"]
+tests = ["tests/conformance/tests/announcements.rs::host_answers_strangers_once_and_old_addresses_not_at_all"]
 
 [[property]]
 name = "announced_first"
@@ -293,15 +296,15 @@ outside = "the owner key update records a device keeps are its memory: the inter
 
 [[property]]
 name = "window_kept"
-tests = ["tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_forward_stops"]
+tests = ["tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_forward_waits"]
 
 [[property]]
 name = "unavailable_only_below"
-tests = ["tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_forward_stops"]
+tests = ["tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_forward_waits"]
 
 [[property]]
 name = "unavailable_to_signed"
-tests = ["tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_forward_stops"]
+tests = ["tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_forward_waits"]
 
 [[property]]
 name = "unavailable_by_host"
@@ -309,19 +312,19 @@ tests = ["tests/conformance/tests/schedule_epochs.rs::a_host_after_the_closure_t
 
 [[property]]
 name = "unavailable_authentic"
-tests = ["tests/conformance/tests/captured_model.rs::member_stops_on_an_update_unavailable_packet_of_its_host", "tests/conformance/tests/captured_group_states.rs::member_discards_update_unavailable_packets_of_another_member"]
+tests = ["tests/conformance/tests/captured_model.rs::member_waits_after_an_update_unavailable_packet_of_its_host", "tests/conformance/tests/captured_group_states.rs::member_discards_update_unavailable_packets_of_another_member"]
 
 [[property]]
 name = "unavailable_from_host"
-tests = ["tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_forward_stops"]
+tests = ["tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_forward_waits"]
 
 [[property]]
 name = "unavailable_only_behind"
-tests = ["tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_forward_stops"]
+tests = ["tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_forward_waits"]
 
 [[property]]
 name = "no_update_kept"
-tests = ["tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_forward_stops"]
+tests = ["tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_forward_waits"]
 
 [[property]]
 name = "removed_by_owner"
@@ -601,7 +604,7 @@ tests = ["tests/conformance/tests/schedule_transfers.rs::a_member_takes_two_tran
 file = "bus_traces.pyv.part"
 number = 26
 says = "a receiver that restarted holds no session of a sender: it takes the announcement of a session the sender has ended, older than the one it held before, and accepts a setup packet made in it"
-outside = "the run needs a setup packet made for a session of the receiver that the sender never took: the model lets a sender that holds no session of a receiver name any session number in it, while the core opens a transfer only to a session it holds (api.md 4.4, CPB_STATUS_NO_PEER_SESSION; format 9.5), so no core makes that packet; a receiver that restarted and takes the sender's transfer to its new session is checked by tests/conformance/tests/schedule_transfers.rs::a_sender_sends_only_to_the_newest_session_of_its_receiver"
+outside = "the run needs a setup packet made for a session of the receiver that the sender never took: the model lets a sender that holds no session of a receiver name any session number in it, while the core opens a transfer only to a session it holds (api.md 6.1, CPB_STATUS_NO_PEER_SESSION; format 9.5), so no core makes that packet; a receiver that restarted and takes the sender's transfer to its new session is checked by tests/conformance/tests/schedule_transfers.rs::a_sender_sends_only_to_the_newest_session_of_its_receiver"
 
 [[run]]
 file = "bus_traces.pyv.part"
@@ -625,7 +628,7 @@ tests = ["tests/conformance/tests/packets.rs::a_certificate_of_a_later_group_sta
 file = "bus_traces.pyv.part"
 number = 30
 says = "a member becomes the host of a new group state and certifies it; the former host takes it as a member"
-tests = ["tests/conformance/tests/owner_requests.rs::an_alternate_group_state_makes_its_member_the_host", "tests/conformance/tests/owner_requests.rs::the_former_host_takes_the_group_state_that_names_another_host"]
+tests = ["tests/conformance/tests/new_group_states.rs::a_new_host_tells_each_member_of_its_group_state_once"]
 
 [[run]]
 file = "bus_traces.pyv.part"
@@ -793,7 +796,7 @@ tests = ["tests/conformance/tests/captured_revocations.rs::member_stops_on_evide
 file = "bus_traces.pyv.part"
 number = 58
 says = "the group owner approves in advance a second group state with another host; the first host is lost, and a member that held the first state takes the second one as its host certified it"
-tests = ["tests/conformance/tests/owner_requests.rs::an_alternate_group_state_makes_its_member_the_host"]
+outside = "a core never holds two group states of one epoch with different hosts: the host changes only with the epoch (format 7.4, 11.6)"
 
 [[run]]
 file = "bus_traces.pyv.part"
@@ -811,7 +814,7 @@ tests = ["tests/conformance/tests/schedule_sessions.rs::a_session_that_runs_out_
 file = "bus_traces.pyv.part"
 number = 61
 says = "the owner key changes and the host moves to the new epoch; it keeps the owner key update records only from the new epoch on and answers a member still in the earlier epoch with an update unavailable packet; the member takes it and stops (it comes back only by bootstrapping, as another device: the host bootstraps a new device into the epoch it holds in an earlier run)"
-tests = ["tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_forward_stops"]
+tests = ["tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_forward_waits"]
 
 [[run]]
 file = "bus_traces.pyv.part"
@@ -823,7 +826,7 @@ tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_s
 file = "bus_traces.pyv.part"
 number = 63
 says = "the adversary makes an update unavailable packet in the name of a captured host, for the session of the host a member holds; the member takes it and stops"
-tests = ["tests/conformance/tests/captured_model.rs::member_stops_on_an_update_unavailable_packet_of_its_host"]
+tests = ["tests/conformance/tests/captured_model.rs::member_waits_after_an_update_unavailable_packet_of_its_host"]
 
 [[run]]
 file = "bus_traces.pyv.part"
@@ -835,13 +838,13 @@ tests = ["tests/conformance/tests/life_cycle.rs::the_whole_life_of_a_group"]
 file = "bus_traces.pyv.part"
 number = 65
 says = "a member takes an update unavailable packet and stops; it restarts, and holds the evidence of that from then on"
-tests = ["tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_forward_stops"]
+tests = ["tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_forward_waits"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 66
 says = "the host bootstraps a new device; the group owner then names that device the host of a new group state, and the device takes it"
-outside = "the run needs a device that is only bootstrapped to take a group state that names it as host: the model lets it, while the format has such a device answer an owner request with an empty list and take no group state from it (format C.3, 11.4), and every device named as host takes its group state only from the tool and discards a HostLine that names it as host (format 7.4); that the bootstrapped device refuses is checked by tests/conformance/tests/owner_requests.rs::a_bootstrapped_device_answers_with_an_empty_list"
+tests = ["tests/conformance/tests/new_hosts.rs::a_device_that_takes_a_group_copy_becomes_the_host"]
 
 [[run]]
 file = "bus_traces.pyv.part"
@@ -865,13 +868,13 @@ tests = ["tests/conformance/tests/packets.rs::a_member_takes_evidence_from_the_h
 file = "bus_traces.pyv.part"
 number = 70
 says = "the next owner key of an epoch is stolen; the adversary approves the owner key update record with it, and the host moves to the next epoch by that record"
-tests = ["tests/conformance/tests/stolen_owner_key.rs::a_copy_of_the_tools_records_moves_and_closes_the_group"]
+tests = ["tests/conformance/tests/stolen_owner_key.rs::a_stolen_next_owner_key_moves_and_closes_the_group"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 71
 says = "the next owner key of an epoch is stolen; the adversary makes the group closure of the epoch public with it, and a device takes it"
-tests = ["tests/conformance/tests/stolen_owner_key.rs::a_copy_of_the_tools_records_moves_and_closes_the_group"]
+tests = ["tests/conformance/tests/stolen_owner_key.rs::a_stolen_next_owner_key_moves_and_closes_the_group"]
 
 [[run]]
 file = "bus_traces.pyv.part"
@@ -895,7 +898,7 @@ tests = ["tests/conformance/tests/schedule_epochs.rs::a_host_that_moved_acts_onl
 file = "bus_traces.pyv.part"
 number = 75
 says = "the group owner names another host in a newer group state that still names the former host; the former host takes it, from nobody in particular, is the host no more and holds that state as a member"
-tests = ["tests/conformance/tests/owner_requests.rs::the_former_host_takes_the_group_state_that_names_another_host"]
+tests = ["tests/conformance/tests/schedule_hosts.rs::the_former_host_named_as_a_member_sends_as_one"]
 
 [[run]]
 file = "bus_traces.pyv.part"
@@ -1027,7 +1030,7 @@ file = "bus_impossible.pyv.part"
 number = 5
 says = "the host suspends a device that is not a member"
 tests = ["tests/conformance/tests/schedule_hosts.rs::a_host_that_holds_evidence_sends_nothing_to_the_copied_member"]
-refused_by = "the host suspends only a device its group state names: cpb_core_suspend_member refuses any other (format 6.7; api.md 4.5)"
+refused_by = "the host suspends only a device its group state names: cpb_core_suspend_member refuses any other (format 6.7; api.md 7.1)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
@@ -1125,7 +1128,7 @@ file = "bus_impossible.pyv.part"
 number = 19
 says = "an uncaptured sender sends a packet numbered above the last packet of its transfer"
 tests = ["tests/conformance/tests/schedule_transfers.rs::a_member_takes_two_transfers_at_once_in_any_order_of_their_packets"]
-refused_by = "the sender refuses a data packet numbered above the declared length or after the one marked last: CPB_STATUS_TRANSFER_LIMIT (api.md 4.4, format 9.5)"
+refused_by = "the sender refuses a data packet numbered above the declared length or after the one marked last: CPB_STATUS_TRANSFER_LIMIT (api.md 6.1, format 9.5)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
@@ -1159,8 +1162,8 @@ refused_by = "once it holds the newer session of the sender, the receiver discar
 file = "bus_impossible.pyv.part"
 number = 24
 says = "a group state other than the group closure takes the greatest number"
-tests = ["tests/conformance/tests/captured_model.rs::tool_writes_only_group_states_the_format_allows"]
-refused_by = "the tool numbers every full group state below 2^32 - 1, which only the group closure takes (format 6.6)"
+tests = ["tests/conformance/tests/captured_model.rs::host_makes_only_group_states_the_format_allows"]
+refused_by = "the host numbers every full group state it makes below 2^32 - 1, which only the group closure takes (format 6.6)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
@@ -1201,7 +1204,7 @@ refused_by = "its own announcement, given to a device, is discarded and changes 
 file = "bus_impossible.pyv.part"
 number = 30
 says = "the host makes a certificate packet for itself"
-tests = ["tests/conformance/tests/life_cycle.rs::first_host_takes_full_group_state_and_certifies_it"]
+tests = ["tests/conformance/tests/life_cycle.rs::the_creator_hosts_the_first_group_state_and_certifies_it"]
 refused_by = "the host sends no packet to its own key; the oracle's no_own_state_packet checks it at every step of every test"
 
 [[run]]
@@ -1706,7 +1709,7 @@ tests = ["tests/conformance/tests/captured_model.rs::an_ended_pipe_opens_nothing
 
 [[keys_run]]
 lemma = "executable_unavailable"
-tests = ["tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_forward_stops"]
+tests = ["tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_forward_waits"]
 
 [[keys_run]]
 lemma = "executable_unavailable_after_closure"
@@ -1726,11 +1729,11 @@ tests = ["tests/conformance/tests/announcements.rs::host_after_the_closure_bring
 
 [[keys_run]]
 lemma = "executable_state_by_chain"
-tests = ["tests/conformance/tests/captured_model.rs::a_member_takes_a_new_host_and_epoch_from_a_host_line_anyone_brings", "tests/conformance/tests/owner_requests.rs::the_former_host_takes_the_group_state_that_names_another_host"]
+tests = ["tests/conformance/tests/captured_model.rs::a_member_takes_a_new_host_and_epoch_from_a_host_line_anyone_brings"]
 
 [[keys_run]]
 lemma = "executable_two_moves"
-tests = ["tests/conformance/tests/schedule_epochs.rs::a_member_passes_two_epochs_by_one_group_state_update", "tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_forward_stops"]
+tests = ["tests/conformance/tests/schedule_epochs.rs::a_member_passes_two_epochs_by_one_group_state_update", "tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_forward_waits"]
 
 [[keys_run]]
 lemma = "executable_session_after_move"
@@ -1750,7 +1753,7 @@ tests = ["tests/conformance/tests/schedule_hosts.rs::the_former_host_left_out_of
 
 [[keys_run]]
 lemma = "executable_state_from_anyone"
-tests = ["tests/conformance/tests/captured_model.rs::a_member_takes_a_new_host_and_epoch_from_a_host_line_anyone_brings", "tests/conformance/tests/owner_requests.rs::the_former_host_takes_the_group_state_that_names_another_host"]
+tests = ["tests/conformance/tests/captured_model.rs::a_member_takes_a_new_host_and_epoch_from_a_host_line_anyone_brings"]
 
 [[keys_run]]
 lemma = "executable_raise"
@@ -1898,31 +1901,31 @@ tests = ["tests/conformance/tests/captured_model.rs::member_takes_no_certificate
 name = "NAME_UNCHECKED"
 falsifies = "name_authentic"
 says = "a display name and the group name are taken without their hashes"
-tests = ["tests/conformance/tests/captured_group_states.rs::host_takes_no_full_group_state_whose_display_names_do_not_match", "tests/conformance/tests/captured_group_states.rs::new_device_discards_update_packets_that_are_malformed_or_do_not_match"]
+tests = ["tests/conformance/tests/captured_group_states.rs::a_group_copy_whose_display_names_do_not_match_is_not_taken", "tests/conformance/tests/captured_group_states.rs::new_device_discards_update_packets_that_are_malformed_or_do_not_match"]
 
 [[keys_variant]]
 name = "GROUP_NAME_UNCHECKED"
 falsifies = "name_authentic"
 says = "the name of the group is taken without comparing it with its hash"
-tests = ["tests/conformance/tests/captured_group_states.rs::host_takes_no_full_group_state_whose_display_names_do_not_match", "tests/conformance/tests/captured_group_states.rs::new_device_discards_update_packets_that_are_malformed_or_do_not_match"]
+tests = ["tests/conformance/tests/captured_group_states.rs::a_group_copy_whose_display_names_do_not_match_is_not_taken", "tests/conformance/tests/captured_group_states.rs::new_device_discards_update_packets_that_are_malformed_or_do_not_match"]
 
 [[keys_variant]]
 name = "LINE_TWICE"
 falsifies = "name_unique"
 says = "the group owner puts two lines of one key into a tree"
-tests = ["tests/conformance/tests/life_cycle.rs::tool_approves_no_group_state_with_two_lines_of_one_key", "tests/conformance/tests/captured_group_states.rs::host_takes_no_full_group_state_whose_display_names_do_not_match"]
+tests = ["tests/conformance/tests/life_cycle.rs::a_draft_takes_no_second_line_of_one_key", "tests/conformance/tests/captured_group_states.rs::a_group_copy_whose_display_names_do_not_match_is_not_taken"]
 
 [[keys_variant]]
 name = "ROOT_TWICE"
 falsifies = "name_unique"
 says = "the group owner signs two roots under one number"
-tests = ["tests/conformance/tests/captured_model.rs::tool_writes_only_group_states_the_format_allows"]
+tests = ["tests/conformance/tests/captured_model.rs::host_makes_only_group_states_the_format_allows"]
 
 [[keys_variant]]
 name = "LINE_NAMES_GROUP"
 falsifies = "name_unique"
 says = "a line names the value that stands for the group"
-tests = ["tests/conformance/tests/captured_model.rs::tool_writes_only_group_states_the_format_allows"]
+tests = ["tests/conformance/tests/captured_model.rs::host_makes_only_group_states_the_format_allows"]
 
 [[keys_variant]]
 name = "STATE_PACKET_OPEN"
@@ -2198,7 +2201,7 @@ tests = ["tests/conformance/tests/evidence_and_removal.rs::a_removed_member_lear
 name = "UNAVAILABLE_ACTS"
 falsifies = "stopped_acts_nothing"
 says = "a device told the update is unavailable still acts in the group"
-tests = ["tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_forward_stops"]
+outside = "the text lets such a device go on: it waits for the missing owner key updates and acts in the group as before (format 9.8)"
 
 [[keys_variant]]
 name = "OWN_EVIDENCE_ACTS"

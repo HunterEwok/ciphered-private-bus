@@ -6,8 +6,9 @@
 A sample is well formed: the reader of this package takes it without a discard. Its bytes come
 from SHAKE256 of a label, so that the vectors are the same on every run and on every machine. Given
 a Signer, every signature in a sample verifies, and the fields that name its key hold that key: the
-owner key in each Group, the next owner key in each NextOwnerKey with its hash in the Group, and the
-key of one device in every key field and line; the other hashes do not match what they name.
+owner key in each Group, the next owner key in each NextOwnerKey with its hash in the Group, the hash
+of the owner key after that one in each owner key update, and the key of one device in every key
+field and line; the other hashes do not match what they name.
 """
 
 from __future__ import annotations
@@ -20,9 +21,8 @@ from cpb_format.schema import Schema, load
 
 # One element in a list whose floor allows none, so that every element type is written once.
 ONE_ELEMENT = 1
-# The bytes of a sample payload, and of the plaintext a sample packet, owner request or host response
-# seals before its tag: the plaintext of a packet is at least 1 byte (Section 9.1), and that of an
-# owner request or a host response at least the length of its list (Section 13.4).
+# The bytes of a sample payload, and of the plaintext a sample packet seals before its tag: it is at
+# least 1 byte (Section 9.1).
 SAMPLE_OPAQUE_LENGTH = 16
 SEALED_FIELD = "sealed"
 TAG_LENGTH_NAME = "Nt"
@@ -52,12 +52,15 @@ CODE_KINDS = {
 ANNOUNCEMENT_TYPE = "SessionAnnouncement"
 
 
-# Who signs each signed structure (Sections 3.4, 6.5, 6.6 and Appendix A.1): the group owner, the
-# next owner key, or a device; a host signs with its device key.
+# Who signs each signed structure (Sections 3.4, 6.5, 6.6, 6.9 and Appendix A.1): the group owner, the
+# next owner key, or a device; a host signs with its device key. After an owner key update the next
+# owner key is the owner key, and the key after it is the next owner key.
 OWNER = "owner"
 NEXT_OWNER = "next_owner"
+OWNER_AFTER_NEXT = "owner_after_next"
 DEVICE = "device"
-SIGNED_BY_NEXT_OWNER = frozenset({"OwnerKeyUpdate", "GroupClosure"})
+SIGNED_BY_NEXT_OWNER = frozenset({"OwnerKeyUpdate", "GroupClosure", "NextOwnerKeyProof"})
+FOLLOWING_OWNER_ROLE = {OWNER: NEXT_OWNER, NEXT_OWNER: OWNER_AFTER_NEXT}
 # The two announcements that sign NewDeviceContentUnnamed, and the code kind they name (Sections 8.2
 # and 8.6); a new device announcement here answers a code the new device issued.
 UNNAMED_CONTENT = "NewDeviceContentUnnamed"
@@ -76,12 +79,21 @@ DEVICE_KEY_FIELDS = frozenset({"device_key", "member_key"})
 HOST_LINE_FIELD = "host_line"
 HOST_AND_OWN_LINE_FIELDS = frozenset({HOST_LINE_FIELD, "own_line"})
 DEVICE_REFERENCE_FIELDS = frozenset({"device"})
-DEVICE_REFERENCE_FIELDS_BY_TYPE = {"AdmissionRequest": "host"}
 # A structure that carries owner key updates beside a group state: that group state, and its
 # certificate where it stands there too, are of the Group the last update reaches (Sections 7.4, 9.7).
+# In a group copy the group state stands inside the full group state, and the next owner key proof is of
+# the Group the last update reaches (Section 11.5).
 LINKS_FIELD = "owner_key_updates"
 LINKED_STATE_FIELD = "group_state"
-FIELDS_OF_THE_GROUP_REACHED = {LINKED_STATE_FIELD: "GroupState", "group_state_certificate": "GroupStateCertificate"}
+FULL_STATE_FIELD = "full_group_state"
+PROOF_FIELD = "next_owner_key_proof"
+PROOF_TYPE = "NextOwnerKeyProof"
+UPDATE_TYPE = "OwnerKeyUpdate"
+FIELDS_OF_THE_GROUP_REACHED = {
+    LINKED_STATE_FIELD: "GroupState",
+    "group_state_certificate": "GroupStateCertificate",
+    PROOF_FIELD: PROOF_TYPE,
+}
 KEY_REFERENCE_LABEL = b"CPB key reference"
 NEXT_OWNER_KEY_LABEL = b"CPB next owner key"
 
@@ -174,9 +186,6 @@ class SampleMaker:
     def list(self, owner: str, field: dict[str, Any]) -> Any:
         if (owner, field["name"]) in EMPTY_LISTS:
             return b"" if field["type"] == "opaque" else []
-        if (owner, field["name"]) == (codec.OWNER_REQUEST_CONTENT, "messages"):
-            authorization = self.structure(rules.REQUEST_AUTHORIZATION)
-            return codec.write(rules.REQUEST_AUTHORIZATION, authorization, self.context(), self.schema)
         if field["type"] == "opaque":
             if field["name"] == DISPLAY_NAME_TYPE:
                 return SAMPLE_DISPLAY_NAME
@@ -187,7 +196,7 @@ class SampleMaker:
     def rest(self, owner: str, field: dict[str, Any]) -> bytes:
         if (owner, field["name"]) in rules.REST_HOLDS_MESSAGE:
             return codec.write(ANNOUNCEMENT_TYPE, self.structure(ANNOUNCEMENT_TYPE), self.context(), self.schema)
-        if (owner, field["name"]) == (rules.PACKET_TYPE, SEALED_FIELD) or owner in rules.SEALED_CONTENT_TYPES:
+        if (owner, field["name"]) == (rules.PACKET_TYPE, SEALED_FIELD):
             return self.filler(SAMPLE_OPAQUE_LENGTH + int(self.schema.suites[self.suite][TAG_LENGTH_NAME] or 0))
         return self.filler(SAMPLE_OPAQUE_LENGTH)
 
@@ -219,14 +228,16 @@ class SampleMaker:
         host_line["member_key"] = self.filler(len(host_line["member_key"]))
 
     def reach_the_group_of_the_last_link(self, value: dict[str, Any], signer: Signer) -> None:
-        """The group state and the certificate beside owner key updates are of the Group the last one
-        reaches, and signed again over it."""
+        """The group state, the certificate and the proof beside owner key updates are of the Group the
+        last one reaches, and signed again over it."""
         if not value.get(LINKS_FIELD):
             return
-        for name, type_name in FIELDS_OF_THE_GROUP_REACHED.items():
-            if name in value:
-                value[name]["group"] = group_reached(value[LINKS_FIELD][-1])
-                self.sign(type_name, value[name], signer)
+        reached = group_reached(value[LINKS_FIELD][-1])
+        for holder in (value, value.get(FULL_STATE_FIELD, {})):
+            for name, type_name in FIELDS_OF_THE_GROUP_REACHED.items():
+                if name in holder:
+                    holder[name]["group"] = reached
+                    self.sign(type_name, holder[name], signer)
 
     def bind_keys(self, type_name: str, value: dict[str, Any], signer: Signer) -> None:
         """Puts the signer's keys, and the references to them, in the fields that name them."""
@@ -235,17 +246,20 @@ class SampleMaker:
             value["next_owner_key_hash"] = signer.ref_hash(NEXT_OWNER_KEY_LABEL, self.next_owner_key())
         if type_name == NEXT_OWNER_KEY_TYPE:
             value["owner_key"] = signer.public_key(NEXT_OWNER)
+        if type_name == UPDATE_TYPE:
+            following = self.next_owner_key(OWNER_AFTER_NEXT)
+            value["next_owner_key_hash"] = signer.ref_hash(NEXT_OWNER_KEY_LABEL, following)
         device = signer.public_key(DEVICE)
         for name in DEVICE_KEY_FIELDS & value.keys():
             value[name] = device
-        references = DEVICE_REFERENCE_FIELDS | {DEVICE_REFERENCE_FIELDS_BY_TYPE.get(type_name, "")}
-        for name in references & value.keys():
+        for name in DEVICE_REFERENCE_FIELDS & value.keys():
             value[name] = signer.ref_hash(KEY_REFERENCE_LABEL, device)
 
-    def next_owner_key(self) -> bytes:
+    def next_owner_key(self, role: str = NEXT_OWNER) -> bytes:
+        """The NextOwnerKey of the key of `role`, whose hash names it in a Group (Section 5)."""
         value = {"cipher_suite": self.schema.enum_names(codec.CIPHER_SUITE_TYPE)[self.suite], "owner_key": b""}
         if self.signer is not None:
-            value["owner_key"] = self.signer.public_key(NEXT_OWNER)
+            value["owner_key"] = self.signer.public_key(role)
         return codec.write(NEXT_OWNER_KEY_TYPE, value, self.context(), self.schema)
 
     def sign(self, type_name: str, value: dict[str, Any], signer: Signer) -> None:
@@ -254,8 +268,9 @@ class SampleMaker:
             return
         last = self.schema.types[type_name]["fields"][-1]["name"]
         role = signer_of(type_name, last)
-        if role == OWNER and value.get(GROUP_TYPE.lower(), {}).get("owner_key") == signer.public_key(NEXT_OWNER):
-            role = NEXT_OWNER
+        # In the Group an owner key update reaches, each owner role is held by the key after it.
+        if role != DEVICE and value.get(GROUP_TYPE.lower(), {}).get("owner_key") == signer.public_key(NEXT_OWNER):
+            role = FOLLOWING_OWNER_ROLE[role]
         value[last] = signer.sign(role, self.signature_content(type_name, value))
 
     def signature_content(self, type_name: str, value: dict[str, Any]) -> bytes:

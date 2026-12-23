@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (C) 2026 HunterEwok
 
-//! Runs of the bus model in which the adversary holds a next owner key: a second group owner's tool
-//! started from a copy of the records of the group owner's tool, as an attacker who copied its
-//! storage would start it. With the next owner key of an epoch it moves the group and closes it;
-//! with the next owner key of an epoch the group has left it closes the group only for the devices
-//! still in that epoch. `tests/model.toml` names the runs each test plays; the oracle checks the
-//! model's properties after every step.
+//! Runs of the bus model in which the adversary holds a next owner key: a device of the adversary is
+//! given the group copy the group owner saved and answers the signature requests with the stolen
+//! keys, as an attacker who copied the storage of the group owner would. With the next owner key of
+//! an epoch it moves the group, hosts it and closes it; with the next owner key of an epoch the group
+//! has left it closes the group only for the devices still in that epoch. `tests/model.toml` names
+//! the runs each test plays; the oracle checks the model's properties after every step.
 
 #![deny(
     clippy::unwrap_used,
@@ -16,7 +16,10 @@
 )]
 
 use cpb_conformance::catalog::update_owner_key;
-use cpb_conformance::group::{Group, event_kinds, group_with_members, reported, settle_network, state_of, step_ok};
+use cpb_conformance::group::{
+    Group, Member, event_kinds, group_with_members, new_device, reported, settle_network, state_of, step_ok,
+};
+use cpb_conformance::manage::{FormerHost, close_group, give_group_copy, last_group_copy, move_host, next_owner_keys};
 use cpb_conformance::observe::required;
 use cpb_conformance::runs::{member_at, run_suite};
 use cpb_conformance::{Failure, fail_if_any, record};
@@ -28,91 +31,98 @@ use cpb_sys::{cpb_event_kind, cpb_role, cpb_stop_reason};
 const SEED: u64 = 0x5354_4f4c_454e_3031;
 /// One group member.
 const ONE_MEMBER: usize = 1;
+/// The display name the adversary gives its device.
+const THIEF_NAME: &[u8] = b"device of the adversary";
 
-/// A second tool started from a copy of the records the tool of `group` holds now; gives its
-/// position.
-fn tool_from_a_copy(world: &mut World, test: &str, group: &Group) -> Result<usize, Failure> {
-    let copy = world.tools.get(group.tool).ok_or("the group has no tool")?.store.clone();
-    let thief = world.add_tool("copied tool", group.suite);
-    world.tools.get_mut(thief).ok_or("the copied tool was not added")?.store.restore(&copy);
-    let call = world.start_tool(thief)?;
-    step_ok(world, test, "api.md 5.2, 8", call)?;
-    Ok(thief)
+/// A new device of the adversary, which holds the stolen owner keys of `group`.
+fn device_of_the_adversary(world: &mut World, test: &str, group: &Group) -> Result<Member, Failure> {
+    let device = new_device(world, test, "device of the adversary", group.suite)?;
+    let key = world.device_key(device)?;
+    let reference = world.key_reference_of(device)?;
+    Ok(Member { device, key, reference, line: 0, name: THIEF_NAME.to_vec() })
 }
 
-/// A second tool started from a copy of the group owner's tool's records holds the next owner key
-/// of the epoch: the owner key update it approves moves the host and the group member to the next
-/// epoch (run 70), and the group closure it sends ends the group: the group member stops and the
-/// host goes on after the closure (run 71).
+/// The adversary holds the next owner key of the epoch and the group copy: the owner key update it
+/// signs on its device, and the group state it signs with the key that update reveals, move the host
+/// and the group member to the next epoch (run 70), where the host before is a group member. The group
+/// closure it then signs ends the group for both (run 71).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
-fn a_copy_of_the_tools_records_moves_and_closes_the_group() -> Result<(), Failure> {
+fn a_stolen_next_owner_key_moves_and_closes_the_group() -> Result<(), Failure> {
     const TEST: &str =
-        "tests/conformance/tests/stolen_owner_key.rs::a_copy_of_the_tools_records_moves_and_closes_the_group";
+        "tests/conformance/tests/stolen_owner_key.rs::a_stolen_next_owner_key_moves_and_closes_the_group";
     let mut world = World::new(SEED);
-    let group = group_with_members(&mut world, TEST, run_suite(TEST)?, ONE_MEMBER)?;
+    let mut group = group_with_members(&mut world, TEST, run_suite(TEST)?, ONE_MEMBER)?;
     let member = member_at(&group, 0)?;
     let host = group.host.device;
-    let thief = tool_from_a_copy(&mut world, TEST, &group)?;
+    let thief = device_of_the_adversary(&mut world, TEST, &group)?;
     let before = state_of(&mut world, host)?.epoch;
     let mark = world.mark();
-    let call = world.update_owner_key(thief)?;
-    step_ok(&world, TEST, "api.md 8, format 6.5", call)?;
-    settle_network(&mut world, TEST)?;
-    let host_epoch = state_of(&mut world, host)?.epoch;
+    move_host(&mut world, TEST, &mut group, &thief, FormerHost::Stays)?;
+    let host_state = state_of(&mut world, host)?;
     let member_epoch = state_of(&mut world, member.device)?.epoch;
     let mut failed = Vec::new();
     let claim = required(
         TEST,
         &[],
-        "models/bus/bus_traces.pyv.part, run 70; format 6.5, 15",
-        "the owner key update that a copy of the tool's records approves with the next owner key it holds moves the \
-         host and the group member to the next epoch: CPB_EVENT_EPOCH_CHANGED",
+        "models/bus/bus_traces.pyv.part, run 70; format 6.5, 11.6, 15",
+        "the owner key update signed with the stolen next owner key moves the host and the group member to the next \
+         epoch; the host reports CPB_EVENT_HOST_LOST and is a group member",
     );
     let observed = format!(
-        "epoch {before}; host then {host_epoch}, member then {member_epoch}; host events: {}",
+        "epoch {before}; host then {}, role {:?}; member then {member_epoch}; host events: {}",
+        host_state.epoch,
+        host_state.role,
         event_kinds(&world, Participant::Device(host), mark)
     );
-    let moved = host_epoch == before.saturating_add(1)
-        && member_epoch == host_epoch
-        && reported(&world, Participant::Device(host), mark, cpb_event_kind::CPB_EVENT_EPOCH_CHANGED);
+    let told = reported(&world, Participant::Device(host), mark, cpb_event_kind::CPB_EVENT_HOST_LOST);
+    let moved = host_state.epoch == before.saturating_add(1)
+        && member_epoch == host_state.epoch
+        && host_state.role == cpb_role::CPB_ROLE_MEMBER
+        && told;
     if record(&world, claim, &observed, moved)? == Outcome::Failed {
         failed.push(observed);
     }
     let mark = world.mark();
-    let call = world.close_group(thief)?;
-    step_ok(&world, TEST, "api.md 8, format 6.6", call)?;
-    settle_network(&mut world, TEST)?;
-    let host_state = state_of(&mut world, host)?;
-    let member_state = state_of(&mut world, member.device)?;
+    close_group(&mut world, TEST, &group)?;
+    let mut ended = Vec::new();
+    for device in [host, member.device] {
+        let state = state_of(&mut world, device)?;
+        ended.push((state.role, state.stop_reason));
+    }
     let claim = required(
         TEST,
         &[],
         "models/bus/bus_traces.pyv.part, run 71; format 6.6, 15",
-        "the group closure that the copy of the tool's records sends ends the group: the group member stops with \
-         CPB_STOP_GROUP_CLOSED and the host goes on as CPB_ROLE_HOST_AFTER_CLOSURE",
+        "the group closure signed with the stolen next owner key ends the group: the host before and the group \
+         member stop with CPB_STOP_GROUP_CLOSED",
     );
     let observed = format!(
-        "host role {:?}; member role {:?}, stop reason {:?}; member events: {}",
-        host_state.role,
-        member_state.role,
-        member_state.stop_reason,
+        "(role, stop reason) of the host before and the member: {ended:?}; member events: {}",
         event_kinds(&world, Participant::Device(member.device), mark)
     );
-    let closed = host_state.role == cpb_role::CPB_ROLE_HOST_AFTER_CLOSURE
-        && member_state.role == cpb_role::CPB_ROLE_STOPPED
-        && member_state.stop_reason == cpb_stop_reason::CPB_STOP_GROUP_CLOSED;
+    let closed = ended.iter().all(|end| *end == (cpb_role::CPB_ROLE_STOPPED, cpb_stop_reason::CPB_STOP_GROUP_CLOSED));
     if record(&world, claim, &observed, closed)? == Outcome::Failed {
         failed.push(observed);
     }
     fail_if_any(TEST, SEED, &failed)
 }
 
-/// The records of the group owner's tool are copied; the tool then moves the group to the next
-/// epoch while a group member is out of reach. A second tool started from the copy holds the next
-/// owner key of the epoch the group left, which is the owner key of the new one, and the group
-/// closure of that earlier epoch approved in advance: the closure it sends ends the group for the
-/// group member still in that epoch, and the host, which moved, goes on as the host (run 72).
+/// The group closure of the current epoch of `group`, which the adversary signs on `thief` after it gave
+/// it the group copy (format 6.6, 11.6).
+fn closure_of_the_adversary(world: &mut World, test: &str, group: &Group, thief: &Member) -> Result<Vec<u8>, Failure> {
+    let copy = last_group_copy(world, group)?;
+    give_group_copy(world, test, group, thief.device, &copy)?;
+    let (next, _) = next_owner_keys(world, group)?;
+    let call = world.sign_group_closure(thief.device, &next)?;
+    step_ok(world, test, "api.md 8.4, format 6.6, 11.6", call)?;
+    let given = world.given_to_application.iter().rev().find(|(device, _)| *device == thief.device);
+    given.map(|(_, closure)| closure.clone()).ok_or_else(|| Failure::from("the device gave no group closure"))
+}
+
+/// The adversary holds the next owner key of an epoch the group has left, which is the owner key of
+/// the epoch after it: the group closure of the earlier epoch it signs ends the group for the group
+/// member still in that epoch, and the host, which moved, goes on as the host (run 72).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_stolen_key_closes_the_group_only_for_the_epoch_it_was_next_in() -> Result<(), Failure> {
@@ -122,15 +132,15 @@ fn a_stolen_key_closes_the_group_only_for_the_epoch_it_was_next_in() -> Result<(
     let group = group_with_members(&mut world, TEST, run_suite(TEST)?, ONE_MEMBER)?;
     let member = member_at(&group, 0)?;
     let host = group.host.device;
-    let thief = tool_from_a_copy(&mut world, TEST, &group)?;
+    let thief = device_of_the_adversary(&mut world, TEST, &group)?;
+    let closure = closure_of_the_adversary(&mut world, TEST, &group, &thief)?;
     let participant = Participant::Device(member.device);
     world.isolated.push(participant);
     update_owner_key(&mut world, TEST, &group)?;
     world.isolated.retain(|isolated| *isolated != participant);
     let host_epoch = state_of(&mut world, host)?.epoch;
     let mark = world.mark();
-    let call = world.close_group(thief)?;
-    step_ok(&world, TEST, "api.md 8, format 6.6", call)?;
+    world.send_from_owner(group.owner, closure)?;
     settle_network(&mut world, TEST)?;
     let host_state = state_of(&mut world, host)?;
     let member_state = state_of(&mut world, member.device)?;
@@ -138,7 +148,7 @@ fn a_stolen_key_closes_the_group_only_for_the_epoch_it_was_next_in() -> Result<(
         TEST,
         &[],
         "models/bus/bus_traces.pyv.part, run 72; format 6.6, 15",
-        "the group closure of an earlier epoch, sent by a copy of the tool's records made in that epoch, ends the \
+        "the group closure of an earlier epoch, signed with the stolen next owner key of that epoch, ends the \
          group for the group member still in that epoch (CPB_STOP_GROUP_CLOSED); the host, which moved, stays the \
          host in its epoch",
     );

@@ -13,13 +13,17 @@
 )]
 
 use cpb_conformance::core_commands::short_code_of;
-use cpb_conformance::group::{CODE_VALID_SECONDS, begin_member_sessions, group_with_members, hosted_group, new_device};
+use cpb_conformance::group::{
+    CODE_VALID_SECONDS, GROUP_NAME, GROUP_SESSION_LIFETIME_SECONDS, HOST_NAME, begin_member_sessions,
+    group_with_members, new_device,
+};
 use cpb_conformance::observe::{require_suites, suite_lengths, supported_suites};
 use cpb_conformance::{Claim, Failure, Strength, build_features, check, library_version, status_class, status_text};
 use cpb_simulator::device::Call;
+use cpb_simulator::owner::OwnerKeyPair;
 use cpb_simulator::storage::RecordName;
 use cpb_simulator::world::Happening;
-use cpb_simulator::{DeviceConfig, GroupBinding, Participant, Start, World};
+use cpb_simulator::{DeviceConfig, Participant, Start, World};
 use cpb_sys::{
     CPB_API_VERSION, CPB_API_VERSION_MAJOR, CPB_API_VERSION_MAJOR_SHIFT, CPB_API_VERSION_MINOR,
     CPB_API_VERSION_MINOR_SHIFT, cpb_build_feature, cpb_cipher_suite, cpb_diagnostics_mode, cpb_error_class,
@@ -37,6 +41,15 @@ const NO_ROOM: usize = 0;
 const NO_DEVICE: [u8; 32] = [0; 32];
 /// Bytes that are no bootstrapping code.
 const NOT_A_CODE: [u8; 1] = [0];
+/// Bytes that are no group copy.
+const NOT_A_COPY: [u8; 1] = [0];
+/// The first of the admission requests a host holds.
+const FIRST_PLACE: u32 = 0;
+/// The first line of a draft, and a count of one line.
+const HOST_LINE: u16 = 0;
+const ONE_LINE: u16 = 1;
+/// The random bytes an owner key pair is made from here: the key signs nothing.
+const OWNER_KEY_RANDOM: [u8; 32] = [1; 32];
 /// A code number the host gave no code.
 const NO_CODE_ID: u32 = 0;
 /// The platform code of a store confirmation that reports no failure.
@@ -77,10 +90,10 @@ fn the_library_states_the_version_of_its_interface() -> Result<(), Failure> {
     check(&world, claim, &observed, major == CPB_API_VERSION_MAJOR && minor >= CPB_API_VERSION_MINOR)
 }
 
-/// The build states which parts of the interface it has (api.md 2.7): the tool, hosting a group and
-/// device keys held in the library. Every function of a part returns `CPB_STATUS_NOT_BUILT` exactly
-/// when the build leaves the part out: starting a tool, binding a device to a group as its first
-/// host, and making a device key in the library.
+/// The build states which parts of the interface it has (api.md 2.7): hosting a group, with which the
+/// group owner manages it, and private keys held in the library, with which the functions for owner
+/// keys kept as bytes go. Every function of a part returns `CPB_STATUS_NOT_BUILT` exactly when the
+/// build leaves the part out.
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_function_of_a_part_the_build_left_out_says_so() -> Result<(), Failure> {
@@ -98,46 +111,39 @@ fn a_function_of_a_part_the_build_left_out_says_so() -> Result<(), Failure> {
     }
     let device = world.add_device("device", config);
     let generated = world.prepare_device(device, Start { generate_key: Some(suite), ..Start::default() })?;
-    let tool_built = has(features, cpb_build_feature::CPB_BUILD_FEATURE_TOOL);
     let host_built = has(features, cpb_build_feature::CPB_BUILD_FEATURE_HOST);
-    let tool = world.add_tool("tool", suite);
-    let started = world.start_tool(tool)?;
+    let (owner_key_made, _) = OwnerKeyPair::try_make(suite, &OWNER_KEY_RANDOM)?;
     let hosting = host_calls(&mut world, device, suite)?;
     let claim = Claim {
         test: TEST,
         requirements: &[],
         section: "api.md 2.7",
         expected: "a function of a part of the interface returns CPB_STATUS_NOT_BUILT exactly when cpb_build_features \
-                   leaves that part out: cpb_tool_init for the tool, every function of a host for hosting, whether or \
-                   not the build has the tool, and cpb_core_generate_device_key for keys held in the library",
+                   leaves that part out: every function of a host and every function of Section 8 on a core for \
+                   hosting, and cpb_core_generate_device_key and cpb_make_owner_key_pair for keys held in the library",
         strength: Strength::Required,
     };
     let observed = format!(
-        "cpb_build_features {features:#x}; starting the tool {:?}; the functions of a host {}; making a device key \
-         {:?}",
-        started.status,
+        "cpb_build_features {features:#x}; the functions of a host {}; making a device key {:?}, an owner key pair \
+         {owner_key_made:?}",
         described(&hosting),
         generated.status
     );
-    let held = as_built(tool_built, started)
-        && hosting.iter().all(|call| as_built(host_built, *call))
-        && as_built(key_built, generated);
+    let held = hosting.iter().all(|call| as_built(host_built, *call))
+        && as_built(key_built, generated)
+        && (owner_key_made == cpb_status::CPB_STATUS_NOT_BUILT) != key_built;
     check(&world, claim, &observed, held)?;
     left_out_on_a_wiped_core_too(&mut world, TEST, device, (host_built, key_built))
 }
 
-/// Calls every function of the host part (api.md 2.7) on `device`, whatever it is: in a build with
+/// Calls every function of the host part (api.md 2.7, 8) on `device`, whatever it is: in a build with
 /// the part each may refuse for another reason, in one without it only for the part.
 fn host_calls(world: &mut World, device: usize, suite: cpb_cipher_suite) -> Result<Vec<Call>, Failure> {
     let lengths = suite_lengths(suite).ok_or("the library gives no lengths of the suite")?;
     let digits = short_code_of(usize::try_from(lengths.short_code_digits).map_err(|error| error.to_string())?);
     let zeros = |length: u32| usize::try_from(length).map(|length| vec![0; length]);
-    let no_group = GroupBinding {
-        cipher_suite: suite,
-        owner_key: zeros(lengths.owner_public_key).map_err(|error| error.to_string())?,
-        next_owner_key_hash: zeros(lengths.hash).map_err(|error| error.to_string())?,
-        epoch: 0,
-    };
+    let no_key = zeros(lengths.owner_public_key).map_err(|error| error.to_string())?;
+    let no_code_number = zeros(lengths.hash).map_err(|error| error.to_string())?;
     Ok(vec![
         world.suspend_member(device, &NO_DEVICE)?,
         world.cancel_suspension(device, &NO_DEVICE)?,
@@ -146,7 +152,20 @@ fn host_calls(world: &mut World, device: usize, suite: cpb_cipher_suite) -> Resu
         world.accept_bootstrapping_code(device, CODE_VALID_SECONDS, &NOT_A_CODE)?.0,
         world.revoke_bootstrapping_code(device, NO_CODE_ID)?,
         world.enter_short_code(device, CODE_VALID_SECONDS, &digits)?.0,
-        world.bind_group(device, &no_group)?,
+        world.create_group(device, suite, &no_key, &no_key)?,
+        world.take_group_copy(device, &NOT_A_COPY, NOT_A_COPY.len(), &no_key)?,
+        world.admission_request(device, FIRST_PLACE)?.0,
+        world.drop_admission_request(device, &no_code_number)?,
+        world.draft_begin(device)?,
+        world.draft_add_member(device, None, HOST_NAME)?.0,
+        world.draft_remove_member(device, &NO_DEVICE)?,
+        world.draft_find_member(device, &NO_DEVICE)?.0,
+        world.draft_set_permissions(device, HOST_LINE, HOST_LINE, ONE_LINE, true)?,
+        world.draft_set_session_lifetime(device, GROUP_SESSION_LIFETIME_SECONDS)?,
+        world.draft_set_group_name(device, GROUP_NAME)?,
+        world.approve_draft(device)?,
+        world.update_owner_key(device, &no_key, &no_key)?,
+        world.sign_group_closure(device, &no_key)?,
     ])
 }
 
@@ -157,13 +176,15 @@ fn described(calls: &[Call]) -> String {
 }
 
 /// The records only a host keeps (api.md 2.7, 5.2).
-const HOST_RECORDS: [cpb_record_kind; 6] = [
+const HOST_RECORDS: [cpb_record_kind; 8] = [
     cpb_record_kind::CPB_RECORD_FULL_GROUP_STATE,
     cpb_record_kind::CPB_RECORD_GROUP_STATE_CERTIFICATE,
     cpb_record_kind::CPB_RECORD_OWNER_KEY_UPDATE,
     cpb_record_kind::CPB_RECORD_OLDEST_KEPT_EPOCH,
     cpb_record_kind::CPB_RECORD_HOSTED_GROUP,
     cpb_record_kind::CPB_RECORD_ADMISSION_REQUEST,
+    cpb_record_kind::CPB_RECORD_NEXT_OWNER_KEY_PROOF,
+    cpb_record_kind::CPB_RECORD_APPROVED_CHANGE,
 ];
 /// The one byte of a record given to a build that cannot keep it.
 const ONE_BYTE_RECORD: [u8; 1] = [0];
@@ -193,6 +214,8 @@ fn left_out_on_a_wiped_core_too(
     let all_are = |statuses: &[cpb_status], wanted: cpb_status| statuses.iter().all(|status| *status == wanted);
     let loaded = if host_built { Vec::new() } else { host_record_loads(world, device)? };
     let (wiped, _) = world.wipe_device(device)?;
+    // A wiped core has nothing to give: every poll of it is refused too (api.md 3.4).
+    world.unpolled.push(Participant::Device(device));
     let loaded_wiped = host_record_loads(world, device)?;
     let suite = *world
         .devices
@@ -231,13 +254,12 @@ fn left_out_on_a_wiped_core_too(
 }
 
 /// A buffer too small for the device key gives `CPB_STATUS_BUFFER_TOO_SMALL` and the length needed
-/// (api.md 2.3), a status of `CPB_ERROR_CLASS_UNRECOVERABLE` (A.5); the function reads the core
+/// (api.md 2.3), a status of `CPB_ERROR_CLASS_UNRECOVERABLE` (A.4); the function reads the core
 /// through `const cpb_core *`, so the last error stays as it was. A refused call that can change the
 /// core, `cpb_core_confirm_store` of a store request already confirmed, sets the last error, whose
 /// record is described in release mode by the short message of its status, `cpb_status_text`, and
 /// in debug mode by that message with the cause under it (api.md 9.1 to 9.3); a record whose
-/// `diagnostics` is neither release nor debug is refused with `CPB_STATUS_INVALID_ARGUMENT`. The
-/// tool takes the diagnostics mode too.
+/// `diagnostics` is neither release nor debug is refused with `CPB_STATUS_INVALID_ARGUMENT`.
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_refused_call_is_described_as_the_mode_says() -> Result<(), Failure> {
@@ -305,32 +327,25 @@ fn a_refused_call_is_described_as_the_mode_says() -> Result<(), Failure> {
         held &= status == Some(cpb_status::CPB_STATUS_INVALID_ARGUMENT);
         seen.push(format!("a record with diagnostics {mode:?} described {status:?}"));
     }
-    let group = hosted_group(&mut world, TEST, suite)?;
-    let tool_mode = world
-        .tools
-        .get_mut(group.tool)
-        .ok_or("the group has no tool")?
-        .set_diagnostics_mode(cpb_diagnostics_mode::CPB_DIAGNOSTICS_DEBUG)?;
-    held &= tool_mode.is_ok();
     let claim = Claim {
         test: TEST,
         requirements: &[],
-        section: "api.md 2.3, 5.2, 9.1, 9.2, 9.3, A.5",
+        section: "api.md 2.3, 5.2, 9.1, 9.2, 9.3, A.4",
         expected: "cpb_core_get_device_key into no room gives CPB_STATUS_BUFFER_TOO_SMALL and the key length, a \
                    status of class CPB_ERROR_CLASS_UNRECOVERABLE, and leaves the last error as it was; \
                    cpb_core_confirm_store of a store request already confirmed returns CPB_STATUS_INVALID_ARGUMENT \
                    and becomes the last error, which cpb_describe_log_record describes as cpb_status_text in \
                    release mode and as that text with the cause under it in debug mode, and a record whose \
                    diagnostics is neither CPB_DIAGNOSTICS_RELEASE nor CPB_DIAGNOSTICS_DEBUG it refuses with \
-                   CPB_STATUS_INVALID_ARGUMENT; cpb_core_set_diagnostics_mode and cpb_tool_set_diagnostics_mode return CPB_STATUS_OK",
+                   CPB_STATUS_INVALID_ARGUMENT; cpb_core_set_diagnostics_mode returns CPB_STATUS_OK",
         strength: Strength::Required,
     };
-    let observed = format!("text {text:?}; {}; tool mode {:?}", seen.join("; "), tool_mode.status);
+    let observed = format!("text {text:?}; {}", seen.join("; "));
     check(&world, claim, &observed, held)
 }
 
 /// One seed repeats the run of a group (api.md 4.2, 11.3): with the same random bytes, records,
-/// messages and times, the devices and the tool make the same calls, send the same bytes and store
+/// messages and times, the devices make the same calls, send the same bytes and store
 /// the same records.
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]

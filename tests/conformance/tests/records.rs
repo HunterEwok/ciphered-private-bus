@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (C) 2026 HunterEwok
 
-//! What a core and the group owner's tool do with the records the application keeps for them
-//! (api.md 5.2, 8, 9.2, A.5): a write that failed is confirmed and logged as a warning; a record
-//! refused at the start leaves the object able only to log, report its last error, give its state
-//! and be wiped; a part given out of order changes nothing; a call that cannot change the core logs
-//! nothing; the tool sends nothing that hangs on a record before the record is confirmed.
+//! What a core does with the records the application keeps for it (api.md 5.2, 8.3, 9.2, A.4): a
+//! write that failed is confirmed and logged as a warning; a record refused at the start leaves the
+//! core able only to log, report its last error, give its state and be wiped; a part given out of
+//! order changes nothing; a call that cannot change the core logs nothing; what the group owner
+//! approved is taken and sent only once the group copy is saved.
 
 #![deny(
     clippy::unwrap_used,
@@ -14,23 +14,22 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
-use cpb_conformance::group::{Group, group_with_members, hosted_group, settle_network, state_of, step_ok};
-use cpb_conformance::observe::{announced_session, suite_lengths, supported_suites};
-use cpb_conformance::states::{message_kind, snapshot};
+use cpb_conformance::group::{group_with_members, hosted_group, settle_network, state_of, step_ok};
+use cpb_conformance::manage::{Change, GROUP_COPY_INDEX, approve_in_flight, last_group_copy};
+use cpb_conformance::observe::{
+    announced_session, asked_to_write, group_states_taken, names_kind, suite_lengths, supported_suites,
+};
+use cpb_conformance::states::snapshot;
 use cpb_conformance::{Claim, Failure, Strength, check, life_cycle_suite};
-use cpb_simulator::device::{Call, StoreRequest};
-use cpb_simulator::interface::EventDetail;
+use cpb_simulator::device::Call;
 use cpb_simulator::storage::{Record, RecordName};
 use cpb_simulator::{DeviceConfig, Participant, RecordOrder, Start, World};
-use cpb_sys::{
-    CPB_MIN_ENTROPY_LENGTH, cpb_draft_kind, cpb_event_kind, cpb_log_level, cpb_message_kind, cpb_record_kind,
-    cpb_status, cpb_suite_lengths,
-};
+use cpb_sys::{CPB_MIN_ENTROPY_LENGTH, cpb_log_level, cpb_record_kind, cpb_status, cpb_suite_lengths};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x0052_4543_4f52_4453;
 /// Every value of `cpb_record_kind` the header of this version names.
-const KNOWN_RECORD_KINDS: [cpb_record_kind; 29] = [
+const KNOWN_RECORD_KINDS: [cpb_record_kind; 23] = [
     cpb_record_kind::CPB_RECORD_DEVICE_KEY,
     cpb_record_kind::CPB_RECORD_BOOT_COUNT_AND_SEED,
     cpb_record_kind::CPB_RECORD_GROUP,
@@ -41,11 +40,9 @@ const KNOWN_RECORD_KINDS: [cpb_record_kind; 29] = [
     cpb_record_kind::CPB_RECORD_SHOWN_GROUP_STATE,
     cpb_record_kind::CPB_RECORD_COPIED_KEY_EVIDENCE,
     cpb_record_kind::CPB_RECORD_COPIED_KEY_REFERENCE,
-    cpb_record_kind::CPB_RECORD_UPDATE_UNAVAILABLE,
     cpb_record_kind::CPB_RECORD_REMOVED,
     cpb_record_kind::CPB_RECORD_SHORT_CODE_REGISTRATION,
     cpb_record_kind::CPB_RECORD_SHORT_CODE_FAILURES,
-    cpb_record_kind::CPB_RECORD_NEXT_OWNER_KEY,
     cpb_record_kind::CPB_RECORD_GROUP_CLOSURE,
     cpb_record_kind::CPB_RECORD_FULL_GROUP_STATE,
     cpb_record_kind::CPB_RECORD_GROUP_STATE_CERTIFICATE,
@@ -53,14 +50,12 @@ const KNOWN_RECORD_KINDS: [cpb_record_kind; 29] = [
     cpb_record_kind::CPB_RECORD_OLDEST_KEPT_EPOCH,
     cpb_record_kind::CPB_RECORD_HOSTED_GROUP,
     cpb_record_kind::CPB_RECORD_ADMISSION_REQUEST,
-    cpb_record_kind::CPB_RECORD_OWNER_KEY,
-    cpb_record_kind::CPB_RECORD_TOOL_GROUP,
-    cpb_record_kind::CPB_RECORD_TOOL_GROUP_STATE,
-    cpb_record_kind::CPB_RECORD_TOOL_OWNER_KEY_UPDATE,
-    cpb_record_kind::CPB_RECORD_TOOL_OWNER_KEY_UPDATES_HASH,
-    cpb_record_kind::CPB_RECORD_TOOL_RANDOM_SEED,
-    cpb_record_kind::CPB_RECORD_TOOL_GROUP_CLOSURE,
+    cpb_record_kind::CPB_RECORD_NEXT_OWNER_KEY_PROOF,
+    cpb_record_kind::CPB_RECORD_APPROVED_CHANGE,
+    cpb_record_kind::CPB_RECORD_GROUP_COPY,
 ];
+/// `record_version` of a record that has no version of a form of its own.
+const NO_RECORD_VERSION: u16 = 0;
 /// The version of its form the simulator notes beside a record the test puts in the store.
 const PUT_RECORD_VERSION: u16 = 1;
 /// The bytes of a record the test puts in the store.
@@ -83,7 +78,7 @@ fn kind_of_a_later_library() -> u32 {
     KNOWN_RECORD_KINDS.iter().map(|kind| kind.0).max().unwrap_or_default().saturating_add(1)
 }
 
-/// The name the tool gives the group in the group state it approves while its records are watched.
+/// The name the group owner gives the group in the group state it approves while the records are watched.
 const NEW_GROUP_NAME: &[u8] = b"renamed group";
 
 /// The calls of `function` on `participant` since `mark`.
@@ -314,8 +309,8 @@ fn no_device_key_is_made_before_a_random_seed_is_written() -> Result<(), Failure
 }
 
 /// A core given at its start a record it refuses goes no further (api.md 5.2): a kind no value of
-/// `cpb_record_kind` of this library names gives `CPB_STATUS_RECORD_TOO_NEW`, a kind of the tool
-/// `CPB_STATUS_INVALID_RECORD`. Afterwards `cpb_core_start_session` and a further
+/// `cpb_record_kind` of this library names gives `CPB_STATUS_RECORD_TOO_NEW`, the bytes of a record of
+/// another kind `CPB_STATUS_INVALID_RECORD`. Afterwards `cpb_core_start_session` and a further
 /// `cpb_core_load_record` return `CPB_STATUS_WRONG_STATE`, while the last error, the state snapshot,
 /// the log and the wipe still work.
 #[test]
@@ -326,19 +321,23 @@ fn a_refused_record_leaves_the_core_able_only_to_report_and_be_wiped() -> Result
     let cases = [
         (kind_of_a_later_library(), cpb_status::CPB_STATUS_RECORD_TOO_NEW, "of a kind a later library names"),
         (
-            cpb_record_kind::CPB_RECORD_TOOL_GROUP.0,
+            // A record that every build keeps: one of a host alone is not built without the host part.
+            cpb_record_kind::CPB_RECORD_GROUP.0,
             cpb_status::CPB_STATUS_INVALID_RECORD,
-            "of a kind only the tool stores",
+            "whose bytes are a record of another kind",
         ),
     ];
     for (kind, refusal, what) in cases {
         let mut world = World::new(SEED);
         let device = started_then_off(&mut world, TEST)?;
         let name = RecordName { kind, index: PUT_RECORD_INDEX };
-        let record = Record { version: PUT_RECORD_VERSION, secret: false, bytes: PUT_RECORD_BYTES.to_vec() };
         let holder = world.devices.get_mut(device).ok_or("no such device")?;
-        holder.store.put(name, record);
         let known = holder.store.records().map(|(name, record)| (*name, record.bytes.clone())).next();
+        let bytes = match &known {
+            Some((_, bytes)) if KNOWN_RECORD_KINDS.iter().any(|known_kind| known_kind.0 == kind) => bytes.clone(),
+            _ => PUT_RECORD_BYTES.to_vec(),
+        };
+        holder.store.put(name, Record { version: PUT_RECORD_VERSION, secret: false, bytes });
         let mark = world.mark();
         let loaded = world.prepare_device(device, Start::default())?;
         let mut logged: Vec<cpb_status> =
@@ -360,7 +359,7 @@ fn a_refused_record_leaves_the_core_able_only_to_report_and_be_wiped() -> Result
         let claim = Claim {
             test: TEST,
             requirements: &[],
-            section: "api.md 5.2, 9.2, A.5",
+            section: "api.md 5.2, 9.2, A.4",
             expected: "a refused record goes no further: cpb_core_load_record returns its refusal, which \
                        cpb_core_last_error then gives and cpb_core_poll_log among its log records; then \
                        cpb_core_start_session and cpb_core_load_record return CPB_STATUS_WRONG_STATE, while \
@@ -477,7 +476,7 @@ fn records_that_disagree(
 }
 
 /// A record that does not agree with the records given before it, or with what the core stored, is
-/// refused, and the core goes no further (api.md 5.2, A.5): a record given twice or under another
+/// refused, and the core goes no further (api.md 5.2, A.4): a record given twice or under another
 /// index, and the group state of another group, give `CPB_STATUS_INVALID_RECORD`; a device key of a
 /// cipher suite the configuration does not name gives `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE`.
 #[test]
@@ -515,7 +514,7 @@ fn a_record_that_disagrees_with_the_others_is_refused() -> Result<(), Failure> {
         let claim = Claim {
             test: TEST,
             requirements: &[],
-            section: "api.md 5.2, A.5",
+            section: "api.md 5.2, A.4",
             expected: &expected,
             strength: Strength::Required,
         };
@@ -566,7 +565,7 @@ fn a_part_given_out_of_order_changes_nothing() -> Result<(), Failure> {
     let claim = Claim {
         test: TEST,
         requirements: &[],
-        section: "api.md 5.2, A.5",
+        section: "api.md 5.2, A.4",
         expected: "cpb_core_load_record of a part out of order, or of a part of another record in the middle of the \
                    first, returns CPB_STATUS_INVALID_ARGUMENT and changes nothing: the parts in order load, \
                    cpb_core_start_session returns CPB_STATUS_OK and the boot count is larger than before",
@@ -618,188 +617,178 @@ fn a_failed_const_call_logs_nothing() -> Result<(), Failure> {
     check(&world, claim, &observed, held)
 }
 
-/// The next group state stands two above the one it follows: the number between them belongs to the
-/// alternate group state (format 6.1).
-const NEXT_STATE_STEP: u32 = 2;
+/// The number of the group state after one: one more (format 6.1).
+const NEXT_GROUP_STATE: u32 = 1;
 
-/// The records that hold a group state the tool approves: the last number it approved, and the group
-/// state (api.md 8, A.4).
-const APPROVED_RECORDS: [cpb_record_kind; 2] =
-    [cpb_record_kind::CPB_RECORD_TOOL_GROUP, cpb_record_kind::CPB_RECORD_TOOL_GROUP_STATE];
+/// The records of an approval, in the order the host asks for them (api.md 8.3, format 11.3).
+const APPROVAL_RECORDS: [cpb_record_kind; 2] =
+    [cpb_record_kind::CPB_RECORD_APPROVED_CHANGE, cpb_record_kind::CPB_RECORD_GROUP_COPY];
 
-/// The tool of `group` approves a group state that renames the group.
-fn approve_a_new_name(world: &mut World, test: &str, group: &Group) -> Result<(), Failure> {
-    let call = world.draft_begin(group.tool, cpb_draft_kind::CPB_DRAFT_NEXT)?;
-    step_ok(world, test, "api.md 8", call)?;
-    let call = world.draft_set_group_name(group.tool, NEW_GROUP_NAME)?;
-    step_ok(world, test, "api.md 8", call)?;
-    let call = world.approve_draft(group.tool)?;
-    step_ok(world, test, "api.md 8, format 6.1", call)
-}
-
-/// The tool keeps its records as the core does: the group state it approves is sent to the host only
-/// once the application has confirmed the records that hold it (api.md 5.2, 8). The test confirms
-/// the tool's store requests one at a time, oldest first: until the record of the last group state
-/// number it approved (`CPB_RECORD_TOOL_GROUP`) and the record of its group state
-/// (`CPB_RECORD_TOOL_GROUP_STATE`) are confirmed it sends nothing; once they are, it sends owner
-/// requests only, and the host takes the group state the tool approved: number N + 2 after N, the new
-/// name.
+/// The host takes a group state the group owner approved on it only once the application has
+/// confirmed the records of the approval, one after the other (format 11.3; api.md 5.2, 8.3): it asks
+/// for `CPB_RECORD_APPROVED_CHANGE` first and for `CPB_RECORD_GROUP_COPY` only once that is confirmed;
+/// until the copy is confirmed it accepts and sends nothing; then it takes the group state, number
+/// N + 1 after N with the new name, and brings its group member to it.
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
-fn the_tool_sends_a_group_state_only_after_its_records_are_confirmed() -> Result<(), Failure> {
+fn the_host_takes_a_group_state_only_after_its_group_copy_is_saved() -> Result<(), Failure> {
     const TEST: &str =
-        "tests/conformance/tests/records.rs::the_tool_sends_a_group_state_only_after_its_records_are_confirmed";
+        "tests/conformance/tests/records.rs::the_host_takes_a_group_state_only_after_its_group_copy_is_saved";
+    const ONE_MEMBER: usize = 1;
     let mut world = World::new(SEED);
-    let group = hosted_group(&mut world, TEST, life_cycle_suite())?;
-    let tool = Participant::Tool(group.tool);
+    let group = group_with_members(&mut world, TEST, life_cycle_suite(), ONE_MEMBER)?;
     let host = group.host.device;
+    let member = group.members.first().ok_or("the group has no member")?.device;
     let number_before = state_of(&mut world, host)?.group_state_number;
     world.store_policy.hold = true;
     let mark = world.mark();
-    approve_a_new_name(&mut world, TEST, &group)?;
-    let mut confirmed = Vec::new();
-    let mut sent_too_early = Vec::new();
-    while let Some(oldest) = oldest_held_tool_store(&mut world, group.tool)? {
-        world.answer_store(tool, &oldest)?;
-        world.settle(tool)?;
-        confirmed.push(oldest.name.kind);
-        let both = APPROVED_RECORDS.iter().all(|kind| confirmed.contains(&kind.0));
-        let sent = world.sent_since(tool, mark).len();
-        if !both && sent > 0 {
-            sent_too_early.push(format!("{sent} after confirming kinds {confirmed:?}"));
-        }
+    approve_in_flight(&mut world, TEST, &group, &[Change::GroupName(NEW_GROUP_NAME)])?;
+    let [change, copy] = APPROVAL_RECORDS;
+    let mut seen = Vec::new();
+    for kind in APPROVAL_RECORDS {
+        seen.push((
+            asked_to_write(&world, host, change).is_some(),
+            asked_to_write(&world, host, copy).is_some(),
+            group_states_taken(&world, host, mark).len(),
+            world.sent_since(Participant::Device(host), mark).len(),
+        ));
+        world.answer_picked_stores(host, |pending| names_kind(pending, kind))?;
     }
     world.store_policy.hold = false;
+    world.answer_held_stores(host)?;
     settle_network(&mut world, TEST)?;
-    let sent: Vec<Option<cpb_message_kind>> =
-        world.sent_since(tool, mark).iter().map(|envelope| message_kind(&envelope.bytes)).collect();
-    let only_requests =
-        !sent.is_empty() && sent.iter().all(|kind| *kind == Some(cpb_message_kind::CPB_MESSAGE_OWNER_REQUEST));
-    let taken: Vec<(u32, Vec<u8>)> = world
-        .events_since(Participant::Device(host), mark)
-        .iter()
-        .filter(|event| event.kind == cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED)
-        .filter_map(|event| match &event.detail {
-            EventDetail::GroupState { group_state_number, group_display_name, .. } => {
-                Some((*group_state_number, group_display_name.clone()))
-            }
-            _ => None,
-        })
-        .collect();
-    let written = APPROVED_RECORDS.iter().all(|kind| confirmed.contains(&kind.0));
-    let approved = [(number_before.saturating_add(NEXT_STATE_STEP), NEW_GROUP_NAME.to_vec())];
+    let taken = group_states_taken(&world, host, mark);
+    let taken_by_the_member = group_states_taken(&world, member, mark);
+    let approved = [(number_before.saturating_add(NEXT_GROUP_STATE), NEW_GROUP_NAME.to_vec())];
     let claim = Claim {
         test: TEST,
         requirements: &[],
-        section: "api.md 5.2, 8, A.4; format 6.1",
-        expected: "the tool asks to store CPB_RECORD_TOOL_GROUP and CPB_RECORD_TOOL_GROUP_STATE, and, its requests \
-                   confirmed one at a time, sends nothing until both are confirmed; then it sends owner requests only, \
-                   and the host accepts the group state the tool approved: number N + 2 after N, the new group name",
+        section: "format 6.1, 11.3; api.md 5.2, 8.3",
+        expected: "the host asks to store CPB_RECORD_APPROVED_CHANGE alone and, once it is confirmed, \
+                   CPB_RECORD_GROUP_COPY; until the copy is confirmed it accepts no group state and sends nothing; then \
+                   it and its group member accept the group state approved: number N + 1 after N, the new group name",
         strength: Strength::Required,
     };
     let observed = format!(
-        "record kinds confirmed in order {confirmed:?}; sent before both were confirmed: {sent_too_early:?}; sent in \
-         all {sent:?}; group states the host accepted (number, group name) {taken:?}, approved {approved:?}"
+        "before each confirmation (approved change asked for, group copy asked for, group states accepted, messages \
+         sent): {seen:?}; group states accepted (number, group name): host {taken:?}, member \
+         {taken_by_the_member:?}; approved {approved:?}"
     );
-    let held = written && sent_too_early.is_empty() && only_requests && taken == approved;
-    check(&world, claim, &observed, held)
+    let in_order = seen == [(true, false, 0, 0), (false, true, 0, 0)];
+    check(&world, claim, &observed, in_order && taken == approved && taken_by_the_member == approved)
 }
 
-/// The oldest store request the tool at `position` holds unconfirmed, if any.
-fn oldest_held_tool_store(world: &mut World, position: usize) -> Result<Option<StoreRequest>, Failure> {
-    let tool = world.tools.get(position).ok_or("the group has no tool")?;
-    Ok(tool.store.pending().first().map(|pending| StoreRequest {
-        store_id: pending.store_id,
-        name: pending.name,
-        operation: pending.operation.clone(),
-    }))
-}
-
-/// A write of the tool that the application could not make is confirmed as a core's is:
-/// `cpb_tool_confirm_store` with `CPB_STATUS_STORAGE_FAILED` returns `CPB_STATUS_OK`, the tool logs a
-/// warning that names the failure and the code of the platform, and what hung on the write, here the
-/// group state it approved, is dropped and not sent.
+/// A group copy the application could not save is confirmed as failed: `cpb_core_confirm_store`
+/// returns `CPB_STATUS_OK` and the core logs a warning with the code of the platform; the host neither
+/// takes nor sends the group state, begins no other draft, and gives the same copy again at the next
+/// `cpb_core_handle_timeout`; once that is saved it takes the group state (format 11.3; api.md 5.2,
+/// 8.3, 9.2).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
-fn a_failed_write_of_the_tool_is_confirmed_and_what_hung_on_it_is_not_sent() -> Result<(), Failure> {
-    const TEST: &str =
-        "tests/conformance/tests/records.rs::a_failed_write_of_the_tool_is_confirmed_and_what_hung_on_it_is_not_sent";
+fn a_group_copy_not_saved_is_given_again() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/records.rs::a_group_copy_not_saved_is_given_again";
     let mut world = World::new(SEED);
     let group = hosted_group(&mut world, TEST, life_cycle_suite())?;
-    let tool = Participant::Tool(group.tool);
+    let host = group.host.device;
+    let participant = Participant::Device(host);
+    let [change, copy] = APPROVAL_RECORDS;
     let code = world.store_policy.underlying_code;
-    world.store_policy.failure_one_in = 1;
+    world.store_policy.hold = true;
     let mark = world.mark();
-    approve_a_new_name(&mut world, TEST, &group)?;
-    settle_network(&mut world, TEST)?;
+    approve_in_flight(&mut world, TEST, &group, &[Change::GroupName(NEW_GROUP_NAME)])?;
+    world.answer_picked_stores(host, |pending| names_kind(pending, change))?;
+    let first = asked_to_write(&world, host, copy);
+    world.store_policy.failure_one_in = 1;
+    world.answer_picked_stores(host, |pending| names_kind(pending, copy))?;
     world.store_policy.failure_one_in = 0;
     let confirmations: Vec<cpb_status> =
-        calls_of(&world, tool, mark, "cpb_tool_confirm_store").iter().map(|call| call.status).collect();
-    let confirmed =
-        !confirmations.is_empty() && confirmations.iter().all(|status| *status == cpb_status::CPB_STATUS_OK);
-    let warned = world.logs_since(tool, mark).iter().any(|record| {
+        calls_of(&world, participant, mark, "cpb_core_confirm_store").iter().map(|call| call.status).collect();
+    let warned = world.logs_since(participant, mark).iter().any(|record| {
         record.level == cpb_log_level::CPB_LOG_WARNING
             && record.status == cpb_status::CPB_STATUS_STORAGE_FAILED
             && record.underlying_code == code
     });
-    let sent = world.sent_since(tool, mark).len();
+    let other_draft = world.draft_begin(host)?.status;
+    let taken_early = group_states_taken(&world, host, mark).len();
+    let sent_early = world.sent_since(participant, mark).len();
+    let now = world.now;
+    let told = world.tell_time(host, now)?;
+    step_ok(&world, TEST, "api.md 4.2", told)?;
+    let again = asked_to_write(&world, host, copy);
+    world.store_policy.hold = false;
+    world.answer_held_stores(host)?;
+    settle_network(&mut world, TEST)?;
+    let taken = group_states_taken(&world, host, mark);
+    let same_copy = first.is_some() && first == again;
     let claim = Claim {
         test: TEST,
         requirements: &[],
-        section: "api.md 5.2, 8, 9.2",
-        expected: "cpb_tool_confirm_store with CPB_STATUS_STORAGE_FAILED returns CPB_STATUS_OK; the tool logs a \
-                   CPB_LOG_WARNING record with CPB_STATUS_STORAGE_FAILED and the code of the platform, and sends \
-                   nothing of the group state whose records failed",
+        section: "format 11.3; api.md 5.2, 8.3, 9.2",
+        expected: "cpb_core_confirm_store with CPB_STATUS_STORAGE_FAILED returns CPB_STATUS_OK and the core logs a \
+                   CPB_LOG_WARNING record with that status and the code of the platform; the host accepts and sends \
+                   nothing, and cpb_core_draft_begin returns CPB_STATUS_WRONG_STATE; at the next \
+                   cpb_core_handle_timeout it asks to store the same group copy, and once that is confirmed it accepts \
+                   the group state approved",
         strength: Strength::Required,
     };
-    let observed = format!("confirmations {confirmations:?}; warning logged: {warned}; messages sent {sent}");
-    check(&world, claim, &observed, confirmed && warned && sent == 0)
+    let observed = format!(
+        "confirmations {confirmations:?}; warning logged: {warned}; draft {other_draft:?}; accepted {taken_early} and \
+         sent {sent_early} before the copy was saved; the same copy given again: {same_copy}; accepted at the end \
+         {}",
+        taken.len()
+    );
+    let confirmed =
+        !confirmations.is_empty() && confirmations.iter().all(|status| *status == cpb_status::CPB_STATUS_OK);
+    let waited = other_draft == cpb_status::CPB_STATUS_WRONG_STATE && taken_early == 0 && sent_early == 0;
+    check(&world, claim, &observed, confirmed && warned && waited && same_copy && taken.len() == 1)
 }
 
-/// A tool given at its start a record it refuses goes no further, as a core does (api.md 5.2, A.5):
-/// a kind no value of `cpb_record_kind` of this library names gives `CPB_STATUS_RECORD_TOO_NEW`, a
-/// kind only a core stores `CPB_STATUS_INVALID_RECORD`. Afterwards a command of the group owner
-/// returns `CPB_STATUS_WRONG_STATE`, while the wipe still works.
+/// The record of a group copy is the `GroupCopy` message itself, in the format of the messages, so it has
+/// no version of a form of its own: `record_version` of `cpb_store` is 0 (format 11.5; api.md 5.2, A.3).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
-fn a_refused_record_leaves_the_tool_able_only_to_report_and_be_wiped() -> Result<(), Failure> {
-    const TEST: &str =
-        "tests/conformance/tests/records.rs::a_refused_record_leaves_the_tool_able_only_to_report_and_be_wiped";
-    let cases = [
-        (kind_of_a_later_library(), cpb_status::CPB_STATUS_RECORD_TOO_NEW, "of a kind a later library names"),
-        (
-            cpb_record_kind::CPB_RECORD_DEVICE_KEY.0,
-            cpb_status::CPB_STATUS_INVALID_RECORD,
-            "of a kind only a core stores",
-        ),
-    ];
-    for (kind, refusal, what) in cases {
-        let mut world = World::new(SEED);
-        let group = hosted_group(&mut world, TEST, life_cycle_suite())?;
-        let mut copy = world.tools.get(group.tool).ok_or("the group has no tool")?.store.clone();
-        copy.put(
-            RecordName { kind, index: PUT_RECORD_INDEX },
-            Record { version: PUT_RECORD_VERSION, secret: false, bytes: PUT_RECORD_BYTES.to_vec() },
-        );
-        let tool = world.add_tool("tool started again", life_cycle_suite());
-        world.tools.get_mut(tool).ok_or("the tool was not added")?.store.restore(&copy);
-        let loaded = world.start_tool(tool)?;
-        let begun = world.draft_begin(tool, cpb_draft_kind::CPB_DRAFT_NEXT)?;
-        let (wiped, _) = world.wipe_tool(tool)?;
-        let claim = Claim {
-            test: TEST,
-            requirements: &[],
-            section: "api.md 5.2, 8, A.5",
-            expected: "a refused record goes no further: cpb_tool_load_record returns its refusal, then \
-                       cpb_tool_draft_begin returns CPB_STATUS_WRONG_STATE, while cpb_tool_wipe works",
-            strength: Strength::Required,
-        };
-        let observed =
-            format!("a record {what}: load {:?}; draft {:?}; wipe {:?}", loaded.status, begun.status, wiped.status);
-        let held = loaded.status == refusal && begun.status == cpb_status::CPB_STATUS_WRONG_STATE && wiped.is_ok();
-        check(&world, claim, &observed, held)?;
-    }
-    Ok(())
+fn the_record_of_a_group_copy_has_no_version_of_its_own() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/records.rs::the_record_of_a_group_copy_has_no_version_of_its_own";
+    let mut world = World::new(SEED);
+    let group = hosted_group(&mut world, TEST, life_cycle_suite())?;
+    let host = world.devices.get(group.host.device).ok_or("no such device")?;
+    let version = host.store.group_copy(GROUP_COPY_INDEX).ok_or("the host asked to store no group copy")?.version;
+    let claim = Claim {
+        test: TEST,
+        requirements: &[],
+        section: "format 11.5; api.md 5.2, A.3",
+        expected: "record_version of the CPB_RECORD_GROUP_COPY that the host asks to store is 0",
+        strength: Strength::Required,
+    };
+    check(&world, claim, &format!("record_version {version}"), version == NO_RECORD_VERSION)
+}
+
+/// The group copy is made to leave the device: `cpb_core_load_record` does not take it back and returns
+/// `CPB_STATUS_INVALID_ARGUMENT` (api.md 5.2, A.3).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_group_copy_is_no_record_to_give_back() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/records.rs::a_group_copy_is_no_record_to_give_back";
+    let mut world = World::new(SEED);
+    let group = hosted_group(&mut world, TEST, life_cycle_suite())?;
+    let host = group.host.device;
+    let copy = last_group_copy(&world, &group)?;
+    world.lose_power(host)?;
+    let holder = world.devices.get_mut(host).ok_or("no such device")?;
+    let call = holder.power_on()?;
+    step_ok(&world, TEST, "api.md 3.1", call)?;
+    let name = RecordName { kind: cpb_record_kind::CPB_RECORD_GROUP_COPY.0, index: PUT_RECORD_INDEX };
+    let length = u64::try_from(copy.len()).unwrap_or(u64::MAX);
+    let holder = world.devices.get_mut(host).ok_or("no such device")?;
+    let loaded = holder.load_record_part(name, length, START_OF_RECORD, &copy)?.status;
+    let claim = Claim {
+        test: TEST,
+        requirements: &[],
+        section: "api.md 5.2, A.3",
+        expected: "cpb_core_load_record of the group copy returns CPB_STATUS_INVALID_ARGUMENT",
+        strength: Strength::Required,
+    };
+    check(&world, claim, &format!("{loaded:?}"), loaded == cpb_status::CPB_STATUS_INVALID_ARGUMENT)
 }
 
 /// What a state snapshot keeps across a restart: role, cipher suite, epoch, group state, host and

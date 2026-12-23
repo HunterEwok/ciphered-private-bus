@@ -31,12 +31,13 @@ NEXT_OWNER = "next_owner"
 DEVICE = "device"
 OWNER_ROLES = frozenset({OWNER, NEXT_OWNER})
 # format.md, Section 1.3: who signs a structure, by its type; a device signs every other one. The key
-# that signs an owner key update or a group closure is in the structure (Sections 6.5 and 6.6).
+# that signs an owner key update or a group closure is in the structure (Sections 6.5 and 6.6); that of
+# a next owner key proof is not, and the Group in it names it by its hash (Section 6.9).
 SIGNER_OF_TYPE = {
     "GroupState": OWNER,
-    "OwnerRequestAuthorization": OWNER,
     "OwnerKeyUpdate": NEXT_OWNER,
     "GroupClosure": NEXT_OWNER,
+    "NextOwnerKeyProof": NEXT_OWNER,
 }
 KEY_IN_THE_STRUCTURE = {"OwnerKeyUpdate": "new_owner_key", "GroupClosure": "closing_key"}
 SIGNATURE_FIELD_SUFFIX = "_signature"
@@ -52,7 +53,9 @@ REPEATED_PART = "then_repeated"
 READ_AS_PACKET_CONTENT = "packet_content"
 READ_AS_MESSAGE = "message"
 # The signed structures that stand inside others in the accepted vectors of each file.
-NESTED_TYPES = frozenset({"GroupState", "GroupStateCertificate", "OwnerKeyUpdate", "SessionAnnouncement"})
+NESTED_TYPES = frozenset(
+    {"GroupState", "GroupStateCertificate", "OwnerKeyUpdate", "SessionAnnouncement", "NextOwnerKeyProof"}
+)
 SIGNATURE_CONTENT = "SignatureContent"
 UNNAMED_CONTENT = "NewDeviceContentUnnamed"
 NAMED_CONTENT = "NewDeviceContentNamed"
@@ -156,7 +159,9 @@ class FormatSignatures(unittest.TestCase):
 
     def check_group_reached(self, value: dict[str, Any]) -> None:
         """The group state, and the certificate beside it, are of the Group that the last owner key
-        update beside them reaches (Sections 6.5, 7.4 and 9.7)."""
+        update beside them reaches (Sections 6.5, 7.4 and 9.7). In a group copy the next owner key proof
+        is of that Group, and the group state either of that Group too or of the one where the first
+        update begins (Section 11.5)."""
         if not value.get("owner_key_updates"):
             return
         last = value["owner_key_updates"][-1]
@@ -165,7 +170,10 @@ class FormatSignatures(unittest.TestCase):
             "epoch": last["group"]["epoch"] + 1,
             "next_owner_key_hash": last["next_owner_key_hash"],
         }
-        for name in ("group_state", "group_state_certificate"):
+        if "full_group_state" in value:
+            begins_at = value["owner_key_updates"][0]["group"]
+            self.assertIn(value["full_group_state"]["group_state"]["group"], (reached, begins_at))
+        for name in ("group_state", "group_state_certificate", "next_owner_key_proof"):
             if name in value:
                 self.assertEqual(value[name]["group"], reached, name)
 
@@ -176,6 +184,9 @@ class FormatSignatures(unittest.TestCase):
         role = SIGNER_OF_TYPE.get(type_name, DEVICE)
         if role == OWNER:
             key = group["owner_key"]
+        elif role == NEXT_OWNER and type_name not in KEY_IN_THE_STRUCTURE:
+            named = group["next_owner_key_hash"]
+            key = next(key for key in map(raw, signing_keys.values()) if self.next_owner_key_hash(number, key) == named)
         elif role == NEXT_OWNER:
             key = value[KEY_IN_THE_STRUCTURE[type_name]]["owner_key"]
             self.assertEqual(self.next_owner_key_hash(number, key).hex(), group["next_owner_key_hash"].hex())
@@ -252,6 +263,7 @@ class FormatSignatures(unittest.TestCase):
                 lengths = {
                     "owner": suite.owner_signature.public_key_length,
                     "next_owner": suite.owner_signature.public_key_length,
+                    "owner_after_next": suite.owner_signature.public_key_length,
                     "device": suite.device_signature.public_key_length,
                 }
                 self.assertEqual({role: len(raw(key)) for role, key in document["signing_keys"].items()}, lengths)

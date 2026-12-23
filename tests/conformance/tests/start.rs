@@ -13,6 +13,7 @@
 use cpb_conformance::group::{group_with_members, step_ok};
 use cpb_conformance::states::{DeviceState, reach};
 use cpb_conformance::{Claim, Failure, Strength, check, life_cycle_suite};
+use cpb_simulator::device::UnfitMemory;
 use cpb_simulator::storage::Operation;
 use cpb_simulator::{DeviceConfig, Participant, Start, World};
 use cpb_sys::{cpb_core_state, cpb_event_kind, cpb_record_kind, cpb_role, cpb_status};
@@ -284,5 +285,34 @@ fn a_stopped_device_is_wiped() -> Result<(), Failure> {
     let held = role == cpb_role::CPB_ROLE_STOPPED
         && wiped.is_ok()
         && later.iter().all(|(_, status)| *status == cpb_status::CPB_STATUS_WRONG_STATE);
+    check(&world, claim, &observed, held)
+}
+
+/// `cpb_core_init` refuses memory one byte smaller than `cpb_core_memory_size` gave with
+/// `CPB_STATUS_MEMORY_TOO_SMALL`, and memory of that size one byte off `CPB_MEMORY_ALIGNMENT` with
+/// `CPB_STATUS_MISALIGNED_MEMORY`; given what it asked for, it makes the core.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_core_is_made_only_in_memory_it_asked_for() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/start.rs::a_core_is_made_only_in_memory_it_asked_for";
+    let mut world = World::new(SEED);
+    let position = world.add_device("device", DeviceConfig::new(life_cycle_suite()));
+    let device = world.devices.get_mut(position).ok_or("no such device")?;
+    let short = device.init_refused(UnfitMemory::OneByteShort)?.status;
+    let shifted = device.init_refused(UnfitMemory::OffItsAlignment)?.status;
+    let made = device.power_on()?.status;
+    let claim = Claim {
+        test: TEST,
+        requirements: &[],
+        section: "api.md 2.2, A.4",
+        expected: "cpb_core_init returns CPB_STATUS_MEMORY_TOO_SMALL for memory one byte smaller than \
+                   cpb_core_memory_size gave, CPB_STATUS_MISALIGNED_MEMORY for memory one byte off \
+                   CPB_MEMORY_ALIGNMENT, and CPB_STATUS_OK for the memory it asked for",
+        strength: Strength::Required,
+    };
+    let observed = format!("one byte short {short:?}; one byte off the alignment {shifted:?}; as asked {made:?}");
+    let held = short == cpb_status::CPB_STATUS_MEMORY_TOO_SMALL
+        && shifted == cpb_status::CPB_STATUS_MISALIGNED_MEMORY
+        && made == cpb_status::CPB_STATUS_OK;
     check(&world, claim, &observed, held)
 }

@@ -3,18 +3,24 @@
 
 //! A fuzzer of schedules: a group of a host and two group members lives through random steps
 //! (deliveries in any order, lost and repeated messages, transfers, new sessions, power failures,
-//! jumps to the next deadline, suspensions, next group states and owner key updates), each chosen
-//! by the seed of the schedule. The oracle of the bus model (`cpb_conformance::oracle`) checks its
+//! jumps to the next deadline, suspensions, next group states, owner key updates, group copies and
+//! new hosts), each chosen by the seed of the schedule. The oracle of the bus model (`cpb_conformance::oracle`) checks its
 //! properties after every step; the simulator checks the rules of the interface; every call, those
 //! of a restart after a power failure among them, returns a status the text gives it in a running
 //! group (`cpb_conformance::judge::a_running_group_admits`); and no step takes longer than the time
 //! limit of the run (`CPB_FUZZ_INPUT_SECONDS`, 5 unless set).
 //!
 //! While messages are lost, the group need not get anywhere. After the steps the network loses
-//! nothing and every device begins a session: then every group member is ready in the epoch and the
-//! group state of the host, and a transfer passes between two of them.
+//! nothing, the group owner approves a group state if the epoch has none yet, and every device begins a
+//! session: then every group member is ready in the epoch and the group state of the host, and a transfer
+//! passes between two of them.
 //!
-//! A run gives `CPB_FUZZ_INPUTS` steps in all, 200 unless set, in schedules of `SCHEDULE_STEPS`.
+//! No host sends a `HostLine` that brings a group state of an epoch before that of the announcement it answers.
+//!
+//! A run gives `CPB_FUZZ_INPUTS` steps, 200 unless set, in schedules of `SCHEDULE_STEPS`, and those of
+//! `KEPT_SCHEDULES` besides.
+//! With `CPB_FUZZ_SCHEDULE_SEED` set to the seed of a result line it plays that schedule alone, and a schedule
+//! that fails then adds the account of its run (`cpb_conformance::account`).
 
 #![deny(
     clippy::unwrap_used,
@@ -23,21 +29,33 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
+use std::collections::HashMap;
+
+use cpb_conformance::account::account;
 use cpb_conformance::fuzz::{self, Watchdog, too_long};
 use cpb_conformance::group::{
     Group, begin_member_sessions, event_kinds, group_with_members, reported, settle_network, state_of, step, step_ok,
 };
-use cpb_conformance::judge::a_running_group_admits;
-use cpb_conformance::observe::supported_suites;
+use cpb_conformance::judge::{Lengths, a_running_group_admits, group_state_brought};
+use cpb_conformance::manage::{
+    Change, FormerHost, GROUP_COPY_PART, approve, approve_on_new_host, last_group_copy, next_owner_keys, owner_moved,
+    update_owner_key_on,
+};
+use cpb_conformance::observe::{announced_epoch, announced_session, suite_lengths, supported_suites};
+use cpb_conformance::states::message_kind;
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
+use cpb_simulator::interface::Destination;
 use cpb_simulator::world::Happening;
-use cpb_simulator::{Faults, Participant, Random, Start, World};
-use cpb_sys::{cpb_cipher_suite, cpb_draft_kind, cpb_event_kind};
+use cpb_simulator::{Envelope, Faults, Participant, Random, Start, World};
+use cpb_sys::{cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_role, cpb_status};
 
 /// The seed of every run in this file; each schedule mixes in its number.
 const SEED: u64 = 0x5343_4845_4455_4C45;
 /// Steps of one schedule.
 const SCHEDULE_STEPS: u64 = 100;
+/// The schedules that every run plays, however few steps it is asked for. In schedule 7 a group member comes
+/// into the epoch of the host with a group state of an earlier epoch, whose number is that of the host's.
+const KEPT_SCHEDULES: [u64; 1] = [7];
 /// Group members besides the host.
 const MEMBERS: usize = 2;
 /// One message in this many is lost.
@@ -54,6 +72,9 @@ const PAYLOAD: &[u8] = b"schedule";
 const FIRST_DATA_PACKET: u32 = 1;
 /// The display names a next group state gives the group, in turn.
 const GROUP_NAMES: [&[u8]; 2] = [b"schedule, even state", b"schedule, odd state"];
+/// The display name in the group state that the group owner approves after a schedule that left the epoch
+/// without one.
+const FIRST_NAME_OF_THE_EPOCH: &[u8] = b"schedule, new epoch";
 /// A suspension step suspends one time in this many and cancels a suspension otherwise.
 const SUSPEND_ONE_IN: u64 = 2;
 
@@ -76,10 +97,14 @@ enum Action {
     NextGroupState,
     /// The group owner moves the group to the next owner key.
     OwnerKeyUpdate,
+    /// A group member takes the group copy saved last, and nothing follows on it.
+    GroupCopy,
+    /// The group owner makes a group member the host with the group copy saved last.
+    NewHost,
 }
 
 /// The steps, weighted: most steps deliver.
-const ACTIONS: [Action; 16] = [
+const ACTIONS: [Action; 18] = [
     Action::Deliver,
     Action::Deliver,
     Action::Deliver,
@@ -96,6 +121,8 @@ const ACTIONS: [Action; 16] = [
     Action::Suspension,
     Action::NextGroupState,
     Action::OwnerKeyUpdate,
+    Action::GroupCopy,
+    Action::NewHost,
 ];
 
 /// The cipher suite of these runs: the first the library supports.
@@ -121,8 +148,46 @@ fn powered(world: &World, device: usize) -> bool {
     world.devices.get(device).is_some_and(cpb_simulator::Device::is_powered)
 }
 
+/// The group owner gives the group member `device` the group copy saved last with the public next owner
+/// key; gives whether the device took it. It does so unless it still holds
+/// itself the host: a former host that has not yet learned of the new one (api.md 8.5).
+fn give_last_copy(world: &mut World, group: &Group, device: usize) -> Result<bool, Failure> {
+    let role = state_of(world, device)?.role;
+    let copy = last_group_copy(world, group)?;
+    let (next, _) = next_owner_keys(world, group)?;
+    let status = world.take_group_copy(device, &copy, GROUP_COPY_PART, &next)?.status;
+    let wanted =
+        if role == cpb_role::CPB_ROLE_HOST { cpb_status::CPB_STATUS_WRONG_STATE } else { cpb_status::CPB_STATUS_OK };
+    if status != wanted {
+        let error = format!(
+            "the group copy saved last, given to device {device} with the role {role:?}: \
+             cpb_core_take_group_copy returned {status:?}, not {wanted:?} (api.md 8.5)"
+        );
+        return Err(Failure::from(error));
+    }
+    Ok(status == cpb_status::CPB_STATUS_OK)
+}
+
+/// The group owner makes the group member `device` the host with the group copy saved last (format
+/// 11.6), if the device takes the copy.
+fn make_host(world: &mut World, test: &str, group: &mut Group, device: usize) -> Result<(), Failure> {
+    let member = group.members.iter().find(|member| member.device == device).cloned();
+    let new_host = member.ok_or("the device is no group member")?;
+    if give_last_copy(world, group, device)? {
+        update_owner_key_on(world, test, group, device)?;
+        approve_on_new_host(world, test, group, &new_host, FormerHost::Stays)?;
+    }
+    Ok(())
+}
+
 /// Takes one step; the statuses of the calls are judged from the history afterwards.
-fn take(world: &mut World, random: &mut Random, group: &Group, action: Action, round: u64) -> Result<(), String> {
+fn take(
+    world: &mut World,
+    random: &mut Random,
+    (test, group): (&str, &mut Group),
+    action: Action,
+    round: u64,
+) -> Result<(), String> {
     let members = devices(group);
     let (device, _) = members.get(pick(random, members.len())).cloned().ok_or("no device")?;
     let (other, other_reference) = members.get(pick(random, members.len())).cloned().ok_or("no device")?;
@@ -159,12 +224,22 @@ fn take(world: &mut World, random: &mut Random, group: &Group, action: Action, r
         Action::NextGroupState => {
             let turn = round % u64::try_from(GROUP_NAMES.len()).unwrap_or(1);
             let name = GROUP_NAMES.get(usize::try_from(turn).unwrap_or(0)).copied().unwrap_or_default();
-            world.draft_begin(group.tool, cpb_draft_kind::CPB_DRAFT_NEXT)?;
-            world.draft_set_group_name(group.tool, name)?;
-            world.approve_draft(group.tool)?;
+            let host = group.host.device;
+            world.draft_begin(host)?;
+            world.draft_set_group_name(host, name)?;
+            world.approve_draft(host)?;
         }
         Action::OwnerKeyUpdate => {
-            world.update_owner_key(group.tool)?;
+            let (next, after) = next_owner_keys(world, group).map_err(|failure| format!("{failure:?}"))?;
+            if world.update_owner_key(group.host.device, &next, &after)?.is_ok() {
+                owner_moved(world, group, &after).map_err(|failure| format!("{failure:?}"))?;
+            }
+        }
+        Action::GroupCopy if device != group.host.device => {
+            give_last_copy(world, group, device).map_err(|failure| format!("{failure:?}"))?;
+        }
+        Action::NewHost if device != group.host.device => {
+            make_host(world, test, group, device).map_err(|failure| format!("{failure:?}"))?;
         }
         _ => {}
     }
@@ -187,8 +262,67 @@ fn unlawful_calls(world: &World, mark: usize) -> Vec<String> {
         .collect()
 }
 
-/// The group after its schedule, on a network that loses nothing: with no suspension left and a new
-/// session of every device, the group members are where the host is, and a transfer passes.
+/// The `HostLine`s sent since `mark` that bring a group state of an epoch before that of the last announcement
+/// their sender took from the device they go to: that device has left the Group to check them with (format 7.4).
+fn host_lines_too_early(world: &World, suite: cpb_cipher_suite, mark: usize) -> Vec<String> {
+    let Some(lengths) = suite_lengths(suite) else { return Vec::new() };
+    let messages: HashMap<u64, &Envelope> = world.seen.iter().map(|envelope| (envelope.id, envelope)).collect();
+    let mut announced: HashMap<(Participant, Vec<u8>), u16> = HashMap::new();
+    let mut found = Vec::new();
+    for entry in world.history.get(mark..).unwrap_or_default() {
+        match &entry.happening {
+            Happening::Delivered { id, call } if call.is_ok() => {
+                let Some(message) = messages.get(id) else { continue };
+                let session = announced_session(&message.bytes, &lengths);
+                if let (Some(session), Some(epoch)) = (session, announced_epoch(&message.bytes)) {
+                    announced.insert((entry.participant, session.device), epoch);
+                }
+            }
+            Happening::Sent { id, .. } => {
+                let Some(message) = messages.get(id) else { continue };
+                let Destination::Device { key_reference, .. } = &message.destination else { continue };
+                if message_kind(&message.bytes) != Some(cpb_message_kind::CPB_MESSAGE_HOST_LINE) {
+                    continue;
+                }
+                let brought = Lengths::of(&lengths).and_then(|of_suite| group_state_brought(&message.bytes, of_suite));
+                let expected = announced.get(&(entry.participant, key_reference.clone()));
+                if let (Some((epoch, number)), Some(expected)) = (brought, expected) {
+                    if epoch < *expected {
+                        found.push(format!(
+                            "{:?} brought group state {number} of epoch {epoch} for an announcement of epoch {expected}",
+                            entry.participant
+                        ));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+/// The schedules of a run: the one asked for alone, or the first ones and those of `KEPT_SCHEDULES`.
+fn schedules_of_the_run(asked: Option<u64>) -> Vec<u64> {
+    if let Some(seed) = asked {
+        return vec![SEED ^ seed];
+    }
+    let first_ones = fuzz::inputs().div_ceil(SCHEDULE_STEPS).max(1);
+    (0..first_ones).chain(KEPT_SCHEDULES.into_iter().filter(|kept| *kept >= first_ones)).collect()
+}
+
+/// Whether the host moved to its epoch by an owner key update and the group owner has approved no group
+/// state there yet. No group member is ready then: a group state certificate names a group state of the
+/// epoch of the device that takes it (format 6.7, 9.6, 11.4).
+fn lacks_a_group_state(world: &World, host: usize) -> bool {
+    let of_the_epoch = [cpb_event_kind::CPB_EVENT_EPOCH_CHANGED, cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED];
+    let events = world.events_since(Participant::Device(host), 0);
+    let last = events.iter().map(|event| event.kind).rfind(|kind| of_the_epoch.contains(kind));
+    last == Some(cpb_event_kind::CPB_EVENT_EPOCH_CHANGED)
+}
+
+/// The group after its schedule, on a network that loses nothing: with a group state in the epoch of the
+/// host, no suspension left and a new session of every device, the group members are where the host is, and
+/// a transfer passes.
 fn works_again(world: &mut World, test: &str, group: &Group) -> Result<(), Failure> {
     const SECTION: &str = "goals 3, 9; format 7.1, 9.5, 9.6, 9.7";
     world.faults = Faults::default();
@@ -197,12 +331,21 @@ fn works_again(world: &mut World, test: &str, group: &Group) -> Result<(), Failu
     let call = world.start_session(host)?;
     step_ok(world, test, "api.md 3.1, 4.3", call)?;
     settle_network(world, test)?;
+    if lacks_a_group_state(world, host) {
+        approve(world, test, group, &[Change::GroupName(FIRST_NAME_OF_THE_EPOCH)])?;
+    }
     begin_member_sessions(world, test, group)?;
     for member in &group.members {
         // The device need not be suspended: what the call returns then is not said (api.md 7.1).
         world.cancel_suspension(host, &member.reference)?;
         settle_network(world, test)?;
     }
+    let [sender, receiver, ..] = group.members.as_slice() else {
+        return Err(Failure::from("the group has fewer than two members"));
+    };
+    // A former host is a group member now, and no line permits a transfer between it and another yet.
+    let permitted = Change::Permission { sender: &sender.reference, receiver: &receiver.reference, allowed: true };
+    approve(world, test, group, &[permitted])?;
     let of_host = state_of(world, host)?;
     for member in &group.members {
         let state = state_of(world, member.device)?;
@@ -225,9 +368,6 @@ fn works_again(world: &mut World, test: &str, group: &Group) -> Result<(), Failu
             state.ready && !state.suspended && is_with_the_host,
         )?;
     }
-    let [sender, receiver, ..] = group.members.as_slice() else {
-        return Err(Failure::from("the group has fewer than two members"));
-    };
     let taker = Participant::Device(receiver.device);
     let mark = world.mark();
     let (opened, _) = world.open_transfer(sender.device, &receiver.reference, TRANSFER_LENGTH, TRANSFER_PROTOCOL)?;
@@ -243,6 +383,20 @@ fn works_again(world: &mut World, test: &str, group: &Group) -> Result<(), Failu
     )
 }
 
+/// Records the account of a schedule that failed and is played again.
+fn tell_the_run(world: &mut World, test: &str, group: &Group, steps: &[(usize, String)]) -> Result<(), Failure> {
+    let told = account(world, &devices(group), steps)?;
+    let claim = Claim {
+        test,
+        requirements: &[],
+        section: "api.md 5.3, 9.1, 9.2",
+        expected: "no finding in this schedule; what follows is the account of its run",
+        strength: Strength::Required,
+    };
+    record(world, claim, &told, false)?;
+    Ok(())
+}
+
 /// Random schedules of a group: the oracle of the bus model holds after every step, every call
 /// returns a status the text gives it, and the group works again once the network does.
 #[test]
@@ -252,27 +406,29 @@ fn fuzz_schedules_of_a_group() -> Result<(), Failure> {
     const SECTION: &str = "models/bus/bus.pyv; api.md 9.1";
     let suite = run_suite(TEST)?;
     let watchdog = Watchdog::start();
-    let schedules = fuzz::inputs().div_ceil(SCHEDULE_STEPS).max(1);
-    let all_steps = schedules.saturating_mul(SCHEDULE_STEPS);
+    let asked = fuzz::schedule_seed_asked();
+    let schedules = schedules_of_the_run(asked);
+    let all_steps = u64::try_from(schedules.len()).unwrap_or(u64::MAX).saturating_mul(SCHEDULE_STEPS);
     let mut failed = Vec::new();
-    for schedule in 0..schedules {
+    for (played, schedule) in (0_u64..).zip(schedules) {
         let mut world = World::new(SEED ^ schedule);
-        let group = group_with_members(&mut world, TEST, suite, MEMBERS)?;
+        let mut group = group_with_members(&mut world, TEST, suite, MEMBERS)?;
         world.faults = Faults { drop_one_in: DROP_ONE_IN, duplicate_one_in: DUPLICATE_ONE_IN, reorder: true };
         let mut random = Random::new(world.seed);
         let mark = world.mark();
-        let mut taken = Vec::new();
+        let mut steps = Vec::new();
+        let failed_before = failed.len();
         let mut is_broken = false;
         for round in 0..SCHEDULE_STEPS {
             let action = ACTIONS.get(pick(&mut random, ACTIONS.len())).copied().unwrap_or(Action::Deliver);
-            taken.push(action);
             let label = format!("schedule {schedule}, step {round} ({action:?})");
+            steps.push((world.mark(), label.clone()));
             watchdog.begin(too_long(TEST, SECTION, world.seed, &label));
-            let outcome = take(&mut world, &mut random, &group, action, round);
+            let outcome = take(&mut world, &mut random, (TEST, &mut group), action, round);
             watchdog.end();
             fuzz::progress(
                 TEST,
-                schedule.saturating_mul(SCHEDULE_STEPS).saturating_add(round).saturating_add(1),
+                played.saturating_mul(SCHEDULE_STEPS).saturating_add(round).saturating_add(1),
                 all_steps,
             );
             if let Err(error) = outcome {
@@ -297,24 +453,42 @@ fn fuzz_schedules_of_a_group() -> Result<(), Failure> {
             requirements: &[],
             section: SECTION,
             expected: "every step of a schedule keeps the properties of the bus model, and every call returns a \
-                       status the text gives it in a running group: a start, a new session and a step of the tool \
-                       CPB_STATUS_OK, a transfer or a message only what it can wait for",
+                       status the text gives it in a running group: a start, a new session and a step of the \
+                       group owner CPB_STATUS_OK, a transfer or a message only what it can wait for",
             strength: Strength::Required,
         };
         let observed = format!(
             "schedule {schedule}: {} steps, each within a limit of {} seconds; calls that returned \
              another status: {found:?}",
-            taken.len(),
+            steps.len(),
             watchdog.limit().as_secs()
         );
         if !found.is_empty() {
             failed.push(observed.clone());
         }
         record(&world, claim, &observed, found.is_empty())?;
+        steps.push((world.mark(), format!("schedule {schedule}, after its steps")));
         if world.violations().is_empty() && !is_broken {
             if let Err(failure) = works_again(&mut world, TEST, &group) {
                 failed.push(format!("schedule {schedule}, after its steps: {failure:?}"));
             }
+        }
+        let early = host_lines_too_early(&world, suite, mark);
+        let claim = Claim {
+            test: TEST,
+            requirements: &[],
+            section: "format 7.4",
+            expected: "a host sends a HostLine only with a group state of an epoch not before that of the \
+                       announcement it answers",
+            strength: Strength::Required,
+        };
+        let observed = format!("schedule {schedule}: HostLines before such a group state: {early:?}");
+        if !early.is_empty() {
+            failed.push(observed.clone());
+        }
+        record(&world, claim, &observed, early.is_empty())?;
+        if asked.is_some() && failed.len() > failed_before {
+            tell_the_run(&mut world, TEST, &group, &steps)?;
         }
     }
     fail_if_any(TEST, SEED, &failed)

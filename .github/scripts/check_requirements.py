@@ -29,7 +29,8 @@ check it. The program checks that:
   * a row that names tests may say in `not_reached` what of its requirement they do not reach, and
     why: a row without it claims that its tests cover the whole requirement;
   * every test a row names is `<path>::<function>`, a `#[test]` function of that file;
-  * every `Requirement: <identifier>` that a file under tests/ or tools/ cites names a row.
+  * every `Requirement: <identifier>` that a file under tests/ or tools/ cites names a row;
+  * every section that such a file cites as `api.md 5.2` or `format 6.1, 7.4` exists in that document.
 
   check_requirements.py            check the table
   check_requirements.py --missing  also print a row for each requirement that has none
@@ -81,6 +82,12 @@ TEST_NAME = re.compile(r"^(?P<path>[A-Za-z0-9_./-]+)::(?P<function>[A-Za-z_][A-Z
 # The lines of a Rust test function above its name: its own attribute, then any others.
 TEST_ATTRIBUTES = r"^#\[test\]\n(?:#\[[^\n]*\]\n)*"
 CITATION = re.compile(r"\bRequirement: ([A-Z]+-\d+)\b")
+# The sections cited after the name of a document: "api.md 5.2, A.4", "format 11.3 to 11.5".
+CITED_SECTIONS = re.compile(
+    r"\b(?P<document>api\.md|format)`? (?:Appendix )?"
+    r"(?P<sections>(?:[A-C]|\d+)(?:\.\d+)+(?:(?:, | and | to )(?:[A-C]|\d+)(?:\.\d+)+)*)\b"
+)
+CITED_DOCUMENTS = {"api.md": "api", "format": "format"}
 SENTENCE_END = re.compile(r"(?<=[.])\s+(?=[A-Z`*\[])")
 LIST_ITEM = re.compile(r"^(?:- |(\d+)\. )")
 HEADING = re.compile(r"^#+ (.+)$")
@@ -206,14 +213,19 @@ class Sources:
     sections: dict[str, set[str]]
 
 
+def sections_of(document: str) -> set[str]:
+    headings = (HEADING.match(line) for line in document.splitlines())
+    return {section_number(heading.group(1)) for heading in headings if heading}
+
+
 def load_sources(format_text: str, api_text: str) -> Sources:
     return Sources(
         keywords={"format": keyword_units(format_text), "api": keyword_units(api_text)},
         receiver_checks=receiver_check_units(format_text),
         transitions=transition_rows(format_text),
         sections={
-            "format": {unit.section for unit in units(format_text)},
-            "api": {unit.section for unit in units(api_text)},
+            "format": sections_of(format_text),
+            "api": sections_of(api_text),
         },
     )
 
@@ -413,6 +425,22 @@ def citations_in(files: dict[str, str]) -> dict[str, list[str]]:
     return found
 
 
+def unknown_sections(files: dict[str, str], sections: dict[str, set[str]]) -> list[str]:
+    """An error for each section that a file cites and its document does not have."""
+    errors = []
+    for name, text in files.items():
+        for line_number, line in enumerate(text.splitlines(), 1):
+            for cited in CITED_SECTIONS.finditer(line):
+                document = cited.group("document")
+                named = re.split(r", | and | to ", cited.group("sections"))
+                errors.extend(
+                    f"{name}:{line_number}: cites {document} {section}, a section it does not have"
+                    for section in named
+                    if section not in sections[CITED_DOCUMENTS[document]]
+                )
+    return errors
+
+
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--missing", action="store_true", help="print a row for each requirement without one")
@@ -422,6 +450,7 @@ def main(argv: list[str]) -> int:
     sources = load_sources(FORMAT.read_text(encoding="utf-8"), API.read_text(encoding="utf-8"))
     files = citing_files()
     result = check(table, sources, files, citations_in(files))
+    result.errors.extend(unknown_sections(files, sources.sections))
     if arguments.missing:
         print("\n".join(result.missing))
     total = sum(len(table.get(kind, [])) for kind in FIELDS)

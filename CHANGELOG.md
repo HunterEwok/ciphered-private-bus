@@ -54,9 +54,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   specification: its properties are proved for any number of devices, sessions and transfers,
   each fails when a rule it rests on is taken away, and runs from the creation of the group show
   that what they speak about happens. CI runs the whole of it.
-- Skeleton of a second, independent model of the keys and messages of the bus in ProVerif,
-  `models/keys-proverif/`, in development and proving nothing yet, to be written from the
-  specification. The table of models gains a status column.
+- Second, independent model of the keys and messages of the bus in ProVerif,
+  `models/keys-proverif/`, written from the specification: it proves 34 properties for any number of
+  devices, groups and sessions, reaches the events of each in 22 runs, and breaks each but one by
+  removing a check or exposing a key it rests on. CI runs every check when the model changes. The
+  table of models gains a status column.
 - Goals and glossary of the bus in `docs/spec/`: six axioms (permitted actions, membership,
   hierarchy, subordination, no rollback and the pipe), what the bus guarantees, against whom,
   what an application receives from it, and the terms the specification is written in; the

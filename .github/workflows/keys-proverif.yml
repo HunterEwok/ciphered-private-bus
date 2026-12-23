@@ -1,0 +1,56 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# The checks of the keys model in ProVerif (models/keys-proverif/README.md): every property, run and
+# breakage, with ProVerif 2.05 built from its pinned source. It runs when the model or this workflow
+# changes. A runner has 4 processors and 16 GiB of memory, and the largest check needs about 380 MiB, so
+# four checks run at once. The job keeps the longest time GitHub allows, so that the workflow adds no
+# limit of its own to the checks. The runner is Ubuntu 24.04, because ProVerif 2.05 is built with the
+# OCaml 4.14 of its package ocaml-nox.
+
+name: keys-proverif
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "models/keys-proverif/**"
+      - ".github/workflows/keys-proverif.yml"
+  pull_request:
+    paths:
+      - "models/keys-proverif/**"
+      - ".github/workflows/keys-proverif.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: keys-proverif-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  PROVERIF_URL: https://bblanche.gitlabpages.inria.fr/proverif/proverif2.05.tar.gz
+  PROVERIF_SHA256: 4871f53c32ab4a04669a060c4886ba5d9080496963fb980a9a62d2c429ceabc4
+  CHECKS_AT_ONCE: "4"
+
+jobs:
+  check:
+    name: keys-proverif
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build ProVerif 2.05
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes ocaml-nox
+          mkdir -p "$RUNNER_TEMP/proverif"
+          curl -fsSL -o "$RUNNER_TEMP/proverif2.05.tar.gz" "$PROVERIF_URL"
+          echo "$PROVERIF_SHA256  $RUNNER_TEMP/proverif2.05.tar.gz" | sha256sum -c
+          tar -xzf "$RUNNER_TEMP/proverif2.05.tar.gz" -C "$RUNNER_TEMP/proverif"
+          (cd "$RUNNER_TEMP/proverif/proverif2.05" && ./build -nointeract)
+          echo "PROVERIF=$RUNNER_TEMP/proverif/proverif2.05/proverif" >> "$GITHUB_ENV"
+      - name: Run the checks
+        run: bash models/keys-proverif/check_keys_proverif.sh

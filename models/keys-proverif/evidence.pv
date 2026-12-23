@@ -1,0 +1,160 @@
+(* SPDX-License-Identifier: MPL-2.0 *)
+(* SPDX-FileCopyrightText: 2026 HunterEwok *)
+
+(* Copied key evidence (format, Section 7.3): two session announcements of one device key with the
+   same boot count and different session key pairs, and the device that takes an announcement signed with
+   its own key and a boot count it has not reached.
+
+   A boot count is modelled as a fresh value of each session, marked with a private mark of the
+   device (own_boot_count): an uncompromised device never signs two session key pairs under one boot
+   count ([GOALS], Assumptions, 4), and a boot count without its mark is one the device has not
+   reached, so it raises its boot count to that value and announces a session with it. Each device
+   signs its announcements over any Group the attacker names, since a device keeps its key in every
+   epoch (format, Section 7.3). *)
+
+fun boot_mark(signing_key): bitstring [private].
+fun own_boot_count(bitstring, bitstring): bitstring [data].
+const unmarked_boot_count: bitstring.
+fun boot_mark_of(bitstring): bitstring
+reduc
+  forall mark: bitstring, fresh_boot: bitstring;
+    boot_mark_of(own_boot_count(mark, fresh_boot)) = mark
+  otherwise forall boot_count: bitstring;
+    boot_mark_of(boot_count) = unmarked_boot_count.
+
+fun session_announcement_content(bitstring, encapsulation_key, bitstring): bitstring [data].
+fun addressed_announcement_content(bitstring, encapsulation_key, bitstring, bitstring, bitstring,
+  bitstring): bitstring [data].
+
+(* The device reference, the public key of the session key pair and the boot count of an
+   announcement of either kind. *)
+fun announced_session(bitstring, encapsulation_key, bitstring): bitstring [data].
+reduc
+  forall device: bitstring, session_key: encapsulation_key, boot_count: bitstring;
+    session_of(kind_session_announcement,
+      session_announcement_content(device, session_key, boot_count)) =
+    announced_session(device, session_key, boot_count);
+  forall device: bitstring, session_key: encapsulation_key, boot_count: bitstring,
+      addressee: bitstring, addressee_session: bitstring, encapsulated: bitstring;
+    session_of(kind_addressed_session_announcement,
+      addressed_announcement_content(device, session_key, boot_count, addressee, addressee_session,
+        encapsulated)) =
+    announced_session(device, session_key, boot_count).
+
+event DeviceKeyMade(verification_key).
+event DeviceCaptured(verification_key).
+event SessionAnnounced(verification_key, encapsulation_key, bitstring).
+event TookCopiedKeyEvidence(verification_key).
+event OwnKeyUsedByAnother(verification_key).
+
+(* The key of the evidence is the key of a device of the model: a key the attacker makes itself is
+   one it holds from the start, as if it had captured that device. *)
+(* property copied_key_evidence_shows_a_copied_device_key
+   goal 8: "Two session announcements from the same device with the same boot count but different session key pairs are evidence that the device's key has been copied: an uncompromised device does not make them" *)
+query device_key: verification_key;
+  event(TookCopiedKeyEvidence(device_key)) && event(DeviceKeyMade(device_key)) ==>
+    event(DeviceCaptured(device_key)).
+
+(* property own_key_used_by_another_means_a_copied_key
+   goal 8: "A device that receives an announcement signed with its own key and a boot count it has not reached knows that someone else is using its key" *)
+query device_key: verification_key;
+  event(OwnKeyUsedByAnother(device_key)) ==> event(DeviceCaptured(device_key)).
+
+(* run a_group_member_takes_copied_key_evidence
+   goal 8: "Two session announcements from the same device with the same boot count but different session key pairs are evidence that the device's key has been copied: an uncompromised device does not make them" *)
+query device_key: verification_key; event(TookCopiedKeyEvidence(device_key)).
+
+(* run a_device_learns_that_another_uses_its_key
+   goal 8: "A device that receives an announcement signed with its own key and a boot count it has not reached knows that someone else is using its key" *)
+query device_key: verification_key; event(OwnKeyUsedByAnother(device_key)).
+
+(* A session: one session announcement and any number of addressed session announcements, all with
+   the public key of its session key pair and its boot count (format, Sections 7.1 and 7.2). *)
+let Session(device_signing_key: signing_key, boot_count: bitstring) =
+  let device_reference = key_reference(verification_key_of(device_signing_key)) in
+  (* The name depends on the boot count alone, not on the announcement that made the device raise
+     its boot count: otherwise each announcement would hold the one before it, without end. *)
+  new session_private_key[boot_count]: decapsulation_key;
+  let session_key = encapsulation_key_of(session_private_key) in
+  event SessionAnnounced(verification_key_of(device_signing_key), session_key, boot_count);
+  (* The other parts decapsulate with the session private key; here the attacker gets it, which
+     gives it more than any of those uses (see README, the split into parts). *)
+  out(network, session_private_key);
+  ( ( in(network, signed_group: group);
+      let content = session_announcement_content(device_reference, session_key, boot_count) in
+      out(network, (signed_group, content, sign(device_signing_key, signature_content(
+        group_cipher_suite, signed_group, kind_session_announcement, content)))) )
+  | ( ! in(network, (signed_group: group, addressee: bitstring, addressee_session: bitstring,
+        encapsulated: bitstring));
+      let content = addressed_announcement_content(device_reference, session_key, boot_count,
+        addressee, addressee_session, encapsulated) in
+      out(network, (signed_group, content, sign(device_signing_key, signature_content(
+        group_cipher_suite, signed_group, kind_addressed_session_announcement, content)))) ) ).
+
+(* The signatures of a device key on the kinds that the other parts model. *)
+let OtherDeviceSignatures(device_signing_key: signing_key) =
+  ! in(network, (any_group: group, kind: message_kind, content: bitstring));
+    if kind <> kind_session_announcement then
+    if kind <> kind_addressed_session_announcement then
+    out(network, sign(device_signing_key,
+      signature_content(group_cipher_suite, any_group, kind, content)))
+  | NewDeviceSignatures(device_signing_key).
+
+let Device(device_signing_key: signing_key) =
+  let device_key = verification_key_of(device_signing_key) in
+  (
+    (* Each session begins with a new boot count of its own. *)
+    ( ! new fresh_boot: bitstring;
+        Session(device_signing_key, own_boot_count(boot_mark(device_signing_key), fresh_boot)) )
+    |
+    (* An announcement signed with its own key (format, Section 7.3). *)
+    ( ! in(network, (signed_group: group, kind: message_kind, content: bitstring,
+          signature: bitstring));
+        (* breakage of own_key_used_by_another_means_a_copied_key: the announcement is not
+           checked with the device's own key *)
+        if verify(device_key, signature_content(group_cipher_suite, signed_group, kind, content),
+          signature) then
+        let announced_session(=key_reference(device_key), session_key, boot_count) =
+          session_of(kind, content) in
+        (* breakage of own_key_used_by_another_means_a_copied_key: the device raises its boot
+           count also to a boot count it has reached *)
+        if boot_mark_of(boot_count) <> boot_mark(device_signing_key) then
+        event OwnKeyUsedByAnother(device_key);
+        Session(device_signing_key, boot_count) )
+    |
+    OtherDeviceSignatures(device_signing_key)
+    |
+    ( event DeviceCaptured(device_key); out(network, device_signing_key) )
+  ).
+
+(* Whoever takes copied key evidence (format, Section 7.3). *)
+let EvidenceTaker =
+  ! in(network, (device_key: verification_key,
+      first_group: group, first_kind: message_kind, first: bitstring, first_signature: bitstring,
+      second_group: group, second_kind: message_kind, second: bitstring,
+      second_signature: bitstring));
+    let announced_session(=key_reference(device_key), first_session_key, first_boot_count) =
+      session_of(first_kind, first) in
+    let announced_session(=key_reference(device_key), second_session_key, second_boot_count) =
+      session_of(second_kind, second) in
+    (* breakage of copied_key_evidence_shows_a_copied_device_key: the two boot counts are not
+       compared *)
+    if first_boot_count = second_boot_count then
+    (* breakage of copied_key_evidence_shows_a_copied_device_key: the two session key pairs are not
+       compared *)
+    if first_session_key <> second_session_key then
+    (* breakage of copied_key_evidence_shows_a_copied_device_key: the first announcement is not
+       checked with the device key *)
+    if verify(device_key, signature_content(group_cipher_suite, first_group, first_kind, first),
+      first_signature) then
+    (* format, Section 7.3 *)
+    if verify(device_key, signature_content(group_cipher_suite, second_group, second_kind, second),
+      second_signature) then
+    event TookCopiedKeyEvidence(device_key).
+
+process
+  EvidenceTaker
+  | ( ! new device_signing_key: signing_key;
+        event DeviceKeyMade(verification_key_of(device_signing_key));
+        out(network, verification_key_of(device_signing_key));
+        Device(device_signing_key) )

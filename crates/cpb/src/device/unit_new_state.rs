@@ -394,8 +394,9 @@ fn a_certificate_after_a_host_line_brings_the_line_packets_without_the_names_of_
     }
     // The host, which stays on the earlier group state here, gives them no names: what they ask is lost.
     let between_members = |nodes: &mut [Node<'_>]| {
-        let mut sealed = Vec::new();
+        let (mut sealed, mut rounds) = (Vec::new(), Rounds::default());
         loop {
+            rounds.begin();
             let messages = collect(nodes);
             if messages.is_empty() {
                 return sealed;

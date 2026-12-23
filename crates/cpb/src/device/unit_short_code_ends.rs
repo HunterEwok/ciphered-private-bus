@@ -372,6 +372,7 @@ fn a_device_that_forgot_its_bootstrapping_begins_anew_at_a_host_without_its_ackn
         let mut memories = memories(&bootstrap_config(), PAIR);
         let (mut nodes, mut disk, mut messages) = stop_at(suite, &mut memories, MessageKind::ShortCodeAnnouncement);
         while kinds_of(&messages).last() != Some(&MessageKind::Packet) {
+            assert!(!messages.is_empty(), "no bootstrap packet comes");
             assert!(messages.iter().all(|message| pass(&mut nodes, message) == Ok(())));
             messages = messages_now(&mut nodes, &mut disk);
         }

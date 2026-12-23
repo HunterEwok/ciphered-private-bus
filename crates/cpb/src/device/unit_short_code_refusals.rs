@@ -22,7 +22,7 @@ use super::unit_group_support::TestGroup;
 use super::unit_pipes_support::{Node, Passed, collect, memories};
 use super::unit_session_support::{SESSION_LOAD_PART, START, join_as_host};
 use super::unit_short_code_support::*;
-use super::unit_support::{built_suites, load_at};
+use super::unit_support::{Rounds, built_suites, load_at};
 use crate::codec::{
     AnyMessage, CipherSuite, MAX_DISPLAY_NAME_LENGTH, MAX_PBKDF_ITERATIONS, MAX_SHORT_CODE_WINDOW_SECONDS,
     MIN_PBKDF_ITERATIONS, MessageKind,
@@ -110,7 +110,9 @@ fn only_the_side_of_a_function_of_the_short_code_calls_it() {
         assert_eq!(out, [0; MAX_SHORT_CODE_DIGITS]);
         let new = &mut nodes[NEW].core;
         assert_eq!(new.enter_short_code(START, TYPED_SECONDS, &digits), Err(Status::NotHost));
+        let mut rounds = Rounds::default();
         while nodes[NEW].core.state().role != Role::NewDevice {
+            rounds.begin();
             for message in messages_now(&mut nodes, &mut disk) {
                 assert_eq!(pass(&mut nodes, &message), Ok(()));
             }

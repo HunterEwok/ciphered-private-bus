@@ -50,12 +50,12 @@ RUNTIME_FROM = "ml-dsa"
 PARAMETER_SETS = [44, 65, 87]
 FUNCTIONS = ["verify_extmu", "signature_extmu", "keypair_internal"]
 VARIANTS = {"as it comes": [], "less memory": ["-DMLD_CONFIG_REDUCE_RAM"]}
+# The level of the release profile of the library.
+OPTIMIZATION = "-O3"
 FLAGS = [
     "--target=thumbv7em-none-eabihf",
     "-mcpu=cortex-m4",
     "-std=c99",
-    # The level of the release profile of the library.
-    "-O3",
     "-ffunction-sections",
     "-fdata-sections",
     "-fstack-size-section",
@@ -77,6 +77,12 @@ def sum_of(folder: Path) -> str:
     return whole.hexdigest()
 
 
+def check_source(source: Path) -> None:
+    """Refuses a folder that is not mldsa/ of the release."""
+    if sum_of(source) != SUM_OF_RELEASE:
+        raise method.MeasureError(f"{source} is not mldsa/ of {RELEASE}: its sum is {sum_of(source)}")
+
+
 def runtime_modules(target: method.Target) -> dict[str, method.CompiledModule]:
     """The modules of the compiler's runtime for `target`, built with the frame sizes."""
     arguments = ["-Z", "build-std=core", "--manifest-path", str(signature_stack.MANIFEST), "--features", RUNTIME_FROM]
@@ -91,7 +97,7 @@ def compile_library(clang: str, source: Path, name: str, options: list[str]) -> 
     if folder.exists():
         shutil.rmtree(folder)
     folder.mkdir(parents=True)
-    command = [clang, *FLAGS, *options, "-I", str(source), str(source / SINGLE_UNIT), "-o"]
+    command = [clang, *FLAGS, OPTIMIZATION, *options, "-I", str(source), str(source / SINGLE_UNIT), "-o"]
     method.run([*command, str(folder / f"{name}.ll"), "-S", "-emit-llvm"])
     method.run([*command, str(folder / f"{name}.o"), "-c"])
     return folder
@@ -113,15 +119,13 @@ def main() -> int:
     parser.add_argument("--source", required=True, type=Path)
     arguments = parser.parse_args()
     source = arguments.source.resolve()
-    if sum_of(source) != SUM_OF_RELEASE:
-        print(f"measure_mldsa_native: {source} is not mldsa/ of {RELEASE}: its sum is {sum_of(source)}")
-        return method.EXIT_FAILED
     config = method.read_config(method.CONFIG.read_text(encoding="utf-8"))
     target = replace(config.targets[TARGET], outside_functions=frozenset({RANDOMNESS}))
     method.LIBRARY_CRATE = signature_stack.CRATE
     print(method.run([arguments.clang, "--version"]))
     rows = []
     try:
+        check_source(source)
         runtime = runtime_modules(target)
         for number, (variant, options) in enumerate(VARIANTS.items()):
             for parameter_set in PARAMETER_SETS:

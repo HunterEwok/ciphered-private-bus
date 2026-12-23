@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (C) 2026 HunterEwok
 
-//! ML-DSA (FIPS 204) by the implementation that the feature names, behind four functions whose stack
-//! is measured. Each takes the encoded forms: the public key, the signature and, to sign, the 32-byte
+//! ML-DSA (FIPS 204) by the implementation that the feature names, behind functions whose stack and
+//! size are measured, ML-DSA-65 with two implementations only. Each takes the encoded forms: the public key, the signature and, to sign, the 32-byte
 //! seed that the key pair is made from. The parts that need much memory for themselves are never
 //! inlined, so that the memory of one is free again before the next begins.
 
@@ -27,6 +27,11 @@ mod implementation;
 /// Bytes of the public key and of the signature of ML-DSA-44 (FIPS 204, Table 2).
 const PUBLIC_44: usize = 1312;
 const SIGNATURE_44: usize = 2420;
+/// Bytes of the public key and of the signature of ML-DSA-65 (FIPS 204, Table 2).
+#[cfg(any(feature = "libcrux-ml-dsa", feature = "ml-dsa"))]
+const PUBLIC_65: usize = 1952;
+#[cfg(any(feature = "libcrux-ml-dsa", feature = "ml-dsa"))]
+const SIGNATURE_65: usize = 3309;
 /// Bytes of the public key and of the signature of ML-DSA-87 (FIPS 204, Table 2).
 const PUBLIC_87: usize = 2592;
 const SIGNATURE_87: usize = 4627;
@@ -54,6 +59,18 @@ pub extern "C" fn probe_verify_44(
     implementation::verify_44(public, first(message, length), signature)
 }
 
+/// Checks a signature of ML-DSA-65.
+#[cfg(any(feature = "libcrux-ml-dsa", feature = "ml-dsa"))]
+#[unsafe(no_mangle)]
+pub extern "C" fn probe_verify_65(
+    public: &[u8; PUBLIC_65],
+    message: &[u8; MESSAGE],
+    length: usize,
+    signature: &[u8; SIGNATURE_65],
+) -> bool {
+    implementation::verify_65(public, first(message, length), signature)
+}
+
 /// Checks a signature of ML-DSA-87.
 #[unsafe(no_mangle)]
 pub extern "C" fn probe_verify_87(
@@ -75,6 +92,19 @@ pub extern "C" fn probe_sign_44(
     signature: &mut [u8; SIGNATURE_44],
 ) -> bool {
     implementation::sign_44(seed, first(message, length), randomness, signature)
+}
+
+/// Signs with ML-DSA-65.
+#[cfg(any(feature = "libcrux-ml-dsa", feature = "ml-dsa"))]
+#[unsafe(no_mangle)]
+pub extern "C" fn probe_sign_65(
+    seed: &[u8; SEED],
+    message: &[u8; MESSAGE],
+    length: usize,
+    randomness: &[u8; SEED],
+    signature: &mut [u8; SIGNATURE_65],
+) -> bool {
+    implementation::sign_65(seed, first(message, length), randomness, signature)
 }
 
 /// Signs with ML-DSA-87.

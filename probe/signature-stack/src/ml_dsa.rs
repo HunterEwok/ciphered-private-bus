@@ -4,12 +4,12 @@
 //! The crate `ml-dsa`, in the parts that the library calls it in (`crates/cpb/src/crypto/mldsa.rs`).
 
 use ml_dsa::{
-    EncodedSignature, EncodedVerifyingKey, ExpandedSigningKey, MlDsa44, MlDsa87, MlDsaParams, Seed, Signature,
+    EncodedSignature, EncodedVerifyingKey, ExpandedSigningKey, MlDsa44, MlDsa65, MlDsa87, MlDsaParams, Seed, Signature,
     SigningKey, VerifyingKey,
 };
 use rand_core::{TryCryptoRng, TryRng};
 
-use crate::{CONTEXT, PUBLIC_44, PUBLIC_87, SEED, SIGNATURE_44, SIGNATURE_87};
+use crate::{CONTEXT, PUBLIC_44, PUBLIC_65, PUBLIC_87, SEED, SIGNATURE_44, SIGNATURE_65, SIGNATURE_87};
 
 /// Bytes of the message representative mu (FIPS 204, Algorithm 7).
 const REPRESENTATIVE: usize = 64;
@@ -129,6 +129,10 @@ pub(crate) fn verify_44(public: &[u8; PUBLIC_44], message: &[u8], signature: &[u
     verify::<MlDsa44>(public, message, signature)
 }
 
+pub(crate) fn verify_65(public: &[u8; PUBLIC_65], message: &[u8], signature: &[u8; SIGNATURE_65]) -> bool {
+    verify::<MlDsa65>(public, message, signature)
+}
+
 pub(crate) fn verify_87(public: &[u8; PUBLIC_87], message: &[u8], signature: &[u8; SIGNATURE_87]) -> bool {
     verify::<MlDsa87>(public, message, signature)
 }
@@ -140,6 +144,15 @@ pub(crate) fn sign_44(
     out: &mut [u8; SIGNATURE_44],
 ) -> bool {
     sign::<MlDsa44>(seed, message, randomness, out)
+}
+
+pub(crate) fn sign_65(
+    seed: &[u8; SEED],
+    message: &[u8],
+    randomness: &[u8; SEED],
+    out: &mut [u8; SIGNATURE_65],
+) -> bool {
+    sign::<MlDsa65>(seed, message, randomness, out)
 }
 
 pub(crate) fn sign_87(

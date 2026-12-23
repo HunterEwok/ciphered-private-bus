@@ -994,7 +994,7 @@ tests = ["tests/conformance/tests/group_copy_checks.rs::a_group_copy_that_fails_
 id = "R-084"
 section = "11.6"
 phrase = "A host that holds a group state of its epoch discards one of the same epoch with another host."
-tests = ["tests/conformance/tests/former_hosts.rs::a_group_state_of_the_same_epoch_with_another_host_is_discarded", "tests/conformance/tests/former_hosts.rs::a_host_found_later_learns_of_the_host_made_in_its_place"]
+tests = ["tests/conformance/tests/former_hosts.rs::a_former_host_ends_the_deletion_of_its_records_after_a_power_loss", "tests/conformance/tests/former_hosts.rs::a_group_state_of_the_same_epoch_with_another_host_is_discarded", "tests/conformance/tests/former_hosts.rs::a_host_found_later_learns_of_the_host_made_in_its_place"]
 
 [[receiver_check]]
 id = "R-085"

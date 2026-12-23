@@ -9,7 +9,10 @@ use std::cell::Cell;
 use cpb_simulator::interface::{Destination, EventDetail};
 use cpb_simulator::storage::{Operation, Pending};
 use cpb_simulator::{AdmissionRequest, Envelope, Participant, World};
-use cpb_sys::{CPB_MILLISECONDS_PER_SECOND, cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_record_kind};
+use cpb_sys::{
+    CPB_MILLISECONDS_PER_SECOND, cpb_cipher_suite, cpb_code_close_reason, cpb_event_kind, cpb_message_kind,
+    cpb_record_kind,
+};
 
 use crate::group::{Member, SETTLE_STEPS, state_of};
 use crate::states::message_kind;
@@ -210,6 +213,43 @@ pub fn confirm_all_but(world: &mut World, keeper: usize, kind: cpb_record_kind) 
         let _ = world.run_messages(SETTLE_STEPS)?;
     }
     Ok(asks_to_store(world, keeper, kind))
+}
+
+/// Confirms the first `count` writes `device` asks for while every write is held, one at a time, with
+/// those of the other participants; gives whether another is left unconfirmed.
+///
+/// # Errors
+///
+/// A participant broke a rule of the interface.
+pub fn confirm_first(world: &mut World, device: usize, count: usize) -> Result<bool, Failure> {
+    for confirmed in 0..=count {
+        let _ = world.run_messages(SETTLE_STEPS)?;
+        for other in (0..world.devices.len()).filter(|other| *other != device) {
+            world.answer_picked_stores(other, |_| true)?;
+        }
+        let _ = world.run_messages(SETTLE_STEPS)?;
+        let oldest =
+            world.devices.get(device).and_then(|holder| holder.store.pending().first().map(|pending| pending.store_id));
+        let Some(oldest) = oldest else { return Ok(false) };
+        if confirmed < count {
+            world.answer_picked_stores(device, |pending| pending.store_id == oldest)?;
+        }
+    }
+    Ok(true)
+}
+
+/// Why each bootstrapping code of `host` closed that closed since `mark`, in the order it reported them.
+#[must_use]
+pub fn code_close_reasons(world: &World, host: usize, mark: usize) -> Vec<cpb_code_close_reason> {
+    world
+        .events_since(Participant::Device(host), mark)
+        .iter()
+        .filter(|event| event.kind == cpb_event_kind::CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED)
+        .filter_map(|event| match &event.detail {
+            EventDetail::Bootstrapping { close_reason, .. } => Some(cpb_code_close_reason(*close_reason)),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Whether a device reported an event of `kind` since `mark`.

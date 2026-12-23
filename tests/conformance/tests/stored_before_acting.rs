@@ -17,11 +17,13 @@
 
 use cpb_conformance::catalog::{remove_member, rename_group};
 use cpb_conformance::group::{
-    CODE_VALID_SECONDS, Group, SETTLE_STEPS, begin_member_sessions, group_with_members, hosted_group, new_device,
+    CODE_VALID_SECONDS, Group, begin_member_sessions, group_with_members, hosted_group, new_device,
     next_group_state_in_flight, settle_network, state_of, step_ok,
 };
 use cpb_conformance::manage::{close_group_in_flight, update_owner_key_in_flight};
-use cpb_conformance::observe::{STATE_REQUEST_LENGTH, confirm_all_but, holds_record, names_kind, reported_kind};
+use cpb_conformance::observe::{
+    STATE_REQUEST_LENGTH, confirm_all_but, confirm_first, holds_record, names_kind, reported_kind,
+};
 use cpb_conformance::states::{message_kind, waits_for_the_write};
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, life_cycle_suite, record};
 use cpb_simulator::results::Outcome;
@@ -256,25 +258,6 @@ fn a_step_waits_for_each_record_it_hangs_on() -> Result<(), Failure> {
         }
     }
     fail_if_any(TEST, SEED, &failed)
-}
-
-/// Confirms the first `count` writes `device` asks for in the step, one at a time, with those of the
-/// other participants; gives whether another is left unconfirmed.
-fn confirm_first(world: &mut World, device: usize, count: usize) -> Result<bool, Failure> {
-    for confirmed in 0..=count {
-        let _ = world.run_messages(SETTLE_STEPS)?;
-        for other in (0..world.devices.len()).filter(|other| *other != device) {
-            world.answer_picked_stores(other, |_| true)?;
-        }
-        let _ = world.run_messages(SETTLE_STEPS)?;
-        let oldest =
-            world.devices.get(device).and_then(|holder| holder.store.pending().first().map(|pending| pending.store_id));
-        let Some(oldest) = oldest else { return Ok(false) };
-        if confirmed < count {
-            world.answer_picked_stores(device, |pending| pending.store_id == oldest)?;
-        }
-    }
-    Ok(true)
 }
 
 /// Whether the device, started again after the power failed in the step, ends where the step leads:

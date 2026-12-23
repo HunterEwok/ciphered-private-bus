@@ -21,7 +21,7 @@ use cpb_simulator::owner::GroupStateOrder;
 use cpb_simulator::world::{Happening, Observer};
 use cpb_simulator::{Participant, World};
 use cpb_sys::{
-    cpb_core_state, cpb_event_kind, cpb_key_reference, cpb_message_kind, cpb_peer_state, cpb_role,
+    cpb_core_state, cpb_event_kind, cpb_key_reference, cpb_message_kind, cpb_peer_state, cpb_record_kind, cpb_role,
     cpb_transfer_direction,
 };
 
@@ -73,6 +73,18 @@ enum Sending {
     Allowed,
     /// The host suspended its outgoing transfers.
     Suspended,
+}
+
+/// How far a former host is with the records it kept as host.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum HostRecords {
+    /// It is no former host, or has ended with them.
+    #[default]
+    Settled,
+    /// It reported that it is no longer the host.
+    Deleting,
+    /// The power failed after that: started again, it deletes those that are left before anything else.
+    CutOff,
 }
 
 /// The events of a step of a device: in the model each is a step of the bus the device takes.
@@ -133,6 +145,8 @@ struct View {
     /// The epoch of the group state it was the host of, once an owner key update not made on it has moved it
     /// to a later one: until it takes a group state of that one, its host number says nothing.
     former_host_of: Option<u16>,
+    /// The records it kept as host, once it is no longer the host.
+    host_records: HostRecords,
     /// It gave a snapshot since it was last powered or wiped.
     snapshot_given: bool,
     /// The last group state number it reported accepting.
@@ -220,6 +234,9 @@ impl Oracle {
                 (Participant::Device(device), Happening::PowerLost) => {
                     let view = self.view(device);
                     view.snapshot_given = false;
+                    if view.host_records == HostRecords::Deleting {
+                        view.host_records = HostRecords::CutOff;
+                    }
                     view.host = None;
                     view.sending = Sending::Allowed;
                     view.ready = false;
@@ -296,12 +313,17 @@ impl Oracle {
                 view.revoked.clear();
             }
             cpb_event_kind::CPB_EVENT_READY => view.ready = true,
-            cpb_event_kind::CPB_EVENT_STOPPED => view.standing = Standing::Stopped,
+            cpb_event_kind::CPB_EVENT_STOPPED => {
+                view.standing = Standing::Stopped;
+                view.host_records = HostRecords::Settled;
+            }
+            cpb_event_kind::CPB_EVENT_HOST_LOST => view.host_records = HostRecords::Deleting,
             cpb_event_kind::CPB_EVENT_GROUP_CLOSED => view.standing = Standing::Closing,
             cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED => {
                 // The numbers of transfers begin again with a new group state (format 9.5), and
                 // the memory of incoming transfers goes with them.
                 view.incoming.clear();
+                view.host_records = HostRecords::Settled;
                 // A group member is ready again only with a certificate of the new group state
                 // (format 9.5; the bus model's `take_state`); a host that stays the host stays as it
                 // was.
@@ -362,6 +384,18 @@ impl Oracle {
         }
     }
 
+    /// Whether what `device` shows as `role` says nothing: a former host started again amid the deletion of
+    /// the records it kept as host, of which it `kept` some, takes no step before the deletion ends, and the
+    /// texts leave open what it shows until then (format 11.6; api.md 7.4).
+    fn shows_nothing_yet(&mut self, device: usize, role: cpb_role, kept: bool) -> bool {
+        let view = self.view(device);
+        let is_settled = !kept && [cpb_role::CPB_ROLE_MEMBER, cpb_role::CPB_ROLE_STOPPED].contains(&role);
+        if view.host_records == HostRecords::CutOff && is_settled {
+            view.host_records = HostRecords::Settled;
+        }
+        view.host_records == HostRecords::CutOff
+    }
+
     /// Reads the snapshot of every device with power. A device that gave a snapshot since it was
     /// last powered or wiped gives one on every later step: a refusal there breaks the interface
     /// (api.md 5.3), and is returned as the error of the step.
@@ -384,6 +418,10 @@ impl Oracle {
                 }
                 Err(_) => continue,
             };
+            let kept = holder.store.records().any(|(name, _)| name.kind == cpb_record_kind::CPB_RECORD_HOSTED_GROUP.0);
+            if self.shows_nothing_yet(device, state.role, kept) {
+                continue;
+            }
             let mut host = None;
             let mut shown_uncopied = Vec::new();
             let mut shown_copied = Vec::new();
@@ -1065,6 +1103,19 @@ mod tests {
         }
         view.state_epoch = 1;
         assert_eq!(former_host_of(view, &of(cpb_role::CPB_ROLE_MEMBER, 1, 0)), None);
+    }
+
+    #[test]
+    fn a_former_host_cut_off_amid_its_deletion_shows_nothing_until_it_ends() {
+        let mut oracle = oracle();
+        let lost = || event(cpb_event_kind::CPB_EVENT_HOST_LOST, EventDetail::None);
+        let _ = broken_by(&mut oracle, [lost()]);
+        assert!(!oracle.shows_nothing_yet(DEVICE, cpb_role::CPB_ROLE_OUTSIDE, true));
+        let _ = broken_by(&mut oracle, [lost(), Happening::PowerLost]);
+        assert!(oracle.shows_nothing_yet(DEVICE, cpb_role::CPB_ROLE_MEMBER, true));
+        assert!(oracle.shows_nothing_yet(DEVICE, cpb_role::CPB_ROLE_OUTSIDE, false));
+        assert!(!oracle.shows_nothing_yet(DEVICE, cpb_role::CPB_ROLE_STOPPED, false));
+        assert!(!oracle.shows_nothing_yet(DEVICE, cpb_role::CPB_ROLE_OUTSIDE, true));
     }
 
     #[test]

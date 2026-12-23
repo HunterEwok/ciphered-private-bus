@@ -17,7 +17,7 @@ use cpb_conformance::catalog::{SHORT_CODE_WINDOW_SECONDS, short_code_suites, ski
 use cpb_conformance::group::{CODE_VALID_SECONDS, hosted_group, new_device, reported, settle_network, step, step_ok};
 use cpb_conformance::observe::{first_of_kind, relay, required, run_for};
 use cpb_conformance::runs::run_suite;
-use cpb_conformance::states::{discard_claim, discards_naming, message_kind};
+use cpb_conformance::states::{discard_claim, discards_naming_one_of, message_kind};
 use cpb_conformance::{Failure, check, fail_if_any, record};
 use cpb_simulator::interface::EventDetail;
 use cpb_simulator::{Envelope, Participant, World};
@@ -294,6 +294,29 @@ enum ClosedWhen {
     AttemptFailed,
     /// The device took the host's answer and waits for its confirmation, which the network holds.
     UnderWay,
+    /// The confirmations agreed; the bootstrap packet, with which the attempt would succeed, is lost.
+    Confirmed,
+}
+
+impl ClosedWhen {
+    const ALL: [Self; 4] = [Self::Untried, Self::AttemptFailed, Self::UnderWay, Self::Confirmed];
+}
+
+/// The bootstrap packet with which the host ends an exchange whose confirmation the new device took:
+/// taken out of the network, undelivered. In suite 0x0005 the host sends it after the confirmation of the
+/// device.
+fn lost_bootstrap_packet(
+    world: &mut World,
+    host: usize,
+    device: usize,
+    confirmation: Envelope,
+    beside: Vec<Envelope>,
+) -> Result<Envelope, Failure> {
+    let _ = world.inject(Participant::Device(device), &confirmation.from_address, confirmation.bytes)?;
+    let _ = relay(world, device, host)?;
+    let sent = beside.into_iter().chain(world.take_in_flight()).collect();
+    first_of_kind(sent, cpb_message_kind::CPB_MESSAGE_PACKET)
+        .ok_or_else(|| Failure::from("the host sent no bootstrap packet"))
 }
 
 /// What closes the window.
@@ -309,9 +332,10 @@ enum ClosedBy {
 /// `CPB_STATUS_OK` and the device reports `CPB_EVENT_SHORT_CODE_WINDOW_CLOSED` once with
 /// `CPB_SHORT_CODE_CLOSED_EARLY` and its counts of failed attempts as they were: none, or those of
 /// the attempt that failed; an attempt in progress ends as failed, with
-/// `CPB_EVENT_SHORT_CODE_ATTEMPT_FAILED` before the event of the window. The window is closed: given the
-/// host's answer, or the right confirmation of the attempt that was in progress, the device discards it
-/// (api.md 7.3, A.1).
+/// `CPB_EVENT_SHORT_CODE_ATTEMPT_FAILED` before the event of the window, also when the device took the right
+/// confirmation, which lowered its counts again, and the bootstrap packet did not come. The window is closed: given the host's answer, or the right
+/// confirmation or the bootstrap packet of the attempt that was in progress, the device discards it (api.md
+/// 7.3, A.1).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_new_device_closes_its_short_code_window_early() -> Result<(), Failure> {
@@ -322,7 +346,7 @@ fn a_new_device_closes_its_short_code_window_early() -> Result<(), Failure> {
     }
     let mut failed = Vec::new();
     for suite in suites {
-        for when in [ClosedWhen::Untried, ClosedWhen::AttemptFailed, ClosedWhen::UnderWay] {
+        for when in ClosedWhen::ALL {
             failed.extend(window_closed(TEST, suite, when, ClosedBy::Call)?);
         }
     }
@@ -343,7 +367,7 @@ fn the_end_of_a_short_code_window_ends_the_attempt_in_progress() -> Result<(), F
     }
     let mut failed = Vec::new();
     for suite in suites {
-        for when in [ClosedWhen::Untried, ClosedWhen::AttemptFailed, ClosedWhen::UnderWay] {
+        for when in ClosedWhen::ALL {
             failed.extend(window_closed(TEST, suite, when, ClosedBy::Time)?);
         }
     }
@@ -378,10 +402,13 @@ fn window_closed(
     if when != ClosedWhen::Untried {
         let _ = world.inject(participant, &answer.from_address, answer.bytes)?;
         let _ = relay(&mut world, device, host)?;
-        let confirmation = first_of_kind(world.take_in_flight(), cpb_message_kind::CPB_MESSAGE_SHORT_CODE_CONFIRMATION)
+        let sent = world.take_in_flight();
+        let confirmation = first_of_kind(sent.clone(), cpb_message_kind::CPB_MESSAGE_SHORT_CODE_CONFIRMATION)
             .ok_or("the host sent no ShortCodeConfirmation")?;
         if when == ClosedWhen::UnderWay {
             late = confirmation;
+        } else if when == ClosedWhen::Confirmed {
+            late = lost_bootstrap_packet(&mut world, host, device, confirmation, sent)?;
         } else {
             let mut forged = confirmation.bytes;
             if let Some(last) = forged.last_mut() {
@@ -414,6 +441,8 @@ fn window_closed(
     let failed_all = short_code_events(&world, device, begun, ATTEMPT_FAILED);
     let expected_attempts = usize::from(when != ClosedWhen::Untried);
     let failed_before_closing = usize::from(when == ClosedWhen::AttemptFailed);
+    // A device that has taken the right confirmation has lowered its counts again.
+    let counted = usize::from([ClosedWhen::AttemptFailed, ClosedWhen::UnderWay].contains(&when));
     let (failures, in_a_row) =
         failed_all.last().map_or((NO_ATTEMPTS, NO_ATTEMPTS), |(failures, in_a_row, _)| (*failures, *in_a_row));
     let claim = required(
@@ -424,13 +453,14 @@ fn window_closed(
          gives CPB_EVENT_SHORT_CODE_WINDOW_CLOSED once with CPB_SHORT_CODE_CLOSED_EARLY or \
          CPB_SHORT_CODE_TIME_PASSED and the counts of failed attempts as they stand: none before any attempt; after \
          one failed attempt those of its CPB_EVENT_SHORT_CODE_ATTEMPT_FAILED, one failure; an attempt in progress \
-         ends as failed, with that event before the one of the window, and one failure",
+         ends as failed, with that event before the one of the window, and one failure, or none if the device had \
+         taken the right confirmation and only the bootstrap packet did not come",
     );
     let held = is_ended
         && order.last() == Some(&WINDOW_CLOSED)
         && failed_before.len() == failed_before_closing
         && failed_all.len() == expected_attempts
-        && usize::try_from(failures).ok() == Some(expected_attempts)
+        && usize::try_from(failures).ok() == Some(counted)
         && closed == [(failures, in_a_row, reason.0)];
     let observed = format!(
         "{suite:?}, closed {when:?} by {by:?}: ended {is_ended}; closed (failures, in a row, reason) {closed:?}; \
@@ -442,11 +472,12 @@ fn window_closed(
         test,
         &[],
         "api.md 7.3, A.5; format 8.6",
-        "after the window has closed the device takes no attempt and ends none: it discards the host's answer \
-         and the right confirmation of the attempt that was in progress, and its log names \
-         CPB_CHECK_SHORT_CODE",
+        "after the window has closed the device takes no attempt and ends none: it discards the host's answer, \
+         and the right confirmation or the bootstrap packet of the attempt that was in progress; its log names \
+         CPB_CHECK_SHORT_CODE, or CPB_CHECK_PACKET_KEY for the packet",
     );
-    let named = cpb_check::CPB_CHECK_SHORT_CODE;
-    let shut = discards_naming(&mut world, claim, device, &late.from_address, late.bytes, named)?;
+    let allowed = [cpb_check::CPB_CHECK_SHORT_CODE, cpb_check::CPB_CHECK_PACKET_KEY];
+    let allowed = if when == ClosedWhen::Confirmed { allowed.as_slice() } else { allowed.get(..1).unwrap_or_default() };
+    let shut = discards_naming_one_of(&mut world, claim, device, &late.from_address, late.bytes, allowed)?;
     Ok((!(held && shut)).then(|| format!("{observed}; a late message of the host discarded {shut}")))
 }

@@ -20,11 +20,14 @@ use cpb_conformance::group::{
     group_with_members, hosted_group, new_device, next_group_state, reported, settle_network, state_of, step_ok,
 };
 use cpb_conformance::manage::{close_group, saved_group_copy};
-use cpb_conformance::observe::is_of_the_bootstrapping;
+use cpb_conformance::observe::{code_close_reasons, is_of_the_bootstrapping};
 use cpb_conformance::{Claim, Failure, Strength, check, life_cycle_suite};
 use cpb_simulator::interface::EventDetail;
 use cpb_simulator::{Participant, World};
-use cpb_sys::{CPB_FIRST_GROUP_STATE_NUMBER, cpb_event_kind, cpb_record_kind, cpb_role, cpb_status, cpb_stop_reason};
+use cpb_sys::{
+    CPB_FIRST_GROUP_STATE_NUMBER, cpb_code_close_reason, cpb_event_kind, cpb_record_kind, cpb_role, cpb_status,
+    cpb_stop_reason,
+};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x4C49_4645;
@@ -102,22 +105,27 @@ fn new_device_bootstraps_with_a_code_of_the_host() -> Result<(), Failure> {
     let mark = world.mark();
     bootstrap_with_host_code(&mut world, TEST, &group, device, b"new device")?;
     let host = Participant::Device(group.host.device);
-    let closed = reported(&world, host, mark, cpb_event_kind::CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED);
+    let closed = code_close_reasons(&world, group.host.device, mark);
     let request_kept = holds_record(&world, group.host.device, cpb_record_kind::CPB_RECORD_ADMISSION_REQUEST);
     let role = state_of(&mut world, device)?.role;
     let claim = Claim {
         test: TEST,
         requirements: &["T-034", "T-035", "T-040", "T-051"],
         section: "format C.3, 8.1 to 8.5, 9.9; api.md 7.2",
-        expected: "the host reports CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED for the used code and keeps \
+        expected: "the host reports CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED once with CPB_CODE_USED and keeps \
                    CPB_RECORD_ADMISSION_REQUEST; the new device's role is CPB_ROLE_NEW_DEVICE (bootstrapped)",
         strength: Strength::Required,
     };
     let observed = format!(
-        "host: {}; admission request kept: {request_kept}; new device role {role:?}",
+        "host: {}; code closed {closed:?}; admission request kept: {request_kept}; new device role {role:?}",
         event_kinds(&world, host, mark)
     );
-    check(&world, claim, &observed, closed && request_kept && role == cpb_role::CPB_ROLE_NEW_DEVICE)
+    check(
+        &world,
+        claim,
+        &observed,
+        closed == [cpb_code_close_reason::CPB_CODE_USED] && request_kept && role == cpb_role::CPB_ROLE_NEW_DEVICE,
+    )
 }
 
 /// The host gives the group owner the admission request of the device it bootstrapped, with the key of

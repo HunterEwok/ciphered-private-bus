@@ -21,13 +21,16 @@ use cpb_conformance::group::{
     Member, admit_held_devices, begin_member_sessions, bootstrap_with_host_code, event_kinds, group_with_members,
     hosted_group, hosted_group_with, new_device, next_group_state, settle_network, state_of, step_ok,
 };
-use cpb_conformance::observe::{holds_record, reported_kind, require_suites, required, supported_suites};
+use cpb_conformance::observe::{
+    code_close_reasons, holds_record, reported_kind, require_suites, required, supported_suites,
+};
 use cpb_conformance::states::{discard_claim, discards, message_kind};
 use cpb_conformance::{Failure, check};
 use cpb_simulator::interface::{Destination, EventDetail};
 use cpb_simulator::{DeviceConfig, Envelope, Participant, Start, World};
 use cpb_sys::{
-    cpb_check, cpb_core_state, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_status, cpb_stop_reason,
+    cpb_check, cpb_code_close_reason, cpb_core_state, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role,
+    cpb_status, cpb_stop_reason,
 };
 
 /// The seed of every run in this file.
@@ -675,7 +678,7 @@ fn host_takes_the_first_bootstrap_acknowledgement() -> Result<(), Failure> {
             world.events_since(Participant::Device(host), mark).iter().filter(|event| event.kind == kind).count()
         };
         let held = count(cpb_event_kind::CPB_EVENT_ADMISSION_REQUEST_HELD);
-        let closed = count(cpb_event_kind::CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED);
+        let closed = code_close_reasons(&world, host, mark);
         check(
             &world,
             required(
@@ -684,10 +687,12 @@ fn host_takes_the_first_bootstrap_acknowledgement() -> Result<(), Failure> {
                 "format C.3, 8.5, 9.9",
                 "the host takes the bootstrap acknowledgement of its own exchange once: it keeps the admission request \
                  (CPB_RECORD_ADMISSION_REQUEST) and reports CPB_EVENT_ADMISSION_REQUEST_HELD and \
-                 CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED once each",
+                 CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED once each, the code closed as used (CPB_CODE_USED)",
             ),
-            &format!("held {held}, closed {closed}; host: {}", event_kinds(&world, Participant::Device(host), mark)),
-            held == 1 && closed == 1 && holds_record(&world, host, cpb_record_kind::CPB_RECORD_ADMISSION_REQUEST),
+            &format!("held {held}, closed {closed:?}; host: {}", event_kinds(&world, Participant::Device(host), mark)),
+            held == 1
+                && closed == [cpb_code_close_reason::CPB_CODE_USED]
+                && holds_record(&world, host, cpb_record_kind::CPB_RECORD_ADMISSION_REQUEST),
         )?;
         for packet in packets_to(&world, device, mark, &group.host.reference) {
             let claim = discard_claim(

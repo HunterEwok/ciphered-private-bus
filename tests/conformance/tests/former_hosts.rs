@@ -30,8 +30,8 @@ use cpb_conformance::manage::{
     Change, FormerHost, approve, last_group_copy, move_host, move_host_with_copy, next_owner_keys,
 };
 use cpb_conformance::observe::{
-    announced_epoch, asked_to_write, deliver_holding, group_states_taken, holds_record, required, sent_kinds, sent_to,
-    session_announcement,
+    announced_epoch, asked_to_write, confirm_first, deliver_holding, group_states_taken, holds_record, required,
+    sent_kinds, sent_to, session_announcement,
 };
 use cpb_conformance::runs::member_at;
 use cpb_conformance::states::{discard_claim, discards, discards_naming, message_kind, stays_stopped};
@@ -66,6 +66,18 @@ const EVIDENCE: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_COPIED_KEY_EVID
 const SESSION_ANNOUNCEMENT: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_SESSION_ANNOUNCEMENT;
 const ADDRESSED_ANNOUNCEMENT: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_ADDRESSED_SESSION_ANNOUNCEMENT;
 const HOST_LOST: cpb_event_kind = cpb_event_kind::CPB_EVENT_HOST_LOST;
+/// The records of a host that a device named host no longer keeps (format 11.6; api.md A.3).
+const RECORDS_OF_A_HOST: [cpb_record_kind; 7] = [
+    cpb_record_kind::CPB_RECORD_FULL_GROUP_STATE,
+    cpb_record_kind::CPB_RECORD_GROUP_STATE_CERTIFICATE,
+    cpb_record_kind::CPB_RECORD_OWNER_KEY_UPDATE,
+    cpb_record_kind::CPB_RECORD_OLDEST_KEPT_EPOCH,
+    cpb_record_kind::CPB_RECORD_NEXT_OWNER_KEY_PROOF,
+    HOSTED_GROUP,
+    APPROVED_CHANGE,
+];
+/// More writes and deletions than a former host asks for until it has stopped.
+const MOST_WRITES: usize = 32;
 
 /// How many events of `kind` `device` reported since `mark`.
 fn times_reported(world: &World, device: usize, mark: usize, kind: cpb_event_kind) -> usize {
@@ -273,6 +285,104 @@ fn a_host_found_later_learns_of_the_host_made_in_its_place() -> Result<(), Failu
         if record(&world, claim, &observed, held)? == Outcome::Failed {
             failed.push(observed);
         }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// The records of a host that `device` keeps.
+fn records_of_a_host(world: &World, device: usize) -> Vec<cpb_record_kind> {
+    RECORDS_OF_A_HOST.into_iter().filter(|kind| holds_record(world, device, *kind)).collect()
+}
+
+/// What `former`, whose writes are held, sends when the new host announces a new session, if it has
+/// reported `CPB_EVENT_HOST_LOST` since `begun` and has not stopped; nothing otherwise.
+fn answers_once_it_lost_the_host(
+    world: &mut World,
+    test: &str,
+    (former, new_host): (usize, usize),
+    begun: usize,
+) -> Result<Vec<cpb_message_kind>, Failure> {
+    let stopped = times_reported(world, former, begun, cpb_event_kind::CPB_EVENT_STOPPED);
+    if times_reported(world, former, begun, HOST_LOST) == 0 || stopped > 0 {
+        return Ok(Vec::new());
+    }
+    let mark = world.mark();
+    let call = world.start_session(new_host)?;
+    step_ok(world, test, "api.md 3.1, 4.3", call)?;
+    let _ = confirm_first(world, former, 0)?;
+    Ok(sent_kinds(world, former, mark))
+}
+
+/// The former host, whom the group state of the new host does not name, learns that it is no longer the
+/// host and deletes the records it kept as host; the power fails at each write and deletion in turn, those
+/// left being lost or done with the core never told. Started again in the middle of the deletion, it sends
+/// nothing, deletes the records that are left and stops as removed; before it, it learns the same again.
+/// Nothing of a host stays with it. Between `CPB_EVENT_HOST_LOST` and `CPB_EVENT_STOPPED` it answers no
+/// announcement either (format 11.6, C.3; api.md 5.2, 7.4).
+///
+/// Requirement: R-084
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_former_host_ends_the_deletion_of_its_records_after_a_power_loss() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/former_hosts.rs::a_former_host_ends_the_deletion_of_its_records_after_a_power_loss";
+    let mut failed = Vec::new();
+    let mut in_the_middle: usize = 0;
+    for left in [AfterPowerLoss::Old, AfterPowerLoss::New] {
+        for count in 0..MOST_WRITES {
+            let mut world = World::new(SEED);
+            let mut group = group_with_members(&mut world, TEST, life_cycle_suite(), TWO_MEMBERS)?;
+            let (former, new_host) = (group.host.device, member_at(&group, 0)?);
+            let copy = last_group_copy(&world, &group)?;
+            lose_the_host(&mut world, TEST, &group, (Lost::InTheEpochBefore, Approved::Nothing))?;
+            move_host_with_copy(&mut world, TEST, &mut group, &new_host, FormerHost::Removed, &copy)?;
+            settle_network(&mut world, TEST)?;
+            world.isolated.clear();
+            let kept_as_host = records_of_a_host(&world, former);
+            let begun = world.mark();
+            world.store_policy.hold = true;
+            let call = world.start_session(former)?;
+            step_ok(&world, TEST, "api.md 3.1, 4.3", call)?;
+            if !confirm_first(&mut world, former, count)? {
+                break;
+            }
+            let answered = answers_once_it_lost_the_host(&mut world, TEST, (former, new_host.device), begun)?;
+            world.lose_power_choosing(former, |_| left)?;
+            world.store_policy.hold = false;
+            let remaining = records_of_a_host(&world, former);
+            let is_deleting = remaining.len() < kept_as_host.len();
+            in_the_middle = in_the_middle.saturating_add(usize::from(is_deleting && !remaining.is_empty()));
+            let mark = world.mark();
+            let _ = world.start_device(former, Start::default())?;
+            settle_network(&mut world, TEST)?;
+            let sent = sent_kinds(&world, former, mark);
+            let after = state_of(&mut world, former)?;
+            let still_kept = records_of_a_host(&world, former);
+            let expected = "a former host the new group state does not name, whose power failed while it deleted the \
+                            records of a host, is started again: it sends nothing if the deletion had begun, and ends \
+                            stopped with CPB_STOP_REMOVED, without a record of a host; before the power loss it sent \
+                            nothing more once it reported CPB_EVENT_HOST_LOST";
+            let observed = format!(
+                "{count} writes confirmed, the rest {left:?}: records of a host {kept_as_host:?}, at the power loss \
+                 {remaining:?}, in the end {still_kept:?}; sent once it lost the host {answered:?}, after the start {sent:?}; role {:?}, stop reason {:?}; \
+                 CPB_EVENT_HOST_LOST {} times",
+                after.role,
+                after.stop_reason,
+                times_reported(&world, former, begun, HOST_LOST)
+            );
+            let held = answered.is_empty()
+                && (!is_deleting || sent.is_empty())
+                && still_kept.is_empty()
+                && after.role == cpb_role::CPB_ROLE_STOPPED
+                && after.stop_reason == cpb_stop_reason::CPB_STOP_REMOVED;
+            let claim = required(TEST, &["R-084"], "format 11.6, C.3; api.md 5.2, 7.4", expected);
+            if record(&world, claim, &observed, held)? == Outcome::Failed {
+                failed.push(observed);
+            }
+        }
+    }
+    if in_the_middle == 0 {
+        failed.push(String::from("the power never failed between two deletions"));
     }
     fail_if_any(TEST, SEED, &failed)
 }

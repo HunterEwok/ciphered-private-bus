@@ -14,9 +14,14 @@
 //!
 //! A `ShortCodeAnnouncement` names no code, and any device can send one. So the host answers it with the
 //! open short code that no other device is trying: that with the fewest failed attempts, then the first
-//! typed. A device whose attempt failed so comes to the next code when it announces itself again. An exchange holds its code as long as its new device goes on with it: another device takes it only
-//! once nothing came for [`ABANDONED_AFTER`], the longest time after which a new device repeats a message.
-//! That also bounds how often a stranger makes the host run PBKDF2.
+//! typed. A device whose attempt failed so comes to the next code when it announces itself again. An
+//! exchange holds its code as long as its new device goes on with it: another device takes it only once
+//! nothing came for [`ABANDONED_AFTER`], the longest time after which a new device repeats a message. That
+//! also bounds how often a stranger makes the host run PBKDF2.
+//!
+//! With SESPAKE the host may never learn how an attempt ended. The counts then stay raised, and a code whose
+//! counts are at a limit so closes with the next `ShortCodeDeviceAnnouncement`, before another `MAC_A` is made
+//! (RFC 8133, Section 4.3, Step 2).
 
 use super::bootstrap_checks::{ExchangeSide, key_reference};
 use super::bootstrap_codes::{CodeCloseReason, CodeForm, NewCode, OpenCodes, OpenSecret, code_number};
@@ -156,12 +161,7 @@ impl Core<'_> {
         check_announcement_signature(crypto, announcement, message)
             .map_err(|refused| refusal(refused, SECTION_SHORT_CODE, here!()))?;
         if let Some(failed) = found.failed {
-            self.end_failed_attempt(failed);
-        }
-        // An attempt that raised the counts to their limit and did not end was the last with the code.
-        if self.short_code_failures(found.slot).at_limit() {
-            self.close_code(found.slot, CodeCloseReason::FailedChecks);
-            return Err(discard(Rule::BootstrappingCode, here!()));
+            self.end_exchange(failed);
         }
         let number = code_number(crypto, announcement.pbkdf_salt).map_err(|_| internal(here!()))?;
         let other = OtherSide {
@@ -354,6 +354,12 @@ impl Core<'_> {
         }
         if !self.take_encapsulation(slot, announcement.encapsulation)? {
             return Err(discard(Rule::Decapsulation, SECTION_ENCAPSULATION, here!()));
+        }
+        // An attempt that raised the counts to a limit, and whose end the host did not see, was the last with
+        // the code.
+        if self.short_code_failures(slot).at_limit() {
+            self.close_code(slot, CodeCloseReason::FailedChecks);
+            return Err(discard(Rule::BootstrappingCode, SECTION_SHORT_CODE, here!()));
         }
         let (suite, _) = self.group_crypto()?;
         self.note_short_code_message(slot, from)?;
@@ -593,6 +599,9 @@ impl Core<'_> {
         };
         let device = self.exchange(slot).map_or(KeyReference::NONE, |exchange| exchange.device);
         let discard = |rule, location| Refusal::Discard(Discard::new(rule, SECTION_SHORT_CODE, location).of(device));
+        if self.is_copied(device) {
+            return Err(Discard::new(Rule::CopiedKey, SECTION_COPIED, here!()).of(device).into());
+        }
         if self.short_code_step(slot) == Some(ShortCodeStep::Verified) {
             // The same one again tells that the bootstrap packet did not come.
             self.note_short_code_message(slot, from)?;

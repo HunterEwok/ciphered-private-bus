@@ -136,6 +136,7 @@ fn a_suite_without_short_codes_has_none_of_their_functions() {
         let mut out = [0; MAX_SHORT_CODE_DIGITS];
         assert_eq!(new.issue_short_code(MIN_PBKDF_ITERATIONS, &mut out), Err(Status::NotInSuite));
         assert_eq!(new.open_short_code_window(START, WINDOW_SECONDS, PROPOSED_NAME), Err(Status::NotInSuite));
+        assert_eq!(new.close_short_code_window(START), Err(Status::NotInSuite));
     }
 }
 

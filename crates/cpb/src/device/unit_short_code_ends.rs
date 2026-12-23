@@ -155,7 +155,7 @@ fn a_code_of_sespake_is_spent_after_all_its_failed_attempts() {
             now += super::bootstrap_device::FIRST_REPEAT_INTERVAL;
             wait_until(&mut nodes, now);
         }
-        // The host counted the same attempts: the code closes with the next announcement of the device.
+        // The host counted the same attempts: the code closes with the next answer of the device.
         assert_eq!(closed_codes(&mut nodes[HOST]), []);
         nodes[HOST].core.revoke_bootstrapping_code(now, code_id).unwrap();
         assert_eq!(closed_codes(&mut nodes[HOST]), [(code_id, CodeCloseReason::Revoked)]);
@@ -197,8 +197,12 @@ fn the_host_closes_a_code_after_its_failed_checks() {
             // The last attempt did not end yet: the code takes no other.
             assert_eq!(closed_codes(&mut nodes[HOST]), []);
             open_window(&mut nodes[NEW]);
-            let announcement = next_message(&mut nodes, &mut disk);
-            assert_eq!(pass(&mut nodes, &announcement), Err(Rule::BootstrappingCode));
+            nodes[NEW].event_kinds();
+            let answer = until(&mut nodes, &mut disk, MessageKind::ShortCodeDeviceAnnouncement);
+            assert_eq!(closed_codes(&mut nodes[HOST]), []);
+            assert_eq!(pass(&mut nodes, &answer), Err(Rule::BootstrappingCode));
+            // It sends no tag that the device could test another guess with.
+            assert!(collect(&mut nodes).is_empty());
         }
         assert_eq!(closed_codes(&mut nodes[HOST]), [(code_id, CodeCloseReason::FailedChecks)]);
         // A person may type the code again.
@@ -321,6 +325,45 @@ fn an_attempt_in_progress_fails_before_a_window_that_closes_early() {
             let reasons = [None, Some(WindowCloseReason::ClosedEarly)];
             assert_eq!(short_code_events(&mut nodes[NEW]), reasons.map(|reason| (all_in_a_row(suite, 1), reason)));
         }
+    }
+}
+
+/// Passes the messages of an attempt until the device took the tag of the host, whose bootstrap packet does
+/// not come.
+fn verify_at_the_device(nodes: &mut [Node<'_>], disk: &mut Disk) {
+    let confirmation = loop {
+        let mut messages = messages_now(nodes, disk);
+        let first = messages.remove(0);
+        if kind_of(&first.bytes) == MessageKind::ShortCodeConfirmation {
+            break first;
+        }
+        assert_eq!(pass(nodes, &first), Ok(()));
+    };
+    assert_eq!(pass(nodes, &confirmation), Ok(()));
+}
+
+#[test]
+fn an_attempt_whose_bootstrap_packet_does_not_come_fails_with_its_window() {
+    for suite in short_code_suites() {
+        let mut memories = memories(&bootstrap_config(), PAIR);
+        let (mut nodes, mut disk, _, _) = typed_pair(suite, &mut memories);
+        verify_at_the_device(&mut nodes, &mut disk);
+        assert_eq!(short_code_events(&mut nodes[NEW]), []);
+        wait_until(&mut nodes, window_end());
+        // The tag verified, which lowered the counts again.
+        let reasons = [None, Some(WindowCloseReason::TimePassed)];
+        assert_eq!(short_code_events(&mut nodes[NEW]), reasons.map(|reason| (ShortCodeFailures::default(), reason)));
+    }
+}
+
+#[test]
+fn a_window_whose_time_has_passed_when_another_opens_did_not_close_early() {
+    for suite in short_code_suites() {
+        let mut memories = memories(&bootstrap_config(), PAIR);
+        let (mut nodes, _, _, _) = typed_pair(suite, &mut memories);
+        nodes[NEW].core.open_short_code_window(window_end(), WINDOW_SECONDS, PROPOSED_NAME).unwrap();
+        let closed = (ShortCodeFailures::default(), Some(WindowCloseReason::TimePassed));
+        assert_eq!(short_code_events(&mut nodes[NEW]), [closed]);
     }
 }
 
@@ -530,8 +573,8 @@ fn a_window_stays_open_while_the_group_shown_cannot_be_written() {
         // What it shows cannot be written: the window closes, since its time passed.
         assert_eq!(store_failing(&mut nodes[NEW], &mut disk, RecordKind::ShownGroupState), 1);
         wait_until(&mut nodes, window_end() + 1);
-        let closed = (ShortCodeFailures::default(), Some(WindowCloseReason::TimePassed));
-        assert_eq!(short_code_events(&mut nodes[NEW]), [closed]);
+        let reasons = [None, Some(WindowCloseReason::TimePassed)];
+        assert_eq!(short_code_events(&mut nodes[NEW]), reasons.map(|reason| (ShortCodeFailures::default(), reason)));
         assert_eq!(nodes[NEW].core.state().role, Role::Outside);
     }
 }

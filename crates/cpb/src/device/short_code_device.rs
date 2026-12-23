@@ -126,7 +126,8 @@ pub(super) struct OwnShortCode {
     stored_version: u32,
     /// The time at which the open window closes, in milliseconds.
     window: Option<u64>,
-    /// Whether an attempt is in progress: counted, and not verified yet.
+    /// Whether an attempt is in progress: it is counted, and the bootstrap packet did not come yet, with
+    /// which it succeeds (format 8.6).
     attempts: bool,
     /// The counts after a failed attempt that is still to be reported.
     failed: Option<ShortCodeFailures>,
@@ -142,13 +143,13 @@ impl OwnShortCode {
         self.record_owed = true;
     }
 
-    /// Closes the window for `reason`, if one is open: an attempt in progress fails with it, and the counts
-    /// stay (`api.md` 7.3). Whether one was open.
+    /// Closes the window for `reason`, if one is open: an attempt in progress fails with it unless the device
+    /// is bootstrapped, and the counts stay as the attempt left them (format 8.6). Whether one was open.
     fn close(&mut self, reason: WindowCloseReason) -> bool {
         if self.window.take().is_none() {
             return false;
         }
-        if core::mem::take(&mut self.attempts) {
+        if core::mem::take(&mut self.attempts) && reason != WindowCloseReason::Succeeded {
             self.failed = Some(self.failures);
         }
         self.closed = Some((reason, self.failures));
@@ -203,7 +204,7 @@ impl Core<'_> {
         let made = registration.of_length(short_code.lengths().registration).ok_or_else(|| internal(here!()))?;
         short_code.register(digits.as_bytes(), salt, iterations, made).map_err(|_| internal(here!()))?;
         // A window for the code before is one for a code that is no longer (`api.md` 7.3).
-        self.close_window(WindowCloseReason::ClosedEarly);
+        self.close_window(self.reason_to_close());
         self.areas.own_short_code.zeroize();
         let record = ShortCodeRegistration { suite, salt, iterations, registration: registration.as_bytes() };
         let length =
@@ -337,13 +338,16 @@ impl Core<'_> {
     ///
     /// # Errors
     ///
-    /// `CPB_STATUS_SHORT_CODE_WINDOW_CLOSED` if none is open; `CPB_STATUS_STOPPED` or
-    /// `CPB_STATUS_WRONG_STATE` on a core that takes no step.
+    /// `CPB_STATUS_NOT_IN_SUITE` in a suite without short codes; `CPB_STATUS_SHORT_CODE_WINDOW_CLOSED` if no
+    /// window is open; `CPB_STATUS_STOPPED` or `CPB_STATUS_WRONG_STATE` on a core that takes no step.
     pub fn close_short_code_window(&mut self, now: u64) -> Result<(), Status> {
         if self.phase != Phase::Wiped {
             self.time = now;
         }
         let result = self.check_going(SECTION_SHORT_CODE_FUNCTIONS).and_then(|()| {
+            if let Some(key) = self.device_key {
+                short_code_digits(key.suite)?;
+            }
             self.close_passed_window();
             if !self.window_is_open() {
                 return Err(Failure::new(Status::ShortCodeWindowClosed, SECTION_SHORT_CODE_FUNCTIONS, here!()));
@@ -385,7 +389,16 @@ impl Core<'_> {
 
     /// The bootstrapping with the short code ends because something else begins on the device.
     pub(super) fn end_window(&mut self) {
-        self.short_code.close(WindowCloseReason::ClosedEarly);
+        self.short_code.close(self.reason_to_close());
+    }
+
+    /// Why a window that something else ends closes: its time may have passed before that began.
+    fn reason_to_close(&self) -> WindowCloseReason {
+        if self.window_end().is_some_and(|end| end <= self.time) {
+            WindowCloseReason::TimePassed
+        } else {
+            WindowCloseReason::ClosedEarly
+        }
     }
 
     /// The device is bootstrapped: the window closes, and the registration is not needed any more.
@@ -667,7 +680,6 @@ impl Core<'_> {
             return Err(discard(Rule::ShortCode, here!()));
         };
         self.derive_exchange_keys(OWN_EXCHANGE, shared_key)?;
-        self.short_code.attempts = false;
         self.short_code.set_failures(self.short_code.failures.lowered());
         let exchange = self.exchange_mut(OWN_EXCHANGE).ok_or_else(|| internal(here!()))?;
         exchange.address = *from;

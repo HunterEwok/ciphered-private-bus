@@ -10,7 +10,8 @@ bootstrapping code. `../bus/bus.pyv` is the model
 of the bus itself; it takes these facts as assumptions on the environment (assumptions 1, 2, 3, 5, 9 and 10
 in its header). Here they are lemmas. Some rest on restrictions that state a fact of a device: that it
 never uses a boot count twice (`Once`), that a session that has ended can no longer be captured
-(`EndedSession`), and the comparisons a device makes itself.
+(`EndedSession`), that the session of a device ends when the device passes to the next epoch
+(`SessionEndsAtOwnerKeyUpdate`), and the comparisons a device makes itself.
 
 The two models split the work. This one says where a message comes from and who can read it; whether a
 device takes it, as a member of the group state it holds now and in which order, is said in
@@ -66,6 +67,9 @@ whether a suite of real algorithms meets that idealisation is outside the model.
   the erasure of its keys and of both encapsulated secrets; a new pipe of the same two sessions has new
   secrets, and nothing is taken under a key of an ended pipe. When a pipe ends is in `../bus/bus.pyv`. An exchange of two members
   and a bootstrapping exchange between the same two sessions are two exchanges, each with its own key.
+  A device keeps the secret it made and the secret it took each with the suite and the group of its
+  announcement, and derives a key only from the two of one group: the pipe of two sessions has one
+  Group (format, Sections 7.1 and 10.2).
 - The key of the packets from one session to another is derived from the two encapsulated secrets,
   a label of the exchange, the cipher suite, the group and what the two addressed announcements say:
   both devices, the public halves of both session key pairs and both boot counts. A packet is encrypted and authenticated with
@@ -132,7 +136,11 @@ whether a suite of real algorithms meets that idealisation is outside the model.
   device; `keys_acts.py` lists each with its reason and takes no other. The steps of a session exchange are forbidden by a move to every device but the host of
   the group state they read, so the host that moved, or took the group closure, still answers a
   member of a group it left; it announces no session there itself, which is narrower: the member
-  announces and the host answers. After the group closure the host takes no step in the group it closed,
+  announces and the host answers. The session a device had ends when it passes to the next epoch
+  (format, Section 7.1): it does nothing more and cannot be captured, which is the lemma
+  `session_ended_by_an_owner_key_update_is_not_exposed_after_it`, and the host answers a member of a
+  group it left in the session it began after the move. After the group closure the host takes no
+  step in the group it closed,
   not even the announcement of a session, which the format allows it so that a member that fell behind
   finds it: here a member of an earlier epoch announces in its own group and the host answers there, and
   a member of the epoch of the closure takes the records and the closure from anybody, so no lemma rests
@@ -281,9 +289,12 @@ and with `ALL PASS`.
    every lemma used by others above the one it checks as given, so each of those is checked to be
    kept by that variant as well. The group is
    named in the announcements and in the key of the packets: the variant that drops both lines is in
-   the list of 3, and the two that drop one are checked in its small world, so the two answers are of
-   one world: with one line dropped the lemma must hold there, with both it must not. That world has one
-   epoch; the header of the model says what changes with an owner key update. In a bootstrapping the signature
+   the list of 3 and is searched in one epoch; the two that drop one are checked in its small world
+   with one owner key update besides, approved once and passed by one device, which then holds the
+   group it left and the group it moved to. The world of one epoch is a part of that one, so the two
+   answers are of one world: with one line dropped the lemma must hold there, with both it must not.
+   More than one owner key update, and two devices that pass one, are not in that world. In a
+   bootstrapping the signature
    of the first announcement of the new device shows its key; the signature of its addressed
    announcement is the second line for that lemma, and is needed for another: without it the host
    and the new device do not agree on the announcements of the exchange, which a variant in the list

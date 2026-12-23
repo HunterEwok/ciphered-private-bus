@@ -676,7 +676,7 @@ properties = ["payload_is_read_only_by_sender_and_receiver", "shared_secret_of_a
 section = "8. Limiting Damage"
 phrase = "Compromising a device does not expose sessions it ended before the"
 status = "proven"
-properties = ["no_forged_setup_packet_in_a_session_ended_before_the_compromise", "no_forged_data_packet_in_a_session_ended_before_the_compromise", "no_forged_certificate_packet_in_an_ended_session_of_the_host", "no_forged_end_of_transfer_in_a_session_ended_before_compromise", "device_never_goes_on_in_a_session_it_ended", "payload_is_read_only_by_sender_and_receiver", "ended_session_is_not_exposed_by_a_later_compromise"]
+properties = ["no_forged_setup_packet_in_a_session_ended_before_the_compromise", "no_forged_data_packet_in_a_session_ended_before_the_compromise", "no_forged_certificate_packet_in_an_ended_session_of_the_host", "no_forged_end_of_transfer_in_a_session_ended_before_compromise", "device_never_goes_on_in_a_session_it_ended", "payload_is_read_only_by_sender_and_receiver", "ended_session_is_not_exposed_by_a_later_compromise", "session_ended_by_an_owner_key_update_is_not_exposed_after_it"]
 
 [[sentence]]
 section = "8. Limiting Damage"

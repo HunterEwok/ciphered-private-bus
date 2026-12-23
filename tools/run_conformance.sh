@@ -12,12 +12,15 @@
 # tests, whose names begin with long_, run only with CPB_CONFORMANCE_LONG=1. The captured devices run in the
 # Python that CPB_PYTHON names, with the libraries of tools/requirements.txt installed. With
 # CPB_CONFORMANCE_FILTER set, only the tests whose names contain it run, such as fuzz_ for a long run
-# of the fuzzers, and only with the whole library. CPB_CONFORMANCE_JOBS says how many tests run at once;
+# of the fuzzers, and only with the whole library; CPB_FUZZ_INPUTS then says how many inputs they give and
+# CPB_FUZZ_SEED which (tests/README.md). CPB_CONFORMANCE_JOBS says how many tests run at once;
 # without it there is one for each processor.
 #
 #   sh tools/run_conformance.sh COMMIT RESULTS_FILE
 #   CPB_CONFORMANCE_LONG=1 sh tools/run_conformance.sh COMMIT RESULTS_FILE
 #   CPB_CONFORMANCE_FILTER=fuzz_ CPB_FUZZ_INPUTS=100000 sh tools/run_conformance.sh COMMIT RESULTS_FILE
+#   CPB_CONFORMANCE_FILTER=fuzz_ CPB_FUZZ_INPUTS=20000 CPB_FUZZ_SEED=20261224 \
+#       sh tools/run_conformance.sh COMMIT RESULTS_FILE
 
 set -eu
 

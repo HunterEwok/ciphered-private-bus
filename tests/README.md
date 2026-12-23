@@ -265,25 +265,50 @@ to its limit of 2^21 failed packets, are left out of that run and are run with
 
 The fuzzers, in the test files whose names begin with `fuzz_`, change the messages, records,
 bootstrapping codes and group copies a run of the bus gave and give them to the implementation
-through every path by which bytes enter it (`docs/spec/api.md`, Sections 4.1, 5.2, 7.2 and 8.5), and
+through every path by which bytes enter it (`docs/spec/api.md`, Sections 4.1, 5.2, 7.2, 7.3 and 8.5), and
 play random schedules of a group: deliveries in any order, lost and repeated messages, transfers, new
 sessions, power failures, the next deadline, suspensions, next group states, owner key updates, group
 copies and changes of the host, with the oracle of the bus model after every step. Every run of these
 schedules also plays the ones named in `KEPT_SCHEDULES`, whatever its number of inputs. A message or a code
 that is taken is judged as well as one that is refused: what a signature or an authentication tag
 covers has to be what a participant made, and a refusal has to name its check and to change nothing.
+The messages of the exchange of a short bootstrapping code go to the host or to the new device while it
+stands at the step that awaits them; a confirmation of the host with a wrong `confirmP` has to fail the
+attempt, and after any other changed message the exchange has to end with the new device bootstrapped.
 A changed group copy goes to the second reader of the format too, and a copy that it finds wrong must
 not be taken. What is right is given too, a record, a code or a copy as it was made or the next step
-of the bus after the inputs, so an implementation that answers every input alike does not pass. Everything comes from the seed of the run, so an input repeats from the seed
-and its number in the result line. Each fuzzer gives 200 inputs in that run; `CPB_FUZZ_INPUTS` before
-the command sets another number for a long run, and `CPB_CONFORMANCE_FILTER=fuzz_` runs the fuzzers
-alone. An input whose calls have not returned within the limit, five seconds unless
-`CPB_FUZZ_INPUT_SECONDS` sets another, ends the run with the result line of that input, which names
-the limit, as a fuzzer does with a hang. With `CPB_FUZZ_PROGRESS` naming a file, each fuzzer appends
-to it how many of its inputs it has given, every thousand. With `CPB_FUZZ_SCHEDULE_SEED` set to the seed
-of a result line of the schedules, only that schedule is played again, and if it fails, a further result
-line gives the account of its run: what every device was asked, sent, took, reported and logged, in order,
-and what it holds at the end.
+of the bus after the inputs, so an implementation that answers every input alike does not pass.
+
+Each fuzzer gives 200 inputs in that run to each of its parts, such as the states of a device. The inputs go
+to the cipher suites of the library in turns, so the run meets each suite in some part, and a long run meets
+each in every part:
+
+| Fuzzer | One suite after the other gets | Every suite has inputs from |
+| --- | --- | --- |
+| `fuzz_messages_to_a_device_in_each_state`, `fuzz_records_given_back_at_a_start`, `fuzz_group_copies` | 200 inputs | 1200 inputs of each part |
+| `fuzz_bootstrapping_codes` | 20 inputs | 120 inputs |
+| `fuzz_short_code_messages` | one exchange, of at most 10 inputs | 50 inputs; at every step of the exchange 210 |
+| `fuzz_schedules_of_a_group` | two schedules of 100 inputs | 1600 inputs |
+
+These variables before the command change the run:
+
+| Variable | Meaning | Without it |
+| --- | --- | --- |
+| `CPB_CONFORMANCE_FILTER=fuzz_` | runs the fuzzers alone | every test runs |
+| `CPB_FUZZ_INPUTS` | the inputs of each part of each fuzzer | 200 |
+| `CPB_FUZZ_SEED` | the seed of the fuzzers, a number of 64 bits, decimal or hexadecimal after `0x`; another seed gives other inputs | a seed fixed in each file, so every run gives the same inputs |
+| `CPB_FUZZ_INPUT_SECONDS` | the longest a call on one input may take, in seconds | 5 |
+| `CPB_FUZZ_PROGRESS` | a file to which each fuzzer appends how many of its inputs it has given, every thousand | nothing is written |
+| `CPB_FUZZ_SCHEDULE_SEED` | the seed of the one schedule to play again | every schedule of the run |
+
+Everything comes from the seed. The result line of a finding begins with what repeats it, such as
+`CPB_FUZZ_SEED=20261224 CPB_FUZZ_INPUTS=4321`: with these two and the name of the fuzzer in
+`CPB_CONFORMANCE_FILTER`, a run with the same library gives the same inputs, and that of the finding is the
+last. A finding of the schedules begins with `CPB_FUZZ_SCHEDULE_SEED` instead: only that schedule is played
+again, in its cipher suite, and if it fails, a further result line gives the account of its run: what every
+device was asked, sent, took, reported and logged, in order, and what it holds at the end. A value of a seed
+that is no number ends the run. An input whose calls have not returned within the limit ends the run with the
+result line of that input, which names the limit, as a fuzzer does with a hang.
 
 The build fetches the commit into a temporary folder, builds the package `cpb-ffi` there with
 `cargo rustc --release --locked`, keeps only the static library and deletes the folder. It shows

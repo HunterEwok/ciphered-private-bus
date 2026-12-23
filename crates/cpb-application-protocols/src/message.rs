@@ -91,6 +91,14 @@ impl ErrorCode {
         self.0 >= Self::PROTOCOL_SPECIFIC_FIRST.0
     }
 
+    /// Whether this version of Request and Response assigns it or leaves it to the specification of a
+    /// protocol (`application-protocols.md` 10.2). Only such a code is sent.
+    #[must_use]
+    pub const fn is_assigned(self) -> bool {
+        let is_of_the_form = self.0 >= Self::MALFORMED_REQUEST.0 && self.0 <= Self::OUTCOME_UNKNOWN.0;
+        is_of_the_form || self.is_protocol_specific()
+    }
+
     /// Whether the request was executed, as far as the code alone says it. A requester that sent only
     /// one copy knows more of [`Self::OUTCOME_UNKNOWN`]: that copy was not executed.
     #[must_use]

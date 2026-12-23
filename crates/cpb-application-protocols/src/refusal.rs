@@ -33,7 +33,9 @@ pub enum Refusal {
     ExchangeNumbersUsed,
     /// The logical device has no group state certificate of this session yet.
     NotReady,
-    /// There is no pipe to a session of the other device.
+    /// There is no pipe to a session of the other device. The logical device holds no session of a
+    /// device with which the group state permits transfers in neither direction, so this is the
+    /// answer for such a device too.
     NoPeerSession,
     /// This device is suspended.
     Suspended,

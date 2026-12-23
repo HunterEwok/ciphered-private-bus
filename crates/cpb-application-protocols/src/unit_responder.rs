@@ -114,6 +114,27 @@ fn a_refusal_by_its_length_is_remembered_and_a_copy_gets_it_again() {
 }
 
 #[test]
+fn an_error_with_a_code_that_is_not_assigned_is_not_sent() {
+    let mut bench = bench();
+    bench.message(FIRST, 1, LOCK, &request(1, BOOT, 1, b"open"));
+    let asked = requests(&mut bench)[0];
+    for code in [0, 0x000A, 0x7FFF].map(ErrorCode::new) {
+        let refused = bench.protocols.send_error(&mut bench.device, NOW, asked, code, "why");
+        assert_eq!(refused, Err(Refusal::InvalidArgument), "{code}");
+        assert_eq!(bench.sent(), Vec::<Vec<u8>>::new());
+        assert_eq!(bench.protocols.request_body(asked), Some(&b"open"[..]));
+    }
+    respond(&mut bench, asked, b"done");
+    assert_eq!(bench.sent().len(), 1);
+    for (number, code) in (2..).zip([0x0001, 0x0009, 0x8000, 0xFFFF].map(ErrorCode::new)) {
+        bench.message(FIRST, number, LOCK, &request(number, BOOT, 1, b"open"));
+        let asked = requests(&mut bench)[0];
+        assert_eq!(bench.protocols.send_error(&mut bench.device, NOW, asked, code, ""), Ok(()), "{code}");
+        assert_eq!(bench.sent(), [error(number, code, None)]);
+    }
+}
+
+#[test]
 fn line_9_refuses_a_packet_that_is_not_full_once_the_message_is_whole() {
     let mut bench = bench();
     assert_eq!(bench.open(FIRST, 1, 2, LOCK), Handled::Taken);

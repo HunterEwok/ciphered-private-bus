@@ -96,13 +96,11 @@ impl ApplicationProtocols<'_> {
     /// The device is ready to take a response of the length that the request states
     /// (`application-protocols.md` 3.5, item 1).
     fn check_response_length(form: RequestResponse<'_>, max_response_length: u32) -> Result<(), Refusal> {
-        if max_response_length < MIN_RESPONSE_LENGTH {
-            return Err(Refusal::InvalidArgument);
+        if (MIN_RESPONSE_LENGTH..=form.longest_response).contains(&max_response_length) {
+            Ok(())
+        } else {
+            Err(Refusal::InvalidArgument)
         }
-        if max_response_length > form.longest_response {
-            return Err(Refusal::TooLong);
-        }
-        Ok(())
     }
 
     /// Checks that a request can go to `responder` and its response come back; gives the boot count

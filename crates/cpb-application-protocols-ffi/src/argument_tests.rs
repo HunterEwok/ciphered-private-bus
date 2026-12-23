@@ -279,6 +279,13 @@ pub(crate) fn the_pointers_of_a_request_are_checked(network: &mut Network) {
     let mut longest = 0;
     // SAFETY: the handle is live and the pointer is to a value of the test.
     ok(unsafe { cpb_protocols_get_longest_request_body(protocols, &raw mut longest) });
+    for packets in [0, u32::MAX] {
+        // SAFETY: as above.
+        let refused = unsafe {
+            cpb_protocols_send_request(protocols, core, now, good, LOCK, packets, null(), 0, &raw mut exchange)
+        };
+        check(refused, ProtocolsStatus::InvalidArgument);
+    }
     let long = vec![0_u8; longest.checked_add(1).unwrap()];
     check(send(good, long.as_ptr(), long.len(), &raw mut exchange), ProtocolsStatus::TooLong);
     ok(send(good, long.as_ptr(), longest, &raw mut exchange));

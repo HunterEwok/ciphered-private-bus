@@ -408,7 +408,9 @@ impl ApplicationProtocols<'_> {
     ///
     /// # Errors
     ///
-    /// [`Refusal::NotHeld`] for a request that has been answered.
+    /// [`Refusal::InvalidArgument`] for a code that is not assigned ([`ErrorCode::is_assigned`]): nothing
+    /// is sent, and the request still waits for its answer; [`Refusal::NotHeld`] for a request that has
+    /// been answered.
     pub fn send_error<D: LogicalDevice>(
         &mut self,
         device: &mut D,
@@ -418,6 +420,9 @@ impl ApplicationProtocols<'_> {
         cause: &str,
     ) -> Result<(), Refusal> {
         self.follow(now, &device.state());
+        if !code.is_assigned() {
+            return Err(Refusal::InvalidArgument);
+        }
         let slot = self.find_request(request).ok_or(Refusal::NotHeld)?;
         let diagnostic = self.diagnostic(cause);
         self.answer_request(now, slot, Some(code), |place, exchange| write_error(place, exchange, code, diagnostic))?;

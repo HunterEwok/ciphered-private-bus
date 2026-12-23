@@ -4,6 +4,7 @@
 //! The requester (`application-protocols.md` 3.3 and 3.5): when it refuses to send, and which
 //! answers it takes.
 
+use cpb::codec::MAX_PAYLOAD_LENGTH;
 use cpb::device::events::Event;
 use cpb::device::names::StopReason;
 use cpb::device::transfers::EndReason;
@@ -78,7 +79,7 @@ fn a_refusal_tells_whether_waiting_can_help() {
 fn a_request_that_the_protocol_or_the_memory_does_not_allow_is_refused() {
     let mut bench = bench();
     assert_eq!(ask_with(&mut bench, 0, b""), Err(Refusal::InvalidArgument));
-    assert_eq!(ask_with(&mut bench, 4, b""), Err(Refusal::TooLong));
+    assert_eq!(ask_with(&mut bench, 4, b""), Err(Refusal::InvalidArgument));
     let longest = bench.protocols.longest_request_body();
     assert_eq!(ask_with(&mut bench, 1, &vec![0; longest + 1]), Err(Refusal::TooLong));
     for protocol in [ECHO, DEVICE_DESCRIPTION, TRANSFER_RECEIPT, FILES, 0xF0FF] {
@@ -162,6 +163,55 @@ fn an_answer_that_breaks_the_specification_is_not_understood() {
             let _ = bench.packet(FIRST, 1, 2, true, b"b");
         }
         assert_eq!(bench.seen(), [Seen::NotUnderstood { exchange }], "{length}");
+        assert_eq!(bench.causes(), [LogCause::ResponseNotUnderstood]);
+    }
+}
+
+/// Packet 1 of `message` and the rest of it, each with its number.
+fn two_packets(message: &[u8]) -> [(u32, &[u8]); 2] {
+    let (first, rest) = message.split_at(message.len().min(MAX_PAYLOAD_LENGTH));
+    [(1, first), (2, rest)]
+}
+
+#[test]
+fn a_response_of_two_packets_is_whole_in_either_order() {
+    let full = MAX_PAYLOAD_LENGTH - EXCHANGE_HEADER_LENGTH;
+    for length in [full, full + 1, full + MAX_PAYLOAD_LENGTH] {
+        let body: Vec<u8> = (0..=250).cycle().take(length).collect();
+        for packets_turned in [false, true] {
+            let mut bench = bench();
+            let exchange = ask(&mut bench).unwrap();
+            assert_eq!(bench.open(FIRST, 1, 2, LOCK), Handled::Taken);
+            let message = response(exchange, &body);
+            let mut packets = two_packets(&message);
+            if packets_turned {
+                packets.reverse();
+            }
+            for (number, payload) in packets {
+                assert_eq!(bench.seen(), []);
+                let _ = bench.packet(FIRST, 1, number, number == 2, payload);
+            }
+            assert_eq!(bench.seen(), [Seen::Response { exchange, body: body.clone() }], "{length} {packets_turned}");
+            assert_eq!(bench.causes(), []);
+        }
+    }
+}
+
+#[test]
+fn an_error_of_two_packets_is_not_understood_in_either_order() {
+    for packets_turned in [false, true] {
+        let mut bench = bench();
+        let exchange = ask(&mut bench).unwrap();
+        assert_eq!(bench.open(FIRST, 1, 2, LOCK), Handled::Taken);
+        let message = written(|buffer| message::write_error(buffer, exchange, ErrorCode::BUSY, ""));
+        let mut packets = [(1, message.as_slice()), (2, b"more")];
+        if packets_turned {
+            packets.reverse();
+        }
+        for (number, payload) in packets {
+            let _ = bench.packet(FIRST, 1, number, number == 2, payload);
+        }
+        assert_eq!(bench.seen(), [Seen::NotUnderstood { exchange }], "{packets_turned}");
         assert_eq!(bench.causes(), [LogCause::ResponseNotUnderstood]);
     }
 }

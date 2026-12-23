@@ -11,6 +11,7 @@
 //!
 //! [format 9.5]: https://github.com/HunterEwok/ciphered-private-bus/blob/main/docs/spec/format.md
 
+use cpb::codec::MIN_PACKET_NUMBER;
 use cpb::device::log::KeyReference;
 
 use crate::limits::free_place;
@@ -86,6 +87,12 @@ impl IncomingTransfer {
     /// Every packet from 1 to the one marked last was taken.
     pub(crate) fn is_whole(&self) -> bool {
         self.last == Some(self.taken)
+    }
+
+    /// Packet 1 is the last one, and so holds the whole message. A transfer can be whole when packet 1
+    /// is taken without this: its packets come in any order.
+    pub(crate) fn has_one_packet(&self) -> bool {
+        self.last == Some(MIN_PACKET_NUMBER)
     }
 
     /// The logical device can take a further packet of it.

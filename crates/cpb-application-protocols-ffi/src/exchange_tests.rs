@@ -208,6 +208,8 @@ fn an_error_brings_its_cause_in_debug_mode_only(network: &mut Network) {
         unsafe {
             ok(cpb_protocols_set_diagnostics_mode(protocols, mode.value()));
             let text = c"the bolt is stuck".as_ptr();
+            let reserved = cpb_protocols_send_error(protocols, core, now, request.request, 0, text);
+            check(reserved, ProtocolsStatus::InvalidArgument);
             ok(cpb_protocols_send_error(protocols, core, now, request.request, failed, text));
             let again = cpb_protocols_send_error(protocols, core, now, request.request, failed, null());
             check(again, ProtocolsStatus::NotHeld);

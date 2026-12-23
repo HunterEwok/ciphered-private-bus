@@ -66,6 +66,14 @@ be lost although nothing was wrong with it. The crate forgets only a transfer wh
 discarded before its end, whose place would otherwise stay taken, and only once no earlier transfer
 of that sender is still in use.
 
+## A device without any permission
+
+The core forgets a device, with its session, when the group state permits transfers with it in
+neither direction. Nothing in the interface of the core then tells it from a device whose session
+has not begun yet. A request or notification to it is refused with `NoPeerSession`
+(`CPB_PROTOCOLS_STATUS_NO_PEER_SESSION`), as the core itself refuses a transfer to it. So this
+answer can also mean that there is no permission.
+
 ## What a receiver remembers
 
 What the crate remembers of requests and notifications lies in the memory given to it and is lost

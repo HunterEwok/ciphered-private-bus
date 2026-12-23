@@ -299,7 +299,7 @@ impl ApplicationProtocols<'_> {
         transfer: &IncomingTransfer,
         payload: &[u8],
     ) -> Next {
-        let whole = transfer.is_whole();
+        let whole = transfer.has_one_packet();
         let Some(first) = read_first_packet(payload) else {
             self.log_discarded(now, transfer, None, LogCause::UnreadableMessage);
             return Next::Discard;

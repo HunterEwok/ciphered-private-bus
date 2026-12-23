@@ -12,23 +12,34 @@
 //! - The message is `M' = 0 || 0 || M` (FIPS 204, Algorithm 2, with an empty context), given to
 //!   the hash that makes mu part by part, so that no part is copied.
 //!
-//! The algorithm itself is in the module [`rustcrypto`]; the suites name only what is here.
+//! The algorithm itself is in one of two modules with the same functions, and every build has one of
+//! them: `rustcrypto`, from the crate `ml-dsa`, or `mldsa_native`, from the C library mldsa-native, in a
+//! build with `--cfg cpb_mldsa_backend="mldsa_native"` (`crates/cpb/README.md`). The suites name only
+//! what is here.
 
 use super::CryptoError;
 
+#[cfg(cpb_mldsa_backend = "mldsa_native")]
+mod mldsa_native;
+#[cfg(not(cpb_mldsa_backend = "mldsa_native"))]
 mod rustcrypto;
 
+#[cfg(cpb_mldsa_backend = "mldsa_native")]
+use mldsa_native as backend;
+#[cfg(not(cpb_mldsa_backend = "mldsa_native"))]
+use rustcrypto as backend;
+
 #[cfg(feature = "suite-0x0002")]
-pub(super) use rustcrypto::MlDsa44;
+pub(super) use backend::MlDsa44;
 #[cfg(feature = "suite-0x0003")]
-pub(super) use rustcrypto::MlDsa65;
+pub(super) use backend::MlDsa65;
 #[cfg(any(feature = "suite-0x0003", feature = "suite-0x0004"))]
-pub(super) use rustcrypto::MlDsa87;
+pub(super) use backend::MlDsa87;
 #[cfg(all(test, cpb_published_vectors))]
-pub(super) use rustcrypto::sign_with_encoded_key;
-pub(super) use rustcrypto::{ParameterSet, verify_with_context};
+pub(super) use backend::sign_with_encoded_key;
+pub(super) use backend::{ParameterSet, verify_with_context};
 #[cfg(any(test, feature = "key-in-library"))]
-pub(super) use rustcrypto::{key_pair, sign_with_context};
+pub(super) use backend::{key_pair, sign_with_context};
 
 /// Bytes of the seed xi (FIPS 204, Algorithm 1).
 pub(super) const SEED_LENGTH: usize = 32;

@@ -1,2 +1,4 @@
 # Normalize text files to LF in the repository and in checkouts.
 * text=auto eol=lf
+# The library mldsa-native, kept byte for byte as it is published.
+crates/cpb-mldsa-native/mldsa-native/** -text linguist-vendored

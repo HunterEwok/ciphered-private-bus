@@ -358,6 +358,16 @@ class Configuration(unittest.TestCase):
                     has_limit = config.limit(target_name, build) is not None
                     self.assertNotEqual(has_limit, build in config.without_limit)
 
+    def test_a_build_may_give_flags_to_the_compiler_of_rust(self):
+        builds = m.read_config(m.CONFIG.read_text(encoding="utf-8")).builds
+        self.assertEqual(builds["full"].rustflags, [])
+        for name, build in builds.items():
+            if name.endswith("-mldsa-native"):
+                with self.subTest(build=name):
+                    without_flags = builds[name.removesuffix("-mldsa-native")]
+                    self.assertEqual(build.cargo_arguments, without_flags.cargo_arguments)
+                    self.assertEqual(build.rustflags, ['--cfg cpb_mldsa_backend="mldsa_native"'])
+
     def test_a_wrong_list_of_builds_without_a_limit_is_refused(self):
         text = m.CONFIG.read_text(encoding="utf-8")
         for name, message in (("missing", "names no build: missing"), ("without-host-suite-0x0001", "too: without")):

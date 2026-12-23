@@ -197,7 +197,13 @@ pub fn confirm_all_but_the_certificate(world: &mut World, host: usize) -> Result
 ///
 /// A participant broke a rule of the interface.
 pub fn confirm_all_but(world: &mut World, keeper: usize, kind: cpb_record_kind) -> Result<bool, Failure> {
-    let answered = |device: usize, pending: &Pending| device != keeper || !names_kind(pending, kind);
+    confirm_all_that(world, |device, pending| device != keeper || !names_kind(pending, kind))?;
+    Ok(asks_to_store(world, keeper, kind))
+}
+
+/// Confirms the writes that `answered` chooses by the device and the write, those that follow from them
+/// too, and delivers the messages, until none of either is left.
+fn confirm_all_that(world: &mut World, answered: impl Fn(usize, &Pending) -> bool) -> Result<(), Failure> {
     for _ in 0..SETTLE_STEPS {
         let others = world
             .devices
@@ -212,11 +218,13 @@ pub fn confirm_all_but(world: &mut World, keeper: usize, kind: cpb_record_kind) 
         }
         let _ = world.run_messages(SETTLE_STEPS)?;
     }
-    Ok(asks_to_store(world, keeper, kind))
+    Ok(())
 }
 
-/// Confirms the first `count` writes `device` asks for while every write is held, one at a time, with
-/// those of the other participants; gives whether another is left unconfirmed.
+/// Confirms the first `count` writes `device` asks for while every write is held, one at a time, and every
+/// write of the other participants, of which one may follow from another, as the group copy of a host
+/// follows from the change approved on it (api.md 8.3); gives whether another of `device` is left
+/// unconfirmed.
 ///
 /// # Errors
 ///
@@ -224,10 +232,7 @@ pub fn confirm_all_but(world: &mut World, keeper: usize, kind: cpb_record_kind) 
 pub fn confirm_first(world: &mut World, device: usize, count: usize) -> Result<bool, Failure> {
     for confirmed in 0..=count {
         let _ = world.run_messages(SETTLE_STEPS)?;
-        for other in (0..world.devices.len()).filter(|other| *other != device) {
-            world.answer_picked_stores(other, |_| true)?;
-        }
-        let _ = world.run_messages(SETTLE_STEPS)?;
+        confirm_all_that(world, |other, _| other != device)?;
         let oldest =
             world.devices.get(device).and_then(|holder| holder.store.pending().first().map(|pending| pending.store_id));
         let Some(oldest) = oldest else { return Ok(false) };

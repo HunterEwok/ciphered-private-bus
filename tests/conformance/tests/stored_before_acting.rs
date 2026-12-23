@@ -301,6 +301,18 @@ fn ends_where_the_step_leads(ready: &mut Ready, test: &str, step: Step, kept: bo
     })
 }
 
+/// Records whether the device asked for a write in `step`: without one the power fails at none.
+fn asked_for_a_write(world: &World, test: &str, step: Step, asked: bool) -> Result<Outcome, Failure> {
+    let claim = Claim {
+        test,
+        requirements: &[],
+        section: "api.md 5.2",
+        expected: "a device that takes the step asks the application to write a record",
+        strength: Strength::Required,
+    };
+    record(world, claim, &format!("{step:?}: asked for a write: {asked}"), asked)
+}
+
 /// The power fails at each write of each step in turn: the writes before it are confirmed, those left
 /// are lost, or are written with the core never told. The device starts again from the records it has
 /// and ends where the step leads.
@@ -310,16 +322,18 @@ fn the_power_may_fail_at_any_write_of_a_step() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/stored_before_acting.rs::the_power_may_fail_at_any_write_of_a_step";
     let mut failed = Vec::new();
     for (step, left) in Step::ALL.into_iter().flat_map(|step| LEFT.map(|left| (step, left))) {
-        let mut cuts: usize = 0;
         for count in 0..MOST_WRITES {
             let mut ready = ready_for(TEST, step)?;
             begin(&mut ready, TEST, step)?;
             let device = ready.device;
             let world = &mut ready.world;
-            if !confirm_first(world, device, count)? {
+            let asks_for_another = confirm_first(world, device, count)?;
+            if count == 0 && asked_for_a_write(world, TEST, step, asks_for_another)? == Outcome::Failed {
+                failed.push(format!("{step:?}: the device asked for no write"));
+            }
+            if !asks_for_another {
                 break;
             }
-            cuts = cuts.saturating_add(1);
             world.lose_power_choosing(device, |_| left)?;
             let kept = holds_record(world, device, cpb_record_kind::CPB_RECORD_COPIED_KEY_EVIDENCE);
             world.store_policy.hold = false;
@@ -348,9 +362,6 @@ fn the_power_may_fail_at_any_write_of_a_step() -> Result<(), Failure> {
             if record(&ready.world, claim, &observed, held)? == Outcome::Failed {
                 failed.push(observed);
             }
-        }
-        if cuts == 0 {
-            failed.push(format!("{step:?}: the device asked for no write"));
         }
     }
     fail_if_any(TEST, SEED, &failed)

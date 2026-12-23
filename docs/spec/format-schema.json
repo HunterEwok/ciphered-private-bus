@@ -845,6 +845,18 @@
       "width": 2,
       "values": [
         {
+          "name": "echo",
+          "value": 1
+        },
+        {
+          "name": "device_description",
+          "value": 2
+        },
+        {
+          "name": "transfer_receipt",
+          "value": 3
+        },
+        {
           "name": "private_use_first",
           "value": 61440
         },

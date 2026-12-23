@@ -1444,9 +1444,9 @@ new session, in which it remembers none yet.
 
 When a group member that has no room for one more session takes the announcement of a device whose
 session it does not hold, and the announcement has passed the checks of this section and `Encap`
-accepts its `session_key` (Section 4.9), the group member gives up one session it holds: that of a
-device other than the host that has not shown its line in the group state the group member holds, in
-an AnnouncementWithLine or a line packet (Section 9.13), since the group member took that group
+accepts its `session_key` (Section 4.9), the group member MUST give up one session it holds: that of
+a device other than the host that has not shown its line in the group state the group member holds,
+in an AnnouncementWithLine or a line packet (Section 9.13), since the group member took that group
 state. The pipe with that device ends (Section 7.2), and the group member drops the announcement and
 the line of that device, but still remembers its boot count as above. If it holds no such session,
 it discards the announcement, sends nothing back and keeps its own session. If it holds several,

@@ -14,15 +14,15 @@
 
 use cpb_conformance::catalog::update_owner_key;
 use cpb_conformance::group::{
-    Group, begin_member_sessions, event_kinds, group_with_members, hosted_group, next_group_state, settle_network,
-    state_of, step_ok,
+    Group, begin_member_sessions, event_kinds, group_with_members, hosted_group, next_group_state, reported,
+    settle_network, state_of, step_ok,
 };
 use cpb_conformance::manage::close_group;
 use cpb_conformance::observe::{
     holds_record, reported_kind, require_suites, required, sent_by_device, supported_suites,
 };
 use cpb_conformance::states::{DeviceState, Subject, discard_claim, discards, reach, seen_of_kind};
-use cpb_conformance::{Claim, Failure, Strength, check, fail_if_any, record};
+use cpb_conformance::{Failure, check, fail_if_any, record};
 use cpb_simulator::interface::EventDetail;
 use cpb_simulator::{Envelope, Participant, World};
 use cpb_sys::{cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_stop_reason};
@@ -366,13 +366,19 @@ fn members_are_ready_again_in_the_next_epoch() -> Result<(), Failure> {
         let mut world = World::new(SEED);
         let group = group_with_members(&mut world, TEST, suite, 2)?;
         begin_member_sessions(&mut world, TEST, &group)?;
+        let host = Participant::Device(group.host.device);
+        let mark = world.mark();
         update_owner_key(&mut world, TEST, &group)?;
         let of_host = state_of(&mut world, group.host.device)?;
-        let expected = "a host that updated the owner key is not ready until the first group state certificate of a \
-                        group state of the new epoch";
-        let claim = required(TEST, &[], "format 6.7, 11.4; api.md A.2", expected);
-        let observed = format!("epoch {}, ready {}", of_host.epoch, of_host.ready);
-        record(&world, Claim { strength: Strength::Unsettled, ..claim }, &observed, !of_host.ready)?;
+        let expected = "a host that updated the owner key stays the host: CPB_EVENT_EPOCH_CHANGED, and \
+                        CPB_EVENT_READY in its new session in the new epoch, before a group state of that epoch";
+        let is_host = of_host.role == cpb_role::CPB_ROLE_HOST && of_host.ready;
+        let is_told = [cpb_event_kind::CPB_EVENT_EPOCH_CHANGED, cpb_event_kind::CPB_EVENT_READY]
+            .into_iter()
+            .all(|kind| reported(&world, host, mark, kind));
+        let events = event_kinds(&world, host, mark);
+        let observed = format!("role {:?}, epoch {}, ready {}; {events}", of_host.role, of_host.epoch, of_host.ready);
+        check(&world, required(TEST, &[], "format C.1, C.3, 11.4", expected), &observed, is_host && is_told)?;
         next_group_state(&mut world, TEST, &group)?;
         for member in &group.members {
             let call = world.start_session(member.device)?;

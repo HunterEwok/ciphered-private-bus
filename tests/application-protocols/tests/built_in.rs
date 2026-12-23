@@ -17,6 +17,9 @@ use cpb_conformance::Failure;
 const SEED: u64 = 0x4543_484F;
 /// The time a message takes in the test of the round trip time, in milliseconds.
 const ONE_WAY_TIME: u64 = 70;
+/// The transfers a member sends before the one whose receipt another member asks for: more than that other
+/// member sends itself, whose own transfers then have other names.
+const EARLIER_TRANSFERS: usize = 8;
 
 type Outcome = cpb_exchange_outcome;
 type Receipt = cpb_transfer_receipt;
@@ -326,7 +329,9 @@ fn a_transfer_cut_short_is_never_complete() -> Result<(), Failure> {
     stand.finish()
 }
 
-/// A device learns nothing of the transfers of another: a name that fits one of them is unknown.
+/// A device learns nothing of the transfers of another: a name that fits one of them, and none of its own, is
+/// unknown. Its request is a transfer of its own too, and members can have the same boot count, so the other
+/// member first sends more transfers than it does.
 ///
 /// Requirement: S-035
 #[test]
@@ -334,6 +339,10 @@ fn a_transfer_cut_short_is_never_complete() -> Result<(), Failure> {
 fn a_receipt_is_only_about_transfers_of_the_requester() -> Result<(), Failure> {
     let test = test_name!("a_receipt_is_only_about_transfers_of_the_requester");
     let mut stand = Stand::new(test, SEED, vec![None, Some(everything()), None])?;
+    for _ in 0..EARLIER_TRANSFERS {
+        stand.plain_payloads((THIRD, ANSWERER), FILES, 1, &[b"earlier".to_vec()])?;
+        stand.settle()?;
+    }
     let whole = stand.plain_payloads((THIRD, ANSWERER), FILES, 1, &[b"mine".to_vec()])?;
     stand.settle()?;
     let begun = stand.plain_open(THIRD, ANSWERER, FILES, 2)?;
@@ -348,7 +357,12 @@ fn a_receipt_is_only_about_transfers_of_the_requester() -> Result<(), Failure> {
             transfer_number,
         };
         let request = stand.plain_request(asker, ANSWERER, question, 1, &name.write())?;
-        stand.plain_message(asker, ANSWERER, TRANSFER_RECEIPT, &Message::Request(request.clone()))?;
+        let own = stand.plain_message(asker, ANSWERER, TRANSFER_RECEIPT, &Message::Request(request.clone()))?;
+        if asker == ASKER && own >= whole {
+            return Err(Failure::from(format!(
+                "{test}: the transfer {own} of the asker can have the name it asks for"
+            )));
+        }
         let answers = stand.plain_messages(asker)?;
         let value = u8::try_from(receipt.0).unwrap_or_default();
         stand.check(

@@ -77,7 +77,7 @@ fn every_error_code_has_its_name() -> Result<(), Failure> {
         let name = error_name(u16::try_from(code.0).unwrap_or_default());
         check_alone(test, &format!("the name {expected}"), &name, name == expected)?;
     }
-    let others = [0, 0x000A, code::PROTOCOL_SPECIFIC_FIRST - 1].map(error_name);
+    let others = [0, code::FIRST_UNASSIGNED, code::LAST_UNASSIGNED].map(error_name);
     let known = names.map(|(_, name)| name.to_owned());
     check_alone(
         test,

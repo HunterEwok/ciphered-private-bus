@@ -17,6 +17,8 @@ use cpb_sys::cpb_diagnostics_mode;
 const SEED: u64 = 0x4D45_4D4F;
 /// The errors with which a responder may meet a copy of a request it has executed.
 const EXECUTED_BEFORE: [u16; 2] = [code::RESPONSE_NOT_KEPT, code::OUTCOME_UNKNOWN];
+/// The code reserved for no error, and the first and the last of those that no version of the form assigns.
+const CODES_NOT_ASSIGNED: [u16; 3] = [0, code::FIRST_UNASSIGNED, code::LAST_UNASSIGNED];
 
 /// A device of the library that answers two devices of another maker.
 fn with_two_askers(test: &str, setup: Setup) -> Result<Stand, Failure> {
@@ -406,17 +408,26 @@ fn the_diagnostic_follows_the_mode() -> Result<(), Failure> {
     stand.finish()
 }
 
-/// The code 0 is reserved for no error: the library does not send it, and the request keeps waiting.
+/// The code 0 is reserved for no error, and the codes from 0x000A to 0x7FFF are for a new version of the form
+/// to assign: the library sends none of them, and the request keeps waiting.
 #[test]
 #[ignore = "needs an implementation of include/cpb_application_protocols.h"]
-fn an_error_without_a_code_is_not_sent() -> Result<(), Failure> {
-    let test = test_name!("an_error_without_a_code_is_not_sent");
+fn an_error_with_a_code_nobody_assigned_is_not_sent() -> Result<(), Failure> {
+    let test = test_name!("an_error_with_a_code_nobody_assigned_is_not_sent");
     let mut stand = Stand::plain_asker(test, SEED, everything())?;
     let request = stand.lamp_request(IDEMPOTENT, 1, b"on")?;
     stand.asks(LAMP, &request)?;
     for event in stand.requests(ANSWERER)? {
-        let status = stand.refuse(ANSWERER, &event, 0, None)?;
-        stand.check(&[], "10.2", "the reserved code 0 is refused", &format!("{status:?}"), status != OK)?;
+        for unassigned in CODES_NOT_ASSIGNED {
+            let status = stand.refuse(ANSWERER, &event, unassigned, None)?;
+            stand.check(
+                &[],
+                "8, 10.2",
+                &format!("the code {unassigned:#06x}, which no version of the form assigns, is refused"),
+                &format!("{status:?}"),
+                status != OK,
+            )?;
+        }
         stand.answer(ANSWERER, &event)?;
     }
     stand.settle()?;

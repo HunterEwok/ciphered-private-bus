@@ -66,6 +66,10 @@ pub mod code {
     pub const RESPONSE_NOT_KEPT: u16 = 0x0008;
     /// The responder does not know whether it executed the request.
     pub const OUTCOME_UNKNOWN: u16 = 0x0009;
+    /// The first of the codes that only a new version of the form assigns.
+    pub const FIRST_UNASSIGNED: u16 = 0x000A;
+    /// The last of them.
+    pub const LAST_UNASSIGNED: u16 = 0x7FFF;
     /// The first code a protocol assigns itself.
     pub const PROTOCOL_SPECIFIC_FIRST: u16 = 0x8000;
 }

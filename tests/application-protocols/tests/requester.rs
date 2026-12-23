@@ -520,7 +520,7 @@ fn an_error_tells_whether_the_request_was_executed() -> Result<(), Failure> {
         ("L-022", code::RESPONSE_NOT_KEPT, YES),
         ("L-024", 0, POSSIBLY),
         ("L-024", UNASSIGNED, POSSIBLY),
-        ("L-024", code::PROTOCOL_SPECIFIC_FIRST - 1, POSSIBLY),
+        ("L-024", code::LAST_UNASSIGNED, POSSIBLY),
         ("L-025", code::PROTOCOL_SPECIFIC_FIRST, POSSIBLY),
         ("L-025", u16::MAX, POSSIBLY),
     ];

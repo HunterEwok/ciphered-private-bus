@@ -451,6 +451,46 @@ fn a_later_copy_replaces_the_one_before_and_an_update_from_the_network_ends_it()
     assert_eq!(nodes[FIRST].core.update_owner_key(START, keys.next(2), keys.next(3)), Err(Status::NotHost));
 }
 
+/// Writes every record `core` asks for one after the other, with no other call between them.
+fn store_alone(core: &mut Core<'_>, storage: &mut Storage) {
+    while storage.store_next(core).is_some() {}
+}
+
+#[test]
+fn a_change_is_written_whole_without_another_call_and_a_copy_refused_after_it_changes_nothing() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let mut memory = Memory::new(&config, 0);
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, mut storages, _) = devices_with_copy(&mut memories, config, &keys, [0, 0]);
+    // The host keeps the update made on it.
+    update(&mut nodes[HOST], &keys, 0);
+    store_alone(&mut nodes[HOST].core, &mut storages[HOST]);
+    assert_eq!(nodes[HOST].core.state().epoch, NEXT_EPOCH);
+    assert!(storages[HOST].has(RecordKind::OldestKeptEpoch));
+
+    let copy = copy_of(&storages[HOST]);
+    let next = keys.next(1);
+    let mut refused = copy.clone();
+    *refused.last_mut().unwrap() ^= CHANGED;
+    let (mut new, mut storage) = new_device(&mut memory, config, NEW_DEVICE);
+    for (core, storage) in [(&mut nodes[FIRST].core, &mut storages[FIRST]), (&mut new.core, &mut storage)] {
+        give_copy(core, &copy, next, copy.len()).unwrap();
+        store_alone(core, storage);
+        assert_eq!(core.state().epoch, NEXT_EPOCH);
+        assert!(storage.has(RecordKind::OldestKeptEpoch));
+        core.handle_timeout(START).unwrap();
+        while poll_message(core).is_some() {}
+        store_alone(core, storage);
+        let (kept, state) = (storage.kept(), core.state());
+        assert!(give_copy(core, &refused, next, copy.len()).is_err());
+        assert!(poll_record(core).is_none());
+        core.handle_timeout(START).unwrap();
+        assert!(poll_record(core).is_none());
+        assert_eq!((storage.kept(), core.state()), (kept, state));
+    }
+}
+
 #[test]
 fn a_loss_of_power_or_a_failed_record_leaves_a_copy_taken_or_not() {
     let keys = OwnerKeys::new();

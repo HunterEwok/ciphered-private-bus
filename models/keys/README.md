@@ -225,11 +225,12 @@ and with `ALL PASS`.
    do not stand there, on a lemma that no variant breaks and on a name that is not made of whole words.
    There are four kinds:
    - a **property** holds in all runs;
-   - a **helper** holds in all runs and serves only the proof of the properties it names. Four lemmas are
-     used by the ones after them: the secret encapsulated to a session stays with its two sessions, the
-     code secret stays with its holders, a session of an uncaptured device is announced only by that
-     device, and a device moves to the next epoch only by a record the next owner key approved, unless
-     that key is revealed or is no owner key;
+   - a **helper** holds in all runs and serves only the proof of the properties it names. Five lemmas are
+     used by the ones after them: the secret encapsulated to a session stays with its two sessions, a
+     device learns the group states of one group until an owner key update, the code secret stays with
+     its holders, a session of an uncaptured device is announced only by that device, and a device moves
+     to the next epoch only by a record the next owner key approved, unless that key is revealed or is no
+     owner key;
    - a **run** is one the prover must build, named by what happens in it: a bootstrapping by a long code
      and by a short one, two members that exchange packets, a pipe made again after its end, the owner
      key update and the closure with their members behind, a former host, a new device that becomes the

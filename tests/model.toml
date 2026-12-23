@@ -2266,6 +2266,12 @@ falsifies = "group_copy_gives_only_a_group_of_the_owner_key_named"
 says = "the key in a group copy is not compared with the application's"
 awaits = "a group copy whose next owner key is not the one the application gave"
 
+[[keys_variant]]
+name = "WITHOUT_ONE_GROUP_OF_A_DEVICE"
+falsifies = "device_learns_states_of_one_group"
+says = "a device that holds a group takes another"
+awaits = "a device that holds a group and is offered another"
+
 [[keys_restriction]]
 name = "PipeOnce"
 says = "a device answers a session once for each pipe and takes its answer once: a second time only after the pipe ended"

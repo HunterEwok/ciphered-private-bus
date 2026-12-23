@@ -23,14 +23,15 @@ use cpb_conformance::observe::{
     AnnouncedSession, announced_session, confirm_all_but, held_announcements, names_kind, require_suites, required,
     sent_by_device, sent_kinds, session_announcement, suite_lengths, supported_suites,
 };
-use cpb_conformance::states::{DeviceState, Subject, discard_claim, discards, reach, sends_back};
+use cpb_conformance::states::{DeviceState, Subject, discard_claim, discards, reach, sends_back, stays_stopped};
 use cpb_conformance::{Failure, check, fail_if_any, life_cycle_suite, record};
 use cpb_simulator::interface::EventDetail;
 use cpb_simulator::results::Outcome;
 use cpb_simulator::storage::AfterPowerLoss;
 use cpb_simulator::{Envelope, Participant, Start, World};
 use cpb_sys::{
-    cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_stop_reason, cpb_suite_lengths,
+    cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_status, cpb_stop_reason,
+    cpb_suite_lengths,
 };
 
 use DeviceState::{Bootstrapped, Host, HostAfterClosure, HostWithoutCertificate, Member, MemberWithoutCertificate};
@@ -397,6 +398,57 @@ fn a_running_copy_of_a_device_stops_it() -> Result<(), Failure> {
         for state in ANNOUNCING_STATES {
             copy_in_state(TEST, suite, state, &mut failed)?;
         }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// A device that took an announcement of its own key under a boot count it had not reached raises its boot
+/// count, announces its session under it and stops. Asked for another session it begins none, and after a
+/// restart it is still stopped and announces no session, under that boot count or another (format 7.3, C.3;
+/// api.md 3.3).
+///
+/// Requirement: F-018
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_device_that_raised_its_boot_count_announces_no_other_session() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/announcements.rs::a_device_that_raised_its_boot_count_announces_no_other_session";
+    let suite = life_cycle_suite();
+    let lengths = suite_lengths(suite).ok_or("the library gives no lengths for a suite it supports")?;
+    let mut failed = Vec::new();
+    for state in ANNOUNCING_STATES {
+        let mut world = World::new(SEED);
+        let device = reach(&mut world, TEST, state, suite)?.device;
+        let (announcement, boot_count) = announcement_of_a_copy(&mut world, TEST, device)?;
+        let mark = world.mark();
+        let _ = world.inject(Participant::Device(device), &announcement.from_address, announcement.bytes)?;
+        settle_network(&mut world, TEST)?;
+        let raised = boot_counts_announced(&world, device, mark, &lengths);
+        let stopped = state_of(&mut world, device)?;
+        let mark = world.mark();
+        let call = world.start_session(device)?;
+        settle_network(&mut world, TEST)?;
+        let sent = sent_kinds(&world, device, mark);
+        let expected = format!(
+            "in the state {} a device that takes an announcement of its own key under a boot count it has not reached \
+             announces a session with that boot count and stops; then cpb_core_start_session returns \
+             CPB_STATUS_STOPPED and it sends nothing",
+            state.name()
+        );
+        let observed = format!(
+            "the copy announced {boot_count}, the device {raised:?}; role {:?}; asked for another session {:?}, sent \
+             {sent:?}",
+            stopped.role, call.status
+        );
+        let held = raised.contains(&boot_count)
+            && stopped.role == cpb_role::CPB_ROLE_STOPPED
+            && call.status == cpb_status::CPB_STATUS_STOPPED
+            && sent.is_empty();
+        let claim = required(TEST, &["F-018"], "format 7.3, C.3; api.md 3.3", &expected);
+        if record(&world, claim, &observed, held)? == Outcome::Failed {
+            failed.push(format!("{}: {observed}", state.name()));
+        }
+        stays_stopped(&mut world, TEST, device, cpb_stop_reason::CPB_STOP_OWN_KEY_COPIED)?;
     }
     fail_if_any(TEST, SEED, &failed)
 }

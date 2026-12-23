@@ -76,8 +76,18 @@
   revokes that key (the key revocation is `l_copied` in the model, and a device so held back `marked`);
   a device that takes an announcement of another device under a lower boot count than the one it holds
   sends that one back, also to a device whose key the group state certificate it holds revokes, and a
-  device that takes an announcement signed with its own key under a boot count above its own makes the
-  evidence itself;
+  device that takes an announcement signed with its own key under a boot count above the one it keeps
+  raises the count it keeps to that one, announces a session under it, holds the evidence and stops, in
+  one step;
+- the boot count a device keeps in persistent memory: it is written at the start of a session, before
+  the session is announced, a device announces a session only under a count it keeps, and it begins no
+  second session under a count under which it announced one;
+- the sequence number under which every packet is sealed with the key of its direction: a sender never
+  seals two packets with one key and one sequence number, and a receiver takes a packet whose content
+  has no number of its own, here the update unavailable packet, only under a sequence number above that
+  of every such packet it took under the key, so at most once; the key of a direction is here given by the
+  two devices with their sessions, and the numbers of a pipe they open again go on, where the format begins
+  them anew;
 - bootstrapping of a new device by the host of the group state it holds;
 - transfers opened by a setup packet, with a declared length and an end-of-transfer flag, the
   receiver's own limit on packet numbers and the receiver's thresholds of transfers and packets: an
@@ -153,7 +163,9 @@ a folder that gets them whole.
    Many properties have the form "this flag is never raised" (nothing sent or accepted against a
    suspension, nothing taken, sent or accepted against a key revocation, nothing sent but to the host,
    and nothing but packets of the host accepted, before the group state certificate, this session,
-   this group state, at most once, only the session of a sender that the receiver holds, no older
+   this group state, at most once, no second packet sealed with one key and one sequence number,
+   no second session of a device under a boot count under which it announced one,
+   only the session of a sender that the receiver holds, no older
    session of a sender, no older session of a receiver, no group state certificate taken, no transfer
    opened and no setup packet accepted while the group state held is not of the device's epoch, no
    group state of an epoch the device has left, no group state certificate that revokes the key of
@@ -181,9 +193,11 @@ a folder that gets them whole.
    delivers it and one of the host from the session of the host it holds, and that no other step
    writes what these steps take, that every step that takes a packet
    holds the conditions of its pipe (the step that takes an update unavailable packet changes nothing the
-   device keeps, so nothing depends on how often it is taken), and the conditions of goal 8 on copied keys and key
+   device keeps but the sequence number of the last one it took), that every step of a device that makes a
+   packet seals it under a sequence number above the last one sealed with the key of its direction and keeps
+   that number, and the conditions of goal 8 on copied keys and key
    revocations; no other step may do what a table covers. The removals of the conditions of the
-   pipe, and the properties each must break, come from its table. A step that does not hold the condition
+   pipe and of the sequence numbers, and the properties each must break, come from their tables. A step that does not hold the condition
    itself leaves the proof to show that the condition never holds when the step is taken. Every
    parameter of sort `dev` of a step of a device is named either as a device that takes the step or as one the step
    only speaks of, so a new step or parameter fails the check until it is named.
@@ -249,12 +263,22 @@ takes, a single removal that gives the same model as a removal of check 5, and t
 a run is reported as such, not as a run that does not exist.
 
 A run is asked on the cone of influence of the run (`bus_slice.py`): the copy of the model given to
-the solver leaves out the memory cells that nothing in the run reads, that is no condition of a step,
-axiom, definition or claim of the run, and no change or initial condition of a cell that is read. A
-cell is left out only if each step sets it once, as a function of the state before the step; it then has
-exactly one value after each step and nothing depends on it, so the copy has a run exactly when the
-model has one. Most of the cells left out are ghost cells that only the properties read, and the
-properties are not part of a question about a run.
+the solver leaves out what the run does not depend on, so the copy has a run exactly when the model has
+one. It leaves out the steps the run does not name, since a run names each of its steps, and the memory
+cells that nothing in the run reads, that is no condition of a step of the run, axiom, definition in use
+or claim of the run, and no change or initial value of a cell that is read. A cell is left out only if
+each step of the run sets it at most once, as a function of the state before the step; it then has
+exactly one value after each step and nothing depends on it. Most of these cells are ghost cells that
+only the properties read, and the properties are not part of a question about a run. Numbers that the
+steps of the run only take in ascending order, each above the last one of its row, are left out too if
+the run asks nothing else of them: a number above the last one always exists, so the condition forbids
+no run. The sequence numbers of packets are such numbers in a run that takes no update unavailable
+packet and claims nothing about them. A cell that begins with the value of another one and is set with it,
+in the same words, by every step of the run repeats it, and the copy has one of the two: so the boot count
+a device keeps is the boot count of its session in a run in which no device takes an announcement of its own.
+Symbols that never change and that nothing but axioms uses are left out with these axioms where they can be
+found for every run of the copy, whatever else it holds: an order of a sort, the adjacency of epochs with the
+owner keys of an epoch, the fields of a transfer key. So nothing the solver is asked about stands unused.
 
 mypyvy does not check that the verification conditions lie in a decidable fragment. A result
 "all ok" is a proof. The time Z3 takes on one question depends on its random seed: a second under
@@ -283,6 +307,18 @@ property (`--check-invariant`) or one step (`--check-transition`) at a time wher
 - The properties are those written in `bus.pyv`. Secrecy of the packet body, wire formats, the
   cryptographic algorithms and liveness are not in the model.
 - The assumptions on the environment are listed at the top of `bus.pyv`.
+- The key of a direction is given by the two devices and their sessions in the model (`key_of`). The model
+  does not say that two directions have two keys: what is proved holds in every world, those included in
+  which they have, as on the bus. In the format a pipe that two sessions open
+  again has keys of its own and sequence numbers from zero (Sections 7.2 and 9.2); here the numbers go
+  on, and the receiver keeps the number it took for its whole session. A sequence number is any number
+  above the last one, not the next one, and the limit of the packets sealed with one key is not in the
+  model. The bootstrapping is one step, and a state request packet and a line packet are no steps, so
+  nothing is shown of their sequence numbers.
+- A session number is the boot count in the model, so two sessions under one boot count differ only by
+  who announced them. The start of a session writes the boot count and begins the session in one step:
+  a start cut short before the count is written is no step of the model. That a device announces a
+  session at every start is progress, which the model does not prove.
 - Some of what a device stores is in neither model as stored state: the admission requests a host
   holds and the groups of earlier epochs it keeps for the owner key update records it gives (the keys
   model has them only as facts that last), the count of failed attempts of a short code, and which

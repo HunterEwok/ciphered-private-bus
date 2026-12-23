@@ -19,16 +19,21 @@ use std::collections::{BTreeMap, BTreeSet};
 use cpb_simulator::interface::{Destination, EventDetail};
 use cpb_simulator::owner::GroupStateOrder;
 use cpb_simulator::world::{Happening, Observer};
-use cpb_simulator::{Participant, World};
+use cpb_simulator::{Envelope, Participant, World};
 use cpb_sys::{
     cpb_core_state, cpb_event_kind, cpb_key_reference, cpb_message_kind, cpb_peer_state, cpb_record_kind, cpb_role,
     cpb_transfer_direction,
 };
 
+use crate::observe::{AnnouncedSession, announced_session, suite_lengths};
 use crate::{Claim, Strength, record};
 
 /// The kind byte of a message header (format 3.1).
 const KIND_OFFSET: usize = 2;
+/// Where the key pointer begins in a packet header, and the bytes of that header: the sequence number
+/// follows the key pointer and ends it (format 9.1).
+const KEY_POINTER_OFFSET: usize = 3;
+const PACKET_HEADER_LENGTH: usize = 19;
 /// The function that erases a core: what the device was is gone with it (api.md 3.4).
 const WIPE: &str = "cpb_core_wipe";
 /// The functions by which a device sends in a transfer.
@@ -166,6 +171,11 @@ pub struct Oracle {
     approved: BTreeSet<GroupStateOrder>,
     /// Key references of devices whose records the adversary holds.
     captured_keys: BTreeSet<Vec<u8>>,
+    /// The first message an honest device sent under each key pointer and sequence number, as the packet
+    /// header holds the two.
+    sealed: BTreeMap<Vec<u8>, u64>,
+    /// The session public key an honest device announced under each boot count, by its key reference.
+    announced: BTreeMap<(Vec<u8>, u32), Vec<u8>>,
 }
 
 impl Oracle {
@@ -178,6 +188,8 @@ impl Oracle {
             views: BTreeMap::new(),
             approved: BTreeSet::new(),
             captured_keys: BTreeSet::new(),
+            sealed: BTreeMap::new(),
+            announced: BTreeMap::new(),
         }
     }
 
@@ -265,6 +277,14 @@ impl Oracle {
         };
         let is_kind = |kind: cpb_message_kind| envelope.bytes.get(KIND_OFFSET) == Some(&kind.0.to_le_bytes()[0]);
         let packet = is_kind(cpb_message_kind::CPB_MESSAGE_PACKET);
+        if packet {
+            self.sealed_packet(world, device, envelope, broken);
+        }
+        let suite = world.devices.get(device).and_then(|holder| holder.config.cipher_suites.first().copied());
+        let session = suite.and_then(suite_lengths).and_then(|lengths| announced_session(&envelope.bytes, &lengths));
+        if let Some(session) = session {
+            self.announced_own_session(device, session, broken);
+        }
         let for_its_group = packet || is_kind(cpb_message_kind::CPB_MESSAGE_HOST_LINE);
         if let Destination::Device { key_reference, .. } = &envelope.destination {
             if packet && key_reference.as_slice() == view.reference.as_slice() {
@@ -289,6 +309,47 @@ impl Oracle {
                     observed: format!("device {device} sent message {id} to a device whose key it knows copied"),
                 });
             }
+        }
+    }
+
+    /// A packet an honest device sent: the first under its key and sequence number, or byte for byte the one
+    /// it sent before under them, which a device may send again (format 9.2, 9.9).
+    fn sealed_packet(&mut self, world: &World, device: usize, packet: &Envelope, broken: &mut Vec<Broken>) {
+        let Some(key_and_number) = packet.bytes.get(KEY_POINTER_OFFSET..PACKET_HEADER_LENGTH) else {
+            return;
+        };
+        let first = *self.sealed.entry(key_and_number.to_vec()).or_insert(packet.id);
+        let is_another = first != packet.id
+            && world.seen.iter().any(|envelope| envelope.id == first && envelope.bytes != packet.bytes);
+        if is_another {
+            broken.push(Broken {
+                property: "no_two_packets_are_sealed_with_one_key_and_sequence_number",
+                expected: "a device seals no two packets with one key and sequence number",
+                observed: format!(
+                    "device {device} sent packet {} with the key pointer and sequence number of the other packet {first}",
+                    packet.id
+                ),
+            });
+        }
+    }
+
+    /// A session announcement an honest device sent: of its own session, the only one under that boot
+    /// count, or one of another device, which it sends back as it is (format 7.3). A device that gave no
+    /// snapshot yet holds no session of another.
+    fn announced_own_session(&mut self, device: usize, session: AnnouncedSession, broken: &mut Vec<Broken>) {
+        let view = self.view(device);
+        let is_its_own = view.reference.is_empty() || view.reference == session.device;
+        if !is_its_own || self.captured_keys.contains(&session.device) {
+            return;
+        }
+        let boot_count = session.boot_count;
+        let first = self.announced.entry((session.device, boot_count)).or_insert_with(|| session.session_key.clone());
+        if *first != session.session_key {
+            broken.push(Broken {
+                property: "no_second_session_under_a_boot_count_announced",
+                expected: "a device announces no second session under a boot count it announced a session under",
+                observed: format!("device {device} announced two session key pairs under boot count {boot_count}"),
+            });
         }
     }
 
@@ -927,8 +988,9 @@ mod tests {
     use cpb_sys::{cpb_core_state, cpb_event_kind, cpb_message_kind, cpb_role, cpb_status, cpb_transfer_direction};
 
     use super::{
-        Broken, GroupStateOrder, Oracle, Sending, SessionFields, WIPE, copied_has_no_session, evidence_kept,
-        peer_boot_counts, same_host_in_epoch, snapshot,
+        AnnouncedSession, Broken, GroupStateOrder, KEY_POINTER_OFFSET, KIND_OFFSET, Oracle, PACKET_HEADER_LENGTH,
+        Sending, SessionFields, WIPE, copied_has_no_session, evidence_kept, peer_boot_counts, same_host_in_epoch,
+        snapshot,
     };
 
     /// The device under the oracle.
@@ -1215,6 +1277,79 @@ mod tests {
             });
             let mut found = Vec::new();
             oracle.sent(&world, DEVICE, MESSAGE, &mut found);
+            assert_eq!(named(&found), broken);
+        }
+    }
+
+    /// The packet number `id` that `DEVICE` sent under a key pointer and a sequence number of one byte each,
+    /// the other bytes of both zero.
+    fn sent_packet(id: u64, key: u8, number: u8, content: u8) -> Envelope {
+        const LAST_OF_NUMBER: usize = PACKET_HEADER_LENGTH - 1;
+        let header = (0..PACKET_HEADER_LENGTH).map(|offset| match offset {
+            KIND_OFFSET => cpb_message_kind::CPB_MESSAGE_PACKET.0.to_le_bytes()[0],
+            KEY_POINTER_OFFSET => key,
+            LAST_OF_NUMBER => number,
+            _ => 0,
+        });
+        let bytes = header.chain([content]).collect();
+        Envelope {
+            id,
+            from: Participant::Device(DEVICE),
+            from_address: Vec::new(),
+            destination: Destination::Device { key_reference: OTHER_MEMBER.to_vec(), address: Vec::new() },
+            bytes,
+            sent_at: 0,
+        }
+    }
+
+    #[test]
+    fn another_packet_under_one_key_and_sequence_number_is_seen() {
+        const KEY: u8 = 1;
+        const CONTENT: u8 = 1;
+        const OTHER: u8 = 2;
+        for (key, number, content, broken) in [
+            (KEY, 0, CONTENT, &[][..]),
+            (KEY, 1, OTHER, &[][..]),
+            (OTHER, 0, OTHER, &[][..]),
+            (KEY, 0, OTHER, &["no_two_packets_are_sealed_with_one_key_and_sequence_number"][..]),
+        ] {
+            let mut world = World::new(0);
+            world.seen = vec![sent_packet(0, KEY, 0, CONTENT), sent_packet(1, key, number, content)];
+            let mut oracle = oracle();
+            let mut found = Vec::new();
+            oracle.sent(&world, DEVICE, 0, &mut found);
+            assert!(found.is_empty());
+            oracle.sent(&world, DEVICE, 1, &mut found);
+            assert_eq!(named(&found), broken);
+        }
+    }
+
+    #[test]
+    fn a_second_session_under_one_boot_count_is_seen() {
+        const DEVICE_REFERENCE: &[u8] = b"device";
+        const SECOND: &[&str] = &["no_second_session_under_a_boot_count_announced"];
+        let session = |device: &[u8], boot_count, key: &[u8]| AnnouncedSession {
+            device: device.to_vec(),
+            session_key: key.to_vec(),
+            boot_count,
+        };
+        for (reference, captured, second, broken) in [
+            (DEVICE_REFERENCE, false, session(DEVICE_REFERENCE, 1, b"first"), &[][..]),
+            (DEVICE_REFERENCE, false, session(DEVICE_REFERENCE, 2, b"second"), &[][..]),
+            (DEVICE_REFERENCE, false, session(DEVICE_REFERENCE, 1, b"second"), SECOND),
+            (DEVICE_REFERENCE, true, session(DEVICE_REFERENCE, 1, b"second"), &[][..]),
+            (DEVICE_REFERENCE, false, session(OTHER_MEMBER, 1, b"second"), &[][..]),
+            (b"", false, session(DEVICE_REFERENCE, 1, b"second"), SECOND),
+        ] {
+            let mut oracle = oracle();
+            oracle.view(DEVICE).reference = reference.to_vec();
+            let mut found = Vec::new();
+            oracle.announced_own_session(DEVICE, session(DEVICE_REFERENCE, 1, b"first"), &mut found);
+            assert!(found.is_empty());
+            if captured {
+                oracle.captured_keys.insert(DEVICE_REFERENCE.to_vec());
+            }
+            oracle.announced_own_session(DEVICE, second, &mut found);
             assert_eq!(named(&found), broken);
         }
     }

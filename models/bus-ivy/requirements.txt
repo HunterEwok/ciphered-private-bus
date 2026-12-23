@@ -1,0 +1,40 @@
+# SPDX-License-Identifier: MPL-2.0
+# SPDX-FileCopyrightText: 2026 HunterEwok
+#
+# Ivy and what it needs, for CPython 3.10 on Linux x86-64, each pinned by version and hash:
+#   uv pip install --require-hashes -r models/bus-ivy/requirements.txt
+ms-ivy==1.8.26 \
+    --hash=sha256:2a71da0bb2ce6314ddb40b6d76c6d734b8102db51c158477c2ef85b45da65dc1 \
+    --hash=sha256:d2f8df47e4731f2e23f7b5ab0852662e871217a9506c36310d75d81a9f09219c
+ordered-set==4.1.0 \
+    --hash=sha256:046e1132c71fcf3330438a539928932caf51ddbc582496833e23de611de14562 \
+    --hash=sha256:694a8e44c87657c59292ede72891eb91d34131f6531463aab3009191c77364a8
+    # via ms-ivy
+ply==3.11 \
+    --hash=sha256:00c7c1aaa88358b9c765b6d3000c6eec0ba42abca5351b095321aef446081da3 \
+    --hash=sha256:096f9b8350b65ebd2fd1346b12452efe5b9607f7482813ffca50c22722a807ce
+    # via ms-ivy
+pydot==4.0.1 \
+    --hash=sha256:869c0efadd2708c0be1f916eb669f3d664ca684bc57ffb7ecc08e70d5e93fee6 \
+    --hash=sha256:c2148f681c4a33e08bf0e26a9e5f8e4099a82e0e2a068098f32ce86577364ad5
+    # via ms-ivy
+pyparsing==3.3.4 \
+    --hash=sha256:908d480b884e4c8418067f47abf4c4a90ac920b2b4e9436d6ca18080337b2dac \
+    --hash=sha256:dc235457bb2f8ec8dd7c902195634c4287a65c7a8cd616570a530538299fc260
+    # via
+    #   ms-ivy
+    #   pydot
+tarjan==0.2.4 \
+    --hash=sha256:a9d7e93368c8c75d33b0849801f2687a59c91e0ae487b8ba7e97e431e841a514
+    # via ms-ivy
+z3-solver==5.5.0.0 \
+    --hash=sha256:239cde079c115b0ae0cc5fea8c1d4e03c2ed769730080465ee8ae0a94205af1f \
+    --hash=sha256:671188afcc1f551c7ca6001e33be5ba5ffeafe1c99aeb592bda8cb8dd54d989a \
+    --hash=sha256:9dcffbd8f18f12307611d484d37eb562dacb2c7bb2df3fedbc93e9c61ed1c915 \
+    --hash=sha256:a48f023c77cbd15a9b1a91289e72a4cf186670478a06434e1bc77c98c76b2374 \
+    --hash=sha256:bbd26dcdadf3e40f234fa51680298602831746741edb5346a55b6ee898d2834a \
+    --hash=sha256:c5b8e9128dc835a341ab603541e8439af2c8643ee90900f77dc37e8edd6442f4 \
+    --hash=sha256:da263914d924fae7893d4c85a6fcecfe5fd114a6db44919d38ed7b7ff7efef5c \
+    --hash=sha256:e891d3a0e31f5899d3beed8345b4565787cb59d9e2bb205ec86a776674096e89 \
+    --hash=sha256:fd14a8733748c4e5a6f8aa458ab592753436c97ee0900a17bcfd6f618bc7d060
+    # via ms-ivy

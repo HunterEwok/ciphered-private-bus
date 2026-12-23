@@ -3,1689 +3,1873 @@
 
 # The bus model (models/bus) and the tests of a core.
 #
-# A [[property]] row is one `safety` line of models/bus/bus.pyv. Its status is one of:
-#   oracle = true: tests/conformance/src/oracle.rs checks it after every step of every test that
-#                  builds a group; that file names the property where it reports it broken;
-#   tests = [...]: tests, as file::function under tests/conformance/tests, whose runs reach what the
-#                  property is about and check it through the interface;
-#   awaits = "...": what the tests lack to reach it; a later part of the tests brings it;
-#   outside = "...": why the interface does not show it.
-# A [[run]] row is one `trace` of models/bus/bus_traces.pyv.part (reachable: the tests named
-# reproduce it on the core) or of models/bus/bus_impossible.pyv.part (impossible: the tests named
-# try it, and refused_by says how the core refuses it). Its status is tests, awaits or outside.
-# A [[keys_run]] row is an `executable_` lemma of models/keys/keys.spthy, a run the tests reproduce;
-# a [[keys_variant]] row is a variant listed in its header: the check the variant leaves out, which
-# the tests named make sure the core does. A [[keys_restriction]] row is a restriction of that model
-# that states what a device does and that no lemma or variant checks: the tests named do.
-# In the model a member that takes an update unavailable packet stops. The text lets it wait and go on
-# (format 9.8), so of runs 61, 63, 65 and 81 the tests reach that packet and check there what the text
-# says.
-# .github/scripts/check_model_table.py checks that every property, run, lemma and variant has its row.
+# A
 
 [[property]]
-name = "only_owner"
+name = "device_holds_only_group_states_the_group_owner_approved"
 oracle = true
 
 [[property]]
-name = "no_rollback"
+name = "device_never_returns_to_an_earlier_group_state"
 oracle = true
 
 [[property]]
-name = "bind_first"
+name = "device_holds_a_group_state_only_after_it_entered_the_group"
 oracle = true
 
 [[property]]
-name = "closed_is_last"
+name = "group_closure_is_the_last_group_state_of_its_epoch"
 tests = ["tests/conformance/tests/captured_model.rs::host_makes_only_group_states_the_format_allows"]
 
 [[property]]
-name = "top_is_closure"
+name = "last_number_of_an_epoch_belongs_to_group_closure"
 tests = ["tests/conformance/tests/captured_model.rs::host_makes_only_group_states_the_format_allows"]
 
 [[property]]
-name = "held_epoch"
+name = "held_group_state_is_never_of_a_later_epoch_than_the_device"
 oracle = true
 
 [[property]]
-name = "move_by_record"
+name = "device_enters_an_epoch_only_with_its_owner_key_update"
 tests = ["tests/conformance/tests/closure_and_epochs.rs::owner_key_update_moves_devices_to_the_next_epoch", "tests/conformance/tests/closure_and_epochs.rs::member_passes_the_epochs_it_missed_before_the_closure"]
 
 [[property]]
-name = "closure_final"
+name = "device_that_took_group_closure_keeps_it"
 oracle = true
 
 [[property]]
-name = "stopped_is_silent"
+name = "stopped_device_takes_no_step_in_the_group"
 oracle = true
 
 [[property]]
-name = "closing_host_only_brings"
+name = "host_after_group_closure_only_brings_members_that_fell_behind"
 oracle = true
 
 [[property]]
-name = "closing_only_host"
+name = "only_the_host_goes_on_after_group_closure"
 tests = ["tests/conformance/tests/closure_and_epochs.rs::devices_take_the_group_closure_of_their_epoch", "tests/conformance/tests/life_cycle.rs::the_whole_life_of_a_group"]
 
 [[property]]
-name = "no_way_back"
+name = "device_never_returns_to_an_epoch_it_left"
 oracle = true
 
 [[property]]
-name = "no_state_of_left_epoch"
+name = "device_takes_no_group_state_of_an_epoch_it_left"
 tests = ["tests/conformance/tests/schedule_epochs.rs::a_closure_of_an_epoch_reaches_only_the_devices_still_in_it"]
 
 [[property]]
-name = "own_epoch"
+name = "no_transfer_until_the_group_state_is_of_the_current_epoch"
 tests = ["tests/conformance/tests/schedule_epochs.rs::a_member_that_passed_by_the_update_alone_waits_for_a_group_state_of_its_epoch", "tests/conformance/tests/schedule_epochs.rs::a_pipe_of_the_next_epoch_carries_nothing_before_its_group_state"]
 
 [[property]]
-name = "epoch_by_epoch"
+name = "missed_epochs_are_passed_one_by_one_in_order"
 tests = ["tests/conformance/tests/closure_and_epochs.rs::member_passes_the_epochs_it_missed_before_the_closure"]
 
 [[property]]
-name = "update_by_next_key"
+name = "epoch_begins_only_by_the_group_owner_or_a_stolen_next_key"
 tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs", "tests/conformance/tests/stolen_owner_key.rs::a_stolen_next_owner_key_moves_and_closes_the_group"]
 
 [[property]]
-name = "closure_by_next_key"
+name = "group_is_closed_only_by_the_group_owner_or_a_stolen_next_key"
 tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs", "tests/conformance/tests/stolen_owner_key.rs::a_stolen_next_owner_key_moves_and_closes_the_group", "tests/conformance/tests/stolen_owner_key.rs::a_stolen_key_closes_the_group_only_for_the_epoch_it_was_next_in"]
 
 [[property]]
-name = "bootstrapped_by_host"
+name = "only_the_host_bootstraps_a_new_device"
 tests = ["tests/conformance/tests/life_cycle.rs::new_device_bootstraps_with_a_code_of_the_host", "tests/conformance/tests/codes.rs::host_answers_only_the_code_it_holds_for_that_device"]
 
 [[property]]
-name = "shown_kept"
+name = "new_device_accepts_only_a_group_state_later_than_the_one_shown"
 tests = ["tests/conformance/tests/schedule_hosts.rs::a_new_device_takes_no_group_state_earlier_than_the_one_it_was_shown"]
 
 [[property]]
-name = "shown_by_bootstrap"
+name = "group_state_is_shown_only_to_a_bootstrapped_device"
 tests = ["tests/conformance/tests/schedule_hosts.rs::a_new_device_takes_no_group_state_earlier_than_the_one_it_was_shown"]
 
 [[property]]
-name = "session_one_epoch_s"
+name = "packet_is_sent_in_a_session_of_the_epoch_of_its_group_state"
 tests = ["tests/conformance/tests/closure_and_epochs.rs::owner_key_update_moves_devices_to_the_next_epoch", "tests/conformance/tests/life_cycle.rs::the_whole_life_of_a_group"]
 
 [[property]]
-name = "session_one_epoch_r"
+name = "packet_is_accepted_in_a_session_of_the_epoch_of_its_state"
 tests = ["tests/conformance/tests/closure_and_epochs.rs::owner_key_update_moves_devices_to_the_next_epoch", "tests/conformance/tests/life_cycle.rs::the_whole_life_of_a_group"]
 
 [[property]]
-name = "waits_for_session"
+name = "device_without_a_session_takes_no_step"
 tests = ["tests/conformance/tests/closure_and_epochs.rs::owner_key_update_moves_devices_to_the_next_epoch", "tests/conformance/tests/events.rs::sessions_end_at_their_lifetime", "tests/conformance/tests/time.rs::a_jump_in_time_ends_what_it_passes"]
 
 [[property]]
-name = "move_ends_session"
+name = "session_ends_with_its_epoch_its_lifetime_or_a_stop"
 tests = ["tests/conformance/tests/closure_and_epochs.rs::owner_key_update_moves_devices_to_the_next_epoch"]
 
 [[property]]
-name = "ended_session_unused"
+name = "device_never_goes_on_in_a_session_it_ended"
 tests = ["tests/conformance/tests/events.rs::sessions_end_at_their_lifetime", "tests/conformance/tests/time.rs::a_jump_in_time_ends_what_it_passes"]
 
 [[property]]
-name = "closed_empty"
+name = "closed_group_has_no_host_no_members_and_no_permissions"
 tests = ["tests/conformance/tests/captured_model.rs::host_makes_only_group_states_the_format_allows"]
 
 [[property]]
-name = "host_is_member"
+name = "host_is_a_group_member"
 tests = ["tests/conformance/tests/captured_model.rs::host_makes_only_group_states_the_format_allows"]
 
 [[property]]
-name = "host_perm_all"
+name = "host_may_send_to_every_group_member"
 tests = ["tests/conformance/tests/captured_model.rs::host_makes_only_group_states_the_format_allows"]
 
 [[property]]
-name = "suspension_shape"
+name = "only_a_group_member_other_than_the_host_is_suspended"
 tests = ["tests/conformance/tests/commands.rs::host_suspends_and_certifies"]
 
 [[property]]
-name = "certified_shape"
+name = "certificate_suspends_only_members_other_than_the_host"
 tests = ["tests/conformance/tests/commands.rs::host_suspends_and_certifies"]
 
 [[property]]
-name = "suspension_certified"
+name = "every_suspension_is_in_a_group_state_certificate"
 tests = ["tests/conformance/tests/commands.rs::host_suspends_and_certifies"]
 
 [[property]]
-name = "first_cstate_unsuspended"
+name = "first_certificate_of_a_group_state_suspends_nobody"
 tests = ["tests/conformance/tests/first_certificates.rs::suspensions_wait_for_the_first_certificate"]
 
 [[property]]
-name = "state_by_host_key"
+name = "held_certificate_is_signed_by_the_host_of_the_held_group_state"
 tests = ["tests/conformance/tests/packets.rs::a_certificate_of_a_later_group_state_brings_the_member_forward", "tests/conformance/tests/life_cycle.rs::bootstrapped_device_becomes_a_group_member"]
 
 [[property]]
-name = "replaced_host_silent"
+name = "replaced_host_certifies_nothing_a_member_holds"
 tests = ["tests/conformance/tests/schedule_hosts.rs::the_former_host_named_as_a_member_sends_as_one"]
 
 [[property]]
-name = "signed_by_host"
+name = "only_the_host_signs_its_group_state_certificates"
 tests = ["tests/conformance/tests/captured_model.rs::member_takes_no_certificate_its_host_did_not_sign_or_that_revokes_the_host"]
 
 [[property]]
-name = "fresh_state"
+name = "held_certificate_was_sent_for_the_current_session"
 tests = ["tests/conformance/tests/captured_group_states.rs::member_takes_no_certificate_that_swaps_another_under_its_host_number", "tests/conformance/tests/captured_model.rs::packets_under_the_keys_of_an_ended_session_give_nothing"]
 
 [[property]]
-name = "cstate_is_current"
+name = "last_certificate_lists_exactly_the_current_suspensions"
 tests = ["tests/conformance/tests/commands.rs::host_suspends_and_certifies", "tests/conformance/tests/model_runs.rs::a_suspension_outlives_a_new_session_of_the_host_and_ends_with_its_group_state"]
 
 [[property]]
-name = "one_cstate_per_number"
+name = "host_never_signs_two_certificates_under_one_number"
 tests = ["tests/conformance/tests/commands.rs::host_suspends_and_certifies"]
 
 [[property]]
-name = "no_own_state_packet"
+name = "host_sends_no_certificate_to_itself"
 oracle = true
 
 [[property]]
-name = "state_packet_to_signed"
+name = "certificate_is_sent_only_to_a_session_its_device_announced"
 tests = ["tests/conformance/tests/announcements.rs::host_answers_the_sessions_of_group_members"]
 
 [[property]]
-name = "state_packet_to_member"
+name = "certificate_is_sent_only_to_a_group_member"
 tests = ["tests/conformance/tests/announcements.rs::host_answers_strangers_once_and_old_addresses_not_at_all"]
 
 [[property]]
-name = "state_taken_by_member"
+name = "certificate_is_taken_only_by_a_group_member"
 oracle = true
 
 [[property]]
-name = "cstate_no_rollback"
+name = "device_never_takes_a_certificate_with_a_lower_number"
 oracle = true
 
 [[property]]
-name = "no_substitution"
+name = "device_never_takes_another_certificate_under_the_same_number"
 tests = ["tests/conformance/tests/captured_group_states.rs::member_takes_no_certificate_that_swaps_another_under_its_host_number"]
 
 [[property]]
-name = "fresh_cstate"
+name = "certificate_is_no_older_than_the_session_that_took_it"
 tests = ["tests/conformance/tests/schedule_sessions.rs::a_restarted_member_takes_the_host_messages_in_the_order_given"]
 
 [[property]]
-name = "suspension_kept"
+name = "no_packet_from_a_suspended_group_member"
 oracle = true
 
 [[property]]
-name = "mark_kept"
+name = "no_packet_to_or_from_a_device_with_a_revoked_key"
 oracle = true
 
 [[property]]
-name = "state_first"
+name = "no_exchange_between_members_before_the_certificate"
 oracle = true
 
 [[property]]
-name = "this_state"
+name = "accepted_packet_is_of_the_group_state_the_receiver_holds"
 tests = ["tests/conformance/tests/group_states.rs::devices_take_announcements_and_packets_of_their_own_group_state"]
 
 [[property]]
-name = "this_session"
+name = "accepted_packet_is_of_the_current_session_of_the_receiver"
 tests = ["tests/conformance/tests/announcements.rs::host_answers_strangers_once_and_old_addresses_not_at_all"]
 
 [[property]]
-name = "announced_first"
+name = "transfer_is_accepted_only_from_an_announced_session"
 tests = ["tests/conformance/tests/life_cycle.rs::group_members_send_a_transfer", "tests/conformance/tests/packets.rs::member_without_certificate_takes_no_transfer_of_another_member"]
 
 [[property]]
-name = "held_session"
+name = "packet_is_accepted_only_from_the_session_held_of_its_sender"
 oracle = true
 
 [[property]]
-name = "peer_session"
+name = "no_packet_from_an_older_session_of_the_sender"
 tests = ["tests/conformance/tests/message_checks.rs::an_older_announcement_is_answered_with_the_newer_one"]
 
 [[property]]
-name = "no_own_session"
+name = "device_holds_no_session_with_itself"
 oracle = true
 
 [[property]]
-name = "receiver_session"
+name = "no_packet_is_sent_to_an_older_session_of_the_receiver"
 tests = ["tests/conformance/tests/schedule_transfers.rs::a_sender_sends_only_to_the_newest_session_of_its_receiver"]
 
 [[property]]
-name = "copied_only_captured"
+name = "key_is_held_as_copied_only_if_its_device_is_compromised"
 tests = ["tests/conformance/tests/captured_model.rs::devices_take_only_evidence_the_captured_key_signed_twice"]
 
 [[property]]
-name = "blocked_on_evidence"
+name = "key_is_held_as_copied_only_on_evidence"
 tests = ["tests/conformance/tests/captured_model.rs::devices_take_only_evidence_the_captured_key_signed_twice"]
 
 [[property]]
-name = "evidence_about_held"
+name = "evidence_is_taken_only_about_a_device_whose_entry_is_held"
 tests = ["tests/conformance/tests/evidence_and_removal.rs::a_copied_key_is_passed_to_the_host_and_stops_the_copy"]
 
 [[property]]
-name = "evidence_sent_real"
+name = "host_sends_only_real_evidence"
 tests = ["tests/conformance/tests/captured_model.rs::devices_take_only_evidence_the_captured_key_signed_twice"]
 
 [[property]]
-name = "evidence_sent_held"
+name = "host_sends_only_evidence_it_keeps"
 tests = ["tests/conformance/tests/captured_revocations.rs::a_new_host_revokes_a_key_it_keeps_only_by_reference"]
 
 [[property]]
-name = "evidence_sent_to_peer"
+name = "evidence_goes_only_to_members_that_exchange_with_the_device"
 tests = ["tests/conformance/tests/packets.rs::a_member_takes_evidence_from_the_host_without_sending_it_back"]
 
 [[property]]
-name = "nothing_from_copied"
+name = "nothing_is_accepted_from_a_device_whose_key_is_copied"
 oracle = true
 
 [[property]]
-name = "nothing_to_copied"
+name = "nothing_is_sent_to_a_device_whose_key_is_copied"
 oracle = true
 
 [[property]]
-name = "evidence_kept"
+name = "copied_key_is_never_forgotten"
 oracle = true
 
 [[property]]
-name = "answer_lower"
+name = "announcement_is_sent_back_only_to_a_lower_boot_count"
 tests = ["tests/conformance/tests/message_checks.rs::an_older_announcement_is_answered_with_the_newer_one", "tests/conformance/tests/announcements.rs::devices_answer_their_host_and_send_back_the_newer_session"]
 
 [[property]]
-name = "own_higher_only_captured"
+name = "own_key_under_an_unreached_boot_count_gives_evidence"
 tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it", "tests/conformance/tests/adversary.rs::messages_given_again_change_nothing"]
 
 [[property]]
-name = "window_holds_own_epoch"
-outside = "the owner key update records a device keeps are its memory: the interface shows them only through the update unavailable packets the host sends, which the tests named by unavailable_only_below check"
+name = "member_never_changes_the_host_within_an_epoch"
+oracle = true
 
 [[property]]
-name = "member_keeps_no_records"
-outside = "the owner key update records a device keeps are its memory: the interface shows them only through the update unavailable packets the host sends, which the tests named by unavailable_only_below check"
+name = "host_holds_only_an_epoch_begun_on_it"
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs", "tests/conformance/tests/stolen_owner_key.rs::a_stolen_next_owner_key_moves_and_closes_the_group", "tests/conformance/tests/former_hosts.rs::a_host_found_later_learns_of_the_host_made_in_its_place"]
 
 [[property]]
-name = "window_kept"
+name = "new_host_begins_its_epoch_only_with_the_group_owner"
+tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take", "tests/conformance/tests/owner_signatures.rs::a_wrong_owner_signature_changes_nothing", "tests/conformance/tests/new_hosts.rs::the_update_approved_on_a_new_host_is_not_taken_from_the_network"]
+
+[[property]]
+name = "host_without_a_group_state_has_no_session"
+tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take", "tests/conformance/tests/new_hosts.rs::a_device_that_takes_a_group_copy_becomes_the_host"]
+
+[[property]]
+name = "new_host_takes_only_a_group_state_that_names_it"
+tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_does_not_take", "tests/conformance/tests/captured_model.rs::host_makes_only_group_states_the_format_allows"]
+
+[[property]]
+name = "only_the_current_host_acts_as_the_host"
+tests = ["tests/conformance/tests/schedule_hosts.rs::the_former_host_left_out_of_the_new_group_state_stops_as_removed", "tests/conformance/tests/former_hosts.rs::a_host_found_later_learns_of_the_host_made_in_its_place", "tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
+
+[[property]]
+name = "host_keeps_every_owner_key_update_up_to_its_epoch"
+tests = ["tests/conformance/tests/new_group_states.rs::a_member_of_an_earlier_epoch_becomes_the_host", "tests/conformance/tests/schedule_epochs.rs::a_member_passes_two_epochs_by_one_group_state_update"]
+
+[[property]]
+name = "host_keeps_no_owner_key_updates_beyond_its_own_epoch"
+outside = "the owner key update records a device keeps are its memory: the interface shows them only through the update unavailable packets the host sends, which the tests named by update_is_unavailable_only_below_the_updates_the_host_keeps check"
+
+[[property]]
+name = "only_the_host_keeps_owner_key_updates"
+outside = "the owner key update records a device keeps are its memory: the interface shows them only through the update unavailable packets the host sends, which the tests named by update_is_unavailable_only_below_the_updates_the_host_keeps check"
+
+[[property]]
+name = "host_brings_a_member_only_from_an_epoch_it_keeps_updates_of"
 tests = ["tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_forward_waits"]
 
 [[property]]
-name = "unavailable_only_below"
+name = "update_is_unavailable_only_below_the_updates_the_host_keeps"
 tests = ["tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_forward_waits"]
 
 [[property]]
-name = "unavailable_to_signed"
+name = "update_unavailable_goes_only_to_an_announced_session"
 tests = ["tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_forward_waits"]
 
 [[property]]
-name = "unavailable_by_host"
+name = "update_unavailable_is_taken_only_from_the_current_host"
 tests = ["tests/conformance/tests/schedule_epochs.rs::a_host_after_the_closure_tells_a_member_it_cannot_bring_forward", "tests/conformance/tests/captured_group_states.rs::member_discards_update_unavailable_packets_of_another_member"]
 
 [[property]]
-name = "unavailable_authentic"
+name = "update_unavailable_taken_was_made_by_the_host"
 tests = ["tests/conformance/tests/captured_model.rs::member_waits_after_an_update_unavailable_packet_of_its_host", "tests/conformance/tests/captured_group_states.rs::member_discards_update_unavailable_packets_of_another_member"]
 
 [[property]]
-name = "unavailable_from_host"
+name = "only_the_host_makes_update_unavailable"
 tests = ["tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_forward_waits"]
 
 [[property]]
-name = "unavailable_only_behind"
+name = "update_unavailable_comes_only_to_a_member_that_fell_behind"
 tests = ["tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_forward_waits"]
 
 [[property]]
-name = "no_update_kept"
-tests = ["tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_forward_waits"]
-
-[[property]]
-name = "removed_by_owner"
+name = "member_is_removed_only_by_a_group_state_without_its_key"
 tests = ["tests/conformance/tests/packets.rs::a_removed_member_gets_no_packet_and_learns_it_in_its_next_session", "tests/conformance/tests/group_states.rs::a_state_without_a_bootstrapped_device_does_not_remove_it", "tests/conformance/tests/evidence_and_removal.rs::a_removed_member_learns_its_removal_from_the_host"]
 
 [[property]]
-name = "removed_stops"
+name = "removed_member_stops"
 tests = ["tests/conformance/tests/packets.rs::a_removed_member_gets_no_packet_and_learns_it_in_its_next_session", "tests/conformance/tests/evidence_and_removal.rs::a_removed_member_learns_its_removal_from_the_host"]
 
 [[property]]
-name = "cstate_names_copied"
+name = "only_the_group_owner_removes_a_member"
+tests = ["tests/conformance/tests/captured_group_states.rs::member_takes_its_removal_only_under_the_owner_signature", "tests/conformance/tests/captured_model.rs::member_waits_after_an_update_unavailable_packet_of_its_host"]
+
+[[property]]
+name = "last_certificate_revokes_every_key_the_host_holds_as_copied"
 tests = ["tests/conformance/tests/evidence_and_removal.rs::a_copied_key_is_passed_to_the_host_and_stops_the_copy"]
 
 [[property]]
-name = "cstate_copied_real"
+name = "certificate_revokes_only_copied_keys_of_group_members"
 tests = ["tests/conformance/tests/captured_model.rs::devices_take_only_evidence_the_captured_key_signed_twice"]
 
 [[property]]
-name = "revoked_host_refused"
+name = "certificate_that_revokes_the_key_of_its_host_is_refused"
 oracle = true
 
 [[property]]
-name = "host_never_marked"
+name = "held_certificate_never_revokes_the_key_of_its_host"
 tests = ["tests/conformance/tests/evidence_and_removal.rs::a_host_shown_its_own_key_copied_stops"]
 
 [[property]]
-name = "suspended_host_refused"
+name = "certificate_that_suspends_its_own_host_is_refused"
 oracle = true
 
 [[property]]
-name = "host_never_suspended"
+name = "held_certificate_never_suspends_its_host"
 tests = ["tests/conformance/tests/captured_model.rs::member_takes_no_certificate_its_host_did_not_sign_or_that_revokes_the_host"]
 
 [[property]]
-name = "accept_setup"
+name = "transfer_is_accepted_only_with_a_permission"
 tests = ["tests/conformance/tests/group_states.rs::announcements_need_a_permission_and_a_signature"]
 
 [[property]]
-name = "accept_d"
+name = "data_is_accepted_only_with_a_permission"
 tests = ["tests/conformance/tests/group_states.rs::announcements_need_a_permission_and_a_signature"]
 
 [[property]]
-name = "authentic_setup"
+name = "accepted_setup_packet_was_made_by_its_sender"
 tests = ["tests/conformance/tests/captured_model.rs::packets_under_the_keys_of_an_ended_session_give_nothing", "tests/conformance/tests/captured_model.rs::packets_of_an_uncaptured_sender_changed_in_flight_are_discarded"]
 
 [[property]]
-name = "authentic_d"
+name = "accepted_data_packet_was_made_by_its_sender"
 tests = ["tests/conformance/tests/captured_model.rs::packets_of_an_uncaptured_sender_changed_in_flight_are_discarded"]
 
 [[property]]
-name = "ended_session_setup"
+name = "no_forged_setup_packet_in_a_session_ended_before_the_compromise"
 tests = ["tests/conformance/tests/captured_model.rs::packets_under_the_keys_of_an_ended_session_give_nothing"]
 
 [[property]]
-name = "ended_session_d"
+name = "no_forged_data_packet_in_a_session_ended_before_the_compromise"
 tests = ["tests/conformance/tests/captured_model.rs::packets_under_the_keys_of_an_ended_session_give_nothing"]
 
 [[property]]
-name = "ended_session_state_packet"
+name = "no_forged_certificate_packet_in_an_ended_session_of_the_host"
 tests = ["tests/conformance/tests/captured_model.rs::packets_under_the_keys_of_an_ended_session_give_nothing"]
 
 [[property]]
-name = "authentic_state"
+name = "accepted_certificate_packet_was_made_by_the_host"
 tests = ["tests/conformance/tests/captured_model.rs::packets_under_the_keys_of_an_ended_session_give_nothing", "tests/conformance/tests/captured_group_states.rs::member_discards_update_unavailable_packets_of_another_member"]
 
 [[property]]
-name = "authentic_end"
+name = "accepted_end_of_transfer_flag_was_set_by_the_sender"
 tests = ["tests/conformance/tests/captured_model.rs::packets_of_an_uncaptured_sender_changed_in_flight_are_discarded"]
 
 [[property]]
-name = "ended_session_end"
+name = "no_forged_end_of_transfer_in_a_session_ended_before_compromise"
 tests = ["tests/conformance/tests/captured_model.rs::packets_under_the_keys_of_an_ended_session_give_nothing"]
 
 [[property]]
-name = "end_kept"
+name = "end_of_transfer_flag_is_never_removed_from_a_packet"
 tests = ["tests/conformance/tests/captured_model.rs::packets_of_an_uncaptured_sender_changed_in_flight_are_discarded"]
 
 [[property]]
-name = "send_setup"
+name = "receiver_accepts_nothing_after_the_end_of_a_transfer"
+tests = ["tests/conformance/tests/captured_group_states.rs::a_transfer_has_no_data_packet_above_the_one_marked_last"]
+
+[[property]]
+name = "transfer_is_opened_only_with_a_permission"
 tests = ["tests/conformance/tests/group_states.rs::announcements_need_a_permission_and_a_signature"]
 
 [[property]]
-name = "send_d"
+name = "data_is_sent_only_with_a_permission"
 tests = ["tests/conformance/tests/group_states.rs::announcements_need_a_permission_and_a_signature"]
 
 [[property]]
-name = "one_length"
+name = "transfer_has_one_maximum_length"
 oracle = true
 
 [[property]]
-name = "send_length"
+name = "sender_never_exceeds_the_length_it_declared"
 oracle = true
 
 [[property]]
-name = "end_is_last"
+name = "sender_sends_nothing_after_the_end_of_a_transfer"
 oracle = true
 
 [[property]]
-name = "at_most_once"
+name = "packet_is_accepted_at_most_once"
 oracle = true
 
 [[property]]
-name = "thresholds_kept"
+name = "nothing_at_or_below_a_threshold_is_accepted"
 tests = ["tests/conformance/tests/commands.rs::receivers_hold_back_packets_beyond_their_limits_and_thresholds"]
 
 [[property]]
-name = "after_setup"
+name = "data_is_accepted_only_in_an_accepted_transfer"
 oracle = true
 
 [[property]]
-name = "length"
+name = "data_is_accepted_only_within_the_length_of_its_transfer"
 oracle = true
 
 [[property]]
-name = "limit_below"
+name = "data_is_accepted_only_within_the_limit_of_the_receiver"
 oracle = true
 
 [[property]]
-name = "limit_one_rank_one_packet"
-outside = "the rank of a packet is only the order in which the receiver took it, a count of the model that no field of the interface shows; the oracle checks the number of each accepted packet against the limit (limit_below) and against packets taken twice (at_most_once)"
+name = "each_place_in_a_transfer_is_taken_by_one_packet"
+outside = "the rank of a packet is only the order in which the receiver took it, a count of the model that no field of the interface shows; the oracle checks the number of each accepted packet against the limit (data_is_accepted_only_within_the_limit_of_the_receiver) and against packets taken twice (packet_is_accepted_at_most_once)"
 
 [[property]]
-name = "limit_one_packet_one_rank"
-outside = "the rank of a packet is only the order in which the receiver took it, a count of the model that no field of the interface shows; the oracle checks the number of each accepted packet against the limit (limit_below) and against packets taken twice (at_most_once)"
+name = "each_packet_takes_one_place_in_a_transfer"
+outside = "the rank of a packet is only the order in which the receiver took it, a count of the model that no field of the interface shows; the oracle checks the number of each accepted packet against the limit (data_is_accepted_only_within_the_limit_of_the_receiver) and against packets taken twice (packet_is_accepted_at_most_once)"
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 1
-says = "the host certifies the group state; a member takes it and sends a packet with data to the host"
+says = "member_sends_data_to_the_host goal 7: \"A group member accepts a packet only if it has not been modified, and a transfer only if the group state it has accepted gives the sender permission for it.\" the host certifies the group state; a member takes it and sends a packet with data to the host"
 tests = ["tests/conformance/tests/packets.rs::host_takes_a_transfer_of_a_member_once", "tests/conformance/tests/model_runs.rs::member_sends_again_after_a_new_session"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 2
-says = "the host sends a packet with data to a member"
+says = "host_sends_data_to_a_member goal 7: \"The host has permission to send to every group member.\" the host sends a packet with data to a member"
 tests = ["tests/conformance/tests/model_runs.rs::host_sends_a_transfer_to_a_member_in_each_group_state"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 3
-says = "a member sends to another member; neither is the host"
+says = "member_opens_a_transfer_to_another_member goal 3: \"Neither the host nor any other group member is in the data path.\" a member sends to another member; neither is the host"
 tests = ["tests/conformance/tests/life_cycle.rs::group_members_send_a_transfer"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 4
-says = "after a restart a member takes a certificate packet for its new session and sends again"
+says = "member_sends_again_after_a_restart life cycle, step 6: \"The group member begins a new session at step 4.\" after a restart a member takes a certificate packet for its new session and sends again"
 tests = ["tests/conformance/tests/model_runs.rs::member_sends_again_after_a_new_session"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 5
-says = "after a restart a member accepts a setup packet of the host before it holds a group state certificate"
+says = "restarted_member_accepts_the_host_before_its_certificate goal 9: \"After each startup, update of the group state and expiry of the session lifetime, a group member begins an exchange with devices other than the host only once it has obtained the group state certificate from the host.\" after a restart a member accepts a setup packet of the host before it holds a group state certificate"
 tests = ["tests/conformance/tests/schedule_sessions.rs::a_restarted_member_takes_the_host_messages_in_the_order_given"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 6
-says = "the adversary holding a device gets its packet accepted"
+says = "packet_of_a_compromised_device_is_accepted goal 8: \"An attacker who controls devices in the group can act through them only within their permissions and can learn through them only what they store or receive.\" the adversary holding a device gets its packet accepted"
 tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_data_packets_with_an_end_of_transfer_beyond_its_values", "tests/conformance/tests/captured_model.rs::packets_under_the_keys_of_an_ended_session_give_nothing"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 7
-says = "the group owner closes the group and a device learns it"
+says = "group_owner_closes_the_group goal 10: \"The group owner can close the group and may approve group closure in advance.\" the group owner closes the group and a device learns it"
 tests = ["tests/conformance/tests/closure_and_epochs.rs::devices_take_the_group_closure_of_their_epoch"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 8
-says = "the adversary holding the host certifies a state with a suspension and sends it in a certificate packet, and a device takes it"
+says = "compromised_host_suspends_a_member Residual risk: \"A compromised host can suspend group members until there is a new group state from the group owner.\" the adversary holding the host certifies a state with a suspension and sends it in a certificate packet, and a device takes it"
 tests = ["tests/conformance/tests/captured_group_states.rs::member_takes_no_certificate_that_swaps_another_under_its_host_number"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 9
-says = "two devices have the same session number"
+says = "two_devices_have_the_same_boot_count goal 8: \"At each startup a device announces a new session and states its boot count, which only increases, in the announcement.\" two devices have the same session number"
 tests = ["tests/conformance/tests/power_loss.rs::packets_are_numbered_from_zero_by_one_under_each_key"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 10
-says = "the host suspends a member; the member learns it from the group state certificate it takes"
+says = "host_suspends_a_member goal 9: \"Without involving the group owner, the host can suspend another group member's outgoing transfers and cancel the suspension.\" the host suspends a member; the member learns it from the group state certificate it takes"
 tests = ["tests/conformance/tests/commands.rs::host_suspends_and_certifies"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 11
-says = "the host suspends a member and restarts; a member takes the announcement of its new session and then a certificate packet made in that session, which holds the suspension"
+says = "suspension_survives_a_restart_of_the_host goal 9: \"The host records suspensions in the group state certificate under a host number.\" the host suspends a member and restarts; a member takes the announcement of its new session and then a certificate packet made in that session, which holds the suspension"
 tests = ["tests/conformance/tests/model_runs.rs::a_suspension_outlives_a_new_session_of_the_host_and_ends_with_its_group_state"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 12
-says = "a new group state starts with no suspension: a member the host suspended in the earlier state sends in the new one"
+says = "suspended_member_sends_again_after_a_new_group_state goal 9: \"A new group state approved by the group owner starts with no suspensions.\" a new group state starts with no suspension: a member the host suspended in the earlier state sends in the new one"
 tests = ["tests/conformance/tests/model_runs.rs::a_suspension_outlives_a_new_session_of_the_host_and_ends_with_its_group_state"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 13
-says = "after a restart a sender opens a transfer under a number it used before the restart"
+says = "transfer_numbers_start_anew_after_a_restart goal 3: \"If the group state changes or the sender or receiver restarts, the transfer ends and the application starts it again.\" after a restart a sender opens a transfer under a number it used before the restart"
 tests = ["tests/conformance/tests/power_loss.rs::power_lost_at_writes_reuses_no_number"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 14
-says = "after a new group state the host opens a transfer under a number it used in the old state"
+says = "transfer_numbers_of_the_host_start_anew_after_a_new_group_state goal 3: \"If the group state changes or the sender or receiver restarts, the transfer ends and the application starts it again.\" after a new group state the host opens a transfer under a number it used in the old state"
 tests = ["tests/conformance/tests/model_runs.rs::host_sends_a_transfer_to_a_member_in_each_group_state"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 15
-says = "after a new group state a member opens a transfer under a number it used in the old state"
+says = "transfer_numbers_of_a_member_start_anew_after_a_new_group_state goal 3: \"If the group state changes or the sender or receiver restarts, the transfer ends and the application starts it again.\" after a new group state a member opens a transfer under a number it used in the old state"
 tests = ["tests/conformance/tests/life_cycle.rs::the_whole_life_of_a_group"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 16
-says = "a transfer goes on after the host suspended its sender and cancelled the suspension; the sender held the group state certificate with the suspension"
+says = "transfer_goes_on_after_a_suspension_is_cancelled goal 9: \"Without involving the group owner, the host can suspend another group member's outgoing transfers and cancel the suspension.\" a transfer goes on after the host suspended its sender and cancelled the suspension; the sender held the group state certificate with the suspension"
 tests = ["tests/conformance/tests/model_runs.rs::a_transfer_goes_on_after_a_suspension_of_its_sender_is_cancelled"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 17
-says = "the receiver forgets a transfer, and the same sender opens the next one"
+says = "receiver_forgets_a_transfer_and_accepts_the_next_one goal 4: \"A receiver with finite memory may forget old information.\" the receiver forgets a transfer, and the same sender opens the next one"
 tests = ["tests/conformance/tests/commands.rs::receivers_hold_back_packets_beyond_their_limits_and_thresholds"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 18
-says = "the receiver forgets a transfer and its sender restarts; the receiver takes the announcement of the new session and accepts a transfer of it under a number not above the forgotten one"
+says = "threshold_ends_with_the_session_of_the_sender goal 4: \"A receiver with finite memory may forget old information.\" the receiver forgets a transfer and its sender restarts; the receiver takes the announcement of the new session and accepts a transfer of it under a number not above the forgotten one"
 tests = ["tests/conformance/tests/schedule_transfers.rs::a_forgotten_transfer_number_is_taken_again_after_a_restart"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 19
-says = "the receiver forgets the first packets of a transfer and accepts a later one"
+says = "receiver_forgets_packets_and_accepts_a_later_one goal 4: \"A receiver with finite memory may forget old information.\" the receiver forgets the first packets of a transfer and accepts a later one"
 tests = ["tests/conformance/tests/commands.rs::receivers_hold_back_packets_beyond_their_limits_and_thresholds"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 20
-says = "the receiver forgets a transfer and restarts; the sender restarts too; its transfer not above the forgotten number is accepted"
+says = "threshold_ends_with_the_session_of_the_receiver goal 4: \"A receiver with finite memory may forget old information.\" the receiver forgets a transfer and restarts; the sender restarts too; its transfer not above the forgotten number is accepted"
 tests = ["tests/conformance/tests/schedule_transfers.rs::a_forgotten_transfer_number_is_taken_again_after_a_restart"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 21
-says = "the host forgets a transfer; after a new group state it accepts a transfer under a number not above the forgotten one"
+says = "threshold_of_the_host_ends_with_its_group_state goal 4: \"A receiver with finite memory may forget old information.\" the host forgets a transfer; after a new group state it accepts a transfer under a number not above the forgotten one"
 tests = ["tests/conformance/tests/captured_model.rs::a_forgotten_transfer_number_is_taken_again_in_a_new_group_state"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 22
-says = "a member forgets a transfer; after a new group state it accepts a transfer under a number not above the forgotten one"
+says = "threshold_of_a_member_ends_with_its_group_state goal 4: \"A receiver with finite memory may forget old information.\" a member forgets a transfer; after a new group state it accepts a transfer under a number not above the forgotten one"
 tests = ["tests/conformance/tests/captured_model.rs::a_forgotten_transfer_number_is_taken_again_in_a_new_group_state"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 23
-says = "a device is captured; data it never sent is accepted in a transfer it opened in the session in which it was captured"
+says = "attacker_sends_data_in_the_session_it_compromised goal 8: \"An attacker who controls devices in the group can act through them only within their permissions and can learn through them only what they store or receive.\" a device is captured; data it never sent is accepted in a transfer it opened in the session in which it was captured"
 tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_data_packets_with_an_end_of_transfer_beyond_its_values"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 24
-says = "a device restarts and is captured later; the adversary announces a session number the device never drew and makes a setup packet under it; an uncaptured receiver takes the announcement and accepts the setup packet"
+says = "attacker_announces_a_new_session_of_a_compromised_device goal 8: \"An attacker who controls devices in the group can act through them only within their permissions and can learn through them only what they store or receive.\" a device restarts and is captured later; the adversary announces a session number the device never drew and makes a setup packet under it; an uncaptured receiver takes the announcement and accepts the setup packet"
 tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_data_packets_with_an_end_of_transfer_beyond_its_values", "tests/conformance/tests/captured_model.rs::packets_under_the_keys_of_an_ended_session_give_nothing"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 25
-says = "a packet of a transfer is accepted without the end mark, then the last one with it, below the declared length"
+says = "transfer_ends_below_its_maximum_length life cycle, step 5: \"The sender begins the transfer with a setup packet that states the maximum transfer length, then sends the packets and marks the last one.\" a packet of a transfer is accepted without the end mark, then the last one with it, below the declared length"
 tests = ["tests/conformance/tests/schedule_transfers.rs::a_member_takes_two_transfers_at_once_in_any_order_of_their_packets"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 26
-says = "a receiver that restarted holds no session of a sender: it takes the announcement of a session the sender has ended, older than the one it held before, and accepts a setup packet made in it"
+says = "restarted_receiver_takes_an_old_announcement life cycle, step 4: \"At each startup, a group member begins a session, announces it, and receives session announcements from group members linked to it by a permission.\" a receiver that restarted holds no session of a sender: it takes the announcement of a session the sender has ended, older than the one it held before, and accepts a setup packet made in it"
 outside = "the run needs a setup packet made for a session of the receiver that the sender never took: the model lets a sender that holds no session of a receiver name any session number in it, while the core opens a transfer only to a session it holds (api.md 6.1, CPB_STATUS_NO_PEER_SESSION; format 9.5), so no core makes that packet; a receiver that restarted and takes the sender's transfer to its new session is checked by tests/conformance/tests/schedule_transfers.rs::a_sender_sends_only_to_the_newest_session_of_its_receiver"
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 27
-says = "the group closure is made public; the group owner approves one more group state and a device that has not learned the group closure learns that state, then the group closure"
+says = "device_takes_one_more_group_state_before_group_closure goal 10: \"Group closure ends the group: a group member that takes it stops, and from then on the host only brings group members that fell behind to the epoch of the group closure and gives them the group closure.\" the group closure is made public; the group owner approves one more group state and a device that has not learned the group closure learns that state, then the group closure"
 tests = ["tests/conformance/tests/schedule_epochs.rs::a_closure_made_public_early_ends_the_group_after_the_later_group_state"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 28
-says = "a sender took the announcement of a session of a receiver and opened a transfer to it; the receiver restarts, the sender takes the announcement of the new session and opens a transfer to that one, which is accepted"
+says = "sender_follows_the_receiver_to_its_new_session goal 3: \"If the group state changes or the sender or receiver restarts, the transfer ends and the application starts it again.\" a sender took the announcement of a session of a receiver and opened a transfer to it; the receiver restarts, the sender takes the announcement of the new session and opens a transfer to that one, which is accepted"
 tests = ["tests/conformance/tests/schedule_transfers.rs::a_sender_sends_only_to_the_newest_session_of_its_receiver"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 29
-says = "a device takes a group state certificate, accepts a newer group state, and the group state certificate it takes with it is numbered below the first"
+says = "host_numbers_start_anew_with_a_group_state goal 9: \"The host records suspensions in the group state certificate under a host number.\" a device takes a group state certificate, accepts a newer group state, and the group state certificate it takes with it is numbered below the first"
 tests = ["tests/conformance/tests/packets.rs::a_certificate_of_a_later_group_state_brings_the_member_forward"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 30
-says = "a member becomes the host of a new group state and certifies it; the former host takes it as a member"
+says = "member_becomes_the_host_after_an_owner_key_update goal 10: \"On that device the group owner moves the group to a new epoch with the next owner key and approves a group state that names it as host.\" a member becomes the host by an owner key update on it and certifies its first group state; the former host takes that state as a member, and its certificate"
 tests = ["tests/conformance/tests/new_group_states.rs::a_new_host_tells_each_member_of_its_group_state_once"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 31
-says = "the owner key changes: the host takes a group state of the next epoch from the group owner and starts a new session; a member takes that state from the group owner too, with the owner key update record, and starts a new session; a setup packet of the host is accepted in the new epoch"
+says = "group_exchanges_data_after_an_owner_key_update goal 10: \"The group owner can move the group to a new owner key through an owner key update.\" the group owner updates the owner key on the host, which starts a new session and takes a group state of the next epoch; a member takes that state too, with the owner key update record, and starts a new session; a setup packet of the host is accepted in the new epoch"
 tests = ["tests/conformance/tests/closure_and_epochs.rs::members_are_ready_again_in_the_next_epoch", "tests/conformance/tests/life_cycle.rs::the_whole_life_of_a_group"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 32
-says = "a member holds a group state certificate of its epoch; the owner key changes, the member takes a group state of the next epoch from the group owner and, after a new start, the group state certificate of its host, with a number below the one it held"
+says = "member_takes_the_first_certificate_of_a_new_epoch goal 10: \"The group owner can move the group to a new owner key through an owner key update.\" a member holds a group state certificate of its epoch; the group owner updates the owner key on the host; the member takes a group state of the next epoch and, after a new start, the certificate of its host, with a number below the one it held"
 tests = ["tests/conformance/tests/closure_and_epochs.rs::members_are_ready_again_in_the_next_epoch"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 33
-says = "a device passes two owner key updates at once: the group state it takes is two epochs above its own and comes with both records"
+says = "absent_member_passes_two_epochs_at_once goal 10: \"A group member that was absent passes through the epochs it missed in order, using the records of the owner key updates that the host keeps; the host keeps only the latest of those it has taken, as many as the implementation allows.\" a device passes two owner key updates at once: the group state it takes is two epochs above its own and comes with both records"
 tests = ["tests/conformance/tests/schedule_epochs.rs::a_member_passes_two_epochs_by_one_group_state_update"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 34
-says = "after the owner key changed, the group owner of the earlier epoch makes its group closure public: a device that has not learned of the owner key update takes it, and the one that moved does not"
+says = "closure_of_an_old_epoch_stops_only_a_member_left_in_it goal 10: \"Everything the group owner approves states the epoch number.\" after the owner key changed, the group owner of the earlier epoch makes its group closure public: a device that has not learned of the owner key update takes it, and the one that moved does not"
 tests = ["tests/conformance/tests/schedule_epochs.rs::a_closure_of_an_epoch_reaches_only_the_devices_still_in_it"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 35
-says = "after a move to a later epoch a sender opens a transfer under a number it used in the earlier epoch"
+says = "transfer_numbers_start_anew_in_a_new_epoch goal 3: \"If the group state changes or the sender or receiver restarts, the transfer ends and the application starts it again.\" after a move to a later epoch a sender opens a transfer under a number it used in the earlier epoch"
 tests = ["tests/conformance/tests/life_cycle.rs::the_whole_life_of_a_group"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 36
-says = "the host moves to the next epoch and bootstraps a new device into the epoch it holds now"
+says = "host_bootstraps_a_device_after_an_owner_key_update life cycle, step 2: \"The host performs bootstrapping with the new device using a bootstrapping code.\" the group owner updates the owner key on the host, and the host bootstraps a new device into the epoch it holds now"
 tests = ["tests/conformance/tests/life_cycle.rs::the_whole_life_of_a_group"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 37
-says = "the host bootstraps a new device; the group owner approves a group state that names it, and the device accepts it"
+says = "bootstrapped_device_becomes_a_group_member life cycle, step 3: \"The group owner, on the host, approves a new group state naming the device as a group member with permissions.\" the host bootstraps a new device; the group owner approves a group state that names it, and the device accepts it"
 tests = ["tests/conformance/tests/life_cycle.rs::bootstrapped_device_becomes_a_group_member"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 38
-says = "evidence that the key of a member is copied appears; the host takes it and certifies a state that names the member; a device that holds a session of that member takes that state as its first, and the evidence, which travels apart from it, and holds the evidence too"
+says = "new_member_learns_of_a_copied_key_from_its_first_certificate goal 8: \"The host keeps the evidence, revokes the device's key in every group state certificate it issues while the device is in the group, and sends the evidence to those that exchange packets with that device.\" evidence that the key of a member is copied appears; the host takes it and certifies a state that names the member; a device that holds a session of that member takes that state as its first, and the evidence, which travels apart from it, and holds the evidence too"
 tests = ["tests/conformance/tests/schedule_hosts.rs::a_host_that_holds_evidence_sends_nothing_to_the_copied_member"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 39
-says = "a member holds a group state certificate and a session of another member; evidence that the key of that member is copied appears, the host takes it, and the member takes the group state certificate that names it and the evidence, which travels apart from it"
+says = "member_learns_of_a_copied_key_from_the_host goal 8: \"The host keeps the evidence, revokes the device's key in every group state certificate it issues while the device is in the group, and sends the evidence to those that exchange packets with that device.\" a member holds a group state certificate and a session of another member; evidence that the key of that member is copied appears, the host takes it, and the member takes the group state certificate that names it and the evidence, which travels apart from it"
 tests = ["tests/conformance/tests/packets.rs::a_member_takes_evidence_from_the_host_without_sending_it_back"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 40
-says = "a device holds a session of another device; evidence that the key of that device is copied appears, and the device takes it and holds no session of that device"
+says = "device_takes_evidence_and_drops_the_session goal 8: \"Evidence of a copied key that the group member has checked itself closes the exchange for good, if the group member holds that device's entry.\" a device holds a session of another device; evidence that the key of that device is copied appears, and the device takes it and holds no session of that device"
 tests = ["tests/conformance/tests/evidence_and_removal.rs::a_copied_key_is_passed_to_the_host_and_stops_the_copy"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 41
-says = "a captured device goes on by itself: the host is captured and opens a transfer by a step of its own"
+says = "compromised_host_opens_a_transfer goal 8: \"A compromised host can send to any group member but cannot grant permissions to a device outside the group.\" a captured device goes on by itself: the host is captured and opens a transfer by a step of its own"
 tests = ["tests/conformance/tests/captured_model.rs::packets_under_the_keys_of_an_ended_session_give_nothing"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 42
-says = "the adversary holds a device and makes a setup packet to it in the name of an uncaptured device, which never sent it; the captured device accepts it"
+says = "attacker_opens_a_transfer_to_the_device_it_compromised goal 8: \"An attacker who controls devices in the group can act through them only within their permissions and can learn through them only what they store or receive.\" the adversary holds a device and makes a setup packet to it in the name of an uncaptured device, which never sent it; the captured device accepts it"
 outside = "every step of the run that matters is the captured device's own: it is the receiver that takes what the attacker makes, so no core takes part, and the tests have nothing to check of it"
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 43
-says = "evidence that the key of a device is copied appears, and the device itself takes it"
+says = "device_stops_on_evidence_about_its_own_key goal 8: \"A device that holds evidence that its own key is copied stops.\" evidence that the key of a device is copied appears, and the device itself takes it"
 tests = ["tests/conformance/tests/evidence_and_removal.rs::a_copied_key_is_passed_to_the_host_and_stops_the_copy"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 44
-says = "the host takes evidence that its own key is copied; the group state certificate it signs with it does not revoke its own key"
+says = "host_stops_on_evidence_about_its_own_key goal 8: \"A device that holds evidence that its own key is copied stops.\" the host takes evidence that its own key is copied; the group state certificate it signs with it does not revoke its own key"
 tests = ["tests/conformance/tests/evidence_and_removal.rs::a_host_shown_its_own_key_copied_stops"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 45
-says = "a device that holds evidence that its own key is copied restarts"
+says = "stopped_device_restarts_and_stays_stopped goal 8: \"A device that holds evidence that its own key is copied stops.\" a device that holds evidence that its own key is copied restarts"
 tests = ["tests/conformance/tests/captured_sender.rs::device_raised_to_the_largest_boot_count_starts_no_other_session"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 46
-says = "the owner key changes and the group owner closes the group under the new key: a device that has not learned of the change takes the owner key update record and the group closure, in one step of the model, and holds the later epoch"
+says = "absent_member_reaches_group_closure_across_an_epoch goal 10: \"Group closure ends the group: a group member that takes it stops, and from then on the host only brings group members that fell behind to the epoch of the group closure and gives them the group closure.\" the owner key changes and the group owner closes the group under the new key: a device that has not learned of the change takes the owner key update record and the group closure, in one step of the model, and holds the later epoch"
 tests = ["tests/conformance/tests/closure_and_epochs.rs::member_passes_the_epochs_it_missed_before_the_closure"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 47
-says = "the lifetime of a session of a member runs out: the member starts a new session, takes a certificate packet for it and sends again"
+says = "member_sends_again_after_its_session_lifetime_expired goal 9: \"After each startup, update of the group state and expiry of the session lifetime, a group member begins an exchange with devices other than the host only once it has obtained the group state certificate from the host.\" the lifetime of a session of a member runs out: the member starts a new session, takes a certificate packet for it and sends again"
 tests = ["tests/conformance/tests/schedule_sessions.rs::a_session_that_runs_out_is_followed_by_one_that_sends_again"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 48
-says = "a device is captured; an end mark it never made is accepted in a transfer it opened in the session in which it was captured"
+says = "attacker_ends_a_transfer_of_the_device_it_compromised goal 8: \"An attacker who controls devices in the group can act through them only within their permissions and can learn through them only what they store or receive.\" a device is captured; an end mark it never made is accepted in a transfer it opened in the session in which it was captured"
 tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_data_packets_with_an_end_of_transfer_beyond_its_values"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 49
-says = "the adversary holds a device and puts a group state certificate the uncaptured host signed, not its last one, in a certificate packet for that device, which the host never made; the captured device takes it"
+says = "attacker_gives_an_old_certificate_to_the_device_it_compromised goal 8: \"An attacker who controls devices in the group can act through them only within their permissions and can learn through them only what they store or receive.\" the adversary holds a device and puts a group state certificate the uncaptured host signed, not its last one, in a certificate packet for that device, which the host never made; the captured device takes it"
 outside = "every step of the run that matters is the captured device's own: it is the receiver that takes what the attacker makes, so no core takes part, and the tests have nothing to check of it"
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 50
-says = "the group owner approves a new group state without a member; the member, which holds a group state certificate, takes that state, keeps the state it held, drops its group state certificate and stops"
+says = "removed_member_stops_and_drops_its_certificate goal 2: \"A group member is removed if a new group state that the group owner approved does not name its key.\" the group owner approves a new group state without a member; the member, which holds a group state certificate, takes that state, keeps the state it held, drops its group state certificate and stops"
 tests = ["tests/conformance/tests/packets.rs::a_removed_member_gets_no_packet_and_learns_it_in_its_next_session"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 51
-says = "a member holds two transfers of another member open at the same time; neither is the host"
+says = "receiver_holds_two_transfers_at_once goal 3: \"Transfers proceed concurrently.\" a member holds two transfers of another member open at the same time; neither is the host"
 tests = ["tests/conformance/tests/schedule_transfers.rs::a_member_takes_two_transfers_at_once_in_any_order_of_their_packets"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 52
-says = "a member that holds a group state certificate that suspends it still accepts a setup packet of the host: a suspension stops only what the member sends"
+says = "suspended_member_still_receives_from_the_host goal 9: \"Without involving the group owner, the host can suspend another group member's outgoing transfers and cancel the suspension.\" a member that holds a group state certificate that suspends it still accepts a setup packet of the host: a suspension stops only what the member sends"
 tests = ["tests/conformance/tests/schedule_transfers.rs::a_suspended_member_sends_nothing_and_still_takes_the_host_transfer"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 53
-says = "data packets of a transfer are accepted out of order: the one numbered higher first"
+says = "packets_are_accepted_out_of_order Outside the Bus: \"Packets arriving in the order in which they were sent.\" data packets of a transfer are accepted out of order: the last one, with the end mark, first"
 tests = ["tests/conformance/tests/schedule_transfers.rs::a_member_takes_two_transfers_at_once_in_any_order_of_their_packets"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 54
-says = "the adversary holds a device and makes a data packet and an end mark to it in the name of an uncaptured device, which never sent them; the captured device accepts both"
+says = "attacker_sends_data_to_the_device_it_compromised goal 8: \"An attacker who controls devices in the group can act through them only within their permissions and can learn through them only what they store or receive.\" the adversary holds a device and makes a data packet and an end mark to it in the name of an uncaptured device, which never sent them; the captured device accepts both"
 outside = "every step of the run that matters is the captured device's own: it is the receiver that takes what the attacker makes, so no core takes part, and the tests have nothing to check of it"
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 55
-says = "two members, neither of them the host, exchange data: a setup packet and a data packet are accepted"
+says = "two_members_exchange_data_without_the_host goal 3: \"Neither the host nor any other group member is in the data path.\" two members, neither of them the host, exchange data: a setup packet and a data packet are accepted"
 tests = ["tests/conformance/tests/life_cycle.rs::group_members_send_a_transfer"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 56
-says = "a member holds a transfer of another member open; it takes evidence that the key of that member is copied, drops the transfer, and goes on accepting from the host"
+says = "receiver_drops_the_transfer_of_a_device_whose_key_is_copied goal 8: \"Evidence of a copied key that the group member has checked itself closes the exchange for good, if the group member holds that device's entry.\" a member holds a transfer of another member open; it takes evidence that the key of that member is copied, drops the transfer, and goes on accepting from the host"
 tests = ["tests/conformance/tests/captured_model.rs::devices_take_only_evidence_the_captured_key_signed_twice"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 57
-says = "the host takes evidence that the key of a member is copied and certifies a state that names it; the member takes that state in a certificate packet and then the evidence about itself, which travels apart from it"
+says = "member_learns_from_the_host_that_its_own_key_is_copied goal 8: \"A device that holds evidence that its own key is copied stops.\" the host takes evidence that the key of a member is copied and certifies a state that names it; the member takes that state in a certificate packet and then the evidence about itself, which travels apart from it"
 tests = ["tests/conformance/tests/captured_revocations.rs::member_stops_on_evidence_about_its_own_key_after_a_certificate_revoking_it"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 58
-says = "the group owner approves in advance a second group state with another host; the first host is lost, and a member that held the first state takes the second one as its host certified it"
-outside = "a core never holds two group states of one epoch with different hosts: the host changes only with the epoch (format 7.4, 11.6)"
-
-[[run]]
-file = "bus_traces.pyv.part"
-number = 59
-says = "a member that holds a group state certificate takes the group closure of its group"
+says = "member_with_a_certificate_stops_at_group_closure goal 10: \"Group closure ends the group: a group member that takes it stops, and from then on the host only brings group members that fell behind to the epoch of the group closure and gives them the group closure.\" a member that holds a group state certificate takes the group closure of its group"
 tests = ["tests/conformance/tests/life_cycle.rs::the_whole_life_of_a_group", "tests/conformance/tests/closure_and_epochs.rs::devices_take_the_group_closure_of_their_epoch"]
 
 [[run]]
 file = "bus_traces.pyv.part"
-number = 60
-says = "the lifetime of a session of the host runs out: the host starts a new session, sends a certificate packet to a member and opens a transfer to it"
+number = 59
+says = "host_goes_on_after_its_session_lifetime_expired goal 8: \"The session lifetime cannot exceed the maximum that the group owner sets in the group state.\" the lifetime of a session of the host runs out: the host starts a new session, sends a certificate packet to a member and opens a transfer to it"
 tests = ["tests/conformance/tests/schedule_sessions.rs::a_session_that_runs_out_is_followed_by_one_that_sends_again"]
 
 [[run]]
 file = "bus_traces.pyv.part"
-number = 61
-says = "the owner key changes and the host moves to the new epoch; it keeps the owner key update records only from the new epoch on and answers a member still in the earlier epoch with an update unavailable packet; the member takes it and stops (it comes back only by bootstrapping, as another device: the host bootstraps a new device into the epoch it holds in an earlier run)"
+number = 60
+says = "member_that_fell_behind_the_kept_updates_waits goal 10: \"To a group member that fell further behind, the host reports that it cannot bring it to the current epoch; the group member reports this to the application and waits for the missing records; without them it returns only by going through bootstrapping with a new device key.\" the group owner updates the owner key on the host; it keeps the owner key update records only from the new epoch on and answers a member still in the earlier epoch with an update unavailable packet; the member takes it, does not stop and keeps its session, its epoch and its group state"
 tests = ["tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_forward_waits"]
 
 [[run]]
 file = "bus_traces.pyv.part"
-number = 62
-says = "a device is captured and the adversary announces a session of it under a higher boot count; the host takes it, then the announcement of the device itself under its own lower count, and sends back the one it holds; the device takes it, makes the evidence that its key is copied and takes it, and the host takes it too"
+number = 61
+says = "device_finds_out_that_its_key_is_copied goal 8: \"A device that receives an announcement signed with its own key and a boot count it has not reached knows that someone else is using its key.\" a device is captured and the adversary announces a session of it under a higher boot count; the host takes it, then the announcement of the device itself under its own lower count, and sends back the one it holds; the device takes it, makes the evidence that its key is copied and takes it, and the host takes it too"
 tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it"]
 
 [[run]]
 file = "bus_traces.pyv.part"
-number = 63
-says = "the adversary makes an update unavailable packet in the name of a captured host, for the session of the host a member holds; the member takes it and stops"
+number = 62
+says = "compromised_host_makes_a_member_wait goal 8: \"A compromised host can send to any group member but cannot grant permissions to a device outside the group.\" the adversary makes an update unavailable packet in the name of a captured host, for the session of the host a member holds, though no record is missing; the member takes it and does not stop: it keeps its session, its epoch and its group state"
 tests = ["tests/conformance/tests/captured_model.rs::member_waits_after_an_update_unavailable_packet_of_its_host"]
 
 [[run]]
 file = "bus_traces.pyv.part"
-number = 64
-says = "the owner key changes and the host moves to the new epoch; it drops the owner key update record of the epoch it left; a device that joins in the new epoch takes the group state certificate from it"
+number = 63
+says = "device_joins_after_the_host_dropped_the_old_update goal 10: \"A group member that was absent passes through the epochs it missed in order, using the records of the owner key updates that the host keeps; the host keeps only the latest of those it has taken, as many as the implementation allows.\" the group owner updates the owner key on the host; it drops the owner key update record of the epoch it left; a device that joins in the new epoch takes the group state certificate from it"
 tests = ["tests/conformance/tests/life_cycle.rs::the_whole_life_of_a_group"]
 
 [[run]]
 file = "bus_traces.pyv.part"
-number = 65
-says = "a member takes an update unavailable packet and stops; it restarts, and holds the evidence of that from then on"
+number = 64
+says = "member_that_waited_takes_the_missing_update_and_goes_on goal 10: \"To a group member that fell further behind, the host reports that it cannot bring it to the current epoch; the group member reports this to the application and waits for the missing records; without them it returns only by going through bootstrapping with a new device key.\" the group owner updates the owner key on the host and approves a group state of the new epoch; the host drops the owner key update record of the epoch it left and tells a member still in that epoch that it cannot bring it; the member then gets that record elsewhere, takes the new group state with it and is in the epoch of the host"
 tests = ["tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_forward_waits"]
 
 [[run]]
 file = "bus_traces.pyv.part"
-number = 66
-says = "the host bootstraps a new device; the group owner then names that device the host of a new group state, and the device takes it"
+number = 65
+says = "bootstrapped_device_becomes_the_host_after_an_owner_key_update goal 10: \"The group owner makes any device the host, a group member or a new device.\" the host bootstraps a new device; the group owner updates the owner key on that device and approves on it a group state that names it the host, and the device takes it"
 tests = ["tests/conformance/tests/new_hosts.rs::a_device_that_takes_a_group_copy_becomes_the_host"]
 
 [[run]]
 file = "bus_traces.pyv.part"
-number = 67
-says = "the permission is one way: the host opens a transfer to a member that may not send to the host"
+number = 66
+says = "host_sends_to_a_member_that_may_not_answer goal 7: \"A permission is one-way, so permission for one group member to send to another does not give the other group member permission to send in response.\" the permission is one way: the host opens a transfer to a member that may not send to the host"
 tests = ["tests/conformance/tests/schedule_transfers.rs::a_permission_one_way_lets_only_one_side_send"]
 
 [[run]]
 file = "bus_traces.pyv.part"
-number = 68
-says = "the group owner approves a new group state without a member; the member takes it with no step of the host, from nobody in particular, and stops as removed"
+number = 67
+says = "member_learns_of_its_removal_without_the_host goal 2: \"A group member is removed if a new group state that the group owner approved does not name its key.\" the group owner approves a new group state without a member; the member takes it with no step of the host, from nobody in particular, and stops as removed"
 tests = ["tests/conformance/tests/schedule_hosts.rs::a_member_takes_its_removal_from_anyone"]
 
 [[run]]
 file = "bus_traces.pyv.part"
-number = 69
-says = "evidence that the key of a member is copied appears and the host takes it; the host sends it to a member that holds the group state and a session of that member, and the member takes it"
+number = 68
+says = "host_sends_evidence_of_a_copied_key goal 8: \"The host keeps the evidence, revokes the device's key in every group state certificate it issues while the device is in the group, and sends the evidence to those that exchange packets with that device.\" evidence that the key of a member is copied appears and the host takes it; the host sends it to a member that holds the group state and a session of that member, and the member takes it"
 tests = ["tests/conformance/tests/packets.rs::a_member_takes_evidence_from_the_host_without_sending_it_back"]
 
 [[run]]
 file = "bus_traces.pyv.part"
+number = 69
+says = "attacker_with_the_next_owner_key_begins_an_epoch Residual risk: \"A stolen owner key of the current epoch gives the attacker control of the group states of that epoch until the group owner makes an owner key update; a stolen next owner key gives the attacker control of the entire group.\" the next owner key of an epoch is stolen; the adversary approves the owner key update record with it, and a member moves to the next epoch by that record"
+tests = ["tests/conformance/tests/stolen_owner_key.rs::a_stolen_next_owner_key_moves_and_closes_the_group"]
+
+[[run]]
+file = "bus_traces.pyv.part"
 number = 70
-says = "the next owner key of an epoch is stolen; the adversary approves the owner key update record with it, and the host moves to the next epoch by that record"
+says = "attacker_with_the_next_owner_key_closes_the_group Residual risk: \"A stolen owner key of the current epoch gives the attacker control of the group states of that epoch until the group owner makes an owner key update; a stolen next owner key gives the attacker control of the entire group.\" the next owner key of an epoch is stolen; the adversary makes the group closure of the epoch public with it, and a device takes it"
 tests = ["tests/conformance/tests/stolen_owner_key.rs::a_stolen_next_owner_key_moves_and_closes_the_group"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 71
-says = "the next owner key of an epoch is stolen; the adversary makes the group closure of the epoch public with it, and a device takes it"
-tests = ["tests/conformance/tests/stolen_owner_key.rs::a_stolen_next_owner_key_moves_and_closes_the_group"]
-
-[[run]]
-file = "bus_traces.pyv.part"
-number = 72
-says = "the group owner moves the group to the next epoch; the owner key of that epoch is stolen, which is the next owner key of the epoch before, and the adversary closes the group with it for a device still in that earlier epoch"
+says = "stolen_current_owner_key_closes_the_group_for_a_late_member Residual risk: \"A stolen owner key of the current epoch does the same to the group members still in an earlier one.\" the group owner moves the group to the next epoch; the owner key of that epoch is stolen, which is the next owner key of the epoch before, and the adversary closes the group with it for a device still in that earlier epoch"
 tests = ["tests/conformance/tests/stolen_owner_key.rs::a_stolen_key_closes_the_group_only_for_the_epoch_it_was_next_in"]
 
 [[run]]
 file = "bus_traces.pyv.part"
-number = 73
-says = "the owner key of the epoch a device holds is stolen; the adversary signs with it an owner key update record and a group closure of that epoch, and the device takes neither: it holds that epoch and has not ended"
+number = 72
+says = "stolen_current_owner_key_gives_no_update_and_no_closure goal 10: \"Each epoch names, by its hash, the owner key of the next epoch, which the group owner keeps apart; that key signs only three things: once, when it is made, the confirmation that it is the next owner key of this group; the owner key update into the next epoch; and group closure, which the group owner may sign with it in advance.\" the owner key of the epoch a device holds is stolen; the adversary signs with it an owner key update record and a group closure of that epoch, and the device takes neither: it holds that epoch and has not ended"
 tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
 
 [[run]]
 file = "bus_traces.pyv.part"
-number = 74
-says = "the group owner moves the group to the next epoch with a new group state that does not name a member; the member takes it across the epoch, without moving, and stops"
+number = 73
+says = "member_is_removed_across_an_epoch goal 2: \"A group member is removed if a new group state that the group owner approved does not name its key.\" the group owner moves the group to the next epoch with a new group state that does not name a member; the member takes it across the epoch, without moving, and stops"
 tests = ["tests/conformance/tests/schedule_epochs.rs::a_host_that_moved_acts_only_in_its_new_epoch"]
 
 [[run]]
 file = "bus_traces.pyv.part"
-number = 75
-says = "the group owner names another host in a newer group state that still names the former host; the former host takes it, from nobody in particular, is the host no more and holds that state as a member"
+number = 74
+says = "former_host_goes_on_as_a_member goal 10: \"The former host takes no part in this: it learns from the new host that it is no longer the host.\" the group owner begins the next epoch on another device and approves there a group state that still names the former host; the former host takes it, from nobody in particular, is the host no more and holds that state as a member"
 tests = ["tests/conformance/tests/schedule_hosts.rs::the_former_host_named_as_a_member_sends_as_one"]
 
 [[run]]
 file = "bus_traces.pyv.part"
-number = 76
-says = "the group owner names another host in a newer group state that does not name the former host; the former host stops as a removed device"
+number = 75
+says = "former_host_is_removed goal 10: \"The former host takes no part in this: it learns from the new host that it is no longer the host.\" the group owner begins the next epoch on another device and approves there a group state that does not name the former host; the former host stops as a removed device"
 tests = ["tests/conformance/tests/schedule_hosts.rs::the_former_host_left_out_of_the_new_group_state_stops_as_removed"]
 
 [[run]]
 file = "bus_traces.pyv.part"
-number = 77
-says = "after a new group state that names another host the former host, as a member, opens a transfer under a number it used as the host in the old state"
+number = 76
+says = "transfer_numbers_of_the_former_host_start_anew goal 3: \"If the group state changes or the sender or receiver restarts, the transfer ends and the application starts it again.\" after a group state of the next epoch that names another host the former host, as a member, opens a transfer under a number it used as the host in the old state"
 tests = ["tests/conformance/tests/schedule_hosts.rs::the_former_host_named_as_a_member_sends_as_one"]
 
 [[run]]
 file = "bus_traces.pyv.part"
-number = 78
-says = "the host forgets a transfer; after a new group state that names another host, the former host accepts a transfer from the new host under a number not above the forgotten one"
+number = 77
+says = "threshold_of_the_former_host_ends_with_its_group_state goal 4: \"A receiver with finite memory may forget old information.\" the host forgets a transfer; after a group state of the next epoch that names another host, the former host accepts a transfer from the new host under a number not above the forgotten one"
 tests = ["tests/conformance/tests/captured_model.rs::a_forgotten_transfer_number_is_taken_again_in_a_new_group_state"]
 
 [[run]]
 file = "bus_traces.pyv.part"
-number = 79
-says = "a device takes a group state of the next epoch, with the owner key update record, from the group owner with no step of the host: what the group owner signs is taken whoever brings it"
+number = 78
+says = "member_takes_a_group_state_of_the_next_epoch_without_the_host axiom 4: \"A device accepts a signature of one above it if and only if the signature is current.\" a device takes a group state of the next epoch, with the owner key update record, from the group owner with no step of the host: what the group owner signs is taken whoever brings it"
 tests = ["tests/conformance/tests/closure_and_epochs.rs::owner_key_update_moves_devices_to_the_next_epoch"]
 
 [[run]]
 file = "bus_traces.pyv.part"
-number = 80
-says = "after a restart a device takes again the group state certificate it held: the same one, under the same number"
+number = 79
+says = "restarted_member_takes_its_last_certificate_again axiom 5: \"A device never replaces what it has accepted with anything new under a lower or the same number.\" after a restart a device takes again the group state certificate it held: the same one, under the same number"
 tests = ["tests/conformance/tests/schedule_sessions.rs::a_restarted_member_takes_the_host_messages_in_the_order_given"]
 
 [[run]]
 file = "bus_traces.pyv.part"
-number = 81
-says = "the owner key changes and the group owner closes the next epoch; the host takes the group closure, does not stop, starts a new session, drops the owner key update record of the epoch it left and answers a member still in the earlier epoch with an update unavailable packet; the member takes it and stops"
+number = 80
+says = "host_after_group_closure_answers_a_member_that_fell_behind goal 10: \"Group closure ends the group: a group member that takes it stops, and from then on the host only brings group members that fell behind to the epoch of the group closure and gives them the group closure.\" the group owner updates the owner key on the host and closes the next epoch; the host takes the group closure, does not stop, starts a new session, drops the owner key update record of the epoch it left and answers a member still in the earlier epoch with an update unavailable packet; the member takes it and waits"
 tests = ["tests/conformance/tests/schedule_epochs.rs::a_host_after_the_closure_tells_a_member_it_cannot_bring_forward"]
 
 [[run]]
 file = "bus_traces.pyv.part"
-number = 82
-says = "a member takes the announcement of a later session of another device, then a group state that does not name that device, a later one that names it again, and the announcement of the earlier session: it holds the earlier session and keeps the later one it took in its own session"
+number = 81
+says = "session_taken_once_is_remembered_across_group_states axiom 6: \"A device accepts a packet only if it belongs to its current pipe with the sender, and at most once.\" a member takes the announcement of a later session of another device, then a group state that does not name that device, a later one that names it again, and the announcement of the earlier session: it holds the earlier session and keeps the later one it took in its own session"
 tests = ["tests/conformance/tests/schedule_hosts.rs::a_member_accepts_nothing_of_an_earlier_session_after_the_sender_is_named_again"]
 narrowed_by = "the member does not hold the earlier session: it keeps the later session it took in its own session, across group states that leave the device out, takes no announcement of an earlier one and sends the device the one it holds (format 7.3, 7.5)"
 
 [[run]]
 file = "bus_traces.pyv.part"
-number = 83
-says = "a member passes into the next epoch by the owner key update record alone, with the group state it holds, and starts a new session; its host passes later by a group state of the new epoch; the member takes that group state and then the group state certificate of its host"
+number = 82
+says = "member_passes_into_the_next_epoch_before_the_host life cycle, step 8: \"A group member verifies the record of the update and passes into the new epoch without going through bootstrapping again.\" a member passes into the next epoch by the owner key update record alone, with the group state it holds, and starts a new session; the group owner then updates the owner key on the host, which takes a group state of the new epoch; the member takes that group state and then the certificate of its host"
 tests = ["tests/conformance/tests/schedule_epochs.rs::a_member_that_passed_by_the_update_alone_waits_for_a_group_state_of_its_epoch"]
 
 [[run]]
 file = "bus_traces.pyv.part"
-number = 84
-says = "a member passes into the next epoch by the owner key update record alone; its host has not passed and sends it the group state certificate of the group state the member holds, which is not of the member's epoch"
+number = 83
+says = "host_sends_a_certificate_of_an_epoch_the_member_left life cycle, step 8: \"A group member verifies the record of the update and passes into the new epoch without going through bootstrapping again.\" a member passes into the next epoch by the owner key update record alone; its host has not passed and sends it the group state certificate of the group state the member holds, which is not of the member's epoch"
 outside = "the run needs the host of an earlier epoch to answer the session of a group member in a later epoch: the model lets it, while in the core a device checks a session announcement only over the Group of its epoch and discards it when it keeps no Group of that epoch (format 7.1), so the host of the earlier epoch makes no pipe with that session and sends it nothing; that such a member takes no group state certificate of the host still in the epoch it left is checked by tests/conformance/tests/schedule_epochs.rs::a_member_that_passed_by_the_update_alone_waits_for_a_group_state_of_its_epoch"
 
 [[run]]
 file = "bus_traces.pyv.part"
-number = 85
-says = "a member holds a group state certificate that revokes the key of another member and a session of that member; it takes an announcement of that member under a lower boot count and sends back the one it holds; the member takes it and makes the evidence that its key is copied"
+number = 84
+says = "member_shows_a_device_with_a_revoked_key_that_it_is_copied goal 8: \"A group member that receives a session announcement from a device with a lower boot count than the announcement of that device it already holds sends the announcement it holds to that device.\" a member holds a group state certificate that revokes the key of another member and a session of that member; it takes an announcement of that member under a lower boot count and sends back the one it holds; the member takes it and makes the evidence that its key is copied"
 tests = ["tests/conformance/tests/captured_revocations.rs::member_sends_back_the_newer_announcement_of_a_member_whose_key_is_revoked"]
 
 [[run]]
 file = "bus_traces.pyv.part"
-number = 86
-says = "the group state certificate a member holds revokes the key of another member, of which the member holds no evidence; a later group state drops that certificate, and the member takes the announcement of that member again"
+number = 85
+says = "revocation_ends_with_its_certificate goal 8: \"A key revocation by the current host closes the exchange of packets with a device for as long as the host keeps the revocation.\" the group state certificate a member holds revokes the key of another member, of which the member holds no evidence; a later group state drops that certificate, and the member takes the announcement of that member again"
 tests = ["tests/conformance/tests/captured_revocations.rs::member_takes_again_a_device_whose_key_revocation_is_dropped"]
 
 [[run]]
 file = "bus_traces.pyv.part"
-number = 87
-says = "the host takes the group closure of its group and then evidence that its own key is copied: it stops"
+number = 86
+says = "host_after_group_closure_stops_on_evidence_about_its_key goal 8: \"A device that holds evidence that its own key is copied stops.\" the host takes the group closure of its group and then evidence that its own key is copied: it stops"
 tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it"]
 
 [[run]]
 file = "bus_traces.pyv.part"
+number = 87
+says = "new_host_revokes_a_key_it_knew_as_copied_as_a_member goal 8: \"The host keeps the evidence, revokes the device's key in every group state certificate it issues while the device is in the group, and sends the evidence to those that exchange packets with that device.\" a member takes evidence that the key of its host is copied and keeps the key reference; the group owner then makes the member the host by an owner key update on it, and the first certificate it makes revokes that key while it keeps no evidence to send"
+tests = ["tests/conformance/tests/captured_revocations.rs::a_new_host_revokes_a_key_it_keeps_only_by_reference"]
+
+[[run]]
+file = "bus_traces.pyv.part"
 number = 88
-says = "a member takes evidence that the key of its host is copied and keeps the key reference; a later group state names the member host, and the certified group state it makes revokes that key while it keeps no evidence to send"
+says = "new_host_takes_evidence_again_and_sends_it goal 8: \"The host keeps the evidence, revokes the device's key in every group state certificate it issues while the device is in the group, and sends the evidence to those that exchange packets with that device.\" a group member keeps only the key reference of the copied key of its host and becomes the host by an owner key update on it; it then takes the evidence again by a step of its own and sends it to a member"
 tests = ["tests/conformance/tests/captured_revocations.rs::a_new_host_revokes_a_key_it_keeps_only_by_reference"]
 
 [[run]]
 file = "bus_traces.pyv.part"
 number = 89
-says = "a group member keeps only the key reference of the copied key of its host and becomes the host of a later group state; it then takes the evidence again by a step of its own and sends it to a member"
-tests = ["tests/conformance/tests/captured_revocations.rs::a_new_host_revokes_a_key_it_keeps_only_by_reference"]
-
-[[run]]
-file = "bus_traces.pyv.part"
-number = 90
-says = "the first data packet a receiver accepts in a transfer is numbered at its own limit, below the declared length"
+says = "first_accepted_packet_is_numbered_at_the_limit goal 4: \"The receiver sets the maximum number of packets it will accept for that transfer and does not accept any packet beyond the transfer length or its own limit.\" the first data packet a receiver accepts in a transfer is numbered at its own limit, below the declared length"
 tests = ["tests/conformance/tests/transfer_memory.rs::the_limit_of_a_transfer_is_a_packet_number"]
 
 [[run]]
 file = "bus_traces.pyv.part"
-number = 91
-says = "a receiver holds a transfer open and has taken the last packet of a later one; taking the setup packet of a third transfer, it raises its threshold for the sender to the number of the finished one, and then accepts a data packet of the transfer it holds open, though that is numbered below the threshold"
+number = 90
+says = "threshold_makes_room_and_open_transfers_go_on goal 4: \"A receiver with finite memory may forget old information.\" a receiver holds a transfer open and has taken the last packet of a later one; taking the setup packet of a third transfer, it raises its threshold for the sender to the number of the finished one, and then accepts a data packet of the transfer it holds open, though that is numbered below the threshold"
 tests = ["tests/conformance/tests/transfer_memory.rs::an_open_transfer_outlives_the_threshold_that_passes_it"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 91
+says = "group_owner_creates_a_group_and_its_first_host life cycle, step 1: \"On the device that will be the first host, the group owner creates the group: makes the owner key and the next owner key, takes them away and approves the first group state with this host.\" the group owner creates a group on a device and approves on it the first group state, which names it the host; the device starts a session and certifies that state"
+tests = ["tests/conformance/tests/life_cycle.rs::the_creator_hosts_the_first_group_state_and_certifies_it"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 92
+says = "member_becomes_the_host_after_the_former_host_is_lost goal 10: \"The group owner makes any device the host, a group member or a new device.\" the host takes no step any more; the group owner updates the owner key on a member and approves on it a group state that names it the host"
+tests = ["tests/conformance/tests/new_group_states.rs::a_new_host_tells_each_member_of_its_group_state_once", "tests/conformance/tests/new_hosts.rs::a_device_that_takes_a_group_copy_becomes_the_host"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 93
+says = "new_device_becomes_the_host_from_a_signed_copy goal 10: \"The device receives the full group state as a copy that the group owner signed, saved outside the host.\" a new device takes a group copy with the owner key update record of an earlier epoch; the group owner updates the owner key on it and approves on it a group state that names it the host; it keeps every record from the first of the copy on"
+tests = ["tests/conformance/tests/new_hosts.rs::a_device_that_takes_a_group_copy_becomes_the_host"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 94
+says = "former_host_learns_of_the_new_host_from_its_group_state goal 10: \"The former host takes no part in this: it learns from the new host that it is no longer the host.\" the group owner begins the next epoch on a member and makes it the host; the former host, which took no part in this, takes the group state of the new host and is the host no more"
+tests = ["tests/conformance/tests/captured_host_lines.rs::a_host_takes_a_host_line_that_names_another_host", "tests/conformance/tests/former_hosts.rs::a_host_found_later_learns_of_the_host_made_in_its_place"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 95
+says = "former_host_stops_acting_after_an_owner_key_update goal 10: \"The former host takes no part in this: it learns from the new host that it is no longer the host.\" the host takes an owner key update made elsewhere: it still holds the group state that names it the host, and is the host no more"
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs", "tests/conformance/tests/stolen_owner_key.rs::a_stolen_next_owner_key_moves_and_closes_the_group"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 96
+says = "group_owner_updates_the_owner_key_twice_before_the_first_state goal 10: \"The group owner can move the group to a new owner key through an owner key update.\" a new device takes a group copy; the group owner updates the owner key on it twice in a row and then approves on it the first group state"
+tests = ["tests/conformance/tests/new_group_states.rs::a_member_of_an_earlier_epoch_becomes_the_host"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 97
+says = "new_host_brings_a_member_with_the_updates_of_its_copy goal 10: \"A group member that was absent passes through the epochs it missed in order, using the records of the owner key updates that the host keeps; the host keeps only the latest of those it has taken, as many as the implementation allows.\" a member that fell behind stays in an epoch the new host never held; the new host keeps the owner key update record of that epoch from the group copy and answers the session of the member"
+tests = ["tests/conformance/tests/new_group_states.rs::a_member_of_an_earlier_epoch_becomes_the_host"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 98
+says = "former_host_becomes_the_host_again goal 10: \"The group owner makes any device the host, a group member or a new device.\" the host takes an owner key update made elsewhere and is the host no more; the group owner then updates the owner key on it and approves on it a group state that names it the host"
+tests = ["tests/conformance/tests/former_hosts.rs::a_former_host_becomes_the_host_again_with_a_later_group_copy"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 99
+says = "host_goes_on_after_its_own_owner_key_update goal 10: \"The group owner can move the group to a new owner key through an owner key update.\" the group owner updates the owner key on the host; the host stays the host and certifies the group state it holds, of the epoch before, until it takes one of the new epoch"
+awaits = "the host certifies the group state of the epoch before after the owner key update made on it"
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 100
+says = "host_that_holds_no_state_of_its_epoch_takes_another_host life cycle, step 7: \"The host changes only together with an owner key update, on the device that becomes the host (goal 10).\" the group owner updates the owner key on the host, which holds no group state of the new epoch yet; the first one it takes names another host: it takes it as a member does and is the host no more"
+tests = ["tests/conformance/tests/former_hosts.rs::a_host_found_later_learns_of_the_host_made_in_its_place"]
+
+[[run]]
+file = "bus_traces.pyv.part"
+number = 101
+says = "host_accepts_a_transfer_before_its_first_certificate goal 9: \"After each startup, update of the group state and expiry of the session lifetime, a group member begins an exchange with devices other than the host only once it has obtained the group state certificate from the host.\" the host holds a group state it has not certified yet, and accepts a transfer of a member that holds that state"
+awaits = "a member sends a transfer to a host that has not stored the first certificate of the group state both hold"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 1
-says = "a setup packet nobody sent is accepted"
+says = "no_setup_packet_is_accepted_that_nobody_sent goal 7: \"A group member accepts a packet only if it has not been modified, and a transfer only if the group state it has accepted gives the sender permission for it.\" a setup packet nobody sent is accepted"
 tests = ["tests/conformance/tests/failed_packets.rs::short_failed_packets_below_the_limit_leave_the_key"]
 refused_by = "the packet does not open under the key of the pipe: it is discarded, and the log record names that no key opens it (format 9.10)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 2
-says = "a device that is not the host of a group state takes a group state certificate of that state with no certificate packet of its host"
+says = "no_certificate_is_taken_without_a_packet_of_the_host life cycle, step 4: \"In response, it obtains the group state certificate from the host.\" a device that is not the host of a group state takes a group state certificate of that state with no certificate packet of its host"
 tests = ["tests/conformance/tests/packets.rs::member_without_certificate_takes_no_transfer_of_another_member", "tests/conformance/tests/packets.rs::a_certificate_of_a_later_group_state_brings_the_member_forward"]
-refused_by = "a group member is ready only on the host's certificate packet for its session: no CPB_EVENT_READY before it (format 9.6); the oracle's state_first checks it at every step"
+refused_by = "a group member is ready only on the host's certificate packet for its session: no CPB_EVENT_READY before it (format 9.6); the oracle's no_exchange_between_members_before_the_certificate checks it at every step"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 3
-says = "a new device, bootstrapped before any group state names it, takes a group state that does not name it as its removal"
+says = "new_device_is_not_removed_before_it_is_named goal 2: \"A group member is removed if a new group state that the group owner approved does not name its key.\" a new device, bootstrapped before any group state names it, takes a group state that does not name it as its removal"
 tests = ["tests/conformance/tests/group_states.rs::a_state_without_a_bootstrapped_device_does_not_remove_it"]
 refused_by = "the bootstrapped device does not stop: a group state that never named it removes nothing (format 7.6)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 4
-says = "the host suspends itself"
+says = "host_does_not_suspend_itself goal 9: \"Without involving the group owner, the host can suspend another group member's outgoing transfers and cancel the suspension.\" the host suspends itself"
 tests = ["tests/conformance/tests/commands.rs::host_suspends_and_certifies"]
 refused_by = "cpb_core_suspend_member with the host's own key returns a status other than CPB_STATUS_OK, sends nothing and changes nothing"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 5
-says = "the host suspends a device that is not a member"
+says = "host_does_not_suspend_a_device_outside_the_group goal 9: \"Without involving the group owner, the host can suspend another group member's outgoing transfers and cancel the suspension.\" the host suspends a device that is not a member"
 tests = ["tests/conformance/tests/schedule_hosts.rs::a_host_that_holds_evidence_sends_nothing_to_the_copied_member"]
 refused_by = "the host suspends only a device its group state names: cpb_core_suspend_member refuses any other (format 6.7; api.md 7.1)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 6
-says = "the host has a suspension in force and has certified no state"
+says = "no_suspension_before_the_first_certificate goal 9: \"A new group state approved by the group owner starts with no suspensions.\" the host has a suspension in force and has certified no state"
 tests = ["tests/conformance/tests/commands.rs::host_suspends_and_certifies"]
 refused_by = "a host without a group state certificate refuses cpb_core_suspend_member with CPB_STATUS_CAPACITY, sends nothing and changes nothing"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 7
-says = "the honest host suspended a member and still accepts a setup packet of that member"
+says = "host_accepts_no_transfer_of_a_member_it_suspended goal 9: \"Without involving the group owner, the host can suspend another group member's outgoing transfers and cancel the suspension.\" the honest host suspended a member and still accepts a setup packet of that member"
 tests = ["tests/conformance/tests/captured_model.rs::devices_discard_packets_of_a_suspended_captured_member"]
 refused_by = "the host discards a setup packet of a member it suspended (format 6.7, 9.5)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 8
-says = "a member holds a group state certificate that suspends a sender and still accepts a setup packet of that sender"
+says = "member_accepts_no_transfer_of_a_suspended_member goal 9: \"Without involving the group owner, the host can suspend another group member's outgoing transfers and cancel the suspension.\" a member holds a group state certificate that suspends a sender and still accepts a setup packet of that sender"
 tests = ["tests/conformance/tests/captured_model.rs::devices_discard_packets_of_a_suspended_captured_member"]
 refused_by = "a group member discards a setup packet of a sender its certificate suspends (format 6.7, 9.5)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 9
-says = "a member that holds a group state certificate that suspends it opens a transfer"
+says = "suspended_member_opens_no_transfer goal 9: \"Without involving the group owner, the host can suspend another group member's outgoing transfers and cancel the suspension.\" a member that holds a group state certificate that suspends it opens a transfer"
 tests = ["tests/conformance/tests/commands.rs::host_suspends_and_certifies", "tests/conformance/tests/model_runs.rs::a_suspension_outlives_a_new_session_of_the_host_and_ends_with_its_group_state"]
 refused_by = "cpb_core_open_transfer of a suspended group member returns CPB_STATUS_SUSPENDED"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 10
-says = "a member that holds a group state certificate that suspends it sends data in a transfer it opened before"
+says = "suspended_member_sends_no_data_in_an_open_transfer goal 9: \"Without involving the group owner, the host can suspend another group member's outgoing transfers and cancel the suspension.\" a member that holds a group state certificate that suspends it sends data in a transfer it opened before"
 tests = ["tests/conformance/tests/schedule_transfers.rs::a_suspended_member_sends_nothing_and_still_takes_the_host_transfer"]
 refused_by = "a suspended group member sends no data, also in a transfer it opened before: CPB_STATUS_SUSPENDED (format 6.7)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 11
-says = "a member holds a group state certificate of the honest host that suspends the host or a device outside the group"
+says = "no_certificate_suspends_the_host_or_a_device_outside goal 9: \"Without involving the group owner, the host can suspend another group member's outgoing transfers and cancel the suspension.\" a member holds a group state certificate of the honest host that suspends the host or a device outside the group"
 tests = ["tests/conformance/tests/commands.rs::host_suspends_and_certifies"]
 refused_by = "cpb_core_suspend_member with the host's own key returns a status other than CPB_STATUS_OK, sends nothing and changes nothing"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 12
-says = "after a restart a member accepts a setup packet of a device that is not the host before it holds a group state certificate"
+says = "restarted_member_accepts_no_member_before_its_certificate goal 9: \"After each startup, update of the group state and expiry of the session lifetime, a group member begins an exchange with devices other than the host only once it has obtained the group state certificate from the host.\" after a restart a member accepts a setup packet of a device that is not the host before it holds a group state certificate"
 tests = ["tests/conformance/tests/packets.rs::member_without_certificate_takes_no_transfer_of_another_member"]
 refused_by = "the setup packet is discarded: a group member without a group state certificate in its session takes a setup packet only from the host (format 9.5)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 13
-says = "after a restart a member opens a transfer to a device other than the host before it holds a group state certificate"
+says = "restarted_member_sends_to_no_member_before_its_certificate goal 9: \"After each startup, update of the group state and expiry of the session lifetime, a group member begins an exchange with devices other than the host only once it has obtained the group state certificate from the host.\" after a restart a member opens a transfer to a device other than the host before it holds a group state certificate"
 tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
 refused_by = "cpb_core_open_transfer to a device other than the host is refused by the row of a group member without a group state certificate (format C.3)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 14
-says = "two setup packets of one transfer (all fields equal) are both accepted"
+says = "setup_packet_is_not_accepted_twice axiom 6: \"A device accepts a packet only if it belongs to its current pipe with the sender, and at most once.\" two setup packets of one transfer (all fields equal) are both accepted"
 tests = ["tests/conformance/tests/packets.rs::host_takes_a_transfer_of_a_member_once"]
-refused_by = "the copy of the setup packet given again is discarded as taken (format 9.5); the oracle's at_most_once checks it at every step"
+refused_by = "the copy of the setup packet given again is discarded as taken (format 9.5); the oracle's packet_is_accepted_at_most_once checks it at every step"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 15
-says = "the setup packet of a transfer the receiver has forgotten is accepted again"
+says = "forgotten_transfer_is_not_accepted_again goal 4: \"It then remembers a threshold, the highest number it has forgotten, and does not accept a packet or transfer whose number is at or below that threshold.\" the setup packet of a transfer the receiver has forgotten is accepted again"
 tests = ["tests/conformance/tests/commands.rs::receivers_hold_back_packets_beyond_their_limits_and_thresholds"]
 refused_by = "the packet is held back: its number is at or below the threshold the receiver raised (cpb_core_forget_transfers, cpb_core_forget_packets)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 16
-says = "a data packet the receiver has forgotten is accepted again"
+says = "forgotten_packet_is_not_accepted_again goal 4: \"It then remembers a threshold, the highest number it has forgotten, and does not accept a packet or transfer whose number is at or below that threshold.\" a data packet the receiver has forgotten is accepted again"
 tests = ["tests/conformance/tests/commands.rs::receivers_hold_back_packets_beyond_their_limits_and_thresholds"]
 refused_by = "the packet is held back: its number is at or below the threshold the receiver raised (cpb_core_forget_transfers, cpb_core_forget_packets)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 17
-says = "a data packet of a transfer the receiver has forgotten is accepted"
+says = "no_data_is_accepted_in_a_forgotten_transfer goal 4: \"It then remembers a threshold, the highest number it has forgotten, and does not accept a packet or transfer whose number is at or below that threshold.\" a data packet of a transfer the receiver has forgotten is accepted"
 tests = ["tests/conformance/tests/commands.rs::receivers_hold_back_packets_beyond_their_limits_and_thresholds"]
 refused_by = "the packet is held back: its number is at or below the threshold the receiver raised (cpb_core_forget_transfers, cpb_core_forget_packets)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 18
-says = "a device restarts and is captured later; data it never sent is accepted in the transfer it opened before the restart"
+says = "attacker_sends_nothing_in_a_transfer_ended_before_the_compromise goal 8: \"Compromising a device does not expose sessions it ended before the compromise, and the attacker cannot create or read packets for those sessions.\" a device restarts and is captured later; data it never sent is accepted in the transfer it opened before the restart"
 tests = ["tests/conformance/tests/captured_model.rs::packets_under_the_keys_of_an_ended_session_give_nothing"]
 refused_by = "once it holds the newer session of the sender, the receiver discards packets under the keys of the session before it (format 7.1, 7.5)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 19
-says = "an uncaptured sender sends a packet numbered above the last packet of its transfer"
+says = "sender_sends_nothing_above_the_last_packet life cycle, step 5: \"The sender begins the transfer with a setup packet that states the maximum transfer length, then sends the packets and marks the last one.\" an uncaptured sender sends a packet numbered above the last packet of its transfer"
 tests = ["tests/conformance/tests/schedule_transfers.rs::a_member_takes_two_transfers_at_once_in_any_order_of_their_packets"]
 refused_by = "the sender refuses a data packet numbered above the declared length or after the one marked last: CPB_STATUS_TRANSFER_LIMIT (api.md 6.1, format 9.5)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 20
-says = "the last packet of an uncaptured sender is accepted without its end mark"
+says = "end_of_transfer_flag_is_not_removed Attacker and Assumptions: \"The receiver can detect that a transfer has been cut short by checking the end-of-transfer flag.\" the last packet of an uncaptured sender is accepted without its end mark"
 tests = ["tests/conformance/tests/captured_model.rs::packets_of_an_uncaptured_sender_changed_in_flight_are_discarded"]
 refused_by = "the end of a transfer is inside the sealed packet: a packet changed in flight does not open and is discarded (format 9.4)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 21
-says = "a packet of an uncaptured sender is accepted with an end mark the sender did not make"
+says = "end_of_transfer_flag_is_not_added Attacker and Assumptions: \"The receiver can detect that a transfer has been cut short by checking the end-of-transfer flag.\" a packet of an uncaptured sender is accepted with an end mark the sender did not make"
 tests = ["tests/conformance/tests/captured_model.rs::packets_of_an_uncaptured_sender_changed_in_flight_are_discarded"]
 refused_by = "the end of a transfer is inside the sealed packet: a packet changed in flight does not open and is discarded (format 9.4)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 22
-says = "the receiver took the announcement of a newer session of a sender and still accepts a setup packet of its older session"
+says = "no_transfer_is_accepted_from_a_replaced_session axiom 6: \"A device accepts a packet only if it belongs to its current pipe with the sender, and at most once.\" the receiver took the announcement of a newer session of a sender and still accepts a setup packet of its older session"
 tests = ["tests/conformance/tests/captured_model.rs::packets_under_the_keys_of_an_ended_session_give_nothing"]
 refused_by = "once it holds the newer session of the sender, the receiver discards packets under the keys of the session before it (format 7.1, 7.5)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 23
-says = "a setup packet is accepted again after the receiver took the announcement of a newer session of its sender"
+says = "setup_packet_is_not_accepted_again_after_a_newer_session axiom 6: \"A device accepts a packet only if it belongs to its current pipe with the sender, and at most once.\" a setup packet is accepted again after the receiver took the announcement of a newer session of its sender"
 tests = ["tests/conformance/tests/captured_model.rs::packets_under_the_keys_of_an_ended_session_give_nothing"]
 refused_by = "once it holds the newer session of the sender, the receiver discards packets under the keys of the session before it (format 7.1, 7.5)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 24
-says = "a group state other than the group closure takes the greatest number"
+says = "no_other_group_state_takes_the_number_of_group_closure goal 10: \"Group closure ends the group: a group member that takes it stops, and from then on the host only brings group members that fell behind to the epoch of the group closure and gives them the group closure.\" a group state other than the group closure takes the greatest number"
 tests = ["tests/conformance/tests/captured_model.rs::host_makes_only_group_states_the_format_allows"]
 refused_by = "the host numbers every full group state it makes below 2^32 - 1, which only the group closure takes (format 6.6)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 25
-says = "a device took the announcement of a newer session of the host and still accepts a certificate packet made in the session the host ended"
+says = "no_certificate_is_taken_from_a_replaced_session_of_the_host axiom 6: \"A device accepts a packet only if it belongs to its current pipe with the sender, and at most once.\" a device took the announcement of a newer session of the host and still accepts a certificate packet made in the session the host ended"
 tests = ["tests/conformance/tests/captured_model.rs::packets_under_the_keys_of_an_ended_session_give_nothing"]
 refused_by = "once it holds the newer session of its host, a group member discards a certificate packet under the keys of the host's session before it (format 7.1, 9.6)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 26
-says = "a device accepts a certificate packet of the host and holds no session of the host"
+says = "no_certificate_is_taken_without_a_session_of_the_host axiom 6: \"A device accepts a packet only if it belongs to its current pipe with the sender, and at most once.\" a device accepts a certificate packet of the host and holds no session of the host"
 tests = ["tests/conformance/tests/schedule_sessions.rs::a_restarted_member_takes_the_host_messages_in_the_order_given"]
 refused_by = "a device that holds no session of the host cannot open its certificate packet, sealed for a session pair it does not hold, and discards it (format 7.5, 9.4)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 27
-says = "a sender took the announcement of a newer session of a receiver and still sends in a transfer it opened to the older session"
+says = "sender_sends_nothing_to_a_replaced_session axiom 6: \"A device accepts a packet only if it belongs to its current pipe with the sender, and at most once.\" a sender took the announcement of a newer session of a receiver and still sends in a transfer it opened to the older session"
 tests = ["tests/conformance/tests/schedule_transfers.rs::a_sender_sends_only_to_the_newest_session_of_its_receiver"]
 refused_by = "once the sender holds the receiver's new session, the transfer it opened to the older one ends and it sends nothing more in it (format 7.1, 9.5)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 28
-says = "a sender holds a session of a receiver and opens a transfer to an older session of that receiver"
+says = "sender_opens_no_transfer_to_a_replaced_session axiom 6: \"A device accepts a packet only if it belongs to its current pipe with the sender, and at most once.\" a sender holds a session of a receiver and opens a transfer to an older session of that receiver"
 tests = ["tests/conformance/tests/schedule_transfers.rs::a_sender_sends_only_to_the_newest_session_of_its_receiver"]
 refused_by = "a transfer is opened to the session of the receiver the sender holds, the newest it took; the interface names no other (format 7.5, 9.5)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 29
-says = "a device takes its own announcement"
+says = "device_takes_no_announcement_of_its_own goal 3: \"A group member does not exchange data with itself.\" a device takes its own announcement"
 tests = ["tests/conformance/tests/adversary.rs::messages_given_again_change_nothing"]
 refused_by = "its own announcement, given to a device, is discarded and changes nothing"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 30
-says = "the host makes a certificate packet for itself"
+says = "host_makes_no_certificate_packet_for_itself goal 3: \"A group member does not exchange data with itself.\" the host makes a certificate packet for itself"
 tests = ["tests/conformance/tests/life_cycle.rs::the_creator_hosts_the_first_group_state_and_certifies_it"]
-refused_by = "the host sends no packet to its own key; the oracle's no_own_state_packet checks it at every step of every test"
+refused_by = "the host sends no packet to its own key; the oracle's host_sends_no_certificate_to_itself checks it at every step of every test"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 31
-says = "an uncaptured host answers a session with a group state certificate that is not its last"
+says = "host_answers_only_with_its_last_certificate goal 9: \"The host records suspensions in the group state certificate under a host number.\" an uncaptured host answers a session with a group state certificate that is not its last"
 tests = ["tests/conformance/tests/schedule_sessions.rs::a_restarted_member_takes_the_host_messages_in_the_order_given"]
 refused_by = "an uncaptured host answers a session only with the last group state certificate it issued, which it keeps in nonvolatile memory (format 6.7)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 32
-says = "the host certifies two states of one group state under one number"
+says = "no_two_certificates_under_one_host_number goal 9: \"The host records suspensions in the group state certificate under a host number.\" the host certifies two states of one group state under one number"
 tests = ["tests/conformance/tests/commands.rs::host_suspends_and_certifies"]
 refused_by = "each group state certificate the host issues takes the next host number (format 6.7)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 33
-says = "after a restart a member takes a group state certificate numbered below the last one it took in its group state"
+says = "restarted_member_takes_no_earlier_certificate axiom 5: \"A device never replaces what it has accepted with anything new under a lower or the same number.\" after a restart a member takes a group state certificate numbered below the last one it took in its group state"
 tests = ["tests/conformance/tests/captured_group_states.rs::member_takes_no_certificate_that_swaps_another_under_its_host_number"]
 refused_by = "after a restart a group member takes no certificate under a number below the one it took (format 6.7)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 34
-says = "a member holds a group state certificate for a group state other than the one it holds"
+says = "no_certificate_of_another_group_state_is_held axiom 4: \"A device accepts a signature of one above it if and only if the signature is current.\" a member holds a group state certificate for a group state other than the one it holds"
 tests = ["tests/conformance/tests/packets.rs::a_certificate_of_a_later_group_state_brings_the_member_forward"]
 refused_by = "a certificate of a group state the member does not hold is not taken: the member asks the host for that group state first (format 9.6, 9.7)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 35
-says = "a device that moved to a later epoch takes the closure of the epoch it left"
+says = "closure_of_an_epoch_the_device_left_is_not_taken axiom 5: \"A device never replaces what it has accepted with anything new under a lower or the same number.\" a device that moved to a later epoch takes the closure of the epoch it left"
 tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
 refused_by = "a device that moved discards the group closure of the epoch it left (format 6.6)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 36
-says = "a device that took the closure of its epoch takes a group state of a later epoch, also after a restart"
+says = "no_group_state_is_taken_after_group_closure goal 10: \"Group closure ends the group: a group member that takes it stops, and from then on the host only brings group members that fell behind to the epoch of the group closure and gives them the group closure.\" a host that took the group closure of its epoch takes a group state of a later epoch, also after a restart"
 tests = ["tests/conformance/tests/schedule_epochs.rs::a_closure_made_public_early_ends_the_group_after_the_later_group_state"]
 refused_by = "a device that took the group closure of its epoch takes no further step of the bus in that group, also after a restart, and the host after the closure takes no group state (format 6.6)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 37
-says = "a device moves to a later epoch with no owner key update record"
+says = "no_epoch_is_entered_without_an_owner_key_update goal 10: \"The group owner can move the group to a new owner key through an owner key update.\" a device moves to a later epoch with no owner key update record"
 tests = ["tests/conformance/tests/closure_and_epochs.rs::member_passes_the_epochs_it_missed_before_the_closure"]
 refused_by = "a group state or group closure of a later epoch is discarded until the device takes the owner key update that leads to it (format 6.6)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 38
-says = "a device moves by a record that names another suite than the group's"
+says = "no_epoch_is_entered_with_another_cipher_suite goal 1: \"Any two independent implementations of the same major specification version and the same cipher suite can exchange data over a transport they share, and the entire group uses one cipher suite.\" a device moves by a record that names another suite than the group's"
 tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
 refused_by = "a device takes no owner key update that names another suite than its group's (format 6.5)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 39
-says = "a device passes an epoch without the record of that epoch"
+says = "no_epoch_is_skipped goal 10: \"A group member that was absent passes through the epochs it missed in order, using the records of the owner key updates that the host keeps; the host keeps only the latest of those it has taken, as many as the implementation allows.\" a device passes an epoch without the record of that epoch"
 tests = ["tests/conformance/tests/closure_and_epochs.rs::member_passes_the_epochs_it_missed_before_the_closure"]
 refused_by = "a group state or group closure of a later epoch is discarded until the device takes the owner key update that leads to it (format 6.6)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 40
-says = "a device moves to an epoch that is not above its own"
+says = "no_epoch_is_entered_again axiom 5: \"A device never replaces what it has accepted with anything new under a lower or the same number.\" a device moves to an epoch that is not above its own"
 tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
 refused_by = "a device takes an owner key update only when its Group is the one the device holds: an update it took again names the epoch it left (format 6.5)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 41
-says = "an uncaptured device opens a transfer for a group state of a later epoch in a session it drew in the earlier epoch"
+says = "session_of_an_earlier_epoch_opens_no_transfer goal 3: \"If the group state changes or the sender or receiver restarts, the transfer ends and the application starts it again.\" an uncaptured device opens a transfer for a group state of a later epoch in a session it drew in the earlier epoch"
 tests = ["tests/conformance/tests/schedule_epochs.rs::a_host_that_moved_acts_only_in_its_new_epoch"]
 refused_by = "a device that moves to the next epoch ends its session and begins a new one in that epoch, and sends only in that session (format 6.5, 7.1)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 42
-says = "a device that moved to a later epoch opens a transfer before it starts a new session"
+says = "device_sends_nothing_before_its_session_in_the_new_epoch goal 3: \"If the group state changes or the sender or receiver restarts, the transfer ends and the application starts it again.\" a device that moved to a later epoch opens a transfer before it starts a new session"
 tests = ["tests/conformance/tests/schedule_epochs.rs::a_host_that_moved_acts_only_in_its_new_epoch"]
 refused_by = "a device that moves to the next epoch ends its session and begins a new one in that epoch, and sends only in that session (format 6.5, 7.1)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 43
-says = "a device that moved to a later epoch accepts a setup packet made for a group state of the epoch it left"
+says = "no_setup_packet_of_an_epoch_the_device_left_is_accepted goal 3: \"If the group state changes or the sender or receiver restarts, the transfer ends and the application starts it again.\" a device that moved to a later epoch accepts a setup packet made for a group state of the epoch it left"
 tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
 refused_by = "a device that moved ended the session of the epoch it left and discards a setup packet made in it (format 6.5, 7.1)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 44
-says = "a device moves and is captured before it starts a new session; a setup packet it never sent is accepted in the session it was in"
+says = "attacker_sends_nothing_in_a_session_ended_by_an_owner_key_update goal 8: \"Compromising a device does not expose sessions it ended before the compromise, and the attacker cannot create or read packets for those sessions.\" the group owner updates the owner key on the host, which is captured before it starts a new session; a setup packet it never sent is accepted in the session it was in"
 outside = "the run is refused by the erasure of the session private key and the keys of its pipes when a session ends or the device moves (format C.3, 7.1, 6.5): those keys never leave the core, so no test can show what a core captured afterwards would still hold; that a receiver which holds the newer session discards packets of the session before it is checked by tests/conformance/tests/captured_model.rs::packets_under_the_keys_of_an_ended_session_give_nothing"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 45
-says = "a host moves and is captured before it starts a new session; a certificate packet it did not make in the session it was in is taken"
+says = "attacker_certifies_nothing_in_a_session_the_host_ended goal 8: \"Compromising a device does not expose sessions it ended before the compromise, and the attacker cannot create or read packets for those sessions.\" the group owner updates the owner key on the host, which is captured before it starts a new session; a certificate packet it did not make in the session it was in is taken"
 tests = ["tests/conformance/tests/captured_model.rs::packets_under_the_keys_of_an_ended_session_give_nothing"]
 refused_by = "once it holds the newer session of its host, a group member discards a certificate packet under the keys of the host's session before it (format 7.1, 9.6)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 46
-says = "a device that took the group closure of its group, other than the host of the state it held, announces its session, also after a restart"
+says = "device_stopped_by_group_closure_announces_no_session goal 10: \"Group closure ends the group: a group member that takes it stops, and from then on the host only brings group members that fell behind to the epoch of the group closure and gives them the group closure.\" a device that took the group closure of its group, other than the host of the state it held, announces its session, also after a restart"
 tests = ["tests/conformance/tests/events.rs::startup_keeps_what_the_state_keeps", "tests/conformance/tests/evidence_and_removal.rs::a_removed_member_learns_its_removal_from_the_host", "tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it"]
 refused_by = "a stopped device announces no session, also after a restart (format C.3, row Stopped)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 47
-says = "a device that took the group closure of its group takes the announcement of a session of another device, also after a restart"
+says = "device_stopped_by_group_closure_takes_no_announcement goal 10: \"Group closure ends the group: a group member that takes it stops, and from then on the host only brings group members that fell behind to the epoch of the group closure and gives them the group closure.\" a host that took the group closure of its group takes the announcement of a session of another device, also after a restart"
 tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_does_not_take", "tests/conformance/tests/closure_and_epochs.rs::devices_take_the_group_closure_of_their_epoch"]
-refused_by = "a stopped device discards every message it is given (format C.3, row Stopped); the oracle's stopped_is_silent checks it at every step"
+refused_by = "a stopped device discards every message it is given (format C.3, row Stopped); the oracle's stopped_device_takes_no_step_in_the_group checks it at every step"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 48
-says = "a device that is not the host of the group state it holds bootstraps a new device"
+says = "member_that_is_not_the_host_bootstraps_nobody System Components, host: \"It keeps the full group state, performs bootstrapping with new devices for the group and shows them to the group owner, suspends group members, informs group members of suspensions, brings group members of earlier epochs to the current one with the owner key updates it keeps, and shows a device that the group owner has removed that it is no longer a group member.\" a device that is not the host of the group state it holds bootstraps a new device"
 tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
 refused_by = "the command is refused by the row of the device's state (format C.3): a group member, a host after the group closure and a stopped device issue no bootstrapping code and certify nothing"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 49
-says = "a host that took the group closure of its group bootstraps a new device, also after a restart"
+says = "host_after_group_closure_bootstraps_nobody goal 10: \"Group closure ends the group: a group member that takes it stops, and from then on the host only brings group members that fell behind to the epoch of the group closure and gives them the group closure.\" a host that took the group closure of its group bootstraps a new device, also after a restart"
 tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
 refused_by = "the command is refused by the row of the device's state (format C.3): a group member, a host after the group closure and a stopped device issue no bootstrapping code and certify nothing"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 50
-says = "a device that moved to a later epoch bootstraps a new device into the epoch it left"
+says = "nobody_is_bootstrapped_into_an_epoch_the_host_left life cycle, step 2: \"The host performs bootstrapping with the new device using a bootstrapping code.\" the host, after an owner key update on it, bootstraps a new device into the epoch it left"
 tests = ["tests/conformance/tests/schedule_epochs.rs::a_host_that_moved_acts_only_in_its_new_epoch"]
 refused_by = "a host that moved holds only the Group of its new epoch for bootstrapping and bootstraps a new device into it (format 6.5, 8.3)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 51
-says = "a new device accepts a group state earlier than the one it was shown"
+says = "new_device_takes_no_state_earlier_than_the_one_shown goal 2: \"During bootstrapping, the new device learns the group state the host holds and afterward accepts no earlier group state.\" a new device accepts a group state earlier than the one it was shown"
 tests = ["tests/conformance/tests/schedule_hosts.rs::a_new_device_takes_no_group_state_earlier_than_the_one_it_was_shown"]
 refused_by = "a new device takes nothing from a group state earlier than the one it holds (format 9.7, 9.9)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 52
-says = "a device that holds evidence that the key of a device is copied takes an announcement of that device"
+says = "no_announcement_is_taken_of_a_device_with_a_copied_key goal 8: \"Evidence of a copied key that the group member has checked itself closes the exchange for good, if the group member holds that device's entry.\" a device that holds evidence that the key of a device is copied takes an announcement of that device"
 tests = ["tests/conformance/tests/evidence_and_removal.rs::an_announcement_of_a_copied_key_is_discarded"]
 refused_by = "the announcement is discarded: the device holds evidence that the key is copied (format 7.3)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 53
-says = "a device takes the announcement of a session of a device and then evidence that its key is copied; it accepts a setup packet from that device"
+says = "no_transfer_is_accepted_from_a_device_with_a_copied_key goal 8: \"Evidence of a copied key that the group member has checked itself closes the exchange for good, if the group member holds that device's entry.\" a device takes the announcement of a session of a device and then evidence that its key is copied; it accepts a setup packet from that device"
 tests = ["tests/conformance/tests/captured_model.rs::devices_take_only_evidence_the_captured_key_signed_twice"]
 refused_by = "a device that holds evidence that the key of a device is copied discards its setup packet (format 7.3)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 54
-says = "a device that holds evidence that the key of a device is copied opens a transfer to that device"
+says = "no_transfer_is_opened_to_a_device_with_a_copied_key goal 8: \"Evidence of a copied key that the group member has checked itself closes the exchange for good, if the group member holds that device's entry.\" a device that holds evidence that the key of a device is copied opens a transfer to that device"
 tests = ["tests/conformance/tests/schedule_hosts.rs::a_host_that_holds_evidence_sends_nothing_to_the_copied_member"]
 refused_by = "a device that holds evidence that the key of a device is copied opens no transfer to it (format 7.3)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 55
-says = "the host holds evidence that the key of a device is copied and answers a session of that device with a certificate packet"
+says = "host_sends_no_certificate_to_a_device_with_a_copied_key goal 8: \"Evidence of a copied key that the group member has checked itself closes the exchange for good, if the group member holds that device's entry.\" the host holds evidence that the key of a device is copied and answers a session of that device with a certificate packet"
 tests = ["tests/conformance/tests/schedule_hosts.rs::a_host_that_holds_evidence_sends_nothing_to_the_copied_member"]
 refused_by = "a host that holds evidence that the key of a device is copied takes no session of it and sends it no certificate packet (format 7.3, 9.6)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 56
-says = "a captured host certifies a state that names an uncaptured device as one whose key is copied; a device takes it, and then the evidence the adversary makes of that key, and refuses that device"
+says = "compromised_host_makes_nobody_refuse_an_uncompromised_device goal 8: \"Two session announcements from the same device with the same boot count but different session key pairs are evidence that the device's key has been copied: an uncompromised device does not make them.\" a captured host certifies a state that names an uncaptured device as one whose key is copied; a device takes it, and then the evidence the adversary makes of that key, and refuses that device"
 tests = ["tests/conformance/tests/captured_model.rs::devices_take_only_evidence_the_captured_key_signed_twice"]
 refused_by = "a key that is not copied gives no evidence: two real announcements of one key differ in boot count, and a device discards evidence whose boot counts differ (format 7.3)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 57
-says = "the adversary holds a device; a setup packet that an uncaptured device never sent is accepted by another uncaptured device"
+says = "attacker_sends_nothing_as_an_uncompromised_device goal 7: \"A group member accepts a packet only if it has not been modified, and a transfer only if the group state it has accepted gives the sender permission for it.\" the adversary holds a device; a setup packet that an uncaptured device never sent is accepted by another uncaptured device"
 tests = ["tests/conformance/tests/captured_model.rs::packets_under_the_keys_of_an_ended_session_give_nothing", "tests/conformance/tests/captured_model.rs::packets_of_an_uncaptured_sender_changed_in_flight_are_discarded"]
 refused_by = "a packet the attacker seals under its own pipe is the captured device's, as the receiver reports it; one it changes in flight does not open (format 9.4)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 58
-says = "a device holds evidence that its own key is copied and announces its session"
+says = "device_with_its_own_key_copied_announces_no_session goal 8: \"A device that holds evidence that its own key is copied stops.\" a device holds evidence that its own key is copied and announces its session"
 tests = ["tests/conformance/tests/events.rs::startup_keeps_what_the_state_keeps", "tests/conformance/tests/evidence_and_removal.rs::a_removed_member_learns_its_removal_from_the_host", "tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it"]
 refused_by = "a stopped device announces no session, also after a restart (format C.3, row Stopped)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 59
-says = "a device holds evidence that its own key is copied, restarts and announces its new session"
+says = "device_with_its_own_key_copied_stays_silent_after_a_restart goal 8: \"A device that holds evidence that its own key is copied stops.\" a device holds evidence that its own key is copied, restarts and announces its new session"
 tests = ["tests/conformance/tests/events.rs::startup_keeps_what_the_state_keeps", "tests/conformance/tests/evidence_and_removal.rs::a_removed_member_learns_its_removal_from_the_host", "tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it"]
 refused_by = "a stopped device announces no session, also after a restart (format C.3, row Stopped)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 60
-says = "a device holds evidence that its own key is copied and opens a transfer"
+says = "device_with_its_own_key_copied_opens_no_transfer goal 8: \"A device that holds evidence that its own key is copied stops.\" a device holds evidence that its own key is copied and opens a transfer"
 tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
 refused_by = "a device that holds evidence that its own key is copied has stopped: it refuses every command (format C.3, row Stopped)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 61
-says = "a device holds evidence that its own key is copied and accepts a setup packet"
+says = "device_with_its_own_key_copied_accepts_no_transfer goal 8: \"A device that holds evidence that its own key is copied stops.\" a device holds evidence that its own key is copied and accepts a setup packet"
 tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_does_not_take", "tests/conformance/tests/closure_and_epochs.rs::devices_take_the_group_closure_of_their_epoch"]
-refused_by = "a stopped device discards every message it is given (format C.3, row Stopped); the oracle's stopped_is_silent checks it at every step"
+refused_by = "a stopped device discards every message it is given (format C.3, row Stopped); the oracle's stopped_device_takes_no_step_in_the_group checks it at every step"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 62
-says = "the host holds evidence that its own key is copied and answers a session with a certificate packet"
+says = "host_with_its_own_key_copied_sends_no_certificate goal 8: \"A device that holds evidence that its own key is copied stops.\" the host holds evidence that its own key is copied and answers a session with a certificate packet"
 tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_does_not_take", "tests/conformance/tests/closure_and_epochs.rs::devices_take_the_group_closure_of_their_epoch"]
-refused_by = "a stopped device discards every message it is given (format C.3, row Stopped); the oracle's stopped_is_silent checks it at every step"
+refused_by = "a stopped device discards every message it is given (format C.3, row Stopped); the oracle's stopped_device_takes_no_step_in_the_group checks it at every step"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 63
-says = "a device holds evidence that its own key is copied and takes a group state"
+says = "device_with_its_own_key_copied_takes_no_group_state goal 8: \"A device that holds evidence that its own key is copied stops.\" a device holds evidence that its own key is copied and takes a group state"
 tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_does_not_take", "tests/conformance/tests/closure_and_epochs.rs::devices_take_the_group_closure_of_their_epoch"]
-refused_by = "a stopped device discards every message it is given (format C.3, row Stopped); the oracle's stopped_is_silent checks it at every step"
+refused_by = "a stopped device discards every message it is given (format C.3, row Stopped); the oracle's stopped_device_takes_no_step_in_the_group checks it at every step"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 64
-says = "a device that took the group closure of its group, other than the host of the state it held, takes evidence that a key is copied, also after a restart"
+says = "device_stopped_by_group_closure_takes_no_evidence goal 10: \"Group closure ends the group: a group member that takes it stops, and from then on the host only brings group members that fell behind to the epoch of the group closure and gives them the group closure.\" a device that took the group closure of its group, other than the host of the state it held, takes evidence that a key is copied, also after a restart"
 tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_does_not_take", "tests/conformance/tests/closure_and_epochs.rs::devices_take_the_group_closure_of_their_epoch"]
-refused_by = "a stopped device discards every message it is given (format C.3, row Stopped); the oracle's stopped_is_silent checks it at every step"
+refused_by = "a stopped device discards every message it is given (format C.3, row Stopped); the oracle's stopped_device_takes_no_step_in_the_group checks it at every step"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 65
-says = "a device that took the closure of its epoch takes the group closure of a later epoch, also after a restart"
+says = "no_other_group_closure_is_taken_after_the_first goal 10: \"Group closure ends the group: a group member that takes it stops, and from then on the host only brings group members that fell behind to the epoch of the group closure and gives them the group closure.\" a host that took the group closure of its epoch takes the group closure of a later epoch, also after a restart"
 tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_does_not_take", "tests/conformance/tests/closure_and_epochs.rs::devices_take_the_group_closure_of_their_epoch"]
-refused_by = "a stopped device discards every message it is given (format C.3, row Stopped); the oracle's stopped_is_silent checks it at every step"
+refused_by = "a stopped device discards every message it is given (format C.3, row Stopped); the oracle's stopped_device_takes_no_step_in_the_group checks it at every step"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 66
-says = "a device takes the group closure of a later epoch with no owner key update record"
+says = "no_group_closure_is_taken_across_an_epoch_without_its_update goal 10: \"A group member that was absent passes through the epochs it missed in order, using the records of the owner key updates that the host keeps; the host keeps only the latest of those it has taken, as many as the implementation allows.\" a device takes the group closure of a later epoch with no owner key update record"
 tests = ["tests/conformance/tests/closure_and_epochs.rs::member_passes_the_epochs_it_missed_before_the_closure"]
 refused_by = "a group state or group closure of a later epoch is discarded until the device takes the owner key update that leads to it (format 6.6)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 67
-says = "a device whose session ran out opens a transfer before it starts a new session"
+says = "device_sends_nothing_after_its_session_lifetime goal 8: \"The session lifetime cannot exceed the maximum that the group owner sets in the group state.\" a device whose session ran out opens a transfer before it starts a new session"
 tests = ["tests/conformance/tests/events.rs::sessions_end_at_their_lifetime"]
 refused_by = "the core begins the new session in the step in which the lifetime of the old one ends: no step lies between them (api.md 3.1)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 68
-says = "the session of a device runs out and the device is captured before it starts a new one; a setup packet it never sent is accepted in the session that ran out"
+says = "attacker_sends_nothing_in_a_session_past_its_lifetime goal 8: \"Compromising a device does not expose sessions it ended before the compromise, and the attacker cannot create or read packets for those sessions.\" the session of a device runs out and the device is captured before it starts a new one; a setup packet it never sent is accepted in the session that ran out"
 outside = "the run is refused by the erasure of the session private key and the keys of its pipes when a session ends or the device moves (format C.3, 7.1, 6.5): those keys never leave the core, so no test can show what a core captured afterwards would still hold; that a receiver which holds the newer session discards packets of the session before it is checked by tests/conformance/tests/captured_model.rs::packets_under_the_keys_of_an_ended_session_give_nothing"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 69
-says = "a new device that holds evidence that its own key is copied is bootstrapped"
+says = "new_device_with_its_own_key_copied_is_not_bootstrapped goal 8: \"A device that holds evidence that its own key is copied stops.\" a new device that holds evidence that its own key is copied is bootstrapped"
 tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
 refused_by = "a device that holds evidence that its own key is copied has stopped: it refuses every command (format C.3, row Stopped)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 70
-says = "a new device that holds evidence that the key of a host is copied is bootstrapped by that host"
+says = "host_with_a_copied_key_bootstraps_nobody_who_knows_it goal 8: \"Evidence of a copied key that the group member has checked itself closes the exchange for good, if the group member holds that device's entry.\" a new device that holds evidence that the key of a host is copied is bootstrapped by that host"
 tests = ["tests/conformance/tests/captured_bootstrapping.rs::new_device_bootstraps_only_with_the_host_the_code_names"]
 refused_by = "a new device holds no line, so it takes no copied key evidence, about the host that bootstraps it or any other (format 7.3)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 71
-says = "a device that holds evidence that its own key is copied joins a group"
+says = "device_with_its_own_key_copied_enters_no_group goal 8: \"A device that holds evidence that its own key is copied stops.\" a device that holds evidence that its own key is copied joins a group"
 tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
 refused_by = "a device that holds evidence that its own key is copied has stopped: it refuses every command (format C.3, row Stopped)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 72
-says = "the adversary holds a device other than the host and signs a group state certificate with the key of the host"
+says = "attacker_without_the_host_signs_no_certificate goal 2: \"The host issues a group state certificate for it with the suspensions and key revocations, signs it with its key and distributes it to group members.\" the adversary holds a device other than the host and signs a group state certificate with the key of the host"
 tests = ["tests/conformance/tests/captured_model.rs::member_takes_no_certificate_its_host_did_not_sign_or_that_revokes_the_host"]
 refused_by = "a group member takes no certificate whose host signature does not verify with the key of its host (format 6.7)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 73
-says = "the host of a group state takes a removal notice of a newer state and goes on as the host: it certifies its state"
+says = "removed_host_certifies_nothing goal 2: \"The host shows the device the new group state, and the device reports the removal to the application and stops.\" the former host takes a group state of the next epoch as its removal notice and goes on as the host: it certifies the state it holds"
 tests = ["tests/conformance/tests/schedule_hosts.rs::the_former_host_left_out_of_the_new_group_state_stops_as_removed"]
 refused_by = "a host that takes a group state that does not name it stops as removed and keeps that over a restart, so it certifies nothing (format 7.6, 11)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 74
-says = "a device takes a newer group state that does not name it and goes on: it announces its session after a restart"
+says = "removed_member_announces_no_session goal 2: \"The host shows the device the new group state, and the device reports the removal to the application and stops.\" a device takes a newer group state that does not name it and goes on: it announces its session after a restart"
 tests = ["tests/conformance/tests/events.rs::startup_keeps_what_the_state_keeps", "tests/conformance/tests/evidence_and_removal.rs::a_removed_member_learns_its_removal_from_the_host", "tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it"]
 refused_by = "a stopped device announces no session, also after a restart (format C.3, row Stopped)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 75
-says = "a new device, bootstrapped into a group state, takes a removal notice of an earlier one: before it, it took a group state earlier than the one it was shown, which names it"
+says = "new_device_is_not_removed_by_a_state_earlier_than_the_one_shown goal 2: \"During bootstrapping, the new device learns the group state the host holds and afterward accepts no earlier group state.\" a new device, bootstrapped into a group state, takes a removal notice of an earlier one: before it, it took a group state earlier than the one it was shown, which names it"
 tests = ["tests/conformance/tests/schedule_hosts.rs::a_new_device_takes_no_group_state_earlier_than_the_one_it_was_shown"]
 refused_by = "a group state earlier than the one a device holds changes nothing, so it removes nothing either (format 9.7)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 76
-says = "a device takes the group closure as a removal notice"
+says = "group_closure_does_not_count_as_a_removal goal 2: \"A group member is removed if a new group state that the group owner approved does not name its key.\" a device takes the group closure as a removal notice"
 tests = ["tests/conformance/tests/closure_and_epochs.rs::devices_take_the_group_closure_of_their_epoch"]
 refused_by = "the device stops with the reason of the group closure, not of a removal (cpb_stop_reason)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 77
-says = "a device that took the group closure of its epoch, other than the host of the state it held, takes, after a restart, a removal notice of a later epoch"
+says = "no_removal_after_group_closure goal 10: \"Group closure ends the group: a group member that takes it stops, and from then on the host only brings group members that fell behind to the epoch of the group closure and gives them the group closure.\" a device that took the group closure of its epoch, other than the host of the state it held, takes, after a restart, a removal notice of a later epoch"
 tests = ["tests/conformance/tests/schedule_epochs.rs::a_closure_of_an_epoch_reaches_only_the_devices_still_in_it"]
 refused_by = "a device that took the group closure of its epoch takes no further step of the bus in that group, also after a restart (format 6.6)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 78
-says = "the host takes evidence that the key of a device outside its group state is copied"
+says = "host_takes_no_evidence_about_a_device_outside_the_group goal 8: \"The host keeps the evidence, revokes the device's key in every group state certificate it issues while the device is in the group, and sends the evidence to those that exchange packets with that device.\" the host takes evidence that the key of a device outside its group state is copied"
 tests = ["tests/conformance/tests/captured_model.rs::devices_take_only_evidence_the_captured_key_signed_twice"]
 refused_by = "the host discards evidence about a device that no line of its group state names (format 7.3)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 79
-says = "the host sends evidence to itself, or to a device of whose key it holds evidence that it is copied"
+says = "host_sends_no_evidence_to_itself_or_to_a_copied_key goal 8: \"The host keeps the evidence, revokes the device's key in every group state certificate it issues while the device is in the group, and sends the evidence to those that exchange packets with that device.\" the host sends evidence to itself, or to a device of whose key it holds evidence that it is copied"
 tests = ["tests/conformance/tests/schedule_hosts.rs::a_host_that_holds_evidence_sends_nothing_to_the_copied_member"]
 refused_by = "the host sends evidence only to a group member that may exchange packets with the device it is about, never to that device or to itself (format 7.3, 9.14)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 80
-says = "after a restart a device takes another group state certificate under the number it accepted in its group state"
+says = "restarted_member_takes_no_other_certificate_under_one_number axiom 5: \"A device never replaces what it has accepted with anything new under a lower or the same number.\" after a restart a device takes another group state certificate under the number it accepted in its group state"
 tests = ["tests/conformance/tests/captured_group_states.rs::member_takes_no_certificate_that_swaps_another_under_its_host_number"]
 refused_by = "after a restart a group member takes no other certificate under the host number it took, with another hash (format 6.7)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 81
-says = "a device bound to the group keeps owner key update records from an epoch before its own"
+says = "new_member_keeps_no_updates_of_earlier_epochs goal 10: \"A group member that was absent passes through the epochs it missed in order, using the records of the owner key updates that the host keeps; the host keeps only the latest of those it has taken, as many as the implementation allows.\" a device bound to the group keeps owner key update records from an epoch before its own"
 outside = "the owner key update records a device keeps when it is bound are its memory; the interface shows none of them"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 82
-says = "a member sends to a device whose key the group state certificate it holds revokes"
+says = "member_sends_nothing_to_a_device_with_a_revoked_key goal 8: \"A key revocation by the current host closes the exchange of packets with a device for as long as the host keeps the revocation.\" a member sends to a device whose key the group state certificate it holds revokes"
 tests = ["tests/conformance/tests/captured_model.rs::devices_take_only_evidence_the_captured_key_signed_twice"]
 refused_by = "a group member opens no transfer to a device whose key it holds as copied or its certificate revokes (format 7.3, 6.7)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 83
-says = "a member takes the announcement of a device whose key the group state certificate it holds revokes"
+says = "member_takes_no_announcement_of_a_device_with_a_revoked_key goal 8: \"A key revocation by the current host closes the exchange of packets with a device for as long as the host keeps the revocation.\" a member takes the announcement of a device whose key the group state certificate it holds revokes"
 tests = ["tests/conformance/tests/evidence_and_removal.rs::an_announcement_of_a_copied_key_is_discarded"]
 refused_by = "the announcement is discarded: the device holds evidence that the key is copied (format 7.3)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 84
-says = "the former host certifies its old group state after it took a newer one that names another host"
+says = "former_host_certifies_its_old_group_state_no_more goal 10: \"The former host takes no part in this: it learns from the new host that it is no longer the host.\" the former host certifies its old group state after it took a group state of the next epoch that names another host"
 tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
 refused_by = "the command is refused by the row of the device's state (format C.3): a group member, a host after the group closure and a stopped device issue no bootstrapping code and certify nothing"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 85
-says = "the former host, removed by a newer group state that names another host, bootstraps a new device after a restart"
+says = "removed_former_host_bootstraps_nobody goal 10: \"The former host takes no part in this: it learns from the new host that it is no longer the host.\" the former host, removed by a group state of the next epoch, bootstraps a new device after a restart"
 tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
 refused_by = "the command is refused by the row of the device's state (format C.3): a group member, a host after the group closure and a stopped device issue no bootstrapping code and certify nothing"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 86
-says = "the host sends a certificate packet to a device its group state does not name"
+says = "host_sends_no_certificate_to_a_device_outside_the_group axiom 2: \"Only group members exchange packets.\" the host sends a certificate packet to a device its group state does not name"
 tests = ["tests/conformance/tests/schedule_sessions.rs::host_certifies_nothing_to_a_device_its_group_state_does_not_name"]
 refused_by = "the host sends certificate packets only to the group members its group state names (format 9.6)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 87
-says = "a member takes a newer group state and opens a transfer to a device other than the host before it takes the group state certificate of its host"
+says = "member_sends_to_no_member_before_the_certificate_of_a_new_state goal 9: \"After each startup, update of the group state and expiry of the session lifetime, a group member begins an exchange with devices other than the host only once it has obtained the group state certificate from the host.\" a member takes a newer group state and opens a transfer to a device other than the host before it takes the group state certificate of its host"
 tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
 refused_by = "a group member without a group state certificate in its session opens no transfer to a device other than the host: CPB_STATUS_NOT_READY (format C.3; api.md 4)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 88
-says = "a device takes the group state certificate of a host of whose key it holds evidence that it is copied"
+says = "no_certificate_is_taken_from_a_host_with_a_copied_key goal 8: \"Evidence of a copied key that the group member has checked itself closes the exchange for good, if the group member holds that device's entry.\" a device takes the group state certificate of a host of whose key it holds evidence that it is copied"
 tests = ["tests/conformance/tests/captured_revocations.rs::member_takes_no_certificate_of_a_host_whose_key_it_holds_as_copied"]
 refused_by = "a group member that keeps the key of its host as copied accepts nothing from it, its certificate packets included (format 7.3)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 89
-says = "the host that took the group closure of its group takes evidence that the key of another device is copied, also after a restart"
+says = "host_after_group_closure_takes_no_evidence_about_others goal 10: \"Group closure ends the group: a group member that takes it stops, and from then on the host only brings group members that fell behind to the epoch of the group closure and gives them the group closure.\" the host that took the group closure of its group takes evidence that the key of another device is copied, also after a restart"
 tests = ["tests/conformance/tests/schedule_epochs.rs::a_closure_made_public_early_ends_the_group_after_the_later_group_state"]
 refused_by = "the host after the group closure only brings group members that fell behind to the epoch of the closure; it takes nothing else, copied key evidence included, also after a restart (format 6.6)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 90
-says = "a receiver takes the announcement of a later session of a captured sender, a group state that does not name the sender and a later one that does, takes the announcement of the earlier session again and accepts a setup packet of that earlier session"
+says = "no_transfer_of_an_old_session_after_the_sender_is_named_again axiom 6: \"A device accepts a packet only if it belongs to its current pipe with the sender, and at most once.\" the host takes the announcement of a later session of a captured sender, a group state that does not name the sender and a later one that does, takes the announcement of the earlier session again and accepts a setup packet of that earlier session"
 tests = ["tests/conformance/tests/schedule_hosts.rs::a_member_accepts_nothing_of_an_earlier_session_after_the_sender_is_named_again"]
 refused_by = "a group member accepts packets only under the pipe of the session of the sender it holds, not one earlier than a session it took (format 7.5, 9.5)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 91
-says = "a member that passed into the next epoch by the owner key update record alone takes the group state certificate of the group state it holds, of the epoch it left"
+says = "no_certificate_of_the_left_epoch_is_taken life cycle, step 8: \"A group member verifies the record of the update and passes into the new epoch without going through bootstrapping again.\" a member that passed into the next epoch by the owner key update record alone takes the group state certificate of the group state it holds, of the epoch it left"
 tests = ["tests/conformance/tests/schedule_epochs.rs::a_member_that_passed_by_the_update_alone_waits_for_a_group_state_of_its_epoch", "tests/conformance/tests/schedule_epochs.rs::a_pipe_of_the_next_epoch_carries_nothing_before_its_group_state"]
-refused_by = "a group member that passed into the next epoch by the owner key update alone ended the session of the epoch it left and erased the keys of its pipes, so it takes nothing its host still in that epoch sends there, its certificate packets included (format 6.5, 7.1); a device that holds no group state of its epoch takes no certificate, opens no transfer and accepts no setup packet, also over a pipe of that epoch (format C.1, `own_epoch`)"
+refused_by = "a group member that passed into the next epoch by the owner key update alone ended the session of the epoch it left and erased the keys of its pipes, so it takes nothing its host still in that epoch sends there, its certificate packets included (format 6.5, 7.1); a device that holds no group state of its epoch takes no certificate, opens no transfer and accepts no setup packet, also over a pipe of that epoch (format C.1, `no_transfer_until_the_group_state_is_of_the_current_epoch`)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 92
-says = "a member that passed into the next epoch by the owner key update record alone opens a transfer before it holds a group state of its epoch"
+says = "no_transfer_is_opened_before_a_state_of_the_new_epoch life cycle, step 8: \"A group member verifies the record of the update and passes into the new epoch without going through bootstrapping again.\" a member that passed into the next epoch by the owner key update record alone opens a transfer before it holds a group state of its epoch"
 tests = ["tests/conformance/tests/schedule_epochs.rs::a_member_that_passed_by_the_update_alone_waits_for_a_group_state_of_its_epoch", "tests/conformance/tests/schedule_epochs.rs::a_pipe_of_the_next_epoch_carries_nothing_before_its_group_state"]
-refused_by = "a group member without a group state certificate in its session opens no transfer (format C.3, 9.5; api.md 4); a device that holds no group state of its epoch takes no certificate, opens no transfer and accepts no setup packet, also over a pipe of that epoch (format C.1, `own_epoch`)"
+refused_by = "a group member without a group state certificate in its session opens no transfer (format C.3, 9.5; api.md 4); a device that holds no group state of its epoch takes no certificate, opens no transfer and accepts no setup packet, also over a pipe of that epoch (format C.1, `no_transfer_until_the_group_state_is_of_the_current_epoch`)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 93
-says = "a member that passed into the next epoch by the owner key update record alone accepts a setup packet of its host before it holds a group state of its epoch"
+says = "no_transfer_is_accepted_before_a_state_of_the_new_epoch life cycle, step 8: \"A group member verifies the record of the update and passes into the new epoch without going through bootstrapping again.\" a member that passed into the next epoch by the owner key update record alone accepts a setup packet of its host before it holds a group state of its epoch"
 tests = ["tests/conformance/tests/schedule_epochs.rs::a_member_that_passed_by_the_update_alone_waits_for_a_group_state_of_its_epoch", "tests/conformance/tests/schedule_epochs.rs::a_pipe_of_the_next_epoch_carries_nothing_before_its_group_state"]
-refused_by = "a group member that passed into the next epoch by the owner key update alone ended the session of the epoch it left, and its host still there holds no session of it in the new epoch, so the member takes no setup packet of that host (format 6.5, 7.1, 9.5); a device that holds no group state of its epoch takes no certificate, opens no transfer and accepts no setup packet, also over a pipe of that epoch (format C.1, `own_epoch`)"
+refused_by = "a group member that passed into the next epoch by the owner key update alone ended the session of the epoch it left, and its host still there holds no session of it in the new epoch, so the member takes no setup packet of that host (format 6.5, 7.1, 9.5); a device that holds no group state of its epoch takes no certificate, opens no transfer and accepts no setup packet, also over a pipe of that epoch (format C.1, `no_transfer_until_the_group_state_is_of_the_current_epoch`)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 94
-says = "a member that passed into the next epoch by the owner key update record alone takes a later group state of the epoch it left"
+says = "no_group_state_of_the_left_epoch_is_taken axiom 5: \"A device never replaces what it has accepted with anything new under a lower or the same number.\" a member that passed into the next epoch by the owner key update record alone takes a later group state of the epoch it left"
 tests = ["tests/conformance/tests/schedule_epochs.rs::a_closure_of_an_epoch_reaches_only_the_devices_still_in_it"]
 refused_by = "a device that moved holds only the Group of the epoch it reached and takes a group state only if its owner signature verifies over that Group (format 6.5, 11)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 95
-says = "a member that passed into the next epoch by the owner key update record alone takes the group closure of the epoch it left, approved before it passed"
+says = "no_group_closure_of_the_left_epoch_is_taken axiom 5: \"A device never replaces what it has accepted with anything new under a lower or the same number.\" a member that passed into the next epoch by the owner key update record alone takes the group closure of the epoch it left, approved before it passed"
 tests = ["tests/conformance/tests/schedule_epochs.rs::a_closure_of_an_epoch_reaches_only_the_devices_still_in_it", "tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
 refused_by = "a device takes the group closure only in the epoch of its group: once it has moved it discards the closure of the epoch it left (format 6.6)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 96
-says = "a captured host signs a group state certificate that revokes its own key, and a member takes it"
+says = "certificate_that_revokes_its_own_host_is_not_taken goal 8: \"A key revocation by the current host closes the exchange of packets with a device for as long as the host keeps the revocation.\" a captured host signs a group state certificate that revokes its own key, and a member takes it"
 tests = ["tests/conformance/tests/captured_model.rs::member_takes_no_certificate_its_host_did_not_sign_or_that_revokes_the_host"]
 refused_by = "a certificate that revokes the key of its own host is malformed and is not taken (format 6.7)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 97
-says = "a data packet numbered above the receiver's own limit for its transfer is accepted"
+says = "no_packet_above_the_limit_of_the_receiver_is_accepted goal 4: \"The receiver sets the maximum number of packets it will accept for that transfer and does not accept any packet beyond the transfer length or its own limit.\" a data packet numbered above the receiver's own limit for its transfer is accepted"
 tests = ["tests/conformance/tests/transfer_memory.rs::the_limit_of_a_transfer_is_a_packet_number"]
 refused_by = "a data packet above the receiver's own limit is discarded with CPB_CHECK_TRANSFER_LENGTH (format 9.5)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 98
-says = "the first certified group state the honest host signs for its group state suspends a member"
+says = "first_certificate_suspends_no_member goal 9: \"A new group state approved by the group owner starts with no suspensions.\" the first certified group state the honest host signs for its group state suspends a member"
 tests = ["tests/conformance/tests/first_certificates.rs::suspensions_wait_for_the_first_certificate"]
 refused_by = "the host issues the first group state certificate of a group state before it takes a suspension: it suspends nobody (format 6.7)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
 number = 99
-says = "a captured host signs a group state certificate that suspends the host itself, and a member takes it"
+says = "certificate_that_suspends_its_own_host_is_not_taken goal 9: \"Without involving the group owner, the host can suspend another group member's outgoing transfers and cancel the suspension.\" a captured host signs a group state certificate that suspends the host itself, and a member takes it"
 tests = ["tests/conformance/tests/captured_model.rs::member_takes_no_certificate_its_host_did_not_sign_or_that_revokes_the_host"]
 refused_by = "a certificate that suspends its own host is malformed and is not taken (format 6.7)"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 100
+says = "member_takes_no_other_host_within_an_epoch life cycle, step 7: \"The host changes only together with an owner key update, on the device that becomes the host (goal 10).\" a member holds a group state and takes a newer one of the same epoch that names another host"
+tests = ["tests/conformance/tests/former_hosts.rs::a_group_state_of_the_same_epoch_with_another_host_is_discarded"]
+refused_by = "it discards a group state of its epoch with another host (CPB_CHECK_OTHER_HOST_IN_EPOCH, format 7.4)"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 101
+says = "new_device_takes_no_other_host_than_the_one_shown_in_its_epoch life cycle, step 7: \"The host changes only together with an owner key update, on the device that becomes the host (goal 10).\" a new device takes a group state of the epoch of the one it was shown when it was bootstrapped, and that state names another host"
+awaits = "a bootstrapped device is given a group state of the epoch of the one it was shown that names another host"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 102
+says = "host_with_a_group_state_of_its_epoch_takes_no_other_host life cycle, step 7: \"The host changes only together with an owner key update, on the device that becomes the host (goal 10).\" the host holds a group state of the epoch begun on it and takes a newer one of that epoch that names another host"
+tests = ["tests/conformance/tests/former_hosts.rs::a_group_state_of_the_same_epoch_with_another_host_is_discarded"]
+refused_by = "it discards a group state of its epoch with another host (CPB_CHECK_OTHER_HOST_IN_EPOCH, format 7.4)"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 103
+says = "device_does_not_become_the_host_from_the_network goal 10: \"On that device the group owner moves the group to a new epoch with the next owner key and approves a group state that names it as host.\" a group member takes a group state that names it the host with no owner key update on it"
+awaits = "a group member is given a group state that names it the host, with no owner key update made on it"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 104
+says = "host_without_a_group_state_begins_no_session axiom 2: \"Only group members exchange packets.\" a device on which the group owner created the group begins a session before it takes a group state"
+tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
+refused_by = "cpb_core_start_session returns CPB_STATUS_WRONG_STATE (format C.3)"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 105
+says = "host_without_a_group_state_takes_no_state_with_another_host goal 10: \"On that device the group owner moves the group to a new epoch with the next owner key and approves a group state that names it as host.\" a device on which the group owner created the group takes a group state that names another host"
+tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_does_not_take"]
+refused_by = "it takes nothing from the network until it hosts a group state (format C.3)"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 106
+says = "host_without_a_group_state_takes_no_state_of_another_epoch goal 10: \"On that device the group owner moves the group to a new epoch with the next owner key and approves a group state that names it as host.\" a device on which the group owner created the group takes a group state of a later epoch that names it the host"
+tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_does_not_take"]
+refused_by = "it takes nothing from the network until it hosts a group state (format C.3)"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 107
+says = "working_host_begins_no_new_epoch_as_a_new_host goal 10: \"The former host takes no part in this: it learns from the new host that it is no longer the host.\" the host begins the next epoch from a group copy, as a device that is not the host does"
+tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
+refused_by = "the host takes no group copy: cpb_core_take_group_copy returns CPB_STATUS_WRONG_STATE (format C.3)"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 108
+says = "new_host_begins_no_epoch_without_an_owner_key_update goal 10: \"On that device the group owner moves the group to a new epoch with the next owner key and approves a group state that names it as host.\" a group member begins the next epoch as a new host though the group owner did not update the owner key"
+tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
+refused_by = "cpb_core_draft_begin and cpb_core_approve_draft return CPB_STATUS_NOT_HOST on a device that is not the host (format C.3)"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 109
+says = "former_host_certifies_nothing_after_an_owner_key_update goal 10: \"The former host takes no part in this: it learns from the new host that it is no longer the host.\" the host takes an owner key update made elsewhere and still certifies the group state it holds"
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs", "tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
+refused_by = "it is a group member from the owner key update on, and cpb_core_certify_group_state returns CPB_STATUS_NOT_HOST there (format 11.6, C.3)"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 110
+says = "host_is_not_kept_by_an_update_made_elsewhere goal 10: \"The former host takes no part in this: it learns from the new host that it is no longer the host.\" the host takes an owner key update made elsewhere and is still the host"
+tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs", "tests/conformance/tests/stolen_owner_key.rs::a_stolen_next_owner_key_moves_and_closes_the_group"]
+refused_by = "it is a group member from the owner key update on (format 11.6)"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 111
+says = "stopped_device_does_not_become_the_host goal 2: \"The host shows the device the new group state, and the device reports the removal to the application and stops.\" a device that holds evidence that its own key is copied begins the next epoch as a new host"
+tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
+refused_by = "the functions of the group owner return CPB_STATUS_STOPPED (format C.3)"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 112
+says = "no_packet_is_accepted_above_the_end_of_a_transfer Attacker and Assumptions: \"The receiver can detect that a transfer has been cut short by checking the end-of-transfer flag.\" a captured sender ends a transfer and goes on: a packet numbered above the one with the end mark is accepted"
+tests = ["tests/conformance/tests/captured_group_states.rs::a_transfer_has_no_data_packet_above_the_one_marked_last"]
+refused_by = "it discards a data packet numbered above the one marked last (format 9.5)"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 113
+says = "no_end_of_a_transfer_is_accepted_below_an_accepted_packet Attacker and Assumptions: \"The receiver can detect that a transfer has been cut short by checking the end-of-transfer flag.\" a captured sender puts the end mark on a packet numbered below one the receiver has accepted, and it is accepted"
+tests = ["tests/conformance/tests/captured_group_states.rs::a_transfer_has_no_data_packet_above_the_one_marked_last"]
+refused_by = "it discards a packet marked last below a data packet it accepted (format 9.5)"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 114
+says = "host_opens_no_transfer_before_its_first_certificate goal 9: \"After each startup, update of the group state and expiry of the session lifetime, a group member begins an exchange with devices other than the host only once it has obtained the group state certificate from the host.\" the host opens a transfer under a group state it has not certified yet"
+tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
+refused_by = "cpb_core_open_transfer returns CPB_STATUS_NOT_READY (format C.3)"
+
+[[run]]
+file = "bus_impossible.pyv.part"
+number = 115
+says = "new_device_takes_no_state_it_was_shown goal 2: \"During bootstrapping, the new device learns the group state the host holds and afterward accepts no earlier group state.\" a new device takes the group state it was shown when it was bootstrapped, which names it"
+awaits = "a bootstrapped device is given the group state it was shown, which names it"
 
 [[keys_run]]
 lemma = "executable_bootstrapping"

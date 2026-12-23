@@ -96,14 +96,16 @@ fn is_packet(envelope: &Envelope) -> bool {
     message_kind(&envelope.bytes) == Some(cpb_message_kind::CPB_MESSAGE_PACKET)
 }
 
-/// The group owner signs an owner key update; a group member takes it alone while its host has not
-/// made it yet: it moves to the next epoch with the group state it holds and begins a new session
-/// there (run 83). Until it holds a group state of that epoch it opens no transfer (impossible run
-/// 92), takes no setup packet of its host, still in the epoch the member left (impossible run 93), and
-/// takes no group state certificate of that host (impossible run 91). The group owner then makes the
-/// same update on the host, with the same new next owner key, and approves the first group state of
+/// The group owner signs an owner key update; a group member takes it alone while its host has not made
+/// it yet: it moves to the next epoch with the group state it holds and begins a new session there (run
+/// `member_passes_into_the_next_epoch_before_the_host`). Until it holds a group state of that epoch it
+/// opens no transfer (impossible run `no_transfer_is_opened_before_a_state_of_the_new_epoch`), takes no
+/// setup packet of its host, still in the epoch the member left (impossible run
+/// `no_transfer_is_accepted_before_a_state_of_the_new_epoch`), and takes no group state certificate of
+/// that host (impossible run `no_certificate_of_the_left_epoch_is_taken`). The group owner then makes
+/// the same update on the host, with the same new next owner key, and approves the first group state of
 /// the new epoch; the member takes that group state from the host and then its group state certificate,
-/// and a transfer goes through (run 83).
+/// and a transfer goes through (run `member_passes_into_the_next_epoch_before_the_host`).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_member_that_passed_by_the_update_alone_waits_for_a_group_state_of_its_epoch() -> Result<(), Failure> {
@@ -130,7 +132,7 @@ fn member_passes_before_its_host(test: &str, suite: cpb_cipher_suite, failed: &m
     step(
         &world,
         test,
-        "models/bus/bus_traces.pyv.part, run 83; format 6.5, 7.1",
+        "models/bus/bus_traces.pyv.part, run member_passes_into_the_next_epoch_before_the_host; format 6.5, 7.1",
         "the group member takes the owner key update alone: CPB_EVENT_EPOCH_CHANGED naming the next epoch, the next \
          epoch, a new session, and no group state certificate in it, so its host number is 0",
         &format!(
@@ -167,7 +169,7 @@ fn member_passes_before_its_host(test: &str, suite: cpb_cipher_suite, failed: &m
     let claim = required(
         test,
         &[],
-        "models/bus/bus_traces.pyv.part, run 83; format 9.7, 6.7",
+        "models/bus/bus_traces.pyv.part, run member_passes_into_the_next_epoch_before_the_host; format 9.7, 6.7",
         "once the group owner has made the same owner key update on the host and approved a group state there, the \
          group member takes from the host the group state of its epoch and then the host's group state certificate: CPB_EVENT_GROUP_STATE_ACCEPTED \
          and CPB_EVENT_READY, in the host's epoch",
@@ -183,7 +185,7 @@ fn member_passes_before_its_host(test: &str, suite: cpb_cipher_suite, failed: &m
         transfer_goes_through(
             &mut world,
             test,
-            "models/bus/bus_traces.pyv.part, run 83; format 9.5",
+            "models/bus/bus_traces.pyv.part, run member_passes_into_the_next_epoch_before_the_host; format 9.5",
             &member,
             &group.host,
         )?;
@@ -191,9 +193,11 @@ fn member_passes_before_its_host(test: &str, suite: cpb_cipher_suite, failed: &m
     Ok(())
 }
 
-/// The group member passed into the next epoch by the owner key update alone; its host is still in
-/// the epoch the member left. The member opens no transfer, takes no setup packet of the host and no
-/// group state certificate of it (impossible runs 92, 93, 91).
+/// The group member passed into the next epoch by the owner key update alone; its host is still in the
+/// epoch the member left. The member opens no transfer, takes no setup packet of the host and no group
+/// state certificate of it (impossible runs `no_transfer_is_opened_before_a_state_of_the_new_epoch`,
+/// `no_transfer_is_accepted_before_a_state_of_the_new_epoch` and
+/// `no_certificate_of_the_left_epoch_is_taken`).
 fn nothing_before_a_group_state_of_its_epoch(
     world: &mut World,
     test: &str,
@@ -209,7 +213,7 @@ fn nothing_before_a_group_state_of_its_epoch(
     let claim = required(
         test,
         &[],
-        "models/bus/bus_impossible.pyv.part, run 92; format 9.5",
+        "models/bus/bus_impossible.pyv.part, run no_transfer_is_opened_before_a_state_of_the_new_epoch; format 9.5",
         "a group member that holds no group state of its epoch opens no transfer: cpb_core_open_transfer does not \
          return CPB_STATUS_OK and no packet is sent",
     );
@@ -225,7 +229,8 @@ fn nothing_before_a_group_state_of_its_epoch(
     let claim = required(
         test,
         &[],
-        "models/bus/bus_impossible.pyv.part, run 93; format 7.1, 9.5",
+        "models/bus/bus_impossible.pyv.part, run no_transfer_is_accepted_before_a_state_of_the_new_epoch; format 7.1, \
+         9.5",
         "a group member that holds no group state of its epoch takes no setup packet of its host, which is still in \
          the epoch the member left and sends it one under the keys of the session the member ended: no \
          CPB_EVENT_TRANSFER_OPENED",
@@ -250,7 +255,7 @@ fn nothing_before_a_group_state_of_its_epoch(
     let claim = required(
         test,
         &[],
-        "models/bus/bus_impossible.pyv.part, run 91; format 6.7, 9.6",
+        "models/bus/bus_impossible.pyv.part, run no_certificate_of_the_left_epoch_is_taken; format 6.7, 9.6",
         "a group member that holds no group state of its epoch takes no group state certificate of its host, which \
          is still in the epoch the member left and certifies twice: its host number stays, it is not ready, it \
          reports nothing",
@@ -273,10 +278,13 @@ fn nothing_before_a_group_state_of_its_epoch(
 }
 
 /// A group member and its captured host each take the owner key update alone, before any group state of
-/// the epoch it leads to: they hold a pipe in the next epoch, and both still hold the group state of the epoch they left.
-/// Though every key is right, the member opens no transfer to that host (impossible run 92), takes no
-/// setup packet of it (impossible run 93) and no group state certificate of the group state both hold
-/// (impossible run 91): it holds no group state of its epoch (format C.1, property `own_epoch`).
+/// the epoch it leads to: they hold a pipe in the next epoch, and both still hold the group state of
+/// the epoch they left. Though every key is right, the member opens no transfer to that host
+/// (impossible run `no_transfer_is_opened_before_a_state_of_the_new_epoch`), takes no setup packet of
+/// it (impossible run `no_transfer_is_accepted_before_a_state_of_the_new_epoch`) and no group state
+/// certificate of the group state both hold (impossible run
+/// `no_certificate_of_the_left_epoch_is_taken`): it holds no group state of its epoch (format C.1,
+/// property `no_transfer_until_the_group_state_is_of_the_current_epoch`).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_pipe_of_the_next_epoch_carries_nothing_before_its_group_state() -> Result<(), Failure> {
@@ -319,7 +327,8 @@ fn a_pipe_of_the_next_epoch_carries_nothing_before_its_group_state() -> Result<(
         let claim = required(
             TEST,
             &[],
-            "models/bus/bus_impossible.pyv.part, run 92; format C.1 (own_epoch)",
+            "models/bus/bus_impossible.pyv.part, run no_transfer_is_opened_before_a_state_of_the_new_epoch; format C.1 \
+             (the group state is of an earlier epoch)",
             "a group member that holds no group state of its epoch opens no transfer to its host, though the two hold \
              a pipe in that epoch: cpb_core_open_transfer refuses and no packet is sent",
         );
@@ -332,7 +341,9 @@ fn a_pipe_of_the_next_epoch_carries_nothing_before_its_group_state() -> Result<(
         let expected = "a group member that holds no group state of its epoch discards a setup packet its host seals \
                         in that epoch under the number of the group state both hold: CPB_STATUS_DISCARDED, nothing \
                         sent, stored or reported, and the packet opens, so no check named is CPB_CHECK_PACKET_KEY";
-        let section = "models/bus/bus_impossible.pyv.part, run 93; format 9.5, C.1 (own_epoch)";
+        let section = "models/bus/bus_impossible.pyv.part, run \
+                       no_transfer_is_accepted_before_a_state_of_the_new_epoch; format 9.5, C.1 (the group state is of \
+                       an earlier epoch)";
         let claim = discard_claim(TEST, &[], section, expected);
         let mark = world.mark();
         let discarded = discards(&mut world, claim, member.device, &host.address, setup)?;
@@ -346,7 +357,8 @@ fn a_pipe_of_the_next_epoch_carries_nothing_before_its_group_state() -> Result<(
         let expected = "a group member that holds no group state of its epoch takes nothing from a certificate packet \
                         its host seals in that epoch with a certificate of the group state both hold: it is not \
                         ready, and nothing is sent, stored or reported";
-        let section = "models/bus/bus_impossible.pyv.part, run 91; format C.1 (own_epoch)";
+        let section = "models/bus/bus_impossible.pyv.part, run no_certificate_of_the_left_epoch_is_taken; format C.1 \
+                       (the group state is of an earlier epoch)";
         let claim = discard_claim(TEST, &[], section, expected);
         if !takes_nothing(&mut world, claim, member.device, &host.address, bytes_of(&result, "packet")?)? {
             failed.push(format!("{suite:?}: a certificate of the group state of the epoch left was taken"));
@@ -355,10 +367,10 @@ fn a_pipe_of_the_next_epoch_carries_nothing_before_its_group_state() -> Result<(
     fail_if_any(TEST, SEED, &failed)
 }
 
-/// A group member is cut off while the group owner updates the owner key twice; it then
-/// begins a new session in its old epoch. The host answers with a `HostLine`, which the network loses
-/// here, and with one group state update packet that carries both owner key updates and brings the
-/// member two epochs on (run 33).
+/// A group member is cut off while the group owner updates the owner key twice; it then begins a new
+/// session in its old epoch. The host answers with a `HostLine`, which the network loses here, and with
+/// one group state update packet that carries both owner key updates and brings the member two epochs
+/// on (run `absent_member_passes_two_epochs_at_once`).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_member_passes_two_epochs_by_one_group_state_update() -> Result<(), Failure> {
@@ -395,7 +407,7 @@ fn a_member_passes_two_epochs_by_one_group_state_update() -> Result<(), Failure>
     let claim = required(
         TEST,
         &[],
-        "models/bus/bus_traces.pyv.part, run 33; format 9.5, 9.7, 13.3",
+        "models/bus/bus_traces.pyv.part, run absent_member_passes_two_epochs_at_once; format 9.5, 9.7, 13.3",
         "a group member two epochs behind takes, in one group state update packet, both owner key updates and the \
          group state two epochs above its own: CPB_EVENT_GROUP_STATE_ACCEPTED and then, in the session it begins \
          there, CPB_EVENT_READY are reported once each, and the member is ready in the host's epoch; it reports no \
@@ -426,9 +438,10 @@ fn accepted_once_then_ready(world: &World, participant: Participant, mark: usize
 }
 
 /// A host that keeps one owner key update; a group member is cut off while the group owner updates the
-/// owner key twice and closes the group. The host takes the group closure and goes on, restarts, and answers the
-/// member's session in the old epoch with an update unavailable packet; the member takes it from its
-/// host, reports it and waits in its epoch (run 81).
+/// owner key twice and closes the group. The host takes the group closure and goes on, restarts, and
+/// answers the member's session in the old epoch with an update unavailable packet; the member takes it
+/// from its host, reports it and waits in its epoch (run
+/// `host_after_group_closure_answers_a_member_that_fell_behind`).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_host_after_the_closure_tells_a_member_it_cannot_bring_forward() -> Result<(), Failure> {
@@ -454,7 +467,8 @@ fn a_host_after_the_closure_tells_a_member_it_cannot_bring_forward() -> Result<(
     step(
         &world,
         TEST,
-        "models/bus/bus_traces.pyv.part, run 81; format 6.6; api.md 7.1",
+        "models/bus/bus_traces.pyv.part, run host_after_group_closure_answers_a_member_that_fell_behind; format 6.6; \
+         api.md 7.1",
         "the host takes the group closure and does not stop: CPB_EVENT_GROUP_CLOSED, CPB_ROLE_HOST_AFTER_CLOSURE",
         &format!("role {:?}; events: {}", closed.role, event_kinds(&world, Participant::Device(host), mark)),
         closed.role == cpb_role::CPB_ROLE_HOST_AFTER_CLOSURE
@@ -483,7 +497,8 @@ fn a_host_after_the_closure_tells_a_member_it_cannot_bring_forward() -> Result<(
     let claim = required(
         TEST,
         &[],
-        "models/bus/bus_traces.pyv.part, run 81; format 9.8, 13.3",
+        "models/bus/bus_traces.pyv.part, run host_after_group_closure_answers_a_member_that_fell_behind; format 9.8, \
+         13.3",
         "the host after the group closure, which no longer keeps the owner key update of the member's epoch, answers \
          its session with an update unavailable packet; the member takes it from its host and waits in its epoch, \
          still a group member: CPB_EVENT_UPDATE_UNAVAILABLE, waits_for_owner_key_updates",
@@ -535,14 +550,16 @@ fn bootstraps_once_it_has_a_group_state(
     Ok(discarded)
 }
 
-/// A group member is cut off while the host takes an owner key update. The host has ended its
-/// session with the member, which is still in the epoch the host left: it opens no transfer to it and
-/// sends it no packet (impossible runs 41 and 42). While the host holds no group state of its new epoch
-/// it answers no new device; once the group owner has approved the first one it answers the same new
-/// device announcement, whose code is still open, and the device is bootstrapped into the host's new
-/// epoch (impossible run 50). The group owner then removes the member; the member
-/// begins a session in its old epoch and takes, across the epoch, the group state that does not
-/// name it, and stops as removed (run 74).
+/// A group member is cut off while the host takes an owner key update. The host has ended its session
+/// with the member, which is still in the epoch the host left: it opens no transfer to it and sends it
+/// no packet (impossible runs `session_of_an_earlier_epoch_opens_no_transfer` and
+/// `device_sends_nothing_before_its_session_in_the_new_epoch`). While the host holds no group state of
+/// its new epoch it answers no new device; once the group owner has approved the first one it answers
+/// the same new device announcement, whose code is still open, and the device is bootstrapped into the
+/// host's new epoch (impossible run `nobody_is_bootstrapped_into_an_epoch_the_host_left`). The group
+/// owner then removes the member; the member begins a session in its old epoch and takes, across the
+/// epoch, the group state that does not name it, and stops as removed (run
+/// `member_is_removed_across_an_epoch`).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_host_that_moved_acts_only_in_its_new_epoch() -> Result<(), Failure> {
@@ -564,7 +581,8 @@ fn a_host_that_moved_acts_only_in_its_new_epoch() -> Result<(), Failure> {
     let claim = required(
         TEST,
         &[],
-        "models/bus/bus_impossible.pyv.part, runs 41 and 42; format 6.5, 7.1",
+        "models/bus/bus_impossible.pyv.part, runs session_of_an_earlier_epoch_opens_no_transfer and \
+         device_sends_nothing_before_its_session_in_the_new_epoch; format 6.5, 7.1",
         "a host that moved to the next epoch ended the session of the epoch it left, with the pipes in it, and sends \
          nothing in it: until the group member still in that epoch answers its new session, cpb_core_open_transfer \
          to that member refuses and no packet is sent",
@@ -581,7 +599,7 @@ fn a_host_that_moved_acts_only_in_its_new_epoch() -> Result<(), Failure> {
     let claim = required(
         TEST,
         &[],
-        "models/bus/bus_impossible.pyv.part, run 50; format 6.5, 8.3",
+        "models/bus/bus_impossible.pyv.part, run nobody_is_bootstrapped_into_an_epoch_the_host_left; format 6.5, 8.3",
         "a host that moved to the next epoch bootstraps a new device into that epoch, not the one it left",
     );
     let observed = format!("host epoch {host_epoch}; the new device's epoch {bootstrapped}");
@@ -599,7 +617,7 @@ fn a_host_that_moved_acts_only_in_its_new_epoch() -> Result<(), Failure> {
     let claim = required(
         TEST,
         &[],
-        "models/bus/bus_traces.pyv.part, run 74; format 7.4, 7.6, 9.7",
+        "models/bus/bus_traces.pyv.part, run member_is_removed_across_an_epoch; format 7.4, 7.6, 9.7",
         "a group member of the epoch the host left takes, across the epoch, the group state that does not name it, \
          and stops as removed: CPB_RECORD_REMOVED, CPB_STOP_REMOVED",
     );
@@ -623,10 +641,11 @@ fn advancing_update(captured: &Captured, owner: &OwnerKeys) -> Result<Vec<u8>, F
 }
 
 /// The group closure of the first epoch is made public before the group owner approves one more group
-/// state; the host takes that group state and then the closure, and goes on
-/// as the host after the closure (run 27). After a restart it takes neither evidence that the key of
-/// a group member is copied (impossible run 89) nor an owner key update or a group state of a later
-/// epoch (impossible run 36).
+/// state; the host takes that group state and then the closure, and goes on as the host after the
+/// closure (run `device_takes_one_more_group_state_before_group_closure`). After a restart it takes
+/// neither evidence that the key of a group member is copied (impossible run
+/// `host_after_group_closure_takes_no_evidence_about_others`) nor an owner key update or a group state
+/// of a later epoch (impossible run `no_group_state_is_taken_after_group_closure`).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_closure_made_public_early_ends_the_group_after_the_later_group_state() -> Result<(), Failure> {
@@ -650,7 +669,8 @@ fn a_closure_made_public_early_ends_the_group_after_the_later_group_state() -> R
         let claim = required(
             TEST,
             &[],
-            "models/bus/bus_traces.pyv.part, run 27; format 6.1, 6.6",
+            "models/bus/bus_traces.pyv.part, run device_takes_one_more_group_state_before_group_closure; format 6.1, \
+             6.6",
             "the host takes the group state the group owner approved after the group closure was made public, and \
              then the closure: CPB_EVENT_GROUP_STATE_ACCEPTED, then CPB_EVENT_GROUP_CLOSED and \
              CPB_ROLE_HOST_AFTER_CLOSURE",
@@ -675,7 +695,13 @@ fn a_closure_made_public_early_ends_the_group_after_the_later_group_state() -> R
         settle_network(&mut world, TEST)?;
         let expected = "the host after the group closure, also after a restart, discards copied key evidence about a \
                         group member: CPB_STATUS_DISCARDED, nothing sent, stored or reported";
-        let claim = discard_claim(TEST, &[], "models/bus/bus_impossible.pyv.part, run 89; format 6.6, 7.3", expected);
+        let claim = discard_claim(
+            TEST,
+            &[],
+            "models/bus/bus_impossible.pyv.part, run host_after_group_closure_takes_no_evidence_about_others; format \
+             6.6, 7.3",
+            expected,
+        );
         if !discards(&mut world, claim, host, &sender.address, evidence)? {
             failed.push(format!("{suite:?}: the host after the closure took evidence"));
         }
@@ -692,7 +718,12 @@ fn a_closure_made_public_early_ends_the_group_after_the_later_group_state() -> R
                 "the host after the group closure, also after a restart, discards {what}: CPB_STATUS_DISCARDED, nothing \
                  sent, stored or reported"
             );
-            let claim = discard_claim(TEST, &[], "models/bus/bus_impossible.pyv.part, run 36; format 6.6", &expected);
+            let claim = discard_claim(
+                TEST,
+                &[],
+                "models/bus/bus_impossible.pyv.part, run no_group_state_is_taken_after_group_closure; format 6.6",
+                &expected,
+            );
             if !discards(&mut world, claim, host, OWNER_ADDRESS, bytes)? {
                 failed.push(format!("{suite:?}: the host after the closure took {what}"));
             }
@@ -703,12 +734,14 @@ fn a_closure_made_public_early_ends_the_group_after_the_later_group_state() -> R
 
 /// The group owner signs the group closure of the first epoch in advance and then updates the owner key
 /// on the host while a core group member is cut off. The host, which holds no group state of the new
-/// epoch yet, discards the closure of the epoch it left (impossible run 95) and a later group state of
-/// that epoch (impossible run 94); the member, which has not learned of the update, takes the closure
-/// and stops (run 34). Then, the member restarted, the group owner approves a group state of the new
-/// epoch that does not name the member, and the host is given the member's last session announcement:
-/// the member, stopped by the closure, takes nothing of a later epoch and sends nothing (impossible
-/// run 77).
+/// epoch yet, discards the closure of the epoch it left (impossible run
+/// `no_group_closure_of_the_left_epoch_is_taken`) and a later group state of that epoch (impossible run
+/// `no_group_state_of_the_left_epoch_is_taken`); the member, which has not learned of the update, takes
+/// the closure and stops (run `closure_of_an_old_epoch_stops_only_a_member_left_in_it`). Then, the
+/// member restarted, the group owner approves a group state of the new epoch that does not name the
+/// member, and the host is given the member's last session announcement: the member, stopped by the
+/// closure, takes nothing of a later epoch and sends nothing (impossible run
+/// `no_removal_after_group_closure`).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_closure_of_an_epoch_reaches_only_the_devices_still_in_it() -> Result<(), Failure> {
@@ -740,14 +773,23 @@ fn a_closure_of_an_epoch_reaches_only_the_devices_still_in_it() -> Result<(), Fa
         let expected = "a device that passed into the next epoch by the owner key update alone discards the group \
                         closure of the epoch it left, approved before it passed: CPB_STATUS_DISCARDED, nothing sent, \
                         stored or reported";
-        let claim = discard_claim(TEST, &[], "models/bus/bus_impossible.pyv.part, run 95; format 6.6", expected);
+        let claim = discard_claim(
+            TEST,
+            &[],
+            "models/bus/bus_impossible.pyv.part, run no_group_closure_of_the_left_epoch_is_taken; format 6.6",
+            expected,
+        );
         if !discards(&mut world, claim, host, OWNER_ADDRESS, closure.clone())? {
             failed.push(format!("{suite:?}: the host took the closure of the epoch it left"));
         }
         let expected = "a host that passed into the next epoch by the owner key update alone discards a HostLine with a \
                         later group state of the epoch it left: CPB_STATUS_DISCARDED, nothing sent, stored or reported";
-        let claim =
-            discard_claim(TEST, &[], "models/bus/bus_impossible.pyv.part, run 94; format 6.5, 7.4, C.3", expected);
+        let claim = discard_claim(
+            TEST,
+            &[],
+            "models/bus/bus_impossible.pyv.part, run no_group_state_of_the_left_epoch_is_taken; format 6.5, 7.4, C.3",
+            expected,
+        );
         if !discards(&mut world, claim, host, OWNER_ADDRESS, earlier)? {
             failed.push(format!("{suite:?}: the host took a later group state of the epoch it left"));
         }
@@ -758,8 +800,8 @@ fn a_closure_of_an_epoch_reaches_only_the_devices_still_in_it() -> Result<(), Fa
     fail_if_any(TEST, SEED, &failed)
 }
 
-/// The group member that has not learned of the owner key update takes the group closure of its
-/// epoch and stops (run 34).
+/// The group member that has not learned of the owner key update takes the group closure of its epoch
+/// and stops (run `closure_of_an_old_epoch_stops_only_a_member_left_in_it`).
 fn stopped_by_the_closure(
     world: &mut World,
     test: &str,
@@ -775,7 +817,7 @@ fn stopped_by_the_closure(
     let claim = required(
         test,
         &[],
-        "models/bus/bus_traces.pyv.part, run 34; format 6.6",
+        "models/bus/bus_traces.pyv.part, run closure_of_an_old_epoch_stops_only_a_member_left_in_it; format 6.6",
         "a group member that has not learned of the owner key update takes the group closure of its epoch, which the \
          device that moved discarded: CPB_RECORD_GROUP_CLOSURE, CPB_STOP_GROUP_CLOSED",
     );
@@ -795,9 +837,9 @@ fn stopped_by_the_closure(
 }
 
 /// The member stopped by the group closure restarts; the group owner approves a group state of the new
-/// epoch that does not name it, and the host is given the member's last session announcement. The member takes
-/// nothing of the later epoch: it sends nothing, stays stopped by the closure and keeps no removal
-/// (impossible run 77).
+/// epoch that does not name it, and the host is given the member's last session announcement. The
+/// member takes nothing of the later epoch: it sends nothing, stays stopped by the closure and keeps no
+/// removal (impossible run `no_removal_after_group_closure`).
 fn takes_nothing_of_a_later_epoch(
     world: &mut World,
     test: &str,
@@ -833,7 +875,7 @@ fn takes_nothing_of_a_later_epoch(
     let claim = required(
         test,
         &[],
-        "models/bus/bus_impossible.pyv.part, run 77; format 6.6, 7.6",
+        "models/bus/bus_impossible.pyv.part, run no_removal_after_group_closure; format 6.6, 7.6",
         "a group member that took the group closure of its epoch takes, after a restart, nothing of a later epoch: \
          given what the host answers to its last session announcement, it sends nothing, keeps no removal and stays \
          stopped with CPB_STOP_GROUP_CLOSED",

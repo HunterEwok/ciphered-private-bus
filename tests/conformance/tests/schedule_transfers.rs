@@ -46,12 +46,13 @@ fn sender_and_receiver(group: &cpb_conformance::group::Group) -> Result<(Member,
     Ok((member_at(group, 0)?, member_at(group, 1)?))
 }
 
-/// A group member takes two transfers of another group member open at the same time (run 51); the
-/// data packets of the first it takes in the order the network gives them, the higher numbered first
-/// (run 53); the second, declared three packets long, ends with its second packet, marked last,
-/// after a first one without the mark (run 25). A packet numbered above the declared length, or
-/// after the packet marked last, the sender refuses with `CPB_STATUS_TRANSFER_LIMIT` (impossible
-/// run 19).
+/// A group member takes two transfers of another group member open at the same time (run
+/// `receiver_holds_two_transfers_at_once`); the data packets of the first it takes in the order the
+/// network gives them, the higher numbered first (run `packets_are_accepted_out_of_order`); the second,
+/// declared three packets long, ends with its second packet, marked last, after a first one without the
+/// mark (run `transfer_ends_below_its_maximum_length`). A packet numbered above the declared length, or
+/// after the packet marked last, the sender refuses with `CPB_STATUS_TRANSFER_LIMIT` (impossible run
+/// `sender_sends_nothing_above_the_last_packet`).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_member_takes_two_transfers_at_once_in_any_order_of_their_packets() -> Result<(), Failure> {
@@ -68,7 +69,7 @@ fn a_member_takes_two_transfers_at_once_in_any_order_of_their_packets() -> Resul
     step(
         &world,
         TEST,
-        "models/bus/bus_traces.pyv.part, run 51",
+        "models/bus/bus_traces.pyv.part, run receiver_holds_two_transfers_at_once",
         "a group member opens two transfers to another (CPB_STATUS_OK each), and the receiver takes both setup \
          packets: two transfers open at once",
         &format!("open {first_opened:?} and {second_opened:?}; the receiver took transfers {opened:?}"),
@@ -94,7 +95,7 @@ fn a_member_takes_two_transfers_at_once_in_any_order_of_their_packets() -> Resul
         required(
             TEST,
             &[],
-            "models/bus/bus_traces.pyv.part, run 53; format 9.5",
+            "models/bus/bus_traces.pyv.part, run packets_are_accepted_out_of_order; format 9.5",
             "the receiver accepts the data packets of a transfer in the order the network gives them: packet 2, then \
              packet 1",
         ),
@@ -114,7 +115,7 @@ fn a_member_takes_two_transfers_at_once_in_any_order_of_their_packets() -> Resul
         required(
             TEST,
             &[],
-            "models/bus/bus_traces.pyv.part, run 25; format 9.5",
+            "models/bus/bus_traces.pyv.part, run transfer_ends_below_its_maximum_length; format 9.5",
             "a transfer declared three packets long ends with its second packet marked last: the receiver accepts \
              packet 1 without the mark, then packet 2 with it",
         ),
@@ -138,7 +139,7 @@ fn a_member_takes_two_transfers_at_once_in_any_order_of_their_packets() -> Resul
         required(
             TEST,
             &[],
-            "models/bus/bus_impossible.pyv.part, run 19; api.md 6.1",
+            "models/bus/bus_impossible.pyv.part, run sender_sends_nothing_above_the_last_packet; api.md 6.1",
             "the sender refuses a data packet after the one marked last, and one numbered above the declared length: \
              CPB_STATUS_TRANSFER_LIMIT, and sends neither: the receiver accepts no data packet",
         ),
@@ -194,9 +195,9 @@ fn a_sender_gives_nothing_after_the_packet_marked_last() -> Result<(), Failure> 
 }
 
 /// The group owner allows one device to send to another but not back: the host to a group member, and
-/// one group member to another. The transfer of the one allowed is accepted (run 67), though the
-/// pipe of the two would carry both ways, and `cpb_core_open_transfer` of the other returns
-/// `CPB_STATUS_NOT_PERMITTED` (format 6.3, 7.2).
+/// one group member to another. The transfer of the one allowed is accepted (run
+/// `host_sends_to_a_member_that_may_not_answer`), though the pipe of the two would carry both ways, and
+/// `cpb_core_open_transfer` of the other returns `CPB_STATUS_NOT_PERMITTED` (format 6.3, 7.2).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_permission_one_way_lets_only_one_side_send() -> Result<(), Failure> {
@@ -211,7 +212,13 @@ fn a_permission_one_way_lets_only_one_side_send() -> Result<(), Failure> {
         let one_way = Change::Permission { sender: &forbidden.reference, receiver: &allowed.reference, allowed: false };
         approve(&mut world, TEST, &group, &[one_way])?;
         begin_member_sessions(&mut world, TEST, &group)?;
-        transfer_goes_through(&mut world, TEST, "models/bus/bus_traces.pyv.part, run 67", &allowed, &forbidden)?;
+        transfer_goes_through(
+            &mut world,
+            TEST,
+            "models/bus/bus_traces.pyv.part, run host_sends_to_a_member_that_may_not_answer",
+            &allowed,
+            &forbidden,
+        )?;
         let mark = world.mark();
         let (refused, _) = open_run_transfer(&mut world, &forbidden, &allowed, RUN_TRANSFER_LENGTH)?;
         let sent = world.sent_since(Participant::Device(forbidden.device), mark).len();
@@ -232,8 +239,9 @@ fn a_permission_one_way_lets_only_one_side_send() -> Result<(), Failure> {
 }
 
 /// A group member opens a transfer to the host; the host suspends it. The member sends no data in the
-/// transfer it opened before (impossible run 10: `CPB_STATUS_SUSPENDED`), and still accepts the
-/// setup packet of a transfer of the host (run 52: a suspension stops only what the member sends).
+/// transfer it opened before (impossible run `suspended_member_sends_no_data_in_an_open_transfer`:
+/// `CPB_STATUS_SUSPENDED`), and still accepts the setup packet of a transfer of the host (run
+/// `suspended_member_still_receives_from_the_host`: a suspension stops only what the member sends).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_suspended_member_sends_nothing_and_still_takes_the_host_transfer() -> Result<(), Failure> {
@@ -255,7 +263,7 @@ fn a_suspended_member_sends_nothing_and_still_takes_the_host_transfer() -> Resul
         required(
             TEST,
             &[],
-            "models/bus/bus_impossible.pyv.part, run 10; format 6.7",
+            "models/bus/bus_impossible.pyv.part, run suspended_member_sends_no_data_in_an_open_transfer; format 6.7",
             "a suspended group member sends no data in a transfer it opened before the suspension: \
              CPB_STATUS_SUSPENDED, and the host accepts no packet of it",
         ),
@@ -271,7 +279,7 @@ fn a_suspended_member_sends_nothing_and_still_takes_the_host_transfer() -> Resul
         required(
             TEST,
             &[],
-            "models/bus/bus_traces.pyv.part, run 52; format 6.7",
+            "models/bus/bus_traces.pyv.part, run suspended_member_still_receives_from_the_host; format 6.7",
             "a suspended group member still accepts the setup packet of a transfer of the host: \
              CPB_EVENT_TRANSFER_OPENED",
         ),
@@ -285,8 +293,9 @@ fn a_suspended_member_sends_nothing_and_still_takes_the_host_transfer() -> Resul
 
 /// A group member opens a transfer to another; the receiver restarts, and the sender takes the
 /// announcement of its new session. The sender sends nothing more in the transfer it opened to the
-/// older session (impossible run 27) and opens its next transfer to the new one (impossible run 28),
-/// which the receiver accepts (run 28).
+/// older session (impossible run `sender_sends_nothing_to_a_replaced_session`) and opens its next
+/// transfer to the new one (impossible run `sender_opens_no_transfer_to_a_replaced_session`), which the
+/// receiver accepts (run `sender_follows_the_receiver_to_its_new_session`).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_sender_sends_only_to_the_newest_session_of_its_receiver() -> Result<(), Failure> {
@@ -308,7 +317,7 @@ fn a_sender_sends_only_to_the_newest_session_of_its_receiver() -> Result<(), Fai
         required(
             TEST,
             &[],
-            "models/bus/bus_impossible.pyv.part, run 27; format 7.1, 9.5",
+            "models/bus/bus_impossible.pyv.part, run sender_sends_nothing_to_a_replaced_session; format 7.1, 9.5",
             "once the sender holds the receiver's new session, it sends nothing in the transfer it opened to the \
              older one: cpb_core_send_data does not return CPB_STATUS_OK, and the receiver accepts nothing",
         ),
@@ -318,15 +327,17 @@ fn a_sender_sends_only_to_the_newest_session_of_its_receiver() -> Result<(), Fai
     transfer_goes_through(
         &mut world,
         TEST,
-        "models/bus/bus_traces.pyv.part, run 28; bus_impossible.pyv.part, run 28",
+        "models/bus/bus_traces.pyv.part, run sender_follows_the_receiver_to_its_new_session; bus_impossible.pyv.part, \
+         run sender_opens_no_transfer_to_a_replaced_session",
         &sender,
         &receiver,
     )
 }
 
-/// A receiver forgets the transfers of a sender up to the one it took. After the sender restarts,
-/// the receiver takes the announcement of its new session and a transfer of it whatever its number
-/// (run 18); after both restart, the same (run 20).
+/// A receiver forgets the transfers of a sender up to the one it took. After the sender restarts, the
+/// receiver takes the announcement of its new session and a transfer of it whatever its number (run
+/// `threshold_ends_with_the_session_of_the_sender`); after both restart, the same (run
+/// `threshold_ends_with_the_session_of_the_receiver`).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_forgotten_transfer_number_is_taken_again_after_a_restart() -> Result<(), Failure> {
@@ -337,8 +348,11 @@ fn a_forgotten_transfer_number_is_taken_again_after_a_restart() -> Result<(), Fa
     begin_member_sessions(&mut world, TEST, &group)?;
     let (sender, receiver) = sender_and_receiver(&group)?;
     let runs: [(&str, &[usize]); 2] = [
-        ("models/bus/bus_traces.pyv.part, run 18", &[sender.device]),
-        ("models/bus/bus_traces.pyv.part, run 20", &[receiver.device, sender.device]),
+        ("models/bus/bus_traces.pyv.part, run threshold_ends_with_the_session_of_the_sender", &[sender.device]),
+        (
+            "models/bus/bus_traces.pyv.part, run threshold_ends_with_the_session_of_the_receiver",
+            &[receiver.device, sender.device],
+        ),
     ];
     for (section, restarted) in runs {
         let mark = world.mark();

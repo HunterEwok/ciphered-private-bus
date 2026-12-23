@@ -70,15 +70,18 @@ fn sent_to(world: &World, sender: Participant, mark: usize, reference: &[u8]) ->
         .collect()
 }
 
-/// The host of a group with a captured group member is asked to suspend a bootstrapped device no
-/// group state names (impossible run 5). The group owner then admits that device: it takes, as its first, a
-/// group state that names the captured member, and in it the session the captured member announces.
-/// The host takes evidence that the member's key is copied, certifies that group state again with
-/// the key as revoked, and the new group member holds the evidence too: it takes evidence only about
-/// the key of a line it holds (format 7.3; run 38). Neither it nor the host opens a transfer to the captured
-/// member (impossible run 54); the host answers the captured member's new session with no
-/// certificate packet (impossible run 55) and sends evidence neither to that member nor to itself
-/// (impossible run 79).
+/// The host of a group with a captured group member is asked to suspend a bootstrapped device no group
+/// state names (impossible run `host_does_not_suspend_a_device_outside_the_group`). The group owner
+/// then admits that device: it takes, as its first, a group state that names the captured member, and
+/// in it the session the captured member announces. The host takes evidence that the member's key is
+/// copied, certifies that group state again with the key as revoked, and the new group member holds the
+/// evidence too: it takes evidence only about the key of a line it holds (format 7.3; run
+/// `new_member_learns_of_a_copied_key_from_its_first_certificate`). Neither it nor the host opens a
+/// transfer to the captured member (impossible run
+/// `no_transfer_is_opened_to_a_device_with_a_copied_key`); the host answers the captured member's new
+/// session with no certificate packet (impossible run
+/// `host_sends_no_certificate_to_a_device_with_a_copied_key`) and sends evidence neither to that member
+/// nor to itself (impossible run `host_sends_no_evidence_to_itself_or_to_a_copied_key`).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_host_that_holds_evidence_sends_nothing_to_the_copied_member() -> Result<(), Failure> {
@@ -99,7 +102,7 @@ fn a_host_that_holds_evidence_sends_nothing_to_the_copied_member() -> Result<(),
         let claim = required(
             TEST,
             &[],
-            "models/bus/bus_impossible.pyv.part, run 5; format 6.7",
+            "models/bus/bus_impossible.pyv.part, run host_does_not_suspend_a_device_outside_the_group; format 6.7",
             "the host suspends no device that its group state does not name: cpb_core_suspend_member does not \
              return CPB_STATUS_OK",
         );
@@ -154,7 +157,8 @@ fn first_state_and_the_copied_member(
 }
 
 /// The new group member, whose first group state names the captured member and which holds that
-/// member's session, holds the evidence, from its host or, apart, from anyone (run 38).
+/// member's session, holds the evidence, from its host or, apart, from anyone (run
+/// `new_member_learns_of_a_copied_key_from_its_first_certificate`).
 fn holds_the_evidence_too(
     world: &mut World,
     test: &str,
@@ -172,7 +176,8 @@ fn holds_the_evidence_too(
     let claim = required(
         test,
         &[],
-        "models/bus/bus_traces.pyv.part, run 38; format 7.3, 9.14",
+        "models/bus/bus_traces.pyv.part, run new_member_learns_of_a_copied_key_from_its_first_certificate; format 7.3, \
+         9.14",
         "a device whose first group state names a group member, and which holds the session of that group member, \
          holds the evidence that its key is copied, which travels apart from the group state: \
          CPB_EVENT_COPIED_KEY_EVIDENCE",
@@ -185,9 +190,12 @@ fn holds_the_evidence_too(
     Ok(())
 }
 
-/// The captured member begins a new session; the host and the new group member hold evidence that
-/// its key is copied. Neither opens a transfer to it (impossible run 54), and the host sends it no
-/// packet, a certificate packet or evidence (impossible runs 55, 79), nor any message to itself.
+/// The captured member begins a new session; the host and the new group member hold evidence that its
+/// key is copied. Neither opens a transfer to it (impossible run
+/// `no_transfer_is_opened_to_a_device_with_a_copied_key`), and the host sends it no packet, a
+/// certificate packet or evidence (impossible runs
+/// `host_sends_no_certificate_to_a_device_with_a_copied_key` and
+/// `host_sends_no_evidence_to_itself_or_to_a_copied_key`), nor any message to itself.
 fn nothing_to_the_copied_member(
     world: &mut World,
     test: &str,
@@ -206,7 +214,8 @@ fn nothing_to_the_copied_member(
     let claim = required(
         test,
         &[],
-        "models/bus/bus_impossible.pyv.part, runs 55 and 79; format 7.3, 9.6, 9.14",
+        "models/bus/bus_impossible.pyv.part, runs host_sends_no_certificate_to_a_device_with_a_copied_key and \
+         host_sends_no_evidence_to_itself_or_to_a_copied_key; format 7.3, 9.6, 9.14",
         "a host that holds evidence that the key of a group member is copied answers its new session with no \
          certificate packet and sends it no packet, evidence included, and sends nothing to itself",
     );
@@ -237,7 +246,7 @@ fn nothing_to_the_copied_member(
         let claim = required(
             test,
             &[],
-            "models/bus/bus_impossible.pyv.part, run 54; format 7.3",
+            "models/bus/bus_impossible.pyv.part, run no_transfer_is_opened_to_a_device_with_a_copied_key; format 7.3",
             "a device that holds evidence that the key of a device is copied opens no transfer to it: \
              cpb_core_open_transfer does not return CPB_STATUS_OK and no packet is sent",
         );
@@ -249,10 +258,12 @@ fn nothing_to_the_copied_member(
     Ok(())
 }
 
-/// A captured host hosts two group states; a core device bootstraps with it and is shown the later
-/// one. Given a group state update packet of the earlier one, the new device takes nothing from it
-/// (impossible run 51); admitted, it takes the group state that names it, and given the earlier one
-/// again, which does not name it, it takes nothing either and is not removed (impossible run 75).
+/// A captured host hosts two group states; a core device bootstraps with it and is shown the later one.
+/// Given a group state update packet of the earlier one, the new device takes nothing from it
+/// (impossible run `new_device_takes_no_state_earlier_than_the_one_shown`); admitted, it takes the
+/// group state that names it, and given the earlier one again, which does not name it, it takes nothing
+/// either and is not removed (impossible run
+/// `new_device_is_not_removed_by_a_state_earlier_than_the_one_shown`).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_new_device_takes_no_group_state_earlier_than_the_one_it_was_shown() -> Result<(), Failure> {
@@ -275,7 +286,8 @@ fn a_new_device_takes_no_group_state_earlier_than_the_one_it_was_shown() -> Resu
         let claim = discard_claim(
             TEST,
             &[],
-            "models/bus/bus_impossible.pyv.part, run 51; format 9.7, 9.9",
+            "models/bus/bus_impossible.pyv.part, run new_device_takes_no_state_earlier_than_the_one_shown; format 9.7, \
+             9.9",
             "a new device takes nothing from a group state update packet of a group state earlier than the one it \
              was shown when it bootstrapped: nothing sent, stored or reported",
         );
@@ -296,7 +308,8 @@ fn a_new_device_takes_no_group_state_earlier_than_the_one_it_was_shown() -> Resu
         let claim = discard_claim(
             TEST,
             &[],
-            "models/bus/bus_impossible.pyv.part, run 75; format 9.7",
+            "models/bus/bus_impossible.pyv.part, run new_device_is_not_removed_by_a_state_earlier_than_the_one_shown; \
+             format 9.7",
             "a device admitted into a group state takes nothing from a group state update packet of a group state \
              earlier than the one it was shown, which does not name it: it is not removed, nothing is sent, stored \
              or reported",
@@ -328,8 +341,8 @@ fn earlier_update(
 
 /// The group owner makes a group member the host with a group state that leaves out the former host.
 /// Once the former host announces a session it learns of it from the new host and stops as a removed
-/// device (run 76); after a restart it still certifies nothing and is still removed (impossible run
-/// 73).
+/// device (run `former_host_is_removed`); after a restart it still certifies nothing and is still
+/// removed (impossible run `removed_host_certifies_nothing`).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn the_former_host_left_out_of_the_new_group_state_stops_as_removed() -> Result<(), Failure> {
@@ -351,7 +364,7 @@ fn the_former_host_left_out_of_the_new_group_state_stops_as_removed() -> Result<
     let claim = required(
         TEST,
         &[],
-        "models/bus/bus_traces.pyv.part, run 76; format 11.6, 7.6; api.md 7.1",
+        "models/bus/bus_traces.pyv.part, run former_host_is_removed; format 11.6, 7.6; api.md 7.1",
         "the group member named as host becomes the host; the former host, which the group state does not name, \
          stops as a removed device once it announces a session: CPB_EVENT_HOST_LOST, one CPB_EVENT_STOPPED with CPB_STOP_REMOVED, \
          CPB_RECORD_REMOVED",
@@ -381,7 +394,7 @@ fn the_former_host_left_out_of_the_new_group_state_stops_as_removed() -> Result<
     let claim = required(
         TEST,
         &[],
-        "models/bus/bus_impossible.pyv.part, run 73; format 7.6, 11.6; api.md 3.3, A.4",
+        "models/bus/bus_impossible.pyv.part, run removed_host_certifies_nothing; format 7.6, 11.6; api.md 3.3, A.4",
         "the former host that holds itself removed does not go on as the host after a restart: it is still stopped \
          with CPB_STOP_REMOVED and cpb_core_certify_group_state returns CPB_STATUS_STOPPED",
     );
@@ -398,8 +411,9 @@ fn the_former_host_left_out_of_the_new_group_state_stops_as_removed() -> Result<
 
 /// The host opens a transfer to a group member; the group owner then makes that member the host and
 /// keeps the line of the former host, which goes on as a group member and gets the permission to send
-/// that its line had not while it was the host's (format 6.2). A transfer it opens as a group
-/// member, whatever number the core gives it, goes through to the new host (run 77).
+/// that its line had not while it was the host's (format 6.2). A transfer it opens as a group member,
+/// whatever number the core gives it, goes through to the new host (run
+/// `transfer_numbers_of_the_former_host_start_anew`).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn the_former_host_named_as_a_member_sends_as_one() -> Result<(), Failure> {
@@ -434,8 +448,10 @@ fn the_former_host_named_as_a_member_sends_as_one() -> Result<(), Failure> {
         &format!("new host role {:?}; former host role {:?}, ready {}", new_host.role, former.role, former.ready),
         new_host.role == cpb_role::CPB_ROLE_HOST && former.role == cpb_role::CPB_ROLE_MEMBER && former.ready,
     )?;
-    let section =
-        format!("models/bus/bus_traces.pyv.part, run 77; format 9.5 (the transfer as the host was number {as_host})");
+    let section = format!(
+        "models/bus/bus_traces.pyv.part, run transfer_numbers_of_the_former_host_start_anew; format 9.5 (the transfer \
+         as the host was number {as_host})"
+    );
     transfer_goes_through(&mut world, TEST, &section, &former_host, &member)
 }
 
@@ -453,7 +469,8 @@ fn step_ok_status(world: &World, test: &str, status: cpb_status) -> Result<(), F
 
 /// A group member out of reach while the group owner approves a group state that leaves it out begins a
 /// session; the host answers it with a `HostLine` that shows its key absent, which the test holds and
-/// gives the member from another address, as anyone may: the member stops as removed (run 68).
+/// gives the member from another address, as anyone may: the member stops as removed (run
+/// `member_learns_of_its_removal_without_the_host`).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_member_takes_its_removal_from_anyone() -> Result<(), Failure> {
@@ -488,7 +505,7 @@ fn a_member_takes_its_removal_from_anyone() -> Result<(), Failure> {
     let claim = required(
         TEST,
         &[],
-        "models/bus/bus_traces.pyv.part, run 68; format 7.4, 7.6",
+        "models/bus/bus_traces.pyv.part, run member_learns_of_its_removal_without_the_host; format 7.4, 7.6",
         "a group member takes the HostLine that shows its key absent from whoever delivers it and stops as removed: \
          CPB_RECORD_REMOVED, CPB_STOP_REMOVED",
     );
@@ -540,13 +557,14 @@ fn announcement_sent(
     Ok(captured.read(world, device, &last)?.value)
 }
 
-/// A group member takes the announcement of a captured member's session, then of a later one; the
-/// group owner leaves the captured member out of a group state and, bootstrapped again with the same
-/// key, names it again in the next. Given
-/// the captured member's earlier session again under the group state it holds, the group member
-/// takes no announcement of it and sends the captured member, as it is, the announcement of the
-/// later session it took in its own session (run 82, where the format is stricter than the model:
-/// format 7.3, 7.5), and accepts no setup packet made in that earlier session (impossible run 90).
+/// A group member takes the announcement of a captured member's session, then of a later one; the group
+/// owner leaves the captured member out of a group state and, bootstrapped again with the same key,
+/// names it again in the next. Given the captured member's earlier session again under the group state
+/// it holds, the group member takes no announcement of it and sends the captured member, as it is, the
+/// announcement of the later session it took in its own session (run
+/// `session_taken_once_is_remembered_across_group_states`, where the format is stricter than the model:
+/// format 7.3, 7.5), and accepts no setup packet made in that earlier session (impossible run
+/// `no_transfer_of_an_old_session_after_the_sender_is_named_again`).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_member_accepts_nothing_of_an_earlier_session_after_the_sender_is_named_again() -> Result<(), Failure> {
@@ -590,7 +608,8 @@ fn a_member_accepts_nothing_of_an_earlier_session_after_the_sender_is_named_agai
         let claim = Claim {
             test: TEST,
             requirements: &[],
-            section: "models/bus/bus_traces.pyv.part, run 82; format 7.3, 7.5",
+            section: "models/bus/bus_traces.pyv.part, run session_taken_once_is_remembered_across_group_states; format \
+                      7.3, 7.5",
             expected: "a group member keeps the session of a device it took in its own session across group states \
                        that left the device out and named it again: given the announcement of an earlier session \
                        of that device it takes none and sends the device, as it is, the announcement it holds, one \
@@ -604,7 +623,13 @@ fn a_member_accepts_nothing_of_an_earlier_session_after_the_sender_is_named_agai
         let expected = "a group member accepts no setup packet made in an earlier session of a device than one it \
                         took in its own session, after group states that left that device out and named it again: \
                         CPB_STATUS_DISCARDED, nothing sent, stored or reported";
-        let claim = discard_claim(TEST, &[], "models/bus/bus_impossible.pyv.part, run 90; format 7.5, 9.5", expected);
+        let claim = discard_claim(
+            TEST,
+            &[],
+            "models/bus/bus_impossible.pyv.part, run no_transfer_of_an_old_session_after_the_sender_is_named_again; \
+             format 7.5, 9.5",
+            expected,
+        );
         if !discards(&mut world, claim, receiver.device, &sender.address, setup)? {
             failed.push(format!("{suite:?}: a setup packet of the earlier session was accepted"));
         }

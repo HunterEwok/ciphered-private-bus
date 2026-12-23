@@ -112,10 +112,12 @@ class Stack(unittest.TestCase):
 
     def test_a_circle_without_a_number_does_not_pass(self):
         result = self.circle("a", "_RNvNtCs1234_4core4sort14quicksort_more")
-        self.assertEqual(result.not_counted, ["_RNvNtCs1234_4core4sort14quicksort_more", "a"])
+        name = "_RNvNtCs1234_4core4sort14quicksort_more"
+        gap = f"activations_in_a_circle names no function of the circle {name}, a; way: cpb_f > a > {name}"
+        self.assertEqual(result.not_counted, [gap])
         passed, lines = m.judge(result, "t", "b", 1000)
         self.assertFalse(passed)
-        self.assertIn("names no function of a circle", lines[0])
+        self.assertIn("or more. Not counted:", lines[0])
         self.assertEqual([line.strip() for line in lines[1:]], result.not_counted)
 
     def test_a_name_is_whole(self):
@@ -138,16 +140,22 @@ class Stack(unittest.TestCase):
         unknown = text.replace(", !invariant.load !1", "")
         self.assertEqual(self.depth({"m": (table + unknown + function("a") + function("b"), frames)}), 101)
 
-    def test_what_is_not_known_is_refused(self):
-        pointer = function("cpb_f", "call void %t(ptr %a)")
-        for text, frames, message in (
-            (pointer, {"cpb_f": 1}, "leads to no known function"),
-            (function("cpb_f", call("gone")), {"cpb_f": 1}, "no module holds"),
-            (function("cpb_f"), {}, "changes at run time"),
-            (function("other"), {"other": 1}, "has no function cpb_f"),
-        ):
-            with self.subTest(message=message), self.assertRaisesRegex(m.MeasureError, message):
-                self.depth({"m": (text, frames)})
+    def test_everything_that_is_not_known_is_named_with_a_way_to_it(self):
+        text = function("cpb_f", call("a"), call("b")) + function("a", "call void %t(ptr %a)")
+        text += function("b", call("gone"), call("c")) + function("c")
+        result = self.measure({"m": (text, {"cpb_f": 1, "a": 10, "b": 20})})
+        gaps = [
+            "a calls through a pointer that leads to no known function; way: cpb_f > a",
+            "b calls gone, which no module holds; way: cpb_f > b",
+            "the frame of c in m is not known: its size changes at run time; way: cpb_f > b > c",
+        ]
+        self.assertEqual(sorted(result.not_counted), gaps)
+        self.assertEqual(result.depth_by_function["cpb_f"], 21)
+        self.assertFalse(m.judge(result, "t", "b", 1000)[0])
+
+    def test_a_missing_function_of_the_interface_is_refused(self):
+        with self.assertRaisesRegex(m.MeasureError, "has no function cpb_f"):
+            self.depth({"m": (function("other"), {"other": 1})})
 
     def test_functions_of_the_platform_are_named_and_not_counted(self):
         measured = graph({"m": (function("cpb_f", call("memcpy")), {"cpb_f": 1})}, target(outside=["memcpy"]))

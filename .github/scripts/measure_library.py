@@ -17,8 +17,10 @@ itself reports (-Z emit-stack-sizes), as in the tool cargo-call-stack; that tool
 programs, and this is a library. The stack of a call is the largest sum of frames along a path of
 the graph from the function of the interface. The graph comes from the optimized intermediate
 representation of every crate (llvm_call_graph.py), so it holds paths that no test takes. The
-standard library's `core` and `alloc` are built with the library, because the precompiled ones carry
-no frame sizes; the compiler is the one of rust-toolchain.toml, with its unstable options allowed.
+standard library's `core` is built with the library, because the precompiled one carries no frame
+sizes; the compiler is the one of rust-toolchain.toml, with its unstable options allowed. The library
+allocates nothing: with `alloc`, of which it uses nothing, the graph would hold functions that are
+not part of it, and calls through a pointer would seem to reach them.
 
 The result is a bound from above, with these exceptions:
 
@@ -37,6 +39,10 @@ The result is a bound from above, with these exceptions:
   * Interrupts use the stack of the call they interrupt on some devices; that is the device's
     part.
 
+A call that leads to no known function, a frame of no known size and a circle without a number leave
+the result open: the output names them all, each with a way to it from the interface, and the
+measurement fails.
+
 Size. The library is linked into one image with every function of the interface kept and every
 section that nothing refers to dropped, as a firmware would be. The memory of a core is not static:
 the application gives it (cpb_core_memory_size).
@@ -51,6 +57,7 @@ import shutil
 import subprocess
 import sys
 import tomllib
+from collections import deque
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -200,6 +207,8 @@ class CallGraph:
     never_return: set[str] = field(default_factory=set)
     edges: dict[Node, set[Node]] = field(default_factory=dict)
     outside: set[str] = field(default_factory=set)
+    # What the graph does not know: each with the function it is about.
+    gaps: dict[str, Node] = field(default_factory=dict)
     places: dict[str, set[int | None]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -262,23 +271,41 @@ class CallGraph:
         if call.callee is None:
             reached = self.pointed(call)
             if not reached:
-                raise MeasureError(f"{node[1]} calls through a pointer that leads to no known function")
+                self.gaps[f"{node[1]} calls through a pointer that leads to no known function"] = node
         elif call.callee.startswith(INTRINSIC_PREFIX) or call.callee in self.never_return:
             return []
         else:
             reached = self.named(node[0], call.callee)
-            if not reached and call.callee not in self.target.outside_functions:
-                raise MeasureError(f"{node[1]} calls {call.callee}, which no module holds")
-            if not reached:
+            if not reached and call.callee in self.target.outside_functions:
                 self.outside.add(call.callee)
+            elif not reached:
+                self.gaps[f"{node[1]} calls {call.callee}, which no module holds"] = node
         return [found for found in reached if found[1] not in self.never_return]
 
     def frame(self, node: Node) -> int:
-        """The stack that one activation of a function takes."""
+        """The stack that one activation of a function takes, without a frame of no known size."""
         module, name = node
-        if name not in self.modules[module].frames:
-            raise MeasureError(f"the frame of {name} in {module} is not known: its size changes at run time")
-        return self.modules[module].frames[name] + self.target.return_address_bytes
+        size = self.modules[module].frames.get(name)
+        if size is None:
+            self.gaps[f"the frame of {name} in {module} is not known: its size changes at run time"] = node
+            size = 0
+        return size + self.target.return_address_bytes
+
+    def way_to(self, roots: Iterable[Node], node: Node) -> list[Node]:
+        """A shortest way from one of `roots` to `node` along the calls looked at so far."""
+        callers: dict[Node, Node | None] = dict.fromkeys(roots)
+        waiting = deque(callers)
+        while waiting and node not in callers:
+            caller = waiting.popleft()
+            for callee in sorted(self.edges.get(caller, set()) - callers.keys()):
+                callers[callee] = caller
+                waiting.append(callee)
+        way = []
+        place: Node | None = node
+        while place is not None:
+            way.append(place)
+            place = callers.get(place)
+        return way[::-1]
 
 
 def circles_first(graph: CallGraph, roots: Iterable[Node]) -> Iterator[list[Node]]:
@@ -413,8 +440,19 @@ class StackResult:
     depth_by_function: dict[str, int]
     deepest: str
     lines: list[str]
-    # The functions of the circles that measurements.toml gives no number for.
+    # What leaves the result open: gaps of the graph, and circles that measurements.toml gives no
+    # number for.
     not_counted: list[str] = field(default_factory=list)
+
+
+def describe_gaps(graph: CallGraph, roots: list[Node], circles: list[Circle]) -> list[str]:
+    """What is not counted, each with a way to it from one of `roots`."""
+    gaps = dict(graph.gaps)
+    for circle in circles:
+        if circle.activations is None:
+            names = ", ".join(node[1] for node in circle.nodes)
+            gaps[f"activations_in_a_circle names no function of the circle {names}"] = circle.nodes[0]
+    return [f"{gap}; way: {' > '.join(name for _, name in graph.way_to(roots, node))}" for gap, node in gaps.items()]
 
 
 def measure_stack(graph: CallGraph, functions: list[str], activations: dict[str, int]) -> StackResult:
@@ -445,7 +483,7 @@ def measure_stack(graph: CallGraph, functions: list[str], activations: dict[str,
     assembly = sorted({node[1] for node in depths.by_node if graph.function(node).has_assembly})
     lines.append(f"Assembly, not counted, in: {', '.join(assembly) or 'no function'}")
     lines.append(f"Functions of the C library, not counted: {', '.join(sorted(graph.outside)) or 'none'}")
-    not_counted = [node[1] for circle in circles if circle.activations is None for node in circle.nodes]
+    not_counted = describe_gaps(graph, [*roots.values(), *runtime], circles)
     return StackResult(by_function, ordered[0], lines, not_counted)
 
 
@@ -454,8 +492,8 @@ def judge(result: StackResult, target: str, build: str, limit: int | None) -> tu
     name = f"deepest_stack_limit_bytes.{target}.{build}"
     deepest = result.depth_by_function[result.deepest]
     if result.not_counted:
-        head = f"The deepest call takes {deepest} bytes ({result.deepest}) or more: activations_in_a_circle names"
-        return False, [f"{head} no function of a circle of calls:", *(f"  {name}" for name in result.not_counted)]
+        head = f"The deepest call takes {deepest} bytes ({result.deepest}) or more. Not counted:"
+        return False, [head, *(f"  {gap}" for gap in result.not_counted)]
     if limit is None:
         return False, [f"The deepest call takes {deepest} bytes ({result.deepest}); the limit {name} is not set."]
     over = [function for function, depth in result.depth_by_function.items() if depth > limit]
@@ -473,13 +511,17 @@ def stack_command(config: Config, target: Target, build: str, check: bool) -> in
         "RUSTC_BOOTSTRAP": "1",
         "RUSTFLAGS": "-Z emit-stack-sizes --emit=llvm-ir,obj",
     }
-    arguments = ["-Z", "build-std=core,alloc", *config.builds[build]]
+    arguments = ["-Z", "build-std=core", *config.builds[build]]
     folder = build_library(target, arguments, OUTPUT / f"stack-{target.name}-{build}", environment)
     graph = CallGraph(read_modules(folder, target), target)
     result = measure_stack(graph, interface_functions(), config.activations)
     passed, verdict = judge(result, target.name, build, config.limit(target.name, build))
     print(f"Deepest stack in bytes, target {target.name} ({target.triple}), build {build}:")
     print("\n".join([*result.lines, *verdict]))
+    if result.not_counted:
+        raise MeasureError(
+            f"the deepest stack is not known, gaps: {len(result.not_counted)}, the first: {result.not_counted[0]}"
+        )
     return EXIT_PASSED if passed or not check else EXIT_FAILED
 
 

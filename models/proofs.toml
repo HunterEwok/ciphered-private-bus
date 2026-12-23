@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# The last whole check of each model in models/, taken from its output, which ends with ALL PASS.
+# code_sha256 is the hash of the code of the model without comments and blank lines, as its script
+# prints it. A change of the code needs the checks again and a new record:
+#   python3 .github/scripts/check_proof_records.py --record MODEL OUTPUT
+
+[bus]
+checks = "sh check_bus.sh"
+code_sha256 = "f63f84b04e27fe5d367bc7209d0c0d865575f7c68ce9781b58f70c8431c6ff5f"
+tools = [
+  "mypyvy, commit cd80557",
+  "Z3 5.5.0",
+  "CVC4 1.8",
+]
+proved = [
+  "10123 obligations, 47 steps",
+  "1104 checks",
+  "both solvers agree",
+]
+
+[bus-ivy]
+checks = "python3 check_bus_ivy.py"
+code_sha256 = "09179ad23419acf43277f1cd546b112703900797ba2ae0a9ed84b793e4961523"
+tools = [
+  "Ivy 1.8.26",
+  "Z3 5.5.0",
+]
+proved = [
+  "140 conditions, 57 steps, 18 assertions",
+  "8138 checks",
+]
+
+[keys-proverif]
+checks = "bash check_keys_proverif.sh"
+code_sha256 = "ddd370b04b61c45d7c8bbf05c7affea9ef9a3f266b78ccf9e6314a6de0cf3f6f"
+tools = [
+  "ProVerif 2.05",
+]
+proved = [
+  "34 properties",
+  "22 runs",
+  "53 breakages",
+]

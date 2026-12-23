@@ -3,12 +3,13 @@
 # Copyright (C) 2026 HunterEwok
 
 # Runs the conformance tests on one commit of the core and prints every answer and a summary.
-# Usage: conformance_block.sh CORE_COMMIT TESTS_COMMIT, both as full commit names.
+# Usage: conformance_block.sh [CORE_COMMIT [TESTS_COMMIT]], both as full commit names; without them, the
+# commits named below.
 # Each chain below ends in a stop that leaves the script, so nothing runs after a failed step.
 # shellcheck disable=SC2015
 set -o pipefail
-CORE=${1:-}
-TESTS=${2:-}
+CORE=${1:-203b8e2bf4dec5e9520150623b3c5adeda9aa343}
+TESTS=${2:-24f4358dbd6ea53a252a2f16680c3a4e94c5fc9e}
 LONG_TESTS=0
 RUNS=$HOME/cpb-runs
 RUST=1.97.0
@@ -46,7 +47,7 @@ OUT=$RUNS/$NAME.out
   done
   BUSY=$(python3 -I - << GUARD
 import os
-checks = {"tamarin-prover", "check_keys", "proverif", "check_keys_proverif", "check_bus", "ivy_check", "run_conformance"}
+checks = {"tamarin-prover", "check_keys", "proverif", "check_keys_proverif", "check_bus", "ivy_check", "run_conformance", "run_tests"}
 program_and_script_words = 3
 line_width = 120
 for process in filter(str.isdigit, os.listdir("/proc")):
@@ -111,6 +112,7 @@ with tarfile.open(sys.argv[1]) as archive:
 READ
 )
   test "$ARCHIVE" = "$TESTS ciphered-private-bus-$TESTS" || stop "the archive is of another commit: $ARCHIVE"
+  test -e "$WORK/tests/tools/run_tests.py" || stop "the tests of commit ${TESTS:0:8} are older than the run of several test programs at once"
   NEEDS=$WORK/tests/tools/requirements.txt
   VENV=$RUNS/cpb-tools/python-$( (cat "$NEEDS"; python3 --version) | sha256sum | cut -c 1-12)
   if ! test -e "$VENV/complete"; then
@@ -125,7 +127,7 @@ READ
   say "  ok: the archive is of commit $TESTS; the packages are in $VENV"
 
   JOBS=$(( $(nproc) - PROCESSORS_LEFT_FREE )); test "$JOBS" -ge 1 || JOBS=1
-  step "the tests on the core of commit $SHORT, $JOBS at once: with every part, then without the host; a line per test; Ctrl-C stops them"
+  step "the tests on the core of commit $SHORT, each in a process of its own, $JOBS processes at once: with every part, then without the host; a line per test; Ctrl-C stops them"
   cat > "$WORK/follow.py" << FOLLOW
 import collections, os, re, signal, sys, time
 work, width = sys.argv[1], int(sys.argv[2])
@@ -187,7 +189,7 @@ FOLLOW
   trap "BY_HAND=1" INT
   S0=$(date +%s)
   TMPDIR=$WORK/tmp CPB_REPOSITORY=$REPOSITORY CPB_PYTHON=$VENV/bin/python CPB_CONFORMANCE_LONG=$LONG_TESTS \
-    CARGO_BUILD_JOBS=$JOBS RUST_TEST_THREADS=$JOBS \
+    CARGO_BUILD_JOBS=$JOBS CPB_CONFORMANCE_JOBS=$JOBS \
     sh "$WORK/tests/tools/run_conformance.sh" "$CORE" "$WORK/$SHORT.md" > "$WORK/run.log" 2>&1
   RESULT=$?
   touch "$WORK/ended"

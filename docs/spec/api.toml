@@ -346,7 +346,7 @@ name = "cpb_check"
 group = "common"
 description = "The rule of the specification that a log record is about: the check that discarded a message, or the condition that a call did not meet."
 values = [
-  { name = "CPB_CHECK_NONE", value = 0, description = "No rule of the specification; see the status." },
+  { name = "CPB_CHECK_NONE", value = 0, description = "No rule that has a value here; see the status. Also for a message the core discards only because its state does not take it (format C.3), where no other value names that." },
   { name = "CPB_CHECK_MAJOR_VERSION", value = 1, description = "The major version differs from the core's own (format 3.2, 3.6)." },
   { name = "CPB_CHECK_UNKNOWN_KIND", value = 2, description = "A message kind or packet kind the core does not know (format 3.5)." },
   { name = "CPB_CHECK_CIPHER_SUITE", value = 3, description = "A cipher suite the core does not implement or the group does not use (format 3.5, 4.1)." },
@@ -558,7 +558,7 @@ values = [
 name = "cpb_record_kind"
 group = "common"
 traced = true
-description = "A record the core keeps in nonvolatile memory. The application stores the bytes as they are, on this device only and never in a backup, and gives them back with cpb_core_load_record at the next start; CPB_RECORD_GROUP_COPY alone is made to leave the device and is not given back. The bytes begin with the kind and the version of the form of the record."
+description = "A record the core keeps in nonvolatile memory. The application stores the bytes as they are, on this device only and never in a backup, and gives them back with cpb_core_load_record at the next start; CPB_RECORD_GROUP_COPY alone is made to leave the device and is not given back. The bytes begin with the kind and the version of the form of the record, except those of CPB_RECORD_GROUP_COPY, which are the GroupCopy message itself (format 11.5)."
 values = [
   { name = "CPB_RECORD_DEVICE_KEY", value = 1, description = "The private and public key of the device (assumption 3)." },
   { name = "CPB_RECORD_BOOT_COUNT_AND_SEED", value = 2, description = "The boot count and the random seed, the state of the generator from which each startup seeds its own (assumptions 4, 5 and 10, format 7.3 and 15). Secret. Written with the next boot count before the session is announced, and with the same boot count when the core needs a random value earlier in a startup." },
@@ -582,7 +582,7 @@ values = [
   { name = "CPB_RECORD_ADMISSION_REQUEST", value = 19, description = "Host: an admission request it holds until the group owner decides on it; the index is the slot (format 8.5)." },
   { name = "CPB_RECORD_NEXT_OWNER_KEY_PROOF", value = 31, description = "Host, and a device that took a group copy: the next owner key proof of the Group it holds, which it puts into each group copy (format 6.9, 11.5)." },
   { name = "CPB_RECORD_APPROVED_CHANGE", value = 32, description = "Host, and a device that took a group copy: what the group owner approved and the device has not yet taken, a group state with its number, or an owner key update with its next owner key proof. Written before the group copy (format 11.3, 11.4)." },
-  { name = "CPB_RECORD_GROUP_COPY", value = 33, description = "Host, and a device that took a group copy: the group copy with the last approved group state or owner key update, which the application saves outside this device (format 11.5). It holds every display name and no private key. cpb_core_take_group_copy takes it on the device that is to become the host; cpb_core_load_record refuses it with CPB_STATUS_INVALID_ARGUMENT." },
+  { name = "CPB_RECORD_GROUP_COPY", value = 33, description = "Host, and a device that took a group copy: the group copy with the last approved group state or owner key update, which the application saves outside this device. The bytes are the GroupCopy message itself, from its message header on, with nothing before it (format 11.5). It holds every display name and no private key. cpb_core_take_group_copy takes these bytes as they are on the device that is to become the host; cpb_core_load_record refuses it with CPB_STATUS_INVALID_ARGUMENT." },
 ]
 
 [[enum]]
@@ -601,9 +601,9 @@ traced = true
 description = "What the core reports to the application."
 values = [
   { name = "CPB_EVENT_SESSION_STARTED", value = 0, description = "A new session began and was announced; transfers of the previous session ended." },
-  { name = "CPB_EVENT_READY", value = 1, description = "The core holds a group state certificate in this session and may send transfers (goal 9)." },
+  { name = "CPB_EVENT_READY", value = 1, description = "The core holds a group state certificate in this session and may send transfers (goal 9). The host holds the last one it issued, also in the new session after an owner key update made on it (format C.1)." },
   { name = "CPB_EVENT_GROUP_STATE_ACCEPTED", value = 2, description = "The core accepted a newer group state: number, epoch, role, own display name and the group's display name." },
-  { name = "CPB_EVENT_EPOCH_CHANGED", value = 3, description = "The core moved to the next epoch by an owner key update (goal 10)." },
+  { name = "CPB_EVENT_EPOCH_CHANGED", value = 3, description = "The core moved to the next epoch by an owner key update that came on its own or in a group copy, once for each update (goal 10). A core that reaches a later epoch with a HostLine or a group state update packet reports only CPB_EVENT_GROUP_STATE_ACCEPTED, which gives the epoch." },
   { name = "CPB_EVENT_PEER_SESSION_STARTED", value = 4, description = "A session of a device linked by a permission, or of the host, is now held; transfers with it can begin." },
   { name = "CPB_EVENT_PEER_DISPLAY_NAME", value = 5, description = "The display name of a device the core exchanges packets with, checked against the hash in its line." },
   { name = "CPB_EVENT_TRANSFER_OPENED", value = 6, description = "A setup packet was accepted: sender, transfer number, length and application protocol (goal 3)." },
@@ -618,7 +618,7 @@ values = [
   { name = "CPB_EVENT_ADMISSION_REQUEST_HELD", value = 14, description = "Host: a new device was bootstrapped and its admission request waits for the decision of the group owner (format 8.5)." },
   { name = "CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED", value = 15, description = "Host: a bootstrapping code closed; the detail names the code and says why: used, its time passed, a short code failed its checks, or the application revoked it (format 8.1, 8.6)." },
   { name = "CPB_EVENT_KEY_REVOCATION_CHANGED", value = 18, description = "A group state certificate revoked the key of another device or no longer revokes it: while it is revoked, the core deals with that device as with a suspended one (goal 8, format 6.7)." },
-  { name = "CPB_EVENT_SHORT_CODE_ATTEMPT_FAILED", value = 19, description = "New device: an attempt with its short bootstrapping code failed; the detail gives the counts (format 8.6)." },
+  { name = "CPB_EVENT_SHORT_CODE_ATTEMPT_FAILED", value = 19, description = "New device: an attempt with its short bootstrapping code failed, also one in progress when the window closed; the detail gives the counts (format 8.6)." },
   { name = "CPB_EVENT_SHORT_CODE_WINDOW_CLOSED", value = 20, description = "New device: the window for its short bootstrapping code closed; the detail says why (format 8.6)." },
   { name = "CPB_EVENT_HOST_LOST", value = 21, description = "Former host: the core took an owner key update that was not made on it, or a HostLine whose group state names another host (format 6.5, 7.4, 11.6), and stopped being the host at once, as D-Bus tells a connection with NameLost. It bootstraps no device and issues no group state certificate. The core goes on as a group member; if a group state it took does not name the device, CPB_EVENT_STOPPED follows with CPB_STOP_REMOVED." },
   { name = "CPB_EVENT_GROUP_CLOSED", value = 22, description = "Host: the core took the group closure of the group state it hosts. It does not stop: from then on, also after a restart, it only brings group members that fell behind to the epoch of the group closure and gives them the group closure; it takes no group state, HostLine or packet, and every function that would send a transfer, bootstrap a device or issue a group state certificate returns CPB_STATUS_GROUP_CLOSED (goal 10, format 6.6)." },
@@ -706,7 +706,7 @@ fields = [
   { name = "store_id", type = "uint32_t", description = "The number to confirm the record with." },
   { name = "operation", type = "cpb_store_operation", description = "Write or delete." },
   { name = "secret", type = "bool", description = "The record holds a private key or a random seed; the application seals it, for example with a key of the platform that never leaves it." },
-  { name = "record_version", type = "uint16_t", description = "The version of the form of the record, which its bytes also begin with; for the application's information only." },
+  { name = "record_version", type = "uint16_t", description = "The version of the form of the record, which its bytes also begin with; 0 for CPB_RECORD_GROUP_COPY, whose bytes carry the version of the message format. For the application's information only." },
   { name = "record_kind", type = "cpb_record_kind", description = "What the record is." },
   { name = "record_index", type = "uint32_t", description = "Which record of that kind: an epoch, a slot, or 0." },
   { name = "record_length", type = "uint64_t", description = "The length of the whole record." },
@@ -781,7 +781,7 @@ fields = [
   { name = "cipher_suite", type = "cpb_cipher_suite", description = "The cipher suite of the group, or 0." },
   { name = "epoch", type = "uint16_t", description = "The epoch the core holds." },
   { name = "group_state_number", type = "uint32_t", description = "The number of the group state the core holds." },
-  { name = "host_number", type = "uint32_t", description = "The host number of the group state certificate it holds." },
+  { name = "host_number", type = "uint32_t", description = "The host number of the group state certificate it holds, for the host the last one it issued; for a group member 0 until it has taken one in the epoch it is in." },
   { name = "boot_count", type = "uint32_t", description = "The boot count of the current session." },
   { name = "ready", type = "bool", description = "Holds a group state certificate in this session (goal 9)." },
   { name = "suspended", type = "bool", description = "The host suspended this device's outgoing transfers (goal 9)." },
@@ -1504,7 +1504,7 @@ parameters = [
 name = "cpb_core_start_bootstrapping"
 group = "core"
 returns = "cpb_status"
-description = "New device: begins bootstrapping with a bootstrapping code, either one the host issued or the one this device issued, and sends the new device announcement (format 8.2). The proposed display name goes to the host in the bootstrap acknowledgement."
+description = "New device: begins bootstrapping with a bootstrapping code, either one the host issued or the one this device issued, and sends the new device announcement (format 8.2). A code that names the key of another device gives CPB_STATUS_INVALID_ARGUMENT, and nothing is sent. The proposed display name goes to the host in the bootstrap acknowledgement."
 parameters = [
   { name = "core", type = "cpb_core *", description = "The core." },
   { name = "now", type = "uint64_t", description = "The monotonic time in milliseconds." },

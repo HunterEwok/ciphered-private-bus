@@ -2162,6 +2162,12 @@
           "kind": "struct"
         },
         {
+          "name": "group_state_epoch",
+          "type": "uint16",
+          "kind": "number",
+          "width": 2
+        },
+        {
           "name": "group_state_number",
           "type": "uint32",
           "kind": "number",
@@ -2180,28 +2186,28 @@
       ],
       "size": {
         "0x0001": {
-          "min": 292,
-          "max": 9125
+          "min": 294,
+          "max": 9127
         },
         "0x0002": {
-          "min": 5046,
-          "max": 14934
+          "min": 5048,
+          "max": 14936
         },
         "0x0003": {
-          "min": 6575,
-          "max": 16463
+          "min": 6577,
+          "max": 16465
         },
         "0x0004": {
-          "min": 8917,
-          "max": 19541
+          "min": 8919,
+          "max": 19543
         },
         "0x0005": {
-          "min": 290,
-          "max": 9122
+          "min": 292,
+          "max": 9124
         },
         "0x0006": {
-          "min": 292,
-          "max": 9125
+          "min": 294,
+          "max": 9127
         }
       }
     },

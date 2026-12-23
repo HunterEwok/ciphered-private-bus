@@ -70,8 +70,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   group state, with the suspensions and the key revocations, and sends it in a certificate
   packet; a group member keeps the host number and the hash of the last one it accepted, so no
   other certificate replaces it under the same number, also after a restart. A group member
-  keeps only its own line, the host's line and the group state; each device brings its line
-  with its session announcement. Each epoch names the next owner key by its hash, and only that
+  keeps only its own line, the host's line and the group state; each device brings its line,
+  with the epoch and number of its group state, with its session announcement. Each epoch names the next owner key by its hash, and only that
   key moves the group to the next epoch or closes it; a group member takes an owner key update
   from anyone. Only the group owner closes the group: a group member that takes the group
   closure stops, and the host from then on only brings group members that fell behind to the

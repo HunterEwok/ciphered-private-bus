@@ -470,15 +470,19 @@ asks to store it and waits for the confirmation as for any record; the applicati
 the copy is saved outside this device. It holds no private key, but whoever reads it learns the
 group members and their display names ([FORMAT], Section 15). The core does not take it back:
 `cpb_core_load_record` refuses it, and a new host takes it with `cpb_core_take_group_copy` (Section
-8.5).
+8.5). Its bytes are the GroupCopy message itself, from its message header on ([FORMAT], Section
+11.5), with nothing before it, and `cpb_core_take_group_copy` takes them as they are, also from
+another implementation.
 
-Each record begins with its kind and the version of its form, which `cpb_store` also gives as
-`record_version`. A library reads the current version of each form and every earlier one, and writes
-only the current one: a record of an earlier form stays as it is until the core writes that record
-again, and is then written in the current form. A library never writes an earlier form back. A
-record of a later form than the library reads makes `cpb_core_load_record` return
-`CPB_STATUS_RECORD_TOO_NEW`, whose class is unrecoverable: the device needs a newer library, and
-there is no way back to an older one once a newer one has written a record.
+Every other record begins with its kind and the version of its form, which `cpb_store` also gives as
+`record_version`; for the group copy `record_version` is 0, its message header carries the version
+of the format, and the rest of this paragraph does not apply to it. A library reads the current
+version of each form and every earlier one, and writes only the current one: a record of an earlier
+form stays as it is until the core writes that record again, and is then written in the current
+form. A library never writes an earlier form back. A record of a later form than the library reads
+makes `cpb_core_load_record` return `CPB_STATUS_RECORD_TOO_NEW`, whose class is unrecoverable: the
+device needs a newer library, and there is no way back to an older one once a newer one has written
+a record.
 
 The records of the core are listed in Appendix A.3. A group member keeps its own group state line,
 the line of the host and the signed group state, not the lines of other devices; it holds those only
@@ -488,10 +492,12 @@ while it holds the session of the device.
 
 `cpb_core_get_state` gives one snapshot of what the core holds: its role, the epoch, the group state
 number, the host number, the boot count, whether it is ready, whether it is suspended, whether it
-waits for owner key updates (Section 3.3), and the number of devices whose sessions it holds.
-`cpb_core_get_peer` gives each of those devices: whether it is the host, which way the group state
-permits transfers, whether it is suspended, its display name once checked, its boot count, and when
-the core last accepted a message from it.
+waits for owner key updates (Section 3.3), and the number of devices whose sessions it holds. The
+host number of a group member is 0 until it has taken a group state certificate in the epoch it is
+in; that of the host is the one it issued last. The snapshot shows that the core has stopped, and
+why, from `CPB_EVENT_STOPPED` on. `cpb_core_get_peer` gives each of those devices: whether it is the
+host, which way the group state permits transfers, whether it is suspended, its display name once
+checked, its boot count, and when the core last accepted a message from it.
 
 The snapshot has a version, `state_version`, that grows by one with every event that changes it,
 and every event carries the `state_version` after it. An application that shows the state reads
@@ -558,8 +564,9 @@ data packets and its application protocol ([GOALS], goals 3 and 4); it gives the
 The application sends the data packets with `cpb_core_send_data`, choosing each packet number, so
 that it can send a lost packet again; the core refuses a number beyond the declared length. The
 packet marked last has a number above every one sent and ends the transfer for the sender: once the
-core has sent it, it refuses every further packet of the transfer, whatever its number, so the
-application repeats a lost packet before it.
+core has sent it, it refuses every further packet of the transfer with `CPB_STATUS_TRANSFER_LIMIT`,
+whatever its number, the last packet itself included, so the application repeats a lost packet
+before it.
 
 The core holds at most `max_queued_packets` outgoing data packets that the application has not
 polled. When the queue is full, `cpb_core_send_data` gives `CPB_STATUS_BLOCKED`. The core reports
@@ -658,11 +665,15 @@ message; the application shows them as it likes, for example as a QR code or as 
   new device, or accepts the code a new device issued with
   `cpb_core_accept_bootstrapping_code`.
 - A new device issues its own code with `cpb_core_issue_device_bootstrapping_code` and begins with
-  either code and a proposed display name with `cpb_core_start_bootstrapping`.
+  either code and a proposed display name with `cpb_core_start_bootstrapping`, which refuses a code
+  that names the key of another device with `CPB_STATUS_INVALID_ARGUMENT` and sends nothing.
 
 The new device reports `CPB_EVENT_BOOTSTRAPPED` and waits for a group state that names it; the host
 reports `CPB_EVENT_ADMISSION_REQUEST_HELD` and `CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED`. The group
-owner decides on the admission request on the host (Section 8.3).
+owner decides on the admission request on the host (Section 8.3). If the new device restarts before
+the host has its acknowledgement, the host never holds the request and the new device waits in vain:
+the application then erases the records of the core and the device key, and bootstraps the device
+again as a new one ([FORMAT], Section 9.9).
 
 The issue, accept and enter functions of the host give each code a number, `code_id`. The host
 closes a code when its time passes or its bootstrapping succeeds ([FORMAT], Section 8.1); the
@@ -670,7 +681,8 @@ application can close it at once with `cpb_core_revoke_bootstrapping_code`, as w
 and a bootstrapping begun with it and not yet ended ends as failed. The time a host gives a code is
 an upper bound: the code carries no expiry time, so closing it earlier changes nothing for the new
 device but the end of its attempt. `CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED` names the code and the
-reason: used, its time passed, a short code failed its checks, or revoked.
+reason: used, its time passed, a short code failed its checks, or revoked. The host keeps its open
+codes in volatile memory only: a restart closes them without an event.
 
 ### 7.3. Short Bootstrapping Code
 
@@ -687,14 +699,18 @@ return `CPB_STATUS_NOT_IN_SUITE` there.
   its count of failed attempts in a record and waits for its confirmation (Section 5.2), so that a
   restart gives no attempt back. Each failure gives `CPB_EVENT_SHORT_CODE_ATTEMPT_FAILED` with the
   counts. The window closes at its deadline, which comes through the time input (Section 4.2), after
-  `CPB_MAX_SHORT_CODE_FAILURES` failed attempts, after `CPB_MAX_SHORT_CODE_FAILURES_IN_A_ROW` in a row
-  where the suite counts them, on success, at once with `cpb_core_close_short_code_window`, since
-  the window lasts at most its time, or at a restart of the device, after which the core starts with
-  no window open ([FORMAT], Section 8.6); `CPB_EVENT_SHORT_CODE_WINDOW_CLOSED` gives
-  the reason. Closing the window early sets back no count of failed attempts.
-  A code that the suite spends after its failed attempts (`CPB_SHORT_CODE_SPENT`) is not taken again:
-  a device that shows its code issues a new one, and a device whose code is printed is bootstrapped
-  with a code of Section 7.2.
+  `CPB_MAX_SHORT_CODE_FAILURES` failed attempts, after `CPB_MAX_SHORT_CODE_FAILURES_IN_A_ROW` in a
+  row where the suite counts them, on success, at once with `cpb_core_close_short_code_window`,
+  since the window lasts at most its time, or at a restart of the device, after which the core
+  starts with no window open ([FORMAT], Section 8.6); `CPB_EVENT_SHORT_CODE_WINDOW_CLOSED` gives the
+  reason. An attempt that is in progress when the window closes, early or at its deadline, has
+  failed: the core reports `CPB_EVENT_SHORT_CODE_ATTEMPT_FAILED` and then
+  `CPB_EVENT_SHORT_CODE_WINDOW_CLOSED`. In the suites with SPAKE2+ this is also how a wrongly typed
+  code ends on the new device, since the host that finds it wrong sends nothing ([FORMAT], Section
+  8.6). Closing the window early sets back no count of failed attempts. A code that the suite spends
+  after its failed attempts (`CPB_SHORT_CODE_SPENT`) is not taken again: a device that shows its
+  code issues a new one, and a device whose code is printed is bootstrapped with a code of Section
+  7.2.
 - The host takes the digits a person typed with `cpb_core_enter_short_code`, for one bootstrapping
   and a limited time, and closes the code after the failed checks the format allows.
 
@@ -713,7 +729,9 @@ a group state update packet whose group state does not name it and that carries 
 key is absent ([FORMAT], Section 9.7). After a removal that it has checked in either of these ways,
 the core stores `CPB_RECORD_REMOVED`, reports `CPB_EVENT_STOPPED` with the reason
 `CPB_STOP_REMOVED`, and takes no further step in the group, also after a restart; every function
-that would act in the group returns `CPB_STATUS_STOPPED` ([GOALS], goal 2). The device comes back
+that would act in the group returns `CPB_STATUS_STOPPED` ([GOALS], goal 2). A former host first asks
+to delete its host records and stops once that is confirmed; after a restart in between it asks to
+delete those that are left, sends and takes nothing meanwhile, and then stops. The device comes back
 only by bootstrapping with a new device key.
 
 ## 8. Group Management on the Host
@@ -739,8 +757,11 @@ The library holds no private owner key, neither in a record nor in the core. Eac
 group owner is a signature request (Section 5.4), which the application answers when the group owner
 has signed. Where the group owner keeps the keys is the choice of the application and the group
 owner. Of the next owner key the core holds only the hash that the Group names, so the application
-gives the public next owner key with each call that needs it; one that does not have that hash gives
+gives the public next owner key with each call that needs it. In `cpb_core_update_owner_key` and
+`cpb_core_sign_group_closure`, one that does not have the hash in the Group the core holds gives
 `CPB_STATUS_INVALID_ARGUMENT` with `CPB_CHECK_NEXT_OWNER_KEY` in the log record.
+`cpb_core_take_group_copy` checks the key against the copy instead, and a copy that the key does not
+fit is discarded with `CPB_STATUS_DISCARDED`, as one that fails any other check (Section 8.5).
 
 For a group owner who keeps the keys as bytes, `cpb_make_owner_key_pair` makes a key pair of a
 cipher suite and `cpb_sign_with_owner_key` signs the content of a request. Neither takes a core. The
@@ -1101,7 +1122,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `cpb_core_issue_bootstrapping_code` | The CPB logical device | one | Host: makes a bootstrapping code for one new device, optionally naming its key, valid for a limited time, and writes it for the application to carry to the new device outside the bus (format 8.1). |
 | `cpb_core_accept_bootstrapping_code` | The CPB logical device | one | Host: takes a bootstrapping code that a new device issued and that reached the host outside the bus, and keeps it open for a limited time (format 8.1). |
 | `cpb_core_issue_device_bootstrapping_code` | The CPB logical device | one | New device: makes a bootstrapping code that names this device, for the application to carry to the host outside the bus (format 8.1). |
-| `cpb_core_start_bootstrapping` | The CPB logical device | one | New device: begins bootstrapping with a bootstrapping code, either one the host issued or the one this device issued, and sends the new device announcement (format 8.2). The proposed display name goes to the host in the bootstrap acknowledgement. |
+| `cpb_core_start_bootstrapping` | The CPB logical device | one | New device: begins bootstrapping with a bootstrapping code, either one the host issued or the one this device issued, and sends the new device announcement (format 8.2). A code that names the key of another device gives CPB_STATUS_INVALID_ARGUMENT, and nothing is sent. The proposed display name goes to the host in the bootstrap acknowledgement. |
 | `cpb_core_issue_short_code` | The CPB logical device | one | New device: makes a short bootstrapping code at random, keeps only its registration as a record, and writes the digits for the application to show once; the core does not keep them (format 8.6). A device whose code is printed instead gets its registration record at manufacture. CPB_STATUS_NOT_IN_SUITE in a suite without short codes. |
 | `cpb_core_open_short_code_window` | The CPB logical device | one | New device: a person opens a window for the short bootstrapping code, for at most CPB_MAX_SHORT_CODE_WINDOW_SECONDS; the core announces itself with ShortCodeAnnouncement and takes one attempt at a time. Before each attempt it raises its count of failed attempts in a record and waits for the confirmation. The window closes by its deadline (cpb_core_poll_deadline), by the limits of failed attempts, on success, by cpb_core_close_short_code_window, or at a restart, after which the core starts with no window open; opening it sets back the count the format lets a person set back (format 8.6). |
 | `cpb_core_close_short_code_window` | The CPB logical device | one | New device: closes the open window for the short bootstrapping code at once, as at its deadline; an attempt in progress ends as failed. The counts of failed attempts stay as they are. The core reports CPB_EVENT_SHORT_CODE_WINDOW_CLOSED with CPB_SHORT_CODE_CLOSED_EARLY (format 8.6). |
@@ -1127,9 +1148,9 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | Name | Value | Meaning |
 | --- | --- | --- |
 | `CPB_EVENT_SESSION_STARTED` | 0 | A new session began and was announced; transfers of the previous session ended. |
-| `CPB_EVENT_READY` | 1 | The core holds a group state certificate in this session and may send transfers (goal 9). |
+| `CPB_EVENT_READY` | 1 | The core holds a group state certificate in this session and may send transfers (goal 9). The host holds the last one it issued, also in the new session after an owner key update made on it (format C.1). |
 | `CPB_EVENT_GROUP_STATE_ACCEPTED` | 2 | The core accepted a newer group state: number, epoch, role, own display name and the group's display name. |
-| `CPB_EVENT_EPOCH_CHANGED` | 3 | The core moved to the next epoch by an owner key update (goal 10). |
+| `CPB_EVENT_EPOCH_CHANGED` | 3 | The core moved to the next epoch by an owner key update that came on its own or in a group copy, once for each update (goal 10). A core that reaches a later epoch with a HostLine or a group state update packet reports only CPB_EVENT_GROUP_STATE_ACCEPTED, which gives the epoch. |
 | `CPB_EVENT_PEER_SESSION_STARTED` | 4 | A session of a device linked by a permission, or of the host, is now held; transfers with it can begin. |
 | `CPB_EVENT_PEER_DISPLAY_NAME` | 5 | The display name of a device the core exchanges packets with, checked against the hash in its line. |
 | `CPB_EVENT_TRANSFER_OPENED` | 6 | A setup packet was accepted: sender, transfer number, length and application protocol (goal 3). |
@@ -1144,7 +1165,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `CPB_EVENT_ADMISSION_REQUEST_HELD` | 14 | Host: a new device was bootstrapped and its admission request waits for the decision of the group owner (format 8.5). |
 | `CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED` | 15 | Host: a bootstrapping code closed; the detail names the code and says why: used, its time passed, a short code failed its checks, or the application revoked it (format 8.1, 8.6). |
 | `CPB_EVENT_KEY_REVOCATION_CHANGED` | 18 | A group state certificate revoked the key of another device or no longer revokes it: while it is revoked, the core deals with that device as with a suspended one (goal 8, format 6.7). |
-| `CPB_EVENT_SHORT_CODE_ATTEMPT_FAILED` | 19 | New device: an attempt with its short bootstrapping code failed; the detail gives the counts (format 8.6). |
+| `CPB_EVENT_SHORT_CODE_ATTEMPT_FAILED` | 19 | New device: an attempt with its short bootstrapping code failed, also one in progress when the window closed; the detail gives the counts (format 8.6). |
 | `CPB_EVENT_SHORT_CODE_WINDOW_CLOSED` | 20 | New device: the window for its short bootstrapping code closed; the detail says why (format 8.6). |
 | `CPB_EVENT_HOST_LOST` | 21 | Former host: the core took an owner key update that was not made on it, or a HostLine whose group state names another host (format 6.5, 7.4, 11.6), and stopped being the host at once, as D-Bus tells a connection with NameLost. It bootstraps no device and issues no group state certificate. The core goes on as a group member; if a group state it took does not name the device, CPB_EVENT_STOPPED follows with CPB_STOP_REMOVED. |
 | `CPB_EVENT_GROUP_CLOSED` | 22 | Host: the core took the group closure of the group state it hosts. It does not stop: from then on, also after a restart, it only brings group members that fell behind to the epoch of the group closure and gives them the group closure; it takes no group state, HostLine or packet, and every function that would send a transfer, bootstrap a device or issue a group state certificate returns CPB_STATUS_GROUP_CLOSED (goal 10, format 6.6). |
@@ -1176,7 +1197,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `CPB_RECORD_ADMISSION_REQUEST` | 19 | Host: an admission request it holds until the group owner decides on it; the index is the slot (format 8.5). |
 | `CPB_RECORD_NEXT_OWNER_KEY_PROOF` | 31 | Host, and a device that took a group copy: the next owner key proof of the Group it holds, which it puts into each group copy (format 6.9, 11.5). |
 | `CPB_RECORD_APPROVED_CHANGE` | 32 | Host, and a device that took a group copy: what the group owner approved and the device has not yet taken, a group state with its number, or an owner key update with its next owner key proof. Written before the group copy (format 11.3, 11.4). |
-| `CPB_RECORD_GROUP_COPY` | 33 | Host, and a device that took a group copy: the group copy with the last approved group state or owner key update, which the application saves outside this device (format 11.5). It holds every display name and no private key. cpb_core_take_group_copy takes it on the device that is to become the host; cpb_core_load_record refuses it with CPB_STATUS_INVALID_ARGUMENT. |
+| `CPB_RECORD_GROUP_COPY` | 33 | Host, and a device that took a group copy: the group copy with the last approved group state or owner key update, which the application saves outside this device. The bytes are the GroupCopy message itself, from its message header on, with nothing before it (format 11.5). It holds every display name and no private key. cpb_core_take_group_copy takes these bytes as they are on the device that is to become the host; cpb_core_load_record refuses it with CPB_STATUS_INVALID_ARGUMENT. |
 
 ### A.4. Status Codes
 
@@ -1220,7 +1241,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 
 | Name | Value | Meaning |
 | --- | --- | --- |
-| `CPB_CHECK_NONE` | 0 | No rule of the specification; see the status. |
+| `CPB_CHECK_NONE` | 0 | No rule that has a value here; see the status. Also for a message the core discards only because its state does not take it (format C.3), where no other value names that. |
 | `CPB_CHECK_MAJOR_VERSION` | 1 | The major version differs from the core's own (format 3.2, 3.6). |
 | `CPB_CHECK_UNKNOWN_KIND` | 2 | A message kind or packet kind the core does not know (format 3.5). |
 | `CPB_CHECK_CIPHER_SUITE` | 3 | A cipher suite the core does not implement or the group does not use (format 3.5, 4.1). |

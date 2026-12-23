@@ -276,6 +276,8 @@ pub struct Device {
     pub violations: Vec<Violation>,
     /// Every transport address the device was given a message from, through any path.
     pub heard_from: BTreeSet<Vec<u8>>,
+    /// Every key reference its snapshots showed: known also while it has no power.
+    pub key_references: BTreeSet<Vec<u8>>,
     powered: Option<Powered>,
 }
 
@@ -311,6 +313,7 @@ impl Device {
             store: RecordStore::new(),
             violations: Vec::new(),
             heard_from: BTreeSet::new(),
+            key_references: BTreeSet::new(),
             powered: None,
         }
     }
@@ -946,6 +949,9 @@ impl Device {
         let status = unsafe { cpb_sys::cpb_core_get_state(core, &raw mut state) };
         if status != cpb_status::CPB_STATUS_OK {
             return Err(self.unexpected("cpb_core_get_state", status));
+        }
+        if let Ok(reference) = key_reference_bytes("cpb_core_get_state", &state.device) {
+            self.key_references.insert(reference);
         }
         match state_contradiction(&state) {
             None => Ok(state),

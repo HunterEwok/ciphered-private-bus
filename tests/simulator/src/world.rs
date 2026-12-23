@@ -659,8 +659,8 @@ impl World {
     }
 
     /// Checks that `address`, unless it is empty, is one from which `sender` was given a message of
-    /// the device with `key_reference`, or one the attacker sent it. `never_given` is whether it was
-    /// given none at all from there.
+    /// the device with `key_reference`, which may have lost its power since, or one the attacker sent
+    /// it. `never_given` is whether it was given none at all from there.
     fn check_origin(
         &mut self,
         sender: Participant,
@@ -679,10 +679,10 @@ impl World {
         for origin in &origins {
             of_that_device |= match *origin {
                 Participant::Attacker => true,
-                Participant::Device(other) => self
-                    .devices
-                    .get_mut(other)
-                    .is_some_and(|device| device.key_reference().is_ok_and(|reference| reference == key_reference)),
+                Participant::Device(other) => self.devices.get_mut(other).is_some_and(|device| {
+                    device.key_reference().is_ok_and(|reference| reference == key_reference)
+                        || device.key_references.contains(key_reference)
+                }),
                 Participant::Captured(other) => {
                     self.captured.get(other).is_some_and(|slot| slot.key_reference == key_reference)
                 }
@@ -1478,7 +1478,7 @@ impl ShownPeer {
 mod tests {
     use cpb_sys::{cpb_cipher_suite, cpb_status};
 
-    use super::{DEFAULT_STORAGE_FAILURE_CODE, ShownPeer, World, is_evidence};
+    use super::{DEFAULT_STORAGE_FAILURE_CODE, Heard, ShownPeer, World, is_evidence};
     use crate::device::{DeviceConfig, StoreRequest};
     use crate::interface::Destination;
     use crate::network::{Envelope, Participant};
@@ -1560,6 +1560,20 @@ mod tests {
         assert_eq!(world.recipients(&reply), vec![Participant::Device(position)]);
         world.lose_power(position)?;
         assert!(world.recipients(&reply).is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn a_message_for_a_device_without_power_carries_the_address_it_was_heard_from() -> Result<(), String> {
+        let (mut world, sender) = world_with_a_device()?;
+        let other = world.add_device("other", DeviceConfig::new(SUITE));
+        let address = world.device(other)?.address.clone();
+        world.device(other)?.key_references.insert(OTHER.to_vec());
+        let (recipient, origin) = (Participant::Device(sender), Participant::Device(other));
+        world.heard.insert(Heard { recipient, address: address.clone(), origin });
+        assert!(!world.device(other)?.is_powered());
+        assert!(world.check_origin(recipient, "", OTHER, &address, false).is_ok());
+        assert!(world.check_origin(recipient, "", OTHER_ADDRESS, &address, false).is_err());
         Ok(())
     }
 

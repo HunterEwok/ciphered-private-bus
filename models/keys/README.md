@@ -319,10 +319,11 @@ nonce and the key pointer of a packet of the format (Sections 9.1 and 9.2) are l
 cipher of the model takes no nonce: that a sender never seals two packets with the same key and
 sequence number is a rule of the format that no lemma here covers.
 
-The host is a key here: the signed group state names the key of the host, and every line under its
-root names it again. In the format the group state names the host by the index of its line, and a
-device compares that index with the index of the line proved to it (Sections 7.4 and 9.9); that
-comparison cannot be stated in this model.
+The signed group state names the host by the index of its line, as in the format, and a device
+takes for the host the key of the line proved to it at that index (Sections 7.4 and 9.9); the
+variant `WITHOUT_COMPARISON_OF_HOST_LINE_INDEX` drops the comparison of the two indexes. An index is
+a public value here, and the order of the lines by index plays no part. A device that learns of its
+removal does not learn the host of that group state.
 
 A group state certificate is signed as a whole, as in the format (Section 6.7), and the lemma
 `certificate_is_taken_whole_as_the_one_the_host_signed` shows that the whole a device takes is the one

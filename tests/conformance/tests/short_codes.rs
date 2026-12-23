@@ -33,8 +33,9 @@ use cpb_simulator::interface::EventDetail;
 use cpb_simulator::results::Outcome;
 use cpb_simulator::{Envelope, Participant, Start, World};
 use cpb_sys::{
-    CPB_MAX_SHORT_CODE_FAILURES, CPB_MAX_SHORT_CODE_FAILURES_IN_A_ROW, CPB_MIN_PBKDF_ITERATIONS, cpb_cipher_suite,
-    cpb_code_close_reason, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_short_code_close_reason, cpb_status,
+    CPB_MAX_SHORT_CODE_FAILURES, CPB_MAX_SHORT_CODE_FAILURES_IN_A_ROW, CPB_MIN_PBKDF_ITERATIONS, cpb_check,
+    cpb_cipher_suite, cpb_code_close_reason, cpb_event_kind, cpb_message_kind, cpb_record_kind,
+    cpb_short_code_close_reason, cpb_status,
 };
 
 /// The seed of every run in this file.
@@ -232,18 +233,26 @@ fn failed_checks_close_a_short_code() -> Result<(), Failure> {
                 &format!(
                     "every failed attempt counts against the code: the host reports \
                      CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED with CPB_CODE_FAILED_CHECKS at attempt {limit} and not \
-                     before, and sends no ShortCodeConfirmation in that attempt"
+                     before, and sends no ShortCodeConfirmation in that attempt; its log names \
+                     CPB_CHECK_SHORT_CODE"
                 ),
             ),
             &format!(
-                "closed at attempt {closed_after:?}; a ShortCodeConfirmation sent in it: {confirmed_at_the_end}; host \
-                 events: {}",
+                "closed at attempt {closed_after:?}; a ShortCodeConfirmation sent in it: {confirmed_at_the_end}; \
+                 CPB_CHECK_SHORT_CODE logged: {}; host events: {}",
+                names_the_short_code(&world, host, mark),
                 event_kinds(&world, Participant::Device(host), mark)
             ),
-            closed_after == Some(limit) && !confirmed_at_the_end,
+            closed_after == Some(limit) && !confirmed_at_the_end && names_the_short_code(&world, host, mark),
         )?;
     }
     Ok(())
+}
+
+/// Whether the log of `device` named `CPB_CHECK_SHORT_CODE` since `mark` (api.md A.5).
+fn names_the_short_code(world: &World, device: usize, mark: usize) -> bool {
+    let logs = world.logs_since(Participant::Device(device), mark);
+    logs.iter().any(|log| log.check == cpb_check::CPB_CHECK_SHORT_CODE)
 }
 
 /// A `ShortCodeConfirmation` whose `confirmP` is changed in transit fails the device's attempt: it
@@ -285,10 +294,16 @@ fn a_forged_confirmation_fails_the_attempt() -> Result<(), Failure> {
                 &["T-043"],
                 "format C.3, 8.6",
                 "a ShortCodeConfirmation with a confirmP that is not valid fails the attempt: the device reports \
-                 CPB_EVENT_SHORT_CODE_ATTEMPT_FAILED and is not bootstrapped",
+                 CPB_EVENT_SHORT_CODE_ATTEMPT_FAILED and is not bootstrapped, and its log names \
+                 CPB_CHECK_SHORT_CODE",
             ),
-            &event_kinds(&world, Participant::Device(device), mark),
-            reported_kind(&world, device, mark, cpb_event_kind::CPB_EVENT_SHORT_CODE_ATTEMPT_FAILED)
+            &format!(
+                "{}; CPB_CHECK_SHORT_CODE logged: {}",
+                event_kinds(&world, Participant::Device(device), mark),
+                names_the_short_code(&world, device, mark)
+            ),
+            names_the_short_code(&world, device, mark)
+                && reported_kind(&world, device, mark, cpb_event_kind::CPB_EVENT_SHORT_CODE_ATTEMPT_FAILED)
                 && !reported_kind(&world, device, mark, cpb_event_kind::CPB_EVENT_BOOTSTRAPPED),
         )?;
     }
@@ -353,14 +368,16 @@ fn host_takes_a_device_confirmation_only_with_its_mac() -> Result<(), Failure> {
         let held = reported_kind(&world, host, mark, cpb_event_kind::CPB_EVENT_ADMISSION_REQUEST_HELD);
         let sent = sent_kinds(&world, host, mark);
         let observed = format!(
-            "confirm_b changed: {forged}; host sent {sent:?}; host: {}",
+            "confirm_b changed: {forged}; host sent {sent:?}; CPB_CHECK_SHORT_CODE logged: {}; host: {}",
+            names_the_short_code(&world, host, mark),
             event_kinds(&world, Participant::Device(host), mark)
         );
         let (expected, holds) = if forged {
             (
                 "the host takes no ShortCodeDeviceConfirmation whose MAC_B does not verify, though its signature \
-                 does: no CPB_EVENT_ADMISSION_REQUEST_HELD, and it sends nothing under the keys of the exchange",
-                !held && sent.is_empty(),
+                 does: no CPB_EVENT_ADMISSION_REQUEST_HELD, it sends nothing under the keys of the exchange, and its \
+                 log names CPB_CHECK_SHORT_CODE",
+                !held && sent.is_empty() && names_the_short_code(&world, host, mark),
             )
         } else {
             (

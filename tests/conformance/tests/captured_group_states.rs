@@ -34,7 +34,8 @@ use cpb_conformance::manage::{Change, approve, give_group_copy};
 use cpb_conformance::observe::required;
 use cpb_conformance::runs::transfers_taken;
 use cpb_conformance::states::{
-    discard_claim, discards, discards_group_copy, discards_naming, message_kind, stops_for_good, takes_nothing,
+    discard_claim, discards, discards_group_copy, discards_naming, discards_naming_one_of, message_kind,
+    stops_for_good, takes_nothing,
 };
 use cpb_conformance::vectors::{self, Outcome as VectorOutcome, ReadAs, Vector};
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
@@ -46,6 +47,9 @@ use cpb_sys::{
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x0047_524f_5550_5354;
+/// What the log may name for a packet only the host sends that comes under the keys of another group
+/// member: its kind does not belong to that key, or it is not from the host (api.md A.5).
+const NOT_FROM_THE_HOST: [cpb_check; 2] = [cpb_check::CPB_CHECK_PACKET_KIND_FOR_KEY, cpb_check::CPB_CHECK_HOST];
 /// The data packets of the transfer a group member opens to a captured one.
 const TRANSFER_LENGTH: u32 = 1;
 /// The application protocol of that transfer.
@@ -312,14 +316,15 @@ fn member_discards_host_lines_whose_host_line_proof_fails() -> Result<(), Failur
                         inclusion proof does not lead to group_state.root: CPB_STATUS_DISCARDED, nothing sent, \
                         stored or reported";
         let claim = discard_claim(TEST, &["R-026", "R-030"], "format 7.4, 6.2", expected);
-        let proofs = [
-            json::object([("line_index", Value::Number(LINE_OF_THE_FIRST_MEMBER))]),
-            json::object([("path", Value::Array(vec![flip()]))]),
+        // The text gives no name to a line at another index.
+        let proofs: [(Value, &[cpb_check]); 2] = [
+            (json::object([("line_index", Value::Number(LINE_OF_THE_FIRST_MEMBER))]), &[]),
+            (json::object([("path", Value::Array(vec![flip()]))]), &[cpb_check::CPB_CHECK_INCLUSION_PROOF]),
         ];
-        for proof in proofs {
+        for (proof, named) in proofs {
             let changes = json::object([("host_line", json::object([("proof", proof)]))]);
             let message = host_line(&mut world, &captured, &host, &reference, changes)?;
-            if !discards(&mut world, claim, device, &host.address, message)? {
+            if !discards_naming_one_of(&mut world, claim, device, &host.address, message, named)? {
                 failed.push(format!("R-030 {suite:?}: a host line with a failing host line proof was not discarded"));
             }
         }
@@ -328,7 +333,7 @@ fn member_discards_host_lines_whose_host_line_proof_fails() -> Result<(), Failur
         let expected = "a group member discards a host line whose group state the group owner did not sign: \
                         CPB_STATUS_DISCARDED, nothing sent, stored or reported";
         let claim = discard_claim(TEST, &[], "format 7.4, 6.2", expected);
-        if !discards(&mut world, claim, device, &host.address, message)? {
+        if !discards_naming(&mut world, claim, device, &host.address, message, cpb_check::CPB_CHECK_SIGNATURE)? {
             failed.push(format!("{suite:?}: a host line whose group state the owner did not sign was not discarded"));
         }
         let mut outsider = reference.clone();
@@ -345,7 +350,8 @@ fn member_discards_host_lines_whose_host_line_proof_fails() -> Result<(), Failur
                         line and, in its place, a proof that another key is absent, which does not prove its own key \
                         absent: CPB_STATUS_DISCARDED, nothing sent, stored or reported";
         let claim = discard_claim(TEST, &[], "format 7.4, 6.2", expected);
-        if !discards(&mut world, claim, device, &host.address, bytes_of(&result, "bytes")?)? {
+        let (bytes, named) = (bytes_of(&result, "bytes")?, cpb_check::CPB_CHECK_ABSENCE_PROOF);
+        if !discards_naming(&mut world, claim, device, &host.address, bytes, named)? {
             failed.push(format!("{suite:?}: a host line with a proof of absence of another key was not discarded"));
         }
         let message = host_line(&mut world, &captured, &host, &reference, json::object([]))?;
@@ -630,7 +636,7 @@ fn member_discards_data_packets_with_an_end_of_transfer_beyond_its_values() -> R
         let expected = "a group member discards a data packet whose end_of_transfer is neither 0 nor 1: \
                         CPB_STATUS_DISCARDED, nothing sent, stored or reported";
         let claim = discard_claim(TEST, &["R-048"], "format 9.5, 3.5", expected);
-        if !discards(&mut world, claim, device, &sender.address, data)? {
+        if !discards_naming(&mut world, claim, device, &sender.address, data, cpb_check::CPB_CHECK_MALFORMED)? {
             failed.push(format!("R-048 {suite:?}: a data packet with end_of_transfer 2 was not discarded"));
         }
         let data =
@@ -803,7 +809,7 @@ fn member_discards_update_unavailable_packets_of_another_member() -> Result<(), 
         let expected = "a group member discards an update unavailable packet of a session that is not the host's: \
                         CPB_STATUS_DISCARDED, nothing sent, stored or reported";
         let claim = discard_claim(TEST, &["R-057"], "format 9.8, C.3", expected);
-        if !discards(&mut world, claim, device, &sender.address, packet)? {
+        if !discards_naming_one_of(&mut world, claim, device, &sender.address, packet, &NOT_FROM_THE_HOST)? {
             failed.push(format!("R-057 {suite:?}: an update unavailable packet of a group member was not discarded"));
         }
         let expected = "a group member discards a state packet that does not come under the key of its host's \
@@ -819,8 +825,10 @@ fn member_discards_update_unavailable_packets_of_another_member() -> Result<(), 
         ];
         for content in contents {
             let what = format!("{} {}", content.type_name, content.variant);
+            // A packet in the clear opens under no key; the text does not say what the device finds first in it.
+            let named: &[cpb_check] = if content.variant == CLEAR { &[] } else { &NOT_FROM_THE_HOST };
             let bytes = sealed(&mut world, &captured, &sender, &reference, content)?;
-            if !discards(&mut world, claim, device, &sender.address, bytes)? {
+            if !discards_naming_one_of(&mut world, claim, device, &sender.address, bytes, named)? {
                 failed.push(format!("{suite:?}: {what} of a group member was not discarded"));
             }
         }
@@ -884,7 +892,8 @@ fn takes_only_from_its_host(
                     made for it when another group member passes it on under the key of their own pipe: \
                     CPB_STATUS_DISCARDED, nothing sent, stored or reported";
     let claim = discard_claim(test, &[], "format 9.4, 9.6, 9.7, 6.7", expected);
-    let discarded = discards(world, claim, member.device, &another.address, passed_on)?;
+    let discarded =
+        discards_naming_one_of(world, claim, member.device, &another.address, passed_on, &NOT_FROM_THE_HOST)?;
     let type_name = content.type_name;
     let from_the_host = sealed(world, captured, host, &member.reference, content)?;
     world.inject(Participant::Device(member.device), &host.address, from_the_host)?;
@@ -1232,7 +1241,8 @@ fn member_takes_its_removal_only_under_the_owner_signature() -> Result<(), Failu
                         signature of that group state does not verify: CPB_STATUS_DISCARDED, nothing sent, stored \
                         or reported";
         let claim = discard_claim(TEST, &[], "format 6.8, 7.4", expected);
-        if !discards(&mut world, claim, member.device, &host.address, message)? {
+        let named = cpb_check::CPB_CHECK_SIGNATURE;
+        if !discards_naming(&mut world, claim, member.device, &host.address, message, named)? {
             failed.push(format!("{suite:?}: a removal under a broken owner signature was taken"));
         }
         let message = host_line(&mut world, &captured, &host, &member.reference, json::object([]))?;

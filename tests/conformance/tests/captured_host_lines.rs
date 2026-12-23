@@ -26,7 +26,9 @@ use cpb_conformance::group::{
 use cpb_conformance::json::{self, Value};
 use cpb_conformance::manage::{FormerHost, group_closure, move_host_to_captured};
 use cpb_conformance::observe::required;
-use cpb_conformance::states::{discard_claim, discards, discards_naming, only_waits_for_owner_key_updates, snapshot};
+use cpb_conformance::states::{
+    discard_claim, discards, discards_naming, discards_naming_one_of, only_waits_for_owner_key_updates, snapshot,
+};
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, life_cycle_suite, record};
 use cpb_simulator::results::Outcome;
 use cpb_simulator::{Participant, World};
@@ -49,15 +51,21 @@ struct Fault {
     changes: Value,
     /// A member of the command that puts another line or another proof in place of the receiver's.
     in_place: Option<(&'static str, Value)>,
+    /// The checks one of which the log names (api.md A.5); empty where the text does not say which.
+    named: &'static [cpb_check],
 }
 
 impl Fault {
     fn changing(what: &'static str, changes: Value) -> Self {
-        Self { what, changes, in_place: None }
+        Self { what, changes, in_place: None, named: &[] }
     }
 
     fn placing(what: &'static str, name: &'static str, device: &[u8]) -> Self {
-        Self { what, changes: json::object([]), in_place: Some((name, json::hex(device))) }
+        Self { what, changes: json::object([]), in_place: Some((name, json::hex(device))), named: &[] }
+    }
+
+    fn naming(self, named: &'static [cpb_check]) -> Self {
+        Self { named, ..self }
     }
 }
 
@@ -86,30 +94,36 @@ fn faults(member: &Member, host: &CapturedDevice, own_line_changes: impl Fn(Valu
     let host_line = |proof: Value| json::object([("host_line", json::object([("proof", proof)]))]);
     let own_line = json::object([("proof", broken_path())]);
     vec![
-        Fault::changing("the first owner key update not signed (check 1)", links(broken_signature(), json::object([]))),
+        Fault::changing("the first owner key update not signed (check 1)", links(broken_signature(), json::object([])))
+            .naming(&[cpb_check::CPB_CHECK_SIGNATURE]),
         Fault::changing(
             "the second owner key update not signed, the first valid (check 1)",
             links(json::object([]), broken_signature()),
-        ),
+        )
+        .naming(&[cpb_check::CPB_CHECK_SIGNATURE]),
         Fault::changing(
             "the group state not signed by the group owner (check 2)",
             json::object([("group_state", broken_signature())]),
-        ),
+        )
+        .naming(&[cpb_check::CPB_CHECK_SIGNATURE]),
         Fault::changing(
             "the host's line at another index (check 4)",
             host_line(json::object([("line_index", number(LINE_OF_THE_MEMBER))])),
         ),
-        Fault::changing("the host's line with a broken inclusion proof (check 4)", host_line(broken_path())),
+        Fault::changing("the host's line with a broken inclusion proof (check 4)", host_line(broken_path()))
+            .naming(&[cpb_check::CPB_CHECK_INCLUSION_PROOF]),
         Fault::changing(
             "the receiver's line with a broken inclusion proof (check 5)",
             json::object([("own_line", Value::Array(vec![own_line_changes(own_line)]))]),
-        ),
+        )
+        .naming(&[cpb_check::CPB_CHECK_INCLUSION_PROOF]),
         Fault::placing(
             "the line of the host, with its proof, as the receiver's (check 5)",
             "own_line_of",
             &host.reference,
         ),
-        Fault::placing("no line, and the proof that another key is absent (check 5)", "absent", &outsider),
+        Fault::placing("no line, and the proof that another key is absent (check 5)", "absent", &outsider)
+            .naming(&[cpb_check::CPB_CHECK_ABSENCE_PROOF]),
     ]
 }
 
@@ -213,24 +227,26 @@ fn a_host_line_that_fails_a_check_moves_the_member_nowhere() -> Result<(), Failu
     let mut failed = Vec::new();
     for suite in supported_suites(TEST, &mut failed) {
         let mut behind = member_two_epochs_behind(TEST, suite)?;
-        let mut cases: Vec<(&str, Vec<u8>)> = Vec::new();
+        let mut cases: Vec<(&str, &[cpb_check], Vec<u8>)> = Vec::new();
         for fault in faults(&behind.member, &behind.host, |line| line) {
             let mut fields = vec![("changes", fault.changes), ("carry_updates", Value::Bool(true))];
             fields.extend(fault.in_place);
-            cases.push((fault.what, host_line(&mut behind, fields)?));
+            cases.push((fault.what, fault.named, host_line(&mut behind, fields)?));
         }
         let unlinked = vec![("changes", json::object([])), ("carry_updates", Value::Bool(false))];
         cases.push((
             "a group state of a later epoch without the owner key updates to it (check 2)",
+            &[cpb_check::CPB_CHECK_SIGNATURE, cpb_check::CPB_CHECK_EPOCH],
             host_line(&mut behind, unlinked)?,
         ));
-        for (what, bytes) in cases {
+        for (what, named, bytes) in cases {
             let expected = format!(
                 "a group member two epochs behind discards a HostLine with {what} and stays in its epoch: \
                  CPB_STATUS_DISCARDED, nothing sent, stored or reported"
             );
             let claim = discard_claim(TEST, &["R-027", "R-028", "R-030", "R-031"], "format 7.4", &expected);
-            if !discards(&mut behind.world, claim, behind.member.device, ANYONE_ADDRESS, bytes)? {
+            let device = behind.member.device;
+            if !discards_naming_one_of(&mut behind.world, claim, device, ANYONE_ADDRESS, bytes, named)? {
                 failed.push(format!("{suite:?}: a HostLine with {what} was not discarded whole"));
             }
         }
@@ -294,7 +310,8 @@ fn an_update_packet_that_fails_a_check_moves_the_member_nowhere() -> Result<(), 
                 fault.what
             );
             let claim = discard_claim(TEST, &["R-054"], "format 9.7, 7.4", &expected);
-            if !discards(&mut behind.world, claim, behind.member.device, &behind.host.address, packet)? {
+            let device = behind.member.device;
+            if !discards_naming_one_of(&mut behind.world, claim, device, &behind.host.address, packet, fault.named)? {
                 failed.push(format!("R-054 {suite:?}: an update packet with {} was not discarded whole", fault.what));
             }
         }

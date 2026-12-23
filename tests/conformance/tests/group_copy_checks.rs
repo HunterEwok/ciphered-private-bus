@@ -38,6 +38,9 @@ const SEED: u64 = 0x434f_5059_4348_4b53;
 const MEMBERS: usize = 1;
 /// The display name of the group in the group state approved after a copy was saved.
 const NEW_GROUP_NAME: &[u8] = b"renamed group";
+/// The epoch of the Group in a copy without owner key updates, the first, and another one a proof may name.
+const EPOCH_OF_THE_COPY: i128 = 0;
+const ANOTHER_EPOCH: i128 = 1;
 
 const CIPHER_SUITE: &[cpb_check] = &[cpb_check::CPB_CHECK_CIPHER_SUITE];
 const SIGNATURE: &[cpb_check] = &[cpb_check::CPB_CHECK_SIGNATURE];
@@ -186,6 +189,16 @@ fn without_links(
     let proof = maker.proof(vec![("signing", Value::Text(CURRENT.to_owned()))])?;
     let given = maker.copy(&full, &[], Some(&proof), Vec::new())?;
     copies.push(wrong("a proof signed with the owner key", &["R-070", "R-080"], given, SIGNATURE));
+    // The next owner key signs both: a proof of a Group of another epoch, and that proof with the Group of the
+    // copy put into it afterwards.
+    let of_epoch = |epoch| json::object([("group", json::object([("epoch", Value::Number(epoch))]))]);
+    let proof = maker.proof(vec![("changes", of_epoch(ANOTHER_EPOCH))])?;
+    let given = maker.copy(&full, &[], Some(&proof), Vec::new())?;
+    copies.push(wrong("a proof of another Group", &["R-070", "R-080"], given, ANY));
+    let fields = vec![("changes", of_epoch(ANOTHER_EPOCH)), ("signed_changes", of_epoch(EPOCH_OF_THE_COPY))];
+    let proof = maker.proof(fields)?;
+    let given = maker.copy(&full, &[], Some(&proof), Vec::new())?;
+    copies.push(wrong("a proof signed for another Group", &["R-070", "R-080"], given, SIGNATURE));
     // In a suite whose lengths differ the proof would not be whole, so another check would refuse it.
     if let Some(other) = suite_of_equal_lengths(suite) {
         let named = json::object([("cipher_suite", Value::Number(i128::from(other.0)))]);

@@ -563,10 +563,13 @@ fn member_discards_announcements_whose_key_or_encapsulation_the_kem_rejects() ->
             let members = [("peer", json::hex(&reference)), ("changes", changes)];
             let announcement = captured.command(&mut world, &sender, "announcement", members)?;
             let expected = "a group member discards an addressed session announcement whose encapsulation Decap \
-                            rejects: CPB_STATUS_DISCARDED, nothing sent, stored or reported";
-            let claim = discard_claim(TEST, &["R-009"], "format 4.9, 3.5", expected);
-            if !discards(&mut world, claim, member, &sender.address, bytes_of(&announcement, "bytes")?)? {
-                failed.push(format!("R-009 {suite:?}: not discarded, or something changed"));
+                            rejects: CPB_STATUS_DISCARDED, the log names CPB_CHECK_DECAPSULATION, nothing sent, \
+                            stored or reported";
+            let claim = discard_claim(TEST, &["R-009"], "format 4.9, 3.5; api.md A.5", expected);
+            let bytes = bytes_of(&announcement, "bytes")?;
+            let named = cpb_check::CPB_CHECK_DECAPSULATION;
+            if !discards_naming(&mut world, claim, member, &sender.address, bytes, named)? {
+                failed.push(format!("R-009 {suite:?}: not discarded naming {named:?}, or something changed"));
             }
         }
         let members = [("peer", json::hex(&reference)), ("changes", json::object([]))];
@@ -649,7 +652,8 @@ fn member_discards_announcements_changed_after_their_signature() -> Result<(), F
         let expected = "a group member discards a session announcement whose boot count was raised after the device \
                         signed it: CPB_STATUS_DISCARDED, nothing sent, stored or reported";
         let claim = discard_claim(TEST, &[], "format 7.1, 3.4", expected);
-        if !discards(&mut world, claim, first.device, &sender.address, bytes_of(&announcement, "bytes")?)? {
+        let (bytes, named) = (bytes_of(&announcement, "bytes")?, cpb_check::CPB_CHECK_SIGNATURE);
+        if !discards_naming(&mut world, claim, first.device, &sender.address, bytes, named)? {
             failed.push(format!("{suite:?}: an announcement with a boot count it was not signed with was taken"));
         }
         let members = [
@@ -662,7 +666,8 @@ fn member_discards_announcements_changed_after_their_signature() -> Result<(), F
                         its session and an encapsulation to it, where the device signed another addressee: \
                         CPB_STATUS_DISCARDED, nothing sent, stored or reported";
         let claim = discard_claim(TEST, &[], "format 7.2, 3.4", expected);
-        if !discards(&mut world, claim, second.device, &sender.address, bytes_of(&announcement, "bytes")?)? {
+        let bytes = bytes_of(&announcement, "bytes")?;
+        if !discards_naming(&mut world, claim, second.device, &sender.address, bytes, named)? {
             failed.push(format!("{suite:?}: an announcement readdressed after its signature was taken"));
         }
         if let Some(observed) = one_addressed_announcement_for_each_pipe(&mut world, TEST, &captured, &sender, &second)?

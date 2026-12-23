@@ -202,7 +202,8 @@ fn host_discards_an_update_whose_next_owner_key_names_another_suite() -> Result<
                         that of the update, though its Group names that key by its hash and the key signs it: \
                         CPB_STATUS_DISCARDED, nothing sent, stored or reported";
         let claim = discard_claim(TEST, &[], "format 6.5", expected);
-        if !discards(&mut world, claim, group.host.device, OWNER_ADDRESS, update)? {
+        let named = cpb_check::CPB_CHECK_CIPHER_SUITE;
+        if !discards_naming(&mut world, claim, group.host.device, OWNER_ADDRESS, update, named)? {
             failed.push(format!("{suite:?}: an update whose next owner key names another suite was taken"));
         }
     }

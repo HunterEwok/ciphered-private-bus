@@ -31,7 +31,8 @@ use cpb_conformance::manage::{FormerHost, group_closure, last_group_copy, move_h
 use cpb_conformance::observe::{devices_named, required};
 use cpb_conformance::runs::{member_at, open_run_transfer, send_run_packet, transfer_goes_through, transfers_taken};
 use cpb_conformance::states::{
-    discard_claim, discards, discards_naming, message_kind, only_waits_for_owner_key_updates, snapshot, takes_nothing,
+    discard_claim, discards, discards_naming, discards_naming_one_of, message_kind, only_waits_for_owner_key_updates,
+    snapshot, takes_nothing,
 };
 use cpb_conformance::{Claim, Failure, Strength, check, fail_if_any, life_cycle_suite, record};
 use cpb_simulator::interface::EventDetail;
@@ -41,6 +42,9 @@ use cpb_sys::{cpb_check, cpb_event_kind, cpb_message_kind, cpb_role, cpb_status,
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x004d_4f44_454c_4341;
+/// What the log may name for a packet under the keys of a session its sender has ended: no key opens
+/// it, or it is from an earlier session (api.md A.5).
+const SESSION_ENDED: [cpb_check; 2] = [cpb_check::CPB_CHECK_PACKET_KEY, cpb_check::CPB_CHECK_SESSION];
 /// The exchange of the keys of a session its sender has ended, which the captured device keeps
 /// (`tools/cpb_device/device.py`).
 const ENDED: &str = "ended";
@@ -317,7 +321,7 @@ fn packets_under_the_keys_of_an_ended_session_give_nothing() -> Result<(), Failu
         ] {
             let content = Content::under(type_name, ENDED, changes);
             let packet = sealed(&mut world, &captured, &sender, &reference, content)?;
-            if !discards(&mut world, claim, device, &sender.address, packet)? {
+            if !discards_naming_one_of(&mut world, claim, device, &sender.address, packet, &SESSION_ENDED)? {
                 failed.push(format!("{suite:?}: {type_name} under the keys of an ended session was taken ({ended})"));
             }
         }
@@ -345,7 +349,7 @@ fn packets_under_the_keys_of_an_ended_session_give_nothing() -> Result<(), Failu
         let expected = "a group member that holds the newer session of its host discards a certificate packet under \
                         the keys of the host's ended session: CPB_STATUS_DISCARDED, nothing sent, stored or reported";
         let claim = discard_claim(TEST, &[], "format 7.1, 7.5, 9.6", expected);
-        if !discards(&mut world, claim, device, &host.address, packet)? {
+        if !discards_naming_one_of(&mut world, claim, device, &host.address, packet, &SESSION_ENDED)? {
             failed
                 .push(format!("{suite:?}: a certificate packet under the keys of the host's ended session was taken"));
         }
@@ -698,7 +702,7 @@ fn packets_sealed_otherwise_than_the_format_says_are_discarded() -> Result<(), F
         for variant in [SENDER_ONLY, OTHER_GROUP, HEADER_OPEN] {
             let setup = Content::honest("SetupPacketContent", json::object([])).with_variant(variant);
             let packet = sealed(&mut world, &captured, &sender, &reference, setup)?;
-            if !discards(&mut world, claim, device, &sender.address, packet)? {
+            if !discards_naming(&mut world, claim, device, &sender.address, packet, cpb_check::CPB_CHECK_PACKET_KEY)? {
                 failed.push(format!("{suite:?}: a setup packet sealed as {variant} was taken"));
             }
         }
@@ -1326,7 +1330,8 @@ fn refused_after_evidence(
     let expected = "a group member that holds evidence that the key of a device is copied discards its setup \
                     packet: CPB_STATUS_DISCARDED, nothing sent, stored or reported";
     let claim = discard_claim(test, &[], "format 7.3, 9.5", expected);
-    if !discards(world, claim, device, &sender.address, packet)? {
+    let named = [cpb_check::CPB_CHECK_COPIED_KEY, cpb_check::CPB_CHECK_PACKET_KEY];
+    if !discards_naming_one_of(world, claim, device, &sender.address, packet, &named)? {
         failed.push("a setup packet of a device whose key is copied was taken".to_owned());
     }
     let participant = Participant::Device(device);

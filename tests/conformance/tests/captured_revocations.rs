@@ -28,11 +28,14 @@ use cpb_conformance::json::{self, Value};
 use cpb_conformance::manage::{FormerHost, move_host};
 use cpb_conformance::observe::{held_announcements, holds_record, sent_kinds, suite_lengths};
 use cpb_conformance::states::message_kind;
-use cpb_conformance::states::{discard_claim, discards};
+use cpb_conformance::states::{discard_claim, discards_naming};
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
 use cpb_simulator::results::Outcome;
 use cpb_simulator::{Participant, Start, World};
-use cpb_sys::{cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_stop_reason};
+use cpb_sys::{
+    cpb_check, cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_status,
+    cpb_stop_reason,
+};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x0052_4556_4f4b_4544;
@@ -150,6 +153,11 @@ fn member_sends_back_the_newer_announcement_of_a_member_whose_key_is_revoked() -
         let sent_back = matches!(announced.as_slice(), [only] if held_of_revoked.contains(only));
         let taken =
             reported(&world, Participant::Device(holder.device), mark, cpb_event_kind::CPB_EVENT_PEER_SESSION_STARTED);
+        let allowed = [cpb_check::CPB_CHECK_KEY_REVOKED, cpb_check::CPB_CHECK_SESSION];
+        let named = world
+            .logs_since(Participant::Device(holder.device), mark)
+            .iter()
+            .any(|log| log.status == cpb_status::CPB_STATUS_DISCARDED && allowed.contains(&log.check));
         let after = state_of(&mut world, copy)?;
         let claim = Claim {
             test: TEST,
@@ -158,16 +166,18 @@ fn member_sends_back_the_newer_announcement_of_a_member_whose_key_is_revoked() -
             expected: "a group member that holds a revocation of the key of a device, but no evidence about it, takes \
                        no announcement of that device and sends it the announcement of the newer session it holds, \
                        as it is and once, when the device announces a lower boot count; the copy that takes it stops with \
-                       CPB_STOP_OWN_KEY_COPIED",
+                       CPB_STOP_OWN_KEY_COPIED; the log of the group member names CPB_CHECK_KEY_REVOKED or \
+                       CPB_CHECK_SESSION",
             strength: Strength::Required,
         };
         let observed = format!(
-            "the group member took the copy's announcement: {taken}; sent back the announcement it holds: {sent_back}; the \
-             copy: role {:?}, stop reason {:?}, boot count {} (the member's last {last_boot_count})",
+            "the group member took the copy's announcement: {taken}; sent back the announcement it holds: {sent_back}; its log \
+             named the check: {named}; the copy: role {:?}, stop reason {:?}, boot count {} (the member's last {last_boot_count})",
             after.role, after.stop_reason, after.boot_count
         );
         let held = !taken
             && sent_back
+            && named
             && after.role == cpb_role::CPB_ROLE_STOPPED
             && after.stop_reason == cpb_stop_reason::CPB_STOP_OWN_KEY_COPIED;
         if record(&world, claim, &observed, held)? == Outcome::Failed {
@@ -272,7 +282,8 @@ fn member_takes_no_certificate_of_a_host_whose_key_it_holds_as_copied() -> Resul
         let expected = "a group member discards the announcement of a new session of a device whose key it keeps as \
                         copied: CPB_STATUS_DISCARDED, nothing sent, stored or reported";
         let claim = discard_claim(TEST, &["R-034"], "format 7.3", expected);
-        if !discards(&mut world, claim, member.device, &host.address, announcement)? {
+        let named = cpb_check::CPB_CHECK_COPIED_KEY;
+        if !discards_naming(&mut world, claim, member.device, &host.address, announcement, named)? {
             failed.push(format!("R-034 {suite:?}: the announcement of a key held as copied was taken"));
         }
     }

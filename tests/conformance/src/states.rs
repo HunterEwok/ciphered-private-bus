@@ -598,7 +598,14 @@ fn discards_and_answers(
         call.status,
         before == after
     );
-    record(world, claim, &observed, held)?;
+    let unnamed = !allowed.iter().any(|check| claim.expected.contains(check.name().unwrap_or_default()));
+    let expected = if allowed.is_empty() || !unnamed {
+        claim.expected.to_owned()
+    } else {
+        let listed: Vec<&str> = allowed.iter().filter_map(|check| check.name()).collect();
+        format!("{}; the log names {}", claim.expected, listed.join(" or "))
+    };
+    record(world, Claim { expected: &expected, ..claim }, &observed, held)?;
     Ok(held)
 }
 

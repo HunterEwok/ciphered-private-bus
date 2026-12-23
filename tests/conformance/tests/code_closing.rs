@@ -17,12 +17,12 @@ use cpb_conformance::catalog::{SHORT_CODE_WINDOW_SECONDS, short_code_suites, ski
 use cpb_conformance::group::{CODE_VALID_SECONDS, hosted_group, new_device, reported, settle_network, step, step_ok};
 use cpb_conformance::observe::{first_of_kind, relay, required, run_for};
 use cpb_conformance::runs::run_suite;
-use cpb_conformance::states::{discard_claim, discards, message_kind};
+use cpb_conformance::states::{discard_claim, discards_naming, message_kind};
 use cpb_conformance::{Failure, check, fail_if_any, record};
 use cpb_simulator::interface::EventDetail;
 use cpb_simulator::{Envelope, Participant, World};
 use cpb_sys::{
-    CPB_MIN_PBKDF_ITERATIONS, cpb_cipher_suite, cpb_code_close_reason, cpb_event_kind, cpb_message_kind,
+    CPB_MIN_PBKDF_ITERATIONS, cpb_check, cpb_cipher_suite, cpb_code_close_reason, cpb_event_kind, cpb_message_kind,
     cpb_short_code_close_reason, cpb_status,
 };
 
@@ -441,10 +441,12 @@ fn window_closed(
     let claim = discard_claim(
         test,
         &[],
-        "api.md 7.3; format 8.6",
+        "api.md 7.3, A.5; format 8.6",
         "after the window has closed the device takes no attempt and ends none: it discards the host's answer \
-         and the right confirmation of the attempt that was in progress",
+         and the right confirmation of the attempt that was in progress, and its log names \
+         CPB_CHECK_SHORT_CODE",
     );
-    let shut = discards(&mut world, claim, device, &late.from_address, late.bytes)?;
+    let named = cpb_check::CPB_CHECK_SHORT_CODE;
+    let shut = discards_naming(&mut world, claim, device, &late.from_address, late.bytes, named)?;
     Ok((!(held && shut)).then(|| format!("{observed}; a late message of the host discarded {shut}")))
 }

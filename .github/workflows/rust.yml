@@ -114,7 +114,7 @@ jobs:
         run: |
           rustup toolchain install
           rustup component add rust-src
-      - name: Measure the stack of every call and compare it with the limit
+      - name: Measure the stack of every call and compare it with the limit, if the build has one
         env:
           TARGET: ${{ matrix.target }}
           BUILD: ${{ matrix.build }}

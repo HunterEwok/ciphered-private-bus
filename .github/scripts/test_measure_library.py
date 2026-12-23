@@ -318,6 +318,15 @@ class Limit(unittest.TestCase):
         self.assertFalse(passed)
         self.assertIn("is not set", lines[0])
 
+    def test_a_build_that_needs_no_limit_passes_and_its_number_is_said(self):
+        passed, lines = m.judge(self.RESULT, "t", "b", None, needs_limit=False)
+        self.assertTrue(passed)
+        self.assertEqual(lines, ["The deepest call takes 100 bytes (cpb_a); build b has no limit."])
+
+    def test_a_build_that_needs_no_limit_does_not_pass_with_a_gap(self):
+        result = m.StackResult({"cpb_a": 100}, "cpb_a", [], ["the frame of a is not known"])
+        self.assertFalse(m.judge(result, "t", "b", None, needs_limit=False)[0])
+
 
 class Image(unittest.TestCase):
     def test_sections_by_their_use(self):
@@ -340,6 +349,20 @@ class Configuration(unittest.TestCase):
         config = m.read_config(m.CONFIG.read_text(encoding="utf-8"))
         self.assertGreaterEqual(sum(target.board is not None for target in config.targets.values()), 2)
         self.assertTrue({"full", "without-host"} <= set(config.builds))
+
+    def test_every_build_has_a_limit_or_is_listed_as_one_without(self):
+        config = m.read_config(m.CONFIG.read_text(encoding="utf-8"))
+        for target_name in config.targets:
+            for build in config.builds:
+                with self.subTest(target=target_name, build=build):
+                    has_limit = config.limit(target_name, build) is not None
+                    self.assertNotEqual(has_limit, build in config.without_limit)
+
+    def test_a_wrong_list_of_builds_without_a_limit_is_refused(self):
+        text = m.CONFIG.read_text(encoding="utf-8")
+        for name, message in (("missing", "names no build: missing"), ("without-host-suite-0x0001", "too: without")):
+            with self.subTest(name=name), self.assertRaisesRegex(m.MeasureError, message):
+                m.read_config(text.replace('builds = [\n  "full",', f'builds = [\n  "full",\n  "{name}",'))
 
     def test_a_limit_of_no_build_is_refused(self):
         text = m.CONFIG.read_text(encoding="utf-8") + "\n[deepest_stack_limit_bytes.missing]\nfull = 1\n"

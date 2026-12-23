@@ -18,8 +18,8 @@
 
 use cpb_conformance::catalog::update_owner_key;
 use cpb_conformance::group::{
-    CODE_VALID_SECONDS, Member, begin_member_sessions, bootstrap_with_host_code, event_kinds, group_with_members,
-    hosted_group, new_device, next_group_state, settle_network, state_of, step_ok,
+    CODE_VALID_SECONDS, Group, Member, begin_member_sessions, bootstrap_with_host_code, event_kinds,
+    group_with_members, hosted_group, new_device, next_group_state, settle_network, state_of, step_ok,
 };
 use cpb_conformance::observe::{
     deliver_holding, held_group_state_update, reported_kind, require_suites, required, supported_suites,
@@ -579,15 +579,18 @@ fn skip_without_the_suite(test: &str) -> Result<(), Failure> {
     )
 }
 
-/// Gives the receiver 2^21 - 1 short packets that fail to open under the key, half of them with
-/// sequence numbers no sender uses, and between them those discarded for their form, which do not
-/// count: each is discarded naming its check, and nothing more happens.
+/// Gives the receiver 2^21 - 1 packets that fail to open under the key, the first as heavy as the longest
+/// packet and the others short, half of them with sequence numbers no sender uses, and between them those
+/// discarded for their form, which do not count: each is discarded naming its check, and nothing more
+/// happens.
 fn one_failed_packet_below_the_limit(world: &mut World, test: &str, flooded: &Flooded) -> Result<(), Failure> {
     const SHORT_REAL: &str = "the real packet is shorter than its header";
     let Flooded { receiver, real, heavier_checks, .. } = flooded;
     let mut first_failure = None;
     for (sequence, count) in (FLOOD_START..).zip(1..FAILED_PACKET_LIMIT_KUZNYECHIK_MGM) {
-        let bytes = failed_packet(&real.bytes, sequence, SHORTEST_PLAINTEXT).ok_or(SHORT_REAL)?;
+        let plaintext =
+            if sequence == FLOOD_START { plaintext_of_weight(LONGEST_PACKET_WEIGHT) } else { SHORTEST_PLAINTEXT };
+        let bytes = failed_packet(&real.bytes, sequence, plaintext).ok_or(SHORT_REAL)?;
         if let Some(observed) =
             quietly_discarded(world, *receiver, &real.from_address, &bytes, &[cpb_check::CPB_CHECK_PACKET_KEY])?
         {
@@ -605,8 +608,9 @@ fn one_failed_packet_below_the_limit(world: &mut World, test: &str, flooded: &Fl
     }
     let named: Vec<&str> = heavier_checks.iter().filter_map(|check| check.name()).collect();
     let expected = format!(
-        "the receiver discards 2^21 - 1 short failed packets under one key naming CPB_CHECK_PACKET_KEY, the later \
-         half of them with sequence numbers from 2^42 on; three packets heavier than P = 1 889 921 blocks, the \
+        "the receiver discards 2^21 - 1 failed packets under one key naming CPB_CHECK_PACKET_KEY, the first of \
+         weight P = 1 889 921 blocks and the others short, the later half of them with sequence numbers from 2^42 \
+         on; three packets heavier than P, the \
          first by one byte, naming {}; and three whose sealed part is a tag or less naming CPB_CHECK_MALFORMED; it \
          does nothing more and drops no key",
         named.join(" or ")
@@ -732,6 +736,78 @@ fn long_failed_packets_reach_the_limit_at_a_group_member() -> Result<(), Failure
     flood_of_a_pipe(&mut world, TEST, sender, receiver)
 }
 
+/// A hosted group in suite 0x0005, a new device that holds the key of its bootstrapping exchange with the
+/// host, and the bootstrap packet of the host, which has not arrived.
+fn bootstrap_packet_in_flight(world: &mut World, test: &str) -> Result<(Group, usize, Envelope), Failure> {
+    let group = hosted_group(world, test, KUZNYECHIK_MGM_SUITE)?;
+    let device = new_device(world, test, "new device", KUZNYECHIK_MGM_SUITE)?;
+    let (call, issued) = world.issue_bootstrapping_code(group.host.device, CODE_VALID_SECONDS, None)?;
+    step_ok(world, test, "api.md 7.2, format 8.1", call)?;
+    let call = world.start_bootstrapping(device, &issued.code, PROPOSED_NAME)?;
+    step_ok(world, test, "api.md 7.2, format 8.2", call)?;
+    let host = Participant::Device(group.host.device);
+    let real =
+        deliver_holding(world, |envelope| envelope.from == host && message_kind(&envelope.bytes) == Some(PACKET))?
+            .into_iter()
+            .next()
+            .ok_or("the host sent the new device no bootstrap packet")?;
+    Ok((group, device, real))
+}
+
+/// A new device in suite 0x0005 has room for the longest packet of the suite: two of weight P under the
+/// key of its bootstrapping exchange fail to open, as at a host, and are not discarded for their length.
+/// One heavier by a byte is. The key stays: the device then takes the bootstrap packet of the host.
+///
+/// Requirement: F-028
+/// Requirement: F-029
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn the_longest_failed_packet_fits_a_new_device() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/failed_packets.rs::the_longest_failed_packet_fits_a_new_device";
+    const SHORT_REAL: &str = "the real packet is shorter than its header";
+    if !supported_suites().contains(&KUZNYECHIK_MGM_SUITE) {
+        return skip_without_the_suite(TEST);
+    }
+    let mut world = World::new(SEED);
+    let (_, device, real) = bootstrap_packet_in_flight(&mut world, TEST)?;
+    let mut first_failure = None;
+    for (sequence, count) in (FAILED_SEQUENCE_START..).zip(1..=LONGEST_FAILED_PACKETS) {
+        let longest =
+            failed_packet(&real.bytes, sequence, plaintext_of_weight(LONGEST_PACKET_WEIGHT)).ok_or(SHORT_REAL)?;
+        if let Some(observed) =
+            discarded_with(&mut world, device, &real.from_address, longest, cpb_check::CPB_CHECK_PACKET_KEY)?
+        {
+            first_failure.get_or_insert(format!("packet {count} of weight P: {observed}"));
+        }
+    }
+    let [one_byte_more, ..] = HEAVIER_PLAINTEXTS;
+    let heavier = failed_packet(&real.bytes, FAILED_SEQUENCE_START, one_byte_more).ok_or(SHORT_REAL)?;
+    if let Some(observed) = quietly_discarded(&mut world, device, &real.from_address, &heavier, &OUT_OF_BOUNDS)? {
+        first_failure.get_or_insert(format!("packet heavier than P by one byte: {observed}"));
+    }
+    let mark = world.mark();
+    let call = world.inject(Participant::Device(device), &real.from_address, real.bytes)?;
+    settle_network(&mut world, TEST)?;
+    let bootstrapped = reported_kind(&world, device, mark, cpb_event_kind::CPB_EVENT_BOOTSTRAPPED);
+    check(
+        &world,
+        required(
+            TEST,
+            &["F-028", "F-029"],
+            "format 8.4, 9.2, 9.10",
+            "a new device in suite 0x0005 discards two failed packets of weight P = 1 889 921 naming \
+             CPB_CHECK_PACKET_KEY and one heavier by a byte naming CPB_CHECK_MALFORMED or CPB_CHECK_CAPACITY, and \
+             keeps the key: it then takes the bootstrap packet of the host and reports CPB_EVENT_BOOTSTRAPPED",
+        ),
+        &format!(
+            "{}; the bootstrap packet {:?}; bootstrapped {bootstrapped}",
+            first_failure.as_deref().unwrap_or("every packet discarded as expected"),
+            call.status
+        ),
+        first_failure.is_none() && call.is_ok() && bootstrapped,
+    )
+}
+
 /// A new device counts under the key of its bootstrapping exchange with the host: at 2^21 failed
 /// packets it drops the key and does not take the bootstrap packet sealed under it, and it bootstraps
 /// in a new session with a new code. A long run.
@@ -747,18 +823,7 @@ fn long_failed_packets_reach_the_limit_at_a_new_device() -> Result<(), Failure> 
         return skip_without_the_suite(TEST);
     }
     let mut world = World::new(SEED);
-    let group = hosted_group(&mut world, TEST, KUZNYECHIK_MGM_SUITE)?;
-    let device = new_device(&mut world, TEST, "new device", KUZNYECHIK_MGM_SUITE)?;
-    let (call, issued) = world.issue_bootstrapping_code(group.host.device, CODE_VALID_SECONDS, None)?;
-    step_ok(&world, TEST, "api.md 7.2, format 8.1", call)?;
-    let call = world.start_bootstrapping(device, &issued.code, PROPOSED_NAME)?;
-    step_ok(&world, TEST, "api.md 7.2, format 8.2", call)?;
-    let host = Participant::Device(group.host.device);
-    let real =
-        deliver_holding(&mut world, |envelope| envelope.from == host && message_kind(&envelope.bytes) == Some(PACKET))?
-            .into_iter()
-            .next()
-            .ok_or("the host sent the new device no bootstrap packet")?;
+    let (group, device, real) = bootstrap_packet_in_flight(&mut world, TEST)?;
     let flooded =
         Flooded { receiver: device, sender: group.host.reference.clone(), real, heavier_checks: &OUT_OF_BOUNDS };
     one_failed_packet_below_the_limit(&mut world, TEST, &flooded)?;

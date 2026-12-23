@@ -238,7 +238,7 @@ document = "format"
 section = "9.10"
 phrase = "A receiver MUST count, for each key, the packets that fail `AEAD-Open` under it, each weighted by its length: a failed packet adds L + 1, where L is the number of 16-byte blocks of its associated data and of its plaintext, each rounded up (2 + ceil((length of `sealed` - Nt) / 16) for a packet)."
 party = "core"
-tests = ["tests/conformance/tests/failed_packets.rs::long_failed_packets_reach_the_limit_at_a_group_member", "tests/conformance/tests/failed_packets.rs::long_failed_packets_reach_the_limit_at_a_new_device", "tests/conformance/tests/failed_packets.rs::long_failed_packets_reach_the_limit_of_suite_0x0005", "tests/conformance/tests/failed_packets.rs::short_failed_packets_below_the_limit_leave_the_key", "tests/conformance/tests/failed_packets.rs::the_longest_failed_packet_leaves_the_key"]
+tests = ["tests/conformance/tests/failed_packets.rs::long_failed_packets_reach_the_limit_at_a_group_member", "tests/conformance/tests/failed_packets.rs::long_failed_packets_reach_the_limit_at_a_new_device", "tests/conformance/tests/failed_packets.rs::long_failed_packets_reach_the_limit_of_suite_0x0005", "tests/conformance/tests/failed_packets.rs::short_failed_packets_below_the_limit_leave_the_key", "tests/conformance/tests/failed_packets.rs::the_longest_failed_packet_fits_a_new_device", "tests/conformance/tests/failed_packets.rs::the_longest_failed_packet_leaves_the_key"]
 not_reached = "the weight L + 1 of a failed packet: the suites that count it have an Nfail of 2^46 or 2^63 blocks, which no run gives, so a run cannot tell this count from another below the limit"
 
 [[keyword]]
@@ -247,7 +247,7 @@ document = "format"
 section = "9.10"
 phrase = "When the count for a key reaches Nfail of the cipher suite, the receiver MUST drop the key, take no further packet under it and report this to the application; it waits for a new session of the sender, which brings a new key."
 party = "core"
-tests = ["tests/conformance/tests/failed_packets.rs::long_failed_packets_reach_the_limit_at_a_group_member", "tests/conformance/tests/failed_packets.rs::long_failed_packets_reach_the_limit_at_a_new_device", "tests/conformance/tests/failed_packets.rs::long_failed_packets_reach_the_limit_of_suite_0x0005", "tests/conformance/tests/failed_packets.rs::short_failed_packets_below_the_limit_leave_the_key", "tests/conformance/tests/failed_packets.rs::the_longest_failed_packet_leaves_the_key"]
+tests = ["tests/conformance/tests/failed_packets.rs::long_failed_packets_reach_the_limit_at_a_group_member", "tests/conformance/tests/failed_packets.rs::long_failed_packets_reach_the_limit_at_a_new_device", "tests/conformance/tests/failed_packets.rs::long_failed_packets_reach_the_limit_of_suite_0x0005", "tests/conformance/tests/failed_packets.rs::short_failed_packets_below_the_limit_leave_the_key", "tests/conformance/tests/failed_packets.rs::the_longest_failed_packet_fits_a_new_device", "tests/conformance/tests/failed_packets.rs::the_longest_failed_packet_leaves_the_key"]
 not_reached = "the limit of every suite but 0x0005: 2^46 or 2^63 blocks, which no run gives"
 
 [[keyword]]
@@ -743,7 +743,7 @@ tests = ["tests/conformance/tests/captured_host_lines.rs::a_host_takes_no_host_l
 id = "R-033"
 section = "7.5"
 phrase = "It takes a session announcement or an addressed session announcement of a device whose session it holds only if it is of that same session, with the same `boot_count` and `session_key`, or has a higher `boot_count`; with the same `boot_count` and another `session_key` the two are copied key evidence, and with a lower `boot_count` the device sends back the one it holds (Section 7.3)."
-tests = ["tests/conformance/tests/message_checks.rs::an_older_announcement_is_answered_with_the_newer_one", "tests/conformance/tests/remembered_boot_counts.rs::a_new_session_of_the_receiver_keeps_the_sessions_it_holds"]
+tests = ["tests/conformance/tests/message_checks.rs::an_older_announcement_is_answered_with_the_newer_one", "tests/conformance/tests/remembered_boot_counts.rs::a_new_session_of_the_receiver_keeps_the_sessions_it_holds", "tests/conformance/tests/remembered_boot_counts.rs::an_owner_key_update_ends_the_sessions_of_other_devices"]
 
 [[receiver_check]]
 id = "R-034"
@@ -1074,7 +1074,7 @@ tests = ["tests/conformance/tests/captured_epochs.rs::a_host_leaves_a_state_requ
 id = "R-092"
 section = "7.5"
 phrase = "While it holds no session of that device, it discards an announcement with a lower `boot_count` than the one it remembers and sends nothing back, since it holds no announcement to send; one with the same or a higher `boot_count` it takes by the checks of this section, as for a new pipe."
-tests = ["tests/conformance/tests/remembered_boot_counts.rs::a_host_discards_a_lower_boot_count_of_a_device_that_came_back", "tests/conformance/tests/remembered_boot_counts.rs::a_host_does_not_answer_a_removed_device_with_a_lower_boot_count", "tests/conformance/tests/remembered_boot_counts.rs::a_lower_boot_count_is_discarded_after_the_two_are_linked_again"]
+tests = ["tests/conformance/tests/remembered_boot_counts.rs::a_host_discards_a_lower_boot_count_of_a_device_that_came_back", "tests/conformance/tests/remembered_boot_counts.rs::a_host_does_not_answer_a_removed_device_with_a_lower_boot_count", "tests/conformance/tests/remembered_boot_counts.rs::a_lower_boot_count_is_discarded_after_the_two_are_linked_again", "tests/conformance/tests/remembered_boot_counts.rs::an_owner_key_update_ends_the_sessions_of_other_devices"]
 
 [[receiver_check]]
 id = "R-093"
@@ -1158,7 +1158,7 @@ tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_s
 id = "T-014"
 state = "Bootstrapped, Group member without a group state certificate, Group member"
 input = "`addressed_session_announcement`"
-tests = ["tests/conformance/tests/life_cycle.rs::group_members_send_a_transfer"]
+tests = ["tests/conformance/tests/life_cycle.rs::group_members_send_a_transfer", "tests/conformance/tests/peer_capacity.rs::a_member_without_room_for_its_host_begins_a_new_session"]
 
 [[transition]]
 id = "T-015"

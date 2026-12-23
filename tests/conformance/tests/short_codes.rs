@@ -327,6 +327,53 @@ fn a_forged_confirmation_fails_the_attempt() -> Result<(), Failure> {
     Ok(())
 }
 
+/// One attempt tests one guess: a `ShortCodeConfirmation` whose `confirmP` fails ends the attempt of the
+/// device, which then discards the right confirmation of the same exchange (format 8.6, C.3).
+///
+/// Requirement: T-043
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn an_attempt_takes_no_second_confirmation() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/short_codes.rs::an_attempt_takes_no_second_confirmation";
+    const ATTEMPT_FAILED: cpb_event_kind = cpb_event_kind::CPB_EVENT_SHORT_CODE_ATTEMPT_FAILED;
+    let suites = short_code_suites();
+    if suites.is_empty() {
+        return skip_without_short_code(SEED, TEST);
+    }
+    let mut failed = Vec::new();
+    for suite in suites {
+        let Exchange { mut world, group, device } = typed_exchange(TEST, suite, None)?;
+        let host = group.host.device;
+        let call = world.open_short_code_window(device, SHORT_CODE_WINDOW_SECONDS, PROPOSED_NAME)?;
+        step_ok(&world, TEST, "api.md 7.3", call)?;
+        let _ = relay(&mut world, device, host)?;
+        let _ = relay(&mut world, host, device)?;
+        let _ = relay(&mut world, device, host)?;
+        let right =
+            first_of_kind(world.take_in_flight(), CONFIRMATION).ok_or("the host sent no ShortCodeConfirmation")?;
+        let forged = with_last_bit_changed(right.clone());
+        let mark = world.mark();
+        let _ = world.inject(Participant::Device(device), &forged.from_address, forged.bytes)?;
+        let _ = world.take_in_flight();
+        step(
+            &world,
+            TEST,
+            "format 8.6, C.3",
+            "a ShortCodeConfirmation with a confirmP that is not valid fails the attempt of the device: \
+             CPB_EVENT_SHORT_CODE_ATTEMPT_FAILED",
+            &event_kinds(&world, Participant::Device(device), mark),
+            reported_kind(&world, device, mark, ATTEMPT_FAILED),
+        )?;
+        let expected = "a device whose attempt a failed confirmP ended discards the right ShortCodeConfirmation of \
+                        that attempt: CPB_STATUS_DISCARDED, nothing sent, stored or reported";
+        let claim = discard_claim(TEST, &["T-043"], "format 8.6, C.3", expected);
+        if !discards(&mut world, claim, device, &right.from_address, right.bytes)? {
+            failed.push(format!("{suite:?}: a second confirmation was taken in one attempt"));
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
 /// In suite 0x0005 the host takes a `ShortCodeDeviceConfirmation` only if its `MAC_B` verifies:
 /// one whose `confirm_b` is changed and which the device key signs again over the Group of the host
 /// announcement, so that only `MAC_B` fails, gives no admission request and sends the device nothing

@@ -17,7 +17,7 @@
 
 use cpb_conformance::captured::{
     Captured, CapturedDevice, bootstrap_with_captured_code, bytes_change, bytes_of, captured_host_group,
-    captured_host_with_members, device_with_held_key, join, supported_suites,
+    captured_host_with_members, device_with_held_key, join, steps_named, supported_suites,
 };
 use cpb_conformance::catalog::restart;
 use cpb_conformance::group::{
@@ -372,16 +372,6 @@ fn evidence_packets_taken(world: &World, device: &CapturedDevice, mark: usize) -
         .iter()
         .filter(|step| step.get("kind").and_then(Value::as_text) == Some(EVIDENCE))
         .count()
-}
-
-/// The steps named `name` of the captured device since `mark`.
-fn steps_named(world: &World, device: &CapturedDevice, mark: usize, name: &str) -> Vec<Value> {
-    world
-        .captured_events_since(device.position, mark)
-        .iter()
-        .filter_map(|step| json::parse(step).ok())
-        .filter(|step| step.get("event").and_then(Value::as_text) == Some(name))
-        .collect()
 }
 
 /// A core group member takes evidence that the key of a captured member is copied while its host is

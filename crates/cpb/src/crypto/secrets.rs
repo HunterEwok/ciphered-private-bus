@@ -9,6 +9,7 @@ use zeroize::ZeroizeOnDrop;
 use super::aead_stream::AeadStream;
 use super::drbg::HmacDrbg;
 use super::schedule::PacketKeys;
+use super::short_code::ShortCodeKeys;
 use crate::device::bootstrap_codes::CodeSecret;
 use crate::device::random::RandomSource;
 
@@ -21,6 +22,7 @@ const _: () = {
     erased_on_drop::<PacketKeys>();
     erased_on_drop::<RandomSource>();
     erased_on_drop::<CodeSecret>();
+    erased_on_drop::<ShortCodeKeys>();
 };
 
 #[cfg(test)]

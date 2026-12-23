@@ -253,6 +253,7 @@ impl Config {
             event_payloads: product(count(self.limits.max_queued_outputs)?, MAX_PAYLOAD_LENGTH)?,
             exchange_bytes: product(exchange_slots, largest(bootstrap_exchange::exchange_bytes_length))?,
             own_code: largest(bootstrap_exchange::own_code_length),
+            own_short_code: largest(super::short_code_records::short_code_registration_length),
             admission_requests: product(request_slots, largest(bootstrap_requests::longest_admission_request_record))?,
         };
         let peer_slots = count(self.limits.max_peers)?;
@@ -411,6 +412,8 @@ pub struct ByteAreas {
     pub exchange_bytes: usize,
     /// New device: the bootstrapping code it began with and the display name it proposes.
     pub own_code: usize,
+    /// New device: the record of the registration of its short bootstrapping code.
+    pub own_short_code: usize,
     /// Host: the record of each admission request, `max_admission_requests` times the longest
     /// [`bootstrap_requests::longest_admission_request_record`].
     pub admission_requests: usize,
@@ -473,6 +476,7 @@ impl ByteAreas {
             self.event_payloads,
             self.exchange_bytes,
             self.own_code,
+            self.own_short_code,
             self.admission_requests,
         ]
         .into_iter()

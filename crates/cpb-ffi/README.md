@@ -7,8 +7,7 @@ built from the core in the crate `cpb`. The interface is specified in
 
 The library is built without the standard library and stops rather than unwinds on a panic;
 no panic crosses the interface. The cargo features `host` and `key-in-library` select the parts
-of the interface a build has (`cpb_build_features`); a part whose functions this version of the
-library does not yet carry is not named there.
+of the interface a build has (`cpb_build_features`).
 
 The host part is the functions of a device that hosts a group, with which the group owner manages
 it: the functions of [`docs/spec/api.md`](https://github.com/HunterEwok/ciphered-private-bus/blob/main/docs/spec/api.md)
@@ -29,5 +28,3 @@ memory is zero but a four-byte mark at its start, by which every later call on t
 `CPB_STATUS_WRONG_STATE`.
 
 Every function of the header is defined, so a program written against the whole header links.
-A function this version of the library does not yet carry reads none of its arguments and
-returns `CPB_STATUS_NOT_BUILT`.

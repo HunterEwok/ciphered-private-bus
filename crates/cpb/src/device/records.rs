@@ -24,6 +24,7 @@
 //! | `CPB_RECORD_GROUP_CLOSURE` (12) | 0 | 1 | `cipher_suite` (u16); the `GroupClosure` (format 6.6) as it came, its tail included | 6 + the group closure | no |
 //! | `CPB_RECORD_ADMISSION_REQUEST` (19) | the slot | 1 | as [`super::bootstrap_requests`] says | see [`super::bootstrap_requests`] | no |
 //! | `CPB_RECORD_NEXT_OWNER_KEY_PROOF` (31), `CPB_RECORD_APPROVED_CHANGE` (32) | 0 | 1 | as [`super::approved`] says | see [`super::approved`] | no |
+//! | `CPB_RECORD_SHORT_CODE_REGISTRATION` (27), `CPB_RECORD_SHORT_CODE_FAILURES` (28) | 0 | 1 | as [`super::short_code_records`] says | see [`super::short_code_records`] | the first |
 //! | `CPB_RECORD_REMOVED` (26) | 0 | 1 | `group_state_number` (u32) of the group state that removed the device (format 7.6, 9.7) | 8 | no |
 //!
 //! `CPB_RECORD_GROUP_COPY` (33) has no kind and form before it: its bytes are the `GroupCopy` message of
@@ -153,7 +154,10 @@ pub const fn current_form(kind: RecordKind) -> Option<u16> {
         RecordKind::CopiedKeyEvidence => Some(super::copied::EVIDENCE_FORM),
         RecordKind::CopiedKeyReference => Some(super::copied::REFERENCE_FORM),
         RecordKind::AdmissionRequest => Some(super::bootstrap_requests::ADMISSION_REQUEST_FORM),
-        _ => None,
+        RecordKind::ShortCodeRegistration => Some(super::short_code_records::SHORT_CODE_REGISTRATION_FORM),
+        RecordKind::ShortCodeFailures => Some(super::short_code_records::SHORT_CODE_FAILURES_FORM),
+        // Its bytes are a message (format 11.5).
+        RecordKind::GroupCopy => None,
     }
 }
 
@@ -183,6 +187,8 @@ pub fn largest_record(suite: CipherSuite) -> usize {
         .max(BOOT_COUNT_AND_SEED_LENGTH)
         .max(group::longest_group_record(suite))
         .max(super::ending::longest_group_closure_record(suite))
+        .max(super::short_code_records::short_code_registration_length(suite))
+        .max(super::short_code_records::SHORT_CODE_FAILURES_LENGTH)
 }
 
 /// The kind and the form a record begins with.

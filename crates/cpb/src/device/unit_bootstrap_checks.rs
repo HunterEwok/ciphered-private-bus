@@ -20,7 +20,7 @@ use super::unit_group_support::{Bytes, TestGroup, key_pair, key_pair_from};
 use super::unit_support::built_suites;
 use crate::codec::{
     AnyMessage, BinderInput, BootstrapDeviceAnnouncement, BootstrapHostAnnouncement, BootstrapPacketContent,
-    CODE_SECRET_LENGTH, CipherSuite, Element, NewDeviceAnnouncement, OWN_MINOR_VERSION, ProvenLine, Reader,
+    CODE_SECRET_LENGTH, CipherSuite, Element, Exchange, NewDeviceAnnouncement, OWN_MINOR_VERSION, ProvenLine, Reader,
 };
 use crate::crypto::schedule::{PacketKeys, binder};
 use crate::crypto::{Signer, SuiteCrypto, suite_crypto};
@@ -90,6 +90,7 @@ impl Scene {
             CodeForm::ByHost => CodeNames::ByHost { group, host, new_device: None },
             CodeForm::ByHostNamed => CodeNames::ByHost { group, host, new_device: Some(&self.device) },
             CodeForm::ByDevice => CodeNames::ByDevice { new_device: &self.device },
+            CodeForm::Short => panic!("a short code is never read"),
         };
         ReadCode { secret: self.secret.as_bytes(), names }
     }
@@ -360,7 +361,7 @@ fn both_sides_derive_the_same_keys_and_each_value_changes_them() {
         let host = share(&scene.host[..], HOST_BOOT_COUNT, &secrets[0][..]);
         let device = share(&scene.device[..], BOOT_COUNT, &secrets[1][..]);
         let derive = |code: &[u8], sender: &KeyShare<'_>, receiver: &KeyShare<'_>| {
-            exchange_keys(crypto, scene.group.group(), code, sender, receiver).unwrap()
+            exchange_keys(crypto, Exchange::Bootstrapping, scene.group.group(), code, sender, receiver).unwrap()
         };
         let same = |left: &PacketKeys, right: &PacketKeys| {
             left.key_pointer() == right.key_pointer() && left.key().unwrap() == right.key().unwrap()

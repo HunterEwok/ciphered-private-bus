@@ -112,7 +112,7 @@ pub(super) struct Sent {
 /// limit, each with the same length of the whole; `None` if none waits.
 pub(super) fn poll_message(core: &mut Core<'_>) -> Option<Sent> {
     let most = usize::try_from(core.config().limits().max_message_part).unwrap();
-    let first = core.poll_transmit().unwrap()?;
+    let first = in_a_row(core.poll_transmit().unwrap())?;
     assert_eq!(first.offset, 0);
     assert!(!first.part.is_empty() && first.part.len() <= most);
     let length = usize::try_from(first.message_length).unwrap();
@@ -130,5 +130,5 @@ pub(super) fn poll_message(core: &mut Core<'_>) -> Option<Sent> {
 
 /// Every event waiting, as values of `cpb_event_kind`.
 pub(super) fn event_kinds(core: &mut Core<'_>) -> Vec<u32> {
-    core::iter::from_fn(|| core.poll_event().unwrap()).map(|(event, _)| event.kind()).collect()
+    core::iter::from_fn(|| in_a_row(core.poll_event().unwrap())).map(|(event, _)| event.kind()).collect()
 }

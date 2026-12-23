@@ -15,6 +15,7 @@ use super::group::{
     LONGEST_SALTED_NAME, TAIL_ALLOWANCE, group_length, group_state_length, longest_line, longest_line_set,
     longest_proof,
 };
+use super::short_code_exchange;
 
 /// Bytes of an epoch, a line index or a `CipherSuite` (format 4.1, 5).
 const TWO_BYTES: usize = 2;
@@ -204,6 +205,8 @@ pub fn longest_message_sent(suite: CipherSuite) -> usize {
         longest_data_packet(suite),
         new_device_announcement_length(suite),
         device_answer_length(suite),
+        short_code_exchange::announcement_length(suite),
+        short_code_exchange::device_message_length(suite),
         longest_bootstrap_ack(suite),
     ]
     .into_iter()
@@ -224,6 +227,8 @@ pub fn longest_host_message_sent(suite: CipherSuite, hosted_members: u16) -> usi
         longest_update_packet(suite),
         longest_host_line(suite),
         host_answer_length(suite),
+        short_code_exchange::host_announcement_length(suite),
+        short_code_exchange::confirmation_length(suite),
         longest_bootstrap_packet(suite),
     ]
     .into_iter()

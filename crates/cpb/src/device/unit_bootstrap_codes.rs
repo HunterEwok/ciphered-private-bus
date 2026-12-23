@@ -43,7 +43,7 @@ fn new_code(byte: u8) -> NewCode {
         form: CodeForm::ByHost,
         new_device: KeyReference::NONE,
         number: KeyReference::new(&[byte; CODE_SECRET_LENGTH]).unwrap(),
-        secret: secret(byte),
+        secret: OpenSecret::Long(secret(byte)),
     }
 }
 

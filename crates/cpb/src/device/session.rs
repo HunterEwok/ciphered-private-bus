@@ -523,7 +523,9 @@ impl Core<'_> {
         let (kind, purpose) = if self.group.is_some() {
             (MessageKind::SessionAnnouncement, PURPOSE_SESSION_ANNOUNCEMENT)
         } else {
-            (MessageKind::NewDeviceAnnouncement, PURPOSE_NEW_DEVICE_ANNOUNCEMENT)
+            let short = self.announces_short_code();
+            let kind = if short { MessageKind::ShortCodeAnnouncement } else { MessageKind::NewDeviceAnnouncement };
+            (kind, PURPOSE_NEW_DEVICE_ANNOUNCEMENT)
         };
         Ok(Some((request_id, content_length, kind, purpose)))
     }

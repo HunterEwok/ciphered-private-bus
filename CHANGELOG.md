@@ -34,11 +34,12 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   state and their approval, the owner key update and the group closure, each signed through
   a signature request, the group copy the application saves with every change, and a
   device that takes a group copy and becomes the host; the bootstrapping of a new device by a
-  bootstrapping code of the host or of the device, with the admission request the host keeps for
-  the group owner; and
+  bootstrapping code of the host or of the device, or by a short code, with SPAKE2+ or SESPAKE by
+  the cipher suite and the failed attempts counted in nonvolatile memory, and the admission
+  request the host keeps for the group owner; and
   owner keys kept as bytes, a key pair made from random bytes and a
-  signature with it. `crates/cpb-ffi` exports the
-  functions of `include/cpb.h` for these; a function not yet written returns
+  signature with it. `crates/cpb-ffi` exports every
+  function of `include/cpb.h`; one of a part left out of the build returns
   `CPB_STATUS_NOT_BUILT`. CI
   builds both crates for a microcontroller without an operating system, links the library into
   a C program that walks the life of a core, and runs Miri on the C boundary. The crate README

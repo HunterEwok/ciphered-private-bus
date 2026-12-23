@@ -75,6 +75,7 @@ impl Core<'_> {
         self.advance_admission_requests()?;
         self.report_closed_codes()?;
         self.advance_group_shown()?;
+        self.advance_short_code()?;
         self.advance_shown_record()
     }
 
@@ -108,9 +109,11 @@ impl Core<'_> {
     // ---------------------------------------------------------------------------------------
     // The messages of a device without a group and of a bootstrapped one (C.3).
 
-    /// Takes the message `bytes` at a device that holds no group: a bootstrap host announcement and, once
-    /// it answered one, the packets under the keys of that exchange; it discards every other message.
+    /// Takes the message `bytes` at a device that holds no group: a bootstrap host announcement, or that of a
+    /// short code and its confirmation, and, once it answered one, the packets under the keys of that
+    /// exchange; it discards every other message.
     pub(super) fn take_as_new_device(&mut self, from: &TransportAddress, bytes: &mut [u8]) -> Result<(), Refusal> {
+        self.close_passed_window();
         let Some(suite) = self.bootstrapping.map(|bootstrapping| bootstrapping.suite) else {
             return Err(Discard::new(Rule::None, SECTION_BOOTSTRAPPING, here!()).into());
         };
@@ -121,6 +124,10 @@ impl Core<'_> {
             Ok(AnyMessage::BootstrapHostAnnouncement(message)) => {
                 self.take_bootstrap_host_announcement(from, &message, bytes)
             }
+            Ok(AnyMessage::ShortCodeHostAnnouncement(message)) => {
+                self.take_short_code_host_announcement(from, &message, bytes)
+            }
+            Ok(AnyMessage::ShortCodeConfirmation(message)) => self.take_short_code_confirmation(from, &message),
             Ok(_) => Err(Discard::new(Rule::None, SECTION_BOOTSTRAPPING, here!()).into()),
             Err(error) => Err(Discard::new(rule_of(&error), SECTION_READING, here!()).into()),
         }
@@ -259,14 +266,17 @@ impl Core<'_> {
     // ---------------------------------------------------------------------------------------
     // The messages to send.
 
-    /// Writes the next message of bootstrapping that waits into the area of messages lent: an answer,
-    /// then a bootstrap packet or its acknowledgement.
+    /// Writes the next message of bootstrapping that waits into the area of messages lent: an answer, then
+    /// the confirmation of a short code, then a bootstrap packet or its acknowledgement.
     pub(super) fn write_next_bootstrapping(&mut self) -> Result<Option<Lending>, Failure> {
         let queued = |slot: &usize| {
             self.exchange(*slot).is_some_and(|exchange| exchange.answer == OwnAnswer::Signed { queued: true })
         };
         if let Some(slot) = self.exchange_slots().find(queued) {
             return self.write_queued_answer(slot).map(Some);
+        }
+        if let Some(slot) = self.owed_confirmation() {
+            return self.write_short_code_confirmation(slot).map(Some);
         }
         let owed = |slot: &usize| self.exchange(*slot).is_some_and(|exchange| exchange.packet == OwnPacket::Owed);
         let Some(slot) = self.exchange_slots().find(owed) else { return Ok(None) };
@@ -303,16 +313,17 @@ impl Core<'_> {
     // ---------------------------------------------------------------------------------------
     // Deadlines (`api.md` 4.2).
 
-    /// The earliest time at which bootstrapping has something to do: a code of a host closes, or a new
-    /// device sends its last message again.
+    /// The earliest time at which bootstrapping has something to do: a code of a host or the window of a
+    /// new device closes, or a new device sends its last message again.
     pub(super) fn bootstrapping_deadline(&self) -> Option<u64> {
         let code = super::bootstrap_codes::OpenCodes::deadline(self.code_table);
-        [code, self.own_repeat_time()].into_iter().flatten().min()
+        [code, self.window_end(), self.own_repeat_time()].into_iter().flatten().min()
     }
 
     /// Does what bootstrapping has to do at the time held.
     pub(super) fn bootstrapping_timeout(&mut self) {
         self.close_passed_codes();
+        self.close_passed_window();
         self.repeat_own_message();
     }
 }

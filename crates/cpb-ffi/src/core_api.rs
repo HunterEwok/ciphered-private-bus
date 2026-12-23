@@ -29,6 +29,7 @@ use cpb::device::log::{KeyReference, LogRecord, MAX_HASH_LENGTH};
 
 use crate::fields::{given_reference, lent, write_fields};
 use cpb::device::names::{DiagnosticsMode, KeyLocation, LogLevel, RecordKind, Rule};
+use cpb::device::short_code_records::ShortCodeFailures;
 use cpb::device::transfers::TransferId;
 use cpb::device::{Core, CoreState, StorePart, Tables};
 use cpb::status::Status;
@@ -1051,6 +1052,26 @@ unsafe fn write_transfer(place: *mut TransferFields, transfer: &TransferId) {
     }
 }
 
+/// Writes the failures of the short code of this device and why its window closed into `out`.
+///
+/// # Safety
+///
+/// `out` is aligned and valid for writes of a whole `cpb_event_short_code`.
+#[allow(unsafe_code, reason = "writes the fields of a structure the caller passes")]
+unsafe fn write_short_code(out: *mut EventShortCode, counts: ShortCodeFailures, close_reason: u32) {
+    // SAFETY: the caller keeps the contract of `# Safety`.
+    unsafe {
+        write_fields!(
+            out,
+            EventShortCode {
+                failures: counts.failures,
+                failures_in_a_row: counts.in_a_row,
+                close_reason: close_reason,
+            }
+        );
+    }
+}
+
 /// Writes an event into `out`, with the caller's `struct_size`: zeros over the whole `cpb_event`,
 /// then each field of the member its kind names, so that the padding of the member and the bytes
 /// of the detail it leaves are zeros.
@@ -1157,6 +1178,10 @@ pub(crate) unsafe fn write_event(
             }
             Event::BootstrappingCodeClosed { device, code_id, reason, .. } => {
                 bootstrapping(&raw mut (*detail).bootstrapping, &device, &[], (code_id, reason.value()));
+            }
+            Event::ShortCodeAttemptFailed { counts } => write_short_code(&raw mut (*detail).short_code, counts, 0),
+            Event::ShortCodeWindowClosed { counts, reason } => {
+                write_short_code(&raw mut (*detail).short_code, counts, reason.value());
             }
             Event::Stopped { reason } => {
                 write_fields!(&raw mut (*detail).stopped, EventStopped { reason: reason.value() });

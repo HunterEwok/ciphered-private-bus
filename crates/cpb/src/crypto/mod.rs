@@ -10,6 +10,8 @@
 //! - [`suite_crypto`] gives the provider of a suite that this build has; each suite is built only
 //!   with its cargo feature.
 //! - [`aead_stream`] is the authenticated encryption of a suite over a text that comes in parts.
+//! - [`short_code`] is the password-authenticated key exchange of a suite that has a short
+//!   bootstrapping code (format 8.6).
 //! - [`drbg`] is `HMAC_DRBG` with SHA-256 of NIST SP 800-90A, the generator of every key and random
 //!   value in every suite (`api.md` 2.5).
 //!
@@ -51,18 +53,31 @@ mod mlkem1024;
 mod one_shot_random;
 #[cfg(feature = "suite-0x0001")]
 mod p256_chacha20poly1305;
+#[cfg(any(
+    feature = "suite-0x0001",
+    feature = "suite-0x0002",
+    feature = "suite-0x0003",
+    feature = "suite-0x0004",
+    feature = "suite-0x0005"
+))]
+mod pbkdf2;
 pub mod schedule;
 mod secrets;
+#[cfg(feature = "suite-0x0005")]
+mod sespake;
 #[cfg(any(feature = "suite-0x0001", feature = "suite-0x0002", feature = "suite-0x0003"))]
 mod sha256_chacha20poly1305;
 #[cfg(feature = "suite-0x0004")]
 mod sha384_aes256gcm;
+pub mod short_code;
 #[cfg(feature = "suite-0x0002")]
 mod slhdsa;
 #[cfg(feature = "suite-0x0006")]
 mod sm2_sm4gcm;
 #[cfg(feature = "suite-0x0006")]
 mod sm3_sm4gcm;
+#[cfg(any(feature = "suite-0x0001", feature = "suite-0x0002", feature = "suite-0x0003", feature = "suite-0x0004"))]
+mod spake2plus;
 #[cfg(feature = "suite-0x0005")]
 mod streebog_kuznyechik;
 #[cfg(any(feature = "suite-0x0002", feature = "suite-0x0003"))]
@@ -389,6 +404,10 @@ pub trait SuiteCrypto: Sync {
     /// [`CryptoError::Encoding`] if the public key or the signature is not a valid encoding,
     /// [`CryptoError::Verify`] if the signature does not verify.
     fn verify(&self, signer: Signer, public: &[u8], message: &[&[u8]], signature: &[u8]) -> Result<(), CryptoError>;
+
+    /// The key exchange that checks a short bootstrapping code, or `None` in a suite that has no
+    /// such code (format 8.6).
+    fn short_code(&self) -> Option<&'static dyn short_code::ShortCodeCrypto>;
 }
 
 /// The provider of `suite`, or `None` if this build does not have the suite.

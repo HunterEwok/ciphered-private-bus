@@ -255,7 +255,7 @@ static void count_answer(part_answers *answers, cpb_status status)
     }
 }
 
-/* Every function of the host, called with no core: a written one refuses the argument. */
+/* Every function of the host, called with no core: one that is built refuses the argument. */
 static part_answers host_answers(void)
 {
     part_answers answers = {0u, 0u};
@@ -295,10 +295,11 @@ static part_answers key_in_library_answers(void)
     return answers;
 }
 
-/* The bit of a part whose every function is written, or none. */
-static uint32_t written_part(part_answers answers, uint32_t bit)
+/* Whether the functions of a part answer as the build says: all of them, or none with NOT_BUILT. */
+static int part_answers_as_built(part_answers answers, uint32_t bit)
 {
-    return answers.not_built == 0u ? bit : 0u;
+    unsigned not_built = ((uint32_t)(EXPECTED_BUILD_FEATURES) & bit) != 0u ? 0u : answers.functions;
+    return answers.not_built == not_built;
 }
 
 /* The configuration of the cores of this check, with one suite and the key where it says. */
@@ -1162,25 +1163,16 @@ int main(int argc, char **argv)
     const char *text = NULL;
     part_answers host = host_answers();
     part_answers key_in_library = key_in_library_answers();
-    uint32_t written = 0;
     uint32_t named = 0;
     uint32_t expected = (uint32_t)(EXPECTED_BUILD_FEATURES);
 
     expect(cpb_api_version() == CPB_API_VERSION, "cpb_api_version is the version of the header");
-    /*
-     * A part is named exactly when the build has it and every function of it is written; while it
-     * is being written some of them answer NOT_BUILT and the part is not named yet. A part left out
-     * of the build is never named, and all its functions answer NOT_BUILT.
-     */
-    written = written_part(host, CPB_BUILD_FEATURE_HOST) |
-              written_part(key_in_library, CPB_BUILD_FEATURE_KEY_IN_LIBRARY);
     named = cpb_build_features();
-    expect(named == (expected & written),
-           "cpb_build_features names exactly the parts the build has whose every function is written");
-    expect((expected & CPB_BUILD_FEATURE_HOST) != 0u || host.not_built == host.functions,
-           "every host function of a build without the host answers CPB_STATUS_NOT_BUILT");
-    expect((expected & CPB_BUILD_FEATURE_KEY_IN_LIBRARY) != 0u || key_in_library.not_built == key_in_library.functions,
-           "a build without keys in the library makes none");
+    expect(named == expected, "cpb_build_features names exactly the parts the build has");
+    expect(part_answers_as_built(host, CPB_BUILD_FEATURE_HOST),
+           "the host functions answer CPB_STATUS_NOT_BUILT exactly in a build without the host");
+    expect(part_answers_as_built(key_in_library, CPB_BUILD_FEATURE_KEY_IN_LIBRARY),
+           "the functions of keys in the library answer CPB_STATUS_NOT_BUILT exactly in a build without them");
 
     memset(&lengths, 0, sizeof lengths);
     lengths.struct_size = (uint32_t)sizeof lengths;
@@ -1205,8 +1197,8 @@ int main(int argc, char **argv)
     if ((named & CPB_BUILD_FEATURE_KEY_IN_LIBRARY) != 0u) {
         check_life_with_key_in_library();
     }
-    /* The group needs the host functions this version has written, and keys in the library. */
-    if (host.not_built < host.functions && (named & CPB_BUILD_FEATURE_KEY_IN_LIBRARY) != 0u) {
+    /* The group needs the host functions and keys in the library. */
+    if ((named & CPB_BUILD_FEATURE_HOST) != 0u && (named & CPB_BUILD_FEATURE_KEY_IN_LIBRARY) != 0u) {
         if (argc != 2) {
             expect(0, "the check is given the file of the group of four");
         } else {

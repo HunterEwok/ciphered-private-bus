@@ -11,6 +11,7 @@ use ml_dsa::MlDsa87;
 
 use super::aead_stream::AeadStream;
 use super::sha384_aes256gcm as common;
+use super::short_code::ShortCodeCrypto;
 use super::{CryptoError, Feed, PrivateLengths, SignatureLengths, Signer, SuiteCrypto, mldsa, mlkem1024};
 use crate::codec::CipherSuite;
 
@@ -131,5 +132,9 @@ impl SuiteCrypto for MlDsa87MlKem1024 {
     fn verify(&self, signer: Signer, public: &[u8], message: &[&[u8]], signature: &[u8]) -> Result<(), CryptoError> {
         let (Signer::Device | Signer::Owner) = signer;
         mldsa::verify::<MlDsa87>(public, message, signature)
+    }
+
+    fn short_code(&self) -> Option<&'static dyn ShortCodeCrypto> {
+        Some(&super::spake2plus::SPAKE2_PLUS_P384)
     }
 }

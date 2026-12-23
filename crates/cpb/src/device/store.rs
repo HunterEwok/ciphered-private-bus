@@ -105,6 +105,16 @@ pub enum StoreContent {
     },
     /// The deletion of `CPB_RECORD_SHOWN_GROUP_STATE` of a device that a group state names now.
     DeleteShownGroupState,
+    /// `CPB_RECORD_SHORT_CODE_REGISTRATION`, from the area that holds it (format 8.6).
+    ShortCodeRegistration {
+        /// The number of the code among those issued since the device started.
+        issued: u32,
+    },
+    /// `CPB_RECORD_SHORT_CODE_FAILURES`, from the counts held when it is written (format 8.6).
+    ShortCodeFailures {
+        /// The version of the counts written.
+        version: u32,
+    },
     /// A record of the management of the group (see [`super::manage_records`]).
     Managed(super::manage_records::ManagedRecord),
     /// `CPB_RECORD_REMOVED`, `CPB_RECORD_UPDATE_UNAVAILABLE` or `CPB_RECORD_GROUP_CLOSURE`: what ended

@@ -23,7 +23,8 @@ use super::unit_pipes_support::{Node, Passed, collect, device_core, discarded_by
 use super::unit_session_support::{SESSION_LOAD_PART, START, external_core, join, join_as_host};
 use super::unit_state::numbered;
 use super::unit_support::{
-    Memory, Polled, config_with, entropy, first_suite, index_of, load, load_at, poll_record, store_next, test_limits,
+    Memory, Polled, config_with, entropy, first_suite, in_a_row, index_of, load, load_at, poll_record, store_next,
+    test_limits,
 };
 use crate::codec::{MessageKind, read_message_header};
 use crate::crypto::{Signer, suite_crypto};
@@ -272,7 +273,7 @@ pub(super) fn closed_codes(node: &mut Node<'_>) -> Vec<(u32, CodeCloseReason)> {
 /// The nonvolatile memory of a device: the records its core had written, by kind and index.
 #[derive(Clone, Debug, Default)]
 pub(super) struct Disk {
-    records: Vec<(RecordKind, u32, Vec<u8>)>,
+    pub(super) records: Vec<(RecordKind, u32, Vec<u8>)>,
 }
 
 impl Disk {
@@ -427,7 +428,7 @@ pub(super) fn sign_with(private: &[u8], content: &[u8], signature: &mut [u8]) {
 /// Signs what the core of `node` asks for with the device key `private`; what each signature is for.
 pub(super) fn sign_requests(node: &mut Node<'_>, private: &[u8]) -> Vec<MessageKind> {
     let mut kinds = Vec::new();
-    while let Some(request) = node.core.poll_signature_request().unwrap() {
+    while let Some(request) = in_a_row(node.core.poll_signature_request().unwrap()) {
         let mut signature = vec![0; first_suite().lengths().device_signature];
         sign_with(private, request.signed_content, &mut signature);
         kinds.push(request.message_kind);

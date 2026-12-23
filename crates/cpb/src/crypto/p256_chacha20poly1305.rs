@@ -22,6 +22,7 @@ use zeroize::{Zeroize, Zeroizing};
 use super::aead_stream::AeadStream;
 use super::dhkem::{kem_suite_id, labeled_expand, labeled_extract};
 use super::sha256_chacha20poly1305::{self as common, HASH_LENGTH, check_length, sha256};
+use super::short_code::ShortCodeCrypto;
 use super::{CryptoError, Feed, PrivateLengths, SignatureLengths, Signer, SuiteCrypto, check_signed_parts};
 use crate::codec::CipherSuite;
 
@@ -254,5 +255,9 @@ impl SuiteCrypto for P256ChaCha20Poly1305 {
         check_length(signature, SIGNATURE_LENGTH).map_err(|_| CryptoError::Encoding)?;
         let value = Signature::from_slice(signature).map_err(|_| CryptoError::Encoding)?;
         key.verify_prehash(&sha256(message), &value).map_err(|_| CryptoError::Verify)
+    }
+
+    fn short_code(&self) -> Option<&'static dyn ShortCodeCrypto> {
+        Some(&super::spake2plus::SPAKE2_PLUS_P256)
     }
 }

@@ -125,8 +125,22 @@ pub(super) struct Bootstrapping {
     code_length: usize,
     /// Bytes of that name.
     name_length: usize,
+    /// Whether it is with the short code of the device, which is not in that area (format 8.6).
+    short: bool,
     repeat: Repeat,
     shown: Option<ShownWriting>,
+}
+
+impl Bootstrapping {
+    /// One in `suite` with the short code of the device, and a display name of `name_length` bytes.
+    pub(super) const fn with_short_code(suite: CipherSuite, name_length: usize) -> Self {
+        Self { suite, code_length: 0, name_length, short: true, repeat: Repeat::NEW, shown: None }
+    }
+
+    /// Whether the device took the bootstrap packet and writes what it shows.
+    pub(super) const fn is_shown(&self) -> bool {
+        self.shown.is_some()
+    }
 }
 
 /// The own code and the display name after it in `area`, as `bootstrapping` has them there.
@@ -141,7 +155,7 @@ impl Core<'_> {
 
     /// The key reference and the cipher suite of a device that may be bootstrapped now: it holds its
     /// device key and no group, also none in the records given back.
-    fn check_new_device_state(&mut self) -> Result<(CipherSuite, KeyReference), Failure> {
+    pub(super) fn check_new_device_state(&mut self) -> Result<(CipherSuite, KeyReference), Failure> {
         let refuse = |status, location| Failure::new(status, SECTION_FUNCTIONS, location);
         self.check_going(SECTION_FUNCTIONS)?;
         self.take_records_without_state()?;
@@ -260,6 +274,7 @@ impl Core<'_> {
             suite,
             code_length: code.len(),
             name_length: name.len(),
+            short: false,
             repeat: Repeat::NEW,
             shown: None,
         });
@@ -289,6 +304,7 @@ impl Core<'_> {
         if self.bootstrapping.take().is_some() && self.group.is_none() {
             self.drop_shown();
         }
+        self.end_window();
         self.areas.own_code.zeroize();
     }
 
@@ -345,9 +361,17 @@ impl Core<'_> {
         take(&code, &announcement, areas.signature_content, areas.message_out)
     }
 
+    /// Whether the new device announces itself with its short code (format 8.6).
+    pub(super) fn announces_short_code(&self) -> bool {
+        self.bootstrapping.is_some_and(|bootstrapping| bootstrapping.short)
+    }
+
     /// Writes the content the device signs for its new device announcement into the area of content to
     /// sign (format 8.2); returns its length.
     pub(super) fn write_new_device_announcement_content(&mut self) -> Result<usize, Failure> {
+        if self.announces_short_code() {
+            return self.write_short_code_announcement_content();
+        }
         let (suite, _) = self.group_crypto()?;
         self.with_new_device_announcement(false, |code, announcement, content, _| {
             let mut writer = SliceWriter::new(content);
@@ -359,6 +383,9 @@ impl Core<'_> {
 
     /// Writes the signed new device announcement into the area of messages lent; returns its length.
     pub(super) fn write_new_device_announcement(&mut self) -> Result<usize, Failure> {
+        if self.announces_short_code() {
+            return self.write_short_code_announcement();
+        }
         let (suite, _) = self.group_crypto()?;
         self.with_new_device_announcement(true, |_, announcement, _, message| {
             let mut writer = SliceWriter::new(message);
@@ -383,7 +410,7 @@ impl Core<'_> {
     ) -> Result<(), Refusal> {
         let discard = |rule, section, location| Refusal::Discard(Discard::new(rule, section, location));
         let none = |location| discard(Rule::BootstrappingCode, SECTION_HOST_ANSWER, location);
-        let bootstrapping = self.bootstrapping.ok_or_else(|| none(here!()))?;
+        let bootstrapping = self.bootstrapping.filter(|own| !own.short).ok_or_else(|| none(here!()))?;
         // Before its announcement is made the device has none a host could answer.
         let session = self.announced_session().ok_or_else(|| none(here!()))?;
         // It answers one host: the first that checks (format 8.4).
@@ -426,11 +453,12 @@ impl Core<'_> {
             self.drop_next_group();
             return Err(Self::session_key_refused(host));
         }
-        if !self.derive_exchange_keys(OWN_EXCHANGE, announcement.encapsulation, secret.as_bytes())? {
+        if !self.take_encapsulation(OWN_EXCHANGE, announcement.encapsulation)? {
             self.end_exchange(OWN_EXCHANGE);
             self.drop_next_group();
             return Err(discard(Rule::Decapsulation, c"format 4.9", here!()));
         }
+        self.derive_exchange_keys(OWN_EXCHANGE, secret.as_bytes())?;
         // The code served; only the name is still to be sent.
         if let Some(code) = self.areas.own_code.get_mut(..bootstrapping.code_length) {
             code.zeroize();
@@ -596,6 +624,7 @@ impl Core<'_> {
             .map(|exchange| (exchange.device, exchange.code_number))
             .ok_or_else(|| internal(here!()))?;
         self.report(Event::Bootstrapped { device, code_number })?;
+        self.end_short_code_with_group();
         if let Some(bootstrapping) = self.bootstrapping.as_mut() {
             bootstrapping.shown = None;
         }
@@ -662,7 +691,7 @@ impl Core<'_> {
     // The repeated messages (RFC 9147, Section 5.8.2).
 
     /// Begins the intervals again, for the message of the next step.
-    fn restart_repeats(&mut self) {
+    pub(super) fn restart_repeats(&mut self) {
         if let Some(bootstrapping) = self.bootstrapping.as_mut() {
             bootstrapping.repeat = Repeat::NEW;
         }

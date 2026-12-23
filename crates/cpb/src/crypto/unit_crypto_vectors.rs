@@ -3,7 +3,8 @@
 
 //! The cryptographic vectors of each built cipher suite
 //! (`crates/cpb/testdata/vectors-c227b25/crypto/`): key derivation, references, binders,
-//! signatures, key encapsulation and packets, through the provider and [`super::schedule`]. The short code is a later part of the core and is not read here.
+//! signatures, key encapsulation and packets, through the provider and [`super::schedule`]. The tests
+//! of [`super::short_code`] read the short code.
 
 #![cfg(any(
     feature = "suite-0x0001",
@@ -17,11 +18,12 @@
 use serde_json::Value;
 
 use super::schedule::{PacketKeyInput, PacketKeys, binder, expand_with_label, packet_nonce, ref_hash};
+use super::short_code::MAX_SHORT_CODE_TAG;
 use super::unit_support::{HEX_RADIX, hex_value as hex, source};
 use super::{Signer, SuiteCrypto, suite_crypto};
 use crate::codec::{
-    BinderInput, CipherSuite, Exchange, Group, KdfContext, KeyContext, Label, PACKET_HEADER_LENGTH, RefHashInput,
-    RefHashValue, SliceWriter, label,
+    BinderInput, CipherSuite, Exchange, Group, KdfContext, KeyContext, Label, PACKET_HEADER_LENGTH, REGISTERED_SUITES,
+    RefHashInput, RefHashValue, SliceWriter, label,
 };
 
 /// The size of the buffers the tests encode into: larger than any input of a vector.
@@ -433,7 +435,7 @@ fn a_third_secret_in_a_pair_exchange_is_refused() {
 fn a_third_secret_has_the_length_of_its_exchange() {
     use super::schedule::ScheduleError;
     use crate::codec::CODE_SECRET_LENGTH;
-    for crypto in crate::codec::REGISTERED_SUITES.into_iter().filter_map(suite_crypto) {
+    for crypto in REGISTERED_SUITES.into_iter().filter_map(suite_crypto) {
         let suite = crypto.suite();
         let lengths = suite.lengths();
         let owner_key = vec![0; lengths.owner_key];
@@ -478,5 +480,27 @@ fn a_third_secret_has_the_length_of_its_exchange() {
                 assert_eq!(derived(Exchange::ShortCode, &code_secret), Err(ScheduleError::ThirdSecret), "{suite:?}");
             }
         }
+    }
+}
+
+/// Suite 0x0006 has no short bootstrapping code in this version (format 8.6), and its vectors have
+/// none either.
+#[cfg(feature = "suite-0x0006")]
+#[test]
+fn suite_0x0006_has_no_short_code() {
+    assert!(suite_crypto(CipherSuite::Sm2Sm4GcmSm3).unwrap().short_code().is_none());
+    let vectors = source(include_str!("../../testdata/vectors-c227b25/crypto/0x0006.json"));
+    assert!(vectors["short_code"].is_null());
+}
+
+/// The lengths of the exchange agree with those of format 4.2, and no key is longer than what holds
+/// it.
+#[test]
+fn a_suite_has_the_exchange_exactly_if_it_has_the_lengths() {
+    for suite in REGISTERED_SUITES {
+        let Some(crypto) = suite_crypto(suite) else { continue };
+        let lengths = suite.lengths();
+        assert_eq!(crypto.short_code().is_some(), lengths.short_code_element.is_some(), "{suite:?}");
+        assert!(lengths.short_code_host_confirmation.unwrap_or(0) <= MAX_SHORT_CODE_TAG);
     }
 }

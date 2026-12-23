@@ -200,9 +200,11 @@ work, core, tests, long_asked = sys.argv[1:5]
 result, by_hand, width, seconds = int(sys.argv[5]), sys.argv[6] == "1", int(sys.argv[7]), int(sys.argv[8])
 what, short_digits, lines_of_a_test = sys.argv[9], 8, 20
 short = core[:short_digits]
-summary = re.compile(r"- Tests: (\d+): (\d+) passed, (\d+) failed for another reason, (\d+) stopped on CPB_STATUS_NOT_BUILT, (\d+) skipped, (\d+) not run")
+summary = re.compile(
+    r"- Tests: (\d+): (\d+) passed, (\d+) failed for another reason, (\d+) stopped on CPB_STATUS_NOT_BUILT of a part left out, "
+    r"(\d+) on CPB_STATUS_NOT_BUILT of a function that cpb_build_features does not say is left out, (\d+) skipped, (\d+) not run"
+)
 left_out = re.compile(r"- Tests not run \(the long tests, left out unless asked\): (\d+)")
-not_built = re.compile(r"cpb_\w+ (?:returned|gave) CPB_STATUS_NOT_BUILT$")
 heads = "tests", "passed", "failed", "not built", "skipped", "not run"
 def row(title, cells):
     return f"{title:<18}" + "".join(f"{cell:>11}" for cell in cells)
@@ -215,7 +217,7 @@ def show_some(lines):
         show(f"  and {len(lines) - lines_of_a_test} more")
 def checks(text):
     # Every test that did not pass, with one line for each of its failed checks.
-    section, found = "", collections.defaultdict(list)
+    section, found, unbuilt = "", collections.defaultdict(list), []
     for line in text.splitlines():
         if line.startswith("## "):
             section = line[3:]
@@ -228,8 +230,8 @@ def checks(text):
         elif section.startswith("Tests That Stopped"):
             found[test].append(("no failed check", cells[1]))
         elif section.startswith("Stopped on"):
-            found[test].append((cells[1], cells[2] + " returned CPB_STATUS_NOT_BUILT"))
-    return found
+            unbuilt.append(test)
+    return found, sorted(unbuilt)
 rows, texts, whole, long_tests = [row("library", heads)], {}, True, "not known"
 for name, title in ((short + ".md", "every part"), (short + "-without-host.md", "without the host")):
     try:
@@ -245,12 +247,10 @@ for name, title in ((short + ".md", "every part"), (short + "-without-host.md", 
         continue
     if left := left_out.search(text):
         long_tests = left[1]
-    tests_run, passed, failed, stopped, skipped, not_run = map(int, found.groups())
-    seen = checks(text)
-    unbuilt = sorted(test for test, lines in seen.items() if all(not_built.search(line) for _, line in lines))
-    known = sum(1 for test in unbuilt) - stopped
-    rows.append(row(title, (tests_run, passed, failed - known, stopped + known, skipped, not_run)))
-    for test in sorted(set(seen) - set(unbuilt)):
+    tests_run, passed, failed, stopped, undeclared, skipped, not_run = map(int, found.groups())
+    seen, unbuilt = checks(text)
+    rows.append(row(title, (tests_run, passed, failed, stopped + undeclared, skipped, not_run)))
+    for test in sorted(seen):
         show_some([f"FAILED {title}: {test} | {where} | {line}" for where, line in seen[test]])
     files = collections.defaultdict(list)
     for test in unbuilt:

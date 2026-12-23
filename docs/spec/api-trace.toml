@@ -443,6 +443,14 @@ rule = "OfflineNumber"
 reason = "The attacker tests guesses of a short code offline with a code number made from it; no message of a short code carries one (format 8.6)."
 
 [[keys_rule_outside]]
+rule = "OfflineConfirmation"
+reason = "The attacker tests guesses of a short code offline with a key confirmation tag made from the code itself; the tags of a short code are made from the shared key of its exchange (format 8.6)."
+
+[[keys_rule_outside]]
+rule = "ShortCodeKey"
+reason = "The attacker that holds a short code computes the shared key of its exchange with a session; the interface offers no function that exports a bootstrapping code or a key made from it."
+
+[[keys_rule_outside]]
 rule = "CaptureAdmissions"
 reason = "The attacker that captures a host takes the admission requests it holds; the interface offers no function that exports a record to another device."
 

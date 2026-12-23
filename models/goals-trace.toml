@@ -427,7 +427,7 @@ note = "the time limit of a long bootstrapping code is left out of the keys mode
 section = "2. Group Integrity"
 phrase = "It is either a secret of at least 128 bits or a short number that the"
 status = "wider"
-properties = ["short_code_is_learned_only_by_reading_or_an_attempt", "no_guess_of_a_short_code_after_its_time_is_over", "bootstrapping_code_is_not_learned_from_messages"]
+properties = ["short_code_is_learned_only_by_reading_or_an_attempt", "no_guess_of_a_short_code_after_its_time_is_over", "bootstrapping_code_is_not_learned_from_messages", "each_guess_of_a_short_code_takes_one_attempt"]
 note = "the count of failed attempts is left out: one step closes the window"
 
 [[sentence]]

@@ -164,14 +164,20 @@ whether a suite of real algorithms meets that idealisation is outside the model.
   is mixed into the keys of the bootstrapping, so a recorded run tests no guess: the adversary tests
   one guess in each run it takes part in (the query TestPwd of password-based key exchange: Canetti,
   Halevi, Katz, Lindell and MacKenzie, 2005, Figure 2). Neither exchange itself is in the model: a short
-  code runs through the exchange of a long one, with the key confirmation of the new device added, and
-  one rule stands for the one guess of each attempt;
-  every such guess is right. An attempt is each announcement and each answer of the new device, and
+  code runs through the exchange of a long one, with the key confirmation of the new device added. The
+  shared key of the password exchange is a value of the code and the two sessions that only a holder
+  of the code computes; the key confirmation and the key of the bootstrapping packets are made from it
+  and not from the code. One rule stands for a guess: it takes a step of the exchange made by a side
+  of the code, the answer of the host or the answer of the new device, and uses that step up, so one
+  attempt tests one guess (`each_guess_of_a_short_code_takes_one_attempt`); every such guess is right.
+  An attempt is each announcement and each answer of the new device, and
   each guess; none is made after the window of the code closes. The host is not stopped there, and a
   new device that ended its exchange before the window closed may still take the bootstrapping packet
   after it, which the format does not allow: both are wider than the format. A value made from a
-  short code and sent, a tag or a code number, would let the adversary test every guess offline;
-  the model gives the code to an adversary that holds one, and a lemma says that none is sent.
+  short code itself and sent, a tag, a code number or a key confirmation, would let the adversary test
+  every guess offline; the model gives the code to an adversary that holds one, and a lemma says that
+  none is sent. That the key of the password exchange tests no guess offline is taken from the two
+  exchanges and is not derived here.
 - A new device can take the group from a group copy, when the host is lost (format 11.5): the next
   owner key of a group signs once that it is the next owner key of that group, and the group owner makes
   that proof only for a group it created or moved to. The new device has the public next owner key from

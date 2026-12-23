@@ -22,6 +22,7 @@ use super::events::{
 };
 use super::group::{NO_HOST_NUMBER, decode_certificate_number};
 use super::names::{KeyLocation, RecordKind, Rule};
+use super::store::StoreContent;
 use super::unit_group_support::{TEST_GROUP_STATE_NUMBER, TestGroup};
 use super::unit_packets_support::*;
 use super::unit_pipes_support::*;
@@ -669,6 +670,65 @@ fn a_certificate_whose_number_is_written_goes_on_as_the_table_of_events_has_room
     let reported = |event: &Event| nodes[FIRST].events.iter().filter(|taken| *taken == event).count();
     assert_eq!(reported(&Event::SuspensionChanged { device: own, suspended: true }), 1);
     assert_eq!(reported(&Event::KeyRevocationChanged { device: second, revoked: true }), 1);
+}
+
+/// Fills the table of records of `core` with records of another kind than the number of a certificate.
+fn fill_with_other_records(core: &mut Core<'_>) {
+    while core.store.has_room(core.store_table, 1) {
+        core.store.queue(core.store_table, StoreContent::DeviceKey).unwrap();
+    }
+}
+
+#[test]
+fn a_certificate_is_taken_only_with_room_for_its_events_and_its_record() {
+    let mut memories = memories(&test_config(), DEVICES);
+    let (mut nodes, group) = settled(&mut memories);
+    records(&mut nodes[FIRST].core);
+    let first = CertificateFields::of(&group, FIRST_HOST_NUMBER);
+    // Room for the record, and none for the events.
+    fill_events(&mut nodes[FIRST].core);
+    assert_eq!(certify_unwritten(&mut nodes, &group, &first, FIRST), Err(Status::Discarded));
+    assert_eq!(refused(&nodes, FIRST), Rule::Capacity);
+    assert!(nodes[FIRST].core.certificate.taken.is_none());
+    nodes[FIRST].take_events();
+    // Room for the events, and none for the record.
+    fill_with_other_records(&mut nodes[FIRST].core);
+    assert_eq!(certify_unwritten(&mut nodes, &group, &first, FIRST), Err(Status::Discarded));
+    assert_eq!(refused(&nodes, FIRST), Rule::Capacity);
+    assert!(nodes[FIRST].core.certificate.taken.is_none());
+}
+
+#[test]
+fn a_later_certificate_takes_the_place_of_the_number_that_waits_in_a_full_table() {
+    let mut memories = memories(&test_config(), DEVICES);
+    let (mut nodes, group) = settled(&mut memories);
+    records(&mut nodes[FIRST].core);
+    certify_unwritten(&mut nodes, &group, &CertificateFields::of(&group, FIRST_HOST_NUMBER), FIRST).unwrap();
+    fill_with_other_records(&mut nodes[FIRST].core);
+    let later = FIRST_HOST_NUMBER + 1;
+    certify_unwritten(&mut nodes, &group, &CertificateFields::of(&group, later), FIRST).unwrap();
+    assert_eq!(nodes[FIRST].core.certificate.taken.unwrap().accepted.host_number, later);
+}
+
+#[test]
+fn a_suspension_is_applied_with_room_for_just_its_event() {
+    let mut memories = memories(&test_config(), DEVICES);
+    let (mut nodes, group) = settled(&mut memories);
+    records(&mut nodes[FIRST].core);
+    certify(&mut nodes, &group, &CertificateFields::of(&group, FIRST_HOST_NUMBER), FIRST).unwrap();
+    nodes[FIRST].take_events();
+    let core = &mut nodes[FIRST].core;
+    while core.events.room(core.event_table) > 1 {
+        core.report(Event::Ready).unwrap();
+    }
+    let mut suspending = CertificateFields::of(&group, FIRST_HOST_NUMBER + 1);
+    suspending.suspended = vec![SECOND_LINE];
+    certify(&mut nodes, &group, &suspending, FIRST).unwrap();
+    // Applied at once, before any event is polled.
+    let slot = slot_of(&nodes[FIRST].core, &nodes[SECOND].device());
+    let core = &nodes[FIRST].core;
+    assert!(core.peer_table[slot].peer.as_ref().unwrap().marks.suspended);
+    assert_eq!(core.events.room(core.event_table), 0);
 }
 
 #[test]

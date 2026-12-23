@@ -14,20 +14,18 @@
 ))]
 
 use super::bootstrap_exchange::{OWN_EXCHANGE, OwnPacket};
-use super::bootstrap_requests::{AdmissionRequest, encode_admission_request, longest_admission_request_record};
+use super::bootstrap_requests::decode_admission_request;
 use super::events::Event;
 use super::names::{LogLevel, RecordKind, Role, Rule, StopReason, StoreOperation};
 use super::store::StoreContent;
 use super::transmit::Destination;
 use super::unit_bootstrap_support::*;
-use super::unit_group_support::key_pair_from;
 use super::unit_pipes_support::{Node, Passed, collect, fill_events, memories};
 use super::unit_session_support::{START, poll_message};
 use super::unit_state::host_line_message;
 use super::unit_support::{Memory, Rounds, built_suites, first_suite, poll_record};
 use super::{Core, KeyReference};
-use crate::codec::{DisplayName, MessageKind, PacketKind};
-use crate::crypto::{Signer, suite_crypto};
+use crate::codec::{MessageKind, PacketKind};
 use crate::limits::SealCounter;
 use crate::status::Status;
 
@@ -509,23 +507,32 @@ fn a_request_of_another_suite_is_no_record_of_the_host() {
         let mut memories = memories(&bootstrap_config(), PAIR);
         let mut again = Memory::new(&bootstrap_config(), 0);
         let (nodes, disks, _) = pair_on_disks(&mut memories, SHOWN);
-        let lengths = other.lengths();
-        let device_key = key_pair_from(suite_crypto(other).unwrap(), Signer::Device, FIRST_KEY_BYTES[NEW]).1;
-        let request = AdmissionRequest {
-            suite: other,
-            order: 0,
-            code_number: &vec![0; lengths.hash],
-            device_key: &device_key,
-            proposed_display_name: DisplayName(PROPOSED_NAME),
-        };
-        let mut record = vec![0; longest_admission_request_record(other)];
-        let length = encode_admission_request(&request, &mut record).unwrap();
-        record.truncate(length);
         let mut disk = disks[HOST].clone();
-        disk.put(vec![(RecordKind::AdmissionRequest, record)], &bootstrap_config());
+        disk.put(vec![(RecordKind::AdmissionRequest, request_record(other, 0))], &bootstrap_config());
         let mut node = disk.restart(&mut again, &nodes[HOST]);
         assert_eq!(node.core.start_session(START), Err(Status::InvalidRecord));
         assert_eq!(node.core.last_error().unwrap().rule, Rule::CipherSuite);
         assert_eq!(node.core.start_session(START), Err(Status::WrongState), "the core goes no further");
+    }
+}
+
+#[test]
+fn a_host_takes_back_every_admission_request_in_the_place_of_its_index() {
+    let suite = first_suite();
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let mut again = Memory::new(&bootstrap_config(), 0);
+    let (nodes, disks, _) = pair_on_disks(&mut memories, SHOWN);
+    let mut disk = disks[HOST].clone();
+    // The later request stands under the first index.
+    for (index, order) in [(0, 1), (1, 0)] {
+        disk.records.push((RecordKind::AdmissionRequest, index, request_record(suite, order)));
+    }
+    let mut node = disk.restart(&mut again, &nodes[HOST]);
+    node.core.start_session(START).unwrap();
+    for (position, order) in [(0, 0), (1, 1)] {
+        let record = request_record(suite, order);
+        let request = decode_admission_request(&record, &bootstrap_config()).unwrap();
+        let held = node.core.admission_request(position).unwrap();
+        assert_eq!((held.code_number, held.device_key), (request.code_number, request.device_key), "{position}");
     }
 }

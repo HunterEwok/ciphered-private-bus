@@ -194,7 +194,8 @@ fn the_record_of_a_registration_is_read_as_written_with_values_the_suite_allows(
             let record = ShortCodeRegistration { suite, salt, iterations, registration };
             assert_eq!(encode_short_code_registration(&record, &mut out), Err(Status::Internal));
             // It is a secret, which its form for the log leaves out.
-            assert!(!format!("{record:?}").contains("registration:"));
+            let shown = format!("{record:?}");
+            assert!(shown.starts_with("ShortCodeRegistration") && !shown.contains("registration:"), "{shown}");
         }
     }
 }

@@ -356,6 +356,7 @@ fn an_answer_goes_to_the_address_the_last_message_of_the_attempt_came_from() {
         assert_eq!(answer.destination, Destination::Reply { address: nodes[HOST].address });
         assert_eq!(give(&mut nodes, &answer, HOST, START), Ok(()));
         let confirmation = next_of(&mut nodes, HOST);
+        assert_eq!(confirmation.destination, Destination::Reply { address: nodes[NEW].address });
         // The new device takes the address of the confirmation in the same way, whatever it sends next.
         assert_eq!(give(&mut nodes, &from_elsewhere(&confirmation), NEW, START), Ok(()));
         if !counts_in_a_row(suite) {
@@ -417,4 +418,47 @@ fn keys_held_outside_the_library_sign_the_exchange_with_a_short_code() {
         assert_eq!(nodes[HOST].core.admission_request(0).unwrap().device, nodes[NEW].device());
         assert!(nodes[NEW].core.exchange(OWN_EXCHANGE).is_none());
     }
+}
+
+#[test]
+fn an_announcement_that_comes_again_after_the_packet_of_the_device_is_not_answered() {
+    for suite in short_code_suites() {
+        let mut memories = memories(&bootstrap_config(), PAIR);
+        let (mut nodes, mut disk, _, _) = typed_pair(suite, &mut memories);
+        let (announcement, _) = round(&mut nodes, &mut disk, NEW, MessageKind::ShortCodeDeviceAnnouncement);
+        assert_eq!(pass(&mut nodes, &announcement), Ok(()));
+        let (packet, _) = round(&mut nodes, &mut disk, NEW, MessageKind::Packet);
+        assert_eq!(pass(&mut nodes, &packet), Ok(()));
+        // The record of the admission request is not written yet, and the exchange not over.
+        collect(&mut nodes);
+        assert!(nodes[HOST].core.exchange_slots().any(|slot| nodes[HOST].core.exchange(slot).is_some()));
+        assert_eq!(pass(&mut nodes, &announcement), Err(Rule::Once));
+        assert!(collect(&mut nodes).iter().all(|message| message.from != HOST));
+    }
+}
+
+#[test]
+fn a_confirmation_that_no_device_signed_ends_the_attempt_of_the_address_it_came_from() {
+    let Some(suite) = sespake() else { return };
+    let mut memories = memories(&bootstrap_config(), THREE);
+    let (mut nodes, digits) = several(suite, &mut memories);
+    for digits in &digits {
+        type_code(&mut nodes[HOST], digits);
+    }
+    let [of_new, of_other] = [NEW, OTHER].map(|new| {
+        let announcement = announcement_of(&mut nodes, new, START);
+        assert_eq!(give(&mut nodes, &announcement, HOST, START), Ok(()));
+        // The announcement of the host, that of the device and the tag of the host.
+        for (from, to) in [(HOST, new), (new, HOST), (HOST, new)] {
+            let message = next_of(&mut nodes, from);
+            assert_eq!(give(&mut nodes, &message, to, START), Ok(()));
+        }
+        let confirmation = next_of(&mut nodes, new);
+        assert_eq!(kind_of(&confirmation.bytes), MessageKind::ShortCodeDeviceConfirmation);
+        confirmation
+    });
+    assert_eq!(give(&mut nodes, &changed_at_end(&of_other), HOST, START), Err(Rule::Signature));
+    // The attempt of the other device goes on, and no exchange waits for the confirmation of this one.
+    assert_eq!(give(&mut nodes, &of_new, HOST, START), Ok(()));
+    assert_eq!(give(&mut nodes, &of_other, HOST, START), Err(Rule::BootstrappingCode));
 }

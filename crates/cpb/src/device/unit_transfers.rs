@@ -610,6 +610,34 @@ fn a_transfer_sent_whole_gives_its_place_to_the_next_one() {
 }
 
 #[test]
+fn a_transfer_sent_whole_gives_its_place_before_one_taken_whole() {
+    let mut memories = memories(&transfer_config(), DEVICES);
+    let (mut nodes, _) = ready(&mut memories);
+    // One transfer taken whole by the second member, and in every other place one it sent whole.
+    let taken = MIN_PACKET_NUMBER;
+    give_setup(&mut nodes, FIRST, SECOND, taken).unwrap();
+    give_only_packet(&mut nodes, FIRST, SECOND, taken).unwrap();
+    events_of(&mut nodes, SECOND);
+    let sent: Vec<u32> = (1..OPEN_TRANSFERS)
+        .map(|_| {
+            let number = open(&mut nodes, SECOND, FIRST).unwrap();
+            send(&mut nodes, (SECOND, FIRST, number), FIRST_PACKET, true, PAYLOAD).unwrap();
+            assert_eq!(settle(&mut nodes), []);
+            events_of(&mut nodes, FIRST);
+            number
+        })
+        .collect();
+    assert_eq!(held_transfers(&nodes[SECOND].core), (0, usize::try_from(OPEN_TRANSFERS).unwrap()));
+    // The next one takes the place of the first sent whole; the one taken whole is still held, and
+    // the threshold of its sender has not risen.
+    open(&mut nodes, SECOND, FIRST).unwrap();
+    let lowest = *sent.first().unwrap();
+    assert_eq!(send(&mut nodes, (SECOND, FIRST, lowest), FIRST_PACKET, false, PAYLOAD), Err(Status::UnknownTransfer));
+    assert_eq!(give_setup(&mut nodes, FIRST, SECOND, taken), Err(Status::Discarded));
+    assert_eq!(refused(&nodes, SECOND), Rule::Once);
+}
+
+#[test]
 fn an_ended_transfer_is_reported_once_the_table_of_events_has_room() {
     let mut memories = memories(&transfer_config(), DEVICES);
     let (mut nodes, _) = ready(&mut memories);

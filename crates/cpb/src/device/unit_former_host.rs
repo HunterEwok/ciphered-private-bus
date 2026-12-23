@@ -24,6 +24,7 @@ use super::records::{ONLY_INDEX, REMOVED_LENGTH, encode_removed};
 use super::store::StoreContent;
 use super::transmit::{Destination, TransportAddress};
 use super::unit_behind::{KEPT, load_kept, sent_by};
+use super::unit_bootstrap_support::TEST_REQUESTS;
 use super::unit_chain::{epochs, host_line_with, links_of, write_records};
 use super::unit_copied::{FIRST_SLOT, TEST_COPIED_KEYS, evidence_of, second_session, settle_first_round, written};
 use super::unit_group_support::{FIRST_GENERATION, TEST_EPOCH, TestGroup};
@@ -49,7 +50,7 @@ const STALE_GENERATION: u32 = 7;
 const GENERATION: [RecordKind; 3] = [RecordKind::OwnLine, RecordKind::HostLine, RecordKind::GroupState];
 
 /// The configuration of a host that keeps every update of the tests and copied keys.
-fn former_config() -> Config {
+pub(super) fn former_config() -> Config {
     config_with(former_limits(), KeyLocation::InLibrary)
 }
 
@@ -59,6 +60,7 @@ fn former_limits() -> Limits {
         kept_owner_key_updates: KEPT,
         max_hosted_epochs: KEPT,
         max_copied_keys: TEST_COPIED_KEYS,
+        max_admission_requests: TEST_REQUESTS,
         ..state_limits()
     }
 }
@@ -283,7 +285,7 @@ fn a_host_takes_no_update_that_ends_its_part_without_room_for_every_record_befor
 }
 
 /// The records in the storage of a device, by kind and index.
-type Stored = std::collections::BTreeMap<(u32, u32), Vec<u8>>;
+pub(super) type Stored = std::collections::BTreeMap<(u32, u32), Vec<u8>>;
 
 /// Confirms the next record of `core` as `stored` keeps it; false if there is none.
 fn store_one(core: &mut Core<'_>, stored: &mut Stored) -> bool {
@@ -309,7 +311,7 @@ fn started_from<'m>(memory: &'m mut Memory, stored: &mut Stored, to_the_end: boo
 }
 
 /// A core that was given back `stored` and has no session yet.
-fn given_back<'m>(memory: &'m mut Memory, stored: &Stored) -> Node<'m> {
+pub(super) fn given_back<'m>(memory: &'m mut Memory, stored: &Stored) -> Node<'m> {
     let mut node = device_core(memory, former_config(), HOST);
     let of_device = [RecordKind::DeviceKey, RecordKind::BootCountAndSeed].map(RecordKind::value);
     for ((kind, index), bytes) in stored.iter().filter(|((kind, _), _)| !of_device.contains(kind)) {
@@ -593,19 +595,31 @@ fn a_host_started_again_that_is_lost_deletes_the_certificate_it_was_given_back()
     assert_eq!(deletions_of(&mut node.core), last_deletions(0));
 }
 
+/// The message that tells the host of `group` that the group state of the next epoch does not name it.
+fn removal_message(nodes: &[Node<'_>], group: &TestGroup) -> Vec<u8> {
+    let members = [nodes[FIRST].public.clone(), nodes[SECOND].public.clone()];
+    let mut removing = TestGroup::new(first_suite(), &members, NEW_HOST_LINE);
+    for _ in removing.epoch..=group.epoch {
+        removing = removing.in_next_epoch(REMOVING);
+    }
+    let positions = removing.absence_positions(&nodes[HOST].public);
+    host_line_with(&absence_host_line(&removing, &positions), &[group.owner_key_update(&removing)])
+}
+
+/// Gives `host` the `message` of its removal, and confirms the record of it.
+fn write_removal(host: &mut Node<'_>, message: &[u8]) {
+    give(&mut host.core, &anyone(), message).unwrap();
+    let polled = poll_record(&mut host.core).unwrap();
+    assert_eq!((polled.kind, host.core.state().role), (RecordKind::Removed, Role::Host));
+    host.core.confirm_store(polled.store_id, Status::Ok.value(), 0).unwrap();
+}
+
 /// The devices of a group whose host has just written the record of its removal, and the message that told
 /// it.
 fn removed_host(memories: &mut [Memory]) -> (Vec<Node<'_>>, Vec<u8>) {
     let (mut nodes, group, _) = settled(memories, former_config());
-    let members = [nodes[FIRST].public.clone(), nodes[SECOND].public.clone()];
-    let removing = TestGroup::new(first_suite(), &members, NEW_HOST_LINE).in_next_epoch(REMOVING);
-    let positions = removing.absence_positions(&nodes[HOST].public);
-    let message = host_line_with(&absence_host_line(&removing, &positions), &[group.owner_key_update(&removing)]);
-    let host = &mut nodes[HOST];
-    give(&mut host.core, &anyone(), &message).unwrap();
-    let polled = poll_record(&mut host.core).unwrap();
-    assert_eq!((polled.kind, host.core.state().role), (RecordKind::Removed, Role::Host));
-    host.core.confirm_store(polled.store_id, Status::Ok.value(), 0).unwrap();
+    let message = removal_message(&nodes, &group);
+    write_removal(&mut nodes[HOST], &message);
     (nodes, message)
 }
 
@@ -657,12 +671,12 @@ fn a_removed_host_whose_deletion_fails_stops_without_the_others() {
     }
 }
 
-/// The records of a host that keeps owner key updates and Groups of earlier epochs, and of its removal,
-/// written before the power was lost.
-fn records_of_a_removed_host() -> Stored {
+/// The records of a host that keeps the owner key updates of the last epochs of `links` and Groups of
+/// earlier ones, and of its removal, written before the power was lost.
+pub(super) fn records_of_a_removed_host(links: usize) -> Stored {
     let mut memories = memories(&former_config(), DEVICES);
     let nodes = nodes_in(&mut memories, former_config());
-    let groups = epochs(&nodes, LINKS);
+    let groups = epochs(&nodes, links);
     let hosted = groups.last().unwrap();
     let mut removed = vec![0; REMOVED_LENGTH];
     let length = encode_removed(REMOVING, &mut removed).unwrap();
@@ -713,7 +727,7 @@ fn delete_after_start(node: &mut Node<'_>, stored: &mut Stored, most: usize) {
 
 #[test]
 fn a_removed_host_that_starts_again_deletes_what_is_left_and_then_stops() {
-    let whole = records_of_a_removed_host();
+    let whole = records_of_a_removed_host(LINKS);
     for deleted in 0..=of_a_host(&whole) {
         let mut stored = whole.clone();
         let mut memory = Memory::new(&former_config(), RANDOMNESS_BYTE);
@@ -732,7 +746,7 @@ fn a_removed_host_that_starts_again_deletes_what_is_left_and_then_stops() {
 
 #[test]
 fn a_removed_host_whose_deletion_fails_after_a_start_stops() {
-    let whole = records_of_a_removed_host();
+    let whole = records_of_a_removed_host(LINKS);
     for deleted in 0..of_a_host(&whole) {
         let mut stored = whole.clone();
         let mut memory = Memory::new(&former_config(), RANDOMNESS_BYTE);
@@ -1054,13 +1068,9 @@ fn a_former_host_forgets_the_sessions_of_earlier_epochs_and_owes_nothing_a_host_
     }
 }
 
-#[test]
-fn a_certificate_whose_record_is_being_written_as_the_host_is_lost_is_deleted_too() {
-    let mut memories = memories(&former_config(), DEVICES);
-    let mut nodes = nodes_in(&mut memories, former_config());
-    let group = epochs(&nodes, 0).remove(0);
-    let later = later_group(&nodes);
-    let node = &mut nodes[HOST];
+/// Starts `node` as the host of `group` and gives the record of its first certificate, which is still being
+/// written: every other one is confirmed.
+fn starts_writing_its_certificate(node: &mut Node<'_>, group: &TestGroup) -> Polled {
     for (kind, bytes) in group.host_records() {
         load(&mut node.core, kind, &bytes, SESSION_LOAD_PART).unwrap();
     }
@@ -1074,11 +1084,80 @@ fn a_certificate_whose_record_is_being_written_as_the_host_is_lost_is_deleted_to
         }
     }
     node.take_events();
+    certificate.unwrap()
+}
+
+#[test]
+fn a_certificate_whose_record_is_being_written_as_the_host_is_lost_is_deleted_too() {
+    let mut memories = memories(&former_config(), DEVICES);
+    let mut nodes = nodes_in(&mut memories, former_config());
+    let group = epochs(&nodes, 0).remove(0);
+    let later = later_group(&nodes);
+    let node = &mut nodes[HOST];
+    let certificate = starts_writing_its_certificate(node, &group);
     host_takes(node, &group, &later);
     generation_written(&mut node.core, NEXT_INDEX);
     node.take_events();
     assert_eq!(node.core.state().role, Role::Member);
     assert_eq!(deletions_of(&mut node.core), [], "it waits for the record of the certificate");
-    written(node, &certificate.unwrap());
+    written(node, &certificate);
     assert_eq!(deletions_of(&mut node.core), last_deletions(0));
 }
+
+#[test]
+fn a_removed_host_stops_only_after_the_certificate_whose_record_is_being_written() {
+    let mut memories = memories(&former_config(), DEVICES);
+    let mut nodes = nodes_in(&mut memories, former_config());
+    let group = epochs(&nodes, 0).remove(0);
+    let message = removal_message(&nodes, &group);
+    let node = &mut nodes[HOST];
+    let certificate = starts_writing_its_certificate(node, &group);
+    write_removal(node, &message);
+    assert_eq!(deletions_of(&mut node.core), [], "it waits for the record of the certificate");
+    assert_eq!(node.core.state().stop_reason, StopReason::None);
+    written(node, &certificate);
+    assert_eq!(deletions_of(&mut node.core), last_deletions(0));
+    assert_eq!(node.core.state().stop_reason, StopReason::Removed);
+}
+
+#[test]
+fn a_removed_host_that_starts_again_deletes_updates_that_share_a_place() {
+    // The first and the last of the updates given back have the same place among those the core keeps.
+    let mut stored = records_of_a_removed_host(LINKS_SHARING_A_PLACE);
+    let mut memory = Memory::new(&former_config(), RANDOMNESS_BYTE);
+    let mut node = given_back(&mut memory, &stored);
+    let whole = of_a_host(&stored);
+    delete_after_start(&mut node, &mut stored, whole);
+    assert_eq!(of_a_host(&stored), 0);
+    assert_eq!(node.core.state().stop_reason, StopReason::Removed);
+}
+
+/// The epochs after which the updates of all but the first are one more than the places of the updates kept:
+/// [`KEPT`] and one beside them.
+const LINKS_SHARING_A_PLACE: usize = 7;
+
+#[test]
+fn a_removed_host_deletes_no_update_again_that_it_dropped_before() {
+    let mut memories = memories(&former_config(), DEVICES);
+    let nodes = nodes_in(&mut memories, former_config());
+    let groups = epochs(&nodes, LINKS_BEYOND_KEPT);
+    let hosted = groups.last().unwrap();
+    let mut stored: Stored = hosted
+        .host_records()
+        .into_iter()
+        .map(|(kind, bytes)| ((kind.value(), index_of(kind, &bytes, &former_config())), bytes))
+        .collect();
+    stored.extend(kept_records(&groups).into_iter().map(|(kind, index, bytes)| ((kind.value(), index), bytes)));
+    let mut memory = Memory::new(&former_config(), RANDOMNESS_BYTE);
+    let mut node = started_from(&mut memory, &mut stored, true);
+    let earliest = (RecordKind::OwnerKeyUpdate.value(), index(0));
+    assert!(!stored.contains_key(&earliest), "it is one more than the host keeps");
+    write_removal(&mut node, &removal_message(&nodes, hosted));
+    // Each deletion is of a record that is there.
+    while store_one(&mut node.core, &mut stored) {}
+    assert_eq!(of_a_host(&stored), 0);
+    assert_eq!(node.core.state().stop_reason, StopReason::Removed);
+}
+
+/// The epochs that a host left by one owner key update more than it keeps.
+const LINKS_BEYOND_KEPT: usize = 5;

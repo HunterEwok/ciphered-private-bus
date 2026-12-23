@@ -13,6 +13,7 @@
 ))]
 
 use super::bootstrap_codes::CodeCloseReason;
+use super::bootstrap_requests::{AdmissionRequest, encode_admission_request, longest_admission_request_record};
 use super::config::{Config, Limits};
 use super::events::Event;
 use super::log::KeyReference;
@@ -26,7 +27,7 @@ use super::unit_support::{
     Memory, Polled, config_with, entropy, first_suite, in_a_row, index_of, load, load_at, poll_record, store_next,
     test_limits,
 };
-use crate::codec::{CipherSuite, MessageKind, read_message_header};
+use crate::codec::{CipherSuite, DisplayName, MessageKind, read_message_header};
 use crate::crypto::{Signer, suite_crypto};
 use crate::status::Status;
 
@@ -61,6 +62,9 @@ pub(super) const MOST_ROUNDS: usize = 32;
 
 /// The first byte of the candidates for the device keys held outside the library, one for each side.
 pub(super) const FIRST_KEY_BYTES: [u8; 2] = [0x20, 0x21];
+/// The first byte of the candidates for the keys of the devices whose admission requests a test gives
+/// back, by the order of the requests.
+const FIRST_REQUEST_KEY_BYTES: [u8; 2] = [0x21, 0x51];
 /// A byte of the random input of the signatures made outside the library.
 const RANDOMNESS_BYTE: u8 = 0x5C;
 
@@ -417,6 +421,22 @@ pub(super) fn pair_on_disks(memories: &mut [Memory], number: u32) -> (Vec<Node<'
     settle_on(&mut nodes, &mut disks);
     nodes[HOST].event_kinds();
     (nodes, disks, group)
+}
+
+/// `CPB_RECORD_ADMISSION_REQUEST` of a device in a group of `suite`, the request `order` of its host.
+pub(super) fn request_record(suite: CipherSuite, order: usize) -> Vec<u8> {
+    let first = FIRST_REQUEST_KEY_BYTES[order];
+    let request = AdmissionRequest {
+        suite,
+        order: u32::try_from(order).unwrap(),
+        code_number: &vec![first; suite.lengths().hash],
+        device_key: &key_pair_from(suite_crypto(suite).unwrap(), Signer::Device, first).1,
+        proposed_display_name: DisplayName(PROPOSED_NAME),
+    };
+    let mut record = vec![0; longest_admission_request_record(suite)];
+    let length = encode_admission_request(&request, &mut record).unwrap();
+    record.truncate(length);
+    record
 }
 
 /// Bootstraps the new device of such a pair.

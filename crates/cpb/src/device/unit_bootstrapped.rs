@@ -20,12 +20,15 @@ use super::transmit::Destination;
 use super::unit_bootstrap_support::*;
 use super::unit_group_support::{TestGroup, key_pair_from};
 use super::unit_packets_support::{device_private, sealed_by};
-use super::unit_pipes_support::{Node, memories, session_in, signed_with};
+use super::unit_pipes_support::{Node, Passed, memories, session_in, signed_with};
 use super::unit_removal::absence_host_line;
 use super::unit_session_support::{START, external_core, poll_message};
 use super::unit_state::{decoded, host_line_message, numbered, update_with};
 use super::unit_support::{Memory, built_suites, first_suite};
-use crate::codec::{Announcement, AnyMessage, CipherSuite, MessageKind, OWN_MINOR_VERSION, SessionAnnouncement};
+use crate::codec::{
+    Announcement, AnyMessage, CipherSuite, Element, KeyNotInGroup, MessageKind, OWN_MINOR_VERSION, SessionAnnouncement,
+    SliceWriter,
+};
 use crate::crypto::{Signer, suite_crypto};
 use crate::status::Status;
 
@@ -264,14 +267,16 @@ fn a_group_state_that_names_the_device_makes_it_a_group_member() {
     }
 }
 
-#[test]
-fn a_device_key_outside_the_library_signs_the_announcement_to_the_group_once_the_device_is_named() {
-    let mut memories = memories(&bootstrap_config(), PAIR);
-    let mut external_memory = Memory::new(&external_bootstrap_config(), 0);
-    let (mut nodes, _) = host_and_new(&mut memories);
+/// A host and the new device it bootstrapped, whose device key is outside the library, with the private
+/// key.
+fn bootstrapped_with_external_key<'m>(
+    memories: &'m mut [Memory],
+    external_memory: &'m mut Memory,
+) -> (Vec<Node<'m>>, Vec<u8>) {
+    let (mut nodes, _) = host_and_new(memories);
     let crypto = suite_crypto(first_suite()).unwrap();
     let (private, public) = key_pair_from(crypto, Signer::Device, FIRST_KEY_BYTES[NEW]);
-    nodes[NEW].core = external_core(&mut external_memory, external_bootstrap_config(), &public);
+    nodes[NEW].core = external_core(external_memory, external_bootstrap_config(), &public);
     nodes[NEW].public = public;
     let (code, _) = issue(&mut nodes[HOST], None);
     start(&mut nodes[NEW], &code);
@@ -287,21 +292,30 @@ fn a_device_key_outside_the_library_signs_the_announcement_to_the_group_once_the
     // Nothing carries the announcement before a group state names the device: it is not asked for.
     assert!(!signed.contains(&MessageKind::SessionAnnouncement));
     assert!(nodes[NEW].core.is_bootstrapped());
+    (nodes, private)
+}
 
+/// Gives the new device of `nodes` a group state `number` that names it.
+fn name_new_device_in(nodes: &mut [Node<'_>], number: u32) {
+    nodes[NEW].event_kinds();
+    let members = [nodes[HOST].public.clone(), nodes[NEW].public.clone()];
+    let group = numbered(TestGroup::new(first_suite(), &members, HOST_LINE), number);
+    let message = host_line_message(&group, NEW_LINE);
+    assert_eq!(give_new(nodes, &message), Ok(()));
+    store_all(&mut nodes[NEW]);
+    assert_eq!(nodes[NEW].core.state().group_state_number, number);
+}
+
+#[test]
+fn a_device_key_outside_the_library_signs_the_announcement_to_the_group_once_the_device_is_named() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let mut external_memory = Memory::new(&external_bootstrap_config(), 0);
+    let (mut nodes, private) = bootstrapped_with_external_key(&mut memories, &mut external_memory);
     let sent_to_all =
         |nodes: &mut [Node<'_>]| sent(nodes).into_iter().find(|message| message.destination == Destination::AllDevices);
-    let named_in = |nodes: &mut [Node<'_>], number: u32| {
-        nodes[NEW].event_kinds();
-        let members = [nodes[HOST].public.clone(), nodes[NEW].public.clone()];
-        let group = numbered(TestGroup::new(first_suite(), &members, HOST_LINE), number);
-        let message = host_line_message(&group, NEW_LINE);
-        assert_eq!(give_new(nodes, &message), Ok(()));
-        store_all(&mut nodes[NEW]);
-        assert_eq!(nodes[NEW].core.state().group_state_number, number);
-    };
     // A cancelled signature drops the announcement that waited for it.
     let named = nodes[NEW].core.state().group_state_number + 1;
-    named_in(&mut nodes, named);
+    name_new_device_in(&mut nodes, named);
     let request = nodes[NEW].core.poll_signature_request().unwrap().unwrap();
     assert_eq!(request.message_kind, MessageKind::SessionAnnouncement);
     let request_id = request.request_id;
@@ -312,7 +326,7 @@ fn a_device_key_outside_the_library_signs_the_announcement_to_the_group_once_the
     assert!(sent_to_all(&mut nodes).is_none());
 
     // The next announcement of the session asks again.
-    named_in(&mut nodes, named + 1);
+    name_new_device_in(&mut nodes, named + 1);
     let request = nodes[NEW].core.poll_signature_request().unwrap().unwrap();
     assert_eq!(request.message_kind, MessageKind::SessionAnnouncement);
     let (request_id, content) = (request.request_id, request.signed_content.to_vec());
@@ -325,6 +339,47 @@ fn a_device_key_outside_the_library_signs_the_announcement_to_the_group_once_the
     let announced = sent_to_all(&mut nodes).unwrap();
     assert_eq!(session_in(&announced.bytes).device_signature, signature);
     assert!(nodes[NEW].core.poll_signature_request().unwrap().is_none(), "signed once");
+}
+
+#[test]
+fn a_key_not_in_group_asks_for_the_signature_of_the_announcement_its_answer_carries() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let mut external_memory = Memory::new(&external_bootstrap_config(), 0);
+    let (mut nodes, _) = bootstrapped_with_external_key(&mut memories, &mut external_memory);
+    let named = nodes[NEW].core.state().group_state_number + 1;
+    name_new_device_in(&mut nodes, named);
+    // The announcement to the group is dropped with its signature: nothing waits for one any more.
+    let request_id = nodes[NEW].core.poll_signature_request().unwrap().unwrap().request_id;
+    nodes[NEW].core.cancel_signature_request(request_id).unwrap();
+    sent(&mut nodes);
+    assert!(nodes[NEW].core.poll_signature_request().unwrap().is_none());
+
+    let device = nodes[NEW].device();
+    let session = nodes[NEW].core.session.unwrap().reference;
+    let notice = KeyNotInGroup {
+        minor_version: OWN_MINOR_VERSION,
+        device: device.as_bytes(),
+        session: session.as_bytes(),
+        tail: &[],
+    };
+    let mut bytes = vec![0; super::messages::longest_message_taken(first_suite())];
+    let mut writer = SliceWriter::new(&mut bytes);
+    notice.write(first_suite(), &mut writer).unwrap();
+    let length = writer.written();
+    let answers = |nodes: &mut [Node<'_>]| {
+        let answer = |message: &Passed| message.from == NEW && matches!(message.destination, Destination::Reply { .. });
+        sent(nodes).iter().filter(|message| answer(message)).count()
+    };
+    assert_eq!(give_new(&mut nodes, &bytes[..length]), Ok(()));
+    // The answer carries the announcement to the group, so it waits for the signature.
+    let request = nodes[NEW].core.poll_signature_request().unwrap().unwrap();
+    assert_eq!(request.message_kind, MessageKind::SessionAnnouncement);
+    let request_id = request.request_id;
+    assert_eq!(answers(&mut nodes), 0, "not signed yet");
+    // A cancelled signature drops the answer: it is neither sent nor asked for again.
+    nodes[NEW].core.cancel_signature_request(request_id).unwrap();
+    assert!(nodes[NEW].core.poll_signature_request().unwrap().is_none());
+    assert_eq!(answers(&mut nodes), 0);
 }
 
 #[test]
@@ -512,12 +567,12 @@ fn a_bootstrapped_device_discards_what_only_a_group_member_takes() {
     let message = crate::codec::AnnouncementWithLine {
         minor_version: OWN_MINOR_VERSION,
         group_state_number: SHOWN,
-        line: crate::codec::Element::read(&mut reader, first_suite()).unwrap(),
+        line: Element::read(&mut reader, first_suite()).unwrap(),
         announcement: Announcement::Session(session),
         tail: &[],
     };
     let mut bytes = super::unit_group_support::Bytes::default();
-    crate::codec::Element::write(&message, first_suite(), &mut bytes).unwrap();
+    Element::write(&message, first_suite(), &mut bytes).unwrap();
     assert_eq!(give_new(&mut nodes, &bytes.0), Err(Rule::None));
     // Alone it is taken: the host has a new session.
     assert_eq!(give_new(&mut nodes, &announced.bytes), Ok(()));

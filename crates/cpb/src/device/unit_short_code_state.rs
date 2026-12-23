@@ -15,14 +15,16 @@
 use super::bootstrap_exchange::OWN_EXCHANGE;
 use super::names::Rule;
 use super::short_code_device::WindowCloseReason;
-use super::short_code_records::ShortCodeFailures;
+use super::short_code_exchange::SecretValue;
+use super::short_code_records::{ShortCodeFailures, counts_in_a_row};
 use super::store::StoreContent;
 use super::unit_bootstrap_support::*;
+use super::unit_group_support::Bytes;
 use super::unit_pipes_support::{device_core_of, fill_events, memories};
 use super::unit_session_support::START;
 use super::unit_short_code_support::*;
 use super::unit_support::{Memory, built_suites};
-use crate::codec::{AnyMessage, MIN_PBKDF_ITERATIONS, MessageKind};
+use crate::codec::{AnyMessage, CipherSuite, MIN_PBKDF_ITERATIONS, MessageKind, ShortCodeContext};
 use crate::crypto::suite_crypto;
 use crate::status::Status;
 
@@ -161,5 +163,39 @@ fn a_device_tells_the_number_of_digits_of_its_short_codes() {
 fn a_reason_for_the_end_of_a_window_has_the_value_of_its_place_in_the_header() {
     for (place, reason) in WindowCloseReason::ALL.into_iter().enumerate() {
         assert_eq!(usize::try_from(reason.value()), Ok(place), "{reason:?}");
+    }
+}
+
+#[test]
+fn a_secret_of_an_exchange_is_erased_and_not_shown() {
+    let mut secret = SecretValue::<SECRET_LENGTH>::new();
+    secret.of_length(SECRET_LENGTH).unwrap().fill(NO_KEY_BYTE);
+    assert_eq!(secret.as_bytes(), [NO_KEY_BYTE; SECRET_LENGTH]);
+    assert_eq!(format!("{secret:?}"), "SecretValue");
+    secret.erase();
+    assert!(secret.as_bytes().is_empty());
+    assert_eq!(secret.of_length(SECRET_LENGTH).unwrap(), [0; SECRET_LENGTH]);
+}
+
+/// The length of a secret of the tests.
+const SECRET_LENGTH: usize = 4;
+
+#[test]
+fn failed_attempts_in_a_row_are_counted_with_sespake_alone() {
+    for suite in built_suites() {
+        assert_eq!(counts_in_a_row(suite), suite == CipherSuite::Gost256Gost512KuznyechikMgmStreebog256, "{suite:?}");
+    }
+}
+
+#[test]
+fn the_context_of_a_short_code_names_the_suite_and_the_group_of_the_host() {
+    for suite in short_code_suites() {
+        let mut memories = memories(&bootstrap_config(), PAIR);
+        let (mut nodes, group) = host_and_new_of(suite, &mut memories);
+        let mut expected = Bytes::default();
+        ShortCodeContext { cipher_suite: suite, group: group.group() }.write(&mut expected).unwrap();
+        let host = &mut nodes[HOST].core;
+        let length = host.write_short_code_context().unwrap();
+        assert_eq!(host.areas.signature_content[..length], expected.0);
     }
 }

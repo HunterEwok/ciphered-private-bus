@@ -251,9 +251,16 @@ fn a_group_member_becomes_the_host_and_the_former_one_a_group_member() {
     bring_up(&mut nodes, &mut storages);
     assert_eq!(nodes[FIRST].core.state().group_state_number, LATER + 1);
     assert!(storages[FIRST].has(RecordKind::FullGroupState));
+    let holds_a_member_group = |node: &Node<'_>| {
+        let areas = &node.core.areas;
+        [&*areas.group_state, &*areas.own_line, &*areas.host_line].map(|area| area.iter().any(|byte| *byte != 0))
+    };
+    assert_eq!(holds_a_member_group(&nodes[FIRST]), [true; 3]);
 
     update(&mut nodes[FIRST], &keys, 0);
     storages[FIRST].store_all(&mut nodes[FIRST]);
+    // What it held as a group member is erased, in memory as in the records.
+    assert_eq!(holds_a_member_group(&nodes[FIRST]), [false; 3]);
     let state = nodes[FIRST].core.state();
     assert_eq!((state.role, state.epoch, state.peer_count), (Role::HostWithoutGroupState, NEXT_EPOCH, 0));
     for kind in [RecordKind::OwnLine, RecordKind::HostLine, RecordKind::GroupState, RecordKind::CertificateNumber] {
@@ -713,9 +720,11 @@ fn a_copy_is_refused_by_the_first_check_it_does_not_pass() {
     let signed_by_another = [without_proof, &group.next_owner_key_proof_signed(&another.0)].concat();
     assert_eq!(give_copy(&mut new.core, &signed_by_another, &another.1, alone.len()), Err(Status::Discarded));
     assert_eq!(refused_by(&new.core), Rule::NextOwnerKey);
+    assert_eq!(new.core.last_error().unwrap().section, c"format 6.9");
     // The key given is the one the Group names, and the signature is not its.
     assert_eq!(give_copy(&mut new.core, &signed_by_another, keys.next(0), alone.len()), Err(Status::Discarded));
     assert_eq!(refused_by(&new.core), Rule::Signature);
+    assert_eq!(new.core.last_error().unwrap().section, c"format 6.9");
     give_copy(&mut new.core, &alone, keys.next(0), alone.len()).unwrap();
 }
 

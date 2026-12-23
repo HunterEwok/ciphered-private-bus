@@ -642,6 +642,11 @@ impl TestGroup {
         self.record(RecordKind::FullGroupState, &self.full_group_state())
     }
 
+    /// `CPB_RECORD_APPROVED_CHANGE` of a group owner who approved this group state.
+    pub(super) fn approved_change_record(&self) -> Vec<u8> {
+        self.record(RecordKind::ApprovedChange, &self.full_group_state())
+    }
+
     /// `CPB_RECORD_HOSTED_GROUP`: the Group of an epoch in which the device is or was the host.
     pub(super) fn hosted_group_record(&self) -> Vec<u8> {
         let whole = self.group_record();

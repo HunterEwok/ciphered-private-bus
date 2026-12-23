@@ -366,6 +366,18 @@ fn an_attempt_whose_bootstrap_packet_does_not_come_fails_with_its_window() {
 }
 
 #[test]
+fn counts_that_cannot_be_written_after_the_tag_of_the_host_verified_end_no_attempt() {
+    for suite in short_code_suites() {
+        let mut memories = memories(&bootstrap_config(), PAIR);
+        let (mut nodes, mut disk, _, _) = typed_pair(suite, &mut memories);
+        verify_at_the_device(&mut nodes, &mut disk);
+        assert_ne!(store_failing(&mut nodes[NEW], &mut disk, RecordKind::ShortCodeFailures), 0);
+        assert!(nodes[NEW].core.exchange(OWN_EXCHANGE).is_some());
+        assert_eq!(short_code_events(&mut nodes[NEW]), []);
+    }
+}
+
+#[test]
 fn a_window_whose_time_has_passed_when_another_opens_did_not_close_early() {
     for suite in short_code_suites() {
         let mut memories = memories(&bootstrap_config(), PAIR);

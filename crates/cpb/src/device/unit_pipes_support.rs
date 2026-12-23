@@ -93,16 +93,27 @@ pub(super) fn device_core(memory: &mut Memory, config: Config, position: usize) 
 
 /// As [`device_core`], with a device key of `suite`.
 pub(super) fn device_core_of(suite: CipherSuite, memory: &mut Memory, config: Config, position: usize) -> Node<'_> {
+    let (core, _) = core_with_key(suite, memory, config, position);
+    let public = core.device_public_key().unwrap().to_vec();
+    let address = TransportAddress::new(format!("device {position}").as_bytes()).unwrap();
+    Node { core, public, address, events: Vec::new(), payloads: Vec::new() }
+}
+
+/// A core at `position` that made its device key of `suite`, and the record of that key.
+fn core_with_key(suite: CipherSuite, memory: &mut Memory, config: Config, position: usize) -> (Core<'_>, Vec<u8>) {
     let mut core = memory.core(config);
     let byte = FIRST_ENTROPY_BYTE.wrapping_add(u8::try_from(position).unwrap());
     core.add_entropy(&entropy(byte)).unwrap();
     assert!(core.generate_device_key(u32::from(suite.value())).is_err(), "the seed is stored first");
     store_next(&mut core);
     core.generate_device_key(u32::from(suite.value())).unwrap();
-    store_next(&mut core);
-    let public = core.device_public_key().unwrap().to_vec();
-    let address = TransportAddress::new(format!("device {position}").as_bytes()).unwrap();
-    Node { core, public, address, events: Vec::new(), payloads: Vec::new() }
+    let key = store_next(&mut core).bytes;
+    (core, key)
+}
+
+/// The record of the device key of the core [`device_core`] makes with `config` at `position`.
+pub(super) fn device_key_record(config: Config, position: usize) -> Vec<u8> {
+    core_with_key(first_suite(), &mut Memory::new(&config, PIPE_FILL_BYTE), config, position).1
 }
 
 /// The group of the keys of `nodes`, in order, with the host at `host`.

@@ -361,7 +361,8 @@ impl Core<'_> {
 
     /// Holds the session of the other device of the exchange of slot `slot` as that of a peer with
     /// `facts`, if the table of peers has a free entry: the own addressed session announcement is owed
-    /// to it.
+    /// to it. The boot count of a message of the bootstrapping is neither remembered nor compared with one
+    /// remembered: the message belongs to an open code (format 7.5).
     pub(super) fn hold_session_of_exchange(&mut self, slot: usize, facts: LineFacts) -> Result<(), Failure> {
         let (Some(exchange), Some(peer)) = (self.exchange(slot), self.free_peer_slot()) else { return Ok(()) };
         let (suite, _) = self.group_crypto()?;

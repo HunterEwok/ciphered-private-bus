@@ -663,6 +663,7 @@ pub unsafe extern "C" fn cpb_core_init(
             peers: place_table(memory, layout.peers.offset, layout.peers.count),
             addresses: place_table(memory, layout.addresses.offset, layout.addresses.count),
             copied: place_table(memory, layout.copied.offset, layout.copied.count),
+            taken_sessions: place_table(memory, layout.taken_sessions.offset, layout.taken_sessions.count),
             transfers: place_table(memory, layout.transfers.offset, layout.transfers.count),
             queue: place_table(memory, layout.queue.offset, layout.queue.count),
             codes: place_table(memory, layout.codes.offset, layout.codes.count),

@@ -185,6 +185,24 @@ fn a_host_line_brings_a_member_through_the_epochs_it_missed() {
 }
 
 #[test]
+fn a_member_shows_no_host_number_of_the_epoch_before() {
+    let mut memories = memories(&state_config(), DEVICES);
+    let (mut nodes, groups) = ready_nodes(&mut memories, LINKS);
+    let first = &mut nodes[FIRST].core;
+    let accepted = first.group.unwrap().certificate;
+    assert_eq!(Some(first.state().host_number), accepted.map(|certificate| certificate.host_number));
+    assert_ne!(first.state().host_number, NO_HOST_NUMBER);
+    // An owner key update alone brings neither a group state nor a certificate of its epoch.
+    give(first, &anyone(), &groups[0].owner_key_update(&groups[1])).unwrap();
+    write_records(first);
+    let state = first.state();
+    assert_eq!((state.epoch, state.group_state_number), (groups[1].epoch, EARLIER));
+    assert_eq!((state.host_number, state.ready), (NO_HOST_NUMBER, false));
+    // What it keeps of the certificate for its record stays (format 6.7).
+    assert_eq!(first.group.unwrap().certificate, accepted);
+}
+
+#[test]
 fn a_certificate_without_a_host_number_beside_a_group_state_of_a_later_epoch_is_not_accepted() {
     let mut memories = memories(&state_config(), DEVICES);
     let (mut nodes, groups) = ready_nodes(&mut memories, LINKS);

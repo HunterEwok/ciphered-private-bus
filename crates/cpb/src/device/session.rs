@@ -251,6 +251,7 @@ impl Core<'_> {
         self.transfers.last_number = None;
         self.end_bootstrapping_session();
         self.end_pipes();
+        self.forget_taken_sessions();
     }
 
     /// Makes the key pair and the announcement of the own session once its record is confirmed,

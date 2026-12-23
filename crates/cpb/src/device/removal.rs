@@ -28,7 +28,7 @@ use super::receive::{Discard, Refusal};
 use super::session::Announcing;
 use super::transmit::{Destination, Lending, TransportAddress};
 use crate::codec::{
-    AnnouncementWithState, Element, HostLine, InclusionProof, KeyAbsenceProof, KeyNotInGroup, List,
+    Announcement, AnnouncementWithState, Element, HostLine, InclusionProof, KeyAbsenceProof, KeyNotInGroup, List,
     MAX_ABSENCE_NEIGHBORS, MESSAGE_HEADER_LENGTH, OWN_MINOR_VERSION, ProvenKey, SessionAnnouncement, SliceWriter,
     label, split_signature,
 };
@@ -105,25 +105,27 @@ enum Step {
 impl Core<'_> {
     /// Host: the answer to a session announcement from `from` of a device that no line of the
     /// group state it hosts names: a `KeyNotInGroup`, once for the key in this session (format
-    /// 7.6, item 1). `epoch` and `session_key` are those of the announcement, which the host
-    /// cannot check: it has no key to check it with.
+    /// 7.6, item 1). The host cannot check `announcement`: it has no key to check it with. One of a
+    /// session before one it took in its own session gets no answer (format 7.5).
     pub(super) fn answer_not_in_group(
         &mut self,
         from: &TransportAddress,
         device: KeyReference,
-        epoch: u16,
-        session_key: &[u8],
+        announcement: &Announcement<'_>,
     ) -> Result<(), Refusal> {
         let discard =
             |rule, location| Refusal::Discard(Discard::new(rule, SECTION_REMOVAL_NOTICE, location).of(device));
         if self.hosted.is_none() {
             return Err(discard(Rule::LineNotHeld, here!()));
         }
-        if self.served_groups().group(epoch)?.is_none() {
+        if self.served_groups().group(announcement.epoch())?.is_none() {
             return Err(discard(Rule::Epoch, here!()));
         }
+        if self.is_before_session_taken(device, announcement.boot_count()) {
+            return Err(discard(Rule::Session, here!()));
+        }
         self.check_answer_owed(device, Step::NotInGroup).map_err(|rule| discard(rule, here!()))?;
-        let session = self.reference(label::SESSION_REFERENCE, session_key)?;
+        let session = self.reference(label::SESSION_REFERENCE, announcement.session_key())?;
         self.clear_reply = Some(ClearReply::NotInGroup { address: *from, device, session });
         self.mark_answered(device, Step::NotInGroup);
         self.step(SECTION_REMOVAL_NOTICE, here!());
@@ -265,7 +267,7 @@ impl Core<'_> {
             return Err(discard(Rule::InclusionProof, here!()));
         }
         // The signature of the announcement, the costliest check, last.
-        let announcement = crate::codec::Announcement::Session(message.announcement);
+        let announcement = Announcement::Session(message.announcement);
         if !self.announcement_verifies(&announcement, super::receive::MemberKey::Given(message.line.line.member_key))? {
             return Err(discard(Rule::Signature, here!()));
         }

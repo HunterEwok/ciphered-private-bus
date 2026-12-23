@@ -329,10 +329,11 @@ ties the entries of one number together; the format signs the certificate as a w
 That a device which takes a certificate knows every suspension and every revoked key under its number
 is an assumption of `../bus/bus.pyv` and is shown by no lemma here.
 
-The rule that the host does not bootstrap a device whose key it keeps as copied (format, Sections 7.3
-and 8.4) is not in the model: the host answers a new device whatever evidence it holds, so the run
-`copied_device_key_goes_through_bootstrapping` is found also with a host that holds evidence against
-that key.
+The host bootstraps no device whose key it holds as copied (format, Sections 7.3 and 8.4): a
+restriction, `CopiedKeyNotBootstrapped`, and the lemma
+`host_bootstraps_no_device_whose_key_it_holds_as_copied`. A device here takes evidence of any key and
+holds it for good; the format has the host take it of the key of a line of its group state and hold
+it while that state has the line, so the host here refuses in more runs than the format has it refuse.
 
 The capture of a host gives the display name of an admission request it filed when the new device
 proposed that name to this host. This keeps nothing from the adversary: a name filed in any other

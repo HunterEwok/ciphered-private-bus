@@ -362,6 +362,7 @@
  * nothing_is_done_in_an_epoch_already_left, nothing_is_done_after_group_closure, nothing_is_done_after_removal,
  * nothing_is_done_after_evidence_against_the_own_key, nothing_is_done_after_a_raise_of_the_boot_count,
  * no_guess_of_a_short_code_after_its_time_is_over, bootstrapping_code_is_used_once,
+ * host_bootstraps_no_device_whose_key_it_holds_as_copied,
  * host_takes_only_the_new_device_named_in_the_code, new_device_takes_only_the_host_named_in_the_code,
  * new_device_takes_only_the_group_named_in_the_code, no_device_exchanges_packets_with_itself,
  * no_packet_is_accepted_under_an_ended_pipe and ended_session_is_not_exposed_by_a_later_compromise. The variant named
@@ -468,6 +469,8 @@
  *     when the two session key pairs of the evidence are not compared
  *   WITHOUT_ONE_DEVICE_KEY_OF_EVIDENCE breaks no_copied_key_evidence_against_an_uncompromised_device
  *     when the second signature of the evidence is checked with any device key
+ *   WITHOUT_REFUSAL_OF_A_COPIED_KEY_IN_BOOTSTRAPPING breaks host_bootstraps_no_device_whose_key_it_holds_as_copied
+ *     when the host bootstraps a device whose key it holds as copied
  *   WITHOUT_SIGNATURE_CHECK_BEFORE_RAISE breaks boot_count_is_raised_only_when_the_key_is_copied
  *     when a device raises its boot count on an announcement it has not checked
  *   WITHOUT_CHECK_FOR_OWN_SESSION_BEFORE_RAISE breaks boot_count_is_raised_only_when_the_key_is_copied
@@ -990,6 +993,19 @@ restriction Absent:
 #ifdef not WITHOUT_ONE_GROUP_OF_A_DEVICE
 restriction OneGroup:
   "All D O1 O2 #i #j. Binds(D, O1) @ i & Binds(D, O2) @ j ==> O1 = O2"
+#endif
+
+// The host does not bootstrap a device whose key it holds as copied: once it has taken the evidence, it answers no
+// announcement of a new device with that key and files no admission request for it (format 7.3 and 8.4). A device
+// here takes evidence of any key and holds it for good; in the format the host takes it of the key of a line of its
+// group state and holds it while that state has the line, so the host here refuses in more runs than the format has
+// it refuse. A variant drops the restriction.
+#ifdef not WITHOUT_REFUSAL_OF_A_COPIED_KEY_IN_BOOTSTRAPPING
+restriction CopiedKeyNotBootstrapped:
+  "(All H N ek1 ek2 c ekN code_secret #e #a.
+      Evidence(H, N, ek1, ek2, c) @ e & HostAnswered(H, N, ekN, code_secret) @ a ==> #a < #e)
+ & (All H N ek1 ek2 c ekH ekN proposedname code_secret G #e #i.
+      Evidence(H, N, ek1, ek2, c) @ e & Application(H, ekH, N, ekN, proposedname, code_secret, G) @ i ==> #i < #e)"
 #endif
 
 // What a bootstrapping code names is true: the key of the other side or the group, or nothing.
@@ -6032,6 +6048,7 @@ lemma copied_device_key_goes_through_bootstrapping: exists-trace
     & not (Ex v0 v1 v2 #x. ApprovedUpdate(v0, v1, v2) @ x)
     & not (Ex v0 v1 v2 v3 #x. SentBack(v0, v1, v2, v3) @ x)
     & not (Ex v0 v1 #x. Raised(v0, v1) @ x)
+    & not (Ex v0 v1 v2 v3 v4 #x. Evidence(v0, v1, v2, v3, v4) @ x)
     & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
     & Owner(P) @ o1
     & Owner(Q) @ o2
@@ -6136,6 +6153,50 @@ lemma two_sessions_with_one_boot_count_mean_a_copied_key:
 lemma no_copied_key_evidence_against_an_uncompromised_device:
   "All A B ek1 ek2 c #i #d. Evidence(A, B, ek1, ek2, c) @ i & Device(B) @ d ==>
       Ex #r. Captured(B) @ r & #r < #i"
+
+// The host bootstraps no device under a key it holds as copied: after the evidence it answers no new device with
+// that key and files no admission request for it. This is a comparison the host makes, a restriction here
+// (`CopiedKeyNotBootstrapped`); the variant drops it. The run `copied_device_key_goes_through_bootstrapping` is
+// that of a host that holds no evidence. The variant WITHOUT_REFUSAL_OF_A_COPIED_KEY_IN_BOOTSTRAPPING states the
+// lemma for one run: the host of a group takes evidence of the key of a compromised device and then answers a new
+// device with that key; every other honest step is named. This form is weaker than the lemma: it assumes no less
+// and has no fewer cases that make it hold.
+// property (goal 8): a host that holds evidence that a device key is copied bootstraps no device under that key.
+//   "The host keeps the evidence"
+#ifdef WITHOUT_REFUSAL_OF_A_COPIED_KEY_IN_BOOTSTRAPPING
+lemma host_bootstraps_no_device_whose_key_it_holds_as_copied:
+  "All H N ek1 ek2 c ekN code_secret fN fH fG G #e #a #r #v #f.
+        Evidence(H, N, ek1, ek2, c) @ e & HostAnswered(H, N, ekN, code_secret) @ a
+      & Captured(N) @ r & CodeIssued(code_secret, H, fN, N, fH, fG, G) @ v & Founded(H, G) @ f
+      & (All v0 v1 v2 v3 v4 #x. Evidence(v0, v1, v2, v3, v4) @ x ==> #x = #e)
+      & (All v0 v1 v2 v3 #x. HostAnswered(v0, v1, v2, v3) @ x ==> #x = #a)
+      & (All v0 #x. Captured(v0) @ x ==> #x = #r)
+      & (All v0 v1 v2 v3 v4 v5 v6 #x. CodeIssued(v0, v1, v2, v3, v4, v5, v6) @ x ==> #x = #v)
+      & (All v0 v1 #x. Founded(v0, v1) @ x ==> #x = #f)
+      & (All v0 v1 v2 #x #y #z. Owner(v0) @ x & Owner(v1) @ y & Owner(v2) @ z ==> #x = #y | #x = #z | #y = #z)
+      & (All D sk1 sk2 #x #y. Start(D, sk1) @ x & Start(D, sk2) @ y ==> #x = #y)
+      & not (Ex v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x)
+      & not (Ex v0 v1 v2 #x. ApprovedRoot(v0, v1, v2) @ x)
+      & not (Ex v0 v1 v2 v3 #x. Approved(v0, v1, v2, v3) @ x)
+      & not (Ex v0 v1 v2 v3 #x. Moved(v0, v1, v2, v3) @ x)
+      & not (Ex v0 v1 v2 #x. ApprovedUpdate(v0, v1, v2) @ x)
+      & not (Ex v0 v1 v2 v3 #x. SentBack(v0, v1, v2, v3) @ x)
+      & not (Ex v0 v1 #x. Raised(v0, v1) @ x)
+      & not (Ex v0 v1 v2 #x. BootstrapAnnounce(v0, v1, v2) @ x)
+      & not (Ex v0 v1 v2 v3 v4 #x. Accepted(v0, v1, v2, v3, v4) @ x)
+      & not (Ex v0 v1 #x. KeyOut(v0, v1) @ x)
+      & not (Ex v0 #x. AdvTree(v0) @ x)
+      & not (Ex v0 #x. RevealOwner(v0) @ x)
+      & not (Ex v0 v1 #x. CapturedSess(v0, v1) @ x)
+      ==>
+        #a < #e"
+#else
+lemma host_bootstraps_no_device_whose_key_it_holds_as_copied:
+  "(All H N ek1 ek2 c ekN code_secret #e #a.
+      Evidence(H, N, ek1, ek2, c) @ e & HostAnswered(H, N, ekN, code_secret) @ a ==> #a < #e)
+ & (All H N ek1 ek2 c ekH ekN proposedname code_secret G #e #i.
+      Evidence(H, N, ek1, ek2, c) @ e & Application(H, ekH, N, ekN, proposedname, code_secret, G) @ i ==> #i < #e)"
+#endif
 
 // A device raises its boot count only when its key is copied: an announcement signed with its own key
 // under a boot count it has not used is one the device did not sign. An announcement sent back, or an

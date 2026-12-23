@@ -11,6 +11,11 @@
 //!   Algorithm 2 and Section 3.4).
 //! - The message is `M' = 0 || 0 || M` (FIPS 204, Algorithm 2, with an empty context), given to
 //!   the hash that makes mu part by part, so that no part is copied.
+//!
+//! The crate keeps its keys on the stack: the matrix A of an expanded key of ML-DSA-87 alone takes
+//! 57344 bytes. So every part of a signature that needs much memory for itself is a function of its
+//! own that is never inlined: its memory is free again before the next part begins, and the
+//! parameter set that is not used takes none.
 
 use ml_dsa::{
     EncodedSignature, EncodedVerifyingKey, ExpandedSigningKey, MlDsaParams, Seed, Signature, SigningKey, VerifyingKey,
@@ -27,22 +32,59 @@ pub(super) const SEED_LENGTH: usize = 32;
 pub(super) const RANDOMNESS_LENGTH: usize = 32;
 /// The context string of every signature of the bus: empty (format 4.4).
 const EMPTY_CONTEXT: &[u8] = &[];
+/// Bytes of the message representative mu (FIPS 204, Algorithm 7).
+const REPRESENTATIVE_LENGTH: usize = 64;
 
-/// The signing key of a 32-byte seed; the copy of the seed is erased when it is dropped.
-fn signing_key<P: MlDsaParams>(seed: &[u8]) -> Result<SigningKey<P>, CryptoError> {
-    let seed = Zeroizing::new(Seed::try_from(seed).map_err(|_| CryptoError::Length)?);
-    Ok(SigningKey::from_seed(&seed))
+/// The seed of `bytes`; this copy is erased when it is dropped.
+fn seed_of(bytes: &[u8]) -> Result<Zeroizing<Seed>, CryptoError> {
+    Seed::try_from(bytes).map(Zeroizing::new).map_err(|_| CryptoError::Length)
+}
+
+/// The signing key of a seed, written to its place in the caller: every seed is a key.
+#[inline(never)]
+fn signing_key<P: MlDsaParams>(seed: &Seed) -> SigningKey<P> {
+    SigningKey::from_seed(seed)
+}
+
+/// Writes the public key of `key` into `public`.
+#[inline(never)]
+fn write_public_key<P: MlDsaParams>(key: &ExpandedSigningKey<P>, public: &mut [u8]) -> Result<(), CryptoError> {
+    write_exact(public, &key.verifying_key().encode())
 }
 
 /// The key pair of `seed` (FIPS 204, Algorithm 6): the seed is the private key.
+#[inline(never)]
 pub(super) fn key_pair<P: MlDsaParams>(seed: &[u8], private: &mut [u8], public: &mut [u8]) -> Result<(), CryptoError> {
-    let key = signing_key::<P>(seed)?;
-    write_exact(public, &key.expanded_key().verifying_key().encode())?;
+    let copy = seed_of(seed)?;
+    let key = signing_key::<P>(&copy);
+    write_public_key(key.expanded_key(), public)?;
     write_exact(private, seed)
+}
+
+/// The message representative mu of `message` under the context `context` (FIPS 204, Algorithm 7).
+#[inline(never)]
+fn representative<P: MlDsaParams>(
+    key: &ExpandedSigningKey<P>,
+    message: &[&[u8]],
+    context: &[u8],
+) -> Result<[u8; REPRESENTATIVE_LENGTH], CryptoError> {
+    key.verifying_key()
+        .compute_mu(
+            |hash| {
+                for part in message {
+                    hash.update(part);
+                }
+                Ok(())
+            },
+            context,
+        )
+        .map(Into::into)
+        .map_err(|_| CryptoError::Length)
 }
 
 /// A hedged signature of `message` under the context `context` (FIPS 204, Algorithm 2) with an
 /// expanded signing key.
+#[inline(never)]
 pub(super) fn sign_with_key<P: MlDsaParams>(
     key: &ExpandedSigningKey<P>,
     message: &[&[u8]],
@@ -54,19 +96,9 @@ pub(super) fn sign_with_key<P: MlDsaParams>(
     if randomness.len() != RANDOMNESS_LENGTH {
         return Err(CryptoError::Length);
     }
-    let mu = key
-        .verifying_key()
-        .compute_mu(
-            |hash| {
-                for part in message {
-                    hash.update(part);
-                }
-                Ok(())
-            },
-            context,
-        )
-        .map_err(|_| CryptoError::Length)?;
-    let value = key.sign_mu_randomized(&mu, &mut OneShotRandom::new(randomness)).map_err(|_| CryptoError::Sign)?;
+    let mu = representative(key, message, context)?;
+    let value =
+        key.sign_mu_randomized((&mu).into(), &mut OneShotRandom::new(randomness)).map_err(|_| CryptoError::Sign)?;
     write_exact(signature, &value.encode())
 }
 
@@ -79,12 +111,14 @@ pub(super) fn sign_with_context<P: MlDsaParams>(
     randomness: &[u8],
     signature: &mut [u8],
 ) -> Result<(), CryptoError> {
-    // Every seed of the right length is a key: the only refusal is of the length.
-    let key = signing_key::<P>(seed)?;
+    // The only refusal is of the length of the seed.
+    let copy = seed_of(seed)?;
+    let key = signing_key::<P>(&copy);
     sign_with_key(key.expanded_key(), message, context, randomness, signature)
 }
 
 /// `ML-DSA.Sign` with an empty context (format 4.4).
+#[inline(never)]
 pub(super) fn sign<P: MlDsaParams>(
     seed: &[u8],
     message: &[&[u8]],
@@ -123,6 +157,7 @@ pub(super) fn verify_with_context<P: MlDsaParams>(
 }
 
 /// `ML-DSA.Verify` with an empty context (format 4.4).
+#[inline(never)]
 pub(super) fn verify<P: MlDsaParams>(public: &[u8], message: &[&[u8]], signature: &[u8]) -> Result<(), CryptoError> {
     verify_with_context::<P>(public, message, EMPTY_CONTEXT, signature)
 }

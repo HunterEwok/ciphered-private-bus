@@ -17,7 +17,7 @@ const RANDOMNESS_BYTE: u8 = 9;
 /// panic.
 #[test]
 fn randomness_asked_twice_or_in_another_length_fails_the_signature() {
-    let key = signing_key::<MlDsa44>(&[SEED_BYTE; SEED_LENGTH]).unwrap();
+    let key = signing_key::<MlDsa44>(&seed_of(&[SEED_BYTE; SEED_LENGTH]).unwrap());
     let expanded = key.expanded_key();
     let mu = expanded
         .verifying_key()

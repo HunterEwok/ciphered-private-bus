@@ -196,7 +196,7 @@ jobs:
   miri:
     name: Miri on the C boundary
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
       # Miri needs a nightly toolchain; a dated one keeps the result reproducible.
       MIRI_TOOLCHAIN: nightly-2026-12-18

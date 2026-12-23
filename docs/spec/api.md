@@ -716,6 +716,14 @@ return `CPB_STATUS_NOT_IN_SUITE` there.
 
 The bootstrapping then goes on as with any code, with the same events (Section 7.2).
 
+Once the new device is bootstrapped, with a short code or any other, the core asks to delete
+`CPB_RECORD_SHORT_CODE_REGISTRATION` and `CPB_RECORD_SHORT_CODE_FAILURES`; in the suite with SESPAKE
+it asks to delete the registration also once the code is spent, and keeps the counts until the
+device issues a new code. If a deletion fails, the core asks again after the next start, and it uses
+neither record of a device that has been bootstrapped. A device whose code is printed needs the
+registration from its maker again, as at manufacture, to be bootstrapped with that code after its
+records have been erased.
+
 ### 7.4. Removal from the Group
 
 A device that the group owner has removed learns it from the host of the group: the host answers its
@@ -1192,8 +1200,8 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `CPB_RECORD_COPIED_KEY_EVIDENCE` | 9 | Copied key evidence about one device, held until it is passed to the host; the host keeps it while the device is in the group (goal 8). The index is the slot. |
 | `CPB_RECORD_COPIED_KEY_REFERENCE` | 10 | The key reference of a device whose key is copied, kept after the evidence is passed to the host (goal 8). The index is the slot. |
 | `CPB_RECORD_REMOVED` | 26 | That the group owner removed the device (assumption 5: that it has stopped; format 7.4, 9.7). |
-| `CPB_RECORD_SHORT_CODE_REGISTRATION` | 27 | New device: the registration of its short bootstrapping code, the salt and iterations and w0 and L, or Q_PW with SESPAKE; not the code (format 8.6). |
-| `CPB_RECORD_SHORT_CODE_FAILURES` | 28 | New device: its counts of failed attempts with the short bootstrapping code, written before each attempt (format 8.6). |
+| `CPB_RECORD_SHORT_CODE_REGISTRATION` | 27 | New device: the registration of its short bootstrapping code, the salt and iterations and w0 and L, or Q_PW with SESPAKE; not the code. Deleted once the device is bootstrapped with any code or, with SESPAKE, once the code is spent (format 8.6). |
+| `CPB_RECORD_SHORT_CODE_FAILURES` | 28 | New device: its counts of failed attempts with the short bootstrapping code, written before each attempt. Deleted once the device is bootstrapped with any code; those of a spent code stay until the device issues a new one (format 8.6). |
 | `CPB_RECORD_GROUP_CLOSURE` | 12 | The group closure the device took. A group member has stopped; the host brings group members that fell behind to its epoch and gives it to them (assumption 5, goal 10, format 6.6). |
 | `CPB_RECORD_FULL_GROUP_STATE` | 13 | Host: the full group state it hosts. On a device that took a group copy, the one of the copy, from which it begins its draft; it does not make the device the host (format 6.4, 11.5). |
 | `CPB_RECORD_GROUP_STATE_CERTIFICATE` | 15 | Host: the last group state certificate it issued, with its suspensions and key revocations, written before it is sent (assumption 5). |

@@ -27,6 +27,14 @@ is left out. The copy has a run exactly when the model has one. Left out are:
    of the run that sets one of them sets the other in the same words, the two hold the same value in every state of the
    run; the copy has the first in the place of the second.
 
+6. The immutable symbols nothing but axioms uses, together with those axioms, if such symbols can be found for every run
+   of the copy. They can, one after another, for
+   - a symbol nothing names: any will do;
+   - a relation r all of whose axioms are `!r(..)` or `r(..) & .. -> ..`: the empty one;
+   - a total order with its axioms and, if it has one, its least element: every set can be ordered so;
+   - the functions of the elements of a sort that no other symbol names, if all their axioms are `.. -> A = B` for A and
+     B of that sort: the sort may have one element.
+
 The properties (`safety`, `invariant`) are not part of a question about a run; those that name something left out
 are left out too.
 usage: python3 bus_slice.py <in.pyv> <out.pyv>   (prints the names left out)"""
@@ -205,6 +213,52 @@ for sort in re.findall(r'^sort (\w+)', code, re.M):
     found = ascending(sort, free)
     if found: free, left, order = found[0], found[1], order | found[2]
 dropped = (cells - left) | (set(definitions) - left) | order
+
+def used_by_axioms_only():
+    """The immutable symbols and the axioms of rule 6, in the copy the other rules gave."""
+    symbols = {found['name']: flat(found['type']).split(' @')[0] for found in SYMBOL.finditer(code)
+               if found['kind'] == 'immutable' and found['name'] not in dropped}
+    asked = [flat(axiom)[len('axiom '):] for axiom in axioms if not names(axiom) & dropped]
+    used = set(names(run))
+    for name in left & set(definitions): used |= definitions[name]
+    for step, parts in bodies.items():
+        for part in parts:
+            changed = re.match(r'\(?new\((\w+)', part)
+            if part not in free and not (changed and changed[1] in dropped): used |= names(part)
+    for fact in facts:
+        if not names(fact) & dropped: used |= names(fact)
+    mutable_types = ' '.join(found['type'] for found in SYMBOL.finditer(code)
+                             if found['kind'] == 'mutable' and found['name'] not in dropped)
+    params = ' '.join(found['params'] for found in steps)
+    gone = set()
+    def of(group): return [axiom for axiom in asked if names(axiom) & group]
+    def plain(axiom): return not re.search(r'<->|\bforall\b|\bexists\b', axiom)
+    def empty(name): return all(plain(axiom) and re.match(r'!%s\([^()]*\)$|%s\([^()]*\) (?:& .*)?-> ' % (name, name), axiom)
+                                and '|' not in axiom.split(' -> ')[0] for axiom in of({name}))
+    def groups():
+        for name, kind in symbols.items():
+            if not of({name}) or kind.startswith('(') and ':' not in kind and empty(name): yield {name}
+            pair = re.fullmatch(r'\((\w+), (\w+)\)', kind)
+            if pair and pair[1] == pair[2]:
+                for least in [None] + [other for other, its in symbols.items() if its == ': ' + pair[1]]:
+                    wanted = {text.format(le=name, least=least) for text in ORDER_AXIOMS if least or '{least}' not in text}
+                    if set(of({name, least} - {None})) == wanted: yield {name, least} - {None}
+        for sort in re.findall(r'^sort (\w+)', code, re.M):
+            group = {name for name, kind in symbols.items() if re.search(r'\b%s\b' % sort, kind)}
+            if re.search(r'\b%s\b' % sort, mutable_types + ' ' + params + ' ' + run): continue
+            field = r'\(%s\): (?!%s\b)\w+' % (sort, sort)
+            if not group or not all(re.fullmatch(field, symbols[name]) for name in group): continue
+            def one(axiom):
+                equal = re.search(r' -> (\w+) = (\w+)$', axiom)
+                of_the_sort = r'\b(?:%s)\(%s\)'
+                return equal and plain(axiom) and all(re.search(of_the_sort % ('|'.join(group), side), axiom) for side in equal.groups())
+            if all(one(axiom) for axiom in of(group)): yield group
+    while True:
+        group = next((group for group in groups() if not group & used), None)
+        if group is None: return gone
+        gone |= group; asked = [axiom for axiom in asked if not names(axiom) & group]
+        for name in group: del symbols[name]
+dropped |= used_by_axioms_only()
 
 def whole(text): return re.sub(r'#.*', '', text)
 def names_dropped(text): return bool(names(text) & dropped)

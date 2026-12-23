@@ -276,6 +276,9 @@ no run. The sequence numbers of packets are such numbers in a run that takes no 
 packet and claims nothing about them. A cell that begins with the value of another one and is set with it,
 in the same words, by every step of the run repeats it, and the copy has one of the two: so the boot count
 a device keeps is the boot count of its session in a run in which no device takes an announcement of its own.
+Symbols that never change and that nothing but axioms uses are left out with these axioms where they can be
+found for every run of the copy, whatever else it holds: an order of a sort, the adjacency of epochs with the
+owner keys of an epoch, the fields of a transfer key. So nothing the solver is asked about stands unused.
 
 mypyvy does not check that the verification conditions lie in a decidable fragment. A result
 "all ok" is a proof. The time Z3 takes on one question depends on its random seed: a second under

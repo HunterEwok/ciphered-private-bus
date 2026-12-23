@@ -26,7 +26,7 @@ jobs:
     timeout-minutes: 60
     env:
       # Ivy is published for CPython 3.10 alone; uv installs that version.
-      UV_VERSION: 0.11.32
+      UV_URL: https://github.com/astral-sh/uv/releases/download/0.11.32/uv-x86_64-unknown-linux-gnu.tar.gz
       UV_NAME: uv-x86_64-unknown-linux-gnu
       UV_SHA256: aab924fd522efd06f1c5f3b93a243864fc453132c94b2dc49f1371b528a4b967
     steps:
@@ -37,7 +37,7 @@ jobs:
       - name: Install Ivy, each package pinned by hash
         run: |
           cd "$RUNNER_TEMP"
-          curl -fsSLO "https://github.com/astral-sh/uv/releases/download/$UV_VERSION/$UV_NAME.tar.gz"
+          curl -fsSL -o "$UV_NAME.tar.gz" "$UV_URL"
           echo "$UV_SHA256  $UV_NAME.tar.gz" | sha256sum --check
           tar -xzf "$UV_NAME.tar.gz"
           "$UV_NAME/uv" venv --python-preference only-managed --python 3.10 ivy

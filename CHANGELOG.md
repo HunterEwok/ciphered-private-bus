@@ -105,6 +105,10 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   updates and a proof made with the next owner key; a device that takes it with that key becomes
   the host once the group owner updates the owner key and approves a group state on it, whether
   the former host works or is lost.
+- Application protocols above the bus in `docs/spec/application-protocols.md`: the form Request and
+  Response, with which a device answers a request and recognizes repeated copies of it, and the protocols
+  Echo (0x0001), Device Description (0x0002) and Transfer Receipt (0x0003), the first numbers in the
+  registry of application protocols of the message format.
 - C interface of the bus in `docs/spec/api.md`, part of the specification with the goals, the
   glossary and the message format: a core without input or output that the
   application drives with messages, time, random bytes and commands, and that answers with

@@ -23,6 +23,7 @@ from cpb_format.errors import FormatError
 
 from cpb_device import short_code, tree
 from cpb_device.wire import (
+    CERTIFICATE,
     CODE_NUMBER,
     DISPLAY_NAME,
     ENCAPSULATION_REFERENCE,
@@ -897,9 +898,11 @@ class Device:
     def take_certificate(self, certificate: dict[str, Any]) -> None:
         self.certificate = certificate
         self.certificate_in_session = True
+        signed = self.wire.to_be_signed("GroupStateCertificate", self.wire.write("GroupStateCertificate", certificate))
         self.tell(
             "certificate_taken",
             host_number=certificate["host_number"],
+            reference=self.wire.ref(CERTIFICATE, signed),
             revoked=rules.line_set_members(certificate["revoked"]),
         )
         for pipe in self.pipes.values():

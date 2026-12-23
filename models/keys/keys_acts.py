@@ -46,7 +46,8 @@ FACTS = {'Bound': (0, 1), 'Peer': (0, 1), 'Line': (0, 1), 'Made': (0, 7), 'CodeH
 NOT_DEVICE = {'Owner', 'Device', 'Found', 'ApproveRoot', 'ApproveUpdate', 'Approve', 'ApproveAbsent', 'ApproveClosure',
               'ProveNextKey',
               'Capture', 'CaptureSession', 'CaptureSecret', 'CaptureAdmissions', 'RevealOwner', 'LeakCodeSecret',
-              'GuessCode', 'OfflineTest', 'OfflineNumber', 'AdvTree', 'AdvAbsent'}
+              'GuessCode', 'OfflineTest', 'OfflineNumber', 'OfflineConfirmation', 'ShortCodeKey', 'AdvTree',
+              'AdvAbsent'}
 # steps of a device that name no group, and why
 NO_GROUP = {
     'Start': 'a session is drawn by the device, not in a group; a stopped device may only restart',

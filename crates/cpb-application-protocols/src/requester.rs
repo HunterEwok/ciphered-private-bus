@@ -6,6 +6,7 @@
 use cpb::codec::MIN_PACKET_NUMBER;
 use cpb::device::log::KeyReference;
 
+use crate::description::DeviceDescription;
 use crate::limits::{free_place, slot_length};
 use crate::log::{LogCause, LogRecord};
 use crate::logical_device::LogicalDevice;
@@ -13,12 +14,13 @@ use crate::message::{
     ErrorCode, ExchangeId, FirstPacket, MIN_RESPONSE_LENGTH, REQUEST_HEADER_LENGTH, RequestHeader, packets_of,
     read_first_packet, usable_diagnostic, write_request,
 };
-use crate::protocols::RequestResponse;
+use crate::protocols::{RequestResponse, is_standard};
+use crate::receipt::TransferReceipt;
 use crate::receiving::Next;
 use crate::refusal::Refusal;
 use crate::slots::{BodyPlace, Decision, Exchange, OpenTransfer};
 use crate::transfers::IncomingTransfer;
-use crate::{ApplicationProtocols, ECHO, TRANSFER_RECEIPT, Unknown};
+use crate::{ApplicationProtocols, DEVICE_DESCRIPTION, ECHO, TRANSFER_RECEIPT, Unknown};
 
 impl ApplicationProtocols<'_> {
     /// Sends a request of a protocol of the application and gives the identifier of its exchange,
@@ -37,7 +39,7 @@ impl ApplicationProtocols<'_> {
         max_response_length: u32,
         body: &[u8],
     ) -> Result<ExchangeId, Refusal> {
-        if (ECHO..=TRANSFER_RECEIPT).contains(&protocol) {
+        if is_standard(protocol) {
             return Err(Refusal::UnknownProtocol);
         }
         self.begin_exchange(device, now, responder, protocol, max_response_length, body)
@@ -304,8 +306,11 @@ impl ApplicationProtocols<'_> {
     /// The decision of a response that came whole in one packet.
     fn read_response(&mut self, now: u64, slot: usize, body: &[u8]) -> Decision {
         let Some(Some(exchange)) = self.tables.exchanges.get(slot) else { return Decision::NotUnderstood };
-        if exchange.protocol == ECHO {
-            return self.read_echo_response(now, slot, body);
+        match exchange.protocol {
+            ECHO => return self.read_echo_response(now, slot, body),
+            TRANSFER_RECEIPT => return TransferReceipt::read(body).map_or(Decision::NotUnderstood, Decision::Receipt),
+            DEVICE_DESCRIPTION if DeviceDescription::read(body).is_none() => return Decision::NotUnderstood,
+            _ => {}
         }
         let place = self.request_bytes_mut(slot).get_mut(..body.len());
         place.map_or(Decision::NotUnderstood, |place| {
@@ -338,9 +343,14 @@ impl ApplicationProtocols<'_> {
             self.log_discarded(now, transfer, Some(exchange), LogCause::NoSuchExchange);
             return false;
         };
-        let decision = if has_short_packet { Decision::NotUnderstood } else { Decision::Response(place) };
+        let malformed = || {
+            transfer.protocol == DEVICE_DESCRIPTION
+                && self.incoming_body(place).and_then(DeviceDescription::read).is_none()
+        };
+        let understood = !has_short_packet && !malformed();
+        let decision = if understood { Decision::Response(place) } else { Decision::NotUnderstood };
         self.decide(now, transfer, slot, decision);
-        !has_short_packet
+        understood
     }
 
     fn decide(&mut self, now: u64, transfer: &IncomingTransfer, slot: usize, decision: Decision) {

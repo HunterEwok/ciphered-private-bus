@@ -117,6 +117,30 @@ impl ProtocolDefinition<'_> {
         Self::one_packet_requests(ECHO, answers)
     }
 
+    /// Device Description; `answers` says whether the device answers requests for its description,
+    /// `notifications` which descriptions it takes unasked, and `longest_response` the most data
+    /// packets it takes in a response (`application-protocols.md` 5).
+    #[must_use]
+    pub const fn device_description(answers: bool, notifications: Notifications, longest_response: u32) -> Self {
+        Self {
+            number: DEVICE_DESCRIPTION,
+            private_name: "",
+            form: Form::RequestResponse(RequestResponse {
+                longest_request: if answers { ONE_PACKET } else { 0 },
+                longest_response,
+                modes: RequestModes::All(RequestMode::Idempotent),
+                notifications,
+            }),
+        }
+    }
+
+    /// Transfer Receipt; `answers` says whether the device answers, and it can ask in either case
+    /// (`application-protocols.md` 6).
+    #[must_use]
+    pub const fn transfer_receipt(answers: bool) -> Self {
+        Self::one_packet_requests(TRANSFER_RECEIPT, answers)
+    }
+
     const fn one_packet_requests(number: u16, answers: bool) -> Self {
         Self {
             number,
@@ -157,7 +181,19 @@ impl ProtocolDefinition<'_> {
         };
         let form_is_valid = match (self.number, self.form) {
             (RESERVED_NUMBER, _) | (ECHO..=TRANSFER_RECEIPT, Form::Other { .. }) => false,
-            (ECHO, Form::RequestResponse(form)) => is_like(form, Self::echo(true).form),
+            // The standard protocols have idempotent requests of one packet; two of them have only
+            // such responses too, and no notifications.
+            (ECHO | TRANSFER_RECEIPT, Form::RequestResponse(form))
+                if form.longest_response > ONE_PACKET || form.notifications != Notifications::NotTaken =>
+            {
+                false
+            }
+            (ECHO..=TRANSFER_RECEIPT, Form::RequestResponse(form))
+                if form.longest_request > ONE_PACKET
+                    || !matches!(form.modes, RequestModes::All(RequestMode::Idempotent)) =>
+            {
+                false
+            }
             // Every message of the form has to fit in the memory where it is put together.
             (_, Form::RequestResponse(_)) => self.receive_limit() <= limits.longest_message_taken,
             (_, Form::Other { .. }) => true,
@@ -166,14 +202,9 @@ impl ProtocolDefinition<'_> {
     }
 }
 
-/// Whether `form` takes and asks for no more than `standard`, the form of a protocol of the
-/// specification.
-fn is_like(form: RequestResponse, standard: Form) -> bool {
-    let Form::RequestResponse(standard) = standard else { return false };
-    form.longest_request <= standard.longest_request
-        && form.longest_response <= standard.longest_response
-        && matches!(form.modes, RequestModes::All(RequestMode::Idempotent))
-        && form.notifications == standard.notifications
+/// Whether `protocol` is one of this crate, whose messages the application does not see.
+pub(crate) const fn is_standard(protocol: u16) -> bool {
+    matches!(protocol, ECHO..=TRANSFER_RECEIPT)
 }
 
 /// Whether every byte of `name` is one that a `private_name` may have (`application-protocols.md`

@@ -41,6 +41,8 @@ pub enum LogCause {
     PacketNotFull,
     /// The body does not follow the specification of the protocol.
     MalformedBody,
+    /// The description of this device is longer than [`crate::Limits::longest_message_sent`].
+    DescriptionTooLong,
     /// The response is longer than the requester takes.
     ResponseTooLong,
     /// The response of a request that was executed is no longer kept.
@@ -87,6 +89,7 @@ impl LogCause {
             Self::RequestTooLong => "request longer than the longest taken",
             Self::NoRoomForRequest => "no room to execute the request now",
             Self::PacketNotFull => "data packet before the last is not full",
+            Self::DescriptionTooLong => "no memory for the whole description",
             Self::MalformedBody => "body does not follow the specification of the protocol",
             Self::ResponseTooLong => "response longer than the requester takes",
             Self::ResponseNotKept => "request executed earlier, response not kept",

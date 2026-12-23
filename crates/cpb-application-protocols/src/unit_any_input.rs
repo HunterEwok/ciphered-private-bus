@@ -83,7 +83,8 @@ fn no_input_stops_the_protocols_or_repeats_an_execution() {
             }
             match random.below(20) {
                 0..=4 => {
-                    let protocol = random.one_of(&[ECHO, LOCK, LOCK, MIXED, FILES, 9]);
+                    let protocol =
+                        random.one_of(&[ECHO, LOCK, LOCK, MIXED, FILES, 9, DEVICE_DESCRIPTION, TRANSFER_RECEIPT]);
                     let _ = bench.open(sender, number, random.below(4), protocol);
                     if random.below(2) == 0 {
                         let _ = bench.packet(sender, number, 1, true, &random.message(boot));
@@ -113,6 +114,15 @@ fn no_input_stops_the_protocols_or_repeats_an_execution() {
                     } else if let Ok(exchange) = exchange {
                         let _ = bench.protocols.stop_waiting(&mut bench.device, NOW, exchange);
                     }
+                }
+                18 if random.below(2) == 0 => {
+                    let responder = device(sender);
+                    let (core, protocols) = (&mut bench.device, &mut bench.protocols);
+                    let _ = protocols.request_description(core, NOW, &responder, 2, &[ECHO]);
+                    let name = TransferName { boot_count: BOOT, group_state_number: 1, transfer_number: number };
+                    let _ = protocols.request_receipt(core, NOW, &responder, name);
+                    let _ = protocols.send_description(core, NOW, &responder);
+                    let _ = protocols.discard_transfer(core, NOW, &responder, number);
                 }
                 18 => {
                     let _ = bench.protocols.send_notification(&mut bench.device, NOW, &device(sender), LOCK, b"on");

@@ -5,15 +5,10 @@
 //! input without a panic.
 
 use crate::message::*;
+use crate::unit_support::hex;
 
 const REQUESTER: u32 = 7;
 const RESPONDER: u32 = 3;
-
-fn hex(text: &str) -> Vec<u8> {
-    let digits: String = text.chars().filter(char::is_ascii_hexdigit).collect();
-    let pairs = digits.as_bytes().chunks(2).map(|pair| str::from_utf8(pair).unwrap());
-    pairs.map(|pair| u8::from_str_radix(pair, 16).unwrap()).collect()
-}
 
 fn exchange(exchange_number: u32) -> ExchangeId {
     ExchangeId { boot_count: REQUESTER, exchange_number }

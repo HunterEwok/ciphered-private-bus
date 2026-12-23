@@ -13,9 +13,10 @@ use crate::limits::free_place;
 use crate::log::{LogCause, LogRecord};
 use crate::logical_device::{LogicalDevice, PeerDevice};
 use crate::message::{ExchangeId, packets_of, write_notification};
+use crate::protocols::is_standard;
 use crate::refusal::{Cause, Refusal};
 use crate::slots::{Exchange, Given, OpenTransfer, Outgoing, OutgoingStage, give_packets};
-use crate::transfers::next_to_forget;
+use crate::transfers::{TransferName, next_to_forget};
 use crate::{ApplicationProtocols, MAX_EXCHANGE_NUMBER};
 
 /// Why a waiting message is not sent now.
@@ -118,7 +119,15 @@ impl ApplicationProtocols<'_> {
         let number = device
             .open_transfer(now, &message.device, packets_of(message.length), message.protocol)
             .map_err(Hold::of_status)?;
-        self.set_stage(slot, OutgoingStage::Sending(OpenTransfer { number, next_packet: MIN_PACKET_NUMBER }));
+        let state = device.state();
+        if let Some(Some(message)) = self.tables.outgoing.get_mut(slot) {
+            message.stage = OutgoingStage::Sending(OpenTransfer { number, next_packet: MIN_PACKET_NUMBER });
+            message.transfer = Some(TransferName {
+                boot_count: state.boot_count,
+                group_state_number: state.group_state_number,
+                transfer_number: number,
+            });
+        }
         self.give_message(device, now, slot);
         Ok(())
     }
@@ -132,6 +141,13 @@ impl ApplicationProtocols<'_> {
             Given::Whole => self.sending_ended(slot),
             Given::Blocked => {}
             Given::Refused(status) => self.not_sent(now, slot, Some(status)),
+        }
+    }
+
+    /// Sets the length of the outgoing message `slot`, whose bytes lie there.
+    pub(crate) fn set_outgoing_length(&mut self, slot: usize, length: usize) {
+        if let Some(Some(message)) = self.tables.outgoing.get_mut(slot) {
+            message.length = length;
         }
     }
 
@@ -258,18 +274,39 @@ impl ApplicationProtocols<'_> {
         protocol: u16,
         body: &[u8],
     ) -> Result<ExchangeId, Refusal> {
+        if is_standard(protocol) {
+            return Err(Refusal::UnknownProtocol);
+        }
+        let length = crate::EXCHANGE_HEADER_LENGTH.saturating_add(body.len());
+        self.begin_notification(device, now, receiver, protocol, length, |protocols, slot, exchange| {
+            write_notification(protocols.outgoing_bytes_mut(slot), exchange, body)
+        })
+    }
+
+    /// Sends a notification of `length` bytes that `write` puts into the outgoing message of the
+    /// place it is given.
+    pub(crate) fn begin_notification<D: LogicalDevice>(
+        &mut self,
+        device: &mut D,
+        now: u64,
+        receiver: &KeyReference,
+        protocol: u16,
+        length: usize,
+        write: impl FnOnce(&mut Self, usize, ExchangeId) -> Option<usize>,
+    ) -> Result<ExchangeId, Refusal> {
         self.follow(now, &device.state());
-        if self.form(protocol).is_none() || protocol == crate::ECHO || protocol == crate::TRANSFER_RECEIPT {
+        if self.form(protocol).is_none() {
             return Err(Refusal::UnknownProtocol);
         }
         let exchange = self.next_exchange()?;
         Self::check_receiver(device, receiver)?;
         let slot = self.find_outgoing_place(device).ok_or(Refusal::NoRoom)?;
-        if body.len().saturating_add(crate::EXCHANGE_HEADER_LENGTH) > self.lengths.outgoing {
+        // Before a kept response gives way for it.
+        if length > self.lengths.outgoing {
             return Err(Refusal::TooLong);
         }
         self.free_outgoing(slot);
-        let length = write_notification(self.outgoing_bytes_mut(slot), exchange, body).ok_or(Refusal::TooLong)?;
+        let length = write(self, slot, exchange).ok_or(Refusal::TooLong)?;
         let order = self.next_order();
         self.place_message(
             slot,
@@ -281,6 +318,7 @@ impl ApplicationProtocols<'_> {
                 is_notification: true,
                 length,
                 stage: OutgoingStage::Waiting,
+                transfer: None,
             },
         );
         self.last_exchange = Some(exchange);

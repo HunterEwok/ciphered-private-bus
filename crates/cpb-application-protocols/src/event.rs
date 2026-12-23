@@ -5,8 +5,10 @@
 
 use cpb::device::log::KeyReference;
 
+use crate::description::DeviceDescription;
 use crate::message::{ErrorCode, ExchangeId, Execution};
 use crate::protocols::RequestMode;
+use crate::receipt::TransferReceipt;
 use crate::refusal::Cause;
 
 /// Whose an event of the logical device was.
@@ -36,6 +38,10 @@ pub enum Outcome<'a> {
         /// was more than one copy, since the response does not tell which one it answers.
         round_trip_time: Option<u64>,
     },
+    /// The description of the other device.
+    Description(DeviceDescription<'a>),
+    /// What the receiver of a transfer knows of it.
+    Receipt(TransferReceipt),
     /// The responder answered with an error.
     Error {
         /// The code, by which the application decides.
@@ -96,6 +102,15 @@ pub enum ProtocolEvent<'a> {
         exchange: ExchangeId,
         /// The body.
         body: &'a [u8],
+    },
+    /// Another device sent its description without being asked.
+    Description {
+        /// Its sender.
+        device: KeyReference,
+        /// The identifier of the notification.
+        exchange: ExchangeId,
+        /// What it says of itself.
+        description: DeviceDescription<'a>,
     },
 }
 

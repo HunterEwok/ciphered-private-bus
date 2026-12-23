@@ -6,19 +6,23 @@
 
 use cpb::codec::MAX_PAYLOAD_LENGTH;
 
+use crate::description::DeviceDescription;
 use crate::log::{LogCause, LogRecord};
 use crate::logical_device::LogicalDevice;
 use crate::message::{
     ErrorCode, ExchangeId, MIN_RESPONSE_LENGTH, REQUEST_HEADER_LENGTH, RequestHeader, packets_of, write_error,
     write_response,
 };
-use crate::protocols::{Notifications, RequestMode, RequestModes};
+use crate::protocols::{Notifications, RequestMode, RequestModes, is_standard};
 use crate::receiving::Next;
 use crate::records::{Progress, Remembered, SourceKind};
 use crate::refusal::Refusal;
-use crate::slots::{Incoming, IncomingStage, Outgoing, OutgoingStage};
+use crate::slots::{BodyPlace, Incoming, IncomingStage, Outgoing, OutgoingStage};
 use crate::transfers::IncomingTransfer;
-use crate::{ApplicationProtocols, DiagnosticsMode, ECHO, RequestHandle};
+use crate::{
+    ApplicationProtocols, DEVICE_DESCRIPTION, DiagnosticsMode, ECHO, EXCHANGE_HEADER_LENGTH, RequestHandle,
+    TRANSFER_RECEIPT,
+};
 
 /// What the responder does with a request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -59,12 +63,22 @@ impl ApplicationProtocols<'_> {
             self.carry_out(device, now, transfer, header, verdict);
             return if whole { Next::Done } else { Next::Discard };
         };
-        // Echo has no message of more than one packet, so its request needs no place of its own.
-        if transfer.protocol == ECHO && whole {
-            self.answer(device, now, transfer, header.exchange, |place| write_response(place, header.exchange, body));
-            return Next::Done;
+        // The requests of the standard protocols have one packet and are answered at once.
+        if !whole {
+            return Next::Store;
         }
-        Next::Store
+        let exchange = header.exchange;
+        match transfer.protocol {
+            ECHO => {
+                self.answer(device, now, transfer, exchange, |place| write_response(place, exchange, body));
+            }
+            DEVICE_DESCRIPTION => {
+                self.answer_description(device, now, transfer, exchange, header.max_response_length, body);
+            }
+            TRANSFER_RECEIPT => self.answer_receipt(device, now, transfer, exchange, body),
+            _ => return Next::Store,
+        }
+        Next::Done
     }
 
     /// The mode of a request, by the part of its body in packet 1.
@@ -121,10 +135,8 @@ impl ApplicationProtocols<'_> {
         if transfer.max_length > form.longest_request {
             return refuse(ErrorCode::REQUEST_TOO_LONG, LogCause::RequestTooLong, once);
         }
-        // Line 8. Echo is answered at once and takes no place for the request.
-        let has_place = protocol == ECHO
-            || self.assembling(transfer.order).is_some()
-            || self.find_incoming_place(&transfer.sender).is_some();
+        // Line 8. The standard protocols are answered at once and take no place for the request.
+        let has_place = is_standard(protocol) || self.find_incoming_place(&transfer.sender).is_some();
         let has_record = !once || self.records().have_room();
         if !has_place || !has_record {
             return refuse(ErrorCode::BUSY, LogCause::NoRoomForRequest, once);
@@ -225,6 +237,19 @@ impl ApplicationProtocols<'_> {
         });
     }
 
+    /// Sends an error in answer to an idempotent request.
+    pub(crate) fn refuse_with<D: LogicalDevice>(
+        &mut self,
+        device: &D,
+        now: u64,
+        transfer: &IncomingTransfer,
+        exchange: ExchangeId,
+        code: ErrorCode,
+        cause: LogCause,
+    ) {
+        self.refuse(device, now, transfer, exchange, Refused { code, cause, remembered: false });
+    }
+
     /// The diagnostic of an error: the cause in debug mode, nothing in release mode (3.9).
     fn diagnostic<'t>(&self, cause: &'t str) -> &'t str {
         if self.effective_diagnostics() == DiagnosticsMode::Debug { cause } else { "" }
@@ -260,6 +285,7 @@ impl ApplicationProtocols<'_> {
                 is_notification: false,
                 length,
                 stage: OutgoingStage::Waiting,
+                transfer: None,
             },
         );
         Some(slot)
@@ -362,7 +388,7 @@ impl ApplicationProtocols<'_> {
         else {
             return Err(Refusal::NotHeld);
         };
-        let length = crate::EXCHANGE_HEADER_LENGTH.saturating_add(body.len());
+        let length = EXCHANGE_HEADER_LENGTH.saturating_add(body.len());
         if packets_of(length) > *max_response_length {
             let diagnostic = self.diagnostic(LogCause::ResponseTooLong.text());
             self.answer_request(now, slot, Some(ErrorCode::RESPONSE_TOO_LONG), |place, exchange| {
@@ -489,7 +515,15 @@ impl ApplicationProtocols<'_> {
         } else {
             self.notification_refused(transfer, exchange)
         };
-        if let Some(cause) = refused {
+        let length = self.tables.incoming.get(slot).and_then(Option::as_ref).map_or(0, |message| message.length);
+        let malformed = || {
+            transfer.protocol == DEVICE_DESCRIPTION
+                && self
+                    .incoming_body(BodyPlace::Incoming { slot, start: EXCHANGE_HEADER_LENGTH, end: length })
+                    .and_then(DeviceDescription::read)
+                    .is_none()
+        };
+        if let Some(cause) = refused.or_else(|| malformed().then_some(LogCause::MalformedBody)) {
             self.log_discarded(now, transfer, Some(exchange), cause);
             return false;
         }

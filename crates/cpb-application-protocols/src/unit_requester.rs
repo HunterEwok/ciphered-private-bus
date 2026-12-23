@@ -217,6 +217,41 @@ fn a_copy_waits_until_the_last_one_is_sent() {
 }
 
 #[test]
+fn a_stored_request_is_as_long_as_the_memory_allows() {
+    let mut bench = bench();
+    let whole = bench.protocols.longest_request_body() + REQUEST_HEADER_LENGTH;
+    let of_session = |exchange_number| {
+        let exchange = ExchangeId { boot_count: BOOT - 1, exchange_number };
+        let header = message::RequestHeader { exchange, responder_boot_count: PEER_BOOT, max_response_length: 1 };
+        let mut message = written(|buffer| message::write_request(buffer, &header, b""));
+        message.resize(whole, 0);
+        message
+    };
+    let first = device(FIRST);
+    let mut message = of_session(0);
+    message.push(0);
+    let refused = bench.protocols.resume_request(&mut bench.device, NOW, &first, LOCK, &message);
+    assert_eq!(refused, Err(Refusal::TooLong));
+    message.pop();
+    let resumed = bench.protocols.resume_request(&mut bench.device, NOW, &first, LOCK, &message);
+    assert_eq!(bench.protocols.request_message(resumed.unwrap()), Some(&message[..]));
+}
+
+#[test]
+fn the_causes_have_words() {
+    let causes = [
+        (Cause::RequestCut(EndReason::PeerRestarted), "request"),
+        (Cause::ResponseCut(EndReason::PeerRestarted), "response"),
+        (Cause::RequestRefused(Status::NotPermitted), "refused"),
+        (Cause::PeerRestarted, "session"),
+        (Cause::Stopped, "stopped"),
+    ];
+    for (cause, word) in causes {
+        assert!(cause.to_string().contains(word), "{cause}");
+    }
+}
+
+#[test]
 fn an_answer_to_an_earlier_copy_stops_the_one_being_sent() {
     let mut bench = bench();
     let exchange = ask(&mut bench).unwrap();
@@ -224,7 +259,9 @@ fn an_answer_to_an_earlier_copy_stops_the_one_being_sent() {
     bench.device.data_results.push_back(Status::Blocked);
     bench.protocols.repeat_request(&mut bench.device, NOW, exchange).unwrap();
     bench.message(FIRST, 1, LOCK, &response(exchange, b"done"));
-    assert_eq!(bench.device.calls.last(), Some(&Call::Cancel { number: 2 }));
+    bench.protocols.advance(&mut bench.device, NOW);
+    let cancelled = bench.device.calls.iter().filter(|call| **call == Call::Cancel { number: 2 });
+    assert_eq!(cancelled.count(), 1);
     assert_eq!(bench.seen(), [Seen::Response { exchange, body: b"done".to_vec() }]);
 }
 
@@ -249,6 +286,21 @@ fn what_the_logical_device_reported_last_is_the_cause() {
         let _ = bench.event(event);
         let unknown = bench.protocols.stop_waiting(&mut bench.device, NOW, exchange).unwrap();
         assert_eq!(unknown.cause, cause, "{event:?}");
+    }
+}
+
+#[test]
+fn the_suspension_of_this_device_is_a_cause() {
+    let own = device(THIRD + 1);
+    // Another device is suspended, while this one is and while it is not.
+    let cases = [(own, true, Some(Cause::Suspended)), (own, false, None), (device(SECOND), true, None)];
+    for (suspended_device, suspended, cause) in cases {
+        let mut bench = bench();
+        let exchange = ask(&mut bench).unwrap();
+        bench.device.state.suspended = suspended;
+        let _ = bench.event(Event::SuspensionChanged { device: suspended_device, suspended: true });
+        let unknown = bench.protocols.stop_waiting(&mut bench.device, NOW, exchange).unwrap();
+        assert_eq!(unknown.cause, cause);
     }
 }
 
@@ -284,7 +336,7 @@ fn a_wipe_erases_every_message() {
 
 #[test]
 fn a_definition_that_breaks_the_specification_is_refused() {
-    let [echo, lock, _, files] = definitions();
+    let [echo, lock, _, files, description, receipt] = definitions();
     let mut wrong = vec![
         ProtocolDefinition { number: 0, private_name: "", ..files },
         ProtocolDefinition { number: ECHO, private_name: "", ..files },
@@ -303,6 +355,9 @@ fn a_definition_that_breaks_the_specification_is_refused() {
     wrong.push(form(|form| form.modes = RequestModes::All(RequestMode::AtMostOnce), echo));
     wrong.push(form(|form| form.notifications = Notifications::Every { longest: 1 }, echo));
     wrong.push(form(|form| form.longest_response = 4, lock));
+    wrong.push(form(|form| form.longest_request = 2, description));
+    wrong.push(form(|form| form.longest_response = 4, description));
+    wrong.push(form(|form| form.longest_response = 2, receipt));
     let mut bench = bench();
     for definition in wrong {
         let refused = bench.protocols.define_protocol(&mut bench.device, definition);

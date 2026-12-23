@@ -67,11 +67,6 @@ impl IncomingTransfer {
     pub(crate) fn is_open(&self) -> bool {
         self.taken < self.last.unwrap_or(self.max_length).min(self.receive_limit)
     }
-
-    /// It can still become whole.
-    pub(crate) fn is_incomplete(&self) -> bool {
-        self.is_open() && self.last.unwrap_or(self.taken) <= self.receive_limit
-    }
 }
 
 /// The place of the open transfer `number` from `sender`.

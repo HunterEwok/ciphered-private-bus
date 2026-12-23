@@ -10,6 +10,7 @@ use cpb::device::events::{Event, PayloadPlace};
 use cpb::device::log::KeyReference;
 use cpb::device::transfers::{Direction, EndReason, TransferId};
 
+use crate::description::DeviceDescription;
 use crate::limits::free_place;
 use crate::log::LogCause;
 use crate::logical_device::LogicalDevice;
@@ -18,7 +19,7 @@ use crate::message::{ErrorCode, REQUEST_HEADER_LENGTH};
 use crate::refusal::Cause;
 use crate::slots::{BodyPlace, Decision, Exchange, Incoming, IncomingStage, OutgoingStage};
 use crate::transfers::{IncomingTransfer, TransferName, find_open, insert};
-use crate::{ApplicationProtocols, Handled, Lent, Outcome, ProtocolEvent, RequestHandle};
+use crate::{ApplicationProtocols, DEVICE_DESCRIPTION, Handled, Lent, Outcome, ProtocolEvent, RequestHandle};
 
 /// What to do with a message after its packet 1.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,7 +65,7 @@ impl ApplicationProtocols<'_> {
             Event::TransferEnded { transfer, reason } => self.outgoing_ended(now, transfer, reason),
             Event::TransferWritable { transfer, .. } if self.sends(transfer) => Handled::Taken,
             _ => {
-                self.device_changed(event, state_version);
+                self.device_changed(device, event, state_version);
                 Handled::ForApplication
             }
         };
@@ -206,11 +207,17 @@ impl ApplicationProtocols<'_> {
     }
 
     /// Takes from an event that is for the application what the protocols need of it.
-    fn device_changed(&mut self, event: &Event, at: u64) {
+    fn device_changed<D: LogicalDevice>(&mut self, logical_device: &D, event: &Event, at: u64) {
         let (changed, cause) = match *event {
             Event::PeerSessionStarted { device } => (Some(device), Cause::PeerRestarted),
             Event::KeyRevocationChanged { device, revoked: true } => (Some(device), Cause::PeerKeyRevoked),
             Event::CopiedKeyEvidence { device } => (Some(device), Cause::PeerKeyCopied),
+            // The event names this device too, which is no peer of its own.
+            Event::SuspensionChanged { device, suspended: true }
+                if logical_device.state().suspended && logical_device.peer(&device).is_none() =>
+            {
+                (None, Cause::Suspended)
+            }
             Event::SuspensionChanged { device, suspended: true } => (Some(device), Cause::PeerSuspended),
             Event::Stopped { .. } => (None, Cause::Stopped),
             Event::GroupStateAccepted { .. } | Event::EpochChanged { .. } | Event::SessionStarted => {
@@ -281,7 +288,7 @@ impl ApplicationProtocols<'_> {
         let stored = next == Next::Store && self.store_packet(now, &transfer, number, last, payload);
         if stored && transfer.is_whole() {
             self.message_whole(device, now, &transfer);
-        } else if next == Next::Discard || (next == Next::Store && (!stored || !transfer.is_incomplete())) {
+        } else if next == Next::Discard || (next == Next::Store && (!stored || !transfer.is_open())) {
             self.discard(&transfer);
         }
         Handled::Taken
@@ -416,6 +423,14 @@ impl ApplicationProtocols<'_> {
         self.mark_discarded(order);
     }
 
+    /// The body of a message that lies in a place for incoming messages.
+    pub(crate) fn incoming_body(&self, place: BodyPlace) -> Option<&[u8]> {
+        match place {
+            BodyPlace::Incoming { slot, start, end } => self.incoming_bytes(slot).get(start..end),
+            BodyPlace::Exchange { .. } => None,
+        }
+    }
+
     /// Every packet of a message that was put together is there.
     fn message_whole<D: LogicalDevice>(&mut self, device: &D, now: u64, transfer: &IncomingTransfer) {
         let Some(slot) = self.assembling(transfer.order) else { return };
@@ -493,10 +508,18 @@ impl ApplicationProtocols<'_> {
         }
         let own_bytes = |length: usize| self.tables.requests.get(start..start.checked_add(length)?);
         let outcome = match decision {
-            Decision::Response(BodyPlace::Exchange { length }) => Outcome::Response(own_bytes(length)?),
-            Decision::Response(BodyPlace::Incoming { slot, start, end }) => {
-                Outcome::Response(self.incoming_bytes(slot).get(start..end)?)
+            Decision::Response(place) => {
+                let body = match place {
+                    BodyPlace::Exchange { length } => own_bytes(length)?,
+                    BodyPlace::Incoming { .. } => self.incoming_body(place)?,
+                };
+                if protocol == DEVICE_DESCRIPTION {
+                    Outcome::Description(DeviceDescription::read(body)?)
+                } else {
+                    Outcome::Response(body)
+                }
             }
+            Decision::Receipt(receipt) => Outcome::Receipt(receipt),
             Decision::Echo { round_trip_time } => Outcome::Echo { round_trip_time },
             Decision::Error { code, diagnostic_length } => Outcome::Error {
                 code,
@@ -534,6 +557,10 @@ impl ApplicationProtocols<'_> {
         }
         self.lent = Some(Lent::Incoming(slot));
         let body = self.incoming_bytes(slot).get(EXCHANGE_HEADER_LENGTH..length)?;
+        if protocol == DEVICE_DESCRIPTION {
+            let description = DeviceDescription::read(body)?;
+            return Some(ProtocolEvent::Description { device, exchange, description });
+        }
         Some(ProtocolEvent::Notification { device, protocol, exchange, body })
     }
 }

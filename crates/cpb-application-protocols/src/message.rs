@@ -255,6 +255,27 @@ impl<'b> Writer<'b> {
     }
 }
 
+/// The header of a message whose body is written field by field.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct MessageHeader {
+    kind: u8,
+    exchange: ExchangeId,
+}
+
+impl MessageHeader {
+    pub(crate) const fn response(exchange: ExchangeId) -> Self {
+        Self { kind: KIND_RESPONSE, exchange }
+    }
+
+    pub(crate) const fn notification(exchange: ExchangeId) -> Self {
+        Self { kind: KIND_NOTIFICATION, exchange }
+    }
+
+    pub(crate) fn write(self, writer: &mut Writer<'_>) -> Option<()> {
+        writer.header(self.kind, self.exchange)
+    }
+}
+
 /// Reads the payload of packet 1 of a message; `None` if it is shorter than
 /// [`EXCHANGE_HEADER_LENGTH`] or of a kind that is not assigned (`application-protocols.md` 3.2).
 pub(crate) fn read_first_packet(payload: &[u8]) -> Option<FirstPacket<'_>> {

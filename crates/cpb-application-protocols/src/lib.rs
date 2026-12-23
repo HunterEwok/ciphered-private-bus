@@ -3,7 +3,8 @@
 
 //! The standard application protocols of **Ciphered Private Bus**, as specified in
 //! `docs/spec/application-protocols.md`: the form **Request and Response**, with which an application
-//! builds protocols of its own, and **Echo**.
+//! builds protocols of its own, and the protocols **Echo**, **Device Description** and **Transfer
+//! Receipt**.
 //!
 //! The crate stands between the core of the bus (the crate `cpb`) and an application, and uses the
 //! core only through its public interface. It is a state machine without input or output, without a
@@ -26,6 +27,7 @@
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
+mod description;
 mod echo;
 mod event;
 mod limits;
@@ -33,6 +35,7 @@ mod log;
 mod logical_device;
 mod message;
 mod protocols;
+mod receipt;
 mod receiving;
 mod records;
 mod refusal;
@@ -45,11 +48,15 @@ mod transfers;
 #[cfg(test)]
 mod unit_any_input;
 #[cfg(test)]
+mod unit_description;
+#[cfg(test)]
 mod unit_echo;
 #[cfg(test)]
 mod unit_exchange;
 #[cfg(test)]
 mod unit_message;
+#[cfg(test)]
+mod unit_receipt;
 #[cfg(test)]
 mod unit_requester;
 #[cfg(test)]
@@ -65,6 +72,9 @@ use cpb::device::log::KeyReference;
 use cpb::device::names::DiagnosticsMode;
 use cpb::status::Status;
 
+pub use description::{
+    DescriptionTexts, DeviceDescription, MAX_ASKED_PROTOCOLS, MAX_DESCRIPTION_TEXT_LENGTH, ProtocolEntry,
+};
 pub use echo::MAX_ECHO_DATA_LENGTH;
 pub use event::{Handled, Outcome, ProtocolEvent, RequestHandle, Unknown};
 pub use limits::{Exception, Limits, Plan, Tables};
@@ -78,6 +88,7 @@ pub use protocols::{
     DEVICE_DESCRIPTION, ECHO, Form, MAX_PRIVATE_NAME_LENGTH, Notifications, PRIVATE_USE_FIRST, ProtocolDefinition,
     RequestMode, RequestModes, RequestResponse, TRANSFER_RECEIPT,
 };
+pub use receipt::TransferReceipt;
 pub use records::{RequestRecord, Source};
 pub use refusal::{Cause, Refusal};
 pub use slots::{Exchange, Incoming, Outgoing};
@@ -125,6 +136,8 @@ pub struct ApplicationProtocols<'m> {
     tables: Tables<'m>,
     log: LogQueue,
     diagnostics: DiagnosticsMode,
+    /// What the description of this device says to people.
+    texts: DescriptionTexts<'m>,
     /// The next number of what is ordered by time: events, messages, transfers.
     order: u64,
     /// The boot count the logical device had when the protocols were made. What was sent and
@@ -164,6 +177,7 @@ impl<'m> ApplicationProtocols<'m> {
             tables,
             log: LogQueue::default(),
             diagnostics: DiagnosticsMode::FollowBuild,
+            texts: DescriptionTexts::default(),
             order: 0,
             made_in: state.boot_count,
             numbering: Numbering::of(&state),
@@ -407,6 +421,10 @@ impl<'m> ApplicationProtocols<'m> {
         }
         if new_session {
             self.records().session_ended();
+            // The transfer numbers of the other devices begin again in their pipes to this session.
+            for transfer in self.tables.transfers.iter_mut().flatten() {
+                transfer.name = None;
+            }
         }
     }
 

@@ -116,7 +116,7 @@ fn mode_of_mixed(body: &[u8]) -> Option<RequestMode> {
     }
 }
 
-pub(crate) fn definitions() -> [ProtocolDefinition<'static>; 4] {
+pub(crate) fn definitions() -> [ProtocolDefinition<'static>; 6] {
     let form = |modes, notifications| {
         Form::RequestResponse(RequestResponse { longest_request: 2, longest_response: 3, modes, notifications })
     };
@@ -137,6 +137,8 @@ pub(crate) fn definitions() -> [ProtocolDefinition<'static>; 4] {
             private_name: "com.example.files",
             form: Form::Other { longest_transfer: 8 },
         },
+        ProtocolDefinition::device_description(true, Notifications::Every { longest: 1 }, 3),
+        ProtocolDefinition::transfer_receipt(true),
     ]
 }
 
@@ -146,15 +148,36 @@ fn define_all<D: LogicalDevice>(protocols: &mut ApplicationProtocols<'static>, d
     }
 }
 
+/// The bytes that `text` writes in hexadecimal digits.
+pub(crate) fn hex(text: &str) -> Vec<u8> {
+    let digits: String = text.chars().filter(char::is_ascii_hexdigit).collect();
+    let pairs = digits.as_bytes().chunks(2).map(|pair| str::from_utf8(pair).unwrap());
+    pairs.map(|pair| u8::from_str_radix(pair, 16).unwrap()).collect()
+}
+
 /// An event of the protocols with bytes of its own.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Seen {
     Response { exchange: ExchangeId, body: Vec<u8> },
     Echo { exchange: ExchangeId, round_trip_time: Option<u64> },
     Error { exchange: ExchangeId, code: ErrorCode, execution: Execution, diagnostic: String },
+    Description { exchange: ExchangeId, texts: [String; 3], protocols: Vec<(u16, Option<u32>, String)> },
+    Receipt { exchange: ExchangeId, receipt: TransferReceipt },
     NotUnderstood { exchange: ExchangeId },
     Request { request: RequestHandle, exchange: ExchangeId, mode: RequestMode, body: Vec<u8> },
     Notification { protocol: u16, exchange: ExchangeId, body: Vec<u8> },
+}
+
+fn described(exchange: ExchangeId, description: &DeviceDescription<'_>) -> Seen {
+    let DescriptionTexts { manufacturer, model, software_version } = description.texts;
+    let entries = description.protocols();
+    Seen::Description {
+        exchange,
+        texts: [manufacturer, model, software_version].map(str::to_owned),
+        protocols: entries
+            .map(|entry| (entry.number, entry.max_transfer_length, entry.private_name.to_owned()))
+            .collect(),
+    }
 }
 
 pub(crate) fn seen(protocols: &mut ApplicationProtocols<'_>) -> Vec<Seen> {
@@ -163,12 +186,15 @@ pub(crate) fn seen(protocols: &mut ApplicationProtocols<'_>) -> Vec<Seen> {
         all.push(match event {
             ProtocolEvent::ExchangeEnded { exchange, outcome, .. } => match outcome {
                 Outcome::Response(body) => Seen::Response { exchange, body: body.to_vec() },
+                Outcome::Description(description) => described(exchange, &description),
+                Outcome::Receipt(receipt) => Seen::Receipt { exchange, receipt },
                 Outcome::Echo { round_trip_time } => Seen::Echo { exchange, round_trip_time },
                 Outcome::Error { code, execution, diagnostic } => {
                     Seen::Error { exchange, code, execution, diagnostic: diagnostic.to_owned() }
                 }
                 Outcome::NotUnderstood => Seen::NotUnderstood { exchange },
             },
+            ProtocolEvent::Description { exchange, description, .. } => described(exchange, &description),
             ProtocolEvent::Request { request, exchange, mode, body, .. } => {
                 Seen::Request { request, exchange, mode, body: body.to_vec() }
             }

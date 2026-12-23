@@ -11,7 +11,9 @@ use cpb::status::Status;
 use crate::logical_device::LogicalDevice;
 use crate::message::{ErrorCode, ExchangeId, offset_of, packets_of};
 use crate::protocols::RequestMode;
+use crate::receipt::TransferReceipt;
 use crate::refusal::Cause;
+use crate::transfers::TransferName;
 
 /// The transfer of a message that is being given to the logical device.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,6 +74,8 @@ pub(crate) enum Decision {
     Response(BodyPlace),
     /// A response of Echo with the data of the request.
     Echo { round_trip_time: Option<u64> },
+    /// A response of Transfer Receipt.
+    Receipt(TransferReceipt),
     /// An error; its diagnostic lies in the memory of the request.
     Error { code: ErrorCode, diagnostic_length: usize },
     /// An answer that breaks the specification.
@@ -126,6 +130,8 @@ pub struct Outgoing {
     pub(crate) is_notification: bool,
     pub(crate) length: usize,
     pub(crate) stage: OutgoingStage,
+    /// The transfer in which it was sent last.
+    pub(crate) transfer: Option<TransferName>,
 }
 
 /// How far a message this device takes has come.

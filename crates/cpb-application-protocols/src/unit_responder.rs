@@ -375,6 +375,44 @@ fn an_answer_waits_until_the_requester_can_take_it() {
 }
 
 #[test]
+fn answers_to_a_device_without_a_session_give_way() {
+    let mut bench = bench();
+    bench.peer(FIRST).ready = false;
+    for number in 1..=3 {
+        bench.message(FIRST, number, ECHO, &request(number, BOOT, 1, b"data"));
+    }
+    // The first device can still come to take its answers.
+    bench.message(SECOND, 1, ECHO, &request(1, BOOT, 1, b"data"));
+    assert_eq!(bench.causes(), [LogCause::NoRoomForAnswer]);
+    let first = bench.device.peers.remove(0);
+    bench.message(SECOND, 2, ECHO, &request(1, BOOT, 1, b"data"));
+    assert_eq!((bench.causes(), bench.sent().len()), (vec![], 1));
+    // The oldest gave way.
+    bench.device.peers.insert(0, first);
+    bench.peer(FIRST).ready = true;
+    bench.protocols.advance(&mut bench.device, NOW);
+    let answers = bench.sent();
+    let numbers: Vec<_> = answers.iter().map(|answer| answer[8]).collect();
+    assert_eq!(numbers, [2, 3]);
+}
+
+#[test]
+fn a_notification_is_as_long_as_the_memory_allows() {
+    let mut bench = bench();
+    let mut body = vec![0; 3 * MAX_PAYLOAD_LENGTH - EXCHANGE_HEADER_LENGTH + 1];
+    let first = device(FIRST);
+    let refused = bench.protocols.send_notification(&mut bench.device, NOW, &first, LOCK, &body);
+    assert_eq!(refused, Err(Refusal::TooLong));
+    body.pop();
+    assert!(bench.protocols.send_notification(&mut bench.device, NOW, &first, LOCK, &body).is_ok());
+    assert_eq!(bench.sent().len(), 3);
+    for protocol in [ECHO, TRANSFER_RECEIPT, FILES, 9] {
+        let refused = bench.protocols.send_notification(&mut bench.device, NOW, &first, protocol, b"");
+        assert_eq!(refused, Err(Refusal::UnknownProtocol));
+    }
+}
+
+#[test]
 fn an_answer_that_is_not_permitted_any_more_is_given_up_but_kept() {
     let mut bench = bench();
     bench.message(FIRST, 1, LOCK, &request(1, BOOT, 1, b"open"));

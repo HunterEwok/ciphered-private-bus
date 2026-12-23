@@ -95,7 +95,9 @@ query receiver: verification_key, receiver_index: line_index, receiver_session: 
 (* The permission of a transfer: the sender is the host, or the sender's line lists the receiver
    (format, Sections 7.2 and 9.13). *)
 (* property transfer_needs_permission_in_approved_group_state
-   goal 7: "and a transfer only if the group state it has accepted gives the sender permission for it" *)
+   goal 7: "and a transfer only if the group state it has accepted gives the sender permission for it"
+   property setting: set redundancyElim = no.
+   property names: session_key[held_group] *)
 query receiver: verification_key, receiver_index: line_index, receiver_session: bitstring,
     sender: verification_key, sender_session: bitstring, payload: bitstring, held_group: group,
     number: bitstring, host: line_index, root: bitstring, sender_index: line_index,
@@ -115,7 +117,9 @@ query receiver: verification_key, receiver_index: line_index, receiver_session: 
    so nothing it sends is accepted as a transfer. *)
 (* property transfer_sender_has_a_line_in_the_group_state
    goal 8: "A compromised host can send to any group member but cannot grant permissions to a device outside the group"
-   goal 2: "Bootstrapping grants the device no permissions" *)
+   goal 2: "Bootstrapping grants the device no permissions"
+   property setting: set redundancyElim = no.
+   property names: session_key[held_group] *)
 query receiver: verification_key, receiver_index: line_index, receiver_session: bitstring,
     sender: verification_key, sender_session: bitstring, payload: bitstring, held_group: group,
     state: bitstring, sender_line: bitstring, lines: line_list;

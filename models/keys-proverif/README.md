@@ -76,6 +76,10 @@ derivations while it looks for a trace, and a breakage may tell it which variabl
 two copies of a process apart. All three change only the search: an answer "false" still comes with
 a trace of the process, and the properties and runs keep every branch.
 
+A property may tell ProVerif in the same way which variables tell the names of two copies apart, and
+not to look for rules that follow from several others. Both change only the time that ProVerif takes
+to build its rules: an answer "true" still proves the same statement about the same processes.
+
 ## Assumptions
 
 About the parties, each with its place in the assumptions of the

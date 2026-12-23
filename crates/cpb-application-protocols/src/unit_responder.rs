@@ -28,6 +28,16 @@ fn requests(bench: &mut Bench) -> Vec<RequestHandle> {
     handles.collect()
 }
 
+/// The handles of the requests, without the notifications that wait beside them.
+fn requests_after_notifications(bench: &mut Bench) -> Vec<RequestHandle> {
+    let events = bench.seen();
+    let handles = events.iter().filter_map(|event| match event {
+        Seen::Request { request, .. } => Some(*request),
+        _ => None,
+    });
+    handles.collect()
+}
+
 fn respond(bench: &mut Bench, request: RequestHandle, body: &[u8]) {
     assert_eq!(bench.protocols.send_response(&mut bench.device, NOW, request, body), Ok(true));
 }
@@ -183,6 +193,26 @@ fn the_reports_about_a_transfer_go_to_the_one_that_sends_it() {
     assert_eq!(bench.event(writable(FIRST, 1)), Handled::ForApplication);
 }
 
+/// Two answers to one device are on their way, and the transfer of the later one ends.
+#[test]
+fn only_the_message_of_the_transfer_that_ended_is_given_up() {
+    let mut bench = bench();
+    for number in [1, 2] {
+        bench.message(FIRST, number, LOCK, &request(number, BOOT, 1, b"open"));
+    }
+    let asked = requests(&mut bench);
+    bench.device.data_results.extend([Status::Blocked; 8]);
+    respond(&mut bench, asked[0], b"first");
+    respond(&mut bench, asked[1], b"second");
+    assert_eq!(bench.ended(outgoing(FIRST, 2), EndReason::PeerRestarted), Handled::Taken);
+    assert_eq!(bench.causes(), [LogCause::NotSent]);
+    bench.device.data_results.clear();
+    bench.sent();
+    bench.protocols.advance(&mut bench.device, NOW);
+    let answer = written(|buffer| message::write_response(buffer, exchange_of_peer(1), b"first"));
+    assert_eq!(bench.sent(), [answer]);
+}
+
 #[test]
 fn the_latest_transfers_of_the_protocols_are_known() {
     let mut own = OwnTransfers::default();
@@ -303,6 +333,18 @@ fn one_device_does_not_take_the_places_of_the_others() {
 }
 
 #[test]
+fn the_log_names_the_message_that_was_given_up() {
+    let mut bench = bench();
+    assert_eq!(bench.open(SECOND, 1, 2, FILES), Handled::ForApplication);
+    for number in 1..=3 {
+        assert_eq!(bench.open(FIRST, number, 2, LOCK), Handled::Taken);
+        let _ = bench.packet(FIRST, number, 1, false, &request(number, BOOT, 1, &[0; 1007]));
+    }
+    let record = bench.protocols.poll_log().unwrap();
+    assert_eq!((record.cause, record.device, record.protocol), (LogCause::MessageGivenUp, device(FIRST), LOCK));
+}
+
+#[test]
 fn an_error_carries_its_cause_in_debug_mode_only() {
     let mut bench = bench();
     bench.protocols.set_diagnostics_mode(DiagnosticsMode::Release);
@@ -350,6 +392,43 @@ fn a_notification_below_the_threshold_counts_as_taken() {
     // Requests have a memory of their own.
     bench.message(FIRST, 8, LOCK, &request(3, BOOT, 1, b"open"));
     assert_eq!(requests(&mut bench).len(), 1);
+}
+
+/// A new session of this device refuses the requests made for the earlier one by their boot count, and
+/// a notification names no session of its receiver.
+#[test]
+fn a_new_session_forgets_the_threshold_of_requests_and_keeps_that_of_notifications() {
+    let mut bench = Bench::new(Limits { max_request_records: 1, ..limits() });
+    for number in [5, 6] {
+        bench.message(FIRST, number, LOCK, &notification(number, b"opened"));
+        bench.message(SECOND, number, LOCK, &request(number, BOOT, 1, b"open"));
+        for asked in requests_after_notifications(&mut bench) {
+            respond(&mut bench, asked, b"done");
+        }
+    }
+    bench.device.state.boot_count = BOOT + 1;
+    bench.causes();
+    bench.message(FIRST, 7, LOCK, &notification(4, b"opened"));
+    assert_eq!(bench.causes(), [LogCause::NotificationTakenBefore]);
+    assert_eq!(bench.seen(), []);
+    bench.message(SECOND, 7, LOCK, &request(4, BOOT + 1, 1, b"open"));
+    assert_eq!(requests(&mut bench).len(), 1);
+}
+
+/// The answer to a request that may be executed again is sent and forgotten.
+#[test]
+fn answers_that_nobody_asks_for_again_leave_the_kept_ones_in_place() {
+    let mut bench = bench();
+    bench.message(FIRST, 1, LOCK, &request(1, BOOT, 1, b"open"));
+    let asked = requests(&mut bench)[0];
+    respond(&mut bench, asked, b"done");
+    let kept = bench.sent();
+    for number in 2..10 {
+        bench.message(FIRST, number, ECHO, &request(number, BOOT, 1, b"data"));
+    }
+    assert_eq!(bench.sent().len(), 8);
+    bench.message(FIRST, 10, LOCK, &request(1, BOOT, 1, b"open"));
+    assert_eq!(bench.sent(), kept);
 }
 
 #[test]

@@ -107,6 +107,17 @@ fn the_sender_of_a_notification_can_ask_about_it() {
 }
 
 #[test]
+fn each_notification_has_the_transfer_it_was_sent_in() {
+    let mut bench = bench();
+    let receiver = device(FIRST);
+    for number in [1, 2] {
+        let sent = bench.protocols.send_notification(&mut bench.device, NOW, &receiver, LOCK, b"opened").unwrap();
+        assert_eq!(bench.protocols.notification_transfer(sent).unwrap().transfer_number, number);
+    }
+    assert_eq!(bench.protocols.notification_transfer(exchange_of_peer(1)), None);
+}
+
+#[test]
 fn a_transfer_is_known_by_its_sender_and_its_whole_name() {
     let mut bench = bench();
     open(&mut bench, FIRST, 5);

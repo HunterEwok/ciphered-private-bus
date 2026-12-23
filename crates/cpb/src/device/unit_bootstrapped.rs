@@ -566,6 +566,7 @@ fn a_bootstrapped_device_discards_what_only_a_group_member_takes() {
     let mut reader = crate::codec::Reader::new(&line);
     let message = crate::codec::AnnouncementWithLine {
         minor_version: OWN_MINOR_VERSION,
+        group_state_epoch: group.epoch,
         group_state_number: SHOWN,
         line: Element::read(&mut reader, first_suite()).unwrap(),
         announcement: Announcement::Session(session),

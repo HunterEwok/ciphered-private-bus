@@ -180,7 +180,7 @@ pub(super) enum GroupStateShown {
     None,
     /// That of the host.
     Hosted,
-    /// An earlier one, or none: it may not know this device as its host yet (format 7.4).
+    /// Another one, or none: it may not know this device as its host yet (format 7.4).
     Other,
 }
 
@@ -191,7 +191,8 @@ pub(super) enum HostLineAnswer {
     /// The session showed the group state of the host.
     #[default]
     NotOwed,
-    /// To be sent, once the host has issued its group state certificate.
+    /// To be sent, once the host has issued a group state certificate for a group state whose epoch is
+    /// not before that of the session.
     Owed,
     /// Sent.
     Sent,

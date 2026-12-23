@@ -399,6 +399,7 @@ impl Core<'_> {
             let line = group::decode_own_line(own_line, &self.config).map_err(|_| internal(here!()))?.line;
             let message = AnnouncementWithLine {
                 minor_version: OWN_MINOR_VERSION,
+                group_state_epoch: held.state_epoch,
                 group_state_number: held.group_state_number,
                 line: line.line,
                 announcement: Announcement::Addressed(announcement),
@@ -443,6 +444,7 @@ impl Core<'_> {
             let line = group::decode_own_line(own_line, &self.config).map_err(|_| internal(here!()))?.line;
             let message = AnnouncementWithLine {
                 minor_version: OWN_MINOR_VERSION,
+                group_state_epoch: held.state_epoch,
                 group_state_number: held.group_state_number,
                 line: line.line,
                 announcement: Announcement::Session(announcement),

@@ -100,6 +100,7 @@ pub(super) fn second_beside_line(nodes: &[Node<'_>], later: &TestGroup, index: u
     let line = later.proven_line(index);
     let message = AnnouncementWithLine {
         minor_version: OWN_MINOR_VERSION,
+        group_state_epoch: later.epoch,
         group_state_number: LATER,
         line: ProvenLine::read(&mut Reader::new(&line), later.suite).unwrap(),
         announcement,

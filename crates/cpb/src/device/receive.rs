@@ -18,6 +18,8 @@
 //! the addressee, and last the signature, the costliest check. The session rules of format 7.5
 //! follow.
 
+use core::cmp::Ordering;
+
 use super::failure::{Failure, SECTION_PARTS, here};
 use super::group::{self, ReadLine};
 use super::log::{KeyReference, LogRecord, MAX_HASH_LENGTH};
@@ -28,9 +30,9 @@ use super::peers::{
 use super::transmit::TransportAddress;
 use super::{Core, Phase};
 use crate::codec::{
-    Announcement, AnnouncementWithLine, AnyMessage, Check, CipherSuite, DecodeError, Element, MESSAGE_HEADER_LENGTH,
-    MessageKind, PACKET_HEADER_LENGTH, SliceWriter, label, longer_than_any_packet, named_cipher_suite,
-    read_message_header,
+    Announcement, AnnouncementWithLine, AnyMessage, Check, CipherSuite, DecodeError, Element, FIRST_GROUP_STATE_NUMBER,
+    MESSAGE_HEADER_LENGTH, MessageKind, PACKET_HEADER_LENGTH, SliceWriter, label, longer_than_any_packet,
+    named_cipher_suite, read_message_header,
 };
 use crate::crypto::Signer;
 use crate::signed::verify_signed;
@@ -533,11 +535,10 @@ impl Core<'_> {
         let held = self.group.ok_or_else(|| internal(here!()))?;
         let device = KeyReference::new(message.announcement.device()).ok_or_else(|| internal(here!()))?;
         // The host holds every line of its group state and checks each announcement with the line
-        // it holds; the line beside it is not needed (format 7.5). Its group state number tells
-        // whether the member knows this host.
+        // it holds; the line beside it is not needed (format 7.5). Which group state that line is of
+        // tells whether the member knows this host.
         if self.hosted.is_some() {
-            let shows_hosted =
-                self.is_line_of_hosted(message.announcement.epoch(), message.group_state_number, &message.line)?;
+            let shows_hosted = self.is_line_of_hosted(message)?;
             self.take_hosted_announcement(from, &message.announcement, device)?;
             if self.hosted_line_of(device.as_bytes()).is_some() {
                 self.note_group_state_shown(device, shows_hosted);
@@ -570,22 +571,26 @@ impl Core<'_> {
             }
             return Err(self.send_back(from, slot, device));
         }
-        // 1. The epoch and the group state number: a later one is asked of the host (format 7.5,
-        // 9.11); an announcement of an earlier epoch has no Group the receiver keeps (format 7.1).
+        // 1. The epoch and the group state: a later one is asked of the host (format 7.5, 9.11); an
+        // announcement of an earlier epoch has no Group the receiver keeps (format 7.1).
         let epoch = message.announcement.epoch();
+        let shown = (message.group_state_epoch, message.group_state_number);
         if epoch > held.epoch {
-            self.owe_state_request(epoch, message.group_state_number);
+            // The sender may hold no group state of that epoch yet: any of it is later than the one held.
+            let (state_epoch, number) = shown.max((epoch, FIRST_GROUP_STATE_NUMBER));
+            self.owe_state_request(state_epoch, number);
             return Err(discard(Rule::GroupStateNumber, here!()));
         }
         if epoch < held.epoch {
             return Err(discard(Rule::Epoch, here!()));
         }
-        if message.group_state_number > held.group_state_number {
-            self.owe_state_request(epoch, message.group_state_number);
-            return Err(discard(Rule::GroupStateNumber, here!()));
-        }
-        if message.group_state_number < held.group_state_number {
-            return Err(discard(Rule::GroupStateNumber, here!()));
+        match shown.cmp(&(held.state_epoch, held.group_state_number)) {
+            Ordering::Greater => {
+                self.owe_state_request(message.group_state_epoch, message.group_state_number);
+                return Err(discard(Rule::GroupStateNumber, here!()));
+            }
+            Ordering::Less => return Err(discard(Rule::GroupStateNumber, here!())),
+            Ordering::Equal => {}
         }
         let line = &message.line;
         let their_index = line.proof.line_index;
@@ -669,26 +674,26 @@ impl Core<'_> {
                     .ok_or_else(|| internal(here!()))?;
                 match boot_count.cmp(&held_boot_count) {
                     // A session is of one epoch: it ends at an owner key update (format 7.1).
-                    core::cmp::Ordering::Equal if held_session == session && held_epoch != announcement.epoch() => {
+                    Ordering::Equal if held_session == session && held_epoch != announcement.epoch() => {
                         return Err(discard(Rule::Epoch, c"format 7.1", here!()));
                     }
-                    core::cmp::Ordering::Equal if held_session == session => (slot, false),
+                    Ordering::Equal if held_session == session => (slot, false),
                     // The host takes no evidence about another key after the group closure (format 6.6).
-                    core::cmp::Ordering::Equal if self.is_closed() => {
+                    Ordering::Equal if self.is_closed() => {
                         return Err(discard(Rule::GroupClosed, SECTION_CLOSED, here!()));
                     }
                     // The session held came in a bootstrapping exchange, whose messages are no evidence.
-                    core::cmp::Ordering::Equal if held_length == 0 => {
+                    Ordering::Equal if held_length == 0 => {
                         return Err(discard(Rule::Session, c"format 7.3", here!()));
                     }
                     // Another key with the same boot count is copied key evidence (format 7.3).
-                    core::cmp::Ordering::Equal => {
+                    Ordering::Equal => {
                         return self.evidence_from_sessions(slot, device, announcement, member_key);
                     }
                     // A lower boot count is answered with the announcement held (format 7.3).
-                    core::cmp::Ordering::Less => return Err(self.send_back(from, slot, device)),
+                    Ordering::Less => return Err(self.send_back(from, slot, device)),
                     // A later session replaces the one held and ends its pipe (format 7.5).
-                    core::cmp::Ordering::Greater => (slot, true),
+                    Ordering::Greater => (slot, true),
                 }
             }
             None => (self.free_peer_slot().ok_or_else(|| discard(Rule::Capacity, c"api 10", here!()))?, true),

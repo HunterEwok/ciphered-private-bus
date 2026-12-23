@@ -71,7 +71,7 @@ fn session_messages_have_the_sizes_of_13_4() {
     });
     check("KeyNotInGroup", all([71, 71, 71, 103, 71, 71]), |s| Some(size(s.suite, &s.key_not_in_group())));
     for hashes in 0..=TRIED_PATH_HASHES {
-        check("AnnouncementWithLine", all([292, 5046, 6575, 8917, 290, 292]), |s| {
+        check("AnnouncementWithLine", all([294, 5048, 6577, 8919, 292, 294]), |s| {
             Some(size(s.suite, &s.announcement_with_line(hashes)) - s.lengths.hash * hashes)
         });
         check("AnnouncementWithState", all([568, 21_465, 13_941, 16_347, 693, 568]), |s| {

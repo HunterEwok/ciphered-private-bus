@@ -290,6 +290,7 @@ impl Samples {
     pub(super) fn announcement_with_line(self, path_hashes: usize) -> AnnouncementWithLine<'static> {
         AnnouncementWithLine {
             minor_version: OWN_MINOR_VERSION,
+            group_state_epoch: 0,
             group_state_number: 1,
             line: self.proven_line(path_hashes),
             announcement: Announcement::Session(self.session_announcement()),

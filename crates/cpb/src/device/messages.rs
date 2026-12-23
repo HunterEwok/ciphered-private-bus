@@ -60,7 +60,7 @@ pub fn addressed_announcement_length(suite: CipherSuite) -> usize {
 /// the longest line and proof (format 7.5, 13.4).
 #[must_use]
 pub fn longest_announcement_with_line(suite: CipherSuite) -> usize {
-    [FOUR_BYTES, longest_line(suite), longest_proof(suite), addressed_announcement_length(suite)]
+    [TWO_BYTES, FOUR_BYTES, longest_line(suite), longest_proof(suite), addressed_announcement_length(suite)]
         .into_iter()
         .fold(MESSAGE_HEADER_LENGTH, usize::saturating_add)
 }

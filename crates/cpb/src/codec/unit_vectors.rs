@@ -28,9 +28,41 @@ const HEX_DIGITS_PER_BYTE: usize = 2;
 /// The base of hexadecimal.
 const HEX_RADIX: u32 = 16;
 
-/// Vectors withdrawn from [`RELEASE`] until the next release, which leaves them out: the release,
-/// the file and the id. Each must still be in its file, so that the list is emptied when they go.
-const WITHDRAWN: &[(&str, &str, &str)] = &[];
+/// Vectors withdrawn from [`RELEASE`] until the next release, which leaves them out or writes them anew:
+/// the release, the file and the id. Each must still be in its file, so that the list is emptied when
+/// they go.
+///
+/// In this release `AnnouncementWithLine` has no `group_state_epoch` yet (format 7.5): each vector whose
+/// fields are read is withdrawn; those discarded by the header of the message alone hold as they are.
+const WITHDRAWN: &[(&str, &str, &str)] = &[
+    ("vectors-c227b25", "0x0001", "AnnouncementWithLine/bytes-beyond-last-field"),
+    ("vectors-c227b25", "0x0001", "AnnouncementWithLine/tail-of-later-minor-version"),
+    ("vectors-c227b25", "0x0001", "AnnouncementWithLine/length-of-list-at-76-beyond-input"),
+    ("vectors-c227b25", "0x0001", "AnnouncementWithLine/length-of-list-at-76-at-type-maximum"),
+    ("vectors-c227b25", "0x0001", "AnnouncementWithLine/length-of-runs-at-78-beyond-input"),
+    ("vectors-c227b25", "0x0001", "AnnouncementWithLine/length-of-runs-at-78-at-type-maximum"),
+    ("vectors-c227b25", "0x0001", "AnnouncementWithLine/length-of-bitmap-at-80-beyond-input"),
+    ("vectors-c227b25", "0x0001", "AnnouncementWithLine/length-of-bitmap-at-80-at-type-maximum"),
+    ("vectors-c227b25", "0x0001", "AnnouncementWithLine/length-of-path-at-116-beyond-input"),
+    ("vectors-c227b25", "0x0001", "AnnouncementWithLine/length-of-path-at-116-at-type-maximum"),
+    ("vectors-c227b25", "0x0001", "AnnouncementWithLine/group-state-number-of-closure"),
+    ("vectors-c227b25", "0x0001", "AnnouncementWithLine/group-state-number-before-the-first"),
+    ("vectors-c227b25", "0x0001", "AnnouncementWithLine/addressed"),
+    ("vectors-c227b25", "0x0001", "AnnouncementWithLine/announcement-runs-past-field"),
+    ("vectors-c227b25", "0x0001", "AnnouncementWithLine/announcement-of-major-version-2"),
+    ("vectors-c227b25", "0x0001", "AnnouncementWithLine/well-formed"),
+    ("vectors-c227b25", "0x0001", "AnnouncementWithLine/announcement-has-a-byte-beyond-its-last-field"),
+    ("vectors-c227b25", "0x0002", "AnnouncementWithLine/well-formed"),
+    ("vectors-c227b25", "0x0002", "AnnouncementWithLine/announcement-has-a-byte-beyond-its-last-field"),
+    ("vectors-c227b25", "0x0003", "AnnouncementWithLine/well-formed"),
+    ("vectors-c227b25", "0x0003", "AnnouncementWithLine/announcement-has-a-byte-beyond-its-last-field"),
+    ("vectors-c227b25", "0x0004", "AnnouncementWithLine/well-formed"),
+    ("vectors-c227b25", "0x0004", "AnnouncementWithLine/announcement-has-a-byte-beyond-its-last-field"),
+    ("vectors-c227b25", "0x0005", "AnnouncementWithLine/well-formed"),
+    ("vectors-c227b25", "0x0005", "AnnouncementWithLine/announcement-has-a-byte-beyond-its-last-field"),
+    ("vectors-c227b25", "0x0006", "AnnouncementWithLine/well-formed"),
+    ("vectors-c227b25", "0x0006", "AnnouncementWithLine/announcement-has-a-byte-beyond-its-last-field"),
+];
 
 /// Whether the vector `id` of `file` is withdrawn from [`RELEASE`].
 fn withdrawn(file: &str, id: &str) -> bool {
@@ -280,7 +312,7 @@ json_message! {
         device, session_key, boot_count, code_number, addressee, addressee_session, encapsulation, device_signature
     }
     HostLine { owner_key_updates, group_state, host_line, own_line, own_absence }
-    AnnouncementWithLine { group_state_number, line, announcement }
+    AnnouncementWithLine { group_state_epoch, group_state_number, line, announcement }
     ShortCodeAnnouncement { device_key, session_key, boot_count, pbkdf_salt, pbkdf_iterations, device_signature }
     ShortCodeHostAnnouncement {
         cipher_suite, group, device_key, session_key, boot_count, addressee, addressee_session, encapsulation,

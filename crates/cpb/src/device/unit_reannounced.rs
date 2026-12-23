@@ -17,7 +17,7 @@
 use super::names::Rule;
 use super::peers::{Peer, PeerPart, peer_part};
 use super::transmit::Destination;
-use super::unit_group_support::TestGroup;
+use super::unit_group_support::{TEST_EPOCH, TestGroup};
 use super::unit_new_state::{assert_second_forgotten, first_takes, on_earlier, second_beside_line};
 use super::unit_pipes_support::*;
 use super::unit_session_support::{join, poll_message};
@@ -46,20 +46,23 @@ fn without_second(nodes: &[Node<'_>]) -> TestGroup {
     numbered(TestGroup::new(first_suite(), &members, HOST_LINE_WITHOUT_SECOND), LATER)
 }
 
-/// The group state number beside the session announcement in `message`, and that announcement as
-/// it was signed.
-fn announced(message: &[u8]) -> (u32, Vec<u8>) {
+/// The epoch and the number of a group state.
+type StateShown = (u16, u32);
+
+/// The epoch and the number of the group state beside the session announcement in `message`, and that
+/// announcement as it was signed.
+fn announced(message: &[u8]) -> (StateShown, Vec<u8>) {
     let AnyMessage::AnnouncementWithLine(with_line) = AnyMessage::decode(message, first_suite()).unwrap() else {
         panic!("not an announcement with a line");
     };
     let Announcement::Session(session) = with_line.announcement else { panic!("an addressed announcement") };
     let mut bytes = super::unit_group_support::Bytes::default();
     session.write(first_suite(), &mut bytes).unwrap();
-    (with_line.group_state_number, bytes.0)
+    ((with_line.group_state_epoch, with_line.group_state_number), bytes.0)
 }
 
 /// The announcements node `node` sends to every device among `passed`.
-fn announcements_of(passed: &[Passed], node: usize) -> Vec<(u32, Vec<u8>)> {
+fn announcements_of(passed: &[Passed], node: usize) -> Vec<(StateShown, Vec<u8>)> {
     passed
         .iter()
         .filter(|message| message.from == node && message.destination == Destination::AllDevices)
@@ -88,7 +91,7 @@ fn a_device_the_new_group_state_removed_gets_no_sealed_packet_from_a_member() {
     assert!(sent.iter().any(|sent| matches!(sent.destination, Destination::Device { device, .. } if device == host)));
     assert!(sent.iter().all(|sent| match sent.destination {
         Destination::Device { device, .. } => device != second,
-        Destination::AllDevices => announced(&sent.bytes).0 == LATER,
+        Destination::AllDevices => announced(&sent.bytes).0 == (TEST_EPOCH, LATER),
         Destination::Reply { .. } | Destination::Application => false,
     }));
     // Nor later: the second member still shows its line in the earlier group state.
@@ -116,7 +119,7 @@ fn a_member_announces_its_session_once_more_beside_its_line_in_the_new_group_sta
     assert_eq!(number_and_ready(&nodes, FIRST).0, LATER);
     let sent = poll_message(&mut nodes[FIRST].core).unwrap();
     assert_eq!(sent.destination, Destination::AllDevices, "the announcement goes first");
-    assert_eq!(announced(&sent.bytes), (LATER, earlier), "the same announcement, byte for byte");
+    assert_eq!(announced(&sent.bytes), ((TEST_EPOCH, LATER), earlier), "the same announcement, byte for byte");
     assert_eq!(announcements_of(&collect(&mut nodes), FIRST), [], "once");
 }
 
@@ -145,8 +148,8 @@ fn a_former_host_announces_its_new_session_beside_its_line_and_once_more_in_the_
     }
     let sent = poll_message(&mut nodes[HOST].core).unwrap();
     assert_eq!(sent.destination, Destination::AllDevices);
-    let (number, session) = announced(&sent.bytes);
-    assert_eq!(number, EARLIER, "its line in the group state it hosted");
+    let (shown, session) = announced(&sent.bytes);
+    assert_eq!(shown, (hosted.epoch, EARLIER), "its line in the group state it hosted");
     // Another member of that group state takes it as any other group member's.
     give_to(&mut nodes, FIRST, HOST, &sent.bytes).unwrap();
     assert_eq!((held_of(&nodes, FIRST, HOST).line_index, nodes[FIRST].core.state().epoch), (HOST_LINE, later.epoch));
@@ -155,7 +158,11 @@ fn a_former_host_announces_its_new_session_beside_its_line_and_once_more_in_the_
     takes_from_host_line(&mut nodes, HOST, &later, FORMER_HOST_LINE);
     let sent = poll_message(&mut nodes[HOST].core).unwrap();
     assert_eq!(sent.destination, Destination::AllDevices, "the announcement goes first");
-    assert_eq!(announced(&sent.bytes), (LATER, session), "the same announcement, now beside its later line");
+    assert_eq!(
+        announced(&sent.bytes),
+        ((later.epoch, LATER), session),
+        "the same announcement, now beside its later line"
+    );
     assert_eq!(announcements_of(&collect(&mut nodes), HOST), [], "once");
     // A group member of the same group state learns its line from it, and the pipe goes on.
     takes_from_host_line(&mut nodes, FIRST, &later, FIRST_LINE);
@@ -236,7 +243,7 @@ fn an_announcement_taken_on_the_earlier_group_state_is_made_up_for_by_the_line_p
     // that one does.
     confirm_with(&mut nodes[FIRST].core, Status::Ok);
     let sent = poll_message(&mut nodes[FIRST].core).unwrap();
-    assert_eq!(announced(&sent.bytes).0, LATER);
+    assert_eq!(announced(&sent.bytes).0, (TEST_EPOCH, LATER));
     assert_eq!(give_to(&mut nodes, SECOND, FIRST, &sent.bytes), Err(Status::Discarded));
     assert_eq!(discarded_by(&nodes[SECOND].core), Rule::GroupStateNumber);
     let boot_count = held_of(&nodes, SECOND, FIRST).boot_count;

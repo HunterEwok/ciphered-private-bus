@@ -312,6 +312,11 @@ fn an_announcement_of_a_later_group_state_is_discarded_and_the_state_asked_for()
 #[test]
 fn an_announcement_of_an_earlier_group_state_is_discarded() {
     assert_eq!(discard_of_changed(|message, _| message.group_state_number -= 1), (Rule::GroupStateNumber, false));
+    let rule = discard_of_changed(|message, _| {
+        message.group_state_epoch = message.group_state_epoch.checked_sub(EPOCH_STEP).unwrap();
+        message.group_state_number += 1;
+    });
+    assert_eq!(rule, (Rule::GroupStateNumber, false), "one of an earlier epoch is earlier whatever its number");
 }
 
 #[test]
@@ -336,10 +341,12 @@ fn a_line_whose_proof_does_not_lead_to_the_root_is_discarded() {
     assert_eq!(rule, (Rule::InclusionProof, false));
 }
 
+/// Moves the announcement in `message` by one epoch; its line is of no group state of a later one.
 fn with_epoch_moved(message: &mut AnnouncementWithLine<'_>, later: bool) {
     if let Announcement::Session(session) = &mut message.announcement {
         let moved = if later { session.epoch.checked_add(EPOCH_STEP) } else { session.epoch.checked_sub(EPOCH_STEP) };
         session.epoch = moved.expect("the test epoch has epochs on both sides");
+        message.group_state_epoch = message.group_state_epoch.min(session.epoch);
     }
 }
 
@@ -882,6 +889,7 @@ fn the_announcement_of_the_host_beside_any_line_is_taken_as_the_hosts() {
     let host_line_bytes = group.proven_line(HOST_LINE);
     let beside_line = AnnouncementWithLine {
         minor_version: OWN_MINOR_VERSION,
+        group_state_epoch: group.epoch,
         group_state_number: group.group_state_number,
         line: crate::codec::ProvenLine::read(&mut crate::codec::Reader::new(&host_line_bytes), first_suite()).unwrap(),
         announcement: Announcement::Session(session),

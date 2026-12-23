@@ -23,11 +23,13 @@ use super::events::{
 use super::names::{KeyLocation, RecordKind, Role, Rule, StopReason};
 use super::session::SIGNING_KEY_NEXT_OWNER;
 use super::transmit::Destination;
+use super::unit_behind::sent_by;
+use super::unit_bootstrap_support::kind_of;
 use super::unit_group_support::TEST_EPOCH;
 use super::unit_manage_support::*;
 use super::unit_pipes_support::*;
-use super::unit_session_support::{START, poll_message};
-use super::unit_state::EARLIER;
+use super::unit_session_support::{START, Sent, poll_message};
+use super::unit_state::{EARLIER, LATER};
 use super::unit_support::*;
 use crate::codec::{Element, FIRST_GROUP_STATE_NUMBER, Group, GroupCopy, MessageKind, OwnerKeyUpdate, Reader};
 use crate::status::Status;
@@ -96,6 +98,45 @@ fn the_host_moves_the_group_to_the_next_owner_key_and_stays_its_host() {
         let state = node.core.state();
         assert_eq!((state.epoch, state.group_state_number, state.ready), (NEXT_EPOCH, FIRST_GROUP_STATE_NUMBER, true));
     }
+}
+
+#[test]
+fn a_member_is_told_of_no_group_state_of_an_epoch_before_that_of_its_session() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, mut storages, _) = started_devices(&mut memories, config);
+    // The first member hears nothing of a further group state, only of the owner key update after it.
+    approve_state(&mut nodes[HOST], &mut storages[HOST], &keys);
+    sent_by(&mut nodes[HOST]);
+    update(&mut nodes[HOST], &keys, 0);
+    storages[HOST].store_all(&mut nodes[HOST]);
+    let sent = sent_by(&mut nodes[HOST]);
+    let made = sent.iter().find(|sent| kind_of(&sent.bytes) == MessageKind::OwnerKeyUpdate).unwrap();
+    give(&mut nodes[FIRST].core, &anyone_at(), &made.bytes).unwrap();
+    storages[FIRST].store_all(&mut nodes[FIRST]);
+    let stands = |node: &Node<'_>| (node.core.state().epoch, node.core.state().group_state_number);
+    assert_eq!([HOST, FIRST].map(|node| stands(&nodes[node])), [(NEXT_EPOCH, LATER), (NEXT_EPOCH, EARLIER)]);
+    // The member shows an earlier group state than that of the host, which is of the epoch before too.
+    let announcement = poll_message(&mut nodes[FIRST].core).unwrap().bytes;
+    assert_eq!(kind_of(&announcement), MessageKind::AnnouncementWithLine);
+    give_to(&mut nodes, HOST, FIRST, &announcement).unwrap();
+    let first = nodes[FIRST].device();
+    let to_first = |sent: Vec<Sent>, kind: MessageKind| -> Vec<Vec<u8>> {
+        let for_it = |sent: &Sent| matches!(sent.destination, Destination::Device { device, .. } if device == first);
+        sent.into_iter().filter(|sent| for_it(sent) && kind_of(&sent.bytes) == kind).map(|sent| sent.bytes).collect()
+    };
+    let answers = sent_by(&mut nodes[HOST]);
+    let kinds: Vec<_> = answers.iter().map(|sent| kind_of(&sent.bytes)).collect();
+    assert!(kinds.contains(&MessageKind::AddressedSessionAnnouncement), "it is answered as ever: {kinds:?}");
+    assert_eq!(to_first(answers, MessageKind::HostLine), Vec::<Vec<u8>>::new());
+    // It is told of the first group state of the epoch, once.
+    approve_state(&mut nodes[HOST], &mut storages[HOST], &keys);
+    let host_lines = to_first(sent_by(&mut nodes[HOST]), MessageKind::HostLine);
+    assert_eq!(host_lines.len(), 1);
+    give_to(&mut nodes, FIRST, HOST, &host_lines[0]).unwrap();
+    storages[FIRST].store_all(&mut nodes[FIRST]);
+    assert_eq!(stands(&nodes[FIRST]), (NEXT_EPOCH, FIRST_GROUP_STATE_NUMBER));
 }
 
 /// The address of a device that only carries messages.

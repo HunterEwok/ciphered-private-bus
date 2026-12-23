@@ -564,6 +564,7 @@ fn beside_line_in(group: &TestGroup, message: &[u8]) -> Vec<u8> {
     };
     let line = group.proven_line(FIRST_LINE);
     let message = AnnouncementWithLine {
+        group_state_epoch: group.epoch,
         group_state_number: group.group_state_number,
         line: ProvenLine::read(&mut Reader::new(&line), group.suite).unwrap(),
         ..with_line
@@ -624,6 +625,34 @@ fn a_member_that_shows_its_line_in_the_group_state_of_the_host_is_owed_no_host_l
         let peer = core.peer_table[slot_of(core, &first)].peer.as_ref().unwrap();
         assert_eq!(peer.shown, GroupStateShown::Hosted);
     }
+}
+
+#[test]
+fn a_member_with_the_number_and_the_lines_of_the_host_in_the_epoch_before_gets_a_host_line() {
+    let mut memories = memories(&keeping_one(&state_config()), DEVICES);
+    let mut nodes = nodes_in(&mut memories, keeping_one(&state_config()));
+    let (mut earlier, mut hosted) = (with_former_host(&nodes), with_new_host(&nodes, EARLIER));
+    // Neither of the two hosts has a permission in either, so that the lines are the same in both.
+    let mut lines = hosted.lines.clone();
+    lines[usize::from(HOST_LINE)].permissions.clear();
+    for group in [&mut earlier, &mut hosted] {
+        group.lines.clone_from(&lines);
+        group.sign();
+    }
+    assert_eq!(earlier.group_state_number, hosted.group_state_number);
+    let certificate = becomes_host(&mut nodes[NEW_HOST], &earlier, &hosted);
+    certificate_written(&mut nodes[NEW_HOST], certificate);
+    // What it tells the members unasked is lost.
+    assert_eq!(told(&sent_by(&mut nodes[NEW_HOST]), &hosted).len(), DEVICES - 1);
+    joins_the_next_epoch(&mut nodes[FIRST], &earlier, &hosted);
+    let announcement = poll_message(&mut nodes[FIRST].core).unwrap().bytes;
+    give_to(&mut nodes, NEW_HOST, FIRST, &announcement).unwrap();
+    let first = nodes[FIRST].device();
+    let (addressed, host_lines) = to_device(&sent_by(&mut nodes[NEW_HOST]), first);
+    assert_eq!((addressed.len(), host_lines.len()), (1, 1));
+    give_to(&mut nodes, FIRST, NEW_HOST, &host_lines[0]).unwrap();
+    first_comes_to_the_host_of(&mut nodes, EARLIER);
+    assert_exchange_with_new_host(&mut nodes);
 }
 
 #[test]

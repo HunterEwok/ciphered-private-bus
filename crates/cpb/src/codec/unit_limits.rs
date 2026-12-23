@@ -7,7 +7,7 @@
 
 use super::frame::{Extent, write_message};
 use super::unit_samples::{Samples, VecSink, add, encode, keep, list_of, mul};
-use super::writer::put_u32;
+use super::writer::{put_u16, put_u32};
 use super::*;
 
 const CHACHA: CipherSuite = CipherSuite::P256ChaCha20Poly1305Sha256;
@@ -943,6 +943,7 @@ fn announcement_with_line_bytes(suite: CipherSuite, message: &AnnouncementWithLi
         None,
         Extent::Whole,
         &|sink| {
+            put_u16(sink, message.group_state_epoch, Place::new("t", "t", "t"))?;
             put_u32(sink, message.group_state_number, Place::new("t", "t", "t"))?;
             message.line.write(suite, sink)?;
             message.announcement.write(suite, sink)
@@ -1046,6 +1047,32 @@ fn a_line_may_not_send_to_itself() {
     let to_itself_bytes =
         patch(&bytes, &set_bytes(to_another.line.permissions), &set_bytes(to_itself.line.permissions));
     assert_content_refused(&to_itself_bytes, suite, Check::Malformed, rule.field);
+}
+
+#[test]
+fn an_announcement_stands_beside_no_group_state_of_a_later_epoch() {
+    const EPOCH: u16 = 2;
+    let suite = CHACHA;
+    let samples = Samples::new(suite);
+    let rule = Place::new("AnnouncementWithLine", "group_state_epoch", "7.5");
+    let session = Announcement::Session(SessionAnnouncement { epoch: EPOCH, ..samples.session_announcement() });
+    let addressed =
+        Announcement::Addressed(AddressedSessionAnnouncement { epoch: EPOCH, ..samples.addressed_announcement() });
+    for announcement in [session, addressed] {
+        let beside = |group_state_epoch| AnnouncementWithLine {
+            group_state_epoch,
+            announcement,
+            ..samples.announcement_with_line(0)
+        };
+        for taken in [EPOCH - 1, EPOCH] {
+            let message = AnyMessage::AnnouncementWithLine(beside(taken));
+            assert_eq!(AnyMessage::decode(&message_bytes(suite, &message), suite).unwrap(), message);
+        }
+        let later = beside(EPOCH + 1);
+        assert_eq!(later.write(suite, &mut VecSink::default()).unwrap_err().place, rule);
+        let error = refused(&announcement_with_line_bytes(suite, &later), suite);
+        assert_eq!((error.check, error.place), (Check::Malformed, rule));
+    }
 }
 
 #[test]

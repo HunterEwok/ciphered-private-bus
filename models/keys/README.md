@@ -10,7 +10,8 @@ bootstrapping code. `../bus/bus.pyv` is the model
 of the bus itself; it takes these facts as assumptions on the environment (assumptions 1, 2, 3, 5, 9 and 10
 in its header). Here they are lemmas. Some rest on restrictions that state a fact of a device: that it
 never uses a boot count twice (`Once`), that a session that has ended can no longer be captured
-(`EndedSession`), and the comparisons a device makes itself.
+(`EndedSession`), that the session of a device ends when the device passes to the next epoch
+(`SessionEndsAtOwnerKeyUpdate`), and the comparisons a device makes itself.
 
 The two models split the work. This one says where a message comes from and who can read it; whether a
 device takes it, as a member of the group state it holds now and in which order, is said in
@@ -66,6 +67,9 @@ whether a suite of real algorithms meets that idealisation is outside the model.
   the erasure of its keys and of both encapsulated secrets; a new pipe of the same two sessions has new
   secrets, and nothing is taken under a key of an ended pipe. When a pipe ends is in `../bus/bus.pyv`. An exchange of two members
   and a bootstrapping exchange between the same two sessions are two exchanges, each with its own key.
+  A device keeps the secret it made and the secret it took each with the suite and the group of its
+  announcement, and derives a key only from the two of one group: the pipe of two sessions has one
+  Group (format, Sections 7.1 and 10.2).
 - The key of the packets from one session to another is derived from the two encapsulated secrets,
   a label of the exchange, the cipher suite, the group and what the two addressed announcements say:
   both devices, the public halves of both session key pairs and both boot counts. A packet is encrypted and authenticated with
@@ -82,11 +86,12 @@ whether a suite of real algorithms meets that idealisation is outside the model.
   line of a group state carries the hash of the display name of its member and the group state the hash
   of the name of the group, and the member compares each name with its hash: a name it takes is the one
   the group owner gave, and a member, or the group, has one name under one number of a group state at
-  every device. The model takes a group
-  state certificate one entry at a time, each entry signed with the group state and the number; which one
-  is the newer is in `../bus/bus.pyv`. The host tells a member in a message of the same kind that it
-  cannot bring it to its epoch (update unavailable); the member stops nothing by it, waits, and goes on
-  once anybody brings it the records it lacks, which is a run the prover must build.
+  every device. A group state
+  certificate is signed as a whole, with the group state and its number, and the host signs one whole
+  under one number; which one is the newer is in `../bus/bus.pyv`. The host tells a member in a message
+  of the same kind that it cannot bring it to its epoch (update unavailable); the member stops nothing
+  by it, waits, and goes on once anybody brings it the records it lacks, which is a run the prover must
+  build.
 - An owner key update, by pre-rotation (KERI: draft-ssmith-keri, 'Pre-rotation'). The record of the
   update names the group it leaves, with its epoch, the new owner key with its cipher suite, and the hash
   of the owner key after it, and nothing else: no host, no members and no new epoch, which a device counts
@@ -132,7 +137,11 @@ whether a suite of real algorithms meets that idealisation is outside the model.
   device; `keys_acts.py` lists each with its reason and takes no other. The steps of a session exchange are forbidden by a move to every device but the host of
   the group state they read, so the host that moved, or took the group closure, still answers a
   member of a group it left; it announces no session there itself, which is narrower: the member
-  announces and the host answers. After the group closure the host takes no step in the group it closed,
+  announces and the host answers. The session a device had ends when it passes to the next epoch
+  (format, Section 7.1): it does nothing more and cannot be captured, which is the lemma
+  `session_ended_by_an_owner_key_update_is_not_exposed_after_it`, and the host answers a member of a
+  group it left in the session it began after the move. After the group closure the host takes no
+  step in the group it closed,
   not even the announcement of a session, which the format allows it so that a member that fell behind
   finds it: here a member of an earlier epoch announces in its own group and the host answers there, and
   a member of the epoch of the closure takes the records and the closure from anybody, so no lemma rests
@@ -164,14 +173,20 @@ whether a suite of real algorithms meets that idealisation is outside the model.
   is mixed into the keys of the bootstrapping, so a recorded run tests no guess: the adversary tests
   one guess in each run it takes part in (the query TestPwd of password-based key exchange: Canetti,
   Halevi, Katz, Lindell and MacKenzie, 2005, Figure 2). Neither exchange itself is in the model: a short
-  code runs through the exchange of a long one, with the key confirmation of the new device added, and
-  one rule stands for the one guess of each attempt;
-  every such guess is right. An attempt is each announcement and each answer of the new device, and
+  code runs through the exchange of a long one, with the key confirmation of the new device added. The
+  shared key of the password exchange is a value of the code and the two sessions that only a holder
+  of the code computes; the key confirmation and the key of the bootstrapping packets are made from it
+  and not from the code. One rule stands for a guess: it takes a step of the exchange made by a side
+  of the code, the answer of the host or the answer of the new device, and uses that step up, so one
+  attempt tests one guess (`each_guess_of_a_short_code_takes_one_attempt`); every such guess is right.
+  An attempt is each announcement and each answer of the new device, and
   each guess; none is made after the window of the code closes. The host is not stopped there, and a
   new device that ended its exchange before the window closed may still take the bootstrapping packet
   after it, which the format does not allow: both are wider than the format. A value made from a
-  short code and sent, a tag or a code number, would let the adversary test every guess offline;
-  the model gives the code to an adversary that holds one, and a lemma says that none is sent.
+  short code itself and sent, a tag, a code number or a key confirmation, would let the adversary test
+  every guess offline; the model gives the code to an adversary that holds one, and a lemma says that
+  none is sent. That the key of the password exchange tests no guess offline is taken from the two
+  exchanges and is not derived here.
 - A new device can take the group from a group copy, when the host is lost (format 11.5): the next
   owner key of a group signs once that it is the next owner key of that group, and the group owner makes
   that proof only for a group it created or moved to. The new device has the public next owner key from
@@ -275,9 +290,12 @@ and with `ALL PASS`.
    every lemma used by others above the one it checks as given, so each of those is checked to be
    kept by that variant as well. The group is
    named in the announcements and in the key of the packets: the variant that drops both lines is in
-   the list of 3, and the two that drop one are checked in its small world, so the two answers are of
-   one world: with one line dropped the lemma must hold there, with both it must not. That world has one
-   epoch; the header of the model says what changes with an owner key update. In a bootstrapping the signature
+   the list of 3 and is searched in one epoch; the two that drop one are checked in its small world
+   with one owner key update besides, approved once and passed by one device, which then holds the
+   group it left and the group it moved to. The world of one epoch is a part of that one, so the two
+   answers are of one world: with one line dropped the lemma must hold there, with both it must not.
+   More than one owner key update, and two devices that pass one, are not in that world. In a
+   bootstrapping the signature
    of the first announcement of the new device shows its key; the signature of its addressed
    announcement is the second line for that lemma, and is needed for another: without it the host
    and the new device do not agree on the announcements of the exchange, which a variant in the list
@@ -319,20 +337,25 @@ nonce and the key pointer of a packet of the format (Sections 9.1 and 9.2) are l
 cipher of the model takes no nonce: that a sender never seals two packets with the same key and
 sequence number is a rule of the format that no lemma here covers.
 
-The host is a key here: the signed group state names the key of the host, and every line under its
-root names it again. In the format the group state names the host by the index of its line, and a
-device compares that index with the index of the line proved to it (Sections 7.4 and 9.9); that
-comparison cannot be stated in this model.
+The signed group state names the host by the index of its line, as in the format, and a device
+takes for the host the key of the line proved to it at that index (Sections 7.4 and 9.9); the
+variant `WITHOUT_COMPARISON_OF_HOST_LINE_INDEX` drops the comparison of the two indexes. An index is
+a public value here, and the order of the lines by index plays no part. A device that learns of its
+removal does not learn the host of that group state.
 
-A group state certificate is signed entry by entry here, one group member at a time, and nothing
-ties the entries of one number together; the format signs the certificate as a whole (Section 6.7).
-That a device which takes a certificate knows every suspension and every revoked key under its number
-is an assumption of `../bus/bus.pyv` and is shown by no lemma here.
+A group state certificate is signed as a whole, as in the format (Section 6.7), and the lemma
+`certificate_is_taken_whole_as_the_one_the_host_signed` shows that the whole a device takes is the one
+whole the host signed under its number. The whole is a public value here, and what it says of a
+member is a function of the whole and the member: which members it names, and that it names every
+suspension and every revoked key, are in `../bus/bus.pyv`. That the host signs one whole under one
+number is a restriction, `OneCertificate`: in the format the host keeps the last certificate it
+issued in nonvolatile memory and certifies only under a higher number.
 
-The rule that the host does not bootstrap a device whose key it keeps as copied (format, Sections 7.3
-and 8.4) is not in the model: the host answers a new device whatever evidence it holds, so the run
-`copied_device_key_goes_through_bootstrapping` is found also with a host that holds evidence against
-that key.
+The host bootstraps no device whose key it holds as copied (format, Sections 7.3 and 8.4): a
+restriction, `CopiedKeyNotBootstrapped`, and the lemma
+`host_bootstraps_no_device_whose_key_it_holds_as_copied`. A device here takes evidence of any key and
+holds it for good; the format has the host take it of the key of a line of its group state and hold
+it while that state has the line, so the host here refuses in more runs than the format has it refuse.
 
 The capture of a host gives the display name of an admission request it filed when the new device
 proposed that name to this host. This keeps nothing from the adversary: a name filed in any other

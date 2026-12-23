@@ -2045,6 +2045,12 @@ says = "a line is taken without its proof under the root"
 tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_host_lines_whose_host_line_proof_fails", "tests/conformance/tests/captured_group_states.rs::new_device_discards_bootstrap_packets_that_do_not_match_the_host"]
 
 [[keys_variant]]
+name = "WITHOUT_COMPARISON_OF_HOST_LINE_INDEX"
+falsifies = "group_state_is_approved_by_the_group_owner"
+says = "the index of the line taken as that of the host is not compared with the host index of the group state"
+tests = ["tests/conformance/tests/captured_host_lines.rs::a_right_proof_of_another_line_names_no_host", "tests/conformance/tests/captured_host_lines.rs::a_host_line_that_fails_a_check_moves_the_member_nowhere", "tests/conformance/tests/captured_host_lines.rs::an_update_packet_that_fails_a_check_moves_the_member_nowhere"]
+
+[[keys_variant]]
 name = "WITHOUT_PROTECTION_OF_TREE_FROM_NEW_LINES"
 falsifies = "group_state_is_approved_by_the_group_owner"
 says = "the adversary adds a line to a tree of the group owner"
@@ -2109,6 +2115,12 @@ name = "WITHOUT_HOST_NUMBER_IN_CERTIFICATE_SIGNATURE"
 falsifies = "certificate_entry_is_signed_by_the_host"
 says = "the signature on a certified group state does not cover its number"
 tests = ["tests/conformance/tests/captured_model.rs::member_takes_no_certificate_its_host_did_not_sign_or_that_revokes_the_host"]
+
+[[keys_variant]]
+name = "WITHOUT_ONE_CERTIFICATE_UNDER_ONE_NUMBER"
+falsifies = "certificate_is_taken_whole_as_the_one_the_host_signed"
+says = "the host signs two certified group states under one number"
+tests = ["tests/conformance/tests/captured_certificates.rs::a_host_sends_no_two_certificates_under_one_host_number", "tests/conformance/tests/captured_group_states.rs::member_takes_no_certificate_that_swaps_another_under_its_host_number"]
 
 [[keys_variant]]
 name = "WITHOUT_CHECK_OF_DISPLAY_NAMES"
@@ -2225,6 +2237,12 @@ says = "the second signature of the evidence is checked with any device key"
 tests = ["tests/conformance/tests/captured_model.rs::devices_take_only_evidence_the_captured_key_signed_twice"]
 
 [[keys_variant]]
+name = "WITHOUT_REFUSAL_OF_A_COPIED_KEY_IN_BOOTSTRAPPING"
+falsifies = "host_bootstraps_no_device_whose_key_it_holds_as_copied"
+says = "the host bootstraps a device whose key it holds as copied"
+tests = ["tests/conformance/tests/former_hosts.rs::a_host_bootstraps_no_device_whose_key_is_copied", "tests/conformance/tests/former_hosts.rs::a_host_ends_no_bootstrapping_with_a_key_it_learned_is_copied"]
+
+[[keys_variant]]
 name = "WITHOUT_SIGNATURE_CHECK_BEFORE_RAISE"
 falsifies = "boot_count_is_raised_only_when_the_key_is_copied"
 says = "a device raises its boot count on an announcement it has not checked"
@@ -2309,6 +2327,12 @@ says = "a session that has ended is captured"
 outside = "the variant is the capture of a core after its session ended: the session private key and the keys of its pipes never leave the core, so no test can capture a core and show what it would still hold; that a receiver which holds the newer session discards packets under the keys of the session before it is checked by tests/conformance/tests/captured_model.rs::packets_under_the_keys_of_an_ended_session_give_nothing"
 
 [[keys_variant]]
+name = "WITHOUT_END_OF_SESSION_AT_OWNER_KEY_UPDATE"
+falsifies = "session_ended_by_an_owner_key_update_is_not_exposed_after_it"
+says = "a session begun before an owner key update is captured after it"
+outside = "the variant is the capture of a core after an owner key update ended its session: the session private key and the keys of its pipes never leave the core, so no test can capture a core and show what it would still hold; that a device begins a new session when it takes an owner key update, and that a host that took one discards a packet sealed under the keys of its session before it, is checked by tests/conformance/tests/closure_and_epochs.rs::owner_key_update_moves_devices_to_the_next_epoch and tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"
+
+[[keys_variant]]
 name = "WITHOUT_BINDER_IN_NEW_DEVICE_ANNOUNCEMENT"
 falsifies = "host_answers_only_a_holder_of_the_long_code"
 says = "the new device's announcement carries no tag"
@@ -2349,6 +2373,18 @@ name = "WITHOUT_CLOSING_OF_A_USED_CODE"
 falsifies = "bootstrapping_code_is_used_once"
 says = "a successful bootstrapping leaves the bootstrapping code open"
 tests = ["tests/conformance/tests/codes.rs::a_used_code_bootstraps_no_second_device", "tests/conformance/tests/codes.rs::bootstrap_messages_reach_only_their_addressee", "tests/conformance/tests/packets.rs::host_takes_the_first_bootstrap_acknowledgement"]
+
+[[keys_variant]]
+name = "WITHOUT_EXCHANGE_KEY_IN_SHORT_CODE_CONFIRMATION"
+falsifies = "short_code_is_learned_only_by_reading_or_an_attempt"
+says = "the key confirmation of a short code is made from the code secret itself"
+tests = ["tests/conformance/tests/captured_short_codes.rs::a_new_device_follows_the_short_code_exchange_of_the_format", "tests/conformance/tests/captured_short_codes.rs::a_host_follows_the_short_code_exchange_of_the_format"]
+
+[[keys_variant]]
+name = "WITHOUT_ATTEMPT_FOR_EACH_GUESS"
+falsifies = "each_guess_of_a_short_code_takes_one_attempt"
+says = "a short code is guessed with no step of the exchange by a side of the code"
+tests = ["tests/conformance/tests/short_codes.rs::an_attempt_takes_no_second_confirmation", "tests/conformance/tests/short_codes.rs::failed_checks_close_a_short_code", "tests/conformance/tests/short_codes.rs::a_window_takes_no_attempt_after_its_last_failed_one", "tests/conformance/tests/captured_bootstrapping.rs::short_code_messages_carry_only_the_fields_of_the_format"]
 
 [[keys_variant]]
 name = "WITHOUT_OMITTED_BINDER_FOR_SHORT_CODE"

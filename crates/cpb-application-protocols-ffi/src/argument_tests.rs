@@ -107,7 +107,7 @@ fn a_handle_that_is_null_misaligned_unmade_or_wiped_is_refused_by_every_function
     let mut unmade = Memory::new(size_of::<u64>());
     // SAFETY: the handle is live.
     ok(unsafe { cpb_protocols_wipe(protocols) });
-    let left = memory.bytes();
+    let left = memory.bytes_from(0);
     assert_eq!(left[..size_of::<u32>()], u32::from_be_bytes(*b"WIPE").to_ne_bytes());
     assert!(
         left[size_of::<u32>()..size_of_config(given(config())).1].iter().all(|byte| *byte == 0),
@@ -192,10 +192,10 @@ fn the_memory_is_checked_before_it_is_used() {
     // SAFETY: a null output is refused before anything is written.
     let refused = unsafe { cpb_protocols_init(null_mut(), start, size, &raw const good, core) };
     check(refused, ProtocolsStatus::InvalidArgument);
-    assert!(memory.bytes().iter().all(|byte| *byte == 0xA5), "nothing is written before the checks");
+    assert!(memory.bytes_from(0).iter().all(|byte| *byte == 0xA5), "nothing is written before the checks");
     ok(init(start, size, &raw const good, core));
     assert_eq!(protocols.cast(), start);
-    assert!(memory.bytes()[size..].iter().all(|byte| *byte == 0xA5), "nothing is written past the size");
+    assert!(memory.bytes_from(size).iter().all(|byte| *byte == 0xA5), "nothing is written past the size");
 }
 
 #[test]

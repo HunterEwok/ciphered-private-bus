@@ -119,8 +119,12 @@ impl Memory {
         self.0.as_mut_ptr().cast()
     }
 
-    pub(crate) fn bytes(&self) -> Vec<u8> {
-        self.0.iter().flat_map(|block| block.0).collect()
+    /// The bytes from `start` to the end. All of them are ones the library has not written or has
+    /// erased: its values have gaps between their fields, which hold nothing that can be read.
+    pub(crate) fn bytes_from(&self, start: usize) -> Vec<u8> {
+        let place = self.0.as_ptr().cast::<u8>();
+        // SAFETY: each position is inside the memory, and the caller names bytes that are set.
+        (start..size_of_val(self.0.as_slice())).map(|position| unsafe { place.add(position).read() }).collect()
     }
 }
 

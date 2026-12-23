@@ -404,7 +404,7 @@ event = true
 section = "2. Group Integrity"
 phrase = "The host issues a group state certificate for it with the suspensions and key"
 status = "proven"
-properties = ["only_the_host_signs_its_group_state_certificates", "certificate_entry_is_signed_by_the_host", "every_suspension_is_in_a_group_state_certificate", "last_certificate_revokes_every_key_the_host_holds_as_copied"]
+properties = ["only_the_host_signs_its_group_state_certificates", "certificate_entry_is_signed_by_the_host", "every_suspension_is_in_a_group_state_certificate", "last_certificate_revokes_every_key_the_host_holds_as_copied", "certificate_is_taken_whole_as_the_one_the_host_signed"]
 runs = ["the host certifies the group state; a member takes it and sends a packet with data to the host", "the host suspends a member; the member learns it from the group state certificate it takes", "group_member_takes_a_certificate_and_data_from_the_host"]
 event = true
 

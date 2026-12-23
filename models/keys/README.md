@@ -82,9 +82,9 @@ whether a suite of real algorithms meets that idealisation is outside the model.
   line of a group state carries the hash of the display name of its member and the group state the hash
   of the name of the group, and the member compares each name with its hash: a name it takes is the one
   the group owner gave, and a member, or the group, has one name under one number of a group state at
-  every device. The model takes a group
-  state certificate one entry at a time, each entry signed with the group state and the number; which one
-  is the newer is in `../bus/bus.pyv`. The host tells a member in a message of the same kind that it
+  every device. A group state
+  certificate is signed as a whole, with the group state and its number, and the host signs one whole
+  under one number; which one is the newer is in `../bus/bus.pyv`. The host tells a member in a message of the same kind that it
   cannot bring it to its epoch (update unavailable); the member stops nothing by it, waits, and goes on
   once anybody brings it the records it lacks, which is a run the prover must build.
 - An owner key update, by pre-rotation (KERI: draft-ssmith-keri, 'Pre-rotation'). The record of the
@@ -324,10 +324,13 @@ root names it again. In the format the group state names the host by the index o
 device compares that index with the index of the line proved to it (Sections 7.4 and 9.9); that
 comparison cannot be stated in this model.
 
-A group state certificate is signed entry by entry here, one group member at a time, and nothing
-ties the entries of one number together; the format signs the certificate as a whole (Section 6.7).
-That a device which takes a certificate knows every suspension and every revoked key under its number
-is an assumption of `../bus/bus.pyv` and is shown by no lemma here.
+A group state certificate is signed as a whole, as in the format (Section 6.7), and the lemma
+`certificate_is_taken_whole_as_the_one_the_host_signed` shows that the whole a device takes is the one
+whole the host signed under its number. The whole is a public value here, and what it says of a
+member is a function of the whole and the member: which members it names, and that it names every
+suspension and every revoked key, are in `../bus/bus.pyv`. That the host signs one whole under one
+number is a restriction, `OneCertificate`: in the format the host keeps the last certificate it
+issued in nonvolatile memory and certifies only under a higher number.
 
 The host bootstraps no device whose key it holds as copied (format, Sections 7.3 and 8.4): a
 restriction, `CopiedKeyNotBootstrapped`, and the lemma

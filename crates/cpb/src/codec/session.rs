@@ -459,7 +459,7 @@ impl HostLine<'_> {
 
 impl HostLine<'_> {
     /// Writes the message with `own_line` as the receiver's line, written from the line itself
-    /// rather than read as a list (format 7.4, 11). The fields `own_line` and `own_absence` of
+    /// rather than read as a list (format 7.4, 11.6). The fields `own_line` and `own_absence` of
     /// `self` are empty.
     ///
     /// # Errors
@@ -539,6 +539,7 @@ impl<'a> Element<'a> for HostLine<'a> {
 }
 
 const WITH_LINE: Place = Place::new("AnnouncementWithLine", "header", "7.5");
+const WITH_LINE_EPOCH: Place = Place::new("AnnouncementWithLine", "group_state_epoch", "7.5");
 const WITH_LINE_NUMBER: Place = Place::new("AnnouncementWithLine", "group_state_number", "7.5");
 
 /// `AnnouncementWithLine` (format 7.5): an announcement with the line of its sender.
@@ -546,6 +547,8 @@ const WITH_LINE_NUMBER: Place = Place::new("AnnouncementWithLine", "group_state_
 pub struct AnnouncementWithLine<'a> {
     /// `minor_version` of the message.
     pub minor_version: u8,
+    /// `group_state_epoch`: the epoch of the group state of `line`, no later than that of `announcement`.
+    pub group_state_epoch: u16,
     /// `group_state_number` of the group state of `line`.
     pub group_state_number: u32,
     /// `line`: the sender's.
@@ -556,26 +559,36 @@ pub struct AnnouncementWithLine<'a> {
     pub tail: &'a [u8],
 }
 
+impl AnnouncementWithLine<'_> {
+    /// The checks of the fields among themselves. The message does not carry the group state of the line,
+    /// so only the own index of the line is checked.
+    fn check(&self) -> Result<(), DecodeError> {
+        // No device holds a group state of an epoch later than the one it announces its session in.
+        if self.group_state_epoch > self.announcement.epoch() {
+            return Err(DecodeError::malformed(WITH_LINE_EPOCH));
+        }
+        self.line.check_permissions(None)
+    }
+}
+
 impl<'a> Element<'a> for AnnouncementWithLine<'a> {
     fn read(reader: &mut Reader<'a>, suite: CipherSuite) -> Result<Self, DecodeError> {
         let frame = read_frame(reader, MessageKind::AnnouncementWithLine, WITH_LINE, suite)?;
         let mut fields = frame.fields();
         let message = Self {
             minor_version: frame.minor_version,
+            group_state_epoch: fields.u16(WITH_LINE_EPOCH)?,
             group_state_number: fields.state_number(WITH_LINE_NUMBER)?,
             line: ProvenLine::read(&mut fields, suite)?,
             announcement: Announcement::read(&mut fields, suite)?,
             tail: read_tail(&mut fields, frame.minor_version)?,
         };
-        // The message does not carry the group state of the line, so only the own index is checked.
-        message.line.check_permissions(None)?;
+        message.check()?;
         Ok(message)
     }
 
     fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
-        self.line
-            .check_permissions(None)
-            .map_err(|error| EncodeError::new(EncodeProblem::ValueOutOfRange, error.place))?;
+        self.check().map_err(|error| EncodeError::new(EncodeProblem::ValueOutOfRange, error.place))?;
         write_message(
             sink,
             MessageKind::AnnouncementWithLine,
@@ -584,6 +597,7 @@ impl<'a> Element<'a> for AnnouncementWithLine<'a> {
             None,
             Extent::Whole,
             &|sink| {
+                put_u16(sink, self.group_state_epoch, WITH_LINE_EPOCH)?;
                 put_state_number(sink, self.group_state_number, WITH_LINE_NUMBER)?;
                 self.line.write(suite, sink)?;
                 self.announcement.write(suite, sink)

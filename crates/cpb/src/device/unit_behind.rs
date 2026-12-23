@@ -16,22 +16,21 @@
     feature = "suite-0x0006"
 ))]
 
-use super::Core;
 use super::config::{Config, Limits};
 use super::group::decode_own_line;
 use super::kept::{longest_kept_update, message_part_length};
 use super::log::KeyReference;
-use super::names::{KeyLocation, RecordKind, Role, Rule, StopReason};
-use super::peers::Peer;
+use super::names::{KeyLocation, RecordKind, Role, Rule};
+use super::peers::{GroupStateShown, HostLineAnswer, Peer};
 use super::transmit::Destination;
 use super::unit_chain::{epochs, links_of, write_records};
-use super::unit_copied::{TEST_COPIED_KEYS, evidence_between, second_session, settle_first_round, with_line_of};
+use super::unit_copied::{TEST_COPIED_KEYS, evidence_between, second_session, with_line_of};
 use super::unit_group_support::{TEST_EPOCH, TestGroup};
-use super::unit_kept::{hosted_group_record, kept_records, load_records};
+use super::unit_kept::{kept_records, load_records};
 use super::unit_packets_support::sealed_by;
 use super::unit_pipes_support::*;
 use super::unit_removal::{REMOVING, assert_removed, without_first};
-use super::unit_session_support::{SESSION_LOAD_PART, START, Sent, event_kinds, join, poll_message};
+use super::unit_session_support::{SESSION_LOAD_PART, START, Sent, join, poll_message};
 use super::unit_state::{
     EARLIER, LATER, anyone, confirm_with, host_joins, host_joins_pipes_apart, number_and_ready, numbered, state_limits,
 };
@@ -51,14 +50,10 @@ pub(super) const KEPT: u32 = 4;
 /// The length and application protocol of the transfers of the tests.
 const TRANSFER_LENGTH: u32 = 64;
 const PROTOCOL: u16 = 1;
-/// The one update a host with one place keeps.
-const ONE_UPDATE: u32 = 1;
 /// The shortest part a core lends.
 const ONE_BYTE: u32 = 1;
 /// Bytes of an update unavailable packet (format 9.8).
 pub(super) const UNAVAILABLE_LENGTH: usize = 36;
-/// Bytes of an update that fits its place.
-const ANY_LENGTH: usize = 1;
 /// Bytes of a message without its updates, as the length of the area of parts is computed.
 const WITHOUT_UPDATES: usize = 100;
 /// Rounds of messages and records within which a member comes to the group state of its host.
@@ -77,7 +72,7 @@ fn lending(part: u32) -> Config {
 pub(super) fn load_kept(node: &mut Node<'_>, groups: &[TestGroup], from: usize) {
     load_records(&mut node.core, &kept_records(&groups[from..]));
     for group in &groups[..from] {
-        let record = (RecordKind::HostedGroup, u32::from(group.epoch), hosted_group_record(group));
+        let record = (RecordKind::HostedGroup, u32::from(group.epoch), group.hosted_group_record());
         load_records(&mut node.core, &[record]);
     }
 }
@@ -218,9 +213,8 @@ fn a_member_of_an_epoch_whose_updates_the_host_dropped_learns_it_and_stops() {
     let [unavailable] = &packets[..] else { panic!("{} messages in place of the certificate", packets.len()) };
     assert_eq!(unavailable.bytes.len(), UNAVAILABLE_LENGTH);
     give_to(&mut nodes, FIRST, HOST, &unavailable.bytes).unwrap();
-    write_records(&mut nodes[FIRST].core);
     let state = nodes[FIRST].core.state();
-    assert_eq!((state.role, state.stop_reason), (Role::Stopped, StopReason::UpdateUnavailable));
+    assert_eq!((state.role, state.waits_for_owner_key_updates), (Role::Member, true));
 }
 
 #[test]
@@ -277,6 +271,36 @@ fn a_removed_device_of_an_earlier_epoch_is_shown_its_removal_with_the_updates_si
 }
 
 #[test]
+fn a_removed_device_that_took_an_update_alone_gets_the_updates_since_the_epoch_of_its_session() {
+    let config = lending(TEST_MESSAGE_PART);
+    let mut memories = memories(&config, DEVICES);
+    let mut nodes = nodes_in(&mut memories, config);
+    let mut groups = epochs(&nodes, LINKS);
+    let without = without_first(&nodes, REMOVING);
+    let last = groups.last_mut().unwrap();
+    last.lines = without.lines;
+    last.host = without.host;
+    last.group_state_number = REMOVING;
+    last.sign();
+    join(&mut nodes[FIRST].core, &groups[0], 0);
+    give(&mut nodes[FIRST].core, &anyone(), &groups[0].owner_key_update(&groups[1])).unwrap();
+    write_records(&mut nodes[FIRST].core);
+    assert_eq!(nodes[FIRST].core.state().epoch, groups[1].epoch);
+    load_kept(&mut nodes[HOST], &groups, 0);
+    host_joins(&mut nodes[HOST].core, &groups[LINKS]);
+    sent_by(&mut nodes[HOST]);
+    // The announcement, the KeyNotInGroup, the AnnouncementWithState and the HostLine (format 7.6).
+    let mut passed = poll_message(&mut nodes[FIRST].core).unwrap().bytes;
+    for (from, to) in [(FIRST, HOST), (HOST, FIRST), (FIRST, HOST)] {
+        give_to(&mut nodes, to, from, &passed).unwrap();
+        passed = sent_by(&mut nodes[to]).remove(0).bytes;
+    }
+    assert_leads_through(&host_line_in(&passed).unwrap(), &groups[1..]);
+    give_to(&mut nodes, FIRST, HOST, &passed).unwrap();
+    assert_removed(&mut nodes[FIRST]);
+}
+
+#[test]
 fn a_removed_device_of_an_epoch_the_host_does_not_serve_gets_no_answer() {
     let config = lending(TEST_MESSAGE_PART);
     let mut memories = memories(&config, DEVICES);
@@ -290,89 +314,6 @@ fn a_removed_device_of_an_epoch_the_host_does_not_serve_gets_no_answer() {
     assert_eq!(give_to(&mut nodes, HOST, FIRST, &announcement), Err(Status::Discarded));
     assert_eq!(discarded_by(&nodes[HOST].core), Rule::Epoch);
     assert!(sent_by(&mut nodes[HOST]).is_empty());
-}
-
-#[test]
-fn an_update_being_lent_keeps_its_place_and_a_new_session_drops_the_rest() {
-    let config = config_with(
-        Limits { kept_owner_key_updates: ONE_UPDATE, max_hosted_epochs: KEPT, ..state_limits() },
-        KeyLocation::InLibrary,
-    );
-    let mut memories = memories(&config, DEVICES);
-    let mut nodes = nodes_in(&mut memories, config);
-    let groups = epochs(&nodes, LINKS);
-    join(&mut nodes[FIRST].core, &groups[0], 0);
-    load_kept(&mut nodes[HOST], &groups[..=1], 0);
-    host_joins(&mut nodes[HOST].core, &groups[1]);
-    sent_by(&mut nodes[HOST]);
-    let announcement = poll_message(&mut nodes[FIRST].core).unwrap().bytes;
-    give_to(&mut nodes, HOST, FIRST, &announcement).unwrap();
-    // One part of the HostLine is lent, and the next update takes a place beside the one it needs.
-    let host = &mut nodes[HOST].core;
-    let first = host.poll_transmit().unwrap().unwrap();
-    assert!(first.message_length > u64::from(TEST_MESSAGE_PART));
-    assert!(host.transmit.as_ref().unwrap().lends(u32::from(TEST_EPOCH)));
-    assert!(host.has_place_for_update(groups[1].epoch, ANY_LENGTH));
-    assert!(!host.has_place_for_update(groups[2].epoch, ANY_LENGTH), "the place of the update being lent");
-    // The session ends with the move, and the rest of the message with it.
-    give(host, &anyone(), &groups[1].owner_key_update(&groups[2])).unwrap();
-    while !write_records(host).is_empty() {
-        event_kinds(host);
-    }
-    assert_eq!(host.state().epoch, groups[2].epoch);
-    assert!(host.transmit.is_none());
-    assert!(host.has_place_for_update(groups[2].epoch, ANY_LENGTH));
-}
-
-#[test]
-fn an_update_dropped_while_it_is_lent_keeps_its_place_until_the_message_is_lent_whole() {
-    let config = config_with(
-        Limits { kept_owner_key_updates: ONE_UPDATE, max_hosted_epochs: KEPT, ..state_limits() },
-        KeyLocation::InLibrary,
-    );
-    let mut memories = memories(&config, DEVICES);
-    let mut nodes = nodes_in(&mut memories, config);
-    let groups = epochs(&nodes, LINKS + 1);
-    let updates = links_of(&groups);
-    join(&mut nodes[FIRST].core, &groups[1], 0);
-    // The record of the Group of the first epoch fails, so that no further update is dropped.
-    let write_but_groups = |host: &mut Core<'_>| {
-        while let Some(polled) = poll_record(host) {
-            let failed = polled.kind == RecordKind::HostedGroup;
-            let status = if failed { Status::StorageFailed } else { Status::Ok };
-            host.confirm_store(polled.store_id, status.value(), 0).unwrap();
-            event_kinds(host);
-        }
-    };
-    load_kept(&mut nodes[HOST], &groups[..=2], 0);
-    let host = &mut nodes[HOST].core;
-    for (kind, bytes) in groups[2].host_records() {
-        load(host, kind, &bytes, SESSION_LOAD_PART).unwrap();
-    }
-    host.start_session(START).unwrap();
-    write_but_groups(host);
-    give(host, &anyone(), &updates[2]).unwrap();
-    write_but_groups(host);
-    sent_by(&mut nodes[HOST]);
-    let announcement = poll_message(&mut nodes[FIRST].core).unwrap().bytes;
-    give_to(&mut nodes, HOST, FIRST, &announcement).unwrap();
-    let host = &mut nodes[HOST].core;
-    let first = host.poll_transmit().unwrap().unwrap();
-    let mut lent = first.part.to_vec();
-    let length = usize::try_from(first.message_length).unwrap();
-    // They are tried again with the next update, and written; the update being lent is dropped.
-    let last = &updates[LINKS];
-    assert_eq!(give(host, &anyone(), last), Err(Status::Discarded));
-    write_records(host);
-    let dropped = groups[1].epoch;
-    assert!(host.served_groups().update(dropped).is_none() && host.transmit.as_ref().unwrap().lends(dropped.into()));
-    assert_eq!(give(host, &anyone(), last), Err(Status::Discarded));
-    assert_eq!(discarded_by(host), Rule::Capacity);
-    while lent.len() < length {
-        lent.extend_from_slice(host.poll_transmit().unwrap().unwrap().part);
-    }
-    assert_leads_through(&host_line_in(&lent).unwrap(), &groups[1..=2]);
-    give(host, &anyone(), last).unwrap();
 }
 
 #[test]
@@ -403,7 +344,7 @@ fn the_rest_of_a_packet_sealed_as_it_is_lent_goes_with_the_pipe_of_its_session()
 }
 
 /// The host between two epochs, on the group state of the first of the groups, with the first member
-/// moved by the same update and the second, which did not hear of it, still in the first epoch; their
+/// moved by the update and the second, which did not hear of it, still in the first epoch; their
 /// sessions and pipes made.
 fn host_between_epochs(memories: &mut [Memory], config: Config) -> (Vec<Node<'_>>, Vec<TestGroup>) {
     let mut nodes = nodes_in(memories, config);
@@ -411,18 +352,27 @@ fn host_between_epochs(memories: &mut [Memory], config: Config) -> (Vec<Node<'_>
     for member in [FIRST, SECOND] {
         join(&mut nodes[member].core, &groups[0], u16::try_from(member).unwrap());
     }
-    host_joins(&mut nodes[HOST].core, &groups[0]);
-    let (mut nodes, _, first_round) = settle_first_round(nodes, groups[0].clone());
-    let update = groups[0].owner_key_update(&groups[1]);
-    for node in [HOST, FIRST] {
-        give(&mut nodes[node].core, &anyone(), &update).unwrap();
-        write_records(&mut nodes[node].core);
-        nodes[node].take_events();
-    }
-    settle(&mut nodes);
-    give_to(&mut nodes, HOST, SECOND, &from_node(&first_round, SECOND)).unwrap();
+    give(&mut nodes[FIRST].core, &anyone(), &groups[0].owner_key_update(&groups[1])).unwrap();
+    write_records(&mut nodes[FIRST].core);
+    host_starts_between(&mut nodes[HOST], &groups, &groups[0]);
     settle(&mut nodes);
     (nodes, groups)
+}
+
+/// The host starts between the two epochs of `groups`: it is the host in both, and holds no group state
+/// of the later one yet but `hosted`, of the earlier one (format 6.5).
+fn host_starts_between(node: &mut Node<'_>, groups: &[TestGroup], hosted: &TestGroup) {
+    load_kept(node, groups, 0);
+    let records = [
+        (RecordKind::Group, groups[1].group_record()),
+        (RecordKind::HostedGroup, groups[1].hosted_group_record()),
+        (RecordKind::FullGroupState, hosted.full_group_state_record()),
+    ];
+    for (kind, bytes) in records {
+        load(&mut node.core, kind, &bytes, SESSION_LOAD_PART).unwrap();
+    }
+    node.core.start_session(START).unwrap();
+    write_records(&mut node.core);
 }
 
 /// The peer that `node` holds of node `of`.
@@ -432,7 +382,7 @@ fn peer_of<'n>(nodes: &'n [Node<'_>], node: usize, of: usize) -> &'n Peer {
 }
 
 #[test]
-fn a_host_that_took_an_update_alone_serves_the_members_of_both_epochs() {
+fn a_host_between_epochs_serves_the_members_of_both_epochs() {
     let config = lending(TEST_MESSAGE_PART);
     let mut memories = memories(&config, DEVICES);
     let (mut nodes, groups) = host_between_epochs(&mut memories, config);
@@ -442,6 +392,8 @@ fn a_host_that_took_an_update_alone_serves_the_members_of_both_epochs() {
         let peer = peer_of(&nodes, HOST, member);
         assert!(peer.pipe.keys.is_some());
         assert_eq!(peer.epoch, group.epoch);
+        // Neither lacks a group state the host could tell it of.
+        assert_eq!((peer.shown, peer.host_line), (GroupStateShown::Hosted, HostLineAnswer::NotOwed));
     }
     // The packets that name a group state are of the one of their number in the epoch of their key: the
     // host has that of the second member's pipe alone (format 9.5, 9.11, 9.13).
@@ -480,14 +432,7 @@ fn a_host_between_epochs_goes_on_from_its_records() {
     let groups = epochs(&nodes, 1);
     join(&mut nodes[FIRST].core, &groups[1], 0);
     join(&mut nodes[SECOND].core, &groups[0], 1);
-    // The Group of the later epoch, and the group state of the one before (format 6.5).
-    let full = (RecordKind::FullGroupState, groups[0].full_group_state_record());
-    load_kept(&mut nodes[HOST], &groups, 0);
-    for (kind, bytes) in [(RecordKind::Group, groups[1].group_record()), full] {
-        load(&mut nodes[HOST].core, kind, &bytes, SESSION_LOAD_PART).unwrap();
-    }
-    nodes[HOST].core.start_session(START).unwrap();
-    write_records(&mut nodes[HOST].core);
+    host_starts_between(&mut nodes[HOST], &groups, &groups[0]);
     let state = nodes[HOST].core.state();
     assert_eq!((state.epoch, state.group_state_number, state.role), (groups[1].epoch, EARLIER, Role::Host));
     let sent = sent_by(&mut nodes[HOST]);
@@ -504,7 +449,7 @@ fn a_host_between_epochs_goes_on_from_its_records() {
 }
 
 #[test]
-fn a_host_that_took_an_update_alone_brings_a_member_to_its_group_state_of_the_epoch_before() {
+fn a_host_between_epochs_brings_a_member_to_its_group_state_of_the_epoch_before() {
     let config = lending(TEST_MESSAGE_PART);
     let mut memories = memories(&config, DEVICES);
     let mut nodes = nodes_in(&mut memories, config);
@@ -513,9 +458,7 @@ fn a_host_that_took_an_update_alone_brings_a_member_to_its_group_state_of_the_ep
     for member in [FIRST, SECOND] {
         join(&mut nodes[member].core, &groups[0], u16::try_from(member).unwrap());
     }
-    host_joins(&mut nodes[HOST].core, &later);
-    give(&mut nodes[HOST].core, &anyone(), &groups[0].owner_key_update(&groups[1])).unwrap();
-    write_records(&mut nodes[HOST].core);
+    host_starts_between(&mut nodes[HOST], &groups, &later);
     for _ in 0..ROUNDS {
         settle(&mut nodes);
         for node in &mut nodes {

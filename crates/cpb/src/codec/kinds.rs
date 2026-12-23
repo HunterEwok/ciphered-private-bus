@@ -41,7 +41,8 @@ macro_rules! wire_enum {
 }
 
 wire_enum! {
-    /// `MessageKind` (format 3.1, A.1). The values 0x00, 0x06 and 0x15 are reserved.
+    /// `MessageKind` (format 3.1, A.1). The values 0x00, 0x06, 0x11 and 0x13 to 0x16
+    /// are reserved.
     MessageKind: u8 {
         /// `group_state` (format 6.1).
         GroupState = 0x01,
@@ -73,16 +74,8 @@ wire_enum! {
         BootstrapHostAnnouncement = 0x0F,
         /// `bootstrap_device_announcement` (format 8.4).
         BootstrapDeviceAnnouncement = 0x10,
-        /// `admission_request` (format 8.5).
-        AdmissionRequest = 0x11,
         /// `packet` (format 9.1).
         Packet = 0x12,
-        /// `owner_request` (format 11.3).
-        OwnerRequest = 0x13,
-        /// `host_response` (format 11.4).
-        HostResponse = 0x14,
-        /// `owner_request_authorization` (format 11.3).
-        OwnerRequestAuthorization = 0x16,
         /// `host_line` (format 7.4).
         HostLine = 0x17,
         /// `announcement_with_line` (format 7.5).
@@ -101,6 +94,10 @@ wire_enum! {
         AnnouncementWithState = 0x1E,
         /// `short_code_device_confirmation` (format 8.6).
         ShortCodeDeviceConfirmation = 0x1F,
+        /// `group_copy` (format 11.5).
+        GroupCopy = 0x20,
+        /// `next_owner_key_proof` (format 6.9).
+        NextOwnerKeyProof = 0x21,
     }
 }
 

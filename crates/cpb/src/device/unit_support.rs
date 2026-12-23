@@ -13,6 +13,11 @@
     feature = "suite-0x0006"
 ))]
 
+use core::cell::Cell;
+
+use super::bootstrap_admission::RequestSlot;
+use super::bootstrap_codes::CodeSlot;
+use super::bootstrap_exchange::ExchangeSlot;
 use super::config::{Config, Limits};
 use super::copied::CopiedSlot;
 use super::events::EventSlot;
@@ -21,14 +26,24 @@ use super::names::{KeyLocation, RecordKind, StoreOperation};
 use super::peers::{AddressSlot, PeerSlot};
 use super::records::RECORD_HEADER_LENGTH;
 use super::store::StoreSlot;
+use super::taken_sessions::TakenSessionSlot;
 use super::transfers::{QueueSlot, TransferSlot};
-use super::{Core, Tables};
+use super::{Core, ONLY_INDEX, Tables};
 use crate::codec::{CipherSuite, REGISTERED_SUITES};
 use crate::crypto::suite_crypto;
 use crate::status::Status;
 
 /// Bytes of `kind` at the start of a record.
 pub(super) const KIND_LENGTH: usize = 2;
+
+/// The version of a record that has none in its bytes.
+const NO_VERSION: u16 = 0;
+
+/// More records, messages or events than any core of a test gives before it has none.
+const MOST_OUTPUTS_IN_A_ROW: usize = 1024;
+
+/// More rounds than any test goes through until its cores come to what it waits for.
+const MOST_ROUNDS_OF_A_TEST: usize = 1024;
 
 /// The longest part of a record the tests' cores lend: short, so that a record comes in parts.
 pub(super) const TEST_MESSAGE_PART: u32 = 16;
@@ -92,8 +107,12 @@ pub(super) struct Memory {
     pub(super) peers: Vec<PeerSlot>,
     pub(super) addresses: Vec<AddressSlot>,
     pub(super) copied: Vec<CopiedSlot>,
+    pub(super) taken_sessions: Vec<TakenSessionSlot>,
     pub(super) transfers: Vec<TransferSlot>,
     pub(super) queue: Vec<QueueSlot>,
+    pub(super) codes: Vec<CodeSlot>,
+    pub(super) exchanges: Vec<ExchangeSlot>,
+    pub(super) requests: Vec<RequestSlot>,
     pub(super) bytes: Vec<u8>,
 }
 
@@ -108,14 +127,20 @@ impl Memory {
             peers: (0..plan.peer_slots).map(|_| PeerSlot::default()).collect(),
             addresses: vec![AddressSlot::default(); plan.address_slots],
             copied: vec![CopiedSlot::default(); plan.copied_slots],
+            taken_sessions: vec![TakenSessionSlot::default(); plan.taken_session_slots],
             transfers: (0..plan.transfer_slots).map(|_| TransferSlot::default()).collect(),
             queue: vec![QueueSlot::default(); plan.queue_slots],
+            codes: (0..plan.code_slots).map(|_| CodeSlot::default()).collect(),
+            exchanges: (0..plan.exchange_slots).map(|_| ExchangeSlot::default()).collect(),
+            requests: vec![RequestSlot::default(); plan.request_slots],
             bytes: vec![fill; plan.areas.total().unwrap()],
         }
     }
 
     /// A core in this memory.
     pub(super) fn core(&mut self, config: Config) -> Core<'_> {
+        OUTPUTS_IN_A_ROW.set(0);
+        RECORDS_IN_A_ROW.set(0);
         let tables = Tables {
             store: &mut self.store,
             events: &mut self.events,
@@ -123,8 +148,12 @@ impl Memory {
             peers: &mut self.peers,
             addresses: &mut self.addresses,
             copied: &mut self.copied,
+            taken_sessions: &mut self.taken_sessions,
             transfers: &mut self.transfers,
             queue: &mut self.queue,
+            codes: &mut self.codes,
+            exchanges: &mut self.exchanges,
+            requests: &mut self.requests,
             bytes: &mut self.bytes,
         };
         Core::new(config, tables).unwrap()
@@ -143,11 +172,46 @@ pub(super) struct Polled {
     pub(super) bytes: Vec<u8>,
 }
 
+std::thread_local! {
+    /// How many outputs the cores of the test have given since one of them had none or was made.
+    static OUTPUTS_IN_A_ROW: Cell<usize> = const { Cell::new(0) };
+    /// How many records they have given since one of them had none or was made, whatever else was polled.
+    static RECORDS_IN_A_ROW: Cell<usize> = const { Cell::new(0) };
+}
+
+/// Counts `output` of a core, and gives it back: a core that never comes to the end of its outputs fails
+/// the test at once, and does not fill the memory with them.
+pub(super) fn in_a_row<T>(output: Option<T>) -> Option<T> {
+    counted_in(&OUTPUTS_IN_A_ROW, output)
+}
+
+/// Counts `output` in `outputs`, which begins again when there is none.
+fn counted_in<T>(outputs: &'static std::thread::LocalKey<Cell<usize>>, output: Option<T>) -> Option<T> {
+    let count = outputs.take();
+    if output.is_some() {
+        assert!(count < MOST_OUTPUTS_IN_A_ROW, "a core gives outputs without end");
+        outputs.set(count.checked_add(1).unwrap());
+    }
+    output
+}
+
+/// The rounds of a test that goes on until a core comes to something: a core that never does fails the test.
+#[derive(Default)]
+pub(super) struct Rounds(usize);
+
+impl Rounds {
+    /// Counts one more round.
+    pub(super) fn begin(&mut self) {
+        assert!(self.0 < MOST_ROUNDS_OF_A_TEST, "a test goes on without end");
+        self.0 = self.0.checked_add(1).unwrap();
+    }
+}
+
 /// Polls the parts of the next record and checks that they come in order, none longer than the
 /// limit, each with the same length of the whole; `None` if no record waits.
 pub(super) fn poll_record(core: &mut Core<'_>) -> Option<Polled> {
     let most = usize::try_from(core.config().limits().max_message_part).unwrap();
-    let first = core.poll_store().unwrap()?;
+    let first = counted_in(&RECORDS_IN_A_ROW, in_a_row(core.poll_store().unwrap()))?;
     let mut polled = Polled {
         store_id: first.store_id,
         kind: first.record_kind,
@@ -173,6 +237,11 @@ pub(super) fn poll_record(core: &mut Core<'_>) -> Option<Polled> {
         assert_eq!(length, 0);
         return Some(polled);
     }
+    // A group copy is the message alone, with no header of a record before it.
+    if polled.kind == RecordKind::GroupCopy {
+        assert_eq!(polled.version, NO_VERSION);
+        return Some(polled);
+    }
     let (kind, form) = polled.bytes[..RECORD_HEADER_LENGTH].split_at(KIND_LENGTH);
     assert_eq!(kind, u16::try_from(polled.kind.value()).unwrap().to_be_bytes());
     assert_eq!(form, polled.version.to_be_bytes());
@@ -186,9 +255,22 @@ pub(super) fn store_next(core: &mut Core<'_>) -> Polled {
     polled
 }
 
-/// Gives back `bytes` as the record `kind` with index 0, in parts of `part` bytes.
+/// The index of the record `bytes` of `kind`: 0 or, of what a host keeps of an epoch, that epoch.
+pub(super) fn index_of(kind: RecordKind, bytes: &[u8], config: &Config) -> u32 {
+    let epoch = match kind {
+        RecordKind::HostedGroup => super::group::decode_group(bytes, config).map(|(_, group)| group.epoch).ok(),
+        RecordKind::OwnerKeyUpdate => {
+            super::kept::decode_kept_update(bytes, config).map(|kept| kept.update.group.epoch).ok()
+        }
+        _ => None,
+    };
+    epoch.map_or(ONLY_INDEX, u32::from)
+}
+
+/// Gives back `bytes` as the record `kind` in parts of `part` bytes, under the index of [`index_of`].
 pub(super) fn load(core: &mut Core<'_>, kind: RecordKind, bytes: &[u8], part: usize) -> Result<(), Status> {
-    load_at(core, kind, 0, bytes, part)
+    let index = index_of(kind, bytes, core.config());
+    load_at(core, kind, index, bytes, part)
 }
 
 /// Gives back the record `bytes` of `kind` under `index` in parts of `part` bytes.

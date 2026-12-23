@@ -16,7 +16,9 @@ multiplication takes the same time for every operand. Targets where it does not,
 Cortex-M3 (`thumbv7m-none-eabi`), are not supported with any cipher suite.
 
 Each cipher suite is a Cargo feature: `suite-0x0001` to `suite-0x0004` are on by default, and
-`suite-0x0005` (GOST) and `suite-0x0006` (ShangMi) are switched on by name.
+`suite-0x0005` (GOST) and `suite-0x0006` (ShangMi) are switched on by name. The feature
+`key-in-library`, also on by default, lets the library hold private keys and sign with them; a
+build without it contains no signing, and the device key lies outside the library.
 
 Known limitation: the block ciphers Kuznyechik (suite 0x0005) and SM4 (suite 0x0006) and the hash
 function GOST R 34.11-2012 (suite 0x0005) come from crates that look bytes up in tables by indices

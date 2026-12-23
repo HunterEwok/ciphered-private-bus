@@ -9,11 +9,13 @@
 //! The signatures are those of [`super::mldsa`], the key encapsulation that of [`super::xwing`],
 //! the rest that of [`super::sha256_chacha20poly1305`]. Both signatures are hedged.
 
-use ml_dsa::{MlDsa65, MlDsa87};
-
+#[cfg(any(test, feature = "key-in-library"))]
+use super::LibrarySigner;
 use super::aead_stream::AeadStream;
+use super::mldsa::{MlDsa65, MlDsa87};
 use super::sha256_chacha20poly1305 as common;
-use super::{CryptoError, Feed, HpkeIds, PrivateLengths, SignatureLengths, Signer, SuiteCrypto, mldsa, xwing};
+use super::short_code::ShortCodeCrypto;
+use super::{CryptoError, Feed, PrivateLengths, SignatureLengths, Signer, SuiteCrypto, mldsa, xwing};
 use crate::codec::CipherSuite;
 
 /// The provider of suite 0x0003.
@@ -34,12 +36,6 @@ const MLDSA_LENGTHS: SignatureLengths = SignatureLengths {
 /// The suite of this provider.
 const THIS_SUITE: CipherSuite = CipherSuite::MlDsa65MlDsa87XWingChaCha20Poly1305Sha256;
 
-/// `kem_id` of X-Wing (format 11.2; \[XWING\], Section 7).
-const KEM_ID: u16 = 0x647A;
-/// `kdf_id` of HKDF-SHA256 (RFC 9180, Section 7.2).
-const KDF_ID: u16 = 0x0001;
-/// `aead_id` of `ChaCha20Poly1305` (RFC 9180, Section 7.3).
-const AEAD_ID: u16 = 0x0003;
 /// Bytes of the input keying material the core draws for `DeriveKeyPair`: as many as the private
 /// key it becomes.
 const KEM_SEED_LENGTH: usize = xwing::PRIVATE_KEY_LENGTH;
@@ -47,10 +43,6 @@ const KEM_SEED_LENGTH: usize = xwing::PRIVATE_KEY_LENGTH;
 impl SuiteCrypto for MlDsa65MlDsa87XWing {
     fn suite(&self) -> CipherSuite {
         THIS_SUITE
-    }
-
-    fn hpke_ids(&self) -> HpkeIds {
-        HpkeIds { kem: KEM_ID, kdf: KDF_ID, aead: AEAD_ID }
     }
 
     fn private_lengths(&self) -> PrivateLengths {
@@ -117,31 +109,9 @@ impl SuiteCrypto for MlDsa65MlDsa87XWing {
         xwing::decapsulate(enc, private, public, shared)
     }
 
-    fn signature_key_pair(
-        &self,
-        signer: Signer,
-        candidate: &[u8],
-        private: &mut [u8],
-        public: &mut [u8],
-    ) -> Result<(), CryptoError> {
-        match signer {
-            Signer::Device => mldsa::key_pair::<MlDsa65>(candidate, private, public),
-            Signer::Owner => mldsa::key_pair::<MlDsa87>(candidate, private, public),
-        }
-    }
-
-    fn sign(
-        &self,
-        signer: Signer,
-        private: &[u8],
-        message: &[&[u8]],
-        randomness: &[u8],
-        signature: &mut [u8],
-    ) -> Result<(), CryptoError> {
-        match signer {
-            Signer::Device => mldsa::sign::<MlDsa65>(private, message, randomness, signature),
-            Signer::Owner => mldsa::sign::<MlDsa87>(private, message, randomness, signature),
-        }
+    #[cfg(any(test, feature = "key-in-library"))]
+    fn library_signer(&self) -> &'static dyn LibrarySigner {
+        &SUITE
     }
 
     fn verify(&self, signer: Signer, public: &[u8], message: &[&[u8]], signature: &[u8]) -> Result<(), CryptoError> {
@@ -149,5 +119,40 @@ impl SuiteCrypto for MlDsa65MlDsa87XWing {
             Signer::Device => mldsa::verify::<MlDsa65>(public, message, signature),
             Signer::Owner => mldsa::verify::<MlDsa87>(public, message, signature),
         }
+    }
+
+    fn short_code(&self) -> Option<&'static dyn ShortCodeCrypto> {
+        Some(&super::spake2plus::SPAKE2_PLUS_P256)
+    }
+}
+
+#[cfg(any(test, feature = "key-in-library"))]
+impl LibrarySigner for MlDsa65MlDsa87XWing {
+    fn device_key_pair(&self, candidate: &[u8], private: &mut [u8], public: &mut [u8]) -> Result<(), CryptoError> {
+        mldsa::key_pair::<MlDsa65>(candidate, private, public)
+    }
+
+    fn owner_key_pair(&self, candidate: &[u8], private: &mut [u8], public: &mut [u8]) -> Result<(), CryptoError> {
+        mldsa::key_pair::<MlDsa87>(candidate, private, public)
+    }
+
+    fn sign_as_device(
+        &self,
+        private: &[u8],
+        message: &[&[u8]],
+        randomness: &[u8],
+        signature: &mut [u8],
+    ) -> Result<(), CryptoError> {
+        mldsa::sign::<MlDsa65>(private, message, randomness, signature)
+    }
+
+    fn sign_as_owner(
+        &self,
+        private: &[u8],
+        message: &[&[u8]],
+        randomness: &[u8],
+        signature: &mut [u8],
+    ) -> Result<(), CryptoError> {
+        mldsa::sign::<MlDsa87>(private, message, randomness, signature)
     }
 }

@@ -18,6 +18,7 @@ mod common;
 mod derived;
 mod error;
 mod frame;
+mod group_copy;
 mod group_state;
 mod kinds;
 mod line_set;
@@ -27,28 +28,32 @@ mod packet;
 mod reader;
 mod session;
 mod suite;
-mod tool;
 mod writer;
 
 pub use bootstrap::{
-    AdmissionRequest, BootstrapDeviceAnnouncement, BootstrapHostAnnouncement, BootstrappingCode,
-    BootstrappingCodeFromDevice, BootstrappingCodeNamedDevice, NewDeviceAnnouncement, ShortCodeAnnouncement,
-    ShortCodeConfirmation, ShortCodeDeviceAnnouncement, ShortCodeDeviceConfirmation, ShortCodeHostAnnouncement,
+    BootstrapDeviceAnnouncement, BootstrapHostAnnouncement, BootstrappingCode, BootstrappingCodeFromDevice,
+    BootstrappingCodeNamedDevice, NewDeviceAnnouncement, ShortCodeAnnouncement, ShortCodeConfirmation,
+    ShortCodeDeviceAnnouncement, ShortCodeDeviceConfirmation, ShortCodeHostAnnouncement,
 };
 pub use common::{
     DisplayName, Group, GroupStateLine, InclusionProof, KeyAbsenceProof, NamedLine, NextOwnerKey, ProvenKey,
     ProvenLine, SaltedName,
 };
 pub use derived::{
-    BinderInput, KdfContext, KdfLabel, KeyContext, Label, NewDeviceContentNamed, NewDeviceContentUnnamed,
-    OwnerRequestInfo, RefHashInput, RefHashValue, ShortCodeContext, SignatureContentPrefix, label,
+    BinderInput, KdfContext, KdfLabel, KeyContext, Label, NewDeviceContentNamed, NewDeviceContentUnnamed, RefHashInput,
+    RefHashValue, ShortCodeContext, SignatureContentPrefix, label,
 };
 pub use error::{Check, DecodeError, EncodeError, EncodeProblem, Place};
-pub(crate) use frame::read_whole;
 pub use frame::{
-    AnyMessage, MESSAGE_HEADER_LENGTH, MessageHeader, named_cipher_suite, read_message_header, split_signature,
+    AnyMessage, MESSAGE_HEADER_LENGTH, MessageHeader, message_header_bytes, named_cipher_suite, read_message_header,
+    split_signature,
 };
-pub use group_state::{DisplayNames, FullGroupState, GroupClosure, GroupState, GroupStateCertificate, OwnerKeyUpdate};
+pub(crate) use frame::{is_later_minor_version, read_whole};
+pub use group_copy::{GroupCopy, NextOwnerKeyProof};
+pub use group_state::{
+    DisplayNames, FullGroupState, GroupClosure, GroupState, GroupStateCertificate, NewLine, OwnerKeyUpdate,
+    write_new_full_group_state,
+};
 pub use kinds::{Exchange, MessageKind, PacketKind};
 pub use line_set::{
     LineRun, LineSet, LineSetForm, LineSetShape, bitmap_indexes, bitmap_length, encode_line_set, encode_line_set_of,
@@ -69,10 +74,6 @@ pub use session::{
 pub use suite::{
     CipherSuite, FailureUnit, MGM_LONGEST_PACKET_BLOCKS, REGISTERED_SUITES, SESPAKE_CODE_DIGITS,
     SPAKE2_PLUS_CODE_DIGITS, SuiteLengths,
-};
-pub use tool::{
-    HostResponse, HostResponseContent, OwnerRequest, OwnerRequestAuthorization, OwnerRequestContent,
-    OwnerRequestMessage, OwnerRequestMessages,
 };
 pub use writer::{Counter, Sink, SliceWriter};
 

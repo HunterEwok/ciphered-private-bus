@@ -22,8 +22,10 @@ use super::transmit::{Destination, TransportAddress};
 use super::unit_group_support::{Bytes, TestGroup};
 use super::unit_packets_support::device_private;
 use super::unit_session_support::{START, join, join_as_host, join_as_uncertified_host, poll_message};
-use super::unit_support::{Memory, entropy, first_suite, host_config, store_next};
-use crate::codec::{Announcement, AnyMessage, Element, RefHashInput, RefHashValue, SessionAnnouncement, label};
+use super::unit_support::{Memory, Rounds, entropy, first_suite, host_config, in_a_row, store_next};
+use crate::codec::{
+    Announcement, AnyMessage, CipherSuite, Element, RefHashInput, RefHashValue, SessionAnnouncement, label,
+};
 use crate::crypto::schedule::ref_hash;
 use crate::crypto::{Signer, suite_crypto};
 use crate::signed::sign_signed;
@@ -56,7 +58,7 @@ impl Node<'_> {
 
     /// Moves the events of the core into [`Node::events`], as an application polls them.
     pub(super) fn take_events(&mut self) {
-        while let Some((event, _)) = self.core.poll_event().unwrap() {
+        while let Some((event, _)) = in_a_row(self.core.poll_event().unwrap()) {
             if let Event::PacketAccepted { payload, .. } = event {
                 self.payloads.push(self.core.event_bytes(payload).to_vec());
             }
@@ -66,13 +68,18 @@ impl Node<'_> {
 
     /// Its key reference.
     pub(super) fn device(&self) -> KeyReference {
-        reference(label::KEY_REFERENCE, &self.public)
+        let suite = self.core.device_key.map_or_else(first_suite, |key| key.suite);
+        reference_in(suite, label::KEY_REFERENCE, &self.public)
     }
 }
 
 /// `RefHash(label, value)` in the first suite.
 pub(super) fn reference(label: crate::codec::Label, value: &[u8]) -> KeyReference {
-    let suite = first_suite();
+    reference_in(first_suite(), label, value)
+}
+
+/// `RefHash(label, value)` in `suite`.
+fn reference_in(suite: CipherSuite, label: crate::codec::Label, value: &[u8]) -> KeyReference {
     let mut hash = vec![0; suite.lengths().hash];
     ref_hash(suite_crypto(suite).unwrap(), &RefHashInput { label, value: RefHashValue::Bytes(value) }, &mut hash)
         .unwrap();
@@ -81,16 +88,32 @@ pub(super) fn reference(label: crate::codec::Label, value: &[u8]) -> KeyReferenc
 
 /// A core with a device key of its own, made from entropy that depends on `position`.
 pub(super) fn device_core(memory: &mut Memory, config: Config, position: usize) -> Node<'_> {
-    let mut core = memory.core(config);
-    let byte = FIRST_ENTROPY_BYTE.wrapping_add(u8::try_from(position).unwrap());
-    core.add_entropy(&entropy(byte)).unwrap();
-    assert!(core.generate_device_key(u32::from(first_suite().value())).is_err(), "the seed is stored first");
-    store_next(&mut core);
-    core.generate_device_key(u32::from(first_suite().value())).unwrap();
-    store_next(&mut core);
+    device_core_of(first_suite(), memory, config, position)
+}
+
+/// As [`device_core`], with a device key of `suite`.
+pub(super) fn device_core_of(suite: CipherSuite, memory: &mut Memory, config: Config, position: usize) -> Node<'_> {
+    let (core, _) = core_with_key(suite, memory, config, position);
     let public = core.device_public_key().unwrap().to_vec();
     let address = TransportAddress::new(format!("device {position}").as_bytes()).unwrap();
     Node { core, public, address, events: Vec::new(), payloads: Vec::new() }
+}
+
+/// A core at `position` that made its device key of `suite`, and the record of that key.
+fn core_with_key(suite: CipherSuite, memory: &mut Memory, config: Config, position: usize) -> (Core<'_>, Vec<u8>) {
+    let mut core = memory.core(config);
+    let byte = FIRST_ENTROPY_BYTE.wrapping_add(u8::try_from(position).unwrap());
+    core.add_entropy(&entropy(byte)).unwrap();
+    assert!(core.generate_device_key(u32::from(suite.value())).is_err(), "the seed is stored first");
+    store_next(&mut core);
+    core.generate_device_key(u32::from(suite.value())).unwrap();
+    let key = store_next(&mut core).bytes;
+    (core, key)
+}
+
+/// The record of the device key of the core [`device_core`] makes with `config` at `position`.
+pub(super) fn device_key_record(config: Config, position: usize) -> Vec<u8> {
+    core_with_key(first_suite(), &mut Memory::new(&config, PIPE_FILL_BYTE), config, position).1
 }
 
 /// The group of the keys of `nodes`, in order, with the host at `host`.
@@ -137,8 +160,18 @@ pub(super) fn reaches(nodes: &[Node<'_>], message: &Passed, to: usize) -> bool {
         && match message.destination {
             Destination::AllDevices => true,
             Destination::Device { device, .. } => device == nodes[to].device(),
-            Destination::Reply { .. } => false,
+            Destination::Reply { address } => address == nodes[to].address,
+            Destination::Application => false,
         }
+}
+
+/// Writes the record of the number of the group state certificate `core` took last, if that is its next
+/// record: what the certificate says is then applied.
+pub(super) fn write_certificate_number(core: &mut Core<'_>) {
+    let next = core.store.next_queued(core.store_table).map(|(_, content)| content);
+    if core.certificate.taken.is_some() && next == Some(super::store::StoreContent::CertificateNumber) {
+        store_next(core);
+    }
 }
 
 /// Gives `bytes` to `core` whole, as from `from`.
@@ -160,8 +193,9 @@ pub(super) fn settle_unpolled(nodes: &mut [Node<'_>]) -> Vec<(usize, Rule)> {
 
 /// Passes messages until none is left, taking the events of each core between rounds if `poll`.
 fn pass_until_quiet(nodes: &mut [Node<'_>], poll: bool) -> Vec<(usize, Rule)> {
-    let mut discarded = Vec::new();
+    let (mut discarded, mut rounds) = (Vec::new(), Rounds::default());
     loop {
+        rounds.begin();
         let passed = collect(nodes);
         if passed.is_empty() {
             return discarded;
@@ -176,7 +210,7 @@ fn pass_until_quiet(nodes: &mut [Node<'_>], poll: bool) -> Vec<(usize, Rule)> {
                 if reaches(nodes, message, to) {
                     let from = nodes[message.from].address;
                     match give(&mut nodes[to].core, &from, &message.bytes) {
-                        Ok(()) => {}
+                        Ok(()) => write_certificate_number(&mut nodes[to].core),
                         Err(Status::Discarded) => discarded.push((to, discarded_by(&nodes[to].core))),
                         Err(status) => panic!("node {to} refused a message: {status:?}"),
                     }

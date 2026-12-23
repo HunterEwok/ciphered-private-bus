@@ -54,9 +54,9 @@ impl Core<'_> {
     }
 
     /// The host goes on after the group closure, whose record is written: it reports
-    /// `CPB_EVENT_GROUP_CLOSED`, drops the certificate it was making, and begins a new session;
-    /// each session of a group member it holds is owed the group closure. False while the tables
-    /// have no room for that.
+    /// `CPB_EVENT_GROUP_CLOSED`, drops the certificate it was making and what the group owner approved on
+    /// it and it has not taken (format 11.3, 11.4), and begins a new session; each session of a group
+    /// member it holds is owed the group closure. False while the tables have no room for that.
     pub(super) fn close_as_host(&mut self) -> Result<bool, Failure> {
         // The largest boot count has no session after it: the core stops (format 13.2).
         let events = if self.boot_count.checked_add(1).is_none() { LAST_SESSION_EVENTS } else { CLOSURE_EVENTS };
@@ -69,6 +69,7 @@ impl Core<'_> {
             hosted.draft = None;
         }
         self.store.unqueue(self.store_table, |content| matches!(content, StoreContent::IssuedCertificate { .. }));
+        self.drop_approved();
         // A table of one event holds only that the core stopped.
         if room >= events {
             self.report(Event::GroupClosed)?;

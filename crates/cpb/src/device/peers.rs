@@ -175,22 +175,24 @@ pub(super) enum KeptAnswer {
 /// Which group state a device showed its host with the line beside its announcement (format 7.5).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum GroupStateShown {
-    /// Not an earlier one.
+    /// It announced no session to a host yet.
     #[default]
-    NotEarlier,
-    /// One before the host's: it may not know this device as its host yet (format 7.4).
-    Earlier,
+    None,
+    /// That of the host.
+    Hosted,
+    /// Another one, or none: it may not know this device as its host yet (format 7.4).
+    Other,
 }
 
-/// Where the `HostLine` of a host to a session announced beside the line of an earlier group
-/// state stands: one for each session (format 7.4, 11).
+/// Where the `HostLine` of a host to a session that did not show the group state of the host stands:
+/// one for each session (format 7.4, 11.6).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum HostLineAnswer {
-    /// The session was not announced beside such a line, or beside a line of the host's group
-    /// state since.
+    /// The session showed the group state of the host.
     #[default]
     NotOwed,
-    /// To be sent, once the host has issued its group state certificate.
+    /// To be sent, once the host has issued a group state certificate for a group state whose epoch is
+    /// not before that of the session.
     Owed,
     /// Sent.
     Sent,
@@ -331,6 +333,10 @@ pub(super) struct Peer {
     /// Host: a group state update packet is owed to it, from the group state number it named in
     /// its state request (format 9.7, 9.11).
     pub(super) update_owed: Option<u32>,
+    /// Host: the device was bootstrapped, and no packet of it shows yet that it holds a group state that
+    /// names it. It is given one in a group state update packet (format 9.9), as from the group state of
+    /// this number (see [`Self::owe_certificate`]).
+    pub(super) unnamed_from: Option<u32>,
     /// Host: evidence packets are owed to it after the certificate it was sent, about the copied
     /// keys from this slot of the table of copied keys on (format 9.14).
     pub(super) evidence_from: Option<usize>,

@@ -1,0 +1,365 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! The rows of C.3 for a new device, a device bootstrapped and the host that bootstrapped it, over every
+//! kind of message and packet of the vectors: what each discards, and what the end of a session, the limit
+//! of failed packets and the group closure do to a bootstrapping (format 6.6, 7.1, 8.5, 9.4, 9.9, 9.10).
+
+#![cfg(any(
+    feature = "suite-0x0001",
+    feature = "suite-0x0002",
+    feature = "suite-0x0003",
+    feature = "suite-0x0004",
+    feature = "suite-0x0005",
+    feature = "suite-0x0006"
+))]
+
+use serde_json::Value;
+
+use super::Core;
+use super::bootstrap_codes::CodeCloseReason;
+use super::events::{EVENT_KIND_GROUP_STATE_ACCEPTED, Event};
+use super::names::{RecordKind, Role, Rule, StopReason};
+use super::packets::seal_into;
+use super::unit_bootstrap_support::*;
+use super::unit_packets_support::{device_private, sealed_by};
+use super::unit_pipes_support::{Node, assert_sent_back, memories, session_in, signed_with};
+use super::unit_session_support::{START, poll_message};
+use super::unit_support::{Memory, first_suite};
+use crate::codec::{
+    Element, LinePacketContent, MessageKind, NamedLine, PACKET_HEADER_LENGTH, PacketContent, PacketKind, Reader,
+};
+use crate::crypto::suite_crypto;
+use crate::limits::FailedOpenCounter;
+use crate::status::Status;
+
+/// A host and one new device.
+const PAIR: usize = 2;
+/// The group state of the host when it bootstraps the device, and the one that names it.
+const SHOWN: u32 = 2;
+const NAMING: u32 = 3;
+/// The application protocol and the length of a transfer.
+const PROTOCOL: u16 = 9;
+const TRANSFER_LENGTH: u32 = 1;
+/// A bit changed in the tag of a packet.
+const FLIPPED_BIT: u8 = 1;
+/// A session lifetime of the application, in seconds and milliseconds.
+const LIFETIME: u32 = 60;
+const LIFETIME_MILLISECONDS: u64 = 60_000;
+/// The directory of the vectors of messages, a file for each cipher suite.
+const VECTORS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/vectors-2641baa/format");
+/// Hexadecimal digits of a byte, and the base.
+const DIGITS: usize = 2;
+const RADIX: u32 = 16;
+/// The kinds of packets of a pair exchange and of an exchange of bootstrapping.
+const PACKET_KINDS: usize = 10;
+
+/// The well-formed vectors read as `read_as` in the suite of the tests: the type and the bytes.
+fn well_formed(read_as: &str) -> Vec<(String, Vec<u8>)> {
+    let path = format!("{VECTORS}/{:#06x}.json", first_suite().value());
+    let file: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let vectors = file["vectors"].as_array().unwrap();
+    vectors
+        .iter()
+        .filter(|vector| vector["read_as"] == read_as && vector["id"].as_str().unwrap().ends_with("/well-formed"))
+        .map(|vector| {
+            let text = vector["bytes"].as_str().unwrap();
+            let bytes = (0..text.len()).step_by(DIGITS).map(|at| {
+                let end = at.checked_add(DIGITS).unwrap();
+                u8::from_str_radix(&text[at..end], RADIX).unwrap()
+            });
+            (vector["type"].as_str().unwrap().to_owned(), bytes.collect())
+        })
+        .collect()
+}
+
+/// Gives every well-formed message of the vectors to node `to`, which discards each and does nothing:
+/// those whose type is in `checked` by a check of their own, every other as of no kind it takes.
+fn assert_discards_every_message(nodes: &mut [Node<'_>], to: usize, checked: &[&str]) {
+    let before = nodes[to].core.state();
+    let messages = well_formed("message");
+    assert!(checked.iter().all(|name| messages.iter().any(|(given, _)| given == name)));
+    for (name, bytes) in messages {
+        let discarded = deliver(nodes, to, HOST, &bytes);
+        if checked.contains(&name.as_str()) {
+            assert!(!matches!(discarded, Ok(()) | Err(Rule::None)), "{name}: {discarded:?}");
+        } else {
+            assert_eq!(discarded, Err(Rule::None), "{name}");
+        }
+    }
+    assert!(store_all(&mut nodes[to]).is_empty());
+    assert!(poll_message(&mut nodes[to].core).is_none());
+    let after = nodes[to].core.state();
+    assert_eq!(
+        (after.role, after.epoch, after.boot_count, after.group_state_number),
+        (before.role, before.epoch, before.boot_count, before.group_state_number)
+    );
+}
+
+#[test]
+fn a_new_device_takes_nothing_but_the_messages_of_its_bootstrapping() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
+    start_on(&mut nodes[NEW], &mut disks[NEW]).unwrap();
+    // Not every suite has a short code, and the vectors of one without it no message of it.
+    let of_short_code = ["ShortCodeHostAnnouncement", "ShortCodeConfirmation"];
+    let has_short_code = first_suite().lengths().short_code_digits.is_some();
+    let mut checked = vec!["BootstrapHostAnnouncement", "Packet"];
+    checked.extend(of_short_code.into_iter().filter(|_| has_short_code));
+    // In a session without a code it takes none, also of bootstrapping.
+    assert_discards_every_message(&mut nodes, NEW, &checked);
+    let (code, _) = issue(&mut nodes[HOST], None);
+    start(&mut nodes[NEW], &code);
+    store_on(&mut nodes[NEW], &mut disks[NEW]);
+    assert!(poll_message(&mut nodes[NEW].core).is_some());
+    assert_discards_every_message(&mut nodes, NEW, &checked);
+}
+
+#[test]
+fn a_bootstrapped_device_discards_every_message_but_those_of_its_group_and_its_host() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
+    bootstrap_on(&mut nodes, &mut disks);
+    let checked =
+        ["GroupClosure", "OwnerKeyUpdate", "SessionAnnouncement", "AddressedSessionAnnouncement", "HostLine", "Packet"];
+    assert_discards_every_message(&mut nodes, NEW, &checked);
+}
+
+/// Seals each packet content of the vectors by node `from` for node `to`, which discards all but those of
+/// `taken` as packets it does not take.
+fn assert_discards_every_packet(nodes: &mut [Node<'_>], from: usize, to: usize, checked: &[&str]) {
+    let contents = well_formed("packet_content");
+    assert_eq!(contents.len(), PACKET_KINDS);
+    let receiver = nodes[to].device();
+    for (name, bytes) in contents.iter().filter(|(name, _)| !checked.contains(&name.as_str())) {
+        let content = PacketContent::decode(bytes, first_suite()).unwrap();
+        let packet = sealed_by(&mut nodes[from].core, &receiver, &content);
+        let rule = deliver(nodes, to, from, &packet).unwrap_err();
+        // A kind that goes the other way is refused for its key.
+        assert!([Rule::None, Rule::PacketKindForKey].contains(&rule), "{name}: {rule:?}");
+    }
+}
+
+#[test]
+fn a_bootstrapped_device_and_its_host_take_no_packet_of_group_members_from_each_other() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let (mut nodes, mut disks, group) = pair_on_disks(&mut memories, SHOWN);
+    bootstrap_on(&mut nodes, &mut disks);
+    let updating = ["GroupStateUpdatePacketContent", "LinePacketContent"];
+    assert_discards_every_packet(&mut nodes, HOST, NEW, &updating);
+    assert_discards_every_packet(&mut nodes, NEW, HOST, &[]);
+    assert_eq!(nodes[NEW].core.state().role, Role::NewDevice);
+    // The line of the host, which names it, the device takes.
+    let bytes = [group.proven_line(HOST_LINE), group.salted_name(HOST_LINE)].concat();
+    let named_line = NamedLine::read(&mut Reader::new(&bytes), first_suite()).unwrap();
+    let content = PacketContent::Line(LinePacketContent { group_state_number: SHOWN, named_line });
+    let new = nodes[NEW].device();
+    let packet = sealed_by(&mut nodes[HOST].core, &new, &content);
+    assert_eq!(deliver(&mut nodes, NEW, HOST, &packet), Ok(()));
+}
+
+/// Every content of the vectors sealed by node `from` under its key of the one exchange it holds.
+fn sealed_in_exchange(core: &mut Core<'_>, content: &PacketContent<'_>) -> Vec<u8> {
+    let suite = first_suite();
+    let slot = core.exchange_slots().find(|slot| core.exchange(*slot).is_some_and(|held| held.keys.is_some())).unwrap();
+    let keys = core.exchange_mut(slot).unwrap().keys.as_mut().unwrap();
+    let mut encoded = super::unit_group_support::Bytes::default();
+    content.encode(suite, &mut encoded).unwrap();
+    let mut out = [&[0; PACKET_HEADER_LENGTH][..], &encoded.0, &vec![0; suite.lengths().aead_tag]].concat();
+    let length = seal_into(suite_crypto(suite).unwrap(), suite, keys, content, &mut out).unwrap().unwrap();
+    out.truncate(length);
+    out
+}
+
+#[test]
+fn nothing_but_the_packets_of_bootstrapping_is_taken_under_the_keys_of_an_exchange() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
+    let (code, _) = issue(&mut nodes[HOST], None);
+    start(&mut nodes[NEW], &code);
+    let bootstrap_packet = message_of_bootstrapping(&mut nodes, HOST, MessageKind::Packet);
+    let contents = well_formed("packet_content");
+    for (from, to, taken) in [(HOST, NEW, PacketKind::Bootstrap), (NEW, HOST, PacketKind::BootstrapAck)] {
+        for (name, bytes) in &contents {
+            let content = PacketContent::decode(bytes, first_suite()).unwrap();
+            if content.kind() == taken {
+                continue;
+            }
+            let packet = sealed_in_exchange(&mut nodes[from].core, &content);
+            assert_eq!(deliver(&mut nodes, to, from, &packet), Err(Rule::PacketKindForKey), "{name}");
+        }
+    }
+    // The bootstrapping goes on.
+    assert_eq!(deliver(&mut nodes, NEW, HOST, &bootstrap_packet.bytes), Ok(()));
+    settle_on(&mut nodes, &mut disks);
+    assert_eq!(nodes[NEW].core.state().role, Role::NewDevice);
+}
+
+#[test]
+fn a_key_of_an_exchange_that_fails_too_often_is_dropped() {
+    for at_host in [false, true] {
+        let mut memories = memories(&bootstrap_config(), PAIR);
+        let (mut nodes, _, _) = pair_on_disks(&mut memories, SHOWN);
+        let (code, _) = issue(&mut nodes[HOST], None);
+        start(&mut nodes[NEW], &code);
+        let mut packet = message_of_bootstrapping(&mut nodes, HOST, MessageKind::Packet);
+        let (from, to) = if at_host { (NEW, HOST) } else { (HOST, NEW) };
+        if at_host {
+            assert_eq!(deliver(&mut nodes, NEW, HOST, &packet.bytes), Ok(()));
+            packet = message_of_bootstrapping(&mut nodes, NEW, MessageKind::Packet);
+        }
+        let mut broken = packet.bytes.clone();
+        *broken.last_mut().unwrap() ^= FLIPPED_BIT;
+        assert_eq!(deliver(&mut nodes, to, from, &broken), Err(Rule::PacketKey));
+        let receiver = &mut nodes[to].core;
+        let slot = receiver.exchange_slots().find(|slot| receiver.exchange_pointer(*slot).is_some()).unwrap();
+        let keys = receiver.exchange_mut(slot).unwrap().keys.as_mut().unwrap();
+        let limit = first_suite().lengths().failure_limit;
+        keys.receive.as_mut().unwrap().failed = FailedOpenCounter::at(first_suite(), limit - 1);
+        nodes[to].event_kinds();
+        assert_eq!(deliver(&mut nodes, to, from, &broken), Err(Rule::FailedAuthenticationLimit));
+        nodes[to].take_events();
+        let device = nodes[from].device();
+        assert_eq!(nodes[to].events, [Event::KeyDropped { device }]);
+        assert_eq!(deliver(&mut nodes, to, from, &packet.bytes), Err(Rule::PacketKey), "the good one too");
+    }
+}
+
+#[test]
+fn a_new_device_keeps_its_session_past_any_lifetime() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let (mut nodes, _, _) = pair_on_disks(&mut memories, SHOWN);
+    let (code, _) = issue(&mut nodes[HOST], None);
+    nodes[NEW].core.set_session_lifetime(LIFETIME).unwrap();
+    start(&mut nodes[NEW], &code);
+    store_all(&mut nodes[NEW]);
+    let boot_count = nodes[NEW].core.state().boot_count;
+    nodes[NEW].core.handle_timeout(START + LIFETIME_MILLISECONDS).unwrap();
+    assert!(store_all(&mut nodes[NEW]).is_empty());
+    assert_eq!(nodes[NEW].core.state().boot_count, boot_count);
+}
+
+#[test]
+fn a_bootstrapped_device_announces_a_new_session_alone_when_its_session_ends() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
+    bootstrap_on(&mut nodes, &mut disks);
+    let boot_count = nodes[NEW].core.state().boot_count;
+    nodes[NEW].core.set_session_lifetime(LIFETIME).unwrap();
+    nodes[NEW].core.handle_timeout(START + LIFETIME_MILLISECONDS).unwrap();
+    let (kinds, discarded) = settle_on(&mut nodes, &mut disks);
+    assert_eq!((kinds[0], discarded), ((NEW, MessageKind::SessionAnnouncement), Vec::new()));
+    assert_eq!(nodes[NEW].core.state().boot_count, boot_count + 1);
+    assert_eq!(nodes[NEW].core.state().role, Role::NewDevice);
+}
+
+#[test]
+fn a_new_device_past_its_last_boot_count_stops() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
+    let (code, _) = issue(&mut nodes[HOST], None);
+    nodes[NEW].core.boot_count = u32::MAX;
+    assert_eq!(nodes[NEW].core.start_bootstrapping(START, &code, PROPOSED_NAME), Err(Status::Stopped));
+    assert_eq!(nodes[NEW].core.state().stop_reason, StopReason::BootCountExhausted);
+    assert_eq!(settle_on(&mut nodes, &mut disks), (Vec::new(), Vec::new()));
+}
+
+#[test]
+fn a_bootstrapped_device_holds_the_session_of_its_host_as_a_group_member_does() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let (mut nodes, mut disks, group) = pair_on_disks(&mut memories, SHOWN);
+    bootstrap_on(&mut nodes, &mut disks);
+    let earlier = nodes[HOST].core.state().boot_count;
+    let device = nodes[HOST].device();
+    // A later session of the host takes the place of the one held.
+    nodes[HOST].core.start_session(START).unwrap();
+    store_on(&mut nodes[HOST], &mut disks[HOST]);
+    let announced = poll_message(&mut nodes[HOST].core).unwrap();
+    assert_eq!(deliver(&mut nodes, NEW, HOST, &announced.bytes), Ok(()));
+    let slot = nodes[NEW].core.peer_slot(device.as_bytes()).unwrap();
+    let held = nodes[NEW].core.peer_table[slot].peer.as_ref().unwrap();
+    assert_eq!((held.boot_count, held.pipe.keys.is_some()), (earlier + 1, false));
+    poll_message(&mut nodes[NEW].core).unwrap();
+    // An earlier session of the host gets back the announcement held.
+    let private = device_private(&nodes[HOST].core);
+    let mut session = session_in(&announced.bytes);
+    session.boot_count = earlier;
+    let behind = signed_with(&private, &group, &session);
+    assert_eq!(deliver(&mut nodes, NEW, HOST, &behind), Err(Rule::Session));
+    assert_sent_back(&mut nodes, NEW, HOST, earlier + 1);
+    // Another session of the same boot count is evidence that the key of the host is copied.
+    let other_key = nodes[NEW].core.areas.session_public.to_vec();
+    session.boot_count = earlier + 1;
+    session.session_key = &other_key[..first_suite().lengths().session_key];
+    let copied = signed_with(&private, &group, &session);
+    assert_eq!(deliver(&mut nodes, NEW, HOST, &copied), Ok(()));
+    assert!(store_on(&mut nodes[NEW], &mut disks[NEW]).contains(&RecordKind::CopiedKeyEvidence));
+    assert_eq!(nodes[NEW].core.state().role, Role::NewDevice);
+}
+
+#[test]
+fn a_bootstrapped_device_sends_no_transfer_and_does_nothing_of_a_host() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
+    bootstrap_on(&mut nodes, &mut disks);
+    let (host, new) = (nodes[HOST].device(), nodes[NEW].device());
+    for (node, other) in [(NEW, host), (HOST, new)] {
+        let opened = nodes[node].core.open_transfer(START, other.as_bytes(), TRANSFER_LENGTH, PROTOCOL);
+        assert_eq!(opened.err(), Some(Status::NotPermitted));
+    }
+    let core = &mut nodes[NEW].core;
+    assert_eq!(core.suspend_member(START, host.as_bytes()), Err(Status::NotHost));
+    assert_eq!(core.cancel_suspension(START, host.as_bytes()), Err(Status::NotHost));
+    assert_eq!(core.certify_group_state(START), Err(Status::NotHost));
+}
+
+#[test]
+fn a_host_that_comes_to_name_the_device_makes_it_a_group_member() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let mut again = Memory::new(&bootstrap_config(), 0);
+    let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
+    bootstrap_on(&mut nodes, &mut disks);
+    nodes[NEW].event_kinds();
+    let naming = naming_new_device(&nodes, NAMING);
+    disks[HOST].put(naming.host_records(), &bootstrap_config());
+    nodes[HOST] = disks[HOST].restart(&mut again, &nodes[HOST]);
+    start_on(&mut nodes[HOST], &mut disks[HOST]).unwrap();
+    settle_on(&mut nodes, &mut disks);
+    let state = nodes[NEW].core.state();
+    assert_eq!((state.role, state.group_state_number, state.ready), (Role::Member, NAMING, true));
+    assert!(!disks[HOST].holds(RecordKind::AdmissionRequest));
+    assert!(!disks[NEW].holds(RecordKind::ShownGroupState));
+    assert!(nodes[NEW].events.iter().any(|event| event.kind() == EVENT_KIND_GROUP_STATE_ACCEPTED));
+}
+
+#[test]
+fn a_host_after_the_group_closure_bootstraps_no_device_and_reports_its_codes_closed() {
+    let mut memories = memories(&bootstrap_config(), PAIR + 1);
+    let (mut nodes, mut disks, group) = pair_on_disks(&mut memories, SHOWN);
+    bootstrap_on(&mut nodes, &mut disks);
+    let (code, code_id) = issue(&mut nodes[HOST], None);
+    closed_codes(&mut nodes[HOST]);
+    assert_eq!(deliver(&mut nodes, HOST, HOST, &group.group_closure()), Ok(()));
+    store_on(&mut nodes[HOST], &mut disks[HOST]);
+    assert_eq!(nodes[HOST].core.state().role, Role::HostAfterClosure);
+    // Its functions.
+    let host = &mut nodes[HOST].core;
+    let mut out = vec![0; code.len()];
+    assert_eq!(host.issue_bootstrapping_code(START, VALID_SECONDS, None, &mut out), Err(Status::GroupClosed));
+    assert_eq!(host.accept_bootstrapping_code(START, VALID_SECONDS, &code), Err(Status::GroupClosed));
+    assert_eq!(host.admission_request(0), Err(Status::WrongState));
+    assert_eq!(host.drop_admission_request(&[]), Err(Status::WrongState));
+    // A new device with its open code, and the one it bootstrapped before.
+    start(&mut nodes[OTHER], &code);
+    store_on(&mut nodes[OTHER], &mut disks[OTHER]);
+    let announced = poll_message(&mut nodes[OTHER].core).unwrap();
+    assert_eq!(deliver(&mut nodes, HOST, OTHER, &announced.bytes), Err(Rule::GroupClosed));
+    nodes[NEW].core.start_session(START).unwrap();
+    store_on(&mut nodes[NEW], &mut disks[NEW]);
+    let session = poll_message(&mut nodes[NEW].core).unwrap();
+    assert_eq!(deliver(&mut nodes, HOST, NEW, &session.bytes), Err(Rule::LineNotHeld));
+    // The code closes at its time all the same.
+    let end = nodes[HOST].core.poll_deadline().unwrap().unwrap();
+    nodes[HOST].core.handle_timeout(end).unwrap();
+    assert_eq!(closed_codes(&mut nodes[HOST]), [(code_id, CodeCloseReason::TimePassed)]);
+}

@@ -6,8 +6,8 @@
 //! 6, 8, 9, 11, 13.1).
 
 use super::frame::{Extent, write_message};
-use super::unit_samples::{FOUR_BYTE_LENGTH, Samples, VecSink, add, encode, keep, list_of, mul};
-use super::writer::put_u32;
+use super::unit_samples::{Samples, VecSink, add, encode, keep, list_of, mul};
+use super::writer::{put_u16, put_u32};
 use super::*;
 
 const CHACHA: CipherSuite = CipherSuite::P256ChaCha20Poly1305Sha256;
@@ -23,8 +23,8 @@ const FIRST_SUITE_FIELD: core::ops::Range<usize> = MESSAGE_HEADER_LENGTH..MESSAG
 const UNREGISTERED_SUITE: u16 = 0x0007;
 /// Message kinds that format 3.1 reserves, and two that it does not assign: the first past the
 /// last assigned one and the largest.
-const RESERVED_MESSAGE_KINDS: [u8; 3] = [0x00, 0x06, 0x15];
-const UNASSIGNED_MESSAGE_KINDS: [u8; 2] = [0x20, 0xFF];
+const RESERVED_MESSAGE_KINDS: [u8; 7] = [0x00, 0x06, 0x11, 0x13, 0x14, 0x15, 0x16];
+const UNASSIGNED_MESSAGE_KINDS: [u8; 2] = [0x22, 0xFF];
 /// The packet kind that format 9.4 reserves, and two that it does not assign.
 const RESERVED_PACKET_KIND: u8 = 0x00;
 const UNASSIGNED_PACKET_KINDS: [u8; 2] = [0x0B, 0xFF];
@@ -261,60 +261,11 @@ fn encode_any(suite: CipherSuite, message: &AnyMessage<'_>) -> Result<(), Encode
 }
 
 #[test]
-fn packets_and_sealed_contents_have_no_tail_in_any_minor_version() {
-    let samples = Samples::new(CHACHA);
+fn packets_have_no_tail_in_any_minor_version() {
     let mut bytes =
         content_bytes(CHACHA, &PacketContent::StateRequest(StateRequestPacketContent { group_state_number: 1 }));
     bytes.push(0);
     assert_content_refused(&bytes, CHACHA, Check::Malformed, "end of the plaintext");
-
-    let messages = encode(CHACHA, &samples.authorization());
-    let content = OwnerRequestContent::from_messages(&messages, CHACHA).unwrap();
-    let mut sink = VecSink::default();
-    content.encode(&mut sink).unwrap();
-    sink.0.push(0);
-    assert_eq!(OwnerRequestContent::decode(&sink.0, CHACHA).unwrap_err().check, Check::Malformed);
-
-    let response = HostResponseContent { admission_requests: List::empty(CHACHA) };
-    let mut sink = VecSink::default();
-    response.encode(CHACHA, &mut sink).unwrap();
-    sink.0.push(0);
-    assert_eq!(HostResponseContent::decode(&sink.0, CHACHA).unwrap_err().check, Check::Malformed);
-}
-
-#[test]
-fn owner_request_carries_at_most_one_authorization_and_only_four_kinds() {
-    const KIND_FIELD: usize = 2;
-    const UNASSIGNED_KIND: u8 = 0x20;
-    let samples = Samples::new(CHACHA);
-    let mut two = encode(CHACHA, &samples.authorization());
-    two.extend(encode(CHACHA, &samples.authorization()));
-    assert_eq!(OwnerRequestContent::from_messages(&two, CHACHA).unwrap_err().check, Check::Malformed);
-    let other = encode(CHACHA, &samples.group_state(1));
-    assert_eq!(OwnerRequestContent::from_messages(&other, CHACHA).unwrap_err().check, Check::Malformed);
-    // A kind this major version does not have is malformed here too, not an unknown kind.
-    let mut unknown = other;
-    unknown[KIND_FIELD] = UNASSIGNED_KIND;
-    let error = OwnerRequestContent::from_messages(&unknown, CHACHA).unwrap_err();
-    assert_eq!(error.check, Check::Malformed);
-}
-
-#[test]
-fn a_message_of_an_owner_request_that_is_not_read_makes_the_request_malformed() {
-    const MAJOR_VERSION_FIELD: usize = 0;
-    const OTHER_MAJOR_VERSION: u8 = 2;
-    let samples = Samples::new(CHACHA);
-    let whole = encode(CHACHA, &samples.authorization());
-    let mut of_other_version = whole.clone();
-    of_other_version[MAJOR_VERSION_FIELD] = OTHER_MAJOR_VERSION;
-    let cut = &whole[..whole.len() - 1];
-    for (message, own_check) in [(&of_other_version[..], Check::MajorVersion), (cut, Check::Length)] {
-        // On its own the message names the rule it breaks; the request names the place of it.
-        let own = AnyMessage::decode(message, CHACHA).unwrap_err();
-        assert_eq!(own.check, own_check);
-        let error = OwnerRequestContent::from_messages(message, CHACHA).unwrap_err();
-        assert_eq!((error.check, error.place), (Check::Malformed, own.place));
-    }
 }
 
 // Format 3.5, 4.1: one suite per group.
@@ -535,10 +486,6 @@ fn member_lists_hold_at_most_65535_elements() {
     assert_eq!(MAX_MEMBER_LIST_ELEMENTS, usize::from(MAX_MEMBERS));
     check_list_maximum::<GroupStateLine<'_>>(&encode(CHACHA, &samples.line()), MAX_MEMBER_LIST_ELEMENTS);
     check_list_maximum::<SaltedName<'_>>(&encode(CHACHA, &Samples::salted_name(1)), MAX_MEMBER_LIST_ELEMENTS);
-    check_list_maximum::<AdmissionRequest<'_>>(
-        &encode(CHACHA, &samples.admission_request(1)),
-        MAX_MEMBER_LIST_ELEMENTS,
-    );
     check_list_maximum::<OwnerKeyUpdate<'_>>(
         &encode(CHACHA, &samples.owner_key_update()),
         MAX_OWNER_KEY_UPDATE_ELEMENTS,
@@ -665,34 +612,12 @@ fn sealed_bytes_hold_more_than_the_tag() {
     }
 }
 
-/// The ciphertext of an owner request and of a host response holds at least the tag (format
-/// 11.3, 11.4); a content too short for its fields is found after opening.
-#[test]
-fn tool_ciphertexts_hold_at_least_the_tag_and_the_length_of_the_list() {
-    for suite in REGISTERED_SUITES {
-        let samples = Samples::new(suite);
-        let shortest = add(suite.lengths().aead_tag, FOUR_BYTE_LENGTH);
-        let mut request = samples.owner_request(0);
-        request.ciphertext = Samples::bytes(shortest);
-        let bytes = encode(suite, &request);
-        assert_eq!(AnyMessage::decode(&bytes, suite), Ok(AnyMessage::OwnerRequest(request)));
-        request.ciphertext = Samples::bytes(shortest - 1);
-        assert!(AnyMessage::encode(&AnyMessage::OwnerRequest(request), suite, &mut VecSink::default()).is_err());
-        let mut response = samples.host_response(0);
-        response.ciphertext = Samples::bytes(shortest);
-        let bytes = encode(suite, &response);
-        assert_eq!(AnyMessage::decode(&bytes, suite), Ok(AnyMessage::HostResponse(response)));
-        response.ciphertext = Samples::bytes(shortest - 1);
-        assert!(AnyMessage::encode(&AnyMessage::HostResponse(response), suite, &mut VecSink::default()).is_err());
-    }
-}
-
 #[test]
 fn transfer_and_packet_numbers_at_their_bounds() {
     let suite = CHACHA;
     let setup = |transfer_number, max_transfer_length| {
         PacketContent::Setup(SetupPacketContent {
-            group_state_number: 0,
+            group_state_number: 1,
             transfer_number,
             max_transfer_length,
             application_protocol: u16::MAX,
@@ -712,7 +637,7 @@ fn transfer_and_packet_numbers_at_their_bounds() {
 
     let data = |packet_number, end_of_transfer, payload: usize| {
         PacketContent::Data(DataPacketContent {
-            group_state_number: 0,
+            group_state_number: 1,
             transfer_number: 1,
             packet_number,
             end_of_transfer,
@@ -1018,6 +943,7 @@ fn announcement_with_line_bytes(suite: CipherSuite, message: &AnnouncementWithLi
         None,
         Extent::Whole,
         &|sink| {
+            put_u16(sink, message.group_state_epoch, Place::new("t", "t", "t"))?;
             put_u32(sink, message.group_state_number, Place::new("t", "t", "t"))?;
             message.line.write(suite, sink)?;
             message.announcement.write(suite, sink)
@@ -1121,6 +1047,32 @@ fn a_line_may_not_send_to_itself() {
     let to_itself_bytes =
         patch(&bytes, &set_bytes(to_another.line.permissions), &set_bytes(to_itself.line.permissions));
     assert_content_refused(&to_itself_bytes, suite, Check::Malformed, rule.field);
+}
+
+#[test]
+fn an_announcement_stands_beside_no_group_state_of_a_later_epoch() {
+    const EPOCH: u16 = 2;
+    let suite = CHACHA;
+    let samples = Samples::new(suite);
+    let rule = Place::new("AnnouncementWithLine", "group_state_epoch", "7.5");
+    let session = Announcement::Session(SessionAnnouncement { epoch: EPOCH, ..samples.session_announcement() });
+    let addressed =
+        Announcement::Addressed(AddressedSessionAnnouncement { epoch: EPOCH, ..samples.addressed_announcement() });
+    for announcement in [session, addressed] {
+        let beside = |group_state_epoch| AnnouncementWithLine {
+            group_state_epoch,
+            announcement,
+            ..samples.announcement_with_line(0)
+        };
+        for taken in [EPOCH - 1, EPOCH] {
+            let message = AnyMessage::AnnouncementWithLine(beside(taken));
+            assert_eq!(AnyMessage::decode(&message_bytes(suite, &message), suite).unwrap(), message);
+        }
+        let later = beside(EPOCH + 1);
+        assert_eq!(later.write(suite, &mut VecSink::default()).unwrap_err().place, rule);
+        let error = refused(&announcement_with_line_bytes(suite, &later), suite);
+        assert_eq!((error.check, error.place), (Check::Malformed, rule));
+    }
 }
 
 #[test]

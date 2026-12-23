@@ -5,6 +5,7 @@
 //! messages lent and gives it in parts of at most `max_message_part` bytes, in order (`api.md`
 //! 2.6), each with its destination.
 
+use super::bootstrap::names_no_own_line;
 use super::failure::{Failure, SECTION_SESSION, SECTION_TRANSMIT, here};
 use super::log::KeyReference;
 use super::peers::{GroupStateShown, KeptAnswer, PeerSlot, kept_signature, peer_bytes};
@@ -71,6 +72,8 @@ pub const DESTINATION_ALL_DEVICES: u32 = 0;
 pub const DESTINATION_DEVICE: u32 = 1;
 /// `CPB_DESTINATION_REPLY`.
 pub const DESTINATION_REPLY: u32 = 2;
+/// `CPB_DESTINATION_APPLICATION`.
+pub const DESTINATION_APPLICATION: u32 = 3;
 
 /// Where a message goes (`cpb_destination`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -89,6 +92,8 @@ pub enum Destination {
         /// That address.
         address: TransportAddress,
     },
+    /// The application itself, which keeps the message: a group closure the group owner had made.
+    Application,
 }
 
 impl Destination {
@@ -99,6 +104,7 @@ impl Destination {
             Self::AllDevices => DESTINATION_ALL_DEVICES,
             Self::Device { .. } => DESTINATION_DEVICE,
             Self::Reply { .. } => DESTINATION_REPLY,
+            Self::Application => DESTINATION_APPLICATION,
         }
     }
 }
@@ -136,11 +142,6 @@ impl Lending {
     /// The same, whose owner key updates `chain` puts in, if there are any.
     pub(super) const fn with_chain((destination, length): (Destination, usize), chain: Option<SendingChain>) -> Self {
         Self { destination, length, offset: 0, chain }
-    }
-
-    /// Whether it still needs the owner key update that leaves `epoch`.
-    pub(super) fn lends(&self, epoch: u32) -> bool {
-        self.chain.as_ref().is_some_and(|chain| chain.has(epoch))
     }
 
     /// Whether it is a packet to the session of slot `slot` that is sealed as it is lent.
@@ -202,6 +203,7 @@ impl Core<'_> {
         let internal = |location| Failure::new(Status::Internal, SECTION_TRANSMIT, location);
         let lending = match self.transmit.take() {
             Some(lending) => Some(lending),
+            None if self.ends_after_deletions() => None,
             None => self.write_next_message()?,
         };
         let Some(mut lending) = lending else { return Ok(None) };
@@ -230,10 +232,21 @@ impl Core<'_> {
         if !matches!(self.phase, Phase::Started) {
             return Ok(None);
         }
+        // What the group owner had made needs no session of the device.
+        if let Some(length) = self.write_made_closure()? {
+            return Ok(Some(Lending::whole((Destination::Application, length))));
+        }
+        if let Some(length) = self.write_made_update()? {
+            return Ok(Some(Lending::whole((Destination::AllDevices, length))));
+        }
         let Some(session) = self.session.filter(|session| matches!(session.announcing, Announcing::Made { .. })) else {
             return Ok(None);
         };
-        if session.announcing == (Announcing::Made { queued: false }) {
+        if session.announcing == (Announcing::Made { queued: false }) || !self.own_announcement_is_signed() {
+            // A new device sends nothing but the messages of its bootstrapping (C.3).
+            if self.group.is_none() {
+                return self.write_next_bootstrapping();
+            }
             // A member that may not know this host learns of it before it is answered.
             if !self.is_closed()
                 && let Some(host_line) = self.write_owed_host_line()?
@@ -261,9 +274,18 @@ impl Core<'_> {
             if let Some(evidence) = self.write_evidence_to_host()? {
                 return Ok(Some(Lending::whole(evidence)));
             }
+            if let Some(bootstrapping) = self.write_next_bootstrapping()? {
+                return Ok(Some(bootstrapping));
+            }
             return self.write_next_packet();
         }
-        let length = self.write_own_announcement(session.boot_count)?;
+        let length = if self.group.is_some() {
+            self.write_own_announcement(session.boot_count)?
+        } else {
+            let length = self.write_new_device_announcement()?;
+            self.own_message_written();
+            length
+        };
         if let Some(own) = self.session.as_mut() {
             own.announcing = Announcing::Made { queued: false };
         }
@@ -287,7 +309,7 @@ impl Core<'_> {
         let areas = &mut self.areas;
         let peer =
             self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()).ok_or_else(|| internal(here!()))?;
-        if peer.shown == GroupStateShown::Earlier {
+        if peer.shown == GroupStateShown::Other {
             let signature =
                 areas.answer_signature.get(..suite.lengths().device_signature).ok_or_else(|| internal(here!()))?;
             kept_signature(areas.kept_signatures, suite, slot)
@@ -326,7 +348,7 @@ impl Core<'_> {
 
     /// Writes the own addressed session announcement to the device of slot `slot` with the
     /// encapsulation in its bytes and the signature `from`, a group member's beside its line (format
-    /// 7.2, 7.5): its destination and length.
+    /// 7.2, 7.5), a bootstrapped device's alone: its destination and length.
     fn write_addressed_announcement(
         &mut self,
         slot: usize,
@@ -366,7 +388,7 @@ impl Core<'_> {
         )
         .ok_or_else(|| internal(here!()))?;
         let mut writer = SliceWriter::new(areas.message_out);
-        if held.is_host() {
+        if held.is_host() || names_no_own_line(&held) {
             announcement.write(suite, &mut writer).map_err(|_| internal(here!()))?;
         } else {
             let own_line = self
@@ -377,6 +399,7 @@ impl Core<'_> {
             let line = group::decode_own_line(own_line, &self.config).map_err(|_| internal(here!()))?.line;
             let message = AnnouncementWithLine {
                 minor_version: OWN_MINOR_VERSION,
+                group_state_epoch: held.state_epoch,
                 group_state_number: held.group_state_number,
                 line: line.line,
                 announcement: Announcement::Addressed(announcement),
@@ -388,7 +411,7 @@ impl Core<'_> {
     }
 
     /// Writes the own session announcement: a group member's inside an `AnnouncementWithLine`
-    /// with its own line, the host's alone (format 7.5).
+    /// with its own line, the host's and a bootstrapped device's alone (format 7.5; C.3).
     fn write_own_announcement(&mut self, boot_count: u32) -> Result<usize, Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_SESSION, location);
         let held = self.group.ok_or_else(|| internal(here!()))?;
@@ -410,7 +433,7 @@ impl Core<'_> {
                 .ok_or_else(|| internal(here!()))?,
         };
         let mut writer = SliceWriter::new(areas.message_out);
-        if held.is_host() {
+        if held.is_host() || names_no_own_line(&held) {
             announcement.write(suite, &mut writer).map_err(|_| internal(here!()))?;
         } else {
             let own_line = self
@@ -421,6 +444,7 @@ impl Core<'_> {
             let line = group::decode_own_line(own_line, &self.config).map_err(|_| internal(here!()))?.line;
             let message = AnnouncementWithLine {
                 minor_version: OWN_MINOR_VERSION,
+                group_state_epoch: held.state_epoch,
                 group_state_number: held.group_state_number,
                 line: line.line,
                 announcement: Announcement::Session(announcement),

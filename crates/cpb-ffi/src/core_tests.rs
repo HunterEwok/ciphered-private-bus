@@ -35,11 +35,11 @@ use crate::transfer_api::{
 use crate::{SuiteLengths, cpb_get_suite_lengths};
 
 /// Random bytes the application gives: the least a core takes for its first seed.
-const ENTROPY_LENGTH: usize = 48;
+pub(super) const ENTROPY_LENGTH: usize = 48;
 /// The random bytes of these tests.
 const ENTROPY_BYTE: u8 = 0x5A;
 /// The longest part of a record the cores of these tests lend.
-const TEST_MESSAGE_PART: u32 = 16;
+pub(super) const TEST_MESSAGE_PART: u32 = 16;
 /// Records and events a core of these tests holds waiting.
 const TEST_QUEUED_OUTPUTS: u32 = 4;
 /// Log records a core of these tests holds waiting.
@@ -47,7 +47,7 @@ const TEST_LOG_RECORDS: u32 = 8;
 /// Transport addresses per device.
 const TEST_ADDRESSES_PER_PEER: u32 = 1;
 /// The time the tests start their sessions at, in milliseconds.
-const START_TIME: u64 = 1_000;
+pub(super) const START_TIME: u64 = 1_000;
 /// The time between two calls of a test that reads the time of each.
 const TIME_STEP: u64 = 250;
 /// The value of a store that names no record.
@@ -69,7 +69,7 @@ struct Block([u8; MEMORY_ALIGNMENT]);
 const _: () = assert!(align_of::<Block>() == MEMORY_ALIGNMENT, "a block has the alignment of the memory");
 
 /// Memory for a core, aligned to `CPB_MEMORY_ALIGNMENT` and filled with a byte that is not zero.
-struct Memory {
+pub(super) struct Memory {
     blocks: Vec<Block>,
     length: usize,
 }
@@ -93,17 +93,17 @@ impl Memory {
 }
 
 /// The first suite of this build.
-fn first_suite() -> CipherSuite {
+pub(super) fn first_suite() -> CipherSuite {
     REGISTERED_SUITES.into_iter().find(|suite| suite_crypto(*suite).is_some()).unwrap()
 }
 
 /// The suite values of a configuration with the first suite of this build.
-fn suite_values() -> [u32; 1] {
+pub(super) fn suite_values() -> [u32; 1] {
     [u32::from(first_suite().value())]
 }
 
 /// A configuration of the first minor version for `suites`, with the key at `location`.
-fn config(suites: &[u32], location: KeyLocation) -> CoreConfig {
+pub(super) fn config(suites: &[u32], location: KeyLocation) -> CoreConfig {
     CoreConfig {
         struct_size: u32::try_from(size_of::<CoreConfig>()).unwrap(),
         cipher_suites: suites.as_ptr(),
@@ -129,7 +129,7 @@ fn memory_size(config: &CoreConfig) -> Result<usize, u32> {
 }
 
 /// A core made in new memory of the size it needs.
-fn make_core(config: &CoreConfig) -> (Memory, *mut CoreHandle) {
+pub(super) fn make_core(config: &CoreConfig) -> (Memory, *mut CoreHandle) {
     let size = memory_size(config).unwrap();
     let mut memory = Memory::new(size);
     let mut handle = null_mut();
@@ -187,7 +187,7 @@ fn empty_log_record() -> LogRecordFields {
 }
 
 /// An empty `cpb_core_state` of the first minor version.
-fn empty_state() -> CoreStateFields {
+pub(super) fn empty_state() -> CoreStateFields {
     CoreStateFields {
         struct_size: u32::try_from(size_of::<CoreStateFields>()).unwrap(),
         role: 0,
@@ -199,6 +199,7 @@ fn empty_state() -> CoreStateFields {
         boot_count: 0,
         ready: false,
         suspended: false,
+        waits_for_owner_key_updates: false,
         device: KeyReferenceFields { length: 0, bytes: [0; cpb::device::log::MAX_HASH_LENGTH] },
         state_version: 0,
         peer_count: 0,
@@ -206,15 +207,15 @@ fn empty_state() -> CoreStateFields {
 }
 
 /// One record polled whole through the interface.
-struct PolledRecord {
+pub(super) struct PolledRecord {
     store_id: u32,
-    kind: u32,
+    pub(super) kind: u32,
     secret: bool,
-    bytes: Vec<u8>,
+    pub(super) bytes: Vec<u8>,
 }
 
 /// Polls every part of the next record, `None` when none waits.
-fn poll_record(handle: *mut CoreHandle) -> Option<PolledRecord> {
+pub(super) fn poll_record(handle: *mut CoreHandle) -> Option<PolledRecord> {
     let mut polled: Option<PolledRecord> = None;
     loop {
         let mut store = empty_store();
@@ -251,7 +252,7 @@ fn poll_record(handle: *mut CoreHandle) -> Option<PolledRecord> {
 }
 
 /// Polls every waiting record and confirms each as written; gives their kinds in order.
-fn store_all(handle: *mut CoreHandle) -> Vec<PolledRecord> {
+pub(super) fn store_all(handle: *mut CoreHandle) -> Vec<PolledRecord> {
     let mut records = Vec::new();
     while let Some(record) = poll_record(handle) {
         // SAFETY: a live core.
@@ -263,14 +264,14 @@ fn store_all(handle: *mut CoreHandle) -> Vec<PolledRecord> {
 }
 
 /// Gives the core the random bytes of these tests.
-fn add_entropy(handle: *mut CoreHandle) {
+pub(super) fn add_entropy(handle: *mut CoreHandle) {
     let entropy = [ENTROPY_BYTE; ENTROPY_LENGTH];
     // SAFETY: a live core and bytes of the test.
     assert_eq!(unsafe { cpb_core_add_entropy(handle, entropy.as_ptr(), entropy.len()) }, Status::Ok.value());
 }
 
 /// Names a public key held outside the core.
-fn set_external_key(handle: *mut CoreHandle) -> Vec<u8> {
+pub(super) fn set_external_key(handle: *mut CoreHandle) -> Vec<u8> {
     let key = vec![EXTERNAL_KEY_BYTE; device_public_key_length()];
     // SAFETY: a live core and bytes of the test.
     let status = unsafe { cpb_core_set_external_device_key(handle, suite_values()[0], key.as_ptr(), key.len()) };
@@ -565,6 +566,8 @@ fn a_build_without_the_host_takes_no_record_of_a_host() {
         RecordKind::OldestKeptEpoch,
         RecordKind::HostedGroup,
         RecordKind::AdmissionRequest,
+        RecordKind::NextOwnerKeyProof,
+        RecordKind::ApprovedChange,
     ];
     let record = [0_u8; LOAD_PART];
     for kind in RecordKind::ALL {
@@ -915,7 +918,8 @@ fn an_event_about_a_device_gives_the_device_its_name_and_its_mark() {
         (Event::KeyDropped { device }, EVENT_KIND_KEY_DROPPED, &[][..], false),
     ];
     for (event, kind, name, mark) in cases {
-        let fields = event_fields(event, EVENT_VERSION, u32::MAX, EventLent { bytes: EVENT_NAME, group_name: &[] });
+        let fields =
+            event_fields(event, EVENT_VERSION, u32::MAX, EventLent { bytes: EVENT_NAME, ..EventLent::default() });
         assert_eq!((fields.kind, fields.state_version, fields.struct_size), (kind, EVENT_VERSION, u32::MAX));
         // SAFETY: every event about a device fills the `device` member of the union.
         let detail = unsafe { fields.detail.device };
@@ -950,7 +954,7 @@ fn an_accepted_group_state_and_a_changed_epoch_lend_the_own_name_and_the_group_n
 
 /// Checks the fields of `event`, which is of `kind` and fills the detail of a group state.
 fn assert_group_state_event(event: Event, kind: u32) {
-    let lent = EventLent { bytes: EVENT_NAME, group_name: EVENT_GROUP_NAME };
+    let lent = EventLent { bytes: EVENT_NAME, group_name: EVENT_GROUP_NAME, code_number: &[] };
     let fields = event_fields(event, EVENT_VERSION, u32::MAX, lent);
     assert_eq!(fields.kind, kind);
     // SAFETY: the event of an accepted group state, or of a changed epoch, fills the `group_state` member of the union.
@@ -1014,7 +1018,8 @@ fn an_event_about_a_transfer_gives_the_transfer_and_the_payload_lent() {
     let place = PayloadPlace::new(0, EVENT_PAYLOAD.len());
     let accepted =
         Event::PacketAccepted { transfer, packet_number: EVENT_PACKET, end_of_transfer: true, payload: place };
-    let fields = event_fields(accepted, EVENT_VERSION, u32::MAX, EventLent { bytes: EVENT_PAYLOAD, group_name: &[] });
+    let fields =
+        event_fields(accepted, EVENT_VERSION, u32::MAX, EventLent { bytes: EVENT_PAYLOAD, ..EventLent::default() });
     assert_eq!(fields.kind, EVENT_KIND_PACKET_ACCEPTED);
     // SAFETY: the event fills the `packet_accepted` member of the union.
     let detail = unsafe { fields.detail.packet_accepted };
@@ -1049,7 +1054,7 @@ fn an_event_is_written_whole_with_zeros_in_every_byte_its_member_leaves() {
     let device = KeyReference::new(&EVENT_REFERENCE).unwrap();
     let transfer = TransferId { device, direction: Direction::Outgoing, transfer_number: EVENT_TRANSFER };
     let place = PayloadPlace::new(0, EVENT_NAME.len());
-    let lent = EventLent { bytes: EVENT_NAME, group_name: EVENT_GROUP_NAME };
+    let lent = EventLent { bytes: EVENT_NAME, group_name: EVENT_GROUP_NAME, code_number: &[] };
     // Each kind of event with the size of the member of the union it fills.
     let cases = [
         (Event::SessionStarted, 0),
@@ -1254,8 +1259,12 @@ fn no_length_or_size_passes_the_largest_object_of_the_platform() {
         peer_slots: 0,
         address_slots: 0,
         copied_slots: 0,
+        taken_session_slots: 0,
         transfer_slots: 0,
         queue_slots: 0,
+        code_slots: 0,
+        exchange_slots: 0,
+        request_slots: 0,
         areas: ByteAreas { evidence: bytes, ..ByteAreas::default() },
     };
     assert_eq!(plan(MAX_OBJECT_SIZE).layout(0).map(|layout| layout.size), Ok(MAX_OBJECT_SIZE));

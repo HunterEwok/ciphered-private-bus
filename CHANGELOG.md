@@ -15,7 +15,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   runs the life of a core: its memory, the records it stores and reads back with their forms,
   the boot count and random seed, the device key, the start of a session, events, log records
   and the wipe; and, for a group member, the group it keeps in its records, the announcement
-  of its session and the sessions of other devices, the pipes between devices with their packet
+  of its session and the sessions of other devices, of which it takes none earlier than one it took
+  before in its own session, the pipes between devices with their packet
   keys, group state certificate and line packets, and transfers of data packets with flow
   control and receive limits; for a host, the whole group state, group state certificates with
   suspensions and key revocations, the host lines, update packets and requests for the group
@@ -27,9 +28,20 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   device itself stopping on evidence of its own key; and the epochs of a group: owner key updates
   taken on their own or, for a group member several epochs behind, in a host line or an update
   packet of any length, the owner key updates a host keeps to bring group members to its epoch, the
-  update unavailable packet when it no longer holds them, the group closure at a group member and
-  at the host, and the host that a later group state replaces. `crates/cpb-ffi` exports the
-  functions of `include/cpb.h` for these; a function not yet written returns
+  update unavailable packet when it no longer holds them, after which the group member waits for
+  them and goes on, the group closure at a group member and at the host, and the one host of each
+  epoch, which an owner key update made elsewhere or a group state with another host replaces;
+  and the work of the group owner on the host: a group created on a new device, drafts of a group
+  state and their approval, the owner key update and the group closure, each signed through
+  a signature request, the group copy the application saves with every change, and a
+  device that takes a group copy and becomes the host; the bootstrapping of a new device by a
+  bootstrapping code of the host or of the device, or by a short code, with SPAKE2+ or SESPAKE by
+  the cipher suite and the failed attempts counted in nonvolatile memory, where the records of a
+  short code are deleted once the device needs it no more, and the admission request the host keeps
+  for the group owner; and
+  owner keys kept as bytes, a key pair made from random bytes and a
+  signature with it. `crates/cpb-ffi` exports every
+  function of `include/cpb.h`; one of a part left out of the build returns
   `CPB_STATUS_NOT_BUILT`. CI
   builds both crates for a microcontroller without an operating system, links the library into
   a C program that walks the life of a core, and runs Miri on the C boundary. The crate README

@@ -14,6 +14,7 @@
 //! - [`crypto`] holds the cryptography of each cipher suite behind one interface, and the
 //!   generator of every key and random value.
 //! - [`status`] holds the status codes of the interface and their classes.
+//! - [`owner_key`] makes owner keys kept as bytes and signs with them (`api.md` 8.1).
 //! - [`limits`] counts toward the limits of the format and says what follows when one is reached.
 //! - [`device`] is the core of a device: its life from start to end, its records, its random
 //!   seed and its log (`api.md` 3, 5.2, 2.5 and 9).
@@ -32,6 +33,7 @@ pub mod codec;
 pub mod crypto;
 pub mod device;
 pub mod limits;
+pub mod owner_key;
 pub mod signed;
 pub mod status;
 pub mod tree;

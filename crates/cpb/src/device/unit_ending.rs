@@ -2,8 +2,7 @@
 // Copyright (C) 2026 HunterEwok
 
 //! Unit tests of the end of the part a group member has in its group: the group closure (format
-//! 6.6) and the update unavailable packet (format 9.8), each written before the core stops, and
-//! read again after a restart (`api.md` 3.3, 5.2; C.3).
+//! 6.6), written before the core stops and read again after a restart (`api.md` 3.3, 5.2; C.3).
 
 #![cfg(any(
     feature = "suite-0x0001",
@@ -17,15 +16,14 @@
 use super::ending::GROUP_CLOSURE_FORM;
 use super::events::EVENT_KIND_STOPPED;
 use super::names::{RecordKind, Role, Rule, StopReason};
-use super::records::{ONLY_INDEX, UPDATE_UNAVAILABLE_FORM};
+use super::records::ONLY_INDEX;
 use super::unit_chain::{FIRST_LINE, ready_nodes_with};
 use super::unit_group_support::{TEST_EPOCH, TestGroup, owner_key_pair};
-use super::unit_packets_support::sealed_by;
 use super::unit_pipes_support::*;
 use super::unit_session_support::{SESSION_LOAD_PART, START, keyed_core};
 use super::unit_state::{EARLIER, LATER, anyone, confirm_with, state_config};
 use super::unit_support::*;
-use crate::codec::{OWN_MINOR_VERSION, PacketContent, UpdateUnavailablePacketContent};
+use crate::codec::OWN_MINOR_VERSION;
 use crate::crypto::suite_crypto;
 use crate::status::Status;
 
@@ -38,13 +36,6 @@ const NO_LINKS: usize = 0;
 fn ready_nodes(memories: &mut [Memory]) -> (Vec<Node<'_>>, TestGroup) {
     let (nodes, mut groups) = ready_nodes_with(memories, state_config(), NO_LINKS);
     (nodes, groups.remove(0))
-}
-
-/// The update unavailable packet of the host for the first group member.
-fn unavailable_packet(nodes: &mut [Node<'_>]) -> Vec<u8> {
-    let first = nodes[FIRST].device();
-    let content = PacketContent::UpdateUnavailable(UpdateUnavailablePacketContent);
-    sealed_by(&mut nodes[HOST].core, &first, &content)
 }
 
 /// Checks that `node` acts on nothing before the record of `kind` is written, and stops for
@@ -74,12 +65,6 @@ fn assert_goes_on(node: &mut Node<'_>) {
     assert_eq!(node.core.group_records.group_closure, None);
 }
 
-/// The record of an update unavailable packet.
-fn unavailable_record() -> Vec<u8> {
-    let kind = u16::try_from(RecordKind::UpdateUnavailable.value()).unwrap();
-    [kind.to_be_bytes(), UPDATE_UNAVAILABLE_FORM.to_be_bytes()].concat()
-}
-
 #[test]
 fn a_member_stores_the_group_closure_and_stops() {
     let mut memories = memories(&state_config(), DEVICES);
@@ -91,16 +76,6 @@ fn a_member_stores_the_group_closure_and_stops() {
     // A stopped device takes no further message of the group.
     assert_eq!(give(&mut nodes[FIRST].core, &anyone(), &closure), Err(Status::Discarded));
     assert_eq!(discarded_by(&nodes[FIRST].core), Rule::Stopped);
-}
-
-#[test]
-fn a_member_told_that_its_update_is_unavailable_stores_it_and_stops() {
-    let mut memories = memories(&state_config(), DEVICES);
-    let (mut nodes, _) = ready_nodes(&mut memories);
-    let packet = unavailable_packet(&mut nodes);
-    give_to(&mut nodes, FIRST, HOST, &packet).unwrap();
-    let record = assert_ends(&mut nodes[FIRST], RecordKind::UpdateUnavailable, StopReason::UpdateUnavailable);
-    assert_eq!(record, unavailable_record());
 }
 
 #[test]
@@ -142,18 +117,11 @@ fn an_end_whose_record_fails_is_dropped_and_its_message_may_come_again() {
     let closure = group.group_closure();
     give(&mut nodes[FIRST].core, &anyone(), &closure).unwrap();
     // One change of the group is written at a time.
-    let packet = unavailable_packet(&mut nodes);
     assert_eq!(give(&mut nodes[FIRST].core, &anyone(), &closure), Err(Status::Discarded));
-    assert_eq!(discarded_by(&nodes[FIRST].core), Rule::Capacity);
-    assert_eq!(give_to(&mut nodes, FIRST, HOST, &packet), Err(Status::Discarded));
     assert_eq!(discarded_by(&nodes[FIRST].core), Rule::Capacity);
     confirm_with(&mut nodes[FIRST].core, Status::StorageFailed);
     assert_goes_on(&mut nodes[FIRST]);
     assert!(nodes[FIRST].core.areas.group_closure.iter().all(|byte| *byte == 0));
-    // Both may still end its part: an update unavailable packet not taken was not the one it takes.
-    give_to(&mut nodes, FIRST, HOST, &packet).unwrap();
-    confirm_with(&mut nodes[FIRST].core, Status::StorageFailed);
-    assert_goes_on(&mut nodes[FIRST]);
     give(&mut nodes[FIRST].core, &anyone(), &closure).unwrap();
     assert_ends(&mut nodes[FIRST], RecordKind::GroupClosure, StopReason::GroupClosed);
 }
@@ -201,28 +169,21 @@ fn restarted(node: &mut Node<'_>, group: &TestGroup, more: &[(RecordKind, Vec<u8
 
 #[test]
 fn a_device_whose_part_ended_stays_stopped_after_a_restart() {
-    for (kind, reason) in [
-        (RecordKind::GroupClosure, StopReason::GroupClosed),
-        (RecordKind::UpdateUnavailable, StopReason::UpdateUnavailable),
-    ] {
-        let mut memories = memories(&state_config(), DEVICES);
-        let mut nodes = nodes_in(&mut memories, state_config());
-        let group = group_of(&nodes, HOST_LINE).naming_next_owner();
-        let record = match kind {
-            RecordKind::GroupClosure => group.group_closure_record(&group.group_closure()),
-            _ => unavailable_record(),
-        };
-        assert_eq!(restarted(&mut nodes[FIRST], &group, &[(kind, record.clone())]), Err(Status::Stopped));
-        let state = nodes[FIRST].core.state();
-        assert_eq!((state.role, state.stop_reason), (Role::Stopped, reason));
-        assert_eq!(nodes[FIRST].event_kinds(), [EVENT_KIND_STOPPED]);
-        // Without the records of its group it says the same.
-        let mut memory = Memory::new(&state_config(), EXTRA_BYTE);
-        let (mut core, _) = keyed_core(&mut memory, state_config());
-        load(&mut core, kind, &record, SESSION_LOAD_PART).unwrap();
-        assert_eq!(core.start_session(START), Err(Status::Stopped));
-        assert_eq!(core.state().stop_reason, reason);
-    }
+    let mut memories = memories(&state_config(), DEVICES);
+    let mut nodes = nodes_in(&mut memories, state_config());
+    let group = group_of(&nodes, HOST_LINE).naming_next_owner();
+    let record = group.group_closure_record(&group.group_closure());
+    let given = [(RecordKind::GroupClosure, record.clone())];
+    assert_eq!(restarted(&mut nodes[FIRST], &group, &given), Err(Status::Stopped));
+    let state = nodes[FIRST].core.state();
+    assert_eq!((state.role, state.stop_reason), (Role::Stopped, StopReason::GroupClosed));
+    assert_eq!(nodes[FIRST].event_kinds(), [EVENT_KIND_STOPPED]);
+    // Without the records of its group it says the same.
+    let mut memory = Memory::new(&state_config(), EXTRA_BYTE);
+    let (mut core, _) = keyed_core(&mut memory, state_config());
+    load(&mut core, RecordKind::GroupClosure, &record, SESSION_LOAD_PART).unwrap();
+    assert_eq!(core.start_session(START), Err(Status::Stopped));
+    assert_eq!(core.state().stop_reason, StopReason::GroupClosed);
 }
 
 #[test]
@@ -265,24 +226,20 @@ fn the_records_of_an_end_are_read_as_strictly_as_a_message() {
     let closure = group.group_closure_record(&group.group_closure());
     let tailed = group.group_closure_signed(&public, &private, OWN_MINOR_VERSION + 1, &[EXTRA_BYTE]);
     assert_eq!(closure[size_of::<u16>()..][..size_of::<u16>()], GROUP_CLOSURE_FORM.to_be_bytes());
-    let unavailable = unavailable_record();
     let refused = [
-        (RecordKind::GroupClosure, ONLY_INDEX, closure[..closure.len() - 1].to_vec()),
-        (RecordKind::GroupClosure, ONLY_INDEX, [closure.as_slice(), &[EXTRA_BYTE]].concat()),
-        (RecordKind::GroupClosure, ONLY_INDEX, group.group_closure_record(&tailed)),
-        (RecordKind::GroupClosure, ONLY_INDEX + 1, closure.clone()),
-        (RecordKind::UpdateUnavailable, ONLY_INDEX, [unavailable.as_slice(), &[EXTRA_BYTE]].concat()),
-        (RecordKind::UpdateUnavailable, ONLY_INDEX + 1, unavailable.clone()),
+        (ONLY_INDEX, closure[..closure.len() - 1].to_vec()),
+        (ONLY_INDEX, [closure.as_slice(), &[EXTRA_BYTE]].concat()),
+        (ONLY_INDEX, group.group_closure_record(&tailed)),
+        (ONLY_INDEX + 1, closure.clone()),
     ];
-    for (kind, index, record) in refused {
+    let kind = RecordKind::GroupClosure;
+    for (index, record) in refused {
         let mut memory = Memory::new(&state_config(), EXTRA_BYTE);
         let (mut core, _) = keyed_core(&mut memory, state_config());
         assert_eq!(load_at(&mut core, kind, index, &record, SESSION_LOAD_PART), Err(Status::InvalidRecord));
     }
-    for (kind, record) in [(RecordKind::GroupClosure, closure), (RecordKind::UpdateUnavailable, unavailable)] {
-        let mut memory = Memory::new(&state_config(), EXTRA_BYTE);
-        let (mut core, _) = keyed_core(&mut memory, state_config());
-        load(&mut core, kind, &record, SESSION_LOAD_PART).unwrap();
-        assert_eq!(load(&mut core, kind, &record, SESSION_LOAD_PART), Err(Status::InvalidRecord));
-    }
+    let mut memory = Memory::new(&state_config(), EXTRA_BYTE);
+    let (mut core, _) = keyed_core(&mut memory, state_config());
+    load(&mut core, kind, &closure, SESSION_LOAD_PART).unwrap();
+    assert_eq!(load(&mut core, kind, &closure, SESSION_LOAD_PART), Err(Status::InvalidRecord));
 }

@@ -19,11 +19,14 @@ use crypto_bigint::{U256, U512};
 use streebog::{Digest, Streebog256, Streebog512};
 use zeroize::{Zeroize, Zeroizing};
 
+#[cfg(any(test, feature = "key-in-library"))]
+use super::LibrarySigner;
 use super::aead_stream::AeadStream;
+use super::dhkem::{kem_suite_id, labeled_expand, labeled_extract};
 use super::gost_curve::{Curve, CurveValues};
-use super::hpke::{kem_suite_id, labeled_expand, labeled_extract};
+use super::short_code::ShortCodeCrypto;
 use super::streebog_kuznyechik::{self as common, HASH_LENGTH};
-use super::{CryptoError, Feed, HpkeIds, PrivateLengths, SignatureLengths, Signer, SuiteCrypto, check_signed_parts};
+use super::{CryptoError, Feed, PrivateLengths, SignatureLengths, Signer, SuiteCrypto, check_signed_parts};
 use crate::codec::CipherSuite;
 
 /// The provider of suite 0x0005.
@@ -33,9 +36,9 @@ pub(super) static SUITE: Gost256Gost512KuznyechikMgm = Gost256Gost512KuznyechikM
 pub(super) struct Gost256Gost512KuznyechikMgm;
 
 const THIS_SUITE: CipherSuite = CipherSuite::Gost256Gost512KuznyechikMgmStreebog256;
-/// `kem_id`, `kdf_id` and `aead_id`: the number of the suite, since HPKE assigns none to these
-/// algorithms (format 11.2).
-const HPKE_ID: u16 = 0x0005;
+/// `kem_id` of the key encapsulation: the number of the suite, since HPKE assigns none to its
+/// algorithms (format 4.7).
+const KEM_ID: u16 = 0x0005;
 
 /// Limbs of the numbers of a 256-bit and of a 512-bit curve.
 const LIMBS_256: usize = U256::LIMBS;
@@ -71,7 +74,7 @@ pub(super) const GC512A: CurveValues<'static> = CurveValues {
     cofactor_doublings: 0,
 };
 
-static DEVICE_CURVE: Curve<LIMBS_256> = Curve::new(&GC256A);
+pub(super) static DEVICE_CURVE: Curve<LIMBS_256> = Curve::new(&GC256A);
 static OWNER_CURVE: Curve<LIMBS_512> = Curve::new(&GC512A);
 
 /// Bytes of a GC256A scalar (`Nsk`, `Ndh`) and point (`Npk`, `Nenc`).
@@ -106,6 +109,7 @@ fn write_digest<D: Digest>(message: &[&[u8]], out: &mut [u8]) -> Result<(), Cryp
 }
 
 /// Makes a key pair of `curve` from `candidate`.
+#[cfg(any(test, feature = "key-in-library"))]
 fn key_pair<const LIMBS: usize>(
     curve: &Curve<LIMBS>,
     candidate: &[u8],
@@ -122,6 +126,7 @@ fn key_pair<const LIMBS: usize>(
 }
 
 /// `Sign` on `curve` with the hash of `signer`.
+#[cfg(any(test, feature = "key-in-library"))]
 fn sign_on<const LIMBS: usize>(
     curve: &Curve<LIMBS>,
     signer: Signer,
@@ -163,20 +168,16 @@ impl Gost256Gost512KuznyechikMgm {
         if shared.len() != SHARED_SECRET_LENGTH {
             return Err(CryptoError::Length);
         }
-        let suite_id = kem_suite_id(HPKE_ID);
+        let suite_id = kem_suite_id(KEM_ID);
         let mut prk = Zeroizing::new([0; HASH_LENGTH]);
-        labeled_extract(self, &suite_id, &[], b"eae_prk", &[dh], &mut *prk)?;
-        labeled_expand(self, &suite_id, &*prk, b"shared_secret", &[enc, public], shared)
+        labeled_extract(self, &suite_id, b"eae_prk", dh, &mut *prk)?;
+        labeled_expand(self, &suite_id, &*prk, b"shared_secret", [enc, public], shared)
     }
 }
 
 impl SuiteCrypto for Gost256Gost512KuznyechikMgm {
     fn suite(&self) -> CipherSuite {
         THIS_SUITE
-    }
-
-    fn hpke_ids(&self) -> HpkeIds {
-        HpkeIds { kem: HPKE_ID, kdf: HPKE_ID, aead: HPKE_ID }
     }
 
     fn private_lengths(&self) -> PrivateLengths {
@@ -233,11 +234,11 @@ impl SuiteCrypto for Gost256Gost512KuznyechikMgm {
         if ikm.len() < SCALAR_256 || private.len() != SCALAR_256 || public.len() != POINT_256 {
             return Err(CryptoError::Length);
         }
-        let suite_id = kem_suite_id(HPKE_ID);
+        let suite_id = kem_suite_id(KEM_ID);
         let mut prk = Zeroizing::new([0; HASH_LENGTH]);
-        let found = labeled_extract(self, &suite_id, &[], b"dkp_prk", &[ikm], &mut *prk).and_then(|()| {
+        let found = labeled_extract(self, &suite_id, b"dkp_prk", ikm, &mut *prk).and_then(|()| {
             for counter in 0..=LAST_CANDIDATE {
-                labeled_expand(self, &suite_id, &*prk, b"candidate", &[&[counter]], private)?;
+                labeled_expand(self, &suite_id, &*prk, b"candidate", [&[counter], &[]], private)?;
                 if let Some(byte) = private.last_mut() {
                     *byte &= CANDIDATE_BITMASK;
                 }
@@ -286,31 +287,9 @@ impl SuiteCrypto for Gost256Gost512KuznyechikMgm {
         self.extract_and_expand(&*dh, enc, public, shared)
     }
 
-    fn signature_key_pair(
-        &self,
-        signer: Signer,
-        candidate: &[u8],
-        private: &mut [u8],
-        public: &mut [u8],
-    ) -> Result<(), CryptoError> {
-        match signer {
-            Signer::Device => key_pair(&DEVICE_CURVE, candidate, private, public),
-            Signer::Owner => key_pair(&OWNER_CURVE, candidate, private, public),
-        }
-    }
-
-    fn sign(
-        &self,
-        signer: Signer,
-        private: &[u8],
-        message: &[&[u8]],
-        randomness: &[u8],
-        signature: &mut [u8],
-    ) -> Result<(), CryptoError> {
-        match signer {
-            Signer::Device => sign_on(&DEVICE_CURVE, signer, private, message, randomness, signature),
-            Signer::Owner => sign_on(&OWNER_CURVE, signer, private, message, randomness, signature),
-        }
+    #[cfg(any(test, feature = "key-in-library"))]
+    fn library_signer(&self) -> &'static dyn LibrarySigner {
+        &SUITE
     }
 
     fn verify(&self, signer: Signer, public: &[u8], message: &[&[u8]], signature: &[u8]) -> Result<(), CryptoError> {
@@ -318,5 +297,40 @@ impl SuiteCrypto for Gost256Gost512KuznyechikMgm {
             Signer::Device => verify_on(&DEVICE_CURVE, signer, public, message, signature),
             Signer::Owner => verify_on(&OWNER_CURVE, signer, public, message, signature),
         }
+    }
+
+    fn short_code(&self) -> Option<&'static dyn ShortCodeCrypto> {
+        Some(&super::sespake::SESPAKE)
+    }
+}
+
+#[cfg(any(test, feature = "key-in-library"))]
+impl LibrarySigner for Gost256Gost512KuznyechikMgm {
+    fn device_key_pair(&self, candidate: &[u8], private: &mut [u8], public: &mut [u8]) -> Result<(), CryptoError> {
+        key_pair(&DEVICE_CURVE, candidate, private, public)
+    }
+
+    fn owner_key_pair(&self, candidate: &[u8], private: &mut [u8], public: &mut [u8]) -> Result<(), CryptoError> {
+        key_pair(&OWNER_CURVE, candidate, private, public)
+    }
+
+    fn sign_as_device(
+        &self,
+        private: &[u8],
+        message: &[&[u8]],
+        randomness: &[u8],
+        signature: &mut [u8],
+    ) -> Result<(), CryptoError> {
+        sign_on(&DEVICE_CURVE, Signer::Device, private, message, randomness, signature)
+    }
+
+    fn sign_as_owner(
+        &self,
+        private: &[u8],
+        message: &[&[u8]],
+        randomness: &[u8],
+        signature: &mut [u8],
+    ) -> Result<(), CryptoError> {
+        sign_on(&OWNER_CURVE, Signer::Owner, private, message, randomness, signature)
     }
 }

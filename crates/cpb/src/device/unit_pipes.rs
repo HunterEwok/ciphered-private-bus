@@ -67,9 +67,8 @@ fn encode(message: &AnyMessage<'_>) -> Vec<u8> {
 
 #[test]
 fn three_devices_make_a_pipe_with_each_other() {
-    let config = test_config();
-    let mut memories = memories(&config, DEVICES);
-    let (mut nodes, group) = started_group(&mut memories, config);
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, group) = hosted_nodes(&mut memories);
     let discards = settle(&mut nodes);
     assert!(discards.is_empty(), "{discards:?}");
     for (index, node) in nodes.iter_mut().enumerate() {
@@ -89,7 +88,7 @@ fn three_devices_make_a_pipe_with_each_other() {
     assert_eq!(host_seen.boot_count, nodes[HOST].core.state().boot_count);
     assert_eq!(host_seen.last_received, MESSAGE_TIME);
     assert_eq!(host_seen.address_count, 1);
-    // The host is ready from its start and sends its own line packet in each pipe (format 9.13).
+    // The host sends its own line packet in each pipe once it issued its certificate (format 9.13).
     assert_eq!(host_seen.display_name, group.lines[usize::from(HOST_LINE)].name.as_slice());
     let (address, when) = nodes[FIRST].core.peer_address(host_device.as_bytes(), 0).unwrap();
     assert_eq!((address, when), (nodes[HOST].address, MESSAGE_TIME));
@@ -119,6 +118,28 @@ fn three_devices_make_a_pipe_with_each_other() {
         }
         assert!(node.core.areas.answer_signature.iter().all(|byte| *byte == 0));
     }
+}
+
+#[test]
+fn a_host_gives_its_line_only_with_the_certificate_of_its_group_state() {
+    let mut memories = memories(&test_config(), DEVICES);
+    // Its host issued no certificate: the record of it failed.
+    let (mut nodes, _) = started_group(&mut memories, test_config());
+    assert_eq!(settle(&mut nodes), []);
+    let (host, first) = (nodes[HOST].device(), nodes[FIRST].device());
+    let lines_sent = |nodes: &[Node<'_>]| {
+        let slot = slot_of(&nodes[HOST].core, &first);
+        nodes[HOST].core.peer_table[slot].peer.as_ref().unwrap().lines_sent
+    };
+    let name_at_first = |nodes: &[Node<'_>]| {
+        let peers = (0..2).map(|position| nodes[FIRST].core.peer(position).unwrap());
+        peers.filter(|peer| peer.device == host).map(|peer| peer.display_name.to_vec()).next().unwrap()
+    };
+    assert_eq!((lines_sent(&nodes), name_at_first(&nodes)), (0, Vec::new()));
+    nodes[HOST].core.certify_group_state(START).unwrap();
+    confirm_records(&mut nodes[HOST].core);
+    assert_eq!(settle(&mut nodes), []);
+    assert!(lines_sent(&nodes) > 0 && !name_at_first(&nodes).is_empty());
 }
 
 #[test]
@@ -291,6 +312,11 @@ fn an_announcement_of_a_later_group_state_is_discarded_and_the_state_asked_for()
 #[test]
 fn an_announcement_of_an_earlier_group_state_is_discarded() {
     assert_eq!(discard_of_changed(|message, _| message.group_state_number -= 1), (Rule::GroupStateNumber, false));
+    let rule = discard_of_changed(|message, _| {
+        message.group_state_epoch = message.group_state_epoch.checked_sub(EPOCH_STEP).unwrap();
+        message.group_state_number += 1;
+    });
+    assert_eq!(rule, (Rule::GroupStateNumber, false), "one of an earlier epoch is earlier whatever its number");
 }
 
 #[test]
@@ -315,21 +341,34 @@ fn a_line_whose_proof_does_not_lead_to_the_root_is_discarded() {
     assert_eq!(rule, (Rule::InclusionProof, false));
 }
 
+/// Moves the announcement in `message` by one epoch; its line is of no group state of a later one.
 fn with_epoch_moved(message: &mut AnnouncementWithLine<'_>, later: bool) {
     if let Announcement::Session(session) = &mut message.announcement {
         let moved = if later { session.epoch.checked_add(EPOCH_STEP) } else { session.epoch.checked_sub(EPOCH_STEP) };
         session.epoch = moved.expect("the test epoch has epochs on both sides");
+        message.group_state_epoch = message.group_state_epoch.min(session.epoch);
     }
 }
 
 #[test]
-fn an_announcement_of_a_later_epoch_is_discarded_and_the_state_asked_for() {
-    assert_eq!(discard_of_changed(|message, _| with_epoch_moved(message, true)), (Rule::GroupStateNumber, true));
+fn an_announcement_of_a_later_epoch_is_discarded_and_only_a_later_state_asked_for() {
+    assert_eq!(discard_of_changed(|message, _| with_epoch_moved(message, true)), (Rule::Epoch, false));
     let rule = discard_of_changed(|message, _| {
         with_epoch_moved(message, true);
         message.group_state_number -= 1;
     });
-    assert_eq!(rule, (Rule::GroupStateNumber, true), "a later epoch is asked for whatever its number");
+    assert_eq!(rule, (Rule::Epoch, false), "an earlier group state is not asked for");
+    let rule = discard_of_changed(|message, _| {
+        with_epoch_moved(message, true);
+        message.group_state_number += 1;
+    });
+    assert_eq!(rule, (Rule::GroupStateNumber, true), "a later number of the same epoch");
+    let rule = discard_of_changed(|message, _| {
+        with_epoch_moved(message, true);
+        message.group_state_epoch += EPOCH_STEP;
+        message.group_state_number -= 1;
+    });
+    assert_eq!(rule, (Rule::GroupStateNumber, true), "a group state of a later epoch, whatever its number");
 }
 
 #[test]
@@ -861,6 +900,7 @@ fn the_announcement_of_the_host_beside_any_line_is_taken_as_the_hosts() {
     let host_line_bytes = group.proven_line(HOST_LINE);
     let beside_line = AnnouncementWithLine {
         minor_version: OWN_MINOR_VERSION,
+        group_state_epoch: group.epoch,
         group_state_number: group.group_state_number,
         line: crate::codec::ProvenLine::read(&mut crate::codec::Reader::new(&host_line_bytes), first_suite()).unwrap(),
         announcement: Announcement::Session(session),

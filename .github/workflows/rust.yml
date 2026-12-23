@@ -85,6 +85,66 @@ jobs:
           cargo build -p cpb-ffi --target thumbv7em-none-eabihf --release --locked
           cargo build -p cpb-ffi --target thumbv7em-none-eabihf --release --locked --no-default-features
 
+  stack:
+    name: deepest stack (${{ matrix.target }}, ${{ matrix.build }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # The targets and builds of .github/measurements.toml.
+        target: [x86_64, cortex-m4f, riscv32imac]
+        build:
+          - full
+          - without-host
+          - without-host-suite-0x0001
+          - without-host-suite-0x0002
+          - without-host-suite-0x0003
+          - without-host-suite-0x0004
+          - without-host-external-key-suite-0x0002
+          - without-host-external-key-suite-0x0003
+          - without-host-external-key-suite-0x0004
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The standard library's `core` is built with the library, so that the compiler reports the
+      # stack frames of its functions too.
+      - name: Install toolchain from rust-toolchain.toml with the source of the standard library
+        run: |
+          rustup toolchain install
+          rustup component add rust-src
+      - name: Measure the stack of every call and compare it with the limit, if the build has one
+        env:
+          TARGET: ${{ matrix.target }}
+          BUILD: ${{ matrix.build }}
+        run: python3 .github/scripts/measure_library.py stack "$TARGET" "$BUILD" --check
+
+  size:
+    name: size on two microcontrollers
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Add the targets of the microcontrollers
+        run: rustup target add thumbv7em-none-eabihf riscv32imac-unknown-none-elf
+      - name: Test the tools of the measurements
+        run: |
+          for tests in test_elf_object.py test_llvm_call_graph.py test_measure_library.py; do
+            python3 -m unittest discover -s .github/scripts -p "$tests"
+          done
+      - name: Measure the size of the code and of the static memory
+        run: |
+          python3 .github/scripts/measure_library.py list | while read -r target build kind; do
+            if [ "$kind" = microcontroller ]; then
+              python3 .github/scripts/measure_library.py size "$target" "$build" </dev/null
+            fi
+          done
+
   features:
     name: each build feature alone
     runs-on: ubuntu-latest
@@ -99,7 +159,7 @@ jobs:
       - name: Test without any feature and with each feature alone
         run: |
           cargo test -p cpb-ffi --locked --no-default-features
-          for feature in host tool key-in-library suite-0x0001 suite-0x0002 suite-0x0003 suite-0x0004 suite-0x0005 suite-0x0006; do
+          for feature in host key-in-library suite-0x0001 suite-0x0002 suite-0x0003 suite-0x0004 suite-0x0005 suite-0x0006; do
             cargo test -p cpb-ffi --locked --no-default-features --features "$feature"
           done
       # No cipher suite may build or pass only because another suite is switched on. The owner

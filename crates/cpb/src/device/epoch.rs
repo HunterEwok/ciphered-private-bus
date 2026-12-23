@@ -8,21 +8,21 @@
 //! and holds it once the record is confirmed: it keeps the group state of the epoch before, ends
 //! its session and begins a new one, and asks the host for a group state of its epoch when a
 //! message of the host names one (format 9.6, 9.11). Until it holds one it takes no group state
-//! certificate, opens no transfer and takes no setup packet.
+//! certificate, opens no transfer and takes no setup packet. A host that takes such a link is the
+//! host no longer and moves as a group member ([`super::former_host`]).
 
 use super::Core;
 use super::events::Event;
 use super::failure::{Failure, here};
-use super::group::encode_group_record;
+use super::group::{encode_group_record, reference};
 use super::log::MAX_HASH_LENGTH;
+use super::manage_records::Leftover;
 use super::names::{RecordKind, Role, Rule};
 use super::receive::{Discard, Refusal};
 use super::session::held_group;
 use super::store::StoreContent;
-use crate::codec::{
-    Element, Group, List, NextOwnerKey, OwnerKeyUpdate, RefHashInput, RefHashValue, label, split_signature,
-};
-use crate::crypto::schedule::ref_hash;
+use super::waiting::MissingUpdates;
+use crate::codec::{Element, Group, List, NextOwnerKey, OwnerKeyUpdate, RefHashValue, label, split_signature};
 use crate::crypto::{Signer, SuiteCrypto};
 use crate::limits::next_epoch;
 use crate::signed::verify_signed;
@@ -40,6 +40,9 @@ const EPOCH_EVENTS: usize = 1;
 /// `CPB_EVENT_STOPPED`.
 const LAST_SESSION_EVENTS: usize = 2;
 
+/// The records the move writes before the core moves: the Group of the next epoch.
+const GROUP_RECORDS: usize = 1;
+
 /// The records of the new session the move begins: the boot count.
 pub(super) const SESSION_RECORDS: usize = 1;
 
@@ -48,10 +51,16 @@ pub(super) const SESSION_RECORDS: usize = 1;
 pub(super) struct PendingEpoch {
     /// Its epoch.
     epoch: u16,
-    /// Whether its record is queued: it follows that of the owner key update, if the core keeps it.
+    /// The records still to be confirmed of those a host writes first, to go on from as a group member.
+    member_records: u8,
+    /// Whether its record is queued: it follows those records.
     queued: bool,
     /// Whether its record is written.
     stored: bool,
+    /// Whether a group copy taken leads to it, which the device then goes on holding.
+    by_copy: bool,
+    /// The latest epoch the core reported or held: a group copy may lead through several.
+    reported: u16,
 }
 
 /// Whether `owner_key` of the suite of `crypto` is the one `group` names for the epoch after its own
@@ -65,14 +74,25 @@ pub(super) fn is_next_owner_key(
     group: &Group<'_>,
     owner_key: &[u8],
 ) -> Result<bool, Failure> {
-    let internal = |location| Failure::new(Status::Internal, SECTION_EPOCH, location);
+    let hash = next_owner_key_hash(crypto, owner_key)?;
+    Ok(hash.get(..crypto.suite().lengths().hash) == Some(group.next_owner_key_hash))
+}
+
+/// The hash by which a Group names `owner_key` of the suite of `crypto` as its next owner key, in the
+/// first Nh bytes (format 6.5).
+///
+/// # Errors
+///
+/// The provider fails, a defect.
+pub(super) fn next_owner_key_hash(
+    crypto: &dyn SuiteCrypto,
+    owner_key: &[u8],
+) -> Result<[u8; MAX_HASH_LENGTH], Failure> {
     let suite = crypto.suite();
     let named = NextOwnerKey { cipher_suite: suite, owner_key };
     let mut hash = [0; MAX_HASH_LENGTH];
-    let out = hash.get_mut(..suite.lengths().hash).ok_or_else(|| internal(here!()))?;
-    let value = RefHashValue::Written(&|sink| named.write(suite, sink));
-    ref_hash(crypto, &RefHashInput { label: label::NEXT_OWNER_KEY, value }, out).map_err(|_| internal(here!()))?;
-    Ok(&*out == group.next_owner_key_hash)
+    reference(crypto, label::NEXT_OWNER_KEY, RefHashValue::Written(&|sink| named.write(suite, sink)), &mut hash)?;
+    Ok(hash)
 }
 
 /// The Group that `link` reaches from `group`, once it passes every check of format 6.5; the
@@ -107,12 +127,13 @@ impl Core<'_> {
         let internal = |location| Failure::new(Status::Internal, SECTION_EPOCH, location);
         let held = self.group.ok_or_else(|| internal(here!()))?;
         self.retry_kept_records();
-        // One change of the group held is written at a time. A host keeps the update for the group
-        // members that fall behind (format 13.3), so it takes none that it has no place for.
-        if self.changes_group()
-            || !self.store.has_room(self.store_table, 1)
-            || (held.is_host() && !self.has_place_for_update(held.epoch, message.len()))
-        {
+        // One change of the group held is written at a time.
+        let has_room = if held.is_host() {
+            self.has_room_for_member_records()
+        } else {
+            self.store.has_room(self.store_table, GROUP_RECORDS)
+        };
+        if self.changes_group() || !has_room || self.is_approved_update(link) {
             return Err(discard(Rule::Capacity, SECTION_STORE, here!()));
         }
         let epoch = match self.follow(link, message) {
@@ -122,8 +143,12 @@ impl Core<'_> {
                 return Err(discard(rule, SECTION_EPOCH, here!()));
             }
         };
-        self.keep_update(held.epoch, message)?;
-        self.pending_epoch = Some(PendingEpoch { epoch, queued: false, stored: false });
+        // An update made on the device does not come this way: a host that takes one from others is
+        // the host no longer (format 6.5, 11.6).
+        let member_records = if held.is_host() { self.write_member_records()? } else { 0 };
+        let reported = epoch.saturating_sub(1);
+        self.pending_epoch =
+            Some(PendingEpoch { epoch, member_records, queued: false, stored: false, by_copy: false, reported });
         self.advance_epoch_records()?;
         self.step(SECTION_EPOCH, here!());
         Ok(())
@@ -155,28 +180,16 @@ impl Core<'_> {
         let mut links = links.iter();
         while let Some(next) = links.next_with_encoding() {
             let (link, encoded) = next.map_err(|_| Rule::Malformed)?;
-            self.follow_offered(&link, encoded)?;
+            self.follow(&link, encoded)?;
         }
         Ok(())
     }
 
-    /// Follows `link` of an offer of a group state, as [`Self::follow`]; a group member keeps it, if
-    /// it may host (format 13.3). A host takes such an offer only as it stops being the host.
-    pub(super) fn follow_offered(&mut self, link: &OwnerKeyUpdate<'_>, encoded: &[u8]) -> Result<(), Rule> {
-        let reached = self.follow(link, encoded)?;
-        if self.group.is_some_and(|held| !held.is_host()) {
-            self.keep_update(reached.saturating_sub(1), encoded).map_err(|_| Rule::None)?;
-        }
-        Ok(())
-    }
-
-    /// Queues the record of the Group of the next epoch once that of the owner key update that leads
-    /// to it is written, if the core keeps it (format 13.3).
+    /// Queues the record of the Group of the next epoch once those a host writes before it are written.
     pub(super) fn advance_epoch_records(&mut self) -> Result<(), Failure> {
         self.advance_kept()?;
-        if self.pending_epoch.is_some_and(|pending| !pending.queued)
-            && self.followed_update_stored()
-            && self.store.has_room(self.store_table, 1)
+        if self.pending_epoch.is_some_and(|pending| !pending.queued && pending.member_records == 0)
+            && self.store.has_room(self.store_table, GROUP_RECORDS)
         {
             self.queue_record(StoreContent::NextGroup)?;
             if let Some(pending) = self.pending_epoch.as_mut() {
@@ -196,23 +209,52 @@ impl Core<'_> {
     }
 
     /// Holds the candidate Group, of `epoch`, in place of the one held.
-    pub(super) fn take_next_group(&mut self, epoch: u16) {
-        self.keep_followed_updates(epoch);
+    pub(super) fn take_next_group(&mut self) {
         self.areas.group.swap_with_slice(self.areas.next_group);
         self.group_records.group = self.group_records.next_group;
         self.drop_next_group();
     }
 
+    /// A group member moves into `epoch`, the last one of a group copy taken, whose Group is written
+    /// (format 11.5).
+    pub(super) fn move_by_copy(&mut self, epoch: u16) {
+        // A bootstrapped device moves through all of them at once (C.3).
+        let through_each = self.group.filter(|_| !self.is_bootstrapped()).map(|held| held.epoch);
+        let reported = through_each.unwrap_or_else(|| epoch.saturating_sub(1));
+        self.pending_epoch =
+            Some(PendingEpoch { epoch, member_records: 0, queued: true, stored: true, by_copy: true, reported });
+    }
+
     /// Whether a change of the group held is being written: a group state, an end of the part
-    /// the device has in the group, or the Group of the next epoch. A record of one dropped may
-    /// still wait for its confirmation, which must not count for the next.
+    /// the device has in the group, the Group of the next epoch, or a change the group owner made on this
+    /// device.
     pub(super) fn changes_group(&self) -> bool {
+        self.management.is_taking() || self.management.leftovers.has(Leftover::Member) || self.writes_group_change()
+    }
+
+    /// The same without the changes the group owner makes on this device. A record of one dropped may
+    /// still wait for its confirmation, which must not count for the next.
+    pub(super) fn writes_group_change(&self) -> bool {
         self.pending_state.is_some()
             || self.pending_ending.is_some()
             || self.pending_epoch.is_some()
             || self.store.holds(self.store_table, |content| {
                 matches!(content, StoreContent::Generation { .. } | StoreContent::NextGroup)
             })
+    }
+
+    /// Takes the confirmation of a record that a host writes before the Group of the next epoch: a
+    /// record that failed drops the owner key update.
+    pub(super) fn member_record_stored(&mut self, written: bool) {
+        let Some(pending) = self.pending_epoch.as_mut().filter(|pending| pending.member_records > 0) else { return };
+        if !written {
+            self.drop_next_generation();
+            return;
+        }
+        pending.member_records = pending.member_records.saturating_sub(1);
+        if pending.member_records == 0 {
+            self.hold_member_records();
+        }
     }
 
     /// Takes the confirmation of the record of the Group of the next epoch: a record written lets
@@ -229,8 +271,35 @@ impl Core<'_> {
     pub(super) fn drop_next_group(&mut self) {
         self.pending_epoch = None;
         self.group_records.next_group = None;
-        self.drop_followed_updates();
         zeroize::Zeroize::zeroize(&mut *self.areas.next_group);
+    }
+
+    /// Reports the move into `epoch`, with the group state of `group_state_number` still held.
+    fn report_epoch(&mut self, epoch: u16, group_state_number: u32) -> Result<(), Failure> {
+        let [own_name, group_name] = self.lay_held_names()?;
+        // A group state may have to name the device yet (goal 2).
+        let role = if self.is_bootstrapped() { Role::NewDevice } else { Role::Member };
+        self.report(Event::EpochChanged { epoch, group_state_number, role, own_name, group_name })
+    }
+
+    /// Reports each epoch a group copy leads through before the last one, as the table of events has room:
+    /// a group member takes every owner key update of the copy as one that came alone (C.3, group member,
+    /// `cpb_core_take_group_copy`). Whether all are reported.
+    fn report_epochs_before(&mut self) -> Result<bool, Failure> {
+        let Some(pending) = self.pending_epoch.filter(|pending| pending.stored && pending.by_copy) else {
+            return Ok(true);
+        };
+        let number = self.group.map_or(0, |held| held.group_state_number);
+        for epoch in pending.reported.saturating_add(1)..pending.epoch {
+            if !self.events.has_room(self.event_table) {
+                return Ok(false);
+            }
+            self.report_epoch(epoch, number)?;
+            if let Some(pending) = self.pending_epoch.as_mut() {
+                pending.reported = epoch;
+            }
+        }
+        Ok(true)
     }
 
     /// Moves into the next epoch once its Group is written and the tables have room for what the
@@ -239,30 +308,35 @@ impl Core<'_> {
     /// 7.1).
     pub(super) fn advance_epoch(&mut self) -> Result<(), Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_EPOCH, location);
+        if !self.report_epochs_before()? {
+            return Ok(());
+        }
         let Some(pending) = self.pending_epoch.filter(|pending| pending.stored) else { return Ok(()) };
         // The largest boot count has no session after it: the core stops (format 13.2).
         let last_session = self.boot_count.checked_add(1).is_none();
         let events = if last_session { LAST_SESSION_EVENTS } else { EPOCH_EVENTS };
+        if !self.stop_hosting()? {
+            return Ok(());
+        }
         let room = self.events.room(self.event_table);
         if room < events.min(self.event_table.len()) || !self.store.has_room(self.store_table, SESSION_RECORDS) {
             return Ok(());
         }
         let held = self.group.as_mut().ok_or_else(|| internal(here!()))?;
         held.epoch = pending.epoch;
+        held.hosts = false;
         let held = *held;
-        self.take_next_group(pending.epoch);
+        self.take_next_group();
+        if !pending.by_copy {
+            self.drop_management();
+        }
+        self.missing_updates = MissingUpdates::None;
         // A table of one event holds only that the core stopped.
         if room >= events {
-            let [own_name, group_name] = self.lay_held_names()?;
-            self.report(Event::EpochChanged {
-                epoch: held.epoch,
-                group_state_number: held.group_state_number,
-                role: if held.is_host() { Role::Host } else { Role::Member },
-                own_name,
-                group_name,
-            })?;
+            self.report_epoch(held.epoch, held.group_state_number)?;
         }
         self.forget_peers();
+        self.go_on_as_member(held);
         self.state_request_owed = false;
         self.step(SECTION_EPOCH, here!());
         match self.begin_session() {

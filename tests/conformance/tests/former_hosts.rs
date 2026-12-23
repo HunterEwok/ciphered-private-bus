@@ -23,14 +23,16 @@ use cpb_conformance::group::{
     event_kinds, group_with_members, new_device, reported, settle_network, state_of, step, step_ok,
 };
 use cpb_conformance::json;
-use cpb_conformance::manage::{FormerHost, last_group_copy, move_host, move_host_with_copy, next_owner_keys};
+use cpb_conformance::manage::{
+    Change, FormerHost, approve, last_group_copy, move_host, move_host_with_copy, next_owner_keys,
+};
 use cpb_conformance::observe::{
-    announced_epoch, asked_to_write, deliver_holding, group_states_taken, holds_record, required, sent_to,
+    announced_epoch, asked_to_write, group_states_taken, holds_record, required, sent_kinds, sent_to,
     session_announcement,
 };
 use cpb_conformance::runs::member_at;
-use cpb_conformance::states::{discard_claim, discards_naming, message_kind, stays_stopped};
-use cpb_conformance::{Claim, Failure, Strength, fail_if_any, life_cycle_suite, record};
+use cpb_conformance::states::{discard_claim, discards, discards_naming, message_kind, stays_stopped};
+use cpb_conformance::{Failure, fail_if_any, life_cycle_suite, record};
 use cpb_simulator::interface::Destination;
 use cpb_simulator::results::Outcome;
 use cpb_simulator::storage::AfterPowerLoss;
@@ -528,105 +530,83 @@ fn evidence_not_passed_on_goes_to_the_host_there_is() -> Result<(), Failure> {
     fail_if_any(TEST, SEED, &failed)
 }
 
-/// The message with which a device whose key is copied comes to the host to be bootstrapped again.
+/// The message with which a device comes to the host to be bootstrapped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Comes {
     NewDevice,
-    /// The host answered its new device announcement before it learned that the key is copied.
-    BootstrapDevice,
     ShortCode,
 }
 
-/// The captured `copied` member takes a bootstrapping code of `host`, or announces itself with the short code
-/// typed there, and what it sends is given back in place of being delivered; none if the host did not
-/// answer the announcement of a key its group state names.
-fn announced_again(
-    world: &mut World,
-    test: &str,
-    captured: &Captured,
-    copied: &CapturedDevice,
-    (host, comes): (usize, Comes),
-) -> Result<Option<Vec<u8>>, Failure> {
-    let name = ("proposed_name", json::hex(b"copied again"));
-    let (kind, sent) = if comes == Comes::ShortCode {
+/// The ways a device comes to the host in a run whose cipher suite may have no short code.
+fn ways_to_come() -> impl Iterator<Item = Comes> {
+    let short_codes = short_code_suites().contains(&life_cycle_suite());
+    [Comes::NewDevice, Comes::ShortCode].into_iter().filter(move |comes| short_codes || *comes != Comes::ShortCode)
+}
+
+/// A bootstrapping code `host` issues, or the digits of a short one typed on it.
+fn code_on_host(world: &mut World, test: &str, host: usize, comes: Comes) -> Result<Vec<u8>, Failure> {
+    if comes == Comes::ShortCode {
         let length = usize::try_from(short_code_digits(life_cycle_suite())).map_err(|error| error.to_string())?;
         let digits = short_code_of(length);
         let (call, _) = world.enter_short_code(host, CODE_VALID_SECONDS, &digits)?;
         step_ok(world, test, "api.md 7.3, format 8.6", call)?;
-        let fields = [("digits", json::hex(digits.as_bytes())), name];
-        let (_, sent) = captured.quietly(world, copied, "announce_short_code", fields)?;
-        (cpb_message_kind::CPB_MESSAGE_SHORT_CODE_ANNOUNCEMENT, sent)
-    } else {
-        let (call, code) = world.issue_bootstrapping_code(host, CODE_VALID_SECONDS, None)?;
-        step_ok(world, test, "api.md 7.2, format 8.1", call)?;
-        let fields = [("code", json::hex(&code.code)), name];
-        if comes == Comes::NewDevice {
-            let (_, sent) = captured.quietly(world, copied, "accept_code", fields)?;
-            (cpb_message_kind::CPB_MESSAGE_NEW_DEVICE_ANNOUNCEMENT, sent)
-        } else {
-            let kind = cpb_message_kind::CPB_MESSAGE_BOOTSTRAP_DEVICE_ANNOUNCEMENT;
-            captured.command(world, copied, "accept_code", fields)?;
-            let held = deliver_holding(world, |envelope| message_kind(&envelope.bytes) == Some(kind))?;
-            let expected = "the host answers the new device announcement of a key its group state names, with a right \
-                            code number and binder, as that of any other key";
-            let claim = Claim { strength: Strength::Unsettled, ..required(test, &[], "format 8.2, C.3", expected) };
-            record(world, claim, &format!("answered {}", !held.is_empty()), !held.is_empty())?;
-            if held.is_empty() {
-                return Ok(None);
-            }
-            (kind, held.into_iter().map(|envelope| envelope.bytes).collect())
-        }
+        return Ok(digits.into_bytes());
+    }
+    let (call, issued) = world.issue_bootstrapping_code(host, CODE_VALID_SECONDS, None)?;
+    step_ok(world, test, "api.md 7.2, format 8.1", call)?;
+    Ok(issued.code)
+}
+
+/// The first message of the captured `device` with `code`, given back in place of being delivered.
+fn announced_with(
+    world: &mut World,
+    captured: &Captured,
+    device: &CapturedDevice,
+    (comes, code): (Comes, &[u8]),
+) -> Result<Vec<u8>, Failure> {
+    let (command, field, kind) = match comes {
+        Comes::NewDevice => ("accept_code", "code", cpb_message_kind::CPB_MESSAGE_NEW_DEVICE_ANNOUNCEMENT),
+        Comes::ShortCode => ("announce_short_code", "digits", cpb_message_kind::CPB_MESSAGE_SHORT_CODE_ANNOUNCEMENT),
     };
+    let fields = [(field, json::hex(code)), ("proposed_name", json::hex(b"comes again"))];
+    let (_, sent) = captured.quietly(world, device, command, fields)?;
     sent.into_iter()
         .find(|bytes| message_kind(bytes) == Some(kind))
-        .map(Some)
         .ok_or_else(|| Failure::from(format!("the captured device sent no {kind:?}")))
 }
 
 /// A host that keeps a key as copied, by the evidence or, having been a group member when it learned of it,
-/// by the key reference alone, bootstraps no device with that key: it discards the first announcement of the
-/// device with a bootstrapping code or a short one, and a bootstrap device announcement for an answer it
-/// gave before it learned, naming `CPB_CHECK_COPIED_KEY`, and holds no admission request (format 7.3, 8.4).
+/// by the key reference alone, bootstraps no device with that key, also once its group state names the key
+/// no more: it discards the first announcement of the device with a bootstrapping code or a short one, naming
+/// `CPB_CHECK_COPIED_KEY`, and holds no admission request (format 7.3, 8.2, 8.6).
 ///
 /// Requirement: R-043
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_host_bootstraps_no_device_whose_key_is_copied() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/former_hosts.rs::a_host_bootstraps_no_device_whose_key_is_copied";
-    const CASES: [(Comes, bool); 5] = [
-        (Comes::NewDevice, false),
-        (Comes::NewDevice, true),
-        (Comes::BootstrapDevice, false),
-        (Comes::ShortCode, false),
-        (Comes::ShortCode, true),
-    ];
-    let short_codes = short_code_suites().contains(&life_cycle_suite());
     let mut failed = Vec::new();
-    for (comes, by_reference) in CASES.into_iter().filter(|(comes, _)| short_codes || *comes != Comes::ShortCode) {
+    for (comes, by_reference) in ways_to_come().flat_map(|comes| [(comes, false), (comes, true)]) {
         let mut scene = group_with_a_copied_key(TEST)?;
         let member = member_at(&scene.group, 0)?;
         if by_reference {
             learns_alone(TEST, &mut scene, member.device)?;
             move_host(&mut scene.world, TEST, &mut scene.group, &member, FormerHost::Stays)?;
             settle_network(&mut scene.world, TEST)?;
+        } else {
+            let host = scene.group.host.device;
+            learns_alone(TEST, &mut scene, host)?;
         }
         let host = scene.group.host.device;
-        if !by_reference && comes != Comes::BootstrapDevice {
-            learns_alone(TEST, &mut scene, host)?;
-        }
-        let announced = announced_again(&mut scene.world, TEST, &scene.captured, &scene.copied, (host, comes))?;
-        let Some(announcement) = announced else {
-            continue;
-        };
-        if comes == Comes::BootstrapDevice {
-            learns_alone(TEST, &mut scene, host)?;
-        }
+        let world = &mut scene.world;
+        approve(world, TEST, &scene.group, &[Change::Remove(&scene.copied.reference)])?;
+        let code = code_on_host(world, TEST, host, comes)?;
+        let announcement = announced_with(world, &scene.captured, &scene.copied, (comes, &code))?;
         let expected = "a host that keeps a key as copied discards the announcement with which a device with that key \
                         comes to be bootstrapped: CPB_STATUS_DISCARDED, the log names CPB_CHECK_COPIED_KEY, nothing \
                         sent, stored or reported";
-        let claim = discard_claim(TEST, &["R-043"], "format 7.3, 8.2, 8.4, 8.6; goal 8; api.md A.5", expected);
+        let claim = discard_claim(TEST, &["R-043"], "format 7.3, 8.2, 8.6; goal 8; api.md A.5", expected);
         let check = cpb_check::CPB_CHECK_COPIED_KEY;
-        let world = &mut scene.world;
         let discarded = discards_naming(world, claim, host, &scene.copied.address, announcement, check)?;
         let requests = world.admission_requests(host)?.1.len();
         if !discarded || requests != 0 {
@@ -634,6 +614,47 @@ fn a_host_bootstraps_no_device_whose_key_is_copied() -> Result<(), Failure> {
                 "{comes:?}, key kept by its reference alone {by_reference}: discarded {discarded}, admission requests \
                  {requests}"
             ));
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// A host does not answer the first announcement, with a bootstrapping code or a short one, of a device whose
+/// key its group state names: it discards it and holds no admission request. The code stays open: the host
+/// answers another device that comes with it (format 8.2, 8.6, C.3).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_host_answers_no_new_device_whose_key_its_group_state_names() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/former_hosts.rs::a_host_answers_no_new_device_whose_key_its_group_state_names";
+    let mut failed = Vec::new();
+    for comes in ways_to_come() {
+        // The host has not seen the evidence: to it the captured device is a group member as any other.
+        let CopiedKey { mut world, captured, group, copied: member, .. } = group_with_a_copied_key(TEST)?;
+        let host = group.host.device;
+        let code = code_on_host(&mut world, TEST, host, comes)?;
+        let announcement = announced_with(&mut world, &captured, &member, (comes, &code))?;
+        let expected = "a host discards the first announcement of a device whose key its group state names: \
+                        CPB_STATUS_DISCARDED, nothing sent, stored or reported";
+        let claim = discard_claim(TEST, &[], "format 8.2, 8.6, C.3", expected);
+        let discarded = discards(&mut world, claim, host, &member.address, announcement)?;
+        let requests = world.admission_requests(host)?.1.len();
+        let other = captured.add(&mut world, "device not in the group", life_cycle_suite())?;
+        let announcement = announced_with(&mut world, &captured, &other, (comes, &code))?;
+        let mark = world.mark();
+        let _ = world.inject(Participant::Device(host), &other.address, announcement)?;
+        let answer = match comes {
+            Comes::NewDevice => cpb_message_kind::CPB_MESSAGE_BOOTSTRAP_HOST_ANNOUNCEMENT,
+            Comes::ShortCode => cpb_message_kind::CPB_MESSAGE_SHORT_CODE_HOST_ANNOUNCEMENT,
+        };
+        let is_open = sent_kinds(&world, host, mark).contains(&answer);
+        let observed = format!("{comes:?}: admission requests {requests}, another device answered {is_open}");
+        let expected = "the host holds no admission request of that device, and its code stays open: it answers a \
+                        device whose key its group state does not name";
+        let claim = required(TEST, &[], "format 8.1, 8.2, 8.5, 8.6", expected);
+        let held = requests == 0 && is_open;
+        if record(&world, claim, &observed, held)? == Outcome::Failed || !discarded {
+            failed.push(format!("{observed}, discarded {discarded}"));
         }
     }
     fail_if_any(TEST, SEED, &failed)

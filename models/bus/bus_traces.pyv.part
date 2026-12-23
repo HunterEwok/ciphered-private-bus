@@ -228,25 +228,26 @@ sat trace {
 #   goal 9: "A new group state approved by the group owner starts with no suspensions."
 #   a new group state starts with no suspension: a member the host suspended in the earlier state sends in the new one
 sat trace {
-  owner_decide
-  create_group
-  bind
-  take_state
-  restart
-  host_certify
-  host_suspend
-  owner_decide
-  take_state
-  host_certify
-  announce
-  announce
-  take_announce
-  host_send_state
-  take_state
-  take_cstate
-  take_announce
-  setup
-  recv_setup
+  owner_decide(approved_state, the_host)
+  create_group(the_host, oepoch(the_host))
+  bind(the_member)
+  take_state(the_host, approved_state)
+  restart(the_host, *)
+  host_certify(the_host, first_certificate)
+  host_suspend(the_host, the_member, second_certificate)
+  owner_decide(next_state, the_host)
+  take_state(the_host, next_state)
+  host_certify(the_host, third_certificate)
+  announce(the_host)
+  announce(the_member)
+  take_announce(the_member, the_host, boot(the_host))
+  host_send_state(the_host, the_member, boot(the_member), third_certificate, *)
+  take_state(the_member, next_state)
+  take_cstate(the_member, boot(the_member), boot(the_host), third_certificate)
+  take_announce(the_host, the_member, boot(the_member))
+  assert k_from(first_transfer) = the_member & k_to(first_transfer) = the_host
+  setup(first_transfer, *, *)
+  recv_setup(first_transfer, *, *)
   assert exists K, L, E. acc_setup(K, L) & !bad(k_from(K)) & !bad(k_to(K)) & susp(E, k_from(K)) & E != k_gstate(K)
 }
 # transfer_numbers_start_anew_after_a_restart

@@ -229,7 +229,10 @@
 # comes and without it, as a suspension does: while the certified group state a device holds revokes the key of a
 # device, it takes no announcement of that device, opens no transfer to it, sends it no packet and accepts none from
 # it (`no_packet_to_or_from_a_device_with_a_revoked_key`); when a later certified group state no longer revokes that
-# key, or a later group state drops the certified group state that revoked it, it deals with that device again. It
+# key, or a later group state drops the certified group state that revoked it, it deals with that device again. A
+# transfer the two held open when the key revocation came stays open here and goes on once the revocation is lifted; a
+# device ends such a transfer when it takes the key revocation (`docs/spec/api.md`, Section 5.3), so the model allows
+# more than a device does. It
 # still sends back to that device an announcement of it that it holds, when it takes one under a lower boot count
 # (`answer`): the announcement is no packet, that device signed it itself, and it is how that device learns that its
 # key is copied. A certified group state that revokes the key of its own host is malformed: a host that holds evidence
@@ -291,6 +294,11 @@
 # it is the host again it may still send it. A host that reached a later epoch by an owner key update made elsewhere
 # takes the group state or the group closure of that epoch in one step in the bus and here also in two, with a session
 # between.
+# A host that holds no group state of its epoch yet bootstraps a device here (`bootstrap`); in the bus it answers no
+# new device until it holds one (format 8.2). A device that is bootstrapped and not yet named by a group state takes
+# evidence that a key is copied here (`take_evidence`); in the bus it discards it (format 7.3). The group owner updates
+# the owner key here also on a host that has created its group and holds no group state yet (`host_update`); in the bus
+# such a host refuses it (format 11.2). In each the model allows more than a device does.
 # The host answers any announced session: also one
 # older than the session it holds of that device, and also of a device that is not a member of its group state (a
 # device outside the group holds no group state and takes nothing; a device that takes a newer group state that removes
@@ -518,7 +526,7 @@ mutable relation mark_used()               # ghost: a packet was sent by a devic
 mutable relation unav_off()               # ghost: a device made an update unavailable packet while it was not the host of its group state, or for itself
 mutable relation unav_not_host()          # ghost: a device took an update unavailable packet of a device that is not the host of the group state it holds
 mutable relation has_l(dev)               # a device holds a certified group state for its group state, taken in this session
-mutable function the_l(dev): cstate          # ... that certified group state; read only with has_l
+mutable function the_l(dev): cstate          # ... that certified group state; read with has_l, and in `take_cstate` also without it, where it stands for the hash a device keeps of the last one it accepted (format 6.7)
 mutable function held_l(dev): lnum        # persistent: number of the last certified group state a device accepted in its group state (zero_l: none)
 mutable relation ever_l(dev, lnum)        # ghost: numbers of certified group states a device accepted in this group state, in any session
 mutable relation base_l(dev, sess, gstate, lnum)  # ghost: when a device drew a session, the number of the last certified group state of each group state
@@ -1961,8 +1969,9 @@ safety [host_keeps_every_owner_key_update_up_to_its_epoch] le_e(hlow(D), W) & le
 #   owner key updates that the host keeps; the host keeps only the latest of those it has taken, as many as the
 #   implementation allows."
 safety [host_keeps_no_owner_key_updates_beyond_its_own_epoch] le_e(hlow(D), oepoch(D))
-# a device that is not the host of the group state it holds keeps no owner key update record: a member that becomes the
-# host answers no session of an epoch before its own
+# a device that is not the host of the group state it holds keeps no owner key update record to give to others: a
+# member that becomes the host answers no session of an epoch before its own; the records a group member holds of a
+# group copy (format 11.5) are not in the model
 # goal 10: "A group member that was absent passes through the epochs it missed in order, using the records of the
 #   owner key updates that the host keeps; the host keeps only the latest of those it has taken, as many as the
 #   implementation allows."

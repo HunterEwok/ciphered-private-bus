@@ -898,7 +898,7 @@ section = "10. Recovery, Owner Key Update and Group Closure"
 phrase = "To a group member that fell further behind, the host reports that it"
 status = "proven"
 properties = ["only_the_host_makes_update_unavailable", "update_unavailable_is_taken_only_from_the_current_host", "update_unavailable_taken_was_made_by_the_host", "update_unavailable_comes_only_to_a_member_that_fell_behind", "update_is_unavailable_only_below_the_updates_the_host_keeps", "update_unavailable_goes_only_to_an_announced_session", "only_the_group_owner_removes_a_member", "device_enters_an_epoch_only_with_its_owner_key_update", "certificate_is_taken_only_from_the_host"]
-note = "that the group member waits and does not stop is what only_the_group_owner_removes_a_member and the runs show; without the missing records it stays in its epoch (device_enters_an_epoch_only_with_its_owner_key_update), and a device with a new device key is another device in the models; the report to the application is in docs/spec/api.md"
+note = "that the group member does not stop and is not removed is what only_the_group_owner_removes_a_member and the runs show; that it waits, asking the host no more in that session, is in no cell of the models and is in docs/spec/format.md, Section 9.8; without the missing records it stays in its epoch (device_enters_an_epoch_only_with_its_owner_key_update), and a device with a new device key is another device in the models; the report to the application is in docs/spec/api.md"
 runs = ["host_reports_that_it_cannot_bring_a_member_to_the_epoch", "member_that_fell_behind_the_kept_updates_waits", "member_that_waited_takes_the_missing_update_and_goes_on", "member_told_so_waits_and_goes_on_by_the_missing_records"]
 event = true
 
@@ -1089,7 +1089,8 @@ status = "text"
 section = "Attacker and Assumptions"
 phrase = "If the owner key of an epoch is stolen, the bus meets its goals again"
 status = "proven"
-properties = ["device_never_returns_to_an_epoch_it_left", "nothing_is_done_in_an_epoch_already_left"]
+properties = ["device_never_returns_to_an_epoch_it_left", "nothing_is_done_in_an_epoch_already_left", "device_takes_no_group_state_of_an_epoch_it_left", "epoch_begins_only_by_the_group_owner_or_a_stolen_next_key", "next_epoch_is_approved_by_the_named_next_owner_key"]
+note = "the model of the bus shows that a device that took the owner key update takes and does nothing of the epoch it left and that the next epoch begins only by the group owner or with a stolen next owner key; that the update is approved by the next owner key named before is in the model of the keys"
 
 [[sentence]]
 section = "Attacker and Assumptions"

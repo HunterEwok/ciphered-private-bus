@@ -10,9 +10,11 @@ tests/model.toml has one row for each of:
   * [[run]]: each `sat trace` of models/bus/bus_traces.pyv.part and each `unsat trace` of
     models/bus/bus_impossible.pyv.part, by its file and its number in the file, with the comment
     above it as `says`;
-  * [[keys_run]]: each `executable_` lemma of models/keys/keys.spthy;
+  * [[keys_run]]: each lemma of models/keys/keys.spthy that the comment above it calls a run (a run
+    of an exception, which the comment calls so, has no row: it needs a captured device or a stolen
+    key);
   * [[keys_variant]]: each variant the header of models/keys/keys.spthy lists, with the lemma it
-    falsifies and its description.
+    breaks and what it changes, as models/keys/keys_names.py reads them.
 
 A [[keys_restriction]] row names a restriction of models/keys/keys.spthy that states what a device
 does, and which no lemma or variant checks; only those the tests check have a row.
@@ -46,6 +48,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "models" / "keys"))
+import keys_names
+
 ROOT = Path(__file__).resolve().parents[2]
 TABLE = ROOT / "tests" / "model.toml"
 BUS_MODEL = ROOT / "models" / "bus" / "bus.pyv"
@@ -62,11 +67,7 @@ SAFETY = re.compile(r"^safety \[(\w+)\]", re.MULTILINE)
 TRACE_START = re.compile(r"^(?:un)?sat trace \{")
 # Lines of the comment above a trace that are not its description.
 TRACE_NOTE = re.compile(r"^(?:guard|free|init):")
-EXECUTABLE = re.compile(r"^lemma (executable_\w+)", re.MULTILINE)
 RESTRICTION = re.compile(r"^restriction (\w+):", re.MULTILINE)
-VARIANT_HEADER = " * Variants with one defect each"
-VARIANT_END = " * Variants that drop one of two lines"
-VARIANT_LINE = re.compile(r"^ \*   ([A-Z_]+)\s+(.*?)\s+-> (\w+)\s*$")
 TEST_NAME = re.compile(r"^([\w/.-]+\.rs)::(\w+)$")
 # What a test calls in place of the interface function cpb_core_<name>:
 # World::<name>.
@@ -149,18 +150,15 @@ def read_traces(text: str) -> list[Trace]:
     return traces
 
 
+def read_runs(text: str) -> list[str]:
+    """The lemmas the keys model calls a run."""
+    return [lemma.name for lemma in keys_names.read_lemmas(text, []) if lemma.kind == keys_names.RUN]
+
+
 def read_variants(text: str) -> list[tuple[str, str, str]]:
-    """The variants with one defect each the header of the keys model lists: name, lemma, says."""
-    start = text.find(VARIANT_HEADER)
-    end = text.find(VARIANT_END, start)
-    if start < 0 or end < 0:
-        return []
-    variants = []
-    for line in text[start:end].split("\n"):
-        match = VARIANT_LINE.match(line)
-        if match:
-            variants.append((match.group(1), match.group(3), match.group(2)))
-    return variants
+    """The variants the header of the keys model lists that break a lemma: name, lemma, says."""
+    variants = keys_names.read_variants(text, [])
+    return [(row.name, row.lemma, row.when) for row in variants if row.effect == keys_names.BREAKS]
 
 
 def defined_tests(root: Path) -> set[str]:
@@ -208,7 +206,7 @@ class Context:
 
     safeties: list[str]
     traces: dict[str, list[Trace]]
-    executable: list[str]
+    keys_runs: list[str]
     variants: list[tuple[str, str, str]]
     restrictions: set[str]
     oracle_text: str
@@ -232,7 +230,7 @@ def load_context(root: Path) -> Context:
     return Context(
         safeties=SAFETY.findall(bus),
         traces=traces,
-        executable=EXECUTABLE.findall(keys),
+        keys_runs=read_runs(keys),
         variants=read_variants(keys),
         restrictions=set(RESTRICTION.findall(keys)),
         oracle_text=(root / ORACLE.relative_to(ROOT)).read_text(encoding="utf-8"),
@@ -282,7 +280,7 @@ def check_table(table: dict[str, Any], context: Context) -> Result:
             result.errors.append(f"{where}: `narrowed_by` says, in words, which part the core does not reach")
 
     keys_runs = table.get("keys_run", [])
-    one_row_each("keys_run", (row.get("lemma") for row in keys_runs), context.executable, result)
+    one_row_each("keys_run", (row.get("lemma") for row in keys_runs), context.keys_runs, result)
     for row in keys_runs:
         check_status(row, f"keys_run {row.get('lemma')}", context, result)
 

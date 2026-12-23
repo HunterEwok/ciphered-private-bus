@@ -65,12 +65,12 @@
 #     forgets its last number. The next owner key of an epoch approves one owner key update record at most: an epoch
 #     here has one owner key and one record, so a second record, approved by a thief of a past owner key after the
 #     record of the group owner, and the group of the thief it opens are not expressed here; they are in the model of
-#     the keys (`../keys/keys.spthy`, `exception_move_past_key`). The group closure of an epoch has the greatest
-#     number of the epoch, which no other group state takes: the group owner may approve it in advance, and whoever
-#     holds it may make it public. It carries no owner key update record: a device reaches its epoch by the records,
-#     as any later epoch. Every approval of a group owner carries the number of its epoch, so a key that is the owner
-#     key again in a later epoch gives that epoch nothing it approved before (a signature names its context: RFC 8446,
-#     4.4.3; the epoch is in what is signed: RFC 9420, 8.1).
+#     the keys (`../keys/keys.spthy`, `stolen_owner_key_of_a_past_epoch_leads_a_member_away`). The group closure of an
+#     epoch has the greatest number of the epoch, which no other group state takes: the group owner may approve it in
+#     advance, and whoever holds it may make it public. It carries no owner key update record: a device reaches its
+#     epoch by the records, as any later epoch. Every approval of a group owner carries the number of its epoch, so a
+#     key that is the owner key again in a later epoch gives that epoch nothing it approved before (a signature names
+#     its context: RFC 8446, 4.4.3; the epoch is in what is signed: RFC 9420, 8.1).
 #     The number of an epoch never wraps: in the epoch with the greatest number of the format the group owner approves
 #     no owner key update record (RFC 9147, 4.2.1); the model has no greatest epoch. The epoch that a record opens is
 #     the epoch next after its own, and a device counts it itself: it moves only to a later epoch and passes an epoch
@@ -145,7 +145,7 @@
 #     whole session of the receiver (`taken`, which names that session), in the place of the erased keys, and every
 #     step that takes a packet checks it. The erasure is a rule of the format at the end of a pipe, not a step here;
 #     the model of the keys has it as a rule of a device and states what it gives as a lemma: nothing is taken under
-#     a key of an ended pipe (`../keys/keys.spthy`, `accepted_under_current_pipe`).
+#     a key of an ended pipe (`../keys/keys.spthy`, `no_packet_is_accepted_under_an_ended_pipe`).
 #
 # Form: the number of a group state is a pair of its epoch and its number in the epoch, in lexicographic order; the
 # acceptance of a group state of a later epoch and the start of the new session are one step of the bus and two steps

@@ -13,7 +13,7 @@
 # A [[run]] row is one `trace` of models/bus/bus_traces.pyv.part (reachable: the tests named
 # reproduce it on the core) or of models/bus/bus_impossible.pyv.part (impossible: the tests named
 # try it, and refused_by says how the core refuses it). Its status is tests, awaits or outside.
-# A [[keys_run]] row is an `executable_` lemma of models/keys/keys.spthy, a run the tests reproduce;
+# A [[keys_run]] row is a lemma of models/keys/keys.spthy that its comment calls a run: the tests reproduce it;
 # a [[keys_variant]] row is a variant listed in its header: the check the variant leaves out, which
 # the tests named make sure the core does. A [[keys_restriction]] row is a restriction of that model
 # that states what a device does and that no lemma or variant checks: the tests named do.
@@ -1688,556 +1688,592 @@ tests = ["tests/conformance/tests/captured_model.rs::member_takes_no_certificate
 refused_by = "a certificate that suspends its own host is malformed and is not taken (format 6.7)"
 
 [[keys_run]]
-lemma = "executable_bootstrapping"
+lemma = "new_device_goes_through_bootstrapping_with_a_long_code"
 tests = ["tests/conformance/tests/life_cycle.rs::new_device_bootstraps_with_a_code_of_the_host"]
 
 [[keys_run]]
-lemma = "executable_short_code"
+lemma = "new_device_goes_through_bootstrapping_with_a_short_code"
 tests = ["tests/conformance/tests/short_codes.rs::short_code_exchange_goes_step_by_step"]
 
 [[keys_run]]
-lemma = "executable_group"
+lemma = "group_member_takes_a_certificate_and_data_from_the_host"
 tests = ["tests/conformance/tests/life_cycle.rs::bootstrapped_device_becomes_a_group_member"]
 
 [[keys_run]]
-lemma = "executable_setup"
+lemma = "group_member_takes_a_setup_packet"
 tests = ["tests/conformance/tests/life_cycle.rs::group_members_send_a_transfer"]
 
 [[keys_run]]
-lemma = "executable_pipe_again"
+lemma = "two_group_members_make_a_new_pipe_after_the_first_ended"
 tests = ["tests/conformance/tests/captured_model.rs::an_ended_pipe_opens_nothing_and_is_made_again", "tests/conformance/tests/life_cycle.rs::the_whole_life_of_a_group"]
 
 [[keys_run]]
-lemma = "executable_unavailable"
+lemma = "host_reports_that_it_cannot_bring_a_member_to_the_epoch"
 tests = ["tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_forward_waits"]
 
 [[keys_run]]
-lemma = "executable_unavailable_after_closure"
+lemma = "host_of_a_closed_group_still_answers_a_member_behind"
 tests = ["tests/conformance/tests/schedule_epochs.rs::a_host_after_the_closure_tells_a_member_it_cannot_bring_forward"]
 
 [[keys_run]]
-lemma = "executable_pass_epoch"
+lemma = "host_and_group_member_pass_to_the_next_epoch"
 tests = ["tests/conformance/tests/closure_and_epochs.rs::member_passes_the_epochs_it_missed_before_the_closure"]
 
 [[keys_run]]
-lemma = "executable_closure"
+lemma = "group_member_takes_the_group_closure"
 tests = ["tests/conformance/tests/closure_and_epochs.rs::devices_take_the_group_closure_of_their_epoch"]
 
 [[keys_run]]
-lemma = "executable_closure_later"
+lemma = "member_behind_passes_an_epoch_and_takes_the_closure"
 tests = ["tests/conformance/tests/announcements.rs::host_after_the_closure_brings_members_to_its_end"]
 
 [[keys_run]]
-lemma = "executable_state_by_chain"
+lemma = "member_behind_takes_a_new_state_without_any_host"
 tests = ["tests/conformance/tests/captured_model.rs::a_member_takes_a_new_host_and_epoch_from_a_host_line_anyone_brings"]
 
 [[keys_run]]
-lemma = "executable_two_moves"
+lemma = "absent_group_member_passes_two_epochs_in_order"
 tests = ["tests/conformance/tests/schedule_epochs.rs::a_member_passes_two_epochs_by_one_group_state_update", "tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_forward_waits"]
 
 [[keys_run]]
-lemma = "executable_session_after_move"
+lemma = "host_begins_a_new_session_after_an_owner_key_update"
 tests = ["tests/conformance/tests/closure_and_epochs.rs::owner_key_update_moves_devices_to_the_next_epoch"]
 
 [[keys_run]]
-lemma = "executable_end"
+lemma = "device_ends_its_session"
 tests = ["tests/conformance/tests/life_cycle.rs::group_members_send_a_transfer", "tests/conformance/tests/captured_model.rs::packets_under_the_keys_of_an_ended_session_give_nothing"]
 
 [[keys_run]]
-lemma = "executable_removal_from_anyone"
+lemma = "removed_member_learns_of_its_removal_from_any_device"
 tests = ["tests/conformance/tests/schedule_hosts.rs::a_member_takes_its_removal_from_anyone"]
 
 [[keys_run]]
-lemma = "executable_former_host_removed"
+lemma = "former_host_is_removed_as_any_group_member"
 tests = ["tests/conformance/tests/schedule_hosts.rs::the_former_host_left_out_of_the_new_group_state_stops_as_removed"]
 
 [[keys_run]]
-lemma = "executable_state_from_anyone"
+lemma = "group_member_takes_a_new_state_from_any_device"
 tests = ["tests/conformance/tests/captured_model.rs::a_member_takes_a_new_host_and_epoch_from_a_host_line_anyone_brings"]
 
 [[keys_run]]
-lemma = "executable_raise"
+lemma = "member_with_a_copied_key_raises_its_boot_count"
 tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it"]
 
+[[keys_run]]
+lemma = "member_told_so_waits_and_goes_on_by_the_missing_records"
+awaits = "a member told that its updates are gone goes on once anybody brings the records"
+
+[[keys_run]]
+lemma = "new_device_becomes_the_host_from_a_group_copy"
+awaits = "a new device that takes a group copy and becomes the host of the next epoch"
+
+[[keys_run]]
+lemma = "group_member_becomes_the_host_in_a_new_epoch"
+awaits = "a member that takes an owner key update made on it and becomes the host of the next epoch"
+
 [[keys_variant]]
-name = "STATE_UNSIGNED"
-falsifies = "state_authentic"
+name = "WITHOUT_OWNER_SIGNATURE_ON_GROUP_STATE"
+falsifies = "group_state_is_approved_by_the_group_owner"
 says = "a group state is taken without the group owner's signature"
 tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_host_lines_whose_host_line_proof_fails", "tests/conformance/tests/captured_group_states.rs::new_device_discards_bootstrap_packets_that_do_not_match_the_host"]
 
 [[keys_variant]]
-name = "EPOCH_UNSIGNED"
-falsifies = "state_authentic"
+name = "WITHOUT_EPOCH_IN_GROUP_STATE_SIGNATURE"
+falsifies = "group_state_is_approved_by_the_group_owner"
 says = "the signature on a state leaves out the epoch and the next key hash"
 tests = ["tests/conformance/tests/captured_group_states.rs::member_takes_no_group_state_signed_for_another_group", "tests/conformance/tests/captured_group_states.rs::new_device_discards_bootstrap_packets_that_do_not_match_the_host"]
 
 [[keys_variant]]
-name = "UPDATE_UNSIGNED"
-falsifies = "move_by_owner"
+name = "WITHOUT_SIGNATURE_ON_OWNER_KEY_UPDATE"
+falsifies = "next_epoch_is_approved_by_the_named_next_owner_key"
 says = "an owner key update record is taken without its signature"
 tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
 
 [[keys_variant]]
-name = "UPDATE_EPOCH_OPEN"
-falsifies = "move_by_owner"
+name = "WITHOUT_EPOCH_IN_OWNER_KEY_UPDATE_SIGNATURE"
+falsifies = "next_epoch_is_approved_by_the_named_next_owner_key"
 says = "the signature on a record leaves out the epoch of the group it leaves"
 tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
 
 [[keys_variant]]
-name = "UPDATE_ANY_EARLIER"
-falsifies = "move_by_owner"
+name = "WITHOUT_CHECK_OF_GROUP_IN_OWNER_KEY_UPDATE"
+falsifies = "next_epoch_is_approved_by_the_named_next_owner_key"
 says = "the group a record names is not compared"
 tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
 
 [[keys_variant]]
-name = "UPDATE_CURRENT_KEY"
-falsifies = "move_by_owner"
+name = "WITHOUT_NEXT_OWNER_KEY_ON_OWNER_KEY_UPDATE"
+falsifies = "next_epoch_is_approved_by_the_named_next_owner_key"
 says = "a record is signed with the owner key of the group it leaves"
 tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
 
 [[keys_variant]]
-name = "NEXT_UNCHECKED"
-falsifies = "move_by_owner"
+name = "WITHOUT_CHECK_OF_NEXT_OWNER_KEY_ON_UPDATE"
+falsifies = "next_epoch_is_approved_by_the_named_next_owner_key"
 says = "the key that signs a record is not compared with the hash it must have"
 tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
 
 [[keys_variant]]
-name = "NEXT_UNCHECKED"
-falsifies = "move_by_next_key"
-says = "the same defect, with no step that commits to the key"
+name = "WITHOUT_CHECK_OF_NEXT_OWNER_KEY_ON_UPDATE"
+falsifies = "no_step_into_the_next_epoch_without_its_owner_key"
+says = "the key that signs a record is not compared with the hash it must have"
 tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
 
 [[keys_variant]]
-name = "NEXT_HASH_OPEN"
-falsifies = "move_by_owner"
+name = "WITHOUT_NEXT_KEY_HASH_IN_UPDATE_SIGNATURE"
+falsifies = "next_epoch_is_approved_by_the_named_next_owner_key"
 says = "the signature on a record leaves out the hash of the key after it"
 tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
 
 [[keys_variant]]
-name = "CHAIN_GAP"
-falsifies = "move_by_owner"
+name = "WITHOUT_EVERY_OWNER_KEY_UPDATE_IN_ORDER"
+falsifies = "next_epoch_is_approved_by_the_named_next_owner_key"
 says = "a device passes epochs by a chain with a missing link"
 tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
 
 [[keys_variant]]
-name = "SUITE_ANY"
-falsifies = "move_suite"
+name = "WITHOUT_CHECK_OF_CIPHER_SUITE_IN_UPDATE"
+falsifies = "owner_key_update_keeps_the_cipher_suite"
 says = "the suite in the record is not compared"
 tests = ["tests/conformance/tests/captured_owner_keys.rs::host_discards_an_update_whose_next_owner_key_names_another_suite", "tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
 
 [[keys_variant]]
-name = "LINE_NOT_INCLUDED"
-falsifies = "state_authentic"
+name = "WITHOUT_PROOF_OF_LINE_UNDER_ROOT"
+falsifies = "group_state_is_approved_by_the_group_owner"
 says = "a line is taken without its proof under the root"
 tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_host_lines_whose_host_line_proof_fails", "tests/conformance/tests/captured_group_states.rs::new_device_discards_bootstrap_packets_that_do_not_match_the_host"]
 
 [[keys_variant]]
-name = "TREE_EXTENDED"
-falsifies = "state_authentic"
+name = "WITHOUT_PROTECTION_OF_TREE_FROM_NEW_LINES"
+falsifies = "group_state_is_approved_by_the_group_owner"
 says = "the adversary adds a line to a tree of the group owner"
 tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_host_lines_whose_host_line_proof_fails"]
 
 [[keys_variant]]
-name = "CLOSURE_UNSIGNED"
-falsifies = "closure_authentic"
+name = "WITHOUT_SIGNATURE_ON_GROUP_CLOSURE"
+falsifies = "group_closure_is_signed_with_the_next_owner_key"
 says = "the group closure is taken without its signature"
 tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
 
 [[keys_variant]]
-name = "CLOSURE_EPOCH_OPEN"
-falsifies = "closure_authentic"
+name = "WITHOUT_EPOCH_IN_GROUP_CLOSURE_SIGNATURE"
+falsifies = "group_closure_is_signed_with_the_next_owner_key"
 says = "the signature on a closure leaves out the epoch and the next key hash"
 tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
 
 [[keys_variant]]
-name = "CLOSURE_CURRENT_KEY"
-falsifies = "closure_authentic"
+name = "WITHOUT_NEXT_OWNER_KEY_ON_GROUP_CLOSURE"
+falsifies = "group_closure_is_signed_with_the_next_owner_key"
 says = "the group closure is signed with the owner key of the group"
 tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
 
 [[keys_variant]]
-name = "CLOSURE_NEXT_UNCHECKED"
-falsifies = "closure_authentic"
+name = "WITHOUT_CHECK_OF_NEXT_OWNER_KEY_ON_CLOSURE"
+falsifies = "group_closure_is_signed_with_the_next_owner_key"
 says = "the key that signs a group closure is not compared with the hash"
 tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
 
 [[keys_variant]]
-name = "CLOSURE_UNREACHED"
-falsifies = "closure_reached"
+name = "WITHOUT_CHECK_OF_GROUP_IN_GROUP_CLOSURE"
+falsifies = "group_closure_is_taken_only_in_its_own_group"
 says = "the closure of any group is taken, held or not, under any suite"
 tests = ["tests/conformance/tests/closure_and_epochs.rs::devices_take_the_group_closure_of_their_epoch", "tests/conformance/tests/closure_and_epochs.rs::member_passes_the_epochs_it_missed_before_the_closure"]
 
 [[keys_variant]]
-name = "REMOVAL_STATE_UNSIGNED"
-falsifies = "removal_authentic"
+name = "WITHOUT_OWNER_SIGNATURE_ON_REMOVAL"
+falsifies = "removal_follows_a_state_the_group_owner_approved"
 says = "a group state without the device's key is taken unsigned"
 tests = ["tests/conformance/tests/captured_group_states.rs::member_takes_its_removal_only_under_the_owner_signature"]
 
 [[keys_variant]]
-name = "ABSENCE_UNCHECKED"
-falsifies = "removal_authentic"
+name = "WITHOUT_PROOF_OF_ABSENCE_IN_REMOVAL"
+falsifies = "removal_follows_a_state_the_group_owner_approved"
 says = "a removal is taken without the proof that the key is absent"
 tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_host_lines_whose_host_line_proof_fails", "tests/conformance/tests/evidence_and_removal.rs::host_lines_not_for_the_receiver_change_nothing"]
 
 [[keys_variant]]
-name = "CSTATE_ANY_MEMBER"
-falsifies = "cstate_authentic"
+name = "WITHOUT_CHECK_THAT_THE_HOST_SIGNED"
+falsifies = "certificate_entry_is_signed_by_the_host"
 says = "an entry signed by the member it names is taken"
 tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_update_unavailable_packets_of_another_member"]
 
 [[keys_variant]]
-name = "CSTATE_UNSIGNED"
-falsifies = "cstate_authentic"
+name = "WITHOUT_HOST_SIGNATURE_ON_CERTIFICATE"
+falsifies = "certificate_entry_is_signed_by_the_host"
 says = "an entry is taken without a signature"
 tests = ["tests/conformance/tests/captured_model.rs::member_takes_no_certificate_its_host_did_not_sign_or_that_revokes_the_host"]
 
 [[keys_variant]]
-name = "CSTATE_NUMBER_OPEN"
-falsifies = "cstate_authentic"
+name = "WITHOUT_HOST_NUMBER_IN_CERTIFICATE_SIGNATURE"
+falsifies = "certificate_entry_is_signed_by_the_host"
 says = "the signature on a certified group state does not cover its number"
 tests = ["tests/conformance/tests/captured_model.rs::member_takes_no_certificate_its_host_did_not_sign_or_that_revokes_the_host"]
 
 [[keys_variant]]
-name = "NAME_UNCHECKED"
-falsifies = "name_authentic"
+name = "WITHOUT_CHECK_OF_DISPLAY_NAMES"
+falsifies = "display_name_is_given_by_the_group_owner"
 says = "a display name and the group name are taken without their hashes"
 tests = ["tests/conformance/tests/captured_group_states.rs::a_group_copy_whose_display_names_do_not_match_is_not_taken", "tests/conformance/tests/captured_group_states.rs::new_device_discards_update_packets_that_are_malformed_or_do_not_match"]
 
 [[keys_variant]]
-name = "GROUP_NAME_UNCHECKED"
-falsifies = "name_authentic"
+name = "WITHOUT_CHECK_OF_GROUP_NAME"
+falsifies = "display_name_is_given_by_the_group_owner"
 says = "the name of the group is taken without comparing it with its hash"
 tests = ["tests/conformance/tests/captured_group_states.rs::a_group_copy_whose_display_names_do_not_match_is_not_taken", "tests/conformance/tests/captured_group_states.rs::new_device_discards_update_packets_that_are_malformed_or_do_not_match"]
 
 [[keys_variant]]
-name = "LINE_TWICE"
-falsifies = "name_unique"
+name = "WITHOUT_ONE_LINE_PER_GROUP_MEMBER"
+falsifies = "display_name_is_the_same_for_all_group_members"
 says = "the group owner puts two lines of one key into a tree"
 tests = ["tests/conformance/tests/life_cycle.rs::a_draft_takes_no_second_line_of_one_key", "tests/conformance/tests/captured_group_states.rs::a_group_copy_whose_display_names_do_not_match_is_not_taken"]
 
 [[keys_variant]]
-name = "ROOT_TWICE"
-falsifies = "name_unique"
+name = "WITHOUT_ONE_GROUP_STATE_PER_NUMBER"
+falsifies = "display_name_is_the_same_for_all_group_members"
 says = "the group owner signs two roots under one number"
 tests = ["tests/conformance/tests/captured_model.rs::host_makes_only_group_states_the_format_allows"]
 
 [[keys_variant]]
-name = "LINE_NAMES_GROUP"
-falsifies = "name_unique"
+name = "WITHOUT_LINES_KEPT_APART_FROM_GROUP_NAME"
+falsifies = "display_name_is_the_same_for_all_group_members"
 says = "a line names the value that stands for the group"
 tests = ["tests/conformance/tests/captured_model.rs::host_makes_only_group_states_the_format_allows"]
 
 [[keys_variant]]
-name = "STATE_PACKET_OPEN"
-falsifies = "state_packet_authentic"
+name = "WITHOUT_SEALING_OF_CERTIFICATE_PACKET"
+falsifies = "packet_from_the_host_is_made_by_the_host"
 says = "a state packet is taken in the clear, with no exchange"
 tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_state_packets_of_its_host_in_the_clear"]
 
 [[keys_variant]]
-name = "STATE_PACKET_ANY_SENDER"
-falsifies = "state_packet_from_host"
+name = "WITHOUT_CHECK_OF_CERTIFICATE_SENDER"
+falsifies = "certificate_is_taken_only_from_the_host"
 says = "a state packet is taken from the session of any member"
 tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_state_packets_another_member_passes_on", "tests/conformance/tests/captured_group_states.rs::member_discards_update_unavailable_packets_of_another_member"]
 
 [[keys_variant]]
-name = "UNAVAILABLE_OPEN"
-falsifies = "state_packet_authentic"
+name = "WITHOUT_SEALING_OF_UPDATE_UNAVAILABLE"
+falsifies = "packet_from_the_host_is_made_by_the_host"
 says = "an update unavailable packet is taken in the clear, with no exchange"
 tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_state_packets_of_its_host_in_the_clear"]
 
 [[keys_variant]]
-name = "UNAVAILABLE_ANY_SENDER"
-falsifies = "state_packet_from_host"
+name = "WITHOUT_CHECK_OF_UPDATE_UNAVAILABLE_SENDER"
+falsifies = "certificate_is_taken_only_from_the_host"
 says = "an update unavailable packet is taken from the session of any member"
 tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_update_unavailable_packets_of_another_member"]
 
 [[keys_variant]]
-name = "ANNOUNCEMENT_UNSIGNED"
-falsifies = "session_announced"
+name = "WITHOUT_SIGNATURE_ON_SESSION_ANNOUNCEMENT"
+falsifies = "session_announcement_is_made_by_its_device"
 says = "no signature of a group announcement is checked"
 tests = ["tests/conformance/tests/message_checks.rs::a_changed_message_is_discarded_by_the_check_it_fails", "tests/conformance/tests/group_states.rs::announcements_need_a_permission_and_a_signature"]
 
 [[keys_variant]]
-name = "ANNOUNCEMENT_UNSIGNED"
-falsifies = "session_secret"
-says = "the same defect, seen from the encapsulated secret"
+name = "WITHOUT_SIGNATURE_ON_SESSION_ANNOUNCEMENT"
+falsifies = "shared_secret_of_a_pipe_is_known_only_to_its_devices"
+says = "no signature of a group announcement is checked"
 tests = ["tests/conformance/tests/message_checks.rs::a_changed_message_is_discarded_by_the_check_it_fails", "tests/conformance/tests/group_states.rs::announcements_need_a_permission_and_a_signature"]
 
 [[keys_variant]]
-name = "ANNOUNCEMENT_UNSIGNED"
-falsifies = "packet_secret"
-says = "the same defect, seen from the body of a packet"
+name = "WITHOUT_SIGNATURE_ON_SESSION_ANNOUNCEMENT"
+falsifies = "payload_is_read_only_by_sender_and_receiver"
+says = "no signature of a group announcement is checked"
 tests = ["tests/conformance/tests/message_checks.rs::a_changed_message_is_discarded_by_the_check_it_fails", "tests/conformance/tests/group_states.rs::announcements_need_a_permission_and_a_signature"]
 
 [[keys_variant]]
-name = "ANNOUNCEMENT_OPEN_NUMBER"
-falsifies = "session_announced"
+name = "WITHOUT_BOOT_COUNT_IN_ANNOUNCEMENT_SIGNATURE"
+falsifies = "session_announcement_is_made_by_its_device"
 says = "the signature does not cover the boot count"
 tests = ["tests/conformance/tests/captured_sender.rs::member_discards_announcements_changed_after_their_signature"]
 
 [[keys_variant]]
-name = "BOOT_COUNT_REUSE"
-falsifies = "copied_key_evidence"
+name = "WITHOUT_INCREASE_OF_BOOT_COUNT"
+falsifies = "two_sessions_with_one_boot_count_mean_a_copied_key"
 says = "a device uses a boot count twice"
 tests = ["tests/conformance/tests/power_loss.rs::power_lost_at_writes_reuses_no_number", "tests/conformance/tests/start.rs::session_is_announced_only_after_boot_count_is_stored"]
 
 [[keys_variant]]
-name = "BOOT_COUNT_REUSE"
-falsifies = "evidence_of_captured"
-says = "the same defect, seen from the evidence a device takes"
+name = "WITHOUT_INCREASE_OF_BOOT_COUNT"
+falsifies = "no_copied_key_evidence_against_an_uncompromised_device"
+says = "a device uses a boot count twice"
 tests = ["tests/conformance/tests/power_loss.rs::power_lost_at_writes_reuses_no_number", "tests/conformance/tests/start.rs::session_is_announced_only_after_boot_count_is_stored"]
 
 [[keys_variant]]
-name = "EVIDENCE_ONE_SIGNED"
-falsifies = "evidence_of_captured"
+name = "WITHOUT_BOTH_SIGNATURES_OF_EVIDENCE"
+falsifies = "no_copied_key_evidence_against_an_uncompromised_device"
 says = "one of the two signatures of the evidence is not checked"
 tests = ["tests/conformance/tests/captured_model.rs::devices_take_only_evidence_the_captured_key_signed_twice"]
 
 [[keys_variant]]
-name = "EVIDENCE_ANY_NUMBER"
-falsifies = "evidence_of_captured"
+name = "WITHOUT_EQUAL_BOOT_COUNTS_OF_EVIDENCE"
+falsifies = "no_copied_key_evidence_against_an_uncompromised_device"
 says = "the two boot counts of the evidence are not compared"
 tests = ["tests/conformance/tests/captured_model.rs::devices_take_only_evidence_the_captured_key_signed_twice"]
 
 [[keys_variant]]
-name = "EVIDENCE_SAME_KEY"
-falsifies = "evidence_of_captured"
+name = "WITHOUT_DIFFERENT_SESSION_KEYS_OF_EVIDENCE"
+falsifies = "no_copied_key_evidence_against_an_uncompromised_device"
 says = "the two session key pairs of the evidence are not compared"
 tests = ["tests/conformance/tests/captured_model.rs::devices_take_only_evidence_the_captured_key_signed_twice"]
 
 [[keys_variant]]
-name = "EVIDENCE_TWO_DEVICES"
-falsifies = "evidence_of_captured"
+name = "WITHOUT_ONE_DEVICE_KEY_OF_EVIDENCE"
+falsifies = "no_copied_key_evidence_against_an_uncompromised_device"
 says = "the second signature of the evidence is checked with any device key"
 tests = ["tests/conformance/tests/captured_model.rs::devices_take_only_evidence_the_captured_key_signed_twice"]
 
 [[keys_variant]]
-name = "RAISE_ANY"
-falsifies = "raise_only_captured"
+name = "WITHOUT_SIGNATURE_CHECK_BEFORE_RAISE"
+falsifies = "boot_count_is_raised_only_when_the_key_is_copied"
 says = "a device raises its boot count on an announcement it has not checked"
 tests = ["tests/conformance/tests/announcements.rs::a_raised_boot_count_without_a_signature_stops_no_device", "tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it", "tests/conformance/tests/adversary.rs::messages_given_again_change_nothing"]
 
 [[keys_variant]]
-name = "RAISE_SAME_KEY"
-falsifies = "raise_only_captured"
+name = "WITHOUT_CHECK_FOR_OWN_SESSION_BEFORE_RAISE"
+falsifies = "boot_count_is_raised_only_when_the_key_is_copied"
 says = "a device raises its boot count on its own session key pair"
 tests = ["tests/conformance/tests/adversary.rs::messages_given_again_change_nothing"]
 
 [[keys_variant]]
-name = "RAISE_USED_COUNT"
-falsifies = "evidence_of_captured"
-says = "a raise draws its own session, under a used count, any key pair"
+name = "WITHOUT_UNUSED_BOOT_COUNT_FOR_RAISE"
+falsifies = "no_copied_key_evidence_against_an_uncompromised_device"
+says = "a device that raises its boot count draws a session of its own, under a used count and any key pair"
 tests = ["tests/conformance/tests/adversary.rs::messages_given_again_change_nothing", "tests/conformance/tests/captured_sender.rs::device_raised_to_the_largest_boot_count_starts_no_other_session"]
 
 [[keys_variant]]
-name = "ANNOUNCEMENT_OPEN_ADDRESSEE"
-falsifies = "announcement_agreement"
+name = "WITHOUT_ADDRESSEE_IN_ANNOUNCEMENT_SIGNATURE"
+falsifies = "both_devices_of_a_pipe_hold_the_same_secret"
 says = "the signature does not cover the addressee"
 tests = ["tests/conformance/tests/captured_sender.rs::member_discards_announcements_changed_after_their_signature"]
 
 [[keys_variant]]
-name = "ONE_SECRET"
-falsifies = "packet_authentic"
+name = "WITHOUT_BOTH_SECRETS_IN_PACKET_KEY"
+falsifies = "accepted_packet_is_made_by_its_sender"
 says = "the packet key uses the sender's secret only"
 tests = ["tests/conformance/tests/captured_model.rs::packets_sealed_otherwise_than_the_format_says_are_discarded"]
 
 [[keys_variant]]
-name = "HEADER_OPEN"
-falsifies = "packet_authentic"
+name = "WITHOUT_AUTHENTICATION_OF_PACKET_HEADER"
+falsifies = "accepted_packet_is_made_by_its_sender"
 says = "the packet authentication leaves out the header"
 tests = ["tests/conformance/tests/captured_model.rs::packets_sealed_otherwise_than_the_format_says_are_discarded"]
 
 [[keys_variant]]
-name = "SAME_KIND"
-falsifies = "packet_authentic"
+name = "WITHOUT_PACKET_KIND_IN_AUTHENTICATION"
+falsifies = "accepted_packet_is_made_by_its_sender"
 says = "a setup packet and a data packet carry one kind label"
 tests = ["tests/conformance/tests/captured_model.rs::a_packet_is_taken_only_as_the_kind_its_label_names"]
 
 [[keys_variant]]
-name = "GROUP_UNBOUND"
-falsifies = "packet_authentic"
+name = "WITHOUT_GROUP_IN_ANNOUNCEMENT_AND_PACKET_KEY"
+falsifies = "accepted_packet_is_made_by_its_sender"
 says = "neither announcements nor the key name the group and the suite"
 tests = ["tests/conformance/tests/captured_model.rs::packets_sealed_otherwise_than_the_format_says_are_discarded"]
 
 [[keys_variant]]
-name = "CLEAR_PACKET"
-falsifies = "packet_secret"
+name = "WITHOUT_ENCRYPTION_OF_PACKET_CONTENT"
+falsifies = "payload_is_read_only_by_sender_and_receiver"
 says = "the body of a packet is sent beside the packet"
 tests = ["tests/conformance/tests/captured_model.rs::packets_of_an_uncaptured_sender_changed_in_flight_are_discarded"]
 
 [[keys_variant]]
-name = "SELF_EXCHANGE"
-falsifies = "no_self_exchange"
+name = "WITHOUT_REFUSAL_OF_OWN_ANNOUNCEMENT"
+falsifies = "no_device_exchanges_packets_with_itself"
 says = "a device answers its own announcement"
 tests = ["tests/conformance/tests/adversary.rs::messages_given_again_change_nothing"]
 
 [[keys_variant]]
-name = "PACKET_ANY_EXCHANGE"
-falsifies = "members_only"
+name = "WITHOUT_SEPARATE_KEY_FOR_BOOTSTRAPPING"
+falsifies = "packets_are_taken_only_from_group_members"
 says = "a packet is taken under the key of a bootstrapping exchange"
 tests = ["tests/conformance/tests/captured_model.rs::member_takes_host_packets_only_under_the_pair_pipe", "tests/conformance/tests/captured_sender.rs::bootstrapped_device_discards_every_packet_but_its_group_state_update"]
 
 [[keys_variant]]
-name = "PEER_UNCHECKED"
-falsifies = "members_only"
+name = "WITHOUT_CHECK_THAT_THE_SENDER_IS_A_MEMBER"
+falsifies = "packets_are_taken_only_from_group_members"
 says = "a device exchanges with a member whose line it has not learned"
 tests = ["tests/conformance/tests/group_states.rs::announcements_need_a_permission_and_a_signature", "tests/conformance/tests/announcements.rs::host_answers_strangers_once_and_old_addresses_not_at_all"]
 
 [[keys_variant]]
-name = "PIPE_KEPT"
-falsifies = "accepted_under_current_pipe"
+name = "WITHOUT_ERASURE_OF_ENDED_PIPE_KEYS"
+falsifies = "no_packet_is_accepted_under_an_ended_pipe"
 says = "the keys of an ended pipe are kept and used"
 tests = ["tests/conformance/tests/captured_model.rs::an_ended_pipe_opens_nothing_and_is_made_again", "tests/conformance/tests/captured_model.rs::packets_under_the_keys_of_an_ended_session_give_nothing"]
 
 [[keys_variant]]
-name = "ENDED_CAPTURED"
-falsifies = "ended_session_not_captured"
+name = "WITHOUT_ERASURE_OF_ENDED_SESSION"
+falsifies = "ended_session_is_not_exposed_by_a_later_compromise"
 says = "a session that has ended is captured"
 outside = "the variant is the capture of a core after its session ended: the session private key and the keys of its pipes never leave the core, so no test can capture a core and show what it would still hold; that a receiver which holds the newer session discards packets under the keys of the session before it is checked by tests/conformance/tests/captured_model.rs::packets_under_the_keys_of_an_ended_session_give_nothing"
 
 [[keys_variant]]
-name = "BOOTSTRAP_NO_BINDER"
-falsifies = "code_binder"
+name = "WITHOUT_BINDER_IN_NEW_DEVICE_ANNOUNCEMENT"
+falsifies = "host_answers_only_a_holder_of_the_long_code"
 says = "the new device's announcement carries no tag"
 tests = ["tests/conformance/tests/codes.rs::host_answers_only_the_code_it_holds_for_that_device"]
 
 [[keys_variant]]
-name = "BOOTSTRAP_TAG_ONLY"
-falsifies = "bootstrapping_device"
+name = "WITHOUT_CODE_SECRET_IN_BOOTSTRAPPING_KEY"
+falsifies = "new_device_takes_a_group_only_from_a_holder_of_the_code"
 says = "the code secret is in the tag, not in the key"
 tests = ["tests/conformance/tests/captured_bootstrapping.rs::new_device_bootstraps_only_with_the_host_the_code_names", "tests/conformance/tests/captured_short_codes.rs::a_new_device_follows_the_short_code_exchange_of_the_format"]
 
 [[keys_variant]]
-name = "BOOTSTRAP_TAG_ONLY"
-falsifies = "bootstrapping_host"
-says = "the same defect, seen from the host"
+name = "WITHOUT_CODE_SECRET_IN_BOOTSTRAPPING_KEY"
+falsifies = "host_admits_only_a_new_device_that_took_its_group"
+says = "the code secret is in the tag, not in the key"
 tests = ["tests/conformance/tests/captured_bootstrapping.rs::host_bootstraps_only_a_device_that_signs_with_the_code_secret", "tests/conformance/tests/captured_short_codes.rs::a_host_follows_the_short_code_exchange_of_the_format"]
 
 [[keys_variant]]
-name = "BOOTSTRAP_FIRST_UNSIGNED"
-falsifies = "bootstrapping_key_holder"
+name = "WITHOUT_SIGNATURE_ON_NEW_DEVICE_ANNOUNCEMENT"
+falsifies = "admission_request_names_the_key_of_its_own_device"
 says = "the host takes a first announcement without signature"
 tests = ["tests/conformance/tests/captured_bootstrapping.rs::host_bootstraps_only_a_device_that_signs_with_the_code_secret"]
 
 [[keys_variant]]
-name = "SHORT_CONFIRM_UNCHECKED"
-falsifies = "bootstrapping_key_holder"
+name = "WITHOUT_KEY_CONFIRMATION_OF_SHORT_CODE"
+falsifies = "admission_request_names_the_key_of_its_own_device"
 says = "the host does not check the key confirmation of a short code"
 tests = ["tests/conformance/tests/short_codes.rs::host_takes_a_device_confirmation_only_with_its_mac", "tests/conformance/tests/short_codes.rs::failed_checks_close_a_short_code", "tests/conformance/tests/short_codes.rs::a_forged_confirmation_fails_the_attempt"]
 
 [[keys_variant]]
-name = "BOOTSTRAP_NUMBER_SECRET"
-falsifies = "code_secret"
+name = "WITHOUT_HASH_OF_CODE_SECRET_IN_CODE_NUMBER"
+falsifies = "bootstrapping_code_is_not_learned_from_messages"
 says = "the code number is the secret itself"
 tests = ["tests/conformance/tests/captured_bootstrapping.rs::host_bootstraps_only_a_device_that_signs_with_the_code_secret"]
 
 [[keys_variant]]
-name = "BOOTSTRAP_REUSE"
-falsifies = "code_once"
+name = "WITHOUT_CLOSING_OF_A_USED_CODE"
+falsifies = "bootstrapping_code_is_used_once"
 says = "a successful bootstrapping leaves the bootstrapping code open"
 tests = ["tests/conformance/tests/codes.rs::a_used_code_bootstraps_no_second_device", "tests/conformance/tests/codes.rs::bootstrap_messages_reach_only_their_addressee", "tests/conformance/tests/packets.rs::host_takes_the_first_bootstrap_acknowledgement"]
 
 [[keys_variant]]
-name = "SHORT_CODE_TAGGED"
-falsifies = "short_code_guessed"
+name = "WITHOUT_OMITTED_BINDER_FOR_SHORT_CODE"
+falsifies = "short_code_is_learned_only_by_reading_or_an_attempt"
 says = "a short code is sent with its tag, which tests a guess offline"
 tests = ["tests/conformance/tests/captured_bootstrapping.rs::short_code_messages_carry_only_the_fields_of_the_format"]
 
 [[keys_variant]]
-name = "WINDOW_IGNORED"
-falsifies = "guess_in_window"
+name = "WITHOUT_TIME_LIMIT_ON_SHORT_CODE"
+falsifies = "no_guess_of_a_short_code_after_its_time_is_over"
 says = "attempts with a short code go on after its window closed"
 tests = ["tests/conformance/tests/short_codes.rs::a_window_takes_no_attempt_after_its_last_failed_one"]
 
 [[keys_variant]]
-name = "BOOTSTRAP_ANY_KEY"
-falsifies = "code_named"
-says = "the host does not compare the device key named"
+name = "WITHOUT_CHECK_OF_DEVICE_NAMED_IN_CODE"
+falsifies = "host_takes_only_the_new_device_named_in_the_code"
+says = "the host does not compare the device key that the code names"
 tests = ["tests/conformance/tests/codes.rs::host_answers_only_the_code_it_holds_for_that_device"]
 
 [[keys_variant]]
-name = "BOOTSTRAP_ANY_HOST"
-falsifies = "code_named_host"
-says = "the new device does not compare the host key named"
+name = "WITHOUT_PROPOSER_AS_DEVICE_OF_THE_REQUEST"
+falsifies = "admission_request_keeps_the_name_its_device_proposed"
+says = "the host files a name under a device key named outside the packet"
+tests = ["tests/conformance/tests/life_cycle.rs::host_response_holds_the_admission_request_it_keeps"]
+
+[[keys_variant]]
+name = "WITHOUT_CHECK_OF_HOST_NAMED_IN_CODE"
+falsifies = "new_device_takes_only_the_host_named_in_the_code"
+says = "the new device does not compare the host key that the code names"
 tests = ["tests/conformance/tests/captured_bootstrapping.rs::new_device_takes_an_answer_only_from_the_host_its_code_names", "tests/conformance/tests/codes.rs::bootstrap_messages_reach_only_their_addressee", "tests/conformance/tests/short_codes.rs::a_short_code_answer_reaches_only_its_addressee"]
 
 [[keys_variant]]
-name = "BOOTSTRAP_HOST_UNSIGNED"
-falsifies = "bootstrapping_named_host"
+name = "WITHOUT_SIGNATURE_ON_HOST_ANNOUNCEMENT"
+falsifies = "a_read_code_does_not_replace_the_named_host"
 says = "the new device takes a host without a signature"
 tests = ["tests/conformance/tests/captured_bootstrapping.rs::new_device_bootstraps_only_with_the_host_the_code_names"]
 
 [[keys_variant]]
-name = "BOOTSTRAP_ANY_GROUP"
-falsifies = "code_named_group"
-says = "the new device does not compare the group named"
+name = "WITHOUT_CHECK_OF_GROUP_NAMED_IN_CODE"
+falsifies = "new_device_takes_only_the_group_named_in_the_code"
+says = "the new device does not compare the group that the code names"
 tests = ["tests/conformance/tests/captured_bootstrapping.rs::new_device_bootstraps_only_with_the_host_the_code_names"]
 
 [[keys_variant]]
-name = "BOOTSTRAP_NO_STATE"
-falsifies = "bootstrapping_host_in_state"
+name = "WITHOUT_GROUP_STATE_IN_BOOTSTRAPPING"
+falsifies = "new_device_takes_only_a_host_named_by_the_group_owner"
 says = "the new device takes a group without a group state"
 tests = ["tests/conformance/tests/captured_group_states.rs::new_device_discards_bootstrap_packets_that_do_not_match_the_host"]
 
 [[keys_variant]]
-name = "CLOSED_ACTS"
-falsifies = "stopped_acts_nothing"
+name = "WITHOUT_STOP_AFTER_GROUP_CLOSURE"
+falsifies = "nothing_is_done_after_group_closure"
 says = "a device that holds the group closure still acts in the group"
 tests = ["tests/conformance/tests/closure_and_epochs.rs::devices_take_the_group_closure_of_their_epoch"]
 
 [[keys_variant]]
-name = "MOVED_ACTS"
-falsifies = "moved_acts_nothing"
+name = "WITHOUT_LEAVING_THE_EARLIER_EPOCH"
+falsifies = "nothing_is_done_in_an_epoch_already_left"
 says = "a device that moved still acts in the group it left"
 tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
 
 [[keys_variant]]
-name = "REMOVED_ACTS"
-falsifies = "stopped_acts_nothing"
+name = "WITHOUT_STOP_AFTER_REMOVAL"
+falsifies = "nothing_is_done_after_removal"
 says = "a device that was removed still acts in the group"
 tests = ["tests/conformance/tests/evidence_and_removal.rs::a_removed_member_learns_its_removal_from_the_host", "tests/conformance/tests/packets.rs::a_removed_member_gets_no_packet_and_learns_it_in_its_next_session"]
 
 [[keys_variant]]
-name = "UNAVAILABLE_ACTS"
-falsifies = "stopped_acts_nothing"
-says = "a device told the update is unavailable still acts in the group"
-outside = "the text lets such a device go on: it waits for the missing owner key updates and acts in the group as before (format 9.8)"
-
-[[keys_variant]]
-name = "OWN_EVIDENCE_ACTS"
-falsifies = "stopped_acts_nothing"
+name = "WITHOUT_STOP_AFTER_OWN_KEY_EVIDENCE"
+falsifies = "nothing_is_done_after_evidence_against_the_own_key"
 says = "a device with evidence that its own key is copied still acts"
 tests = ["tests/conformance/tests/evidence_and_removal.rs::a_host_shown_its_own_key_copied_stops", "tests/conformance/tests/evidence_and_removal.rs::a_copied_key_is_passed_to_the_host_and_stops_the_copy"]
 
 [[keys_variant]]
-name = "RAISED_ACTS"
-falsifies = "stopped_acts_nothing"
+name = "WITHOUT_END_OF_SESSION_AFTER_RAISE"
+falsifies = "nothing_is_done_after_a_raise_of_the_boot_count"
 says = "a device that raised its boot count still acts"
 tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it"]
 
 [[keys_variant]]
-name = "EXCHANGE_AFTER_MOVE"
-falsifies = "moved_acts_nothing"
+name = "WITHOUT_END_OF_EXCHANGE_IN_EARLIER_EPOCH"
+falsifies = "nothing_is_done_in_an_epoch_already_left"
 says = "a device that moved still exchanges in the group it left"
 tests = ["tests/conformance/tests/captured_owner_keys.rs::host_takes_only_updates_and_closures_the_next_owner_key_signs"]
 
 [[keys_variant]]
-name = "BOOTSTRAP_SECOND_UNSIGNED"
-falsifies = "announcement_agreement"
+name = "WITHOUT_SIGNATURE_ON_NEW_DEVICE_ANSWER"
+falsifies = "both_devices_of_a_pipe_hold_the_same_secret"
 says = "the host takes an addressed announcement unsigned"
 tests = ["tests/conformance/tests/captured_bootstrapping.rs::host_bootstraps_only_a_device_that_signs_with_the_code_secret"]
 
 [[keys_variant]]
-name = "CLEAR_PACKET"
-falsifies = "state_packet_secret"
-says = "the same defect, seen from a state packet"
+name = "WITHOUT_ENCRYPTION_OF_PACKET_CONTENT"
+falsifies = "display_names_from_the_host_are_hidden_from_the_network"
+says = "the body of a packet is sent beside the packet"
 tests = ["tests/conformance/tests/captured_model.rs::packets_of_an_uncaptured_sender_changed_in_flight_are_discarded", "tests/conformance/tests/captured_group_states.rs::member_discards_update_unavailable_packets_of_another_member"]
 
 [[keys_variant]]
-name = "PROPOSED_NAME_OPEN"
-falsifies = "proposed_name_secret"
+name = "WITHOUT_SEALING_OF_PROPOSED_NAME"
+falsifies = "proposed_display_name_is_read_only_by_the_host"
 says = "the name a new device proposes is sent beside its acknowledgment"
 tests = ["tests/conformance/tests/captured_group_states.rs::new_device_discards_bootstrap_packets_that_do_not_match_the_host"]
+
+[[keys_variant]]
+name = "WITHOUT_SIGNATURE_ON_NEXT_OWNER_KEY_PROOF"
+falsifies = "group_copy_gives_only_a_group_of_the_owner_key_named"
+says = "the proof in a group copy is taken without its signature"
+awaits = "a group copy whose proof another key signed"
+
+[[keys_variant]]
+name = "WITHOUT_GROUP_IN_NEXT_OWNER_KEY_PROOF"
+falsifies = "group_copy_gives_only_a_group_of_the_owner_key_named"
+says = "the proof in a group copy does not name the group"
+awaits = "a group copy whose proof was signed for another group"
+
+[[keys_variant]]
+name = "WITHOUT_CHECK_OF_NEXT_OWNER_KEY_IN_GROUP_COPY"
+falsifies = "group_copy_gives_only_a_group_of_the_owner_key_named"
+says = "the key in a group copy is not compared with the application's"
+awaits = "a group copy whose next owner key is not the one the application gave"
+
+[[keys_variant]]
+name = "WITHOUT_ONE_GROUP_OF_A_DEVICE"
+falsifies = "device_learns_states_of_one_group"
+says = "a device that holds a group takes another"
+awaits = "a device that holds a group and is offered another"
 
 [[keys_restriction]]
 name = "PipeOnce"

@@ -28,15 +28,31 @@ unsat trace {
 }
 """
 
-KEYS_HEADER = """/*
- * Variants with one defect each, selected with -D; each must falsify the lemma named.
- *   STATE_UNSIGNED              a group state is taken without its signature            -> state_authentic
- *   CLEAR_PACKET                the body of a packet is sent beside the packet          -> packet_secret
- *   CLEAR_PACKET                the same defect, seen from a state packet               -> state_packet_secret
+KEYS_MODEL = """/*
+ * Variants with one defect each, selected with -D: each must falsify the lemma named.
+ *   WITHOUT_SIGNATURE breaks group_state_is_approved
+ *     when a group state is taken without its signature
+ *   WITHOUT_ENCRYPTION breaks payload_is_hidden
+ *     when the body of a packet is sent beside the packet
+ *   WITHOUT_ENCRYPTION breaks display_names_are_hidden
+ *     when the body of a packet is sent beside the packet
  *
  * Variants that drop one of two lines; each must keep the lemma named:
- *   GROUP_NOT_SIGNED            the announcements do not name the group                 keeps packet_authentic
+ *   WITHOUT_GROUP_IN_ANNOUNCEMENT keeps payload_is_hidden
+ *     when the announcements do not name the group
  */
+
+// property (goal 7): nobody reads the payload.
+//   "can read its payload"
+lemma payload_is_hidden:
+
+// run (goal 2): a device enters the group.
+//   "A new device goes through bootstrapping"
+lemma new_device_enters_the_group: exists-trace
+
+// exception (Residual risk): the attacker holds the owner key.
+//   "A stolen owner key"
+lemma stolen_owner_key_approves: exists-trace
 """
 
 RESTRICTIONS = """
@@ -55,8 +71,8 @@ def context() -> checker.Context:
             checker.REACHABLE: traces[:1],
             checker.IMPOSSIBLE: [checker.Trace(1, trace.says, trace.steps) for trace in traces[1:]],
         },
-        executable=["executable_group"],
-        variants=checker.read_variants(KEYS_HEADER),
+        keys_runs=checker.read_runs(KEYS_MODEL),
+        variants=checker.read_variants(KEYS_MODEL),
         restrictions=set(checker.RESTRICTION.findall(RESTRICTIONS)),
         oracle_text='property: "only_owner"',
         tests={TEST},
@@ -76,24 +92,24 @@ def table() -> dict:
                 "refused_by": "it does not",
             },
         ],
-        "keys_run": [{"lemma": "executable_group", "outside": "not shown"}],
+        "keys_run": [{"lemma": "new_device_enters_the_group", "outside": "not shown"}],
         "keys_variant": [
             {
-                "name": "STATE_UNSIGNED",
-                "falsifies": "state_authentic",
+                "name": "WITHOUT_SIGNATURE",
+                "falsifies": "group_state_is_approved",
                 "says": "a group state is taken without its signature",
                 "awaits": "a sender",
             },
             {
-                "name": "CLEAR_PACKET",
-                "falsifies": "packet_secret",
+                "name": "WITHOUT_ENCRYPTION",
+                "falsifies": "payload_is_hidden",
                 "says": "the body of a packet is sent beside the packet",
                 "awaits": "a sender",
             },
             {
-                "name": "CLEAR_PACKET",
-                "falsifies": "state_packet_secret",
-                "says": "the same defect, seen from a state packet",
+                "name": "WITHOUT_ENCRYPTION",
+                "falsifies": "display_names_are_hidden",
+                "says": "the body of a packet is sent beside the packet",
                 "awaits": "a sender",
             },
         ],
@@ -107,8 +123,11 @@ class ReadTest(unittest.TestCase):
         self.assertEqual(traces[0].steps, ("owner_decide", "bind", "take_state"))
 
     def test_variants_are_those_of_one_defect(self) -> None:
-        names = [name for name, _, _ in checker.read_variants(KEYS_HEADER)]
-        self.assertEqual(names, ["STATE_UNSIGNED", "CLEAR_PACKET", "CLEAR_PACKET"])
+        names = [name for name, _, _ in checker.read_variants(KEYS_MODEL)]
+        self.assertEqual(names, ["WITHOUT_SIGNATURE", "WITHOUT_ENCRYPTION", "WITHOUT_ENCRYPTION"])
+
+    def test_a_run_is_a_lemma_the_model_calls_so(self) -> None:
+        self.assertEqual(checker.read_runs(KEYS_MODEL), ["new_device_enters_the_group"])
 
 
 class CheckTest(unittest.TestCase):
@@ -176,7 +195,7 @@ class CheckTest(unittest.TestCase):
 
     def test_a_variant_the_header_does_not_list_fails(self) -> None:
         rows = table()
-        rows["keys_variant"][0]["name"] = "STATE_OPEN"
+        rows["keys_variant"][0]["name"] = "WITHOUT_ROOT"
         errors = checker.check_table(rows, context()).errors
         self.assertTrue(any("the model has none such" in error for error in errors))
 

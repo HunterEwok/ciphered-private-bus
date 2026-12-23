@@ -6,8 +6,9 @@
 //! device discards a session announcement of the other with a lower boot count and sends nothing back;
 //! one with the same or a higher boot count opens a new pipe. The end of its own session clears what it
 //! remembers of the devices whose sessions it does not hold; the sessions it holds stay unless it
-//! restarts. A captured device announces its earlier sessions again. A group member that no group state
-//! tells of the removal of another device still holds its session: `schedule_hosts.rs` tests that.
+//! restarts or an owner key update ends the sessions of every device. A captured device announces its
+//! earlier sessions again. A group member that no group state tells of the removal of another device still
+//! holds its session: `schedule_hosts.rs` tests that.
 
 #![deny(
     clippy::unwrap_used,
@@ -26,15 +27,15 @@ use cpb_conformance::captured::{
     Captured, CapturedDevice, Content, bytes_of, holds_pipe_with, is_named, join, sealed, start_and_pair,
     supported_suites,
 };
-use cpb_conformance::catalog::{remove_member, restart};
+use cpb_conformance::catalog::{remove_member, restart, update_owner_key};
 use cpb_conformance::group::{
     CODE_VALID_SECONDS, Group, Member, approve_held_devices, begin_member_sessions, event_kinds, group_with_members,
-    reported, settle_network, step, step_ok,
+    reported, settle_network, state_of, step, step_ok,
 };
 use cpb_conformance::json::{self, Value};
 use cpb_conformance::manage::{Change, approve, approve_in_flight};
 use cpb_conformance::observe::{holds_record, required, sent_kinds};
-use cpb_conformance::states::{discard_claim, discards, sends_back};
+use cpb_conformance::states::{discard_claim, discards, message_kind, sends_back};
 use cpb_conformance::{Failure, fail_if_any, record};
 use cpb_simulator::interface::EventDetail;
 use cpb_simulator::results::Outcome;
@@ -181,6 +182,19 @@ impl Pair {
             event_kinds(&self.world, participant, mark)
         );
         Ok(Given { taken: call.is_ok() && sent.contains(&addressed), observed })
+    }
+
+    /// An announcement of the captured device in the epoch it holds now.
+    fn announcement_after_the_update(&mut self, first: AfterTheUpdate) -> Result<Vec<u8>, Failure> {
+        let Self { world, captured, sender, earlier, later, .. } = self;
+        if first == AfterTheUpdate::LowerBootCount {
+            return announced_again(world, captured, sender, earlier);
+        }
+        let boot_count = later.get("boot_count").cloned().ok_or("the announcement has no boot count")?;
+        let changes = json::object([("boot_count", boot_count)]);
+        let request = [("changes", changes), ("fresh_session_key", Value::Bool(true))];
+        let answer = captured.command(world, sender, "announcement", request)?;
+        Ok(bytes_of(&answer, "bytes")?)
     }
 
     /// The encapsulations in the addressed session announcements the receiver sent the captured device
@@ -502,6 +516,105 @@ fn a_new_session_of_the_receiver_keeps_the_sessions_it_holds() -> Result<(), Fai
         }
     }
     fail_if_any(TEST, SEED, &failed)
+}
+
+/// The first announcement of a captured device that a receiver is given after an owner key update.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AfterTheUpdate {
+    /// One with a boot count below that of the session the receiver held before.
+    LowerBootCount,
+    /// One with the boot count of that session and another session public key.
+    AnotherSessionKey,
+}
+
+/// A group member and a host each hold a session of a captured group member when the group owner updates
+/// the owner key. A session is of one epoch, so the sessions of all devices end: the receiver holds none of the
+/// captured device any more and remembers nothing of it. The first announcement of that device in the new
+/// epoch is taken as one of a device it knows no session of, also with a lower boot count than before, or with
+/// the same one and another session public key: it is answered, not sent back or discarded, and is no
+/// evidence of a copied key (format 6.5, 7.1, 7.3, 7.5).
+///
+/// Requirement: R-033
+/// Requirement: R-092
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn an_owner_key_update_ends_the_sessions_of_other_devices() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/remembered_boot_counts.rs::an_owner_key_update_ends_the_sessions_of_other_devices";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        for is_host in [false, true] {
+            for first in [AfterTheUpdate::LowerBootCount, AfterTheUpdate::AnotherSessionKey] {
+                let mut two = pair(TEST, suite, is_host)?;
+                two.captured.set(&mut two.world, &two.sender, "answer_announcements", Value::Bool(false))?;
+                let before = two.held_boot_count()?;
+                pass_to_the_next_epoch(TEST, &mut two)?;
+                let held = two.held_boot_count()?;
+                let claim = required(
+                    TEST,
+                    &["R-033"],
+                    "format 6.5, 7.1, 7.5; api.md cpb_peer_state",
+                    "a device that took an owner key update holds no session of another device until it takes an \
+                     announcement of the new epoch",
+                );
+                let observed = format!("host {is_host}: boot count of the session held {before:?}, then {held:?}");
+                if record(&two.world, claim, &observed, before.is_some() && held.is_none())? == Outcome::Failed {
+                    failed.push(format!("{suite:?}: {observed}"));
+                }
+                let announcement = two.announcement_after_the_update(first)?;
+                let participant = Participant::Device(two.receiver.device);
+                let mark = two.world.mark();
+                let Given { taken, observed } = two.give(announcement)?;
+                let evidence = reported(&two.world, participant, mark, cpb_event_kind::CPB_EVENT_COPIED_KEY_EVIDENCE);
+                let claim = required(
+                    TEST,
+                    &["R-033", "R-092"],
+                    "format 7.1, 7.3, 7.5",
+                    "a device in the epoch after an owner key update takes the first announcement of another device, \
+                     whatever its boot count and session public key were in the epoch before: it answers with an \
+                     addressed session announcement to that device and reports no CPB_EVENT_COPIED_KEY_EVIDENCE",
+                );
+                let observed = format!("host {is_host}, {first:?}: taken {taken}, evidence {evidence}; {observed}");
+                if record(&two.world, claim, &observed, taken && !evidence)? == Outcome::Failed {
+                    failed.push(format!("{suite:?}: {observed}"));
+                }
+            }
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// The group owner updates the owner key, and both devices take the update; the announcements the captured
+/// device makes in the new epoch do not arrive.
+fn pass_to_the_next_epoch(test: &str, two: &mut Pair) -> Result<(), Failure> {
+    let before = state_of(&mut two.world, two.receiver.device)?.epoch;
+    let mark = two.world.mark();
+    update_owner_key(&mut two.world, test, &two.group)?;
+    let update = two
+        .world
+        .sent_since(Participant::Device(two.group.host.device), mark)
+        .into_iter()
+        .find(|envelope| message_kind(&envelope.bytes) == Some(cpb_message_kind::CPB_MESSAGE_OWNER_KEY_UPDATE))
+        .map(|envelope| json::hex(&envelope.bytes))
+        .ok_or("the host sent no owner key update")?;
+    two.captured.command(&mut two.world, &two.sender, "pass_epoch", [("update", update)])?;
+    let held = hold_announcements_of(&mut two.world, &two.sender)?;
+    let after = state_of(&mut two.world, two.receiver.device)?.epoch;
+    let mut announced_in = Vec::new();
+    for envelope in &held {
+        let inner = alone(&mut two.world, &two.captured, &two.sender, envelope.bytes.clone())?;
+        let message = two.captured.read(&mut two.world, &two.sender, &inner)?;
+        announced_in.push(message.value.get("epoch").and_then(Value::as_number));
+    }
+    step(
+        &two.world,
+        test,
+        "format 6.5, 7.1",
+        "the receiver takes the owner key update, and the captured device takes it and announces a session of the \
+         new epoch",
+        &format!("epoch of the receiver {before}, then {after}; announced in the epochs {announced_in:?}"),
+        after == before.saturating_add(1) && announced_in.contains(&Some(i128::from(after))),
+    )
 }
 
 /// A host took two sessions of a captured group member, which the group owner then leaves out while it is

@@ -930,6 +930,40 @@ fn an_external_device_key_is_asked_to_sign_the_certificate() {
 }
 
 #[test]
+fn a_host_with_its_key_in_the_library_asks_nobody_to_sign_its_first_certificate() {
+    let config = host_config();
+    let mut memory = Memory::new(&config, 0);
+    let mut core = memory.core(config);
+    core.add_entropy(&entropy(SESSION_ENTROPY_BYTE)).unwrap();
+    assert!(core.generate_device_key(u32::from(first_suite().value())).is_err());
+    let seed = store_next(&mut core);
+    core.generate_device_key(u32::from(first_suite().value())).unwrap();
+    let key = store_next(&mut core);
+    let public = core.device_public_key().unwrap().to_vec();
+    let group = group_with_host(&public);
+    // Started again with its group state, but without a certificate of its own.
+    let mut memory = Memory::new(&config, 0);
+    let mut started = memory.core(config);
+    let core = &mut started;
+    load(core, RecordKind::BootCountAndSeed, &seed.bytes, SESSION_LOAD_PART).unwrap();
+    load(core, RecordKind::DeviceKey, &key.bytes, SESSION_LOAD_PART).unwrap();
+    for (kind, bytes) in group.host_records() {
+        load(core, kind, &bytes, SESSION_LOAD_PART).unwrap();
+    }
+    core.start_session(START).unwrap();
+    // The application asks for signature requests before it writes the record of the startup.
+    assert!(core.poll_signature_request().unwrap().is_none());
+    let boot = poll_record(core).unwrap();
+    assert_eq!(boot.kind, RecordKind::BootCountAndSeed);
+    assert!(core.poll_signature_request().unwrap().is_none());
+    core.confirm_store(boot.store_id, Status::Ok.value(), 0).unwrap();
+    // The core signs the certificate itself, and asks at once to write it.
+    let issued = poll_record(core).unwrap();
+    assert_eq!(issued.kind, RecordKind::GroupStateCertificate);
+    assert_eq!(read_issued(&group, &issued.bytes, &public), (FIRST_HOST_NUMBER, vec![], vec![], true));
+}
+
+#[test]
 fn a_host_that_stops_signs_no_certificate_it_asked_to_be_signed() {
     let config =
         config_with(Limits { max_hosted_members: TEST_HOSTED_MEMBERS, ..test_limits() }, KeyLocation::External);

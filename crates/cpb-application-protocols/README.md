@@ -38,6 +38,10 @@ on. The crate counts the packets of its transfers all the same, to answer a ques
 `open_transfer` begins such a transfer and gives the name for `request_receipt`, and
 `discard_transfer` says that the application does not want one.
 
+A question about a transfer is answered `complete` when the application took every packet of it.
+The answer about a message that the crate discarded, such as a copy of a notification taken before,
+is `unknown`.
+
 The text that goes with an error to the other device names the reason only in the diagnostics mode
 `Debug`. In the mode `Release` the reason stays in the log of the device that has it.
 

@@ -2,10 +2,10 @@
 
 The C interface of the application protocols of **Ciphered Private Bus** (CPB): the static library
 behind
-[`include/cpb_application_protocols.h`](https://github.com/HunterEwok/ciphered-private-bus/blob/main/include/cpb_application_protocols.h),
+[`include/cpb_application_protocols.h`](../../include/cpb_application_protocols.h),
 built from the crate `cpb-application-protocols`. The header and the reference of every function in
 it are built from
-[`include/cpb_application_protocols.toml`](https://github.com/HunterEwok/ciphered-private-bus/blob/main/include/cpb_application_protocols.toml).
+[`include/cpb_application_protocols.toml`](../../include/cpb_application_protocols.toml).
 
 The library holds the one behind `include/cpb.h` too. A program that uses the application protocols
 links this library instead of that of the crate `cpb-ffi`, not beside it, and includes both headers.

@@ -33,6 +33,18 @@ fn respond(bench: &mut Bench, request: RequestHandle, body: &[u8]) {
 }
 
 #[test]
+fn a_program_can_keep_the_name_of_a_request_as_a_number() {
+    let mut bench = bench();
+    for number in 1..=2 {
+        bench.message(FIRST, number, LOCK, &request(number, BOOT, 1, b"open"));
+    }
+    for name in requests(&mut bench) {
+        assert_eq!(RequestHandle::new(name.value()), name);
+    }
+    assert_ne!(RequestHandle::new(u64::MAX).value(), RequestHandle::new(0).value());
+}
+
+#[test]
 fn line_1_discards_a_request_without_its_header_or_without_a_response() {
     let mut bench = bench();
     let whole = request(1, BOOT, 1, b"");

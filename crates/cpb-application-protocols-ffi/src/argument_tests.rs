@@ -237,9 +237,7 @@ fn a_configuration_that_no_memory_holds_is_refused() {
     check(unsafe { cpb_protocols_memory_size(&raw const good, null_mut()) }, ProtocolsStatus::InvalidArgument);
 }
 
-#[test]
-fn the_pointers_of_a_request_are_checked() {
-    let network = Network::new();
+pub(crate) fn the_pointers_of_a_request_are_checked(network: &mut Network) {
     let (protocols, core, lamp, now) = network.at(PHONE);
     let body = [0_u8; 2];
     let mut exchange = NAME;
@@ -261,8 +259,8 @@ fn the_pointers_of_a_request_are_checked() {
     let mut longest = 0;
     // SAFETY: the handle is live and the pointer is to a value of the test.
     ok(unsafe { cpb_protocols_get_longest_request_body(protocols, &raw mut longest) });
-    let long = vec![0_u8; longest + 1];
-    check(send(good, long.as_ptr(), longest + 1, &raw mut exchange), ProtocolsStatus::TooLong);
+    let long = vec![0_u8; longest.checked_add(1).unwrap()];
+    check(send(good, long.as_ptr(), long.len(), &raw mut exchange), ProtocolsStatus::TooLong);
     ok(send(good, long.as_ptr(), longest, &raw mut exchange));
     // An array of numbers is aligned.
     let asked = [ECHO; 3];
@@ -274,15 +272,13 @@ fn the_pointers_of_a_request_are_checked() {
     check(refused, ProtocolsStatus::InvalidArgument);
 }
 
-#[test]
-fn a_structure_of_a_later_version_keeps_the_bytes_that_are_not_known() {
+pub(crate) fn a_structure_of_a_later_version_keeps_the_bytes_that_are_not_known(network: &mut Network) {
     #[repr(C)]
     struct Later {
         event: ProtocolsEventFields,
         added: u64,
     }
     const ADDED: u64 = 0x5A5A_5A5A_5A5A_5A5A;
-    let mut network = Network::new();
     let (protocols, core, lamp, now) = network.at(PHONE);
     let mut exchange = NAME;
     // SAFETY: the handles are live and the pointers are to values of the test.
@@ -291,7 +287,7 @@ fn a_structure_of_a_later_version_keeps_the_bytes_that_are_not_known() {
     let mut later = Later { event: empty(), added: ADDED };
     let size = u32::try_from(size_of::<Later>()).unwrap();
     let mut small: ProtocolsEventFields = empty();
-    small.struct_size -= 1;
+    small.struct_size = small.struct_size.checked_sub(1).unwrap();
     // SAFETY: as above; the structure has the size it states.
     unsafe {
         let refused = cpb_protocols_poll_event(protocols, &raw mut small);

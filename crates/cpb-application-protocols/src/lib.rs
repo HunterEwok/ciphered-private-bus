@@ -54,6 +54,8 @@ mod unit_echo;
 #[cfg(test)]
 mod unit_exchange;
 #[cfg(test)]
+mod unit_logical_device;
+#[cfg(test)]
 mod unit_message;
 #[cfg(test)]
 mod unit_receipt;

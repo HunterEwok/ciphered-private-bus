@@ -26,7 +26,7 @@ use crate::structures::*;
 use crate::tests::enumerated;
 
 /// The records of a group of four devices (its form is in
-/// `crates/cpb/src/device/unit_interface_group.rs`), of which the tests start the first three.
+/// `crates/cpb/src/device/unit_interface_group.rs`), of which the tests start those of [`STARTED`].
 const GROUP: &[u8] = include_bytes!("../../cpb-ffi/testdata/group-of-four.bin");
 /// The fields of an entry of the file: the device, what the entry is, the kind of the record, its
 /// index, the length of its bytes.
@@ -35,10 +35,13 @@ const ENTRY_KIND: core::ops::Range<usize> = 2..4;
 const ENTRY_INDEX: core::ops::Range<usize> = 4..8;
 const ENTRY_LENGTH: core::ops::Range<usize> = 8..12;
 const ENTRY_HEADER: usize = ENTRY_LENGTH.end;
-const DEVICES: usize = 3;
-/// Two members that may send to each other.
-pub(crate) const LAMP: usize = 1;
-pub(crate) const PHONE: usize = 2;
+/// The devices of the file the tests start: two members, and the host of the group.
+const STARTED: [u8; 3] = [1, 2, 0];
+/// Under Miri only the two members, because each pair of devices opens a session of its own.
+const DEVICES: usize = if cfg!(miri) { 2 } else { STARTED.len() };
+/// The two members, by their place in [`STARTED`]; they may send to each other.
+pub(crate) const LAMP: usize = 0;
+pub(crate) const PHONE: usize = 1;
 /// Random bytes the application gives a core, another byte for each device.
 const ENTROPY_LENGTH: usize = 48;
 const START: u64 = 1_000;
@@ -324,7 +327,7 @@ impl Device {
             let (header, after) = rest.split_at(ENTRY_HEADER);
             let length = number(&header[ENTRY_LENGTH]);
             let (record, after) = after.split_at(usize::try_from(length).unwrap());
-            if usize::from(header[ENTRY_DEVICE]) == device {
+            if header[ENTRY_DEVICE] == STARTED[device] {
                 let (kind, index) = (number(&header[ENTRY_KIND]), number(&header[ENTRY_INDEX]));
                 // SAFETY: the core is live and the bytes are the file's.
                 core_ok(unsafe {
@@ -426,12 +429,20 @@ impl Network {
     pub(crate) fn new() -> Self {
         let mut network = Self { devices: (0..DEVICES).map(Device::start).collect(), now: START };
         network.run();
-        for device in &mut network.devices {
+        for device in &network.devices {
             assert!(state_of(device.core).ready);
             assert!(device.log().is_empty());
+        }
+        network.forget_what_was_told();
+        network
+    }
+
+    /// Leaves out the log records and the events for the application that nobody looked at.
+    pub(crate) fn forget_what_was_told(&mut self) {
+        for device in &mut self.devices {
+            let _ = device.log();
             device.for_application.clear();
         }
-        network
     }
 
     /// Takes the next message of `from` to every device it is for; whether there was one.

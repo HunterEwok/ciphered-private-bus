@@ -83,6 +83,7 @@ fn a_diagnostic_is_cut_between_characters_and_ignored_when_it_is_not_usable() {
     assert_eq!(cut.len(), MAX_DIAGNOSTIC_LENGTH - 1);
     assert!(long.starts_with(cut));
     assert_eq!(cut_diagnostic("short"), "short");
+    assert_eq!(usable_diagnostic(&[b'a'; MAX_DIAGNOSTIC_LENGTH]), "a".repeat(MAX_DIAGNOSTIC_LENGTH));
     assert_eq!(usable_diagnostic(&[b'a'; MAX_DIAGNOSTIC_LENGTH + 1]), "");
     assert_eq!(usable_diagnostic(&[0xFF]), "");
     assert_eq!(usable_diagnostic(b"cause"), "cause");

@@ -155,3 +155,10 @@ fn the_diagnostics_follow_the_build_at_first() {
     let cause = cfg!(debug_assertions).then_some(LogCause::ModeNotTold);
     assert_eq!(bench.sent(), [error(1, ErrorCode::MALFORMED_REQUEST, cause)]);
 }
+
+#[test]
+fn a_definition_is_shown_with_the_modes_of_its_requests() {
+    let tell = |_: &[u8]| Some(RequestMode::Idempotent);
+    assert_eq!(format!("{:?}", RequestModes::All(RequestMode::Idempotent)), "All(Idempotent)");
+    assert_eq!(format!("{:?}", RequestModes::ByBody(&tell)), "ByBody");
+}

@@ -304,6 +304,24 @@ fn the_suspension_of_this_device_is_a_cause() {
     }
 }
 
+/// A cause that was reported before a new session of this device stays: only the exchanges whose
+/// transfer was still open lose it to the session.
+#[test]
+fn a_new_session_is_the_cause_only_where_a_transfer_was_open() {
+    let reason = EndReason::PeerRestarted;
+    let cut = Event::TransferEnded { transfer: outgoing(FIRST, 1), reason };
+    for (earlier, cause) in [(None, Cause::TransfersRestarted), (Some(cut), Cause::RequestCut(reason))] {
+        let mut bench = bench();
+        let exchange = ask(&mut bench).unwrap();
+        if let Some(event) = earlier {
+            let _ = bench.event(event);
+        }
+        bench.device.state.boot_count += 1;
+        let unknown = bench.protocols.stop_waiting(&mut bench.device, NOW, exchange).unwrap();
+        assert_eq!(unknown.cause, Some(cause));
+    }
+}
+
 #[test]
 fn the_end_of_the_transfer_of_a_response_is_a_cause() {
     let mut bench = bench();

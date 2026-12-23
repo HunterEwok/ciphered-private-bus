@@ -176,6 +176,45 @@ fn a_description_longer_than_asked_or_than_the_memory_is_an_error() {
 }
 
 #[test]
+fn a_description_that_fills_its_packet_exactly_fits() {
+    /// Bytes of an entry with the longest name.
+    const LONGEST_ENTRY: usize = 7 + MAX_PRIVATE_NAME_LENGTH;
+    /// Bytes of the message with no text and no entry: its header, three lengths of texts and one of
+    /// the list.
+    const EMPTY_DESCRIPTION: usize = EXCHANGE_HEADER_LENGTH + 5;
+    /// The entries with the longest names, and what is left for one more.
+    const LONG_ENTRIES: usize = 3;
+    const LEFT: usize = MAX_PAYLOAD_LENGTH - EMPTY_DESCRIPTION - LONG_ENTRIES * LONGEST_ENTRY;
+    let name = |length: usize| -> &'static str {
+        let prefix = "com.example.";
+        let rest = length.checked_sub(prefix.len()).unwrap();
+        Box::leak(format!("{prefix}{}", "a".repeat(rest)).into_boxed_str())
+    };
+    for (more, fits) in [(0, true), (1, false)] {
+        // The memory for a message holds one packet as well.
+        let mut bench = Bench::new(Limits { max_protocols: 32, longest_message_sent: 1, ..limits() });
+        let long = [MAX_PRIVATE_NAME_LENGTH; LONG_ENTRIES].into_iter().chain([LEFT - 7 + more]);
+        // The bytes of the four numbers.
+        let mut asked = vec![8];
+        for (number, length) in (0xF100_u16..).zip(long) {
+            let form = Form::Other { longest_transfer: 1 };
+            let definition = ProtocolDefinition { number, private_name: name(length), form };
+            bench.protocols.define_protocol(&mut bench.device, definition).unwrap();
+            asked.extend(number.to_be_bytes());
+        }
+        bench.device.calls.clear();
+        bench.message(FIRST, 1, DEVICE_DESCRIPTION, &request(1, BOOT, 1, &asked));
+        let sent = bench.sent();
+        if fits {
+            assert_eq!(sent[0].len(), MAX_PAYLOAD_LENGTH);
+            assert!(DeviceDescription::read(&sent[0][EXCHANGE_HEADER_LENGTH..]).is_some());
+        } else {
+            assert_eq!(sent, [error(1, ErrorCode::RESPONSE_TOO_LONG, Some(LogCause::ResponseTooLong))]);
+        }
+    }
+}
+
+#[test]
 fn a_question_names_at_most_127_protocols() {
     let mut bench = bench();
     assert_eq!(ask(&mut bench, &[1; MAX_ASKED_PROTOCOLS + 1]), Err(Refusal::TooLong));

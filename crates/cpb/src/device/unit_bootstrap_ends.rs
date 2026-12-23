@@ -436,7 +436,7 @@ fn the_deletion_of_a_request_waits_until_the_writing_of_its_record_ended() {
 }
 
 #[test]
-fn a_device_that_has_not_answered_the_host_announces_no_session_to_it() {
+fn the_host_takes_no_session_of_a_device_that_has_not_answered_it() {
     let mut memories = memories(&bootstrap_config(), PAIR);
     let (mut nodes, _, _) = pair_on_disks(&mut memories, SHOWN);
     let device = nodes[NEW].device();
@@ -447,10 +447,13 @@ fn a_device_that_has_not_answered_the_host_announces_no_session_to_it() {
     let sent = sent(&mut nodes);
     let announced = sent.iter().find(|message| kind_of(&message.bytes) == MessageKind::AddressedSessionAnnouncement);
     let slot = nodes[HOST].core.exchange_slots().find(|slot| nodes[HOST].core.exchange(*slot).is_some()).unwrap();
-    // As the exchange is before the answer of the device.
+    // As the exchange is before the answer of the device: the host has not bootstrapped it, and
+    // answers as any device its group state does not name (format 7.6).
     nodes[HOST].core.exchange_mut(slot).unwrap().keys = None;
-    assert!(deliver(&mut nodes, HOST, NEW, &announced.unwrap().bytes).is_err());
+    assert_eq!(deliver(&mut nodes, HOST, NEW, &announced.unwrap().bytes), Ok(()));
     assert_eq!(peers_of(&nodes[HOST].core, device), 0);
+    let mut answers = core::iter::from_fn(|| poll_message(&mut nodes[HOST].core));
+    assert!(answers.any(|answer| kind_of(&answer.bytes) == MessageKind::KeyNotInGroup));
 }
 
 #[test]

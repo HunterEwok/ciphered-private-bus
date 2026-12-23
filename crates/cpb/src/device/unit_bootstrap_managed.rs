@@ -17,6 +17,7 @@
 use super::config::{Config, Limits};
 use super::events::{EVENT_KIND_BOOTSTRAPPED, EVENT_KIND_HOST_LOST, Event};
 use super::names::{KeyLocation, RecordKind, Role, Rule};
+use super::short_code_records::MAX_SHORT_CODE_DIGITS;
 use super::unit_bootstrap_support::{
     HOST, HOST_LINE, NEW, OTHER, TEST_CODES, TEST_REQUESTS, deliver_all, issue, issue_own, sent, start,
 };
@@ -25,7 +26,7 @@ use super::unit_pipes_support::{Node, memories};
 use super::unit_session_support::START;
 use super::unit_support::{Memory, config_with, first_suite};
 use super::unit_take_copy::{copy_of, give_copy};
-use crate::codec::{FIRST_EPOCH, FIRST_GROUP_STATE_NUMBER, MessageKind};
+use crate::codec::{FIRST_EPOCH, FIRST_GROUP_STATE_NUMBER, MIN_PBKDF_ITERATIONS, MessageKind};
 use crate::status::Status;
 
 /// The devices of a test: a host and two new devices.
@@ -498,6 +499,22 @@ fn a_group_created_on_a_device_ends_its_bootstrapping() {
         approve_drafted(&mut nodes[NEW], &mut storages[NEW], &keys);
         assert_eq!(nodes[NEW].core.state().role, Role::Host);
     }
+}
+
+#[test]
+fn a_device_on_which_a_group_is_created_opens_no_window_for_its_short_code() {
+    let suite = first_suite();
+    if suite.lengths().short_code_digits.is_none() {
+        return;
+    }
+    let keys = OwnerKeys::new();
+    let mut memory = Memory::new(&config(), 0);
+    let (mut new, mut storage) = new_device(&mut memory, config(), NEW);
+    new.core.issue_short_code(MIN_PBKDF_ITERATIONS, &mut [0; MAX_SHORT_CODE_DIGITS]).unwrap();
+    storage.store_all(&mut new);
+    new.core.create_group(u32::from(suite.value()), keys.public(1), keys.public(2)).unwrap();
+    assert_eq!(new.core.open_short_code_window(START, VALID_SECONDS, GIVEN_NAME), Err(Status::WrongState));
+    assert!(new.core.session.is_none(), "no session began");
 }
 
 #[test]

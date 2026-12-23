@@ -229,8 +229,9 @@ fn a_new_host_that_lost_power_before_its_certificate_tells_the_group_members_of_
     let told = |storage: &mut Storage| {
         let mut memory = Memory::new(&config, 0);
         let mut node = storage.start(&mut memory, config);
-        let mut told = 0_usize;
+        let (mut told, mut rounds) = (0_usize, Rounds::default());
         loop {
+            rounds.begin();
             let written = storage.store_all(&mut node).len();
             let sent = core::iter::from_fn(|| poll_message(&mut node.core));
             let sent = sent.map(|sent| read_message_header(&sent.bytes).unwrap().kind).collect::<Vec<_>>();

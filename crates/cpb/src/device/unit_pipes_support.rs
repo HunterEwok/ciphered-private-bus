@@ -22,7 +22,7 @@ use super::transmit::{Destination, TransportAddress};
 use super::unit_group_support::{Bytes, TestGroup};
 use super::unit_packets_support::device_private;
 use super::unit_session_support::{START, join, join_as_host, join_as_uncertified_host, poll_message};
-use super::unit_support::{Memory, entropy, first_suite, host_config, in_a_row, store_next};
+use super::unit_support::{Memory, Rounds, entropy, first_suite, host_config, in_a_row, store_next};
 use crate::codec::{
     Announcement, AnyMessage, CipherSuite, Element, RefHashInput, RefHashValue, SessionAnnouncement, label,
 };
@@ -182,8 +182,9 @@ pub(super) fn settle_unpolled(nodes: &mut [Node<'_>]) -> Vec<(usize, Rule)> {
 
 /// Passes messages until none is left, taking the events of each core between rounds if `poll`.
 fn pass_until_quiet(nodes: &mut [Node<'_>], poll: bool) -> Vec<(usize, Rule)> {
-    let mut discarded = Vec::new();
+    let (mut discarded, mut rounds) = (Vec::new(), Rounds::default());
     loop {
+        rounds.begin();
         let passed = collect(nodes);
         if passed.is_empty() {
             return discarded;

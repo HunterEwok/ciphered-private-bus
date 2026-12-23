@@ -312,8 +312,9 @@ pub(super) fn started_devices(memories: &mut [Memory], config: Config) -> (Vec<N
 
 /// Passes messages among `nodes` and writes their records until nothing is left; the messages discarded.
 pub(super) fn settle_stored(nodes: &mut [Node<'_>], storages: &mut [Storage]) -> Vec<(usize, Rule)> {
-    let mut discarded = Vec::new();
+    let (mut discarded, mut rounds) = (Vec::new(), Rounds::default());
     loop {
+        rounds.begin();
         let written: usize =
             nodes.iter_mut().zip(storages.iter_mut()).map(|(node, storage)| storage.store_all(node).len()).sum();
         let passed = settle_counted(nodes, &mut discarded);

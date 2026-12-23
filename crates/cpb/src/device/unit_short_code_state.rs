@@ -15,10 +15,13 @@
 use super::bootstrap_exchange::OWN_EXCHANGE;
 use super::names::Rule;
 use super::short_code_device::WindowCloseReason;
+use super::short_code_records::ShortCodeFailures;
 use super::store::StoreContent;
 use super::unit_bootstrap_support::*;
-use super::unit_pipes_support::memories;
+use super::unit_pipes_support::{device_core_of, fill_events, memories};
+use super::unit_session_support::START;
 use super::unit_short_code_support::*;
+use super::unit_support::{Memory, built_suites};
 use crate::codec::{AnyMessage, MIN_PBKDF_ITERATIONS, MessageKind};
 use crate::crypto::suite_crypto;
 use crate::status::Status;
@@ -119,5 +122,44 @@ fn a_wiped_core_holds_nothing_of_a_short_code() {
             assert!(core.exchange_slots().all(|slot| core.exchange(slot).is_none()));
             assert_eq!(core.short_code_length(), None);
         }
+    }
+}
+
+#[test]
+fn a_window_waits_until_the_end_of_the_one_before_is_reported() {
+    for suite in short_code_suites() {
+        let mut memories = memories(&bootstrap_config(), PAIR);
+        let (mut nodes, _) = host_and_new_of(suite, &mut memories);
+        issue_short(&mut nodes[NEW], &mut Disk::default());
+        open_window(&mut nodes[NEW]);
+        store_all(&mut nodes[NEW]);
+        let new = &mut nodes[NEW].core;
+        fill_events(new);
+        new.close_short_code_window(START).unwrap();
+        assert_eq!(new.open_short_code_window(START, WINDOW_SECONDS, PROPOSED_NAME), Err(Status::Capacity));
+        let closed = (ShortCodeFailures::default(), Some(WindowCloseReason::ClosedEarly));
+        assert_eq!(short_code_events(&mut nodes[NEW]), [closed]);
+        store_all(&mut nodes[NEW]);
+        open_window(&mut nodes[NEW]);
+    }
+}
+
+#[test]
+fn a_device_tells_the_number_of_digits_of_its_short_codes() {
+    let digits = built_suites().into_iter().map(|suite| {
+        let mut memories = memories(&bootstrap_config(), 1);
+        let nodes = [device_core_of(suite, &mut memories[0], bootstrap_config(), 0)];
+        assert_eq!(nodes[0].core.short_code_length(), suite.lengths().short_code_digits, "{suite:?}");
+        nodes[0].core.short_code_length()
+    });
+    assert!(digits.collect::<Vec<_>>().iter().any(Option::is_some));
+    let mut memory = Memory::new(&bootstrap_config(), 0);
+    assert_eq!(memory.core(bootstrap_config()).short_code_length(), None, "without a device key");
+}
+
+#[test]
+fn a_reason_for_the_end_of_a_window_has_the_value_of_its_place_in_the_header() {
+    for (place, reason) in WindowCloseReason::ALL.into_iter().enumerate() {
+        assert_eq!(usize::try_from(reason.value()), Ok(place), "{reason:?}");
     }
 }

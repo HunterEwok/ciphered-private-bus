@@ -375,6 +375,7 @@ fn both_sides_derive_the_same_keys_and_each_value_changes_them() {
         assert!(!same(&sending, &derive(code, &share(&scene.host, HOST_BOOT_COUNT + 1, &secrets[0]), &device)));
         let other = hash_of(suite, OTHER_BYTE);
         assert!(!same(&sending, &derive(code, &KeyShare { encapsulation: &other, ..host }, &device)));
-        assert!(!format!("{host:?}").contains("secret"));
+        let shown = format!("{host:?}");
+        assert!(shown.contains("encapsulation") && !shown.contains("secret"));
     }
 }

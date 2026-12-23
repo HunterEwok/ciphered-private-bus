@@ -39,6 +39,9 @@ const NEW_LINE: u16 = 1;
 const ENTROPY_BYTE: u8 = 0x33;
 /// A byte no public key or encapsulation of a curve consists of.
 const NO_KEY_BYTE: u8 = 0xFF;
+/// The records of the group a new device is shown, in the order in which it writes them.
+const RECORDS_SHOWN: [RecordKind; 4] =
+    [RecordKind::ShownGroupState, RecordKind::HostLine, RecordKind::GroupState, RecordKind::Group];
 /// Messages sent again before the next step comes.
 const REPEATS: usize = 3;
 
@@ -208,30 +211,34 @@ fn each_step_begins_the_intervals_again() {
 
 #[test]
 fn the_records_of_a_bootstrapping_given_up_do_not_count_for_the_next() {
-    let mut memories = memories(&bootstrap_config(), PAIR);
-    let (mut nodes, _) = host_and_new(&mut memories);
-    let (code, _) = issue(&mut nodes[HOST], None);
-    start(&mut nodes[NEW], &code);
-    let packet = message_of_bootstrapping(&mut nodes, HOST, MessageKind::Packet);
-    assert_eq!(deliver(&mut nodes, NEW, HOST, &packet.bytes), Ok(()));
-    let left = poll_record(&mut nodes[NEW].core).unwrap();
-    assert_eq!(left.kind, RecordKind::ShownGroupState);
-    start(&mut nodes[NEW], &code);
-    let session = poll_record(&mut nodes[NEW].core).unwrap();
-    nodes[NEW].core.confirm_store(session.store_id, Status::Ok.value(), 0).unwrap();
-    // The messages up to the packet, without a further record of the new device.
-    for (from, to) in [(NEW, HOST), (HOST, NEW), (NEW, HOST)] {
-        let message = poll_message(&mut nodes[from].core).unwrap();
-        assert_eq!(deliver(&mut nodes, to, from, &message.bytes), Ok(()));
+    // Of the records of the group shown, the first ones are written and the next is not confirmed yet.
+    for (written, waiting) in RECORDS_SHOWN.into_iter().enumerate() {
+        let mut memories = memories(&bootstrap_config(), PAIR);
+        let (mut nodes, _) = host_and_new(&mut memories);
+        let (code, _) = issue(&mut nodes[HOST], None);
+        start(&mut nodes[NEW], &code);
+        let packet = message_of_bootstrapping(&mut nodes, HOST, MessageKind::Packet);
+        assert_eq!(deliver(&mut nodes, NEW, HOST, &packet.bytes), Ok(()));
+        let new = &mut nodes[NEW].core;
+        assert!((0..written).all(|position| store_next(new).kind == RECORDS_SHOWN[position]));
+        let left = poll_record(new).unwrap();
+        assert_eq!(left.kind, waiting);
+        start(&mut nodes[NEW], &code);
+        store_all(&mut nodes[NEW]);
+        // The messages up to the packet, without a further record of the new device.
+        for (from, to) in [(NEW, HOST), (HOST, NEW), (NEW, HOST)] {
+            let message = poll_message(&mut nodes[from].core).unwrap();
+            assert_eq!(deliver(&mut nodes, to, from, &message.bytes), Ok(()));
+        }
+        let packet = poll_message(&mut nodes[HOST].core).unwrap();
+        assert_eq!(deliver(&mut nodes, NEW, HOST, &packet.bytes), Err(Rule::Capacity));
+        nodes[NEW].core.confirm_store(left.store_id, Status::Ok.value(), 0).unwrap();
+        let again = repeated(&mut nodes);
+        deliver_all(&mut nodes, &again);
+        settle_all(&mut nodes);
+        assert_eq!(nodes[NEW].core.state().role, Role::NewDevice, "{waiting:?}");
+        assert!(nodes[HOST].core.admission_request(0).is_ok());
     }
-    let packet = poll_message(&mut nodes[HOST].core).unwrap();
-    assert_eq!(deliver(&mut nodes, NEW, HOST, &packet.bytes), Err(Rule::Capacity));
-    nodes[NEW].core.confirm_store(left.store_id, Status::Ok.value(), 0).unwrap();
-    let again = repeated(&mut nodes);
-    deliver_all(&mut nodes, &again);
-    settle_all(&mut nodes);
-    assert_eq!(nodes[NEW].core.state().role, Role::NewDevice);
-    assert!(nodes[HOST].core.admission_request(0).is_ok());
 }
 
 #[test]

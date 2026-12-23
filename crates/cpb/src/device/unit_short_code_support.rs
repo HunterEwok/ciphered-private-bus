@@ -19,10 +19,10 @@ use super::names::{RecordKind, Rule};
 use super::session::MILLISECONDS_PER_SECOND;
 use super::short_code_device::WindowCloseReason;
 use super::short_code_records::{ShortCodeFailures, counts_in_a_row};
-use super::unit_bootstrap_support::{Disk, HOST, HOST_LINE, NEW, PROPOSED_NAME, bootstrap_config, deliver, settle_all};
+use super::unit_bootstrap_support::{Disk, HOST, NEW, PROPOSED_NAME, deliver, host_and_new_of};
 use super::unit_group_support::TestGroup;
-use super::unit_pipes_support::{Node, Passed, collect, device_core_of};
-use super::unit_session_support::{START, join_as_host};
+use super::unit_pipes_support::{Node, Passed, collect};
+use super::unit_session_support::START;
 use super::unit_support::{Memory, Polled, built_suites, poll_record};
 use crate::codec::{AnyMessage, CipherSuite, MIN_PBKDF_ITERATIONS, MessageKind};
 use crate::crypto::{Signer, suite_crypto};
@@ -50,21 +50,6 @@ pub(super) fn short_code_suites() -> Vec<CipherSuite> {
 /// The suite with SESPAKE, if this build has it.
 pub(super) fn sespake() -> Option<CipherSuite> {
     short_code_suites().into_iter().find(|suite| counts_in_a_row(*suite))
-}
-
-/// The cores of a test in `memories`, with device keys of `suite`: a host whose group holds it alone, and
-/// new devices.
-pub(super) fn host_and_new_of(suite: CipherSuite, memories: &mut [Memory]) -> (Vec<Node<'_>>, TestGroup) {
-    let mut nodes: Vec<Node<'_>> = memories
-        .iter_mut()
-        .enumerate()
-        .map(|(position, memory)| device_core_of(suite, memory, bootstrap_config(), position))
-        .collect();
-    let group = TestGroup::new(suite, &[nodes[HOST].public.clone()], HOST_LINE);
-    join_as_host(&mut nodes[HOST].core, &group);
-    settle_all(&mut nodes);
-    nodes[HOST].event_kinds();
-    (nodes, group)
 }
 
 /// Issues a short code on `node`, whose records go to `disk`; its digits.

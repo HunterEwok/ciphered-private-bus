@@ -41,6 +41,9 @@ const NO_VERSION: u16 = 0;
 /// More records, messages or events than any core of a test gives before it has none.
 const MOST_OUTPUTS_IN_A_ROW: usize = 1024;
 
+/// More rounds than any test goes through until its cores come to what it waits for.
+const MOST_ROUNDS_OF_A_TEST: usize = 1024;
+
 /// The longest part of a record the tests' cores lend: short, so that a record comes in parts.
 pub(super) const TEST_MESSAGE_PART: u32 = 16;
 /// Records and events a test's core holds waiting.
@@ -178,6 +181,18 @@ pub(super) fn in_a_row<T>(output: Option<T>) -> Option<T> {
         OUTPUTS_IN_A_ROW.set(count.checked_add(1).unwrap());
     }
     output
+}
+
+/// The rounds of a test that goes on until a core comes to something: a core that never does fails the test.
+#[derive(Default)]
+pub(super) struct Rounds(usize);
+
+impl Rounds {
+    /// Counts one more round.
+    pub(super) fn begin(&mut self) {
+        assert!(self.0 < MOST_ROUNDS_OF_A_TEST, "a test goes on without end");
+        self.0 = self.0.checked_add(1).unwrap();
+    }
 }
 
 /// Polls the parts of the next record and checks that they come in order, none longer than the

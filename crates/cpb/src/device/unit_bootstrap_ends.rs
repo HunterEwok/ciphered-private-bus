@@ -24,7 +24,7 @@ use super::unit_group_support::key_pair_from;
 use super::unit_pipes_support::{Node, Passed, collect, fill_events, memories};
 use super::unit_session_support::{START, poll_message};
 use super::unit_state::host_line_message;
-use super::unit_support::{Memory, built_suites, first_suite, poll_record};
+use super::unit_support::{Memory, Rounds, built_suites, first_suite, poll_record};
 use super::{Core, KeyReference};
 use crate::codec::{DisplayName, MessageKind, PacketKind};
 use crate::crypto::{Signer, suite_crypto};
@@ -182,7 +182,10 @@ fn the_record_of_the_group_state_shown_is_deleted_in_the_next_session_if_it_coul
     bootstrap_on(&mut nodes, &mut disks);
     let message = host_line_message(&naming_new_device(&nodes, NAMING), NEW_LINE);
     assert_eq!(deliver(&mut nodes, NEW, HOST, &message), Ok(()));
-    while store_without(&mut nodes[NEW], &mut disks[NEW], RecordKind::ShownGroupState) {}
+    let mut rounds = Rounds::default();
+    while store_without(&mut nodes[NEW], &mut disks[NEW], RecordKind::ShownGroupState) {
+        rounds.begin();
+    }
     assert!(disks[NEW].holds(RecordKind::ShownGroupState));
     assert_eq!(nodes[NEW].core.state().role, Role::Member);
     let failed = disks[NEW].clone();
@@ -409,6 +412,77 @@ fn a_host_that_is_one_no_longer_keeps_nothing_of_a_request_being_written() {
     let records = store_all(&mut nodes[HOST]);
     let of_requests = records.iter().filter(|polled| polled.kind == RecordKind::AdmissionRequest);
     assert_eq!(of_requests.map(|polled| polled.operation).collect::<Vec<_>>(), [StoreOperation::Delete]);
+}
+
+#[test]
+fn the_deletion_of_a_request_waits_until_the_writing_of_its_record_ended() {
+    for result in [Status::Ok, Status::StorageFailed] {
+        let mut memories = memories(&bootstrap_config(), PAIR);
+        let (mut nodes, _, _) = pair_on_disks(&mut memories, SHOWN);
+        let acknowledgement = acknowledged(&mut nodes);
+        assert_eq!(deliver(&mut nodes, HOST, NEW, &acknowledgement), Ok(()));
+        let host = &mut nodes[HOST];
+        let written = poll_record(&mut host.core).unwrap();
+        assert_eq!((written.kind, written.operation), (RecordKind::AdmissionRequest, StoreOperation::Write));
+        host.core.delete_admission_requests();
+        host.take_events();
+        assert_eq!(requests_stored(host), 0, "the record is being written");
+        host.core.confirm_store(written.store_id, result.value(), 0).unwrap();
+        host.take_events();
+        let records = store_all(host);
+        let deleted = records.iter().find(|polled| polled.kind == RecordKind::AdmissionRequest).unwrap();
+        assert_eq!((deleted.operation, deleted.index), (StoreOperation::Delete, written.index));
+    }
+}
+
+#[test]
+fn a_device_that_has_not_answered_the_host_announces_no_session_to_it() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let (mut nodes, _, _) = pair_on_disks(&mut memories, SHOWN);
+    let device = nodes[NEW].device();
+    let (code, _) = issue(&mut nodes[HOST], None);
+    start(&mut nodes[NEW], &code);
+    let packet = message_of_bootstrapping(&mut nodes, HOST, MessageKind::Packet);
+    assert_eq!(deliver(&mut nodes, NEW, HOST, &packet.bytes), Ok(()));
+    let sent = sent(&mut nodes);
+    let announced = sent.iter().find(|message| kind_of(&message.bytes) == MessageKind::AddressedSessionAnnouncement);
+    let slot = nodes[HOST].core.exchange_slots().find(|slot| nodes[HOST].core.exchange(*slot).is_some()).unwrap();
+    // As the exchange is before the answer of the device.
+    nodes[HOST].core.exchange_mut(slot).unwrap().keys = None;
+    assert!(deliver(&mut nodes, HOST, NEW, &announced.unwrap().bytes).is_err());
+    assert_eq!(peers_of(&nodes[HOST].core, device), 0);
+}
+
+#[test]
+fn a_session_begun_before_the_host_answers_keeps_the_group_state_being_written() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
+    let (code, _) = issue(&mut nodes[HOST], None);
+    start(&mut nodes[NEW], &code);
+    let packet = message_of_bootstrapping(&mut nodes, HOST, MessageKind::Packet);
+    assert_eq!(deliver(&mut nodes, NEW, HOST, &packet.bytes), Ok(()));
+    store_on(&mut nodes[NEW], &mut disks[NEW]);
+    let message = host_line_message(&naming_new_device(&nodes, NAMING), NEW_LINE);
+    assert_eq!(deliver(&mut nodes, NEW, HOST, &message), Ok(()));
+    assert!(nodes[NEW].core.bootstrapping.is_some());
+    nodes[NEW].core.start_session(START).unwrap();
+    assert!(nodes[NEW].core.bootstrapping.is_none());
+    store_on(&mut nodes[NEW], &mut disks[NEW]);
+    let state = nodes[NEW].core.state();
+    assert_eq!((state.role, state.group_state_number), (Role::Member, NAMING));
+}
+
+#[test]
+fn a_request_given_back_without_a_place_among_those_of_the_core_is_refused() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let mut again = Memory::new(&bootstrap_config(), 0);
+    let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
+    bootstrap_on(&mut nodes, &mut disks);
+    let bytes = disks[HOST].bytes_mut(RecordKind::AdmissionRequest).clone();
+    let length = u64::try_from(bytes.len()).unwrap();
+    let mut core = again.core(bootstrap_config());
+    let loaded = core.load_record(RecordKind::AdmissionRequest.value(), TEST_REQUESTS, length, 0, &bytes);
+    assert_eq!(loaded, Err(Status::InvalidRecord));
 }
 
 #[test]

@@ -14,14 +14,16 @@
 ))]
 
 use super::bootstrap_codes::{CodeCloseReason, CodeNames, CodeSecret, read_code, write_code};
+use super::bootstrap_exchange::own_code_length;
 use super::copied::REFERENCE_FORM;
 use super::events::Event;
-use super::names::{LogLevel, RecordKind, Role, Rule};
+use super::log::KeyReference;
+use super::names::{LogLevel, RecordKind, Role, Rule, StopReason};
 use super::unit_bootstrap_support::*;
 use super::unit_group_support::{Bytes, TestGroup};
 use super::unit_pipes_support::{Node, collect, fill_events, memories};
 use super::unit_session_support::{SESSION_LOAD_PART, START, join_as_host};
-use super::unit_support::{Memory, first_suite, load_at};
+use super::unit_support::{Memory, built_suites, first_suite, load_at};
 use crate::codec::{MAX_DISPLAY_NAME_LENGTH, MessageKind};
 use crate::status::Status;
 
@@ -183,6 +185,34 @@ fn a_message_of_the_exchange_counts_once() {
 }
 
 #[test]
+fn the_host_answers_again_only_the_same_message_of_the_same_session() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let (mut nodes, _) = host_and_new(&mut memories);
+    let (code, _) = issue(&mut nodes[HOST], None);
+    start(&mut nodes[NEW], &code);
+    let announcement = message_of_bootstrapping(&mut nodes, NEW, MessageKind::NewDeviceAnnouncement);
+    assert_eq!(deliver(&mut nodes, HOST, NEW, &announcement.bytes), Ok(()));
+    let answer = sent(&mut nodes);
+    let slot = nodes[HOST].core.exchange_slots().find(|slot| nodes[HOST].core.exchange(*slot).is_some()).unwrap();
+    // Another session with the boot count of this one.
+    let session = nodes[HOST].core.exchange(slot).unwrap().session;
+    nodes[HOST].core.exchange_mut(slot).unwrap().session = KeyReference::NONE;
+    assert_eq!(deliver(&mut nodes, HOST, NEW, &announcement.bytes), Err(Rule::Session));
+    nodes[HOST].core.exchange_mut(slot).unwrap().session = session;
+    assert_eq!(deliver_all(&mut nodes, &answer), []);
+    let answer = message_of_bootstrapping(&mut nodes, NEW, MessageKind::BootstrapDeviceAnnouncement);
+    assert_eq!(deliver(&mut nodes, HOST, NEW, &answer.bytes), Ok(()));
+    assert_eq!(collect(&mut nodes[..=HOST]).len(), 1);
+    // The bootstrap packet goes again for the same encapsulation alone.
+    let encapsulation = nodes[HOST].core.exchange(slot).unwrap().their_encapsulation;
+    for (held, packets) in [(KeyReference::NONE, 0), (encapsulation, 1)] {
+        nodes[HOST].core.exchange_mut(slot).unwrap().their_encapsulation = held;
+        assert_eq!(deliver(&mut nodes, HOST, NEW, &answer.bytes), Err(Rule::Once));
+        assert_eq!(collect(&mut nodes[..=HOST]).len(), packets);
+    }
+}
+
+#[test]
 fn a_code_bootstraps_one_device() {
     let mut memories = memories(&bootstrap_config(), THREE);
     let (mut nodes, _) = host_and_new(&mut memories);
@@ -285,6 +315,49 @@ fn a_new_device_begins_with_a_code_and_a_name_that_are_whole() {
     new.start_bootstrapping(START, &code, &longest).unwrap();
     assert_eq!(settle_all(&mut nodes).1, []);
     assert_eq!(nodes[HOST].core.admission_request(0).unwrap().proposed_display_name, longest);
+}
+
+#[test]
+fn the_longest_code_and_name_of_every_suite_have_a_place() {
+    let longest = built_suites().into_iter().map(own_code_length).max().unwrap();
+    let name = vec![b'n'; MAX_DISPLAY_NAME_LENGTH];
+    for suite in built_suites().into_iter().filter(|suite| own_code_length(*suite) == longest) {
+        let mut memories = memories(&bootstrap_config(), PAIR);
+        let (mut nodes, _) = host_and_new_of(suite, &mut memories);
+        let device = nodes[NEW].device();
+        let (code, _) = issue(&mut nodes[HOST], Some(&device));
+        assert_eq!(code.len() + name.len(), nodes[NEW].core.areas.own_code.len(), "{suite:?}");
+        assert_eq!(nodes[NEW].core.start_bootstrapping(START, &code, &name), Ok(()), "{suite:?}");
+    }
+}
+
+#[test]
+fn a_device_whose_records_name_a_group_is_no_new_device_before_its_session() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let mut again = [HOST, NEW].map(|_| Memory::new(&bootstrap_config(), 0));
+    let (nodes, disks, _) = pair_on_disks(&mut memories, SHOWN);
+    let [host_memory, new_memory] = &mut again;
+    let mut host = disks[HOST].restart(host_memory, &nodes[HOST]);
+    let mut out = vec![0; host.core.device_code_length().unwrap()];
+    // When the group is taken from the records, and after that.
+    for _ in 0..PAIR {
+        assert_eq!(host.core.issue_device_bootstrapping_code(&mut out), Err(Status::WrongState));
+    }
+    // The records of the other device are of no group.
+    let mut new = disks[NEW].restart(new_memory, &nodes[NEW]);
+    assert_ne!(new.core.issue_device_bootstrapping_code(&mut out), Err(Status::WrongState));
+}
+
+#[test]
+fn a_stopped_host_refuses_the_functions_of_the_codes_as_stopped() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let (mut nodes, _) = host_and_new(&mut memories);
+    let own = issue_own(&mut nodes[NEW]);
+    let host = &mut nodes[HOST].core;
+    let mut out = vec![0; host.issued_code_length(false).unwrap()];
+    host.stop(StopReason::OwnKeyCopied).unwrap();
+    assert_eq!(host.issue_bootstrapping_code(START, VALID_SECONDS, None, &mut out), Err(Status::Stopped));
+    assert_eq!(host.accept_bootstrapping_code(START, VALID_SECONDS, &own), Err(Status::Stopped));
 }
 
 #[test]

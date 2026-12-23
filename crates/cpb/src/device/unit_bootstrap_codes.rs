@@ -80,7 +80,8 @@ fn each_form_of_a_code_is_read_as_written() {
             assert_eq!(read.names.form(), form);
             assert_eq!(read.names.new_device(), (form != CodeForm::ByHost).then_some(&device[..]));
             let shown = format!("{:?}", [SECRET_BYTE; CODE_SECRET_LENGTH]);
-            assert!(!format!("{read:?}").contains(shown.trim_matches(['[', ']'])));
+            let read_shown = format!("{read:?}");
+            assert!(read_shown.contains("names") && !read_shown.contains(shown.trim_matches(['[', ']'])));
             // Every cut and one byte more are refused.
             for length in 0..written.0.len() {
                 assert!(read_code(&written.0[..length], suite).is_err());
@@ -170,4 +171,15 @@ fn a_number_is_never_zero_and_never_that_of_an_open_code() {
     assert!(OpenCodes::take_closed(&mut table).is_some());
     let mut codes = OpenCodes { last_code_id: u32::MAX };
     assert_eq!(codes.open(&mut table, new_code(3), OPENED, VALID_SECONDS), Ok(2));
+    assert!(OpenCodes::close(&mut table, 1, CodeCloseReason::Revoked, KeyReference::default()));
+    assert!(OpenCodes::take_closed(&mut table).is_some());
+    let mut codes = OpenCodes { last_code_id: 1 };
+    assert_eq!(codes.open(&mut table, new_code(4), OPENED, VALID_SECONDS), Ok(3));
+}
+
+#[test]
+fn a_reason_for_the_end_of_a_code_has_the_value_of_its_place_in_the_header() {
+    for (place, reason) in CodeCloseReason::ALL.into_iter().enumerate() {
+        assert_eq!(usize::try_from(reason.value()), Ok(place), "{reason:?}");
+    }
 }

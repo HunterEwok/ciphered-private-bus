@@ -19,6 +19,7 @@ use super::names::{KeyLocation, RecordKind};
 use super::transmit::Destination;
 use super::unit_group_support::TestGroup;
 use super::unit_support::*;
+use crate::codec::CipherSuite;
 
 /// A byte of the application's random source in the tests of sessions.
 pub(super) const SESSION_ENTROPY_BYTE: u8 = 0x5E;
@@ -44,10 +45,20 @@ pub(super) fn keyed_core(memory: &mut Memory, config: Config) -> (Core<'_>, Vec<
 
 /// A core of a device whose device key is held outside the library, with the public key `public`.
 pub(super) fn external_core<'m>(memory: &'m mut Memory, config: Config, public: &[u8]) -> Core<'m> {
+    external_core_of(first_suite(), memory, config, public)
+}
+
+/// The same with a device key of `suite`.
+pub(super) fn external_core_of<'m>(
+    suite: CipherSuite,
+    memory: &'m mut Memory,
+    config: Config,
+    public: &[u8],
+) -> Core<'m> {
     assert_eq!(config.device_key_location(), KeyLocation::External);
     let mut core = memory.core(config);
     core.add_entropy(&entropy(SESSION_ENTROPY_BYTE)).unwrap();
-    core.set_external_device_key(u32::from(first_suite().value()), public).unwrap();
+    core.set_external_device_key(u32::from(suite.value()), public).unwrap();
     store_next(&mut core);
     core
 }

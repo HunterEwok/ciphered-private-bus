@@ -40,6 +40,8 @@ specification version 1.0.0:
 - [C interface](docs/spec/api.md): the functions with which an application drives a device of
   the bus and the group owner manages the group on the host; [include/cpb.h](include/cpb.h) is
   built from [api.toml](docs/spec/api.toml).
+- [Application protocols](docs/spec/application-protocols.md): protocols that applications use above
+  the bus, with a common form of request and response: Echo, Device Description and Transfer Receipt.
 
 The [models](models/README.md) of the bus and of its keys and messages are checked by the
 commands listed there. Second, independent models of the bus in Ivy and of its keys and
@@ -53,7 +55,7 @@ the group state and bootstrapping are being written.
 
 | Path | Contents | License |
 | --- | --- | --- |
-| `docs/spec/` | Goals, glossary, message format and C interface of the bus | [CC BY 4.0](LICENSES/CC-BY-4.0.txt) |
+| `docs/spec/` | Goals, glossary, message format and C interface of the bus, and application protocols above it | [CC BY 4.0](LICENSES/CC-BY-4.0.txt) |
 | `include/` | C header of the interface, built from `docs/spec/api.toml` | [MPL-2.0](LICENSE) |
 | `models/` | Formal models of the bus and of its keys and messages, and their checks | [MPL-2.0](LICENSE) |
 | `crates/` | Rust reference implementation (Cargo workspace), in development | [MPL-2.0](LICENSE) |

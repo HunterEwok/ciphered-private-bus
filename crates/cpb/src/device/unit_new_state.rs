@@ -5,8 +5,8 @@
 //! 9.5, 9.13; goals 7, 8, 9): the host of the new group state is the one its host's line names,
 //! every other device gets its place anew once its line in the new group state is taken, and
 //! until then the pipe with it carries only line packets; a line that lets the two exchange
-//! nothing ends the pipe; and the new group state starts with no suspensions and no key
-//! revocations.
+//! nothing ends the pipe and the session held; and the new group state starts with no
+//! suspensions and no key revocations.
 
 #![cfg(any(
     feature = "suite-0x0001",
@@ -21,6 +21,7 @@ use super::events::{EVENT_KIND_GROUP_STATE_ACCEPTED, Event};
 use super::host::FIRST_HOST_NUMBER;
 use super::names::{RecordKind, Rule};
 use super::peers::{Peer, PeerLink, PeerPart, peer_part};
+use super::transmit::TransportAddress;
 use super::unit_group_support::Bytes;
 use super::unit_group_support::TestGroup;
 use super::unit_packets_support::{CertificateFields, certificate, certificate_packet, device_private, sealed_by};
@@ -138,6 +139,17 @@ fn setup_packet(nodes: &mut [Node<'_>], from: usize) -> Vec<u8> {
     sealed_by(&mut nodes[from].core, &first, &content)
 }
 
+/// Checks that the first member holds the session of the host and nothing of the second member.
+pub(super) fn assert_second_forgotten(nodes: &mut [Node<'_>]) {
+    let second = nodes[SECOND].device();
+    let core = &nodes[FIRST].core;
+    assert_eq!(core.peer_slot(second.as_bytes()), None);
+    assert_eq!(core.peer_count(), 1);
+    assert_eq!(core.peer(0).unwrap().device, nodes[HOST].device());
+    let opened = nodes[FIRST].core.open_transfer(MESSAGE_TIME, second.as_bytes(), TRANSFER_LENGTH, PROTOCOL);
+    assert_eq!(opened, Err(Status::NoPeerSession));
+}
+
 #[test]
 fn a_pipe_carries_only_line_packets_until_the_line_in_the_new_group_state_ends_or_places_it() {
     let mut memories = memories(&state_config(), DEVICES);
@@ -163,15 +175,13 @@ fn a_pipe_carries_only_line_packets_until_the_line_in_the_new_group_state_ends_o
     let setup = setup_packet(&mut nodes, SECOND);
     assert_eq!(give_to(&mut nodes, FIRST, SECOND, &setup), Err(Status::Discarded));
     assert_eq!(discarded_by(&nodes[FIRST].core), Rule::LineNotHeld);
-    // Its line permits the two nothing: the pipe ends, its keys erased.
+    // Its line permits the two nothing: the pipe ends, and its session is held no longer.
     let line = line_packet(&mut nodes, &later, SECOND, SECOND_LINE);
+    let slot = slot_of(&nodes[FIRST].core, &second);
     give_to(&mut nodes, FIRST, SECOND, &line).unwrap();
-    let peer = peer_of(&nodes, SECOND);
-    assert!(peer.pipe.keys.is_none());
-    assert!(!peer.place_unknown);
-    assert_eq!((peer.line_index, peer.link), (SECOND_LINE, PeerLink::default()));
-    let opened = nodes[FIRST].core.open_transfer(MESSAGE_TIME, second.as_bytes(), TRANSFER_LENGTH, PROTOCOL);
-    assert_eq!(opened, Err(Status::NoPeerSession));
+    assert_second_forgotten(&mut nodes);
+    // Nothing of it stays in its place in the table, not even the address the line came from.
+    assert_eq!(nodes[FIRST].core.latest_address(slot), TransportAddress::EMPTY);
 }
 
 #[test]

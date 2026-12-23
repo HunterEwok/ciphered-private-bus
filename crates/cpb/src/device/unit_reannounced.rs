@@ -18,7 +18,7 @@ use super::names::Rule;
 use super::peers::{Peer, PeerPart, peer_part};
 use super::transmit::Destination;
 use super::unit_group_support::TestGroup;
-use super::unit_new_state::{first_takes, on_earlier, second_beside_line};
+use super::unit_new_state::{assert_second_forgotten, first_takes, on_earlier, second_beside_line};
 use super::unit_pipes_support::*;
 use super::unit_session_support::{join, poll_message};
 use super::unit_state::{
@@ -249,7 +249,7 @@ fn an_announcement_taken_on_the_earlier_group_state_is_made_up_for_by_the_line_p
 }
 
 #[test]
-fn an_announcement_beside_a_line_that_permits_the_two_nothing_ends_their_pipe() {
+fn an_announcement_beside_a_line_that_permits_the_two_nothing_ends_the_session_held() {
     let mut memories = memories(&state_config(), DEVICES);
     let mut nodes = on_earlier(&mut memories);
     let mut later = group_of(&nodes, HOST_LINE);
@@ -261,8 +261,7 @@ fn an_announcement_beside_a_line_that_permits_the_two_nothing_ends_their_pipe() 
     let message = second_beside_line(&nodes, &later, SECOND_LINE);
     assert_eq!(give_to(&mut nodes, FIRST, SECOND, &message), Err(Status::Discarded));
     assert_eq!(discarded_by(&nodes[FIRST].core), Rule::Permission);
-    let held = held_of(&nodes, FIRST, SECOND);
-    assert!(held.pipe.keys.is_none() && !held.place_unknown);
+    assert_second_forgotten(&mut nodes);
     // No further pipe is made with it.
     let second = nodes[SECOND].device();
     let to_second = |sent: &super::unit_session_support::Sent| matches!(sent.destination, Destination::Device { device, .. } if device == second);

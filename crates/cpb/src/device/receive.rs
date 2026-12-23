@@ -605,7 +605,8 @@ impl Core<'_> {
         let their_permits = line.line.permissions.contains(held.own_index);
         if !held.is_host() && !own_permits && !their_permits {
             // The line of a device whose place in a later group state was not known yet: no
-            // permission links the two any longer, so their pipe ends (format 7.2).
+            // permission links the two any longer, so their pipe ends and its session is not held
+            // any more (format 7.2, 7.5).
             if let Some(slot) = self.peer_slot(device.as_bytes()).filter(|slot| self.place_unknown(*slot)) {
                 self.take_place(slot, their_index, PeerLink::default(), NO_MORE_EVENTS)?;
                 self.step(SECTION_ANNOUNCEMENT, here!());

@@ -341,7 +341,10 @@ impl Core<'_> {
         {
             *last = Some(sequence_number);
         }
-        self.remember_address(slot, from, self.time);
+        // A line that lets the two exchange no packets had the sender forgotten.
+        if self.peer_table.get(slot).is_some_and(|entry| entry.peer.is_some()) {
+            self.remember_address(slot, from, self.time);
+        }
         self.step(SECTION_KINDS, here!());
         Ok(())
     }
@@ -694,8 +697,8 @@ impl Core<'_> {
     /// Takes line `index` of the group state held, which gives `link`, as the place of the device
     /// of slot `slot`, with the marks the certificate held gives that line, and reports what
     /// changes, with room for `more_events` events the caller reports after (format 7.2, 9.13).
-    /// A line that lets the two exchange no packets ends their pipe (format 7.2). Gives whether
-    /// the pipe goes on.
+    /// A line that lets the two exchange no packets ends their pipe, and the device is forgotten
+    /// with its session (format 7.2, 7.5). Gives whether the pipe goes on.
     pub(super) fn take_place(
         &mut self,
         slot: usize,
@@ -704,6 +707,10 @@ impl Core<'_> {
         more_events: usize,
     ) -> Result<bool, Refusal> {
         let internal = |location| Failure::new(Status::Internal, SECTION_LINE, location);
+        if !link.lets_packets_pass() {
+            self.forget_peer(slot);
+            return Ok(false);
+        }
         let peer = self.peer_table.get(slot).and_then(|entry| entry.peer.as_ref()).ok_or_else(|| internal(here!()))?;
         let (device, held_marks) = (peer.device, peer.marks);
         let (suspended, key_revoked) = self.certificate_marks(index);
@@ -713,18 +720,11 @@ impl Core<'_> {
         if self.events.room(self.event_table) < changes.saturating_add(more_events) {
             return Err(Discard::new(Rule::Capacity, SECTION_TABLES, here!()).of(device).into());
         }
-        let goes_on = link.lets_packets_pass();
-        if !goes_on {
-            self.end_pipe(slot);
-        }
         let peer =
             self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()).ok_or_else(|| internal(here!()))?;
         peer.line_index = index;
         peer.link = link;
         peer.place_unknown = false;
-        if !goes_on {
-            return Ok(false);
-        }
         peer.marks = marks;
         if marks.suspended != held_marks.suspended {
             self.report(Event::SuspensionChanged { device, suspended: marks.suspended })?;

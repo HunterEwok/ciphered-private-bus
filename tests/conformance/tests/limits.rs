@@ -5,7 +5,7 @@
 //! (api.md 10, A.4, A.5): the log keeps the latest records and says how many it dropped, the addresses of
 //! a device are the most recent ones, no bootstrapping code is opened beyond the limit, a packet
 //! there is no room to report is discarded and can be given again, and a group member whose change of
-//! epoch waits for room reads no further part of a message until that change is over.
+//! epoch waits for room takes nothing of a long message that leads further than that change.
 
 #![deny(
     clippy::unwrap_used,
@@ -18,8 +18,7 @@ use cpb_conformance::captured::{Captured, supported_suites};
 use cpb_conformance::catalog::update_owner_key;
 use cpb_conformance::group::{
     CODE_VALID_SECONDS, Group, admit_held_devices, begin_member_sessions, bootstrap_with_host_code, epochs_changed_to,
-    event_kinds, hosted_group, hosted_group_with, new_device_with, next_group_state, reported, settle_network,
-    state_of, step, step_ok,
+    hosted_group, hosted_group_with, new_device_with, next_group_state, settle_network, state_of, step, step_ok,
 };
 use cpb_conformance::manage::{GROUP_COPY_PART, last_group_copy, next_owner_keys};
 use cpb_conformance::observe::{required, sent_by_device};
@@ -32,7 +31,7 @@ use cpb_conformance::{Failure, check, fail_if_any, record};
 use cpb_simulator::interface::LogRecord;
 use cpb_simulator::results::Outcome;
 use cpb_simulator::{DeviceConfig, Envelope, Participant, World};
-use cpb_sys::{CPB_MAX_EPOCH, cpb_check, cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_status};
+use cpb_sys::{CPB_MAX_EPOCH, cpb_check, cpb_cipher_suite, cpb_message_kind, cpb_status};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x4c49_4d49_5453;
@@ -77,6 +76,10 @@ const KIND_END: usize = 3;
 const BEFORE_THE_LIST: usize = KIND_END + 2 * size_of::<u32>();
 /// The offset at which every message begins.
 const START: u64 = 0;
+/// The most bytes of a part of the long message after its first two parts.
+const LONG_MESSAGE_PART: usize = 0x4000;
+/// By which the owner key update that two parts share is divided between them.
+const HALVES: usize = 2;
 
 /// The log records a new device whose log holds `max_log_records` gives, after `DISCARDED_MESSAGES`
 /// messages it discarded between two polls.
@@ -331,13 +334,13 @@ fn a_packet_there_is_no_room_to_report_can_be_given_again() -> Result<(), Failur
     )
 }
 
-/// What a group member holds of a long `HostLine` when its application gives it a group copy.
+/// Where the first part of a long `HostLine` ends, which a group member is given before the group copy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FirstPart {
-    /// The part ends with the owner key update from the epoch of the group member, the first of the list.
-    WithTheFirstUpdate,
-    /// The part ends before the list, whose first owner key update is that of the next epoch.
-    BeforeTheList,
+    /// After the first owner key update, the one from the epoch of the group member.
+    AfterTheFirstUpdate,
+    /// Within the second owner key update.
+    WithinTheSecondUpdate,
 }
 
 /// What the group owner made on the host while the group member was out of reach.
@@ -346,13 +349,13 @@ struct EpochsAhead {
     updates: [Vec<u8>; 2],
     /// The group copy the host made with the first of them: it leads to the next epoch.
     copy: GivenCopy,
-    /// The `HostLine` of the first group state of the next epoch, with the line of the group member and
+    /// The `HostLine` of the group state approved after both, with the line of the group member and
     /// without owner key updates.
     host_line: Vec<u8>,
 }
 
 impl EpochsAhead {
-    /// The group owner updates the owner key, approves a group state and updates the owner key again.
+    /// The group owner updates the owner key twice and approves a group state.
     fn reach(test: &str, run: &mut PacketsInFlight, suite: cpb_cipher_suite) -> Result<Self, Failure> {
         let PacketsInFlight { world, group, receiver, .. } = run;
         world.isolated.push(Participant::Device(*receiver));
@@ -361,42 +364,64 @@ impl EpochsAhead {
         let first = next_update(world, test, group)?;
         let copy =
             GivenCopy { bytes: last_group_copy(world, group)?, next_owner_key: next_owner_keys(world, group)?.0 };
+        let second = next_update(world, test, group)?;
         next_group_state(world, test, group)?;
         let approved = last_group_copy(world, group)?;
         let reference = world.key_reference_of(*receiver)?;
         let host_line = captured.host_line_of_copy(world, &bearer, &approved, &reference)?;
-        let second = next_update(world, test, group)?;
         Ok(Self { updates: [first, second], copy, host_line })
     }
 
-    /// The first two parts of a `HostLine` that is longer than `longer_than` bytes, and the length of the
-    /// whole: `first_part` says where the first of them ends; the second is the owner key update from the
-    /// next epoch. The owner key updates after it, which the length of the list counts, are not made.
-    fn parts(&self, first_part: FirstPart, longer_than: usize) -> Result<LongHostLine, Failure> {
+    /// A `HostLine` longer than `longer_than` bytes, which `first_part` divides: its list begins with the
+    /// two owner key updates, and the second of them stands in every later place of the list too, so that
+    /// the whole message can be taken by nobody, though the first two are as the group owner signed them.
+    fn long_host_line(&self, first_part: FirstPart, longer_than: usize) -> Result<LongHostLine, Failure> {
         let [first_update, second_update] = &self.updates;
         let most = usize::try_from(CPB_MAX_EPOCH).unwrap_or(usize::MAX);
         let updates = longer_than.div_ceil(second_update.len().max(1)).max(self.updates.len()).min(most);
-        let list = updates.saturating_mul(second_update.len());
-        let after_the_list = self.host_line.len().saturating_sub(BEFORE_THE_LIST);
-        let whole = BEFORE_THE_LIST.saturating_add(list).saturating_add(after_the_list);
-        let after_the_header = whole.saturating_sub(KIND_END).saturating_sub(size_of::<u32>());
-        let mut head = self.host_line.get(..KIND_END).ok_or("the HostLine has no header")?.to_vec();
-        for length in [after_the_header, list] {
+        let mut list = first_update.clone();
+        for _ in 1..updates {
+            list.extend_from_slice(second_update);
+        }
+        let after_the_list = self.host_line.get(BEFORE_THE_LIST..).ok_or("the HostLine has no list")?;
+        let after_the_header = size_of::<u32>().saturating_add(list.len()).saturating_add(after_the_list.len());
+        let mut message = self.host_line.get(..KIND_END).ok_or("the HostLine has no header")?.to_vec();
+        for length in [after_the_header, list.len()] {
             let length = u32::try_from(length).map_err(|_| "the message is longer than a header can say")?;
-            head.extend_from_slice(&length.to_be_bytes());
+            message.extend_from_slice(&length.to_be_bytes());
         }
-        if first_part == FirstPart::WithTheFirstUpdate {
-            head.extend_from_slice(first_update);
-        }
-        Ok(LongHostLine { whole: length_of(whole), first: head, second: second_update.clone() })
+        message.extend_from_slice(&list);
+        message.extend_from_slice(after_the_list);
+        let after_the_first = BEFORE_THE_LIST.saturating_add(first_update.len());
+        let first_end = match first_part {
+            FirstPart::AfterTheFirstUpdate => after_the_first,
+            FirstPart::WithinTheSecondUpdate => after_the_first.saturating_add(second_update.len().div_euclid(HALVES)),
+        };
+        let second_end = after_the_first.saturating_add(second_update.len());
+        Ok(LongHostLine { bytes: message, first_end, second_end })
     }
 }
 
-/// The parts of a long message a group member is given, and the length of the whole.
+/// A long message a group member is given in parts.
 struct LongHostLine {
-    whole: u64,
-    first: Vec<u8>,
-    second: Vec<u8>,
+    bytes: Vec<u8>,
+    /// Where its first part ends, which comes before the group copy.
+    first_end: usize,
+    /// Where its second part ends: with the second owner key update.
+    second_end: usize,
+}
+
+impl LongHostLine {
+    fn length(&self) -> u64 {
+        length_of(self.bytes.len())
+    }
+
+    /// The parts after the first.
+    fn later_parts(&self) -> Vec<&[u8]> {
+        let second = self.bytes.get(self.first_end..self.second_end).unwrap_or_default();
+        let rest = self.bytes.get(self.second_end..).unwrap_or_default();
+        std::iter::once(second).chain(rest.chunks(LONG_MESSAGE_PART)).collect()
+    }
 }
 
 fn length_of(bytes: usize) -> u64 {
@@ -412,23 +437,34 @@ fn next_update(world: &mut World, test: &str, group: &Group) -> Result<Vec<u8>, 
         .ok_or_else(|| Failure::from(format!("{test}: the host sent no owner key update")))
 }
 
-/// A group member that nobody polls, which took a group copy between two parts of a `HostLine` and whose
-/// change to the epoch of that copy waits.
+/// A group member whose events nobody polls, which took a group copy between two parts of a `HostLine`
+/// and stored it, and whose change to the epoch of that copy waits.
 struct ChangeThatWaits {
     run: PacketsInFlight,
     ahead: EpochsAhead,
     /// The epoch it is in.
     held: u16,
-    /// The part of the `HostLine` that comes next.
+    /// The `HostLine`, of which it has the first part.
     message: LongHostLine,
     /// Where the history of the run stood before the group member was no longer polled.
     mark: usize,
 }
 
+/// What a core answered to the parts of a long message after the first.
+struct LaterParts {
+    /// How many parts came before the last.
+    before_the_last: usize,
+    /// The answers to those that were not `CPB_STATUS_OK`.
+    refused: Vec<cpb_status>,
+    /// The answer to the last part, and the check that its log record names.
+    last: Option<cpb_status>,
+    check: Option<cpb_check>,
+}
+
 impl ChangeThatWaits {
     /// Fills the queue of the group member with the events of data packets before the first part and of
-    /// transfers it opens after it, then gives it the group copy: the one of
-    /// `GIVEN_BEFORE_THE_FIRST_PART` with which the core takes both the part and the copy.
+    /// transfers it opens after it, then gives it the group copy and writes the records it asks to store:
+    /// the one of `GIVEN_BEFORE_THE_FIRST_PART` with which the core takes both the part and the copy.
     fn reach(test: &str, suite: cpb_cipher_suite, first_part: FirstPart) -> Result<Self, Failure> {
         let mut tried = Vec::new();
         let mut last = None;
@@ -444,9 +480,10 @@ impl ChangeThatWaits {
         step(
             &waiting.run.world,
             test,
-            "format 11.5; api.md 6.1, 8.5, 10; cpb_core_limits.max_queued_outputs",
+            "format 11.5; api.md 5.2, 6.1, 8.5, 10; cpb_core_limits.max_queued_outputs",
             "a group member whose queue of events is full takes the first part of a HostLine and a group copy that \
-             leads to the next epoch, CPB_STATUS_OK for each, and stays in its epoch until its events are polled",
+             leads to the next epoch, CPB_STATUS_OK for each, and stays in its epoch until its events are polled, \
+             though its records are stored",
             &format!("{suite:?}, {first_part:?}: {}", tried.join("; ")),
             false,
         )?;
@@ -471,7 +508,7 @@ impl ChangeThatWaits {
         let (device, participant) = (*receiver, Participant::Device(*receiver));
         let held = state_of(world, device)?.epoch;
         let memory = world.devices.get(device).ok_or("no such device")?.memory_size()?;
-        let message = ahead.parts(first_part, memory)?;
+        let message = ahead.long_host_line(first_part, memory)?;
         let mark = world.mark();
         world.unpolled.push(participant);
         let mut taken = 0usize;
@@ -483,7 +520,8 @@ impl ChangeThatWaits {
         }
         let now = world.now;
         let core = world.devices.get_mut(device).ok_or("no such device")?;
-        let first = core.receive_part(now, ANYONE_ADDRESS, message.whole, START, &message.first)?;
+        let part = message.bytes.get(..message.first_end).unwrap_or_default();
+        let first = core.receive_part(now, ANYONE_ADDRESS, message.length(), START, part)?;
         let mut opened = 0usize;
         for _ in 0..TRANSFERS_THAT_FILL_THE_QUEUE {
             if !world.open_transfer(device, sender, PACKETS_GIVEN, RUN_TRANSFER_PROTOCOL)?.0.is_ok() {
@@ -492,6 +530,7 @@ impl ChangeThatWaits {
             opened = opened.saturating_add(1);
         }
         let copy = world.take_group_copy(device, &ahead.copy.bytes, GROUP_COPY_PART, &ahead.copy.next_owner_key)?;
+        world.answer_stores_alone(device)?;
         let epoch = state_of(world, device)?.epoch;
         let observed = format!(
             "{taken} data packets taken, first part {:?}, {opened} transfers opened, group copy {:?}, epoch {held} then \
@@ -502,16 +541,22 @@ impl ChangeThatWaits {
         Ok((Self { run, ahead, held, message, mark }, waits, observed))
     }
 
-    /// Gives the group member the next part of the `HostLine`: the status of the call and the check that
-    /// the log record of it names.
-    fn give_next_part(&mut self) -> Result<(cpb_status, Option<cpb_check>), Failure> {
+    /// Gives the group member every part of the `HostLine` after the first, while its change of epoch waits.
+    fn give_later_parts(&mut self) -> Result<LaterParts, Failure> {
         let world = &mut self.run.world;
         let now = world.now;
         let core = world.devices.get_mut(self.run.receiver).ok_or("no such device")?;
-        let LongHostLine { whole, first, second } = &self.message;
-        let status = core.receive_part(now, ANYONE_ADDRESS, *whole, length_of(first.len()), second)?.status;
-        let (_, error) = core.last_error()?;
-        Ok((status, error.map(|error| error.check)))
+        let mut offset = length_of(self.message.first_end);
+        let mut statuses = Vec::new();
+        for part in self.message.later_parts() {
+            statuses.push(core.receive_part(now, ANYONE_ADDRESS, self.message.length(), offset, part)?.status);
+            offset = offset.saturating_add(length_of(part.len()));
+        }
+        let last = statuses.pop();
+        let check = core.last_error()?.1.map(|error| error.check);
+        let before_the_last = statuses.len();
+        statuses.retain(|status| *status != cpb_status::CPB_STATUS_OK);
+        Ok(LaterParts { before_the_last, refused: statuses, last, check })
     }
 
     /// The application polls the group member again.
@@ -520,23 +565,14 @@ impl ChangeThatWaits {
         self.run.world.unpolled.retain(|unpolled| *unpolled != participant);
         Ok(self.run.world.settle(participant)?)
     }
-
-    /// Gives the group member a message from anyone: the status, the epoch it is then in, and the mark from
-    /// before the message.
-    fn give(&mut self, bytes: Vec<u8>) -> Result<(cpb_status, u16, usize), Failure> {
-        let world = &mut self.run.world;
-        let mark = world.mark();
-        let status = world.inject(Participant::Device(self.run.receiver), ANYONE_ADDRESS, bytes)?.status;
-        Ok((status, state_of(world, self.run.receiver)?.epoch, mark))
-    }
 }
 
 /// A group member reads the first part of a long `HostLine`, then its application gives it a group copy
-/// that leads to the next epoch while its queue of events is full, so that the change of epoch waits. The
-/// next part of the `HostLine` brings the owner key update of the epoch after that one, signed as it
-/// should be: the group member discards it, naming `CPB_CHECK_CAPACITY`. Once its events are polled it is
-/// in the epoch of the group copy, the one its snapshot names: it takes the group state of that epoch, and
-/// then the same owner key update on its own.
+/// that leads to the next epoch and stores the records of it, while its queue of events is full, so that
+/// the change of epoch waits. The next part of the `HostLine` brings the owner key update of the epoch
+/// after that one, signed as it should be: the group member discards the whole message, naming
+/// `CPB_CHECK_CAPACITY` at its last part. Once its events are polled it is in the epoch of the group copy,
+/// the one its snapshot names, and takes the same owner key update on its own.
 ///
 /// Requirement: R-027
 /// Requirement: T-122
@@ -547,22 +583,27 @@ fn a_change_of_epoch_that_waits_is_not_overtaken_by_a_long_message() -> Result<(
         "tests/conformance/tests/limits.rs::a_change_of_epoch_that_waits_is_not_overtaken_by_a_long_message";
     let mut failed = Vec::new();
     for suite in supported_suites(TEST, &mut failed) {
-        for first_part in [FirstPart::WithTheFirstUpdate, FirstPart::BeforeTheList] {
+        for first_part in [FirstPart::AfterTheFirstUpdate, FirstPart::WithinTheSecondUpdate] {
             let mut waiting = ChangeThatWaits::reach(TEST, suite, first_part)?;
             let participant = Participant::Device(waiting.run.receiver);
             let (next, after_next) = (waiting.held.saturating_add(1), waiting.held.saturating_add(2));
 
-            let (status, named) = waiting.give_next_part()?;
+            let parts = waiting.give_later_parts()?;
             let claim = required(
                 TEST,
                 &["R-027"],
-                "format 7.4, 11.5, 13.3; api.md 4.1, A.5",
-                "a group member whose change to the epoch of a group copy waits for room discards the next part of a \
-                 HostLine it began to read before, with an owner key update of a later epoch: CPB_STATUS_DISCARDED, and \
-                 the log record names CPB_CHECK_CAPACITY",
+                "format 7.4, 11.5, 13.3; api.md 2.6, 4.1, A.5",
+                "a group member whose change to the epoch of a group copy waits for room discards a HostLine it began \
+                 to read before, whose next part has an owner key update that leads further: each part but the last \
+                 returns CPB_STATUS_OK, the last CPB_STATUS_DISCARDED with a log record that names CPB_CHECK_CAPACITY",
             );
-            let observed = format!("{suite:?}, {first_part:?}: {status:?}, check {named:?}");
-            let held = status == cpb_status::CPB_STATUS_DISCARDED && named == Some(cpb_check::CPB_CHECK_CAPACITY);
+            let observed = format!(
+                "{suite:?}, {first_part:?}: {} parts before the last, not CPB_STATUS_OK {:?}; last {:?}, check {:?}",
+                parts.before_the_last, parts.refused, parts.last, parts.check
+            );
+            let held = parts.refused.is_empty()
+                && parts.last == Some(cpb_status::CPB_STATUS_DISCARDED)
+                && parts.check == Some(cpb_check::CPB_CHECK_CAPACITY);
             if record(&waiting.run.world, claim, &observed, held)? == Outcome::Failed {
                 failed.push(observed);
             }
@@ -585,37 +626,24 @@ fn a_change_of_epoch_that_waits_is_not_overtaken_by_a_long_message() -> Result<(
                 failed.push(observed);
             }
 
-            let (status, epoch, mark) = waiting.give(waiting.ahead.host_line.clone())?;
-            let accepted =
-                reported(&waiting.run.world, participant, mark, cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED);
-            let claim = required(
-                TEST,
-                &["T-122"],
-                "format 7.4, 11.5; api.md 5.3",
-                "the group member then works in the epoch its snapshot names: it takes the HostLine of a group state \
-                 of that epoch, CPB_EVENT_GROUP_STATE_ACCEPTED, and stays in it",
-            );
-            let observed = format!(
-                "{suite:?}, {first_part:?}: {status:?}, epoch {epoch}; events: {}",
-                event_kinds(&waiting.run.world, participant, mark)
-            );
-            let held = status == cpb_status::CPB_STATUS_OK && accepted && epoch == next;
-            if record(&waiting.run.world, claim, &observed, held)? == Outcome::Failed {
-                failed.push(observed);
-            }
-
             let [_, update] = waiting.ahead.updates.clone();
-            let (status, epoch, mark) = waiting.give(update)?;
+            let mark = waiting.run.world.mark();
+            let status = waiting.run.world.inject(participant, ANYONE_ADDRESS, update)?.status;
+            let checks: Vec<cpb_check> =
+                waiting.run.world.logs_since(participant, mark).iter().map(|log| log.check).collect();
+            let epoch = state_of(&mut waiting.run.world, waiting.run.receiver)?.epoch;
             let changes = epochs_changed_to(&waiting.run.world, participant, mark);
             let claim = required(
                 TEST,
                 &["T-122"],
-                "format 6.5, 11.5",
-                "the owner key update that the group member discarded within the HostLine moves it, given on its own, \
-                 from the epoch of the group copy to the one after it: CPB_EVENT_EPOCH_CHANGED",
+                "format 6.5, 11.5; api.md 5.3",
+                "the group member then works in the epoch its snapshot names: the owner key update from that epoch, \
+                 which it discarded within the HostLine, moves it, given on its own, to the epoch after it: \
+                 CPB_STATUS_OK, CPB_EVENT_EPOCH_CHANGED",
             );
-            let observed =
-                format!("{suite:?}, {first_part:?}: {status:?}, epoch {epoch}; changes reported {changes:?}");
+            let observed = format!(
+                "{suite:?}, {first_part:?}: {status:?}, checks {checks:?}, epoch {epoch}; changes reported {changes:?}"
+            );
             let held = status == cpb_status::CPB_STATUS_OK && epoch == after_next && changes == [after_next];
             if record(&waiting.run.world, claim, &observed, held)? == Outcome::Failed {
                 failed.push(observed);

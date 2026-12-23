@@ -661,15 +661,7 @@ impl Device {
     }
 
     fn poll_round(&mut self) -> Result<Outputs, String> {
-        let mut outputs = Outputs::default();
-        while let Some(store) = self.poll_store()? {
-            self.store.request(Pending {
-                store_id: store.store_id,
-                name: store.name,
-                operation: store.operation.clone(),
-            });
-            outputs.stores.push(store);
-        }
+        let mut outputs = Outputs { stores: self.poll_stores()?, ..Outputs::default() };
         while let Some(transmit) = self.poll_transmit()? {
             outputs.transmits.push(transmit);
         }
@@ -730,6 +722,25 @@ impl Device {
             },
             other => Err(self.unexpected(function, other)),
         }
+    }
+
+    /// The store requests the core queued, taken with `cpb_core_poll_store` alone, until it gives
+    /// `CPB_STATUS_EMPTY`; they also go to the record store, as pending (api.md 5.2).
+    ///
+    /// # Errors
+    ///
+    /// The device has no power, or a request broke a rule of the interface.
+    pub fn poll_stores(&mut self) -> Result<Vec<StoreRequest>, String> {
+        let mut stores = Vec::new();
+        while let Some(store) = self.poll_store()? {
+            self.store.request(Pending {
+                store_id: store.store_id,
+                name: store.name,
+                operation: store.operation.clone(),
+            });
+            stores.push(store);
+        }
+        Ok(stores)
     }
 
     fn poll_store(&mut self) -> Result<Option<StoreRequest>, String> {

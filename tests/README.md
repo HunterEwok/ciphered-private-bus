@@ -4,6 +4,9 @@ The conformance suite checks an implementation of the bus against the specificat
 implementation only through the C interface, `include/cpb.h`, and builds nothing from its sources:
 it links a static library of the implementation and calls the functions of the header
 ([C interface](../docs/spec/api.md), Section 11.3). It is written apart from the implementation.
+A second set of tests checks an implementation of the
+[application protocols](../docs/spec/application-protocols.md) in the same way, through
+`include/cpb_application_protocols.h` ([below](#tests-of-the-application-protocols)).
 
 ## Layout
 
@@ -14,13 +17,18 @@ it links a static library of the implementation and calls the functions of the h
 | `tests/cpb-sys/` | the declarations of `include/cpb.h` and a check, at build time, that each structure has the layout the C compiler gives it | Rust, written by `tools/make_ffi.py` from `docs/spec/api.toml` |
 | `tests/simulator/` | the group simulator | Rust |
 | `tests/conformance/` | the tests of the bus from the text | Rust |
-| `tests/stub/` | a library of the header that does nothing on the bus | C, written by `tools/make_ffi.py` |
+| `tests/application-protocols.toml` | every requirement of the application protocols, and the tests that check it | TOML |
+| `tests/cpb-application-protocols-sys/` | the declarations of `include/cpb_application_protocols.h` and the check of their layout | Rust, written by `tools/make_ffi.py` from `include/cpb_application_protocols.toml` |
+| `tests/application-protocols/` | the tests of the application protocols from the text | Rust |
+| `tests/stub/` | a library of each header that does nothing on the bus | C, written by `tools/make_ffi.py` |
 | `tools/build_stub.sh`, `tools/build_core_library.sh`, `tools/wrap_library.sh` | the builds of the library the tests link | shell |
 | `tools/run_conformance.sh`, `tools/library_features.py`, `tools/run_tests.py`, `tools/write_results.py` | a run against one commit of the implementation, whole and without the host, and its results files | shell, Python |
 | `tools/cpb_format/` | a second reader and writer of the message format, read from `docs/spec/format-schema.json` | Python |
 | `tools/make_vectors.py` | the generator of the message vectors | Python |
 | `tools/cpb_device/`, `tools/captured_device.py` | devices whose keys the attacker holds, and a group owner with the owner keys, for the simulator | Python, on `tools/cpb_format` and `tools/cpb_crypto` |
 | `vectors/format/` | message vectors, one file for each cipher suite | JSON, `vectors/schema.json` |
+| `tools/cpb_application_protocols.py` | a second reader and writer of the messages of the application protocols | Python |
+| `tools/make_application_protocol_vectors.py`, `vectors/application-protocols/` | the message vectors of the application protocols | Python, JSON, `vectors/application-protocols-schema.json` |
 | `tools/cpb_crypto/` | the algorithms of the cipher suites | Python, on the libraries of `tools/requirements.txt` |
 | `tools/crypto_tests/` | the check of each algorithm against the vectors of its source | Python |
 | `tools/extract_source_vectors.py`, `vectors/sources/` | the vectors that the defining texts print, copied from those texts by a program | Python, JSON |
@@ -192,6 +200,48 @@ sh tools/build_stub.sh /tmp/cpb-stub
 cd tests && CPB_PYTHON=/tmp/cpb-crypto/bin/python CPB_LIBRARY_DIR=/tmp/cpb-stub cargo test --workspace
 ```
 
+## Tests of the Application Protocols
+
+`tests/application-protocols/` checks an implementation of the
+[application protocols](../docs/spec/application-protocols.md) through
+`include/cpb_application_protocols.h`, over the core of the same library: one static library has the
+functions of both headers. The simulator runs the devices, with the network, the time, the
+nonvolatile memory and the power failures of the tests of the bus, and the library of the protocols
+stands on the core of a device as an application puts it there. Beside such a device stands one that
+has the core alone. The test writes the bytes of its transfers and reads those it is sent, so it can
+send what a library would not, such as a malformed message, a copy with another boot count or an
+answer to no request, and it sees each message as it is on the bus.
+
+`tests/application-protocols.toml` has one row for each requirement of the document: every sentence
+with a key word of BCP 14; every other sentence of Sections 2 to 7 that says what a device discards,
+sends or executes; every row of the tables of outcomes (Section 3.5), of the responder (3.6), of
+errors (3.9), of receipts (6.1) and of failures (Appendix B); and every example of Appendix A.
+`outside`, `awaits` and `not_reached` mean what they mean in `tests/requirements.toml`, and
+`.github/scripts/check_protocol_requirements.py` checks the table as described above for the other one.
+
+`tests/application-protocols/tests/schedules.rs` plays random schedules of three devices: requests
+of both modes, copies, answers and refusals in any order, notifications, questions about transfers,
+packets lost, repeated and delivered late, new sessions, restarts and new group states. At the end a
+judge compares what each side reports with what the other did: no request of the mode at most once is
+executed twice, a response is the one its responder gave, an exchange has one outcome, no notification
+is given twice, and no receipt calls a transfer complete whose last packet was never sent. `fuzz_messages.rs` changes the bytes of
+messages, and the second reader of the tests says what a device has to do with each. Both take their
+number of inputs from `CPB_FUZZ_INPUTS`.
+
+Each vector of `vectors/application-protocols/` is the bytes of one message and what its receiver
+does: it takes it, with the value it reads, discards it, answers `malformed_request`, or ends the
+exchange with the outcome "response not understood". The examples of Appendix A are read from the
+document; the others are written by hand in `tools/make_application_protocol_vectors.py`, and the reader
+of `tools/cpb_application_protocols.py` must agree with every one before the file is written. The tests
+in Rust have a reader of their own, which has to agree too, and give each vector to the library.
+
+A test that needs a library that works on the bus is marked
+`#[ignore = "needs an implementation of include/cpb_application_protocols.h"]`; the others run on the
+stub with those of the bus. With `CPB_CONFORMANCE_SUITE=application-protocols` before it, the command
+[below](#a-run-against-an-implementation) builds the package `cpb-application-protocols-ffi` in place of
+`cpb-ffi`, runs these tests alone, and writes one results file: their groups need a host, so there is
+no run without it.
+
 ## Models of the Bus
 
 `tests/model.toml` ties the [bus model](../models/bus/) and the [keys model](../models/keys/) to
@@ -239,9 +289,10 @@ the attacker. The properties about them are `outside` or are checked by the test
 
 ```sh
 sh tools/run_conformance.sh COMMIT RESULTS_FILE
+CPB_CONFORMANCE_SUITE=application-protocols sh tools/run_conformance.sh COMMIT RESULTS_FILE
 ```
 
-builds the library of one commit of the implementation with `tools/build_core_library.sh`, checks
+The first command builds the library of one commit of the implementation with `tools/build_core_library.sh`, checks
 that it exports every function of the header, runs every test, the marked ones included, and writes
 the results file with `tools/write_results.py`: for each check the test, the requirement rows and
 the section, what the text expects, what the library did, and the seed; the tests that stopped

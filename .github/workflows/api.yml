@@ -3,7 +3,9 @@
 
 # Checks docs/spec/api.toml (names, types, values of the message format, traceability) and that
 # include/cpb.h, its compilation test and the reference appendix of docs/spec/api.md are the files
-# built from it, byte for byte; then compiles the header with GCC and Clang.
+# built from it, byte for byte; does the same for include/cpb_application_protocols.toml, whose
+# values are those of docs/spec/application-protocols.md; then compiles both headers with GCC and
+# Clang.
 
 name: api
 
@@ -30,11 +32,11 @@ jobs:
           persist-credentials: false
       - name: Test the interface checker
         run: python3 -m unittest discover -s .github/scripts -p 'test_check_api.py'
-      - name: Check the interface description and the files built from it
+      - name: Check the interface descriptions and the files built from them
         run: python3 .github/scripts/check_api.py
       - name: Test the checker of the goals and the properties of the models
         run: python3 -m unittest discover -s .github/scripts -p 'test_check_goals_trace.py'
       - name: Check that every sentence of the goals has its row and every property of the models is named
         run: python3 .github/scripts/check_goals_trace.py
-      - name: Compile the header with every compiler of the runner
+      - name: Compile the headers with every compiler of the runner
         run: sh .github/scripts/compile_header.sh

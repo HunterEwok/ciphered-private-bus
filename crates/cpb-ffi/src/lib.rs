@@ -27,8 +27,12 @@
 //!
 //! With an operating system the process aborts. Without one the processor waits in a loop until
 //! the device resets; on a device without a watchdog timer, that is until its power is cycled.
+//!
+//! All this is the library built with `panic = "abort"`, as both profiles of the workspace build it.
+//! With unwinding it is built only for the tests of a crate above it, and then with the standard
+//! library, whose panic handler serves; a panic still ends the process at an exported function.
 
-#![cfg_attr(not(test), no_std)]
+#![cfg_attr(all(not(test), panic = "abort"), no_std)]
 // The lints of the workspace (root `Cargo.toml`, copied into this crate's manifest but for
 // unsafe code) are errors: no panic,
 // unchecked index, overflowing arithmetic or lossy conversion can be built in. Unit tests
@@ -201,7 +205,7 @@ fn suite_lengths(suite: CipherSuite, struct_size: usize) -> Result<SuiteLengths,
 }
 
 /// The C library's `abort`, which never returns (ISO C, 7.22.4.1).
-#[cfg(all(not(test), any(unix, windows)))]
+#[cfg(all(not(test), panic = "abort", any(unix, windows)))]
 fn abort_process() -> ! {
     #[allow(unsafe_code, reason = "declares abort of the C library that every hosted target links")]
     unsafe extern "C" {
@@ -227,7 +231,7 @@ extern "C" fn rust_eh_personality() {
 /// Stops at once on a panic, which the construction of the library leaves no path to
 /// (`api.md` 2.7): with an operating system the process aborts; on a device without one, the
 /// processor waits in a loop until the device's watchdog or a person resets it.
-#[cfg(not(test))]
+#[cfg(all(not(test), panic = "abort"))]
 #[panic_handler]
 fn stop_on_panic(_info: &core::panic::PanicInfo<'_>) -> ! {
     #[cfg(any(unix, windows))]

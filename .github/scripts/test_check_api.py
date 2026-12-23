@@ -85,6 +85,79 @@ SCHEMA = {
 }
 
 
+# An interface over MINI, as that of the application protocols is over api.toml.
+UPPER = """\
+[[group]]
+name = "upper"
+title = "Upper"
+description = "The upper interface."
+
+[[constant]]
+name = "CPB_MOST_TEXTS"
+group = "upper"
+value = 3
+specification_number = "most_texts"
+description = "A number."
+
+[[enum]]
+name = "cpb_mode"
+group = "upper"
+registry = "10.2"
+description = "Modes."
+values = [
+  { name = "CPB_MODE_ONCE", value = 1, registered = "once", description = "Once." },
+]
+
+[[callback]]
+name = "cpb_mode_of"
+group = "upper"
+returns = "cpb_mode"
+description = "Tells a mode."
+parameters = [
+  { name = "core", type = "const cpb_core *", description = "The core." },
+]
+
+[[struct]]
+name = "cpb_definition"
+group = "upper"
+description = "A definition."
+fields = [
+  { name = "device", type = "cpb_key_reference", description = "The device." },
+  { name = "mode_of", type = "cpb_mode_of", description = "The callback." },
+  { name = "salt", type = "uint8_t", length = "CPB_SALT_LENGTH", description = "A salt." },
+]
+"""
+
+SPECIFICATION = """\
+### 2.2. Named Numbers
+
+| Name | Value | Meaning |
+| --- | --- | --- |
+| `most_texts` | 3 | texts |
+| `greatest` | 2^32 - 1 | the greatest |
+
+### 10.2. Codes
+
+| Value | Name | Defined in |
+| --- | --- | --- |
+| 0x0000 | reserved | |
+| 0x0001 | `once` | Section 3 |
+| 0x0002-0x7FFF | unassigned | |
+
+## 11. References
+"""
+
+
+def upper_interface_of(text: str) -> tuple[c.Interface, list[str]]:
+    base, _errors = interface_of(MINI)
+    errors: list[str] = []
+    interface = c.load_interface(tomllib.loads(text), errors, text, c.PROTOCOLS_API, base)
+    c.check_names(interface, errors)
+    c.check_types(interface, errors)
+    c.check_specification(interface, SPECIFICATION, errors)
+    return interface, errors
+
+
 def interface_of(text: str) -> tuple[c.Interface, list[str]]:
     errors: list[str] = []
     raw = tomllib.loads(text)
@@ -282,6 +355,30 @@ class TraceTest(unittest.TestCase):
         self.assertEqual(c.model_keys_rules("rule A:\nrule B:\n#ifdef X\nrule A:\n#endif\n"), ["A", "B"])
 
 
+class UpperInterfaceTest(unittest.TestCase):
+    def errors_of(self, old: str, new: str) -> list[str]:
+        self.assertIn(old, UPPER)
+        return upper_interface_of(UPPER.replace(old, new))[1]
+
+    def test_rejects_a_name_of_the_interface_below(self) -> None:
+        errors = self.errors_of('name = "cpb_definition"', 'name = "cpb_peer"')
+        self.assertEqual(errors, ["cpb_application_protocols.toml: cpb_peer is defined twice"])
+
+    def test_rejects_a_callback_with_an_unknown_type(self) -> None:
+        self.assertIn("unknown type", self.errors_of('returns = "cpb_mode"', 'returns = "cpb_nothing"')[0])
+        self.assertIn("not defined before", self.errors_of("const cpb_core *", "const cpb_nothing *")[0])
+
+    def test_rejects_a_number_that_differs_from_the_specification(self) -> None:
+        self.assertIn("says 3", self.errors_of("value = 3", "value = 4")[0])
+        self.assertIn("says None", self.errors_of('"most_texts"', '"fewest_texts"')[0])
+
+    def test_rejects_an_enumeration_that_differs_from_its_registry(self) -> None:
+        self.assertIn("does not list the registry", self.errors_of("value = 1", "value = 2")[0])
+
+    def test_the_numbers_of_the_specification_are_read(self) -> None:
+        self.assertEqual(c.specification_numbers(SPECIFICATION), {"most_texts": 3, "greatest": 4294967295})
+
+
 class FilesTest(unittest.TestCase):
     def test_reference_block_is_replaced_between_its_markers(self) -> None:
         guide = f"before\n{c.REFERENCE_BEGIN}\nold\n{c.REFERENCE_END}\nafter\n"
@@ -299,6 +396,18 @@ class FilesTest(unittest.TestCase):
         self.assertIn("CPB_PACKET_KIND_MAX_ENUM = CPB_ENUM_MAX_VALUE", header)
         self.assertLess(header.index("} cpb_key_reference;"), header.index("} cpb_peer;"))
         self.assertTrue(all(len(line) <= c.LINE_WIDTH for line in header.splitlines()))
+
+    def test_a_header_over_another_includes_it_and_declares_callbacks(self) -> None:
+        interface, errors = upper_interface_of(UPPER)
+        self.assertEqual(errors, [])
+        interface.raw["api"] = {"name": "Test", "header": "include/upper.h", "specification_version": "1.0.0"}
+        header = c.build_header(interface)
+        self.assertIn('#include "cpb.h"', header)
+        self.assertIn("#ifndef UPPER_H", header)
+        self.assertIn("typedef cpb_mode (*cpb_mode_of)(const cpb_core *core);", header)
+        self.assertLess(header.index("(*cpb_mode_of)"), header.index("} cpb_definition;"))
+        test = c.build_header_test(interface, SCHEMA, {"most_texts": 3})
+        self.assertIn('_Static_assert(CPB_MOST_TEXTS == 3u, "CPB_MOST_TEXTS of the specification");', test)
 
     def test_the_repository_files_are_the_files_built(self) -> None:
         self.assertEqual(c.run(write=False), [])

@@ -36,7 +36,11 @@ impl fmt::Display for Violation {
 ///
 /// `bytes` comes from the library in the call that just returned: its pointer is valid for its
 /// length or NULL with length 0 (api.md 2.6).
-pub(crate) unsafe fn copy_bytes(function: &'static str, bytes: &cpb_bytes) -> Result<Vec<u8>, Violation> {
+///
+/// # Errors
+///
+/// The pointer is NULL and the length is not 0.
+pub unsafe fn copy_bytes(function: &'static str, bytes: &cpb_bytes) -> Result<Vec<u8>, Violation> {
     if bytes.length == 0 {
         return Ok(Vec::new());
     }
@@ -87,7 +91,8 @@ pub(crate) fn written_text(function: &'static str, buffer: Vec<u8>, length: usiz
 /// # Safety
 ///
 /// `text` is NULL or points to a NUL-terminated string the library keeps valid until the next call.
-pub(crate) unsafe fn copy_text(text: *const core::ffi::c_char) -> String {
+#[must_use]
+pub unsafe fn copy_text(text: *const core::ffi::c_char) -> String {
     if text.is_null() {
         return String::new();
     }
@@ -103,7 +108,11 @@ fn bounded(function: &'static str, what: &str, length: u8, bytes: &[u8]) -> Resu
 }
 
 /// The bytes of a key reference.
-pub(crate) fn key_reference_bytes(function: &'static str, reference: &cpb_key_reference) -> Result<Vec<u8>, Violation> {
+///
+/// # Errors
+///
+/// Its length is above its array.
+pub fn key_reference_bytes(function: &'static str, reference: &cpb_key_reference) -> Result<Vec<u8>, Violation> {
     bounded(function, "a key reference", reference.length, &reference.bytes)
 }
 

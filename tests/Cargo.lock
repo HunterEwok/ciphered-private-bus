@@ -3,6 +3,23 @@
 version = 4
 
 [[package]]
+name = "cpb-application-protocols-sys"
+version = "0.0.0"
+dependencies = [
+ "cpb-sys",
+]
+
+[[package]]
+name = "cpb-application-protocols-tests"
+version = "0.0.0"
+dependencies = [
+ "cpb-application-protocols-sys",
+ "cpb-conformance",
+ "cpb-simulator",
+ "cpb-sys",
+]
+
+[[package]]
 name = "cpb-conformance"
 version = "0.0.0"
 dependencies = [

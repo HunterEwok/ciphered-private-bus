@@ -1,0 +1,328 @@
+{
+ "$schema": "https://json-schema.org/draft/2020-12/schema",
+ "$id": "https://github.com/HunterEwok/ciphered-private-bus/vectors/application-protocols-schema.json",
+ "title": "Message vectors of the application protocols of Ciphered Private Bus",
+ "description": "The vectors of docs/spec/application-protocols.md: the bytes of one message, as the data packets of its transfer carry them, and what a receiver does with them. Written by tools/make_application_protocol_vectors.py.",
+ "type": "object",
+ "required": [
+  "$schema",
+  "vectors"
+ ],
+ "additionalProperties": false,
+ "properties": {
+  "$schema": {
+   "const": "../application-protocols-schema.json"
+  },
+  "vectors": {
+   "type": "array",
+   "minItems": 1,
+   "items": {
+    "$ref": "#/$defs/vector"
+   }
+  }
+ },
+ "$defs": {
+  "hex": {
+   "type": "string",
+   "pattern": "^([0-9a-f]{2})*$"
+  },
+  "exchange": {
+   "description": "ExchangeId (Section 3.1).",
+   "type": "object",
+   "required": [
+    "boot_count",
+    "exchange_number"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "boot_count": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 4294967295
+    },
+    "exchange_number": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 4294967295
+    }
+   }
+  },
+  "transfer_name": {
+   "description": "The body of a request for a receipt (Section 6.1).",
+   "type": "object",
+   "required": [
+    "boot_count",
+    "group_state_number",
+    "transfer_number"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "boot_count": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 4294967295
+    },
+    "group_state_number": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 4294967295
+    },
+    "transfer_number": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 4294967295
+    }
+   }
+  },
+  "receipt": {
+   "description": "The body of a receipt; a value that is not defined is read as unknown (Section 6.1).",
+   "enum": [
+    "complete",
+    "incomplete",
+    "unknown"
+   ]
+  },
+  "description_request": {
+   "description": "DescriptionRequestBody (Section 5.1).",
+   "type": "object",
+   "required": [
+    "asked"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "asked": {
+     "type": "array",
+     "maxItems": 127,
+     "items": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 65535
+     }
+    }
+   }
+  },
+  "description": {
+   "description": "DeviceDescription (Section 5.1).",
+   "type": "object",
+   "required": [
+    "manufacturer",
+    "model",
+    "software_version",
+    "protocols"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "manufacturer": {
+     "type": "string",
+     "maxLength": 128
+    },
+    "model": {
+     "type": "string",
+     "maxLength": 128
+    },
+    "software_version": {
+     "type": "string",
+     "maxLength": 128
+    },
+    "protocols": {
+     "type": "array",
+     "items": {
+      "type": "object",
+      "required": [
+       "number",
+       "max_transfer_length",
+       "private_name"
+      ],
+      "additionalProperties": false,
+      "properties": {
+       "number": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 65535
+       },
+       "max_transfer_length": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 4294967295
+       },
+       "private_name": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9.-]{0,255}$"
+       }
+      }
+     }
+    }
+   }
+  },
+  "body": {
+   "description": "The body: hexadecimal in Echo and in a protocol the document does not define, and the fields of the structure otherwise.",
+   "oneOf": [
+    {
+     "$ref": "#/$defs/hex"
+    },
+    {
+     "$ref": "#/$defs/receipt"
+    },
+    {
+     "$ref": "#/$defs/transfer_name"
+    },
+    {
+     "$ref": "#/$defs/description_request"
+    },
+    {
+     "$ref": "#/$defs/description"
+    }
+   ]
+  },
+  "value": {
+   "oneOf": [
+    {
+     "type": "object",
+     "required": [
+      "kind",
+      "exchange",
+      "responder_boot_count",
+      "max_response_length",
+      "body"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "kind": {
+       "const": "request"
+      },
+      "exchange": {
+       "$ref": "#/$defs/exchange"
+      },
+      "responder_boot_count": {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 4294967295
+      },
+      "max_response_length": {
+       "type": "integer",
+       "minimum": 1,
+       "maximum": 4294967295
+      },
+      "body": {
+       "$ref": "#/$defs/body"
+      }
+     }
+    },
+    {
+     "type": "object",
+     "required": [
+      "kind",
+      "exchange",
+      "body"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "kind": {
+       "enum": [
+        "response",
+        "notification"
+       ]
+      },
+      "exchange": {
+       "$ref": "#/$defs/exchange"
+      },
+      "body": {
+       "$ref": "#/$defs/body"
+      }
+     }
+    },
+    {
+     "type": "object",
+     "required": [
+      "kind",
+      "exchange",
+      "code",
+      "diagnostic"
+     ],
+     "additionalProperties": false,
+     "properties": {
+      "kind": {
+       "const": "error"
+      },
+      "exchange": {
+       "$ref": "#/$defs/exchange"
+      },
+      "code": {
+       "type": "integer",
+       "minimum": 0,
+       "maximum": 65535
+      },
+      "diagnostic": {
+       "description": "The diagnostic, or null where the receiver ignores the one it was sent (Section 3.9).",
+       "type": [
+        "string",
+        "null"
+       ],
+       "maxLength": 255
+      }
+     }
+    }
+   ]
+  },
+  "vector": {
+   "type": "object",
+   "required": [
+    "id",
+    "section",
+    "application_protocol",
+    "bytes",
+    "outcome"
+   ],
+   "additionalProperties": false,
+   "properties": {
+    "id": {
+     "type": "string",
+     "pattern": "^[a-z0-9.-]+$"
+    },
+    "section": {
+     "description": "The section of docs/spec/application-protocols.md the case follows from.",
+     "type": "string",
+     "pattern": "^([0-9]+|A)(\\.[0-9]+)?$"
+    },
+    "application_protocol": {
+     "description": "The application protocol number of the transfer.",
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 65535
+    },
+    "bytes": {
+     "$ref": "#/$defs/hex"
+    },
+    "outcome": {
+     "description": "accept: the receiver takes the message and reads value. discard: it discards the message without an answer. malformed_request: the responder answers with this error (Section 3.6, line 9). response_not_understood: this is the outcome of the exchange (Section 3.5).",
+     "enum": [
+      "accept",
+      "discard",
+      "malformed_request",
+      "response_not_understood"
+     ]
+    },
+    "value": {
+     "$ref": "#/$defs/value"
+    }
+   },
+   "if": {
+    "properties": {
+     "outcome": {
+      "const": "accept"
+     }
+    }
+   },
+   "then": {
+    "required": [
+     "value"
+    ]
+   },
+   "else": {
+    "properties": {
+     "value": false
+    }
+   }
+  }
+ }
+}

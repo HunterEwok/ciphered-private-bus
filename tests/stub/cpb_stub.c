@@ -4,10 +4,9 @@
 /* Written by tools/make_ffi.py from docs/spec/api.toml; do not edit by hand. */
 
 /*
- * A library of include/cpb.h that does nothing on the bus: it makes objects, gives nothing
- * from its poll functions and answers every other call with CPB_STATUS_NOT_BUILT. The
- * conformance suite runs its simulator on it while no implementation is given; a test of the
- * bus fails on it.
+ * A library of include/cpb.h that does nothing on the bus: it makes objects, gives nothing from
+ * its poll functions and answers every other call with CPB_STATUS_NOT_BUILT. The conformance suite
+ * runs its simulator on it while no implementation is given; a test of the bus fails on it.
  */
 
 #include <stdint.h>
@@ -151,7 +150,7 @@ cpb_error_class cpb_status_class(cpb_status status) {
     return stub_status_class(status);
 }
 
-const char * cpb_status_text(cpb_status status) {
+const char *cpb_status_text(cpb_status status) {
     return stub_status_text(status);
 }
 

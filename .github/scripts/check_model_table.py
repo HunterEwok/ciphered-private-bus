@@ -138,7 +138,7 @@ def read_traces(text: str) -> list[Trace]:
             while index < len(lines) and not lines[index].startswith("}"):
                 step = lines[index].strip()
                 if step and not step.startswith("assert"):
-                    steps.append(step)
+                    steps.append(step.partition("(")[0])  # a step may name its arguments
                 index += 1
             says = " ".join(part for part in comment if part and not TRACE_NOTE.match(part))
             traces.append(Trace(len(traces) + 1, says, tuple(steps)))

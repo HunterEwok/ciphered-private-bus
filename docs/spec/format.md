@@ -1836,11 +1836,12 @@ the group:
   closes the code, and a person types it on the host again, as a person opens a new window on the
   device, so that no restart gives an attacker further attempts.
 - **End of the registration.** When the new device takes the bootstrap packet (Section 9.9), with
-  whichever bootstrapping code, it MUST delete the registration and the count of failed attempts
-  from nonvolatile memory and erase the registration from volatile memory. It first stores what
-  makes it bootstrapped and then deletes them. If the deletion fails or is interrupted, the device
-  does not use what is left and deletes it after its next startup. A window that closes in any other
-  way leaves both as they are, unless the code is spent (suite 0x0005, below).
+  whichever bootstrapping code, creates a group (Section 11.2) or takes a group copy (Section 11.5),
+  it MUST delete the registration and the count of failed attempts from nonvolatile memory and erase
+  the registration from volatile memory. It first stores what makes it a new device no more
+  (Appendix C) and then deletes them. If the deletion fails or is interrupted, the device does not
+  use what is left and deletes it after its next startup. A window that closes in any other way
+  leaves both as they are, unless the code is spent (suite 0x0005, below).
 
 In suite 0x0005 the code is checked with SESPAKE ([RFC8133]), a password-authenticated key exchange
 with points for the GOST curves, since no ciphersuite of SPAKE2+ uses a GOST curve ([RFC9383],
@@ -3002,27 +3003,26 @@ The values each place assigns are kept in the registries of Section 16.
   can bootstrap a device of its own, since the code names no device; the admission request then
   names that device's key, and only the group owner makes it a group member (Section 8.5). Whoever
   obtains the registration record of a new device can search the 99 999 988 codes offline, slowed
-  only by PBKDF2; the device holds that record only until it has been bootstrapped or, in suite
-  0x0005, until the code is spent (Section 8.6). The check of the code rests on the discrete
-  logarithm of P-256 or P-384: an attacker with a quantum computer who records the exchange can test
-  codes offline afterward; in suites 0x0002 to 0x0004 it cannot read the packets, whose key also
-  depends on the two encapsulations of the suite (Section 10.2), while in suite 0x0001 those rest on
-  P-256 too and it reads them (Section 4.3). P-384 is not among the algorithms of CNSA 2.0
-  ([CNSA2]), so a system that must use only CNSA 2.0 algorithms uses the bootstrapping codes of
-  Section 8.1 in suite 0x0004. In suite 0x0005, with SESPAKE, "an active adversary who has access to
-  a channel is not able to obtain any information that can be used to find a key in offline mode"
-  ([RFC8133], Section 4); a code chosen at random from 99 999 999 988 is guessed with the
-  `max_short_code_failures` attempts of each side with probability at most about 4.0 x 10^-10,
-  whoever obtains `Q_PW` and `salt` of a new device can search the codes offline, slowed only by the
-  2000 iterations of F, and the check rests on the discrete logarithm of the GOST curve of the
-  suite. SESPAKE gives the new device no tag in its announcement, and the signed
-  ShortCodeDeviceAnnouncement binds neither u_1 nor the code, so the new device signs
-  ShortCodeDeviceConfirmation, which carries MAC_B: without that signature an attacker that has
-  captured the session of the host, alpha of [RFC8133], Section 4.3, included, and knows another
-  short code given to that host could send the signed u_2 of a new device again in an exchange under
-  that code, compute K_A and MAC_B itself, and the host would take an admission request for the key
-  of that device by a code the device never used. Suite 0x0006 has no short bootstrapping code in
-  this version and uses the bootstrapping codes of Section 8.1.
+  only by PBKDF2; the device holds that record only while it is a new device and, in suite 0x0005,
+  until the code is spent (Section 8.6). The check of the code rests on the discrete logarithm of
+  P-256 or P-384: an attacker with a quantum computer who records the exchange can test codes
+  offline afterward; in suites 0x0002 to 0x0004 it cannot read the packets, whose key also depends
+  on the two encapsulations of the suite (Section 10.2), while in suite 0x0001 those rest on P-256
+  too and it reads them (Section 4.3). P-384 is not among the algorithms of CNSA 2.0 ([CNSA2]), so a
+  system that must use only CNSA 2.0 algorithms uses the bootstrapping codes of Section 8.1 in suite
+  0x0004. In suite 0x0005, with SESPAKE, "an active adversary who has access to a channel is not
+  able to obtain any information that can be used to find a key in offline mode" ([RFC8133], Section
+  4); a code chosen at random from 99 999 999 988 is guessed with the `max_short_code_failures`
+  attempts of each side with probability at most about 4.0 x 10^-10, whoever obtains `Q_PW` and
+  `salt` of a new device can search the codes offline, slowed only by the 2000 iterations of F, and
+  the check rests on the discrete logarithm of the GOST curve of the suite. SESPAKE gives the new
+  device no tag in its announcement, and the signed ShortCodeDeviceAnnouncement binds neither u_1
+  nor the code, so the new device signs ShortCodeDeviceConfirmation, which carries MAC_B: without
+  that signature an attacker that has captured the session of the host, alpha of [RFC8133], Section
+  4.3, included, and knows another short code given to that host could send the signed u_2 of a new
+  device again in an exchange under that code, compute K_A and MAC_B itself, and the host would take
+  an admission request for the key of that device by a code the device never used. Suite 0x0006 has
+  no short bootstrapping code in this version and uses the bootstrapping codes of Section 8.1.
 - **Forgery attempts.** A receiver discards a packet that fails authentication and goes on, so an
   attacker may try many forgeries under one key; the count of Section 9.10 bounds them by Nfail
   blocks per key, computed for ChaCha20-Poly1305 and AES-256-GCM ([AEAD-LIMITS], Sections 6.3.2 and
@@ -3804,7 +3804,7 @@ An input of kind `carried` reaches a device only inside another message or outsi
 | Host without a group state certificate, Host | `bootstrap` | discards it: a bootstrap packet goes only from the host to a new device | the same | 9.4 |
 | Host without a group state certificate, Host | `bootstrap_ack` | if it opens under the key of a bootstrapping exchange of its own, is the first such packet and comes from a key that its group state does not name (Section 8.5), it holds the admission request in nonvolatile memory until the group owner decides, reports `CPB_EVENT_ADMISSION_REQUEST_HELD` and `CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED`, closes the code, and then exchanges addressed session announcements with the new device (Section 9.9); otherwise it discards it | the same | 8.1, 8.5, 9.9, 9.12 |
 | New device | `startup` | it writes a new random seed before it makes any key or random value (Section 15); it keeps its device key, boot count, random seed, the registration of a short bootstrapping code and its count of failed attempts in nonvolatile memory, and loses its session, a bootstrapping code it began with and the keys of a bootstrapping exchange in progress; an open window of a short code closes, and an attempt in progress ends and stays counted; it deletes the registration of a code spent in suite 0x0005, if it still holds it (Section 8.6) | the same | 8.6, 15 |
-| Host without a group state | `startup` | it writes a new random seed before it makes any key or random value (Section 15); it keeps what it holds in nonvolatile memory, loses its draft and begins no session; if it holds something approved and not yet taken, it gives the application the same group copy again (Sections 11.3 and 11.4) | the same | 11.2, 11.3, 11.4, 15 |
+| Host without a group state | `startup` | it writes a new random seed before it makes any key or random value (Section 15); it keeps what it holds in nonvolatile memory, loses its draft and begins no session; it deletes what is left of the registration of a short code and its count of failed attempts (Section 8.6); if it holds something approved and not yet taken, it gives the application the same group copy again (Sections 11.3 and 11.4) | the same | 8.6, 11.2, 11.3, 11.4, 15 |
 | Bootstrapped | `startup` | it writes a new random seed before it makes any key or random value (Section 15); it keeps what it holds in nonvolatile memory and loses its session, its pipes, the sessions and lines of other devices, the boot counts it remembers of them and its transfers (Section 7.1); it deletes what is left of the registration of a short code and its count of failed attempts (Section 8.6); it begins a new session; if it holds an owner key update approved and not yet taken, it gives the application the same group copy again (Section 11.4) | the same | 7.1, 8.6, 9.5, 11.4, 15 |
 | Host after the group closure | `startup` | it writes a new random seed before it makes any key or random value (Section 15); it keeps what it holds in nonvolatile memory and loses its session, its pipes, the sessions and lines of other devices, the boot counts it remembers of them and its transfers (Section 7.1); it begins a new session | the same | 7.1, 9.5, 15 |
 | Group member without a group state certificate, Group member | `startup` | it writes a new random seed before it makes any key or random value (Section 15); it keeps what it holds in nonvolatile memory and loses its session, its pipes, the sessions and lines of other devices, the boot counts it remembers of them and its transfers (Section 7.1); it deletes what is left of the registration of a short code and its count of failed attempts (Section 8.6); it begins a new session, in which it holds no group state certificate yet (Section 6.7); if it holds an owner key update approved and not yet taken, it gives the application the same group copy again (Section 11.4) | Group member without a group state certificate | 6.7, 7.1, 8.6, 9.5, 11.4, 15 |
@@ -3821,8 +3821,8 @@ An input of kind `carried` reaches a device only inside another message or outsi
 | Stopped | `session_lifetime_end`, `packet_key_limit`, `failed_packet_limit`, `short_code_window_end`, `bootstrapping_code_end` | changes nothing: it holds no session | the same | 6.6, 7.3, 7.6 |
 | Host without a group state | `session_lifetime_end`, `packet_key_limit`, `failed_packet_limit`, `short_code_window_end`, `bootstrapping_code_end` | changes nothing: it holds no session | the same | 11.2, 11.5 |
 | Stopped | `cpb_core_create_group`, `cpb_core_take_group_copy`, `cpb_core_draft_begin`, `cpb_core_draft_add_member`, `cpb_core_draft_remove_member`, `cpb_core_draft_set_permissions`, `cpb_core_draft_set_session_lifetime`, `cpb_core_draft_set_group_name`, `cpb_core_approve_draft`, `cpb_core_drop_admission_request`, `cpb_core_update_owner_key`, `cpb_core_sign_group_closure`, `cpb_core_start_session`, `cpb_core_set_session_lifetime`, `cpb_core_open_transfer`, `cpb_core_send_data`, `cpb_core_set_receive_limit`, `cpb_core_forget_transfers`, `cpb_core_forget_packets`, `cpb_core_suspend_member`, `cpb_core_cancel_suspension`, `cpb_core_certify_group_state`, `cpb_core_issue_bootstrapping_code`, `cpb_core_accept_bootstrapping_code`, `cpb_core_enter_short_code`, `cpb_core_issue_device_bootstrapping_code`, `cpb_core_start_bootstrapping`, `cpb_core_issue_short_code`, `cpb_core_open_short_code_window` | refuses it: it takes no further step of the bus in that group | the same | 6.6, 7.3, 7.6, 13.2 |
-| New device | `cpb_core_create_group` | makes the Group of epoch 0 from the cipher suite and the two public keys, asks for the signature of the next owner key proof and, once it verifies, keeps the cipher suite, the Group and the proof in nonvolatile memory and ends a session it has; without that signature it keeps nothing | Host without a group state, the same | 6.9, 11.1, 11.2 |
-| New device | `cpb_core_take_group_copy` | checks it as Section 11.5 says, with the public next owner key given with it; if every check passes, it keeps in nonvolatile memory the latest Group of the copy with its next owner key proof, the full group state and the owner key updates, and ends a session it has; otherwise it refuses it | Host without a group state, the same | 6.9, 11.5, 11.6 |
+| New device | `cpb_core_create_group` | makes the Group of epoch 0 from the cipher suite and the two public keys, asks for the signature of the next owner key proof and, once it verifies, keeps the cipher suite, the Group and the proof in nonvolatile memory, ends a session it has and deletes the registration of a short code and its count of failed attempts (Section 8.6); without that signature it keeps nothing | Host without a group state, the same | 6.9, 8.6, 11.1, 11.2 |
+| New device | `cpb_core_take_group_copy` | checks it as Section 11.5 says, with the public next owner key given with it; if every check passes, it keeps in nonvolatile memory the latest Group of the copy with its next owner key proof, the full group state and the owner key updates, ends a session it has and deletes the registration of a short code and its count of failed attempts (Section 8.6); otherwise it refuses it | Host without a group state, the same | 6.9, 8.6, 11.5, 11.6 |
 | New device | `cpb_core_draft_begin`, `cpb_core_draft_add_member`, `cpb_core_draft_remove_member`, `cpb_core_draft_set_permissions`, `cpb_core_draft_set_session_lifetime`, `cpb_core_draft_set_group_name`, `cpb_core_approve_draft`, `cpb_core_drop_admission_request`, `cpb_core_update_owner_key`, `cpb_core_sign_group_closure` | refuses it: it holds no group | the same | 11 |
 | Host without a group state, Host without a group state certificate, Host, Host after the group closure | `cpb_core_take_group_copy` | refuses it: it already continues a group or is the host, or its group is closed | the same | 6.6, 11.5 |
 | Bootstrapped, Group member without a group state certificate, Group member | `cpb_core_take_group_copy` | checks it as Section 11.5 says, with the public next owner key given with it; if every check passes, it takes the owner key updates that lead from its Group as the row of `owner_key_update` says, and keeps in nonvolatile memory the full group state of the copy, its next owner key proof and its owner key updates; otherwise it refuses it. A device that holds something approved and not yet taken refuses it (Section 11.5) | Group member without a group state certificate, the same | 6.5, 6.9, 7.1, 11.5, 11.6 |

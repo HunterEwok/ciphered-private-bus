@@ -15,7 +15,7 @@
 //! The crate keeps its keys on the stack: the matrix A of an expanded key of ML-DSA-87 alone takes
 //! 57344 bytes. So every part of a signature that needs much memory for itself is a function of its
 //! own that is never inlined: its memory is free again before the next part begins, and the
-//! parameter set that is not used takes none.
+//! parameter set that is not used takes none. The same holds for the parts of a verification.
 
 use ml_dsa::{EncodedSignature, EncodedVerifyingKey, MlDsaParams, Signature, VerifyingKey};
 #[cfg(any(test, feature = "key-in-library"))]
@@ -92,10 +92,24 @@ fn representative<P: MlDsaParams>(
         .map_err(|_| CryptoError::Length)
 }
 
+/// A hedged signature of the representative `mu` (FIPS 204, Algorithm 7). It is not inlined, so
+/// that the memory of its loop is not in use yet while the representative is made.
+#[cfg(any(test, feature = "key-in-library"))]
+#[inline(never)]
+fn sign_representative<P: MlDsaParams>(
+    key: &ExpandedSigningKey<P>,
+    mu: &[u8; REPRESENTATIVE_LENGTH],
+    randomness: &[u8],
+    signature: &mut [u8],
+) -> Result<(), CryptoError> {
+    let value =
+        key.sign_mu_randomized(mu.into(), &mut OneShotRandom::new(randomness)).map_err(|_| CryptoError::Sign)?;
+    write_exact(signature, &value.encode())
+}
+
 /// A hedged signature of `message` under the context `context` (FIPS 204, Algorithm 2) with an
 /// expanded signing key.
 #[cfg(any(test, feature = "key-in-library"))]
-#[inline(never)]
 pub(super) fn sign_with_key<P: MlDsaParams>(
     key: &ExpandedSigningKey<P>,
     message: &[&[u8]],
@@ -108,9 +122,7 @@ pub(super) fn sign_with_key<P: MlDsaParams>(
         return Err(CryptoError::Length);
     }
     let mu = representative(key, message, context)?;
-    let value =
-        key.sign_mu_randomized((&mu).into(), &mut OneShotRandom::new(randomness)).map_err(|_| CryptoError::Sign)?;
-    write_exact(signature, &value.encode())
+    sign_representative(key, &mu, randomness, signature)
 }
 
 /// A hedged signature of `message` under the context `context` with the key of a seed; the suites
@@ -141,20 +153,26 @@ pub(super) fn sign<P: MlDsaParams>(
     sign_with_context::<P>(seed, message, EMPTY_CONTEXT, randomness, signature)
 }
 
-/// `ML-DSA.Verify` of `message` under the context `context` (FIPS 204, Algorithm 3).
-pub(super) fn verify_with_context<P: MlDsaParams>(
-    public: &[u8],
+/// The public key of its encoding with the matrix A expanded, written to its place in the caller:
+/// every encoding is a key. It is not inlined, so that the memory the expansion takes is free again
+/// before the signature is checked.
+#[inline(never)]
+fn verifying_key<P: MlDsaParams>(encoded: &EncodedVerifyingKey<P>) -> VerifyingKey<P> {
+    VerifyingKey::decode(encoded)
+}
+
+/// Checks a signature with an expanded public key. It is not inlined, so that its memory is not in
+/// use yet while the key is expanded.
+#[inline(never)]
+fn verify_with_key<P: MlDsaParams>(
+    key: &VerifyingKey<P>,
     message: &[&[u8]],
     context: &[u8],
-    signature: &[u8],
+    encoded: &EncodedSignature<P>,
 ) -> Result<(), CryptoError> {
-    check_signed_parts(message)?;
-    let encoded_key = EncodedVerifyingKey::<P>::try_from(public).map_err(|_| CryptoError::Encoding)?;
-    let encoded_signature = EncodedSignature::<P>::try_from(signature).map_err(|_| CryptoError::Encoding)?;
-    let key = VerifyingKey::<P>::decode(&encoded_key);
     // A signature whose hint or response is malformed is one that does not verify (FIPS 204,
     // Algorithm 8, step 1 to 4).
-    let value = Signature::<P>::decode(&encoded_signature).ok_or(CryptoError::Verify)?;
+    let value = Signature::<P>::decode(encoded).ok_or(CryptoError::Verify)?;
     let mu = key
         .compute_mu(
             |hash| {
@@ -167,6 +185,20 @@ pub(super) fn verify_with_context<P: MlDsaParams>(
         )
         .map_err(|_| CryptoError::Verify)?;
     if key.verify_mu(&mu, &value) { Ok(()) } else { Err(CryptoError::Verify) }
+}
+
+/// `ML-DSA.Verify` of `message` under the context `context` (FIPS 204, Algorithm 3).
+pub(super) fn verify_with_context<P: MlDsaParams>(
+    public: &[u8],
+    message: &[&[u8]],
+    context: &[u8],
+    signature: &[u8],
+) -> Result<(), CryptoError> {
+    check_signed_parts(message)?;
+    let encoded_key = <&EncodedVerifyingKey<P>>::try_from(public).map_err(|_| CryptoError::Encoding)?;
+    let encoded_signature = <&EncodedSignature<P>>::try_from(signature).map_err(|_| CryptoError::Encoding)?;
+    let key = verifying_key::<P>(encoded_key);
+    verify_with_key(&key, message, context, encoded_signature)
 }
 
 /// `ML-DSA.Verify` with an empty context (format 4.4).

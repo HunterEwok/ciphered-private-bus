@@ -116,7 +116,10 @@ pub(super) fn verify_with_context(
     with_prefix(context, message, |parts| key.slh_verify_internal(parts, &value))?.map_err(|_| CryptoError::Verify)
 }
 
-/// `slh_verify` with an empty context (format 4.4).
+/// `slh_verify` with an empty context (format 4.4). It is not inlined: the signature it holds would
+/// take its place on the stack in every caller, also while that checks a signature of another
+/// algorithm.
+#[inline(never)]
 pub(super) fn verify(public: &[u8], message: &[&[u8]], signature: &[u8]) -> Result<(), CryptoError> {
     verify_with_context(public, message, &[], signature)
 }

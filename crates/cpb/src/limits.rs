@@ -68,6 +68,12 @@ impl SealCounter {
         Self { suite, next_sequence_number, sealed_blocks, refused: None }
     }
 
+    /// The sequence number the next packet takes: for tests.
+    #[cfg(test)]
+    pub(crate) const fn next_for_tests(&self) -> Option<u64> {
+        self.next_sequence_number
+    }
+
     /// The largest sequence number of the suite (format 9.2).
     #[must_use]
     pub const fn max_sequence_number(suite: CipherSuite) -> u64 {

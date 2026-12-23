@@ -31,6 +31,8 @@ use crate::status::Status;
 const FLIPPED_BIT: u8 = 1;
 /// The group state number after [`LATER`].
 const AHEAD: u32 = LATER + 1;
+/// The lines a group state is counted longer by.
+const ONE_LINE: u16 = 1;
 /// A display name no line of the group of the tests has.
 const OTHER_NAME: &[u8] = b"another device";
 
@@ -109,6 +111,27 @@ fn a_host_line_whose_lines_do_not_lead_to_its_group_state_is_refused() {
     give(&mut nodes[FIRST].core, &anyone(), &message).unwrap();
     confirm_with(&mut nodes[FIRST].core, Status::Ok);
     assert_eq!(number_and_ready(&nodes, FIRST).0, LATER);
+}
+
+#[test]
+fn a_host_line_proven_for_another_line_count_is_refused() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, later) = members_behind(&mut memories);
+    let own = u16::try_from(FIRST).unwrap();
+    let own_bytes = later.proven_line(own);
+
+    // The same lines under the same root, whose number the group owner signed as one more.
+    let mut miscounted = later.clone();
+    miscounted.line_count_override = Some(later.line_count().checked_add(ONE_LINE).unwrap());
+    let miscounted = numbered(miscounted, LATER);
+    let message = host_line_of_lines(&miscounted, &later.proven_line(later.host), &own_bytes);
+    assert_host_line_refused(&mut nodes, &message, Rule::InclusionProof);
+
+    // The line of the host in a group state of one line more.
+    let mut longer = later.clone();
+    longer.lines.push(later.lines[SECOND].clone());
+    let message = host_line_of_lines(&later, &longer.proven_line(longer.host), &own_bytes);
+    assert_host_line_refused(&mut nodes, &message, Rule::InclusionProof);
 }
 
 #[test]

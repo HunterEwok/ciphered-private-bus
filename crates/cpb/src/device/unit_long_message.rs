@@ -26,6 +26,7 @@ use super::unit_chain::{
 use super::unit_group_support::TestGroup;
 use super::unit_packets_support::device_private;
 use super::unit_pipes_support::*;
+use super::unit_session_support::{confirm_records, poll_message};
 use super::unit_state::{anyone, host_line_message, state_limits, update_with};
 use super::unit_support::*;
 use crate::codec::{MESSAGE_HEADER_LENGTH, MessageKind, OWN_MINOR_VERSION, PACKET_HEADER_LENGTH, Place, Sink};
@@ -43,6 +44,9 @@ const UNKNOWN_KIND: u8 = 0xEE;
 /// The kind and the first byte of the length in a message header.
 const KIND_PLACE: usize = 2;
 const LENGTH_PLACE: usize = 3;
+/// The length and the application protocol of a transfer.
+const ONE_PACKET: u32 = 1;
+const PROTOCOL: u16 = 0x0C0A;
 
 /// The configuration of the tests: of one suite, so that the area for messages is not far longer
 /// than the messages of the suite.
@@ -280,6 +284,65 @@ fn a_long_packet_that_does_not_open_counts_against_its_key() {
     assert_eq!(failures(&nodes), counted);
     // The packet itself still opens.
     give_in_parts(&mut nodes[FIRST].core, &packet, PART).unwrap();
+}
+
+/// What node `node` logs, sends, writes and reports now, in the form a test compares.
+fn left_by(nodes: &mut [Node<'_>], node: usize) -> String {
+    let core = &mut nodes[node].core;
+    let logged: Vec<_> = core::iter::from_fn(|| core.poll_log().unwrap()).collect();
+    let sent: Vec<_> = core::iter::from_fn(|| poll_message(core)).map(|sent| (sent.destination, sent.bytes)).collect();
+    let written: Vec<_> = core::iter::from_fn(|| poll_record(core)).map(|polled| (polled.kind, polled.bytes)).collect();
+    format!("{logged:?} {sent:?} {written:?} {:?} {:?}", nodes[node].event_kinds(), nodes[node].core.state())
+}
+
+/// A change of the content of a packet.
+type Change = fn(&mut Vec<u8>);
+/// A byte of the header of the first owner key update.
+const WITHIN_THE_FIRST_LINK: usize = UPDATE_LIST + LIST_LENGTH + 1;
+
+/// What the first group member does with a long update packet with a wrong tag, whose content `change`
+/// changed, and then what the group does in its next steps; without a packet, only the latter.
+fn after_a_wrong_tag(change: Option<Change>) -> (String, String) {
+    let mut memories = memories(&one_suite_config(), DEVICES);
+    let (mut nodes, groups) = far_behind(&mut memories);
+    let mut content = long_update(&nodes, &groups);
+    if let Some(change) = change {
+        change(&mut content);
+    }
+    let mut packet = sealed_long(&mut nodes, &content);
+    left_by(&mut nodes, FIRST);
+    if change.is_some() {
+        *packet.last_mut().unwrap() ^= 1;
+        assert_eq!(give_in_parts(&mut nodes[FIRST].core, &packet, PART), Err(Status::Discarded));
+        assert_eq!(discarded_by(&nodes[FIRST].core), Rule::PacketKey);
+        assert_unmoved(&mut nodes);
+    }
+    let at_once = left_by(&mut nodes, FIRST);
+    let second = nodes[SECOND].device();
+    nodes[FIRST].core.open_transfer(MESSAGE_TIME, second.as_bytes(), ONE_PACKET, PROTOCOL).unwrap();
+    let mut later = left_by(&mut nodes, FIRST);
+    nodes[FIRST].core.start_session(MESSAGE_TIME).unwrap();
+    confirm_records(&mut nodes[FIRST].core);
+    later.push_str(&left_by(&mut nodes, FIRST));
+    (at_once, later)
+}
+
+#[test]
+fn a_long_packet_with_a_wrong_tag_shows_nothing_of_its_content() {
+    // As the host made it, with a wrong certificate at its end, with a first owner key update of an unknown
+    // form, and of another kind.
+    let changes: [Change; 4] = [
+        |_| (),
+        |content| *content.last_mut().unwrap() ^= 1,
+        |content| content[WITHIN_THE_FIRST_LINK] ^= 1,
+        |content| content[0] = crate::codec::PacketKind::Certificate.value(),
+    ];
+    let (_, undisturbed) = after_a_wrong_tag(None);
+    let outcomes = changes.map(|change| after_a_wrong_tag(Some(change)));
+    for (at_once, later) in &outcomes {
+        assert_eq!(*at_once, outcomes[0].0, "what is logged, sent, written and reported does not tell the content");
+        assert_eq!(*later, undisturbed, "the group goes on as if it had not come");
+    }
 }
 
 #[test]

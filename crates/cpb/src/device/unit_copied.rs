@@ -715,6 +715,48 @@ fn an_announcement_under_the_own_key_with_a_higher_boot_count_is_answered_and_th
     taken_as_evidence(&mut nodes, FIRST, SECOND, &announced.bytes);
 }
 
+/// Restarts the second group member in `memory` with its device key, its records of `group` and the
+/// record `boot` of its boot count, and starts its session.
+fn second_restarted<'m>(memory: &'m mut Memory, group: &TestGroup, boot: &Polled) -> super::Core<'m> {
+    let config = copied_config();
+    let mut core = memory.core(config);
+    load(&mut core, RecordKind::BootCountAndSeed, &boot.bytes, SESSION_LOAD_PART).unwrap();
+    load(&mut core, RecordKind::DeviceKey, &device_key_record(config, SECOND), SESSION_LOAD_PART).unwrap();
+    for (kind, bytes) in group.member_records(u16::try_from(SECOND).unwrap()) {
+        load(&mut core, kind, &bytes, SESSION_LOAD_PART).unwrap();
+    }
+    core.start_session(START).unwrap();
+    core
+}
+
+#[test]
+fn a_restart_before_a_raised_boot_count_is_announced_raises_it_again() {
+    let mut memories = memories(&copied_config(), DEVICES);
+    let (mut nodes, group, first_round) = settled_group(&mut memories);
+    let own = from_node(&first_round, SECOND);
+    let higher = session_in(&own).boot_count.checked_add(TEST_COPIED_KEYS).unwrap();
+    let copy = with_boot_count(&nodes[SECOND], &group, &own, higher);
+    taken_as_evidence(&mut nodes, SECOND, FIRST, &copy);
+    let raised = poll_record(&mut nodes[SECOND].core).unwrap();
+    assert_eq!(raised.kind, RecordKind::BootCountAndSeed);
+    assert!(poll_message(&mut nodes[SECOND].core).is_none(), "nothing is announced before its record is confirmed");
+    // The record was written, and the power went before anything was announced: the device raises the boot
+    // count once more, and again announces nothing before that is written.
+    let mut memory = Memory::new(&copied_config(), PIPE_FILL_BYTE);
+    let mut core = second_restarted(&mut memory, &group, &raised);
+    let again = higher.checked_add(1).unwrap();
+    assert_eq!(core.state().boot_count, again);
+    assert!(poll_message(&mut core).is_none());
+    let next = store_next(&mut core);
+    assert_eq!(next.kind, RecordKind::BootCountAndSeed);
+    assert_ne!(next.bytes, raised.bytes);
+    assert_eq!(session_in(&poll_message(&mut core).unwrap().bytes).boot_count, again);
+    // The copy, of an earlier session now, is no evidence of its own any more.
+    assert_eq!(give(&mut core, &nodes[FIRST].address, &copy), Err(Status::Discarded));
+    assert_eq!(discarded_by(&core), Rule::Session);
+    assert_eq!(core.state().role, Role::Member);
+}
+
 #[test]
 fn an_earlier_announcement_of_its_own_is_no_evidence() {
     let mut memories = memories(&copied_config(), DEVICES);

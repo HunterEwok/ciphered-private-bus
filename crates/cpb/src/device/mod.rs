@@ -162,6 +162,8 @@ mod unit_owner_update;
 #[cfg(test)]
 mod unit_owner_work;
 #[cfg(test)]
+mod unit_packet_numbers;
+#[cfg(test)]
 mod unit_packets;
 #[cfg(test)]
 mod unit_packets_support;

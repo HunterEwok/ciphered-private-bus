@@ -19,15 +19,16 @@ use cpb_conformance::catalog::{
 };
 use cpb_conformance::core_commands::short_code_of;
 use cpb_conformance::group::{
-    CODE_VALID_SECONDS, Group, Member, admit_held_devices, begin_member_sessions, bootstrap_with_host_code,
-    event_kinds, group_with_members, new_device, reported, settle_network, state_of, step, step_ok,
+    CODE_VALID_SECONDS, Group, Member, admit_held_devices, approve_held_devices, begin_member_sessions,
+    bootstrap_with_host_code, event_kinds, group_with_members, new_device, reported, settle_network, state_of, step,
+    step_ok,
 };
 use cpb_conformance::json;
 use cpb_conformance::manage::{
     Change, FormerHost, approve, last_group_copy, move_host, move_host_with_copy, next_owner_keys,
 };
 use cpb_conformance::observe::{
-    announced_epoch, asked_to_write, group_states_taken, holds_record, required, sent_kinds, sent_to,
+    announced_epoch, asked_to_write, deliver_holding, group_states_taken, holds_record, required, sent_kinds, sent_to,
     session_announcement,
 };
 use cpb_conformance::runs::member_at;
@@ -658,6 +659,59 @@ fn a_host_answers_no_new_device_whose_key_its_group_state_names() -> Result<(), 
         }
     }
     fail_if_any(TEST, SEED, &failed)
+}
+
+/// A host that answered a device twice, for two codes, and learned after the device had joined with one of
+/// them that its key is copied, does not bootstrap it with the other: it takes no bootstrap device
+/// announcement of a key it keeps as copied, sends no bootstrap packet and holds no admission request
+/// (format 7.3, 8.4). A host may drop the other exchange before that, or answer one announcement alone.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_host_ends_no_bootstrapping_with_a_key_it_learned_is_copied() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/former_hosts.rs::a_host_ends_no_bootstrapping_with_a_key_it_learned_is_copied";
+    let mut world = World::new(SEED);
+    let captured = Captured::attach(&mut world)?;
+    let mut group = group_with_members(&mut world, TEST, life_cycle_suite(), ONE_MEMBER)?;
+    let copied = captured.add(&mut world, "device with two codes", group.suite)?;
+    let host = group.host.device;
+    let accept = |world: &mut World| -> Result<(), Failure> {
+        let code = code_on_host(world, TEST, host, Comes::NewDevice)?;
+        let fields = [("code", json::hex(&code)), ("proposed_name", json::hex(b"comes twice"))];
+        captured.command(world, &copied, "accept_code", fields)?;
+        Ok(())
+    };
+    accept(&mut world)?;
+    let last_of_one_code = deliver_holding(&mut world, |envelope| {
+        message_kind(&envelope.bytes) == Some(cpb_message_kind::CPB_MESSAGE_BOOTSTRAP_DEVICE_ANNOUNCEMENT)
+    })?;
+    let [announcement] = last_of_one_code.as_slice() else {
+        return Err(Failure::from("the captured device sent no bootstrap device announcement for its first code"));
+    };
+    let mark = world.mark();
+    accept(&mut world)?;
+    settle_network(&mut world, TEST)?;
+    let has_joined =
+        reported(&world, Participant::Device(host), mark, cpb_event_kind::CPB_EVENT_ADMISSION_REQUEST_HELD);
+    let mut observed = "the host did not bootstrap the device with its second code".to_owned();
+    let mut is_refused = true;
+    if has_joined {
+        approve_held_devices(&mut world, TEST, &mut group)?;
+        let evidence = bytes_of(&captured.command(&mut world, &copied, "evidence", [])?, "bytes")?;
+        let mut scene = CopiedKey { world, captured, group, copied, evidence };
+        learns_alone(TEST, &mut scene, host)?;
+        world = scene.world;
+        let mark = world.mark();
+        let call = world.inject(Participant::Device(host), &scene.copied.address, announcement.bytes.clone())?;
+        let sent = sent_kinds(&world, host, mark);
+        let requests = world.admission_requests(host)?.1.len();
+        observed = format!("{:?}, sent {sent:?}, admission requests {requests}", call.status);
+        is_refused = !sent.contains(&cpb_message_kind::CPB_MESSAGE_PACKET) && requests == 0;
+    }
+    let expected = "a host that learned that the key of a device is copied sends no bootstrap packet for a bootstrap \
+                    device announcement of that key, which answers what the host sent before it learned, and holds no \
+                    admission request";
+    step(&world, TEST, "format 7.3, 8.4, 9.9", expected, &observed, is_refused)
 }
 
 /// The new host is lost before the former one learned of it, and the former host goes on as the host of

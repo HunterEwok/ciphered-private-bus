@@ -1186,12 +1186,26 @@ impl Stand {
     /// The library broke a rule.
     pub fn finish(mut self) -> Result<(), Failure> {
         self.settle()?;
+        let refused: Vec<String> = self.parties.iter().flat_map(|party| self.refused_and_executed(party)).collect();
+        self.finish_with(&refused)
+    }
+
+    /// Ends a test in which a device sent different requests with one identifier, as Section 3.5 forbids: the
+    /// responder may refuse one of them and have executed another.
+    ///
+    /// # Errors
+    ///
+    /// The library broke a rule.
+    pub fn finish_with_reused_identifiers(self) -> Result<(), Failure> {
+        self.finish_with(&[])
+    }
+
+    fn finish_with(mut self, refused: &[String]) -> Result<(), Failure> {
+        self.settle()?;
         let mut twice = Vec::new();
-        let mut refused = Vec::new();
         for party in &self.parties {
             let executed = Self::executions(party).into_iter().filter(|(_, count)| *count > 1);
             twice.extend(executed.map(|((_, _, exchange), count)| format!("{exchange} executed {count} times")));
-            refused.extend(self.refused_and_executed(party));
         }
         self.check(
             &["S-008"],

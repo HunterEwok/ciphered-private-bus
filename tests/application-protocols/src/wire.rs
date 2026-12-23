@@ -13,9 +13,8 @@ use cpb_simulator::{Participant, World};
 use cpb_sys::cpb_event_kind;
 
 use crate::messages::{
-    DEVICE_DESCRIPTION, Description, ECHO, EXCHANGE_HEADER_LENGTH, ExchangeId, MAX_DESCRIPTION_TEXT_LENGTH,
-    MAX_DIAGNOSTIC_LENGTH, MAX_PAYLOAD_LENGTH, Message, PRIVATE_USE_FIRST, Reader, TRANSFER_NAME_LENGTH,
-    TRANSFER_RECEIPT,
+    DEVICE_DESCRIPTION, Description, ECHO, EXCHANGE_HEADER_LENGTH, ExchangeId, MAX_DIAGNOSTIC_LENGTH,
+    MAX_PAYLOAD_LENGTH, Message, Reader, TRANSFER_NAME_LENGTH, TRANSFER_RECEIPT,
 };
 
 /// A transfer as its receiver took it.
@@ -109,27 +108,7 @@ fn description_error(body: &[u8]) -> Option<String> {
         Ok(description) => description,
         Err(error) => return Some(error),
     };
-    if description.write() != body {
-        return Some("bytes after the fields the document defines (2.3)".to_owned());
-    }
-    for text in [&description.manufacturer, &description.model, &description.software_version] {
-        if text.len() > MAX_DESCRIPTION_TEXT_LENGTH || std::str::from_utf8(text).is_err() {
-            return Some(format!("a text of {} bytes, too long or not UTF-8", text.len()));
-        }
-    }
-    let numbers: Vec<u16> = description.entries.iter().map(|entry| entry.number).collect();
-    if !numbers.is_sorted_by(|one, next| one < next) {
-        return Some(format!("the numbers {numbers:?} do not increase"));
-    }
-    let named = |byte: &u8| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.');
-    description
-        .entries
-        .iter()
-        .find(|entry| {
-            (entry.number >= PRIVATE_USE_FIRST) == entry.private_name.is_empty()
-                || !entry.private_name.iter().all(named)
-        })
-        .map(|entry| format!("the private name of the protocol {:#06x} breaks its rule", entry.number))
+    (description.write() != body).then(|| "bytes after the fields the document defines (2.3)".to_owned())
 }
 
 /// Bytes of an application protocol number.

@@ -352,11 +352,32 @@ impl Description {
         [texts, length.to_be_bytes().to_vec(), entries].concat()
     }
 
+    /// What the description breaks of Section 5.1, if anything.
+    fn broken_rule(&self) -> Option<String> {
+        for text in [&self.manufacturer, &self.model, &self.software_version] {
+            if text.len() > MAX_DESCRIPTION_TEXT_LENGTH || std::str::from_utf8(text).is_err() {
+                return Some(format!("a text of {} bytes, too long or not UTF-8", text.len()));
+            }
+        }
+        let numbers: Vec<u16> = self.entries.iter().map(|entry| entry.number).collect();
+        if !numbers.is_sorted_by(|one, next| one < next) {
+            return Some(format!("the numbers {numbers:?} do not increase"));
+        }
+        let named = |byte: &u8| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.');
+        self.entries
+            .iter()
+            .find(|entry| {
+                (entry.number >= PRIVATE_USE_FIRST) == entry.private_name.is_empty()
+                    || !entry.private_name.iter().all(named)
+            })
+            .map(|entry| format!("the private name of the protocol {:#06x} breaks its rule", entry.number))
+    }
+
     /// Reads the fields the document defines; the bytes after them are skipped (Section 2.3).
     ///
     /// # Errors
     ///
-    /// A length goes beyond the bytes left.
+    /// A length goes beyond the bytes left, or the description breaks its rules (Section 5.1).
     pub fn read(bytes: &[u8]) -> Result<Self, String> {
         let mut reader = Reader::new(bytes);
         let (manufacturer, model) = (reader.short_string()?, reader.short_string()?);
@@ -368,7 +389,8 @@ impl Description {
             let (number, max_transfer_length) = (list.number_u16()?, list.number_u32()?);
             entries.push(Entry { number, max_transfer_length, private_name: list.short_string()? });
         }
-        Ok(Self { manufacturer, model, software_version, entries })
+        let description = Self { manufacturer, model, software_version, entries };
+        description.broken_rule().map_or(Ok(description), Err)
     }
 }
 

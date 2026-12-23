@@ -2224,7 +2224,48 @@ rule CaptureAdmissions:
 
 // The order of the search. It changes how fast an answer is found, not what the answer is.
 // First where the packet came from, then who knows its key; how a device came into its group is
-// asked last.
+// asked last. With the group in the announcements alone, what the two sessions hold and who signed an announcement
+// are asked before that.
+#ifdef WITHOUT_GROUP_IN_PACKET_KEY_ONLY
+tactic: packets
+presort: S
+prio:
+  regex "!KU\( senc\(<'data'"
+prio:
+  regex "!KU\( senc\(<'setup'"
+prio:
+  regex "!KU\( senc\(<'statepacket'"
+prio:
+  regex "!KU\( senc\(<'packet'"
+prio:
+  regex "!KU\( h\(<'key'"
+prio:
+  regex "!KU\( ~code_secret"
+prio:
+  regex "!KU\( ~ss"
+prio:
+  regex "!KU\( ~sk"
+prio:
+  regex "!KU\( ~ltk"
+prio:
+  regex "!Got\("
+prio:
+  regex "!Made\("
+prio:
+  regex "!KU\( sign\(<'announcement'"
+deprio:
+  regex "!KU\( senc\(<'bootstrap"
+deprio:
+  regex "!KU\( sign\(<'state'"
+deprio:
+  regex "!Peer\("
+deprio:
+  regex "!CodeHost\("
+deprio:
+  regex "!CodeNew\("
+deprio:
+  regex "!Bound\("
+#else
 tactic: packets
 presort: S
 prio:
@@ -2257,6 +2298,7 @@ deprio:
   regex "!CodeNew\("
 deprio:
   regex "!Bound\("
+#endif
 
 // For a run in which a pipe ends: which named end of the pipe a step comes after is asked first, then as for
 // packets.
@@ -2310,6 +2352,37 @@ prio:
   regex "!KU\( ~sk"
 prio:
   regex "!KU\( ~ltk"
+
+// For a bootstrapping exchange whose code was read: the same, with the key that the code gives before the code, and
+// how a device came into its group last.
+tactic: exchange_with_a_read_code
+presort: S
+prio:
+  regex "!KU\( senc\("
+prio:
+  regex "!KU\( h\(<'key'"
+prio:
+  regex "!KU\( codekey\("
+prio:
+  regex "!KU\( ~code_secret"
+prio:
+  regex "!KU\( ~ss"
+prio:
+  regex "!KU\( ~sk"
+prio:
+  regex "!KU\( ~ltk"
+prio:
+  regex "!Got\("
+prio:
+  regex "!Made\("
+prio:
+  regex "!KU\( sign\(<'announcement'"
+deprio:
+  regex "!KU\( sign\(<'state'"
+deprio:
+  regex "!Peer\("
+deprio:
+  regex "!Bound\("
 
 // For a lemma that rests on a signature: first who made the signature.
 tactic: signatures
@@ -3722,9 +3795,8 @@ lemma shared_secret_of_a_pipe_is_known_only_to_its_devices [reuse, heuristic={se
 // session in the same group, with the same kind, header and body. The exceptions: that session,
 // or the receiving one, was captured while it ran; or A was captured and ekA is a session A never
 // drew.
-// The variants WITHOUT_PACKET_KIND_IN_AUTHENTICATION, WITHOUT_BOTH_SECRETS_IN_PACKET_KEY,
-// WITHOUT_AUTHENTICATION_OF_PACKET_HEADER and WITHOUT_GROUP_IN_ANNOUNCEMENT_AND_PACKET_KEY are searched in the
-// default order of the prover.
+// The variants WITHOUT_PACKET_KIND_IN_AUTHENTICATION, WITHOUT_BOTH_SECRETS_IN_PACKET_KEY and
+// WITHOUT_GROUP_IN_ANNOUNCEMENT_AND_PACKET_KEY are searched in the default order of the prover.
 // property (goal 7): an accepted packet is one that its sender made, unchanged.
 //   "A group member accepts a packet only if it has not been modified"
 #ifdef WITHOUT_PACKET_KIND_IN_AUTHENTICATION
@@ -3784,31 +3856,48 @@ lemma accepted_packet_is_made_by_its_sender:
     | (Ex t1 D1 #x. KeyOut(t1, D1) @ x) | (Ex c1 #x. CodeGuessed(c1) @ x) | (Ex t1 #x. AdvTree(t1) @ x)"
 #endif
 #ifdef WITHOUT_GROUP_IN_ANNOUNCEMENT_AND_PACKET_KEY
+// The variant states it for one run: two devices, each the host of a group of its own under its own owner key, and a
+// setup packet of one group taken in the other; every other honest step is named.
 // This form is weaker than the lemma: it assumes no less and has no fewer cases that make it hold.
 lemma accepted_packet_is_made_by_its_sender:
-  "All O1 w1 O2 w2 kind e3 A ekA B ekB t q m e1 e2 H1 H2 ssA ssB k2 #i #d #a #a2 #b #b2 #b3 #b4 #s.
-      Received(<O2, w2>, kind, <e3, A, ekA, B, ekB, t, q>, m) @ i & Device(A) @ d
-    & Learned(A, <O1, w1>, e1, H1, B) @ a & Learned(B, <O2, w2>, e2, H2, A) @ a2
-    & Answered(A, ekA, B, ekB, ssA) @ b & Answered(B, ekB, A, ekA, ssB) @ b2
-    & Accepted(A, ekA, B, ekB, ssB) @ b3 & Accepted(B, ekB, A, ekA, ssA) @ b4
-    & Sent(<O1, w1>, k2, <e3, A, ekA, B, ekB, t, q>, m) @ s ==>
-      (Ex #j. Sent(<O2, w2>, kind, <e3, A, ekA, B, ekB, t, q>, m) @ j & #j < #i)
+  "All P Q w1 w2 e1 e2 e3 A ekA B ekB t q m ssA ssB ct #i #d #s #l1 #l2 #a1 #a2 #a3 #a4 #f1 #f2 #r1 #r2 #p1 #p2 #o1 #o2.
+      Received(<Q, w2, h(P)>, 'setup', <e3, A, ekA, B, ekB, t, q>, m) @ i & Device(A) @ d
+    & Sent(<P, w1, h(Q)>, 'setup', <e3, A, ekA, B, ekB, t, q>, m) @ s
+    & Learned(A, <P, w1, h(Q)>, e1, A, B) @ l1 & Learned(B, <Q, w2, h(P)>, e2, B, A) @ l2
+    & Answered(A, ekA, B, ekB, ssA) @ a1 & AnsweredAnnouncementTo(A, ssA, 'any') @ a1
+    & Answered(B, ekB, A, ekA, ssB) @ a2 & AnsweredAnnouncementTo(B, ssB, <B, ekB, ct>) @ a2
+    & Accepted(A, ekA, B, ekB, ssB) @ a3 & Accepted(B, ekB, A, ekA, ssA) @ a4
+    & Founded(A, <P, w1, h(Q)>) @ f1 & Founded(B, <Q, w2, h(P)>) @ f2
+    & ApprovedRoot(<P, w1, h(Q)>, e1, A) @ r1 & ApprovedRoot(<Q, w2, h(P)>, e2, B) @ r2
+    & Approved(<P, w1, h(Q)>, e1, A, B) @ p1 & Approved(<Q, w2, h(P)>, e2, B, A) @ p2
+    & (All v0 v1 v2 v3 #x. Received(v0, v1, v2, v3) @ x ==> #x = #i)
+    & (All v0 v1 v2 v3 #x. Sent(v0, v1, v2, v3) @ x ==> #x = #s)
+    & (All v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x ==> #x = #l1 | #x = #l2)
+    & (All v0 v1 v2 v3 v4 #x. Answered(v0, v1, v2, v3, v4) @ x ==> #x = #a1 | #x = #a2)
+    & (All v0 v1 v2 v3 v4 #x. Accepted(v0, v1, v2, v3, v4) @ x ==> #x = #a3 | #x = #a4)
+    & (All v0 v1 #x. Founded(v0, v1) @ x ==> #x = #f1 | #x = #f2)
+    & (All v0 v1 v2 #x. ApprovedRoot(v0, v1, v2) @ x ==> #x = #r1 | #x = #r2)
+    & (All v0 v1 v2 v3 #x. Approved(v0, v1, v2, v3) @ x ==> #x = #p1 | #x = #p2 | #x = #r1 | #x = #r2)
+    & not (Ex v0 v1 v2 v3 v4 v5 v6 #x. CodeIssued(v0, v1, v2, v3, v4, v5, v6) @ x)
+    & not (Ex v0 v1 v2 v3 v4 v5 #x. Listed(v0, v1, v2, v3, v4, v5) @ x)
+    & not (Ex v0 v1 #x. KeyOut(v0, v1) @ x)
+    & not (Ex v0 #x. AdvTree(v0) @ x)
+    & not (Ex v0 #x. Captured(v0) @ x)
+    & not (Ex v0 v1 #x. CapturedSess(v0, v1) @ x)
+    & not (Ex v0 #x. RevealOwner(v0) @ x)
+    & not (Ex v0 v1 v2 v3 v4 v5 v6 #x. StatePacketSent(v0, v1, v2, v3, v4, v5, v6) @ x)
+    & not (Ex v0 v1 v2 v3 #x. Moved(v0, v1, v2, v3) @ x)
+    & not (Ex v0 v1 v2 #x. ApprovedUpdate(v0, v1, v2) @ x)
+    & not (Ex v0 v1 v2 v3 #x. SentBack(v0, v1, v2, v3) @ x)
+    & not (Ex v0 v1 #x. Raised(v0, v1) @ x)
+    & Owner(P) @ o1 & Owner(Q) @ o2
+    & (All v0 #x. Owner(v0) @ x ==> #x = #o1 | #x = #o2)
+    & (All v0 v1 v2 #x #y. Start(v0, v1) @ x & Start(v0, v2) @ y ==> #x = #y)
+    ==>
+      (Ex #j. Sent(<Q, w2, h(P)>, 'setup', <e3, A, ekA, B, ekB, t, q>, m) @ j & #j < #i)
     | (Ex #x. CapturedSess(A, ekA) @ x & #x < #i)
     | (Ex #x. CapturedSess(B, ekB) @ x & #x < #i)
-    | ((Ex #x. Captured(A) @ x & #x < #i) & not (Ex #s. Start(A, ekA) @ s))
-    | A = B
-    | (Ex v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x & not (#x = #a) & not (#x = #a2))
-    | (Ex v0 v1 v2 v3 v4 #x. Answered(v0, v1, v2, v3, v4) @ x & not (#x = #b) & not (#x = #b2))
-    | (Ex v0 v1 v2 v3 v4 #x. Accepted(v0, v1, v2, v3, v4) @ x & not (#x = #b3) & not (#x = #b4))
-    | (Ex O3 k3 h3 m3 #x. Sent(O3, k3, h3, m3) @ x & not (#x = #s))
-    | (Ex D2 #x. Captured(D2) @ x) | (Ex D2 ek #x. CapturedSess(D2, ek) @ x)
-    | (Ex D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y & not (#x = #y))
-    | (Ex O3 #x. RevealOwner(O3) @ x)
-    | (Ex i1 H1 f1 N1 g1 q1 P1 #x. CodeIssued(i1, H1, f1, N1, g1, q1, P1) @ x)
-    | (Ex v0 v1 v2 v3 v4 v5 v6 #x. StatePacketSent(v0, v1, v2, v3, v4, v5, v6) @ x)
-    | (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x) | (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    | (Ex A2 B2 c1 c2 #x. SentBack(A2, B2, c1, c2) @ x) | (Ex D2 c3 #x. Raised(D2, c3) @ x)
-    | (Ex t1 D1 #x. KeyOut(t1, D1) @ x) | (Ex c1 #x. CodeGuessed(c1) @ x) | (Ex t1 #x. AdvTree(t1) @ x)"
+    | ((Ex #x. Captured(A) @ x & #x < #i) & not (Ex #s. Start(A, ekA) @ s))"
 #endif
 #ifdef WITHOUT_AUTHENTICATION_OF_PACKET_HEADER
 // The variant states it for one run: a setup packet of two members, taken with another header; every other honest
@@ -4378,9 +4467,48 @@ deprio:
 // property (goal 2): a short code is learned only by reading it or by a guess, and no tag, code number or key
 //   confirmation that would test guesses offline is sent.
 //   "each attempt with a short code tests one guess"
+#ifdef WITHOUT_EXCHANGE_KEY_IN_SHORT_CODE_CONFIRMATION
+// The variant states it for one run: a device answers the adversary in the place of the host, and the code is known
+// from the key confirmation of that exchange; every other honest step is named.
+// This form is weaker than the lemma: it assumes no less and has no fewer cases that make it hold.
+lemma short_code_is_learned_only_by_reading_or_an_attempt [heuristic={shortcode}]:
+  "All code_secret H N ekN X ekX ssX ssN P w1 Q #c #k #n #a #f #l #o1 #o2.
+      CodeKind(code_secret, 'short') @ c & KU(code_secret) @ k
+    & CodeIssued(code_secret, H, 'any', N, 'any', 'any', <P, w1, h(Q)>) @ c
+    & BootstrapAnnounce(N, ekN, code_secret) @ n & not (X = H)
+    & Answered(N, ekN, X, ekX, ssN) @ a & Accepted(N, ekN, X, ekX, ssX) @ a
+    & Founded(H, <P, w1, h(Q)>) @ f & CodeLeaked(code_secret) @ l & #l < #k
+    & (All v0 #x. CodeLeaked(v0) @ x ==> #x = #l)
+    & (All v0 v1 v2 #x. BootstrapAnnounce(v0, v1, v2) @ x ==> #x = #n)
+    & (All v0 v1 v2 v3 v4 #x. Answered(v0, v1, v2, v3, v4) @ x ==> #x = #a)
+    & (All v0 v1 v2 v3 v4 #x. Accepted(v0, v1, v2, v3, v4) @ x ==> #x = #a)
+    & (All v0 v1 #x. Founded(v0, v1) @ x ==> #x = #f)
+    & not (Ex v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x)
+    & not (Ex v0 v1 v2 #x. ApprovedRoot(v0, v1, v2) @ x)
+    & not (Ex v0 v1 v2 v3 #x. Approved(v0, v1, v2, v3) @ x)
+    & not (Ex v0 v1 v2 v3 #x. Sent(v0, v1, v2, v3) @ x)
+    & not (Ex v0 v1 v2 v3 #x. Learn(v0, v1, v2, v3) @ x)
+    & not (Ex v0 v1 v2 v3 v4 v5 #x. Listed(v0, v1, v2, v3, v4, v5) @ x)
+    & not (Ex v0 v1 #x. KeyOut(v0, v1) @ x)
+    & not (Ex v0 #x. AdvTree(v0) @ x)
+    & not (Ex v0 #x. Captured(v0) @ x)
+    & not (Ex v0 v1 #x. CapturedSess(v0, v1) @ x)
+    & not (Ex v0 #x. RevealOwner(v0) @ x)
+    & not (Ex v0 v1 v2 v3 v4 v5 v6 #x. StatePacketSent(v0, v1, v2, v3, v4, v5, v6) @ x)
+    & not (Ex v0 v1 v2 v3 #x. Moved(v0, v1, v2, v3) @ x)
+    & not (Ex v0 v1 v2 #x. ApprovedUpdate(v0, v1, v2) @ x)
+    & not (Ex v0 v1 v2 v3 #x. SentBack(v0, v1, v2, v3) @ x)
+    & not (Ex v0 v1 #x. Raised(v0, v1) @ x)
+    & Owner(P) @ o1 & Owner(Q) @ o2
+    & (All v0 #x. Owner(v0) @ x ==> #x = #o1 | #x = #o2)
+    & (All v0 v1 v2 #x #y. Start(v0, v1) @ x & Start(v0, v2) @ y ==> #x = #y)
+    ==>
+      (Ex #g. CodeGuessed(code_secret) @ g & #g < #k) | (Ex #r. CodeRead(code_secret) @ r & #r < #k)"
+#else
 lemma short_code_is_learned_only_by_reading_or_an_attempt [use_induction, heuristic={shortcode}]:
   "All code_secret #c #k. CodeKind(code_secret, 'short') @ c & KU(code_secret) @ k ==>
       (Ex #g. CodeGuessed(code_secret) @ g & #g < #k) | (Ex #r. CodeRead(code_secret) @ r & #r < #k)"
+#endif
 
 // A guess is tested only while the window of the short code is open.
 // property (goal 2): a closed short code takes no more attempts.
@@ -4535,7 +4663,7 @@ lemma a_read_code_does_not_replace_the_named_host:
     | (Ex A2 B c1 c2 #x. SentBack(A2, B, c1, c2) @ x) | (Ex D2 c #x. Raised(D2, c) @ x)
     | (Ex t1 D1 #x. KeyOut(t1, D1) @ x) | (Ex c1 #x. CodeGuessed(c1) @ x) | (Ex t1 #x. AdvTree(t1) @ x)"
 #else
-lemma a_read_code_does_not_replace_the_named_host [heuristic={bootstrapping}, hide_lemma=bootstrapping_code_is_not_learned_from_messages]:
+lemma a_read_code_does_not_replace_the_named_host [heuristic={exchange_with_a_read_code}, hide_lemma=bootstrapping_code_is_not_learned_from_messages]:
   "All N ekN H ekH code_secret O H0 fN N0 fG O0 #i #v.
       BootstrapTaken(N, ekN, H, ekH, code_secret, O) @ i & CodeIssued(code_secret, H0, fN, N0, H, fG, O0) @ v ==>
       (Ex #j. BootstrapGiven(H, ekH, N, ekN, code_secret, O) @ j & #j < #i)
@@ -5405,58 +5533,82 @@ lemma attacker_session_under_a_copied_key_gets_a_pipe_secret: exists-trace
 // exception (Attacker): a packet of the attacker is accepted as the sender's, whose session is compromised.
 //   "can obtain everything a compromised device stores and act on its behalf"
 lemma compromised_sender_session_makes_a_packet_for_the_attacker: exists-trace
-  "Ex O e A ekA B ekB t q m ssA ssB #i #d #l1 #l2 #a1 #a2 #a3.
-      Received(O, 'setup', <e, A, ekA, B, ekB, t, q>, m) @ i & Device(A) @ d & not (A = B)
-    & Learned(A, O, e, A, B) @ l1 & Learned(B, O, e, A, A) @ l2
-    & Answered(B, ekB, A, ekA, ssB) @ a1 & Answered(A, ekA, B, ekB, ssA) @ a2
+  "Ex P w1 Q e A ekA B ekB t q m ssA ssB ct tree j1 j2 nA nB #i #d1 #d2 #s1 #s2 #l1 #l2 #a1 #a2 #a3 #f1 #f2 #r1 #p1 #o1 #o2.
+      Received(<P, w1, h(Q)>, 'setup', <e, A, ekA, B, ekB, t, q>, m) @ i
+    & (All v0 v1 v2 v3 #x. Received(v0, v1, v2, v3) @ x ==> #x = #i)
+    & not (Ex v0 v1 v2 v3 #x. Sent(v0, v1, v2, v3) @ x)
+    & Device(A) @ d1 & Device(B) @ d2 & not (A = B) & Start(A, ekA) @ s1 & Start(B, ekB) @ s2
+    & Owner(P) @ o1 & Owner(Q) @ o2 & Founded(A, <P, w1, h(Q)>) @ f1 & Founded(B, <P, w1, h(Q)>) @ f2
+    & ApprovedRoot(<P, w1, h(Q)>, e, A) @ r1 & OwnerTree(tree) @ r1 & InTree(tree, <'line', j1, A, nA>) @ r1
+    & Approved(<P, w1, h(Q)>, e, A, B) @ p1 & InTree(tree, <'line', j2, B, nB>) @ p1 & not (#p1 = #r1)
+    & Learned(A, <P, w1, h(Q)>, e, A, B) @ l1 & Included(tree, <'line', j1, A, nA>) @ l1 & Included(tree, <'line', j2, B, nB>) @ l1
+    & Learned(B, <P, w1, h(Q)>, e, A, A) @ l2 & Included(tree, <'line', j1, A, nA>) @ l2
+    & Answered(A, ekA, B, ekB, ssA) @ a1 & AnsweredAnnouncementTo(A, ssA, 'any') @ a1
+    & Answered(B, ekB, A, ekA, ssB) @ a2 & AnsweredAnnouncementTo(B, ssB, <B, ekB, ct>) @ a2
     & Accepted(B, ekB, A, ekA, ssA) @ a3
+    & (Ex #x. CapturedSess(A, ekA) @ x & #x < #i)
+    & (All v0 v1 #x. CapturedSess(v0, v1) @ x ==> v0 = A & v1 = ekA)
+    & not (Ex v0 #x. Captured(v0) @ x)
     & (All v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x ==> #x = #l1 | #x = #l2)
     & (All v0 v1 v2 v3 v4 #x. Answered(v0, v1, v2, v3, v4) @ x ==> #x = #a1 | #x = #a2)
     & (All v0 v1 v2 v3 v4 #x. Accepted(v0, v1, v2, v3, v4) @ x ==> #x = #a3)
-    & (Ex #x. CapturedSess(A, ekA) @ x & #x < #i)
-    & (All D ek #x. CapturedSess(D, ek) @ x ==> D = A & ek = ekA)
-    & not (Ex O2 k2 h2 m2 #x. Sent(O2, k2, h2, m2) @ x)
-    & not (Ex D #x. Captured(D) @ x)
-    & not (Ex P #x. RevealOwner(P) @ x)
-    & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
-    & not (Ex H2 ek2 A2 ek3 O2 e2 w2 #x. StatePacketSent(H2, ek2, A2, ek3, O2, e2, w2) @ x)
-    & (All O1 O2 O3 #x #y #z. Owner(O1) @ x & Owner(O2) @ y & Owner(O3) @ z ==> #x = #y | #x = #z | #y = #z)
-    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
-    & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
-    & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
-    & not (Ex D c #x. Raised(D, c) @ x)
-    & not (Ex t2 #x. AdvTree(t2) @ x)
-    & not (Ex t1 D1 #x. KeyOut(t1, D1) @ x)
-    & not (Ex c1 #x. CodeGuessed(c1) @ x)"
+    & (All v0 v1 #x. Founded(v0, v1) @ x ==> #x = #f1 | #x = #f2)
+    & (All v0 v1 v2 #x. ApprovedRoot(v0, v1, v2) @ x ==> #x = #r1)
+    & (All v0 v1 v2 v3 #x. Approved(v0, v1, v2, v3) @ x ==> #x = #p1 | #x = #r1)
+    & (All v0 #x. Owner(v0) @ x ==> #x = #o1 | #x = #o2)
+    & (All v0 #x. Device(v0) @ x ==> #x = #d1 | #x = #d2)
+    & (All v0 v1 #x. Start(v0, v1) @ x ==> #x = #s1 | #x = #s2)
+    & not (Ex v0 v1 v2 v3 v4 v5 #x. Listed(v0, v1, v2, v3, v4, v5) @ x)
+    & not (Ex v0 v1 #x. KeyOut(v0, v1) @ x)
+    & not (Ex v0 #x. AdvTree(v0) @ x)
+    & not (Ex v0 #x. RevealOwner(v0) @ x)
+    & not (Ex v0 v1 v2 v3 v4 v5 v6 #x. StatePacketSent(v0, v1, v2, v3, v4, v5, v6) @ x)
+    & not (Ex v0 v1 v2 v3 v4 v5 v6 #x. CodeIssued(v0, v1, v2, v3, v4, v5, v6) @ x)
+    & not (Ex v0 #x. CodeGuessed(v0) @ x)
+    & not (Ex v0 v1 v2 v3 #x. Moved(v0, v1, v2, v3) @ x)
+    & not (Ex v0 v1 v2 #x. ApprovedUpdate(v0, v1, v2) @ x)
+    & not (Ex v0 v1 v2 v3 #x. SentBack(v0, v1, v2, v3) @ x)
+    & not (Ex v0 v1 #x. Raised(v0, v1) @ x)"
 
 // exception (Attacker): a packet of the attacker is accepted by a receiver whose session is compromised.
 //   "can obtain everything a compromised device stores and act on its behalf"
 lemma compromised_receiver_session_makes_a_packet_to_itself: exists-trace
-  "Ex O e A ekA B ekB t q m ssA ssB #i #d #l1 #l2 #a1 #a2 #a3.
-      Received(O, 'setup', <e, A, ekA, B, ekB, t, q>, m) @ i & Device(A) @ d & not (A = B)
-    & Learned(A, O, e, A, B) @ l1 & Learned(B, O, e, A, A) @ l2
-    & Answered(B, ekB, A, ekA, ssB) @ a1 & Answered(A, ekA, B, ekB, ssA) @ a2
+  "Ex P w1 Q e A ekA B ekB t q m ssA ssB ct tree j1 j2 nA nB #i #d1 #d2 #s1 #s2 #l1 #l2 #a1 #a2 #a3 #f1 #f2 #r1 #p1 #o1 #o2.
+      Received(<P, w1, h(Q)>, 'setup', <e, A, ekA, B, ekB, t, q>, m) @ i
+    & (All v0 v1 v2 v3 #x. Received(v0, v1, v2, v3) @ x ==> #x = #i)
+    & not (Ex v0 v1 v2 v3 #x. Sent(v0, v1, v2, v3) @ x)
+    & Device(A) @ d1 & Device(B) @ d2 & not (A = B) & Start(A, ekA) @ s1 & Start(B, ekB) @ s2
+    & Owner(P) @ o1 & Owner(Q) @ o2 & Founded(A, <P, w1, h(Q)>) @ f1 & Founded(B, <P, w1, h(Q)>) @ f2
+    & ApprovedRoot(<P, w1, h(Q)>, e, A) @ r1 & OwnerTree(tree) @ r1 & InTree(tree, <'line', j1, A, nA>) @ r1
+    & Approved(<P, w1, h(Q)>, e, A, B) @ p1 & InTree(tree, <'line', j2, B, nB>) @ p1 & not (#p1 = #r1)
+    & Learned(A, <P, w1, h(Q)>, e, A, B) @ l1 & Included(tree, <'line', j1, A, nA>) @ l1 & Included(tree, <'line', j2, B, nB>) @ l1
+    & Learned(B, <P, w1, h(Q)>, e, A, A) @ l2 & Included(tree, <'line', j1, A, nA>) @ l2
+    & Answered(A, ekA, B, ekB, ssA) @ a1 & AnsweredAnnouncementTo(A, ssA, 'any') @ a1
+    & Answered(B, ekB, A, ekA, ssB) @ a2 & AnsweredAnnouncementTo(B, ssB, <B, ekB, ct>) @ a2
     & Accepted(B, ekB, A, ekA, ssA) @ a3
+    & (Ex #x. CapturedSess(B, ekB) @ x & #x < #i)
+    & (All v0 v1 #x. CapturedSess(v0, v1) @ x ==> v0 = B & v1 = ekB)
+    & not (Ex v0 #x. Captured(v0) @ x)
     & (All v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x ==> #x = #l1 | #x = #l2)
     & (All v0 v1 v2 v3 v4 #x. Answered(v0, v1, v2, v3, v4) @ x ==> #x = #a1 | #x = #a2)
     & (All v0 v1 v2 v3 v4 #x. Accepted(v0, v1, v2, v3, v4) @ x ==> #x = #a3)
-    & (Ex #x. CapturedSess(B, ekB) @ x & #x < #i)
-    & (All D ek #x. CapturedSess(D, ek) @ x ==> D = B & ek = ekB)
-    & not (Ex O2 k2 h2 m2 #x. Sent(O2, k2, h2, m2) @ x)
-    & not (Ex D #x. Captured(D) @ x)
-    & not (Ex P #x. RevealOwner(P) @ x)
-    & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
-    & not (Ex H2 ek2 A2 ek3 O2 e2 w2 #x. StatePacketSent(H2, ek2, A2, ek3, O2, e2, w2) @ x)
-    & (All O1 O2 O3 #x #y #z. Owner(O1) @ x & Owner(O2) @ y & Owner(O3) @ z ==> #x = #y | #x = #z | #y = #z)
-    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
-    & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
-    & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
-    & not (Ex D c #x. Raised(D, c) @ x)
-    & not (Ex t2 #x. AdvTree(t2) @ x)
-    & not (Ex t1 D1 #x. KeyOut(t1, D1) @ x)
-    & not (Ex c1 #x. CodeGuessed(c1) @ x)"
+    & (All v0 v1 #x. Founded(v0, v1) @ x ==> #x = #f1 | #x = #f2)
+    & (All v0 v1 v2 #x. ApprovedRoot(v0, v1, v2) @ x ==> #x = #r1)
+    & (All v0 v1 v2 v3 #x. Approved(v0, v1, v2, v3) @ x ==> #x = #p1 | #x = #r1)
+    & (All v0 #x. Owner(v0) @ x ==> #x = #o1 | #x = #o2)
+    & (All v0 #x. Device(v0) @ x ==> #x = #d1 | #x = #d2)
+    & (All v0 v1 #x. Start(v0, v1) @ x ==> #x = #s1 | #x = #s2)
+    & not (Ex v0 v1 v2 v3 v4 v5 #x. Listed(v0, v1, v2, v3, v4, v5) @ x)
+    & not (Ex v0 v1 #x. KeyOut(v0, v1) @ x)
+    & not (Ex v0 #x. AdvTree(v0) @ x)
+    & not (Ex v0 #x. RevealOwner(v0) @ x)
+    & not (Ex v0 v1 v2 v3 v4 v5 v6 #x. StatePacketSent(v0, v1, v2, v3, v4, v5, v6) @ x)
+    & not (Ex v0 v1 v2 v3 v4 v5 v6 #x. CodeIssued(v0, v1, v2, v3, v4, v5, v6) @ x)
+    & not (Ex v0 #x. CodeGuessed(v0) @ x)
+    & not (Ex v0 v1 v2 v3 #x. Moved(v0, v1, v2, v3) @ x)
+    & not (Ex v0 v1 v2 #x. ApprovedUpdate(v0, v1, v2) @ x)
+    & not (Ex v0 v1 v2 v3 #x. SentBack(v0, v1, v2, v3) @ x)
+    & not (Ex v0 v1 #x. Raised(v0, v1) @ x)"
 
 // exception (Attacker): a packet from a session that the attacker announced with a copied key is accepted.
 //   "can obtain everything a compromised device stores and act on its behalf"
@@ -5488,58 +5640,82 @@ lemma attacker_session_under_a_copied_key_makes_a_packet: exists-trace
 // exception (goal 8): the attacker reads the payload through the session of the sender.
 //   "can learn through them only what they store or receive"
 lemma compromised_sender_session_exposes_its_payload: exists-trace
-  "Ex O e A ekA B ekB t q m ssA ssB #i #k #d #l1 #l2 #a1 #a2 #a3.
-      Sent(O, 'setup', <e, A, ekA, B, ekB, t, q>, m) @ i & K(m) @ k & Device(B) @ d & not (A = B)
-    & Learned(A, O, e, A, B) @ l1 & Learned(B, O, e, A, A) @ l2
-    & Answered(B, ekB, A, ekA, ssB) @ a1 & Answered(A, ekA, B, ekB, ssA) @ a2
+  "Ex P w1 Q e A ekA B ekB t q m ssA ssB ct tree j1 j2 nA nB #i #k #d1 #d2 #s1 #s2 #l1 #l2 #a1 #a2 #a3 #f1 #f2 #r1 #p1 #o1 #o2.
+      Sent(<P, w1, h(Q)>, 'setup', <e, A, ekA, B, ekB, t, q>, m) @ i & K(m) @ k
+    & (All v0 v1 v2 v3 #x. Sent(v0, v1, v2, v3) @ x ==> #x = #i)
+    & not (Ex v0 v1 v2 v3 #x. Received(v0, v1, v2, v3) @ x)
+    & Device(A) @ d1 & Device(B) @ d2 & not (A = B) & Start(A, ekA) @ s1 & Start(B, ekB) @ s2
+    & Owner(P) @ o1 & Owner(Q) @ o2 & Founded(A, <P, w1, h(Q)>) @ f1 & Founded(B, <P, w1, h(Q)>) @ f2
+    & ApprovedRoot(<P, w1, h(Q)>, e, A) @ r1 & OwnerTree(tree) @ r1 & InTree(tree, <'line', j1, A, nA>) @ r1
+    & Approved(<P, w1, h(Q)>, e, A, B) @ p1 & InTree(tree, <'line', j2, B, nB>) @ p1 & not (#p1 = #r1)
+    & Learned(A, <P, w1, h(Q)>, e, A, B) @ l1 & Included(tree, <'line', j1, A, nA>) @ l1 & Included(tree, <'line', j2, B, nB>) @ l1
+    & Learned(B, <P, w1, h(Q)>, e, A, A) @ l2 & Included(tree, <'line', j1, A, nA>) @ l2
+    & Answered(B, ekB, A, ekA, ssB) @ a1 & AnsweredAnnouncementTo(B, ssB, 'any') @ a1
+    & Answered(A, ekA, B, ekB, ssA) @ a2 & AnsweredAnnouncementTo(A, ssA, <A, ekA, ct>) @ a2
     & Accepted(A, ekA, B, ekB, ssB) @ a3
+    & (Ex #x. CapturedSess(A, ekA) @ x & #x < #k)
+    & (All v0 v1 #x. CapturedSess(v0, v1) @ x ==> v0 = A & v1 = ekA)
+    & not (Ex v0 #x. Captured(v0) @ x)
     & (All v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x ==> #x = #l1 | #x = #l2)
     & (All v0 v1 v2 v3 v4 #x. Answered(v0, v1, v2, v3, v4) @ x ==> #x = #a1 | #x = #a2)
     & (All v0 v1 v2 v3 v4 #x. Accepted(v0, v1, v2, v3, v4) @ x ==> #x = #a3)
-    & (Ex #x. CapturedSess(A, ekA) @ x & #x < #k)
-    & (All D ek #x. CapturedSess(D, ek) @ x ==> D = A & ek = ekA)
-    & (All O1 k1 h1 m1 O2 k2 h2 m2 #x #y. Sent(O1, k1, h1, m1) @ x & Sent(O2, k2, h2, m2) @ y ==> #x = #y)
-    & not (Ex D #x. Captured(D) @ x)
-    & not (Ex P #x. RevealOwner(P) @ x)
-    & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
-    & not (Ex H2 ek2 A2 ek3 O2 e2 w2 #x. StatePacketSent(H2, ek2, A2, ek3, O2, e2, w2) @ x)
-    & (All O1 O2 O3 #x #y #z. Owner(O1) @ x & Owner(O2) @ y & Owner(O3) @ z ==> #x = #y | #x = #z | #y = #z)
-    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
-    & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
-    & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
-    & not (Ex D c #x. Raised(D, c) @ x)
-    & not (Ex t2 #x. AdvTree(t2) @ x)
-    & not (Ex t1 D1 #x. KeyOut(t1, D1) @ x)
-    & not (Ex c1 #x. CodeGuessed(c1) @ x)"
+    & (All v0 v1 #x. Founded(v0, v1) @ x ==> #x = #f1 | #x = #f2)
+    & (All v0 v1 v2 #x. ApprovedRoot(v0, v1, v2) @ x ==> #x = #r1)
+    & (All v0 v1 v2 v3 #x. Approved(v0, v1, v2, v3) @ x ==> #x = #p1 | #x = #r1)
+    & (All v0 #x. Owner(v0) @ x ==> #x = #o1 | #x = #o2)
+    & (All v0 #x. Device(v0) @ x ==> #x = #d1 | #x = #d2)
+    & (All v0 v1 #x. Start(v0, v1) @ x ==> #x = #s1 | #x = #s2)
+    & not (Ex v0 v1 v2 v3 v4 v5 #x. Listed(v0, v1, v2, v3, v4, v5) @ x)
+    & not (Ex v0 v1 #x. KeyOut(v0, v1) @ x)
+    & not (Ex v0 #x. AdvTree(v0) @ x)
+    & not (Ex v0 #x. RevealOwner(v0) @ x)
+    & not (Ex v0 v1 v2 v3 v4 v5 v6 #x. StatePacketSent(v0, v1, v2, v3, v4, v5, v6) @ x)
+    & not (Ex v0 v1 v2 v3 v4 v5 v6 #x. CodeIssued(v0, v1, v2, v3, v4, v5, v6) @ x)
+    & not (Ex v0 #x. CodeGuessed(v0) @ x)
+    & not (Ex v0 v1 v2 v3 #x. Moved(v0, v1, v2, v3) @ x)
+    & not (Ex v0 v1 v2 #x. ApprovedUpdate(v0, v1, v2) @ x)
+    & not (Ex v0 v1 v2 v3 #x. SentBack(v0, v1, v2, v3) @ x)
+    & not (Ex v0 v1 #x. Raised(v0, v1) @ x)"
 
 // exception (goal 8): the attacker reads the payload through the session of the receiver.
 //   "can learn through them only what they store or receive"
 lemma compromised_receiver_session_exposes_its_payload: exists-trace
-  "Ex O e A ekA B ekB t q m ssA ssB #i #k #d #l1 #l2 #a1 #a2 #a3.
-      Sent(O, 'setup', <e, A, ekA, B, ekB, t, q>, m) @ i & K(m) @ k & Device(B) @ d & not (A = B)
-    & Learned(A, O, e, A, B) @ l1 & Learned(B, O, e, A, A) @ l2
-    & Answered(B, ekB, A, ekA, ssB) @ a1 & Answered(A, ekA, B, ekB, ssA) @ a2
+  "Ex P w1 Q e A ekA B ekB t q m ssA ssB ct tree j1 j2 nA nB #i #k #d1 #d2 #s1 #s2 #l1 #l2 #a1 #a2 #a3 #f1 #f2 #r1 #p1 #o1 #o2.
+      Sent(<P, w1, h(Q)>, 'setup', <e, A, ekA, B, ekB, t, q>, m) @ i & K(m) @ k
+    & (All v0 v1 v2 v3 #x. Sent(v0, v1, v2, v3) @ x ==> #x = #i)
+    & not (Ex v0 v1 v2 v3 #x. Received(v0, v1, v2, v3) @ x)
+    & Device(A) @ d1 & Device(B) @ d2 & not (A = B) & Start(A, ekA) @ s1 & Start(B, ekB) @ s2
+    & Owner(P) @ o1 & Owner(Q) @ o2 & Founded(A, <P, w1, h(Q)>) @ f1 & Founded(B, <P, w1, h(Q)>) @ f2
+    & ApprovedRoot(<P, w1, h(Q)>, e, A) @ r1 & OwnerTree(tree) @ r1 & InTree(tree, <'line', j1, A, nA>) @ r1
+    & Approved(<P, w1, h(Q)>, e, A, B) @ p1 & InTree(tree, <'line', j2, B, nB>) @ p1 & not (#p1 = #r1)
+    & Learned(A, <P, w1, h(Q)>, e, A, B) @ l1 & Included(tree, <'line', j1, A, nA>) @ l1 & Included(tree, <'line', j2, B, nB>) @ l1
+    & Learned(B, <P, w1, h(Q)>, e, A, A) @ l2 & Included(tree, <'line', j1, A, nA>) @ l2
+    & Answered(B, ekB, A, ekA, ssB) @ a1 & AnsweredAnnouncementTo(B, ssB, 'any') @ a1
+    & Answered(A, ekA, B, ekB, ssA) @ a2 & AnsweredAnnouncementTo(A, ssA, <A, ekA, ct>) @ a2
     & Accepted(A, ekA, B, ekB, ssB) @ a3
+    & (Ex #x. CapturedSess(B, ekB) @ x & #x < #k)
+    & (All v0 v1 #x. CapturedSess(v0, v1) @ x ==> v0 = B & v1 = ekB)
+    & not (Ex v0 #x. Captured(v0) @ x)
     & (All v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x ==> #x = #l1 | #x = #l2)
     & (All v0 v1 v2 v3 v4 #x. Answered(v0, v1, v2, v3, v4) @ x ==> #x = #a1 | #x = #a2)
     & (All v0 v1 v2 v3 v4 #x. Accepted(v0, v1, v2, v3, v4) @ x ==> #x = #a3)
-    & (Ex #x. CapturedSess(B, ekB) @ x & #x < #k)
-    & (All D ek #x. CapturedSess(D, ek) @ x ==> D = B & ek = ekB)
-    & (All O1 k1 h1 m1 O2 k2 h2 m2 #x #y. Sent(O1, k1, h1, m1) @ x & Sent(O2, k2, h2, m2) @ y ==> #x = #y)
-    & not (Ex D #x. Captured(D) @ x)
-    & not (Ex P #x. RevealOwner(P) @ x)
-    & not (Ex i H1 f1 N1 g1 q1 P1 #x. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ x)
-    & not (Ex H2 ek2 A2 ek3 O2 e2 w2 #x. StatePacketSent(H2, ek2, A2, ek3, O2, e2, w2) @ x)
-    & (All O1 O2 O3 #x #y #z. Owner(O1) @ x & Owner(O2) @ y & Owner(O3) @ z ==> #x = #y | #x = #z | #y = #z)
-    & (All D ek1 ek2 #x #y. Start(D, ek1) @ x & Start(D, ek2) @ y ==> #x = #y)
-    & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
-    & not (Ex z1 z2 z3 #x. ApprovedUpdate(z1, z2, z3) @ x)
-    & not (Ex A B c1 c2 #x. SentBack(A, B, c1, c2) @ x)
-    & not (Ex D c #x. Raised(D, c) @ x)
-    & not (Ex t2 #x. AdvTree(t2) @ x)
-    & not (Ex t1 D1 #x. KeyOut(t1, D1) @ x)
-    & not (Ex c1 #x. CodeGuessed(c1) @ x)"
+    & (All v0 v1 #x. Founded(v0, v1) @ x ==> #x = #f1 | #x = #f2)
+    & (All v0 v1 v2 #x. ApprovedRoot(v0, v1, v2) @ x ==> #x = #r1)
+    & (All v0 v1 v2 v3 #x. Approved(v0, v1, v2, v3) @ x ==> #x = #p1 | #x = #r1)
+    & (All v0 #x. Owner(v0) @ x ==> #x = #o1 | #x = #o2)
+    & (All v0 #x. Device(v0) @ x ==> #x = #d1 | #x = #d2)
+    & (All v0 v1 #x. Start(v0, v1) @ x ==> #x = #s1 | #x = #s2)
+    & not (Ex v0 v1 v2 v3 v4 v5 #x. Listed(v0, v1, v2, v3, v4, v5) @ x)
+    & not (Ex v0 v1 #x. KeyOut(v0, v1) @ x)
+    & not (Ex v0 #x. AdvTree(v0) @ x)
+    & not (Ex v0 #x. RevealOwner(v0) @ x)
+    & not (Ex v0 v1 v2 v3 v4 v5 v6 #x. StatePacketSent(v0, v1, v2, v3, v4, v5, v6) @ x)
+    & not (Ex v0 v1 v2 v3 v4 v5 v6 #x. CodeIssued(v0, v1, v2, v3, v4, v5, v6) @ x)
+    & not (Ex v0 #x. CodeGuessed(v0) @ x)
+    & not (Ex v0 v1 v2 v3 #x. Moved(v0, v1, v2, v3) @ x)
+    & not (Ex v0 v1 v2 #x. ApprovedUpdate(v0, v1, v2) @ x)
+    & not (Ex v0 v1 v2 v3 #x. SentBack(v0, v1, v2, v3) @ x)
+    & not (Ex v0 v1 #x. Raised(v0, v1) @ x)"
 
 // exception (goal 8): a payload sent to a session that the attacker announced with a copied key is read.
 //   "can learn through them only what they store or receive"

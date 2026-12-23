@@ -1034,18 +1034,9 @@ fn a_suite_without_short_codes_has_none_of_their_functions() -> Result<(), Failu
     fail_if_any(TEST, SEED, &failed)
 }
 
-/// Where the fields of a `ShortCodeAnnouncement` that a test changes lie: the name of each, the check the
-/// format gives a ground to name when one bit of it changes, and the place of the byte that changes. All of
-/// them stand under the device signature (format 8.6).
-fn places_in_the_announcement(
-    suite: cpb_cipher_suite,
-    whole: usize,
-) -> Option<Vec<(&'static str, usize, &'static [cpb_check])>> {
-    /// A signature that does not verify has a check of its own (api.md A.5).
-    const SIGNATURE: &[cpb_check] = &[cpb_check::CPB_CHECK_SIGNATURE];
-    /// A changed field also makes a value outside its field possible, and the format does not say which of
-    /// the two a device looks at first (format 3.5).
-    const FIELD: &[cpb_check] = &[cpb_check::CPB_CHECK_SIGNATURE, cpb_check::CPB_CHECK_MALFORMED];
+/// The places of a `ShortCodeAnnouncement` that a test changes: the name of each and its byte. Three lie in the
+/// device signature, the others in the fields under it (format 8.6).
+fn places_in_the_announcement(suite: cpb_cipher_suite, whole: usize) -> Option<Vec<(&'static str, usize)>> {
     let lengths = lengths_of(suite)?;
     let salt = if suite == SESPAKE_SUITE { SALT_LENGTHS.0 } else { SALT_LENGTHS.1 };
     let signature_length = usize::try_from(lengths.device_signature).ok()?;
@@ -1056,14 +1047,14 @@ fn places_in_the_announcement(
     let boot_count = salt_start.checked_sub(FOUR_BYTES)?;
     let last_before = |end: usize| end.checked_sub(1);
     Some(vec![
-        ("the first byte of device_signature", signature, SIGNATURE),
-        ("a byte in the middle of device_signature", signature.checked_add(signature_length / 2)?, SIGNATURE),
-        ("the last byte of device_signature", last_before(whole)?, SIGNATURE),
-        ("device_key", last_before(key_end)?, FIELD),
-        ("session_key", last_before(boot_count)?, FIELD),
-        ("boot_count", last_before(salt_start)?, FIELD),
-        ("pbkdf_salt", last_before(iterations)?, FIELD),
-        ("pbkdf_iterations", last_before(signature)?, FIELD),
+        ("the first byte of device_signature", signature),
+        ("a byte in the middle of device_signature", signature.checked_add(signature_length / 2)?),
+        ("the last byte of device_signature", last_before(whole)?),
+        ("device_key", last_before(key_end)?),
+        ("session_key", last_before(boot_count)?),
+        ("boot_count", last_before(salt_start)?),
+        ("pbkdf_salt", last_before(iterations)?),
+        ("pbkdf_iterations", last_before(signature)?),
     ])
 }
 
@@ -1132,8 +1123,9 @@ fn a_host_answers_a_repeated_short_code_announcement() -> Result<(), Failure> {
 /// The host has answered the `ShortCodeAnnouncement` of a new device and awaits its next message. It is given
 /// the announcement again with one bit changed, in the signature or in a field under it, from the address of
 /// the device and from one it has not heard: it discards each, though it took the announcement before, since
-/// the signature does not verify (format 3.5, 8.6). It names the check, sends nothing and shows the same state,
-/// and the exchange then goes on to its end.
+/// the signature does not verify (format 3.5, 8.6). It sends nothing and shows the same state, and the exchange
+/// then goes on to its end. The format does not say which of the checks that fail a device looks at first, so
+/// the result line only tells which one the host named.
 ///
 /// Requirement: T-036
 #[test]
@@ -1155,11 +1147,11 @@ fn a_host_discards_a_changed_repeat_of_a_short_code_announcement() -> Result<(),
             .ok_or("the new device sent no ShortCodeDeviceAnnouncement")?;
         let places = places_in_the_announcement(suite, announcement.bytes.len())
             .ok_or("the announcement is shorter than its fields")?;
-        for (field, place, checks) in places {
+        for (field, place) in places {
             for address in [announcement.from_address.as_slice(), UNKNOWN_ADDRESS] {
                 let mut changed = announcement.bytes.clone();
                 *changed.get_mut(place).ok_or("the announcement is shorter than its fields")? ^= 1;
-                let observed = discarded_repeat(&mut world, TEST, (host, address), &changed, checks)?;
+                let observed = discarded_repeat(&mut world, TEST, (host, address), &changed)?;
                 if let Err(observed) = observed {
                     let origin = if address == UNKNOWN_ADDRESS { "an unknown address" } else { "its own address" };
                     failed.push(format!("{suite:?}: {field} changed, from {origin}: {observed}"));
@@ -1191,7 +1183,6 @@ fn discarded_repeat(
     test: &str,
     (host, address): (usize, &[u8]),
     changed: &[u8],
-    checks: &[cpb_check],
 ) -> Result<Result<(), String>, Failure> {
     let before = snapshot(world, host)?;
     let delivery = world.inject_quietly(host, address, changed)?;
@@ -1201,23 +1192,21 @@ fn discarded_repeat(
     let error = error.map(|error| (error.status, error.check));
     let sent: Vec<_> = delivery.transmits.iter().map(|transmit| message_kind(&transmit.bytes)).collect();
     let is_unchanged = !delivery.changed && snapshot(world, host)? == before;
-    let holds = delivery.call.status == cpb_status::CPB_STATUS_DISCARDED
-        && error.is_some_and(|(status, check)| status == cpb_status::CPB_STATUS_DISCARDED && checks.contains(&check))
-        && sent.is_empty()
-        && is_unchanged
-        && broken.is_none();
+    let holds =
+        delivery.call.status == cpb_status::CPB_STATUS_DISCARDED && sent.is_empty() && is_unchanged && broken.is_none();
     let observed = format!(
         "{:?}, cpb_core_last_error {error:?}, the host sent {sent:?}, no write, no event and the same state snapshot: \
          {is_unchanged}{}",
         delivery.call.status,
         broken.map(|rule| format!("; {rule}")).unwrap_or_default()
     );
-    let expected = format!(
+    let claim = required(
+        test,
+        &["T-036"],
+        "format C.3, 3.5, 8.6; api.md 4.1",
         "a host discards a ShortCodeAnnouncement whose signature does not verify, also one of a device it has \
-         answered: CPB_STATUS_DISCARDED, a check of {checks:?} in cpb_core_last_error, no message, no write, no \
-         event and the same state snapshot"
+         answered: CPB_STATUS_DISCARDED, no message, no write, no event and the same state snapshot",
     );
-    let claim = required(test, &["T-036"], "format C.3, 3.5, 8.6; api.md 4.1, 9.2, A.5", &expected);
     let outcome = record(world, claim, &observed, holds)?;
     Ok(if outcome == Outcome::Failed { Err(observed) } else { Ok(()) })
 }

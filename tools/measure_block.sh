@@ -132,7 +132,7 @@ done
 python3 -c "import tomllib" 2> /dev/null || stopped "python3 is older than 3.11"
 export RUSTUP_HOME=$TOOLS/rust/rustup CARGO_HOME=$TOOLS/rust/cargo PATH=$TOOLS/rust/cargo/bin:$PATH
 unset RUSTUP_TOOLCHAIN CARGO_TARGET_DIR RUSTFLAGS
-if [ ! -x "$CARGO_HOME/bin/rustup" ]; then
+if [ ! -x "$CARGO_HOME/bin/cargo" ]; then
   take "taking rustup $RUSTUP" curl -fsSL -o "$RUN/rustup-init" \
     "https://static.rust-lang.org/rustup/archive/$RUSTUP/$HOST/rustup-init"
   echo "$RUSTUP_SHA  $RUN/rustup-init" | sha256sum -c --quiet > /dev/null 2>&1 ||
@@ -141,13 +141,21 @@ if [ ! -x "$CARGO_HOME/bin/rustup" ]; then
   take "installing rustup" "$RUN/rustup-init" -y -q --no-modify-path --default-toolchain none --profile minimal
 fi
 toolchain() { echo "$RUSTUP_HOME/toolchains/$1-$HOST"; }
+# has_rust VERSION [PART...]: whether that toolchain is here whole, with those components or targets: rustup writes
+# the list of its parts last, so an installation that was stopped halfway has none of them there.
+has_rust() {
+  local part
+  for part in '' "${@:2}"; do
+    grep -qs "\"$part" "$(toolchain "$1")/lib/rustlib/multirust-config.toml" || return 1
+  done
+}
 install_rust() { take "taking Rust $1" rustup -q toolchain install "$1" --profile minimal --no-self-update "${@:2}"; }
-[ -x "$(toolchain $STABLE)/bin/cargo" ] || install_rust $STABLE
+has_rust $STABLE || install_rust $STABLE
 readonly LIBRARY_SOURCE=$RUSTUP_HOME/toolchains/$STABLE-$HOST/lib/rustlib/src/rust/library
-[ -d "$LIBRARY_SOURCE" ] ||
+has_rust $STABLE rust-src ||
   take "taking the source of the standard library" rustup -q component add --toolchain $STABLE rust-src
 for triple in $MICROCONTROLLERS; do
-  [ -d "$(toolchain $STABLE)/lib/rustlib/$triple" ] ||
+  has_rust $STABLE "$triple" ||
     take "taking the target $triple" rustup -q target add --toolchain $STABLE "$triple"
 done
 # The measurements call cargo without naming a toolchain.

@@ -1092,6 +1092,20 @@ class NewGroupStateTest(unittest.TestCase):
             receiver.receive(sender.name, packet)
             self.assertEqual(kinds(receiver)[-1], step)
 
+    def test_an_announcement_completes_a_pipe_the_other_side_answered(self) -> None:
+        group = JoinedGroup((FIRST_NAME, SECOND_NAME))
+        sender, receiver = group.members
+        sender.answer_announcements = False
+        sender.start_session()
+        group.network.run()
+        with self.assertRaises(ValueError):
+            sender.pipe_with(receiver.reference)
+        receiver.receive(sender.name, sender.announcement(receiver.reference, {}))
+        group.network.run()
+        packet = sender.send_content(receiver.reference, "SetupPacketContent", {})
+        receiver.receive(sender.name, packet)
+        self.assertEqual(kinds(receiver)[-1], "content")
+
 
 def evidence_checks(wire: Wire, data: bytes) -> dict[str, bool]:
     """The checks of Section 7.3 on copied key evidence."""

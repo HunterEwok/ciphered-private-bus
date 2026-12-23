@@ -1644,6 +1644,7 @@ class Device:
             "device_signature": b"",
         }
         type_name = "SessionAnnouncement"
+        pipe = None
         if device is not None:
             pipe = self.pipe_for(self.peers[device], PAIR, group)
             secret, encapsulation = self.encapsulate(pipe.peer.session_key)
@@ -1664,6 +1665,9 @@ class Device:
         data = self.wire.signed(type_name, merge(value, changes), self.private_key, group)
         if signed_changes:
             data = self.wire.write(type_name, merge(self.wire.read(type_name, data), signed_changes))
+        if pipe is not None and not (changes or signed_changes or fresh_session_key):
+            # The other side may have answered an earlier announcement of this session already.
+            self.complete(pipe)
         return self.with_line(data)
 
     def evidence(self, variant: str = "", signer: bytes | None = None) -> bytes:

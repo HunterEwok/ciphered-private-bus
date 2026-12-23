@@ -74,25 +74,27 @@ class Reading(unittest.TestCase):
 
     def test_a_call_of_a_method_knows_its_place(self):
         method, pointer = (call for call in self.calls if call.callee is None)
-        self.assertEqual((method.signature, method.slot), (ir.Signature("i32", ("ptr", "i32")), 16))
-        self.assertEqual((pointer.signature, pointer.slot), (ir.Signature("void", ("ptr",)), None))
+        self.assertEqual(method.signature, ir.Signature("i32", ("ptr", "i32")))
+        self.assertEqual(method.pointer, ir.Pointer(offset=16, is_from_table=True))
+        self.assertEqual((pointer.signature, pointer.pointer), (ir.Signature("void", ("ptr",)), ir.UNKNOWN))
 
-    def source_of_a_call(self, *steps):
-        """The place and the source of a call through %1, which `steps` make."""
+    def pointer_of_a_call(self, *steps):
+        """The pointer of a call through %1, which `steps` make."""
         lines = "\n".join(["define void @f() {", *steps, "call void %1(ptr null)", "ret void", "}"])
         (made,) = ir.read_module(f"{lines}\n", 4).functions["f"].calls
-        return made.slot, made.source
+        return made.pointer
 
     def test_a_call_of_a_method_of_a_known_table(self):
         mark = "align 4, !invariant.load !3"
         in_one = f'%1 = load ptr, ptr getelementptr inbounds nuw (i8, ptr @"a.b", i32 44), {mark}'
-        self.assertEqual(self.source_of_a_call(in_one), (44, ("a.b", 44)))
+        self.assertEqual(self.pointer_of_a_call(in_one), ir.Pointer(None, None, 44, True, ("a.b", 44)))
         in_two = ("%2 = getelementptr inbounds i8, ptr @table, i32 16", f"%1 = load ptr, ptr %2, {mark}")
-        self.assertEqual(self.source_of_a_call(*in_two), (16, ("table", 16)))
-        self.assertEqual(self.source_of_a_call(f"%1 = load ptr, ptr @table, {mark}"), (0, ("table", 0)))
+        self.assertEqual(self.pointer_of_a_call(*in_two), ir.Pointer(None, None, 16, True, ("table", 16)))
+        at_the_start = f"%1 = load ptr, ptr @table, {mark}"
+        self.assertEqual(self.pointer_of_a_call(at_the_start), ir.Pointer(None, None, 0, True, ("table", 0)))
         # Without the mark only the table can say that its value does not change.
         unmarked = "%1 = load ptr, ptr getelementptr (i8, ptr @table, i32 8), align 4"
-        self.assertEqual(self.source_of_a_call(unmarked), (None, ("table", 8)))
+        self.assertEqual(self.pointer_of_a_call(unmarked), ir.Pointer(None, None, 8, False, ("table", 8)))
 
     def test_a_call_from_a_place_that_is_not_known(self):
         mark = "align 4, !invariant.load !3"
@@ -102,7 +104,20 @@ class Reading(unittest.TestCase):
             "%1 = phi ptr [ %2, %a ], [ %3, %b ]",
         ):
             with self.subTest(step=step):
-                self.assertEqual(self.source_of_a_call(step), (None, None))
+                self.assertEqual(self.pointer_of_a_call(step), ir.UNKNOWN)
+
+    def test_where_the_arguments_of_a_call_come_from(self):
+        text = """define void @f(i32 noundef range(i32 0, 9) %0, ptr nonnull %method.44.val) {
+%1 = getelementptr i8, ptr %t, i32 44
+%2 = load ptr, ptr %1, align 4
+call void %method.44.val(ptr nonnull @"a b", i32 %0, ptr %2, ptr %3, i32 7, ptr getelementptr (i8, ptr @c, i32 4))
+ret void
+}
+"""
+        (made,) = ir.read_module(text, 4).functions["f"].calls
+        self.assertEqual(made.pointer, ir.Pointer(parameter=1))
+        known = (ir.Pointer(name="a b"), ir.Pointer(parameter=0), ir.Pointer(offset=44))
+        self.assertEqual(made.passed, (*known, ir.UNKNOWN, ir.UNKNOWN, ir.UNKNOWN))
 
     def test_constants_are_told_from_variables(self):
         module = ir.read_module("@c = constant [1 x ptr] [ptr @a]\n@v = global [1 x ptr] [ptr @a]\n", 4)

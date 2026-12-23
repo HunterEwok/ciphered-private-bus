@@ -9,8 +9,10 @@ arguments; when the pointer was read from a table of methods (vtable), also the 
 The functions such a call may reach are those whose address the program takes, with the same types
 and, where it is known, at the same place of a table. That set holds every function the call can
 really reach, and may hold others. Where the table itself is known, a constant with a name, the call
-reaches the one function at that place. So this module notes which function or constant holds which
-address: one that only unused code holds never gets into a pointer.
+reaches the one function at that place. Where the pointer is an argument of the function that calls
+through it, the call reaches what the callers of that function pass there. So this module notes which
+function or constant holds which address, and what every call passes on: an address that only unused
+code holds never gets into a pointer.
 
 A call of a function that never returns is left out, with the addresses it is given: in this library
 that is the way into the panic handler, which stops the process or the device.
@@ -69,19 +71,36 @@ class Signature:
 
 
 @dataclass(frozen=True)
+class Pointer:
+    """Where a function has a value from; each part is None where it is not known."""
+
+    # The function, constant or variable whose address the value is.
+    name: str | None = None
+    # The number of the argument of the function that the value is.
+    parameter: int | None = None
+    # The offset the value was read at from a pointer. Only `is_from_table` says that this pointer led
+    # to a table of methods.
+    offset: int | None = None
+    is_from_table: bool = False
+    # The name of the constant or variable the value was read from and the offset in it.
+    source: tuple[str, int] | None = None
+
+
+UNKNOWN = Pointer()
+
+
+@dataclass(frozen=True)
 class Call:
-    """One call; `callee` is None where the function is reached through a pointer."""
+    """One call; `callee` is None where the function is reached through `pointer`."""
 
     signature: Signature
     callee: str | None
-    # The offset in a table of methods the pointer was read from, None where it is not known.
-    slot: int | None
     attributes: frozenset[str]
+    pointer: Pointer = UNKNOWN
     # The functions and constants whose addresses the call passes on.
     given: frozenset[str] = frozenset()
-    # The name of the constant or variable the pointer was read from and the offset in it, None where
-    # they are not known.
-    source: tuple[str, int] | None = None
+    # Where the caller has each argument from.
+    passed: tuple[Pointer, ...] = ()
 
 
 @dataclass
@@ -184,6 +203,8 @@ class CallText:
     callee: str | None
     signature: Signature
     attributes: frozenset[str]
+    # The last word of every argument: its name or value, or a part of a longer expression.
+    values: tuple[str, ...] = ()
 
 
 def read_call_text(text: str) -> CallText:
@@ -201,9 +222,11 @@ def read_call_text(text: str) -> CallText:
             if not words:
                 raise IrError(f"a function has no type: {text}")
             arguments = split_outside(text[match.end() + 1 : end - 1], ",")
-            types = tuple(split_outside(argument, " ")[0] for argument in arguments)
+            words_of_arguments = [split_outside(argument, " ") for argument in arguments]
+            types = tuple(argument[0] for argument in words_of_arguments)
+            values = tuple(argument[-1] for argument in words_of_arguments)
             attributes = frozenset(word.rstrip(",") for word in [*words, *split_outside(text[end:], " ")])
-            return CallText(match[0], Signature(words[-1], types), attributes)
+            return CallText(match[0], Signature(words[-1], types), attributes, values)
     raise IrError(f"no function found: {text}")
 
 
@@ -213,7 +236,9 @@ class ModuleReader:
     def __init__(self, text: str, pointer_bytes: int) -> None:
         self.module = Module(pointer_bytes)
         self.function: Function | None = None
-        # Of the function being read: the values read from memory, and the places in it, by name.
+        # Of the function being read: the numbers of its arguments, the values read from memory, and
+        # the places in it, by name.
+        self.parameters: dict[str, int] = {}
         self.loads: dict[str, tuple[str, int, bool]] = {}
         self.fields: dict[str, tuple[str, int]] = {}
         for line in text.splitlines():
@@ -244,6 +269,7 @@ class ModuleReader:
         text = read_call_text(line.removesuffix("{"))
         name = plain_name(text.callee or "")
         self.function = Function(name, text.signature, text.attributes)
+        self.parameters = {value: number for number, value in enumerate(text.values) if value.startswith("%")}
         self.loads = {}
         self.fields = {}
         copy = COPY_FOR_INLINING in text.attributes
@@ -282,22 +308,28 @@ class ModuleReader:
             used.remove(text.callee)
         is_direct = text.callee.startswith("@")
         callee = plain_name(text.callee) if is_direct else None
-        slot, source = (None, None) if is_direct else self.read_from(text.callee)
+        pointer = UNKNOWN if is_direct else self.origin(text.callee)
         given = frozenset(plain_name(name) for name in used)
-        function.calls.append(Call(text.signature, callee, slot, text.attributes, given, source))
+        passed = tuple(self.origin(value) for value in text.values)
+        function.calls.append(Call(text.signature, callee, text.attributes, pointer, given, passed))
 
-    def read_from(self, pointer: str) -> tuple[int | None, tuple[str, int] | None]:
-        """The offset in a table of methods that `pointer` was read from, and the constant or variable
-        with the offset in it; each None if not known."""
-        if pointer not in self.loads:
-            return None, None
-        address, place, is_constant = self.loads[pointer]
-        is_in_table = address in self.fields or address.startswith("@")
+    def origin(self, value: str) -> Pointer:
+        """Where the function being read has `value` from."""
+        if GLOBAL_NAME_RE.fullmatch(value):
+            return Pointer(name=plain_name(value))
+        if value in self.parameters:
+            return Pointer(parameter=self.parameters[value])
+        if value not in self.loads:
+            return UNKNOWN
+        address, offset, is_constant = self.loads[value]
+        if address not in self.fields and not address.startswith("@"):
+            # The address may be that of a place inside of a table.
+            return UNKNOWN
         while address in self.fields:
-            address, offset = self.fields[address]
-            place += offset
-        source = (plain_name(address), place) if address.startswith("@") else None
-        return place if is_constant and is_in_table else None, source
+            address, further = self.fields[address]
+            offset += further
+        source = (plain_name(address), offset) if address.startswith("@") else None
+        return Pointer(offset=offset, is_from_table=is_constant, source=source)
 
     def read_global(self, name: str, rest: str) -> None:
         """Reads a constant or a variable: an alias, or the addresses its value holds."""

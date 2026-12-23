@@ -82,6 +82,8 @@ RUNTIME_NAME_PREFIX = "__"
 RUNTIME_MEMORY_FUNCTIONS = {"bcmp", "memcmp", "memcpy", "memmove", "memset", "strlen"}
 # Calls of these names are instructions or calls of the runtime, never functions of a module.
 INTRINSIC_PREFIX = "llvm."
+# The compiler of Rust names its tables of methods so.
+TABLE_NAME_PREFIX = "vtable."
 # Between the parts of the path of a function.
 PATH_SEPARATOR = "::"
 # Tables for unwinding the stack: the library never unwinds, and a firmware drops them.
@@ -207,6 +209,21 @@ class Depth:
     next_node: Node | None
 
 
+@dataclass(frozen=True)
+class Place:
+    """Where the address of a function stands: the offset in a constant, None where it is not known,
+    and whether the constant is a table of methods."""
+
+    offset: int | None
+    is_in_table: bool
+
+    def may_be_at(self, offset: int, is_from_table: bool) -> bool:
+        """Whether a pointer read at `offset` may be this address. Rust has no way to take a method
+        out of a table and keep it elsewhere, so an address in a table is met only at its offset, also
+        by a read that nothing marks as one from a table."""
+        return self.offset in {None, offset} or not (self.is_in_table or is_from_table)
+
+
 @dataclass
 class CallGraph:
     """The functions of all modules and the calls between them."""
@@ -217,7 +234,10 @@ class CallGraph:
     # The functions a pointer may lead to, by their types, and the places their addresses stand at:
     # empty until `follow_addresses` finds them.
     by_signature: dict[ir.Signature, list[Node]] = field(default_factory=dict)
-    places: dict[Node, set[int | None]] = field(default_factory=dict)
+    places: dict[Node, set[Place]] = field(default_factory=dict)
+    # The functions the way begins with, and the calls of every function by its name: found with them.
+    roots: set[Node] = field(default_factory=set)
+    callers: dict[Node, list[tuple[Node, ir.Call]]] = field(default_factory=dict)
     never_return: set[str] = field(default_factory=set)
     edges: dict[Node, set[Node]] = field(default_factory=dict)
     outside: set[str] = field(default_factory=set)
@@ -236,20 +256,23 @@ class CallGraph:
         """Finds the functions that a pointer may lead to: those whose address is taken by a function
         or a constant that `roots` lead to, through calls and through other addresses."""
         waiting = list(roots)
+        self.roots.update(waiting)
         met = set(waiting)
         while waiting:
             holder = waiting.pop()
+            is_table = holder[1].startswith(TABLE_NAME_PREFIX)
             for name, place in self.addresses(holder):
                 nodes = self.named(holder[0], name)
                 for node in nodes:
                     if node not in self.places:
                         self.places[node] = set()
                         self.by_signature.setdefault(self.function(node).signature, []).append(node)
-                    self.places[node].add(place)
+                    self.places[node].add(Place(place, is_table))
                 found = nodes or self.constants(holder[0], name)
                 waiting.extend(node for node in found if node not in met and node[1] not in self.never_return)
                 met.update(found)
-            for node in self.direct_callees(holder):
+            for node, call in self.direct_calls(holder):
+                self.callers.setdefault(node, []).append((holder, call))
                 if node not in met:
                     met.add(node)
                     waiting.append(node)
@@ -276,10 +299,15 @@ class CallGraph:
             if not code.never_returns(call.attributes) and call.callee not in self.never_return
         ]
 
-    def direct_callees(self, holder: Node) -> list[Node]:
-        """The functions that a function calls by their names."""
-        names = [call.callee for call in self.counted_calls(holder) if call.callee is not None]
-        return [node for name in names for node in self.named(holder[0], name) if node[1] not in self.never_return]
+    def direct_calls(self, holder: Node) -> list[tuple[Node, ir.Call]]:
+        """The calls of a function by a name, each with the function called."""
+        return [
+            (node, call)
+            for call in self.counted_calls(holder)
+            if call.callee is not None
+            for node in self.named(holder[0], call.callee)
+            if node[1] not in self.never_return
+        ]
 
     def constants(self, module: str, name: str) -> list[Node]:
         """The constants that `name` means in `module`: its own one, or those of other modules."""
@@ -305,17 +333,53 @@ class CallGraph:
                 return self.named(other.name, name)
         return []
 
-    def pointed(self, module: str, call: ir.Call) -> list[Node]:
-        """The functions that a call through a pointer in `module` may reach: the one that a constant
-        holds where the pointer was read, or else every one of the same types."""
-        held = [] if call.source is None else self.held_at(module, *call.source)
-        if held:
+    def pointed(self, node: Node, call: ir.Call) -> list[Node]:
+        """The functions that a call of `node` through a pointer may reach: those its callers pass
+        where the pointer is an argument of `node`, the one that a constant holds where the pointer
+        was read, or else every one of the same types."""
+        if call.pointer.parameter is not None:
+            passed = self.passed_to(node, call.pointer.parameter, call.signature)
+            if passed:
+                return passed
+        return self.led_to(node[0], call.pointer, call.signature) or self.by_signature.get(call.signature, [])
+
+    def led_to(self, module: str, pointer: ir.Pointer, signature: ir.Signature) -> list[Node]:
+        """The functions with the types `signature` that `pointer` in `module` may lead to; none if
+        nothing but the types is known of it."""
+        if pointer.name is not None:
+            return self.named(module, pointer.name)
+        held = [] if pointer.source is None else self.held_at(module, *pointer.source)
+        if held or pointer.offset is None:
             return held
-        candidates = self.by_signature.get(call.signature, [])
-        if call.slot is not None:
-            at_this_place = [node for node in candidates if self.places[node] & {call.slot, None}]
-            candidates = at_this_place or candidates
-        return candidates
+        return [
+            node
+            for node in self.by_signature.get(signature, [])
+            if any(place.may_be_at(pointer.offset, pointer.is_from_table) for place in self.places[node])
+        ]
+
+    def passed_to(self, node: Node, parameter: int, signature: ir.Signature) -> list[Node]:
+        """The functions that the callers of `node` pass as its argument number `parameter`, also those
+        they were passed themselves; none if one of the callers or of the values is not known."""
+        found: set[Node] = set()
+        waiting = [(node, parameter)]
+        met = set(waiting)
+        while waiting:
+            called, number = waiting.pop()
+            if called in self.roots or called in self.places:
+                return []
+            for caller, call in self.callers.get(called, []):
+                value = call.passed[number] if number < len(call.passed) else ir.UNKNOWN
+                if value.parameter is not None:
+                    further = (caller, value.parameter)
+                    if further not in met:
+                        met.add(further)
+                        waiting.append(further)
+                    continue
+                functions = self.led_to(caller[0], value, signature)
+                if not functions:
+                    return []
+                found.update(functions)
+        return sorted(found)
 
     def held_at(self, module: str, name: str, offset: int) -> list[Node]:
         """The function whose address the constant that `name` means in `module` holds at `offset`;
@@ -343,7 +407,7 @@ class CallGraph:
     def reached(self, node: Node, call: ir.Call) -> list[Node]:
         """The functions that one call of `node` may reach."""
         if call.callee is None:
-            reached = self.pointed(node[0], call)
+            reached = self.pointed(node, call)
             if not reached:
                 self.gaps[f"{node[1]} calls through a pointer that leads to no known function"] = node
         elif call.callee.startswith(INTRINSIC_PREFIX):

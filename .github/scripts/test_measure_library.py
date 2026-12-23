@@ -44,6 +44,11 @@ def function(name, *lines, head="void"):
     return f"define {head} @{name}(ptr %a, ptr %t) {{\n{body}\n}}\n"
 
 
+def unknown_place(text):
+    """`text` with a pointer that is read from a place chosen at run time."""
+    return text.replace("i8, ptr %t, i32 12", "ptr, ptr %t, i32 %n")
+
+
 def call(name):
     return f"call void @{name}(ptr %a, ptr %t)"
 
@@ -189,9 +194,17 @@ class Stack(unittest.TestCase):
         )
         frames = {"cpb_f": 1, "a": 10, "b": 100}
         self.assertEqual(self.depth({"m": (table + text + function("a") + function("b"), frames)}), 11)
-        # A pointer from another place may lead to any function with these types.
-        unknown = text.replace(", !invariant.load !1", "")
-        self.assertEqual(self.depth({"m": (table + unknown + function("a") + function("b"), frames)}), 101)
+        # A method is met only at its place, also by a read without the mark of a table.
+        unmarked = text.replace(", !invariant.load !1", "")
+        self.assertEqual(self.depth({"m": (table + unmarked + function("a") + function("b"), frames)}), 11)
+        # What stands in no table may be anywhere, and a pointer from a place that is not known may
+        # lead to any function with these types.
+        for other in (
+            table.replace("vtable", "list") + unmarked.replace("vtable", "list"),
+            table + unknown_place(text),
+        ):
+            with self.subTest(other=other):
+                self.assertEqual(self.depth({"m": (other + function("a") + function("b"), frames)}), 101)
 
     def test_a_method_of_a_known_table_is_found_alone(self):
         value = "<{ [12 x i8], ptr, ptr }> <{ [12 x i8] zeroinitializer, ptr @a, ptr @b }>\n"
@@ -211,6 +224,58 @@ class Stack(unittest.TestCase):
         for table in (f"@table = global {value}", f"@table = constant {value}".replace("12 x i8", "16 x i8")):
             with self.subTest(table=table):
                 self.assertEqual(self.depth({"m": (table + text + functions, frames)}), 1001)
+
+    def passed(self, *callers, module="", frames=None):
+        """The depth where `through` calls its first argument, and every one of `callers`, the lines of
+        a function, passes it one. The table holds `a` at 12 and `b` at 16."""
+        text = (
+            "@vtable.0 = constant <{ [12 x i8], ptr, ptr }> <{ [12 x i8] zeroinitializer, ptr @a, ptr @b }>\n"
+            + function("cpb_f", "store ptr @vtable.0, ptr %a", *(call(f"f{number}") for number in range(len(callers))))
+            + "".join(function(f"f{number}", *lines) for number, lines in enumerate(callers))
+            + function("through", "call void %a(ptr %t, ptr %t)")
+            + function("a")
+            + function("b")
+            + module
+        )
+        return self.depth({"m": (text, {"cpb_f": 1, "through": 1, "a": 10, "b": 100, **(frames or {})})})
+
+    def test_a_passed_pointer_leads_to_what_the_callers_pass(self):
+        frames = {f"f{number}": 0 for number in range(2)}
+        by_name = ["call void @through(ptr nonnull @a, ptr %t)"]
+        from_table = [
+            "%1 = getelementptr i8, ptr %t, i32 12",
+            "%2 = load ptr, ptr %1, align 4",
+            "call void @through(ptr %2, ptr %t)",
+        ]
+        self.assertEqual(self.passed(by_name, from_table, frames=frames), 12)
+        # Through a function that passes its own argument on, also in a circle.
+        passing = function("g", "call void @through(ptr %a, ptr %t)", call("h")) + function("h", call("g"))
+        frames |= {"g": 0, "h": 0}
+        circle = [line.replace("@through", "@g") for line in by_name]
+        self.assertEqual(self.passed(circle, module=passing, frames=frames), 12)
+        # The other method of the table.
+        other = [line.replace("i32 12", "i32 16") for line in from_table]
+        self.assertEqual(self.passed(by_name, other, frames=frames), 102)
+
+    def test_an_unknown_passed_pointer_leads_to_all_of_its_types(self):
+        frames = {f"f{number}": 0 for number in range(2)}
+        by_name = ["call void @through(ptr @a, ptr %t)"]
+        self.assertEqual(self.passed(by_name, ["call void @through(ptr %x, ptr %t)"], frames=frames), 102)
+        self.assertEqual(self.passed(by_name, ["call void @through()"], frames=frames), 102)
+        # Who else calls a function whose address is taken is not known.
+        self.assertEqual(self.passed([*by_name, "store ptr @through, ptr %t"], frames=frames), 102)
+
+    def test_what_the_program_passes_to_the_interface_is_not_known(self):
+        text = (
+            "@vtable.0 = constant <{ [12 x i8], ptr }> <{ [12 x i8] zeroinitializer, ptr @a }>\n"
+            + function("cpb_f", "store ptr @vtable.0, ptr %a", "call void %a(ptr %t, ptr %t)", call("f0"))
+            + function("f0", "call void @cpb_f(ptr @b, ptr %t)")
+            + function("a")
+            + function("b")
+        )
+        result = graph({"m": (text, {"cpb_f": 1, "f0": 0, "a": 10, "b": 100})})
+        result.follow_addresses([("m", "cpb_f")])
+        self.assertEqual(result.callees(("m", "cpb_f")), {("m", "a"), ("m", "b"), ("m", "f0")})
 
     def test_everything_that_is_not_known_is_named_with_a_way_to_it(self):
         text = function("cpb_f", call("a"), call("b")) + function("a", "call void %t(ptr %a)")

@@ -304,9 +304,13 @@ impl Run {
     }
 
     /// The network delivers everything, the applications answer everything, and the requesters send further
-    /// copies of what is still open.
-    fn end(&mut self) -> Result<(), Failure> {
+    /// copies of what is still open, as often as `LAST_COPIES`.
+    fn finish_exchanges(&mut self) -> Result<(), Failure> {
         for _ in 0..LAST_COPIES {
+            for asked in self.open() {
+                self.stand.repeat(asked.from, asked.exchange)?;
+                self.stand.settle()?;
+            }
             self.stand.settle()?;
             self.collect()?;
             while !self.waiting.is_empty() {
@@ -314,15 +318,27 @@ impl Run {
                 self.stand.settle()?;
                 self.collect()?;
             }
-            let open: Vec<Asked> =
-                self.asked.iter().filter(|asked| !asked.given_up && !self.has_ended(asked)).cloned().collect();
-            for asked in open {
-                self.stand.repeat(asked.from, asked.exchange)?;
-                self.stand.settle()?;
-            }
         }
-        self.stand.settle()?;
-        self.collect()
+        Ok(())
+    }
+
+    /// The exchanges without an outcome that their requesters still wait for.
+    fn open(&self) -> Vec<Asked> {
+        self.asked.iter().filter(|asked| !asked.given_up && !self.has_ended(asked)).cloned().collect()
+    }
+
+    /// The end of a run on a network that loses nothing more. A new group state ends the transfers that lost a
+    /// packet, which keep their places until then; where a pipe was lost too, new sessions make it again.
+    fn end(&mut self) -> Result<(), Failure> {
+        self.stand.next_group_state(&[Change::GroupName(b"the end")])?;
+        self.finish_exchanges()?;
+        if !self.open().is_empty() {
+            for party in 0..DEVICES {
+                self.stand.new_session(party)?;
+            }
+            self.finish_exchanges()?;
+        }
+        Ok(())
     }
 
     /// What of one exchange does not agree between its two sides.
@@ -434,9 +450,9 @@ impl Run {
             receipts.is_empty(),
         )?;
         let open: Vec<String> = self
-            .asked
+            .open()
             .iter()
-            .filter(|asked| !asked.given_up && asked.body.first() == Some(&IDEMPOTENT) && !self.has_ended(asked))
+            .filter(|asked| asked.body.first() == Some(&IDEMPOTENT))
             .map(|asked| asked.exchange.to_string())
             .collect();
         self.stand.check_recommended(

@@ -334,24 +334,27 @@ fn a_transfer_cut_short_is_never_complete() -> Result<(), Failure> {
 fn a_receipt_is_only_about_transfers_of_the_requester() -> Result<(), Failure> {
     let test = test_name!("a_receipt_is_only_about_transfers_of_the_requester");
     let mut stand = Stand::new(test, SEED, vec![None, Some(everything()), None])?;
-    let number = stand.plain_payloads((THIRD, ANSWERER), FILES, 1, &[b"mine".to_vec()])?;
+    let whole = stand.plain_payloads((THIRD, ANSWERER), FILES, 1, &[b"mine".to_vec()])?;
+    stand.settle()?;
+    let begun = stand.plain_open(THIRD, ANSWERER, FILES, 2)?;
     stand.settle()?;
     let state = stand.state(THIRD)?;
-    let name = TransferName {
-        boot_count: state.boot_count,
-        group_state_number: state.group_state_number,
-        transfer_number: number,
-    };
-    let expected = [(THIRD, COMPLETE), (ASKER, UNKNOWN)];
-    for (asker, receipt) in expected {
-        let request = stand.plain_request(asker, ANSWERER, 1, 1, &name.write())?;
+    let expected =
+        [(THIRD, whole, COMPLETE), (ASKER, whole, UNKNOWN), (THIRD, begun, INCOMPLETE), (ASKER, begun, UNKNOWN)];
+    for (question, (asker, transfer_number, receipt)) in (1..).zip(expected) {
+        let name = TransferName {
+            boot_count: state.boot_count,
+            group_state_number: state.group_state_number,
+            transfer_number,
+        };
+        let request = stand.plain_request(asker, ANSWERER, question, 1, &name.write())?;
         stand.plain_message(asker, ANSWERER, TRANSFER_RECEIPT, &Message::Request(request.clone()))?;
         let answers = stand.plain_messages(asker)?;
         let value = u8::try_from(receipt.0).unwrap_or_default();
         stand.check(
             &["S-035"],
             "6.2",
-            &format!("member {asker} gets {receipt:?} for the transfer of member {THIRD}"),
+            &format!("member {asker} gets {receipt:?} for the transfer {transfer_number} of member {THIRD}"),
             &told(&answers),
             answers == [Message::response(request.exchange, &[value])],
         )?;

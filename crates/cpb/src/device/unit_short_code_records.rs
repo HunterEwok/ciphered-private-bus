@@ -83,14 +83,14 @@ fn the_counts_rise_and_fall_as_each_exchange_counts() {
     for suite in short_code_suites() {
         let mut counts = ShortCodeFailures::default();
         for failures in 1..=MAX_SHORT_CODE_FAILURES {
-            assert!(!counts.is_spent());
+            assert!(!counts.is_at_total_limit());
             counts = counts.raised(suite);
             assert_eq!(counts, all_in_a_row(suite, failures));
             let at_row_limit = counts_in_a_row(suite) && failures >= MAX_SHORT_CODE_FAILURES_IN_A_ROW;
             assert_eq!(counts.is_at_row_limit(), at_row_limit);
             assert_eq!(counts.at_limit(), at_row_limit || failures == MAX_SHORT_CODE_FAILURES);
         }
-        assert!(counts.is_spent());
+        assert!(counts.is_at_total_limit());
         let lowered = ShortCodeFailures { failures: MAX_SHORT_CODE_FAILURES - 1, in_a_row: 0 };
         assert_eq!(counts.lowered(), lowered);
         assert!(!lowered.at_limit());

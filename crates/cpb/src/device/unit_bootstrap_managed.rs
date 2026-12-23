@@ -517,6 +517,84 @@ fn a_device_on_which_a_group_is_created_opens_no_window_for_its_short_code() {
     assert!(new.core.session.is_none(), "no session began");
 }
 
+/// The two records of a short code, in the order in which they are deleted.
+const CODE_RECORDS: [RecordKind; 2] = [RecordKind::ShortCodeRegistration, RecordKind::ShortCodeFailures];
+
+/// The deletions of the records of a short code, as [`Storage::store_all`] tells of them.
+fn deletions_of_a_code() -> Vec<Written> {
+    CODE_RECORDS.into_iter().map(|kind| (kind, ONLY_INDEX, true)).collect()
+}
+
+/// Issues a short code on `node`; its records.
+fn short_code_records(node: &mut Node<'_>, storage: &mut Storage) -> Vec<(RecordKind, Vec<u8>)> {
+    node.core.issue_short_code(MIN_PBKDF_ITERATIONS, &mut [0; MAX_SHORT_CODE_DIGITS]).unwrap();
+    storage.store_all(node);
+    CODE_RECORDS.into_iter().map(|kind| (kind, storage.bytes_of(kind, ONLY_INDEX))).collect()
+}
+
+#[test]
+fn a_device_that_becomes_a_host_deletes_the_records_of_its_short_code() {
+    if first_suite().lengths().short_code_digits.is_none() {
+        return;
+    }
+    let keys = OwnerKeys::new();
+    let mut memories = memories(&config(), 1);
+    let (_, storages) = created_group(&mut memories, &keys);
+    let copy = copy_of(&storages[HOST]);
+    let create_group = |node: &mut Node<'_>| create(node, &keys);
+    let take_copy = |node: &mut Node<'_>| give_copy(&mut node.core, &copy, keys.public(1), COPY_PART).unwrap();
+    let becomes_a_host: [&dyn Fn(&mut Node<'_>); 2] = [&create_group, &take_copy];
+    for become_host in becomes_a_host {
+        let mut memory = Memory::new(&config(), 0);
+        let (mut new, mut storage) = new_device(&mut memory, config(), NEW);
+        let code = short_code_records(&mut new, &mut storage);
+        become_host(&mut new);
+        let written = storage.store_all(&mut new);
+        assert_eq!(new.core.state().role, Role::HostWithoutGroupState);
+        // What makes it a host is written first.
+        let (first, last) = written.split_at(written.len().checked_sub(CODE_RECORDS.len()).unwrap());
+        assert_eq!(last, deletions_of_a_code());
+        assert!(first.iter().any(|(kind, _, _)| *kind == RecordKind::NextOwnerKeyProof), "{first:?}");
+        assert!(new.core.areas.own_short_code.iter().all(|byte| *byte == 0));
+        // Records left by a loss of power are deleted after the next start.
+        for (kind, bytes) in code {
+            storage.put(kind, ONLY_INDEX, bytes);
+        }
+        let mut memory = Memory::new(&config(), 0);
+        let mut again = storage.start(&mut memory, config());
+        let written = storage.store_all(&mut again);
+        assert_eq!(again.core.state().role, Role::HostWithoutGroupState);
+        assert!(deletions_of_a_code().iter().all(|deletion| written.contains(deletion)), "{written:?}");
+        assert!(again.core.areas.own_short_code.iter().all(|byte| *byte == 0));
+        assert!(CODE_RECORDS.into_iter().all(|kind| !storage.has(kind)));
+    }
+}
+
+#[test]
+fn a_group_member_deletes_the_records_of_a_short_code_it_is_given_back() {
+    if first_suite().lengths().short_code_digits.is_none() {
+        return;
+    }
+    let keys = OwnerKeys::new();
+    let mut memories = memories(&config(), PAIR);
+    let (mut nodes, mut storages) = created_group(&mut memories, &keys);
+    let code = short_code_records(&mut nodes[NEW], &mut storages[NEW]);
+    bootstrap(&mut nodes, &mut storages, NEW);
+    assert!(CODE_RECORDS.into_iter().all(|kind| !storages[NEW].has(kind)));
+    admit(&mut nodes, &mut storages, &keys, NEW);
+    settle(&mut nodes, &mut storages);
+    for (kind, bytes) in code {
+        storages[NEW].put(kind, ONLY_INDEX, bytes);
+    }
+    let mut memory = Memory::new(&config(), 0);
+    let mut again = storages[NEW].start(&mut memory, config());
+    let written = storages[NEW].store_all(&mut again);
+    assert_eq!(again.core.state().role, Role::Member);
+    assert!(deletions_of_a_code().iter().all(|deletion| written.contains(deletion)), "{written:?}");
+    assert!(again.core.areas.own_short_code.iter().all(|byte| *byte == 0));
+    assert!(CODE_RECORDS.into_iter().all(|kind| !storages[NEW].has(kind)));
+}
+
 #[test]
 fn a_device_bootstrapped_first_creates_no_group() {
     let keys = OwnerKeys::new();

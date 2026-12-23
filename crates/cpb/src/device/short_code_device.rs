@@ -48,9 +48,9 @@ use super::short_code_records::{
     ShortCodeDigits, ShortCodeFailures, ShortCodeRegistration, counts_in_a_row, decode_short_code_failures,
     decode_short_code_registration, encode_short_code_failures, encode_short_code_registration, iterations_of,
 };
-use super::store::StoreContent;
+use super::store::{RecordPlace, StoreContent};
 use super::transmit::TransportAddress;
-use super::{Core, Phase};
+use super::{Core, Phase, TakenGroup};
 use crate::codec::{
     AnyMessage, CipherSuite, Element, MAX_DISPLAY_NAME_LENGTH, MAX_SHORT_CODE_WINDOW_SECONDS, MessageKind,
     OWN_MINOR_VERSION, ShortCodeAnnouncement, ShortCodeConfirmation, ShortCodeHostAnnouncement, SliceWriter, label,
@@ -76,7 +76,7 @@ pub enum WindowCloseReason {
     TimePassed,
     /// `CPB_SHORT_CODE_FAILURES_IN_A_ROW`: too many attempts failed in a row; the code stays.
     FailuresInARow,
-    /// `CPB_SHORT_CODE_SPENT`: as many attempts failed as the code allows.
+    /// `CPB_SHORT_CODE_SPENT`: as many attempts failed as may in all.
     Spent,
     /// `CPB_SHORT_CODE_CLOSED_EARLY`: the application closed it, or began something else.
     ClosedEarly,
@@ -109,10 +109,34 @@ struct HeldRegistration {
     stored: bool,
 }
 
+/// The records of the short code in nonvolatile memory, which go once nothing takes the code any more.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct CodeRecords {
+    /// Where `CPB_RECORD_SHORT_CODE_REGISTRATION` stands.
+    pub(super) registration: RecordPlace,
+    /// Whether it is that of a code which nothing takes any more: it is to be deleted.
+    registration_over: bool,
+    /// Where `CPB_RECORD_SHORT_CODE_FAILURES` stands.
+    pub(super) failures: RecordPlace,
+}
+
+impl CodeRecords {
+    /// Takes the confirmation of the deletion `content` of one of the two. One that failed is asked for again
+    /// after the next start, when the record is given back.
+    pub(super) fn deleted(&mut self, content: &StoreContent, written: bool) {
+        if matches!(content, StoreContent::DeleteShortCodeRegistration) {
+            self.registration.deleted(written);
+        } else {
+            self.failures.deleted(written);
+        }
+    }
+}
+
 /// What a new device holds of its short bootstrapping code beside the exchange.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct OwnShortCode {
     registration: Option<HeldRegistration>,
+    pub(super) records: CodeRecords,
     /// How many codes it issued since it started: the number of the registration in the area.
     issued: u32,
     pub(super) failures: ShortCodeFailures,
@@ -141,6 +165,15 @@ impl OwnShortCode {
         self.failures = failures;
         self.version = self.version.wrapping_add(1);
         self.record_owed = true;
+    }
+
+    /// Whether the code is spent in `suite`, and the count that says so is in nonvolatile memory. An attempt
+    /// in progress is counted already and may still succeed.
+    fn is_spent(&self, suite: CipherSuite) -> bool {
+        self.registration.is_some_and(|held| held.stored)
+            && self.failures.is_spent(suite)
+            && self.stored_version == self.version
+            && !self.attempts
     }
 
     /// Closes the window for `reason`, if one is open: an attempt in progress fails with it unless the device
@@ -211,6 +244,8 @@ impl Core<'_> {
             encode_short_code_registration(&record, self.areas.own_short_code).map_err(|_| internal(here!()))?;
         self.store.unqueue(self.store_table, |content| matches!(content, StoreContent::ShortCodeRegistration { .. }));
         self.short_code.registration = Some(HeldRegistration { length, stored: false });
+        // The new record takes the place of one still to be deleted.
+        self.short_code.records.registration_over = false;
         self.short_code.issued = self.short_code.issued.wrapping_add(1);
         self.queue_record(StoreContent::ShortCodeRegistration { issued: self.short_code.issued })?;
         place.copy_from_slice(digits.as_bytes());
@@ -310,7 +345,7 @@ impl Core<'_> {
         // failed attempts in a row (format 8.6).
         let failures = if counts_in_a_row(suite) { self.short_code.failures.failures } else { 0 };
         let failures = ShortCodeFailures { failures, in_a_row: 0 };
-        if failures.is_spent() {
+        if failures.is_spent(suite) {
             return Err(refuse(Status::ShortCodeWindowClosed, here!()));
         }
         if self.short_code.closed.is_some() || self.short_code.failed.is_some() {
@@ -401,11 +436,57 @@ impl Core<'_> {
         }
     }
 
-    /// The device is bootstrapped: the window closes, and the registration is not needed any more.
+    /// The device is bootstrapped: the window closes, and the code is not needed any more.
     pub(super) fn end_short_code_with_group(&mut self) {
         self.short_code.close(WindowCloseReason::Succeeded);
+        self.erase_registration();
+    }
+
+    /// Erases the registration of a code that nothing takes any more; its record is still to be deleted.
+    fn erase_registration(&mut self) {
         self.short_code.registration = None;
+        self.short_code.records.registration_over = true;
         self.areas.own_short_code.zeroize();
+        self.store.unqueue(self.store_table, |content| matches!(content, StoreContent::ShortCodeRegistration { .. }));
+    }
+
+    /// Has the records of a code that nothing takes any more deleted: both of a device that holds a group,
+    /// however it came to it, and the registration of a new device whose code is spent (format 8.6). What
+    /// makes the code useless is in nonvolatile memory by then.
+    fn delete_short_code_records(&mut self) -> Result<(), Failure> {
+        if self.group_taken == TakenGroup::NotYet {
+            return Ok(());
+        }
+        let holds_group = self.group.is_some() || self.management.without_state.is_some();
+        let is_spent = self.device_key.is_some_and(|key| self.short_code.is_spent(key.suite));
+        if (holds_group || is_spent) && !self.short_code.records.registration_over {
+            self.erase_registration();
+        }
+        if self.short_code.records.registration_over {
+            let is_written = |content: &StoreContent| matches!(content, StoreContent::ShortCodeRegistration { .. });
+            if self.can_delete(self.short_code.records.registration, is_written) {
+                self.queue_record(StoreContent::DeleteShortCodeRegistration)?;
+                self.short_code.records.registration = RecordPlace::Deleting;
+            }
+        }
+        if holds_group {
+            let is_written = |content: &StoreContent| matches!(content, StoreContent::ShortCodeFailures { .. });
+            self.short_code.record_owed = false;
+            self.store.unqueue(self.store_table, is_written);
+            if self.can_delete(self.short_code.records.failures, is_written) {
+                self.queue_record(StoreContent::DeleteShortCodeFailures)?;
+                self.short_code.records.failures = RecordPlace::Deleting;
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the deletion of a record that stands at `place` can be queued: none that `is_written` picks
+    /// waits to be written, and the table of records has room.
+    fn can_delete(&self, place: RecordPlace, is_written: fn(&StoreContent) -> bool) -> bool {
+        place == RecordPlace::Held
+            && !self.store.holds(self.store_table, is_written)
+            && self.store.has_room(self.store_table, 1)
     }
 
     // ---------------------------------------------------------------------------------------
@@ -541,6 +622,7 @@ impl Core<'_> {
     /// Goes on with the short code of the device: writes the record of its counts, answers the host once the
     /// attempt is counted there, and reports what failed or closed.
     pub(super) fn advance_short_code(&mut self) -> Result<(), Failure> {
+        self.delete_short_code_records()?;
         let queued =
             self.store.queued(self.store_table, |content| matches!(content, StoreContent::ShortCodeFailures { .. }));
         if self.short_code.record_owed && !queued && self.store.has_room(self.store_table, 1) {
@@ -637,7 +719,7 @@ impl Core<'_> {
         self.drop_next_group();
         self.short_code.attempts = false;
         self.short_code.failed = Some(failures);
-        if failures.is_spent() {
+        if failures.is_at_total_limit() {
             self.close_window(WindowCloseReason::Spent);
         } else if failures.is_at_row_limit() {
             self.close_window(WindowCloseReason::FailuresInARow);
@@ -718,6 +800,9 @@ impl Core<'_> {
     /// Takes the confirmation of the record of the registration of the code numbered `issued`. The counts of
     /// the code before are set back only after it: they stand as long as that code may return.
     pub(super) fn registration_stored(&mut self, issued: u32, written: bool) {
+        if written {
+            self.short_code.records.registration = RecordPlace::Held;
+        }
         if issued != self.short_code.issued {
             return;
         }
@@ -737,6 +822,7 @@ impl Core<'_> {
     pub(super) fn short_code_failures_stored(&mut self, version: u32, written: bool) {
         if written {
             self.short_code.stored_version = version;
+            self.short_code.records.failures = RecordPlace::Held;
             return;
         }
         let waits = self.exchange(OWN_EXCHANGE).is_some_and(|exchange| exchange.answer == OwnAnswer::Counted);
@@ -760,12 +846,14 @@ impl Core<'_> {
         if kind == RecordKind::ShortCodeFailures {
             self.short_code.failures = decode_short_code_failures(bytes)?;
             self.short_code.failures_loaded = true;
+            self.short_code.records.failures = RecordPlace::Held;
             return Ok(());
         }
         decode_short_code_registration(bytes, &self.config)?;
         let place = self.areas.own_short_code.get_mut(..length).ok_or(RecordRefusal::invalid("length"))?;
         place.copy_from_slice(bytes);
         self.short_code.registration = Some(HeldRegistration { length, stored: true });
+        self.short_code.records.registration = RecordPlace::Held;
         Ok(())
     }
 }

@@ -41,7 +41,7 @@ fn window_end() -> u64 {
 }
 
 /// The counts on `disk`.
-fn counts_on(disk: &mut Disk) -> ShortCodeFailures {
+pub(super) fn counts_on(disk: &mut Disk) -> ShortCodeFailures {
     decode_short_code_failures(disk.bytes_mut(RecordKind::ShortCodeFailures)).unwrap()
 }
 
@@ -56,7 +56,7 @@ fn restarted<'m>(disk: &Disk, memory: &'m mut Memory, before: &Node<'_>) -> Node
 }
 
 /// Stores every record of the device and of its short code from the start: those of `node` were not kept.
-fn disk_of(node: &mut Node<'_>) -> Disk {
+pub(super) fn disk_of(node: &mut Node<'_>) -> Disk {
     use super::store::StoreContent;
     let mut disk = Disk::default();
     node.core.queue_record(StoreContent::DeviceKey).unwrap();
@@ -65,7 +65,7 @@ fn disk_of(node: &mut Node<'_>) -> Disk {
 }
 
 /// Fails an attempt of the pair at the new device: the confirmation of the host comes with another tag.
-fn fail_at_the_device(nodes: &mut [Node<'_>], disk: &mut Disk, now: u64) {
+pub(super) fn fail_at_the_device(nodes: &mut [Node<'_>], disk: &mut Disk, now: u64) {
     let host_announcement = until_at(nodes, disk, MessageKind::ShortCodeHostAnnouncement, now);
     assert_eq!(pass_at(nodes, &host_announcement, now), Ok(()));
     let answer = next_message(nodes, disk);
@@ -85,7 +85,7 @@ fn until_at(nodes: &mut [Node<'_>], disk: &mut Disk, kind: MessageKind, now: u64
 }
 
 /// Every exchange of the host ends, as after a new session of it.
-fn end_exchanges(node: &mut Node<'_>) {
+pub(super) fn end_exchanges(node: &mut Node<'_>) {
     for slot in node.core.exchange_slots() {
         node.core.end_exchange(slot);
     }

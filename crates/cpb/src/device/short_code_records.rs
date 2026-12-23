@@ -148,10 +148,18 @@ impl ShortCodeFailures {
         Self { failures: self.failures.saturating_sub(1), in_a_row: 0 }
     }
 
-    /// Whether the code is spent: it failed as often as it may.
+    /// Whether as many attempts failed as may in all: with the code, or with SPAKE2+ at a new device in one
+    /// window.
     #[must_use]
-    pub const fn is_spent(self) -> bool {
+    pub const fn is_at_total_limit(self) -> bool {
         self.failures >= MAX_SHORT_CODE_FAILURES
+    }
+
+    /// Whether the code of a new device is spent in `suite`: nothing takes it again. With SPAKE2+ no code is,
+    /// since a new window sets the count back to zero.
+    #[must_use]
+    pub const fn is_spent(self, suite: CipherSuite) -> bool {
+        counts_in_a_row(suite) && self.is_at_total_limit()
     }
 
     /// Whether it failed as often in a row as it may.
@@ -163,7 +171,7 @@ impl ShortCodeFailures {
     /// Whether no further attempt is taken.
     #[must_use]
     pub const fn at_limit(self) -> bool {
-        self.is_spent() || self.is_at_row_limit()
+        self.is_at_total_limit() || self.is_at_row_limit()
     }
 }
 

@@ -285,3 +285,33 @@ fn a_host_gives_no_answer_to_an_earlier_session_of_a_key_of_no_line() {
     let answer = poll_message(&mut nodes[HOST].core).unwrap();
     assert_eq!(bootstrapping::kind_of(&answer.bytes), MessageKind::KeyNotInGroup);
 }
+
+/// The line of the host in a group state that names the first member and the host alone.
+const HOST_LINE_OF_TWO: u16 = 1;
+
+#[test]
+fn a_member_cannot_tell_that_a_group_state_names_a_device_no_more_and_goes_on_with_its_session() {
+    let mut memories = memories(&state_config(), DEVICES);
+    let mut nodes = on_earlier(&mut memories);
+    let first_message = second_beside_line(&nodes, &numbered(group_of(&nodes, HOST_LINE), LATER), SECOND_LINE);
+    let members = [nodes[FIRST].public.clone(), nodes[HOST].public.clone()];
+    let without_second = numbered(TestGroup::new(first_suite(), &members, HOST_LINE_OF_TWO), LATER);
+    first_takes(&mut nodes, &without_second, FIRST_LINE, fields_of(&without_second));
+    // Of the lines of a group state it holds its own and that of the host: no message tells it of the others.
+    let second = nodes[SECOND].device();
+    let slot = slot_of(&nodes[FIRST].core, &second);
+    let again = numbered(group_of(&nodes, HOST_LINE), LINKED_AGAIN);
+    give(&mut nodes[FIRST].core, &anyone(), &host_line_message(&again, FIRST_LINE)).unwrap();
+    confirm_with(&mut nodes[FIRST].core, Status::Ok);
+    while poll_message(&mut nodes[FIRST].core).is_some() {}
+    assert_eq!(slot_of(&nodes[FIRST].core, &second), slot, "the session is held as before");
+    // To an earlier session it sends the announcement it holds, as for any session held (format 7.3).
+    let taken = held_boot_count(&nodes, FIRST, SECOND);
+    let earlier = announcement_of(&nodes, &again, SECOND, HOST, taken.checked_sub(1).unwrap());
+    let earlier = beside(&again, SECOND_LINE, &earlier);
+    assert_eq!(give_to(&mut nodes, FIRST, SECOND, &earlier), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[FIRST].core), Rule::Session);
+    let answer = poll_message(&mut nodes[FIRST].core).unwrap();
+    assert!(first_message.ends_with(&answer.bytes), "the announcement of the second as it came");
+    assert!(poll_message(&mut nodes[FIRST].core).is_none());
+}

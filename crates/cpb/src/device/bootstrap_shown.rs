@@ -22,25 +22,11 @@ use super::log::MAX_HASH_LENGTH;
 use super::manage_records::Leftover;
 use super::names::Rule;
 use super::session::held_group;
-use super::store::StoreContent;
+use super::store::{RecordPlace, StoreContent};
 use super::{Core, DeviceKey, GroupRecordLengths, NEXT_INDEX, ONLY_INDEX};
 use crate::codec::{RefHashValue, label, split_signature};
 use crate::crypto::{Signer, suite_crypto};
 use crate::signed::verify_signed;
-
-/// Where `CPB_RECORD_SHOWN_GROUP_STATE` stands in nonvolatile memory.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub(super) enum ShownRecord {
-    /// There is none.
-    #[default]
-    None,
-    /// It is written.
-    Held,
-    /// Its deletion is queued.
-    Deleting,
-    /// Its deletion failed: it is tried again in the next session.
-    DeletionFailed,
-}
 
 impl Core<'_> {
     /// Takes the records given back of a device that was shown the group state numbered `number` and has
@@ -168,22 +154,10 @@ impl Core<'_> {
     /// without a group state: its records are written then, and tell by themselves what it is.
     pub(super) fn advance_shown_record(&mut self) -> Result<(), Failure> {
         let named = self.group.is_some() && !self.is_bootstrapped() || self.management.without_state.is_some();
-        if named && self.shown_record == ShownRecord::Held && self.store.has_room(self.store_table, 1) {
+        if named && self.shown_record == RecordPlace::Held && self.store.has_room(self.store_table, 1) {
             self.queue_record(StoreContent::DeleteShownGroupState)?;
-            self.shown_record = ShownRecord::Deleting;
+            self.shown_record = RecordPlace::Deleting;
         }
         Ok(())
-    }
-
-    /// Takes the confirmation of that deletion.
-    pub(super) fn shown_record_deleted(&mut self, written: bool) {
-        self.shown_record = if written { ShownRecord::None } else { ShownRecord::DeletionFailed };
-    }
-
-    /// Has a deletion that failed tried again, when a session begins.
-    pub(super) fn retry_shown_record(&mut self) {
-        if self.shown_record == ShownRecord::DeletionFailed {
-            self.shown_record = ShownRecord::Held;
-        }
     }
 }

@@ -102,7 +102,7 @@ impl Core<'_> {
         self.end_exchanges();
         self.end_own_bootstrapping();
         self.retry_admission_requests();
-        self.retry_shown_record();
+        self.shown_record.retry();
     }
 
     /// The device is the host no longer: it deletes what it held as one (C.3, host, `owner_key_update`,

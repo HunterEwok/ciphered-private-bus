@@ -140,6 +140,7 @@ impl Memory {
     /// A core in this memory.
     pub(super) fn core(&mut self, config: Config) -> Core<'_> {
         OUTPUTS_IN_A_ROW.set(0);
+        RECORDS_IN_A_ROW.set(0);
         let tables = Tables {
             store: &mut self.store,
             events: &mut self.events,
@@ -174,15 +175,22 @@ pub(super) struct Polled {
 std::thread_local! {
     /// How many outputs the cores of the test have given since one of them had none or was made.
     static OUTPUTS_IN_A_ROW: Cell<usize> = const { Cell::new(0) };
+    /// How many records they have given since one of them had none or was made, whatever else was polled.
+    static RECORDS_IN_A_ROW: Cell<usize> = const { Cell::new(0) };
 }
 
 /// Counts `output` of a core, and gives it back: a core that never comes to the end of its outputs fails
 /// the test at once, and does not fill the memory with them.
 pub(super) fn in_a_row<T>(output: Option<T>) -> Option<T> {
-    let count = OUTPUTS_IN_A_ROW.take();
+    counted_in(&OUTPUTS_IN_A_ROW, output)
+}
+
+/// Counts `output` in `outputs`, which begins again when there is none.
+fn counted_in<T>(outputs: &'static std::thread::LocalKey<Cell<usize>>, output: Option<T>) -> Option<T> {
+    let count = outputs.take();
     if output.is_some() {
         assert!(count < MOST_OUTPUTS_IN_A_ROW, "a core gives outputs without end");
-        OUTPUTS_IN_A_ROW.set(count.checked_add(1).unwrap());
+        outputs.set(count.checked_add(1).unwrap());
     }
     output
 }
@@ -203,7 +211,7 @@ impl Rounds {
 /// limit, each with the same length of the whole; `None` if no record waits.
 pub(super) fn poll_record(core: &mut Core<'_>) -> Option<Polled> {
     let most = usize::try_from(core.config().limits().max_message_part).unwrap();
-    let first = in_a_row(core.poll_store().unwrap())?;
+    let first = counted_in(&RECORDS_IN_A_ROW, in_a_row(core.poll_store().unwrap()))?;
     let mut polled = Polled {
         store_id: first.store_id,
         kind: first.record_kind,

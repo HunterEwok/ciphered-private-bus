@@ -13,6 +13,8 @@
     feature = "suite-0x0005"
 ))]
 
+use core::num::NonZeroU32;
+
 use super::bootstrap_codes::CodeCloseReason;
 use super::bootstrap_device::{FIRST_REPEAT_INTERVAL, LONGEST_REPEAT_INTERVAL};
 use super::bootstrap_exchange::OWN_EXCHANGE;
@@ -296,11 +298,24 @@ fn two_devices_with_two_codes_are_bootstrapped_side_by_side() {
     }
 }
 
+/// Puts in place of what the host `node` made of the code of its one exchange what it makes of
+/// `digits`; returns that.
+fn change_code_keys(node: &mut Node<'_>, suite: CipherSuite, digits: &[u8]) -> Vec<u8> {
+    let slot = node.core.exchange_slots().find(|slot| node.core.exchange(*slot).is_some()).unwrap();
+    let short = node.core.exchange_mut(slot).unwrap().short.as_mut().unwrap();
+    let length = short.code_keys.as_bytes().len();
+    let bytes = short.code_keys.of_length(length).unwrap();
+    let iterations = NonZeroU32::new(short.iterations).unwrap();
+    let crypto = suite_crypto(suite).unwrap().short_code().unwrap();
+    crypto.code_keys(digits, short.salt.as_bytes(), iterations, bytes).unwrap();
+    bytes.to_vec()
+}
+
 #[test]
 fn the_keys_of_a_code_are_made_once_for_a_device_and_its_salt() {
     for suite in short_code_suites() {
         let mut memories = memories(&bootstrap_config(), PAIR);
-        let (mut nodes, mut disk, _, _) = typed_pair(suite, &mut memories);
+        let (mut nodes, mut disk, digits, _) = typed_pair(suite, &mut memories);
         let first = next_message(&mut nodes, &mut disk);
         assert_eq!(pass(&mut nodes, &first), Ok(()));
         let keys = |node: &Node<'_>| {
@@ -308,7 +323,12 @@ fn the_keys_of_a_code_are_made_once_for_a_device_and_its_salt() {
             let short = node.core.exchange(slot).unwrap().short.as_ref().unwrap();
             (short.code_keys.as_bytes().to_vec(), short.share_p.as_bytes().to_vec())
         };
-        let (code_keys, share) = keys(&nodes[HOST]);
+        let (made, share) = keys(&nodes[HOST]);
+        // Those of other digits show that they are kept, and not made again from the code.
+        let other_digits: Vec<u8> = digits.iter().rev().copied().collect();
+        assert_ne!(other_digits, digits);
+        let code_keys = change_code_keys(&mut nodes[HOST], suite, &other_digits);
+        assert_ne!(code_keys, made);
         // A new session of the same device: the share is another, what is made of the code is the same.
         store_to(&mut nodes[NEW], &mut disk);
         nodes[NEW].take_events();
@@ -331,7 +351,9 @@ fn the_keys_of_a_code_are_made_once_for_a_device_and_its_salt() {
         let third = messages_now(&mut nodes, &mut disk).into_iter().find(|message| message.from == NEW).unwrap();
         assert_eq!(pass_at(&mut nodes, &third, START + ABANDONED_AFTER - 1), Err(Rule::Once));
         assert_eq!(pass_at(&mut nodes, &third, START + ABANDONED_AFTER), Ok(()));
-        assert_ne!(keys(&nodes[HOST]).0, code_keys);
+        let of_another_salt = keys(&nodes[HOST]).0;
+        assert_ne!(of_another_salt, code_keys);
+        assert_ne!(of_another_salt, made);
     }
 }
 

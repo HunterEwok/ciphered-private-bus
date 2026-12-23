@@ -700,7 +700,9 @@ fn a_certificate_signed_while_the_table_of_records_is_full_is_written_once_it_ha
     let (mut nodes, group) = hosted_nodes(&mut memories);
     let core = &mut nodes[HOST].core;
     // New sessions fill the table with records of their boot counts.
+    let mut rounds = Rounds::default();
     while core.store.has_room(core.store_table, 1) {
+        rounds.begin();
         core.start_session(LATER).unwrap();
     }
     core.certify_group_state(LATER).unwrap();
@@ -1112,8 +1114,9 @@ fn sign_next(core: &mut Core<'_>, private: &[u8], group: &TestGroup) {
 /// The certificates `core` signs and writes until it asks for no signature more: number, suspended
 /// and revoked lines of each.
 fn issued_now(core: &mut Core<'_>, private: &[u8], public: &[u8], group: &TestGroup) -> Vec<(u32, Vec<u16>, Vec<u16>)> {
-    let mut issued = Vec::new();
+    let (mut issued, mut rounds) = (Vec::new(), Rounds::default());
     loop {
+        rounds.begin();
         for polled in records_with(core, Status::Ok) {
             let (number, suspended, revoked, verifies) = read_issued(group, &polled.bytes, public);
             assert!(verifies);

@@ -266,12 +266,12 @@ fn any_group_state_of_the_new_epoch_is_later_than_the_one_kept() {
 }
 
 /// Gives node `to` the announcement of node `from`, which it discards; whether it asks the host for the
-/// group state then.
-fn asks_after_announcement(nodes: &mut [Node<'_>], from: usize, to: usize) -> bool {
+/// group state then. It names `rule`.
+fn asks_after_announcement(nodes: &mut [Node<'_>], from: usize, to: usize, rule: Rule) -> bool {
     let announcement = poll_message(&mut nodes[from].core).unwrap().bytes;
     nodes[to].core.state_request_owed = false;
     assert_eq!(give_to(nodes, to, from, &announcement), Err(Status::Discarded));
-    assert_eq!(discarded_by(&nodes[to].core), Rule::GroupStateNumber);
+    assert_eq!(discarded_by(&nodes[to].core), rule);
     nodes[to].core.state_request_owed
 }
 
@@ -288,12 +288,12 @@ fn a_group_state_of_the_same_number_in_another_epoch_is_another_one() {
     join(&mut nodes[SECOND].core, &next, SECOND_LINE);
     let state_of = |node: &Node<'_>| (node.core.state().epoch, node.core.state().group_state_number);
     assert_eq!([FIRST, SECOND].map(|node| state_of(&nodes[node])), [(NEXT_EPOCH, EARLIER); 2]);
-    assert!(asks_after_announcement(&mut nodes, SECOND, FIRST));
-    assert!(!asks_after_announcement(&mut nodes, FIRST, SECOND));
+    assert!(asks_after_announcement(&mut nodes, SECOND, FIRST, Rule::GroupStateNumber));
+    assert!(!asks_after_announcement(&mut nodes, FIRST, SECOND, Rule::GroupStateNumber));
 }
 
 #[test]
-fn an_announcement_of_a_later_epoch_is_asked_for_beside_a_later_group_state_being_written() {
+fn an_announcement_of_a_later_epoch_beside_the_group_state_held_draws_no_request() {
     let mut memories = memories(&state_config(), DEVICES);
     let mut nodes = nodes_in(&mut memories, state_config());
     let (earlier, next) = two_epochs(&nodes);
@@ -301,12 +301,9 @@ fn an_announcement_of_a_later_epoch_is_asked_for_beside_a_later_group_state_bein
     join(&mut nodes[SECOND].core, &earlier, SECOND_LINE);
     give(&mut nodes[SECOND].core, &anyone(), &earlier.owner_key_update(&next)).unwrap();
     confirm_with(&mut nodes[SECOND].core, Status::Ok);
-    // The first writes a group state later than that one, but of the epoch before.
+    // The first is in the epoch before and holds the same group state: it learns of the epoch from its host.
     join(&mut nodes[FIRST].core, &earlier, FIRST_LINE);
-    let later = numbered(earlier, LATER);
-    give(&mut nodes[FIRST].core, &anyone(), &host_line_message(&later, FIRST_LINE)).unwrap();
-    assert!(nodes[FIRST].core.pending_state.is_some());
-    assert!(asks_after_announcement(&mut nodes, SECOND, FIRST));
+    assert!(!asks_after_announcement(&mut nodes, SECOND, FIRST, Rule::Epoch));
 }
 
 #[test]

@@ -2425,12 +2425,14 @@ impl<'m> Core<'m> {
                 written,
             ) => self.kept_record_stored(content, written),
             (StoreContent::DeleteShownGroupState, written) => self.shown_record.deleted(written),
-            (StoreContent::DeleteShortCodeRegistration | StoreContent::DeleteShortCodeFailures, written) => {
-                self.short_code.records.deleted(&content, written);
-            }
             (StoreContent::CertificateNumber, written) => self.certificate_number_stored(store_id, written),
-            // The record of the group state held carries its Group too: one not stored changes nothing.
-            (StoreContent::Group, _) => {}
+            // The record of the group state held carries its Group too: one not stored changes nothing. A
+            // record of the short code whose deletion failed is given back after the next start, and its
+            // deletion is asked for again then.
+            (
+                StoreContent::Group | StoreContent::DeleteShortCodeRegistration | StoreContent::DeleteShortCodeFailures,
+                _,
+            ) => {}
             (StoreContent::Ending(ending), written) => self.ending_record_stored(ending, written),
             (
                 StoreContent::CopiedEvidence { .. }

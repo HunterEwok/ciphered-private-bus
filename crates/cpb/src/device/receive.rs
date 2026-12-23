@@ -30,9 +30,9 @@ use super::peers::{
 use super::transmit::TransportAddress;
 use super::{Core, Phase};
 use crate::codec::{
-    Announcement, AnnouncementWithLine, AnyMessage, Check, CipherSuite, DecodeError, Element, FIRST_GROUP_STATE_NUMBER,
-    MESSAGE_HEADER_LENGTH, MessageKind, PACKET_HEADER_LENGTH, SliceWriter, label, longer_than_any_packet,
-    named_cipher_suite, read_message_header,
+    Announcement, AnnouncementWithLine, AnyMessage, Check, CipherSuite, DecodeError, Element, MESSAGE_HEADER_LENGTH,
+    MessageKind, PACKET_HEADER_LENGTH, SliceWriter, label, longer_than_any_packet, named_cipher_suite,
+    read_message_header,
 };
 use crate::crypto::Signer;
 use crate::signed::verify_signed;
@@ -580,26 +580,20 @@ impl Core<'_> {
             }
             return Err(self.send_back(from, slot, device));
         }
-        // 1. The epoch and the group state: a later one is asked of the host (format 7.5, 9.11); an
-        // announcement of an earlier epoch has no Group the receiver keeps (format 7.1).
+        // 1. The epoch and the group state: a later group state is asked of the host (format 7.5, 9.11). An
+        // announcement of an epoch whose Group the receiver does not hold is discarded without an answer
+        // (format 7.1, 3.5): of a later epoch it learns from its host.
         let epoch = message.announcement.epoch();
         let shown = (message.group_state_epoch, message.group_state_number);
-        if epoch > held.epoch {
-            // The sender may hold no group state of that epoch yet: any of it is later than the one held.
-            let (state_epoch, number) = shown.max((epoch, FIRST_GROUP_STATE_NUMBER));
-            self.owe_state_request(state_epoch, number);
-            return Err(discard(Rule::GroupStateNumber, here!()));
-        }
-        if epoch < held.epoch {
+        let shown_to_held = shown.cmp(&(held.state_epoch, held.group_state_number));
+        if epoch < held.epoch || epoch > held.epoch && shown_to_held != Ordering::Greater {
             return Err(discard(Rule::Epoch, here!()));
         }
-        match shown.cmp(&(held.state_epoch, held.group_state_number)) {
-            Ordering::Greater => {
+        if shown_to_held != Ordering::Equal {
+            if shown_to_held == Ordering::Greater {
                 self.owe_state_request(message.group_state_epoch, message.group_state_number);
-                return Err(discard(Rule::GroupStateNumber, here!()));
             }
-            Ordering::Less => return Err(discard(Rule::GroupStateNumber, here!())),
-            Ordering::Equal => {}
+            return Err(discard(Rule::GroupStateNumber, here!()));
         }
         let line = &message.line;
         let their_index = line.proof.line_index;

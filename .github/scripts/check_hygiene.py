@@ -150,6 +150,10 @@ SELF_EXEMPT = {
     ".github/scripts/test_check_hygiene.py",
 }
 
+# Published sources of others, kept byte for byte: they may hold characters outside ASCII, such as
+# those of a name or a formula. Every other rule applies to them, also the one on scripts.
+UNCHANGED_SOURCE_PREFIXES = ("crates/cpb-mldsa-native/mldsa-native/",)
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 VALE_CONFIG = REPO_ROOT / ".vale.ini"
 # Directories whose files state the terminology rules themselves.
@@ -161,12 +165,17 @@ VALE_INSTALL_HINT = (
 )
 
 
-def check_text(label: str, text: str, errors: list[str], *, check_scripts: bool = True) -> None:
+def check_text(
+    label: str, text: str, errors: list[str], *, check_scripts: bool = True, any_character: bool = False
+) -> None:
+    """Checks one text; `any_character` allows every character outside ASCII that is not of a forbidden script."""
     if check_scripts:
         for idx, line in enumerate(text.splitlines(), 1):
             m = FORBIDDEN_SCRIPT_RE.search(line)
             if m:
                 errors.append(f"{label}:{idx}: non-English script character {m.group(0)!r} found")
+                continue
+            if any_character:
                 continue
             for ch in line:
                 if ord(ch) > ASCII_MAX and ch not in ALLOWED_NON_ASCII:
@@ -367,7 +376,7 @@ def check_tracked_files(errors: list[str]) -> None:
         except UnicodeDecodeError:
             errors.append(f"{rel}: file is not valid UTF-8")
             continue
-        check_text(rel, text, errors)
+        check_text(rel, text, errors, any_character=rel.startswith(UNCHANGED_SOURCE_PREFIXES))
         if not rel.startswith(VALE_EXEMPT_PREFIXES):
             text_files.append(rel)
     check_terms_in_files(text_files, errors)

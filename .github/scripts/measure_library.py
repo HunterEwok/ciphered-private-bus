@@ -23,7 +23,8 @@ constant that the interface leads to; what only unused code holds is no such fun
 from a known place of a known constant leads to the function there alone. The
 standard library's `core` is built with the library, because the precompiled one carries no frame
 sizes; the compiler is the one of rust-toolchain.toml, with its unstable options allowed. The library
-allocates nothing, so `alloc` is not built.
+allocates nothing, so `alloc` is not built. A build that holds a library in C has that library compiled
+by Clang, which writes the same representation and the same frame sizes; both programs must be on PATH.
 
 The result is a bound from above, with these exceptions:
 
@@ -76,6 +77,10 @@ INTERFACE = ROOT / "docs" / "spec" / "api.toml"
 OUTPUT = ROOT / "target" / "measurements"
 LIBRARY_CRATE = "cpb-ffi"
 LIBRARY_FILE = "libcpb_ffi.a"
+# The compiler and the archiver of a library in C. The archiver of the system may read only objects of
+# its own processor.
+C_COMPILER = "clang"
+C_ARCHIVER = "llvm-ar"
 
 # The crate of the functions that the compiler calls by itself, and how their names begin.
 RUNTIME_MODULE_PREFIX = "compiler_builtins-"
@@ -111,11 +116,19 @@ class Target:
 
 
 @dataclass(frozen=True)
+class Build:
+    """A build of the library: what Cargo is told, and the flags of the compiler of Rust."""
+
+    cargo_arguments: list[str]
+    rustflags: list[str]
+
+
+@dataclass(frozen=True)
 class Config:
     """The contents of measurements.toml."""
 
     targets: dict[str, Target]
-    builds: dict[str, list[str]]
+    builds: dict[str, Build]
     # At most how many activations of a function that calls itself are on the stack at once.
     activations: dict[str, int]
     limits: dict[str, dict[str, int]]
@@ -141,7 +154,9 @@ def read_config(text: str) -> Config:
         )
         for name, table in data["target"].items()
     }
-    builds = {name: table["cargo_arguments"] for name, table in data["build"].items()}
+    builds = {
+        name: Build(table["cargo_arguments"], table.get("rustflags", [])) for name, table in data["build"].items()
+    }
     activations = data["activations_in_a_circle"]
     for function, count in activations.items():
         if not isinstance(count, int) or count < 1:
@@ -667,9 +682,14 @@ def stack_command(config: Config, target: Target, build: str, check: bool) -> in
     environment = {
         # Allows the unstable options below in the compiler of rust-toolchain.toml.
         "RUSTC_BOOTSTRAP": "1",
-        "RUSTFLAGS": "-Z emit-stack-sizes --emit=llvm-ir,obj",
+        "RUSTFLAGS": " ".join(["-Z emit-stack-sizes --emit=llvm-ir,obj", *config.builds[build].rustflags]),
+        # The same from Clang, for a library in C (crates/cpb-mldsa-native/build.rs).
+        "CC": C_COMPILER,
+        "AR": C_ARCHIVER,
+        "CFLAGS": "-fstack-size-section",
+        "CPB_EMIT_LLVM_IR": "1",
     }
-    arguments = ["-Z", "build-std=core", *config.builds[build]]
+    arguments = ["-Z", "build-std=core", *config.builds[build].cargo_arguments]
     folder = build_library(target, arguments, OUTPUT / f"stack-{target.name}-{build}", environment)
     graph = CallGraph(read_modules(folder, target), target)
     result = measure_stack(graph, interface_functions(), config.activations)
@@ -734,7 +754,10 @@ def size_command(config: Config, target: Target, build: str) -> int:
     """Builds and links the library as it is shipped, and prints its size."""
     if target.board is None:
         raise MeasureError(f"the target {target.name} is no microcontroller")
-    folder = build_library(target, config.builds[build], OUTPUT / f"size-{target.name}-{build}", {})
+    environment = {"RUSTFLAGS": " ".join(config.builds[build].rustflags), "CC": C_COMPILER, "AR": C_ARCHIVER}
+    folder = build_library(
+        target, config.builds[build].cargo_arguments, OUTPUT / f"size-{target.name}-{build}", environment
+    )
     image = folder / "image.elf"
     kept = [f"--undefined={name}" for name in interface_functions()]
     options = ["-flavor", "gnu", "--gc-sections", "--entry=0", *kept]

@@ -10,6 +10,7 @@ const HEADER: &str = include_str!("../../../include/cpb.h");
 const DESCRIPTION: &str = include_str!("../../../docs/spec/api.toml");
 const WORKSPACE_MANIFEST: &str = include_str!("../../../Cargo.toml");
 const OWN_MANIFEST: &str = include_str!("../Cargo.toml");
+const MLDSA_NATIVE_MANIFEST: &str = include_str!("../../cpb-mldsa-native/Cargo.toml");
 
 /// The value of `#define NAME valueu` in the header.
 fn defined(name: &str) -> u32 {
@@ -228,7 +229,7 @@ fn cipher_suite_values_are_those_of_the_header() {
     }
 }
 
-/// The lint table of this crate is the workspace's, but for unsafe code.
+/// The lint tables of the two crates that touch C are the workspace's, but for unsafe code.
 #[test]
 fn lints_are_those_of_the_workspace_but_unsafe_code() {
     let entries = |manifest: &str, rust: &str, clippy: &str| -> Vec<String> {
@@ -246,11 +247,12 @@ fn lints_are_those_of_the_workspace_but_unsafe_code() {
         entries
     };
     let workspace = entries(WORKSPACE_MANIFEST, "[workspace.lints.rust]", "[workspace.lints.clippy]");
-    let own = entries(OWN_MANIFEST, "[lints.rust]", "[lints.clippy]");
     assert!(!workspace.is_empty());
-    assert_eq!(own, workspace);
     assert!(WORKSPACE_MANIFEST.contains("unsafe_code = \"forbid\""));
-    assert!(OWN_MANIFEST.contains("unsafe_code = \"deny\""));
+    for manifest in [OWN_MANIFEST, MLDSA_NATIVE_MANIFEST] {
+        assert_eq!(entries(manifest, "[lints.rust]", "[lints.clippy]"), workspace);
+        assert!(manifest.contains("unsafe_code = \"deny\""));
+    }
 }
 
 #[test]

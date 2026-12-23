@@ -5,6 +5,7 @@
   "Exclude": [
     "^LICENSE$",
     "^LICENSES/",
-    "^models/"
+    "^models/",
+    "^crates/cpb-mldsa-native/mldsa-native/"
   ]
 }

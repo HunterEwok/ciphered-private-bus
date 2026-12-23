@@ -9,5 +9,7 @@ ignores:
   # The model documents in models/ are kept unchanged while the models are being verified; they
   # are checked again once that work ends.
   - "models/**"
+  # The library mldsa-native is kept byte for byte as it is published.
+  - "crates/cpb-mldsa-native/mldsa-native/**"
   - "node_modules/**"
   - "target/**"

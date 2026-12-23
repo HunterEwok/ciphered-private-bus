@@ -102,6 +102,12 @@ jobs:
           - without-host-external-key-suite-0x0002
           - without-host-external-key-suite-0x0003
           - without-host-external-key-suite-0x0004
+          - without-host-suite-0x0002-mldsa-native
+          - without-host-suite-0x0003-mldsa-native
+          - without-host-suite-0x0004-mldsa-native
+          - without-host-external-key-suite-0x0002-mldsa-native
+          - without-host-external-key-suite-0x0003-mldsa-native
+          - without-host-external-key-suite-0x0004-mldsa-native
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -114,6 +120,11 @@ jobs:
         run: |
           rustup toolchain install
           rustup component add rust-src
+      # The builds whose names end in mldsa-native hold a library in C.
+      - name: Install Clang and the archiver of LLVM
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends clang llvm
       - name: Measure the stack of every call and compare it with the limit, if the build has one
         env:
           TARGET: ${{ matrix.target }}
@@ -137,6 +148,11 @@ jobs:
           for tests in test_elf_object.py test_llvm_call_graph.py test_measure_library.py; do
             python3 -m unittest discover -s .github/scripts -p "$tests"
           done
+      # The builds whose names end in mldsa-native hold a library in C.
+      - name: Install Clang and the archiver of LLVM
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends clang llvm
       - name: Measure the size of the code and of the static memory
         run: |
           python3 .github/scripts/measure_library.py list | while read -r target build kind; do
@@ -228,6 +244,74 @@ jobs:
         run: cargo clippy -p cpb --all-targets --all-features --locked -- -D warnings
       - name: Test against the published vectors
         run: cargo test -p cpb --all-features --locked
+
+  mldsa-native:
+    name: ML-DSA for little memory
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      # The implementation of ML-DSA in C (crates/cpb/README.md).
+      RUSTFLAGS: --cfg cpb_mldsa_backend="mldsa_native"
+      # The tests in the documentation compile the crates once more, with these flags.
+      RUSTDOCFLAGS: --cfg cpb_mldsa_backend="mldsa_native"
+      # The release v2.0.0 of the library.
+      MLDSA_NATIVE_COMMIT: 834a90d5e846ffa1e1611bd24e160bb2e9b86d35
+      CC: clang
+      AR: llvm-ar
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Compare the sources of the library with its release
+        run: |
+          git fetch --depth 1 https://github.com/pq-code-package/mldsa-native.git "$MLDSA_NATIVE_COMMIT"
+          for path in mldsa LICENSE; do
+            git diff --exit-code "FETCH_HEAD:$path" "HEAD:crates/cpb-mldsa-native/mldsa-native/$path"
+          done
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Add the targets of the microcontrollers
+        run: rustup target add thumbv7em-none-eabihf riscv32imac-unknown-none-elf
+      - name: Install Clang and the archiver of LLVM
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends clang llvm
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      - name: Test the workspace
+        run: cargo test --workspace --locked
+      # As in the job "each build feature alone": the core is optimized, its assertions stay on.
+      - name: Test each cipher suite with ML-DSA alone
+        env:
+          CARGO_PROFILE_DEV_OPT_LEVEL: 2
+        run: |
+          for feature in suite-0x0002 suite-0x0003 suite-0x0004; do
+            cargo test -p cpb --locked --no-default-features --features "$feature"
+          done
+      - name: Test ML-DSA against the published vectors
+        env:
+          RUSTFLAGS: --cfg cpb_mldsa_backend="mldsa_native" --cfg cpb_published_vectors
+        run: |
+          sh crates/cpb/testdata/fetch-sources.sh
+          cargo test -p cpb --locked mldsa
+      - name: Refuse a build with an unknown implementation
+        env:
+          RUSTFLAGS: --cfg cpb_mldsa_backend="unknown"
+        run: |
+          if cargo check -p cpb --locked 2> "$RUNNER_TEMP/refusal"; then
+            echo "::error::a build with an unknown value of cpb_mldsa_backend passes"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/refusal"
+          grep --fixed-strings "unknown implementation of ML-DSA" "$RUNNER_TEMP/refusal"
+      - name: Build the static library for two microcontrollers
+        run: |
+          for target in thumbv7em-none-eabihf riscv32imac-unknown-none-elf; do
+            for feature in suite-0x0002 suite-0x0003 suite-0x0004; do
+              cargo build -p cpb-ffi --target "$target" --release --locked \
+                --no-default-features --features "key-in-library,$feature"
+            done
+          done
 
   kani:
     name: Kani proofs

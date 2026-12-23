@@ -59,6 +59,7 @@ the group state and bootstrapping are being written.
 | `include/` | C header of the interface, built from `docs/spec/api.toml` | [MPL-2.0](LICENSE) |
 | `models/` | Formal models of the bus and of its keys and messages, and their checks | [MPL-2.0](LICENSE) |
 | `crates/` | Rust reference implementation (Cargo workspace), in development | [MPL-2.0](LICENSE) |
+| `crates/cpb-mldsa-native/mldsa-native/` | The C library mldsa-native, unchanged, for builds with little memory | [Apache-2.0](LICENSES/Apache-2.0.txt), [ISC](LICENSES/ISC.txt) or [MIT](LICENSES/MIT.txt) |
 | `.github/` | Checks run in CI and in the Git hooks | [MPL-2.0](LICENSE) |
 
 ## Contributing
@@ -75,6 +76,8 @@ private reporting instructions.
 ## License, brand and citation
 
 - **Code, models and tooling:** [Mozilla Public License 2.0](LICENSE) (`MPL-2.0`).
+- **The C library mldsa-native (`crates/cpb-mldsa-native/mldsa-native/`):** `Apache-2.0`, `ISC` or
+  `MIT`, at the choice of its user.
 - **Specification and documentation (`docs/`):** [Creative Commons Attribution 4.0 International](LICENSES/CC-BY-4.0.txt) (`CC-BY-4.0`).
 - **Name and official releases:** see [BRAND.md](BRAND.md) for trademark, naming, and
   compatibility rules.

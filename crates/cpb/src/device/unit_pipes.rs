@@ -67,9 +67,8 @@ fn encode(message: &AnyMessage<'_>) -> Vec<u8> {
 
 #[test]
 fn three_devices_make_a_pipe_with_each_other() {
-    let config = test_config();
-    let mut memories = memories(&config, DEVICES);
-    let (mut nodes, group) = started_group(&mut memories, config);
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, group) = hosted_nodes(&mut memories);
     let discards = settle(&mut nodes);
     assert!(discards.is_empty(), "{discards:?}");
     for (index, node) in nodes.iter_mut().enumerate() {
@@ -89,7 +88,7 @@ fn three_devices_make_a_pipe_with_each_other() {
     assert_eq!(host_seen.boot_count, nodes[HOST].core.state().boot_count);
     assert_eq!(host_seen.last_received, MESSAGE_TIME);
     assert_eq!(host_seen.address_count, 1);
-    // The host is ready from its start and sends its own line packet in each pipe (format 9.13).
+    // The host sends its own line packet in each pipe once it issued its certificate (format 9.13).
     assert_eq!(host_seen.display_name, group.lines[usize::from(HOST_LINE)].name.as_slice());
     let (address, when) = nodes[FIRST].core.peer_address(host_device.as_bytes(), 0).unwrap();
     assert_eq!((address, when), (nodes[HOST].address, MESSAGE_TIME));
@@ -119,6 +118,28 @@ fn three_devices_make_a_pipe_with_each_other() {
         }
         assert!(node.core.areas.answer_signature.iter().all(|byte| *byte == 0));
     }
+}
+
+#[test]
+fn a_host_gives_its_line_only_with_the_certificate_of_its_group_state() {
+    let mut memories = memories(&test_config(), DEVICES);
+    // Its host issued no certificate: the record of it failed.
+    let (mut nodes, _) = started_group(&mut memories, test_config());
+    assert_eq!(settle(&mut nodes), []);
+    let (host, first) = (nodes[HOST].device(), nodes[FIRST].device());
+    let lines_sent = |nodes: &[Node<'_>]| {
+        let slot = slot_of(&nodes[HOST].core, &first);
+        nodes[HOST].core.peer_table[slot].peer.as_ref().unwrap().lines_sent
+    };
+    let name_at_first = |nodes: &[Node<'_>]| {
+        let peers = (0..2).map(|position| nodes[FIRST].core.peer(position).unwrap());
+        peers.filter(|peer| peer.device == host).map(|peer| peer.display_name.to_vec()).next().unwrap()
+    };
+    assert_eq!((lines_sent(&nodes), name_at_first(&nodes)), (0, Vec::new()));
+    nodes[HOST].core.certify_group_state(START).unwrap();
+    confirm_records(&mut nodes[HOST].core);
+    assert_eq!(settle(&mut nodes), []);
+    assert!(lines_sent(&nodes) > 0 && !name_at_first(&nodes).is_empty());
 }
 
 #[test]

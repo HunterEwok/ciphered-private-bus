@@ -2479,11 +2479,11 @@ impl<'m> Core<'m> {
         (self.certificate.in_session || issued) && self.phase == Phase::Started && !self.is_closed()
     }
 
-    /// Whether the core sends its line and what it queued to devices other than the host: the host
-    /// always; a group member once it is ready, with a group state certificate taken in its current
-    /// session (format 9.5, 9.13).
+    /// Whether the core sends its line and what it queued to devices other than the host: once it holds
+    /// the group state certificate of its group state, a group member one taken in its current session,
+    /// the host one it issued (format 9.5, 9.13).
     pub(super) fn sends_to_any_member(&self) -> bool {
-        self.certificate.in_session || self.group.is_some_and(|group| group.is_host())
+        self.certificate.in_session || self.hosted.is_some_and(|hosted| hosted.issued.is_some())
     }
 
     /// The key reference of the device key, `RefHash("CPB key reference", member_key)`

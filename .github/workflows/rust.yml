@@ -294,6 +294,16 @@ jobs:
         run: |
           sh crates/cpb/testdata/fetch-sources.sh
           cargo test -p cpb --locked mldsa
+      - name: Refuse a build with an unknown implementation
+        env:
+          RUSTFLAGS: --cfg cpb_mldsa_backend="unknown"
+        run: |
+          if cargo check -p cpb --locked 2> "$RUNNER_TEMP/refusal"; then
+            echo "::error::a build with an unknown value of cpb_mldsa_backend passes"
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/refusal"
+          grep --fixed-strings "unknown implementation of ML-DSA" "$RUNNER_TEMP/refusal"
       - name: Build the static library for two microcontrollers
         run: |
           for target in thumbv7em-none-eabihf riscv32imac-unknown-none-elf; do

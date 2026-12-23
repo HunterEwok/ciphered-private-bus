@@ -832,7 +832,10 @@ fn a_copy_with_a_message_longer_than_its_place_or_its_fields_is_discarded() {
         let byte = &mut changed[group_state.checked_add(place).unwrap()];
         assert_ne!(*byte, value);
         *byte = value;
-        assert_eq!(refusal_of(&changed, keys.next(1), hosts_all, Status::Discarded), rule);
+        // What stands where its number of lines would says nothing then.
+        for limits in [hosts_all, limits(HOST_LINE)] {
+            assert_eq!(refusal_of(&changed, keys.next(1), limits, Status::Discarded), rule);
+        }
     }
 }
 

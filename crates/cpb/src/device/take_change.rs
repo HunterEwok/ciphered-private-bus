@@ -19,7 +19,7 @@ use super::manage::{Change, ProofHeld, Subject, WithoutState};
 use super::manage_records::Leftover;
 use super::names::{RecordKind, Role};
 use super::packets::CertificateHeld;
-use super::peers::{Peer, PeerLink};
+use super::peers::PeerLink;
 use super::store::StoreContent;
 use super::transfers::EndReason;
 use super::waiting::MissingUpdates;
@@ -225,10 +225,13 @@ impl Core<'_> {
                 continue;
             };
             let Some(line_index) = self.hosted_line_of(device.as_bytes()) else {
-                // One whose admission request waits for the group owner stays (format 8.5).
-                let waits =
-                    self.peer_table.get(slot).and_then(|entry| entry.peer.as_ref()).is_some_and(Peer::is_bootstrapped);
-                if !waits {
+                // One whose admission request waits for the group owner stays (format 8.5), and gets the
+                // line in the new group state as every device does (format 9.13).
+                let peer = self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut());
+                if let Some(peer) = peer.filter(|peer| peer.is_bootstrapped()) {
+                    peer.lines_sent = 0;
+                    peer.lines_owed = u8::from(peer.pipe.keys.is_some());
+                } else {
                     self.forget_peer(slot);
                 }
                 continue;

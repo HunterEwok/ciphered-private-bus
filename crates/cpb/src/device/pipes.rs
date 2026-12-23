@@ -310,9 +310,10 @@ impl Core<'_> {
                 peer.pipe.keys = Some(keys);
                 // The own line goes to the other device once in the pipe (format 9.13); the host's
                 // latest group state certificate, from the host (format 9.6).
-                // Neither goes to a device the group state does not name yet, nor from it (format 9.4).
+                // A device no group state names yet sends no line and gets no certificate (format 9.4,
+                // 9.13), but the host gives it its line.
                 let named = !peer.is_bootstrapped() && !own_unnamed;
-                peer.lines_owed = u8::from(named);
+                peer.lines_owed = u8::from(!own_unnamed);
                 peer.certificate_owed = false;
                 if host && named {
                     peer.owe_certificate();

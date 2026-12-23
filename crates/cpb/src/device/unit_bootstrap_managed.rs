@@ -210,7 +210,15 @@ fn a_device_not_admitted_yet_keeps_its_request_and_its_session() {
     };
     // The host owes the device the group state that names it from the one it was shown.
     assert_eq!(named_from(&nodes, NEW), (Some(FIRST_GROUP_STATE_NUMBER), Some(FIRST_GROUP_STATE_NUMBER)));
+    let lines = |nodes: &[Node<'_>]| {
+        let slot = nodes[HOST].core.peer_slot(device.as_bytes()).unwrap();
+        let peer = nodes[HOST].core.peer_table[slot].peer.as_ref().unwrap();
+        (peer.lines_sent, peer.lines_owed)
+    };
+    // The host gives each device its line anew in the group state it took (format 9.13).
+    assert_eq!(lines(&nodes), (0, 1));
     settle(&mut nodes, &mut storages);
+    assert_eq!(lines(&nodes), (1, 0));
     assert_eq!(nodes[NEW].core.state().role, Role::Member);
     assert_eq!(nodes[OTHER].core.state().role, Role::NewDevice);
     assert_eq!(nodes[HOST].core.admission_request(0).unwrap().device, device);

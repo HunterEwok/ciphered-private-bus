@@ -117,9 +117,14 @@ fn a_new_device_is_bootstrapped_with_a_code_of_the_host() {
     assert_eq!((request.proposed_display_name, request.code_number), (PROPOSED_NAME, code_number.as_bytes()));
     assert_eq!(nodes[HOST].core.admission_request(1), Err(Status::Empty));
 
-    // Both exchange session announcements addressed to each other, and nothing else (format 7.2, 9.13).
-    let (kinds, discarded) = settle_all(&mut nodes);
+    // Both exchange session announcements addressed to each other, and the host then gives the device its
+    // line, and nothing else (format 7.2, 9.13).
+    let (mut kinds, discarded) = settle_all(&mut nodes);
     assert_eq!(discarded, []);
+    assert_eq!(kinds.pop(), Some((HOST, MessageKind::Packet)));
+    let seen = nodes[NEW].core.peer(0).unwrap();
+    assert_eq!((seen.device, seen.link.is_host), (host, true));
+    assert!(!seen.display_name.is_empty(), "the name of the host came with its line");
     assert!(kinds.iter().all(|(_, kind)| *kind == MessageKind::AddressedSessionAnnouncement), "{kinds:?}");
     assert!(kinds.iter().any(|(from, _)| *from == HOST), "{kinds:?}");
     for (node, other) in [(HOST, new), (NEW, host)] {

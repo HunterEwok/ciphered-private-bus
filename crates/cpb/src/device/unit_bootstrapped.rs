@@ -64,13 +64,15 @@ fn a_bootstrapped_device_goes_on_after_a_restart() {
     assert_eq!(nodes[NEW].core.start_bootstrapping(START, &[], PROPOSED_NAME), Err(Status::WrongState));
     let (kinds, discarded) = settle_on(&mut nodes, &mut disks);
     assert_eq!(discarded, []);
-    // It announces its session alone, and the host answers it as it does a group member.
+    // It announces its session alone, and the host answers it as it does a group member and gives it its
+    // line.
     assert_eq!(
         kinds,
         [
             (NEW, MessageKind::SessionAnnouncement),
             (HOST, MessageKind::AddressedSessionAnnouncement),
             (NEW, MessageKind::AddressedSessionAnnouncement),
+            (HOST, MessageKind::Packet),
         ]
     );
     let host = nodes[HOST].device();

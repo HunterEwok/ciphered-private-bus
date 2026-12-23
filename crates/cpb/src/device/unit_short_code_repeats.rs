@@ -124,7 +124,11 @@ fn settle_pair(nodes: &mut [Node<'_>], disk: &mut Disk, now: u64) -> Vec<Rule> {
         if messages.is_empty() {
             return discarded;
         }
-        discarded.extend(messages.iter().filter_map(|message| pass_at(nodes, message, now).err()));
+        for message in &messages {
+            discarded.extend(pass_at(nodes, message, now).err());
+            // Without room for an event no keys are derived.
+            nodes.iter_mut().for_each(Node::take_events);
+        }
     }
     panic!("messages without end");
 }
@@ -152,6 +156,7 @@ fn a_message_that_comes_again_changes_nothing() {
             assert!(counts_of(&nodes[HOST]).len() <= counts.len());
             assert!(counts_of(&nodes[HOST]).iter().all(|now| counts.contains(now)), "{from} {kind:?}");
             for answer in &answers {
+                nodes.iter_mut().for_each(Node::take_events);
                 assert_eq!(pass(&mut nodes, answer), Ok(()), "{from} {kind:?}");
             }
             settle_pair(&mut nodes, &mut disk, START);

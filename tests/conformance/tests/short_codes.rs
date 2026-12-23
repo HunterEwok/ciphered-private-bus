@@ -531,9 +531,10 @@ fn a_window_takes_no_attempt_after_its_last_failed_one() -> Result<(), Failure> 
         }
         let call = world.open_short_code_window(device, SHORT_CODE_WINDOW_SECONDS, PROPOSED_NAME)?;
         step_ok(&world, TEST, "api.md 7.3", call)?;
-        let _ = world.take_in_flight();
+        // The new window begins with a new announcement, which the host answers anew.
+        let _ = relay(&mut world, device, host)?;
         let reopened = world.mark();
-        let _ = world.inject(participant, &answer.from_address, answer.bytes)?;
+        let _ = relay(&mut world, host, device)?;
         let sent = sent_kinds(&world, device, reopened);
         check(
             &world,

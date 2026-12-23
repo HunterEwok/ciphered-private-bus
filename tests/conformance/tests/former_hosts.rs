@@ -30,7 +30,7 @@ use cpb_conformance::observe::{
 };
 use cpb_conformance::runs::member_at;
 use cpb_conformance::states::{discard_claim, discards_naming, message_kind, stays_stopped};
-use cpb_conformance::{Failure, fail_if_any, life_cycle_suite, record};
+use cpb_conformance::{Claim, Failure, Strength, fail_if_any, life_cycle_suite, record};
 use cpb_simulator::interface::Destination;
 use cpb_simulator::results::Outcome;
 use cpb_simulator::storage::AfterPowerLoss;
@@ -538,14 +538,15 @@ enum Comes {
 }
 
 /// The captured `copied` member takes a bootstrapping code of `host`, or announces itself with the short code
-/// typed there, and what it sends is given back in place of being delivered.
+/// typed there, and what it sends is given back in place of being delivered; none if the host did not
+/// answer the announcement of a key its group state names.
 fn announced_again(
     world: &mut World,
     test: &str,
     captured: &Captured,
     copied: &CapturedDevice,
     (host, comes): (usize, Comes),
-) -> Result<Vec<u8>, Failure> {
+) -> Result<Option<Vec<u8>>, Failure> {
     let name = ("proposed_name", json::hex(b"copied again"));
     let (kind, sent) = if comes == Comes::ShortCode {
         let length = usize::try_from(short_code_digits(life_cycle_suite())).map_err(|error| error.to_string())?;
@@ -566,11 +567,19 @@ fn announced_again(
             let kind = cpb_message_kind::CPB_MESSAGE_BOOTSTRAP_DEVICE_ANNOUNCEMENT;
             captured.command(world, copied, "accept_code", fields)?;
             let held = deliver_holding(world, |envelope| message_kind(&envelope.bytes) == Some(kind))?;
+            let expected = "the host answers the new device announcement of a key its group state names, with a right \
+                            code number and binder, as that of any other key";
+            let claim = Claim { strength: Strength::Unsettled, ..required(test, &[], "format 8.2, C.3", expected) };
+            record(world, claim, &format!("answered {}", !held.is_empty()), !held.is_empty())?;
+            if held.is_empty() {
+                return Ok(None);
+            }
             (kind, held.into_iter().map(|envelope| envelope.bytes).collect())
         }
     };
     sent.into_iter()
         .find(|bytes| message_kind(bytes) == Some(kind))
+        .map(Some)
         .ok_or_else(|| Failure::from(format!("the captured device sent no {kind:?}")))
 }
 
@@ -605,7 +614,10 @@ fn a_host_bootstraps_no_device_whose_key_is_copied() -> Result<(), Failure> {
         if !by_reference && comes != Comes::BootstrapDevice {
             learns_alone(TEST, &mut scene, host)?;
         }
-        let announcement = announced_again(&mut scene.world, TEST, &scene.captured, &scene.copied, (host, comes))?;
+        let announced = announced_again(&mut scene.world, TEST, &scene.captured, &scene.copied, (host, comes))?;
+        let Some(announcement) = announced else {
+            continue;
+        };
         if comes == Comes::BootstrapDevice {
             learns_alone(TEST, &mut scene, host)?;
         }

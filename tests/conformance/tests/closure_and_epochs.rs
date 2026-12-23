@@ -22,7 +22,7 @@ use cpb_conformance::observe::{
     holds_record, reported_kind, require_suites, required, sent_by_device, supported_suites,
 };
 use cpb_conformance::states::{DeviceState, Subject, discard_claim, discards, reach, seen_of_kind};
-use cpb_conformance::{Failure, check, fail_if_any, record};
+use cpb_conformance::{Claim, Failure, Strength, check, fail_if_any, record};
 use cpb_simulator::interface::EventDetail;
 use cpb_simulator::{Envelope, Participant, World};
 use cpb_sys::{cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_stop_reason};
@@ -367,6 +367,12 @@ fn members_are_ready_again_in_the_next_epoch() -> Result<(), Failure> {
         let group = group_with_members(&mut world, TEST, suite, 2)?;
         begin_member_sessions(&mut world, TEST, &group)?;
         update_owner_key(&mut world, TEST, &group)?;
+        let of_host = state_of(&mut world, group.host.device)?;
+        let expected = "a host that updated the owner key is not ready until the first group state certificate of a \
+                        group state of the new epoch";
+        let claim = required(TEST, &[], "format 6.7, 11.4; api.md A.2", expected);
+        let observed = format!("epoch {}, ready {}", of_host.epoch, of_host.ready);
+        record(&world, Claim { strength: Strength::Unsettled, ..claim }, &observed, !of_host.ready)?;
         next_group_state(&mut world, TEST, &group)?;
         for member in &group.members {
             let call = world.start_session(member.device)?;

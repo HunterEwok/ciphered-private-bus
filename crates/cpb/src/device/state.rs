@@ -29,7 +29,6 @@ use zeroize::Zeroize;
 
 use super::Core;
 use super::ending::Ending;
-use super::epoch::SESSION_RECORDS;
 use super::events::{Event, PayloadPlace, lay_in_event_place};
 use super::failure::{Failure, SECTION_LIMITS, here};
 use super::group::{
@@ -39,7 +38,7 @@ use super::group::{
 use super::host::{KeyIndex, LONGEST_PATH, LinePath, decode_full_group_state, named_line_at, proven_line_at};
 use super::log::{KeyReference, MAX_HASH_LENGTH};
 use super::names::{RecordKind, Role, Rule};
-use super::packets::{CertificateHeld, begin_sealing, seal_written};
+use super::packets::{CertificateHeld, CertificateTaken, begin_sealing, seal_written};
 use super::peers::PeerLink;
 use super::receive::{Discard, Refusal};
 use super::session::Announcing;
@@ -75,6 +74,10 @@ const ACCEPTANCE_EVENTS: usize = 1;
 /// Events the commit reports when it ends the session with the largest boot count: the acceptance
 /// and `CPB_EVENT_STOPPED`.
 const LAST_ACCEPTANCE_EVENTS: usize = 2;
+
+/// The records a group state of a later epoch asks to write once it is held: the boot count of the new
+/// session, the Group, and the number of the group state certificate that came with it.
+pub(super) const EPOCH_RECORDS: usize = 3;
 
 /// The display names a group state gives: the own one and the group's (format 7.4).
 const HELD_NAMES: usize = 2;
@@ -687,8 +690,8 @@ impl Core<'_> {
     }
 
     /// Takes the group state whose records are all written, once the table of events has room
-    /// for what it reports; one of a later epoch also waits for room for the record of the new
-    /// session.
+    /// for what it reports; one of a later epoch also waits for room for the records it
+    /// asks to write.
     pub(super) fn advance_group_state(&mut self) -> Result<(), Failure> {
         let Some(pending) = self.pending_state.filter(|pending| pending.unconfirmed == 0) else {
             return Ok(());
@@ -698,7 +701,7 @@ impl Core<'_> {
         }
         let later_epoch = self.group.is_some_and(|held| held.epoch != pending.epoch);
         if self.events.room(self.event_table) < self.commit_events(pending)?
-            || (later_epoch && !self.store.has_room(self.store_table, SESSION_RECORDS))
+            || (later_epoch && !self.store.has_room(self.store_table, EPOCH_RECORDS))
         {
             return Ok(());
         }
@@ -853,14 +856,13 @@ impl Core<'_> {
     /// known was of the epoch before, and a new session begins (format 7.1, 7.4). The group state
     /// certificate that came with the group state is the first of it (format 6.7): its number is
     /// kept, and the session begun takes it again from the host, which makes the core ready.
-    fn enter_epoch(&mut self, pending: PendingState, mut held: HeldGroup) -> Result<(), Failure> {
-        held.certificate = match pending.certificate {
+    fn enter_epoch(&mut self, pending: PendingState, held: HeldGroup) -> Result<(), Failure> {
+        let accepted = match pending.certificate {
             Some(length) => self.next_certificate_accepted(length)?,
             None => None,
         };
         self.areas.next_certificate.zeroize();
         self.next_certificate_length = None;
-        self.group = Some(held);
         self.report_acceptance(held)?;
         self.forget_peers();
         // A group state taken without names asks the host for them (format 7.4, 9.11).
@@ -873,11 +875,10 @@ impl Core<'_> {
         // The two records say nothing the core needs after a restart: the record of the group state
         // carries its Group, and the host gives its certificate again. No record of an earlier Group
         // is still to be polled: it was queued before those of this group state.
-        if self.store.has_room(self.store_table, 1) {
-            self.queue_record(StoreContent::Group)?;
-        }
-        if held.certificate.is_some() && self.store.has_room(self.store_table, 1) {
-            self.queue_record(StoreContent::CertificateNumber)?;
+        self.queue_record(StoreContent::Group)?;
+        if let Some(accepted) = accepted {
+            let store_id = Some(self.queue_record(StoreContent::CertificateNumber)?);
+            self.certificate.taken = Some(CertificateTaken { accepted, length: None, store_id });
         }
         Ok(())
     }

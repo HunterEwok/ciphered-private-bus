@@ -278,14 +278,22 @@ fn transfers_end_when_the_member_takes_a_later_group_state() {
     let later = numbered(group_of(&nodes, HOST_LINE), LATER);
     host_joins_pipes(&mut nodes, &later);
     settle_apart(&mut nodes);
-    // While their records of the later group state wait, both members take a certificate of the
-    // earlier one from the host and open a transfer in it.
+    // While their records of the later group state are written, both members take a certificate of the
+    // earlier one from the host, whose number is written before them, and open a transfer in it.
     let host_private = device_private(&nodes[HOST].core);
     let issued = certificate(&earlier, &fields_of(&earlier), &host_private);
+    let mut being_written = Vec::new();
     for member in [FIRST, SECOND] {
         let receiver = nodes[member].device();
         let packet = certificate_packet(&mut nodes[HOST].core, &receiver, &issued);
         give_to(&mut nodes, member, HOST, &packet).unwrap();
+        while let Some(polled) = poll_record(&mut nodes[member].core) {
+            if polled.kind == RecordKind::CertificateNumber {
+                nodes[member].core.confirm_store(polled.store_id, Status::Ok.value(), 0).unwrap();
+            } else {
+                being_written.push((member, polled.store_id));
+            }
+        }
         assert_eq!(number_and_ready(&nodes, member), (EARLIER, true));
     }
     let receiver = nodes[SECOND].device();
@@ -295,6 +303,9 @@ fn transfers_end_when_the_member_takes_a_later_group_state() {
     nodes[FIRST].take_events();
     nodes[FIRST].events.clear();
 
+    for (_, store_id) in being_written.iter().filter(|(member, _)| *member == FIRST) {
+        nodes[FIRST].core.confirm_store(*store_id, Status::Ok.value(), 0).unwrap();
+    }
     confirm_with(&mut nodes[FIRST].core, Status::Ok);
     assert_eq!(number_and_ready(&nodes, FIRST), (LATER, true));
     nodes[FIRST].take_events();

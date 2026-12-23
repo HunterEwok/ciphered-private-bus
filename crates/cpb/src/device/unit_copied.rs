@@ -317,6 +317,9 @@ fn a_copied_device_stays_in_the_list_with_nothing_of_its_session_and_its_marks_a
         events_of(&mut nodes[HOST]);
     }
     settle(&mut nodes);
+    while let Some(polled) = poll_record(&mut nodes[FIRST].core) {
+        written(&mut nodes[FIRST], &polled);
+    }
     assert!(events_of(&mut nodes[FIRST]).contains(&Event::KeyRevocationChanged { device: second, revoked: true }));
     assert_eq!(seen(&nodes).2, (0, 0, 0, vec![]));
 }

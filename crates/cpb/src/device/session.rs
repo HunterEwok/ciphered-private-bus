@@ -233,6 +233,12 @@ impl Core<'_> {
         self.areas.signature_content.zeroize();
         self.session = None;
         self.certificate.in_session = false;
+        // One taken in it whose number is not stored yet, or that is not applied yet, is given again
+        // by the host in the next session (format 6.7).
+        if let Some(taken) = self.certificate.taken.as_mut() {
+            taken.length = None;
+        }
+        self.areas.certificate.zeroize();
         // A certificate taken in the session ends with it, also one that waits for its group
         // state to be written (format 9.5, 9.6).
         if let Some(pending) = self.pending_state.as_mut() {
@@ -428,6 +434,7 @@ impl Core<'_> {
         let advanced = self
             .advance_own_session()
             .and_then(|()| self.advance_certificate())
+            .and_then(|()| self.apply_certificate())
             .and_then(|()| self.advance_group_state())
             .and_then(|()| self.advance_ending())
             .and_then(|()| self.advance_epoch_records())

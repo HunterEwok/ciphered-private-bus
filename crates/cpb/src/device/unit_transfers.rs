@@ -70,12 +70,13 @@ fn transfer_config() -> Config {
     Config::new(&built_suites(), limits, KeyLocation::InLibrary, DEFAULT_RECEIVE_LIMIT).unwrap()
 }
 
-/// Gives node `to` the certificate of `fields` from the host.
+/// Gives node `to` the certificate of `fields` from the host, and writes its number.
 fn certify(nodes: &mut [Node<'_>], group: &TestGroup, fields: &CertificateFields, to: usize) {
     let message = certificate(group, fields, &device_private(&nodes[HOST].core));
     let device = nodes[to].device();
     let packet = certificate_packet(&mut nodes[HOST].core, &device, &message);
     give_to(nodes, to, HOST, &packet).unwrap();
+    write_certificate_number(&mut nodes[to].core);
 }
 
 /// Three devices whose pipes are made, both members certified and every line exchanged; their

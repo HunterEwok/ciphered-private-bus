@@ -19,6 +19,7 @@ use super::config::Config;
 use super::events::{EVENT_KIND_GROUP_STATE_ACCEPTED, EVENT_KIND_READY, EVENT_KIND_STOPPED, Event};
 use super::group::NO_HOST_NUMBER;
 use super::names::{RecordKind, Role, Rule, StopReason};
+use super::state::EPOCH_RECORDS;
 use super::unit_epoch::ONE;
 use super::unit_group_support::{TEST_EPOCH, TestGroup};
 use super::unit_packets_support::{CertificateFields, certificate, device_private};
@@ -246,7 +247,7 @@ fn assert_refused(nodes: &mut [Node<'_>], reached: &TestGroup, links: &[Vec<u8>]
 }
 
 #[test]
-fn the_move_with_a_group_state_waits_for_room_for_the_record_of_its_session() {
+fn the_move_with_a_group_state_waits_for_room_for_every_record_it_asks_to_write() {
     let mut memories = memories(&state_config(), DEVICES);
     let (mut nodes, groups) = ready_nodes(&mut memories, LINKS);
     let core = &mut nodes[FIRST].core;
@@ -260,11 +261,14 @@ fn the_move_with_a_group_state_waits_for_room_for_the_record_of_its_session() {
     let last = poll_record(core).unwrap();
     fill_events(core);
     core.confirm_store(last.store_id, Status::Ok.value(), 0).unwrap();
-    // Room for the acceptance comes, and none for the record of the new session.
+    // Room for the acceptance comes, and none for the boot count of the new session, the Group and
+    // the number of a group state certificate.
     fill_records(core);
     while core.poll_event().unwrap().is_some() {}
-    assert_eq!(core.state().epoch, TEST_EPOCH);
-    store_next(core);
+    for _ in 0..EPOCH_RECORDS {
+        assert_eq!(core.state().epoch, TEST_EPOCH);
+        store_next(core);
+    }
     assert_eq!(core.state().epoch, REACHED_EPOCH);
 }
 

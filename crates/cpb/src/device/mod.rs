@@ -356,6 +356,8 @@ struct Areas<'m> {
     certificate: &'m mut [u8],
     /// The group state certificate that came with a group state being taken.
     next_certificate: &'m mut [u8],
+    /// The bitmaps of the suspended and of the revoked lines of the group state certificate in force.
+    marks_in_force: &'m mut [u8],
     windows: &'m mut [u8],
     queued_payloads: &'m mut [u8],
     event_payloads: &'m mut [u8],
@@ -444,12 +446,11 @@ impl<'m> Areas<'m> {
         let (message_in, rest) = rest.split_at_mut_checked(areas.message_in)?;
         let (answer_signature, rest) = rest.split_at_mut_checked(areas.answer_signature)?;
         let (kept_signatures, rest) = rest.split_at_mut_checked(areas.kept_signatures)?;
-        let (evidence, rest) = rest.split_at_mut_checked(areas.evidence)?;
-        let (peer_bytes, rest) = rest.split_at_mut_checked(areas.peer_bytes)?;
-        let (certificate, rest) = rest.split_at_mut_checked(areas.certificate)?;
+        let ([evidence, peer_bytes, certificate], rest) =
+            split_each(rest, [areas.evidence, areas.peer_bytes, areas.certificate])?;
         let (certificate, next_certificate) = halves(certificate)?;
-        let ([windows, queued_payloads, event_payloads], rest) =
-            split_each(rest, [areas.windows, areas.queued_payloads, areas.event_payloads])?;
+        let ([marks_in_force, windows, queued_payloads, event_payloads], rest) =
+            split_each(rest, [areas.marks_in_force, areas.windows, areas.queued_payloads, areas.event_payloads])?;
         let ([exchange_bytes, own_code, own_short_code, admission_requests], rest) =
             split_each(rest, [areas.exchange_bytes, areas.own_code, areas.own_short_code, areas.admission_requests])?;
         rest.is_empty().then_some(Self {
@@ -498,6 +499,7 @@ impl<'m> Areas<'m> {
             peer_bytes,
             certificate,
             next_certificate,
+            marks_in_force,
             windows,
             queued_payloads,
             event_payloads,
@@ -551,6 +553,7 @@ impl<'m> Areas<'m> {
         self.group_closure.zeroize();
         self.certificate.zeroize();
         self.next_certificate.zeroize();
+        self.marks_in_force.zeroize();
         self.kept_updates.zeroize();
         self.hosted_groups.zeroize();
         self.erase_hosted();
@@ -578,6 +581,7 @@ impl<'m> Areas<'m> {
         self.certificate_number.zeroize();
         self.certificate.zeroize();
         self.next_certificate.zeroize();
+        self.marks_in_force.zeroize();
     }
 
     /// Erases what a host holds of the group state it hosts.
@@ -2138,11 +2142,12 @@ impl<'m> Core<'m> {
         Ok(Some((lending.slot, start, end)))
     }
 
-    /// Writes the record of the host number of the group state certificate held into the area of records
-    /// lent; returns its length.
+    /// Writes the record of the host number of the group state certificate taken last into the area of
+    /// records lent; returns its length.
     fn write_certificate_number_record(&mut self) -> Result<usize, Status> {
         let held = self.group.ok_or(Status::Internal)?;
-        let certificate = held.certificate.ok_or(Status::Internal)?;
+        let taken = self.certificate.taken.map(|taken| taken.accepted);
+        let certificate = taken.or(held.certificate).ok_or(Status::Internal)?;
         let hash = held.suite.lengths().hash;
         let number = group::CertificateNumber {
             group_state_hash: held.group_state_hash.get(..hash).ok_or(Status::Internal)?,
@@ -2348,14 +2353,10 @@ impl<'m> Core<'m> {
                 | StoreContent::DeleteFullGroupState,
                 written,
             ) => self.kept_record_stored(content, written),
-            // The core goes on with the group state certificate it took: a number not stored lets
-            // it take, after a restart, only the certificate stored before or a later one. The record of
-            // the group state held carries its Group too: one not stored changes nothing.
             (StoreContent::DeleteShownGroupState, written) => self.shown_record_deleted(written),
-            (StoreContent::CertificateNumber, true) => {
-                self.note_member_record(RecordKind::CertificateNumber, ONLY_INDEX, true);
-            }
-            (StoreContent::CertificateNumber | StoreContent::Group, _) => {}
+            (StoreContent::CertificateNumber, written) => self.certificate_number_stored(store_id, written),
+            // The record of the group state held carries its Group too: one not stored changes nothing.
+            (StoreContent::Group, _) => {}
             (StoreContent::Ending(ending), written) => self.ending_record_stored(ending, written),
             (
                 StoreContent::CopiedEvidence { .. }

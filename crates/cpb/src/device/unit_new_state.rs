@@ -217,7 +217,11 @@ fn a_new_group_state_and_its_certificate_wait_for_room_for_every_event_they_repo
     give_to(&mut nodes, FIRST, HOST, &packet).unwrap();
     confirm_with(&mut nodes[FIRST].core, Status::Ok);
     assert_eq!(number_and_ready(&nodes, FIRST), (EARLIER, true), "nothing changes without room");
-    // Polled, the events make room: the group state is taken with its certificate.
+    // Polled, the events make room: the group state is taken, and its certificate applied once its
+    // number is written.
+    nodes[FIRST].take_events();
+    assert_eq!(number_and_ready(&nodes, FIRST), (LATER, false));
+    write_certificate_number(&mut nodes[FIRST].core);
     nodes[FIRST].take_events();
     assert_eq!(number_and_ready(&nodes, FIRST), (LATER, true));
     let events = &nodes[FIRST].events;
@@ -415,6 +419,7 @@ fn a_certificate_after_a_host_line_brings_the_line_packets_without_the_names_of_
         let issued = certificate(&later, &fields_of(&later), &host_private);
         let packet = certificate_packet(&mut nodes[HOST].core, &device, &issued);
         give_to(&mut nodes, member, HOST, &packet).unwrap();
+        write_certificate_number(&mut nodes[member].core);
         assert_eq!(number_and_ready(&nodes, member), (LATER, true));
         assert!(!nodes[member].core.group.unwrap().names);
     }

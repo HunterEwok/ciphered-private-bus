@@ -41,7 +41,7 @@ use super::session;
 use super::store::StoreSlot;
 use super::transfers::{QueueSlot, TransferSlot};
 use super::window;
-use crate::codec::{CipherSuite, MAX_PAYLOAD_LENGTH, REGISTERED_SUITES};
+use crate::codec::{CipherSuite, MAX_MEMBERS, MAX_PAYLOAD_LENGTH, REGISTERED_SUITES};
 use crate::crypto::{Signer, suite_crypto};
 use crate::status::Status;
 
@@ -248,6 +248,7 @@ impl Config {
             evidence: product(copied_slots, largest(copied::held_evidence_room))?,
             peer_bytes: product(count(self.limits.max_peers)?, largest(peers::peer_bytes_length))?,
             certificate: generations(largest(messages::longest_certificate).saturating_add(group::TAIL_ALLOWANCE)),
+            marks_in_force: host::hosted_marks_length(MAX_MEMBERS),
             windows: product(count(self.limits.max_open_transfers)?, window::bits_length(self.limits.receive_window))?,
             queued_payloads: product(count(self.limits.max_queued_packets)?, MAX_PAYLOAD_LENGTH)?,
             event_payloads: product(count(self.limits.max_queued_outputs)?, MAX_PAYLOAD_LENGTH)?,
@@ -396,8 +397,10 @@ pub struct ByteAreas {
     /// [`peers::peer_bytes_length`].
     pub peer_bytes: usize,
     /// The group state certificate taken for the group state held (format 6.7), its tail
-    /// included, and the one that came with a group state being taken.
+    /// included, until it is in force, and the one that came with a group state being taken.
     pub certificate: usize,
+    /// The bitmaps of the group state certificate in force.
+    pub marks_in_force: usize,
     /// The bits of the window of each transfer, `max_open_transfers` times
     /// [`window::bits_length`] of `receive_window`.
     pub windows: usize,
@@ -471,6 +474,7 @@ impl ByteAreas {
             self.evidence,
             self.peer_bytes,
             self.certificate,
+            self.marks_in_force,
             self.windows,
             self.queued_payloads,
             self.event_payloads,

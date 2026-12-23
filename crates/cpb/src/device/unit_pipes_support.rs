@@ -154,6 +154,15 @@ pub(super) fn reaches(nodes: &[Node<'_>], message: &Passed, to: usize) -> bool {
         }
 }
 
+/// Writes the record of the number of the group state certificate `core` took last, if that is its next
+/// record: what the certificate says is then applied.
+pub(super) fn write_certificate_number(core: &mut Core<'_>) {
+    let next = core.store.next_queued(core.store_table).map(|(_, content)| content);
+    if core.certificate.taken.is_some() && next == Some(super::store::StoreContent::CertificateNumber) {
+        store_next(core);
+    }
+}
+
 /// Gives `bytes` to `core` whole, as from `from`.
 pub(super) fn give(core: &mut Core<'_>, from: &TransportAddress, bytes: &[u8]) -> Result<(), Status> {
     let length = u64::try_from(bytes.len()).unwrap();
@@ -189,7 +198,7 @@ fn pass_until_quiet(nodes: &mut [Node<'_>], poll: bool) -> Vec<(usize, Rule)> {
                 if reaches(nodes, message, to) {
                     let from = nodes[message.from].address;
                     match give(&mut nodes[to].core, &from, &message.bytes) {
-                        Ok(()) => {}
+                        Ok(()) => write_certificate_number(&mut nodes[to].core),
                         Err(Status::Discarded) => discarded.push((to, discarded_by(&nodes[to].core))),
                         Err(status) => panic!("node {to} refused a message: {status:?}"),
                     }

@@ -63,8 +63,20 @@ fn from_host(nodes: &mut [Node<'_>], group: &TestGroup, fields: &CertificateFiel
     certificate_packet(&mut nodes[HOST].core, &device, &message)
 }
 
-/// Gives node `to` the certificate of `fields` from the host; the status.
+/// Gives node `to` the certificate of `fields` from the host, and writes its number; the status.
 fn certify(nodes: &mut [Node<'_>], group: &TestGroup, fields: &CertificateFields, to: usize) -> Result<(), Status> {
+    certify_unwritten(nodes, group, fields, to)?;
+    write_certificate_number(&mut nodes[to].core);
+    Ok(())
+}
+
+/// Gives node `to` the certificate of `fields` from the host, its number not written yet; the status.
+fn certify_unwritten(
+    nodes: &mut [Node<'_>],
+    group: &TestGroup,
+    fields: &CertificateFields,
+    to: usize,
+) -> Result<(), Status> {
     let packet = from_host(nodes, group, fields, to);
     give_to(nodes, to, HOST, &packet)
 }
@@ -151,7 +163,7 @@ fn a_certificate_taken_is_kept_as_its_number_and_hash() {
     let mut memories = memories(&test_config(), DEVICES);
     let (mut nodes, group) = settled(&mut memories);
     records(&mut nodes[FIRST].core);
-    certify(&mut nodes, &group, &CertificateFields::of(&group, FIRST_HOST_NUMBER), FIRST).unwrap();
+    certify_unwritten(&mut nodes, &group, &CertificateFields::of(&group, FIRST_HOST_NUMBER), FIRST).unwrap();
     let written = records(&mut nodes[FIRST].core);
     assert_eq!(written.len(), 1);
     assert_eq!(written[0].kind, RecordKind::CertificateNumber);
@@ -506,6 +518,7 @@ fn a_certificate_of_another_group_or_of_a_wrong_form_is_discarded_and_the_longes
     longest.tail = vec![TAIL_BYTE; area - shortest];
     let packet = from_host(&mut nodes, &group, &longest, FIRST);
     give_to(&mut nodes, FIRST, HOST, &packet).unwrap();
+    write_certificate_number(&mut nodes[FIRST].core);
     assert!(nodes[FIRST].core.state().ready);
 }
 
@@ -529,6 +542,133 @@ fn in_a_new_session_only_the_certificate_already_taken_is_taken_again_with_its_n
     certify(&mut nodes, &group, &fields, FIRST).unwrap();
     assert!(nodes[FIRST].event_kinds().contains(&EVENT_KIND_READY));
     assert_eq!(nodes[FIRST].core.state().host_number, FIRST_HOST_NUMBER);
+}
+
+/// The certificate of `group` under `host_number` that suspends the first group member and revokes
+/// the key of the second.
+fn marking_both(group: &TestGroup, host_number: u32) -> CertificateFields {
+    CertificateFields {
+        suspended: vec![FIRST_LINE],
+        revoked: vec![SECOND_LINE],
+        ..CertificateFields::of(group, host_number)
+    }
+}
+
+/// What the first group member shows of the certificate it holds: whether it is ready and suspended,
+/// the host number, and whether it holds the key of the second for revoked.
+fn shown(nodes: &[Node<'_>]) -> (bool, bool, u32, bool) {
+    let state = nodes[FIRST].core.state();
+    let slot = slot_of(&nodes[FIRST].core, &nodes[SECOND].device());
+    let revoked = nodes[FIRST].core.peer_table[slot].peer.as_ref().unwrap().marks.key_revoked;
+    (state.ready, state.suspended, state.host_number, revoked)
+}
+
+#[test]
+fn a_certificate_changes_nothing_before_its_number_is_written() {
+    let mut memories = memories(&test_config(), DEVICES);
+    let (mut nodes, group) = settled(&mut memories);
+    nodes[FIRST].event_kinds();
+    let fields = CertificateFields::of(&group, FIRST_HOST_NUMBER);
+    certify_unwritten(&mut nodes, &group, &fields, FIRST).unwrap();
+    // Also while the record is being written: neither ready, nor anything reported.
+    let record = poll_record(&mut nodes[FIRST].core).unwrap();
+    assert_eq!(record.kind, RecordKind::CertificateNumber);
+    assert_eq!(shown(&nodes), (false, false, NO_HOST_NUMBER, false));
+    assert!(nodes[FIRST].event_kinds().is_empty());
+    // It is taken once in the session all the same.
+    assert_eq!(certify_unwritten(&mut nodes, &group, &fields, FIRST), Err(Status::Discarded));
+    assert_eq!(refused(&nodes, FIRST), Rule::GroupStateNumber);
+    nodes[FIRST].core.confirm_store(record.store_id, Status::Ok.value(), 0).unwrap();
+    assert_eq!(shown(&nodes), (true, false, FIRST_HOST_NUMBER, false));
+    assert_eq!(nodes[FIRST].event_kinds(), [EVENT_KIND_READY]);
+
+    // A suspension and a key revocation wait the same way; the certificate before stays in force.
+    certify_unwritten(&mut nodes, &group, &marking_both(&group, FIRST_HOST_NUMBER + 1), FIRST).unwrap();
+    assert_eq!(shown(&nodes), (true, false, FIRST_HOST_NUMBER, false));
+    assert!(nodes[FIRST].event_kinds().is_empty());
+    write_certificate_number(&mut nodes[FIRST].core);
+    assert_eq!(shown(&nodes), (true, true, FIRST_HOST_NUMBER + 1, true));
+    let device = nodes[FIRST].device();
+    nodes[FIRST].take_events();
+    assert!(nodes[FIRST].events.contains(&Event::SuspensionChanged { device, suspended: true }));
+}
+
+#[test]
+fn a_certificate_whose_number_is_not_written_is_dropped_and_taken_when_it_comes_again() {
+    let mut memories = memories(&test_config(), DEVICES);
+    let (mut nodes, group) = settled(&mut memories);
+    certify(&mut nodes, &group, &CertificateFields::of(&group, FIRST_HOST_NUMBER), FIRST).unwrap();
+    nodes[FIRST].event_kinds();
+    let marking = marking_both(&group, FIRST_HOST_NUMBER + 1);
+    certify_unwritten(&mut nodes, &group, &marking, FIRST).unwrap();
+    let record = poll_record(&mut nodes[FIRST].core).unwrap();
+    nodes[FIRST].core.confirm_store(record.store_id, Status::StorageFailed.value(), 0).unwrap();
+    assert_eq!(shown(&nodes), (true, false, FIRST_HOST_NUMBER, false));
+    assert!(nodes[FIRST].event_kinds().is_empty());
+    certify(&mut nodes, &group, &marking, FIRST).unwrap();
+    assert_eq!(shown(&nodes), (true, true, FIRST_HOST_NUMBER + 1, true));
+}
+
+#[test]
+fn a_certificate_whose_number_is_written_in_the_next_session_is_applied_once_given_again() {
+    let mut memories = memories(&test_config(), DEVICES);
+    let (mut nodes, group) = settled(&mut memories);
+    let fields = marking_both(&group, FIRST_HOST_NUMBER);
+    certify_unwritten(&mut nodes, &group, &fields, FIRST).unwrap();
+    let number = poll_record(&mut nodes[FIRST].core).unwrap();
+    nodes[FIRST].core.start_session(MESSAGE_TIME).unwrap();
+    super::unit_session_support::confirm_records(&mut nodes[FIRST].core);
+    nodes[FIRST].core.confirm_store(number.store_id, Status::Ok.value(), 0).unwrap();
+    nodes[FIRST].event_kinds();
+    let state = nodes[FIRST].core.state();
+    assert_eq!((state.ready, state.suspended, state.host_number), (false, false, FIRST_HOST_NUMBER));
+    assert_eq!(settle(&mut nodes), []);
+    // Its number is written already: nothing more is asked to be written.
+    certify_unwritten(&mut nodes, &group, &fields, FIRST).unwrap();
+    assert!(poll_record(&mut nodes[FIRST].core).is_none());
+    assert_eq!(shown(&nodes), (true, true, FIRST_HOST_NUMBER, true));
+    assert!(nodes[FIRST].event_kinds().contains(&EVENT_KIND_READY));
+}
+
+#[test]
+fn the_number_of_an_earlier_certificate_written_applies_no_later_one() {
+    let mut memories = memories(&test_config(), DEVICES);
+    let (mut nodes, group) = settled(&mut memories);
+    certify_unwritten(&mut nodes, &group, &CertificateFields::of(&group, FIRST_HOST_NUMBER), FIRST).unwrap();
+    let earlier = poll_record(&mut nodes[FIRST].core).unwrap();
+    certify_unwritten(&mut nodes, &group, &marking_both(&group, FIRST_HOST_NUMBER + 1), FIRST).unwrap();
+    nodes[FIRST].core.confirm_store(earlier.store_id, Status::Ok.value(), 0).unwrap();
+    assert_eq!(shown(&nodes), (false, false, NO_HOST_NUMBER, false));
+    let later = store_next(&mut nodes[FIRST].core);
+    let (_, number) = decode_certificate_number(&later.bytes, nodes[FIRST].core.config()).unwrap();
+    assert_eq!(number.host_number, FIRST_HOST_NUMBER + 1);
+    assert_eq!(shown(&nodes), (true, true, FIRST_HOST_NUMBER + 1, true));
+    nodes[FIRST].event_kinds();
+    // Of two that wait and are not lent, only the number of the later one is written.
+    for offset in 2..=3 {
+        let fields = CertificateFields::of(&group, FIRST_HOST_NUMBER + offset);
+        certify_unwritten(&mut nodes, &group, &fields, FIRST).unwrap();
+    }
+    assert_eq!(records(&mut nodes[FIRST].core).len(), 1);
+    assert_eq!(shown(&nodes), (true, false, FIRST_HOST_NUMBER + 3, false));
+}
+
+#[test]
+fn a_certificate_whose_number_is_written_goes_on_as_the_table_of_events_has_room() {
+    let mut memories = memories(&test_config(), DEVICES);
+    let (mut nodes, group) = settled(&mut memories);
+    nodes[FIRST].take_events();
+    nodes[FIRST].events.clear();
+    certify_unwritten(&mut nodes, &group, &marking_both(&group, FIRST_HOST_NUMBER), FIRST).unwrap();
+    fill_events(&mut nodes[FIRST].core);
+    write_certificate_number(&mut nodes[FIRST].core);
+    assert!(!nodes[FIRST].core.state().ready);
+    nodes[FIRST].take_events();
+    assert_eq!(shown(&nodes), (true, true, FIRST_HOST_NUMBER, true));
+    let (own, second) = (nodes[FIRST].device(), nodes[SECOND].device());
+    let reported = |event: &Event| nodes[FIRST].events.iter().filter(|taken| *taken == event).count();
+    assert_eq!(reported(&Event::SuspensionChanged { device: own, suspended: true }), 1);
+    assert_eq!(reported(&Event::KeyRevocationChanged { device: second, revoked: true }), 1);
 }
 
 #[test]

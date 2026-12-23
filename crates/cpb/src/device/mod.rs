@@ -1420,7 +1420,7 @@ impl<'m> Core<'m> {
                 self.areas.keep_group_record(kind, index, length).ok_or_else(internal)?;
                 let held = self.group_records.of(kind, index).ok_or_else(internal)?;
                 *held = Some(length);
-                Ok(())
+                self.check_given_group(kind, index)
             }
             RecordKind::FullGroupState | RecordKind::GroupStateCertificate | RecordKind::ApprovedChange => {
                 // Read alone now, in the area where the host keeps it; checked with the others when
@@ -1558,6 +1558,42 @@ impl<'m> Core<'m> {
         group::take_group(&records, &self.config, key.suite, public)
     }
 
+    /// Checks the Group and the group state given back against each other once both are, the last of them the
+    /// record of `kind` and `index` (`api.md` A.4): a device has records of one group. Only the group state
+    /// under the first index is checked: one under the second may be left of a bootstrapping that ended before
+    /// the group was held, in another group. That one, and all else, is checked with the whole set when the
+    /// first session starts.
+    ///
+    /// # Errors
+    ///
+    /// `CPB_STATUS_INVALID_RECORD`, naming the rule broken, for a group state of another group.
+    fn check_given_group(&mut self, kind: RecordKind, index: u32) -> Result<(), Failure> {
+        if !matches!((kind, index), (RecordKind::Group | RecordKind::GroupState, ONLY_INDEX)) {
+            return Ok(());
+        }
+        let agrees = self.given_group_agrees();
+        if agrees.is_err() {
+            self.areas.erase_group();
+        }
+        agrees
+    }
+
+    fn given_group_agrees(&self) -> Result<(), Failure> {
+        let internal = |location| Failure::new(Status::Internal, SECTION_RECORDS, location);
+        let lengths = self.group_records;
+        let (Some(group_length), Some(state_length)) = (lengths.group, lengths.group_state) else { return Ok(()) };
+        // Both were read alone when they were given back.
+        let state = self.areas.group_state.get(..state_length).ok_or_else(|| internal(here!()))?;
+        let state = group::decode_group_state(state, &self.config).map_err(|_| internal(here!()))?;
+        let record = self.areas.group.get(..group_length).ok_or_else(|| internal(here!()))?;
+        let (suite, group) = group::decode_group(record, &self.config).map_err(|_| internal(here!()))?;
+        if suite != state.suite {
+            return Err(group::refused_set(names::Rule::CipherSuite, here!()));
+        }
+        let crypto = suite_crypto(suite).ok_or_else(|| internal(here!()))?;
+        group::check_one_group(crypto, &state.state.group, &group)
+    }
+
     /// Takes the Group of the group state given back in place of the Group record if it is of a later
     /// epoch: the group state of a later epoch is written before its Group, and brings it. If the
     /// epoch is the next one, its owner key is the one the Group given back names (format 6.5).
@@ -1575,11 +1611,7 @@ impl<'m> Core<'m> {
             return Ok(());
         }
         let crypto = suite_crypto(suite).ok_or_else(|| internal(here!()))?;
-        if group.epoch.checked_add(1) == Some(reached.epoch)
-            && !epoch::is_next_owner_key(crypto, &group, reached.owner_key)?
-        {
-            return Err(group::refused_set(names::Rule::NextOwnerKey, here!()));
-        }
+        group::check_one_group(crypto, &reached, &group)?;
         let length = group::encode_group_record(
             RecordKind::Group,
             suite,

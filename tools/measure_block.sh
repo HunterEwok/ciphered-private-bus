@@ -36,10 +36,17 @@ readonly MICROCONTROLLERS="thumbv7em-none-eabihf riscv32imac-unknown-none-elf"
 readonly MEASURE=.github/scripts/measure_library.py
 readonly TOOL_TESTS="test_elf_object.py test_llvm_call_graph.py test_measure_library.py"
 
+# The compiler of the library in C that a build with ML-DSA for little memory holds: the version of LLVM that
+# Rust 1.97.0 is built with.
+readonly CLANG_VERSION=22.1.6
+readonly CLANG_ARCHIVE=llvm-$CLANG_VERSION-x86_64
+readonly CLANG_SHA=7d1bac87ce9902f4df396abbc26e7630c4fdbdcb2b4e8dcea3c4aae70a4055f9
+readonly CLANG_ADDRESS=https://www.kernel.org/pub/tools/llvm/files/$CLANG_ARCHIVE.tar.xz
+readonly CLANG_PROGRAMS=$TOOLS/$CLANG_ARCHIVE/bin
+
 readonly STEPS=5 LINE=240
 # Seconds.
 readonly FETCH_LIMIT=300 FETCH_LINE_EVERY=10 ALIVE_EVERY=60
-readonly PROCESSORS_LEFT_FREE=10
 # Measurements that build at once; the others wait for a place.
 readonly AT_A_TIME=12
 # GiB.
@@ -79,6 +86,27 @@ take() {
   stopped "$name ended with status $status after $(($(date +%s) - begun)) s"
 }
 
+# take_clang: Clang and its archiver, from kernel.org if they are not among the tools yet.
+take_clang() {
+  local program
+  if [ ! -x "$CLANG_PROGRAMS/clang" ]; then
+    for program in tar xz; do command -v "$program" > /dev/null || stopped "$program is not here"; done
+    take "taking clang $CLANG_VERSION, 79 MB" curl -fsSL -o "$RUN/clang.tar.xz" "$CLANG_ADDRESS"
+    echo "$CLANG_SHA  $RUN/clang.tar.xz" | sha256sum -c --quiet > /dev/null 2>&1 ||
+      stopped "the archive of clang $CLANG_VERSION is not the one named"
+    mkdir -p "$RUN/clang"
+    take "unpacking clang" tar -xJf "$RUN/clang.tar.xz" -C "$RUN/clang"
+    [ -x "$RUN/clang/$CLANG_ARCHIVE/bin/clang" ] || stopped "the archive holds no $CLANG_ARCHIVE/bin/clang"
+    rm -rf "${TOOLS:?}/$CLANG_ARCHIVE"
+    mv "$RUN/clang/$CLANG_ARCHIVE" "$TOOLS/" || stopped "clang was not moved to $TOOLS"
+    rm -f "$RUN/clang.tar.xz"
+  fi
+  "$CLANG_PROGRAMS/clang" --version > "$RUN/clang.txt" 2>&1 ||
+    stopped "clang does not start: $(head -n 1 "$RUN/clang.txt")"
+  grep -q "version $CLANG_VERSION" "$RUN/clang.txt" || stopped "clang is another one: $(head -n 1 "$RUN/clang.txt")"
+  [ -x "$CLANG_PROGRAMS/llvm-ar" ] || stopped "no llvm-ar beside clang in $CLANG_PROGRAMS"
+}
+
 mkdir -p "$RUN" "$TOOLS" || exit 1
 : > "$ANSWERS"
 trap 'stopped "by hand"' INT
@@ -89,13 +117,12 @@ step "what runs beside, processors and memory"
 BESIDE=$(pgrep -fa '[c]heck_bus.sh (one|put|seek)|[c]heck_keys.sh one|[m]ypyvy.py|[t]amarin-prover|[p]roverif |[c]argo-mutants' |
   grep -v '^[0-9]* [^ ]*bash -c ' | cut -c1-160)
 [ -z "$BESIDE" ] || { say "  these checks run beside; the block starts all the same:"; echo "$BESIDE"; }
-USED=$(($(nproc) - PROCESSORS_LEFT_FREE))
-[ "$USED" -ge 1 ] || stopped "$(nproc) processors are too few to leave $PROCESSORS_LEFT_FREE free"
+USED=$(nproc)
 FREE=$(free_memory)
 [ "$FREE" -ge "$LEAST_MEMORY" ] || stopped "$FREE GiB of memory are free, the measurements need $LEAST_MEMORY"
 readonly USED
 export CARGO_BUILD_JOBS=$USED
-say "  ok: $(nproc) processors, $PROCESSORS_LEFT_FREE left free; $FREE GiB of memory are free"
+say "  ok: $USED processors, all of them for the block; $FREE GiB of memory are free"
 
 # ---------------------------------------------------------------------------------------------------------
 step "tools; what is missing goes to $TOOLS only"
@@ -146,6 +173,11 @@ take "taking the crates" cargo fetch -q --locked
 take "taking the crates of the standard library" env RUSTC_BOOTSTRAP=1 \
   cargo fetch -q --locked --manifest-path "$LIBRARY_SOURCE/Cargo.toml"
 python3 $MEASURE list > "$RUN/list.txt" 2> "$RUN/list.log" || stopped "$(tail -n 1 "$RUN/list.log")"
+if grep -q 'mldsa-native ' "$RUN/list.txt"; then
+  take_clang
+  export PATH=$CLANG_PROGRAMS:$PATH
+  say "  some builds hold a library in C: $(head -n 1 "$RUN/clang.txt")"
+fi
 say "  ok: the files are those of the commit, the crates are here"
 
 # ---------------------------------------------------------------------------------------------------------

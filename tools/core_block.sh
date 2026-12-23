@@ -5,7 +5,8 @@
 # The checks of the core that take longer than a few minutes, on one commit.
 #
 #   core_block.sh COMMIT quick                the tests of the default build, of each cipher suite alone and of
-#                                             each part of the interface alone, and the builds
+#                                             each part of the interface alone, and the builds; if the commit has
+#                                             ML-DSA for little memory, the same with it as far as it differs
 #   core_block.sh COMMIT mutants-list [LIST]  the mutants named in LIST, against every test of the core
 #   core_block.sh COMMIT full [BASE]          all of quick, the C interface under Miri, and the mutants of
 #                                             bootstrapping and of what changed from BASE to COMMIT: those
@@ -49,10 +50,21 @@ readonly CHANGED_FEATURES=key-in-library,$MUTANT_FEATURES
 readonly OF_SUITES_FEATURES=key-in-library,${SUITES// /,}
 readonly FILES_OF_SUITES=(mldsa mlkem slhdsa xwing one_shot_random sha384 gcm_stream sm2 sm3)
 
+# The compiler of the library in C that a build with ML-DSA for little memory holds: the version of LLVM that
+# Rust 1.97.0 is built with.
+readonly CLANG_VERSION=22.1.6
+readonly CLANG_ARCHIVE=llvm-$CLANG_VERSION-x86_64
+readonly CLANG_SHA=7d1bac87ce9902f4df396abbc26e7630c4fdbdcb2b4e8dcea3c4aae70a4055f9
+readonly CLANG_ADDRESS=https://www.kernel.org/pub/tools/llvm/files/$CLANG_ARCHIVE.tar.xz
+readonly CLANG_PROGRAMS=$TOOLS/$CLANG_ARCHIVE/bin
+readonly MLDSA_NATIVE=crates/cpb-mldsa-native
+readonly MLDSA_NATIVE_SUITES="suite-0x0002 suite-0x0003 suite-0x0004"
+readonly MLDSA_NATIVE_CFG='--cfg cpb_mldsa_backend="mldsa_native"'
+
 readonly STEPS=5 LINE=240
 # Seconds.
 readonly FETCH_LIMIT=300 FETCH_LINE_EVERY=10 ALIVE_EVERY=60 GUARD_EVERY=5 MUTANT_LIMIT=300
-readonly PROCESSORS_LEFT_FREE=10 PROCESSORS_OF_A_MUTANT=3 CHANGED_AT_A_TIME=2
+readonly PROCESSORS_OF_A_MUTANT=3 CHANGED_AT_A_TIME=2
 # GiB.
 readonly GUARD_LIMIT=8 LOW_MEMORY=16
 if [ "$MODE" = quick ]; then LEAST_MEMORY=16; else LEAST_MEMORY=32; fi
@@ -90,6 +102,27 @@ take() {
   stopped "$name ended with status $status after $(($(date +%s) - begun)) s"
 }
 
+# take_clang: Clang and its archiver, from kernel.org if they are not among the tools yet.
+take_clang() {
+  local program
+  if [ ! -x "$CLANG_PROGRAMS/clang" ]; then
+    for program in tar xz; do command -v "$program" > /dev/null || stopped "$program is not here"; done
+    take "taking clang $CLANG_VERSION, 79 MB" curl -fsSL -o "$RUN/clang.tar.xz" "$CLANG_ADDRESS"
+    echo "$CLANG_SHA  $RUN/clang.tar.xz" | sha256sum -c --quiet > /dev/null 2>&1 ||
+      stopped "the archive of clang $CLANG_VERSION is not the one named"
+    mkdir -p "$RUN/clang"
+    take "unpacking clang" tar -xJf "$RUN/clang.tar.xz" -C "$RUN/clang"
+    [ -x "$RUN/clang/$CLANG_ARCHIVE/bin/clang" ] || stopped "the archive holds no $CLANG_ARCHIVE/bin/clang"
+    rm -rf "${TOOLS:?}/$CLANG_ARCHIVE"
+    mv "$RUN/clang/$CLANG_ARCHIVE" "$TOOLS/" || stopped "clang was not moved to $TOOLS"
+    rm -f "$RUN/clang.tar.xz"
+  fi
+  "$CLANG_PROGRAMS/clang" --version > "$RUN/clang.txt" 2>&1 ||
+    stopped "clang does not start: $(head -n 1 "$RUN/clang.txt")"
+  grep -q "version $CLANG_VERSION" "$RUN/clang.txt" || stopped "clang is another one: $(head -n 1 "$RUN/clang.txt")"
+  [ -x "$CLANG_PROGRAMS/llvm-ar" ] || stopped "no llvm-ar beside clang in $CLANG_PROGRAMS"
+}
+
 mkdir -p "$RUN" "$TOOLS" || exit 1
 : > "$ANSWERS"
 trap 'stopped "by hand"' INT
@@ -100,14 +133,14 @@ step "what runs beside, processors and memory"
 BESIDE=$(pgrep -fa '[c]heck_bus.sh (one|put|seek)|[c]heck_keys.sh one|[m]ypyvy.py|[t]amarin-prover|[p]roverif |[c]argo-mutants' |
   grep -v '^[0-9]* [^ ]*bash -c ' | cut -c1-160)
 [ -z "$BESIDE" ] || { say "  these checks run beside; the block starts all the same:"; echo "$BESIDE"; }
-USED=$(($(nproc) - PROCESSORS_LEFT_FREE))
-[ "$USED" -ge "$PROCESSORS_OF_A_MUTANT" ] || stopped "$(nproc) processors are too few to leave $PROCESSORS_LEFT_FREE free"
+USED=$(nproc)
+[ "$USED" -ge "$PROCESSORS_OF_A_MUTANT" ] || stopped "$USED processors are too few, a mutant takes $PROCESSORS_OF_A_MUTANT"
 FREE=$(free_memory)
 [ "$FREE" -ge "$LEAST_MEMORY" ] || stopped "$FREE GiB of memory are free, the checks need $LEAST_MEMORY"
 JOBS=$((USED / PROCESSORS_OF_A_MUTANT))
 readonly USED JOBS
 export CARGO_BUILD_JOBS=$USED
-say "  ok: $(nproc) processors, $PROCESSORS_LEFT_FREE left free; $FREE GiB of memory are free"
+say "  ok: $USED processors, all of them for the block; $FREE GiB of memory are free"
 
 # ---------------------------------------------------------------------------------------------------------
 step "tools; what is missing goes to $TOOLS only"
@@ -167,6 +200,13 @@ git worktree prune
 } || stopped "the files are not those of commit $SHORT"
 take "taking the crates" cargo +$STABLE fetch -q --locked
 [ "$MODE" != full ] || take "building the library Miri runs with" cargo +$NIGHTLY miri setup -q
+WITH_MLDSA_NATIVE=
+if [ "$MODE" != mutants-list ] && [ -d $MLDSA_NATIVE ]; then
+  WITH_MLDSA_NATIVE=1
+  take_clang
+  say "  the commit has ML-DSA for little memory: its checks run too, with $(head -n 1 "$RUN/clang.txt")"
+fi
+readonly WITH_MLDSA_NATIVE
 if [ "$MODE" = full ]; then
   # changed NAME PATH...: what changed in the paths, and the mutants of it.
   changed() {
@@ -259,8 +299,26 @@ interface_parts() {
   done
 }
 
-export STABLE OLDEST BARE_METAL SUITES
-export -f rust_oldest bare_metal c_program c_interface interface_parts
+# The static library with ML-DSA for little memory.
+mldsa_native_bare_metal() {
+  local suite
+  for suite in $MLDSA_NATIVE_SUITES; do
+    cargo +"$STABLE" build -p cpb-ffi --target "$BARE_METAL" --release --locked --no-default-features \
+      --features "key-in-library,$suite" || return
+  done
+}
+
+# A build that asks for an implementation of ML-DSA nobody knows has to fail, and to say so.
+unknown_mldsa_refused() {
+  local said
+  said=$(RUSTFLAGS='--cfg cpb_mldsa_backend="unknown"' cargo +"$STABLE" check -p cpb --locked 2>&1) &&
+    { echo "error: the build passes"; return 1; }
+  echo "$said"
+  grep -q "unknown implementation of ML-DSA" <<< "$said"
+}
+
+export STABLE OLDEST BARE_METAL SUITES MLDSA_NATIVE_SUITES
+export -f rust_oldest bare_metal c_program c_interface interface_parts mldsa_native_bare_metal unknown_mldsa_refused
 
 # start_tests NAME OPTION...
 start_tests() {
@@ -279,6 +337,22 @@ start_quick() {
   start build-$BARE_METAL env CARGO_TARGET_DIR="$RUN/target-bare-metal" bash -c bare_metal
   start build-c-interface env CARGO_TARGET_DIR="$RUN/target-c" bash -c c_interface
   start interface-parts env CARGO_TARGET_DIR="$RUN/target-parts" CARGO_PROFILE_DEV_DEBUG=0 bash -c interface_parts
+  [ -z "$WITH_MLDSA_NATIVE" ] || start_mldsa_native
+}
+
+start_mldsa_native() {
+  local suite
+  local -x RUSTFLAGS=$MLDSA_NATIVE_CFG CC=$CLANG_PROGRAMS/clang AR=$CLANG_PROGRAMS/llvm-ar
+  start_tests mldsa-native-default-cpb -p cpb
+  start_tests mldsa-native-default-cpb-ffi -p cpb-ffi
+  start_tests mldsa-native-binding -p cpb-mldsa-native
+  for suite in $MLDSA_NATIVE_SUITES; do
+    start_tests "mldsa-native-$suite" -p cpb --no-default-features --features "$suite"
+  done
+  start build-mldsa-native-$BARE_METAL env CARGO_TARGET_DIR="$RUN/target-mldsa-native-bare-metal" \
+    bash -c mldsa_native_bare_metal
+  start build-mldsa-native-c-interface env CARGO_TARGET_DIR="$RUN/target-mldsa-native-c" bash -c c_interface
+  start build-unknown-mldsa-refused env CARGO_TARGET_DIR="$RUN/target-unknown-mldsa" bash -c unknown_mldsa_refused
 }
 
 # start_miri NAME OPTION...
@@ -352,16 +426,19 @@ trap 'BY_HAND=1' INT
 trap stop_all EXIT
 trap 'exit 1' HUP TERM
 readonly HOW_TO_STOP="SIGINT stops them and prints the answers so far"
+QUICK="12 checks"
+[ -z "$WITH_MLDSA_NATIVE" ] || QUICK="12 checks, and 9 with ML-DSA for little memory"
+readonly QUICK
 case $MODE in
   quick)
-    step "12 checks at once: the default build of two crates, six cipher suites alone, three builds, each part of the interface alone; $HOW_TO_STOP"
+    step "$QUICK, all at once: the default build of two crates, six cipher suites alone, three builds, each part of the interface alone; $HOW_TO_STOP"
     start_quick ;;
   mutants-list)
     step "the mutants of the list, $JOBS at a time, against every test of the core; $HOW_TO_STOP"
     start_mutants mutants-list "$JOBS" "${MUTATED[@]}" "${CHOICE[@]}" "${LEFT_OUT[@]}" \
       --features $MUTANT_FEATURES -- --lib --locked ;;
   full)
-    step "20 checks at most: the 12 of quick, five parts of the C interface under Miri, three sets of mutants; $HOW_TO_STOP"
+    step "all of quick ($QUICK), five parts of the C interface under Miri, three sets of mutants; $HOW_TO_STOP"
     start_quick
     for part in bootstrap manage group short_code; do start_miri $part "${part}_tests::"; done
     start_miri others --skip bootstrap_tests:: --skip manage_tests:: --skip group_tests:: --skip short_code_tests::

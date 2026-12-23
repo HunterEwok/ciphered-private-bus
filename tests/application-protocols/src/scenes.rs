@@ -255,3 +255,19 @@ impl Stand {
         Ok(taken)
     }
 }
+
+/// The code of an error, where the one answer is an error.
+#[must_use]
+pub fn code_of(answers: &[Message]) -> Option<u16> {
+    match answers {
+        [Message::Error { code, .. }] => Some(*code),
+        _ => None,
+    }
+}
+
+/// Whether the answers to a copy that must not be executed are among those Section 3.6 allows: none,
+/// since a responder may discard any request, or an error with one of `codes`.
+#[must_use]
+pub fn silent_or(answers: &[Message], codes: &[u16]) -> bool {
+    answers.is_empty() || code_of(answers).is_some_and(|code| codes.contains(&code))
+}

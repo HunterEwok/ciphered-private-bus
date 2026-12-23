@@ -46,6 +46,24 @@ cargo_arguments = [
 [build.without-host-suite-0x0001]
 cargo_arguments = ["--no-default-features", "--features", "key-in-library,suite-0x0001"]
 
+# Functions that call themselves, directly or through others: at most how many activations of the
+# function are on the stack at once. The names stand without their path. A circle of calls that
+# holds none of these functions does not pass the check.
+[activations_in_a_circle]
+# The writers of messages: a message, a part of it with its own length, and a part of that part.
+put = 3
+# The signature SLH-DSA-SHA2-192s, crate slh-dsa: nodes of a FORS tree of height a = 14 are computed
+# up to height 13, one activation for every height from 0 (FIPS 205, Algorithm 15 and Table 2).
+fors_node = 14
+# The same signature: nodes of an XMSS tree up to its height h' = 9 (FIPS 205, Algorithm 9).
+xmss_node = 10
+# Sorting in `core`: n elements take at most 2 * floor(log2(n)) + 1 activations. The longest list
+# that is sorted is the member keys of a group state, 65535 elements.
+quicksort = 31
+# The choice of a pivot for that sorting, `core`: every activation takes an eighth of the elements,
+# 8191, 1023, 127, 15 and 1.
+median3_rec = 5
+
 # The limits in bytes, by the names of the target and the build. A build without a limit is
 # measured but does not pass the check. The form is
 #   [deepest_stack_limit_bytes.cortex-m4f]

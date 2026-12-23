@@ -18,6 +18,12 @@ import elf_object
 import llvm_call_graph as ir
 import measure_library as m
 
+# A function that calls itself, as both manglings of Rust write its name, and its activations.
+LEGACY_NAME = "_ZN4core4sort9quicksort17h0123456789abcdefE"
+NAME = "_RNvNtCs1234_4core4sort9quicksort"
+WRITER = "_RNvXs_Cs1234_3cpbNtB4_7ForwardNtB4_4Sink3put"
+ACTIVATIONS = {"quicksort": 7, "put": 3}
+
 RUNTIME = m.RUNTIME_MODULE_PREFIX + "0"
 
 
@@ -44,7 +50,10 @@ def call(name):
 
 class Stack(unittest.TestCase):
     def depth(self, modules, on=None):
-        return m.measure_stack(graph(modules, on), ["cpb_f"]).depth_by_function["cpb_f"]
+        return self.measure(modules, on).depth_by_function["cpb_f"]
+
+    def measure(self, modules, on=None):
+        return m.measure_stack(graph(modules, on), ["cpb_f"], ACTIVATIONS)
 
     def test_the_deepest_branch_counts(self):
         text = function("cpb_f", call("a"), call("b")) + function("a", call("b")) + function("b") + function("c")
@@ -79,10 +88,41 @@ class Stack(unittest.TestCase):
         text = function("cpb_f", call("stop") + " #1") + function("stop") + "attributes #1 = { noreturn }\n"
         self.assertEqual(self.depth({"m": (text, {"cpb_f": 1, "stop": 100})}), 1)
 
-    def test_a_circle_counts_several_times(self):
-        text = function("cpb_f", call("a")) + function("a", call("b")) + function("b", call("a"), call("c"))
-        modules = {"m": (text + function("c"), {"cpb_f": 1, "a": 10, "b": 20, "c": 5})}
-        self.assertEqual(self.depth(modules), 1 + m.ACTIVATIONS_IN_A_CIRCLE * 30 + 5)
+    def circle(self, first, second):
+        """A function of the interface, a circle of two functions, and one function below them."""
+        text = function("cpb_f", call(first)) + function(first, call(second)) + function("c")
+        text += function(second, call(first), call("c"))
+        return self.measure({"m": (text, {"cpb_f": 1, first: 10, second: 20, "c": 5})})
+
+    def test_a_circle_counts_by_the_function_it_is_named_by(self):
+        for name in (LEGACY_NAME, NAME):
+            with self.subTest(name=name):
+                result = self.circle("a", name)
+                self.assertEqual(result.depth_by_function["cpb_f"], 1 + ACTIVATIONS["quicksort"] * 30 + 5)
+                self.assertEqual(result.not_counted, [])
+
+    def test_the_largest_number_of_a_circle_counts(self):
+        result = self.circle(WRITER, NAME)
+        self.assertEqual(result.depth_by_function["cpb_f"], 1 + ACTIVATIONS["quicksort"] * 30 + 5)
+
+    def test_a_function_that_calls_itself_is_a_circle(self):
+        text = function("cpb_f", call(NAME)) + function(NAME, call(NAME))
+        modules = {"m": (text, {"cpb_f": 1, NAME: 10})}
+        self.assertEqual(self.depth(modules), 1 + ACTIVATIONS["quicksort"] * 10)
+
+    def test_a_circle_without_a_number_does_not_pass(self):
+        result = self.circle("a", "_RNvNtCs1234_4core4sort14quicksort_more")
+        self.assertEqual(result.not_counted, ["_RNvNtCs1234_4core4sort14quicksort_more", "a"])
+        passed, lines = m.judge(result, "t", "b", 1000)
+        self.assertFalse(passed)
+        self.assertIn("names no function of a circle", lines[0])
+        self.assertEqual([line.strip() for line in lines[1:]], result.not_counted)
+
+    def test_a_name_is_whole(self):
+        self.assertTrue(m.has_name(WRITER, "put"))
+        for symbol in ("_RNvCs1234_3cpb7put_u16", "_RNvCs1234_3cpb6output", "put"):
+            with self.subTest(symbol=symbol):
+                self.assertFalse(m.has_name(symbol, "put"))
 
     def test_a_method_is_found_by_its_types_and_place(self):
         table = "@vtable.0 = constant <{ [12 x i8], ptr, ptr }> <{ [12 x i8] zeroinitializer, ptr @a, ptr @b }>\n"
@@ -111,7 +151,7 @@ class Stack(unittest.TestCase):
 
     def test_functions_of_the_platform_are_named_and_not_counted(self):
         measured = graph({"m": (function("cpb_f", call("memcpy")), {"cpb_f": 1})}, target(outside=["memcpy"]))
-        result = m.measure_stack(measured, ["cpb_f"])
+        result = m.measure_stack(measured, ["cpb_f"], ACTIVATIONS)
         self.assertEqual(result.depth_by_function, {"cpb_f": 1})
         self.assertIn("Functions of the C library, not counted: memcpy", result.lines)
 
@@ -159,6 +199,11 @@ class Configuration(unittest.TestCase):
     def test_a_limit_of_no_build_is_refused(self):
         text = m.CONFIG.read_text(encoding="utf-8") + "\n[deepest_stack_limit_bytes.missing]\nfull = 1\n"
         with self.assertRaisesRegex(m.MeasureError, "names no target or no build"):
+            m.read_config(text)
+
+    def test_activations_below_one_are_refused(self):
+        text = m.CONFIG.read_text(encoding="utf-8").replace("quicksort = 31", "quicksort = 0")
+        with self.assertRaisesRegex(m.MeasureError, "activations of quicksort"):
             m.read_config(text)
 
     def test_the_interface_has_functions(self):

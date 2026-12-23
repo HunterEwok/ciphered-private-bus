@@ -29,9 +29,10 @@ The result is a bound from above, with these exceptions:
   * The compiler inserts calls of its runtime (copying memory, long division) that the graph does
     not show. The deepest function of the runtime is added once below every other function.
   * Functions that may call each other in a circle, as the graph sees it, have no longest path.
-    The library has no recursion, so such a circle is counted as the sum of its frames times
-    ACTIVATIONS_IN_A_CIRCLE: one function may be active more than once, as a writer that is given
-    another writer. The output names every circle.
+    Such a circle is counted as the sum of its frames times the activations that measurements.toml
+    gives for a function of the circle, the largest number if it names several. The numbers come
+    from reading the code, not from the graph. The output names every circle; a circle without a
+    number is counted once and does not pass the check.
   * The way into the panic handler is not counted: it does not return to the application.
   * Interrupts use the stack of the call they interrupt on some devices; that is the device's
     part.
@@ -45,6 +46,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -65,9 +67,6 @@ OUTPUT = ROOT / "target" / "measurements"
 LIBRARY_CRATE = "cpb-ffi"
 LIBRARY_FILE = "libcpb_ffi.a"
 
-# How many times one function of a circle of the graph can be active at once: the writer of a
-# message, the writer of a list inside it, and the hash of one element of that list.
-ACTIVATIONS_IN_A_CIRCLE = 3
 # The crate of the functions that the compiler calls by itself, and how their names begin.
 RUNTIME_MODULE_PREFIX = "compiler_builtins-"
 RUNTIME_NAME_PREFIX = "__"
@@ -103,6 +102,8 @@ class Config:
 
     targets: dict[str, Target]
     builds: dict[str, list[str]]
+    # At most how many activations of a function that calls itself are on the stack at once.
+    activations: dict[str, int]
     limits: dict[str, dict[str, int]]
 
     def limit(self, target: str, build: str) -> int | None:
@@ -125,11 +126,15 @@ def read_config(text: str) -> Config:
         for name, table in data["target"].items()
     }
     builds = {name: table["cargo_arguments"] for name, table in data["build"].items()}
+    activations = data["activations_in_a_circle"]
+    for function, count in activations.items():
+        if not isinstance(count, int) or count < 1:
+            raise MeasureError(f"the activations of {function} are no whole number from 1")
     limits = data["deepest_stack_limit_bytes"]
     for target, by_build in limits.items():
         if target not in targets or not set(by_build) <= set(builds):
             raise MeasureError(f"a stack limit names no target or no build: {target}: {', '.join(by_build)}")
-    return Config(targets, builds, limits)
+    return Config(targets, builds, activations, limits)
 
 
 def interface_functions() -> list[str]:
@@ -313,15 +318,40 @@ def circles_first(graph: CallGraph, roots: Iterable[Node]) -> Iterator[list[Node
                 lowest[node] = min(lowest[node], order[callee])
 
 
+def has_name(symbol: str, function: str) -> bool:
+    """Whether `symbol` is the function named `function`, whatever its path. Both manglings of Rust
+    write a name after its length; what follows a whole name is no lower-case letter and no `_`."""
+    return re.search(f"{len(function)}{re.escape(function)}(?![a-z_])", symbol) is not None
+
+
+@dataclass(frozen=True)
+class Circle:
+    """Functions that may call each other in a circle, and how often they can be active at once."""
+
+    nodes: list[Node]
+    # None if measurements.toml names no function of the circle.
+    activations: int | None
+
+    def times(self) -> int:
+        """How many times the frames of the circle are counted."""
+        return 1 if self.activations is None else self.activations
+
+
 @dataclass
 class Depths:
     """The depth of every function reachable from the interface, and the circles on the way."""
 
     by_node: dict[Node, Depth] = field(default_factory=dict)
-    circles: list[list[Node]] = field(default_factory=list)
+    circles: list[Circle] = field(default_factory=list)
 
 
-def measure_depths(graph: CallGraph, roots: Iterable[Node], runtime_bytes: int) -> Depths:
+def circle_of(group: list[Node], activations: dict[str, int]) -> Circle:
+    """The circle of the functions of `group`, with the largest number of those it is named by."""
+    counts = (count for name, count in activations.items() if any(has_name(node[1], name) for node in group))
+    return Circle(sorted(group), max(counts, default=None))
+
+
+def measure_depths(graph: CallGraph, roots: Iterable[Node], runtime_bytes: int, activations: dict[str, int]) -> Depths:
     """The deepest stack of every function reachable from `roots`."""
     depths = Depths()
     for group in circles_first(graph, roots):
@@ -333,8 +363,9 @@ def measure_depths(graph: CallGraph, roots: Iterable[Node], runtime_bytes: int) 
         frames = sum(graph.frame(node) for node in group)
         is_circle = len(group) > 1 or group[0] in graph.callees(group[0])
         if is_circle:
-            depths.circles.append(sorted(group))
-            frames *= ACTIVATIONS_IN_A_CIRCLE
+            circle = circle_of(group, activations)
+            depths.circles.append(circle)
+            frames *= circle.times()
         depths.by_node.update({node: Depth(base + frames, deepest) for node in group})
     return depths
 
@@ -382,9 +413,11 @@ class StackResult:
     depth_by_function: dict[str, int]
     deepest: str
     lines: list[str]
+    # The functions of the circles that measurements.toml gives no number for.
+    not_counted: list[str] = field(default_factory=list)
 
 
-def measure_stack(graph: CallGraph, functions: list[str]) -> StackResult:
+def measure_stack(graph: CallGraph, functions: list[str], activations: dict[str, int]) -> StackResult:
     """Measures every function of `functions` and describes the result."""
     roots = {}
     for name in functions:
@@ -393,9 +426,9 @@ def measure_stack(graph: CallGraph, functions: list[str]) -> StackResult:
             raise MeasureError(f"the library has no function {name}")
         roots[name] = nodes[0]
     runtime = runtime_functions(graph)
-    runtime_depths = measure_depths(graph, runtime, 0)
+    runtime_depths = measure_depths(graph, runtime, 0, activations)
     runtime_bytes = max((runtime_depths.by_node[node].total for node in runtime), default=0)
-    depths = measure_depths(graph, roots.values(), runtime_bytes)
+    depths = measure_depths(graph, roots.values(), runtime_bytes, activations)
     by_function = {name: depths.by_node[node].total for name, node in roots.items()}
     ordered = sorted(by_function, key=lambda name: (-by_function[name], name))
     path = path_of(depths, roots[ordered[0]])
@@ -403,20 +436,26 @@ def measure_stack(graph: CallGraph, functions: list[str]) -> StackResult:
     lines.append(f"The deepest path, {ordered[0]}, with the frame of each function:")
     lines.extend(f"  {graph.frame(node):>9}  {node[1]}" for node in path)
     lines.append(f"  {runtime_bytes:>9}  the deepest function of the compiler's runtime")
-    for circle in depths.circles:
-        frames = sum(graph.frame(node) for node in circle)
-        lines.append(f"A circle of {len(circle)}, {frames} bytes, counted {ACTIVATIONS_IN_A_CIRCLE} times:")
-        lines.extend(f"  {graph.frame(node):>9}  {node[1]}" for node in circle)
+    circles = [*runtime_depths.circles, *depths.circles]
+    for circle in circles:
+        frames = sum(graph.frame(node) for node in circle.nodes)
+        source = "" if circle.activations is not None else ", its activations are not set"
+        lines.append(f"A circle of {len(circle.nodes)}, {frames} bytes, counted times {circle.times()}{source}:")
+        lines.extend(f"  {graph.frame(node):>9}  {node[1]}" for node in circle.nodes)
     assembly = sorted({node[1] for node in depths.by_node if graph.function(node).has_assembly})
     lines.append(f"Assembly, not counted, in: {', '.join(assembly) or 'no function'}")
     lines.append(f"Functions of the C library, not counted: {', '.join(sorted(graph.outside)) or 'none'}")
-    return StackResult(by_function, ordered[0], lines)
+    not_counted = [node[1] for circle in circles if circle.activations is None for node in circle.nodes]
+    return StackResult(by_function, ordered[0], lines, not_counted)
 
 
 def judge(result: StackResult, target: str, build: str, limit: int | None) -> tuple[bool, list[str]]:
     """Whether the deepest call is within the limit, and what to say of it."""
     name = f"deepest_stack_limit_bytes.{target}.{build}"
     deepest = result.depth_by_function[result.deepest]
+    if result.not_counted:
+        head = f"The deepest call takes {deepest} bytes ({result.deepest}) or more: activations_in_a_circle names"
+        return False, [f"{head} no function of a circle of calls:", *(f"  {name}" for name in result.not_counted)]
     if limit is None:
         return False, [f"The deepest call takes {deepest} bytes ({result.deepest}); the limit {name} is not set."]
     over = [function for function, depth in result.depth_by_function.items() if depth > limit]
@@ -437,7 +476,7 @@ def stack_command(config: Config, target: Target, build: str, check: bool) -> in
     arguments = ["-Z", "build-std=core,alloc", *config.builds[build]]
     folder = build_library(target, arguments, OUTPUT / f"stack-{target.name}-{build}", environment)
     graph = CallGraph(read_modules(folder, target), target)
-    result = measure_stack(graph, interface_functions())
+    result = measure_stack(graph, interface_functions(), config.activations)
     passed, verdict = judge(result, target.name, build, config.limit(target.name, build))
     print(f"Deepest stack in bytes, target {target.name} ({target.triple}), build {build}:")
     print("\n".join([*result.lines, *verdict]))

@@ -274,6 +274,8 @@ impl Core<'_> {
     /// first.
     fn next_leftover(&mut self) -> Option<ManagedRecord> {
         let delete = |kind, index| Some(ManagedRecord::Delete { kind, index });
+        // No start of a device that is to stop takes any of them.
+        let in_any_order = self.ends_after_deletions() || self.kept_is_settled();
         // Each kind that has no record left makes way for the next.
         for _ in LEFTOVERS {
             let first = self.management.leftovers.first()?;
@@ -287,7 +289,7 @@ impl Core<'_> {
                 }
                 Leftover::FullGroupState => return delete(RecordKind::FullGroupState, ONLY_INDEX),
                 // It follows the updates it says the oldest of.
-                Leftover::OldestEpoch if !self.kept_is_settled() => return None,
+                Leftover::OldestEpoch if !in_any_order => return None,
                 Leftover::OldestEpoch if self.has_oldest_epoch() => {
                     return delete(RecordKind::OldestKeptEpoch, ONLY_INDEX);
                 }
@@ -295,7 +297,7 @@ impl Core<'_> {
                 Leftover::Proof => return delete(RecordKind::NextOwnerKeyProof, ONLY_INDEX),
                 // After it a start of the device takes the core for what its other records say.
                 Leftover::Approved => {
-                    return if self.kept_is_settled() { delete(RecordKind::ApprovedChange, ONLY_INDEX) } else { None };
+                    return if in_any_order { delete(RecordKind::ApprovedChange, ONLY_INDEX) } else { None };
                 }
             }
             self.management.leftovers.remove(first);

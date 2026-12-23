@@ -322,6 +322,11 @@ impl Core<'_> {
         self.set_deletion(slot, if written { Deletion::None } else { Deletion::Failed });
     }
 
+    /// Whether the core holds an admission request.
+    pub(super) fn holds_requests(&self) -> bool {
+        self.request_table.iter().any(|entry| entry.request.is_some())
+    }
+
     /// Whether records of admission requests are still to be deleted, and none of these failed.
     pub(super) fn deletes_requests(&self) -> bool {
         self.request_table.iter().any(|entry| matches!(entry.deletion, Deletion::Owed | Deletion::Writing))

@@ -1884,9 +1884,16 @@ impl<'m> Core<'m> {
             return Err(Failure::new(Status::WrongState, SECTION_START, here!()));
         };
         // A device the group owner removed takes no further step in the group, also after a
-        // restart (format 7.6; `api.md` 7.4).
-        if self.removed_by.is_some() {
-            self.stop(StopReason::Removed)?;
+        // restart (format 7.6; `api.md` 7.4); one that was the host deletes its records first.
+        if let Some(group_state_number) = self.removed_by {
+            if self.take_records_of_a_removed_host() {
+                self.group_taken = TakenGroup::Taken(None);
+                self.phase = Phase::Started;
+                self.end_after_deletions(Ending::Removed { group_state_number });
+                self.advance_and_log();
+            } else {
+                self.stop(StopReason::Removed)?;
+            }
             return Err(Failure::new(Status::Stopped, SECTION_REMOVAL, here!()));
         }
         // A host without a group state has no session: it sends nothing (format 11.6).

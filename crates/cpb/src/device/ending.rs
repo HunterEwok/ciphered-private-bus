@@ -232,6 +232,13 @@ impl Core<'_> {
         self.stop(pending.ending.stop_reason())
     }
 
+    /// Has the core stop by `ending`, whose record was given back, once the records of a host given back
+    /// with it are deleted.
+    pub(super) fn end_after_deletions(&mut self, ending: Ending) {
+        self.pending_ending = Some(PendingEnding { ending, stored: true, was_host: true });
+        self.step(SECTION_STORE, here!());
+    }
+
     /// Whether the record of the end is written, and the core only deletes the records of a host before
     /// it stops: it takes and sends nothing more (C.3, host, `host_line`).
     pub(super) fn ends_after_deletions(&self) -> bool {

@@ -621,7 +621,9 @@ impl Core<'_> {
     /// Drops every update kept, those of a group copy that is dropped, and those given back that lead to no
     /// Group.
     pub(super) fn drop_every_update(&mut self) {
-        if self.kept.kept.is_empty() && self.kept.dropped.is_empty() {
+        // Those given back that share a place are dropped as they come.
+        let only_given = self.kept.dropped.is_empty() || self.kept.dropped_given != 0;
+        if self.kept.kept.is_empty() && only_given {
             self.drop_given_updates(u32::MAX);
             let end = self.kept.dropped.end;
             self.kept.kept = Epochs { from: end, end };
@@ -702,7 +704,11 @@ impl Core<'_> {
         let kept = self.kept;
         let content = if let Some(epoch) = kept.group_owed {
             StoreContent::HostedGroup { epoch: epoch_of(epoch)? }
-        } else if kept.oldest != Some(kept.kept.from) && !(kept.kept.is_empty() && kept.dropped.is_empty()) {
+        } else if kept.oldest != Some(kept.kept.from)
+            && !(kept.kept.is_empty() && kept.dropped.is_empty())
+            // A device that is to stop only deletes.
+            && !self.ends_after_deletions()
+        {
             StoreContent::OldestKeptEpoch { epoch: epoch_of(kept.kept.from)? }
         } else if !kept.dropped.is_empty() {
             StoreContent::DeleteKeptUpdate { epoch: epoch_of(kept.dropped.from)? }

@@ -20,6 +20,10 @@
 //! last, the full group state, and the Groups of the epochs in which it was the host. While one of
 //! these Groups is there and none of the epoch the device holds, a start of the device finds that it
 //! is a former host and goes on with the deletion.
+//!
+//! One that a later group state removed deletes the same records before it stops, and the Groups after all
+//! the others. A start of the device that finds the record of its removal and one of these goes on with
+//! the deletion, and stops then.
 
 use super::Core;
 use super::events::Event;
@@ -28,7 +32,7 @@ use super::group::{
     HeldGroup, decode_group_state, decode_own_line, encode_group_state_record, encode_host_line_record,
     encode_own_line_record,
 };
-use super::manage_records::ManagedRecord;
+use super::manage_records::{Leftover, ManagedRecord};
 use super::names::RecordKind;
 use super::packets::CertificateHeld;
 use super::store::StoreContent;
@@ -220,6 +224,26 @@ impl Core<'_> {
         self.step(SECTION_FORMER_HOST, here!());
     }
 
+    /// Takes the records given back with that of the removal of this device, if some are those of a host: they
+    /// are to be deleted. False for a device that has none of them.
+    pub(super) fn take_records_of_a_removed_host(&mut self) -> bool {
+        let given = self.group_records;
+        // Any other record of a host is deleted before the Groups of the epochs it was the host in.
+        if !self.has_hosted() && given.issued_certificate.is_none() && !self.holds_requests() {
+            return false;
+        }
+        self.group_records = super::GroupRecordLengths::default();
+        self.former_host = FormerHost::former(given.issued_certificate.is_some(), given.full_group_state.is_some());
+        self.management.leftovers.add(Leftover::Proof, given.next_owner_key_proof.is_some());
+        self.management.leftovers.add(Leftover::Approved, given.approved_change.is_some());
+        self.areas.erase_hosted();
+        self.areas.erase_management();
+        self.areas.approved.fill(0);
+        self.drop_every_update();
+        self.delete_admission_requests();
+        true
+    }
+
     /// Whether such a device still has records of a host to delete, or a record of its group is being
     /// written; a group copy the application has not answered for is none of them. After a deletion that
     /// failed it does not wait for the others of its kind.
@@ -248,7 +272,13 @@ impl Core<'_> {
         self.oldest_epoch_deletion()
             .or(self.former_host.certificate_written.then_some(StoreContent::DeleteIssuedCertificate))
             .or(self.former_host.full_group_state_written.then_some(StoreContent::DeleteFullGroupState))
-            .or_else(|| self.hosted_group_deletion())
+            .or_else(|| self.hosted_group_deletion().filter(|_| !self.keeps_hosted_groups()))
+    }
+
+    /// Whether a device that is to stop has other records of a host still: the Groups of the epochs it was
+    /// the host in tell a start of the device that there are some.
+    fn keeps_hosted_groups(&self) -> bool {
+        self.ends_after_deletions() && (self.deletes_leftovers() || self.deletes_requests())
     }
 
     /// The record `content` of a host is deleted.

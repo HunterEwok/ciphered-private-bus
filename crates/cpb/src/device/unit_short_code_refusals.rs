@@ -482,6 +482,23 @@ fn a_confirmation_of_the_new_device_is_for_the_exchange_it_names() {
 }
 
 #[test]
+fn a_confirmation_of_a_device_whose_key_was_copied_meanwhile_is_discarded() {
+    let Some(suite) = sespake() else { return };
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let (mut nodes, mut disk, _, _) = typed_pair(suite, &mut memories);
+    let confirmation = until(&mut nodes, &mut disk, MessageKind::ShortCodeDeviceConfirmation);
+    // The same host with the key of the device kept as copied.
+    let mut other = super::unit_support::Memory::new(&bootstrap_config(), 0);
+    let mut with_copied = super::unit_pipes_support::device_core_of(suite, &mut other, bootstrap_config(), HOST);
+    let record = copied_reference(suite, &nodes[NEW]);
+    let kind = RecordKind::CopiedKeyReference;
+    load_at(&mut with_copied.core, kind, FIRST_COPIED, &record, SESSION_LOAD_PART).unwrap();
+    nodes[HOST].core.copied_table.copy_from_slice(with_copied.core.copied_table);
+    assert_eq!(pass(&mut nodes, &confirmation), Err(Rule::CopiedKey));
+    assert!(messages_now(&mut nodes, &mut disk).is_empty());
+}
+
+#[test]
 fn a_host_answers_no_announcement_it_has_no_code_or_no_room_for() {
     for suite in short_code_suites() {
         let mut memories = memories(&bootstrap_config(), PAIR);
@@ -504,6 +521,13 @@ fn a_host_answers_no_announcement_it_has_no_code_or_no_room_for() {
     }
 }
 
+/// `CPB_RECORD_COPIED_KEY_REFERENCE` of the key of `node`.
+fn copied_reference(suite: CipherSuite, node: &Node<'_>) -> Vec<u8> {
+    let kind = u16::try_from(RecordKind::CopiedKeyReference.value()).unwrap();
+    let device = node.device();
+    [&kind.to_be_bytes()[..], &REFERENCE_FORM.to_be_bytes(), &suite.value().to_be_bytes(), device.as_bytes()].concat()
+}
+
 /// Issues a long code on `node`, which stays open beside the short ones.
 fn issue_code(node: &mut Node<'_>) {
     let length = node.core.issued_code_length(false).unwrap();
@@ -524,15 +548,7 @@ fn a_copied_key_or_one_of_the_group_is_not_answered() {
                 .collect();
             let mut members = vec![nodes[HOST].public.clone()];
             if copied {
-                let kind = u16::try_from(RecordKind::CopiedKeyReference.value()).unwrap();
-                let device = nodes[NEW].device();
-                let record = [
-                    &kind.to_be_bytes()[..],
-                    &REFERENCE_FORM.to_be_bytes(),
-                    &suite.value().to_be_bytes(),
-                    device.as_bytes(),
-                ]
-                .concat();
+                let record = copied_reference(suite, &nodes[NEW]);
                 let host = &mut nodes[HOST].core;
                 load_at(host, RecordKind::CopiedKeyReference, FIRST_COPIED, &record, SESSION_LOAD_PART).unwrap();
             } else {

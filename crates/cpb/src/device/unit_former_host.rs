@@ -20,7 +20,7 @@ use super::config::{Config, Limits};
 use super::events::{EVENT_KIND_COPIED_KEY_EVIDENCE, EVENT_KIND_HOST_LOST, EVENT_KIND_STOPPED, Event};
 use super::group::{NEXT_INDEX, decode_own_line};
 use super::names::{KeyLocation, RecordKind, Role, Rule, StopReason, StoreOperation};
-use super::records::ONLY_INDEX;
+use super::records::{ONLY_INDEX, REMOVED_LENGTH, encode_removed};
 use super::store::StoreContent;
 use super::transmit::{Destination, TransportAddress};
 use super::unit_behind::{KEPT, load_kept, sent_by};
@@ -302,14 +302,20 @@ fn store_one(core: &mut Core<'_>, stored: &mut Stored) -> bool {
 /// A core started from `stored`, which writes on into it; every record it writes at its start is
 /// confirmed if `to_the_end`.
 fn started_from<'m>(memory: &'m mut Memory, stored: &mut Stored, to_the_end: bool) -> Node<'m> {
+    let mut node = given_back(memory, stored);
+    node.core.start_session(START).unwrap();
+    while to_the_end && store_one(&mut node.core, stored) {}
+    node
+}
+
+/// A core that was given back `stored` and has no session yet.
+fn given_back<'m>(memory: &'m mut Memory, stored: &Stored) -> Node<'m> {
     let mut node = device_core(memory, former_config(), HOST);
     let of_device = [RecordKind::DeviceKey, RecordKind::BootCountAndSeed].map(RecordKind::value);
     for ((kind, index), bytes) in stored.iter().filter(|((kind, _), _)| !of_device.contains(kind)) {
         let kind = *RecordKind::ALL.iter().find(|known| known.value() == *kind).unwrap();
         load_at(&mut node.core, kind, *index, bytes, SESSION_LOAD_PART).unwrap();
     }
-    node.core.start_session(START).unwrap();
-    while to_the_end && store_one(&mut node.core, stored) {}
     node
 }
 
@@ -648,6 +654,95 @@ fn a_removed_host_whose_deletion_fails_stops_without_the_others() {
         }
         assert_eq!(host.core.state().stop_reason, StopReason::Removed);
         assert!(poll_record(&mut host.core).is_none());
+    }
+}
+
+/// The records of a host that keeps owner key updates and Groups of earlier epochs, and of its removal,
+/// written before the power was lost.
+fn records_of_a_removed_host() -> Stored {
+    let mut memories = memories(&former_config(), DEVICES);
+    let nodes = nodes_in(&mut memories, former_config());
+    let groups = epochs(&nodes, LINKS);
+    let hosted = groups.last().unwrap();
+    let mut removed = vec![0; REMOVED_LENGTH];
+    let length = encode_removed(REMOVING, &mut removed).unwrap();
+    removed.truncate(length);
+    let mut records = hosted.host_records();
+    records.push(certificate_record(&nodes[HOST], hosted));
+    records.push((RecordKind::NextOwnerKeyProof, hosted.next_owner_key_proof_record()));
+    records.push((RecordKind::HostedGroup, groups[0].hosted_group_record()));
+    records.push((RecordKind::Removed, removed));
+    let mut stored: Stored = records
+        .into_iter()
+        .map(|(kind, bytes)| ((kind.value(), index_of(kind, &bytes, &former_config())), bytes))
+        .collect();
+    stored.extend(kept_records(&groups[1..]).into_iter().map(|(kind, index, bytes)| ((kind.value(), index), bytes)));
+    stored
+}
+
+/// The records that only a host has among `stored`.
+fn of_a_host(stored: &Stored) -> usize {
+    let kinds = [
+        RecordKind::OwnerKeyUpdate,
+        RecordKind::OldestKeptEpoch,
+        RecordKind::GroupStateCertificate,
+        RecordKind::FullGroupState,
+        RecordKind::HostedGroup,
+        RecordKind::NextOwnerKeyProof,
+    ]
+    .map(RecordKind::value);
+    stored.keys().filter(|(kind, _)| kinds.contains(kind)).count()
+}
+
+/// Starts `node`, which was the host until it was removed, and confirms `most` deletions into `stored`: it
+/// asks for nothing else, takes and sends nothing.
+fn delete_after_start(node: &mut Node<'_>, stored: &mut Stored, most: usize) {
+    assert_eq!(node.core.start_session(START), Err(Status::Stopped));
+    for _ in 0..most {
+        assert!(node.event_kinds().is_empty());
+        assert_eq!(node.core.state().stop_reason, StopReason::None);
+        assert_eq!(node.core.start_session(START), Err(Status::Stopped));
+        assert_eq!(give(&mut node.core, &anyone(), &[]), Err(Status::Discarded));
+        assert!(poll_message(&mut node.core).is_none());
+        let polled = poll_record(&mut node.core).unwrap();
+        assert_eq!(polled.operation, StoreOperation::Delete, "{:?}", polled.kind);
+        assert!(stored.remove(&(polled.kind.value(), polled.index)).is_some(), "{:?} was there", polled.kind);
+        node.core.confirm_store(polled.store_id, Status::Ok.value(), 0).unwrap();
+    }
+}
+
+#[test]
+fn a_removed_host_that_starts_again_deletes_what_is_left_and_then_stops() {
+    let whole = records_of_a_removed_host();
+    for deleted in 0..=of_a_host(&whole) {
+        let mut stored = whole.clone();
+        let mut memory = Memory::new(&former_config(), RANDOMNESS_BYTE);
+        delete_after_start(&mut given_back(&mut memory, &stored), &mut stored, deleted);
+        // The power is lost here.
+        let left = of_a_host(&stored);
+        let mut memory = Memory::new(&former_config(), RANDOMNESS_BYTE);
+        let mut node = given_back(&mut memory, &stored);
+        delete_after_start(&mut node, &mut stored, left);
+        assert_eq!(of_a_host(&stored), 0, "after {deleted} deletions");
+        assert_eq!(node.core.state().stop_reason, StopReason::Removed);
+        assert_eq!(node.event_kinds(), [EVENT_KIND_STOPPED]);
+        assert!(poll_record(&mut node.core).is_none());
+    }
+}
+
+#[test]
+fn a_removed_host_whose_deletion_fails_after_a_start_stops() {
+    let whole = records_of_a_removed_host();
+    for deleted in 0..of_a_host(&whole) {
+        let mut stored = whole.clone();
+        let mut memory = Memory::new(&former_config(), RANDOMNESS_BYTE);
+        let mut node = given_back(&mut memory, &stored);
+        delete_after_start(&mut node, &mut stored, deleted);
+        while let Some(polled) = poll_record(&mut node.core) {
+            node.core.confirm_store(polled.store_id, Status::StorageFailed.value(), 0).unwrap();
+        }
+        assert_eq!(node.core.state().stop_reason, StopReason::Removed, "after {deleted} deletions");
+        assert_eq!(node.event_kinds(), [EVENT_KIND_STOPPED]);
     }
 }
 

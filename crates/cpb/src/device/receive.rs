@@ -312,7 +312,7 @@ impl Core<'_> {
     pub(super) fn take_message(&mut self, from: &TransportAddress, bytes: &mut [u8]) -> Result<(), Refusal> {
         self.receiving_kind = read_message_header(bytes).ok().map(|header| header.kind);
         self.receiving_packet_kind = None;
-        let stopped = matches!(self.phase, Phase::Stopped(_));
+        let stopped = matches!(self.phase, Phase::Stopped(_)) || self.ends_after_deletions();
         let Some(held) = self.group.filter(|_| !stopped) else {
             self.read_without_taking(bytes)?;
             if stopped {

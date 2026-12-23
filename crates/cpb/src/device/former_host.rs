@@ -204,6 +204,38 @@ impl Core<'_> {
         self.step(SECTION_FORMER_HOST, here!());
     }
 
+    /// A former host that the group state of another host does not name begins to delete the records of a host,
+    /// before it stops (C.3, host, `host_line`). From here on it holds nothing of its group but these.
+    pub(super) fn begin_deletions_before_stop(&mut self) {
+        self.former_host.stage = Stage::Deleting;
+        if let Some(held) = self.group.as_mut() {
+            held.hosts = false;
+        }
+        self.end_own_session();
+        self.forget_peers();
+        self.drop_every_update();
+        // What failed before is tried once more.
+        self.retry_kept_records();
+        self.management.waits = false;
+        self.step(SECTION_FORMER_HOST, here!());
+    }
+
+    /// Whether such a device still has records of a host to delete, or a record of its group is being
+    /// written. After a deletion that failed it does not wait for the others of its kind.
+    pub(super) fn has_records_of_a_host(&self) -> bool {
+        let being_written = self.store.holds(self.store_table, |content| {
+            !matches!(
+                content,
+                StoreContent::DeviceKey
+                    | StoreContent::BootCountAndSeed { .. }
+                    | StoreContent::CopiedEvidence { .. }
+                    | StoreContent::CopiedReference { .. }
+                    | StoreContent::DeleteCopiedEvidence { .. }
+            )
+        });
+        being_written || self.deletes_requests() || self.deletes_kept_records() || self.deletes_managed_records()
+    }
+
     /// The next record of a host to delete, after those of the owner key updates; `None` for a core
     /// that has none, or while the record before it is being written.
     pub(super) fn next_host_deletion(&self) -> Option<StoreContent> {

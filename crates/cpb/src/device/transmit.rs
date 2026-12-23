@@ -203,6 +203,7 @@ impl Core<'_> {
         let internal = |location| Failure::new(Status::Internal, SECTION_TRANSMIT, location);
         let lending = match self.transmit.take() {
             Some(lending) => Some(lending),
+            None if self.ends_after_deletions() => None,
             None => self.write_next_message()?,
         };
         let Some(mut lending) = lending else { return Ok(None) };

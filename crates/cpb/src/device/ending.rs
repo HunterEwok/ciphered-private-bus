@@ -72,6 +72,8 @@ pub(super) struct PendingEnding {
     ending: Ending,
     /// Whether its record is written.
     stored: bool,
+    /// Whether the core was the host until then: it deletes the records of a host before it stops.
+    was_host: bool,
 }
 
 /// Bytes of a `GroupClosure` of `suite` in this minor version, without a tail (format 6.6, 13.4).
@@ -177,7 +179,7 @@ impl Core<'_> {
     /// Asks for the record of `ending`, found in `section`: the core stops once it is written.
     pub(super) fn begin_ending(&mut self, ending: Ending, section: &'static core::ffi::CStr) -> Result<(), Refusal> {
         self.queue_record(StoreContent::Ending(ending))?;
-        self.pending_ending = Some(PendingEnding { ending, stored: false });
+        self.pending_ending = Some(PendingEnding { ending, stored: false, was_host: false });
         self.step(section, here!());
         Ok(())
     }
@@ -205,7 +207,7 @@ impl Core<'_> {
     /// Stops the core after an end whose record is written, once the table of events has room for
     /// `CPB_EVENT_STOPPED`.
     pub(super) fn advance_ending(&mut self) -> Result<(), Failure> {
-        let Some(pending) = self.pending_ending.filter(|pending| pending.stored) else { return Ok(()) };
+        let Some(mut pending) = self.pending_ending.filter(|pending| pending.stored) else { return Ok(()) };
         if pending.ending == Ending::GroupClosed && self.group.is_some_and(|held| held.is_host()) {
             // The end is over before the session begins, which may stop the core.
             self.pending_ending = None;
@@ -214,11 +216,26 @@ impl Core<'_> {
             }
             return Ok(());
         }
-        if !self.stop_hosting()? || !self.events.has_room(self.event_table) {
+        let hosts = self.is_group_host();
+        if !self.stop_hosting()? {
+            return Ok(());
+        }
+        if hosts {
+            pending.was_host = true;
+            self.pending_ending = Some(pending);
+            self.begin_deletions_before_stop();
+        }
+        if pending.was_host && self.has_records_of_a_host() || !self.events.has_room(self.event_table) {
             return Ok(());
         }
         self.pending_ending = None;
         self.stop(pending.ending.stop_reason())
+    }
+
+    /// Whether the record of the end is written, and the core only deletes the records of a host before
+    /// it stops: it takes and sends nothing more (C.3, host, `host_line`).
+    pub(super) fn ends_after_deletions(&self) -> bool {
+        self.pending_ending.is_some_and(|pending| pending.was_host)
     }
 
     /// Checks the group closure given back, if there is one, against the Group given back (format

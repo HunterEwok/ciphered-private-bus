@@ -18,6 +18,7 @@ use super::Core;
 use super::config::{Config, Limits};
 use super::events::{EVENT_KIND_EPOCH_CHANGED, Event};
 use super::names::{KeyLocation, RecordKind, Role, Rule, StopReason};
+use super::records::ONLY_INDEX;
 use super::transmit::Destination;
 use super::unit_group_support::{TEST_EPOCH, TestGroup, owner_key_pair};
 use super::unit_manage_support::*;
@@ -97,6 +98,18 @@ fn without_first_update(copy: &[u8]) -> Vec<u8> {
     let content = shorter.len().checked_sub(MESSAGE_HEADER_LENGTH).unwrap();
     with_length(shorter, content)
 }
+
+/// The records that only a host has.
+const OF_A_HOST: [RecordKind; 8] = [
+    RecordKind::HostedGroup,
+    RecordKind::ApprovedChange,
+    RecordKind::OwnerKeyUpdate,
+    RecordKind::OldestKeptEpoch,
+    RecordKind::GroupStateCertificate,
+    RecordKind::FullGroupState,
+    RecordKind::NextOwnerKeyProof,
+    RecordKind::AdmissionRequest,
+];
 
 /// The rule by which `core` refused the copy it was given last.
 fn refused_by(core: &Core<'_>) -> Rule {
@@ -197,11 +210,26 @@ fn a_new_device_becomes_the_host_and_the_former_one_is_removed() {
         let state = nodes[node].core.state();
         assert_eq!((state.epoch, state.group_state_number, state.ready), (NEXT_EPOCH, FIRST_GROUP_STATE_NUMBER, true));
     }
-    // The former host learns of it once it announces a session.
+    // The former host learns of it once it announces a session. Meanwhile its group owner approved another
+    // group state on it, whose copy is not saved yet.
     nodes[HOST] = storages[HOST].start(&mut restarted, config);
+    storages[HOST].store_all(&mut nodes[HOST]);
+    nodes[HOST].core.draft_begin().unwrap();
+    nodes[HOST].core.approve_draft(START).unwrap();
+    assert_eq!(keys.answer(&mut nodes[HOST].core).len(), 1);
+    assert_eq!(storages[HOST].store_next(&mut nodes[HOST].core), Some((RecordKind::ApprovedChange, ONLY_INDEX, false)));
+    let copy = poll_record(&mut nodes[HOST].core).unwrap();
+    assert_eq!(copy.kind, RecordKind::GroupCopy);
     settle_stored(&mut nodes, &mut storages);
+    // It waits for what the application says of the copy.
+    assert_eq!(nodes[HOST].core.state().stop_reason, StopReason::None);
+    nodes[HOST].core.confirm_store(copy.store_id, Status::StorageFailed.value(), 0).unwrap();
+    storages[HOST].store_all(&mut nodes[HOST]);
     let state = nodes[HOST].core.state();
     assert_eq!((state.role, state.stop_reason), (Role::Stopped, StopReason::Removed));
+    // It keeps none of the records of a host (C.3, host, `host_line`).
+    let left = storages[HOST].kept().into_iter().filter(|(kind, _)| OF_A_HOST.contains(kind)).collect::<Vec<_>>();
+    assert_eq!(left, []);
 }
 
 #[test]

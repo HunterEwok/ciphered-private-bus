@@ -322,6 +322,11 @@ impl Core<'_> {
         self.set_deletion(slot, if written { Deletion::None } else { Deletion::Failed });
     }
 
+    /// Whether records of admission requests are still to be deleted, and none of these failed.
+    pub(super) fn deletes_requests(&self) -> bool {
+        self.request_table.iter().any(|entry| matches!(entry.deletion, Deletion::Owed | Deletion::Writing))
+    }
+
     /// Has what could not be written written again, when a session begins.
     pub(super) fn retry_admission_requests(&mut self) {
         for entry in self.request_table.iter_mut() {
@@ -527,17 +532,17 @@ impl Core<'_> {
                 self.delete_request(slot, false);
             }
         }
-    }
-
-    /// Deletes every admission request, when the device is the host no longer: they do not pass to the
-    /// next one (format 8.5, 11.6).
-    pub(super) fn delete_admission_requests(&mut self) {
         for slot in self.exchange_slots() {
             let device = self.exchange(slot).map(|exchange| exchange.device);
             if device.is_some_and(|device| self.hosted_line_of(device.as_bytes()).is_some()) {
                 self.end_exchange(slot);
             }
         }
+    }
+
+    /// Deletes every admission request, when the device is the host no longer: they do not pass to the
+    /// next one (format 8.5, 11.6).
+    pub(super) fn delete_admission_requests(&mut self) {
         for slot in self.request_slots() {
             self.delete_request(slot, true);
         }

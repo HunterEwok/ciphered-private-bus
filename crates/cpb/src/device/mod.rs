@@ -1103,9 +1103,13 @@ impl<'m> Core<'m> {
     }
 
     /// Refuses a command on a core that goes no further: `CPB_STATUS_STOPPED` on a stopped core,
-    /// `CPB_STATUS_WRONG_STATE` on a wiped core or one that refused a record (`api.md` 3.3, 9.2).
-    const fn check_going(&self, section: &'static core::ffi::CStr) -> Result<(), Failure> {
+    /// `CPB_STATUS_WRONG_STATE` on a wiped core or one that refused a record (`api.md` 3.3, 9.2). A former
+    /// host that only deletes its records before it stops goes no further either.
+    fn check_going(&self, section: &'static core::ffi::CStr) -> Result<(), Failure> {
         match self.phase {
+            Phase::Loading | Phase::Started if self.ends_after_deletions() => {
+                Err(Failure::new(Status::Stopped, section, here!()))
+            }
             Phase::Stopped(_) => Err(Failure::new(Status::Stopped, section, here!())),
             Phase::RecordRefused | Phase::Wiped => Err(Failure::new(Status::WrongState, section, here!())),
             Phase::Loading | Phase::Started => Ok(()),
@@ -1834,6 +1838,9 @@ impl<'m> Core<'m> {
 
     fn begin_session(&mut self) -> Result<(), Failure> {
         self.check_not_wiped()?;
+        if self.ends_after_deletions() {
+            return Err(Failure::new(Status::Stopped, SECTION_REMOVAL, here!()));
+        }
         match self.phase {
             Phase::Stopped(_) => return Err(Failure::new(Status::Stopped, SECTION_START, here!())),
             Phase::RecordRefused | Phase::Wiped => {

@@ -587,10 +587,10 @@ fn a_host_started_again_that_is_lost_deletes_the_certificate_it_was_given_back()
     assert_eq!(deletions_of(&mut node.core), last_deletions(0));
 }
 
-#[test]
-fn a_host_that_a_later_group_state_does_not_name_reports_the_loss_and_stops_as_removed() {
-    let mut memories = memories(&former_config(), DEVICES);
-    let (mut nodes, group, _) = settled(&mut memories, former_config());
+/// The devices of a group whose host has just written the record of its removal, and the message that told
+/// it.
+fn removed_host(memories: &mut [Memory]) -> (Vec<Node<'_>>, Vec<u8>) {
+    let (mut nodes, group, _) = settled(memories, former_config());
     let members = [nodes[FIRST].public.clone(), nodes[SECOND].public.clone()];
     let removing = TestGroup::new(first_suite(), &members, NEW_HOST_LINE).in_next_epoch(REMOVING);
     let positions = removing.absence_positions(&nodes[HOST].public);
@@ -600,11 +600,55 @@ fn a_host_that_a_later_group_state_does_not_name_reports_the_loss_and_stops_as_r
     let polled = poll_record(&mut host.core).unwrap();
     assert_eq!((polled.kind, host.core.state().role), (RecordKind::Removed, Role::Host));
     host.core.confirm_store(polled.store_id, Status::Ok.value(), 0).unwrap();
+    (nodes, message)
+}
+
+/// The records of a host that such a device deletes before it stops, in their order.
+const DELETED: [RecordKind; 3] =
+    [RecordKind::GroupStateCertificate, RecordKind::FullGroupState, RecordKind::HostedGroup];
+
+#[test]
+fn a_host_that_a_later_group_state_does_not_name_deletes_what_it_held_as_host_and_stops_as_removed() {
+    let mut memories = memories(&former_config(), DEVICES);
+    let (mut nodes, message) = removed_host(&mut memories);
+    let host = &mut nodes[HOST];
+    // It takes, sends and begins nothing before its records are deleted.
+    host.take_events();
+    assert_eq!(host.events, [Event::HostLost]);
+    assert_eq!(host.core.state().stop_reason, StopReason::None);
+    assert_eq!(host.core.start_session(START), Err(Status::Stopped));
+    assert_eq!(host.core.draft_begin(), Err(Status::Stopped));
+    assert_eq!(give(&mut host.core, &anyone(), &message), Err(Status::Discarded));
+    assert_eq!(discarded_by(&host.core), Rule::Stopped);
+    assert!(poll_message(&mut host.core).is_none());
+    for kind in DELETED {
+        assert_eq!(host.core.state().stop_reason, StopReason::None);
+        let polled = poll_record(&mut host.core).unwrap();
+        assert_eq!((polled.operation, polled.kind), (StoreOperation::Delete, kind));
+        host.core.confirm_store(polled.store_id, Status::Ok.value(), 0).unwrap();
+    }
     let state = host.core.state();
     assert_eq!((state.role, state.stop_reason), (Role::Stopped, StopReason::Removed));
     host.take_events();
     assert_eq!(host.events, [Event::HostLost, Event::Stopped { reason: StopReason::Removed }]);
     assert!(poll_record(&mut host.core).is_none(), "a stopped core takes no further step");
+}
+
+#[test]
+fn a_removed_host_whose_deletion_fails_stops_without_the_others() {
+    for failed in 0..DELETED.len() {
+        let mut memories = memories(&former_config(), DEVICES);
+        let (mut nodes, _) = removed_host(&mut memories);
+        let host = &mut nodes[HOST];
+        host.take_events();
+        for position in 0..=failed {
+            let polled = poll_record(&mut host.core).unwrap();
+            let status = if position == failed { Status::StorageFailed } else { Status::Ok };
+            host.core.confirm_store(polled.store_id, status.value(), 0).unwrap();
+        }
+        assert_eq!(host.core.state().stop_reason, StopReason::Removed);
+        assert!(poll_record(&mut host.core).is_none());
+    }
 }
 
 #[test]

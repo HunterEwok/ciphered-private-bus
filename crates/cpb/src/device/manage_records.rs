@@ -177,6 +177,11 @@ impl Core<'_> {
         self.management.leftovers.first().is_some()
     }
 
+    /// The same, unless one of them failed and waits.
+    pub(super) fn deletes_managed_records(&self) -> bool {
+        self.deletes_leftovers() && !self.management.waits
+    }
+
     /// Goes on with the change the group owner makes, as far as nothing outside is waited for: salts the
     /// names of the draft, queues the next record, and takes the change once all are written.
     pub(super) fn advance_management(&mut self) -> Result<(), Failure> {
@@ -350,7 +355,7 @@ impl Core<'_> {
         if !written {
             if record == ManagedRecord::ApprovedChange && step == Some(Step::Approving) {
                 self.drop_change();
-            } else {
+            } else if record.deletes() || step.is_some() {
                 self.management.waits = true;
             }
             return;

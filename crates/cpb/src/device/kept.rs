@@ -717,6 +717,11 @@ impl Core<'_> {
         Ok(())
     }
 
+    /// Whether records of a host or of earlier epochs are still to be deleted, and none failed.
+    pub(super) fn deletes_kept_records(&self) -> bool {
+        self.keeps_updates() && !self.kept.waits && (!self.kept_is_settled() || self.next_host_deletion().is_some())
+    }
+
     /// Drops the earliest update kept beyond the number the configuration allows; the Group of its
     /// epoch stays if the device was the host in it (format 13.3).
     fn drop_earliest_update(&mut self, suite: CipherSuite) -> Result<(), Failure> {

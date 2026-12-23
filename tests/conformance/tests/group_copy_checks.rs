@@ -24,7 +24,7 @@ use cpb_conformance::manage::{
     Change, FormerHost, GROUP_COPY_PART, approve, approve_on_new_host, give_group_copy, last_group_copy,
     next_owner_keys, saved_group_copy, update_owner_key_on,
 };
-use cpb_conformance::observe::{required, suite_lengths};
+use cpb_conformance::observe::{LENGTH_OFFSET, MESSAGE_HEADER_LENGTH, required, suite_lengths};
 use cpb_conformance::states::{GivenCopy, TOO_FEW_HOSTED_MEMBERS, discard_claim, refuses_group_copy, snapshot};
 use cpb_conformance::{Failure, SUITES, fail_if_any, life_cycle_suite, record};
 use cpb_simulator::device::DeviceConfig;
@@ -41,6 +41,10 @@ const NEW_GROUP_NAME: &[u8] = b"renamed group";
 /// The epoch of the Group in a copy without owner key updates, the first, and another one a proof may name.
 const EPOCH_OF_THE_COPY: i128 = 0;
 const ANOTHER_EPOCH: i128 = 1;
+
+/// How many bytes past the end of the copy the length of its last message runs: one, and more than a group
+/// copy of these tests has.
+const LENGTHS_BEYOND_THE_COPY: [u32; 2] = [1, 0x0100_0000];
 
 const CIPHER_SUITE: &[cpb_check] = &[cpb_check::CPB_CHECK_CIPHER_SUITE];
 const SIGNATURE: &[cpb_check] = &[cpb_check::CPB_CHECK_SIGNATURE];
@@ -168,6 +172,19 @@ fn suite_of_equal_lengths(suite: cpb_cipher_suite) -> Option<cpb_cipher_suite> {
     SUITES.into_iter().find(|other| *other != suite && lengths_of(*other) == Some(own))
 }
 
+/// The group copy `copy`, which ends with a proof of `proof_length` bytes, with `beyond` added to the length in
+/// the header of that proof and nothing else changed (format 3.5).
+fn with_a_longer_proof(copy: &[u8], proof_length: usize, beyond: u32) -> Result<Vec<u8>, Failure> {
+    let mut changed = copy.to_vec();
+    let start = copy.len().checked_sub(proof_length).ok_or("the copy is shorter than its proof")?;
+    let field = changed.get_mut(start..).and_then(|proof| proof.get_mut(LENGTH_OFFSET..MESSAGE_HEADER_LENGTH));
+    let field = field.ok_or("the proof has no message header")?;
+    let length = u32::from_be_bytes((&*field).try_into().map_err(|_| "a length of another width")?);
+    let stated = length.checked_add(beyond).ok_or("the length is at its maximum")?;
+    field.copy_from_slice(&stated.to_be_bytes());
+    Ok(changed)
+}
+
 /// The copies that are wrong without an owner key update, for a group of `suite`.
 fn without_links(
     world: &mut World,
@@ -205,6 +222,11 @@ fn without_links(
         let proof = maker.proof(vec![("changes", named)])?;
         let given = maker.copy(&full, &[], Some(&proof), Vec::new())?;
         copies.push(wrong("a proof that names another cipher suite", &["R-070", "R-080"], given, ANY));
+    }
+    let proof = maker.proof(Vec::new())?;
+    for beyond in LENGTHS_BEYOND_THE_COPY {
+        let given = GivenCopy { bytes: with_a_longer_proof(&right.bytes, proof.len(), beyond)?, ..right.clone() };
+        copies.push(wrong("a proof whose length runs past the end of the copy", &["R-005"], given, ANY));
     }
     let given = GivenCopy { next_owner_key: maker.captured.new_owner_key(&maker.owner)?, ..right.clone() };
     let another_key = given.next_owner_key.clone();
@@ -377,6 +399,7 @@ fn refuses_each(
 /// with the same keys they take: the group member keeps its role, and the new device is a host without
 /// a group state.
 ///
+/// Requirement: R-005
 /// Requirement: R-070
 /// Requirement: R-076
 /// Requirement: R-077

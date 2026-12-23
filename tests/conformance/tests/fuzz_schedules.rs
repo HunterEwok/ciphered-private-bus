@@ -15,7 +15,8 @@
 //! session: then every group member is ready in the epoch and the group state of the host, and a transfer
 //! passes between two of them.
 //!
-//! No host sends a `HostLine` that brings a group state of an epoch before that of the announcement it answers.
+//! No host sends a `HostLine` that brings a group state of an epoch before that of the session it holds of the
+//! device the message goes to.
 //!
 //! A run gives `CPB_FUZZ_INPUTS` steps, 200 unless set, in schedules of `SCHEDULE_STEPS`, and those of
 //! `KEPT_SCHEDULES` besides.
@@ -262,8 +263,10 @@ fn unlawful_calls(world: &World, mark: usize) -> Vec<String> {
         .collect()
 }
 
-/// The `HostLine`s sent since `mark` that bring a group state of an epoch before that of the last announcement
-/// their sender took from the device they go to: that device has left the Group to check them with (format 7.4).
+/// The `HostLine`s sent since `mark` that bring a group state of an epoch before that of the session their
+/// sender holds of the device they go to: that device has left the Group to check them with (format 7.4). A
+/// host holds the session of the last announcement it took from a device; one it discarded changes nothing,
+/// and it forgets them all when it restarts and when it moves to another epoch (format 7.5).
 fn host_lines_too_early(world: &World, suite: cpb_cipher_suite, mark: usize) -> Vec<String> {
     let Some(lengths) = suite_lengths(suite) else { return Vec::new() };
     let messages: HashMap<u64, &Envelope> = world.seen.iter().map(|envelope| (envelope.id, envelope)).collect();
@@ -271,6 +274,10 @@ fn host_lines_too_early(world: &World, suite: cpb_cipher_suite, mark: usize) -> 
     let mut found = Vec::new();
     for entry in world.history.get(mark..).unwrap_or_default() {
         match &entry.happening {
+            Happening::PowerLost => announced.retain(|(holder, _), _| *holder != entry.participant),
+            Happening::Event(event) if event.kind == cpb_event_kind::CPB_EVENT_EPOCH_CHANGED => {
+                announced.retain(|(holder, _), _| *holder != entry.participant);
+            }
             Happening::Delivered { id, call } if call.is_ok() => {
                 let Some(message) = messages.get(id) else { continue };
                 let session = announced_session(&message.bytes, &lengths);
@@ -478,8 +485,8 @@ fn fuzz_schedules_of_a_group() -> Result<(), Failure> {
             test: TEST,
             requirements: &[],
             section: "format 7.4",
-            expected: "a host sends a HostLine only with a group state of an epoch not before that of the \
-                       announcement it answers",
+            expected: "a host sends a device whose session it holds a HostLine only with a group state of an epoch \
+                       not before that of the session",
             strength: Strength::Required,
         };
         let observed = format!("schedule {schedule}: HostLines before such a group state: {early:?}");

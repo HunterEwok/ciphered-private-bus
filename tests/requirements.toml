@@ -574,7 +574,7 @@ tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vector
 id = "R-005"
 section = "3.5"
 phrase = "is not a packet and has a `length` that does not match the bytes the transport delivered (Section 12) or, for a message inside another message, runs past the end of the enclosing field;"
-tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_host"]
+tests = ["tests/conformance/tests/group_copy_checks.rs::a_group_copy_that_fails_a_check_is_not_taken", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_host"]
 
 [[receiver_check]]
 id = "R-006"
@@ -683,7 +683,7 @@ tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vector
 id = "R-023"
 section = "7.1"
 phrase = "The receiver checks the signature over exactly one Group, the one of `epoch`, and discards the announcement if it keeps no Group of that epoch; a group member keeps only the Group of the epoch it holds."
-tests = ["tests/conformance/tests/message_checks.rs::a_changed_message_is_discarded_by_the_check_it_fails"]
+tests = ["tests/conformance/tests/group_states.rs::a_member_discards_an_announcement_of_an_epoch_after_its_own", "tests/conformance/tests/message_checks.rs::a_changed_message_is_discarded_by_the_check_it_fails"]
 
 [[receiver_check]]
 id = "R-024"
@@ -761,7 +761,7 @@ tests = ["tests/conformance/tests/group_states.rs::announcements_need_a_permissi
 id = "R-036"
 section = "7.5"
 phrase = "(`group_state_epoch`, `group_state_number`) is the pair of the group state it holds; with a later pair (Section 5) it discards the message and asks the host for that group state with a state request packet (Section 9.11), and with an earlier one it discards the message;"
-tests = ["tests/conformance/tests/group_states.rs::a_member_takes_a_line_by_the_epoch_and_the_number_of_its_state", "tests/conformance/tests/group_states.rs::devices_take_announcements_and_packets_of_their_own_group_state"]
+tests = ["tests/conformance/tests/group_states.rs::a_member_discards_an_announcement_of_an_epoch_after_its_own", "tests/conformance/tests/group_states.rs::a_member_takes_a_line_by_the_epoch_and_the_number_of_its_state", "tests/conformance/tests/group_states.rs::devices_take_announcements_and_packets_of_their_own_group_state"]
 
 [[receiver_check]]
 id = "R-037"
@@ -1170,7 +1170,7 @@ tests = ["tests/conformance/tests/discards.rs::devices_discard_what_their_state_
 id = "T-016"
 state = "Group member without a group state certificate, Group member"
 input = "`announcement_with_line`"
-tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it", "tests/conformance/tests/life_cycle.rs::group_members_send_a_transfer", "tests/conformance/tests/peer_capacity.rs::a_full_table_of_sessions_takes_no_new_one_and_keeps_those_it_holds", "tests/conformance/tests/peer_capacity.rs::a_member_without_room_forgets_the_sessions_without_a_line"]
+tests = ["tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it", "tests/conformance/tests/group_states.rs::a_member_discards_an_announcement_of_an_epoch_after_its_own", "tests/conformance/tests/life_cycle.rs::group_members_send_a_transfer", "tests/conformance/tests/peer_capacity.rs::a_full_table_of_sessions_takes_no_new_one_and_keeps_those_it_holds", "tests/conformance/tests/peer_capacity.rs::a_member_without_room_forgets_the_sessions_without_a_line"]
 
 [[transition]]
 id = "T-017"

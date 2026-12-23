@@ -35,11 +35,12 @@ const ENTRY_KIND: core::ops::Range<usize> = 2..4;
 const ENTRY_INDEX: core::ops::Range<usize> = 4..8;
 const ENTRY_LENGTH: core::ops::Range<usize> = 8..12;
 const ENTRY_HEADER: usize = ENTRY_LENGTH.end;
-/// The devices of the file the tests start: two members, and the host of the group.
-const STARTED: [u8; 3] = [1, 2, 0];
-/// Under Miri only the two members, because each pair of devices opens a session of its own.
+/// The devices of the file the tests start: the host of the group, and two other members.
+const STARTED: [u8; 3] = [0, 1, 2];
+/// Under Miri only the host and one member, because each pair of devices opens a session of its own.
+/// Without the host no device is ready.
 const DEVICES: usize = if cfg!(miri) { 2 } else { STARTED.len() };
-/// The two members, by their place in [`STARTED`]; they may send to each other.
+/// The two that send to each other, by their place in [`STARTED`].
 pub(crate) const LAMP: usize = 0;
 pub(crate) const PHONE: usize = 1;
 /// Random bytes the application gives a core, another byte for each device.

@@ -7,10 +7,16 @@
    acknowledgement with the proposed display name, and the admission request it leaves on the host.
 
    Each code joins one host and one new device. The code reaches the other side outside the bus
-   ([GOALS], System Components), so here both processes take it as a parameter; the attacker may
-   learn it (CodeLeaked), capture either side at any time, and is given every signature of a device
-   key of the kinds the other parts model. The group owner approves the group state the host shows
-   it ([GOALS], Assumptions, 9). *)
+   ([GOALS], System Components): the new device takes it as a parameter, and the host finds it among
+   its open codes. Under one code the new device announces itself any number of times, each time in
+   a new session, since it may begin the bootstrapping again with the same code (format, Section
+   9.9), and the host answers any number of announcements, in any number of its sessions (format, Section
+   8.4). The attacker may learn a code (CodeLeaked), capture either side at any time, and is given
+   every signature of a device key of the kinds the other parts model. The group owner approves the
+   group state the host shows it ([GOALS], Assumptions, 9).
+
+   The names of a session and of an exchange carry no arguments ("[]") but the copy of the process,
+   which ProVerif always adds: by default they would hold every message received before. *)
 
 const bootstrapping_exchange: bitstring.
 const bootstrap_sequence_number: sequence_number.
@@ -27,12 +33,16 @@ fun bootstrap_key_context(bitstring, cipher_suite, group, bitstring, bitstring, 
   bitstring, bitstring, bitstring): bitstring [data].
 fun bootstrap_packet_header(key_pointer, sequence_number): bitstring [data].
 fun group_state_content(bitstring, line_index, bitstring): bitstring [data].
-fun bootstrap_packet_content(bitstring, bitstring, bitstring, line_list): bitstring [data].
+fun bootstrap_packet_content(bitstring, bitstring, bitstring): bitstring [data].
 fun bootstrap_ack_content(bitstring): bitstring [data].
 
 (* The display name that a new device proposes in a bootstrapping where neither side is captured
    and the code does not leak: a private function, so the attacker knows it only if it learns it. *)
 fun hidden_display_name(bitstring): bitstring [private].
+
+(* The open codes of a host: the host, the code, its kind, whether it names the new device, and the
+   key reference it names (format, Sections 8.1 and 8.2). *)
+table open_codes(verification_key, code_secret, message_kind, bool, bitstring).
 
 letfun device_signature_content(code_kind: message_kind, code_group: group,
     content: bitstring) =
@@ -43,22 +53,50 @@ letfun device_signature_content(code_kind: message_kind, code_group: group,
 
 event DeviceCaptured(verification_key).
 event CodeLeaked(bitstring).
+event OwnerKey(verification_key).
+event OwnerApprovedGroupState(group, bitstring, line_list).
 event NewDeviceKey(verification_key).
+event NewDeviceAnnounced(verification_key, bitstring).
 event DeviceProposedName(verification_key, bitstring, bitstring).
+event HostBootstraps(verification_key, verification_key, key_reference_list).
+event HostAnsweredSession(verification_key, bitstring, encapsulation_key).
 event HostSentBootstrap(verification_key, verification_key, bitstring, group, bitstring).
 event NewDeviceTookGroupState(verification_key, verification_key, bitstring, group, bitstring).
 event HostHoldsAdmissionRequest(verification_key, bitstring, verification_key, bitstring).
 
-(* The admission request the host holds names a key, a code and a display name that a device
-   proposed with that code, unless the device is captured, or the code leaked and the key is one
-   the attacker brought. *)
+(* The admission request the host holds for the key of a new device of the model names the code and
+   the display name that this device proposed with it. If the code has leaked, the name may be the
+   attacker's, but the key is still one that announced itself with this very code (format, Sections
+   8.2, 8.4 and 8.5); otherwise the device is captured. *)
 (* property admission_request_names_the_bootstrapped_device
    Group Life Cycle step 2: "the host learns the device" *)
+query host_key: verification_key, number: bitstring, device_key: verification_key,
+    proposed_name: bitstring;
+  event(HostHoldsAdmissionRequest(host_key, number, device_key, proposed_name))
+    && event(NewDeviceKey(device_key)) ==>
+    event(DeviceProposedName(device_key, number, proposed_name))
+    || event(DeviceCaptured(device_key))
+    || (event(CodeLeaked(number)) && event(NewDeviceAnnounced(device_key, number))).
+
+(* The same for any key, one that the attacker makes included: without the code no key gets an
+   admission request, unless its device is captured. *)
+(* property admission_request_needs_the_bootstrapping_code
+   goal 2: "A new device goes through bootstrapping for the group with a bootstrapping code" *)
 query host_key: verification_key, number: bitstring, device_key: verification_key,
     proposed_name: bitstring;
   event(HostHoldsAdmissionRequest(host_key, number, device_key, proposed_name)) ==>
     event(DeviceProposedName(device_key, number, proposed_name))
     || event(DeviceCaptured(device_key)) || event(CodeLeaked(number)).
+
+(* The host goes no step of a bootstrapping with a device whose key it keeps as copied: it answers
+   no announcement of that key, takes no answer and holds no admission request (format, Sections 7.3,
+   8.4 and 8.5). HostBootstraps holds the keys the host keeps as copied at that step; the attacker
+   chooses them, so they are any keys. *)
+(* property host_bootstraps_no_device_with_a_copied_key
+   goal 8: "from then on keeps only a reference to that key" *)
+query host_key: verification_key, device_key: verification_key, copied_keys: key_reference_list;
+  event(HostBootstraps(host_key, device_key, copied_keys)) ==>
+    key_reference_absent(key_reference(device_key), copied_keys).
 
 (* property new_device_learns_the_group_state_of_its_host
    goal 2: "During bootstrapping, the new device learns the group state the host holds" *)
@@ -77,6 +115,23 @@ query device_key: verification_key, host_key: verification_key, number: bitstrin
   event(NewDeviceTookGroupState(device_key, host_key, number, host_group, state)) ==>
     event(HostSentBootstrap(host_key, device_key, number, host_group, other_state))
     || event(CodeLeaked(number)) || event(DeviceCaptured(host_key)).
+
+(* The group state names its host by a line index, and the device that the new device takes for the
+   host is the one whose line stands at that index in the group state that the group owner approved
+   (format, Sections 6.1, 6.2 and 9.9), even with a leaked code and a captured host. *)
+(* property new_device_takes_the_host_that_the_group_state_names
+   System Components: "The group owner designates a group member as the host" *)
+query device_key: verification_key, host_key: verification_key, number: bitstring,
+    owner_key: verification_key, epoch: nat, next_hash: bitstring, state_number: bitstring,
+    host_index: line_index, root: bitstring, host_permissions: index_list,
+    host_name_hash: bitstring, lines: line_list;
+  event(NewDeviceTookGroupState(device_key, host_key, number,
+      group_of(owner_key, epoch, next_hash), group_state_content(state_number, host_index, root)))
+    && event(OwnerKey(owner_key)) ==>
+    event(OwnerApprovedGroupState(group_of(owner_key, epoch, next_hash),
+      group_state_content(state_number, host_index, root), lines))
+    && line_in_list(group_state_line(host_index, host_key, host_permissions, host_name_hash),
+      lines).
 
 (* Without captures and leaks, the display name a new device proposes reaches the host and no
    network observer. *)
@@ -104,6 +159,24 @@ query device_key: verification_key, host_key: verification_key, number: bitstrin
     host_group: group, state: bitstring;
   event(NewDeviceTookGroupState(device_key, host_key, number, host_group, state)).
 
+(* run the_host_answers_two_sessions_of_one_code
+   goal 2: "A new device goes through bootstrapping for the group with a bootstrapping code" *)
+query host_key: verification_key, number: bitstring, first_session: encapsulation_key,
+    second_session: encapsulation_key;
+  event(HostAnsweredSession(host_key, number, first_session))
+    && event(HostAnsweredSession(host_key, number, second_session))
+    && first_session <> second_session.
+
+(* ---------------------------------------------------------------------------------------------- *)
+(* The signature of a new device on a message of the exchange. *)
+
+(* breakage of admission_request_names_the_bootstrapped_device: the host does not check the
+   signatures of the new device
+   breakage code: letfun signed_by_new_device(device_key: verification_key, content: bitstring, signature: bitstring) = true. *)
+letfun signed_by_new_device(device_key: verification_key, content: bitstring,
+    signature: bitstring) =
+  verify(device_key, content, signature).
+
 (* ---------------------------------------------------------------------------------------------- *)
 (* The new device (format, Sections 8.2, 8.3, 9.9). With a code issued by the host it knows the
    host's key reference and the Group from the code (code_names_host is true). *)
@@ -112,19 +185,18 @@ let NewDevice(device_signing_key: signing_key, code: code_secret, code_kind: mes
     code_names_host: bool, code_group: group, code_host: bitstring, capturable: bool) =
   let device_key = verification_key_of(device_signing_key) in
   let number = code_number(code) in
-  new session_private_key: decapsulation_key;
-  new boot_count: bitstring;
+  ! new session_private_key[]: decapsulation_key;
+  new boot_count[]: bitstring;
   let session_key = encapsulation_key_of(session_private_key) in
   let content = new_device_announcement_content(device_key, session_key, boot_count, number,
     binder(code, binder_input(device_key, session_key, boot_count))) in
+  event NewDeviceAnnounced(device_key, number);
   out(network, (content, sign(device_signing_key,
     device_signature_content(code_kind, code_group, content))));
   (
-    ( if capturable then
-      event DeviceCaptured(device_key); event CodeLeaked(number);
-      out(network, (device_signing_key, session_private_key, code)) )
+    ( if capturable then event DeviceCaptured(device_key); out(network, session_private_key) )
     |
-    ( in(network, (host_content: bitstring, host_signature: bitstring));
+    ( ! in(network, (host_content: bitstring, host_signature: bitstring));
       let bootstrap_host_announcement_content(=group_cipher_suite, host_group, host_key,
         host_session_key, host_boot_count, host_number, addressee, addressee_session,
         host_encapsulation) = host_content in
@@ -140,7 +212,7 @@ let NewDevice(device_signing_key: signing_key, code: code_secret, code_kind: mes
       (* format, Section 8.3 *)
       if verify(host_key, signature_content(group_cipher_suite, host_group,
         kind_bootstrap_host_announcement, host_content), host_signature) then
-      new randomness: encapsulation_randomness;
+      new randomness[]: encapsulation_randomness;
       let own_encapsulation = encapsulation(host_session_key, randomness) in
       let own_secret = encapsulated_secret(host_session_key, randomness) in
       let device_content = bootstrap_device_announcement_content(key_reference(device_key),
@@ -148,145 +220,182 @@ let NewDevice(device_signing_key: signing_key, code: code_secret, code_kind: mes
         session_reference(host_session_key), own_encapsulation) in
       out(network, (device_content, sign(device_signing_key, signature_content(
         group_cipher_suite, host_group, kind_bootstrap_device_announcement, device_content))));
-      let host_secret = decapsulate(host_encapsulation, session_private_key) in
-      let device_context = bootstrap_key_context(bootstrapping_exchange, group_cipher_suite,
-        host_group, key_reference(device_key), session_reference(session_key), boot_count,
-        key_reference(host_key), session_reference(host_session_key), host_boot_count) in
-      let host_context = bootstrap_key_context(bootstrapping_exchange, group_cipher_suite,
-        host_group, key_reference(host_key), session_reference(host_session_key),
-        host_boot_count, key_reference(device_key), session_reference(session_key),
-        boot_count) in
-      let sending_secret = hkdf_extract(bootstrap_key_material(own_secret, host_secret, code)) in
-      let receiving_secret =
-        hkdf_extract(bootstrap_key_material(host_secret, own_secret, code)) in
-      in(network, (packet_pointer: key_pointer, sealed: bitstring));
-      let header = bootstrap_packet_header(packet_pointer, bootstrap_sequence_number) in
-      (* breakage of new_device_learns_the_group_state_of_its_host: the new device takes the
-         bootstrap packet without opening it with the key of the exchange
-         breakage code: let bootstrap_packet_content(state, owner_signature, host_line, lines) = sealed in *)
-      (* breakage of new_device_trusts_the_owner_key_of_its_host: the new device takes the
-         bootstrap packet without opening it with the key of the exchange
-         breakage code: let bootstrap_packet_content(state, owner_signature, host_line, lines) = sealed in *)
-      let bootstrap_packet_content(state, owner_signature, host_line, lines) = aead_open(
-        expand_packet_key(receiving_secret, host_context),
-        packet_nonce(expand_packet_iv(receiving_secret, host_context), bootstrap_sequence_number),
-        header, sealed) in
-      let group_of(owner_key, epoch, next_hash) = host_group in
-      (* format, Section 9.9 *)
-      if verify(owner_key, signature_content(group_cipher_suite, host_group, kind_group_state,
-        state), owner_signature) then
-      let group_state_content(state_number, host_index, root) = state in
-      let group_state_line(host_line_index, line_key, line_permissions, line_name_hash) = host_line in
-      (* format, Section 9.9 *)
-      if host_line_index = host_index then
-      (* format, Section 9.9 *)
-      if line_key = host_key then
-      (* format, Section 9.9 *)
-      if root = lines_root(lines) && line_in_list(host_line, lines) then
-      event NewDeviceTookGroupState(device_key, host_key, number, host_group, state);
-      new fresh_name: bitstring;
-      let proposed_name = if capturable then fresh_name else hidden_display_name(fresh_name) in
-      event DeviceProposedName(device_key, number, proposed_name);
-      let ack_pointer = expand_key_pointer(sending_secret, device_context) in
-      (* breakage of display_names_are_hidden_from_network_observers: the bootstrap
-         acknowledgement goes in the clear
-         breakage code: let sealed_ack = bootstrap_ack_content(proposed_name) in *)
-      let sealed_ack = aead_seal(expand_packet_key(sending_secret, device_context),
-        packet_nonce(expand_packet_iv(sending_secret, device_context), bootstrap_sequence_number),
-        bootstrap_packet_header(ack_pointer, bootstrap_sequence_number),
-        bootstrap_ack_content(proposed_name)) in
-      out(network, (ack_pointer, sealed_ack)) )
+      (
+        ( if capturable then event DeviceCaptured(device_key); out(network, own_secret) )
+        |
+        ( let host_secret = decapsulate(host_encapsulation, session_private_key) in
+          let device_context = bootstrap_key_context(bootstrapping_exchange, group_cipher_suite,
+            host_group, key_reference(device_key), session_reference(session_key), boot_count,
+            key_reference(host_key), session_reference(host_session_key), host_boot_count) in
+          let host_context = bootstrap_key_context(bootstrapping_exchange, group_cipher_suite,
+            host_group, key_reference(host_key), session_reference(host_session_key),
+            host_boot_count, key_reference(device_key), session_reference(session_key),
+            boot_count) in
+          let sending_secret =
+            hkdf_extract(bootstrap_key_material(own_secret, host_secret, code)) in
+          let receiving_secret =
+            hkdf_extract(bootstrap_key_material(host_secret, own_secret, code)) in
+          in(network, (packet_pointer: key_pointer, sealed: bitstring, lines: line_list));
+          let header = bootstrap_packet_header(packet_pointer, bootstrap_sequence_number) in
+          (* breakage of new_device_learns_the_group_state_of_its_host: the new device takes the
+             bootstrap packet without opening it with the key of the exchange
+             breakage code: let bootstrap_packet_content(state, owner_signature, host_line) = sealed in *)
+          (* breakage of new_device_trusts_the_owner_key_of_its_host: the new device takes the
+             bootstrap packet without opening it with the key of the exchange
+             breakage code: let bootstrap_packet_content(state, owner_signature, host_line) = sealed in *)
+          let bootstrap_packet_content(state, owner_signature, host_line) = aead_open(
+            expand_packet_key(receiving_secret, host_context),
+            packet_nonce(expand_packet_iv(receiving_secret, host_context),
+              bootstrap_sequence_number),
+            header, sealed) in
+          let group_of(owner_key, epoch, next_hash) = host_group in
+          (* breakage of new_device_takes_the_host_that_the_group_state_names: the owner signature
+             of the group state is not checked *)
+          if verify(owner_key, signature_content(group_cipher_suite, host_group, kind_group_state,
+            state), owner_signature) then
+          let group_state_content(state_number, host_index, root) = state in
+          let group_state_line(host_line_index, line_key, line_permissions, line_name_hash) =
+            host_line in
+          (* breakage of new_device_takes_the_host_that_the_group_state_names: the line index of the
+             host line is not compared with the one that the group state names *)
+          if host_line_index = host_index then
+          (* breakage of new_device_takes_the_host_that_the_group_state_names: the key of the host
+             line is not compared with that of the host's announcement *)
+          if line_key = host_key then
+          (* The inclusion proof of the host line, modelled by the list itself (primitives.pvl). *)
+          (* format, Section 9.9 *)
+          if root = lines_root(lines) && line_in_list(host_line, lines) then
+          event NewDeviceTookGroupState(device_key, host_key, number, host_group, state);
+          new fresh_name[]: bitstring;
+          let proposed_name = if capturable then fresh_name else hidden_display_name(fresh_name) in
+          event DeviceProposedName(device_key, number, proposed_name);
+          let ack_pointer = expand_key_pointer(sending_secret, device_context) in
+          (* breakage of display_names_are_hidden_from_network_observers: the bootstrap
+             acknowledgement goes in the clear
+             breakage code: let sealed_ack = bootstrap_ack_content(proposed_name) in *)
+          let sealed_ack = aead_seal(expand_packet_key(sending_secret, device_context),
+            packet_nonce(expand_packet_iv(sending_secret, device_context),
+              bootstrap_sequence_number),
+            bootstrap_packet_header(ack_pointer, bootstrap_sequence_number),
+            bootstrap_ack_content(proposed_name)) in
+          out(network, (ack_pointer, sealed_ack)) )
+      ) )
   ).
 
 (* ---------------------------------------------------------------------------------------------- *)
-(* The host (format, Sections 8.2, 8.4, 8.5, 9.9). With a code that names the new device
-   (code_names_device is true) it knows the new device's key reference from the code. *)
+(* A session of the host (format, Sections 8.2, 8.4, 8.5, 9.9). With a code that names the new
+   device (code_names_device is true) it knows the new device's key reference from the code. The keys that
+   the host keeps as copied may change between two steps. *)
 
-let Host(host_signing_key: signing_key, owner_signing_key: signing_key, host_group: group,
-    code: code_secret, code_kind: message_kind, code_names_device: bool, code_device: bitstring,
+let HostSession(host_signing_key: signing_key, owner_signing_key: signing_key, host_group: group,
     capturable: bool) =
   let host_key = verification_key_of(host_signing_key) in
-  let number = code_number(code) in
-  (* The group state the host holds, with its own line, approved by the group owner. *)
-  in(network, (state_number: bitstring, host_index: line_index, host_permissions: index_list,
-    host_name_hash: bitstring, other_lines: line_list));
-  let host_line = group_state_line(host_index, host_key, host_permissions, host_name_hash) in
-  let lines = line_list_cons(host_line, other_lines) in
-  let state = group_state_content(state_number, host_index, lines_root(lines)) in
-  let owner_signature = sign(owner_signing_key, signature_content(group_cipher_suite, host_group,
-    kind_group_state, state)) in
-  out(network, (state, owner_signature));
-  in(network, (content: bitstring, device_signature: bitstring));
-  let new_device_announcement_content(device_key, device_session_key, device_boot_count,
-    =number, device_binder) = content in
-  (* format, Sections 8.2 and 10.3 *)
-  if device_binder = binder(code, binder_input(device_key, device_session_key,
-    device_boot_count)) then
-  (* format, Section 8.2 *)
-  if code_names_device = false || key_reference(device_key) = code_device then
-  (* format, Section 8.2 *)
-  if verify(device_key, device_signature_content(code_kind, host_group, content),
-    device_signature) then
-  new session_private_key: decapsulation_key;
-  new boot_count: bitstring;
-  new randomness: encapsulation_randomness;
+  new session_private_key[]: decapsulation_key;
+  new boot_count[]: bitstring;
   let session_key = encapsulation_key_of(session_private_key) in
-  let own_encapsulation = encapsulation(device_session_key, randomness) in
-  let own_secret = encapsulated_secret(device_session_key, randomness) in
-  let host_content = bootstrap_host_announcement_content(group_cipher_suite, host_group, host_key,
-    session_key, boot_count, number, key_reference(device_key),
-    session_reference(device_session_key), own_encapsulation) in
-  out(network, (host_content, sign(host_signing_key, signature_content(group_cipher_suite,
-    host_group, kind_bootstrap_host_announcement, host_content))));
   (
-    ( if capturable then
-      event DeviceCaptured(host_key); event CodeLeaked(number);
-      out(network, (host_signing_key, session_private_key, code)) )
+    ( if capturable then event DeviceCaptured(host_key); out(network, session_private_key) )
     |
-    ( in(network, (device_content: bitstring, device_answer_signature: bitstring));
-      let bootstrap_device_announcement_content(=key_reference(device_key), =device_session_key,
-        =device_boot_count, answer_number, addressee, addressee_session, device_encapsulation) =
-        device_content in
-      (* format, Section 8.4 *)
-      if answer_number = number then
-      (* format, Section 8.4 *)
-      if addressee = key_reference(host_key)
-        && addressee_session = session_reference(session_key) then
-      (* format, Section 8.4 *)
-      if verify(device_key, signature_content(group_cipher_suite, host_group,
-        kind_bootstrap_device_announcement, device_content), device_answer_signature) then
-      let device_secret = decapsulate(device_encapsulation, session_private_key) in
-      let host_context = bootstrap_key_context(bootstrapping_exchange, group_cipher_suite,
-        host_group, key_reference(host_key), session_reference(session_key), boot_count,
-        key_reference(device_key), session_reference(device_session_key), device_boot_count) in
-      let device_context = bootstrap_key_context(bootstrapping_exchange, group_cipher_suite,
-        host_group, key_reference(device_key), session_reference(device_session_key),
-        device_boot_count, key_reference(host_key), session_reference(session_key),
-        boot_count) in
-      let sending_secret =
-        hkdf_extract(bootstrap_key_material(own_secret, device_secret, code)) in
-      let receiving_secret =
-        hkdf_extract(bootstrap_key_material(device_secret, own_secret, code)) in
-      event HostSentBootstrap(host_key, device_key, number, host_group, state);
-      let pointer = expand_key_pointer(sending_secret, host_context) in
-      out(network, (pointer, aead_seal(expand_packet_key(sending_secret, host_context),
-        packet_nonce(expand_packet_iv(sending_secret, host_context), bootstrap_sequence_number),
-        bootstrap_packet_header(pointer, bootstrap_sequence_number),
-        bootstrap_packet_content(state, owner_signature, host_line, lines))));
-      in(network, (ack_pointer: key_pointer, sealed: bitstring));
-      (* breakage of admission_request_names_the_bootstrapped_device: the host takes the bootstrap
-         acknowledgement without opening it with the key of the exchange
-         breakage code: let bootstrap_ack_content(proposed_name) = sealed in *)
-      let bootstrap_ack_content(proposed_name) = aead_open(
-        expand_packet_key(receiving_secret, device_context),
-        packet_nonce(expand_packet_iv(receiving_secret, device_context),
-          bootstrap_sequence_number),
-        bootstrap_packet_header(ack_pointer, bootstrap_sequence_number), sealed) in
-      event HostHoldsAdmissionRequest(host_key, number, device_key, proposed_name) )
+    ( ! in(network, (content: bitstring, device_signature: bitstring,
+          copied_keys: key_reference_list));
+      let new_device_announcement_content(device_key, device_session_key, device_boot_count,
+        number, device_binder) = content in
+      get open_codes(=host_key, code, code_kind, code_names_device, code_device) in
+      (* format, Section 8.2 *)
+      if number = code_number(code) then
+      (* format, Sections 8.2 and 10.3 *)
+      if device_binder = binder(code, binder_input(device_key, device_session_key,
+        device_boot_count)) then
+      (* format, Section 8.2 *)
+      if code_names_device = false || key_reference(device_key) = code_device then
+      (* format, Section 8.2 *)
+      if signed_by_new_device(device_key, device_signature_content(code_kind, host_group, content),
+        device_signature) then
+      (* breakage of host_bootstraps_no_device_with_a_copied_key: the host answers the announcement
+         of a new device without looking among the keys it keeps as copied *)
+      if key_reference_absent(key_reference(device_key), copied_keys) then
+      event HostBootstraps(host_key, device_key, copied_keys);
+      new randomness[]: encapsulation_randomness;
+      let own_encapsulation = encapsulation(device_session_key, randomness) in
+      let own_secret = encapsulated_secret(device_session_key, randomness) in
+      let host_content = bootstrap_host_announcement_content(group_cipher_suite, host_group,
+        host_key, session_key, boot_count, number, key_reference(device_key),
+        session_reference(device_session_key), own_encapsulation) in
+      event HostAnsweredSession(host_key, number, device_session_key);
+      out(network, (host_content, sign(host_signing_key, signature_content(group_cipher_suite,
+        host_group, kind_bootstrap_host_announcement, host_content))));
+      (
+        ( if capturable then event DeviceCaptured(host_key); out(network, own_secret) )
+        |
+        (* The group state the host holds, with its own line, approved by the group owner. *)
+        ( in(network, (device_content: bitstring, device_answer_signature: bitstring,
+            copied_keys_then: key_reference_list, state_number: bitstring, host_index: line_index,
+            host_permissions: index_list, host_name_hash: bitstring, other_lines: line_list));
+          let bootstrap_device_announcement_content(=key_reference(device_key),
+            =device_session_key, =device_boot_count, answer_number, addressee, addressee_session,
+            device_encapsulation) = device_content in
+          (* format, Section 8.4 *)
+          if answer_number = number then
+          (* format, Section 8.4 *)
+          if addressee = key_reference(host_key)
+            && addressee_session = session_reference(session_key) then
+          (* format, Section 8.4 *)
+          if signed_by_new_device(device_key, signature_content(group_cipher_suite, host_group,
+            kind_bootstrap_device_announcement, device_content), device_answer_signature) then
+          (* breakage of host_bootstraps_no_device_with_a_copied_key: the host takes the answer of a
+             new device without looking among the keys it keeps as copied *)
+          if key_reference_absent(key_reference(device_key), copied_keys_then) then
+          event HostBootstraps(host_key, device_key, copied_keys_then);
+          let host_line = group_state_line(host_index, host_key, host_permissions,
+            host_name_hash) in
+          let lines = line_list_cons(host_line, other_lines) in
+          let state = group_state_content(state_number, host_index, lines_root(lines)) in
+          event OwnerApprovedGroupState(host_group, state, lines);
+          let owner_signature = sign(owner_signing_key, signature_content(group_cipher_suite,
+            host_group, kind_group_state, state)) in
+          let device_secret = decapsulate(device_encapsulation, session_private_key) in
+          let host_context = bootstrap_key_context(bootstrapping_exchange, group_cipher_suite,
+            host_group, key_reference(host_key), session_reference(session_key), boot_count,
+            key_reference(device_key), session_reference(device_session_key),
+            device_boot_count) in
+          let device_context = bootstrap_key_context(bootstrapping_exchange, group_cipher_suite,
+            host_group, key_reference(device_key), session_reference(device_session_key),
+            device_boot_count, key_reference(host_key), session_reference(session_key),
+            boot_count) in
+          let sending_secret =
+            hkdf_extract(bootstrap_key_material(own_secret, device_secret, code)) in
+          let receiving_secret =
+            hkdf_extract(bootstrap_key_material(device_secret, own_secret, code)) in
+          event HostSentBootstrap(host_key, device_key, number, host_group, state);
+          let pointer = expand_key_pointer(sending_secret, host_context) in
+          out(network, (pointer, aead_seal(expand_packet_key(sending_secret, host_context),
+            packet_nonce(expand_packet_iv(sending_secret, host_context),
+              bootstrap_sequence_number),
+            bootstrap_packet_header(pointer, bootstrap_sequence_number),
+            bootstrap_packet_content(state, owner_signature, host_line))));
+          in(network, (ack_pointer: key_pointer, sealed: bitstring,
+            copied_keys_at_last: key_reference_list));
+          (* breakage of admission_request_names_the_bootstrapped_device: the host takes the
+             bootstrap acknowledgement without opening it with the key of the exchange
+             breakage code: let bootstrap_ack_content(proposed_name) = sealed in *)
+          (* breakage of admission_request_needs_the_bootstrapping_code: the host takes the
+             bootstrap acknowledgement without opening it with the key of the exchange
+             breakage code: let bootstrap_ack_content(proposed_name) = sealed in *)
+          let bootstrap_ack_content(proposed_name) = aead_open(
+            expand_packet_key(receiving_secret, device_context),
+            packet_nonce(expand_packet_iv(receiving_secret, device_context),
+              bootstrap_sequence_number),
+            bootstrap_packet_header(ack_pointer, bootstrap_sequence_number), sealed) in
+          (* breakage of host_bootstraps_no_device_with_a_copied_key: the host holds an admission
+             request without looking among the keys it keeps as copied *)
+          if key_reference_absent(key_reference(device_key), copied_keys_at_last) then
+          event HostBootstraps(host_key, device_key, copied_keys_at_last);
+          event HostHoldsAdmissionRequest(host_key, number, device_key, proposed_name) )
+      ) )
   ).
 
-(* The signatures of a device key on the kinds that the other parts model: every other kind of
-   SignatureContent, and the new device announcement of a short bootstrapping code. *)
+(* The signatures of the key of a new device on the kinds that the other parts model: every other
+   kind of SignatureContent, and the new device announcement of a short bootstrapping code. *)
 let OtherDeviceSignatures(device_signing_key: signing_key) =
   ( ! in(network, (any_group: group, kind: message_kind, content: bitstring));
       if kind <> kind_bootstrap_host_announcement then
@@ -297,28 +406,49 @@ let OtherDeviceSignatures(device_signing_key: signing_key) =
       out(network, sign(device_signing_key,
         new_device_content_unnamed(kind_short_code_announcement, content))) ).
 
+(* A device that was bootstrapped may later become a host (format, Section 11.6), so the key of a
+   host may also have signed all that a new device signs. *)
+let OtherHostSignatures(host_signing_key: signing_key) =
+  ( ! in(network, (any_group: group, kind: message_kind, content: bitstring));
+      if kind <> kind_bootstrap_host_announcement then
+      out(network, sign(host_signing_key,
+        signature_content(group_cipher_suite, any_group, kind, content))) )
+  | NewDeviceSignatures(host_signing_key).
+
 let Capture(device_signing_key: signing_key, capturable: bool) =
   if capturable then
   event DeviceCaptured(verification_key_of(device_signing_key)); out(network, device_signing_key).
 
-(* The owner key signs, over any Group, whatever the other parts have it sign. *)
-let OwnerSignatures(owner_signing_key: signing_key) =
-  ! in(network, (any_group: group, kind: message_kind, content: bitstring));
-    out(network, sign(owner_signing_key,
-      signature_content(group_cipher_suite, any_group, kind, content))).
+(* The owner key of the epoch approves any group state of that epoch shown to the group owner, and
+   signs, as the next owner key of the epoch before it, whatever the other parts have it sign
+   (format, Section 6.5). *)
+let GroupOwner(owner_signing_key: signing_key, host_group: group) =
+  ( event OwnerKey(verification_key_of(owner_signing_key)) )
+  | ( ! in(network, (state_number: bitstring, host_index: line_index, lines: line_list));
+      let state = group_state_content(state_number, host_index, lines_root(lines)) in
+      event OwnerApprovedGroupState(host_group, state, lines);
+      out(network, sign(owner_signing_key,
+        signature_content(group_cipher_suite, host_group, kind_group_state, state))) )
+  | ( ! in(network, (any_group: group, kind: message_kind, content: bitstring));
+      if kind = kind_owner_key_update || kind = kind_group_closure
+        || kind = kind_next_owner_key_proof then
+      out(network, sign(owner_signing_key,
+        signature_content(group_cipher_suite, any_group, kind, content))) ).
 
-let Bootstrapping(host_signing_key: signing_key, owner_signing_key: signing_key, host_group: group,
-    code_kind: message_kind, capturable: bool) =
-  ! new code: code_secret;
-    new device_signing_key: signing_key;
+(* A code of one kind, open on the host, and the new device that uses it. *)
+let Bootstrapping(host_signing_key: signing_key, host_group: group, code_kind: message_kind,
+    capturable: bool) =
+  ! new code[]: code_secret;
+    new device_signing_key[]: signing_key;
     let device_key = verification_key_of(device_signing_key) in
-    let host_reference = key_reference(verification_key_of(host_signing_key)) in
+    let host_key = verification_key_of(host_signing_key) in
     event NewDeviceKey(device_key);
     out(network, device_key);
+    insert open_codes(host_key, code, code_kind, code_kind <> kind_bootstrapping_code,
+      key_reference(device_key));
     ( NewDevice(device_signing_key, code, code_kind,
-        code_kind <> kind_bootstrapping_code_from_device, host_group, host_reference, capturable)
-    | Host(host_signing_key, owner_signing_key, host_group, code, code_kind,
-        code_kind <> kind_bootstrapping_code, key_reference(device_key), capturable)
+        code_kind <> kind_bootstrapping_code_from_device, host_group, key_reference(host_key),
+        capturable)
     | OtherDeviceSignatures(device_signing_key)
     | Capture(device_signing_key, capturable)
     | ( if capturable then event CodeLeaked(code_number(code)); out(network, code) ) ).
@@ -334,14 +464,12 @@ let HostOfGroup(capturable: bool) =
   let host_group = group_of(verification_key_of(owner_signing_key), epoch,
     next_owner_key_hash(verification_key_of(next_owner_signing_key))) in
   out(network, (verification_key_of(host_signing_key), host_group));
-  ( Bootstrapping(host_signing_key, owner_signing_key, host_group, kind_bootstrapping_code,
-      capturable)
-  | Bootstrapping(host_signing_key, owner_signing_key, host_group,
-      kind_bootstrapping_code_named_device, capturable)
-  | Bootstrapping(host_signing_key, owner_signing_key, host_group,
-      kind_bootstrapping_code_from_device, capturable)
-  | OtherDeviceSignatures(host_signing_key)
-  | OwnerSignatures(owner_signing_key)
+  ( Bootstrapping(host_signing_key, host_group, kind_bootstrapping_code, capturable)
+  | Bootstrapping(host_signing_key, host_group, kind_bootstrapping_code_named_device, capturable)
+  | Bootstrapping(host_signing_key, host_group, kind_bootstrapping_code_from_device, capturable)
+  | ( ! HostSession(host_signing_key, owner_signing_key, host_group, capturable) )
+  | OtherHostSignatures(host_signing_key)
+  | GroupOwner(owner_signing_key, host_group)
   | Capture(host_signing_key, capturable) ).
 
 process

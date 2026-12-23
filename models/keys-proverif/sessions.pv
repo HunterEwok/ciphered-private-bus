@@ -34,6 +34,7 @@ letfun group_in_epoch(seed: group_seed, epoch: nat) =
     next_owner_key_hash(owner_key_of_epoch(seed, next_epoch(epoch)))).
 
 fun group_state_content(bitstring, line_index, bitstring): bitstring [data].
+fun owner_key_update_content(verification_key, bitstring): bitstring [data].
 fun session_announcement_content(bitstring, encapsulation_key, bitstring): bitstring [data].
 fun addressed_announcement_content(bitstring, encapsulation_key, bitstring, bitstring, bitstring,
   bitstring): bitstring [data].
@@ -66,6 +67,7 @@ event DeviceCaptured(verification_key).
 event SessionStateCaptured(verification_key, bitstring).
 event TookGroupState(verification_key, group, bitstring).
 event SessionBegan(verification_key, bitstring).
+event SessionEndedByOwnerKeyUpdate(verification_key, bitstring, group, verification_key).
 event PipeEstablished(verification_key, bitstring, verification_key, bitstring).
 event TransferPacketSent(verification_key, bitstring, verification_key, bitstring, bitstring).
 event TransferPacketAccepted(verification_key, line_index, bitstring, verification_key, bitstring,
@@ -138,6 +140,21 @@ query fresh_payload: bitstring; attacker(honest_pair_payload(fresh_payload)) pha
    goal 8: "Compromising a device does not expose sessions it ended before the compromise" *)
 query fresh_payload: bitstring; attacker(honest_pair_payload(fresh_payload)) phase 1.
 
+(* A session ends at an owner key update (format, Sections 6.5 and 7.1). A device of the honest pair
+   that takes the update in phase 1 begins a session in the next epoch, and the attacker then
+   captures that session too, besides the device key: the packets of the session that the update
+   ended stay secret. *)
+(* property session_ended_by_an_owner_key_update_stays_secret
+   goal 8: "Compromising a device does not expose sessions it ended before the compromise" *)
+query sender: verification_key, sender_session: bitstring, receiver: verification_key,
+    receiver_session: bitstring, held_group: group, new_owner_key: verification_key,
+    fresh_payload: bitstring;
+  attacker(honest_pair_payload(fresh_payload)) phase 1
+    && event(TransferPacketSent(sender, sender_session, receiver, receiver_session,
+      honest_pair_payload(fresh_payload)))
+    && event(SessionEndedByOwnerKeyUpdate(sender, sender_session, held_group, new_owner_key)) ==>
+    false.
+
 (* In phase 1 the sender's session has ended and its device key is the attacker's; the receiver
    still holds the keys of the pipe. The events of a capture are those of phase 0, before the
    session ended. The sender is a device of the model, as in accepted_packet_is_one_the_sender_made. *)
@@ -162,6 +179,12 @@ query device: verification_key, held_group: group, state: bitstring;
 (* run a_device_begins_a_session
    goal 8: "Compromising a device does not expose sessions it ended before the compromise" *)
 query device: verification_key, session: bitstring; event(SessionBegan(device, session)).
+
+(* run a_session_ends_at_an_owner_key_update
+   goal 8: "Compromising a device does not expose sessions it ended before the compromise" *)
+query device: verification_key, session: bitstring, held_group: group,
+    new_owner_key: verification_key;
+  event(SessionEndedByOwnerKeyUpdate(device, session, held_group, new_owner_key)).
 
 (* run two_group_members_set_up_a_pipe
    goal 7: "Only the sender and receiver of a packet can read its payload" *)
@@ -398,6 +421,30 @@ let Device(seed: group_seed, device_signing_key: signing_key, partner: verificat
         ( if capturable then
             event SessionStateCaptured(device_key, session_reference(own_session_key));
             out(network, session_key) )
+        |
+        (* The device takes an owner key update from the Group it holds, ends this session and begins
+           one in the next epoch with a new session key pair, whose private key the attacker obtains.
+           The session private key and the pipe keys of the ended session are erased (format, Section
+           7.1). *)
+        (* not in the breakages of transfer_sender_has_a_line_in_the_group_state: the packet is
+           accepted before any session ends *)
+        ( phase 1;
+          if capturable = false then
+          in(network, (update: bitstring, update_signature: bitstring));
+          let group_of(owner_key, held_epoch, next_hash) = held_group in
+          let owner_key_update_content(new_owner_key, new_next_hash) = update in
+          (* format, Section 6.5 *)
+          if next_owner_key_hash(new_owner_key) = next_hash then
+          (* format, Section 6.5 *)
+          if verify(new_owner_key, signature_content(group_cipher_suite, held_group,
+            kind_owner_key_update, update), update_signature) then
+          event SessionEndedByOwnerKeyUpdate(device_key, session_reference(own_session_key),
+            held_group, new_owner_key);
+          (* breakage of session_ended_by_an_owner_key_update_stays_secret: the device keeps its
+             session key pair in the next epoch
+             breakage code: let next_session_key = session_key in *)
+          new next_session_key[]: decapsulation_key;
+          out(network, next_session_key) )
         |
         ! in(network, peer_message: bitstring);
           let announcement_with_line(=number, peer_line, peer_lines, peer_announcement,

@@ -2,9 +2,10 @@
 <!-- SPDX-FileCopyrightText: 2026 HunterEwok -->
 # The keys and messages of the bus in ProVerif
 
-ProVerif 2.05 proves all 25 properties of this model for any number of devices, groups and sessions.
-Each of its 18 runs reaches the events of a property, and each of its 32 breakages gives an attack on
+ProVerif 2.05 proves all 35 properties of this model for any number of devices, groups and sessions.
+Each of its 22 runs reaches the events of a property, and each of its 53 breakages gives an attack on
 the property it breaks; one property has no breakage (see [Limits of the checks](#limits-of-the-checks)).
+A property stated in several parts counts once for each of them.
 
 These files are a second, independent model of the keys and messages of the bus, written from the
 text of the specification ([goals](../../docs/spec/goals.md),
@@ -19,17 +20,38 @@ says who can have made or read a message, not which of two messages is newer.
 
 | Part | Subject |
 | --- | --- |
-| `sessions.pv` | Session announcements, the keys of a pipe and the packets sent with them: origin, permission in the approved group state, secrecy of the payload, and what a compromised device, a compromised host and a stolen owner key do not expose |
+| `sessions.pv` | Session announcements, the keys of a pipe and the packets sent with them: origin, permission in the approved group state, secrecy of the payload, and what a compromised device, a compromised host and a stolen owner key do not expose, also after an owner key update has ended the session |
 | `evidence.pv` | Evidence of a copied device key, and the announcement by which a device learns that another uses its key |
-| `owner.pv` | What the group owner and the host sign: group states, owner key updates, group closure, group state certificates, removal, and the change of the host from a group copy |
-| `bootstrap.pv` | Bootstrapping with a bootstrapping code of each of the three kinds |
-| `short_code_spake2plus.pv` | Bootstrapping with a short bootstrapping code checked with SPAKE2+ [4] |
-| `short_code_sespake.pv` | Bootstrapping with a short bootstrapping code checked with SESPAKE [5] |
+| `owner.pv` | What the group owner and the host sign: group states and the host that their line index names, owner key updates, group closure, group state certificates and their host numbers, removal, and the change of the host from a group copy |
+| `bootstrap.pv` | Bootstrapping with a bootstrapping code of each of the three kinds, any number of times with one code: whose key gets an admission request, which group state and which host the new device takes, and that the host bootstraps no device whose key it keeps as copied |
+| `short_code_spake2plus.pv` | Bootstrapping with a short bootstrapping code checked with SPAKE2+ [4]: the same questions, and that an attempt tests one guess |
+| `short_code_sespake.pv` | Bootstrapping with a short bootstrapping code checked with SESPAKE [5], as with SPAKE2+ |
 
-The parts share `primitives.pvl`. Each signature names the kind of its message (format, Section 3.4),
-so in each part the attacker obtains signatures of the same keys on every kind that the other parts
-model. This gives the attacker more than the whole bus does, so what a part proves holds for all of
-them together.
+Three sentences of the goals are proved by a query that another property asks as well:
+`owner_key_approves_only_its_own_epoch` asks that of `group_state_is_approved_by_the_group_owner`,
+`host_records_suspensions_in_its_certificate` that of `certificate_is_issued_by_the_named_host`, and
+`one_compromised_member_exposes_only_its_links` that of
+`payload_is_read_only_by_sender_and_receiver`.
+
+## The parts and the whole
+
+The parts share `primitives.pvl`, and ProVerif checks each part by itself. That their properties hold
+for the whole bus rests on the following argument, which ProVerif does not check.
+
+- **Signing keys.** A device signs the messages of all parts with one key, and so does the group
+  owner. Each signature names the kind of its message (format, Section 3.4), so in each part the
+  attacker obtains signatures of the same keys on every kind that the other parts model, on content
+  of its choice. This gives the attacker more than the whole bus does.
+- **The host as a former new device.** A device that was bootstrapped may later become a host
+  (format, Section 11.6). In the parts on bootstrapping, the key of a host is never the key of a new
+  device in the same part; instead, the attacker obtains from it every signature that a new device
+  makes.
+- **Session key pairs.** Each part has its own, while on the bus the sessions of a bootstrapping go
+  on to set up an ordinary pipe (format, Sections 7.2 and 9.9). A device uses a session private key
+  only to open an encapsulation, and the secret it obtains only to derive packet keys. The key
+  context begins with the kind of exchange: pair, bootstrapping or short code (format, Section
+  10.2). So no packet key of one kind of exchange is a packet key of another, and a packet of one is
+  not opened in another.
 
 ## How to read a result
 
@@ -61,6 +83,8 @@ About the parties, each with its place in the assumptions of the
 - Owner keys are secret except where an event of the model says that one is stolen (1).
 - The group owner does not make two owner key updates with one next owner key, nor approve two group
   states with one number (1).
+- The host keeps its last host number in nonvolatile memory, so each group state certificate that it
+  issues gets a host number of its own (5).
 - The algorithms of the cipher suite are ideal (2); see below.
 - A device that is not compromised keeps its keys secret, and its session private key ends with its
   session (3).
@@ -75,6 +99,8 @@ Where the model gives the attacker more than the bus does:
 
 - The attacker chooses the Group that a device holds, in place of the chain of owner key updates that
   led to it. The properties of `owner.pv` therefore hold for every Group.
+- The attacker chooses the keys that a host keeps as copied at each step of a bootstrapping, and with
+  a short bootstrapping code also the group state that the host sends.
 - A device sets up a pipe with any device of its group state, not only with those it is linked to by
   a permission or through the host.
 - The attacker obtains every signature that the other parts model, on content of its choice.
@@ -109,8 +135,20 @@ and the run `a_group_member_accepts_a_transfer` shows that a group member accept
 
 - Lengths, encodings and limits.
 - The order of group states, host numbers and boot counts, and replay within a pipe.
-- The number of attempts allowed with a short bootstrapping code. The model shows that an attempt
-  gives no offline search.
+- The number of attempts allowed with a short bootstrapping code, and the count of failed attempts.
+  The model shows that the confirmation and the packet keys come from the key exchange, so an attempt
+  tests one guess and gives no offline search.
+- A session that goes on across group states. In the model a session belongs to the group state in
+  which it begins, and both ends of a pipe hold that group state. On the bus a session outlives a new
+  group state of its epoch, and the host also keeps a pipe with a group member of an earlier epoch
+  (format, Section 7.1).
+- Packets of the host: certificate packets, group state update packets, update unavailable packets,
+  and the names that the host sends. In the model a device takes a group state certificate from the
+  network, checked by its host signature alone.
+- The step from an admission request to a line of a group state. A new device enters a draft only
+  through an admission request (format, Sections 8.5 and 11.3); the model shows that the host holds
+  none for a key it keeps as copied.
+- That the host stays the same within an epoch (format, Sections 6.1 and 7.4).
 - An attacker with a quantum computer.
 - Loss of nonvolatile memory, and a copy of the random seed.
 

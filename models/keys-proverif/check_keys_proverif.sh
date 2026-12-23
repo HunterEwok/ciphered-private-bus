@@ -18,7 +18,8 @@
 #
 #   (* breakage of NAME: what is changed *)
 #   if CONDITION then    The condition becomes true; the property NAME must then be false. A
-#                        breakage of another statement gives the code that replaces it.
+#                        breakage of another statement, or of a declaration, gives the code that
+#                        replaces it.
 #
 # A breakage comment may also hold a line "breakage setting: set NAME = VALUE." for the file of
 # that breakage. Only settings of the search for a trace are taken (unifyDerivation,
@@ -49,8 +50,8 @@
 # comes with an attack trace; "cannot be proved" means that ProVerif does not know, and is never a
 # PASS.
 #
-# The number of checks at once leaves memory and processors free for the rest of the machine; there
-# is always at least one.
+# The number of checks at once, unless CHECKS_AT_ONCE sets it, leaves memory and processors free for
+# the rest of the machine; there is always at least one.
 #
 # Settings, all optional:
 #   PROVERIF            the proverif program (default: proverif on the PATH)
@@ -249,7 +250,8 @@ def leave_out_branches(text, name):
 def break_statement(text, position, code):
     """The part with the statement that follows position (after any further comments) replaced:
     by `code` when the breakage gives one, otherwise an `if CONDITION then` becomes
-    `if true then`. A statement ends with the first line that ends with "in", "then" or ";"."""
+    `if true then`. A statement ends with the first line that ends with "in", "then" or ";", and a
+    declaration with the first line that ends with "."."""
     start = position
     while True:
         while text[start] in " \t\n":
@@ -260,7 +262,7 @@ def break_statement(text, position, code):
     end = start
     for line in text[start:].splitlines(keepends=True):
         end += len(line)
-        if re.search(r"(\bin|\bthen|;)\s*$", line):
+        if re.search(r"(\bin|\bthen|;|\.)\s*$", line):
             break
     statement = text[start:end]
     if code:
@@ -376,10 +378,14 @@ by_processors=$(( processors - processors_left_free ))
 by_memory=$(( (available_gb - memory_left_free_gb) / memory_per_check_gb ))
 checks_at_once="${CHECKS_AT_ONCE:-$(( by_processors < by_memory ? by_processors : by_memory ))}"
 if [ "$checks_at_once" -lt 1 ]; then checks_at_once=1; fi
+if [ -n "${CHECKS_AT_ONCE:-}" ]; then
+  chosen_by="set by CHECKS_AT_ONCE"
+else
+  chosen_by="$processors_left_free processors and $memory_left_free_gb GiB left free"
+fi
 say "checks: $total_checks, at once: $checks_at_once," \
   "memory limit of each check: $memory_per_check_gb GiB" \
-  "(processors: $processors, left free: $processors_left_free;" \
-  "memory free now: $available_gb GiB, left free: $memory_left_free_gb GiB)"
+  "($chosen_by; processors: $processors, memory free now: $available_gb GiB)"
 
 # The longest checks of an earlier run start first. Before them go the checks that the earlier run
 # does not name: new ones, and those that had not ended when it was stopped. The number at the end of
@@ -567,8 +573,16 @@ summary() {
   pack_failed_outputs || true
 }
 
+# The process of the alive lines, with the sleep it waits for.
+stop_alive_lines() {
+  if [ -n "${alive_process:-}" ]; then
+    pkill -P "$alive_process" 2>/dev/null || true
+    kill "$alive_process" 2>/dev/null || true
+  fi
+}
+
 stop_checks() {
-  kill "${alive_process:-}" 2>/dev/null || true
+  stop_alive_lines
   pkill -P $$ 2>/dev/null || true
   pgrep -x proverif 2>/dev/null | while read -r process; do
     if [ "$(readlink "/proc/$process/cwd" 2>/dev/null)" = "$work_dir" ]; then
@@ -607,7 +621,7 @@ alive_process=$!
 # shellcheck disable=SC2016
 cut -f 1 "$order_file" | xargs -P "$checks_at_once" -I '{}' bash -c 'run_one_check "$1"' _ '{}'
 
-kill "$alive_process" 2>/dev/null || true
+stop_alive_lines
 finished_all="$(date +%s)"
 
 summary

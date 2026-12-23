@@ -271,8 +271,8 @@ typedef enum cpb_status {
      */
     CPB_STATUS_SUSPENDED = 11,
     /**
-     * The device holds no group state certificate in this session yet and sends no transfer (goal
-     * 9).
+     * The device holds no group state certificate in this session yet, or, on the host, no group
+     * state of the epoch of the receiver yet, and sends no transfer (goal 9, format 9.5).
      */
     CPB_STATUS_NOT_READY = 12,
     /**
@@ -542,7 +542,7 @@ typedef enum cpb_check {
     CPB_CHECK_CERTIFICATE_FIRST = 14,
     /**
      * The packet is for another session of the receiver, or from a session of the sender older than
-     * the one held (goal 7).
+     * the one held or than the last one taken (goal 7, format 7.5).
      */
     CPB_CHECK_SESSION = 15,
     /**
@@ -1238,9 +1238,10 @@ typedef enum cpb_event_kind {
      */
     CPB_EVENT_SESSION_STARTED = 0,
     /**
-     * The core holds a group state certificate in this session and may send transfers (goal 9). The
+     * The core holds a group state certificate in this session and may open transfers (goal 9). The
      * host holds the last one it issued, also in the new session after an owner key update made on
-     * it (format C.1).
+     * it (format C.1); until it holds a group state of the new epoch, it opens none to a group
+     * member of that epoch (CPB_STATUS_NOT_READY, format 9.5).
      */
     CPB_EVENT_READY = 1,
     /**

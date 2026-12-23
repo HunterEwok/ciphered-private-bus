@@ -3592,8 +3592,9 @@ lemma display_name_is_given_by_the_group_owner [heuristic={names}]:
 // lets the group owner sign two roots under one number; for it the lemma is stated for one run in which the host is
 // captured as well: the device learns the line of the host under one root and its own line under the other, and takes
 // from the adversary a state packet about each line, with the name of the group under its root. The variant
-// WITHOUT_LINES_KEPT_APART_FROM_GROUP_NAME lets a line name 'group'; for it the lemma is stated for one run in which the device takes one state packet about that line from the
-// host. In both every other step is a case of the conclusion.
+// WITHOUT_LINES_KEPT_APART_FROM_GROUP_NAME lets a line name 'group'; for it the lemma is stated for one run in which
+// the device takes one state packet about that line from the host. In both every other step is a case of the
+// conclusion.
 // property (goal 2): two devices take one display name for one key in one group state.
 //   "The display names are the same for all group members and are hidden from network observers."
 #ifdef WITHOUT_ONE_LINE_PER_GROUP_MEMBER

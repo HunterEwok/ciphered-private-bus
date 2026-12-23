@@ -8,7 +8,7 @@ use std::cell::Cell;
 
 use cpb_simulator::interface::{Destination, EventDetail};
 use cpb_simulator::storage::{Operation, Pending};
-use cpb_simulator::{AdmissionRequest, Envelope, Participant, World};
+use cpb_simulator::{AdmissionRequest, Device, Envelope, Participant, World};
 use cpb_sys::{
     CPB_MILLISECONDS_PER_SECOND, cpb_cipher_suite, cpb_code_close_reason, cpb_event_kind, cpb_message_kind,
     cpb_record_kind,
@@ -236,6 +236,21 @@ pub fn confirm_first(world: &mut World, device: usize, count: usize) -> Result<b
         }
     }
     Ok(true)
+}
+
+/// Confirms the writes that wait on every device but `device`, whose power failed, so that the others go on
+/// as `World::store_policy` says from now on.
+///
+/// # Errors
+///
+/// A participant broke a rule of the interface.
+pub fn confirm_the_others(world: &mut World, device: usize) -> Result<(), Failure> {
+    for other in (0..world.devices.len()).filter(|other| *other != device) {
+        if world.devices.get(other).is_some_and(Device::is_powered) {
+            world.answer_held_stores(other)?;
+        }
+    }
+    Ok(())
 }
 
 /// Why each bootstrapping code of `host` closed that closed since `mark`, in the order it reported them.

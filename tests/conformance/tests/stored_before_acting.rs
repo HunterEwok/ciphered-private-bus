@@ -18,11 +18,11 @@
 use cpb_conformance::catalog::{remove_member, rename_group};
 use cpb_conformance::group::{
     CODE_VALID_SECONDS, Group, begin_member_sessions, group_with_members, hosted_group, new_device,
-    next_group_state_in_flight, settle_network, state_of, step_ok,
+    next_group_state_in_flight, settle_network, state_of, step_ok, tell_of_the_removal_again,
 };
 use cpb_conformance::manage::{close_group_in_flight, update_owner_key_in_flight};
 use cpb_conformance::observe::{
-    STATE_REQUEST_LENGTH, confirm_all_but, confirm_first, holds_record, names_kind, reported_kind,
+    STATE_REQUEST_LENGTH, confirm_all_but, confirm_first, confirm_the_others, holds_record, names_kind, reported_kind,
 };
 use cpb_conformance::states::{message_kind, waits_for_the_write};
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, life_cycle_suite, record};
@@ -279,16 +279,22 @@ fn ends_where_the_step_leads(ready: &mut Ready, test: &str, step: Step, kept: bo
         Step::Bootstrapping => state.role == cpb_role::CPB_ROLE_NEW_DEVICE,
         Step::GroupState => state.role == cpb_role::CPB_ROLE_MEMBER && state.ready && state.group_state_number == next,
         Step::Certificate => state.role == cpb_role::CPB_ROLE_MEMBER && state.suspended,
-        Step::Removal => state.stop_reason == cpb_stop_reason::CPB_STOP_REMOVED,
+        Step::Removal => {
+            if state.role != cpb_role::CPB_ROLE_STOPPED {
+                tell_of_the_removal_again(world, test, group.host.device, *device)?;
+            }
+            state_of(world, *device)?.stop_reason == cpb_stop_reason::CPB_STOP_REMOVED
+        }
         Step::Closure => state.stop_reason == cpb_stop_reason::CPB_STOP_GROUP_CLOSED,
         // Evidence that was lost with the session it is composed from is made again only when the copy
         // shows itself again; evidence that was written goes to the host.
         Step::CopiedKey => !kept || holds_record(world, *device, cpb_record_kind::CPB_RECORD_COPIED_KEY_REFERENCE),
+        // Of an approval that was not stored nothing is left, and the next one takes its number (format 11.3).
         Step::HostedGroupState => {
             let hosted = state.role == cpb_role::CPB_ROLE_HOST && (*number..=next).contains(&state.group_state_number);
             rename_group(world, test, group, NEXT_GROUP_NAME)?;
             let after = state_of(world, *device)?;
-            hosted && after.ready && after.group_state_number > next
+            hosted && after.ready && after.group_state_number > state.group_state_number
         }
         Step::HostedOwnerKeyUpdate => state.role == cpb_role::CPB_ROLE_HOST && state.ready,
         Step::HostedClosure => [cpb_role::CPB_ROLE_HOST, cpb_role::CPB_ROLE_HOST_AFTER_CLOSURE].contains(&state.role),
@@ -317,6 +323,7 @@ fn the_power_may_fail_at_any_write_of_a_step() -> Result<(), Failure> {
             world.lose_power_choosing(device, |_| left)?;
             let kept = holds_record(world, device, cpb_record_kind::CPB_RECORD_COPIED_KEY_EVIDENCE);
             world.store_policy.hold = false;
+            confirm_the_others(world, device)?;
             let call = world.start_device(device, Start::default())?;
             // A device that kept the record that stops it is started, and begins no session.
             let stopped = state_of(world, device)?.role == cpb_role::CPB_ROLE_STOPPED;
@@ -370,8 +377,8 @@ fn fail_the_write(world: &mut World, device: usize, kind: cpb_record_kind) -> Re
 
 /// The application cannot make one write a step hangs on: it confirms it with
 /// `CPB_STATUS_STORAGE_FAILED`, the device logs a warning with the code of the platform, and its last
-/// error stays as it was. Started again from the records it has, the device ends where the step
-/// leads (api.md 5.2, 9.2).
+/// error stays as it was; a group state certificate whose number it could not keep it does not take.
+/// Started again from the records it has, the device ends where the step leads (api.md 5.2, 9.2).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_step_whose_write_failed_can_be_made_again() -> Result<(), Failure> {
@@ -380,11 +387,13 @@ fn a_step_whose_write_failed_can_be_made_again() -> Result<(), Failure> {
     for step in Step::ALL {
         for kind in step.records() {
             let mut ready = ready_for(TEST, step)?;
+            let mark = ready.world.mark();
             begin(&mut ready, TEST, step)?;
             let device = ready.device;
             let world = &mut ready.world;
             let asked = confirm_all_but(world, device, *kind)?;
             let (warned, same_error) = fail_the_write(world, device, *kind)?;
+            let untaken = step != Step::Certificate || !reported_kind(world, device, mark, step.event());
             world.store_policy.hold = false;
             world.answer_held_stores(device)?;
             settle_network(world, TEST)?;
@@ -401,17 +410,19 @@ fn a_step_whose_write_failed_can_be_made_again() -> Result<(), Failure> {
                 requirements: &[],
                 section: "api.md 5.2, 9.2",
                 expected: "a write of the step confirmed with CPB_STATUS_STORAGE_FAILED gives a CPB_LOG_WARNING record \
-                           with that status and the code of the platform and leaves cpb_core_last_error as it was; \
-                           started again from the records it has, the device ends where the step leads",
+                           with that status and the code of the platform and leaves cpb_core_last_error as it was; a \
+                           group state certificate whose number was not stored is not taken; started again from the \
+                           records it has, the device ends where the step leads",
                 strength: Strength::Required,
             };
             let state = state_of(&mut ready.world, device)?;
             let observed = format!(
                 "{step:?}, {kind:?}: asked to write it: {asked}; warning logged: {warned}; last error unchanged: \
-                 {same_error}; start {:?}; role {:?}, ready {}, epoch {}, group state {}, stop reason {:?}",
+                 {same_error}; not taken: {untaken}; start {:?}; role {:?}, ready {}, epoch {}, group state {}, \
+                 stop reason {:?}",
                 call.status, state.role, state.ready, state.epoch, state.group_state_number, state.stop_reason
             );
-            let held = asked && warned && same_error && ended;
+            let held = asked && warned && same_error && untaken && ended;
             if record(&ready.world, claim, &observed, held)? == Outcome::Failed {
                 failed.push(observed);
             }

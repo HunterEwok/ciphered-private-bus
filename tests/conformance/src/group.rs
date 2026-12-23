@@ -101,6 +101,25 @@ pub fn step_ok(world: &World, test: &str, section: &str, call: Call) -> Result<(
     step(world, test, section, &expected, &format!("{} returned {:?}", call.function, call.status), call.is_ok())
 }
 
+/// `host` begins a session, and then `device`, whose key its group state does not name, unless it has
+/// stopped by then. The host answers such a key at most once in each of its own sessions (format 7.6), so
+/// a device that lost the answer learns of its removal in the next session of the host.
+///
+/// # Errors
+///
+/// A step did not give what the text says.
+pub fn tell_of_the_removal_again(world: &mut World, test: &str, host: usize, device: usize) -> Result<(), Failure> {
+    let call = world.start_session(host)?;
+    step_ok(world, test, "api.md 3.1, 4.3", call)?;
+    settle_network(world, test)?;
+    if state_of(world, device)?.role != cpb_role::CPB_ROLE_STOPPED {
+        let call = world.start_session(device)?;
+        step_ok(world, test, "api.md 3.1, 4.3", call)?;
+        settle_network(world, test)?;
+    }
+    Ok(())
+}
+
 /// The state snapshot of a device.
 ///
 /// # Errors

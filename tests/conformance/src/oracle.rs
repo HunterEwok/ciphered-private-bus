@@ -75,16 +75,14 @@ enum Sending {
     Suspended,
 }
 
-/// How far a former host is with the records it kept as host.
+/// What a former host does with the records it kept as host.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum HostRecords {
     /// It is no former host, or has ended with them.
     #[default]
     Settled,
-    /// It reported that it is no longer the host.
+    /// It reported that it is no longer the host, and deletes them.
     Deleting,
-    /// The power failed after that: started again, it deletes those that are left before anything else.
-    CutOff,
 }
 
 /// The events of a step of a device: in the model each is a step of the bus the device takes.
@@ -234,9 +232,6 @@ impl Oracle {
                 (Participant::Device(device), Happening::PowerLost) => {
                     let view = self.view(device);
                     view.snapshot_given = false;
-                    if view.host_records == HostRecords::Deleting {
-                        view.host_records = HostRecords::CutOff;
-                    }
                     view.host = None;
                     view.sending = Sending::Allowed;
                     view.ready = false;
@@ -384,16 +379,17 @@ impl Oracle {
         }
     }
 
-    /// Whether what `device` shows as `role` says nothing: a former host started again amid the deletion of
-    /// the records it kept as host, of which it `kept` some, takes no step before the deletion ends, and the
-    /// texts leave open what it shows until then (format 11.6; api.md 7.4).
+    /// Whether what `device` shows as `role` says nothing: a former host amid the deletion of the records it
+    /// kept as host, the group state certificate it issued among them, of which it `kept` some, takes no step
+    /// before the deletion ends, also started again, and the texts leave open what it shows until then (format
+    /// 11.6; api.md 7.4).
     fn shows_nothing_yet(&mut self, device: usize, role: cpb_role, kept: bool) -> bool {
         let view = self.view(device);
         let is_settled = !kept && [cpb_role::CPB_ROLE_MEMBER, cpb_role::CPB_ROLE_STOPPED].contains(&role);
-        if view.host_records == HostRecords::CutOff && is_settled {
+        if is_settled {
             view.host_records = HostRecords::Settled;
         }
-        view.host_records == HostRecords::CutOff
+        view.host_records == HostRecords::Deleting
     }
 
     /// Reads the snapshot of every device with power. A device that gave a snapshot since it was
@@ -1106,12 +1102,11 @@ mod tests {
     }
 
     #[test]
-    fn a_former_host_cut_off_amid_its_deletion_shows_nothing_until_it_ends() {
+    fn a_former_host_shows_nothing_until_its_deletion_ends() {
         let mut oracle = oracle();
-        let lost = || event(cpb_event_kind::CPB_EVENT_HOST_LOST, EventDetail::None);
-        let _ = broken_by(&mut oracle, [lost()]);
-        assert!(!oracle.shows_nothing_yet(DEVICE, cpb_role::CPB_ROLE_OUTSIDE, true));
-        let _ = broken_by(&mut oracle, [lost(), Happening::PowerLost]);
+        let lost = event(cpb_event_kind::CPB_EVENT_HOST_LOST, EventDetail::None);
+        assert!(!oracle.shows_nothing_yet(DEVICE, cpb_role::CPB_ROLE_HOST, true));
+        let _ = broken_by(&mut oracle, [lost, Happening::PowerLost]);
         assert!(oracle.shows_nothing_yet(DEVICE, cpb_role::CPB_ROLE_MEMBER, true));
         assert!(oracle.shows_nothing_yet(DEVICE, cpb_role::CPB_ROLE_OUTSIDE, false));
         assert!(!oracle.shows_nothing_yet(DEVICE, cpb_role::CPB_ROLE_STOPPED, false));

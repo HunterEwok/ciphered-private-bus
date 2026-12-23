@@ -23,15 +23,15 @@ use cpb_conformance::core_commands::short_code_of;
 use cpb_conformance::group::{
     CODE_VALID_SECONDS, Group, Member, admit_held_devices, approve_held_devices, begin_member_sessions,
     bootstrap_with_host_code, event_kinds, group_with_members, new_device, reported, settle_network, state_of, step,
-    step_ok,
+    step_ok, tell_of_the_removal_again,
 };
 use cpb_conformance::json;
 use cpb_conformance::manage::{
     Change, FormerHost, approve, last_group_copy, move_host, move_host_with_copy, next_owner_keys,
 };
 use cpb_conformance::observe::{
-    announced_epoch, asked_to_write, confirm_first, deliver_holding, group_states_taken, holds_record, required,
-    sent_kinds, sent_to, session_announcement,
+    announced_epoch, asked_to_write, confirm_first, confirm_the_others, deliver_holding, group_states_taken,
+    holds_record, required, sent_kinds, sent_to, session_announcement,
 };
 use cpb_conformance::runs::member_at;
 use cpb_conformance::states::{discard_claim, discards, discards_naming, message_kind, stays_stopped};
@@ -316,7 +316,8 @@ fn answers_once_it_lost_the_host(
 /// The former host, whom the group state of the new host does not name, learns that it is no longer the
 /// host and deletes the records it kept as host; the power fails at each write and deletion in turn, those
 /// left being lost or done with the core never told. Started again in the middle of the deletion, it sends
-/// nothing, deletes the records that are left and stops as removed; before it, it learns the same again.
+/// nothing, deletes the records that are left and stops as removed; before it, it learns the same again,
+/// in the next session of the new host at the latest (format 7.6).
 /// Nothing of a host stays with it. Between `CPB_EVENT_HOST_LOST` and `CPB_EVENT_STOPPED` it answers no
 /// announcement either (format 11.6, C.3; api.md 5.2, 7.4).
 ///
@@ -353,9 +354,13 @@ fn a_former_host_ends_the_deletion_of_its_records_after_a_power_loss() -> Result
             let is_deleting = remaining.len() < kept_as_host.len();
             in_the_middle = in_the_middle.saturating_add(usize::from(is_deleting && !remaining.is_empty()));
             let mark = world.mark();
+            confirm_the_others(&mut world, former)?;
             let _ = world.start_device(former, Start::default())?;
             settle_network(&mut world, TEST)?;
             let sent = sent_kinds(&world, former, mark);
+            if !is_deleting && state_of(&mut world, former)?.role != cpb_role::CPB_ROLE_STOPPED {
+                tell_of_the_removal_again(&mut world, TEST, new_host.device, former)?;
+            }
             let after = state_of(&mut world, former)?;
             let still_kept = records_of_a_host(&world, former);
             let expected = "a former host the new group state does not name, whose power failed while it deleted the \
@@ -364,8 +369,8 @@ fn a_former_host_ends_the_deletion_of_its_records_after_a_power_loss() -> Result
                             nothing more once it reported CPB_EVENT_HOST_LOST";
             let observed = format!(
                 "{count} writes confirmed, the rest {left:?}: records of a host {kept_as_host:?}, at the power loss \
-                 {remaining:?}, in the end {still_kept:?}; sent once it lost the host {answered:?}, after the start {sent:?}; role {:?}, stop reason {:?}; \
-                 CPB_EVENT_HOST_LOST {} times",
+                 {remaining:?}, in the end {still_kept:?}; sent once it lost the host {answered:?}, after the start \
+                 {sent:?}; role {:?}, stop reason {:?}; CPB_EVENT_HOST_LOST {} times",
                 after.role,
                 after.stop_reason,
                 times_reported(&world, former, begun, HOST_LOST)

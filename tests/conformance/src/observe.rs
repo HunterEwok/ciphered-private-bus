@@ -417,9 +417,9 @@ pub fn suite_lengths(suite: cpb_cipher_suite) -> Option<cpb_sys::cpb_suite_lengt
 }
 
 /// The bytes of a message header (format 3.1).
-pub(crate) const MESSAGE_HEADER_LENGTH: usize = 7;
+pub const MESSAGE_HEADER_LENGTH: usize = 7;
 /// Where `length` is in a message header.
-pub(crate) const LENGTH_OFFSET: usize = 3;
+pub const LENGTH_OFFSET: usize = 3;
 /// The bytes of `epoch` in a session announcement (format 7.1).
 const EPOCH_LENGTH: usize = 2;
 /// The bytes of `group_state_number` in an `AnnouncementWithLine` (format 7.5).

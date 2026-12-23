@@ -366,6 +366,72 @@ fn takes_as_it_is(
     )
 }
 
+/// An owner key update reaches one of two group members first. That one announces a session in the new epoch,
+/// with its line in the group state both hold. The other keeps no Group of that epoch: it discards the
+/// announcement and sends nothing, since the group state of the line is no later than its own. Once the update
+/// has reached it too, it takes the same announcement.
+///
+/// Requirement: R-023
+/// Requirement: R-036
+/// Requirement: T-016
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_member_discards_an_announcement_of_an_epoch_after_its_own() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/group_states.rs::a_member_discards_an_announcement_of_an_epoch_after_its_own";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    for suite in suites {
+        let mut world = World::new(SEED);
+        let group = group_with_members(&mut world, TEST, suite, 2)?;
+        begin_member_sessions(&mut world, TEST, &group)?;
+        let (Some(behind), Some(ahead)) = (group.members.first(), group.members.get(1)) else {
+            return Err(Failure::from("the group has fewer than two group members"));
+        };
+        world.isolated.push(Participant::Device(behind.device));
+        update_owner_key(&mut world, TEST, &group)?;
+        let (announcement, held) = announces_held(&mut world, TEST, ahead)?;
+        world.isolated.clear();
+        let own = state_of(&mut world, behind.device)?;
+        let of_line = group_state_of_line(&announcement.bytes);
+        let announced = announced_epoch(&announcement.bytes);
+        check(
+            &world,
+            required(
+                TEST,
+                &["R-036"],
+                "format 6.5, 7.5",
+                "a group member that an owner key update alone moved to the next epoch announces that epoch, with its \
+                 line in the group state that a group member of the epoch before holds too",
+            ),
+            &format!(
+                "epoch {} and group state {} of the other; epoch of the announcement {announced:?}, group state of the \
+                 line {of_line:?}",
+                own.epoch, own.group_state_number
+            ),
+            announced == Some(own.epoch.saturating_add(1)) && of_line == Some((own.epoch, own.group_state_number)),
+        )?;
+        let claim = discard_claim(
+            TEST,
+            &["R-023", "R-036", "T-016"],
+            "format 3.5, 7.1, 7.5, C.3; api.md A.5",
+            "a group member discards an announcement of a later epoch than its own, of which it keeps no Group, \
+             naming CPB_CHECK_EPOCH, and asks the host for nothing: the line is in the group state it holds",
+        );
+        let (address, bytes) = (&announcement.from_address, announcement.bytes.clone());
+        let discarded = discards_naming(&mut world, claim, behind.device, address, bytes, cpb_check::CPB_CHECK_EPOCH)?;
+        let update = sent_by_device(&world, group.host.device, cpb_message_kind::CPB_MESSAGE_OWNER_KEY_UPDATE);
+        let update = update.last().cloned().ok_or("the host sent no owner key update")?;
+        let call = world.deliver_to(&update, Participant::Device(behind.device))?;
+        step_ok(&world, TEST, "format 6.5", call)?;
+        takes_as_it_is(&mut world, TEST, held, behind, ahead)?;
+        if !discarded {
+            return Err(Failure::from(format!("{TEST}: {suite:?}: not discarded in silence")));
+        }
+    }
+    Ok(())
+}
+
 /// Three group members; the group owner forbids the first and the third to send to each other.
 /// The first announces a new session: the second takes it, the third discards it for want of a
 /// permission; a copy whose signature is changed is discarded by the second before the

@@ -75,7 +75,7 @@ jobs:
       # serves.
       - name: Add the bare-metal target
         run: rustup target add thumbv7em-none-eabihf
-      - name: Build the core and the static library for the bare-metal target
+      - name: Build the crates for the bare-metal target
         run: |
           cargo build -p cpb --target thumbv7em-none-eabihf --release --locked
           cargo build -p cpb --target thumbv7em-none-eabihf --release --locked --no-default-features
@@ -84,6 +84,7 @@ jobs:
           done
           cargo build -p cpb-ffi --target thumbv7em-none-eabihf --release --locked
           cargo build -p cpb-ffi --target thumbv7em-none-eabihf --release --locked --no-default-features
+          cargo build -p cpb-application-protocols --target thumbv7em-none-eabihf --release --locked
 
   stack:
     name: deepest stack (${{ matrix.target }}, ${{ matrix.build }})

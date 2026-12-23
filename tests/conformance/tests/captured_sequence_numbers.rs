@@ -23,7 +23,9 @@ use cpb_conformance::group::{
     step, step_ok,
 };
 use cpb_conformance::json::{self, Value};
-use cpb_conformance::states::{PacketAgain, discard_claim, discards, discards_and_sends_again};
+use cpb_conformance::states::{
+    PacketAgain, discard_claim, discards, discards_and_sends_again, only_waits_for_owner_key_updates, snapshot,
+};
 use cpb_conformance::{Failure, fail_if_any};
 use cpb_simulator::{Participant, World};
 use cpb_sys::{cpb_cipher_suite, cpb_event_kind, cpb_status};
@@ -248,6 +250,54 @@ fn evidence_packet(
     let fields = [("peer", json::hex(peer)), ("evidence", json::hex(evidence))];
     let (result, _) = captured.quietly(world, host, "evidence_packet_to", fields)?;
     Ok(bytes_of(&result, "packet")?)
+}
+
+/// A group member that fell behind is told so twice in one session, in two update unavailable packets
+/// under two sequence numbers: it takes both, each once. The first makes it wait, the second changes
+/// nothing more, and it discards each of them given again (format 9.8, 9.12).
+///
+/// Requirement: F-031
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn two_update_unavailable_packets_are_taken_each_once() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/captured_sequence_numbers.rs::two_update_unavailable_packets_are_taken_each_once";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let (group, host) = captured_host_with_members(&mut world, TEST, &captured, suite, ONE_MEMBER)?;
+        let member = group.members.first().cloned().ok_or("the group has no member")?;
+        let content = Content::honest("UpdateUnavailablePacketContent", json::object([]));
+        let packets = two_of(&mut world, &captured, &host, &member.reference, "update unavailable packet", &content)?;
+        let in_order = [("first", packets.earlier), ("second", packets.later)];
+        for (which, packet) in &in_order {
+            let before = snapshot(&mut world, member.device)?;
+            let mark = world.mark();
+            let call = world.inject(Participant::Device(member.device), &host.address, packet.clone())?;
+            step(
+                &world,
+                TEST,
+                "format 9.12; api.md 4.1",
+                &format!("the group member takes the {which} of two update unavailable packets: CPB_STATUS_OK"),
+                &format!("{:?}", call.status),
+                call.status == cpb_status::CPB_STATUS_OK,
+            )?;
+            let is_first = !before.waits_for_owner_key_updates;
+            only_waits_for_owner_key_updates(&mut world, TEST, (member.device, mark), &before, is_first)?;
+        }
+        for (which, packet) in in_order {
+            let expected = format!(
+                "a group member that took two update unavailable packets under two sequence numbers discards the \
+                 {which} of them given again: CPB_STATUS_DISCARDED, nothing sent, stored or reported"
+            );
+            let claim = discard_claim(TEST, &["F-031"], "format 9.12", &expected);
+            if !discards(&mut world, claim, member.device, &host.address, packet)? {
+                failed.push(format!("F-031 {suite:?}: the {which} update unavailable packet was taken twice"));
+            }
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
 }
 
 /// A new device takes the later of two bootstrap packets of its host, and a group member the later

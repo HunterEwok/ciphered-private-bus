@@ -294,7 +294,8 @@ typedef enum cpb_status {
      */
     CPB_STATUS_NUMBER_EXHAUSTED = 16,
     /**
-     * A table of the core is full: the limits given to memory_size are reached.
+     * A table of the core is full: the limits given to memory_size are reached. Also when a message
+     * in a group copy has a tail of a later minor version that the core cannot hold (format 3.3).
      */
     CPB_STATUS_CAPACITY = 17,
     /**

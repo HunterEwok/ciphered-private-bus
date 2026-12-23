@@ -11,9 +11,9 @@
 //! What is remembered goes only when the own session ends. The boot counts of the messages of a
 //! bootstrapping (format 8) are neither remembered nor compared with one remembered.
 //!
-//! The table has room for the devices whose sessions are held and [`DEVICES_PER_PEER`] in all for
-//! each. No entry is given up for another: when one more is needed and none is free, the device
-//! begins a new session, in which nothing is remembered yet.
+//! The table has two entries for each device whose session a core can hold. No entry is given up for
+//! another: when one more is needed and none is free, the device begins a new session, in which
+//! nothing is remembered yet.
 
 use super::Core;
 use super::log::KeyReference;

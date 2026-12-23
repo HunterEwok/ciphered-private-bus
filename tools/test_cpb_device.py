@@ -40,7 +40,7 @@ from cpb_device.device import (
     merge,
 )
 from cpb_device.owner import CURRENT_KEY, FIRST_GROUP_STATE, FRESH_KEY, NEXT_KEY, Owner
-from cpb_device.server import Server, serve, to_json
+from cpb_device.server import Server, from_changes, serve, to_changes, to_json
 from cpb_device.short_code import SPAKE2PLUS_OF_SUITE
 from cpb_device.wire import CODE_NUMBER, NEXT_OWNER_KEY, Wire
 from cpb_format import rules
@@ -1081,6 +1081,10 @@ class NewGroupStateTest(unittest.TestCase):
             member.take_events()
             member.receive(HOST_ADDRESS, lent)
             self.assertEqual((kinds(member), member.epoch), ([told], 0))
+            proven = from_changes(to_changes(host.proven_line(host.line_held_by(member.reference))))
+            self.assertEqual(proven["line"]["member_key"], member.public_key)
+            lent = host.host_line_message(member.reference, {"host_line": proven}, carry_updates=True)
+            self.assertRaises(FormatError, wire.read, "HostLine", lent)
             self.assertTrue(host.update_to(member.reference, {}, {}, held, absent=outsider))
             self.assertTrue(host.update_to(member.reference, {}, {}, held, own_line_of=host.reference))
             honest = host.host_line_message(member.reference, {}, carry_updates=True)

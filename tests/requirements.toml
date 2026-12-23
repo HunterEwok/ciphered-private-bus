@@ -701,7 +701,7 @@ tests = ["tests/conformance/tests/group_states.rs::a_host_line_is_taken_only_whe
 id = "R-030"
 section = "7.4"
 phrase = "`host_line.proof.line_index` equals `group_state.host`, and the inclusion proof leads to `group_state.root` (Section 6.2)."
-tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_host_lines_whose_host_line_proof_fails", "tests/conformance/tests/captured_host_lines.rs::a_host_line_that_fails_a_check_moves_the_member_nowhere"]
+tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_host_lines_whose_host_line_proof_fails", "tests/conformance/tests/captured_host_lines.rs::a_host_line_that_fails_a_check_moves_the_member_nowhere", "tests/conformance/tests/captured_host_lines.rs::a_right_proof_of_another_line_names_no_host"]
 
 [[receiver_check]]
 id = "R-031"

@@ -60,6 +60,17 @@ def to_json(value: Any) -> Any:
     return value
 
 
+def to_changes(value: Any) -> Any:
+    """A value as `from_changes` reads it: a test puts it whole into another message."""
+    if isinstance(value, bytes):
+        return {HEX_FIELD: value.hex()}
+    if isinstance(value, dict):
+        return {name: to_changes(item) for name, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [to_changes(item) for item in value]
+    return value
+
+
 def from_changes(value: Any) -> Any:
     """Changes as the test writes them: {"hex": "..."} is bytes."""
     if isinstance(value, dict):
@@ -160,6 +171,9 @@ class Server:
                     [bytes.fromhex(update) for update in request.get("updates", [])],
                 ).hex()
             },
+            "proven_line": lambda device, request: to_changes(
+                device.proven_line(device.line_held_by(raw(request, "peer")))
+            ),
             "pass_epoch": lambda device, request: device.pass_epoch(raw(request, "update")),
             "announcement": lambda device, request: {
                 "bytes": device.announcement(

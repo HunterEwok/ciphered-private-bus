@@ -13,7 +13,9 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
-use cpb_conformance::captured::{Captured, CapturedDevice, bytes_of, join, owner_held_group, supported_suites};
+use cpb_conformance::captured::{
+    Captured, CapturedDevice, bootstrap_captured, bytes_of, join, owner_held_group, supported_suites,
+};
 use cpb_conformance::catalog::{
     remove_member, rename_group, restart, short_code_digits, short_code_suites, update_owner_key,
 };
@@ -712,6 +714,57 @@ fn a_host_ends_no_bootstrapping_with_a_key_it_learned_is_copied() -> Result<(), 
                     device announcement of that key, which answers what the host sent before it learned, and holds no \
                     admission request";
     step(&world, TEST, "format 7.3, 8.4, 9.9", expected, &observed, is_refused)
+}
+
+/// A host holds no admission request of a key its group state names, also when the bootstrapping with that
+/// key began before: a device whose admission request the host holds comes with another code, the group
+/// owner approves the request, and only then the host is given the last message, or the last two, of the
+/// other exchange. The bootstrap acknowledgment gives no admission request (format 8.5, 9.9, 11.3). A host
+/// may drop the other exchange before that.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_host_holds_no_admission_request_of_a_key_its_group_state_names() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/former_hosts.rs::a_host_holds_no_admission_request_of_a_key_its_group_state_names";
+    // The first message of the device that comes after the group state: its bootstrap device announcement,
+    // or the packet with its bootstrap acknowledgment.
+    const LATE_MESSAGES: [cpb_message_kind; 2] =
+        [cpb_message_kind::CPB_MESSAGE_BOOTSTRAP_DEVICE_ANNOUNCEMENT, cpb_message_kind::CPB_MESSAGE_PACKET];
+    let mut failed = Vec::new();
+    for late in LATE_MESSAGES {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let mut group = group_with_members(&mut world, TEST, life_cycle_suite(), ONE_MEMBER)?;
+        let device = bootstrap_captured(&mut world, TEST, &captured, &group, "device with two codes")?;
+        let host = group.host.device;
+        let code = code_on_host(&mut world, TEST, host, Comes::NewDevice)?;
+        let fields = [("code", json::hex(&code)), ("proposed_name", json::hex(b"comes twice"))];
+        captured.command(&mut world, &device, "accept_code", fields)?;
+        let sender = Participant::Captured(device.position);
+        let held = deliver_holding(&mut world, |envelope| {
+            envelope.from == sender && message_kind(&envelope.bytes) == Some(late)
+        })?;
+        approve_held_devices(&mut world, TEST, &mut group)?;
+        let mark = world.mark();
+        for envelope in &held {
+            let _ = world.inject(Participant::Device(host), &device.address, envelope.bytes.clone())?;
+        }
+        settle_network(&mut world, TEST)?;
+        let requests = world.admission_requests(host)?.1.len();
+        let is_reported =
+            reported(&world, Participant::Device(host), mark, cpb_event_kind::CPB_EVENT_ADMISSION_REQUEST_HELD);
+        let observed = format!(
+            "{late:?} given after the group state, {} messages: admission requests {requests}, reported {is_reported}",
+            held.len()
+        );
+        let expected = "a host whose group state names a key holds no admission request of that key and reports no \
+                        CPB_EVENT_ADMISSION_REQUEST_HELD, whatever is left of a bootstrapping with it that began before";
+        let claim = required(TEST, &[], "format 8.5, 9.9, 11.3", expected);
+        if record(&world, claim, &observed, requests == 0 && !is_reported)? == Outcome::Failed {
+            failed.push(observed);
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
 }
 
 /// The new host is lost before the former one learned of it, and the former host goes on as the host of

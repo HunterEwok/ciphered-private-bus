@@ -252,6 +252,8 @@ jobs:
     env:
       # The implementation of ML-DSA in C (crates/cpb/README.md).
       RUSTFLAGS: --cfg cpb_mldsa_backend="mldsa_native"
+      # The tests in the documentation compile the crates once more, with these flags.
+      RUSTDOCFLAGS: --cfg cpb_mldsa_backend="mldsa_native"
       # The release v2.0.0 of the library.
       MLDSA_NATIVE_COMMIT: 834a90d5e846ffa1e1611bd24e160bb2e9b86d35
       CC: clang

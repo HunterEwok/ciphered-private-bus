@@ -310,11 +310,14 @@
  *                              attempts of a new device is a rule of the device in the format (8.6),
  *                              and here one step closes the window of a short code (`CloseWindow`);
  *  8 (bootstrapping code)    - the code secret is known only by `LeakCodeSecret`, or a short code by
- *                              `GuessCode`, the exception of the lemmas of the bootstrapping; a value
- *                              sent with a short code would give an offline test of a guess
- *                              (`OfflineTest`, `OfflineNumber`), and
- *                              short_code_is_learned_only_by_reading_or_an_attempt says that none is sent (SPAKE2+,
- *                              or SESPAKE in the suite that uses it);
+ *                              `GuessCode`, the exception of the lemmas of the bootstrapping. That an
+ *                              attempt with a short code tests one guess, and that nothing sent tests a
+ *                              guess offline, is what its exchange gives (SPAKE2+: RFC 9383; SESPAKE:
+ *                              RFC 8133, in the suite that uses it); the model takes it from there and
+ *                              does not derive it. A tag or a code number sent with a short code would
+ *                              give an offline test (`OfflineTest`, `OfflineNumber`), and
+ *                              short_code_is_learned_only_by_reading_or_an_attempt says that neither of
+ *                              these two is sent; it sees no other value made from a short code;
  *  9 (what is signed)        - the rules of the group owner sign what their action says and nothing else
  *                              (`ApproveRoot`, `Approve`, `ApproveAbsent`, `ApproveUpdate`, `ProveNextKey`,
  *                              `ApproveClosure`); which group states and lines it is asked for is the network's
@@ -4173,7 +4176,12 @@ prio:
 deprio:
   regex "!Sess\(|!Ltk\(|!Bound\("
 
-// property (goal 2): nothing sent lets an attacker test guesses of a short code offline.
+// The lemma sees two values made from a short code, the tag and the code number (`OfflineTest`,
+// `OfflineNumber`), and no other: the short code stands here in the place of the key that its exchange gives.
+// That an attempt tests one guess and that no other value sent tests a guess offline is taken from that
+// exchange (SPAKE2+: RFC 9383; SESPAKE: RFC 8133) and is not derived here.
+// property (goal 2): a short code is learned only by reading it or by an attempt, and no tag or code number
+//   that would test guesses offline is sent.
 //   "each attempt with a short code tests one guess"
 lemma short_code_is_learned_only_by_reading_or_an_attempt [use_induction, heuristic={shortcode}]:
   "All code_secret #c #k. CodeKind(code_secret, 'short') @ c & KU(code_secret) @ k ==>

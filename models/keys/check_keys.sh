@@ -15,7 +15,10 @@
 #   PASS breakage NAME ... (goal 7), when ...     a variant that must falsify the lemma, and what it changes
 #   PASS holds NAME ... (goal 7), when ...        a variant that must keep the lemma, and what it changes
 # After them come the seconds of each part, and the last line is ALL PASS or SOME FAILED (PART PASS with ONLY).
-# TAMARIN is a folder with tamarin-prover 1.12.0 and maude 3.5.1; it is put first on PATH.
+# TAMARIN is a folder with tamarin-prover 1.12.0 and maude 3.5.1, or several with a colon between them; it is
+# put first on PATH, and the check does not start without it. A folder that is not the caller's or root's, or that
+# its group or anybody may write to, is refused: a program put there would answer in the place of the prover. The
+# hash of the prover and of maude is printed beside the hash of the model.
 # JOBS is the number of checks run at the same time (default 1), CORES the cores of one prover (default 2),
 # MEM the largest heap of one prover (default: no limit). A check that ends with no answer under MEM is asked
 # again after the others with the heap MEM2 (default: no limit), JOBS2 such checks at the same time (default 1);
@@ -41,7 +44,18 @@
 # lemma of the model that holds in all runs, a variant that keeps a lemma, a lemma that names the end of a pipe or
 # the group copy and a variant of it are never checked with that flag; a line of the output ends with what was left
 # out. If a flag is not as this script expects, no check gets it.
-PATH=${TAMARIN:-/tmp/tam}:$PATH; LANG=C.UTF-8; export PATH LANG
+[ -n "${TAMARIN:-}" ] || { echo "TAMARIN is not set: name the folder of tamarin-prover and maude" >&2; exit 2; }
+ROOT_USER=0; SELF=$(id -u)
+tool_folder() {   # $1 = a folder of TAMARIN: refused if another user of the machine may change what is in it
+  [ -d "$1" ] || { echo "TAMARIN names $1, which is no folder" >&2; exit 2; }
+  listing=$(ls -ldLn "$1"); mode=${listing%% *}; owner=$(echo "$listing" | awk '{ print $3 }')
+  case $mode in ?????w*|????????w*) echo "TAMARIN names $1, which others may write to ($mode)" >&2; exit 2;; esac
+  [ "$owner" = "$SELF" ] || [ "$owner" = "$ROOT_USER" ] || { echo "TAMARIN names $1, which user $owner owns" >&2; exit 2; }
+}
+tools_ifs=$IFS; IFS=:
+for folder in $TAMARIN; do IFS=$tools_ifs; tool_folder "$folder"; done
+IFS=$tools_ifs
+PATH=$TAMARIN:$PATH; LANG=C.UTF-8; export PATH LANG
 PIPE_FLAG=NO_PIPE_END; PIPE_WORDS='PipeEnded|PipeErased|PipeOnce|EndPipe'; PIPE_KEPT=WITHOUT_ERASURE_OF_ENDED_PIPE_KEYS
 COPY_FLAG=NO_GROUP_COPY; COPY_WORDS='TookCopy|ProvedNextKey|TakeCopy|ProveNextKey|OwnGroupProved|NextProofSigned|nextproof'
 COPY_KEY=WITHOUT_CHECK_OF_NEXT_OWNER_KEY_IN_GROUP_COPY
@@ -107,6 +121,10 @@ flagbad() { bad "$1"; : > $T/flag.bad; }
 : > $T/all.out
 echo "file  $(sha256sum keys.spthy | cut -d' ' -f1)  keys.spthy"
 echo "tool  $(tamarin-prover --version 2>/dev/null | grep -o 'tamarin-prover [0-9.]*' | head -n 1), jobs $J"
+for tool in tamarin-prover maude; do
+  found=$(command -v $tool) || { echo "FAIL no $tool is found"; exit 2; }
+  echo "tool  $(sha256sum "$found" | cut -d' ' -f1)  $found"
+done
 
 # 1. the model and every variant pass the well-formedness checks of the prover; the check of what a rule can
 #    derive from its premises is made once, on the model, and names only the rules stated there

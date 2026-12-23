@@ -864,8 +864,9 @@ note = "the confirmation is the proof in a group copy: a new device takes none t
 [[sentence]]
 section = "10. Recovery, Owner Key Update and Group Closure"
 phrase = "The owner key of an epoch approves only the group states of that epoch."
-status = "proven"
+status = "wider"
 properties = ["group_state_is_approved_by_the_group_owner"]
+note = "the keys model proves that a device takes a group state only if the owner key of its group signed that state for that group, whose name holds the epoch; what the owner key signs is wider there: it signs a group state of any epoch the network asks for (ApproveRoot), and that the group owner signs only what it means to is assumption 9 of the goals"
 
 [[sentence]]
 section = "10. Recovery, Owner Key Update and Group Closure"

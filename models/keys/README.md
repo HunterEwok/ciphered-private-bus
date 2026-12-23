@@ -194,8 +194,11 @@ whether a suite of real algorithms meets that idealisation is outside the model.
 
 ## What is checked
 
-`sh check_keys.sh` prints one `PASS` or `FAIL` line per check: the kind of the check, the name of the
-lemma, the steps of the answer, the seconds it took, and the place of the goals with the statement:
+`TAMARIN=/path/to/tools sh check_keys.sh` takes the prover and maude from the folder `TAMARIN` names
+and does not start without it, nor with a folder that another user of the machine may write to. It
+prints the hash of the model, of the prover and of maude, and then one `PASS` or `FAIL` line per
+check: the kind of the check, the name of the lemma, the steps of the answer, the seconds it took,
+and the place of the goals with the statement:
 
 ```text
 PASS property accepted_packet_is_made_by_its_sender, ... (goal 7: an accepted packet is one that its sender made, unchanged)
@@ -310,6 +313,26 @@ bootstrapping code, the number of failed attempts and the time after which the w
 code closes (here one step closes it), the session lifetime, the carrier of a bootstrapping code and of the keys that
 cross outside the bus at the creation of a group, and the sizes of messages are outside this model. The salt of a display name is left
 out: the two names a device compares are public here, and a hash only binds its name.
+
+A packet here is its kind and a header in the clear and a sealed content. The sequence number, the
+nonce and the key pointer of a packet of the format (Sections 9.1 and 9.2) are left out, and the
+cipher of the model takes no nonce: that a sender never seals two packets with the same key and
+sequence number is a rule of the format that no lemma here covers.
+
+The host is a key here: the signed group state names the key of the host, and every line under its
+root names it again. In the format the group state names the host by the index of its line, and a
+device compares that index with the index of the line proved to it (Sections 7.4 and 9.9); that
+comparison cannot be stated in this model.
+
+A group state certificate is signed entry by entry here, one group member at a time, and nothing
+ties the entries of one number together; the format signs the certificate as a whole (Section 6.7).
+That a device which takes a certificate knows every suspension and every revoked key under its number
+is an assumption of `../bus/bus.pyv` and is shown by no lemma here.
+
+The rule that the host does not bootstrap a device whose key it keeps as copied (format, Sections 7.3
+and 8.4) is not in the model: the host answers a new device whatever evidence it holds, so the run
+`copied_device_key_goes_through_bootstrapping` is found also with a host that holds evidence against
+that key.
 
 The capture of a host gives the display name of an admission request it filed when the new device
 proposed that name to this host. This keeps nothing from the adversary: a name filed in any other

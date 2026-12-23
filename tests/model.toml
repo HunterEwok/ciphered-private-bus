@@ -1072,7 +1072,7 @@ tests = ["tests/conformance/tests/former_hosts.rs::a_former_host_becomes_the_hos
 file = "bus_traces.pyv.part"
 number = 99
 says = "host_goes_on_after_its_own_owner_key_update goal 10: \"The group owner can move the group to a new owner key through an owner key update.\" the group owner updates the owner key on the host; the host stays the host and certifies the group state it holds, of the epoch before, until it takes one of the new epoch"
-awaits = "the host certifies the group state of the epoch before after the owner key update made on it"
+tests = ["tests/conformance/tests/owner_key_and_closure.rs::the_host_certifies_the_group_state_it_holds_after_its_update"]
 
 [[run]]
 file = "bus_traces.pyv.part"
@@ -1084,7 +1084,7 @@ tests = ["tests/conformance/tests/former_hosts.rs::a_host_found_later_learns_of_
 file = "bus_traces.pyv.part"
 number = 101
 says = "host_accepts_a_transfer_before_its_first_certificate goal 9: \"After each startup, update of the group state and expiry of the session lifetime, a group member begins an exchange with devices other than the host only once it has obtained the group state certificate from the host.\" the host holds a group state it has not certified yet, and accepts a transfer of a member that holds that state"
-awaits = "a member sends a transfer to a host that has not stored the first certificate of the group state both hold"
+tests = ["tests/conformance/tests/schedule_hosts.rs::a_host_takes_a_transfer_before_its_first_certificate"]
 
 [[run]]
 file = "bus_impossible.pyv.part"
@@ -1787,7 +1787,8 @@ refused_by = "it discards a group state of its epoch with another host (CPB_CHEC
 file = "bus_impossible.pyv.part"
 number = 101
 says = "new_device_takes_no_other_host_than_the_one_shown_in_its_epoch life cycle, step 7: \"The host changes only together with an owner key update, on the device that becomes the host (goal 10).\" a new device takes a group state of the epoch of the one it was shown when it was bootstrapped, and that state names another host"
-awaits = "a bootstrapped device is given a group state of the epoch of the one it was shown that names another host"
+tests = ["tests/conformance/tests/former_hosts.rs::a_new_device_takes_no_other_host_than_the_one_it_was_shown"]
+refused_by = "it discards a group state of the epoch it was shown with another host (CPB_CHECK_OTHER_HOST_IN_EPOCH, format 7.4)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
@@ -1800,7 +1801,8 @@ refused_by = "it discards a group state of its epoch with another host (CPB_CHEC
 file = "bus_impossible.pyv.part"
 number = 103
 says = "device_does_not_become_the_host_from_the_network goal 10: \"On that device the group owner moves the group to a new epoch with the next owner key and approves a group state that names it as host.\" a group member takes a group state that names it the host with no owner key update on it"
-awaits = "a group member is given a group state that names it the host, with no owner key update made on it"
+tests = ["tests/conformance/tests/former_hosts.rs::a_member_does_not_become_the_host_by_a_host_line"]
+refused_by = "a device takes a group state that names it as host only by an approval of the group owner on it, and discards a HostLine of one (format 7.4, 11.3)"
 
 [[run]]
 file = "bus_impossible.pyv.part"
@@ -1883,7 +1885,8 @@ refused_by = "cpb_core_open_transfer returns CPB_STATUS_NOT_READY (format C.3)"
 file = "bus_impossible.pyv.part"
 number = 115
 says = "new_device_takes_no_state_it_was_shown goal 2: \"During bootstrapping, the new device learns the group state the host holds and afterward accepts no earlier group state.\" a new device takes the group state it was shown when it was bootstrapped, which names it"
-awaits = "a bootstrapped device is given the group state it was shown, which names it"
+tests = ["tests/conformance/tests/schedule_hosts.rs::a_new_device_takes_no_group_state_it_was_shown"]
+refused_by = "a HostLine of a group state not later than the one it was shown changes nothing (format 7.4, C.3)"
 
 [[keys_run]]
 lemma = "new_device_goes_through_bootstrapping_with_a_long_code"

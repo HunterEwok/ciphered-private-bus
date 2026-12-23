@@ -33,7 +33,7 @@ const ONE_MEMBER: usize = 1;
 const ATTACKER_ADDRESS: &[u8] = b"attacker";
 /// The question this file asks of the text about the order of the checks, for a check that is not
 /// one of the checks of reading a message (format 3.5).
-const ORDER_QUESTION: &str = "fork 10 of the conformance suite: which check names a discard when a message also fails a \
+const ORDER_QUESTION: &str = "a question the text leaves open: which check names a discard when a message also fails a \
                               check of the receiver's state";
 /// The bytes of the message header before `length`: major version, minor version and kind
 /// (format 3.6, `MessageHeader`).

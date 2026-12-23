@@ -25,7 +25,7 @@ use cpb_conformance::group::{
     bootstrap_with_host_code, event_kinds, group_with_members, new_device, reported, settle_network, state_of, step,
     step_ok, tell_of_the_removal_again,
 };
-use cpb_conformance::json;
+use cpb_conformance::json::{self, Value};
 use cpb_conformance::manage::{
     Change, FormerHost, approve, last_group_copy, move_host, move_host_with_copy, next_owner_keys,
 };
@@ -41,7 +41,8 @@ use cpb_simulator::results::Outcome;
 use cpb_simulator::storage::AfterPowerLoss;
 use cpb_simulator::{Participant, Start, World};
 use cpb_sys::{
-    cpb_check, cpb_core_state, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_stop_reason,
+    CPB_FIRST_GROUP_STATE_NUMBER, cpb_check, cpb_core_state, cpb_event_kind, cpb_message_kind, cpb_record_kind,
+    cpb_role, cpb_stop_reason,
 };
 
 /// The seed of every run in this file.
@@ -921,4 +922,120 @@ fn a_former_host_becomes_the_host_again_with_a_later_group_copy() -> Result<(), 
     let claim = required(TEST, &[], "format 11.6, 13.3", expected);
     record(&world, claim, &observed, held)?;
     fail_if_any(TEST, SEED, &if held { Vec::new() } else { vec![observed] })
+}
+
+/// The device `device` as a group state that adds it names it, under the display name `name`.
+fn line_of(world: &mut World, device: usize, name: &[u8]) -> Result<Member, Failure> {
+    let (key, reference) = (world.device_key(device)?, world.key_reference_of(device)?);
+    Ok(Member { device, key, reference, line: 0, name: name.to_vec() })
+}
+
+/// A bootstrapped device was shown the host of the group state its host holds. Anyone brings it the
+/// `HostLine` of a later group state of that epoch, approved by the group owner, that names the device and
+/// another group member as host: the device discards it. The one of that number that names the host it was
+/// shown it takes, and is a group member (format 6.1, 7.4, 9.9).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_new_device_takes_no_other_host_than_the_one_it_was_shown() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/former_hosts.rs::a_new_device_takes_no_other_host_than_the_one_it_was_shown";
+    const NEW_DEVICE_NAME: &[u8] = b"new device";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let (mut group, owner) = owner_held_group(&mut world, TEST, &captured, suite)?;
+        let device = new_device(&mut world, TEST, "member", suite)?;
+        bootstrap_with_host_code(&mut world, TEST, &group, device, b"member")?;
+        admit_held_devices(&mut world, TEST, &mut group)?;
+        let other = member_at(&group, 0)?;
+        let device = new_device(&mut world, TEST, "new device", suite)?;
+        bootstrap_with_host_code(&mut world, TEST, &group, device, NEW_DEVICE_NAME)?;
+        let bearer = captured.add_detached(&mut world, "bearer", suite)?;
+        let named = line_of(&mut world, device, NEW_DEVICE_NAME)?;
+        let later = state_of(&mut world, other.device)?.group_state_number.saturating_add(1);
+        let state = captured.full_group_state(&mut world, &owner, &[&other, &group.host, &named], later)?;
+        let line = captured.host_line_of(&mut world, &bearer, &state, &named.reference, &[])?;
+        let expected = "a bootstrapped device discards a HostLine of a later group state of the epoch it was shown \
+                        that names it and another host: CPB_STATUS_DISCARDED, the log names \
+                        CPB_CHECK_OTHER_HOST_IN_EPOCH, nothing sent, stored or reported";
+        let claim = discard_claim(TEST, &["R-084"], "format 6.1, 7.4, 9.9; api.md A.5", expected);
+        let check = cpb_check::CPB_CHECK_OTHER_HOST_IN_EPOCH;
+        if !discards_naming(&mut world, claim, device, &bearer.address, line, check)? {
+            failed.push(format!("{suite:?}: the new device took another host in the epoch it was shown"));
+        }
+        let state = captured.full_group_state(&mut world, &owner, &[&group.host, &other, &named], later)?;
+        let line = captured.host_line_of(&mut world, &bearer, &state, &named.reference, &[])?;
+        let _ = world.inject(Participant::Device(device), &bearer.address, line)?;
+        let taken = state_of(&mut world, device)?;
+        let claim = required(
+            TEST,
+            &[],
+            "format 7.4, C.3",
+            "a bootstrapped device takes the HostLine of a later group state of that epoch that names it and the \
+             host it was shown: it is a group member",
+        );
+        let observed = format!("group state {later}: holds {}, role {:?}", taken.group_state_number, taken.role);
+        let held = taken.group_state_number == later && taken.role == cpb_role::CPB_ROLE_MEMBER;
+        if record(&world, claim, &observed, held)? == Outcome::Failed {
+            failed.push(format!("{suite:?}: {observed}"));
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// The group owner updated the owner key and approved a first group state of the new epoch that names a group
+/// member as host, but neither on that group member. Anyone brings it the `HostLine` with the update: the
+/// group member discards the whole of it and stays a group member of its epoch, since it becomes the host only
+/// by an approval on it (format 7.4, 11.3, 11.6). The one with the same update that names its host it takes.
+///
+/// Requirement: R-032
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_member_does_not_become_the_host_by_a_host_line() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/former_hosts.rs::a_member_does_not_become_the_host_by_a_host_line";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let (mut group, owner) = owner_held_group(&mut world, TEST, &captured, suite)?;
+        let device = new_device(&mut world, TEST, "member", suite)?;
+        bootstrap_with_host_code(&mut world, TEST, &group, device, b"member")?;
+        admit_held_devices(&mut world, TEST, &mut group)?;
+        let member = member_at(&group, 0)?;
+        let bearer = captured.add_detached(&mut world, "bearer", suite)?;
+        let held = state_of(&mut world, device)?;
+        let update = captured.owner_message(&owner, "owner_key_update", [("advance", Value::Bool(true))])?;
+        let first = CPB_FIRST_GROUP_STATE_NUMBER;
+        let state = captured.full_group_state(&mut world, &owner, &[&member, &group.host], first)?;
+        let line = captured.host_line_of(&mut world, &bearer, &state, &member.reference, &[&update])?;
+        let expected = "a group member discards a HostLine, with the owner key update before it, whose group state \
+                        names the group member itself as host: CPB_STATUS_DISCARDED, nothing sent, stored or reported";
+        let claim = discard_claim(TEST, &["R-032"], "format 7.4, 11.3, 11.6", expected);
+        if !discards(&mut world, claim, device, &bearer.address, line)? {
+            failed.push(format!("R-032 {suite:?}: a group member took a HostLine that names it as host"));
+        }
+        let state = captured.full_group_state(&mut world, &owner, &[&group.host, &member], first)?;
+        let line = captured.host_line_of(&mut world, &bearer, &state, &member.reference, &[&update])?;
+        let _ = world.inject(Participant::Device(device), &bearer.address, line)?;
+        let taken = state_of(&mut world, device)?;
+        let claim = required(
+            TEST,
+            &["R-032"],
+            "format 7.4",
+            "the group member takes the HostLine with the same owner key update whose group state names the host it \
+             had: it is a group member of the next epoch",
+        );
+        let observed = format!(
+            "epoch {} then {}; group state {}, role {:?}",
+            held.epoch, taken.epoch, taken.group_state_number, taken.role
+        );
+        let is_member = taken.epoch == held.epoch.saturating_add(1)
+            && taken.group_state_number == first
+            && taken.role == cpb_role::CPB_ROLE_MEMBER;
+        if record(&world, claim, &observed, is_member)? == Outcome::Failed {
+            failed.push(format!("R-032 {suite:?}: {observed}"));
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
 }

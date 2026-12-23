@@ -22,17 +22,21 @@ use cpb_conformance::captured::{
 use cpb_conformance::catalog::{remove_member, rename_group};
 use cpb_conformance::core_commands::Refusal;
 use cpb_conformance::group::{
-    Group, Member, admit_held_devices, approve_held_devices, bootstrap_with_host_code, event_kinds, group_with_members,
-    hosted_group, new_device, reported, settle_network, state_of, step, step_ok,
+    Group, Member, admit_held_devices, approve_held_devices, begin_member_sessions, bootstrap_with_host_code,
+    event_kinds, group_with_members, hosted_group, new_device, next_group_state, reported, settle_network, state_of,
+    step, step_ok,
 };
 use cpb_conformance::json::{self, Value};
-use cpb_conformance::manage::{Change, FormerHost, approve, move_host};
-use cpb_conformance::observe::{deliver_holding, holds_record, required};
+use cpb_conformance::manage::{
+    Change, FormerHost, admission_changes, approve, approve_on_captured_host, last_group_copy, move_host,
+};
+use cpb_conformance::observe::{CERTIFICATE, deliver_holding, holds_record, required};
 use cpb_conformance::runs::{
     RUN_TRANSFER_LENGTH, member_at, open_run_transfer, run_suite, transfer_goes_through, transfers_taken,
 };
 use cpb_conformance::states::{
-    discard_claim, discards, message_kind, sends_back, stays_stopped, stop_reasons, takes_nothing,
+    DeviceState, discard_claim, discards, expect_state, message_kind, sends_back, stays_stopped, stop_reasons,
+    takes_nothing,
 };
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
 use cpb_simulator::interface::Destination;
@@ -632,6 +636,128 @@ fn a_member_accepts_nothing_of_an_earlier_session_after_the_sender_is_named_agai
         if !discards(&mut world, claim, receiver.device, &sender.address, setup)? {
             failed.push(format!("{suite:?}: a setup packet of the earlier session was accepted"));
         }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// The group state a captured host shows a new device already names its key. Given the `HostLine` of that
+/// group state with its own line, the device takes nothing: it is not later than the one it was shown
+/// (impossible run `new_device_takes_no_state_it_was_shown`). Once the group owner approves a later one,
+/// the device takes its `HostLine` and is a group member (format 7.4, 9.9, C.3).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_new_device_takes_no_group_state_it_was_shown() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/schedule_hosts.rs::a_new_device_takes_no_group_state_it_was_shown";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let (group, host) = captured_host_group(&mut world, TEST, &captured, suite)?;
+        let device = new_device(&mut world, TEST, "new device", suite)?;
+        let participant = Participant::Device(device);
+        let line = (world.device_key(device)?, NEW_DEVICE_NAME.to_vec());
+        approve_on_captured_host(&mut world, &group, admission_changes(&[line]))?;
+        settle_network(&mut world, TEST)?;
+        bootstrap_with_captured_code(&mut world, TEST, &captured, &host, device, NEW_DEVICE_NAME)?;
+        let shown = state_of(&mut world, device)?;
+        let shown_line = host_line_for(&mut world, &captured, &host, device)?;
+        let claim = discard_claim(
+            TEST,
+            &[],
+            "models/bus/bus_impossible.pyv.part, run new_device_takes_no_state_it_was_shown; format 7.4, C.3",
+            "a new device takes nothing from a HostLine of the group state it was shown when it bootstrapped, though \
+             that one names it: nothing sent, stored or reported",
+        );
+        if !takes_nothing(&mut world, claim, device, ANYONE_ADDRESS, shown_line)? {
+            failed.push(format!("{suite:?}: the new device took the group state it was shown"));
+        }
+        world.isolated.push(participant);
+        rename_group(&mut world, TEST, &group, LATER_GROUP_NAME)?;
+        world.isolated.retain(|isolated| *isolated != participant);
+        let later_line = host_line_for(&mut world, &captured, &host, device)?;
+        let _ = world.inject(participant, ANYONE_ADDRESS, later_line)?;
+        let taken = state_of(&mut world, device)?;
+        let claim = Claim {
+            test: TEST,
+            requirements: &[],
+            section: "format 7.4, C.3",
+            expected: "the new device takes the HostLine of the next group state, which names it too, and is a group \
+                       member",
+            strength: Strength::Required,
+        };
+        let observed = format!(
+            "role {:?} with group state {}, then {:?} with {}",
+            shown.role, shown.group_state_number, taken.role, taken.group_state_number
+        );
+        let held = shown.role == cpb_role::CPB_ROLE_NEW_DEVICE
+            && taken.role == cpb_role::CPB_ROLE_MEMBER
+            && taken.group_state_number > shown.group_state_number;
+        if record(&world, claim, &observed, held)? == Outcome::Failed {
+            failed.push(format!("{suite:?}: {observed}"));
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// The captured host's `HostLine` of the group state it holds for `device`, with the line of `device`.
+fn host_line_for(
+    world: &mut World,
+    captured: &Captured,
+    host: &CapturedDevice,
+    device: usize,
+) -> Result<Vec<u8>, Failure> {
+    let peer = json::hex(&world.key_reference_of(device)?);
+    let (result, _) = captured.quietly(world, host, "host_line", [("peer", peer)])?;
+    Ok(bytes_of(&result, "bytes")?)
+}
+
+/// The host took a group state and its first group state certificate is not stored yet; a group member
+/// holds that group state too, brought by anyone. The member opens a transfer to the host, and the host
+/// takes it, still without a group state certificate (run
+/// `host_accepts_a_transfer_before_its_first_certificate`; format 6.7, 9.5, C.3).
+///
+/// Requirement: T-059
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_host_takes_a_transfer_before_its_first_certificate() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/schedule_hosts.rs::a_host_takes_a_transfer_before_its_first_certificate";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let group = group_with_members(&mut world, TEST, suite, ONE_MEMBER)?;
+        begin_member_sessions(&mut world, TEST, &group)?;
+        let member = member_at(&group, 0)?;
+        let host = group.host.device;
+        world.left_unconfirmed.push((host, CERTIFICATE));
+        next_group_state(&mut world, TEST, &group)?;
+        let bearer = captured.add_detached(&mut world, "bearer", suite)?;
+        let copy = last_group_copy(&world, &group)?;
+        let line = captured.host_line_of_copy(&mut world, &bearer, &copy, &member.reference)?;
+        let _ = world.inject(Participant::Device(member.device), &bearer.address, line)?;
+        settle_network(&mut world, TEST)?;
+        expect_state(&mut world, TEST, host, DeviceState::HostWithoutCertificate)?;
+        let numbers = [host, member.device].map(|device| state_of(&mut world, device).map(|s| s.group_state_number));
+        let [of_host, of_member] = numbers;
+        let (of_host, of_member) = (of_host?, of_member?);
+        step(
+            &world,
+            TEST,
+            "format 7.4, 11.3",
+            "the host and the group member hold the same group state, which the host has not certified yet",
+            &format!("the host holds {of_host}, the group member {of_member}"),
+            of_host == of_member,
+        )?;
+        let section = "models/bus/bus_traces.pyv.part, run host_accepts_a_transfer_before_its_first_certificate; format \
+                       9.5, C.3";
+        transfer_goes_through(&mut world, TEST, section, &member, &group.host)?;
+        expect_state(&mut world, TEST, host, DeviceState::HostWithoutCertificate)?;
+        world.left_unconfirmed.clear();
+        world.answer_held_stores(host)?;
+        settle_network(&mut world, TEST)?;
+        expect_state(&mut world, TEST, host, DeviceState::Host)?;
+        expect_state(&mut world, TEST, member.device, DeviceState::Member)?;
     }
     fail_if_any(TEST, SEED, &failed)
 }

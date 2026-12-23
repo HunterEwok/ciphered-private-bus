@@ -240,7 +240,7 @@ impl Pair {
                         group state ended their pipe, discards an announcement of the other with a lower boot \
                         count once a later group state links the two again: CPB_STATUS_DISCARDED, nothing sent, \
                         stored or reported";
-        let claim = discard_claim(test, &[], "format 7.2, 7.5", expected);
+        let claim = discard_claim(test, &["R-092"], "format 7.2, 7.5", expected);
         let mark = self.world.mark();
         if !discards(&mut self.world, claim, self.receiver.device, &self.sender.address, lower)? {
             failed.push("the earlier session was not discarded".to_owned());
@@ -266,6 +266,8 @@ impl Pair {
 /// two, by their permissions or by leaving the captured device out, and the next links them again, all
 /// in one session of the group member. It discards the earlier session, takes the later one again as a
 /// new pipe and takes one with a higher boot count (format 7.2, 7.5).
+///
+/// Requirement: R-092
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_lower_boot_count_is_discarded_after_the_two_are_linked_again() -> Result<(), Failure> {
@@ -402,6 +404,8 @@ fn a_new_session_of_the_receiver_takes_any_boot_count() -> Result<(), Failure> {
 /// device bootstraps again with its key, in one session of the host, and its first session announcement
 /// does not arrive: given the earlier session in its place, the host discards it. The announcement that
 /// was held back then opens the pipe, and the group owner names the device again (format 7.5, 8.2, 9.9).
+///
+/// Requirement: R-092
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_host_discards_a_lower_boot_count_of_a_device_that_came_back() -> Result<(), Failure> {
@@ -415,7 +419,7 @@ fn a_host_discards_a_lower_boot_count_of_a_device_that_came_back() -> Result<(),
         let expected = "a host that bootstraps a device again in the session in which it took sessions of that device \
                         discards an announcement of it with a lower boot count: CPB_STATUS_DISCARDED, nothing sent, \
                         stored or reported";
-        let claim = discard_claim(TEST, &[], "format 7.5, 8.2", expected);
+        let claim = discard_claim(TEST, &["R-092"], "format 7.5, 8.2", expected);
         if !discards(&mut two.world, claim, two.receiver.device, &two.sender.address, lower)? {
             failed.push(format!("{suite:?}: the host did not discard the earlier session"));
         }
@@ -462,4 +466,85 @@ fn bootstrap_unannounced(test: &str, two: &mut Pair) -> Result<Vec<Envelope>, Fa
         !held.is_empty() && reported(world, participant, mark, cpb_event_kind::CPB_EVENT_ADMISSION_REQUEST_HELD),
     )?;
     Ok(held)
+}
+
+/// A host took two sessions of a captured group member, which the group owner then leaves out while it is
+/// out of reach. Given the earlier session, the host answers with nothing, not with a `KeyNotInGroup`
+/// either; given the later one it answers with one `KeyNotInGroup`, as it answers any device its group state
+/// does not name (format 7.5, 7.6).
+///
+/// Requirement: R-092
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_host_does_not_answer_a_removed_device_with_a_lower_boot_count() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/remembered_boot_counts.rs::a_host_does_not_answer_a_removed_device_with_a_lower_boot_count";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut two = pair(TEST, suite, true)?;
+        let member = two.group.captured.first().cloned().ok_or("the group has no captured member")?;
+        two.world.isolated.push(Participant::Captured(two.sender.position));
+        remove_member(&mut two.world, TEST, &mut two.group, &member)?;
+        let lower = announced_again(&mut two.world, &two.captured, &two.sender, &two.earlier)?;
+        let lower = alone(&mut two.world, &two.captured, &two.sender, lower)?;
+        let equal = announced_again(&mut two.world, &two.captured, &two.sender, &two.later)?;
+        let equal = alone(&mut two.world, &two.captured, &two.sender, equal)?;
+        let device = two.receiver.device;
+        let expected = "a host discards an announcement of a device the group owner has removed with a lower boot count \
+                        than it took of it in its own session: CPB_STATUS_DISCARDED, no KeyNotInGroup, nothing sent, \
+                        stored or reported";
+        let claim = discard_claim(TEST, &["R-092"], "format 7.5, 7.6", expected);
+        if !discards(&mut two.world, claim, device, &two.sender.address, lower)? {
+            failed.push(format!("{suite:?}: the host did not discard the earlier session, or answered it"));
+        }
+        let mark = two.world.mark();
+        let _ = two.world.inject(Participant::Device(device), &two.sender.address, equal)?;
+        let sent = sent_kinds(&two.world, device, mark);
+        let claim = required(
+            TEST,
+            &[],
+            "format 7.5, 7.6",
+            "the host answers an announcement of that device with the boot count it remembers with one KeyNotInGroup",
+        );
+        let observed = format!("sent {sent:?}");
+        let answers = sent == [cpb_message_kind::CPB_MESSAGE_KEY_NOT_IN_GROUP];
+        if record(&two.world, claim, &observed, answers)? == Outcome::Failed {
+            failed.push(format!("{suite:?}: {observed}"));
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// A host remembers the boot count of a captured group member that the group owner then leaves out. The
+/// device comes back with a code of the host and a boot count below the one remembered, as after the loss of
+/// its records: the messages of a bootstrapping belong to the open code, not to the sessions of the group, so
+/// the host bootstraps it and holds its admission request (format 7.5, 8.2, 8.5).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_remembered_boot_count_does_not_stop_a_bootstrapping() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/remembered_boot_counts.rs::a_remembered_boot_count_does_not_stop_a_bootstrapping";
+    /// The boot count the device goes on from: its next session is its first.
+    const BEFORE_THE_FIRST_SESSION: i128 = 0;
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut two = pair(TEST, suite, true)?;
+        let host = Participant::Device(two.receiver.device);
+        two.captured.set(&mut two.world, &two.sender, "boot_count", Value::Number(BEFORE_THE_FIRST_SESSION))?;
+        let mark = two.world.mark();
+        let _ = bootstrap_unannounced(TEST, &mut two)?;
+        let requests = two.world.admission_requests(two.receiver.device)?.1.len();
+        let evidence = reported(&two.world, host, mark, cpb_event_kind::CPB_EVENT_COPIED_KEY_EVIDENCE);
+        let claim = required(
+            TEST,
+            &[],
+            "format 7.5, 8.2, 8.5",
+            "the host bootstraps a device whose boot count is below the one it remembers of it and holds its \
+             admission request",
+        );
+        let observed = format!("admission requests {requests}, copied key evidence {evidence}");
+        if record(&two.world, claim, &observed, requests == 1 && !evidence)? == Outcome::Failed {
+            failed.push(format!("{suite:?}: {observed}"));
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
 }

@@ -18,7 +18,7 @@ request.
 | `tests/conformance/` | the tests of the bus from the text | Rust |
 | `tests/stub/` | a library of the header that does nothing on the bus | C, written by `tools/make_ffi.py` |
 | `tools/build_stub.sh`, `tools/build_core_library.sh`, `tools/wrap_library.sh` | the builds of the library the tests link | shell |
-| `tools/run_conformance.sh`, `tools/library_features.py`, `tools/write_results.py` | a run against one commit of the implementation, whole and without the host, and its results files | shell, Python |
+| `tools/run_conformance.sh`, `tools/library_features.py`, `tools/run_tests.py`, `tools/write_results.py` | a run against one commit of the implementation, whole and without the host, and its results files | shell, Python |
 | `tools/cpb_format/` | a second reader and writer of the message format, read from `docs/spec/format-schema.json` | Python |
 | `tools/make_vectors.py` | the generator of the message vectors | Python |
 | `tools/cpb_device/`, `tools/captured_device.py` | devices whose keys the attacker holds, and a group owner with the owner keys, for the simulator | Python, on `tools/cpb_format` and `tools/cpb_crypto` |
@@ -256,6 +256,10 @@ hosts a group has it (`docs/spec/api.md`, Section 2.7), and writes a second file
 whose name ends with `-without-host`. There a function of the host has to return
 `CPB_STATUS_NOT_BUILT`, and the tests whose group has a core as its host stop at the first such
 function; the rest, those with a captured host among them, check a group member without that part.
+
+`tools/run_tests.py` runs the tests: it builds the test programs once and gives each test a process
+of its own, as many at once as `CPB_CONFORMANCE_JOBS` says or, without it, one for each processor.
+A test that crashes ends no other.
 
 The long tests, whose names begin with `long_`, such as the one that brings a key of suite 0x0005
 to its limit of 2^21 failed packets, are left out of that run and are run with

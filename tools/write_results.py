@@ -18,7 +18,7 @@ library did, not how the test looks.
   --missing-functions  the functions of include/cpb.h the library does not export, one a line
   --build-features     what cpb_build_features of the library returns: the parts it was built with
   --results-log        the lines the tests appended to the file named by CPB_RESULTS_LOG
-  --test-output        what `cargo test` printed, for the tests that ended without a result line
+  --test-output        what tools/run_tests.py printed, for the tests that ended without a result line
 """
 
 from __future__ import annotations
@@ -83,7 +83,8 @@ RUNNING_LINE = re.compile(
 )
 # The line with which a test program that ran to its end reports its tests.
 PROGRAM_RESULT_LINE = re.compile(r"^test result: ")
-FILTERED_OUT = re.compile(r"(?P<count>\d+) filtered out")
+# The line with which tools/run_tests.py says how many tests it did not run.
+LEFT_OUT = re.compile(r"^tests left out: (?P<count>\d+)$")
 FAILURE_HEADER = re.compile(r"^---- (?P<name>\S+) stdout ----$")
 FAILURE_END = re.compile(r"^(failures:|successes:)$")
 # Lines of what a failed test printed that could show its source: the place of a panic, a file
@@ -98,14 +99,14 @@ SOURCE_LINES = (
 
 @dataclass
 class TestRun:
-    """What `cargo test` printed: each test with its status, and what each failed test reported."""
+    """What tools/run_tests.py printed: each test with its status, and what each failed test reported."""
 
     statuses: dict[str, str] = field(default_factory=dict)
     reports: dict[str, str] = field(default_factory=dict)
     # Test programs that started and have not reported their tests at their end.
     unended: list[str] = field(default_factory=list)
-    # Tests the name filter of the run left out, summed over the test programs.
-    filtered_out: int = 0
+    # Tests the run left out: those another name filter would run, and the long ones unless asked.
+    left_out: int = 0
 
 
 def parse_test_output(text: str) -> TestRun:
@@ -121,12 +122,13 @@ def parse_test_output(text: str) -> TestRun:
             run.unended.append(program)
             continue
         if PROGRAM_RESULT_LINE.match(line):
-            # Programs run one after another: the line is of the one that started last.
+            # What a program printed stands in one piece: the line is of the one that started last.
             if run.unended and run.unended[-1] == program:
                 run.unended.pop()
-            left_out = FILTERED_OUT.search(line)
-            if left_out:
-                run.filtered_out += int(left_out.group("count"))
+            continue
+        left_out = LEFT_OUT.match(line)
+        if left_out:
+            run.left_out = int(left_out.group("count"))
             continue
         header = FAILURE_HEADER.match(line)
         if header:
@@ -390,14 +392,14 @@ def run_filter(test_filter: str | None, run: TestRun) -> list[str]:
     so, so that it cannot read as a run of all of it. Tests left out without a filter are the long
     tests a run leaves out unless asked."""
     if test_filter:
-        return [f"- Only tests whose names contain `{test_filter}` ran; tests not run: {run.filtered_out}."]
-    if run.filtered_out:
-        return [f"- Tests not run (the long tests, left out unless asked): {run.filtered_out}."]
+        return [f"- Only tests whose names contain `{test_filter}` ran; tests not run: {run.left_out}."]
+    if run.left_out:
+        return [f"- Tests not run (the long tests, left out unless asked): {run.left_out}."]
     return []
 
 
 def run_status(exit_status: int | None, unended: list[str]) -> list[str]:
-    """The exit status of `cargo test` and the test programs that ended without reporting their
+    """The exit status of the tests and the test programs that ended without reporting their
     tests, such as one whose process crashed: a run with either cannot read as clean."""
     if exit_status is None:
         return [""]

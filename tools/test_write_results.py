@@ -226,7 +226,7 @@ class FileTest(unittest.TestCase):
         self.assertNotIn("## Failures", text)
 
 
-# The exit status of `cargo test` when a test failed.
+# The exit status of tools/run_tests.py when a test failed.
 FAILED_RUN_STATUS = "101"
 CRASHED_OUTPUT = """\
      Running tests/start.rs (target/debug/deps/start-0123)
@@ -309,11 +309,7 @@ test fuzz_messages ... ok
 
 test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out
 
-     Running tests/start.rs (target/debug/deps/start-4567)
-
-running 0 tests
-
-test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out
+tests left out: 8
 """
 FILTER = "fuzz_"
 LEFT_OUT = 8

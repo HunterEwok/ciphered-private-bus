@@ -5,13 +5,15 @@
 # Runs the conformance suite against the library of one commit of the implementation and writes
 # the results file: builds the library without showing its sources (tools/build_core_library.sh),
 # checks that it exports every function of include/cpb.h, runs every test, those that wait for an
-# implementation included, and writes RESULTS_FILE (tools/write_results.py). Then it does the same with
+# implementation included, several at once (tools/run_tests.py), and writes RESULTS_FILE
+# (tools/write_results.py). Then it does the same with
 # the library built without the part of the host (docs/spec/api.md, Section 2.7), as a device that never
 # hosts has it, and writes the file beside RESULTS_FILE whose name ends with -without-host. The long
 # tests, whose names begin with long_, run only with CPB_CONFORMANCE_LONG=1. The captured devices run in the
 # Python that CPB_PYTHON names, with the libraries of tools/requirements.txt installed. With
 # CPB_CONFORMANCE_FILTER set, only the tests whose names contain it run, such as fuzz_ for a long run
-# of the fuzzers, and only with the whole library.
+# of the fuzzers, and only with the whole library. CPB_CONFORMANCE_JOBS says how many tests run at once;
+# without it there is one for each processor.
 #
 #   sh tools/run_conformance.sh COMMIT RESULTS_FILE
 #   CPB_CONFORMANCE_LONG=1 sh tools/run_conformance.sh COMMIT RESULTS_FILE
@@ -78,24 +80,20 @@ print(ctypes.CDLL(sys.argv[1]).cpb_build_features())
         exit 1
     fi
 
-    # Without CPB_CONFORMANCE_LONG=1 the long tests are left out. The option --skip looks for its text
-    # anywhere in a name, so each long test is named whole: a test with "too_long_" in its name still runs.
-    set -- --include-ignored
-    if [ "${CPB_CONFORMANCE_LONG:-0}" != 1 ]; then
-        (cd "$root/tests" && CPB_LIBRARY_DIR=$library cargo test --workspace -- --list) \
-            >"$folder/test-names.txt" 2>"$folder/list-errors.txt" || true
-        sed -n 's/^\(\(.*::\)\{0,1\}long_[^:]*\): test$/\1/p' "$folder/test-names.txt" >"$folder/long-tests.txt"
-        while read -r long_test; do
-            set -- "$@" --skip "$long_test"
-        done <"$folder/long-tests.txt"
+    # Every test has a process of its own, several at once; each appends whole lines to results.jsonl.
+    set --
+    if [ -n "${CPB_CONFORMANCE_JOBS:-}" ]; then
+        set -- "$@" --jobs "$CPB_CONFORMANCE_JOBS"
+    fi
+    if [ "${CPB_CONFORMANCE_LONG:-0}" = 1 ]; then
+        set -- "$@" --long
     fi
     if [ -n "${CPB_CONFORMANCE_FILTER:-}" ]; then
-        set -- "$@" "$CPB_CONFORMANCE_FILTER"
+        set -- "$@" --filter "$CPB_CONFORMANCE_FILTER"
     fi
     status=0
-    (cd "$root/tests" && CPB_LIBRARY_DIR=$library CPB_RESULTS_LOG=$folder/results.jsonl \
-        cargo test --workspace --no-fail-fast -- "$@") \
-        >"$folder/test-output.txt" 2>&1 || status=$?
+    CPB_LIBRARY_DIR=$library CPB_RESULTS_LOG=$folder/results.jsonl \
+        python3 "$root/tools/run_tests.py" "$@" >"$folder/test-output.txt" 2>&1 || status=$?
     python3 "$root/tools/write_results.py" --commit "$commit" --output "$results" \
         --build-info "$library/build-info.txt" --results-log "$folder/results.jsonl" \
         --test-output "$folder/test-output.txt" --build-features "$build_features" --exit-status "$status" \

@@ -242,19 +242,27 @@ MUTS = {
   'update_unavailable_is_sent_though_the_update_is_kept': ('update_is_unavailable_only_below_the_updates_the_host_keeps', [("  !le_e(hlow(h), s_epoch(d, n)) &\n  !copied(h, d) &\n", "  !copied(h, d) &\n", 1)]),
   'update_unavailable_is_sent_to_a_device_with_a_copied_key': ('nothing_is_sent_to_a_device_whose_key_is_copied', [("  !le_e(hlow(h), s_epoch(d, n)) &\n  !copied(h, d) &\n", "  !le_e(hlow(h), s_epoch(d, n)) &\n", 1)]),
   # the update unavailable packet taken from a device other than the host, made by the adversary, from another session
-  'update_unavailable_is_taken_from_any_device': ('update_unavailable_is_taken_only_from_the_current_host', [("  unavail(d, n, h, m) & host(known(d), h) &\n", "  unavail(d, n, h, m) &\n", 1)]),
-  'the_attacker_makes_update_unavailable_of_any_device': ('update_unavailable_taken_was_made_by_the_host', [("  (bad(h) & !gone(h, m) | bad(d)) &\n  (new(unavail(D, N, H, M))", "  (new(unavail(D, N, H, M))", 1)]),
-  'update_unavailable_is_taken_from_any_session': ('packet_is_accepted_only_from_the_session_held_of_its_sender nothing_is_accepted_from_a_device_whose_key_is_copied', [("  unavail(d, n, h, m) & host(known(d), h) &\n  peer(d, h, m) &\n", "  unavail(d, n, h, m) & host(known(d), h) &\n", 1)]),
+  'update_unavailable_is_taken_from_any_device': ('update_unavailable_is_taken_only_from_the_current_host', [("  unavail(d, n, h, m, p) & host(known(d), h) &\n", "  unavail(d, n, h, m, p) &\n", 1)]),
+  'the_attacker_makes_update_unavailable_of_any_device': ('update_unavailable_taken_was_made_by_the_host', [("  (bad(h) & !gone(h, m) | bad(d)) &\n  (new(unavail(D, N, H, M, P))", "  (new(unavail(D, N, H, M, P))", 1)]),
+  'update_unavailable_is_taken_from_any_session': ('packet_is_accepted_only_from_the_session_held_of_its_sender nothing_is_accepted_from_a_device_whose_key_is_copied', [("  unavail(d, n, h, m, p) & host(known(d), h) &\n  peer(d, h, m) &\n", "  unavail(d, n, h, m, p) & host(known(d), h) &\n", 1)]),
   # the adversary makes it from a session the host ended before it was captured; a device takes one made for an
   # older session of its own; a device other than the host of the group state it names makes one, or for itself
-  'the_attacker_makes_update_unavailable_in_an_ended_session': ('update_unavailable_taken_was_made_by_the_host', [("  (bad(h) & !gone(h, m) | bad(d)) &\n  (new(unavail(D, N, H, M))", "  (bad(h) | bad(d)) &\n  (new(unavail(D, N, H, M))", 1)]),
+  'the_attacker_makes_update_unavailable_in_an_ended_session': ('update_unavailable_taken_was_made_by_the_host', [("  (bad(h) & !gone(h, m) | bad(d)) &\n  (new(unavail(D, N, H, M, P))", "  (bad(h) | bad(d)) &\n  (new(unavail(D, N, H, M, P))", 1)]),
   'update_unavailable_is_taken_from_an_older_session': ('no_packet_from_an_older_session_of_the_sender', step('take_unavailable', ("  (forall X. taken(d, n, h, X) -> le_s(X, m)) &\n", ""))),
-  'update_unavailable_for_another_session_is_taken': ('accepted_packet_is_of_the_current_session_of_the_receiver', [("  n = boot(d) &\n  (new(old_sess) <-> old_sess | n != boot(d))\n", "  (new(old_sess) <-> old_sess | n != boot(d))\n", 1)]),
+  'update_unavailable_for_another_session_is_taken': ('accepted_packet_is_of_the_current_session_of_the_receiver', step('take_unavailable', ("  n = boot(d) &\n", ""))),
   # the host sends a certificate packet to a session nobody signed, or an update unavailable packet to a device that has
   # not fallen behind
-  'the_host_answers_a_session_nobody_signed': ('certificate_is_sent_only_to_a_session_its_device_announced', step('host_send_state', (" &\n  signed(d, n)\n", "\n"))),
+  'the_host_answers_a_session_nobody_signed': ('certificate_is_sent_only_to_a_session_its_device_announced', step('host_send_state', ("  signed(d, n) &\n", ""))),
   'update_unavailable_is_sent_to_a_member_not_behind': ('update_unavailable_comes_only_to_a_member_that_fell_behind', [("  !le_e(hlow(h), s_epoch(d, n)) &\n  !copied(h, d) &\n", "  !copied(h, d) &\n", 1)]),
   'a_device_that_is_not_the_host_sends_update_unavailable': ('only_the_host_makes_update_unavailable', [("  (hosting(h) | closing(h)) & d != h &\n  (new(unav_off)", "  (new(unav_off)", 1)]),
+  # the same update unavailable packet is taken again: the sequence number is not compared
+  'update_unavailable_is_taken_twice': ('packet_is_accepted_at_most_once', step('take_unavailable', (" &\n  !le_n(p, unav_top(d, n, h, m))\n", "\n"))),
+  # a packet is sealed with a key under a sequence number already used with it, in each step that makes a packet
+  'a_setup_packet_is_sealed_under_a_number_used': (bus_axioms.SEALED_PROPERTY, step('setup', (" &\n  !le_n(p, last_n(k_from(k), k_ss(k), k_to(k), k_rs(k)))\n", "\n"))),
+  'a_data_packet_is_sealed_under_a_number_used': (bus_axioms.SEALED_PROPERTY, step('send', (" &\n  !le_n(p, last_n(k_from(k), k_ss(k), k_to(k), k_rs(k)))\n", "\n"))),
+  'a_certificate_packet_is_sealed_under_a_number_used': (bus_axioms.SEALED_PROPERTY, step('host_send_state', (" &\n  !le_n(p, last_n(h, boot(h), d, n))\n", "\n"))),
+  'update_unavailable_is_sealed_under_a_number_used': (bus_axioms.SEALED_PROPERTY, step('host_unavailable', (" &\n  !le_n(p, last_n(h, boot(h), d, n))\n", "\n"))),
+  'an_evidence_packet_is_sealed_under_a_number_used': (bus_axioms.SEALED_PROPERTY, step('host_send_evidence', (" &\n  !le_n(p, last_n(h, boot(h), d, n))\n", "\n"))),
   # the member that took the update unavailable packet stops for good instead of waiting for the records
   'update_unavailable_stops_a_member': ('only_the_group_owner_removes_a_member', step('take_unavailable', ("  modifies unav_taken,", "  modifies removed, unav_taken,"), ("  (new(unav_not_host) <->", "  (new(removed(D)) <-> removed(D) | D = d) &\n  (new(unav_not_host) <->"))),
   # an announcement of a lower boot count answered by one not higher; an announcement of its own taken unchecked,
@@ -345,6 +353,9 @@ for st in SEND:
 for st in RECV_STEPS:
     ALARMS[(st, 'no_packet_to_or_from_a_device_with_a_revoked_key')] = 'a_receiver_accepts_from_a_device_with_a_revoked_key'
 ALARMS[('take_announce', 'no_packet_to_or_from_a_device_with_a_revoked_key')] = 'an_announcement_of_a_device_with_a_revoked_key_is_taken'
+# one key, one sequence number, one packet: the steps that make a packet, from the table of bus_axioms.py
+for st, (_, name) in bus_axioms.SEAL.items():
+    ALARMS[(st, bus_axioms.SEALED_PROPERTY)] = name
 # Four more properties say "this flag is never raised for any device": `device_without_a_session_takes_no_step`,
 # `stopped_device_takes_no_step_in_the_group`, `host_after_group_closure_only_brings_members_that_fell_behind` and
 # `only_the_current_host_acts_as_the_host`. bus_flags.py writes the flags into every step of a device, for every

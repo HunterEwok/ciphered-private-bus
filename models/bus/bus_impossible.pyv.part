@@ -2031,3 +2031,37 @@ unsat trace {
   take_state
   assert exists D, H, E. bootstrapped(D, H, E) & known(D) = E
 }
+# update_unavailable_packet_is_not_taken_twice
+#   axiom 6: "A device accepts a packet only if it belongs to its current pipe with the sender, and at most once."
+#   a member takes the same update unavailable packet of its host a second time
+#   guard: take_unavailable__g9
+unsat trace {
+  owner_decide
+  bind
+  take_state
+  compromise
+  adv_announce
+  take_announce
+  adv_unavailable
+  take_unavailable
+  take_unavailable
+  assert dup
+}
+# no_second_packet_under_the_sequence_number_of_a_key
+#   goal 7: "Only the sender and receiver of a packet can read its payload."
+#   a member opens a transfer to the host and seals a data packet of it with the key and the sequence number of the
+#   setup packet
+#   guard: send__g12
+unsat trace {
+  owner_decide
+  create_group
+  bind
+  take_state
+  restart
+  take_state
+  announce
+  take_announce
+  setup
+  send
+  assert sealed_twice
+}

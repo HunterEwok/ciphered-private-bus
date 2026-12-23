@@ -78,6 +78,11 @@
   sends that one back, also to a device whose key the group state certificate it holds revokes, and a
   device that takes an announcement signed with its own key under a boot count above its own makes the
   evidence itself;
+- the sequence number under which every packet is sealed with the key of its direction: a sender never
+  seals two packets with one key and one sequence number, and a receiver takes a packet whose content
+  has no number of its own, here the update unavailable packet, only under a sequence number above that
+  of every such packet it took under the key, so at most once; the key of a direction is here the two
+  sessions, and the numbers of a pipe they open again go on, where the format begins them anew;
 - bootstrapping of a new device by the host of the group state it holds;
 - transfers opened by a setup packet, with a declared length and an end-of-transfer flag, the
   receiver's own limit on packet numbers and the receiver's thresholds of transfers and packets: an
@@ -153,7 +158,8 @@ a folder that gets them whole.
    Many properties have the form "this flag is never raised" (nothing sent or accepted against a
    suspension, nothing taken, sent or accepted against a key revocation, nothing sent but to the host,
    and nothing but packets of the host accepted, before the group state certificate, this session,
-   this group state, at most once, only the session of a sender that the receiver holds, no older
+   this group state, at most once, no second packet sealed with one key and one sequence number,
+   only the session of a sender that the receiver holds, no older
    session of a sender, no older session of a receiver, no group state certificate taken, no transfer
    opened and no setup packet accepted while the group state held is not of the device's epoch, no
    group state of an epoch the device has left, no group state certificate that revokes the key of
@@ -181,9 +187,11 @@ a folder that gets them whole.
    delivers it and one of the host from the session of the host it holds, and that no other step
    writes what these steps take, that every step that takes a packet
    holds the conditions of its pipe (the step that takes an update unavailable packet changes nothing the
-   device keeps, so nothing depends on how often it is taken), and the conditions of goal 8 on copied keys and key
+   device keeps but the sequence number of the last one it took), that every step of a device that makes a
+   packet seals it under a sequence number above the last one sealed with the key of its direction and keeps
+   that number, and the conditions of goal 8 on copied keys and key
    revocations; no other step may do what a table covers. The removals of the conditions of the
-   pipe, and the properties each must break, come from its table. A step that does not hold the condition
+   pipe and of the sequence numbers, and the properties each must break, come from their tables. A step that does not hold the condition
    itself leaves the proof to show that the condition never holds when the step is taken. Every
    parameter of sort `dev` of a step of a device is named either as a device that takes the step or as one the step
    only speaks of, so a new step or parameter fails the check until it is named.
@@ -283,6 +291,12 @@ property (`--check-invariant`) or one step (`--check-transition`) at a time wher
 - The properties are those written in `bus.pyv`. Secrecy of the packet body, wire formats, the
   cryptographic algorithms and liveness are not in the model.
 - The assumptions on the environment are listed at the top of `bus.pyv`.
+- The key of a direction is the two sessions in the model. In the format a pipe that two sessions open
+  again has keys of its own and sequence numbers from zero (Sections 7.2 and 9.2); here the numbers go
+  on, and the receiver keeps the number it took for its whole session. A sequence number is any number
+  above the last one, not the next one, and the limit of the packets sealed with one key is not in the
+  model. The bootstrapping is one step, and a state request packet and a line packet are no steps, so
+  nothing is shown of their sequence numbers.
 - Some of what a device stores is in neither model as stored state: the admission requests a host
   holds and the groups of earlier epochs it keeps for the owner key update records it gives (the keys
   model has them only as facts that last), the count of failed attempts of a short code, and which

@@ -3,7 +3,7 @@
 
 | Directory | Model | Tool | Check | Status |
 |---|---|---|---|---|
-| [`bus/`](bus/README.md) | The bus: group states, the host and suspensions, epochs, the owner key updates the host keeps, group closure, sessions, transfers, the receiver's thresholds, and an adversary that owns the network and may compromise any device. Proved for any size. | mypyvy with Z3 and with CVC4, each by itself | `sh check_bus.sh` | checked |
+| [`bus/`](bus/README.md) | The bus: group states, the host and suspensions, epochs, the owner key updates the host keeps, group closure, sessions, the sequence numbers of packets, transfers, the receiver's thresholds, and an adversary that owns the network and may compromise any device. Proved for any size. | mypyvy with Z3 and with CVC4, each by itself | `sh check_bus.sh` | checked |
 | [`keys/`](keys/README.md) | The keys and messages of the bus: what proves the origin of every message, and bootstrapping of a new device by a bootstrapping code. | Tamarin | `sh check_keys.sh` | checked |
 | [`bus-ivy/`](bus-ivy/README.md) | A second, independent model of the rules of the bus, written from the specification. | Ivy | `ivy_check bus.ivy` reads the skeleton | in development |
 | [`keys-proverif/`](keys-proverif/README.md) | A second, independent model of the keys and messages of the bus, written from the specification. | ProVerif | `proverif keys.pv` reads the skeleton | in development |

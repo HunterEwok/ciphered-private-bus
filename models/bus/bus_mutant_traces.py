@@ -26,7 +26,7 @@ T = [
   take_cstate
   adv_unavailable
   take_unavailable
-  assert exists D, X, H, M. unav_taken(D, X, H, M) & !hunav_sent(D, X, H, M) & !bad(D) & !bad(H)
+  assert exists D, X, H, M, P. unav_taken(D, X, H, M, P) & !hunav_sent(D, X, H, M) & !bad(D) & !bad(H)
 }"""),
  # the host answers a session of an epoch for which it keeps the owner key update records with an update unavailable
  #   packet: an uncaptured device takes it though it has not fallen behind
@@ -45,7 +45,7 @@ T = [
   take_cstate
   host_unavailable
   take_unavailable
-  assert exists D, X, H, M. unav_taken(D, X, H, M) & !bad(D) & !bad(H) & le_e(hunav_low(D, X, H, M), s_epoch(D, X))
+  assert exists D, X, H, M, P. unav_taken(D, X, H, M, P) & !bad(D) & !bad(H) & le_e(hunav_low(D, X, H, M), s_epoch(D, X))
 }"""),
  # ... and from a session the host ended before it was captured: a member takes one made in a session of the host
  #   that ended at its restart
@@ -66,7 +66,7 @@ T = [
   compromise
   adv_unavailable
   take_unavailable
-  assert exists D, X, H, M. unav_taken(D, X, H, M) & !hunav_sent(D, X, H, M) & gone(H, M) & !bad(D)
+  assert exists D, X, H, M, P. unav_taken(D, X, H, M, P) & !hunav_sent(D, X, H, M) & gone(H, M) & !bad(D)
 }"""),
  # any captured device makes a certificate packet: an uncaptured device holds a group state certificate the key of the
  #   host never signed; the adversary that holds the host makes a certificate packet in a session the host ended before

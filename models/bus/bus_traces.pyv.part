@@ -321,20 +321,20 @@ sat trace {
   announce(the_host)
   announce(the_member)
   take_announce(the_member, the_host, boot(the_host))
-  host_send_state(the_host, the_member, boot(the_member), first_certificate)
+  host_send_state(the_host, the_member, boot(the_member), first_certificate, *)
   take_state(the_member, approved_state)
   take_cstate(the_member, boot(the_member), boot(the_host), first_certificate)
   take_announce(the_host, the_member, boot(the_member))
   assert k_from(first_transfer) = the_member & k_to(first_transfer) = the_host
-  setup(first_transfer, *)
+  setup(first_transfer, *, *)
   recv_setup(first_transfer, *, *)
   host_suspend(the_host, the_member, second_certificate)
-  host_send_state(the_host, the_member, boot(the_member), second_certificate)
+  host_send_state(the_host, the_member, boot(the_member), second_certificate, *)
   take_cstate(the_member, boot(the_member), boot(the_host), second_certificate)
   host_cancel(the_host, the_member, third_certificate)
-  host_send_state(the_host, the_member, boot(the_member), third_certificate)
+  host_send_state(the_host, the_member, boot(the_member), third_certificate, *)
   take_cstate(the_member, boot(the_member), boot(the_host), third_certificate)
-  send(first_transfer, *, *, *)
+  send(first_transfer, *, *, *, *)
   recv_d(first_transfer, *, *, *, *)
   assert exists K, Q, C, B. acc_d(K, Q, C) & !bad(k_from(K)) & !bad(k_to(K)) & l_honest(B) & l_gstate(B) = k_gstate(K) & l_susp(B, k_from(K)) & ever_l(k_from(K), l_num(B))
 }
@@ -375,17 +375,17 @@ sat trace {
   announce(the_host)
   announce(the_member)
   take_announce(the_member, the_host, boot(the_host))
-  host_send_state(the_host, the_member, boot(the_member), first_certificate)
+  host_send_state(the_host, the_member, boot(the_member), first_certificate, *)
   take_state(the_member, approved_state)
   take_cstate(the_member, boot(the_member), boot(the_host), first_certificate)
   assert k_from(first_transfer) = the_host & k_to(first_transfer) = the_member
-  setup(first_transfer, *)
+  setup(first_transfer, *, *)
   recv_setup(first_transfer, *, *)
   forget_t(the_member, the_host, k_tid(first_transfer))
   assert exists K, L. acc_setup(K, L) & le_t(k_tid(K), forgot_t(k_to(K), k_from(K)))
   restart(the_host, *)
   assert k_from(second_transfer) = the_host & k_to(second_transfer) = the_member & le_t(k_tid(second_transfer), k_tid(first_transfer))
-  setup(second_transfer, *)
+  setup(second_transfer, *, *)
   announce(the_host)
   take_announce(the_member, the_host, boot(the_host))
   recv_setup(second_transfer, *, *)
@@ -481,22 +481,22 @@ sat trace {
   announce(the_host)
   announce(the_member)
   take_announce(the_member, the_host, boot(the_host))
-  host_send_state(the_host, the_member, boot(the_member), first_certificate)
+  host_send_state(the_host, the_member, boot(the_member), first_certificate, *)
   take_state(the_member, approved_state)
   take_cstate(the_member, boot(the_member), boot(the_host), first_certificate)
   assert k_from(first_transfer) = the_host & k_to(first_transfer) = the_member
-  setup(first_transfer, *)
+  setup(first_transfer, *, *)
   recv_setup(first_transfer, *, *)
   forget_t(the_member, the_host, k_tid(first_transfer))
   assert exists K, L. acc_setup(K, L) & le_t(k_tid(K), forgot_t(k_to(K), k_from(K)))
   owner_decide(next_state, the_host)
   take_state(the_host, next_state)
   host_certify(the_host, second_certificate)
-  host_send_state(the_host, the_member, boot(the_member), second_certificate)
+  host_send_state(the_host, the_member, boot(the_member), second_certificate, *)
   take_state(the_member, next_state)
   take_cstate(the_member, boot(the_member), boot(the_host), second_certificate)
   assert k_from(second_transfer) = the_host & k_to(second_transfer) = the_member & le_t(k_tid(second_transfer), k_tid(first_transfer))
-  setup(second_transfer, *)
+  setup(second_transfer, *, *)
   recv_setup(second_transfer, *, *)
   assert exists K1, K2, L1, L2. acc_setup(K1, L1) & acc_setup(K2, L2) & k_from(K1) = k_from(K2) & k_to(K1) = k_to(K2) & k_gstate(K1) != k_gstate(K2) & k_gstate(K2) = known(k_to(K2)) & le_t(k_tid(K2), k_tid(K1)) & !bad(k_from(K1)) & !host(k_gstate(K2), k_to(K2))
 }
@@ -730,7 +730,7 @@ sat trace {
   announce(the_host)
   announce(the_member)
   take_announce(the_member, the_host, boot(the_host))
-  host_send_state(the_host, the_member, boot(the_member), first_certificate)
+  host_send_state(the_host, the_member, boot(the_member), first_certificate, *)
   take_state(the_member, approved_state)
   take_cstate(the_member, boot(the_member), boot(the_host), first_certificate)
   assert exists D, H. D != H & hosting(H) & host(known(D), H) & known(H) = known(D) & has_l(D) & !bad(D) & !bad(H)
@@ -748,7 +748,7 @@ sat trace {
   announce(the_host)
   announce(the_member)
   take_announce(the_member, the_host, boot(the_host))
-  host_send_state(the_host, the_member, boot(the_member), second_certificate)
+  host_send_state(the_host, the_member, boot(the_member), second_certificate, *)
   take_cstate(the_member, boot(the_member), boot(the_host), second_certificate)
   assert exists D, W1, W2, X, M, B. moved(D, W1, W2) & !bad(D) & !host(known(D), D) & hstate_packet(D, X, M, B) & g_epoch(l_gstate(B)) = W1 & g_epoch(known(D)) = W2 & !le_l(l_num(B), held_l(D))
 }
@@ -1106,17 +1106,17 @@ sat trace {
   announce(another_member)
   take_announce(the_member, the_host, boot(the_host))
   take_announce(another_member, the_host, boot(the_host))
-  host_send_state(the_host, the_member, boot(the_member), first_certificate)
-  host_send_state(the_host, another_member, boot(another_member), first_certificate)
+  host_send_state(the_host, the_member, boot(the_member), first_certificate, *)
+  host_send_state(the_host, another_member, boot(another_member), first_certificate, *)
   take_state(the_member, approved_state)
   take_cstate(the_member, boot(the_member), boot(the_host), first_certificate)
   take_state(another_member, approved_state)
   take_cstate(another_member, boot(another_member), boot(the_host), first_certificate)
   take_announce(the_member, another_member, boot(another_member))
   assert k_from(first_transfer) = another_member & k_to(first_transfer) = the_member
-  setup(first_transfer, *)
+  setup(first_transfer, *, *)
   assert k_from(second_transfer) = another_member & k_to(second_transfer) = the_member
-  setup(second_transfer, *)
+  setup(second_transfer, *, *)
   recv_setup(first_transfer, *, *)
   recv_setup(second_transfer, *, *)
   assert exists K1, K2, L1, L2. K1 != K2 & open(K1, L1) & open(K2, L2) & k_from(K1) = k_from(K2) & k_to(K1) = k_to(K2) & !bad(k_from(K1)) & !bad(k_to(K1)) & !host(k_gstate(K1), k_from(K1)) & !host(k_gstate(K1), k_to(K1))
@@ -1235,21 +1235,21 @@ sat trace {
   announce(another_member)
   take_announce(the_member, the_host, boot(the_host))
   take_announce(another_member, the_host, boot(the_host))
-  host_send_state(the_host, the_member, boot(the_member), first_certificate)
-  host_send_state(the_host, another_member, boot(another_member), first_certificate)
+  host_send_state(the_host, the_member, boot(the_member), first_certificate, *)
+  host_send_state(the_host, another_member, boot(another_member), first_certificate, *)
   take_state(the_member, approved_state)
   take_cstate(the_member, boot(the_member), boot(the_host), first_certificate)
   take_state(another_member, approved_state)
   take_cstate(another_member, boot(another_member), boot(the_host), first_certificate)
   take_announce(the_member, another_member, boot(another_member))
   assert k_from(first_transfer) = another_member & k_to(first_transfer) = the_member
-  setup(first_transfer, *)
+  setup(first_transfer, *, *)
   recv_setup(first_transfer, *, *)
   compromise(another_member)
   adv_evidence(another_member)
   take_evidence(the_member, another_member)
   assert k_from(second_transfer) = the_host & k_to(second_transfer) = the_member
-  setup(second_transfer, *)
+  setup(second_transfer, *, *)
   recv_setup(second_transfer, *, *)
   assert exists D, F, K, L, K2, L2. copied(D, F) & acc_setup(K2, L2) & k_from(K2) = F & k_to(K2) = D & (forall K1, L1. k_from(K1) = F & k_to(K1) = D -> !open(K1, L1)) & open(K, L) & k_to(K) = D & k_from(K) != F & host(k_gstate(K), k_from(K)) & !bad(D)
 }
@@ -1348,7 +1348,7 @@ sat trace {
   take_announce
   host_unavailable
   take_unavailable
-  assert exists D, H, X, M. unav_taken(D, X, H, M) & !removed(D) & !pending(D) & X = boot(D) & host(known(D), H) & oepoch(D) != oepoch(H) & !bad(D) & !bad(H)
+  assert exists D, H, X, M, P. unav_taken(D, X, H, M, P) & !removed(D) & !pending(D) & X = boot(D) & host(known(D), H) & oepoch(D) != oepoch(H) & !bad(D) & !bad(H)
 }
 # device_finds_out_that_its_key_is_copied
 #   goal 8: "A device that receives an announcement signed with its own key and a boot count it has not reached knows
@@ -1394,7 +1394,7 @@ sat trace {
   compromise
   adv_unavailable
   take_unavailable
-  assert exists D, X, H, M. unav_taken(D, X, H, M) & !hunav_sent(D, X, H, M) & bad(H) & !bad(D) & !removed(D) & !pending(D) & X = boot(D)
+  assert exists D, X, H, M, P. unav_taken(D, X, H, M, P) & !hunav_sent(D, X, H, M) & bad(H) & !bad(D) & !removed(D) & !pending(D) & X = boot(D)
 }
 # device_joins_after_the_host_dropped_the_old_update
 #   goal 10: "A group member that was absent passes through the epochs it missed in order, using the records of the
@@ -1440,7 +1440,7 @@ sat trace {
   announce(the_host)
   announce(the_member)
   take_announce(the_member, the_host, boot(the_host))
-  host_send_state(the_host, the_member, boot(the_member), first_certificate)
+  host_send_state(the_host, the_member, boot(the_member), first_certificate, *)
   take_state(the_member, approved_state)
   take_cstate(the_member, boot(the_member), boot(the_host), first_certificate)
   owner_update(oepoch(the_host), g_suite)
@@ -1451,10 +1451,10 @@ sat trace {
   host_trim(the_host, g_epoch(next_state))
   announce(the_host)
   take_announce(the_member, the_host, boot(the_host))
-  host_unavailable(the_host, the_member, boot(the_member))
-  take_unavailable(the_member, the_host, boot(the_member), boot(the_host))
+  host_unavailable(the_host, the_member, boot(the_member), *)
+  take_unavailable(the_member, the_host, boot(the_member), boot(the_host), *)
   take_state(the_member, next_state)
-  assert exists D, H, X, M, W1, W2. unav_taken(D, X, H, M) & moved(D, W1, W2) & oepoch(D) = W2 & oepoch(H) = W2 & known(D) = known(H) & member(known(D), D) & host(known(D), H) & D != H & !removed(D) & !bad(D) & !bad(H)
+  assert exists D, H, X, M, W1, W2, P. unav_taken(D, X, H, M, P) & moved(D, W1, W2) & oepoch(D) = W2 & oepoch(H) = W2 & known(D) = known(H) & member(known(D), D) & host(known(D), H) & D != H & !removed(D) & !bad(D) & !bad(H)
 }
 # bootstrapped_device_becomes_the_host_after_an_owner_key_update
 #   goal 10: "The group owner makes any device the host, a group member or a new device."
@@ -1739,7 +1739,7 @@ sat trace {
   announce(the_host)
   announce(the_member)
   take_announce(the_member, the_host, boot(the_host))
-  host_send_state(the_host, the_member, boot(the_member), first_certificate)
+  host_send_state(the_host, the_member, boot(the_member), first_certificate, *)
   take_state(the_member, approved_state)
   take_cstate(the_member, boot(the_member), boot(the_host), first_certificate)
   owner_update(oepoch(the_host), g_suite)
@@ -1751,9 +1751,9 @@ sat trace {
   host_trim(the_host, g_epoch(group_closure))
   announce(the_host)
   take_announce(the_member, the_host, boot(the_host))
-  host_unavailable(the_host, the_member, boot(the_member))
-  take_unavailable(the_member, the_host, boot(the_member), boot(the_host))
-  assert exists D, H, X, M. unav_taken(D, X, H, M) & closing(H) & closed_at(known(H)) & !removed(D) & !pending(D) & host(known(D), H) & !bad(D) & !bad(H)
+  host_unavailable(the_host, the_member, boot(the_member), *)
+  take_unavailable(the_member, the_host, boot(the_member), boot(the_host), *)
+  assert exists D, H, X, M, P. unav_taken(D, X, H, M, P) & closing(H) & closed_at(known(H)) & !removed(D) & !pending(D) & host(known(D), H) & !bad(D) & !bad(H)
 }
 # session_taken_once_is_remembered_across_group_states
 #   axiom 6: "A device accepts a packet only if it belongs to its current pipe with the sender, and at most once."
@@ -1846,7 +1846,7 @@ sat trace {
   announce(the_host)
   announce(the_member)
   take_announce(the_member, the_host, boot(the_host))
-  host_send_state(the_host, the_member, boot(the_member), first_certificate)
+  host_send_state(the_host, the_member, boot(the_member), first_certificate, *)
   take_cstate(the_member, boot(the_member), boot(the_host), first_certificate)
   assert exists D, F, S. marked(D, F) & peer(D, F, S) & !le_s(S, boot(F)) & bad(F) & !copied(D, F) & !bad(D)
   announce(another_member)
@@ -1978,21 +1978,21 @@ sat trace {
   announce(the_host)
   announce(the_member)
   take_announce(the_member, the_host, boot(the_host))
-  host_send_state(the_host, the_member, boot(the_member), first_certificate)
+  host_send_state(the_host, the_member, boot(the_member), first_certificate, *)
   take_state(the_member, approved_state)
   take_cstate(the_member, boot(the_member), boot(the_host), first_certificate)
   assert k_from(first_transfer) = the_host & k_to(first_transfer) = the_member
-  setup(first_transfer, packet_number)
+  setup(first_transfer, packet_number, *)
   recv_setup(first_transfer, packet_number, *)
   assert k_from(second_transfer) = the_host & k_to(second_transfer) = the_member
-  setup(second_transfer, packet_number)
+  setup(second_transfer, packet_number, *)
   recv_setup(second_transfer, packet_number, *)
-  send(second_transfer, packet_number, packet_number, last)
+  send(second_transfer, packet_number, packet_number, last, *)
   recv_d(second_transfer, packet_number, packet_number, *, last)
   assert k_from(third_transfer) = the_host & k_to(third_transfer) = the_member
-  setup(third_transfer, packet_number)
+  setup(third_transfer, packet_number, *)
   recv_setup(third_transfer, packet_number, k_tid(second_transfer))
-  send(first_transfer, packet_number, packet_number, *)
+  send(first_transfer, packet_number, packet_number, *, *)
   recv_d(first_transfer, packet_number, packet_number, *, *)
   assert exists K1, K3, L1, Q1, Q3, C. k_to(K1) = k_to(K3) & k_from(K1) = k_from(K3) & !le_t(k_tid(K3), k_tid(K1)) &
     acc_end(K3, Q3) & threshold_t(k_to(K3), k_from(K3)) = k_tid(K3) & open(K1, L1) & acc_d(K1, Q1, C) &
@@ -2172,4 +2172,35 @@ sat trace {
   setup
   recv_setup
   assert exists K, L. acc_setup(K, L) & hosting(k_to(K)) & ltop(k_gstate(K)) = zero_l & !bad(k_from(K)) & !bad(k_to(K))
+}
+# member_takes_a_second_update_unavailable_packet
+#   axiom 6: "A device accepts a packet only if it belongs to its current pipe with the sender, and at most once."
+#   the host tells a member that fell behind twice that it cannot bring it, in two packets it seals for the session of
+#   the member under two sequence numbers; the member takes both, each once, the second under the higher number
+sat trace {
+  owner_decide(approved_state, the_host)
+  create_group(the_host, oepoch(the_host))
+  bind(the_member)
+  take_state(the_host, approved_state)
+  restart(the_host, *)
+  host_certify(the_host, first_certificate)
+  announce(the_host)
+  announce(the_member)
+  take_announce(the_member, the_host, boot(the_host))
+  host_send_state(the_host, the_member, boot(the_member), first_certificate, *)
+  take_state(the_member, approved_state)
+  take_cstate(the_member, boot(the_member), boot(the_host), first_certificate)
+  owner_update(oepoch(the_host), g_suite)
+  owner_decide(next_state, the_host)
+  host_update(the_host, g_epoch(next_state))
+  restart(the_host, *)
+  take_state(the_host, next_state)
+  host_trim(the_host, g_epoch(next_state))
+  announce(the_host)
+  take_announce(the_member, the_host, boot(the_host))
+  host_unavailable(the_host, the_member, boot(the_member), *)
+  take_unavailable(the_member, the_host, boot(the_member), boot(the_host), *)
+  host_unavailable(the_host, the_member, boot(the_member), *)
+  take_unavailable(the_member, the_host, boot(the_member), boot(the_host), *)
+  assert exists D, H, X, M, P1, P2. unav_taken(D, X, H, M, P1) & unav_taken(D, X, H, M, P2) & !le_n(P2, P1) & sealed(H, M, D, X, P1) & sealed(H, M, D, X, P2) & X = boot(D) & !removed(D) & !pending(D) & !bad(D) & !bad(H)
 }

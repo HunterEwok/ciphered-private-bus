@@ -655,7 +655,8 @@ properties = ["accepted_packet_is_made_by_its_sender", "accepted_setup_packet_wa
 section = "7. Confidentiality and Authenticity"
 phrase = "Only the sender and receiver of a packet can read its payload."
 status = "proven"
-properties = ["payload_is_read_only_by_sender_and_receiver", "shared_secret_of_a_pipe_is_known_only_to_its_devices"]
+properties = ["payload_is_read_only_by_sender_and_receiver", "shared_secret_of_a_pipe_is_known_only_to_its_devices", "no_two_packets_are_sealed_with_one_key_and_sequence_number"]
+note = "the keys model proves the secrecy; the bus model proves the condition the format puts on the sender for it: no two packets are sealed with one key and one sequence number (format 9.2)"
 
 # ---------- 8. Limiting Damage
 

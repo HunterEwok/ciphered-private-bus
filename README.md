@@ -44,8 +44,9 @@ specification version 1.0.0:
   the bus, with a common form of request and response: Echo, Device Description and Transfer Receipt.
 
 The [models](models/README.md) of the bus and of its keys and messages are checked by the
-commands listed there. Second, independent models of the bus in Ivy and of its keys and
-messages in ProVerif, written from the specification, are in development and prove nothing yet.
+commands listed there. A second, independent model of the bus, written from the specification, is
+proved in Ivy. A second model of its keys and messages in ProVerif is in development and proves
+nothing yet.
 The reference implementation in Rust is in development: it reads and writes every message and
 packet of the format and holds the cryptography of the six cipher suites. The core that drives a
 device on top of them runs the sessions, pipes and transfers of group members; hosting, updates of

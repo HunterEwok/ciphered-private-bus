@@ -479,7 +479,8 @@ typedef enum cpb_log_level {
  */
 typedef enum cpb_check {
     /**
-     * No rule of the specification; see the status.
+     * No rule that has a value here; see the status. Also for a message the core discards only
+     * because its state does not take it (format C.3), where no other value names that.
      */
     CPB_CHECK_NONE = 0,
     /**
@@ -1089,7 +1090,8 @@ typedef enum cpb_transfer_end_reason {
  * A record the core keeps in nonvolatile memory. The application stores the bytes as they are, on
  * this device only and never in a backup, and gives them back with cpb_core_load_record at the next
  * start; CPB_RECORD_GROUP_COPY alone is made to leave the device and is not given back. The bytes
- * begin with the kind and the version of the form of the record.
+ * begin with the kind and the version of the form of the record, except those of
+ * CPB_RECORD_GROUP_COPY, which are the GroupCopy message itself (format 11.5).
  */
 typedef enum cpb_record_kind {
     /**
@@ -1200,9 +1202,11 @@ typedef enum cpb_record_kind {
     CPB_RECORD_APPROVED_CHANGE = 32,
     /**
      * Host, and a device that took a group copy: the group copy with the last approved group state
-     * or owner key update, which the application saves outside this device (format 11.5). It holds
-     * every display name and no private key. cpb_core_take_group_copy takes it on the device that
-     * is to become the host; cpb_core_load_record refuses it with CPB_STATUS_INVALID_ARGUMENT.
+     * or owner key update, which the application saves outside this device. The bytes are the
+     * GroupCopy message itself, from its message header on, with nothing before it (format 11.5).
+     * It holds every display name and no private key. cpb_core_take_group_copy takes these bytes as
+     * they are on the device that is to become the host; cpb_core_load_record refuses it with
+     * CPB_STATUS_INVALID_ARGUMENT.
      */
     CPB_RECORD_GROUP_COPY = 33,
     /** Makes the enumeration 32 bits wide; never a value. */
@@ -1234,7 +1238,9 @@ typedef enum cpb_event_kind {
      */
     CPB_EVENT_SESSION_STARTED = 0,
     /**
-     * The core holds a group state certificate in this session and may send transfers (goal 9).
+     * The core holds a group state certificate in this session and may send transfers (goal 9). The
+     * host holds the last one it issued, also in the new session after an owner key update made on
+     * it (format C.1).
      */
     CPB_EVENT_READY = 1,
     /**
@@ -1243,7 +1249,9 @@ typedef enum cpb_event_kind {
      */
     CPB_EVENT_GROUP_STATE_ACCEPTED = 2,
     /**
-     * The core moved to the next epoch by an owner key update (goal 10).
+     * The core moved to the next epoch by an owner key update that came on its own or in a group
+     * copy, once for each update (goal 10). A core that reaches a later epoch with a HostLine or a
+     * group state update packet reports only CPB_EVENT_GROUP_STATE_ACCEPTED, which gives the epoch.
      */
     CPB_EVENT_EPOCH_CHANGED = 3,
     /**
@@ -1317,8 +1325,8 @@ typedef enum cpb_event_kind {
      */
     CPB_EVENT_KEY_REVOCATION_CHANGED = 18,
     /**
-     * New device: an attempt with its short bootstrapping code failed; the detail gives the counts
-     * (format 8.6).
+     * New device: an attempt with its short bootstrapping code failed, also one in progress when
+     * the window closed; the detail gives the counts (format 8.6).
      */
     CPB_EVENT_SHORT_CODE_ATTEMPT_FAILED = 19,
     /**
@@ -1511,8 +1519,9 @@ typedef struct cpb_store {
      */
     bool secret;
     /**
-     * The version of the form of the record, which its bytes also begin with; for the application's
-     * information only.
+     * The version of the form of the record, which its bytes also begin with; 0 for
+     * CPB_RECORD_GROUP_COPY, whose bytes carry the version of the message format. For the
+     * application's information only.
      */
     uint16_t record_version;
     /**
@@ -1734,7 +1743,8 @@ typedef struct cpb_core_state {
      */
     uint32_t group_state_number;
     /**
-     * The host number of the group state certificate it holds.
+     * The host number of the group state certificate it holds, for the host the last one it issued;
+     * for a group member 0 until it has taken one in the epoch it is in.
      */
     uint32_t host_number;
     /**
@@ -2829,9 +2839,10 @@ cpb_status cpb_core_issue_device_bootstrapping_code(
 
 /**
  * New device: begins bootstrapping with a bootstrapping code, either one the host issued or the one
- * this device issued, and sends the new device announcement (format 8.2). The proposed display name
- * goes to the host in the bootstrap acknowledgement. Not thread-safe: call it for one object from
- * one thread at a time.
+ * this device issued, and sends the new device announcement (format 8.2). A code that names the key
+ * of another device gives CPB_STATUS_INVALID_ARGUMENT, and nothing is sent. The proposed display
+ * name goes to the host in the bootstrap acknowledgement. Not thread-safe: call it for one object
+ * from one thread at a time.
  *
  * @param core The core.
  * @param now The monotonic time in milliseconds.

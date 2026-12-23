@@ -813,12 +813,15 @@ Two group states with the same group and `group_state_number` are the same group
 
 The group states of an epoch are numbered one after another: the first has the number
 `first_group_state_number`, and the group state approved after group state N has the number N + 1.
-All group states of one epoch name the same device key as host: the group owner approves each of
-them on that host, and the host changes only with the epoch (Section 11.6). Two devices on which the
-first group state of the same epoch was approved would have one number approved twice, which the
-group owner does not do ([GOALS], Assumptions, 1). A device that holds a group state takes no group
-state of the same epoch with another host (Section 7.4). The first group state of an epoch that a
-device takes may name any host.
+The numbers begin anew in each epoch, so a number names a group state only together with its epoch.
+In an AnnouncementWithLine the epoch stands beside the number (Section 7.5); in a setup, data or
+line packet it is the epoch of the key (Sections 9.5 and 9.13); and the number in a state request
+packet is only given back in the answer (Sections 9.7 and 9.11). All group states of one epoch name
+the same device key as host: the group owner approves each of them on that host, and the host
+changes only with the epoch (Section 11.6). Two devices on which the first group state of the same
+epoch was approved would have one number approved twice, which the group owner does not do ([GOALS],
+Assumptions, 1). A device that holds a group state takes no group state of the same epoch with
+another host (Section 7.4). The first group state of an epoch that a device takes may name any host.
 
 ### 6.2. Group State Lines and Inclusion Proofs
 
@@ -1360,15 +1363,21 @@ stored a group state certificate of its group state (Section 6.7):
   each other group member of that group state, with that group member's line. `owner_key_updates` is
   the owner key updates made on that device, from the latest Group of the group copy it took on
   (Section 11.6).
-- A host sends one to a group member whose announcement comes with the line of an earlier group
-  state, comes without a line or is of an earlier epoch it serves (Section 7.5), once for each
-  session of that group member, before it answers the announcement. An announcement without a line
-  may be that of a former host that has not learned of the change (Section 11.6). In this HostLine
-  `owner_key_updates` holds the updates from the epoch of the announcement on. A host that has not
-  stored a certificate yet answers the announcement and sends the HostLine once it has, unless by
-  then the group member has shown its line in the host's group state or its session has been
-  replaced or has ended. A new device that the host has bootstrapped announces itself without a line
-  too, and gets its first group state in a group state update packet instead (Section 9.9).
+- A host sends one to a group member whose announcement does not come with its line in the group
+  state the host holds, once for each session of that group member, before it answers the
+  announcement. The announcement comes with that line if (`group_state_epoch`, `group_state_number`)
+  is the pair of the host's group state and the inclusion proof leads to its root (Section 7.5); an
+  announcement of an earlier epoch that comes with it draws no HostLine, since the group member
+  holds all that one would bring. An announcement without a line may be that of a former host that
+  has not learned of the change (Section 11.6). In this HostLine `owner_key_updates` holds the
+  updates from the epoch of the announcement on. While the host's group state is of an earlier epoch
+  than the announcement, the group member could not check it (check 2), and the host answers the
+  announcement and owes the HostLine until it holds a group state of that epoch or a later one;
+  Section 15 says what this means for the group member. A host that has not stored a certificate yet
+  answers the announcement and sends the HostLine once it has. It owes the HostLine no longer once
+  the group member has shown its line in the host's group state or its session has been replaced or
+  has ended. A new device that the host has bootstrapped announces itself without a line too, and
+  gets its first group state in a group state update packet instead (Section 9.9).
 
 A group member that both cases reach gets one HostLine, not two, and a device whose key the host has
 revoked or keeps as copied gets none. If the group member then sends the announcement of the same
@@ -1386,6 +1395,7 @@ sender, so that a group member need not keep the lines of other group members.
 ```
 struct {
     MessageHeader header;               /* kind = announcement_with_line */
+        uint16 group_state_epoch;           /* of the group state of `line` */
     uint32 group_state_number;          /* of the group state of `line` */
     ProvenLine line;                    /* the sender's */
     opaque announcement[...];           /* a whole SessionAnnouncement or
@@ -1394,15 +1404,18 @@ struct {
 ```
 
 A device sends each session announcement and addressed session announcement inside an
-AnnouncementWithLine with its own line in the group state it holds, in the epoch of the
-announcement. The line stands beside the signed announcement and not under its signature: the owner
-signature over the root of the tree authenticates it (Section 6.2), as a certificate in TLS is
-authenticated by its issuer and not by the key it names ([RFC8446], Section 4.4.2). An announcement
-sent back (Section 7.3) or carried as evidence travels alone. A new device that no group state names
-yet sends its announcements to its host alone; the host checks them with the key of the new device
-announcement (Section 8.2). The host sends its own announcements alone too: a group member checks
-them with the host's line it holds, and a group member of an earlier epoch (Section 7.1) could not
-use a line of the host's latest group state.
+AnnouncementWithLine with its own line in the group state it holds, which (`group_state_epoch`,
+`group_state_number`) names. The epoch of that group state is that of the announcement or, after an
+owner key update that the device took on its own, an earlier one (Section 6.5); an
+AnnouncementWithLine whose `group_state_epoch` is above `epoch` of its `announcement` is malformed.
+The line stands beside the signed announcement and not under its signature: the owner signature over
+the root of the tree authenticates it (Section 6.2), as a certificate in TLS is authenticated by its
+issuer and not by the key it names ([RFC8446], Section 4.4.2). An announcement sent back (Section
+7.3) or carried as evidence travels alone. A new device that no group state names yet sends its
+announcements to its host alone; the host checks them with the key of the new device announcement
+(Section 8.2). The host sends its own announcements alone too: a group member checks them with the
+host's line it holds, and a group member of an earlier epoch (Section 7.1) could not use a line of
+the host's latest group state.
 
 A device holds at most one session of each other device. It takes a session announcement or an
 addressed session announcement of a device whose session it holds only if it is of that same session,
@@ -1415,9 +1428,9 @@ A group member checks the announcement of the host of the group state it holds w
 host it holds (Sections 7.4 and 9.7), and takes it only if it does not keep the host's key as copied
 (Section 7.3). For any other device it takes the announcement only if:
 
-1. `group_state_number` is that of the group state it holds; with a later number it discards the
-   message and asks the host for that group state with a state request packet (Section 9.11), and
-   with an earlier one it discards the message;
+1. (`group_state_epoch`, `group_state_number`) is the pair of the group state it holds; with a later
+   pair (Section 5) it discards the message and asks the host for that group state with a state
+   request packet (Section 9.11), and with an earlier one it discards the message;
 2. `RefHash("CPB key reference", line.line.member_key)` equals `device` of the announcement, and the
    inclusion proof leads to the root of that group state (Section 6.2);
 3. a permission in that line or in its own links the two (Section 7.2);
@@ -1526,13 +1539,21 @@ struct {
 ```
 
 `code_secret` is 32 random bytes. The bootstrapping code carries no expiry time: the host keeps the
-code and its time limit and closes it when the limit passes or when bootstrapping succeeds.
+code and its time limit in volatile memory only and closes it when the limit passes or when
+bootstrapping succeeds. After a restart the host holds no open code. A code issued by the host names
+the Group of one epoch, so after an owner key update no new device is bootstrapped with it, although
+it stays open until its limit passes; a code issued by the new device names no Group and serves in
+any epoch.
 
 ### 8.2. New Device Announcement
 
 The first message of bootstrapping, from the new device. The host MUST answer only if `binder` is
-right (Section 10.3) and, for a code that names the new device, `RefHash("CPB key reference",
-device_key)` equals the code's `new_device`.
+right (Section 10.3) and, for a code that names the new device,
+`RefHash("CPB key reference", device_key)` equals the code's `new_device`. It answers no device
+whose key its group state already names: such a device is bootstrapped again only once the group
+owner has removed that key from the group, or with a new device key. It answers no new device either
+while it holds no group state of its epoch (Section 11.4), since the bootstrap packet carries one
+(Section 9.9); the code stays open. The same holds for a ShortCodeAnnouncement (Section 8.6).
 
 ```
 struct {
@@ -1638,9 +1659,12 @@ admission request is what the host holds about that device: its code number, its
 display name it proposes in the bootstrap acknowledgement (Section 9.9). It is no message and does
 not leave the host. The host holds it in nonvolatile memory until the group owner decides: until the
 host takes a group state that names the key (Section 11.3), or the group owner refuses the device.
-An owner key update does not change it. How many admission requests a host holds is a build
-parameter of the implementation, at most `max_members`; a host that holds that many answers no new
-device announcement and no short code announcement until the group owner has decided on one of them.
+An owner key update does not change it. The host holds no admission request for a key that its group
+state already names: it discards the bootstrap acknowledgement of a bootstrapping exchange with that
+key, begun before the group state named it, and MAY end the exchange earlier. How many admission
+requests a host holds is a build parameter of the implementation, at most `max_members`; a host that
+holds that many answers no new device announcement and no short code announcement until the group
+owner has decided on one of them.
 
 The code number is that of the bootstrapping code (Section 8.2); after a short bootstrapping code,
 which has no code number, it is `RefHash("CPB code number", pbkdf_salt)` over the salt of the new
@@ -1769,16 +1793,18 @@ the group:
   new device; elements are uncompressed points, as [RFC9180], Section 7.1.1, writes a public key
   (`Npe` bytes), and `w0` is a big-endian integer of `(Npe - 1) / 2` bytes. `K_main`,
   `K_confirmP`, `K_confirmV` and `K_shared` are those of [RFC9383], Section 3.4, each of `Npc` bytes.
-- **Count of failed attempts.** The new device takes one attempt at a time. Before it sends
-  ShortCodeDeviceAnnouncement it raises its count of failed attempts in nonvolatile memory, and it
-  lowers it again only when it has taken a valid confirmP; an attempt that ends in any other way,
-  including a restart, stays counted. After `max_short_code_failures` failed attempts it takes no
-  further attempt until a person opens a new window on the device: connectedhomeip closes its
-  window there, "As per specifications (Section 13.3), Nodes SHALL exit commissioning mode after
-  20 failed commission attempts" ([MATTER-SDK], `kMaxFailedCommissioningAttempts`). The count is
-  in nonvolatile memory because a count in memory that a restart clears gives an attacker who
-  can restart the device
-  `max_short_code_failures` attempts after each restart.
+- **Count of failed attempts.** The new device takes one attempt at a time. With SPAKE2+ a wrong
+  code shows first at the host, whose check of confirmV fails and which sends nothing, so the new
+  device does not learn of that failure: the attempt stays in progress until it ends as the window
+  does (below). Before it sends ShortCodeDeviceAnnouncement it raises its count of failed attempts
+  in nonvolatile memory, and it lowers it again only when it has taken a valid confirmP; an attempt
+  that ends in any other way, including a restart, stays counted. After `max_short_code_failures`
+  failed attempts it takes no further attempt until a person opens a new window on the device:
+  connectedhomeip closes its window there, "As per specifications (Section 13.3), Nodes SHALL exit
+  commissioning mode after 20 failed commission attempts" ([MATTER-SDK],
+  `kMaxFailedCommissioningAttempts`). The count is in nonvolatile memory because a count in memory
+  that a restart clears gives an attacker who can restart the device `max_short_code_failures`
+  attempts after each restart.
 - **Window.** The new device takes the attempts of a short code only within a window that a person
   opens on the device, outside the bus, and for at most `max_short_code_window` seconds from then,
   the longest time that connectedhomeip lets a device announce itself for commissioning
@@ -1841,13 +1867,15 @@ replaced as follows:
   `max_short_code_failures_in_a_row` failed attempts in a row the window closes, and a person may
   open a new window with the same code, as Note 5 allows; a new window sets back only that count.
   After `max_short_code_failures` failed attempts the code is spent, as Note 6 requires: a device
-  that shows its code issues a new one, and a device whose code is printed on it is bootstrapped with
-  a bootstrapping code of Section 8.1. The host counts in the same way: MAC_A lets whoever receives
-  it test one guess, so the host raises its counts when it takes ShortCodeDeviceAnnouncement, before
-  it sends ShortCodeConfirmation, and lowers them only once MAC_B has verified (Steps 2 and 30); an
-  exchange that ends in any other way stays counted. The host closes the code after
-  `max_short_code_failures_in_a_row` failed attempts in a row, until a person types it again, and
-  after `max_short_code_failures` in all.
+  that shows its code issues a new one, and a device whose code is printed on it is bootstrapped
+  with a bootstrapping code of Section 8.1. The host counts in the same way: MAC_A lets whoever
+  receives it test one guess, so the host raises its counts when it takes
+  ShortCodeDeviceAnnouncement, before it sends ShortCodeConfirmation, and lowers them only once
+  MAC_B has verified (Steps 2 and 30); an exchange that ends in any other way stays counted. The
+  host closes the code after `max_short_code_failures_in_a_row` failed attempts in a row, until a
+  person types it again, and after `max_short_code_failures` in all: at once if it saw the last of
+  them fail, by a check of its own, and otherwise when it takes the next ShortCodeDeviceAnnouncement
+  for that code, which it discards before it makes another MAC_A.
 
 ## 9. Packets
 
@@ -1975,8 +2003,11 @@ struct {
 ```
 
 - `group_state_number` is the number of the group state under which the sender made the packet; the
-  epoch is that of the key. A receiver takes a setup or data packet only if its `group_state_number`
-  is that of the group state the receiver holds (Section 9.13).
+  epoch of that group state is that of the key (Section 6.1). A receiver takes a setup or data
+  packet only if the epoch of the key and `group_state_number` are the pair of the group state the
+  receiver holds (Section 9.13). A device whose group state is of an earlier epoch than the key, as
+  after an owner key update that it took on its own (Section 6.5), therefore neither sends nor takes
+  a setup, data or line packet under that key until it holds a group state of that epoch.
 - `transfer_number` is at least 1 and greater than every transfer number the sender used before in
   the same session and group state; the receiver does not accept a transfer at or below its threshold
   for that sender ([GOALS], goal 4), and takes a setup packet at most once for each `transfer_number`
@@ -2037,14 +2068,17 @@ from which on it holds every owner key update (Section 13.3), so that it can ans
 that may follow; to a session of an earlier epoch it sends an update unavailable packet instead
 (Section 9.8).
 
-- If the receiver holds the group state that `group_state_certificate` names, it takes the group state
-  certificate as Section 6.7 says.
+- If `group_state_certificate` names the group state the receiver holds, and it is of the epoch the
+  receiver holds, the receiver takes the group state certificate as Section 6.7 says.
 - If `group_state_certificate` names a later group state or a later epoch than the receiver holds, the
   receiver asks the host for it with a state request packet (Section 9.11). It does not hold the
   `line_count` of that group state, so it checks `host`, `suspended` and `revoked` (Section 5) only
   when it takes the group state certificate from the group state update packet, and discards that
   packet if any of them is malformed.
-- Otherwise the receiver keeps what it holds.
+- Otherwise the receiver keeps what it holds. So does a group member that has taken an owner key
+  update on its own (Section 6.5) with a group state certificate of the group state it holds: that
+  group state is of an earlier epoch than the member, which takes no group state certificate until
+  it holds a group state of its own epoch.
 
 A group member takes a group state certificate only from a certificate packet or a group state
 update packet, made for its own session by a session of the host of the group state that the
@@ -2080,7 +2114,9 @@ struct {
   `group_state`, in order; it is empty within one epoch. The receiver reads it one link at a time
   (Section 13.3). A host that no longer holds the updates from the receiver's epoch sends an
   update unavailable packet instead (Section 9.8).
-- `group_state_number` is the number the receiver named in its state request.
+- `group_state_number` is the number the receiver named in its state request. In a packet that
+  answers no request, to a device the host has bootstrapped (Section 9.9), it is the number of the
+  group state the host held before `group_state`, and the receiver does not check it.
 - `host_line` is the line of the host of `group_state`, with its inclusion proof. `own_line` holds
   the receiver's own line with its inclusion proof and its display name if `group_state` names it,
   and is empty otherwise. `own_absence` has no neighbors if `own_line` is not empty, and is otherwise
@@ -2161,16 +2197,31 @@ struct {
 ```
 
 The host sends the bootstrap packet; it shows that the host knows the code secret, or with a short
-bootstrapping code the shared key of SPAKE2+ or SESPAKE, because only a key derived with it opens it, and gives the new device the group state the host holds and
-the host's line. The new device takes it only if the owner signature of `group_state` verifies over
-the Group of the bootstrap host announcement or of the short code host announcement (for a code
-issued by the host, the Group of the code, Section 8.3),
-`host_line_proof.line_index` equals `group_state.host`, `host_line.member_key` equals `device_key` of
-the bootstrap host announcement or the short code host announcement, and the proof leads to `group_state.root`. It then answers with the
-bootstrap acknowledgement, which carries only the display name it proposes. Nothing else is taken
-under the key of a bootstrapping exchange. After the acknowledgement, the host and the new device
-exchange addressed session announcements as Section 7.2 says, and the host sends the new device its
-first group state that names it in a group state update packet, as to any group member.
+bootstrapping code the shared key of SPAKE2+ or SESPAKE, because only a key derived with it opens
+it, and gives the new device the group state the host holds and the host's line. The new device
+takes it only if the owner signature of `group_state` verifies over the Group of the bootstrap host
+announcement or of the short code host announcement (for a code issued by the host, the Group of the
+code, Section 8.3), `host_line_proof.line_index` equals `group_state.host`, `host_line.member_key`
+equals `device_key` of the bootstrap host announcement or the short code host announcement, and the
+proof leads to `group_state.root`. It then answers with the bootstrap acknowledgement, which carries
+only the display name it proposes. Nothing else is taken under the key of a bootstrapping exchange.
+After the acknowledgement, the host and the new device exchange addressed session announcements as
+Section 7.2 says, and the host sends the new device its first group state that names it in a group
+state update packet, as to any group member but without a state request. Until the host has taken a
+packet from that device, it does not know whether the device holds that group state, and sends the
+group state update packet again beside each certificate packet; the device takes the one it can use
+and discards the other.
+
+The keys of a bootstrapping exchange belong to the two sessions (Section 10.2), so a new session of
+the host ends an exchange that has not ended yet. The code stays open, and the new device begins the
+bootstrapping again when its application says so. If the new device's answer comes to the host
+again, the host discards it and sends the bootstrap packet again; a new device that has taken the
+bootstrap packet takes nothing from another one of the same exchange but sends its acknowledgement
+again, since the first one may have been lost. If the new device restarts before the host has taken
+the acknowledgement, the exchange is over, the host holds no admission request, and the device,
+which holds the group state it was shown, waits for a group state that names it. Its application
+then erases what the device holds, with its device key and boot count ([GOALS], Assumptions, 4), and
+begins the bootstrapping again as that of a new device.
 
 ### 9.10. Failed Authentication
 
@@ -2217,11 +2268,14 @@ state or a later epoch than the member holds (Section 9.6), and once after it ha
 group state from a HostLine, which carries no display names (Section 7.4), in the session in which
 it exchanges packets with the host of that group state. A group member that waits for owner key
 updates sends none in the session in which the host told it so (Section 9.8). `group_state_number`
-is the number of the group state the member holds; its epoch is that of the key (Section 10.2). The
-host answers with a group state update packet from that group state to its own, also when the two
-are the same (Section 9.7), or with an update unavailable packet (Section 9.8). The number is
-sealed: a network observer does not learn which group state a member holds. A state request packet
-is 19 + 5 + 16 = 40 bytes.
+is the number of the group state the member holds. The epoch of that group state can be earlier than
+that of the key, after an owner key update that the member took on its own (Section 6.5). The host
+therefore does not compare the number with that of its own group state, but only gives it back in
+its answer: a group state update packet with its own group state, also when the member holds it
+already (Section 9.7), or an update unavailable packet (Section 9.8). A host whose group state is of
+an earlier epoch than the key discards the packet: no owner key update leads from the epoch of the
+member to that group state. The number is sealed: a network observer does not learn which group
+state a member holds. A state request packet is 19 + 5 + 16 = 40 bytes.
 
 ### 9.12. Packets Without a Number of Their Own
 
@@ -2245,13 +2299,14 @@ struct {
 Sent by a device to one session of each device it exchanges packets with, once the two have
 exchanged addressed session announcements and again each time it takes a new group state, in both
 cases to a device other than the host only once the sender holds the group state certificate of the
-group state it holds, taken in its current session (Section 9.5), so that
-the receiver holds the sender's line in the group state it holds and its display name. A new device
-that no group state names yet sends none. The receiver takes it only if `group_state_number` is that
-of the group state it holds, `RefHash("CPB key reference", named_line.line.line.member_key)` is
-`sender` of the key of the packet (Section 10.2), the inclusion proof leads to the root of that
-group state (Section 6.2), and the hash of `named_line.name` equals the line's `display_name_hash`
-(Section 6.3). It then holds that line and name for the sender's session in that group state.
+group state it holds, taken in its current session (Section 9.5), so that the receiver holds the
+sender's line in the group state it holds and its display name. A new device that no group state
+names yet sends none. The receiver takes it only if the epoch of the key and `group_state_number`
+are the pair of the group state it holds (Section 9.5),
+`RefHash("CPB key reference", named_line.line.line.member_key)` is `sender` of the key of the packet
+(Section 10.2), the inclusion proof leads to the root of that group state (Section 6.2), and the
+hash of `named_line.name` equals the line's `display_name_hash` (Section 6.3). It then holds that
+line and name for the sender's session in that group state.
 
 When a device takes the first line packet of a session in a group state and has already sent that
 session its own line packet of that group state, it sends it once more, under the conditions above:
@@ -2602,9 +2657,10 @@ but the device does nothing of a host any more, and takes the first group state 
 from a HostLine. If a HostLine names the former host as a group member, it goes on as a group member
 of that group state; if it does not, which the former host learns once it announces a session
 (Section 7.6), it reports to the application that the group owner has removed it and takes no
-further step in the group, as after a removal notice (Section 7.6). A group member that holds an
-earlier group state takes the new one from a HostLine too, so the group does not depend on the
-former host being reached.
+further step in the group, as after a removal notice (Section 7.6). It deletes what it held as host
+before it stops, and after a restart in between it first finishes deleting it. A group member that
+holds an earlier group state takes the new one from a HostLine too, so the group does not depend on
+the former host being reached.
 
 A host that has begun an epoch by an owner key update made on it, and holds no group state of that
 epoch yet, takes the first one that names another host from a HostLine as any group member does
@@ -2789,7 +2845,7 @@ Section 2.1.3).
 | InclusionProof | 4 + 32 · d, at most 516 | the same | the same | 4 + 48 · d, at most 772 | 4 + 32 · d, at most 516 | the same |
 | OwnerKeyUpdate | 271 | 16 397 | 9888 | 9920 | 461 | 271 |
 | GroupClosure | 239 | 16 365 | 9856 | 9872 | 429 | 239 |
-| AnnouncementWithLine with a SessionAnnouncement | 292 + min(2p, 4r, ceil(N/8)) + 32 · d | 5046 + min(2p, 4r, ceil(N/8)) + 32 · d | 6575 + min(2p, 4r, ceil(N/8)) + 32 · d | 8917 + min(2p, 4r, ceil(N/8)) + 48 · d | 290 + min(2p, 4r, ceil(N/8)) + 32 · d | 292 + min(2p, 4r, ceil(N/8)) + 32 · d |
+| AnnouncementWithLine with a SessionAnnouncement | 294 + min(2p, 4r, ceil(N/8)) + 32 · d | 5048 + min(2p, 4r, ceil(N/8)) + 32 · d | 6577 + min(2p, 4r, ceil(N/8)) + 32 · d | 8919 + min(2p, 4r, ceil(N/8)) + 48 · d | 292 + min(2p, 4r, ceil(N/8)) + 32 · d | 294 + min(2p, 4r, ceil(N/8)) + 32 · d |
 | GroupStateCertificate with empty sets | 194 | 2533 | 5966 | 7300 | 257 | 194 |
 | SessionAnnouncement | 174 | 3681 | 4570 | 6256 | 173 | 174 |
 | AddressedSessionAnnouncement | 303 | 4865 | 5754 | 7920 | 301 | 303 |
@@ -3066,6 +3122,12 @@ The values each place assigns are kept in the registries of Section 16.
   epoch (Section 7.4). Its application notices this only by its own timeout ([GOALS], Outside the
   Bus), and without the missing updates the device returns to the group only by bootstrapping again
   with a new device key (Section 13.3).
+- **A group member ahead of its group state.** A group member that has missed the group state that
+  names a new host, and has since taken owner key updates on their own past the epoch of that group
+  state, keeps only the Group of its own epoch and cannot check that group state any more (Section
+  7.4). It learns of the new host only with a group state of its own epoch or a later one. Until the
+  group owner approves one, it takes the former host for the host and holds no group state
+  certificate in its session, so it neither sends nor takes transfers (Section 9.5).
 - **Captured host.** A party that captures the host, with its device key, can suspend group members,
   leave out a key revocation or keep evidence to itself, issue no group state certificate, which
   keeps group members from exchanging packets with each other (Section 9.5), and withhold the group
@@ -3648,16 +3710,16 @@ An input of kind `carried` reaches a device only inside another message or outsi
 | Host without a group state certificate, Host | `group_closure` | if it is of the epoch it holds and passes the checks of Section 6.6, it records in nonvolatile memory that it took the group closure, ends its session and reports `CPB_EVENT_GROUP_CLOSED`; otherwise it discards it | Host after the group closure, the same | 6.6 |
 | Host after the group closure | `group_closure`, `owner_key_update`, `host_line`, `copied_key_evidence`, `key_not_in_group`, `announcement_with_state`, `new_device_announcement`, `bootstrap_device_announcement`, `short_code_announcement`, `short_code_device_announcement`, `short_code_device_confirmation` | discards it: it only brings group members that fell behind, and takes no group state, HostLine or packet (Section 6.6); evidence that its own key is copied stops it, as the row of its own announcement says | the same | 6.6 |
 | Stopped | `group_closure`, `owner_key_update`, `session_announcement`, `addressed_session_announcement`, `copied_key_evidence`, `host_line`, `announcement_with_line`, `key_not_in_group`, `announcement_with_state`, `new_device_announcement`, `bootstrap_host_announcement`, `bootstrap_device_announcement`, `short_code_announcement`, `short_code_host_announcement`, `short_code_device_announcement`, `short_code_confirmation`, `short_code_device_confirmation` | discards it: it takes no further step of the bus in that group, also after a restart | the same | 6.6, 7.3, 7.6, 13.2 |
-| Bootstrapped | `owner_key_update` | takes it as a link if it passes the checks of Section 6.5, holds the Group of the next epoch, ends its session and begins a new one in that epoch (Section 7.1), and drops what it holds of a group copy and what the group owner approved on it; the one approved on it and not yet taken, and any that fails a check, it discards | the same | 6.5, 7.1, 11.4, 11.5 |
+| Bootstrapped | `owner_key_update` | takes it as a link if it passes the checks of Section 6.5, holds the Group of the next epoch, reports `CPB_EVENT_EPOCH_CHANGED`, ends its session and begins a new one in that epoch (Section 7.1), and drops what it holds of a group copy and what the group owner approved on it; the one approved on it and not yet taken, and any that fails a check, it discards | the same | 6.5, 7.1, 11.4, 11.5 |
 | Group member without a group state certificate, Group member | `owner_key_update` | takes it as a link if it passes the checks of Section 6.5, holds the Group of the next epoch in nonvolatile memory, keeps the group state of the epoch before, reports `CPB_EVENT_EPOCH_CHANGED`, ends its session and begins a new one in that epoch, and obtains the group state of that epoch from the host (Sections 9.6 and 9.11), and drops what it holds of a group copy and what the group owner approved on it; the one approved on it and not yet taken, and any that fails a check, it discards | Group member without a group state certificate, the same | 6.5, 7.1, 9.6, 9.11, 11.4, 11.5 |
 | Host without a group state certificate, Host | `owner_key_update` | if it passes the checks of Section 6.5 and is not the one approved on it and not yet taken, it takes it as a link, holds the Group of the next epoch in nonvolatile memory, keeps the group state of the epoch before with its own line, stops being the host at once, reports `CPB_EVENT_HOST_LOST` and `CPB_EVENT_EPOCH_CHANGED`, drops what the group owner approved on it, deletes what it held as host, keeping the copied key evidence until it has sent it to the new host and the references of copied keys, and goes on as a group member: it ends its session and begins a new one in that epoch (Section 7.1); otherwise it discards it | Group member without a group state certificate, the same | 6.5, 7.1, 7.3, 11.3, 11.4, 11.6 |
 | Bootstrapped | `session_announcement` | if it is the announcement of its host: it checks the announcement with the host's line it holds and takes it unless it keeps the host's key as copied (Section 7.5); with a higher `boot_count` than the session it holds it replaces that session and ends the pipe with it, with the same `boot_count` and another `session_key` it holds copied key evidence (Section 7.3), and with a lower one it sends back the announcement it holds (Section 7.3), and it answers a session it takes with an addressed session announcement once for that pipe (Section 7.2); if the signature verifies with its own device key and `boot_count` is above its own, it raises its boot count to that value in nonvolatile memory, announces a session with it, holds the two announcements as evidence that its own key is copied, reports `CPB_EVENT_STOPPED` and stops (Section 7.3); any other it discards (Section 7.5) | the same, Stopped | 7.2, 7.3, 7.5, 9.9 |
 | Group member without a group state certificate, Group member | `session_announcement` | if it is the announcement of the host of the group state it holds: it checks the announcement with the host's line it holds and takes it unless it keeps the host's key as copied (Section 7.5); with a higher `boot_count` than the session it holds it replaces that session and ends the pipe with it, with the same `boot_count` and another `session_key` it holds copied key evidence (Section 7.3), and with a lower one it sends back the announcement it holds (Section 7.3); once it has taken the announcement, it sends that host the copied key evidence it has not yet sent to it and then keeps only the key reference (Section 7.3), and it answers a session it takes with an addressed session announcement inside an AnnouncementWithLine once for that pipe (Section 7.2); if it is the announcement it sent and the receiver sent back, or another one, signed with its own key: if the signature verifies with its own device key and `boot_count` is above its own, it raises its boot count to that value in nonvolatile memory, announces a session with it, holds the two announcements as evidence that its own key is copied, reports `CPB_EVENT_STOPPED` and stops (Section 7.3); any other it discards: an announcement of another device comes with its line (Section 7.5) | the same, Stopped | 7.2, 7.3, 7.5 |
 | Bootstrapped, Group member without a group state certificate, Group member | `addressed_session_announcement` | if it is addressed to its current session and is the announcement of the host of the group state it holds, it takes it as an announcement of the host (Section 7.5), sends that host the copied key evidence it has not yet sent to it and then keeps only the key reference (Section 7.3), answers with an addressed session announcement of its own if it has not made one for that pipe (Section 7.2), and then holds the keys of the pipe (Section 10.2); if the signature verifies with its own device key and `boot_count` is above its own, it raises its boot count to that value in nonvolatile memory, announces a session with it, holds the two announcements as evidence that its own key is copied, reports `CPB_EVENT_STOPPED` and stops (Section 7.3); one addressed to another session it discards (Section 7.2), and any other too (Section 7.5) | the same, Stopped | 7.2, 7.3, 7.5, 10.2 |
 | Bootstrapped | `announcement_with_line` | discards it: the group state it holds names no line of its own, so no permission links it with the sender (Sections 7.2 and 7.5) | the same | 7.2, 7.5 |
-| Group member without a group state certificate, Group member | `announcement_with_line` | takes the announcement as Section 7.5 says: the host's by the host's line it holds, after which it sends that host the copied key evidence it has not yet sent to it and then keeps only the key reference (Section 7.3), any other by the five checks of Section 7.5; with a later `group_state_number` it discards it and sends the host a state request packet (Section 9.11); it holds the session and the line of the sender, answers with an addressed session announcement inside an AnnouncementWithLine once for that pipe (Section 7.2), sends back the announcement it holds for a lower `boot_count` and holds copied key evidence for the same `boot_count` with another `session_key` (Section 7.3); if the signature verifies with its own device key and `boot_count` is above its own, it raises its boot count to that value in nonvolatile memory, announces a session with it, holds the two announcements as evidence that its own key is copied, reports `CPB_EVENT_STOPPED` and stops (Section 7.3); it discards any other | the same, Stopped | 7.2, 7.3, 7.5, 9.11 |
+| Group member without a group state certificate, Group member | `announcement_with_line` | takes the announcement as Section 7.5 says: the host's by the host's line it holds, after which it sends that host the copied key evidence it has not yet sent to it and then keeps only the key reference (Section 7.3), any other by the five checks of Section 7.5; with a later pair (`group_state_epoch`, `group_state_number`) it discards it and sends the host a state request packet (Section 9.11); it holds the session and the line of the sender, answers with an addressed session announcement inside an AnnouncementWithLine once for that pipe (Section 7.2), sends back the announcement it holds for a lower `boot_count` and holds copied key evidence for the same `boot_count` with another `session_key` (Section 7.3); if the signature verifies with its own device key and `boot_count` is above its own, it raises its boot count to that value in nonvolatile memory, announces a session with it, holds the two announcements as evidence that its own key is copied, reports `CPB_EVENT_STOPPED` and stops (Section 7.3); it discards any other | the same, Stopped | 7.2, 7.3, 7.5, 9.11 |
 | Host without a group state certificate | `session_announcement`, `addressed_session_announcement`, `announcement_with_line` | it holds no group state certificate only until it has stored the first one of the group state it has just taken (Section 6.7): it takes and answers the announcement as the Host does, but sends no certificate packet and no HostLine, which it owes until it has a certificate (Section 7.4), and the group waits as while a host is unavailable | the same | 6.7, 7.1, 7.4, 7.5, 9.6 |
-| Host | `session_announcement`, `announcement_with_line` | if the signature verifies with its own device key and `boot_count` is above its own, it raises its boot count to that value in nonvolatile memory, announces a session with it, holds the two announcements as evidence that its own key is copied, reports `CPB_EVENT_STOPPED` and stops (Section 7.3); if `device` is the key of a line of its group state, of an epoch it serves, it checks the announcement with that line over the Group of its epoch (Sections 7.1 and 7.5), holds the session as Section 7.5 says, sends back the announcement it holds for a lower `boot_count` (Section 7.3), sends a HostLine first, once for that session, if the announcement comes with the line of an earlier group state, comes without a line or is of an earlier epoch (Section 7.4), answers with an addressed session announcement once for that pipe (Section 7.2), and with the same bytes again if the announcement comes again with the line of its own group state (Section 7.4), and, once the two have exchanged addressed session announcements, sends a certificate packet with its latest group state certificate to a session of an epoch from which it holds every owner key update and an update unavailable packet to one of an earlier epoch (Sections 9.6 and 9.8); if it is the key of a new device it has bootstrapped, it checks it with the key of the new device announcement and answers it in the same way (Sections 7.5 and 9.9); if it is neither, it answers with a KeyNotInGroup, once for each key in each of its sessions (Section 7.6); it discards one of an epoch it does not serve (Section 7.1) | the same, Stopped | 6.7, 7.1, 7.2, 7.3, 7.4, 7.5, 7.6, 9.6, 9.8, 9.9 |
+| Host | `session_announcement`, `announcement_with_line` | if the signature verifies with its own device key and `boot_count` is above its own, it raises its boot count to that value in nonvolatile memory, announces a session with it, holds the two announcements as evidence that its own key is copied, reports `CPB_EVENT_STOPPED` and stops (Section 7.3); if `device` is the key of a line of its group state, of an epoch it serves, it checks the announcement with that line over the Group of its epoch (Sections 7.1 and 7.5), holds the session as Section 7.5 says, sends back the announcement it holds for a lower `boot_count` (Section 7.3), sends a HostLine first, once for that session, if the announcement does not come with the line of its own group state, or owes it as long as its group state is of an earlier epoch than the announcement (Section 7.4), answers with an addressed session announcement once for that pipe (Section 7.2), and with the same bytes again if the announcement comes again with the line of its own group state (Section 7.4), and, once the two have exchanged addressed session announcements, sends a certificate packet with its latest group state certificate to a session of an epoch from which it holds every owner key update and an update unavailable packet to one of an earlier epoch (Sections 9.6 and 9.8); if it is the key of a new device it has bootstrapped, it checks it with the key of the new device announcement and answers it in the same way (Sections 7.5 and 9.9); if it is neither, it answers with a KeyNotInGroup, once for each key in each of its sessions (Section 7.6); it discards one of an epoch it does not serve (Section 7.1) | the same, Stopped | 6.7, 7.1, 7.2, 7.3, 7.4, 7.5, 7.6, 9.6, 9.8, 9.9 |
 | Host | `addressed_session_announcement` | if it is addressed to its current session and comes from a group member or a new device whose session it holds, it takes it as Section 7.5 says, answers with an addressed session announcement of its own if it has not made one for that pipe (Section 7.2), holds the keys of the pipe (Section 10.2), and then sends the certificate packet or the update unavailable packet as for a session announcement (Sections 9.6 and 9.8), or, to a new device it has bootstrapped, its first group state that names it in a group state update packet once it holds one (Section 9.9); if the signature verifies with its own device key and `boot_count` is above its own, it raises its boot count to that value in nonvolatile memory, announces a session with it, holds the two announcements as evidence that its own key is copied, reports `CPB_EVENT_STOPPED` and stops (Section 7.3); it discards any other (Section 7.2) | the same, Stopped | 7.2, 7.3, 7.5, 9.6, 9.8, 9.9, 10.2 |
 | Host after the group closure | `session_announcement`, `addressed_session_announcement`, `announcement_with_line` | if the signature verifies with its own device key and `boot_count` is above its own, it raises its boot count to that value in nonvolatile memory, announces a session with it, holds the two announcements as evidence that its own key is copied, reports `CPB_EVENT_STOPPED` and stops (Section 7.3); it answers the announcements of group members as a host does (Section 7.1), and to a session of a group member sends, in the clear, the owner key updates it keeps from that group member's epoch on and then the group closure, or an update unavailable packet when it does not keep them (Sections 6.6 and 9.8); it discards any other | the same, Stopped | 6.6, 7.1, 7.3, 9.8 |
 | Bootstrapped | `copied_key_evidence` | discards it without checking it: only a group member and the host take copied key evidence | the same | 7.3 |
@@ -3665,15 +3727,15 @@ An input of kind `carried` reaches a device only inside another message or outsi
 | Host without a group state certificate, Host | `copied_key_evidence` | if it is about its own key and is valid, it stops (Sections 6.7 and 7.3); if it is about the key of a line of its group state and is valid, it keeps the evidence in nonvolatile memory, lists that line in `revoked` of the group state certificates it makes, and sends the evidence in evidence packets, after the certificate packet that carries the revocation, to each group member that exchanges packets with that device (Sections 6.7 and 9.14); any other it discards | Stopped, the same | 6.7, 7.3, 9.14 |
 | Bootstrapped | `host_line` | checks it as Section 7.4 says; if it passes and `own_line` names it, it moves into the epoch it reached, takes the group state, the host's line and its own line in nonvolatile memory, reports `CPB_EVENT_GROUP_STATE_ACCEPTED`, begins a new session if it reached a later epoch and then drops what it holds of a group copy, and sends the host a state request packet (Section 9.11); if `own_absence` shows its key absent, it is not removed: it discards the HostLine and waits for a group state that names it (Section 9.7); a group state not later than its own changes nothing; one that fails a check it discards | Group member without a group state certificate, the same | 7.4, 9.7, 9.11, 11.5 |
 | Group member without a group state certificate, Group member | `host_line` | checks it as Section 7.4 says; if it passes and `own_line` names it, it moves into the epoch it reached, takes the group state, the host's line and its own line in nonvolatile memory, reports `CPB_EVENT_GROUP_STATE_ACCEPTED`, ends its transfers, begins a new session if it reached a later epoch and then drops what it holds of a group copy, and sends the host of that group state a state request packet (Section 9.11); if `own_absence` shows its key absent, it keeps in nonvolatile memory that it was removed, reports `CPB_EVENT_STOPPED` and stops (Section 7.6); a group state not later than its own changes nothing; one that fails a check it discards | Group member without a group state certificate, Stopped, the same | 7.4, 7.6, 9.11, 11.5 |
-| Host without a group state certificate, Host | `host_line` | checks it as Section 7.4 says; one whose `group_state` names it as host it discards (Section 7.4); if it passes and names another host, it stops being the host at once, reports `CPB_EVENT_HOST_LOST`, drops what the group owner approved on it, deletes what it held as host, keeping the copied key evidence until it has sent it to the new host and the references of copied keys, and goes on as Section 11.6 says: as a group member of that group state if `own_line` names it, and otherwise it stops as removed; a group state not later than its own changes nothing; one that fails a check it discards | Group member without a group state certificate, Stopped, the same | 7.3, 7.4, 11.6 |
+| Host without a group state certificate, Host | `host_line` | checks it as Section 7.4 says; one whose `group_state` names it as host it discards (Section 7.4); if it passes and names another host, it stops being the host at once, reports `CPB_EVENT_HOST_LOST`, drops what the group owner approved on it, deletes what it held as host, keeping the copied key evidence until it has sent it to the new host and the references of copied keys, and goes on as Section 11.6 says: as a group member of that group state if `own_line` names it, and otherwise, once it has deleted what it held as host, it stops as removed; a group state not later than its own changes nothing; one that fails a check it discards | Group member without a group state certificate, Stopped, the same | 7.3, 7.4, 11.6 |
 | Bootstrapped | `key_not_in_group` | discards it: a new device that no group state it held has named discards a KeyNotInGroup | the same | 7.6 |
 | Group member without a group state certificate, Group member, Host without a group state certificate, Host | `key_not_in_group` | if it names its key and its current session, it answers its sender, at most once in the session, with an AnnouncementWithState: its group state, its line with the inclusion proof and its session announcement; otherwise it discards it | the same | 7.6 |
 | New device, Bootstrapped, Group member without a group state certificate, Group member | `announcement_with_state`, `new_device_announcement`, `bootstrap_device_announcement`, `short_code_announcement`, `short_code_device_announcement`, `short_code_device_confirmation` | discards it: only the host takes it | the same | 7.6, 8.2, 8.4, 8.6 |
 | Host without a group state certificate, Host | `announcement_with_state` | if it passes the checks of step 3 of Section 7.6, it answers with a HostLine that holds the owner key updates from the epoch of the announcement on and whose own_absence proves the device's key absent from its latest group state, once for each key in each of its sessions; a device of an epoch older than the oldest owner key update it holds gets nothing; any other it discards | the same | 7.4, 7.6, 13.3 |
-| Host without a group state certificate, Host | `new_device_announcement` | if `code_number` is that of an open bootstrapping code of its own, `binder` is right and, for a code that names the new device, the key is the one it names, it answers with a BootstrapHostAnnouncement (Sections 8.2 and 8.3), unless it holds as many admission requests as its build allows (Section 8.5) or keeps the key of the new device as copied (Section 7.3); otherwise it discards it | the same | 7.3, 8.2, 8.3, 8.5, 10.3 |
-| Host without a group state certificate, Host | `bootstrap_device_announcement` | if it passes the checks of Section 8.4, it takes it, holds the keys of the bootstrapping exchange (Section 10.2) and sends the bootstrap packet with the group state it holds and its line (Section 9.9); otherwise it discards it | the same | 7.3, 8.4, 9.9, 10.2 |
-| Host without a group state certificate, Host | `short_code_announcement` | if a person has typed a short bootstrapping code on it that is still open, it answers with a ShortCodeHostAnnouncement carrying shareP, unless it holds as many admission requests as its build allows (Section 8.5) or keeps the key of the new device as copied (Section 7.3); otherwise it discards it | the same | 7.3, 8.5, 8.6 |
-| Host without a group state certificate, Host | `short_code_device_announcement` | if it answers its ShortCodeHostAnnouncement, it checks confirmV and, if it verifies, answers with a ShortCodeConfirmation carrying confirmP; in suite 0x0005 it raises its counts first and answers with MAC_A; a failed check counts against the code, which it closes after `max_short_code_failures` failed checks, and in suite 0x0005 also after `max_short_code_failures_in_a_row` in a row; otherwise it discards it | the same | 8.6 |
+| Host without a group state certificate, Host | `new_device_announcement` | if `code_number` is that of an open bootstrapping code of its own, `binder` is right and, for a code that names the new device, the key is the one it names, it answers with a BootstrapHostAnnouncement (Sections 8.2 and 8.3), unless its group state names the key or is not of its epoch (Section 8.2), it holds as many admission requests as its build allows (Section 8.5) or it keeps the key of the new device as copied (Section 7.3); otherwise it discards it | the same | 7.3, 8.2, 8.3, 8.5, 10.3 |
+| Host without a group state certificate, Host | `bootstrap_device_announcement` | if it passes the checks of Section 8.4, it takes it, holds the keys of the bootstrapping exchange (Section 10.2) and sends the bootstrap packet with the group state it holds and its line (Section 9.9); one that comes again in the same exchange it discards, and sends the bootstrap packet again (Section 9.9); otherwise it discards it | the same | 7.3, 8.4, 9.9, 10.2 |
+| Host without a group state certificate, Host | `short_code_announcement` | if a person has typed a short bootstrapping code on it that is still open, it answers with a ShortCodeHostAnnouncement carrying shareP, unless its group state names the key or is not of its epoch (Section 8.2), it holds as many admission requests as its build allows (Section 8.5) or it keeps the key of the new device as copied (Section 7.3); otherwise it discards it | the same | 7.3, 8.2, 8.5, 8.6 |
+| Host without a group state certificate, Host | `short_code_device_announcement` | if it answers its ShortCodeHostAnnouncement, it checks confirmV and, if it verifies, answers with a ShortCodeConfirmation carrying confirmP; in suite 0x0005 it raises its counts first and answers with MAC_A, or, if a count is at its limit already, closes the code and discards it; a failed check counts against the code, which it closes after `max_short_code_failures` failed checks, and in suite 0x0005 also after `max_short_code_failures_in_a_row` in a row; otherwise it discards it | the same | 8.6 |
 | Host without a group state certificate, Host | `short_code_device_confirmation` | in suite 0x0005, if its device signature and MAC_B verify, it lowers its counts and sends the bootstrap packet (Section 9.9); a failed check, of the signature or of MAC_B, stays counted; in other suites, and if it awaits none, it discards it | the same | 8.6, 9.9 |
 | New device | `copied_key_evidence` | discards it without checking it: only a group member and the host take copied key evidence | the same | 7.3 |
 | New device | `bootstrap_host_announcement` | if it began bootstrapping with a code and the answer passes the checks of Section 8.3, it takes it and answers with a BootstrapDeviceAnnouncement (Section 8.4); otherwise it discards it | the same | 8.3, 8.4 |
@@ -3682,35 +3744,35 @@ An input of kind `carried` reaches a device only inside another message or outsi
 | New device | `short_code_confirmation` | if it answers its ShortCodeDeviceAnnouncement and confirmP is valid, it lowers its count of failed attempts again, and in suite 0x0005 sends a ShortCodeDeviceConfirmation with MAC_B under its device signature; if confirmP is not valid, the attempt fails and stays counted, and it reports `CPB_EVENT_SHORT_CODE_ATTEMPT_FAILED`; otherwise it discards it | the same | 8.6 |
 | New device | `setup`, `data`, `certificate`, `group_state_update`, `bootstrap_ack`, `update_unavailable`, `state_request`, `line`, `evidence` | discards it: it holds no key of a pipe under which a packet opens (Section 9.3), and nothing but the bootstrap packet is taken under the key of a bootstrapping exchange (Section 9.9) | the same | 9.3, 9.4, 9.9 |
 | New device | `bootstrap` | if it opens under the key of its bootstrapping exchange, after a valid confirmP with a short code, and passes the checks of Section 9.9, it takes the group state and the host's line, reports `CPB_EVENT_BOOTSTRAPPED`, answers with a bootstrap acknowledgement carrying its proposed display name, and the window of a short code closes (Section 8.6); otherwise it discards it | Bootstrapped, the same | 8.6, 9.9, 9.12 |
-| Bootstrapped | `setup`, `data`, `certificate`, `update_unavailable`, `state_request`, `evidence`, `bootstrap`, `bootstrap_ack` | discards it: it is no group member, the host gives it its first group state that names it in a group state update packet, and nothing else is taken under the key of a bootstrapping exchange | the same | 9.4, 9.5, 9.6, 9.8, 9.9, 9.12, 9.13 |
+| Bootstrapped | `setup`, `data`, `certificate`, `update_unavailable`, `state_request`, `evidence`, `bootstrap`, `bootstrap_ack` | discards it: it is no group member, the host gives it its first group state that names it in a group state update packet, and nothing else is taken under the key of a bootstrapping exchange; to a bootstrap packet that comes again in the exchange in which it was bootstrapped it sends its bootstrap acknowledgement again (Section 9.9) | the same | 9.4, 9.5, 9.6, 9.8, 9.9, 9.12, 9.13 |
 | Bootstrapped | `group_state_update` | checks it as Section 9.7 says; if `own_line` names it, it takes the group state, the host's line, its own line and name and the group name in nonvolatile memory, reports `CPB_EVENT_GROUP_STATE_ACCEPTED`, and takes the group state certificate as the first of that group state (Section 6.7); if `own_absence` shows its key absent, it discards the packet and waits for a group state that names it; any other it discards | Group member, the same | 6.7, 9.7, 9.9 |
 | Bootstrapped | `line` | takes the host's line and name if they pass the checks of Section 9.13; otherwise it discards it | the same | 9.13 |
 | Group member without a group state certificate | `setup`, `data` | from the host, as a group member does (below); from any other device it discards a setup packet, and so has no transfer in which to take a data packet | the same | 9.5, 9.13 |
-| Group member | `setup` | takes it if its `group_state_number` is that of the group state it holds, it holds the sender's line in that group state, the sender is the host or that line's `permissions` contain its line index, the transfer number is above its threshold for that sender and not taken before, and neither the sender's nor its own line is suspended, revoked or of a key it keeps as copied; it then reports `CPB_EVENT_TRANSFER_OPENED`; otherwise it discards it | the same | 6.7, 7.3, 9.5, 9.13 |
+| Group member | `setup` | takes it if the epoch of its key and its `group_state_number` are the pair of the group state it holds, it holds the sender's line in that group state, the sender is the host or that line's `permissions` contain its line index, the transfer number is above its threshold for that sender and not taken before, and neither the sender's nor its own line is suspended, revoked or of a key it keeps as copied; it then reports `CPB_EVENT_TRANSFER_OPENED`; otherwise it discards it | the same | 6.7, 7.3, 9.5, 9.13 |
 | Group member | `data` | takes it after the setup packet of its transfer, at most once for each `packet_number`, not above `max_transfer_length` or its own limit, not above the last packet of the transfer once it has taken that one, not marked last below a packet it has taken, not at or below its threshold for the transfer, and not from a suspended sender, and reports `CPB_EVENT_PACKET_ACCEPTED`; otherwise it discards it | the same | 9.5 |
 | Host without a group state certificate, Host | `setup` | takes it as a group member does: from a group member whose line it holds, whose `permissions` contain its line index, under the other checks of Section 9.5, and reports `CPB_EVENT_TRANSFER_OPENED`; otherwise it discards it | the same | 9.5, 9.13 |
 | Host without a group state certificate, Host | `data` | takes it as a group member does, under the checks of Section 9.5, and reports `CPB_EVENT_PACKET_ACCEPTED`; otherwise it discards it | the same | 9.5 |
-| Group member without a group state certificate, Group member | `certificate` | if the group state certificate names the group state it holds, it takes it as Section 6.7 says, reports `CPB_EVENT_READY` the first time in the session and `CPB_EVENT_SUSPENSION_CHANGED` or `CPB_EVENT_KEY_REVOCATION_CHANGED` where they change, and keeps its host number and hash in nonvolatile memory; if it names a later group state or epoch, it sends the host a state request packet (Section 9.11); otherwise it keeps what it holds | Group member, the same | 6.7, 9.6, 9.11 |
+| Group member without a group state certificate, Group member | `certificate` | if the group state certificate names the group state it holds, and that is of its epoch, it takes it as Section 6.7 says, reports `CPB_EVENT_READY` the first time in the session and `CPB_EVENT_SUSPENSION_CHANGED` or `CPB_EVENT_KEY_REVOCATION_CHANGED` where they change, and keeps its host number and hash in nonvolatile memory; if it names a later group state or epoch, it sends the host a state request packet (Section 9.11); otherwise it keeps what it holds | Group member, the same | 6.7, 9.6, 9.11 |
 | Group member without a group state certificate, Group member | `group_state_update` | checks it as Section 9.7 says and discards the whole packet at a failed check; a later group state with `own_line` it takes with the host's line, its own line and name and the group name, reports `CPB_EVENT_GROUP_STATE_ACCEPTED`, ends its transfers and takes the group state certificate as the first of that group state; at a later epoch it begins a new session there (Section 7.1) and drops what it holds of a group copy; with `own_absence` it keeps in nonvolatile memory that it was removed, reports `CPB_EVENT_STOPPED` and stops; for the group state it holds it takes the names and the group state certificate as Section 6.7 says; for an earlier one it takes nothing | Group member, Group member without a group state certificate, Stopped, the same | 6.7, 7.1, 7.6, 9.7, 11.5 |
 | Group member without a group state certificate, Group member | `update_unavailable` | if it comes from a session of the host of the group state it holds, under the key of a pipe whose Group is the Group it holds, it waits for the missing owner key updates and reports `CPB_EVENT_UPDATE_UNAVAILABLE`, and keeps everything else it holds, its session and its transfers included; if it waits already, the packet changes nothing; otherwise it discards it | the same | 9.8 |
 | Group member without a group state certificate, Group member | `bootstrap`, `bootstrap_ack` | discards it: the kind does not belong to the pair exchange of its key | the same | 9.4 |
 | Group member without a group state certificate, Group member | `state_request` | discards it: a state request goes only from a group member to the host | the same | 9.4 |
-| Group member without a group state certificate, Group member | `line` | takes the sender's line and name if they pass the checks of Section 9.13, also before it holds a group state certificate (Section 9.5); if it is the first line packet of that session in that group state and it has already sent that session its own, it sends its own once more (Section 9.13); a line packet whose `group_state_number` is not that of the group state it holds, or that fails another check, it discards | the same | 9.5, 9.13 |
+| Group member without a group state certificate, Group member | `line` | takes the sender's line and name if they pass the checks of Section 9.13, also before it holds a group state certificate (Section 9.5); if it is the first line packet of that session in that group state and it has already sent that session its own, it sends its own once more (Section 9.13); a line packet whose key and `group_state_number` do not name the group state it holds (Section 9.5), or that fails another check, it discards | the same | 9.5, 9.13 |
 | Group member without a group state certificate, Group member | `evidence` | takes the evidence in it from the host as Section 7.3 says, without sending it back to the host; evidence about a device whose session it does not hold it discards | the same | 7.3, 9.14 |
 | Host without a group state certificate, Host | `certificate`, `group_state_update`, `update_unavailable`, `evidence` | discards it: these kinds go only from the host to a group member | the same | 9.4 |
-| Host | `state_request` | answers with a group state update packet from the group state the member names to its own, also when the two are the same, with its line, the member's own line and name, the group name and its group state certificate, or, when it no longer holds the owner key updates from the member's epoch on, with an update unavailable packet | the same | 9.7, 9.8, 9.11, 13.3 |
+| Host | `state_request` | answers with a group state update packet from the group state the member names to its own, also when the two are the same, with its line, the member's own line and name, the group name and its group state certificate, or, when it no longer holds the owner key updates from the member's epoch on, with an update unavailable packet; if its group state is of an earlier epoch than the key of the packet, it discards it (Section 9.11) | the same | 9.7, 9.8, 9.11, 13.3 |
 | Host without a group state certificate | `state_request` | discards it: it holds no group state certificate to put in a group state update packet (Sections 6.7 and 9.7) | the same | 6.7, 9.7, 9.11 |
 | Host without a group state certificate, Host | `line` | takes the sender's line and name if they pass the checks of Section 9.13; if it is the first line packet of that session in that group state and it has already sent that session its own, it sends its own once more (Section 9.13); otherwise it discards it | the same | 9.13 |
 | Host after the group closure | `setup`, `data`, `certificate`, `group_state_update`, `bootstrap`, `bootstrap_ack`, `update_unavailable`, `state_request`, `line`, `evidence` | discards it: it takes no packet | the same | 6.6 |
 | Stopped | `setup`, `data`, `certificate`, `group_state_update`, `bootstrap`, `bootstrap_ack`, `update_unavailable`, `state_request`, `line`, `evidence` | discards it: it takes no further step of the bus in that group | the same | 6.6, 7.3, 7.6 |
 | Host without a group state certificate, Host | `bootstrap` | discards it: a bootstrap packet goes only from the host to a new device | the same | 9.4 |
-| Host without a group state certificate, Host | `bootstrap_ack` | if it opens under the key of a bootstrapping exchange of its own and is the first such packet, it holds the admission request in nonvolatile memory until the group owner decides, reports `CPB_EVENT_ADMISSION_REQUEST_HELD` and `CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED`, closes the code, and then exchanges addressed session announcements with the new device (Section 9.9); otherwise it discards it | the same | 8.1, 8.5, 9.9, 9.12 |
+| Host without a group state certificate, Host | `bootstrap_ack` | if it opens under the key of a bootstrapping exchange of its own, is the first such packet and comes from a key that its group state does not name (Section 8.5), it holds the admission request in nonvolatile memory until the group owner decides, reports `CPB_EVENT_ADMISSION_REQUEST_HELD` and `CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED`, closes the code, and then exchanges addressed session announcements with the new device (Section 9.9); otherwise it discards it | the same | 8.1, 8.5, 9.9, 9.12 |
 | New device | `startup` | it writes a new random seed before it makes any key or random value (Section 15); it keeps its device key, boot count, random seed, the registration of a short bootstrapping code and its count of failed attempts in nonvolatile memory, and loses its session, a bootstrapping code it began with and the keys of a bootstrapping exchange in progress; an open window of a short code closes, and an attempt in progress ends and stays counted (Section 8.6) | the same | 8.6, 15 |
 | Host without a group state | `startup` | it writes a new random seed before it makes any key or random value (Section 15); it keeps what it holds in nonvolatile memory, loses its draft and begins no session; if it holds something approved and not yet taken, it gives the application the same group copy again (Sections 11.3 and 11.4) | the same | 11.2, 11.3, 11.4, 15 |
 | Bootstrapped | `startup` | it writes a new random seed before it makes any key or random value (Section 15); it keeps what it holds in nonvolatile memory and loses its session, its pipes, the sessions and lines of other devices and its transfers (Section 7.1); it begins a new session; if it holds an owner key update approved and not yet taken, it gives the application the same group copy again (Section 11.4) | the same | 7.1, 9.5, 11.4, 15 |
 | Host after the group closure | `startup` | it writes a new random seed before it makes any key or random value (Section 15); it keeps what it holds in nonvolatile memory and loses its session, its pipes, the sessions and lines of other devices and its transfers (Section 7.1); it begins a new session | the same | 7.1, 9.5, 15 |
 | Group member without a group state certificate, Group member | `startup` | it writes a new random seed before it makes any key or random value (Section 15); it keeps what it holds in nonvolatile memory and loses its session, its pipes, the sessions and lines of other devices and its transfers (Section 7.1); it begins a new session, in which it holds no group state certificate yet (Section 6.7); if it holds an owner key update approved and not yet taken, it gives the application the same group copy again (Section 11.4) | Group member without a group state certificate | 6.7, 7.1, 9.5, 11.4, 15 |
-| Host without a group state certificate, Host | `startup` | it writes a new random seed before it makes any key or random value (Section 15); it keeps what it holds in nonvolatile memory, the FullGroupState and the last group state certificate it issued included (Sections 6.4 and 6.7), loses its session, its pipes, the sessions and lines of other devices, its transfers and its draft (Section 7.1), and begins a new session; if it holds something approved and not yet taken, it gives the application the same group copy again (Sections 11.3 and 11.4) | the same | 6.4, 6.7, 7.1, 11.3, 11.4, 15 |
+| Host without a group state certificate, Host | `startup` | it writes a new random seed before it makes any key or random value (Section 15); it keeps what it holds in nonvolatile memory, the FullGroupState and the last group state certificate it issued included (Sections 6.4 and 6.7), loses its session, its pipes, the sessions and lines of other devices, its transfers, its draft and its open bootstrapping codes (Sections 7.1 and 8.1), and begins a new session; if it had stopped being the host as removed and not yet deleted all that it held as host, it deletes the rest and then stops instead (Section 11.6); if it holds something approved and not yet taken, it gives the application the same group copy again (Sections 11.3 and 11.4) | the same, Stopped | 6.4, 6.7, 7.1, 8.1, 11.3, 11.4, 11.6, 15 |
 | Stopped | `startup` | it keeps that it stopped and announces no session | the same | 6.6, 7.3, 7.6 |
 | New device | `session_lifetime_end`, `packet_key_limit` | changes nothing: it holds no group state that bounds a session, and no key of a pipe | the same | 7.1, 9.2 |
 | Bootstrapped, Host without a group state certificate, Host, Host after the group closure | `session_lifetime_end`, `packet_key_limit` | ends its session, erases its session private key and the keys of its pipes, and begins a new session; a device whose session was under the largest boot count stops instead (Section 13.2) | the same, Stopped | 7.1, 9.2, 13.2 |
@@ -3731,7 +3793,7 @@ An input of kind `carried` reaches a device only inside another message or outsi
 | Host without a group state | `cpb_core_draft_begin`, `cpb_core_draft_add_member`, `cpb_core_draft_remove_member`, `cpb_core_draft_set_permissions`, `cpb_core_draft_set_session_lifetime`, `cpb_core_draft_set_group_name` | changes its draft of the group state it is to host; one that holds the full group state of a group copy refuses it until it has updated the owner key (Section 11.6); it refuses to remove its own line. A device that holds something approved and not yet taken refuses it (Section 11.3) | the same | 11.2, 11.3, 11.6 |
 | Host without a group state certificate, Host | `cpb_core_draft_begin`, `cpb_core_draft_add_member`, `cpb_core_draft_remove_member`, `cpb_core_draft_set_permissions`, `cpb_core_draft_set_session_lifetime`, `cpb_core_draft_set_group_name` | begins a draft from the group state it hosts, or changes the draft it has begun; it adds only a device whose admission request it holds, and refuses to remove its own line. A device that holds something approved and not yet taken refuses it (Section 11.3) | the same | 8.5, 11.3 |
 | Host without a group state | `cpb_core_approve_draft` | asks for the owner signature, stores the group state as approved, gives the application the group copy and, once it is saved, takes the group state as its host: it begins a session, issues the first group state certificate at once (Section 6.7), reports `CPB_EVENT_GROUP_STATE_ACCEPTED` and sends each other group member a HostLine (Section 7.4); a draft that has no line of it it refuses; without the signature or a confirmed copy it takes nothing. A device that holds something approved and not yet taken refuses it (Section 11.3) | Host, Host without a group state certificate, the same | 6.7, 7.1, 7.4, 11.2, 11.3, 11.5, 11.6 |
-| Host without a group state certificate, Host | `cpb_core_approve_draft` | asks for the owner signature, stores the group state as approved and gives the application the group copy; once the copy is saved, it takes the group state, ends its transfers, reports `CPB_EVENT_GROUP_STATE_ACCEPTED`, issues the first group state certificate of it at once (Section 6.7) and deletes the admission requests of the devices it names; without the signature or a confirmed copy it takes nothing. A device that holds something approved and not yet taken refuses it (Section 11.3) | Host, Host without a group state certificate, the same | 6.1, 6.7, 8.5, 11.3, 11.5 |
+| Host without a group state certificate, Host | `cpb_core_approve_draft` | asks for the owner signature, stores the group state as approved and gives the application the group copy; once the copy is saved, it takes the group state, ends its transfers, reports `CPB_EVENT_GROUP_STATE_ACCEPTED`, issues the first group state certificate of it at once (Section 6.7) and deletes the admission requests of the devices it names, and then sends each HostLine it owes to a group member that can now check it (Section 7.4); without the signature or a confirmed copy it takes nothing. A device that holds something approved and not yet taken refuses it (Section 11.3) | Host, Host without a group state certificate, the same | 6.1, 6.7, 7.4, 8.5, 11.3, 11.5 |
 | Host without a group state | `cpb_core_update_owner_key` | with the full group state of a group copy, asks for the two signatures, stores the owner key update and the next owner key proof as approved, gives the application the group copy and, once it is saved, holds the Group of the next epoch and keeps the update; without a full group state it refuses it, since it has none to put into a group copy. A device that holds something approved and not yet taken refuses it (Section 11.3) | the same | 6.5, 6.9, 11.2, 11.4, 11.6 |
 | Host without a group state certificate, Host | `cpb_core_update_owner_key` | asks for the two signatures, stores the owner key update and the next owner key proof as approved, gives the application the group copy and, once it is saved, takes the update, keeps it among the owner key updates it holds, dropping the earliest beyond the number its build allows (Section 13.3), holds the Group of the next epoch, ends its session and begins a new one in that epoch (Section 7.1), reports `CPB_EVENT_EPOCH_CHANGED` and sends the update to all devices. A device that holds something approved and not yet taken refuses it (Section 11.3) | the same | 6.5, 6.9, 7.1, 11.3, 11.4, 13.3 |
 | Host without a group state, Host without a group state certificate, Host | `cpb_core_sign_group_closure` | asks for the signature of the group closure of the current epoch with the next owner key, gives the application the finished message, and neither keeps it nor takes it. A device that holds something approved and not yet taken refuses it (Section 11.3) | the same | 6.6, 11.1 |
@@ -3750,7 +3812,7 @@ An input of kind `carried` reaches a device only inside another message or outsi
 | New device, Host without a group state, Bootstrapped, Host after the group closure | `cpb_core_open_transfer`, `cpb_core_send_data` | refuses it: it holds no group state that permits a transfer, or as the host after the group closure sends none | the same | 6.6, 9.5, 9.13 |
 | Group member without a group state certificate | `cpb_core_open_transfer`, `cpb_core_send_data` | sends a setup or data packet only to the host, under the checks of the group member below; to any other device it refuses it | the same | 9.5 |
 | Host without a group state certificate | `cpb_core_open_transfer`, `cpb_core_send_data` | refuses it: it opens no transfer until it has stored the first group state certificate of the group state it hosts, and its transfers ended when it took that group state | the same | 6.7, 9.5 |
-| Group member, Host | `cpb_core_open_transfer` | sends a setup packet with a transfer number above every one it used in the session and group state, to a session it holds of a receiver its line permits, or as the host to any group member, unless the group state certificate it holds names its own line in `suspended` or the receiver's line is revoked or its key copied; otherwise it refuses it | the same | 6.7, 7.3, 9.5, 9.13 |
+| Group member, Host | `cpb_core_open_transfer` | sends a setup packet with a transfer number above every one it used in the session and group state, to a session it holds, of the epoch of its group state (Section 9.5), of a receiver its line permits, or as the host of any group member, unless the group state certificate it holds names its own line in `suspended` or the receiver's line is revoked or its key copied; otherwise it refuses it | the same | 6.7, 7.3, 9.5, 9.13 |
 | Group member, Host | `cpb_core_send_data` | sends a data packet of a transfer it opened, not beyond its declared length, none once it has sent the packet marked last, not even a repeated one, and none while its own line is suspended; otherwise it refuses it | the same | 9.5 |
 | New device, Host without a group state, Bootstrapped, Group member without a group state certificate, Group member, Host without a group state certificate, Host, Host after the group closure | `cpb_core_set_receive_limit` | sets its own limit for transfers it will accept | the same | 9.5 |
 | New device, Host without a group state, Bootstrapped, Host after the group closure | `cpb_core_forget_transfers`, `cpb_core_forget_packets` | changes nothing: it takes no transfer | the same | 6.6, 9.5 |

@@ -1864,7 +1864,13 @@ impl<'m> Core<'m> {
         if self.phase != Phase::Wiped {
             self.time = now;
         }
+        let ended_before = self.ends_after_deletions();
         let result = self.begin_session();
+        // A device that was the host when it was removed deletes its records from here on. A session
+        // that begins never asks for this itself: it may begin while the core advances.
+        if self.ends_after_deletions() && !ended_before {
+            self.advance_and_log();
+        }
         self.finish(result)
     }
 
@@ -1890,7 +1896,6 @@ impl<'m> Core<'m> {
                 self.group_taken = TakenGroup::Taken(None);
                 self.phase = Phase::Started;
                 self.end_after_deletions(Ending::Removed { group_state_number });
-                self.advance_and_log();
             } else {
                 self.stop(StopReason::Removed)?;
             }

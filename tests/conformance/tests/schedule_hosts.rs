@@ -591,10 +591,10 @@ fn a_member_accepts_nothing_of_an_earlier_session_after_the_sender_is_named_agai
             test: TEST,
             requirements: &[],
             section: "models/bus/bus_traces.pyv.part, run 82; format 7.3, 7.5",
-            expected: "a group member keeps the session of a device it took in its own session across group states \
-                       that left the device out and named it again: given the announcement of an earlier session \
-                       of that device it takes none and sends the device, as it is, the announcement it holds, one \
-                       message, with no event, no write and no other change",
+            expected: "a group member that holds a session of a device which group states left out and named again, \
+                       all in its own session, takes no announcement of an earlier session of that device and sends \
+                       the device, as it is, the announcement it holds, one message, with no event, no write and no \
+                       other change",
             strength: Strength::Required,
         };
         if !sends_back(&mut world, claim, receiver.device, &sender.address, again, &later)? {

@@ -165,7 +165,7 @@ document = "format"
 section = "7.3"
 phrase = "A device that receives a SessionAnnouncement or AddressedSessionAnnouncement whose signature verifies with its own device key and whose `boot_count` is above its own MUST raise its boot count in nonvolatile memory to that value and announce a session with it."
 party = "core"
-tests = ["tests/conformance/tests/announcements.rs::a_raised_boot_count_without_a_signature_stops_no_device", "tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it"]
+tests = ["tests/conformance/tests/announcements.rs::a_raised_boot_count_is_written_before_it_is_announced", "tests/conformance/tests/announcements.rs::a_raised_boot_count_without_a_signature_stops_no_device", "tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it"]
 
 [[keyword]]
 id = "F-019"

@@ -232,7 +232,7 @@ oracle = true
 
 [[property]]
 name = "peer_session"
-tests = ["tests/conformance/tests/message_checks.rs::an_older_announcement_is_answered_with_the_newer_one"]
+tests = ["tests/conformance/tests/message_checks.rs::an_older_announcement_is_answered_with_the_newer_one", "tests/conformance/tests/remembered_boot_counts.rs::a_lower_boot_count_is_discarded_after_the_two_are_linked_again", "tests/conformance/tests/remembered_boot_counts.rs::a_host_discards_a_lower_boot_count_of_a_device_that_came_back"]
 
 [[property]]
 name = "no_own_session"

@@ -120,6 +120,8 @@ struct View {
     /// took so far, so that transfers of one session of the sender are told from another's.
     held: BTreeMap<Vec<u8>, u32>,
     sessions_taken: BTreeMap<Vec<u8>, u32>,
+    /// The highest boot count its snapshots of its current session show of each other device.
+    boot_counts: BTreeMap<Vec<u8>, u32>,
     /// Incoming transfers, by sender, the sender's session as counted in `sessions_taken`, and
     /// transfer number.
     incoming: BTreeMap<(Vec<u8>, u32, u32), Incoming>,
@@ -233,6 +235,7 @@ impl Oracle {
                     view.sending = Sending::Allowed;
                     view.ready = false;
                     view.held.clear();
+                    view.boot_counts.clear();
                     view.incoming.clear();
                     view.suspended.clear();
                     view.revoked.clear();
@@ -300,6 +303,7 @@ impl Oracle {
             cpb_event_kind::CPB_EVENT_SESSION_STARTED => {
                 view.ready = false;
                 view.held.clear();
+                view.boot_counts.clear();
                 view.incoming.clear();
                 view.suspended.clear();
                 view.revoked.clear();
@@ -418,6 +422,7 @@ impl Oracle {
             let mut host = None;
             let mut shown_uncopied = Vec::new();
             let mut shown_copied = Vec::new();
+            let mut shown_sessions = Vec::new();
             for position in 0..state.peer_count {
                 if let Ok((call, peer)) = holder.peer(position) {
                     if call.is_ok() && peer.is_host {
@@ -425,6 +430,7 @@ impl Oracle {
                     }
                     if call.is_ok() && !peer.key_copied {
                         shown_uncopied.push(reference(&peer.device));
+                        shown_sessions.push((reference(&peer.device), peer.boot_count));
                     }
                     if call.is_ok() && peer.key_copied {
                         shown_copied.push(SessionFields::of(&peer));
@@ -450,6 +456,7 @@ impl Oracle {
                 snapshot(view, device, &state, &mut broken);
                 evidence_kept(view, device, &shown_uncopied, &mut broken);
                 copied_has_no_session(device, &shown_copied, &mut broken);
+                peer_boot_counts(view, device, shown_sessions, &mut broken);
             }
             view.last = Some(state);
             view.snapshot_state_epoch = view.state_epoch;
@@ -473,6 +480,24 @@ fn evidence_kept(view: &View, device: usize, shown_uncopied: &[Vec<u8>], broken:
             expected: "a device that took the evidence that a key is copied holds it from then on",
             observed: format!("device {device} shows without key_copied a device whose key it reported copied"),
         });
+    }
+}
+
+/// The boot counts of the sessions of other devices the snapshot shows, none of them below the highest one
+/// shown before in the same session of the device, also after a group state ended the pipe of the two and a
+/// later one made it again (format 7.5). A device shown with boot count zero has no session there.
+fn peer_boot_counts(view: &mut View, device: usize, shown: Vec<(Vec<u8>, u32)>, broken: &mut Vec<Broken>) {
+    for (peer, boot_count) in shown.into_iter().filter(|(_, boot_count)| *boot_count != 0) {
+        let highest = view.boot_counts.entry(peer).or_insert(boot_count);
+        if boot_count < *highest {
+            broken.push(Broken {
+                property: "peer_session",
+                expected: "a device that took a session of another holds no earlier session of it in the rest of its \
+                           own session",
+                observed: format!("device {device} shows a session with boot count {boot_count} after {highest}"),
+            });
+        }
+        *highest = boot_count.max(*highest);
     }
 }
 
@@ -905,7 +930,7 @@ mod tests {
 
     use super::{
         Broken, GroupStateOrder, ONE_HOST, Oracle, Sending, SessionFields, WIPE, copied_has_no_session, evidence_kept,
-        same_host_in_epoch, snapshot,
+        peer_boot_counts, same_host_in_epoch, snapshot,
     };
 
     /// The device under the oracle.
@@ -1209,6 +1234,28 @@ mod tests {
             let mut broken = Vec::new();
             copied_has_no_session(DEVICE, &[empty, shown], &mut broken);
             assert_eq!(broken.iter().map(|one| one.property).collect::<Vec<_>>(), properties);
+        }
+    }
+
+    #[test]
+    fn an_earlier_session_of_another_device_is_seen_until_its_own_ends() {
+        const EARLIER: u32 = 1;
+        const LATER: u32 = 2;
+        let started = || event(cpb_event_kind::CPB_EVENT_SESSION_STARTED, EventDetail::None);
+        let mut oracle = oracle();
+        for (boot_count, ends_first, properties) in [
+            (LATER, false, &[][..]),
+            (0, false, &[][..]),
+            (EARLIER, false, &["peer_session"][..]),
+            (LATER, false, &[][..]),
+            (EARLIER, true, &[][..]),
+        ] {
+            if ends_first {
+                assert!(broken_by(&mut oracle, [started()]).is_empty());
+            }
+            let mut found = Vec::new();
+            peer_boot_counts(oracle.view(DEVICE), DEVICE, vec![(OTHER_MEMBER.to_vec(), boot_count)], &mut found);
+            assert_eq!(named(&found), properties);
         }
     }
 

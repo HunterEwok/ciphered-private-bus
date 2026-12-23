@@ -4,8 +4,8 @@
 #
 # The checks of the core that take longer than a few minutes, on one commit.
 #
-#   core_block.sh COMMIT quick                the tests of the default build and of each cipher suite alone, and the
-#                                             builds
+#   core_block.sh COMMIT quick                the tests of the default build, of each cipher suite alone and of
+#                                             each part of the interface alone, and the builds
 #   core_block.sh COMMIT mutants-list [LIST]  the mutants named in LIST, against every test of the core
 #   core_block.sh COMMIT full [BASE]          all of quick, the C interface under Miri, and the mutants of
 #                                             bootstrapping and of what changed from BASE to COMMIT
@@ -233,8 +233,17 @@ c_interface() {
       -DEXPECTED_BUILD_FEATURES=CPB_BUILD_FEATURE_KEY_IN_LIBRARY
 }
 
+# Each part of the interface alone: no part may build or pass only because another is switched on.
+interface_parts() {
+  local part
+  cargo +"$STABLE" test -p cpb-ffi --locked --no-default-features || return
+  for part in host key-in-library $SUITES; do
+    cargo +"$STABLE" test -p cpb-ffi --locked --no-default-features --features "$part" || return
+  done
+}
+
 export STABLE OLDEST BARE_METAL SUITES
-export -f rust_oldest bare_metal c_program c_interface
+export -f rust_oldest bare_metal c_program c_interface interface_parts
 
 # start_tests NAME OPTION...
 start_tests() {
@@ -252,6 +261,7 @@ start_quick() {
   start build-rust-$OLDEST env CARGO_TARGET_DIR="$RUN/target-oldest" CARGO_PROFILE_DEV_DEBUG=0 bash -c rust_oldest
   start build-$BARE_METAL env CARGO_TARGET_DIR="$RUN/target-bare-metal" bash -c bare_metal
   start build-c-interface env CARGO_TARGET_DIR="$RUN/target-c" bash -c c_interface
+  start interface-parts env CARGO_TARGET_DIR="$RUN/target-parts" CARGO_PROFILE_DEV_DEBUG=0 bash -c interface_parts
 }
 
 # start_miri NAME OPTION...
@@ -315,14 +325,14 @@ trap 'exit 1' HUP TERM
 readonly HOW_TO_STOP="SIGINT stops them and prints the answers so far"
 case $MODE in
   quick)
-    step "11 checks at once: the default build of two crates, six cipher suites alone, three builds; $HOW_TO_STOP"
+    step "12 checks at once: the default build of two crates, six cipher suites alone, three builds, each part of the interface alone; $HOW_TO_STOP"
     start_quick ;;
   mutants-list)
     step "the mutants of the list, $JOBS at a time, against every test of the core; $HOW_TO_STOP"
     start_mutants mutants-list "$JOBS" "${MUTATED[@]}" "${CHOICE[@]}" "${LEFT_OUT[@]}" \
       --features $MUTANT_FEATURES -- --lib --locked ;;
   full)
-    step "18 checks at once: the 11 of quick, five parts of the C interface under Miri, two sets of mutants; $HOW_TO_STOP"
+    step "19 checks at once: the 12 of quick, five parts of the C interface under Miri, two sets of mutants; $HOW_TO_STOP"
     start_quick
     for part in bootstrap manage group short_code; do start_miri $part "${part}_tests::"; done
     start_miri others --skip bootstrap_tests:: --skip manage_tests:: --skip group_tests:: --skip short_code_tests::

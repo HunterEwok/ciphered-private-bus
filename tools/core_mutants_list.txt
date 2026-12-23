@@ -1,0 +1,65 @@
+# Mutants of bootstrapping that no test caught, and those whose tests did not end in time.
+crates/cpb/src/device/bootstrap_admission.rs: replace Core<'_>::store_has_request -> bool with false
+crates/cpb/src/device/bootstrap_admission.rs: replace == with != in Core<'_>::store_has_request
+crates/cpb/src/device/bootstrap_admission.rs: replace && with || in Core<'_>::take_bootstrapped_announcement
+crates/cpb/src/device/bootstrap_admission.rs: replace Core<'_>::loading_request -> Option<usize> with Some(0)
+crates/cpb/src/device/bootstrap_checks.rs: replace <impl core::fmt::Debug for KeyShare<'_>>::fmt -> core::fmt::Result with Ok(Default::default())
+crates/cpb/src/device/bootstrap_codes.rs: replace <impl fmt::Debug for ReadCode<'_>>::fmt -> fmt::Result with Ok(Default::default())
+crates/cpb/src/device/bootstrap_codes.rs: replace OpenCode::code_id -> u32 with 0
+crates/cpb/src/device/bootstrap_codes.rs: replace OpenCode::code_id -> u32 with 1
+crates/cpb/src/device/bootstrap_codes.rs: replace CodeCloseReason::value -> u32 with 0
+crates/cpb/src/device/bootstrap_codes.rs: replace CodeCloseReason::value -> u32 with 1
+crates/cpb/src/device/bootstrap_device.rs: delete match arm (Phase::Loading, TakenGroup::NotYet) in Core<'_>::check_new_device_state
+crates/cpb/src/device/bootstrap_device.rs: delete match arm (Phase::Loading, TakenGroup::Taken(taken)) in Core<'_>::check_new_device_state
+crates/cpb/src/device/bootstrap_device.rs: replace < with == in Core<'_>::begin_bootstrapping
+crates/cpb/src/device/bootstrap_device.rs: replace < with <= in Core<'_>::begin_bootstrapping
+crates/cpb/src/device/bootstrap_device.rs: replace && with || in Core<'_>::end_own_bootstrapping
+crates/cpb/src/device/bootstrap_device.rs: replace || with && in Core<'_>::shown_record_stored
+crates/cpb/src/device/bootstrap_exchange.rs: replace longest_exchange_signature_content -> usize with 0
+crates/cpb/src/device/bootstrap_exchange.rs: replace longest_exchange_signature_content -> usize with 1
+crates/cpb/src/device/bootstrap_exchange.rs: replace || with && in Core<'_>::begin_exchange
+crates/cpb/src/device/bootstrap_exchange.rs: replace || with && in Core<'_>::next_exchange_request
+crates/cpb/src/device/bootstrap_exchange.rs: replace match guard confirms with false in Core<'_>::next_exchange_request
+crates/cpb/src/device/bootstrap_host.rs: delete match arm Phase::Stopped(_) in Core<'_>::check_bootstraps
+crates/cpb/src/device/bootstrap_host.rs: replace match guard exchange.session == session with true in Core<'_>::repeated
+crates/cpb/src/device/bootstrap_host.rs: replace && with || in Core<'_>::take_bootstrap_device_announcement
+crates/cpb/src/device/short_code_device.rs: replace WindowCloseReason::value -> u32 with 0
+crates/cpb/src/device/short_code_device.rs: replace WindowCloseReason::value -> u32 with 1
+crates/cpb/src/device/short_code_device.rs: replace Core<'_>::short_code_length -> Option<usize> with None
+crates/cpb/src/device/short_code_device.rs: replace || with && in Core<'_>::begin_window
+crates/cpb/src/device/short_code_device.rs: replace || with && in Core<'_>::begin_window
+crates/cpb/src/crypto/sespake.rs: replace <impl ShortCodeCrypto for Sespake>::host_share -> Result<(), CryptoError> with Ok(())
+crates/cpb/src/crypto/spake2plus.rs: replace Spake2Plus<S>::write_point -> Result<(), CryptoError> with Ok(())
+crates/cpb/src/crypto/spake2plus.rs: replace Spake2Plus<S>::share -> Result<(), CryptoError> with Ok(())
+crates/cpb/src/crypto/spake2plus.rs: replace <impl ShortCodeCrypto for Spake2Plus<S>>::register -> Result<(), CryptoError> with Ok(())
+crates/cpb/src/crypto/spake2plus.rs: replace <impl ShortCodeCrypto for Spake2Plus<S>>::host_share -> Result<(), CryptoError> with Ok(())
+crates/cpb/src/device/bootstrap.rs: replace Core<'_>::advance_bootstrapping -> Result<(), Failure> with Ok(())
+crates/cpb/src/device/bootstrap.rs: replace Core<'_>::take_as_new_device -> Result<(), Refusal> with Ok(())
+crates/cpb/src/device/bootstrap.rs: replace Core<'_>::take_opened_in_exchange -> Result<(), Refusal> with Ok(())
+crates/cpb/src/device/bootstrap.rs: replace Core<'_>::write_next_bootstrapping -> Result<Option<Lending>, Failure> with Ok(None)
+crates/cpb/src/device/bootstrap.rs: replace == with != in Core<'_>::write_next_bootstrapping
+crates/cpb/src/device/bootstrap_admission.rs: replace Core<'_>::held_request_mut -> Option<&mut HeldRequest> with None
+crates/cpb/src/device/bootstrap_admission.rs: replace Core<'_>::set_deletion with ()
+crates/cpb/src/device/bootstrap_checks.rs: replace key_reference -> Result<KeyReference, Failure> with Ok(Default::default())
+crates/cpb/src/device/bootstrap_device.rs: replace Core<'_>::announces_short_code -> bool with false
+crates/cpb/src/device/bootstrap_device.rs: replace Core<'_>::take_bootstrap_packet -> Result<(), Refusal> with Ok(())
+crates/cpb/src/device/bootstrap_device.rs: delete field shown from struct Bootstrapping expression in Core<'_>::take_bootstrap_packet
+crates/cpb/src/device/bootstrap_device.rs: replace && with || in Core<'_>::advance_group_shown
+crates/cpb/src/device/bootstrap_device.rs: replace Core<'_>::advance_group_shown -> Result<(), Failure> with Ok(())
+crates/cpb/src/device/bootstrap_device.rs: delete ! in Core<'_>::advance_group_shown
+crates/cpb/src/device/bootstrap_device.rs: delete field shown from struct Bootstrapping expression in Core<'_>::advance_group_shown
+crates/cpb/src/device/bootstrap_device.rs: replace Core<'_>::shown_record_stored -> bool with true
+crates/cpb/src/device/bootstrap_device.rs: replace Core<'_>::shown_record_stored -> bool with false
+crates/cpb/src/device/bootstrap_device.rs: delete ! in Core<'_>::shown_record_stored
+crates/cpb/src/device/bootstrap_device.rs: replace Core<'_>::hold_group_shown -> Result<(), Failure> with Ok(())
+crates/cpb/src/device/bootstrap_exchange.rs: replace ExchangeSlot::exchange_mut -> Option<&mut BootstrapExchange> with None
+crates/cpb/src/device/bootstrap_exchange.rs: replace exchange_view -> Option<ExchangeView<'_>> with None
+crates/cpb/src/device/bootstrap_exchange.rs: replace OwnFields<'a>::device_answer -> Option<AnswerMessage<'a>> with None
+crates/cpb/src/device/bootstrap_exchange.rs: replace Core<'_>::exchange -> Option<&BootstrapExchange> with None
+crates/cpb/src/device/bootstrap_exchange.rs: replace Core<'_>::announced_session -> Option<OwnSession> with None
+crates/cpb/src/device/bootstrap_exchange.rs: replace Core<'_>::sign_exchange_answers -> Result<(), Failure> with Ok(())
+crates/cpb/src/device/bootstrap_exchange.rs: replace == with != in Core<'_>::sign_exchange_answers
+crates/cpb/src/device/bootstrap_exchange.rs: delete ! in Core<'_>::sign_exchange_answers
+crates/cpb/src/device/bootstrap_exchange.rs: replace != with == in Core<'_>::sign_exchange_answers
+crates/cpb/src/device/bootstrap_exchange.rs: replace Core<'_>::answer_of_exchange_signed with ()
+crates/cpb/src/device/bootstrap_host.rs: replace Core<'_>::write_bootstrap_packet -> Result<Option<usize>, Failure> with Ok(None)

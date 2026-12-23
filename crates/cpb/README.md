@@ -30,8 +30,8 @@ these algorithms without such tables is in the crate.
 
 The signature ML-DSA of the cipher suites 0x0002 to 0x0004 has two implementations, and a build
 holds exactly one of them. The default is the crate `ml-dsa`, written in Rust. The other is the C
-library mldsa-native in the crate `cpb-mldsa-native`, compiled for less memory on the stack at the
-cost of more time. The messages of the bus, the interface and `cpb_build_features` are the same with both.
+library mldsa-native in the crate `cpb-mldsa-native`, compiled for less memory on the stack. The
+messages of the bus, the interface and `cpb_build_features` are the same with both.
 
 A cfg chooses the second one, not a Cargo feature, because features only add up and a build with
 every feature would hold both:

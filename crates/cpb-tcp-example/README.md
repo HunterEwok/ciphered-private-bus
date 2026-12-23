@@ -12,9 +12,10 @@ choice, and another application may choose differently.
 ## Try it
 
 Build the program, on both computers if there are two, with
-`cargo build --release -p cpb-tcp-example`. The program is then `target/release/cpb-tcp-example`.
-In the commands below `192.0.2.1` stands for the address of the first computer and `47700` for any
-free port on it. On one computer, use `127.0.0.1` for both devices.
+`cargo build --release -p cpb-tcp-example`. Cargo puts the program `cpb-tcp-example` into the
+directory `release` of its target directory. In the commands below `192.0.2.1` stands for the
+address of the first computer and `47700` for any free port on it. On one computer, use `127.0.0.1`
+for both devices.
 
 1. On the first computer, make a group. The device becomes its host.
 

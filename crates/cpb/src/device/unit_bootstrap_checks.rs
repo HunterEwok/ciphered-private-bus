@@ -44,6 +44,8 @@ const BOOT_COUNT: u32 = 3;
 const HOST_BOOT_COUNT: u32 = 9;
 /// The line of the host.
 const HOST: u16 = 1;
+/// The lines a group state is counted longer by.
+const ONE_LINE: u16 = 1;
 
 /// A host, a new device and the group of the host.
 struct Scene {
@@ -342,6 +344,31 @@ fn a_bootstrap_packet_shows_the_group_state_and_the_line_of_its_host() {
         let expected = if misplaced.proof == host_line.proof { Ok(()) } else { refused(Rule::InclusionProof) };
         assert_eq!(check(&misplaced, &scene.host_public, group, state_message), expected);
         assert_ne!(misplaced.proof, host_line.proof);
+    }
+}
+
+#[test]
+fn a_bootstrap_packet_proven_for_another_line_count_is_refused() {
+    for suite in built_suites() {
+        let scene = Scene::new(suite);
+        let check = |line: &[u8], group: &TestGroup| {
+            let Ok(AnyMessage::GroupState(group_state)) = AnyMessage::decode(&group.state, suite) else { panic!() };
+            let line = ProvenLine::read(&mut Reader::new(line), suite).unwrap();
+            let content = BootstrapPacketContent { group_state, host_line: line.line, host_line_proof: line.proof };
+            let host = AnsweringHost { group: group.group(), device_key: &scene.host_public };
+            check_bootstrap_packet(scene.crypto(), &host, &content, &group.state)
+        };
+        let host_line = scene.group.proven_line(HOST);
+        assert_eq!(check(&host_line, &scene.group), Ok(()));
+        // The same lines under the same root, whose number the group owner signed as one more.
+        let mut miscounted = scene.group.clone();
+        miscounted.line_count_override = Some(scene.group.line_count().checked_add(ONE_LINE).unwrap());
+        miscounted.sign();
+        assert_eq!(check(&host_line, &miscounted), Err(Refused::Rule(Rule::InclusionProof)));
+        // The line of the host in a group state of one line more.
+        let mut longer = scene.group.clone();
+        longer.lines.push(scene.group.lines[0].clone());
+        assert_eq!(check(&longer.proven_line(HOST), &scene.group), Err(Refused::Rule(Rule::InclusionProof)));
     }
 }
 

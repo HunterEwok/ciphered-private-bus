@@ -26,6 +26,7 @@ use super::names::{KeyLocation, RecordKind, StoreOperation};
 use super::peers::{AddressSlot, PeerSlot};
 use super::records::RECORD_HEADER_LENGTH;
 use super::store::StoreSlot;
+use super::taken_sessions::TakenSessionSlot;
 use super::transfers::{QueueSlot, TransferSlot};
 use super::{Core, ONLY_INDEX, Tables};
 use crate::codec::{CipherSuite, REGISTERED_SUITES};
@@ -106,6 +107,7 @@ pub(super) struct Memory {
     pub(super) peers: Vec<PeerSlot>,
     pub(super) addresses: Vec<AddressSlot>,
     pub(super) copied: Vec<CopiedSlot>,
+    pub(super) taken_sessions: Vec<TakenSessionSlot>,
     pub(super) transfers: Vec<TransferSlot>,
     pub(super) queue: Vec<QueueSlot>,
     pub(super) codes: Vec<CodeSlot>,
@@ -125,6 +127,7 @@ impl Memory {
             peers: (0..plan.peer_slots).map(|_| PeerSlot::default()).collect(),
             addresses: vec![AddressSlot::default(); plan.address_slots],
             copied: vec![CopiedSlot::default(); plan.copied_slots],
+            taken_sessions: vec![TakenSessionSlot::default(); plan.taken_session_slots],
             transfers: (0..plan.transfer_slots).map(|_| TransferSlot::default()).collect(),
             queue: vec![QueueSlot::default(); plan.queue_slots],
             codes: (0..plan.code_slots).map(|_| CodeSlot::default()).collect(),
@@ -144,6 +147,7 @@ impl Memory {
             peers: &mut self.peers,
             addresses: &mut self.addresses,
             copied: &mut self.copied,
+            taken_sessions: &mut self.taken_sessions,
             transfers: &mut self.transfers,
             queue: &mut self.queue,
             codes: &mut self.codes,

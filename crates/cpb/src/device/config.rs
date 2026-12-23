@@ -14,6 +14,7 @@
 //! | devices whose sessions the core holds | `max_peers` | [`PeerSlot`] |
 //! | their transport addresses | `max_peers` x `max_addresses_per_peer` | [`AddressSlot`] |
 //! | copied keys | `max_copied_keys` + 1, the last for the own key | [`CopiedSlot`] |
+//! | devices whose sessions the core took in its own session | 2 x `max_peers` | [`TakenSessionSlot`] |
 //! | open bootstrapping codes | `max_bootstrapping_codes` | [`CodeSlot`] |
 //! | bootstrapping exchanges | `max_bootstrapping_codes`, at least 1 | [`ExchangeSlot`] |
 //! | admission requests | `max_admission_requests` | [`RequestSlot`] |
@@ -39,6 +40,7 @@ use super::peers::{self, AddressSlot, PeerSlot};
 use super::records;
 use super::session;
 use super::store::StoreSlot;
+use super::taken_sessions::{self, TakenSessionSlot};
 use super::transfers::{QueueSlot, TransferSlot};
 use super::window;
 use crate::codec::{CipherSuite, MAX_MEMBERS, MAX_PAYLOAD_LENGTH, REGISTERED_SUITES};
@@ -270,6 +272,7 @@ impl Config {
             peer_slots,
             address_slots,
             copied_slots,
+            taken_session_slots: product(peer_slots, taken_sessions::DEVICES_PER_PEER)?,
             transfer_slots: count(self.limits.max_open_transfers)?,
             queue_slots: count(self.limits.max_queued_packets)?,
             code_slots,
@@ -508,6 +511,8 @@ pub struct MemoryPlan {
     pub address_slots: usize,
     /// Entries of the table of copied keys.
     pub copied_slots: usize,
+    /// Entries of the table of the devices whose sessions the core took in its own session.
+    pub taken_session_slots: usize,
     /// Entries of the table of transfers.
     pub transfer_slots: usize,
     /// Entries of the queue of outgoing data packets.
@@ -546,6 +551,8 @@ pub struct Layout {
     pub addresses: Placement,
     /// The copied keys.
     pub copied: Placement,
+    /// The devices whose sessions the core took in its own session.
+    pub taken_sessions: Placement,
     /// The transfers.
     pub transfers: Placement,
     /// The queue of outgoing data packets.
@@ -587,6 +594,8 @@ impl MemoryPlan {
         let peers = place(self.peer_slots, size_of::<PeerSlot>(), align_of::<PeerSlot>())?;
         let addresses = place(self.address_slots, size_of::<AddressSlot>(), align_of::<AddressSlot>())?;
         let copied = place(self.copied_slots, size_of::<CopiedSlot>(), align_of::<CopiedSlot>())?;
+        let taken_sessions =
+            place(self.taken_session_slots, size_of::<TakenSessionSlot>(), align_of::<TakenSessionSlot>())?;
         let transfers = place(self.transfer_slots, size_of::<TransferSlot>(), align_of::<TransferSlot>())?;
         let queue = place(self.queue_slots, size_of::<QueueSlot>(), align_of::<QueueSlot>())?;
         let codes = place(self.code_slots, size_of::<CodeSlot>(), align_of::<CodeSlot>())?;
@@ -600,6 +609,7 @@ impl MemoryPlan {
             peers,
             addresses,
             copied,
+            taken_sessions,
             transfers,
             queue,
             codes,

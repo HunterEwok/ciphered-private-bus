@@ -1259,6 +1259,7 @@ fn no_length_or_size_passes_the_largest_object_of_the_platform() {
         peer_slots: 0,
         address_slots: 0,
         copied_slots: 0,
+        taken_session_slots: 0,
         transfer_slots: 0,
         queue_slots: 0,
         code_slots: 0,

@@ -145,6 +145,8 @@ pub(super) struct TestGroup {
     pub(super) group_state_number: u32,
     /// A `key_root` signed in place of the root of the key tree, to test its check.
     pub(super) key_root_override: Option<Vec<u8>>,
+    /// A `line_count` signed in place of the number of the lines, to test the proofs against it.
+    pub(super) line_count_override: Option<u16>,
     /// The signed `GroupState`, whole.
     pub(super) state: Vec<u8>,
 }
@@ -181,6 +183,7 @@ impl TestGroup {
             lines,
             group_state_number: TEST_GROUP_STATE_NUMBER,
             key_root_override: None,
+            line_count_override: None,
             state: Vec::new(),
         };
         group.sign();
@@ -493,7 +496,7 @@ impl TestGroup {
             host: self.host,
             max_session_lifetime: TEST_SESSION_LIFETIME,
             group_name_hash: &group_name_hash,
-            line_count: self.line_count(),
+            line_count: self.line_count_override.unwrap_or_else(|| self.line_count()),
             root: &root,
             key_root: &key_root,
             tail,

@@ -1146,12 +1146,14 @@ typedef enum cpb_record_kind {
     CPB_RECORD_REMOVED = 26,
     /**
      * New device: the registration of its short bootstrapping code, the salt and iterations and w0
-     * and L, or Q_PW with SESPAKE; not the code (format 8.6).
+     * and L, or Q_PW with SESPAKE; not the code. Deleted once the device is bootstrapped with any
+     * code or, with SESPAKE, once the code is spent (format 8.6).
      */
     CPB_RECORD_SHORT_CODE_REGISTRATION = 27,
     /**
      * New device: its counts of failed attempts with the short bootstrapping code, written before
-     * each attempt (format 8.6).
+     * each attempt. Deleted once the device is bootstrapped with any code; those of a spent code
+     * stay until the device issues a new one (format 8.6).
      */
     CPB_RECORD_SHORT_CODE_FAILURES = 28,
     /**

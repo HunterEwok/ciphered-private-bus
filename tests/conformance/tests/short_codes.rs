@@ -40,7 +40,7 @@ const SEED: u64 = 0x5348_4F52_5443_4F44;
 /// The suite whose short code exchange is SESPAKE, with a device confirmation (format 8.6).
 const SESPAKE_SUITE: cpb_cipher_suite = cpb_cipher_suite::CPB_CIPHER_SUITE_GOST256_GOST512_KUZNYECHIKMGM;
 /// The attempt at whose `ShortCodeDeviceAnnouncement` the count of the host already stands at its limit
-/// in suite 0x0005.
+/// in suite 0x0005, when it has not seen how those before ended.
 const FIRST_ATTEMPT_REFUSED_BY_ITS_COUNT: u32 = CPB_MAX_SHORT_CODE_FAILURES_IN_A_ROW + 1;
 /// The digits of a short code, as the core writes them.
 const DIGITS: &str = "0123456789";
@@ -824,8 +824,8 @@ fn a_short_code_answer_reaches_only_its_addressee() -> Result<(), Failure> {
 
 /// In suite 0x0005 the host takes a `ShortCodeDeviceConfirmation` only if its signature verifies;
 /// one whose signature fails is a failed check of `MAC_B`. Each attempt of the exchange ends with a
-/// changed signature: the host sends no bootstrap packet, and closes the code on the announcement
-/// that follows `max_short_code_failures_in_a_row` such attempts, never before.
+/// changed signature: the host sends no bootstrap packet, and closes the code on the failed check of
+/// attempt `max_short_code_failures_in_a_row`, whose outcome it has seen, never before.
 ///
 /// Requirement: R-045
 #[test]
@@ -867,15 +867,6 @@ fn a_device_confirmation_with_a_failed_signature_counts_against_the_code() -> Re
             break;
         }
     }
-    if closed_at.is_none() {
-        let _ = world.open_short_code_window(device, SHORT_CODE_WINDOW_SECONDS, PROPOSED_NAME)?;
-        let _ = relay(&mut world, device, host)?;
-        let _ = relay(&mut world, host, device)?;
-        let _ = relay(&mut world, device, host)?;
-        if closed_by_failed_checks(&world, host, mark) {
-            closed_at = Some(FIRST_ATTEMPT_REFUSED_BY_ITS_COUNT);
-        }
-    }
     check(
         &world,
         required(
@@ -884,8 +875,8 @@ fn a_device_confirmation_with_a_failed_signature_counts_against_the_code() -> Re
             "format 8.6",
             &format!(
                 "a ShortCodeDeviceConfirmation whose signature fails is a failed check of MAC_B: the host sends \
-                 nothing for it and closes the code with CPB_CODE_FAILED_CHECKS on the ShortCodeDeviceAnnouncement of \
-                 attempt {FIRST_ATTEMPT_REFUSED_BY_ITS_COUNT}, not before"
+                 nothing for it and closes the code with CPB_CODE_FAILED_CHECKS on that check of attempt \
+                 {CPB_MAX_SHORT_CODE_FAILURES_IN_A_ROW}, not before"
             ),
         ),
         &format!(
@@ -893,6 +884,6 @@ fn a_device_confirmation_with_a_failed_signature_counts_against_the_code() -> Re
              events: {}",
             event_kinds(&world, Participant::Device(host), mark)
         ),
-        closed_at == Some(FIRST_ATTEMPT_REFUSED_BY_ITS_COUNT) && !bootstrap_sent,
+        closed_at == Some(CPB_MAX_SHORT_CODE_FAILURES_IN_A_ROW) && !bootstrap_sent,
     )
 }

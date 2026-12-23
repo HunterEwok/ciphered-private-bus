@@ -256,13 +256,13 @@ MUTS = {
   'update_unavailable_is_sent_to_a_member_not_behind': ('update_unavailable_comes_only_to_a_member_that_fell_behind', [("  !le_e(hlow(h), s_epoch(d, n)) &\n  !copied(h, d) &\n", "  !copied(h, d) &\n", 1)]),
   'a_device_that_is_not_the_host_sends_update_unavailable': ('only_the_host_makes_update_unavailable', [("  (hosting(h) | closing(h)) & d != h &\n  (new(unav_off)", "  (new(unav_off)", 1)]),
   # the same update unavailable packet is taken again: the sequence number is not compared
-  'update_unavailable_is_taken_twice': ('packet_is_accepted_at_most_once', step('take_unavailable', (" &\n  !le_n(p, unav_top(d, n, h, m))\n", "\n"))),
+  'update_unavailable_is_taken_twice': ('packet_is_accepted_at_most_once', step('take_unavailable', (" &\n  !le_n(p, unav_top(key_of(h, m, d, n)))\n", "\n"))),
   # a packet is sealed with a key under a sequence number already used with it, in each step that makes a packet
-  'a_setup_packet_is_sealed_under_a_number_used': (bus_axioms.SEALED_PROPERTY, step('setup', (" &\n  !le_n(p, last_n(k_from(k), k_ss(k), k_to(k), k_rs(k)))\n", "\n"))),
-  'a_data_packet_is_sealed_under_a_number_used': (bus_axioms.SEALED_PROPERTY, step('send', (" &\n  !le_n(p, last_n(k_from(k), k_ss(k), k_to(k), k_rs(k)))\n", "\n"))),
-  'a_certificate_packet_is_sealed_under_a_number_used': (bus_axioms.SEALED_PROPERTY, step('host_send_state', (" &\n  !le_n(p, last_n(h, boot(h), d, n))\n", "\n"))),
-  'update_unavailable_is_sealed_under_a_number_used': (bus_axioms.SEALED_PROPERTY, step('host_unavailable', (" &\n  !le_n(p, last_n(h, boot(h), d, n))\n", "\n"))),
-  'an_evidence_packet_is_sealed_under_a_number_used': (bus_axioms.SEALED_PROPERTY, step('host_send_evidence', (" &\n  !le_n(p, last_n(h, boot(h), d, n))\n", "\n"))),
+  'a_setup_packet_is_sealed_under_a_number_used': (bus_axioms.SEALED_PROPERTY, step('setup', (" &\n  !le_n(p, last_n(key_of(k_from(k), k_ss(k), k_to(k), k_rs(k))))\n", "\n"))),
+  'a_data_packet_is_sealed_under_a_number_used': (bus_axioms.SEALED_PROPERTY, step('send', (" &\n  !le_n(p, last_n(key_of(k_from(k), k_ss(k), k_to(k), k_rs(k))))\n", "\n"))),
+  'a_certificate_packet_is_sealed_under_a_number_used': (bus_axioms.SEALED_PROPERTY, step('host_send_state', (" &\n  !le_n(p, last_n(key_of(h, boot(h), d, n)))\n", "\n"))),
+  'update_unavailable_is_sealed_under_a_number_used': (bus_axioms.SEALED_PROPERTY, step('host_unavailable', (" &\n  !le_n(p, last_n(key_of(h, boot(h), d, n)))\n", "\n"))),
+  'an_evidence_packet_is_sealed_under_a_number_used': (bus_axioms.SEALED_PROPERTY, step('host_send_evidence', (" &\n  !le_n(p, last_n(key_of(h, boot(h), d, n)))\n", "\n"))),
   # the member that took the update unavailable packet stops for good instead of waiting for the records
   'update_unavailable_stops_a_member': ('only_the_group_owner_removes_a_member', step('take_unavailable', ("  modifies unav_taken,", "  modifies removed, unav_taken,"), ("  (new(unav_not_host) <->", "  (new(removed(D)) <-> removed(D) | D = d) &\n  (new(unav_not_host) <->"))),
   # an announcement of a lower boot count answered by one not higher; an announcement of its own taken unchecked,

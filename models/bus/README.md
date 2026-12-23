@@ -85,8 +85,9 @@
 - the sequence number under which every packet is sealed with the key of its direction: a sender never
   seals two packets with one key and one sequence number, and a receiver takes a packet whose content
   has no number of its own, here the update unavailable packet, only under a sequence number above that
-  of every such packet it took under the key, so at most once; the key of a direction is here the two
-  sessions, and the numbers of a pipe they open again go on, where the format begins them anew;
+  of every such packet it took under the key, so at most once; the key of a direction is here given by the
+  two devices with their sessions, and the numbers of a pipe they open again go on, where the format begins
+  them anew;
 - bootstrapping of a new device by the host of the group state it holds;
 - transfers opened by a setup packet, with a declared length and an end-of-transfer flag, the
   receiver's own limit on packet numbers and the receiver's thresholds of transfers and packets: an
@@ -272,7 +273,9 @@ only the properties read, and the properties are not part of a question about a 
 steps of the run only take in ascending order, each above the last one of its row, are left out too if
 the run asks nothing else of them: a number above the last one always exists, so the condition forbids
 no run. The sequence numbers of packets are such numbers in a run that takes no update unavailable
-packet and claims nothing about them.
+packet and claims nothing about them. A cell that begins with the value of another one and is set with it,
+in the same words, by every step of the run repeats it, and the copy has one of the two: so the boot count
+a device keeps is the boot count of its session in a run in which no device takes an announcement of its own.
 
 mypyvy does not check that the verification conditions lie in a decidable fragment. A result
 "all ok" is a proof. The time Z3 takes on one question depends on its random seed: a second under
@@ -301,7 +304,9 @@ property (`--check-invariant`) or one step (`--check-transition`) at a time wher
 - The properties are those written in `bus.pyv`. Secrecy of the packet body, wire formats, the
   cryptographic algorithms and liveness are not in the model.
 - The assumptions on the environment are listed at the top of `bus.pyv`.
-- The key of a direction is the two sessions in the model. In the format a pipe that two sessions open
+- The key of a direction is given by the two devices and their sessions in the model (`key_of`). The model
+  does not say that two directions have two keys: what is proved holds in every world, those included in
+  which they have, as on the bus. In the format a pipe that two sessions open
   again has keys of its own and sequence numbers from zero (Sections 7.2 and 9.2); here the numbers go
   on, and the receiver keeps the number it took for its whole session. A sequence number is any number
   above the last one, not the next one, and the limit of the packets sealed with one key is not in the

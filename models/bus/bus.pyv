@@ -164,17 +164,17 @@
 # fields, and equal fields mean the same element; the receiver's own limit for a transfer is the highest packet number
 # it takes (`lim`), and every accepted data packet takes the next rank.
 # Every packet is sealed with the key of its direction under a sequence number (format 9.2). The key of a direction is
-# here the sender, its session, the receiver and the session of the receiver, and the sequence number of a packet is
-# any number above the last one the sender sealed with that key (`last_n`). In the bus a pipe that two sessions open
-# again has keys of its own and numbers from zero; here the numbers of the two sessions go on, and the receiver keeps
-# the number it took for its whole session, in the place of the erased keys (as `taken`, 11). Two sessions have one
-# pipe at a time, one after the other, so every run of the bus is a run of the model, with the numbers of a later
-# pipe above those of an earlier one. A sender never seals two packets with one key and one sequence number
-# (`no_two_packets_are_sealed_with_one_key_and_sequence_number`). A packet whose content has no number of its own,
-# here the update unavailable packet, is taken only under a sequence number above that of every such packet taken
-# under the key (format 9.12; `unav_top`), so at most once. The other packets here carry numbers of their own. The
-# bootstrapping is one step here, and a state request packet and a line packet are no steps: of their sequence
-# numbers nothing is shown. Nor has the model a limit of the packets sealed with one key.
+# here given by the sender, its session, the receiver and the session of the receiver (`key_of`), and the sequence
+# number of a packet is any number above the last one the sender sealed with that key (`last_n`). In the bus a pipe
+# that two sessions open again has keys of its own and numbers from zero; here the numbers of the two sessions go on,
+# and the receiver keeps the number it took for its whole session, in the place of the erased keys (as `taken`, 11).
+# Two sessions have one pipe at a time, one after the other, so every run of the bus is a run of the model, with the
+# numbers of a later pipe above those of an earlier one. A sender never seals two packets with one key and one
+# sequence number (`no_two_packets_are_sealed_with_one_key_and_sequence_number`). A packet whose content has no number
+# of its own, here the update unavailable packet, is taken only under a sequence number above that of every such
+# packet taken under the key (format 9.12; `unav_top`), so at most once. The other packets here carry numbers of their
+# own. The bootstrapping is one step here, and a state request packet and a line packet are no steps: of their
+# sequence numbers nothing is shown. Nor has the model a limit of the packets sealed with one key.
 # A receiver may forget. It keeps a threshold (the highest number it has forgotten) of transfer numbers for each
 # sender and one of packet numbers for each open transfer, opens no transfer and takes no data packet numbered at or
 # below the threshold that holds them, and may raise a threshold at any time, dropping what lies at or below it; a
@@ -373,6 +373,7 @@ sort epoch     # an epoch: the time of one owner key of the group
 sort suite   # a suite number
 sort okey    # an owner key
 sort sealnum # sequence number of a packet under the key that seals it
+sort pkey    # a key packets are sealed with: the key of one direction of a pipe
 
 immutable relation le_g(gstate, gstate) @no_minimize
 axiom le_g(X, X)
@@ -477,6 +478,10 @@ axiom k_gstate(K1) = k_gstate(K2) & k_from(K1) = k_from(K2) & k_to(K1) = k_to(K2
 immutable function lim(key): seqn  # the receiver's own limit for this transfer: the highest packet number it takes
 immutable constant last: mark      # the end mark
 
+# the key of a direction: the sender, its session, the receiver, the session of the receiver. That two directions have
+# two keys is not said: what is proved holds in every world, so in those too where they have, as on the bus
+immutable function key_of(dev, sess, dev, sess): pkey
+
 # ---------- state ----------
 mutable relation issued(gstate)            # group owner decisions
 mutable relation host(gstate, dev)
@@ -545,8 +550,9 @@ mutable relation unavail(dev, sess, dev, sess, sealnum)  # update unavailable pa
 mutable relation hunav_sent(dev, sess, dev, sess)  # ghost: update unavailable packets a device made itself, by a step of its own
 mutable relation hunav_for(dev, epoch, epoch)     # ghost: a device made an update unavailable packet for a session of the first epoch, while the second was the earliest whose owner key update record it kept
 mutable function hunav_low(dev, sess, dev, sess): epoch  # ghost: ... of such a packet, the last time it was made: the earliest epoch whose record its sender kept
-mutable relation unav_taken(dev, sess, dev, sess, sealnum)  # ghost: update unavailable packets accepted: to, its session, from, the session of the sender, the sequence number
-mutable function unav_top(dev, sess, dev, sess): sealnum  # receiver, its session, sender, the session of the sender: the sequence number of the last update unavailable packet taken under the key of that direction (zero_n: none)
+mutable relation unav_taken(dev, sess, dev, sess)  # ghost: update unavailable packets accepted: to, its session, from, the session of the sender
+mutable relation unav_num(pkey, sealnum)  # ghost: ... the sequence numbers of the packets accepted, under the key that seals them
+mutable function unav_top(pkey): sealnum  # the sequence number of the last update unavailable packet its receiver took under the key (zero_n: none)
 mutable relation hev_sent(dev, dev, gstate, dev)  # ghost: packets of evidence a host made itself: to, the host, its group state, the device whose key is copied
 mutable relation ev_other()               # ghost: a device took evidence of a key whose line it does not hold
 mutable relation rm_by(dev, gstate)        # ghost: a device was removed: the group state the group owner approved that does not name it
@@ -565,8 +571,8 @@ mutable relation own_ann(dev, sess)       # ghost: the boot counts under which t
 mutable relation forged(dev, sess)        # ghost: the boot counts under which the adversary announced a session signed with the key of the device
 mutable relation count_twice()            # ghost: a device began or announced a new session under a boot count under which it had announced one
 
-mutable function last_n(dev, sess, dev, sess): sealnum  # sender, its session, receiver, the session of the receiver: the sequence number of the last packet the sender sealed with the key of that direction (zero_n: none)
-mutable relation sealed(dev, sess, dev, sess, sealnum)  # ghost: ... the sequence numbers of the packets it sealed with that key, by steps of its own
+mutable function last_n(pkey): sealnum    # the sequence number of the last packet the sender sealed with the key (zero_n: none)
+mutable relation sealed(pkey, sealnum)    # ghost: ... the sequence numbers of the packets it sealed with that key, by steps of its own
 mutable relation sealed_twice()           # ghost: a device sealed a packet with a key and a sequence number it had sealed one with
 mutable function next_t(dev): tid         # last transfer this device opened in this session
 mutable relation mine(key, seqn)          # setup packets (key, length) a sender made in this session
@@ -697,8 +703,9 @@ init !unavail(D, S, H, M, P)
 init !hunav_sent(D, S, H, M)
 init !hunav_for(H, W, W1)
 init hunav_low(D, S, H, M) = g_epoch(zero)
-init !unav_taken(D, S, H, M, P)
-init unav_top(D, S, H, M) = zero_n
+init !unav_taken(D, S, H, M)
+init unav_top(C) = zero_n
+init !unav_num(C, P)
 init !has_l(D)
 init held_l(D) = zero_l
 init !ever_l(D, V)
@@ -763,8 +770,8 @@ init !ev_other
 init !rm_by(D, E)
 init !mark_used
 init !below_threshold
-init last_n(F, S, T, X) = zero_n
-init !sealed(F, S, T, X, P)
+init last_n(C) = zero_n
+init !sealed(C, P)
 init !sealed_twice
 
 # ---------- the group owner ----------
@@ -1281,10 +1288,10 @@ transition host_send_evidence(h: dev, d: dev, f: dev, n: sess, p: sealnum)
   (new(stop_used(D)) <-> stop_used(D) | D = h & stopped(h)) &
   (new(close_used(D)) <-> close_used(D) | D = h & closing(h)) &
   (new(host_used(D)) <-> host_used(D) | D = h & (!begun_on(h, oepoch(h)) | !host(known(h), h))) &
-  (new(last_n(F, S, T, X)) = if F = h & S = boot(h) & T = d & X = n then p else last_n(F, S, T, X)) &
-  (new(sealed(F, S, T, X, P)) <-> sealed(F, S, T, X, P) | F = h & S = boot(h) & T = d & X = n & P = p) &
-  (new(sealed_twice) <-> sealed_twice | sealed(h, boot(h), d, n, p)) &
-  !le_n(p, last_n(h, boot(h), d, n))
+  (new(last_n(C)) = if C = key_of(h, boot(h), d, n) then p else last_n(C)) &
+  (new(sealed(C, P)) <-> sealed(C, P) | C = key_of(h, boot(h), d, n) & P = p) &
+  (new(sealed_twice) <-> sealed_twice | sealed(key_of(h, boot(h), d, n), p)) &
+  !le_n(p, last_n(key_of(h, boot(h), d, n)))
 
 # ---------- suspensions ----------
 # The honest host suspends the outgoing transfers of a member other than itself, once it has certified its group state:
@@ -1383,10 +1390,10 @@ transition host_send_state(h: dev, d: dev, n: sess, l: cstate, p: sealnum)
   (new(close_used(D)) <-> close_used(D) | D = h & closing(h)) &
   (new(host_used(D)) <-> host_used(D) | D = h & (!begun_on(h, oepoch(h)) | !host(known(h), h))) &
   signed(d, n) &
-  (new(last_n(F, S, T, X)) = if F = h & S = boot(h) & T = d & X = n then p else last_n(F, S, T, X)) &
-  (new(sealed(F, S, T, X, P)) <-> sealed(F, S, T, X, P) | F = h & S = boot(h) & T = d & X = n & P = p) &
-  (new(sealed_twice) <-> sealed_twice | sealed(h, boot(h), d, n, p)) &
-  !le_n(p, last_n(h, boot(h), d, n))
+  (new(last_n(C)) = if C = key_of(h, boot(h), d, n) then p else last_n(C)) &
+  (new(sealed(C, P)) <-> sealed(C, P) | C = key_of(h, boot(h), d, n) & P = p) &
+  (new(sealed_twice) <-> sealed_twice | sealed(key_of(h, boot(h), d, n), p)) &
+  !le_n(p, last_n(key_of(h, boot(h), d, n)))
 
 # The adversary holding the host puts any certified group state signed with the host's key in a state packet for any
 # session of a device. A state packet is a packet: it comes from a session of the host, and not from one the host
@@ -1475,10 +1482,10 @@ transition host_unavailable(h: dev, d: dev, n: sess, p: sealnum)
   signed(d, n) &
   (hosting(h) | closing(h)) & d != h &
   (new(unav_off) <-> unav_off | !(hosting(h) | closing(h)) | d = h) &
-  (new(last_n(F, S, T, X)) = if F = h & S = boot(h) & T = d & X = n then p else last_n(F, S, T, X)) &
-  (new(sealed(F, S, T, X, P)) <-> sealed(F, S, T, X, P) | F = h & S = boot(h) & T = d & X = n & P = p) &
-  (new(sealed_twice) <-> sealed_twice | sealed(h, boot(h), d, n, p)) &
-  !le_n(p, last_n(h, boot(h), d, n))
+  (new(last_n(C)) = if C = key_of(h, boot(h), d, n) then p else last_n(C)) &
+  (new(sealed(C, P)) <-> sealed(C, P) | C = key_of(h, boot(h), d, n) & P = p) &
+  (new(sealed_twice) <-> sealed_twice | sealed(key_of(h, boot(h), d, n), p)) &
+  !le_n(p, last_n(key_of(h, boot(h), d, n)))
 
 # The adversary makes an update unavailable packet in the name of a captured device, from a session the device did
 # not end before it was captured, and to a captured device from any session (3), under any sequence number.
@@ -1496,7 +1503,7 @@ transition adv_unavailable(h: dev, d: dev, n: sess, m: sess, p: sealnum)
 # its transfers, and a second such packet does as little as the first. That it waits is in no cell here: it only keeps
 # the device from asking the host once more in this session, and no step here stands for that question.
 transition take_unavailable(d: dev, h: dev, n: sess, m: sess, p: sealnum)
-  modifies unav_taken, unav_top, dup, unav_not_host, old_sess, old_peer, not_held, from_copied, acted, stop_used, close_used
+  modifies unav_taken, unav_num, unav_top, dup, unav_not_host, old_sess, old_peer, not_held, from_copied, acted, stop_used, close_used
   unavail(d, n, h, m, p) & host(known(d), h) &
   peer(d, h, m) &
   (new(not_held) <-> not_held | !peer(d, h, m)) &
@@ -1504,7 +1511,8 @@ transition take_unavailable(d: dev, h: dev, n: sess, m: sess, p: sealnum)
   (new(old_peer) <-> old_peer | (exists X. ann_taken(d, n, h, X) & !le_s(X, m))) &
   (new(from_copied) <-> from_copied | copied(d, h)) &
   (new(unav_not_host) <-> unav_not_host | !host(known(d), h)) &
-  (new(unav_taken(D, N, H, M, P)) <-> unav_taken(D, N, H, M, P) | D = d & N = n & H = h & M = m & P = p) &
+  (new(unav_taken(D, N, H, M)) <-> unav_taken(D, N, H, M) | D = d & N = n & H = h & M = m) &
+  (new(unav_num(C, P)) <-> unav_num(C, P) | C = key_of(h, m, d, n) & P = p) &
   !stopped(d) &
   !closing(d) &
   !pending(d) &
@@ -1513,9 +1521,9 @@ transition take_unavailable(d: dev, h: dev, n: sess, m: sess, p: sealnum)
   (new(close_used(D)) <-> close_used(D) | D = d & closing(d)) &
   n = boot(d) &
   (new(old_sess) <-> old_sess | n != boot(d)) &
-  (new(unav_top(D, N, H, M)) = if D = d & N = n & H = h & M = m then p else unav_top(D, N, H, M)) &
-  (new(dup) <-> dup | unav_taken(d, n, h, m, p)) &
-  !le_n(p, unav_top(d, n, h, m))
+  (new(unav_top(C)) = if C = key_of(h, m, d, n) then p else unav_top(C)) &
+  (new(dup) <-> dup | unav_num(key_of(h, m, d, n), p)) &
+  !le_n(p, unav_top(key_of(h, m, d, n)))
 
 # ---------- transfers ----------
 # An honest device opens a transfer to a member it may send to: the setup packet declares the length. It knows the
@@ -1549,10 +1557,10 @@ transition setup(k: key, len: seqn, p: sealnum)
   (new(acted(D)) <-> acted(D) | D = k_from(k) & pending(k_from(k))) &
   (new(stop_used(D)) <-> stop_used(D) | D = k_from(k) & stopped(k_from(k))) &
   (new(close_used(D)) <-> close_used(D) | D = k_from(k) & closing(k_from(k))) &
-  (new(last_n(F, S, T, X)) = if F = k_from(k) & S = k_ss(k) & T = k_to(k) & X = k_rs(k) then p else last_n(F, S, T, X)) &
-  (new(sealed(F, S, T, X, P)) <-> sealed(F, S, T, X, P) | F = k_from(k) & S = k_ss(k) & T = k_to(k) & X = k_rs(k) & P = p) &
-  (new(sealed_twice) <-> sealed_twice | sealed(k_from(k), k_ss(k), k_to(k), k_rs(k), p)) &
-  !le_n(p, last_n(k_from(k), k_ss(k), k_to(k), k_rs(k)))
+  (new(last_n(C)) = if C = key_of(k_from(k), k_ss(k), k_to(k), k_rs(k)) then p else last_n(C)) &
+  (new(sealed(C, P)) <-> sealed(C, P) | C = key_of(k_from(k), k_ss(k), k_to(k), k_rs(k)) & P = p) &
+  (new(sealed_twice) <-> sealed_twice | sealed(key_of(k_from(k), k_ss(k), k_to(k), k_rs(k)), p)) &
+  !le_n(p, last_n(key_of(k_from(k), k_ss(k), k_to(k), k_rs(k))))
 
 # An honest device sends a data packet of a transfer it opened, within the declared length, while it does not know
 # itself as suspended. A transfer it holds was opened in its group state and session
@@ -1584,10 +1592,10 @@ transition send(k: key, len: seqn, q: seqn, m: mark, p: sealnum)
   (new(acted(D)) <-> acted(D) | D = k_from(k) & pending(k_from(k))) &
   (new(stop_used(D)) <-> stop_used(D) | D = k_from(k) & stopped(k_from(k))) &
   (new(close_used(D)) <-> close_used(D) | D = k_from(k) & closing(k_from(k))) &
-  (new(last_n(F, S, T, X)) = if F = k_from(k) & S = k_ss(k) & T = k_to(k) & X = k_rs(k) then p else last_n(F, S, T, X)) &
-  (new(sealed(F, S, T, X, P)) <-> sealed(F, S, T, X, P) | F = k_from(k) & S = k_ss(k) & T = k_to(k) & X = k_rs(k) & P = p) &
-  (new(sealed_twice) <-> sealed_twice | sealed(k_from(k), k_ss(k), k_to(k), k_rs(k), p)) &
-  !le_n(p, last_n(k_from(k), k_ss(k), k_to(k), k_rs(k)))
+  (new(last_n(C)) = if C = key_of(k_from(k), k_ss(k), k_to(k), k_rs(k)) then p else last_n(C)) &
+  (new(sealed(C, P)) <-> sealed(C, P) | C = key_of(k_from(k), k_ss(k), k_to(k), k_rs(k)) & P = p) &
+  (new(sealed_twice) <-> sealed_twice | sealed(key_of(k_from(k), k_ss(k), k_to(k), k_rs(k)), p)) &
+  !le_n(p, last_n(key_of(k_from(k), k_ss(k), k_to(k), k_rs(k))))
 
 # The adversary creates any packet in the name of a captured device, except in a session the device ended
 # before it was captured: the key of that session is erased. It creates any packet to a captured device as well:
@@ -2095,7 +2103,7 @@ safety [update_unavailable_is_taken_only_from_the_current_host] !unav_not_host
 # goal 10: "To a group member that fell further behind, the host reports that it cannot bring it to the current epoch;
 #   the group member reports this to the application and waits for the missing records; without them it returns only by
 #   going through bootstrapping with a new device key."
-safety [update_unavailable_taken_was_made_by_the_host] unav_taken(D, X, H, M, P) -> hunav_sent(D, X, H, M) | bad(H) & !gone(H, M) | bad(D)
+safety [update_unavailable_taken_was_made_by_the_host] unav_taken(D, X, H, M) -> hunav_sent(D, X, H, M) | bad(H) & !gone(H, M) | bad(D)
 # only the host of its group state, or the host that took the group closure of its group, makes an update
 # unavailable packet, and not for itself; an uncaptured device takes
 # one from an uncaptured host only in a session of an epoch older than every record that host kept when it made the
@@ -2107,7 +2115,7 @@ safety [only_the_host_makes_update_unavailable] !unav_off
 # goal 10: "To a group member that fell further behind, the host reports that it cannot bring it to the current epoch;
 #   the group member reports this to the application and waits for the missing records; without them it returns only by
 #   going through bootstrapping with a new device key."
-safety [update_unavailable_comes_only_to_a_member_that_fell_behind] unav_taken(D, X, H, M, P) & !bad(D) & !bad(H) -> !le_e(hunav_low(D, X, H, M), s_epoch(D, X))
+safety [update_unavailable_comes_only_to_a_member_that_fell_behind] unav_taken(D, X, H, M) & !bad(D) & !bad(H) -> !le_e(hunav_low(D, X, H, M), s_epoch(D, X))
 # A device holds itself removed only by a group state the group owner approved that does not name it, later than
 # the one it holds, of its epoch or reached from it by the records; it stops for good.
 # goal 2: "A group member is removed if a new group state that the group owner approved does not name its key."
@@ -2320,9 +2328,9 @@ invariant [announcement_of_an_uncompromised_device_is_its_own] signed(D, S) & !b
 # helps `update_unavailable_taken_was_made_by_the_host`
 invariant [update_unavailable_between_uncompromised_devices_is_genuine] unavail(D, N, H, M, P) -> hunav_sent(D, N, H, M) | bad(H) & !gone(H, M) | bad(D)
 # helps `packet_is_accepted_at_most_once`
-invariant [update_unavailable_taken_is_numbered_at_most_the_last_one_taken] unav_taken(D, N, H, M, P) -> le_n(P, unav_top(D, N, H, M))
+invariant [update_unavailable_taken_is_numbered_at_most_the_last_one_taken] unav_num(C, P) -> le_n(P, unav_top(C))
 # helps `no_two_packets_are_sealed_with_one_key_and_sequence_number`
-invariant [sealed_packet_is_numbered_at_most_the_last_one_of_its_key] sealed(F, S, T, X, P) -> le_n(P, last_n(F, S, T, X))
+invariant [sealed_packet_is_numbered_at_most_the_last_one_of_its_key] sealed(C, P) -> le_n(P, last_n(C))
 # helps `session_is_announced_only_under_a_boot_count_kept`
 invariant [boot_count_of_the_session_is_at_most_the_one_kept] le_s(boot(D), boot_kept(D))
 # helps `device_raises_its_boot_count_announces_under_it_and_stops`

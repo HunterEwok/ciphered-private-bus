@@ -84,7 +84,7 @@ GUARD = {
     # in this session; numbers = a sequence number above that of every such packet taken under the key
     'take_unavailable': ['unavail(d, n, h, m, p)', 'host(known(d), h)', 'peer(d, h, m)',
                          'n = boot(d)', '(forall X. taken(d, n, h, X) -> le_s(X, m))',
-                         '!le_n(p, unav_top(d, n, h, m))'] + OWN,
+                         '!le_n(p, unav_top(key_of(h, m, d, n)))'] + OWN,
 }
 # what a device takes from its superior, by the cell that keeps it, and the only steps that write that cell
 TAKES = {'known': {'take_state'}, 'oepoch': {'take_state', 'pass_epoch', 'continue_group', 'host_update'},
@@ -135,8 +135,8 @@ OLD_PEER = '(new(old_peer) <-> old_peer | %s)'
 # an update unavailable packet changes nothing a device keeps but the sequence number of the last one taken: the
 # step keeps that number, and beside its cell it changes only these ghost cells
 ONLY_ITS_NUMBER = {'take_unavailable': ('unav_top',
-                                        '(new(unav_top(D, N, H, M)) = if D = d & N = n & H = h & M = m then p else unav_top(D, N, H, M))',
-                                        {'unav_taken', 'unav_not_host', 'old_sess', 'old_peer', 'not_held', 'from_copied',
+                                        '(new(unav_top(C)) = if C = key_of(h, m, d, n) then p else unav_top(C))',
+                                        {'unav_taken', 'unav_num', 'unav_not_host', 'old_sess', 'old_peer', 'not_held', 'from_copied',
                                          'dup'} | set(bus_flags.PROPERTY))}
 PIPE = {
     'recv_setup': (('k_rs(k) = boot(k_to(k))', OLD_SESS % 'k_rs(k) != boot(k_to(k))'),
@@ -164,7 +164,7 @@ PIPE = {
                          ('peer(d, h, m)', NOT_HELD % '!peer(d, h, m)'),
                          ('(forall X. taken(d, n, h, X) -> le_s(X, m))',
                           OLD_PEER % '(exists X. ann_taken(d, n, h, X) & !le_s(X, m))'),
-                         ('!le_n(p, unav_top(d, n, h, m))', '(new(dup) <-> dup | unav_taken(d, n, h, m, p))'),
+                         ('!le_n(p, unav_top(key_of(h, m, d, n)))', '(new(dup) <-> dup | unav_num(key_of(h, m, d, n), p))'),
                          {'accepted_packet_is_of_the_current_session_of_the_receiver': 'update_unavailable_for_another_session_is_taken', 'packet_is_accepted_only_from_the_session_held_of_its_sender': 'update_unavailable_is_taken_from_any_session',
                           'no_packet_from_an_older_session_of_the_sender': 'update_unavailable_is_taken_from_an_older_session',
                           'packet_is_accepted_at_most_once': 'update_unavailable_is_taken_twice'}),
@@ -187,10 +187,10 @@ SEAL = {'setup': (TRANSFER_KEY, 'a_setup_packet_is_sealed_under_a_number_used'),
         'host_send_evidence': (HOST_KEY, 'an_evidence_packet_is_sealed_under_a_number_used')}
 # the cells a step writes when it makes a packet
 MADE_CELLS = {'net_setup', 'net_d', 'net_dl', 'hstate_packet', 'hunav_sent', 'hev_sent'}
-SEAL_LINES = ('!le_n(p, last_n(%s, %s, %s, %s))',
-              '(new(last_n(F, S, T, X)) = if F = %s & S = %s & T = %s & X = %s then p else last_n(F, S, T, X))',
-              '(new(sealed(F, S, T, X, P)) <-> sealed(F, S, T, X, P) | F = %s & S = %s & T = %s & X = %s & P = p)',
-              '(new(' + SEALED_FLAG + ') <-> ' + SEALED_FLAG + ' | sealed(%s, %s, %s, %s, p))')
+SEAL_LINES = ('!le_n(p, last_n(key_of(%s, %s, %s, %s)))',
+              '(new(last_n(C)) = if C = key_of(%s, %s, %s, %s) then p else last_n(C))',
+              '(new(sealed(C, P)) <-> sealed(C, P) | C = key_of(%s, %s, %s, %s) & P = p)',
+              '(new(' + SEALED_FLAG + ') <-> ' + SEALED_FLAG + ' | sealed(key_of(%s, %s, %s, %s), p))')
 
 # ---------- goal 8 ----------
 # receiver, sender, kind: 'peer' (evidence and revocation), 'superior' (evidence only: no revocation), 'bootstrap'

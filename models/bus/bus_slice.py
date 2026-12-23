@@ -23,6 +23,10 @@ is left out. The copy has a run exactly when the model has one. Left out are:
    holds a number of an earlier step or the least one, so every condition holds. A run of the model is a run of the
    copy, which has fewer conditions.
 
+5. A memory cell that repeats another one. If a cell begins with the value of another (`init b(X) = a(X)`) and every step
+   of the run that sets one of them sets the other in the same words, the two hold the same value in every state of the
+   run; the copy has the first in the place of the second.
+
 The properties (`safety`, `invariant`) are not part of a question about a run; those that name something left out
 are left out too.
 usage: python3 bus_slice.py <in.pyv> <out.pyv>   (prints the names left out)"""
@@ -79,11 +83,41 @@ def begins_cell(cell, fact):
 
 source = open(sys.argv[1]).read()
 code = re.sub(r'#.*', '', source)
+
+def named_steps(text):   # the model with the steps the run names
+    run = text[RUN.search(text).start():]
+    return text if 'any transition' in run else STEP.sub(lambda found: found.group(0) if found['name'] in names(run) else '', text)
+
+def without_repeats(text):   # rule 5; the cells left out, and the model without them
+    repeats = []
+    for found in re.finditer(r'^init (?P<second>\w+)\((?P<args>[A-Z0-9, ]*)\) = (?P<first>\w+)\((?P=args)\)$', re.sub(r'[ \t]+$', '', text, flags=re.M), re.M):
+        first, second = found['first'], found['second']
+        types = {symbol['name']: flat(symbol['type']) for symbol in SYMBOL.finditer(text) if symbol['kind'] == 'mutable'}
+        if types.get(first) is None or types.get(first) != types.get(second): continue
+        if sum(second in names(fact['fact']) for fact in INIT.finditer(text)) != 1: continue
+        def changes(step, cell):
+            return [flat(unwrapped(part)) for part in split_top(step['body']) if re.search(r'new\(%s\b' % cell, part)]
+        def together(step):
+            of_first, of_second = changes(step, first), changes(step, second)
+            in_modifies = {cell.strip() for cell in step['cells'].split(',')} & {first, second}
+            if not in_modifies: return True
+            return len(of_first) == len(of_second) == 1 and len(in_modifies) == 2 and \
+                sets_cell(first, of_first[0]) and of_second[0] == re.sub(r'\b%s\b' % first, second, of_first[0])
+        if not all(together(step) for step in STEP.finditer(text)): continue
+        def one_cell(step):
+            cells = [cell.strip() for cell in step['cells'].split(',') if cell.strip() != second]
+            parts = [part for part in split_top(step['body']) if not re.search(r'new\(%s\b' % second, part)]
+            return 'transition %s(%s)\n  modifies %s\n  %s\n' % (step['name'], step['params'], ', '.join(cells), ' &\n  '.join(parts))
+        text = STEP.sub(one_cell, text)
+        text = re.sub(r'^(?:mutable function|init) %s\b.*\n' % second, '', text, flags=re.M)
+        text = re.sub(r'\b%s\b' % second, first, text); repeats.append(second)
+    return repeats, text
+
+repeated, code = without_repeats(named_steps(code))
 run = code[RUN.search(code).start():]
 cells = {found['name'] for found in SYMBOL.finditer(code) if found['kind'] == 'mutable'}
 definitions = {found['name']: names(found.group(0)) - {found['name']} for found in DEFINITION.finditer(code)}
-every_step = 'any transition' in run
-steps = [found for found in STEP.finditer(code) if every_step or found['name'] in names(run)]
+steps = list(STEP.finditer(code))
 bodies = {found['name']: split_top(found['body']) for found in steps}
 facts = [found['fact'].strip() for found in INIT.finditer(code)]
 axioms = [found.group(0) for found in AXIOM.finditer(code)]
@@ -175,7 +209,6 @@ dropped = (cells - left) | (set(definitions) - left) | order
 def whole(text): return re.sub(r'#.*', '', text)
 def names_dropped(text): return bool(names(text) & dropped)
 def step_left(found):
-    if found['name'] not in bodies: return ''
     changed = [cell.strip() for cell in found['cells'].split(',') if cell.strip() not in dropped]
     parts = [part for part in bodies[found['name']] if part not in free and not names_dropped(part)]
     return 'transition %s(%s)\n  modifies %s\n  %s\n' % (found['name'], found['params'], ', '.join(changed), ' &\n  '.join(parts))
@@ -184,4 +217,4 @@ def unless_dropped(found): return '' if names_dropped(whole(found.group(0))) els
 out = STEP.sub(step_left, code)
 for declared in (PROPERTY, AXIOM, DEFINITION, INIT, SYMBOL): out = declared.sub(unless_dropped, out)
 open(sys.argv[2], 'w').write(out)
-print(' '.join(sorted(dropped)))
+print(' '.join(sorted(dropped | set(repeated))))

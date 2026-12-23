@@ -1348,7 +1348,7 @@ sat trace {
   take_announce
   host_unavailable
   take_unavailable
-  assert exists D, H, X, M, P. unav_taken(D, X, H, M, P) & !removed(D) & !pending(D) & X = boot(D) & host(known(D), H) & oepoch(D) != oepoch(H) & !bad(D) & !bad(H)
+  assert exists D, H, X, M. unav_taken(D, X, H, M) & !removed(D) & !pending(D) & X = boot(D) & host(known(D), H) & oepoch(D) != oepoch(H) & !bad(D) & !bad(H)
 }
 # device_finds_out_that_its_key_is_copied
 #   goal 8: "A device that receives an announcement signed with its own key and a boot count it has not reached knows
@@ -1394,7 +1394,7 @@ sat trace {
   compromise
   adv_unavailable
   take_unavailable
-  assert exists D, X, H, M, P. unav_taken(D, X, H, M, P) & !hunav_sent(D, X, H, M) & bad(H) & !bad(D) & !removed(D) & !pending(D) & X = boot(D)
+  assert exists D, X, H, M. unav_taken(D, X, H, M) & !hunav_sent(D, X, H, M) & bad(H) & !bad(D) & !removed(D) & !pending(D) & X = boot(D)
 }
 # device_joins_after_the_host_dropped_the_old_update
 #   goal 10: "A group member that was absent passes through the epochs it missed in order, using the records of the
@@ -1454,7 +1454,7 @@ sat trace {
   host_unavailable(the_host, the_member, boot(the_member), *)
   take_unavailable(the_member, the_host, boot(the_member), boot(the_host), *)
   take_state(the_member, next_state)
-  assert exists D, H, X, M, W1, W2, P. unav_taken(D, X, H, M, P) & moved(D, W1, W2) & oepoch(D) = W2 & oepoch(H) = W2 & known(D) = known(H) & member(known(D), D) & host(known(D), H) & D != H & !removed(D) & !bad(D) & !bad(H)
+  assert exists D, H, X, M, W1, W2. unav_taken(D, X, H, M) & moved(D, W1, W2) & oepoch(D) = W2 & oepoch(H) = W2 & known(D) = known(H) & member(known(D), D) & host(known(D), H) & D != H & !removed(D) & !bad(D) & !bad(H)
 }
 # bootstrapped_device_becomes_the_host_after_an_owner_key_update
 #   goal 10: "The group owner makes any device the host, a group member or a new device."
@@ -1753,7 +1753,7 @@ sat trace {
   take_announce(the_member, the_host, boot(the_host))
   host_unavailable(the_host, the_member, boot(the_member), *)
   take_unavailable(the_member, the_host, boot(the_member), boot(the_host), *)
-  assert exists D, H, X, M, P. unav_taken(D, X, H, M, P) & closing(H) & closed_at(known(H)) & !removed(D) & !pending(D) & host(known(D), H) & !bad(D) & !bad(H)
+  assert exists D, H, X, M. unav_taken(D, X, H, M) & closing(H) & closed_at(known(H)) & !removed(D) & !pending(D) & host(known(D), H) & !bad(D) & !bad(H)
 }
 # session_taken_once_is_remembered_across_group_states
 #   axiom 6: "A device accepts a packet only if it belongs to its current pipe with the sender, and at most once."
@@ -2202,7 +2202,7 @@ sat trace {
   take_unavailable(the_member, the_host, boot(the_member), boot(the_host), *)
   host_unavailable(the_host, the_member, boot(the_member), *)
   take_unavailable(the_member, the_host, boot(the_member), boot(the_host), *)
-  assert exists D, H, X, M, P1, P2. unav_taken(D, X, H, M, P1) & unav_taken(D, X, H, M, P2) & !le_n(P2, P1) & sealed(H, M, D, X, P1) & sealed(H, M, D, X, P2) & X = boot(D) & !removed(D) & !pending(D) & !bad(D) & !bad(H)
+  assert exists D, H, X, M, C, P1, P2. unav_taken(D, X, H, M) & C = key_of(H, M, D, X) & unav_num(C, P1) & unav_num(C, P2) & !le_n(P2, P1) & sealed(C, P1) & sealed(C, P2) & X = boot(D) & !removed(D) & !pending(D) & !bad(D) & !bad(H)
 }
 # device_that_raised_its_boot_count_restarts_above_it
 #   goal 8: "It then announces a session with that boot count, and the group has the evidence."

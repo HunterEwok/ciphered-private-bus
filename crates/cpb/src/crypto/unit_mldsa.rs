@@ -7,10 +7,9 @@
 
 #![cfg(all(any(feature = "suite-0x0002", feature = "suite-0x0003", feature = "suite-0x0004"), cpb_published_vectors))]
 
-use ml_dsa::{ExpandedSigningKey, ExpandedSigningKeyBytes, MlDsaParams};
 use serde_json::Value;
 
-use super::mldsa;
+use super::mldsa::{self, ParameterSet};
 use super::unit_support::{hex_value as hex, published, source, wycheproof_where_applicable};
 
 /// The deterministic `rnd` of ML-DSA (FIPS 204, Algorithm 2, step 6 to 7).
@@ -57,7 +56,7 @@ pub(super) const MLDSA_87: MlDsaVectors = MlDsaVectors {
 
 /// The three checks of ACVP.
 #[cfg(any(feature = "suite-0x0003", feature = "suite-0x0004"))]
-pub(super) fn acvp_of<P: MlDsaParams>(vectors: &MlDsaVectors) {
+pub(super) fn acvp_of<P: ParameterSet>(vectors: &MlDsaVectors) {
     key_generation_of_acvp::<P>(vectors);
     signatures_of_acvp::<P>(vectors);
     verification_of_acvp::<P>(vectors);
@@ -65,7 +64,7 @@ pub(super) fn acvp_of<P: MlDsaParams>(vectors: &MlDsaVectors) {
 
 /// The two checks of Wycheproof.
 #[cfg(any(feature = "suite-0x0003", feature = "suite-0x0004"))]
-pub(super) fn wycheproof_of<P: MlDsaParams>(vectors: &MlDsaVectors) {
+pub(super) fn wycheproof_of<P: ParameterSet>(vectors: &MlDsaVectors) {
     signatures_of_wycheproof::<P>(vectors);
     verification_of_wycheproof::<P>(vectors);
 }
@@ -91,7 +90,7 @@ pub(super) fn pure_form(group: &Value) -> bool {
         && !group.get("externalMu").and_then(Value::as_bool).unwrap_or(false)
 }
 
-pub(super) fn key_generation_of_acvp<P: MlDsaParams>(vectors: &MlDsaVectors) {
+pub(super) fn key_generation_of_acvp<P: ParameterSet>(vectors: &MlDsaVectors) {
     for (_, test) in vectors.acvp_key_generation() {
         let (mut private, mut public) = ([0; mldsa::SEED_LENGTH], vec![0; vectors.public_key]);
         mldsa::key_pair::<P>(&hex(&test["seed"]), &mut private, &mut public).unwrap();
@@ -100,22 +99,25 @@ pub(super) fn key_generation_of_acvp<P: MlDsaParams>(vectors: &MlDsaVectors) {
     }
 }
 
-pub(super) fn signatures_of_acvp<P: MlDsaParams>(vectors: &MlDsaVectors) {
+pub(super) fn signatures_of_acvp<P: ParameterSet>(vectors: &MlDsaVectors) {
     for (group, test) in acvp_tests(ACVP_SIGNATURES, |group| group["parameterSet"] == vectors.name && pure_form(group))
     {
-        let encoded = ExpandedSigningKeyBytes::<P>::try_from(hex(&test["sk"]).as_slice()).unwrap();
-        #[expect(deprecated, reason = "the vectors of ACVP give the expanded key, not its seed")]
-        let key = ExpandedSigningKey::<P>::from_expanded(&encoded);
         let randomness =
             if group["deterministic"].as_bool().unwrap() { DETERMINISTIC_RND.to_vec() } else { hex(&test["rnd"]) };
         let mut signature = vec![0; vectors.signature];
-        mldsa::sign_with_key(&key, &[&hex(&test["message"])], &hex(&test["context"]), &randomness, &mut signature)
-            .unwrap();
+        mldsa::sign_with_encoded_key::<P>(
+            &hex(&test["sk"]),
+            &[&hex(&test["message"])],
+            &hex(&test["context"]),
+            &randomness,
+            &mut signature,
+        )
+        .unwrap();
         assert_eq!(signature, hex(&test["signature"]), "{} test {}", vectors.name, test["tcId"]);
     }
 }
 
-pub(super) fn verification_of_acvp<P: MlDsaParams>(vectors: &MlDsaVectors) {
+pub(super) fn verification_of_acvp<P: ParameterSet>(vectors: &MlDsaVectors) {
     for (_, test) in acvp_tests(ACVP_VERIFICATION, |group| group["parameterSet"] == vectors.name && pure_form(group)) {
         let verified = mldsa::verify_with_context::<P>(
             &hex(&test["pk"]),
@@ -134,7 +136,7 @@ pub(super) fn verification_of_acvp<P: MlDsaParams>(vectors: &MlDsaVectors) {
     }
 }
 
-pub(super) fn signatures_of_wycheproof<P: MlDsaParams>(vectors: &MlDsaVectors) {
+pub(super) fn signatures_of_wycheproof<P: ParameterSet>(vectors: &MlDsaVectors) {
     let count = wycheproof_where_applicable(vectors.name, &published(vectors.wycheproof_signatures), |group, test| {
         // A test that gives only mu is for an interface this crate does not have.
         let message = test.get("msg").map(hex)?;
@@ -153,7 +155,7 @@ pub(super) fn signatures_of_wycheproof<P: MlDsaParams>(vectors: &MlDsaVectors) {
     assert!(count > 0);
 }
 
-pub(super) fn verification_of_wycheproof<P: MlDsaParams>(vectors: &MlDsaVectors) {
+pub(super) fn verification_of_wycheproof<P: ParameterSet>(vectors: &MlDsaVectors) {
     let count =
         wycheproof_where_applicable(vectors.name, &published(vectors.wycheproof_verification), |group, test| {
             let context = test.get("ctx").map(hex).unwrap_or_default();

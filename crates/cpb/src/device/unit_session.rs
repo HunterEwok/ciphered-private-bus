@@ -79,12 +79,12 @@ fn assert_announces(announcement: &SessionAnnouncement<'_>, group: &TestGroup, p
 }
 
 /// The session announcement inside the `AnnouncementWithLine` of a group member at `index`, after
-/// checking its group state number and its line.
+/// checking its group state and its line.
 fn announcement_with_line<'a>(bytes: &'a [u8], group: &TestGroup, index: u16) -> SessionAnnouncement<'a> {
     let AnyMessage::AnnouncementWithLine(message) = AnyMessage::decode(bytes, group.suite).unwrap() else {
         panic!("a group member sends its announcement with its line");
     };
-    assert_eq!(message.group_state_number, TEST_GROUP_STATE_NUMBER);
+    assert_eq!((message.group_state_epoch, message.group_state_number), (group.epoch, TEST_GROUP_STATE_NUMBER));
     let mut line = Bytes::default();
     message.line.write(group.suite, &mut line).unwrap();
     assert_eq!(line.0, group.proven_line(index));

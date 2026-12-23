@@ -5,11 +5,12 @@
 //! minor version (format 3.3), and reading any message by its kind (format 3.5).
 
 use super::bootstrap::{
-    AdmissionRequest, BootstrapDeviceAnnouncement, BootstrapHostAnnouncement, BootstrappingCode,
-    BootstrappingCodeFromDevice, BootstrappingCodeNamedDevice, NewDeviceAnnouncement, ShortCodeAnnouncement,
-    ShortCodeConfirmation, ShortCodeDeviceAnnouncement, ShortCodeDeviceConfirmation, ShortCodeHostAnnouncement,
+    BootstrapDeviceAnnouncement, BootstrapHostAnnouncement, BootstrappingCode, BootstrappingCodeFromDevice,
+    BootstrappingCodeNamedDevice, NewDeviceAnnouncement, ShortCodeAnnouncement, ShortCodeConfirmation,
+    ShortCodeDeviceAnnouncement, ShortCodeDeviceConfirmation, ShortCodeHostAnnouncement,
 };
 use super::error::{Check, DecodeError, EncodeError, EncodeProblem, Place};
+use super::group_copy::{GroupCopy, NextOwnerKeyProof};
 use super::group_state::{
     DisplayNames, FullGroupState, GroupClosure, GroupState, GroupStateCertificate, OwnerKeyUpdate,
 };
@@ -23,7 +24,6 @@ use super::session::{
     KeyNotInGroup, SessionAnnouncement,
 };
 use super::suite::CipherSuite;
-use super::tool::{HostResponse, OwnerRequest, OwnerRequestAuthorization};
 use super::writer::{Counter, Sink, put_fixed, put_u8, put_u16, put_u32};
 
 /// Bytes of `MessageHeader`: two versions, the kind and a 4-byte length (format 3.1).
@@ -86,7 +86,7 @@ pub(crate) struct Frame<'a> {
 
 /// Where the `cipher_suite` field of a message of `kind` starts, counted from the first byte after
 /// the header, for a kind that has one; every field before it has a length that does not depend
-/// on the cipher suite (format 7.1, 7.3, 8.1, 8.4, 8.5, 8.6).
+/// on the cipher suite (format 7.1, 7.3, 8.1, 8.4, 8.6).
 const fn suite_field_offset(kind: MessageKind) -> Option<usize> {
     match kind {
         MessageKind::GroupState
@@ -95,8 +95,9 @@ const fn suite_field_offset(kind: MessageKind) -> Option<usize> {
         | MessageKind::GroupStateCertificate
         | MessageKind::CopiedKeyEvidence
         | MessageKind::BootstrapHostAnnouncement
-        | MessageKind::AdmissionRequest
-        | MessageKind::ShortCodeHostAnnouncement => Some(0),
+        | MessageKind::ShortCodeHostAnnouncement
+        | MessageKind::GroupCopy
+        | MessageKind::NextOwnerKeyProof => Some(0),
         MessageKind::BootstrappingCode | MessageKind::BootstrappingCodeNamedDevice => Some(CODE_SECRET_LENGTH),
         MessageKind::FullGroupState
         | MessageKind::DisplayNames
@@ -106,9 +107,6 @@ const fn suite_field_offset(kind: MessageKind) -> Option<usize> {
         | MessageKind::NewDeviceAnnouncement
         | MessageKind::BootstrapDeviceAnnouncement
         | MessageKind::Packet
-        | MessageKind::OwnerRequest
-        | MessageKind::HostResponse
-        | MessageKind::OwnerRequestAuthorization
         | MessageKind::HostLine
         | MessageKind::AnnouncementWithLine
         | MessageKind::ShortCodeAnnouncement
@@ -121,7 +119,7 @@ const fn suite_field_offset(kind: MessageKind) -> Option<usize> {
 }
 
 /// The cipher suite the message `bytes` names in its own `cipher_suite` field, for a kind that
-/// has one before any field whose length depends on the suite (format 7.1, 7.3, 8.1, 8.4, 8.5,
+/// has one before any field whose length depends on the suite (format 7.1, 7.3, 8.1, 8.4,
 /// 8.6); `None` for another kind, a value that names no suite, or bytes that end before it.
 #[must_use]
 pub fn named_cipher_suite(bytes: &[u8]) -> Option<CipherSuite> {
@@ -259,7 +257,7 @@ impl<'a> Frame<'a> {
 
 /// Whether `minor_version` is later than the core's own, so that a message of it may carry a
 /// tail (format 3.3).
-const fn is_later_minor_version(minor_version: u8) -> bool {
+pub(crate) const fn is_later_minor_version(minor_version: u8) -> bool {
     minor_version > OWN_MINOR_VERSION
 }
 
@@ -274,8 +272,8 @@ pub(crate) fn read_tail<'a>(fields: &mut Reader<'a>, minor_version: u8) -> Resul
     Ok(tail)
 }
 
-/// Checks that a content without tail (a packet, an `OwnerRequest`, a `HostResponse`) has no bytes
-/// beyond its last field in any minor version (format 3.3, 3.5).
+/// Checks that the content of a packet, which has no tail, has no bytes beyond its last field in
+/// any minor version (format 3.3, 3.5).
 pub(crate) fn finish_without_tail(fields: &Reader<'_>, place: Place) -> Result<(), DecodeError> {
     if fields.is_empty() { Ok(()) } else { Err(DecodeError::malformed(place)) }
 }
@@ -332,6 +330,14 @@ pub(crate) fn write_message<S: Sink + ?Sized>(
         (Some(field), Extent::Whole) => put_fixed(&mut forward, field.bytes, field.length, field.place),
         _ => Ok(()),
     }
+}
+
+/// The header of a message of `kind` in the core's own version whose content has `length` bytes: that of
+/// a message put together part by part (format 3.1).
+#[must_use]
+pub fn message_header_bytes(kind: MessageKind, length: u32) -> [u8; MESSAGE_HEADER_LENGTH] {
+    let [first, second, third, fourth] = length.to_be_bytes();
+    [OWN_MAJOR_VERSION, OWN_MINOR_VERSION, kind.value(), first, second, third, fourth]
 }
 
 /// Passes `dyn Sink` writes through to a sink of any type.
@@ -410,16 +416,8 @@ pub enum AnyMessage<'a> {
     BootstrapHostAnnouncement(BootstrapHostAnnouncement<'a>),
     /// A `BootstrapDeviceAnnouncement` message.
     BootstrapDeviceAnnouncement(BootstrapDeviceAnnouncement<'a>),
-    /// A `AdmissionRequest` message.
-    AdmissionRequest(AdmissionRequest<'a>),
     /// A `Packet` message.
     Packet(Packet<'a>),
-    /// A `OwnerRequest` message.
-    OwnerRequest(OwnerRequest<'a>),
-    /// A `HostResponse` message.
-    HostResponse(HostResponse<'a>),
-    /// A `OwnerRequestAuthorization` message.
-    OwnerRequestAuthorization(OwnerRequestAuthorization<'a>),
     /// A `HostLine` message.
     HostLine(HostLine<'a>),
     /// A `AnnouncementWithLine` message.
@@ -438,6 +436,10 @@ pub enum AnyMessage<'a> {
     AnnouncementWithState(AnnouncementWithState<'a>),
     /// A `ShortCodeDeviceConfirmation` message.
     ShortCodeDeviceConfirmation(ShortCodeDeviceConfirmation<'a>),
+    /// A `GroupCopy` message.
+    GroupCopy(GroupCopy<'a>),
+    /// A `NextOwnerKeyProof` message.
+    NextOwnerKeyProof(NextOwnerKeyProof<'a>),
 }
 
 impl<'a> AnyMessage<'a> {
@@ -479,11 +481,7 @@ impl<'a> AnyMessage<'a> {
             MessageKind::NewDeviceAnnouncement => Self::NewDeviceAnnouncement(read_whole(bytes, suite)?),
             MessageKind::BootstrapHostAnnouncement => Self::BootstrapHostAnnouncement(read_whole(bytes, suite)?),
             MessageKind::BootstrapDeviceAnnouncement => Self::BootstrapDeviceAnnouncement(read_whole(bytes, suite)?),
-            MessageKind::AdmissionRequest => Self::AdmissionRequest(read_whole(bytes, suite)?),
             MessageKind::Packet => Self::Packet(Packet::decode(bytes, suite)?),
-            MessageKind::OwnerRequest => Self::OwnerRequest(read_whole(bytes, suite)?),
-            MessageKind::HostResponse => Self::HostResponse(read_whole(bytes, suite)?),
-            MessageKind::OwnerRequestAuthorization => Self::OwnerRequestAuthorization(read_whole(bytes, suite)?),
             MessageKind::HostLine => Self::HostLine(read_whole(bytes, suite)?),
             MessageKind::AnnouncementWithLine => Self::AnnouncementWithLine(read_whole(bytes, suite)?),
             MessageKind::ShortCodeAnnouncement => Self::ShortCodeAnnouncement(read_whole(bytes, suite)?),
@@ -493,6 +491,8 @@ impl<'a> AnyMessage<'a> {
             MessageKind::KeyNotInGroup => Self::KeyNotInGroup(read_whole(bytes, suite)?),
             MessageKind::AnnouncementWithState => Self::AnnouncementWithState(read_whole(bytes, suite)?),
             MessageKind::ShortCodeDeviceConfirmation => Self::ShortCodeDeviceConfirmation(read_whole(bytes, suite)?),
+            MessageKind::GroupCopy => Self::GroupCopy(read_whole(bytes, suite)?),
+            MessageKind::NextOwnerKeyProof => Self::NextOwnerKeyProof(read_whole(bytes, suite)?),
         };
         Ok(message)
     }
@@ -520,11 +520,7 @@ impl<'a> AnyMessage<'a> {
             Self::NewDeviceAnnouncement(message) => message.write(suite, sink),
             Self::BootstrapHostAnnouncement(message) => message.write(suite, sink),
             Self::BootstrapDeviceAnnouncement(message) => message.write(suite, sink),
-            Self::AdmissionRequest(message) => message.write(suite, sink),
             Self::Packet(message) => message.encode(suite, sink),
-            Self::OwnerRequest(message) => message.write(suite, sink),
-            Self::HostResponse(message) => message.write(suite, sink),
-            Self::OwnerRequestAuthorization(message) => message.write(suite, sink),
             Self::HostLine(message) => message.write(suite, sink),
             Self::AnnouncementWithLine(message) => message.write(suite, sink),
             Self::ShortCodeAnnouncement(message) => message.write(suite, sink),
@@ -534,6 +530,8 @@ impl<'a> AnyMessage<'a> {
             Self::KeyNotInGroup(message) => message.write(suite, sink),
             Self::AnnouncementWithState(message) => message.write(suite, sink),
             Self::ShortCodeDeviceConfirmation(message) => message.write(suite, sink),
+            Self::GroupCopy(message) => message.write(suite, sink),
+            Self::NextOwnerKeyProof(message) => message.write(suite, sink),
         }
     }
 }

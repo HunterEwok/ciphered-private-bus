@@ -70,12 +70,13 @@ fn transfer_config() -> Config {
     Config::new(&built_suites(), limits, KeyLocation::InLibrary, DEFAULT_RECEIVE_LIMIT).unwrap()
 }
 
-/// Gives node `to` the certificate of `fields` from the host.
+/// Gives node `to` the certificate of `fields` from the host, and writes its number.
 fn certify(nodes: &mut [Node<'_>], group: &TestGroup, fields: &CertificateFields, to: usize) {
     let message = certificate(group, fields, &device_private(&nodes[HOST].core));
     let device = nodes[to].device();
     let packet = certificate_packet(&mut nodes[HOST].core, &device, &message);
     give_to(nodes, to, HOST, &packet).unwrap();
+    write_certificate_number(&mut nodes[to].core);
 }
 
 /// Three devices whose pipes are made, both members certified and every line exchanged; their
@@ -175,7 +176,7 @@ fn reported(nodes: &mut [Node<'_>], node: usize, kind: u32) -> bool {
     events_of(nodes, node).0.iter().any(|event| event.kind() == kind)
 }
 
-/// How many transfers `core` holds open and how many taken whole.
+/// How many transfers `core` holds open and how many sent or taken whole.
 fn held_transfers(core: &Core<'_>) -> (usize, usize) {
     let held = core.transfer_table.iter().filter_map(|slot| slot.transfer.as_ref());
     let (whole, open): (Vec<_>, Vec<_>) = held.partition(|transfer| transfer.is_whole());
@@ -184,7 +185,7 @@ fn held_transfers(core: &Core<'_>) -> (usize, usize) {
 
 /// No transfer held.
 const NONE_HELD: (usize, usize) = (0, 0);
-/// One transfer held, taken whole.
+/// One transfer held, sent or taken whole.
 const ONE_WHOLE: (usize, usize) = (0, 1);
 
 /// Gives node `to` the setup packet of transfer `number` from node `from`.
@@ -247,10 +248,16 @@ fn a_transfer_goes_from_one_member_to_another_and_ends_with_its_last_packet() {
     assert_eq!(payloads, [PAYLOAD.to_vec(), OTHER_PAYLOAD.to_vec()]);
     let queued = &nodes[FIRST].core.areas.queued_payloads;
     assert!(!queued.windows(PAYLOAD.len()).any(|bytes| bytes == PAYLOAD), "sent payloads are erased");
-    // The sender freed the transfer after its last packet; the receiver, which took every packet
-    // up to it, remembers it taken whole, with no event.
-    assert_eq!(send(&mut nodes, (FIRST, SECOND, number), FIRST_PACKET, false, PAYLOAD), Err(Status::UnknownTransfer));
-    assert_eq!(held_transfers(&nodes[FIRST].core), NONE_HELD);
+    // The sender remembers the transfer sent whole, and refuses a packet after its last one; there is
+    // nothing left to cancel. The receiver, which took every packet up to it, remembers it taken
+    // whole, with no event.
+    assert_eq!(send(&mut nodes, (FIRST, SECOND, number), FIRST_PACKET, false, PAYLOAD), Err(Status::TransferLimit));
+    let second = nodes[SECOND].device();
+    assert_eq!(
+        nodes[FIRST].core.cancel_transfer(MESSAGE_TIME, second.as_bytes(), number),
+        Err(Status::UnknownTransfer)
+    );
+    assert_eq!(held_transfers(&nodes[FIRST].core), ONE_WHOLE);
     assert_eq!(held_transfers(&nodes[SECOND].core), ONE_WHOLE);
     // Its setup packet is not taken again.
     let again = setup_packet(&mut nodes, FIRST, SECOND, number, TEST_GROUP_STATE_NUMBER);
@@ -570,7 +577,64 @@ fn transfers_end_when_either_side_begins_a_new_session() {
     send(&mut nodes, (FIRST, HOST, to_host), FIRST_PACKET, true, PAYLOAD).unwrap();
     assert_eq!(settle(&mut nodes), []);
     assert_eq!(held_transfers(&nodes[HOST].core), ONE_WHOLE);
-    assert!(nodes[..HOST].iter().all(|node| held_transfers(&node.core) == NONE_HELD));
+    assert_eq!(held_transfers(&nodes[FIRST].core), ONE_WHOLE, "sent whole");
+    assert_eq!(held_transfers(&nodes[SECOND].core), NONE_HELD);
+}
+
+#[test]
+fn a_transfer_sent_whole_gives_its_place_to_the_next_one() {
+    let mut memories = memories(&transfer_config(), DEVICES);
+    let (mut nodes, _) = ready(&mut memories);
+    // More transfers than places, one after another: none is refused for the ones before it.
+    let numbers: Vec<u32> = (0..=OPEN_TRANSFERS)
+        .map(|_| {
+            let number = open(&mut nodes, FIRST, SECOND).unwrap();
+            send(&mut nodes, (FIRST, SECOND, number), FIRST_PACKET, true, PAYLOAD).unwrap();
+            assert_eq!(settle(&mut nodes), []);
+            let (events, _) = events_of(&mut nodes, FIRST);
+            assert!(!events.iter().any(|event| matches!(event, Event::TransferEnded { .. })));
+            events_of(&mut nodes, SECOND);
+            number
+        })
+        .collect();
+    assert_eq!(held_transfers(&nodes[FIRST].core), (0, usize::try_from(OPEN_TRANSFERS).unwrap()));
+    // The one with the lowest number gave its place; the last is still known as sent whole.
+    let (lowest, last) = (*numbers.first().unwrap(), *numbers.last().unwrap());
+    assert_eq!(send(&mut nodes, (FIRST, SECOND, lowest), FIRST_PACKET, false, PAYLOAD), Err(Status::UnknownTransfer));
+    assert_eq!(send(&mut nodes, (FIRST, SECOND, last), FIRST_PACKET, false, PAYLOAD), Err(Status::TransferLimit));
+    // Open transfers take every place; only then is there no room.
+    for _ in 0..OPEN_TRANSFERS {
+        open(&mut nodes, FIRST, SECOND).unwrap();
+    }
+    assert_eq!(open(&mut nodes, FIRST, SECOND), Err(Status::Capacity));
+}
+
+#[test]
+fn a_transfer_sent_whole_gives_its_place_before_one_taken_whole() {
+    let mut memories = memories(&transfer_config(), DEVICES);
+    let (mut nodes, _) = ready(&mut memories);
+    // One transfer taken whole by the second member, and in every other place one it sent whole.
+    let taken = MIN_PACKET_NUMBER;
+    give_setup(&mut nodes, FIRST, SECOND, taken).unwrap();
+    give_only_packet(&mut nodes, FIRST, SECOND, taken).unwrap();
+    events_of(&mut nodes, SECOND);
+    let sent: Vec<u32> = (1..OPEN_TRANSFERS)
+        .map(|_| {
+            let number = open(&mut nodes, SECOND, FIRST).unwrap();
+            send(&mut nodes, (SECOND, FIRST, number), FIRST_PACKET, true, PAYLOAD).unwrap();
+            assert_eq!(settle(&mut nodes), []);
+            events_of(&mut nodes, FIRST);
+            number
+        })
+        .collect();
+    assert_eq!(held_transfers(&nodes[SECOND].core), (0, usize::try_from(OPEN_TRANSFERS).unwrap()));
+    // The next one takes the place of the first sent whole; the one taken whole is still held, and
+    // the threshold of its sender has not risen.
+    open(&mut nodes, SECOND, FIRST).unwrap();
+    let lowest = *sent.first().unwrap();
+    assert_eq!(send(&mut nodes, (SECOND, FIRST, lowest), FIRST_PACKET, false, PAYLOAD), Err(Status::UnknownTransfer));
+    assert_eq!(give_setup(&mut nodes, FIRST, SECOND, taken), Err(Status::Discarded));
+    assert_eq!(refused(&nodes, SECOND), Rule::Once);
 }
 
 #[test]

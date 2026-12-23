@@ -12,8 +12,7 @@
 //! makes from it, in memory, the group state and the own line with its proof that a group member
 //! reads from its records, so that the rest of the core reads them in one way.
 //!
-//! The full group state is checked as a whole when the first session starts, as the host checks one
-//! the group owner's tool sends: the group state is of the Group the device holds and signed with
+//! The full group state is checked as a whole when the first session starts: the group state is of the Group the device holds and signed with
 //! its owner key, the lines lead to `root`, their key references, sorted, to `key_root`, no two
 //! lines hold one key, the names hash to the hashes the group state and the lines give, and the
 //! device's own key is the key of the line the group state names as host (format 6.2, 6.3, 6.4,
@@ -293,7 +292,7 @@ pub struct Hosted {
     /// certificate of it, it tells every other group member that it is.
     pub became_host: bool,
     /// The line from which on the group members are still to be told so, each with a `HostLine`
-    /// (format 7.4, 11); none before and after.
+    /// (format 7.4, 11.6); none before and after.
     pub untold_from: Option<u16>,
 }
 
@@ -558,6 +557,20 @@ fn build_key_index(
     index.root(crypto).map(Some).map_err(|_| internal(here!()))
 }
 
+/// The roots of the trees of lines and of keys of `full`, with the index of keys built in `area`;
+/// `None` if it has no line or two lines hold one key.
+pub(super) fn roots_of(
+    crypto: &'static dyn SuiteCrypto,
+    full: &FullGroupState<'_>,
+    area: &mut [u8],
+) -> Result<Option<(TreeHash, TreeHash)>, Failure> {
+    let mut leaves = LineLeaves::new(crypto, full);
+    let root = root_of(crypto, u64::from(full.group_state.line_count), |index| leaves.leaf(index))
+        .map_err(|_| internal(here!()))?;
+    let key_root = build_key_index(crypto, full, area)?;
+    Ok(root.zip(key_root))
+}
+
 /// Checks the records of the group a host holds together and gives what the core keeps of it,
 /// with the group state and the own line it makes in memory (format 6.4, 6.7).
 ///
@@ -637,6 +650,8 @@ pub fn take_hosted_group(
         certificate: None,
         generation: HOSTED_GENERATION,
         names: true,
+        own_name: true,
+        hosts: true,
     };
     Ok(TakenHostGroup {
         held,
@@ -659,7 +674,11 @@ pub fn take_hosted_group(
 /// Checks the lines and names of `full` against its group state and builds the index of keys in
 /// `keys`: the lines lead to `root`, their keys, sorted and each once, to `key_root`, and the names
 /// hash to the hashes the group state and the lines give (format 6.2, 6.3, 6.8).
-fn check_lines(crypto: &'static dyn SuiteCrypto, full: &FullGroupState<'_>, keys: &mut [u8]) -> Result<(), Failure> {
+pub(super) fn check_lines(
+    crypto: &'static dyn SuiteCrypto,
+    full: &FullGroupState<'_>,
+    keys: &mut [u8],
+) -> Result<(), Failure> {
     let suite = crypto.suite();
     let hash = suite.lengths().hash;
     let state = &full.group_state;

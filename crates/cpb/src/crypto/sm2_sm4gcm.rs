@@ -18,17 +18,27 @@ use core::ops::Mul;
 
 use sm2::dsa::signature::MultipartVerifier;
 use sm2::dsa::{Signature, VerifyingKey};
+#[cfg(any(test, feature = "key-in-library"))]
+use sm2::elliptic_curve::Curve;
+use sm2::elliptic_curve::Group;
+#[cfg(any(test, feature = "key-in-library"))]
 use sm2::elliptic_curve::bigint::{NonZero, Reduce};
 use sm2::elliptic_curve::point::AffineCoordinates;
 use sm2::elliptic_curve::sec1::ToSec1Point;
-use sm2::elliptic_curve::{Curve, Group};
-use sm2::{FieldBytes, NonZeroScalar, ProjectivePoint, PublicKey, Scalar, Sm2, U256};
+use sm2::{FieldBytes, NonZeroScalar, ProjectivePoint, PublicKey};
+#[cfg(any(test, feature = "key-in-library"))]
+use sm2::{Scalar, Sm2, U256};
 use zeroize::{Zeroize, Zeroizing};
 
+#[cfg(any(test, feature = "key-in-library"))]
+use super::LibrarySigner;
 use super::aead_stream::AeadStream;
-use super::hpke::{kem_suite_id, labeled_expand, labeled_extract};
-use super::sm3_sm4gcm::{self as common, HASH_LENGTH, sm3};
-use super::{CryptoError, Feed, HpkeIds, PrivateLengths, SignatureLengths, Signer, SuiteCrypto, check_signed_parts};
+use super::dhkem::{kem_suite_id, labeled_expand, labeled_extract};
+use super::short_code::ShortCodeCrypto;
+#[cfg(any(test, feature = "key-in-library"))]
+use super::sm3_sm4gcm::sm3;
+use super::sm3_sm4gcm::{self as common, HASH_LENGTH};
+use super::{CryptoError, Feed, PrivateLengths, SignatureLengths, Signer, SuiteCrypto, check_signed_parts};
 use crate::codec::CipherSuite;
 
 /// The provider of suite 0x0006.
@@ -38,9 +48,9 @@ pub(super) static SUITE: Sm2Sm4GcmSm3 = Sm2Sm4GcmSm3;
 pub(super) struct Sm2Sm4GcmSm3;
 
 const THIS_SUITE: CipherSuite = CipherSuite::Sm2Sm4GcmSm3;
-/// `kem_id`, `kdf_id` and `aead_id`: the number of the suite, since HPKE assigns none to these
-/// algorithms (format 11.2).
-const HPKE_ID: u16 = 0x0006;
+/// `kem_id` of the key encapsulation: the number of the suite, since HPKE assigns none to its
+/// algorithms (format 4.8).
+const KEM_ID: u16 = 0x0006;
 /// Bytes of a scalar (`Nsk`, `Ndh`) and of an uncompressed point (`Npk`, `Nenc`).
 const SCALAR_LENGTH: usize = 32;
 const POINT_LENGTH: usize = 65;
@@ -58,14 +68,17 @@ const CANDIDATE_BITMASK: u8 = 0xFF;
 /// The SM2 identifier of every signature (RFC 8998, Section 3.2.1; format 4.8).
 pub(super) const DISTINGUISHING_IDENTIFIER: &str = "1234567812345678";
 /// Bits in a byte, for `ENTL`, the length of the identifier in bits.
+#[cfg(any(test, feature = "key-in-library"))]
 const BITS_PER_BYTE: usize = 8;
 
 /// `a`, `b` and the base point of curveSM2 (GB/T 32918.5, Section 4; RFC 8998, Section 3.2.1),
 /// big-endian, as `Z_A` takes them.
+#[cfg(any(test, feature = "key-in-library"))]
 const CURVE_A: [u8; SCALAR_LENGTH] = [
     0xFF, 0xFF, 0xFF, 0xFE, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF,
     0xFF, 0x00, 0x00, 0x00, 0x00, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFC,
 ];
+#[cfg(any(test, feature = "key-in-library"))]
 const CURVE_B: [u8; SCALAR_LENGTH] = [
     0x28, 0xE9, 0xFA, 0x9E, 0x9D, 0x9F, 0x5E, 0x34, 0x4D, 0x5A, 0x9E, 0x4B, 0xCF, 0x65, 0x09, 0xA7, 0xF3, 0x97, 0x89,
     0xF5, 0x15, 0xAB, 0x8F, 0x92, 0xDD, 0xBC, 0xBD, 0x41, 0x4D, 0x94, 0x0E, 0x93,
@@ -94,6 +107,7 @@ fn private_scalar(bytes: &[u8]) -> Result<Zeroizing<NonZeroScalar>, CryptoError>
 
 /// The scalar of a private signing key: as [`private_scalar`], and below n - 1, since signing
 /// inverts `1 + d` (GB/T 32918.1, Section 6.1: d in [1, n - 2]).
+#[cfg(any(test, feature = "key-in-library"))]
 fn signing_scalar(bytes: &[u8]) -> Result<Zeroizing<NonZeroScalar>, CryptoError> {
     let scalar = private_scalar(bytes)?;
     if bool::from(Scalar::ONE.add(&scalar).is_zero()) {
@@ -110,6 +124,7 @@ fn write_point(public: &PublicKey, out: &mut [u8]) -> Result<(), CryptoError> {
 /// `Z_A = SM3(ENTL || ID || a || b || x_G || y_G || x_A || y_A)` (GB/T 32918.2, Section 5.5),
 /// every value of the curve given big-endian and `ENTL` the bit length of `identifier` in two
 /// bytes.
+#[cfg(any(test, feature = "key-in-library"))]
 pub(super) fn identity_hash(
     identifier: &[u8],
     curve: [&[u8]; 4],
@@ -123,6 +138,7 @@ pub(super) fn identity_hash(
 }
 
 /// `e = SM3(Z_A || M)` for the uncompressed point `public` of curveSM2.
+#[cfg(any(test, feature = "key-in-library"))]
 fn message_digest(public: &PublicKey, message: &[&[u8]]) -> Result<FieldBytes, CryptoError> {
     let point = public.to_sec1_point(false);
     let (x, y) = (point.x().ok_or(CryptoError::Encoding)?, point.y().ok_or(CryptoError::Encoding)?);
@@ -141,6 +157,7 @@ fn message_digest(public: &PublicKey, message: &[&[u8]]) -> Result<FieldBytes, C
 }
 
 /// The SM2 signature of GB/T 32918.2, Section 6.1, steps A2 to A7, with `k` from `randomness`.
+#[cfg(any(test, feature = "key-in-library"))]
 fn sign_digest(
     private: &NonZeroScalar,
     digest: &FieldBytes,
@@ -180,10 +197,10 @@ impl Sm2Sm4GcmSm3 {
         if shared.len() != HASH_LENGTH {
             return Err(CryptoError::Length);
         }
-        let suite_id = kem_suite_id(HPKE_ID);
+        let suite_id = kem_suite_id(KEM_ID);
         let mut prk = Zeroizing::new([0; HASH_LENGTH]);
-        labeled_extract(self, &suite_id, &[], b"eae_prk", &[dh], &mut *prk)?;
-        labeled_expand(self, &suite_id, &*prk, b"shared_secret", &[enc, public], shared)
+        labeled_extract(self, &suite_id, b"eae_prk", dh, &mut *prk)?;
+        labeled_expand(self, &suite_id, &*prk, b"shared_secret", [enc, public], shared)
     }
 }
 
@@ -200,13 +217,33 @@ fn diffie_hellman(private: &[u8], public: &[u8], out: &mut [u8]) -> Result<(), C
     super::write_exact(out, &x)
 }
 
+/// The key pair of the private key in `candidate`, the same for both signers.
+#[cfg(any(test, feature = "key-in-library"))]
+fn make_key_pair(candidate: &[u8], private: &mut [u8], public: &mut [u8]) -> Result<(), CryptoError> {
+    if private.len() != SCALAR_LENGTH {
+        return Err(CryptoError::Length);
+    }
+    let scalar = signing_scalar(candidate)?;
+    write_point(&PublicKey::from_secret_scalar(&scalar), public)?;
+    private.copy_from_slice(candidate);
+    Ok(())
+}
+
+/// `Sign`, the same for both signers.
+#[cfg(any(test, feature = "key-in-library"))]
+fn sign(private: &[u8], message: &[&[u8]], randomness: &[u8], signature: &mut [u8]) -> Result<(), CryptoError> {
+    check_signed_parts(message)?;
+    let scalar = signing_scalar(private).map_err(|error| match error {
+        CryptoError::NotAKey => CryptoError::Encoding,
+        other => other,
+    })?;
+    let digest = message_digest(&PublicKey::from_secret_scalar(&scalar), message)?;
+    sign_digest(&scalar, &digest, randomness, signature)
+}
+
 impl SuiteCrypto for Sm2Sm4GcmSm3 {
     fn suite(&self) -> CipherSuite {
         THIS_SUITE
-    }
-
-    fn hpke_ids(&self) -> HpkeIds {
-        HpkeIds { kem: HPKE_ID, kdf: HPKE_ID, aead: HPKE_ID }
     }
 
     fn private_lengths(&self) -> PrivateLengths {
@@ -261,11 +298,11 @@ impl SuiteCrypto for Sm2Sm4GcmSm3 {
         if ikm.len() < SCALAR_LENGTH || private.len() != SCALAR_LENGTH || public.len() != POINT_LENGTH {
             return Err(CryptoError::Length);
         }
-        let suite_id = kem_suite_id(HPKE_ID);
+        let suite_id = kem_suite_id(KEM_ID);
         let mut prk = Zeroizing::new([0; HASH_LENGTH]);
-        let found = labeled_extract(self, &suite_id, &[], b"dkp_prk", &[ikm], &mut *prk).and_then(|()| {
+        let found = labeled_extract(self, &suite_id, b"dkp_prk", ikm, &mut *prk).and_then(|()| {
             for counter in 0..=LAST_CANDIDATE {
-                labeled_expand(self, &suite_id, &*prk, b"candidate", &[&[counter]], private)?;
+                labeled_expand(self, &suite_id, &*prk, b"candidate", [&[counter], &[]], private)?;
                 if let Some(byte) = private.first_mut() {
                     *byte &= CANDIDATE_BITMASK;
                 }
@@ -308,37 +345,9 @@ impl SuiteCrypto for Sm2Sm4GcmSm3 {
         self.extract_and_expand(&*dh, enc, public, shared)
     }
 
-    fn signature_key_pair(
-        &self,
-        _signer: Signer,
-        candidate: &[u8],
-        private: &mut [u8],
-        public: &mut [u8],
-    ) -> Result<(), CryptoError> {
-        if private.len() != SCALAR_LENGTH {
-            return Err(CryptoError::Length);
-        }
-        let scalar = signing_scalar(candidate)?;
-        write_point(&PublicKey::from_secret_scalar(&scalar), public)?;
-        private.copy_from_slice(candidate);
-        Ok(())
-    }
-
-    fn sign(
-        &self,
-        _signer: Signer,
-        private: &[u8],
-        message: &[&[u8]],
-        randomness: &[u8],
-        signature: &mut [u8],
-    ) -> Result<(), CryptoError> {
-        check_signed_parts(message)?;
-        let scalar = signing_scalar(private).map_err(|error| match error {
-            CryptoError::NotAKey => CryptoError::Encoding,
-            other => other,
-        })?;
-        let digest = message_digest(&PublicKey::from_secret_scalar(&scalar), message)?;
-        sign_digest(&scalar, &digest, randomness, signature)
+    #[cfg(any(test, feature = "key-in-library"))]
+    fn library_signer(&self) -> &'static dyn LibrarySigner {
+        &SUITE
     }
 
     fn verify(&self, _signer: Signer, public: &[u8], message: &[&[u8]], signature: &[u8]) -> Result<(), CryptoError> {
@@ -350,6 +359,41 @@ impl SuiteCrypto for Sm2Sm4GcmSm3 {
         }
         let value = Signature::from_slice(signature).map_err(|_| CryptoError::Encoding)?;
         key.multipart_verify(message, &value).map_err(|_| CryptoError::Verify)
+    }
+
+    fn short_code(&self) -> Option<&'static dyn ShortCodeCrypto> {
+        None
+    }
+}
+
+#[cfg(any(test, feature = "key-in-library"))]
+impl LibrarySigner for Sm2Sm4GcmSm3 {
+    fn device_key_pair(&self, candidate: &[u8], private: &mut [u8], public: &mut [u8]) -> Result<(), CryptoError> {
+        make_key_pair(candidate, private, public)
+    }
+
+    fn owner_key_pair(&self, candidate: &[u8], private: &mut [u8], public: &mut [u8]) -> Result<(), CryptoError> {
+        make_key_pair(candidate, private, public)
+    }
+
+    fn sign_as_device(
+        &self,
+        private: &[u8],
+        message: &[&[u8]],
+        randomness: &[u8],
+        signature: &mut [u8],
+    ) -> Result<(), CryptoError> {
+        sign(private, message, randomness, signature)
+    }
+
+    fn sign_as_owner(
+        &self,
+        private: &[u8],
+        message: &[&[u8]],
+        randomness: &[u8],
+        signature: &mut [u8],
+    ) -> Result<(), CryptoError> {
+        sign(private, message, randomness, signature)
     }
 }
 

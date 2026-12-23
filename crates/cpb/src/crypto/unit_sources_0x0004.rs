@@ -3,7 +3,7 @@
 
 //! The provider of suite 0x0004 against the vectors of its primary sources: Appendix A.3 of the
 //! HPKE-PQ draft for ML-KEM-1024 in HPKE with HKDF-SHA384 and AES-256-GCM
-//! (`crates/cpb/testdata/vectors-2e9cffb/sources/hpke_pq.json`), and, built with the cfg
+//! (`crates/cpb/testdata/vectors-2641baa/sources/hpke_pq.json`), and, built with the cfg
 //! `cpb_published_vectors`, ACVP of NIST and Project Wycheproof for ML-DSA-87 and Project
 //! Wycheproof for ML-KEM-1024, AES-256-GCM, HMAC-SHA384 and HKDF-SHA384
 //! (`crates/cpb/testdata/sources.txt`). SHA-384 and HMAC-SHA384 also against RFC 6234 and
@@ -11,7 +11,6 @@
 
 #![cfg(feature = "suite-0x0004")]
 
-use super::hpke::HpkeContext;
 use super::unit_support::{cases, hex_value as hex, in_two, source};
 use super::{CryptoError, Signer, SuiteCrypto, mldsa, suite_crypto};
 use crate::codec::CipherSuite;
@@ -46,7 +45,7 @@ const SHA384_OUTPUT: usize = 48;
 fn sha384_gives_the_digests_of_rfc_6234() {
     let crypto = crypto();
     let mut checked = 0_usize;
-    for case in cases(include_str!("../../testdata/vectors-2e9cffb/sources/rfc6234.json")) {
+    for case in cases(include_str!("../../testdata/vectors-2641baa/sources/rfc6234.json")) {
         if case["hash"] != "SHA-384" {
             continue;
         }
@@ -64,7 +63,7 @@ fn sha384_gives_the_digests_of_rfc_6234() {
 fn hmac_sha384_gives_the_codes_of_rfc_4231() {
     let crypto = crypto();
     let mut checked = 0_usize;
-    for case in cases(include_str!("../../testdata/vectors-2e9cffb/sources/rfc4231.json")) {
+    for case in cases(include_str!("../../testdata/vectors-2641baa/sources/rfc4231.json")) {
         // Section 4.6 gives a code cut to its first bytes: the full code begins with them.
         let expected = hex(&case["hmac_sha384"]);
         let mut code = [0; SHA384_OUTPUT];
@@ -102,11 +101,11 @@ fn both_signers_are_mldsa_87_and_hedged() {
     }
 }
 
-/// ML-KEM-1024 with HKDF-SHA384 and AES-256-GCM in HPKE (\[HPKE-PQ\], Appendix A.3.1): `Decap`, the
-/// key schedule, every encryption in order and every export.
+/// ML-KEM-1024 with HKDF-SHA384 and AES-256-GCM in HPKE (\[HPKE-PQ\], Appendix A.3.1): `Decap`,
+/// and every message with the key and the nonce of the case.
 #[test]
-fn hpke_of_the_pq_draft() {
-    let file = source(include_str!("../../testdata/vectors-2e9cffb/sources/hpke_pq.json"));
+fn mlkem_1024_of_the_pq_draft() {
+    let file = source(include_str!("../../testdata/vectors-2641baa/sources/hpke_pq.json"));
     let cases: Vec<_> = file["cases"]
         .as_array()
         .unwrap()
@@ -125,21 +124,12 @@ fn hpke_of_the_pq_draft() {
         let mut shared = [0; SHARED_SECRET];
         crypto.kem_decap(&enc, &private, &public, &mut shared).unwrap();
         assert_eq!(shared.to_vec(), hex(&case["shared_secret"]));
-        let mut receiver =
-            HpkeContext::setup_base_receiver(crypto, &enc, &private, &public, &hex(&case["info"])).unwrap();
         for encryption in case["encryptions"].as_array().unwrap() {
             let plaintext = hex(&encryption["pt"]);
             let mut buffer = hex(&encryption["ct"]);
-            receiver.open(crypto, &hex(&encryption["aad"]), &mut buffer).unwrap();
+            let nonce = hex(&encryption["nonce"]);
+            crypto.aead_open(&hex(&case["key"]), &nonce, &hex(&encryption["aad"]), &mut buffer).unwrap();
             assert_eq!(buffer[..plaintext.len()], plaintext[..]);
-        }
-        for export in case["exports"].as_array().unwrap() {
-            let length: usize = export["L"]
-                .as_str()
-                .map_or_else(|| usize::try_from(export["L"].as_u64().unwrap()).unwrap(), |text| text.parse().unwrap());
-            let mut out = vec![0; length];
-            receiver.export(crypto, &hex(&export["exporter_context"]), &mut out).unwrap();
-            assert_eq!(out, hex(&export["exported_value"]));
         }
     }
 }
@@ -147,7 +137,7 @@ fn hpke_of_the_pq_draft() {
 /// The tests of the published files of ACVP and Wycheproof.
 #[cfg(cpb_published_vectors)]
 mod published {
-    use ml_dsa::MlDsa87;
+    use super::super::mldsa::MlDsa87;
 
     use super::super::unit_mldsa::{self, MLDSA_87};
     use super::super::unit_support::{published, wycheproof_where_applicable};

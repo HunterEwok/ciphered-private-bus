@@ -2,8 +2,7 @@
 // Copyright (C) 2026 HunterEwok
 
 //! The key derivation of the bus over the provider of a suite (format 10): expansion with a
-//! label, packet keys, binder and references, with the nonce of a packet (format 9.2) and the key
-//! of a host response (format 11.4).
+//! label, packet keys, binder and references, with the nonce of a packet (format 9.2).
 //!
 //! Every input is encoded by the writers of [`crate::codec`], so that the bytes that are derived
 //! from are the bytes the format defines and the vectors show. Nothing here allocates: the one
@@ -13,12 +12,18 @@
 
 use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
 
-use super::hpke::{HpkeContext, MAX_HASH_LENGTH, MAX_KEY_LENGTH, MAX_NONCE_LENGTH};
 use super::{CryptoError, SuiteCrypto};
 use crate::codec::{
     BinderInput, CODE_SECRET_LENGTH, CipherSuite, EncodeError, Exchange, KEY_POINTER_LENGTH, KdfContext, KdfLabel,
     KeyContext, Label, Place, REGISTERED_SUITES, RefHashInput, Sink, SliceWriter, SuiteLengths, label,
 };
+
+/// The longest hash of a suite, Nh of SHA-384 (format 4.2).
+const MAX_HASH_LENGTH: usize = 48;
+/// The longest AEAD key of a suite, Nk (format 4.2).
+pub const MAX_KEY_LENGTH: usize = 32;
+/// The longest AEAD nonce of a suite, Nn (format 4.2).
+pub const MAX_NONCE_LENGTH: usize = 16;
 
 /// Bytes of the `length` of `KDFLabel` and of the length of its `context` (format 10.1).
 const KDF_LENGTH_BYTES: usize = 2;
@@ -93,19 +98,6 @@ const fn longest_key_context() -> Option<usize> {
     longest
 }
 
-/// The longest `enc || response_nonce` of the registered suites: the salt of the host response
-/// (format 11.4).
-const fn longest_response_salt() -> Option<usize> {
-    let mut longest = Some(0);
-    let mut rest = REGISTERED_SUITES.as_slice();
-    while let [first, tail @ ..] = rest {
-        let lengths = first.lengths();
-        longest = larger(longest, add(Some(lengths.encapsulation), Some(lengths.response_nonce)));
-        rest = tail;
-    }
-    longest
-}
-
 /// A length computed above, or zero where it overflowed; the assertions below refuse zero at
 /// build time.
 const fn or_zero(length: Option<usize>) -> usize {
@@ -115,9 +107,6 @@ const fn or_zero(length: Option<usize>) -> usize {
     }
 }
 
-/// The buffer of the salt of a host response.
-const RESPONSE_SALT_CAPACITY: usize = or_zero(longest_response_salt());
-
 /// The longest `KDFLabel` the core derives with: the longest label with the longest key context
 /// of the registered suites (format 10.1, 10.2).
 pub const KDF_LABEL_CAPACITY: usize = or_zero(add(
@@ -125,7 +114,6 @@ pub const KDF_LABEL_CAPACITY: usize = or_zero(add(
     add(add(longest_label(), Some(KDF_LENGTH_BYTES)), longest_key_context()),
 ));
 
-const _: () = assert!(RESPONSE_SALT_CAPACITY > 0, "the salt of a host response has no length");
 const _: () = assert!(KDF_LABEL_CAPACITY > 0, "KDFLabel has no length");
 
 /// Why a derivation did not give its result.
@@ -393,124 +381,6 @@ pub fn packet_nonce(iv: &[u8], sequence_number: u64, out: &mut [u8]) -> Result<(
         *byte ^= sequence;
     }
     Ok(())
-}
-
-/// The key and nonce that seal a host response (format 11.4). It is a secret, as
-/// [`PacketKeys`].
-pub struct HostResponseKeys {
-    suite: CipherSuite,
-    key: [u8; MAX_KEY_LENGTH],
-    nonce: [u8; MAX_NONCE_LENGTH],
-}
-
-impl core::fmt::Debug for HostResponseKeys {
-    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        formatter.write_str("HostResponseKeys")
-    }
-}
-
-impl Drop for HostResponseKeys {
-    fn drop(&mut self) {
-        self.key.zeroize();
-        self.nonce.zeroize();
-    }
-}
-
-impl ZeroizeOnDrop for HostResponseKeys {}
-
-impl HostResponseKeys {
-    /// Derives the key and nonce (format 11.4) from the context of the owner request:
-    /// `secret = Export("CPB host response", max(Nn, Nk))`,
-    /// `prk = HKDF-Extract(enc || response_nonce, secret)`, and two expansions with an empty
-    /// context. In suite 0x0005 the first bit of the nonce is set to zero inside `AEAD-Seal` and
-    /// `AEAD-Open` of the suite (RFC 9367, Section 4.1.1, step 1), as for every nonce of the suite.
-    ///
-    /// # Errors
-    ///
-    /// `response_nonce` is not Nr bytes, or the provider refuses.
-    pub fn derive(
-        crypto: &dyn SuiteCrypto,
-        context: &HpkeContext,
-        enc: &[u8],
-        response_nonce: &[u8],
-    ) -> Result<Self, ScheduleError> {
-        let lengths = crypto.suite().lengths();
-        let mut secret = Zeroizing::new([0; MAX_HASH_LENGTH]);
-        let secret = first_mut(&mut secret, lengths.response_nonce)?;
-        context.export(crypto, label::HOST_RESPONSE.bytes(), secret)?;
-        Self::from_secret(crypto, secret, enc, response_nonce)
-    }
-
-    /// As [`HostResponseKeys::derive`], from the exported `secret`.
-    ///
-    /// # Errors
-    ///
-    /// As [`HostResponseKeys::derive`].
-    pub fn from_secret(
-        crypto: &dyn SuiteCrypto,
-        secret: &[u8],
-        enc: &[u8],
-        response_nonce: &[u8],
-    ) -> Result<Self, ScheduleError> {
-        let suite = crypto.suite();
-        let lengths = suite.lengths();
-        if secret.len() != lengths.response_nonce || response_nonce.len() != lengths.response_nonce {
-            return Err(CryptoError::Length.into());
-        }
-        let mut prk = Zeroizing::new([0; MAX_HASH_LENGTH]);
-        let prk = first_mut(&mut prk, lengths.hash)?;
-        // HKDF-Extract(salt, IKM): the salt is enc || response_nonce, which the provider takes as
-        // one slice; it is public, so it may be copied to the stack.
-        if enc.len() != lengths.encapsulation {
-            return Err(CryptoError::Length.into());
-        }
-        let mut salt = [0; RESPONSE_SALT_CAPACITY];
-        let salt_length = enc.len().checked_add(response_nonce.len()).ok_or(CryptoError::Length)?;
-        let salt = salt.get_mut(..salt_length).ok_or(CryptoError::Length)?;
-        let (salt_enc, salt_nonce) = salt.split_at_mut(enc.len());
-        salt_enc.copy_from_slice(enc);
-        salt_nonce.copy_from_slice(response_nonce);
-        crypto.hkdf_extract(salt, &[secret], prk)?;
-        let mut keys = Self { suite, key: [0; MAX_KEY_LENGTH], nonce: [0; MAX_NONCE_LENGTH] };
-        expand_with_label(
-            crypto,
-            prk,
-            label::RESPONSE_KEY,
-            KdfContext::Empty,
-            first_mut(&mut keys.key, lengths.aead_key)?,
-        )?;
-        let nonce = first_mut(&mut keys.nonce, lengths.aead_nonce)?;
-        expand_with_label(crypto, prk, label::RESPONSE_NONCE, KdfContext::Empty, nonce)?;
-        Ok(keys)
-    }
-
-    /// The key, Nk bytes.
-    ///
-    /// # Errors
-    ///
-    /// As [`PacketKeys::key`].
-    pub fn key(&self) -> Result<&[u8], CryptoError> {
-        first(&self.key, self.suite.lengths().aead_key)
-    }
-
-    /// The nonce, Nn bytes.
-    ///
-    /// # Errors
-    ///
-    /// As [`PacketKeys::key`].
-    pub fn nonce(&self) -> Result<&[u8], CryptoError> {
-        first(&self.nonce, self.suite.lengths().aead_nonce)
-    }
-
-    /// The keys with every byte `byte`: for the test of `Debug`.
-    #[cfg(test)]
-    pub(crate) const fn filled_for_tests(byte: u8) -> Self {
-        Self {
-            suite: CipherSuite::P256ChaCha20Poly1305Sha256,
-            key: [byte; MAX_KEY_LENGTH],
-            nonce: [byte; MAX_NONCE_LENGTH],
-        }
-    }
 }
 
 #[cfg(test)]

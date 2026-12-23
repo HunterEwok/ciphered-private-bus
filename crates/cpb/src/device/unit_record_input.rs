@@ -16,9 +16,9 @@
 
 use super::config::{Config, Limits};
 use super::names::{KeyLocation, RecordKind};
-use super::records::{ONLY_INDEX, REMOVED_FORM};
+use super::records::REMOVED_FORM;
 use super::unit_group_support::{Bytes, TestGroup, key_pair, key_pair_from};
-use super::unit_kept::{hosted_group_record, kept_records};
+use super::unit_kept::kept_records;
 use super::unit_session_support::{SESSION_ENTROPY_BYTE, START, external_core};
 use super::unit_support::*;
 use crate::codec::{
@@ -145,9 +145,9 @@ struct RecordSet<'r> {
     start: Result<(), Status>,
 }
 
-/// `records`, each under the index 0.
+/// `records`, each under its index.
 fn first_of_kind(records: Vec<(RecordKind, Vec<u8>)>) -> Vec<(RecordKind, u32, Vec<u8>)> {
-    records.into_iter().map(|(kind, bytes)| (kind, ONLY_INDEX, bytes)).collect()
+    records.into_iter().map(|(kind, bytes)| (kind, index_of(kind, &bytes, &input_config()), bytes)).collect()
 }
 
 /// One record given otherwise than as written: the one at `position` of the set, as `bytes`,
@@ -244,7 +244,7 @@ fn no_record_given_back_makes_the_core_panic() {
     }
     let mut kept_records_given = first_of_kind(epochs.last().unwrap().host_records());
     kept_records_given.extend(kept_records(&epochs[1..]));
-    kept_records_given.push((RecordKind::HostedGroup, u32::from(epochs[0].epoch), hosted_group_record(&epochs[0])));
+    kept_records_given.push((RecordKind::HostedGroup, u32::from(epochs[0].epoch), epochs[0].hosted_group_record()));
     let sets = [
         RecordSet { records: kept_records_given, external: Some(&public), start: Ok(()) },
         RecordSet { records: first_of_kind(member_records), external: Some(&public), start: Ok(()) },

@@ -3,12 +3,16 @@
 
 # ---------- witnesses: the situations are reachable ----------
 
-# the host certifies the group state; a member takes it and sends a packet with data to the host
+# member_sends_data_to_the_host
+#   goal 7: "A group member accepts a packet only if it has not been modified, and a transfer only if the group state
+#   it has accepted gives the sender permission for it."
+#   the host certifies the group state; a member takes it and sends a packet with data to the host
 sat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   announce
   announce
@@ -23,12 +27,15 @@ sat trace {
   recv_d
   assert exists K, Q, C. acc_d(K, Q, C) & !bad(k_from(K)) & !bad(k_to(K)) & !host(k_gstate(K), k_from(K)) & host(k_gstate(K), k_to(K))
 }
-# the host sends a packet with data to a member
+# host_sends_data_to_a_member
+#   goal 7: "The host has permission to send to every group member."
+#   the host sends a packet with data to a member
 sat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   announce
   announce
@@ -42,13 +49,16 @@ sat trace {
   recv_d
   assert exists K, Q, C. acc_d(K, Q, C) & !bad(k_from(K)) & !bad(k_to(K)) & host(k_gstate(K), k_from(K))
 }
-# a member sends to another member; neither is the host
+# member_opens_a_transfer_to_another_member
+#   goal 3: "Neither the host nor any other group member is in the data path."
+#   a member sends to another member; neither is the host
 sat trace {
   owner_decide
-  bind
+  create_group
   bind
   bind
   take_state
+  restart
   host_certify
   announce
   announce
@@ -66,12 +76,15 @@ sat trace {
   recv_setup
   assert exists K, L. acc_setup(K, L) & !bad(k_from(K)) & !bad(k_to(K)) & !host(k_gstate(K), k_from(K)) & !host(k_gstate(K), k_to(K))
 }
-# after a restart a member takes a certificate packet for its new session and sends again
+# member_sends_again_after_a_restart
+#   life cycle, step 6: "The group member begins a new session at step 4."
+#   after a restart a member takes a certificate packet for its new session and sends again
 sat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   announce
   announce
@@ -89,12 +102,16 @@ sat trace {
   recv_setup
   assert exists K, L, S. acc_setup(K, L) & !bad(k_from(K)) & !host(k_gstate(K), k_from(K)) & gone(k_from(K), S) & has_l(k_from(K))
 }
-# after a restart a member accepts a setup packet of the host before it holds a group state certificate
+# restarted_member_accepts_the_host_before_its_certificate
+#   goal 9: "After each startup, update of the group state and expiry of the session lifetime, a group member begins
+#   an exchange with devices other than the host only once it has obtained the group state certificate from the host."
+#   after a restart a member accepts a setup packet of the host before it holds a group state certificate
 sat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   announce
   announce
@@ -108,7 +125,10 @@ sat trace {
   recv_setup
   assert exists K, L, S. acc_setup(K, L) & !bad(k_from(K)) & !bad(k_to(K)) & host(k_gstate(K), k_from(K)) & gone(k_to(K), S) & !has_l(k_to(K))
 }
-# the adversary holding a device gets its packet accepted
+# packet_of_a_compromised_device_is_accepted
+#   goal 8: "An attacker who controls devices in the group can act through them only within their permissions and can
+#   learn through them only what they store or receive."
+#   the adversary holding a device gets its packet accepted
 sat trace {
   owner_decide
   bind
@@ -120,7 +140,9 @@ sat trace {
   recv_setup
   assert exists K, L. acc_setup(K, L) & bad(k_from(K)) & !sent_setup(K, L)
 }
-# the group owner closes the group and a device learns it
+# group_owner_closes_the_group
+#   goal 10: "The group owner can close the group and may approve group closure in advance."
+#   the group owner closes the group and a device learns it
 sat trace {
   owner_decide
   bind
@@ -129,7 +151,11 @@ sat trace {
   take_state
   assert exists D. closed_at(known(D)) & bound(D)
 }
-# the adversary holding the host certifies a state with a suspension and sends it in a certificate packet, and a device takes it
+# compromised_host_suspends_a_member
+#   Residual risk: "A compromised host can suspend group members until there is a new group state from the group
+#   owner."
+#   the adversary holding the host certifies a state with a suspension and sends it in a certificate packet, and a
+#   device takes it
 sat trace {
   owner_decide
   bind
@@ -142,18 +168,25 @@ sat trace {
   take_cstate
   assert exists D, R. has_l(D) & !bad(D) & !l_honest(the_l(D)) & l_susp(the_l(D), R)
 }
-# two devices have the same session number
+# two_devices_have_the_same_boot_count
+#   goal 8: "At each startup a device announces a new session and states its boot count, which only increases, in the
+#   announcement."
+#   two devices have the same session number
 sat trace {
   restart
   restart
   assert exists D1, D2, S1, S2. D1 != D2 & boot(D1) = boot(D2) & used_s(D1, S1) & S1 != boot(D1) & used_s(D2, S2) & S2 != boot(D2)
 }
-# the host suspends a member; the member learns it from the group state certificate it takes
+# host_suspends_a_member
+#   goal 9: "Without involving the group owner, the host can suspend another group member's outgoing transfers and
+#   cancel the suspension."
+#   the host suspends a member; the member learns it from the group state certificate it takes
 sat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   announce
   announce
@@ -166,13 +199,16 @@ sat trace {
   take_cstate
   assert exists D. has_l(D) & !bad(D) & l_honest(the_l(D)) & l_susp(the_l(D), D)
 }
-# the host suspends a member and restarts; a member takes the announcement of its new session and then a
-#   certificate packet made in that session, which holds the suspension
+# suspension_survives_a_restart_of_the_host
+#   goal 9: "The host records suspensions in the group state certificate under a host number."
+#   the host suspends a member and restarts; a member takes the announcement of its new session and then a certificate
+#   packet made in that session, which holds the suspension
 sat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   announce
   announce
@@ -188,13 +224,15 @@ sat trace {
   take_cstate
   assert exists D, H, X. D != H & has_l(D) & !bad(D) & l_susp(the_l(D), D) & host(known(D), H) & !bad(H) & gone(H, X) & adopted(D, H, X) & peer(D, H, boot(H)) & hstate_packet(D, boot(D), boot(H), the_l(D))
 }
-# a new group state starts with no suspension: a member the host suspended in the earlier state sends in the
-#   new one
+# suspended_member_sends_again_after_a_new_group_state
+#   goal 9: "A new group state approved by the group owner starts with no suspensions."
+#   a new group state starts with no suspension: a member the host suspended in the earlier state sends in the new one
 sat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   host_suspend
   owner_decide
@@ -211,7 +249,10 @@ sat trace {
   recv_setup
   assert exists K, L, E. acc_setup(K, L) & !bad(k_from(K)) & !bad(k_to(K)) & susp(E, k_from(K)) & E != k_gstate(K)
 }
-# after a restart a sender opens a transfer under a number it used before the restart
+# transfer_numbers_start_anew_after_a_restart
+#   goal 3: "If the group state changes or the sender or receiver restarts, the transfer ends and the application
+#   starts it again."
+#   after a restart a sender opens a transfer under a number it used before the restart
 sat trace {
   owner_decide
   bind
@@ -221,23 +262,33 @@ sat trace {
   setup
   assert exists K1, K2, L1, L2. sent_setup(K1, L1) & sent_setup(K2, L2) & k_from(K1) = k_from(K2) & k_ss(K1) != k_ss(K2) & k_tid(K1) = k_tid(K2)
 }
-# after a new group state the host opens a transfer under a number it used in the old state
+# transfer_numbers_of_the_host_start_anew_after_a_new_group_state
+#   goal 3: "If the group state changes or the sender or receiver restarts, the transfer ends and the application
+#   starts it again."
+#   after a new group state the host opens a transfer under a number it used in the old state
 sat trace {
   owner_decide
-  bind
+  create_group
   take_state
+  restart
+  host_certify
   setup
   owner_decide
   take_state
+  host_certify
   setup
-  assert exists K1, K2, L1, L2. sent_setup(K1, L1) & sent_setup(K2, L2) & k_from(K1) = k_from(K2) & k_gstate(K1) != k_gstate(K2) & k_tid(K1) = k_tid(K2)
+  assert exists K1, K2, L1, L2. sent_setup(K1, L1) & sent_setup(K2, L2) & k_from(K1) = k_from(K2) & k_gstate(K1) != k_gstate(K2) & k_tid(K1) = k_tid(K2) & host(k_gstate(K1), k_from(K1)) & host(k_gstate(K2), k_from(K2))
 }
-# after a new group state a member opens a transfer under a number it used in the old state
+# transfer_numbers_of_a_member_start_anew_after_a_new_group_state
+#   goal 3: "If the group state changes or the sender or receiver restarts, the transfer ends and the application
+#   starts it again."
+#   after a new group state a member opens a transfer under a number it used in the old state
 sat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   announce
   announce
@@ -255,39 +306,47 @@ sat trace {
   setup
   assert exists K1, K2, L1, L2. sent_setup(K1, L1) & sent_setup(K2, L2) & k_from(K1) = k_from(K2) & k_gstate(K1) != k_gstate(K2) & k_tid(K1) = k_tid(K2) & !host(k_gstate(K2), k_from(K2))
 }
-# a transfer goes on after the host suspended its sender and cancelled the suspension; the sender held the
-#   group state certificate with the suspension
+# transfer_goes_on_after_a_suspension_is_cancelled
+#   goal 9: "Without involving the group owner, the host can suspend another group member's outgoing transfers and
+#   cancel the suspension."
+#   a transfer goes on after the host suspended its sender and cancelled the suspension; the sender held the group
+#   state certificate with the suspension
 sat trace {
-  owner_decide
-  bind
-  bind
-  take_state
-  host_certify
-  announce
-  announce
-  take_announce
-  host_send_state
-  take_state
-  take_cstate
-  take_announce
-  setup
-  recv_setup
-  host_suspend
-  host_send_state
-  take_cstate
-  host_cancel
-  host_send_state
-  take_cstate
-  send
-  recv_d
+  owner_decide(approved_state, the_host)
+  create_group(the_host, oepoch(the_host))
+  bind(the_member)
+  take_state(the_host, approved_state)
+  restart(the_host, *)
+  host_certify(the_host, first_certificate)
+  announce(the_host)
+  announce(the_member)
+  take_announce(the_member, the_host, boot(the_host))
+  host_send_state(the_host, the_member, boot(the_member), first_certificate)
+  take_state(the_member, approved_state)
+  take_cstate(the_member, boot(the_member), boot(the_host), first_certificate)
+  take_announce(the_host, the_member, boot(the_member))
+  assert k_from(first_transfer) = the_member & k_to(first_transfer) = the_host
+  setup(first_transfer, *)
+  recv_setup(first_transfer, *, *)
+  host_suspend(the_host, the_member, second_certificate)
+  host_send_state(the_host, the_member, boot(the_member), second_certificate)
+  take_cstate(the_member, boot(the_member), boot(the_host), second_certificate)
+  host_cancel(the_host, the_member, third_certificate)
+  host_send_state(the_host, the_member, boot(the_member), third_certificate)
+  take_cstate(the_member, boot(the_member), boot(the_host), third_certificate)
+  send(first_transfer, *, *, *)
+  recv_d(first_transfer, *, *, *, *)
   assert exists K, Q, C, B. acc_d(K, Q, C) & !bad(k_from(K)) & !bad(k_to(K)) & l_honest(B) & l_gstate(B) = k_gstate(K) & l_susp(B, k_from(K)) & ever_l(k_from(K), l_num(B))
 }
-# the receiver forgets a transfer, and the same sender opens the next one
+# receiver_forgets_a_transfer_and_accepts_the_next_one
+#   goal 4: "A receiver with finite memory may forget old information."
+#   the receiver forgets a transfer, and the same sender opens the next one
 sat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   announce
   announce
@@ -302,37 +361,45 @@ sat trace {
   recv_setup
   assert exists K1, K2, L1, L2. acc_setup(K1, L1) & acc_setup(K2, L2) & k_from(K1) = k_from(K2) & k_to(K1) = k_to(K2) & le_t(k_tid(K1), forgot_t(k_to(K1), k_from(K1))) & !le_t(k_tid(K2), forgot_t(k_to(K2), k_from(K2))) & !bad(k_from(K1))
 }
-# the receiver forgets a transfer and its sender restarts; the receiver takes the announcement of the new
-#   session and accepts a transfer of it under a number not above the forgotten one
+# threshold_ends_with_the_session_of_the_sender
+#   goal 4: "A receiver with finite memory may forget old information."
+#   the receiver forgets a transfer and its sender restarts; the receiver takes the announcement of the new session
+#   and accepts a transfer of it under a number not above the forgotten one
 sat trace {
-  owner_decide
-  bind
-  bind
-  take_state
-  host_certify
-  announce
-  announce
-  take_announce
-  host_send_state
-  take_state
-  take_cstate
-  setup
-  recv_setup
-  forget_t
+  owner_decide(approved_state, the_host)
+  create_group(the_host, oepoch(the_host))
+  bind(the_member)
+  take_state(the_host, approved_state)
+  restart(the_host, *)
+  host_certify(the_host, first_certificate)
+  announce(the_host)
+  announce(the_member)
+  take_announce(the_member, the_host, boot(the_host))
+  host_send_state(the_host, the_member, boot(the_member), first_certificate)
+  take_state(the_member, approved_state)
+  take_cstate(the_member, boot(the_member), boot(the_host), first_certificate)
+  assert k_from(first_transfer) = the_host & k_to(first_transfer) = the_member
+  setup(first_transfer, *)
+  recv_setup(first_transfer, *, *)
+  forget_t(the_member, the_host, k_tid(first_transfer))
   assert exists K, L. acc_setup(K, L) & le_t(k_tid(K), forgot_t(k_to(K), k_from(K)))
-  restart
-  setup
-  announce
-  take_announce
-  recv_setup
+  restart(the_host, *)
+  assert k_from(second_transfer) = the_host & k_to(second_transfer) = the_member & le_t(k_tid(second_transfer), k_tid(first_transfer))
+  setup(second_transfer, *)
+  announce(the_host)
+  take_announce(the_member, the_host, boot(the_host))
+  recv_setup(second_transfer, *, *)
   assert exists K1, K2, L1, L2. acc_setup(K1, L1) & acc_setup(K2, L2) & k_from(K1) = k_from(K2) & k_to(K1) = k_to(K2) & gone(k_from(K1), k_ss(K1)) & k_ss(K2) = boot(k_from(K2)) & k_rs(K1) = k_rs(K2) & le_t(k_tid(K2), k_tid(K1)) & !bad(k_from(K1))
 }
-# the receiver forgets the first packets of a transfer and accepts a later one
+# receiver_forgets_packets_and_accepts_a_later_one
+#   goal 4: "A receiver with finite memory may forget old information."
+#   the receiver forgets the first packets of a transfer and accepts a later one
 sat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   announce
   announce
@@ -349,13 +416,16 @@ sat trace {
   recv_d
   assert exists K, Q1, Q2, C1, C2. acc_d(K, Q1, C1) & acc_d(K, Q2, C2) & le_q(Q1, threshold_q(K)) & !le_q(Q2, threshold_q(K)) & !bad(k_from(K))
 }
-# the receiver forgets a transfer and restarts; the sender restarts too; its transfer not above the forgotten
-#   number is accepted
+# threshold_ends_with_the_session_of_the_receiver
+#   goal 4: "A receiver with finite memory may forget old information."
+#   the receiver forgets a transfer and restarts; the sender restarts too; its transfer not above the forgotten number
+#   is accepted
 sat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   announce
   announce
@@ -375,12 +445,15 @@ sat trace {
   recv_setup
   assert exists K1, K2, L1, L2. acc_setup(K1, L1) & acc_setup(K2, L2) & k_from(K1) = k_from(K2) & k_to(K1) = k_to(K2) & k_rs(K1) != k_rs(K2) & k_rs(K2) = boot(k_to(K2)) & le_t(k_tid(K2), k_tid(K1)) & !bad(k_from(K1))
 }
-# the host forgets a transfer; after a new group state it accepts a transfer under a number not above the
-#   forgotten one
+# threshold_of_the_host_ends_with_its_group_state
+#   goal 4: "A receiver with finite memory may forget old information."
+#   the host forgets a transfer; after a new group state it accepts a transfer under a number not above the forgotten
+#   one
 sat trace {
   owner_decide
-  bind
+  create_group
   take_state
+  restart
   compromise
   adv_announce
   take_announce
@@ -392,43 +465,52 @@ sat trace {
   take_state
   adv_send_setup
   recv_setup
-  assert exists K1, K2, L1, L2. acc_setup(K1, L1) & acc_setup(K2, L2) & k_from(K1) = k_from(K2) & k_to(K1) = k_to(K2) & k_gstate(K1) != k_gstate(K2) & k_gstate(K2) = known(k_to(K2)) & le_t(k_tid(K2), k_tid(K1)) & !bad(k_to(K1))
+  assert exists K1, K2, L1, L2. acc_setup(K1, L1) & acc_setup(K2, L2) & k_from(K1) = k_from(K2) & k_to(K1) = k_to(K2) & k_gstate(K1) != k_gstate(K2) & k_gstate(K2) = known(k_to(K2)) & le_t(k_tid(K2), k_tid(K1)) & !bad(k_to(K1)) & host(k_gstate(K1), k_to(K1)) & host(k_gstate(K2), k_to(K2))
 }
-# a member forgets a transfer; after a new group state it accepts a transfer under a number not above the
-#   forgotten one
+# threshold_of_a_member_ends_with_its_group_state
+#   goal 4: "A receiver with finite memory may forget old information."
+#   a member forgets a transfer; after a new group state it accepts a transfer under a number not above the forgotten
+#   one
 sat trace {
-  owner_decide
-  bind
-  bind
-  take_state
-  host_certify
-  announce
-  announce
-  take_announce
-  host_send_state
-  take_state
-  take_cstate
-  setup
-  recv_setup
-  forget_t
+  owner_decide(approved_state, the_host)
+  create_group(the_host, oepoch(the_host))
+  bind(the_member)
+  take_state(the_host, approved_state)
+  restart(the_host, *)
+  host_certify(the_host, first_certificate)
+  announce(the_host)
+  announce(the_member)
+  take_announce(the_member, the_host, boot(the_host))
+  host_send_state(the_host, the_member, boot(the_member), first_certificate)
+  take_state(the_member, approved_state)
+  take_cstate(the_member, boot(the_member), boot(the_host), first_certificate)
+  assert k_from(first_transfer) = the_host & k_to(first_transfer) = the_member
+  setup(first_transfer, *)
+  recv_setup(first_transfer, *, *)
+  forget_t(the_member, the_host, k_tid(first_transfer))
   assert exists K, L. acc_setup(K, L) & le_t(k_tid(K), forgot_t(k_to(K), k_from(K)))
-  owner_decide
-  take_state
-  host_certify
-  host_send_state
-  take_state
-  take_cstate
-  setup
-  recv_setup
+  owner_decide(next_state, the_host)
+  take_state(the_host, next_state)
+  host_certify(the_host, second_certificate)
+  host_send_state(the_host, the_member, boot(the_member), second_certificate)
+  take_state(the_member, next_state)
+  take_cstate(the_member, boot(the_member), boot(the_host), second_certificate)
+  assert k_from(second_transfer) = the_host & k_to(second_transfer) = the_member & le_t(k_tid(second_transfer), k_tid(first_transfer))
+  setup(second_transfer, *)
+  recv_setup(second_transfer, *, *)
   assert exists K1, K2, L1, L2. acc_setup(K1, L1) & acc_setup(K2, L2) & k_from(K1) = k_from(K2) & k_to(K1) = k_to(K2) & k_gstate(K1) != k_gstate(K2) & k_gstate(K2) = known(k_to(K2)) & le_t(k_tid(K2), k_tid(K1)) & !bad(k_from(K1)) & !host(k_gstate(K2), k_to(K2))
 }
-# a device is captured; data it never sent is accepted in a transfer it opened in the session in which it was
+# attacker_sends_data_in_the_session_it_compromised
+#   goal 8: "An attacker who controls devices in the group can act through them only within their permissions and can
+#   learn through them only what they store or receive."
+#   a device is captured; data it never sent is accepted in a transfer it opened in the session in which it was
 #   captured
 sat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   announce
   announce
@@ -443,8 +525,11 @@ sat trace {
   recv_d
   assert exists K, L, Q, C. acc_d(K, Q, C) & sent_setup(K, L) & !sent_d(K, Q) & k_ss(K) = boot(k_from(K)) & bad(k_from(K)) & !bad(k_to(K))
 }
-# a device restarts and is captured later; the adversary announces a session number the device never drew and
-#   makes a setup packet under it; an uncaptured receiver takes the announcement and accepts the setup packet
+# attacker_announces_a_new_session_of_a_compromised_device
+#   goal 8: "An attacker who controls devices in the group can act through them only within their permissions and can
+#   learn through them only what they store or receive."
+#   a device restarts and is captured later; the adversary announces a session number the device never drew and makes
+#   a setup packet under it; an uncaptured receiver takes the announcement and accepts the setup packet
 sat trace {
   owner_decide
   bind
@@ -457,12 +542,16 @@ sat trace {
   recv_setup
   assert exists K, L, S. acc_setup(K, L) & gone(k_from(K), S) & !used_s(k_from(K), k_ss(K)) & bad(k_from(K)) & !bad(k_to(K))
 }
-# a packet of a transfer is accepted without the end mark, then the last one with it, below the declared length
+# transfer_ends_below_its_maximum_length
+#   life cycle, step 5: "The sender begins the transfer with a setup packet that states the maximum transfer length,
+#   then sends the packets and marks the last one."
+#   a packet of a transfer is accepted without the end mark, then the last one with it, below the declared length
 sat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   announce
   announce
@@ -478,13 +567,17 @@ sat trace {
   recv_d
   assert exists K, L, Q1, Q2. acc_setup(K, L) & acc_plain(K, Q1) & acc_end(K, Q2) & Q2 != L & !bad(k_from(K))
 }
-# a receiver that restarted holds no session of a sender: it takes the announcement of a session the sender has
+# restarted_receiver_takes_an_old_announcement
+#   life cycle, step 4: "At each startup, a group member begins a session, announces it, and receives session
+#   announcements from group members linked to it by a permission."
+#   a receiver that restarted holds no session of a sender: it takes the announcement of a session the sender has
 #   ended, older than the one it held before, and accepts a setup packet made in it
 sat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   announce
   announce
@@ -502,23 +595,31 @@ sat trace {
   recv_setup
   assert exists K, L, Y. acc_setup(K, L) & gone(k_from(K), k_ss(K)) & !bad(k_from(K)) & gone(k_to(K), Y) & k_rs(K) = boot(k_to(K))
 }
-# the group closure is made public; the group owner approves one more group state and a device that has not
-#   learned the group closure learns that state, then the group closure
+# device_takes_one_more_group_state_before_group_closure
+#   goal 10: "Group closure ends the group: a group member that takes it stops, and from then on the host only brings
+#   group members that fell behind to the epoch of the group closure and gives them the group closure."
+#   the group closure is made public; the group owner approves one more group state and a device that has not learned
+#   the group closure learns that state, then the group closure
 sat trace {
   owner_close
   owner_decide
-  bind
+  create_group
   take_state
+  restart
   take_state
   assert exists D, E. closed_at(known(D)) & issued(E) & E != zero & !is_top(E) & host(E, D) & bound(D)
 }
-# a sender took the announcement of a session of a receiver and opened a transfer to it; the receiver restarts,
-#   the sender takes the announcement of the new session and opens a transfer to that one, which is accepted
+# sender_follows_the_receiver_to_its_new_session
+#   goal 3: "If the group state changes or the sender or receiver restarts, the transfer ends and the application
+#   starts it again."
+#   a sender took the announcement of a session of a receiver and opened a transfer to it; the receiver restarts, the
+#   sender takes the announcement of the new session and opens a transfer to that one, which is accepted
 sat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   announce
   announce
@@ -536,13 +637,16 @@ sat trace {
   recv_setup
   assert exists K1, K2, L1, L2. sent_setup(K1, L1) & sent_setup(K2, L2) & acc_setup(K2, L2) & k_from(K1) = k_from(K2) & k_to(K1) = k_to(K2) & gone(k_to(K1), k_rs(K1)) & k_rs(K2) = boot(k_to(K2)) & peer(k_from(K2), k_to(K2), k_rs(K2)) & !bad(k_from(K1)) & adopted(k_from(K1), k_to(K1), k_rs(K1))
 }
-# a device takes a group state certificate, accepts a newer group state, and the group state certificate it takes with it is
-#   numbered below the first
+# host_numbers_start_anew_with_a_group_state
+#   goal 9: "The host records suspensions in the group state certificate under a host number."
+#   a device takes a group state certificate, accepts a newer group state, and the group state certificate it takes
+#   with it is numbered below the first
 sat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   announce
   announce
@@ -558,40 +662,50 @@ sat trace {
   take_cstate
   assert exists D, B1, X1, M1. hstate_packet(D, X1, M1, B1) & l_gstate(B1) != known(D) & has_l(D) & !le_l(l_num(B1), held_l(D)) & !bad(D) & hstate_packet(D, boot(D), M1, the_l(D))
 }
-# a member becomes the host of a new group state and certifies it; the former host takes it as a member
+# member_becomes_the_host_after_an_owner_key_update
+#   goal 10: "On that device the group owner moves the group to a new epoch with the next owner key and approves a
+#   group state that names it as host."
+#   a member becomes the host by an owner key update on it and certifies its first group state; the former host takes
+#   that state as a member, and its certificate
 sat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
-  host_certify
-  announce
-  announce
-  take_announce
-  host_send_state
-  take_state
-  take_cstate
-  owner_decide
-  take_state
-  host_certify
-  take_announce
-  host_send_state
-  take_state
-  take_cstate
-  assert exists D, H, E. D != H & host(known(D), D) & known(H) = known(D) & member(known(D), H) & has_l(H) & host(E, H) & !bad(D) & !bad(H)
-}
-# the owner key changes: the host takes a group state of the next epoch from the group owner and starts a new
-#   session; a member takes that state from the group owner too, with the owner key update record, and starts a new
-#   session; a setup packet of the host is accepted in the new epoch
-sat trace {
-  owner_decide
-  bind
-  bind
+  restart
   take_state
   owner_update
   owner_decide
+  continue_group
   take_state
   restart
+  take_state
+  restart
+  host_certify
+  announce
+  announce
+  take_announce
+  host_send_state
+  take_cstate
+  assert exists D, H, E. D != H & hosting(D) & host(known(D), D) & known(H) = known(D) & member(known(D), H) & has_l(H) & host(E, H) & begun_on(H, g_epoch(E)) & !hosting(H) &
+    !bad(D) & !bad(H)
+}
+# group_exchanges_data_after_an_owner_key_update
+#   goal 10: "The group owner can move the group to a new owner key through an owner key update."
+#   the group owner updates the owner key on the host, which starts a new session and takes a group state of the next
+#   epoch; a member takes that state too, with the owner key update record, and starts a new session; a setup packet
+#   of the host is accepted in the new epoch
+sat trace {
+  owner_decide
+  create_group
+  bind
+  take_state
+  restart
+  owner_update
+  owner_decide
+  host_update
+  restart
+  take_state
   host_certify
   take_state
   restart
@@ -601,44 +715,57 @@ sat trace {
   recv_setup
   assert exists K, L, W1, W2. acc_setup(K, L) & moved(k_to(K), W1, W2) & moved(k_from(K), W1, W2) & g_epoch(k_gstate(K)) = W2 & !bad(k_from(K)) & !bad(k_to(K))
 }
-# a member holds a group state certificate of its epoch; the owner key changes, the member takes a group state of the
-#   next epoch from the group owner and, after a new start, the group state certificate of its host, with a number below
-#   the one it held
+# member_takes_the_first_certificate_of_a_new_epoch
+#   goal 10: "The group owner can move the group to a new owner key through an owner key update."
+#   a member holds a group state certificate of its epoch; the group owner updates the owner key on the host; the
+#   member takes a group state of the next epoch and, after a new start, the certificate of its host, with a number
+#   below the one it held
 sat trace {
-  owner_decide
-  bind
-  bind
-  take_state
-  host_certify
-  announce
-  announce
-  take_announce
-  host_send_state
-  take_state
-  take_cstate
-  owner_update
-  owner_decide
-  take_state
-  restart
-  host_certify
-  take_state
-  restart
-  announce
-  announce
-  take_announce
-  host_send_state
-  take_cstate
+  owner_decide(approved_state, the_host)
+  create_group(the_host, oepoch(the_host))
+  bind(the_member)
+  take_state(the_host, approved_state)
+  restart(the_host, *)
+  host_certify(the_host, first_certificate)
+  announce(the_host)
+  announce(the_member)
+  take_announce(the_member, the_host, boot(the_host))
+  host_send_state(the_host, the_member, boot(the_member), first_certificate)
+  take_state(the_member, approved_state)
+  take_cstate(the_member, boot(the_member), boot(the_host), first_certificate)
+  assert exists D, H. D != H & hosting(H) & host(known(D), H) & known(H) = known(D) & has_l(D) & !bad(D) & !bad(H)
+  owner_update(oepoch(the_host), g_suite)
+  owner_decide(next_state, the_host)
+  host_update(the_host, g_epoch(next_state))
+  restart(the_host, *)
+  take_state(the_host, next_state)
+  assert exists D, H. D != H & hosting(H) & !pending(H) & host(known(D), H) & g_epoch(known(H)) = oepoch(H) & g_epoch(known(D)) = oepoch(D) & oepoch(D) != oepoch(H) & !bad(D) & !bad(H)
+  host_certify(the_host, second_certificate)
+  assert !le_l(l_num(first_certificate), l_num(second_certificate))
+  take_state(the_member, next_state)
+  restart(the_member, *)
+  assert exists D, H. D != H & hosting(H) & !pending(D) & !pending(H) & host(known(D), H) & known(D) = known(H) & g_epoch(known(D)) = oepoch(D) & !bad(D) & !bad(H)
+  announce(the_host)
+  announce(the_member)
+  take_announce(the_member, the_host, boot(the_host))
+  host_send_state(the_host, the_member, boot(the_member), second_certificate)
+  take_cstate(the_member, boot(the_member), boot(the_host), second_certificate)
   assert exists D, W1, W2, X, M, B. moved(D, W1, W2) & !bad(D) & !host(known(D), D) & hstate_packet(D, X, M, B) & g_epoch(l_gstate(B)) = W1 & g_epoch(known(D)) = W2 & !le_l(l_num(B), held_l(D))
 }
-# a device passes two owner key updates at once: the group state it takes is two epochs above its own and
-#   comes with both records
+# absent_member_passes_two_epochs_at_once
+#   goal 10: "A group member that was absent passes through the epochs it missed in order, using the records of the
+#   owner key updates that the host keeps; the host keeps only the latest of those it has taken, as many as the
+#   implementation allows."
+#   a device passes two owner key updates at once: the group state it takes is two epochs above its own and comes with
+#   both records
 sat trace {
   owner_update
   owner_update
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   restart
   host_certify
   take_state
@@ -650,8 +777,10 @@ sat trace {
   take_cstate
   assert exists D, W1, W2, W. moved(D, W1, W2) & next_e(W1, W) & next_e(W, W2) & !bad(D) & !host(known(D), D)
 }
-# after the owner key changed, the group owner of the earlier epoch makes its group closure public: a device that has not
-#   learned of the owner key update takes it, and the one that moved does not
+# closure_of_an_old_epoch_stops_only_a_member_left_in_it
+#   goal 10: "Everything the group owner approves states the epoch number."
+#   after the owner key changed, the group owner of the earlier epoch makes its group closure public: a device that
+#   has not learned of the owner key update takes it, and the one that moved does not
 sat trace {
   owner_decide
   bind
@@ -664,7 +793,10 @@ sat trace {
   take_state
   assert exists D1, D2, W. closed_at(known(D1)) & g_epoch(known(D1)) = W & left(D2, W) & !closed_at(known(D2)) & known(D2) != zero
 }
-# after a move to a later epoch a sender opens a transfer under a number it used in the earlier epoch
+# transfer_numbers_start_anew_in_a_new_epoch
+#   goal 3: "If the group state changes or the sender or receiver restarts, the transfer ends and the application
+#   starts it again."
+#   after a move to a later epoch a sender opens a transfer under a number it used in the earlier epoch
 sat trace {
   owner_decide
   bind
@@ -677,24 +809,32 @@ sat trace {
   setup
   assert exists K1, K2, L1, L2. sent_setup(K1, L1) & sent_setup(K2, L2) & k_from(K1) = k_from(K2) & g_epoch(k_gstate(K1)) != g_epoch(k_gstate(K2)) & k_tid(K1) = k_tid(K2)
 }
-# the host moves to the next epoch and bootstraps a new device into the epoch it holds now
+# host_bootstraps_a_device_after_an_owner_key_update
+#   life cycle, step 2: "The host performs bootstrapping with the new device using a bootstrapping code."
+#   the group owner updates the owner key on the host, and the host bootstraps a new device into the epoch it holds
+#   now
 sat trace {
   owner_decide
-  bind
-  take_state
-  owner_update
-  owner_decide
+  create_group
   take_state
   restart
+  owner_update
+  owner_decide
+  host_update
+  restart
+  take_state
   bootstrap
   assert exists D, H, E, W. bootstrapped(D, H, E) & left(H, W) & g_epoch(E) = oepoch(H) & oepoch(D) = oepoch(H)
 }
-# the host bootstraps a new device; the group owner approves a group state that names it, and the device accepts
-#   it
+# bootstrapped_device_becomes_a_group_member
+#   life cycle, step 3: "The group owner, on the host, approves a new group state naming the device as a group member
+#   with permissions."
+#   the host bootstraps a new device; the group owner approves a group state that names it, and the device accepts it
 sat trace {
   owner_decide
-  bind
+  create_group
   take_state
+  restart
   bootstrap
   owner_decide
   take_state
@@ -707,14 +847,18 @@ sat trace {
   take_cstate
   assert exists D, H, E. bootstrapped(D, H, E) & known(D) != zero & known(D) != E & member(known(D), D) & !host(known(D), D) & !bad(D) & !member(E, D)
 }
-# evidence that the key of a member is copied appears; the host takes it and certifies a state that names
-#   the member; a device that holds a session of that member takes that state as its first, and the evidence,
-#   which travels apart from it, and holds the evidence too
+# new_member_learns_of_a_copied_key_from_its_first_certificate
+#   goal 8: "The host keeps the evidence, revokes the device's key in every group state certificate it issues while
+#   the device is in the group, and sends the evidence to those that exchange packets with that device."
+#   evidence that the key of a member is copied appears; the host takes it and certifies a state that names the
+#   member; a device that holds a session of that member takes that state as its first, and the evidence, which
+#   travels apart from it, and holds the evidence too
 sat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   compromise
   adv_evidence
   host_evidence
@@ -729,14 +873,18 @@ sat trace {
   take_evidence
   assert exists D, H, F. host(known(D), H) & D != H & !bad(D) & !bad(H) & copied(H, F) & copied(D, F) & member(known(D), F)
 }
-# a member holds a group state certificate and a session of another member; evidence that the key of that member
-#   is copied appears, the host takes it, and the member takes the group state certificate that names it and
-#   the evidence, which travels apart from it
+# member_learns_of_a_copied_key_from_the_host
+#   goal 8: "The host keeps the evidence, revokes the device's key in every group state certificate it issues while
+#   the device is in the group, and sends the evidence to those that exchange packets with that device."
+#   a member holds a group state certificate and a session of another member; evidence that the key of that member is
+#   copied appears, the host takes it, and the member takes the group state certificate that names it and the
+#   evidence, which travels apart from it
 sat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   announce
   announce
@@ -754,8 +902,11 @@ sat trace {
   take_evidence
   assert exists D, H, F. host(known(D), H) & D != H & !bad(D) & !bad(H) & copied(H, F) & copied(D, F) & member(known(D), F) & ever_l(D, held_l(D)) & member(known(D), D)
 }
-# a device holds a session of another device; evidence that the key of that device is copied appears, and the
-#   device takes it and holds no session of that device
+# device_takes_evidence_and_drops_the_session
+#   goal 8: "Evidence of a copied key that the group member has checked itself closes the exchange for good, if the
+#   group member holds that device's entry."
+#   a device holds a session of another device; evidence that the key of that device is copied appears, and the device
+#   takes it and holds no session of that device
 sat trace {
   compromise
   adv_announce
@@ -764,16 +915,24 @@ sat trace {
   take_evidence
   assert exists D, F. copied(D, F) & !bad(D) & has_peer(D, F) & (forall S. !peer(D, F, S))
 }
-# a captured device goes on by itself: the host is captured and opens a transfer by a step of its own
+# compromised_host_opens_a_transfer
+#   goal 8: "A compromised host can send to any group member but cannot grant permissions to a device outside the
+#   group."
+#   a captured device goes on by itself: the host is captured and opens a transfer by a step of its own
 sat trace {
   owner_decide
-  bind
+  create_group
   take_state
+  restart
+  host_certify
   compromise
   setup
-  assert exists K, L. sent_setup(K, L) & bad(k_from(K))
+  assert exists K, L. sent_setup(K, L) & bad(k_from(K)) & host(k_gstate(K), k_from(K))
 }
-# the adversary holds a device and makes a setup packet to it in the name of an uncaptured device, which never sent
+# attacker_opens_a_transfer_to_the_device_it_compromised
+#   goal 8: "An attacker who controls devices in the group can act through them only within their permissions and can
+#   learn through them only what they store or receive."
+#   the adversary holds a device and makes a setup packet to it in the name of an uncaptured device, which never sent
 #   it; the captured device accepts it
 sat trace {
   owner_decide
@@ -786,25 +945,32 @@ sat trace {
   recv_setup
   assert exists K, L. acc_setup(K, L) & !bad(k_from(K)) & !sent_setup(K, L) & bad(k_to(K))
 }
-# evidence that the key of a device is copied appears, and the device itself takes it
+# device_stops_on_evidence_about_its_own_key
+#   goal 8: "A device that holds evidence that its own key is copied stops."
+#   evidence that the key of a device is copied appears, and the device itself takes it
 sat trace {
   compromise
   adv_evidence
   take_evidence
   assert exists D. copied(D, D)
 }
-# the host takes evidence that its own key is copied; the group state certificate it signs with it does not revoke
+# host_stops_on_evidence_about_its_own_key
+#   goal 8: "A device that holds evidence that its own key is copied stops."
+#   the host takes evidence that its own key is copied; the group state certificate it signs with it does not revoke
 #   its own key
 sat trace {
   owner_decide
-  bind
+  create_group
   take_state
+  restart
   compromise
   adv_evidence
   host_evidence
   assert exists H, B. copied(H, H) & host(known(H), H) & l_honest(B) & l_gstate(B) = known(H) & l_num(B) = ltop(known(H)) & !l_copied(B, H)
 }
-# a device that holds evidence that its own key is copied restarts
+# stopped_device_restarts_and_stays_stopped
+#   goal 8: "A device that holds evidence that its own key is copied stops."
+#   a device that holds evidence that its own key is copied restarts
 sat trace {
   compromise
   adv_evidence
@@ -812,8 +978,12 @@ sat trace {
   restart
   assert exists D, S. copied(D, D) & used_s(D, S) & S != boot(D)
 }
-# the owner key changes and the group owner closes the group under the new key: a device that has not learned of the
-#   change takes the owner key update record and the group closure, in one step of the model, and holds the later epoch
+# absent_member_reaches_group_closure_across_an_epoch
+#   goal 10: "Group closure ends the group: a group member that takes it stops, and from then on the host only brings
+#   group members that fell behind to the epoch of the group closure and gives them the group closure."
+#   the owner key changes and the group owner closes the group under the new key: a device that has not learned of the
+#   change takes the owner key update record and the group closure, in one step of the model, and holds the later
+#   epoch
 sat trace {
   owner_decide
   bind
@@ -823,13 +993,17 @@ sat trace {
   take_state
   assert exists D, W1, W2. moved(D, W1, W2) & closed_at(known(D)) & g_epoch(known(D)) = W2 & oepoch(D) = W2 & pending(D)
 }
-# the lifetime of a session of a member runs out: the member starts a new session, takes a certificate packet for it and
-#   sends again
+# member_sends_again_after_its_session_lifetime_expired
+#   goal 9: "After each startup, update of the group state and expiry of the session lifetime, a group member begins
+#   an exchange with devices other than the host only once it has obtained the group state certificate from the host."
+#   the lifetime of a session of a member runs out: the member starts a new session, takes a certificate packet for it
+#   and sends again
 sat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   announce
   announce
@@ -849,13 +1023,17 @@ sat trace {
   recv_setup
   assert exists K, L, S. acc_setup(K, L) & !bad(k_from(K)) & !bad(k_to(K)) & !host(k_gstate(K), k_from(K)) & gone(k_from(K), S) & S != k_ss(K) & k_ss(K) = boot(k_from(K)) & has_l(k_from(K))
 }
-# a device is captured; an end mark it never made is accepted in a transfer it opened in the session in which it
-#   was captured
+# attacker_ends_a_transfer_of_the_device_it_compromised
+#   goal 8: "An attacker who controls devices in the group can act through them only within their permissions and can
+#   learn through them only what they store or receive."
+#   a device is captured; an end mark it never made is accepted in a transfer it opened in the session in which it was
+#   captured
 sat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   announce
   announce
@@ -870,13 +1048,17 @@ sat trace {
   recv_d
   assert exists K, L, Q. acc_end(K, Q) & sent_setup(K, L) & !sent_end(K, Q) & bad(k_from(K)) & !bad(k_to(K))
 }
-# the adversary holds a device and puts a group state certificate the uncaptured host signed, not its last one, in a
+# attacker_gives_an_old_certificate_to_the_device_it_compromised
+#   goal 8: "An attacker who controls devices in the group can act through them only within their permissions and can
+#   learn through them only what they store or receive."
+#   the adversary holds a device and puts a group state certificate the uncaptured host signed, not its last one, in a
 #   certificate packet for that device, which the host never made; the captured device takes it
 sat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   host_certify
   announce
@@ -887,13 +1069,16 @@ sat trace {
   take_cstate
   assert exists D, H, X, M, B. state_packet(D, X, M, B) & !hstate_packet(D, X, M, B) & bad(D) & host(l_gstate(B), H) & !bad(H) & has_l(D) & the_l(D) = B & l_num(B) != ltop(l_gstate(B))
 }
-# the group owner approves a new group state without a member; the member, which holds a group state certificate,
+# removed_member_stops_and_drops_its_certificate
+#   goal 2: "A group member is removed if a new group state that the group owner approved does not name its key."
+#   the group owner approves a new group state without a member; the member, which holds a group state certificate,
 #   takes that state, keeps the state it held, drops its group state certificate and stops
 sat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   announce
   announce
@@ -903,41 +1088,50 @@ sat trace {
   take_cstate
   owner_decide
   take_state
-  assert exists D, E. rm_by(D, E) & known(D) != zero & member(known(D), D) & !member(E, D) & g_epoch(E) = g_epoch(known(D)) & no_update(D) & !has_l(D) & !bad(D)
+  assert exists D, E. rm_by(D, E) & known(D) != zero & member(known(D), D) & !member(E, D) & g_epoch(E) = g_epoch(known(D)) & removed(D) & !has_l(D) & !bad(D)
 }
-# a member holds two transfers of another member open at the same time; neither is the host
+# receiver_holds_two_transfers_at_once
+#   goal 3: "Transfers proceed concurrently."
+#   a member holds two transfers of another member open at the same time; neither is the host
 sat trace {
-  owner_decide
-  bind
-  bind
-  bind
-  take_state
-  host_certify
-  announce
-  announce
-  announce
-  take_announce
-  take_announce
-  host_send_state
-  host_send_state
-  take_state
-  take_cstate
-  take_state
-  take_cstate
-  take_announce
-  setup
-  setup
-  recv_setup
-  recv_setup
+  owner_decide(approved_state, the_host)
+  create_group(the_host, oepoch(the_host))
+  bind(the_member)
+  bind(another_member)
+  take_state(the_host, approved_state)
+  restart(the_host, *)
+  host_certify(the_host, first_certificate)
+  announce(the_host)
+  announce(the_member)
+  announce(another_member)
+  take_announce(the_member, the_host, boot(the_host))
+  take_announce(another_member, the_host, boot(the_host))
+  host_send_state(the_host, the_member, boot(the_member), first_certificate)
+  host_send_state(the_host, another_member, boot(another_member), first_certificate)
+  take_state(the_member, approved_state)
+  take_cstate(the_member, boot(the_member), boot(the_host), first_certificate)
+  take_state(another_member, approved_state)
+  take_cstate(another_member, boot(another_member), boot(the_host), first_certificate)
+  take_announce(the_member, another_member, boot(another_member))
+  assert k_from(first_transfer) = another_member & k_to(first_transfer) = the_member
+  setup(first_transfer, *)
+  assert k_from(second_transfer) = another_member & k_to(second_transfer) = the_member
+  setup(second_transfer, *)
+  recv_setup(first_transfer, *, *)
+  recv_setup(second_transfer, *, *)
   assert exists K1, K2, L1, L2. K1 != K2 & open(K1, L1) & open(K2, L2) & k_from(K1) = k_from(K2) & k_to(K1) = k_to(K2) & !bad(k_from(K1)) & !bad(k_to(K1)) & !host(k_gstate(K1), k_from(K1)) & !host(k_gstate(K1), k_to(K1))
 }
-# a member that holds a group state certificate that suspends it still accepts a setup packet of the host: a suspension
-#   stops only what the member sends
+# suspended_member_still_receives_from_the_host
+#   goal 9: "Without involving the group owner, the host can suspend another group member's outgoing transfers and
+#   cancel the suspension."
+#   a member that holds a group state certificate that suspends it still accepts a setup packet of the host: a
+#   suspension stops only what the member sends
 sat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   host_suspend
   announce
@@ -950,12 +1144,15 @@ sat trace {
   recv_setup
   assert exists K, L. acc_setup(K, L) & has_l(k_to(K)) & l_susp(the_l(k_to(K)), k_to(K)) & !bad(k_to(K)) & !bad(k_from(K))
 }
-# data packets of a transfer are accepted out of order: the one numbered higher first
+# packets_are_accepted_out_of_order
+#   Outside the Bus: "Packets arriving in the order in which they were sent."
+#   data packets of a transfer are accepted out of order: the last one, with the end mark, first
 sat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   announce
   announce
@@ -969,9 +1166,12 @@ sat trace {
   send
   recv_d
   recv_d
-  assert exists K, Q1, Q2, C1, C2. acc_d(K, Q1, C1) & acc_d(K, Q2, C2) & le_q(Q1, Q2) & Q1 != Q2 & le_c(C2, C1) & C1 != C2 & !bad(k_from(K)) & !bad(k_to(K))
+  assert exists K, Q1, Q2, C1, C2. acc_d(K, Q1, C1) & acc_d(K, Q2, C2) & acc_end(K, Q2) & le_q(Q1, Q2) & Q1 != Q2 & le_c(C2, C1) & C1 != C2 & !bad(k_from(K)) & !bad(k_to(K))
 }
-# the adversary holds a device and makes a data packet and an end mark to it in the name of an uncaptured device,
+# attacker_sends_data_to_the_device_it_compromised
+#   goal 8: "An attacker who controls devices in the group can act through them only within their permissions and can
+#   learn through them only what they store or receive."
+#   the adversary holds a device and makes a data packet and an end mark to it in the name of an uncaptured device,
 #   which never sent them; the captured device accepts both
 sat trace {
   owner_decide
@@ -988,13 +1188,16 @@ sat trace {
   recv_d
   assert exists K, Q1, Q2. acc_plain(K, Q1) & acc_end(K, Q2) & !sent_d(K, Q1) & !sent_end(K, Q2) & !bad(k_from(K)) & bad(k_to(K))
 }
-# two members, neither of them the host, exchange data: a setup packet and a data packet are accepted
+# two_members_exchange_data_without_the_host
+#   goal 3: "Neither the host nor any other group member is in the data path."
+#   two members, neither of them the host, exchange data: a setup packet and a data packet are accepted
 sat trace {
   owner_decide
-  bind
+  create_group
   bind
   bind
   take_state
+  restart
   host_certify
   announce
   announce
@@ -1014,43 +1217,52 @@ sat trace {
   recv_d
   assert exists K, L, Q, C. acc_setup(K, L) & acc_d(K, Q, C) & sent_d(K, Q) & !bad(k_from(K)) & !bad(k_to(K)) & !host(k_gstate(K), k_from(K)) & !host(k_gstate(K), k_to(K))
 }
-# a member holds a transfer of another member open; it takes evidence that the key of that member is copied, drops
+# receiver_drops_the_transfer_of_a_device_whose_key_is_copied
+#   goal 8: "Evidence of a copied key that the group member has checked itself closes the exchange for good, if the
+#   group member holds that device's entry."
+#   a member holds a transfer of another member open; it takes evidence that the key of that member is copied, drops
 #   the transfer, and goes on accepting from the host
 sat trace {
-  owner_decide
-  bind
-  bind
-  bind
-  take_state
-  host_certify
-  announce
-  announce
-  announce
-  take_announce
-  take_announce
-  host_send_state
-  host_send_state
-  take_state
-  take_cstate
-  take_state
-  take_cstate
-  take_announce
-  setup
-  recv_setup
-  compromise
-  adv_evidence
-  take_evidence
-  setup
-  recv_setup
+  owner_decide(approved_state, the_host)
+  create_group(the_host, oepoch(the_host))
+  bind(the_member)
+  bind(another_member)
+  take_state(the_host, approved_state)
+  restart(the_host, *)
+  host_certify(the_host, first_certificate)
+  announce(the_host)
+  announce(the_member)
+  announce(another_member)
+  take_announce(the_member, the_host, boot(the_host))
+  take_announce(another_member, the_host, boot(the_host))
+  host_send_state(the_host, the_member, boot(the_member), first_certificate)
+  host_send_state(the_host, another_member, boot(another_member), first_certificate)
+  take_state(the_member, approved_state)
+  take_cstate(the_member, boot(the_member), boot(the_host), first_certificate)
+  take_state(another_member, approved_state)
+  take_cstate(another_member, boot(another_member), boot(the_host), first_certificate)
+  take_announce(the_member, another_member, boot(another_member))
+  assert k_from(first_transfer) = another_member & k_to(first_transfer) = the_member
+  setup(first_transfer, *)
+  recv_setup(first_transfer, *, *)
+  compromise(another_member)
+  adv_evidence(another_member)
+  take_evidence(the_member, another_member)
+  assert k_from(second_transfer) = the_host & k_to(second_transfer) = the_member
+  setup(second_transfer, *)
+  recv_setup(second_transfer, *, *)
   assert exists D, F, K, L, K2, L2. copied(D, F) & acc_setup(K2, L2) & k_from(K2) = F & k_to(K2) = D & (forall K1, L1. k_from(K1) = F & k_to(K1) = D -> !open(K1, L1)) & open(K, L) & k_to(K) = D & k_from(K) != F & host(k_gstate(K), k_from(K)) & !bad(D)
 }
-# the host takes evidence that the key of a member is copied and certifies a state that names it; the member
-#   takes that state in a certificate packet and then the evidence about itself, which travels apart from it
+# member_learns_from_the_host_that_its_own_key_is_copied
+#   goal 8: "A device that holds evidence that its own key is copied stops."
+#   the host takes evidence that the key of a member is copied and certifies a state that names it; the member takes
+#   that state in a certificate packet and then the evidence about itself, which travels apart from it
 sat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   announce
   announce
   take_announce
@@ -1063,37 +1275,16 @@ sat trace {
   take_evidence
   assert exists D. copied(D, D) & has_l(D) & l_copied(the_l(D), D) & l_honest(the_l(D))
 }
-# the group owner approves in advance a second group state with another host; the first host is lost, and a
-#   member that held the first state takes the second one as its host certified it
+# member_with_a_certificate_stops_at_group_closure
+#   goal 10: "Group closure ends the group: a group member that takes it stops, and from then on the host only brings
+#   group members that fell behind to the epoch of the group closure and gives them the group closure."
+#   a member that holds a group state certificate takes the group closure of its group
 sat trace {
   owner_decide
-  owner_decide
-  bind
-  bind
+  create_group
   bind
   take_state
-  host_certify
-  announce
-  announce
-  take_announce
-  host_send_state
-  take_state
-  take_cstate
-  take_state
-  host_certify
-  announce
-  take_announce
-  host_send_state
-  take_state
-  take_cstate
-  assert exists D, H1, H2, X, M, B. has_l(D) & host(known(D), H2) & hstate_packet(D, X, M, B) & host(l_gstate(B), H1) & H1 != H2 & known(H1) = l_gstate(B) & !bad(D) & !bad(H2)
-}
-# a member that holds a group state certificate takes the group closure of its group
-sat trace {
-  owner_decide
-  bind
-  bind
-  take_state
+  restart
   host_certify
   announce
   announce
@@ -1105,13 +1296,16 @@ sat trace {
   take_state
   assert exists D, H, E. ended(D) & closed_at(known(D)) & host(E, H) & member(E, D) & H != D & !bad(D)
 }
-# the lifetime of a session of the host runs out: the host starts a new session, sends a certificate packet to a member and
-#   opens a transfer to it
+# host_goes_on_after_its_session_lifetime_expired
+#   goal 8: "The session lifetime cannot exceed the maximum that the group owner sets in the group state."
+#   the lifetime of a session of the host runs out: the host starts a new session, sends a certificate packet to a
+#   member and opens a transfer to it
 sat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   expire
   assert exists H. pending(H) & host(known(H), H) & !bad(H)
@@ -1126,15 +1320,19 @@ sat trace {
   recv_setup
   assert exists K, L, S. acc_setup(K, L) & host(k_gstate(K), k_from(K)) & gone(k_from(K), S) & S != k_ss(K) & !bad(k_from(K)) & !bad(k_to(K))
 }
-# the owner key changes and the host moves to the new epoch; it keeps the owner key update records only from the new
-#   epoch on and answers a member still in the earlier epoch with an update unavailable packet; the member takes it
-#   and stops (it comes back only by bootstrapping, as another device: the host bootstraps a new device into the
-#   epoch it holds in an earlier run)
+# member_that_fell_behind_the_kept_updates_waits
+#   goal 10: "To a group member that fell further behind, the host reports that it cannot bring it to the current
+#   epoch; the group member reports this to the application and waits for the missing records; without them it returns
+#   only by going through bootstrapping with a new device key."
+#   the group owner updates the owner key on the host; it keeps the owner key update records only from the new epoch
+#   on and answers a member still in the earlier epoch with an update unavailable packet; the member takes it,
+#   does not stop and keeps its session, its epoch and its group state
 sat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   announce
   announce
@@ -1143,24 +1341,27 @@ sat trace {
   take_state
   take_cstate
   owner_update
-  owner_decide
-  take_state
+  host_update
   restart
   host_trim
   announce
   take_announce
   host_unavailable
   take_unavailable
-  assert exists D, H, X, M. unav_taken(D, X, H, M) & no_update(D) & host(known(D), H) & oepoch(D) != oepoch(H) & !bad(D) & !bad(H)
+  assert exists D, H, X, M. unav_taken(D, X, H, M) & !removed(D) & !pending(D) & X = boot(D) & host(known(D), H) & oepoch(D) != oepoch(H) & !bad(D) & !bad(H)
 }
-# a device is captured and the adversary announces a session of it under a higher boot count; the host takes it, then
-#   the announcement of the device itself under its own lower count, and sends back the one it holds; the device takes
-#   it, makes the evidence that its key is copied and takes it, and the host takes it too
+# device_finds_out_that_its_key_is_copied
+#   goal 8: "A device that receives an announcement signed with its own key and a boot count it has not reached knows
+#   that someone else is using its key."
+#   a device is captured and the adversary announces a session of it under a higher boot count; the host takes it,
+#   then the announcement of the device itself under its own lower count, and sends back the one it holds; the device
+#   takes it, makes the evidence that its key is copied and takes it, and the host takes it too
 sat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   compromise
   adv_announce
   take_announce
@@ -1171,13 +1372,18 @@ sat trace {
   host_evidence
   assert exists D, H, X, S. answered(H, D, X, S) & own_raised(D) & copied(D, D) & copied(H, D) & host(known(H), H) & !bad(H) & H != D
 }
-# the adversary makes an update unavailable packet in the name of a captured host, for the session of the host a
-#   member holds; the member takes it and stops
+# compromised_host_makes_a_member_wait
+#   goal 8: "A compromised host can send to any group member but cannot grant permissions to a device
+#   outside the group."
+#   the adversary makes an update unavailable packet in the name of a captured host, for the session of the host a
+#   member holds, though no record is missing; the member takes it and does not stop: it keeps its session, its epoch
+#   and its group state
 sat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   announce
   announce
@@ -1188,18 +1394,24 @@ sat trace {
   compromise
   adv_unavailable
   take_unavailable
-  assert exists D, X, H, M. unav_taken(D, X, H, M) & !hunav_sent(D, X, H, M) & bad(H) & !bad(D) & no_update(D) & pending(D)
+  assert exists D, X, H, M. unav_taken(D, X, H, M) & !hunav_sent(D, X, H, M) & bad(H) & !bad(D) & !removed(D) & !pending(D) & X = boot(D)
 }
-# the owner key changes and the host moves to the new epoch; it drops the owner key update record of the epoch it
-#   left; a device that joins in the new epoch takes the group state certificate from it
+# device_joins_after_the_host_dropped_the_old_update
+#   goal 10: "A group member that was absent passes through the epochs it missed in order, using the records of the
+#   owner key updates that the host keeps; the host keeps only the latest of those it has taken, as many as the
+#   implementation allows."
+#   the group owner updates the owner key on the host; it drops the owner key update record of the epoch it left; a
+#   device that joins in the new epoch takes the group state certificate from it
 sat trace {
   owner_decide
-  bind
-  take_state
-  owner_update
-  owner_decide
+  create_group
   take_state
   restart
+  owner_update
+  owner_decide
+  host_update
+  restart
+  take_state
   host_trim
   host_certify
   bind
@@ -1211,50 +1423,65 @@ sat trace {
   take_cstate
   assert exists D, H, W. D != H & host(known(D), H) & has_l(D) & left(H, W) & hlow(H) = oepoch(H) & oepoch(D) = oepoch(H) & !bad(D) & !bad(H)
 }
-# a member takes an update unavailable packet and stops; it restarts, and holds the evidence of that from then on
+# member_that_waited_takes_the_missing_update_and_goes_on
+#   goal 10: "To a group member that fell further behind, the host reports that it cannot bring it to the current
+#   epoch; the group member reports this to the application and waits for the missing records; without them it returns
+#   only by going through bootstrapping with a new device key."
+#   the group owner updates the owner key on the host and approves a group state of the new epoch; the host drops the
+#   owner key update record of the epoch it left and tells a member still in that epoch that it cannot bring it; the
+#   member then gets that record elsewhere, takes the new group state with it and is in the epoch of the host
+sat trace {
+  owner_decide(approved_state, the_host)
+  create_group(the_host, oepoch(the_host))
+  bind(the_member)
+  take_state(the_host, approved_state)
+  restart(the_host, *)
+  host_certify(the_host, first_certificate)
+  announce(the_host)
+  announce(the_member)
+  take_announce(the_member, the_host, boot(the_host))
+  host_send_state(the_host, the_member, boot(the_member), first_certificate)
+  take_state(the_member, approved_state)
+  take_cstate(the_member, boot(the_member), boot(the_host), first_certificate)
+  owner_update(oepoch(the_host), g_suite)
+  owner_decide(next_state, the_host)
+  host_update(the_host, g_epoch(next_state))
+  restart(the_host, *)
+  take_state(the_host, next_state)
+  host_trim(the_host, g_epoch(next_state))
+  announce(the_host)
+  take_announce(the_member, the_host, boot(the_host))
+  host_unavailable(the_host, the_member, boot(the_member))
+  take_unavailable(the_member, the_host, boot(the_member), boot(the_host))
+  take_state(the_member, next_state)
+  assert exists D, H, X, M, W1, W2. unav_taken(D, X, H, M) & moved(D, W1, W2) & oepoch(D) = W2 & oepoch(H) = W2 & known(D) = known(H) & member(known(D), D) & host(known(D), H) & D != H & !removed(D) & !bad(D) & !bad(H)
+}
+# bootstrapped_device_becomes_the_host_after_an_owner_key_update
+#   goal 10: "The group owner makes any device the host, a group member or a new device."
+#   the host bootstraps a new device; the group owner updates the owner key on that device and approves on it a group
+#   state that names it the host, and the device takes it
 sat trace {
   owner_decide
-  bind
-  bind
+  create_group
   take_state
-  host_certify
-  announce
-  announce
-  take_announce
-  host_send_state
-  take_state
-  take_cstate
+  restart
+  bootstrap
   owner_update
   owner_decide
+  continue_group
   take_state
-  restart
-  host_trim
-  announce
-  take_announce
-  host_unavailable
-  take_unavailable
-  assert exists D. pending(D) & no_update(D) & !bad(D)
-  restart
-  assert exists D, X, H, M. unav_taken(D, X, H, M) & no_update(D) & !pending(D) & X != boot(D) & !bad(D)
+  assert exists D, H, E. bootstrapped(D, H, E) & D != H & hosting(D) & host(known(D), D) & !bad(D) & !bad(H)
 }
-# the host bootstraps a new device; the group owner then names that device the host of a new group state, and the
-#   device takes it
+# host_sends_to_a_member_that_may_not_answer
+#   goal 7: "A permission is one-way, so permission for one group member to send to another does not give the other
+#   group member permission to send in response."
+#   the permission is one way: the host opens a transfer to a member that may not send to the host
 sat trace {
   owner_decide
+  create_group
   bind
   take_state
-  host_certify
-  bootstrap
-  owner_decide
-  take_state
-  assert exists D, H, E. bootstrapped(D, H, E) & D != H & host(known(D), D) & !bad(D) & !bad(H)
-}
-# the permission is one way: the host opens a transfer to a member that may not send to the host
-sat trace {
-  owner_decide
-  bind
-  bind
-  take_state
+  restart
   host_certify
   announce
   announce
@@ -1266,25 +1493,29 @@ sat trace {
   recv_setup
   assert exists K, L. acc_setup(K, L) & host(k_gstate(K), k_from(K)) & !perm(k_gstate(K), k_to(K), k_from(K)) & !bad(k_from(K)) & !bad(k_to(K))
 }
-# the group owner approves a new group state without a member; the member takes it with no step of the host, from
+# member_learns_of_its_removal_without_the_host
+#   goal 2: "A group member is removed if a new group state that the group owner approved does not name its key."
+#   the group owner approves a new group state without a member; the member takes it with no step of the host, from
 #   nobody in particular, and stops as removed
 sat trace {
   owner_decide
   bind
-  bind
-  take_state
   take_state
   owner_decide
   take_state
-  assert exists D, E, H. rm_by(D, E) & no_update(D) & host(known(D), H) & H != D & !bad(D) & !bad(H) & !(exists X, M, B. state_packet(D, X, M, B))
+  assert exists D, E, H. rm_by(D, E) & removed(D) & host(known(D), H) & H != D & !bad(D) & !bad(H) & !(exists X, M, B. state_packet(D, X, M, B))
 }
-# evidence that the key of a member is copied appears and the host takes it; the host sends it to a member that holds
-#   the group state and a session of that member, and the member takes it
+# host_sends_evidence_of_a_copied_key
+#   goal 8: "The host keeps the evidence, revokes the device's key in every group state certificate it issues while
+#   the device is in the group, and sends the evidence to those that exchange packets with that device."
+#   evidence that the key of a member is copied appears and the host takes it; the host sends it to a member that
+#   holds the group state and a session of that member, and the member takes it
 sat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   announce
   announce
@@ -1292,9 +1523,11 @@ sat trace {
   host_send_state
   take_state
   take_cstate
+  assert exists D, H. D != H & hosting(H) & host(known(D), H) & known(H) = known(D) & has_l(D) & !bad(D) & !bad(H)
   compromise
   adv_announce
   take_announce
+  assert exists D, F, H, S. peer(D, F, S) & bad(F) & D != H & F != H & hosting(H) & host(known(D), H) & known(H) = known(D) & member(known(D), F) & has_l(D) & !bad(D) & !bad(H)
   adv_evidence
   host_evidence
   host_send_evidence
@@ -1302,7 +1535,11 @@ sat trace {
   assert exists D, H, E, F. hev_sent(D, H, E, F) & copied(D, F) & D != H & known(D) = E & member(E, D) & member(E, F) &
     !bad(D) & !bad(H)
 }
-# the next owner key of an epoch is stolen; the adversary approves the owner key update record with it, and the host
+# attacker_with_the_next_owner_key_begins_an_epoch
+#   Residual risk: "A stolen owner key of the current epoch gives the attacker control of the group states of that
+#   epoch until the group owner makes an owner key update; a stolen next owner key gives the attacker control of the
+#   entire group."
+#   the next owner key of an epoch is stolen; the adversary approves the owner key update record with it, and a member
 #   moves to the next epoch by that record
 sat trace {
   owner_decide
@@ -1314,7 +1551,11 @@ sat trace {
   take_state
   assert exists D, W1, W2. moved(D, W1, W2) & !own_upd(W1) & stolen(nkey(W1)) & !bad(D)
 }
-# the next owner key of an epoch is stolen; the adversary makes the group closure of the epoch public with it, and a
+# attacker_with_the_next_owner_key_closes_the_group
+#   Residual risk: "A stolen owner key of the current epoch gives the attacker control of the group states of that
+#   epoch until the group owner makes an owner key update; a stolen next owner key gives the attacker control of the
+#   entire group."
+#   the next owner key of an epoch is stolen; the adversary makes the group closure of the epoch public with it, and a
 #   device takes it
 sat trace {
   owner_decide
@@ -1325,7 +1566,10 @@ sat trace {
   take_state
   assert exists D. ended(D) & !own_closed(known(D)) & !bad(D)
 }
-# the group owner moves the group to the next epoch; the owner key of that epoch is stolen, which is the next owner
+# stolen_current_owner_key_closes_the_group_for_a_late_member
+#   Residual risk: "A stolen owner key of the current epoch does the same to the group members still in an earlier
+#   one."
+#   the group owner moves the group to the next epoch; the owner key of that epoch is stolen, which is the next owner
 #   key of the epoch before, and the adversary closes the group with it for a device still in that earlier epoch
 sat trace {
   owner_decide
@@ -1337,7 +1581,11 @@ sat trace {
   take_state
   assert exists D, W1, W2. next_e(W1, W2) & own_upd(W1) & stolen(ekey(W2)) & ended(D) & g_epoch(known(D)) = W1 & !own_closed(known(D))
 }
-# the owner key of the epoch a device holds is stolen; the adversary signs with it an owner key update record and a
+# stolen_current_owner_key_gives_no_update_and_no_closure
+#   goal 10: "Each epoch names, by its hash, the owner key of the next epoch, which the group owner keeps apart; that
+#   key signs only three things: once, when it is made, the confirmation that it is the next owner key of this group;
+#   the owner key update into the next epoch; and group closure, which the group owner may sign with it in advance."
+#   the owner key of the epoch a device holds is stolen; the adversary signs with it an owner key update record and a
 #   group closure of that epoch, and the device takes neither: it holds that epoch and has not ended
 sat trace {
   owner_decide
@@ -1349,68 +1597,79 @@ sat trace {
   assert exists D, W, E. cur_upd(W) & cur_closed(E) & g_epoch(E) = W & stolen(ekey(W)) & !updated(W) & !issued(E) &
     known(D) != zero & oepoch(D) = W & !ended(D)
 }
-# the group owner moves the group to the next epoch with a new group state that does not name a member; the member
+# member_is_removed_across_an_epoch
+#   goal 2: "A group member is removed if a new group state that the group owner approved does not name its key."
+#   the group owner moves the group to the next epoch with a new group state that does not name a member; the member
 #   takes it across the epoch, without moving, and stops
 sat trace {
   owner_decide
   bind
-  bind
-  take_state
   take_state
   owner_update
   owner_decide
   take_state
-  assert exists D, E. rm_by(D, E) & g_epoch(E) != oepoch(D) & no_update(D) & !bad(D)
+  assert exists D, E. rm_by(D, E) & g_epoch(E) != oepoch(D) & removed(D) & !bad(D)
 }
-# the group owner names another host in a newer group state that still names the former host; the former host takes
-#   it, from nobody in particular, is the host no more and holds that state as a member
+# former_host_goes_on_as_a_member
+#   goal 10: "The former host takes no part in this: it learns from the new host that it is no longer the host."
+#   the group owner begins the next epoch on another device and approves there a group state that still names the
+#   former host; the former host takes it, from nobody in particular, is the host no more and holds that state as a
+#   member
 sat trace {
   owner_decide
-  bind
+  create_group
   take_state
+  restart
   host_certify
+  owner_update
   owner_decide
   take_state
-  assert exists H, E, B. l_honest(B) & host(l_gstate(B), H) & known(H) = E & !host(E, H) & member(E, H) & !no_update(H) & !bad(H)
+  assert exists H, E, B. l_honest(B) & host(l_gstate(B), H) & known(H) = E & !host(E, H) & member(E, H) & !removed(H) & !bad(H) & !hosting(H)
 }
-# the group owner names another host in a newer group state that does not name the former host; the former host stops
-#   as a removed device
+# former_host_is_removed
+#   goal 10: "The former host takes no part in this: it learns from the new host that it is no longer the host."
+#   the group owner begins the next epoch on another device and approves there a group state that does not name the
+#   former host; the former host stops as a removed device
 sat trace {
   owner_decide
-  bind
+  create_group
   take_state
+  restart
   host_certify
+  owner_update
   owner_decide
   take_state
-  assert exists H, E, B. l_honest(B) & host(l_gstate(B), H) & rm_by(H, E) & no_update(H) & !member(E, H) & !bad(H)
+  assert exists H, E, B. l_honest(B) & host(l_gstate(B), H) & rm_by(H, E) & removed(H) & !member(E, H) & !bad(H) & !hosting(H)
 }
-# after a new group state that names another host the former host, as a member, opens a transfer under a number it
-#   used as the host in the old state
+# transfer_numbers_of_the_former_host_start_anew
+#   goal 3: "If the group state changes or the sender or receiver restarts, the transfer ends and the application
+#   starts it again."
+#   after a group state of the next epoch that names another host the former host, as a member, opens a transfer under
+#   a number it used as the host in the old state
 sat trace {
   owner_decide
-  bind
+  create_group
   take_state
+  restart
+  host_certify
   setup
+  owner_update
   owner_decide
   take_state
-  bind
-  take_state
-  host_certify
-  announce
-  announce
-  take_announce
-  host_send_state
-  take_cstate
+  restart
   setup
   assert exists K1, K2, L1, L2. sent_setup(K1, L1) & sent_setup(K2, L2) & k_from(K1) = k_from(K2) & k_gstate(K1) != k_gstate(K2) &
     k_tid(K1) = k_tid(K2) & host(k_gstate(K1), k_from(K1)) & !host(k_gstate(K2), k_from(K1))
 }
-# the host forgets a transfer; after a new group state that names another host, the former host accepts a transfer
-#   from the new host under a number not above the forgotten one
+# threshold_of_the_former_host_ends_with_its_group_state
+#   goal 4: "A receiver with finite memory may forget old information."
+#   the host forgets a transfer; after a group state of the next epoch that names another host, the former host
+#   accepts a transfer from the new host under a number not above the forgotten one
 sat trace {
   owner_decide
-  bind
+  create_group
   take_state
+  restart
   compromise
   adv_announce
   take_announce
@@ -1418,18 +1677,22 @@ sat trace {
   recv_setup
   forget_t
   assert exists K, L. acc_setup(K, L) & le_t(k_tid(K), forgot_t(k_to(K), k_from(K)))
+  owner_update
   owner_decide
   take_state
+  restart
+  take_announce
   adv_send_setup
   recv_setup
   assert exists K1, K2, L1, L2. acc_setup(K1, L1) & acc_setup(K2, L2) & k_from(K1) = k_from(K2) & k_to(K1) = k_to(K2) & k_gstate(K1) != k_gstate(K2) &
     k_gstate(K2) = known(k_to(K2)) & le_t(k_tid(K2), k_tid(K1)) & !bad(k_to(K1)) & host(k_gstate(K1), k_to(K1)) & !host(k_gstate(K2), k_to(K1))
 }
-# a device takes a group state of the next epoch, with the owner key update record, from the group owner with no
+# member_takes_a_group_state_of_the_next_epoch_without_the_host
+#   axiom 4: "A device accepts a signature of one above it if and only if the signature is current."
+#   a device takes a group state of the next epoch, with the owner key update record, from the group owner with no
 #   step of the host: what the group owner signs is taken whoever brings it
 sat trace {
   owner_decide
-  bind
   bind
   take_state
   owner_update
@@ -1437,12 +1700,15 @@ sat trace {
   take_state
   assert exists D, W1, W2. moved(D, W1, W2) & !host(known(D), D) & !bad(D) & !(exists X, M, B. state_packet(D, X, M, B))
 }
-# after a restart a device takes again the group state certificate it held: the same one, under the same number
+# restarted_member_takes_its_last_certificate_again
+#   axiom 5: "A device never replaces what it has accepted with anything new under a lower or the same number."
+#   after a restart a device takes again the group state certificate it held: the same one, under the same number
 sat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   announce
   announce
@@ -1457,35 +1723,43 @@ sat trace {
   take_cstate
   assert exists D, X1, X2, M1, M2, B. acc_state(D, X1, M1, B) & acc_state(D, X2, M2, B) & X1 != X2 & !bad(D)
 }
-# the owner key changes and the group owner closes the next epoch; the host takes the group closure, does not stop,
-#   starts a new session, drops the owner key update record of the epoch it left and answers a member still in the
-#   earlier epoch with an update unavailable packet; the member takes it and stops
+# host_after_group_closure_answers_a_member_that_fell_behind
+#   goal 10: "Group closure ends the group: a group member that takes it stops, and from then on the host only brings
+#   group members that fell behind to the epoch of the group closure and gives them the group closure."
+#   the group owner updates the owner key on the host and closes the next epoch; the host takes the group closure,
+#   does not stop, starts a new session, drops the owner key update record of the epoch it left and answers a member
+#   still in the earlier epoch with an update unavailable packet; the member takes it and waits
 sat trace {
-  owner_decide
-  bind
-  bind
-  take_state
-  host_certify
-  announce
-  announce
-  take_announce
-  host_send_state
-  take_state
-  take_cstate
-  owner_update
-  owner_close
-  take_state
-  restart
-  host_trim
-  announce
-  take_announce
-  host_unavailable
-  take_unavailable
-  assert exists D, H, X, M. unav_taken(D, X, H, M) & closing(H) & closed_at(known(H)) & no_update(D) & host(known(D), H) & !bad(D) & !bad(H)
+  owner_decide(approved_state, the_host)
+  create_group(the_host, oepoch(the_host))
+  bind(the_member)
+  take_state(the_host, approved_state)
+  restart(the_host, *)
+  host_certify(the_host, first_certificate)
+  announce(the_host)
+  announce(the_member)
+  take_announce(the_member, the_host, boot(the_host))
+  host_send_state(the_host, the_member, boot(the_member), first_certificate)
+  take_state(the_member, approved_state)
+  take_cstate(the_member, boot(the_member), boot(the_host), first_certificate)
+  owner_update(oepoch(the_host), g_suite)
+  owner_close(group_closure)
+  host_update(the_host, g_epoch(group_closure))
+  restart(the_host, *)
+  take_state(the_host, group_closure)
+  restart(the_host, *)
+  host_trim(the_host, g_epoch(group_closure))
+  announce(the_host)
+  take_announce(the_member, the_host, boot(the_host))
+  host_unavailable(the_host, the_member, boot(the_member))
+  take_unavailable(the_member, the_host, boot(the_member), boot(the_host))
+  assert exists D, H, X, M. unav_taken(D, X, H, M) & closing(H) & closed_at(known(H)) & !removed(D) & !pending(D) & host(known(D), H) & !bad(D) & !bad(H)
 }
-# a member takes the announcement of a later session of another device, then a group state that does not name that
-#   device, a later one that names it again, and the announcement of the earlier session: it holds the earlier
-#   session and keeps the later one it took in its own session
+# session_taken_once_is_remembered_across_group_states
+#   axiom 6: "A device accepts a packet only if it belongs to its current pipe with the sender, and at most once."
+#   a member takes the announcement of a later session of another device, then a group state that does not name that
+#   device, a later one that names it again, and the announcement of the earlier session: it holds the earlier session
+#   and keeps the later one it took in its own session
 sat trace {
   owner_decide
   owner_decide
@@ -1499,21 +1773,26 @@ sat trace {
   take_announce
   assert exists D, F, X, Y. peer(D, F, X) & taken(D, boot(D), F, Y) & !le_s(Y, X) & !bad(D) & !bad(F)
 }
-# a member passes into the next epoch by the owner key update record alone, with the group state it holds, and starts
-#   a new session; its host passes later by a group state of the new epoch; the member takes that group state and then
-#   the group state certificate of its host
+# member_passes_into_the_next_epoch_before_the_host
+#   life cycle, step 8: "A group member verifies the record of the update and passes into the new epoch without going
+#   through bootstrapping again."
+#   a member passes into the next epoch by the owner key update record alone, with the group state it holds, and
+#   starts a new session; the group owner then updates the owner key on the host, which takes a group state of the new
+#   epoch; the member takes that group state and then the certificate of its host
 sat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   take_state
   owner_update
   pass_epoch
   restart
   owner_decide
-  take_state
+  host_update
   restart
+  take_state
   host_certify
   announce
   announce
@@ -1523,13 +1802,17 @@ sat trace {
   take_cstate
   assert exists D, H, W. has_l(D) & host(known(D), H) & D != H & !bad(D) & !bad(H) & left(D, W) & moved(D, W, oepoch(D)) & g_epoch(known(D)) = oepoch(D)
 }
-# a member passes into the next epoch by the owner key update record alone; its host has not passed and sends it the
+# host_sends_a_certificate_of_an_epoch_the_member_left
+#   life cycle, step 8: "A group member verifies the record of the update and passes into the new epoch without going
+#   through bootstrapping again."
+#   a member passes into the next epoch by the owner key update record alone; its host has not passed and sends it the
 #   group state certificate of the group state the member holds, which is not of the member's epoch
 sat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   take_state
   host_certify
   owner_update
@@ -1541,38 +1824,48 @@ sat trace {
   host_send_state
   assert exists D, M, B. state_packet(D, boot(D), M, B) & l_gstate(B) = known(D) & g_epoch(known(D)) != oepoch(D) & !has_l(D) & !bad(D)
 }
-# a member holds a group state certificate that revokes the key of another member and a session of that member; it
+# member_shows_a_device_with_a_revoked_key_that_it_is_copied
+#   goal 8: "A group member that receives a session announcement from a device with a lower boot count than the
+#   announcement of that device it already holds sends the announcement it holds to that device."
+#   a member holds a group state certificate that revokes the key of another member and a session of that member; it
 #   takes an announcement of that member under a lower boot count and sends back the one it holds; the member takes it
 #   and makes the evidence that its key is copied
 sat trace {
-  owner_decide
-  bind
-  bind
-  take_state
-  take_state
-  compromise
-  adv_announce
-  take_announce
-  adv_evidence
-  host_evidence
-  announce
-  announce
-  take_announce
-  host_send_state
-  take_cstate
-  announce
-  answer
-  take_own
+  owner_decide(approved_state, the_host)
+  create_group(the_host, oepoch(the_host))
+  bind(the_member)
+  take_state(the_host, approved_state)
+  restart(the_host, *)
+  take_state(the_member, approved_state)
+  compromise(another_member)
+  adv_announce(another_member, forged_session)
+  take_announce(the_member, another_member, forged_session)
+  assert exists D, F, H, S. peer(D, F, S) & bad(F) & !le_s(S, boot(F)) & D != H & F != H & hosting(H) & host(known(D), H) & known(H) = known(D) & !bad(D)
+  adv_evidence(another_member)
+  host_evidence(the_host, another_member, first_certificate)
+  announce(the_host)
+  announce(the_member)
+  take_announce(the_member, the_host, boot(the_host))
+  host_send_state(the_host, the_member, boot(the_member), first_certificate)
+  take_cstate(the_member, boot(the_member), boot(the_host), first_certificate)
+  assert exists D, F, S. marked(D, F) & peer(D, F, S) & !le_s(S, boot(F)) & bad(F) & !copied(D, F) & !bad(D)
+  announce(another_member)
+  answer(the_member, another_member, boot(another_member), forged_session)
+  take_own(another_member, forged_session)
   assert exists D, F, X, S. answered(D, F, X, S) & marked(D, F) & own_raised(F) & !copied(D, F) & !bad(D)
 }
-# the group state certificate a member holds revokes the key of another member, of which the member holds no
+# revocation_ends_with_its_certificate
+#   goal 8: "A key revocation by the current host closes the exchange of packets with a device for as long as the host
+#   keeps the revocation."
+#   the group state certificate a member holds revokes the key of another member, of which the member holds no
 #   evidence; a later group state drops that certificate, and the member takes the announcement of that member again
 sat trace {
   owner_decide
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   take_state
   compromise
   adv_evidence
@@ -1587,11 +1880,14 @@ sat trace {
   take_announce
   assert exists D, F, S, N, M, B. acc_state(D, N, M, B) & N = boot(D) & l_copied(B, F) & peer(D, F, S) & !copied(D, F) & !bad(D)
 }
-# the host takes the group closure of its group and then evidence that its own key is copied: it stops
+# host_after_group_closure_stops_on_evidence_about_its_key
+#   goal 8: "A device that holds evidence that its own key is copied stops."
+#   the host takes the group closure of its group and then evidence that its own key is copied: it stops
 sat trace {
   owner_decide
-  bind
+  create_group
   take_state
+  restart
   owner_close
   take_state
   restart
@@ -1600,8 +1896,12 @@ sat trace {
   take_evidence
   assert exists H. closing(H) & copied(H, H) & stopped(H)
 }
-# a member takes evidence that the key of its host is copied and keeps the key reference; a later group state names
-#   the member host, and the certified group state it makes revokes that key while it keeps no evidence to send
+# new_host_revokes_a_key_it_knew_as_copied_as_a_member
+#   goal 8: "The host keeps the evidence, revokes the device's key in every group state certificate it issues while
+#   the device is in the group, and sends the evidence to those that exchange packets with that device."
+#   a member takes evidence that the key of its host is copied and keeps the key reference; the group owner then makes
+#   the member the host by an owner key update on it, and the first certificate it makes revokes that key while it
+#   keeps no evidence to send
 sat trace {
   owner_decide
   bind
@@ -1609,36 +1909,47 @@ sat trace {
   compromise
   adv_evidence
   take_evidence
+  owner_update
   owner_decide
+  continue_group
   take_state
+  restart
   host_certify
   assert exists H, F, B. host(known(H), H) & ref_taken(H, F) & !held_ev(H, F) & l_honest(B) & l_gstate(B) = known(H) &
     l_copied(B, F) & !bad(H) & H != F
 }
-# a group member keeps only the key reference of the copied key of its host and becomes the host of a later group
-#   state; it then takes the evidence again by a step of its own and sends it to a member
+# new_host_takes_evidence_again_and_sends_it
+#   goal 8: "The host keeps the evidence, revokes the device's key in every group state certificate it issues while
+#   the device is in the group, and sends the evidence to those that exchange packets with that device."
+#   a group member keeps only the key reference of the copied key of its host and becomes the host by an owner key
+#   update on it; it then takes the evidence again by a step of its own and sends it to a member
 sat trace {
   owner_decide
-  bind
   bind
   take_state
   compromise
   adv_evidence
   take_evidence
+  owner_update
   owner_decide
+  continue_group
   take_state
-  take_state
+  restart
   host_certify
   host_evidence
   host_send_evidence
   assert exists D, H, E, F. hev_sent(D, H, E, F) & ref_taken(H, F) & host(E, H) & D != H & !bad(H) & !bad(D)
 }
-# the first data packet a receiver accepts in a transfer is numbered at its own limit, below the declared length
+# first_accepted_packet_is_numbered_at_the_limit
+#   goal 4: "The receiver sets the maximum number of packets it will accept for that transfer and does not accept any
+#   packet beyond the transfer length or its own limit."
+#   the first data packet a receiver accepts in a transfer is numbered at its own limit, below the declared length
 sat trace {
   owner_decide
-  bind
+  create_group
   bind
   take_state
+  restart
   host_certify
   announce
   announce
@@ -1652,32 +1963,213 @@ sat trace {
   recv_d
   assert exists K, L, Q, C. acc_setup(K, L) & acc_d(K, Q, C) & Q = lim(K) & le_q(Q, L) & Q != L & !bad(k_from(K))
 }
-# a receiver holds a transfer open and has taken the last packet of a later one; taking the setup packet of a third
+# threshold_makes_room_and_open_transfers_go_on
+#   goal 4: "A receiver with finite memory may forget old information."
+#   a receiver holds a transfer open and has taken the last packet of a later one; taking the setup packet of a third
 #   transfer, it raises its threshold for the sender to the number of the finished one, and then accepts a data packet
 #   of the transfer it holds open, though that is numbered below the threshold
 sat trace {
-  owner_decide
-  bind
-  bind
-  take_state
-  host_certify
-  announce
-  announce
-  take_announce
-  host_send_state
-  take_state
-  take_cstate
-  setup
-  recv_setup
-  setup
-  recv_setup
-  send
-  recv_d
-  setup
-  recv_setup
-  send
-  recv_d
+  owner_decide(approved_state, the_host)
+  create_group(the_host, oepoch(the_host))
+  bind(the_member)
+  take_state(the_host, approved_state)
+  restart(the_host, *)
+  host_certify(the_host, first_certificate)
+  announce(the_host)
+  announce(the_member)
+  take_announce(the_member, the_host, boot(the_host))
+  host_send_state(the_host, the_member, boot(the_member), first_certificate)
+  take_state(the_member, approved_state)
+  take_cstate(the_member, boot(the_member), boot(the_host), first_certificate)
+  assert k_from(first_transfer) = the_host & k_to(first_transfer) = the_member
+  setup(first_transfer, packet_number)
+  recv_setup(first_transfer, packet_number, *)
+  assert k_from(second_transfer) = the_host & k_to(second_transfer) = the_member
+  setup(second_transfer, packet_number)
+  recv_setup(second_transfer, packet_number, *)
+  send(second_transfer, packet_number, packet_number, last)
+  recv_d(second_transfer, packet_number, packet_number, *, last)
+  assert k_from(third_transfer) = the_host & k_to(third_transfer) = the_member
+  setup(third_transfer, packet_number)
+  recv_setup(third_transfer, packet_number, k_tid(second_transfer))
+  send(first_transfer, packet_number, packet_number, *)
+  recv_d(first_transfer, packet_number, packet_number, *, *)
   assert exists K1, K3, L1, Q1, Q3, C. k_to(K1) = k_to(K3) & k_from(K1) = k_from(K3) & !le_t(k_tid(K3), k_tid(K1)) &
     acc_end(K3, Q3) & threshold_t(k_to(K3), k_from(K3)) = k_tid(K3) & open(K1, L1) & acc_d(K1, Q1, C) &
     !bad(k_from(K1))
+}
+# group_owner_creates_a_group_and_its_first_host
+#   life cycle, step 1: "On the device that will be the first host, the group owner creates the group: makes the owner
+#   key and the next owner key, takes them away and approves the first group state with this host."
+#   the group owner creates a group on a device and approves on it the first group state, which names it the host; the
+#   device starts a session and certifies that state
+sat trace {
+  owner_decide
+  create_group
+  take_state
+  restart
+  host_certify
+  assert exists D, B. hosting(D) & !stateless(D) & begun_on(D, oepoch(D)) & l_honest(B) & l_gstate(B) = known(D) & !bad(D)
+}
+# member_becomes_the_host_after_the_former_host_is_lost
+#   goal 10: "The group owner makes any device the host, a group member or a new device."
+#   the host takes no step any more; the group owner updates the owner key on a member and approves on it a group
+#   state that names it the host
+sat trace {
+  owner_decide
+  bind
+  take_state
+  owner_update
+  owner_decide
+  continue_group
+  take_state
+  restart
+  assert exists D, H, E, W. hosting(D) & !pending(D) & updated_on(D, W) & held_host(D, W, H) & host(E, H) & H != D & g_epoch(E) = W & !bad(D)
+}
+# new_device_becomes_the_host_from_a_signed_copy
+#   goal 10: "The device receives the full group state as a copy that the group owner signed, saved outside the host."
+#   a new device takes a group copy with the owner key update record of an earlier epoch; the group owner updates the
+#   owner key on it and approves on it a group state that names it the host; it keeps every record from the first of
+#   the copy on
+sat trace {
+  owner_update
+  create_group
+  owner_update
+  host_update
+  owner_decide
+  take_state
+  assert exists D, W1, W2, W3. hosting(D) & next_e(W1, W2) & next_e(W2, W3) & updated_on(D, W2) & !updated_on(D, W1) & oepoch(D) = W3 & hlow(D) = W1 & !bad(D)
+}
+# former_host_learns_of_the_new_host_from_its_group_state
+#   goal 10: "The former host takes no part in this: it learns from the new host that it is no longer the host."
+#   the group owner begins the next epoch on a member and makes it the host; the former host, which took no part in
+#   this, takes the group state of the new host and is the host no more
+sat trace {
+  owner_decide
+  create_group
+  take_state
+  restart
+  bind
+  owner_update
+  owner_decide
+  continue_group
+  take_state
+  take_state
+  assert exists D, H, W. D != H & hosting(D) & known(H) = known(D) & begun_on(H, W) & left(H, W) & !hosting(H) & !bad(D) & !bad(H)
+}
+# former_host_stops_acting_after_an_owner_key_update
+#   goal 10: "The former host takes no part in this: it learns from the new host that it is no longer the host."
+#   the host takes an owner key update made elsewhere: it still holds the group state that names it the host, and is
+#   the host no more
+sat trace {
+  owner_decide
+  create_group
+  take_state
+  restart
+  owner_update
+  pass_epoch
+  assert exists H, W. host(known(H), H) & begun_on(H, W) & left(H, W) & !hosting(H) & !bad(H)
+}
+# group_owner_updates_the_owner_key_twice_before_the_first_state
+#   goal 10: "The group owner can move the group to a new owner key through an owner key update."
+#   a new device takes a group copy; the group owner updates the owner key on it twice in a row and then approves on
+#   it the first group state
+sat trace {
+  create_group
+  owner_update
+  owner_update
+  host_update
+  host_update
+  owner_decide
+  take_state
+  assert exists D, W1, W2. W1 != W2 & updated_on(D, W1) & updated_on(D, W2) & hosting(D) & !bad(D)
+}
+# new_host_brings_a_member_with_the_updates_of_its_copy
+#   goal 10: "A group member that was absent passes through the epochs it missed in order, using the records of the
+#   owner key updates that the host keeps; the host keeps only the latest of those it has taken, as many as the
+#   implementation allows."
+#   a member that fell behind stays in an epoch the new host never held; the new host keeps the owner key update
+#   record of that epoch from the group copy and answers the session of the member
+sat trace {
+  owner_update
+  owner_update
+  owner_decide
+  bind
+  continue_group
+  take_state
+  restart
+  host_certify
+  announce
+  host_send_state
+  bind
+  take_state
+  assert exists D, H, W1, W2, X, M, B. hstate_packet(D, X, M, B) & s_epoch(D, X) = W1 & left(D, W1) & begun_on(H, oepoch(H)) & left(H, W2) & !left(H, W1) &
+    next_e(W1, W2) & known(D) = known(H) & D != H & !bad(D) & !bad(H)
+}
+# former_host_becomes_the_host_again
+#   goal 10: "The group owner makes any device the host, a group member or a new device."
+#   the host takes an owner key update made elsewhere and is the host no more; the group owner then updates the owner
+#   key on it and approves on it a group state that names it the host
+sat trace {
+  owner_decide
+  create_group
+  take_state
+  restart
+  owner_update
+  pass_epoch
+  restart
+  owner_update
+  owner_decide
+  continue_group
+  take_state
+  assert exists D, W1, W2. begun_on(D, W1) & moved(D, W1, W2) & !updated_on(D, W1) & updated_on(D, W2) & hosting(D) & !bad(D)
+}
+# host_goes_on_after_its_own_owner_key_update
+#   goal 10: "The group owner can move the group to a new owner key through an owner key update."
+#   the group owner updates the owner key on the host; the host stays the host and certifies the group state it holds,
+#   of the epoch before, until it takes one of the new epoch
+sat trace {
+  owner_decide
+  create_group
+  take_state
+  restart
+  owner_update
+  host_update
+  restart
+  host_certify
+  assert exists H, B, W. hosting(H) & updated_on(H, W) & l_honest(B) & l_gstate(B) = known(H) & g_epoch(known(H)) = W & oepoch(H) != W & !bad(H)
+}
+# host_that_holds_no_state_of_its_epoch_takes_another_host
+#   life cycle, step 7: "The host changes only together with an owner key update, on the device that becomes the host
+#   (goal 10)."
+#   the group owner updates the owner key on the host, which holds no group state of the new epoch yet; the first one
+#   it takes names another host: it takes it as a member does and is the host no more
+sat trace {
+  owner_decide
+  create_group
+  take_state
+  restart
+  owner_update
+  host_update
+  restart
+  owner_decide
+  take_state
+  assert exists D, H, W. D != H & updated_on(D, W) & begun_on(D, oepoch(D)) & g_epoch(known(D)) = oepoch(D) & host(known(D), H) & !hosting(D) & !removed(D) & !bad(D)
+}
+# host_accepts_a_transfer_before_its_first_certificate
+#   goal 9: "After each startup, update of the group state and expiry of the session lifetime, a group member begins
+#   an exchange with devices other than the host only once it has obtained the group state certificate from the host."
+#   the host holds a group state it has not certified yet, and accepts a transfer of a member that holds that state
+sat trace {
+  owner_decide
+  create_group
+  bind
+  take_state
+  restart
+  take_state
+  announce
+  take_announce
+  setup
+  recv_setup
+  assert exists K, L. acc_setup(K, L) & hosting(k_to(K)) & ltop(k_gstate(K)) = zero_l & !bad(k_from(K)) & !bad(k_to(K))
 }

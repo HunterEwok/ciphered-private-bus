@@ -290,6 +290,7 @@ impl Samples {
     pub(super) fn announcement_with_line(self, path_hashes: usize) -> AnnouncementWithLine<'static> {
         AnnouncementWithLine {
             minor_version: OWN_MINOR_VERSION,
+            group_state_epoch: 0,
             group_state_number: 1,
             line: self.proven_line(path_hashes),
             announcement: Announcement::Session(self.session_announcement()),
@@ -388,20 +389,6 @@ impl Samples {
         }
     }
 
-    pub(super) fn admission_request(self, name_length: usize) -> AdmissionRequest<'static> {
-        AdmissionRequest {
-            minor_version: OWN_MINOR_VERSION,
-            cipher_suite: self.suite,
-            group: self.group(),
-            host: self.hash(),
-            code_number: self.hash(),
-            new_device_key: Self::bytes(self.lengths.device_key),
-            proposed_display_name: DisplayName(Self::bytes(name_length)),
-            tail: &[],
-            host_signature: Self::bytes(self.lengths.device_signature),
-        }
-    }
-
     /// The iteration count a short code announcement of this suite takes (format 8.6).
     pub(super) fn pbkdf_iterations(self) -> u32 {
         if self.suite == CipherSuite::Gost256Gost512KuznyechikMgmStreebog256 {
@@ -478,34 +465,28 @@ impl Samples {
         }
     }
 
-    pub(super) fn owner_request(self, messages_length: usize) -> OwnerRequest<'static> {
-        let ciphertext_length = add(add(FOUR_BYTE_LENGTH, messages_length), self.lengths.aead_tag);
-        OwnerRequest {
+    pub(super) fn next_owner_key_proof(self) -> NextOwnerKeyProof<'static> {
+        NextOwnerKeyProof {
             minor_version: OWN_MINOR_VERSION,
-            recipient: self.hash(),
-            recipient_session: self.hash(),
-            enc: Self::bytes(self.lengths.encapsulation),
-            ciphertext: Self::bytes(ciphertext_length),
-        }
-    }
-
-    pub(super) fn authorization(self) -> OwnerRequestAuthorization<'static> {
-        OwnerRequestAuthorization {
-            minor_version: OWN_MINOR_VERSION,
-            recipient: self.hash(),
-            recipient_session: self.hash(),
-            request_ref: self.hash(),
+            cipher_suite: self.suite,
+            group: self.group(),
             tail: &[],
             owner_signature: Self::bytes(self.lengths.owner_signature),
         }
     }
 
-    pub(super) fn host_response(self, requests_length: usize) -> HostResponse<'static> {
-        HostResponse {
+    pub(super) fn group_copy(self, updates: usize) -> GroupCopy<'static> {
+        GroupCopy {
             minor_version: OWN_MINOR_VERSION,
-            request_ref: self.hash(),
-            response_nonce: Self::bytes(self.lengths.response_nonce),
-            ciphertext: Self::bytes(add(add(FOUR_BYTE_LENGTH, requests_length), self.lengths.aead_tag)),
+            cipher_suite: self.suite,
+            owner_key_updates: list_of(
+                self.suite,
+                &vec![self.owner_key_update(); updates],
+                MAX_OWNER_KEY_UPDATE_ELEMENTS,
+            ),
+            full_group_state: self.full_group_state(),
+            next_owner_key_proof: self.next_owner_key_proof(),
+            tail: &[],
         }
     }
 
@@ -564,7 +545,6 @@ impl Samples {
 
     /// One sample of every message this suite has.
     pub(super) fn messages(self) -> Vec<AnyMessage<'static>> {
-        let authorization = encode(self.suite, &self.authorization());
         let mut messages = vec![
             AnyMessage::GroupState(self.group_state(1)),
             AnyMessage::FullGroupState(self.full_group_state()),
@@ -581,7 +561,6 @@ impl Samples {
             AnyMessage::NewDeviceAnnouncement(self.new_device_announcement()),
             AnyMessage::BootstrapHostAnnouncement(self.bootstrap_host_announcement()),
             AnyMessage::BootstrapDeviceAnnouncement(self.bootstrap_device_announcement()),
-            AnyMessage::AdmissionRequest(self.admission_request(MAX_DISPLAY_NAME_LENGTH)),
             AnyMessage::Packet(Packet {
                 header: PacketHeader {
                     minor_version: OWN_MINOR_VERSION,
@@ -590,12 +569,12 @@ impl Samples {
                 },
                 sealed: Self::bytes(add(self.lengths.aead_tag, MIN_PACKET_PLAINTEXT_LENGTH)),
             }),
-            AnyMessage::OwnerRequest(self.owner_request(authorization.len())),
-            AnyMessage::HostResponse(self.host_response(0)),
-            AnyMessage::OwnerRequestAuthorization(self.authorization()),
             AnyMessage::HostLine(self.host_line(SOME_UPDATES, MORE_PATH_HASHES, true)),
             AnyMessage::HostLine(self.host_line(0, 1, false)),
             AnyMessage::AnnouncementWithLine(self.announcement_with_line(SOME_PATH_HASHES)),
+            AnyMessage::GroupCopy(self.group_copy(0)),
+            AnyMessage::GroupCopy(self.group_copy(SOME_UPDATES)),
+            AnyMessage::NextOwnerKeyProof(self.next_owner_key_proof()),
             AnyMessage::KeyNotInGroup(self.key_not_in_group()),
             AnyMessage::AnnouncementWithState(self.announcement_with_state(SOME_PATH_HASHES)),
         ];

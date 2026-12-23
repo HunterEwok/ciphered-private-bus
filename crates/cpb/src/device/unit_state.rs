@@ -37,7 +37,7 @@ use crate::codec::{
 use crate::status::Status;
 
 /// The group state number the group members start from.
-pub(super) const EARLIER: u32 = 1;
+pub(super) const EARLIER: u32 = 2;
 /// The group state number the host holds.
 pub(super) const LATER: u32 = EARLIER + 1;
 /// The length of a transfer the tests open.
@@ -278,14 +278,22 @@ fn transfers_end_when_the_member_takes_a_later_group_state() {
     let later = numbered(group_of(&nodes, HOST_LINE), LATER);
     host_joins_pipes(&mut nodes, &later);
     settle_apart(&mut nodes);
-    // While their records of the later group state wait, both members take a certificate of the
-    // earlier one from the host and open a transfer in it.
+    // While their records of the later group state are written, both members take a certificate of the
+    // earlier one from the host, whose number is written before them, and open a transfer in it.
     let host_private = device_private(&nodes[HOST].core);
     let issued = certificate(&earlier, &fields_of(&earlier), &host_private);
+    let mut being_written = Vec::new();
     for member in [FIRST, SECOND] {
         let receiver = nodes[member].device();
         let packet = certificate_packet(&mut nodes[HOST].core, &receiver, &issued);
         give_to(&mut nodes, member, HOST, &packet).unwrap();
+        while let Some(polled) = poll_record(&mut nodes[member].core) {
+            if polled.kind == RecordKind::CertificateNumber {
+                nodes[member].core.confirm_store(polled.store_id, Status::Ok.value(), 0).unwrap();
+            } else {
+                being_written.push((member, polled.store_id));
+            }
+        }
         assert_eq!(number_and_ready(&nodes, member), (EARLIER, true));
     }
     let receiver = nodes[SECOND].device();
@@ -295,6 +303,9 @@ fn transfers_end_when_the_member_takes_a_later_group_state() {
     nodes[FIRST].take_events();
     nodes[FIRST].events.clear();
 
+    for (_, store_id) in being_written.iter().filter(|(member, _)| *member == FIRST) {
+        nodes[FIRST].core.confirm_store(*store_id, Status::Ok.value(), 0).unwrap();
+    }
     confirm_with(&mut nodes[FIRST].core, Status::Ok);
     assert_eq!(number_and_ready(&nodes, FIRST), (LATER, true));
     nodes[FIRST].take_events();
@@ -366,15 +377,20 @@ fn an_update_is_taken_only_as_format_7_4_and_9_7_allow() {
 }
 
 #[test]
-fn the_host_answers_a_state_request_only_from_a_number_it_does_not_pass() {
+fn the_host_answers_a_state_request_whatever_number_it_names() {
+    // The number may be of the epoch before, whose group states are numbered on their own.
     let mut memories = memories(&host_config(), DEVICES);
     let (mut nodes, _) = members_behind(&mut memories);
     settle_apart(&mut nodes);
-    let ahead = PacketContent::StateRequest(StateRequestPacketContent { group_state_number: LATER + 1 });
     let host = nodes[HOST].device();
-    let packet = sealed_by(&mut nodes[FIRST].core, &host, &ahead);
-    assert_eq!(give_to(&mut nodes, HOST, FIRST, &packet), Err(Status::Discarded));
-    assert_eq!(discarded_by(&nodes[HOST].core), Rule::GroupStateNumber);
+    for number in [LATER + 1, LATER, EARLIER] {
+        let request = PacketContent::StateRequest(StateRequestPacketContent { group_state_number: number });
+        let packet = sealed_by(&mut nodes[FIRST].core, &host, &request);
+        give_to(&mut nodes, HOST, FIRST, &packet).unwrap();
+        let slot = nodes[HOST].core.peer_slot(nodes[FIRST].device().as_bytes()).unwrap();
+        let owed = nodes[HOST].core.peer_table[slot].peer.as_ref().and_then(|peer| peer.update_owed);
+        assert_eq!(owed, Some(number));
+    }
 }
 
 /// The fields of the first certificate of the group state of `group`.
@@ -633,15 +649,19 @@ fn the_names_of_the_group_state_held_wait_for_room_only_for_what_their_certifica
 fn a_host_line_not_later_than_the_group_state_held_or_naming_the_host_itself_changes_nothing() {
     let mut memories = memories(&host_config(), DEVICES);
     let (mut nodes, later) = members_behind(&mut memories);
+    let ahead = numbered(later.clone(), LATER + 1);
     let earlier = numbered(group_of(&nodes, HOST_LINE), EARLIER);
     let same = host_line_message(&earlier, u16::try_from(FIRST).unwrap());
     assert_eq!(give(&mut nodes[FIRST].core, &anyone(), &same), Err(Status::Discarded));
     assert_eq!(discarded_by(&nodes[FIRST].core), Rule::GroupStateNumber);
     assert!(poll_record(&mut nodes[FIRST].core).is_none());
-    let to_host = host_line_message(&later, u16::try_from(FIRST).unwrap());
-    assert_eq!(give(&mut nodes[HOST].core, &anyone(), &to_host), Err(Status::Discarded));
-    assert_eq!(discarded_by(&nodes[HOST].core), Rule::Host);
-    assert!(poll_record(&mut nodes[HOST].core).is_none());
+    // Nor does the group state the host itself serves, and a later one that names it is not taken so.
+    for (offered, rule) in [(later, Rule::GroupStateNumber), (ahead, Rule::Host)] {
+        let to_host = host_line_message(&offered, u16::try_from(FIRST).unwrap());
+        assert_eq!(give(&mut nodes[HOST].core, &anyone(), &to_host), Err(Status::Discarded));
+        assert_eq!(discarded_by(&nodes[HOST].core), rule);
+        assert!(poll_record(&mut nodes[HOST].core).is_none());
+    }
     // Whether it names the host is told by the key of its host's line, not by its index: the host
     // at another line is the host still.
     let members = [nodes[HOST].public.clone(), nodes[FIRST].public.clone(), nodes[SECOND].public.clone()];

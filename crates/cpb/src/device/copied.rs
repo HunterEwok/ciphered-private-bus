@@ -166,6 +166,9 @@ enum CopiedState {
     ToHost {
         /// The length of the record of the evidence.
         length: usize,
+        /// Whether it waits for an announcement of the host: evidence held since before a restart, or
+        /// since the device was the host itself (format 7.3).
+        waits: bool,
     },
     /// Sent to the host; the record of the key reference is being written.
     Passing {
@@ -575,7 +578,17 @@ impl Core<'_> {
     pub(super) fn pass_evidence_on(&mut self) {
         for entry in self.copied_table.iter_mut() {
             if let CopiedState::HostKept { length } = entry.state {
-                entry.state = CopiedState::ToHost { length };
+                entry.state = CopiedState::ToHost { length, waits: true };
+            }
+        }
+    }
+
+    /// The core took an announcement of the host of the group state it holds: the evidence it has not
+    /// sent to a host yet is sent to that one (format 7.3).
+    pub(super) fn owe_evidence_to_host(&mut self) {
+        for entry in self.copied_table.iter_mut() {
+            if let CopiedState::ToHost { waits, .. } = &mut entry.state {
+                *waits = false;
             }
         }
     }
@@ -676,7 +689,7 @@ impl Core<'_> {
             // The key reference is kept; the record of the evidence goes.
             (CopiedState::Passing { length }, true) => CopiedState::StaleEvidence { length },
             // The evidence is sent again, and its key reference written again after it.
-            (CopiedState::Passing { length }, false) => CopiedState::ToHost { length },
+            (CopiedState::Passing { length }, false) => CopiedState::ToHost { length, waits: false },
             (state, _) => state,
         };
         if entry.state == CopiedState::Free {
@@ -710,13 +723,16 @@ impl Core<'_> {
                 CopiedState::Acting { length, to_host } if self.events.has_room(self.event_table) => {
                     self.report(Event::CopiedKeyEvidence { device: entry.device })?;
                     self.drop_copied_session(entry.device);
-                    let state = if to_host { CopiedState::ToHost { length } } else { CopiedState::Reference };
+                    // A device that left the place of the host by an owner key update knows no other host
+                    // yet (format 11.6).
+                    let waits = self.group.is_some_and(|held| held.names_itself_host());
+                    let state = if to_host { CopiedState::ToHost { length, waits } } else { CopiedState::Reference };
                     if let Some(entry) = self.copied_table.get_mut(slot) {
                         entry.state = state;
                     }
                 }
                 // The host keeps the evidence it takes or is given back, and revokes the line.
-                CopiedState::ToHost { length } if self.hosted.is_some() => {
+                CopiedState::ToHost { length, .. } if self.hosted.is_some() => {
                     self.host_keeps(slot, entry.device, length)?;
                 }
                 // The host keeps evidence about a line of its group state that it passed to an
@@ -856,13 +872,13 @@ impl Core<'_> {
     /// `boot_count` is made, and queues its record; the evidence goes if the own session of that
     /// boot count has ended without one.
     fn complete_own_evidence(&mut self, slot: usize, boot_count: u32, written: usize) -> Result<(), Failure> {
-        let Some(session) = self.session.filter(|session| session.boot_count == boot_count) else {
+        if self.session.is_none_or(|session| session.boot_count != boot_count) {
             if let Some(entry) = self.copied_table.get_mut(slot) {
                 *entry = CopiedSlot::default();
             }
             return Ok(());
-        };
-        if !matches!(session.announcing, Announcing::Made { .. }) || !self.store.has_room(self.store_table, 1) {
+        }
+        if !self.own_announcement_is_signed() || !self.store.has_room(self.store_table, 1) {
             return Ok(());
         }
         let length = self.finish_own_evidence(slot, written)?;
@@ -892,7 +908,7 @@ impl Core<'_> {
     /// group state held, and queues the record of its key reference: its destination and length.
     pub(super) fn write_evidence_to_host(&mut self) -> Result<Option<(Destination, usize)>, Failure> {
         let owed = self.copied_table.iter().enumerate().find_map(|(slot, entry)| match entry.state {
-            CopiedState::ToHost { length } => Some((slot, length)),
+            CopiedState::ToHost { length, waits: false } => Some((slot, length)),
             _ => None,
         });
         let Some((slot, length)) = owed else { return Ok(None) };
@@ -973,7 +989,7 @@ impl Core<'_> {
         let crypto = suite_crypto(suite).ok_or(RecordRefusal::invalid("cipher_suite"))?;
         check_evidence(crypto, areas.signature_content, &evidence, device)
             .map_err(|_| RecordRefusal::invalid("evidence"))?;
-        self.note_loaded(slot, device, suite, CopiedState::ToHost { length })
+        self.note_loaded(slot, device, suite, CopiedState::ToHost { length, waits: true })
     }
 
     /// Takes a record of a copied key reference given back as slot `index`, whose header is
@@ -1014,8 +1030,8 @@ impl Core<'_> {
         let entry = self.copied_table.get_mut(slot).ok_or(RecordRefusal::invalid("index"))?;
         let merged = match (entry.state, state) {
             (CopiedState::Free, state) => state,
-            (CopiedState::ToHost { length }, CopiedState::Reference)
-            | (CopiedState::Reference, CopiedState::ToHost { length })
+            (CopiedState::ToHost { length, .. }, CopiedState::Reference)
+            | (CopiedState::Reference, CopiedState::ToHost { length, .. })
                 if entry.device == device =>
             {
                 CopiedState::StaleEvidence { length }

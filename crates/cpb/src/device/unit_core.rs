@@ -24,12 +24,19 @@ use super::store::StoreSlot;
 use super::unit_support::*;
 use super::{Core, Tables};
 use crate::codec::CipherSuite;
+use crate::crypto::{Signer, suite_crypto};
 use crate::status::Status;
 
 /// A byte of the application's random source in the tests.
 const ENTROPY_BYTE: u8 = 0x5A;
 /// Another byte, for a device whose random source gives other bytes.
 const OTHER_ENTROPY_BYTE: u8 = 0xA5;
+/// Random bytes a device key is made of in the suites where nearly every candidate is a key.
+const RANDOM_INPUTS: u16 = 8;
+/// The same where few candidates are keys: some of these inputs need more than 16 candidates.
+const MANY_RANDOM_INPUTS: u16 = 256;
+/// Each byte of the candidate in the middle of all candidates.
+const MIDDLE_CANDIDATE_BYTE: u8 = 0x80;
 /// A byte the memory is filled with before the core is made, to see what it leaves.
 const FILL_BYTE: u8 = 0xEE;
 /// Parts of a record given back, shorter than the limit of the lent parts.
@@ -77,6 +84,31 @@ fn first_startup(entropy_byte: u8) -> (Polled, Polled) {
     assert_eq!(boot_count_of(&seed), 1);
     assert!(poll_record(&mut core).is_none());
     (key, seed)
+}
+
+#[test]
+fn a_device_key_comes_of_any_random_bytes_in_every_suite() {
+    let config = test_config();
+    for suite in built_suites() {
+        let crypto = suite_crypto(suite).unwrap();
+        // Where most candidates are no key, as on the curve of suite 0x0005, a key takes many draws.
+        let lengths = crypto.private_lengths().signature(Signer::Device);
+        let (mut private, mut public) = (vec![0; lengths.private_key], vec![0; suite.lengths().device_key]);
+        let middle = vec![MIDDLE_CANDIDATE_BYTE; lengths.candidate];
+        let few_are_keys = crypto.signature_key_pair(Signer::Device, &middle, &mut private, &mut public).is_err();
+        let inputs = if few_are_keys { MANY_RANDOM_INPUTS } else { RANDOM_INPUTS };
+        for input in 0..inputs {
+            let mut random = entropy(ENTROPY_BYTE);
+            random[..size_of_val(&input)].copy_from_slice(&input.to_be_bytes());
+            let mut memory = Memory::new(&config, FILL_BYTE);
+            let mut core = memory.core(config);
+            core.add_entropy(&random).unwrap();
+            let number = u32::from(suite.value());
+            assert_eq!(core.generate_device_key(number), Err(Status::SeedNotStored));
+            store_next(&mut core);
+            assert_eq!(core.generate_device_key(number), Ok(()), "suite {number:#06x}, random bytes {input}");
+        }
+    }
 }
 
 #[test]
@@ -155,6 +187,19 @@ fn a_restart_from_the_records_raises_the_boot_count_and_moves_the_seed_on() {
 }
 
 #[test]
+fn a_group_copy_is_not_given_back_as_a_record() {
+    let (key, _) = first_startup(ENTROPY_BYTE);
+    let config = test_config();
+    let mut memory = Memory::new(&config, FILL_BYTE);
+    let mut core = memory.core(config);
+    let length = u64::try_from(key.bytes.len()).unwrap();
+    let copy = RecordKind::GroupCopy.value();
+    assert_eq!(core.load_record(copy, 0, length, 0, &key.bytes), Err(Status::InvalidArgument));
+    // The call changes nothing: the records of the device are taken after it.
+    load(&mut core, RecordKind::DeviceKey, &key.bytes, LOAD_PART).unwrap();
+}
+
+#[test]
 fn records_given_back_wrong_are_refused_and_the_core_goes_no_further() {
     let (key, seed) = first_startup(ENTROPY_BYTE);
     let attempt = |kind: RecordKind, index: u32, bytes: &[u8]| {
@@ -182,7 +227,7 @@ fn records_given_back_wrong_are_refused_and_the_core_goes_no_further() {
     refused(invalid, RecordKind::BootCountAndSeed, 0, &key.bytes);
     refused(invalid, RecordKind::DeviceKey, OTHER_INDEX, &key.bytes);
     refused(invalid, RecordKind::Group, 0, &key.bytes);
-    refused(invalid, RecordKind::OwnerKey, 0, &key.bytes);
+    refused(invalid, RecordKind::ShortCodeRegistration, 0, &key.bytes);
     refused(invalid, RecordKind::DeviceKey, 0, &key.bytes[..RECORD_HEADER_LENGTH - ONE]);
     let mut later = seed.bytes.clone();
     later[RECORD_HEADER_LENGTH - ONE] = u8::MAX;
@@ -520,6 +565,9 @@ fn a_table_of_another_size_is_refused() {
         copied: &mut memory.copied,
         transfers: &mut memory.transfers,
         queue: &mut memory.queue,
+        codes: &mut memory.codes,
+        exchanges: &mut memory.exchanges,
+        requests: &mut memory.requests,
         bytes: &mut memory.bytes[..short],
     };
     assert_eq!(Core::new(config, tables).unwrap_err().status, Status::MemoryTooSmall);
@@ -533,6 +581,9 @@ fn a_table_of_another_size_is_refused() {
         copied: &mut memory.copied,
         transfers: &mut memory.transfers,
         queue: &mut memory.queue,
+        codes: &mut memory.codes,
+        exchanges: &mut memory.exchanges,
+        requests: &mut memory.requests,
         bytes: &mut longer,
     };
     assert_eq!(Core::new(config, tables).unwrap_err().status, Status::InvalidArgument);
@@ -547,6 +598,9 @@ fn a_table_of_another_size_is_refused() {
         copied: &mut memory.copied,
         transfers: &mut memory.transfers,
         queue: &mut memory.queue,
+        codes: &mut memory.codes,
+        exchanges: &mut memory.exchanges,
+        requests: &mut memory.requests,
         bytes: &mut memory.bytes,
     };
     assert_eq!(Core::new(config, tables).unwrap_err().status, Status::MemoryTooSmall);

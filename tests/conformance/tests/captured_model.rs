@@ -417,10 +417,11 @@ fn setup_and_data_packets_name_the_group_state_the_receiver_holds() -> Result<()
 }
 
 /// A device that has forgotten a transfer of a sender takes a transfer under a number not above the
-/// forgotten one once a new group state begins: the host after its next group state, and, as the
-/// former host, from the new host after a group state that names it (run 21); a group member that
-/// is not the host after the next group state, through which it stays a member (run 22) (format
-/// 9.5, 9.12; api.md 6).
+/// forgotten one once a new group state begins: the host after its next group state, and, as the former
+/// host, from the new host after a group state that names it (run
+/// `threshold_of_the_host_ends_with_its_group_state`); a group member that is not the host after the
+/// next group state, through which it stays a member (run
+/// `threshold_of_a_member_ends_with_its_group_state`) (format 9.5, 9.12; api.md 6).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_forgotten_transfer_number_is_taken_again_in_a_new_group_state() -> Result<(), Failure> {
@@ -482,8 +483,9 @@ fn a_forgotten_transfer_number_is_taken_again_in_a_new_group_state() -> Result<(
 }
 
 /// A group member other than the host forgets a transfer of a captured member and stays a member
-/// through the next group state, which the group owner approves on the same host: there it takes a setup
-/// packet under the forgotten number (run 22). Gives the observation if that did not hold.
+/// through the next group state, which the group owner approves on the same host: there it takes a
+/// setup packet under the forgotten number (run `threshold_of_a_member_ends_with_its_group_state`).
+/// Gives the observation if that did not hold.
 fn a_member_takes_a_forgotten_number_again(
     test: &str,
     suite: cpb_sys::cpb_cipher_suite,
@@ -504,7 +506,8 @@ fn a_member_takes_a_forgotten_number_again(
     let claim = Claim {
         test,
         requirements: &[],
-        section: "models/bus/bus_traces.pyv.part, run 22; format 9.5, 9.12; api.md 6",
+        section: "models/bus/bus_traces.pyv.part, run threshold_of_a_member_ends_with_its_group_state; format 9.5, \
+                  9.12; api.md 6",
         expected: "a group member, not the host, that forgot a transfer of another group member and stays a member \
                    through the next group state takes a setup packet under the same number there: \
                    CPB_EVENT_TRANSFER_OPENED",

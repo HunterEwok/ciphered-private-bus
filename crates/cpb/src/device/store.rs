@@ -62,12 +62,7 @@ pub enum StoreContent {
         /// The slot.
         slot: usize,
     },
-    /// `CPB_RECORD_OWNER_KEY_UPDATE` of the update that leaves this epoch (see [`super::kept`]).
-    KeptUpdate {
-        /// The epoch.
-        epoch: u16,
-    },
-    /// `CPB_RECORD_OLDEST_KEPT_EPOCH`: the epoch the oldest update kept leaves.
+    /// `CPB_RECORD_OLDEST_KEPT_EPOCH`: the epoch the oldest update kept leaves (see [`super::kept`]).
     OldestKeptEpoch {
         /// The epoch.
         epoch: u16,
@@ -91,8 +86,37 @@ pub enum StoreContent {
     DeleteOldestKeptEpoch,
     /// The deletion of `CPB_RECORD_GROUP_STATE_CERTIFICATE` of a former host.
     DeleteIssuedCertificate,
-    /// The deletion of `CPB_RECORD_FULL_GROUP_STATE` of a former host, the last of its records.
+    /// The deletion of `CPB_RECORD_FULL_GROUP_STATE` of a former host.
     DeleteFullGroupState,
+    /// `CPB_RECORD_ADMISSION_REQUEST` of this slot, from its place (format 8.5).
+    AdmissionRequest {
+        /// The slot.
+        slot: usize,
+    },
+    /// The deletion of `CPB_RECORD_ADMISSION_REQUEST` of this slot.
+    DeleteAdmissionRequest {
+        /// The slot.
+        slot: usize,
+    },
+    /// `CPB_RECORD_SHOWN_GROUP_STATE`: the number of the group state a new device was shown (goal 2).
+    ShownGroupState {
+        /// The number.
+        group_state_number: u32,
+    },
+    /// The deletion of `CPB_RECORD_SHOWN_GROUP_STATE` of a device that a group state names now.
+    DeleteShownGroupState,
+    /// `CPB_RECORD_SHORT_CODE_REGISTRATION`, from the area that holds it (format 8.6).
+    ShortCodeRegistration {
+        /// The number of the code among those issued since the device started.
+        issued: u32,
+    },
+    /// `CPB_RECORD_SHORT_CODE_FAILURES`, from the counts held when it is written (format 8.6).
+    ShortCodeFailures {
+        /// The version of the counts written.
+        version: u32,
+    },
+    /// A record of the management of the group (see [`super::manage_records`]).
+    Managed(super::manage_records::ManagedRecord),
     /// `CPB_RECORD_REMOVED`, `CPB_RECORD_UPDATE_UNAVAILABLE` or `CPB_RECORD_GROUP_CLOSURE`: what ended
     /// the part of the device in the group (format 6.6, 7.6, 9.8).
     Ending(super::ending::Ending),
@@ -246,9 +270,20 @@ impl StoreQueue {
         }
     }
 
-    /// Whether a record that holds the device key waits to be written or confirmed.
+    /// Frees the slots of the records that `wanted` picks and that are not polled whole yet: the parts of
+    /// one that were polled are of no use, and no confirmation of it comes.
+    pub fn abandon(&mut self, table: &mut [StoreSlot], wanted: fn(&StoreContent) -> bool) {
+        self.unqueue(table, wanted);
+        let Some(slot) = self.lending.and_then(|lending| table.get_mut(lending.slot)) else { return };
+        if slot.content.as_ref().is_some_and(wanted) {
+            *slot = StoreSlot::default();
+            self.lending = None;
+        }
+    }
+
+    /// Whether a record that `wanted` picks waits to be written or confirmed.
     #[must_use]
-    pub fn holds(&self, table: &[StoreSlot], wanted: fn(&StoreContent) -> bool) -> bool {
-        table.iter().any(|slot| slot.state != SlotState::Free && slot.content.as_ref().is_some_and(wanted))
+    pub fn holds(&self, table: &[StoreSlot], wanted: impl Fn(&StoreContent) -> bool) -> bool {
+        table.iter().any(|slot| slot.state != SlotState::Free && slot.content.as_ref().is_some_and(&wanted))
     }
 }

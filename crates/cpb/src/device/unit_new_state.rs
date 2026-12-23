@@ -5,8 +5,8 @@
 //! 9.5, 9.13; goals 7, 8, 9): the host of the new group state is the one its host's line names,
 //! every other device gets its place anew once its line in the new group state is taken, and
 //! until then the pipe with it carries only line packets; a line that lets the two exchange
-//! nothing ends the pipe; and the new group state starts with no suspensions and no key
-//! revocations.
+//! nothing ends the pipe and the session held; and the new group state starts with no
+//! suspensions and no key revocations.
 
 #![cfg(any(
     feature = "suite-0x0001",
@@ -21,6 +21,7 @@ use super::events::{EVENT_KIND_GROUP_STATE_ACCEPTED, Event};
 use super::host::FIRST_HOST_NUMBER;
 use super::names::{RecordKind, Rule};
 use super::peers::{Peer, PeerLink, PeerPart, peer_part};
+use super::transmit::TransportAddress;
 use super::unit_group_support::Bytes;
 use super::unit_group_support::TestGroup;
 use super::unit_packets_support::{CertificateFields, certificate, certificate_packet, device_private, sealed_by};
@@ -99,6 +100,7 @@ pub(super) fn second_beside_line(nodes: &[Node<'_>], later: &TestGroup, index: u
     let line = later.proven_line(index);
     let message = AnnouncementWithLine {
         minor_version: OWN_MINOR_VERSION,
+        group_state_epoch: later.epoch,
         group_state_number: LATER,
         line: ProvenLine::read(&mut Reader::new(&line), later.suite).unwrap(),
         announcement,
@@ -138,6 +140,17 @@ fn setup_packet(nodes: &mut [Node<'_>], from: usize) -> Vec<u8> {
     sealed_by(&mut nodes[from].core, &first, &content)
 }
 
+/// Checks that the first member holds the session of the host and nothing of the second member.
+pub(super) fn assert_second_forgotten(nodes: &mut [Node<'_>]) {
+    let second = nodes[SECOND].device();
+    let core = &nodes[FIRST].core;
+    assert_eq!(core.peer_slot(second.as_bytes()), None);
+    assert_eq!(core.peer_count(), 1);
+    assert_eq!(core.peer(0).unwrap().device, nodes[HOST].device());
+    let opened = nodes[FIRST].core.open_transfer(MESSAGE_TIME, second.as_bytes(), TRANSFER_LENGTH, PROTOCOL);
+    assert_eq!(opened, Err(Status::NoPeerSession));
+}
+
 #[test]
 fn a_pipe_carries_only_line_packets_until_the_line_in_the_new_group_state_ends_or_places_it() {
     let mut memories = memories(&state_config(), DEVICES);
@@ -163,44 +176,13 @@ fn a_pipe_carries_only_line_packets_until_the_line_in_the_new_group_state_ends_o
     let setup = setup_packet(&mut nodes, SECOND);
     assert_eq!(give_to(&mut nodes, FIRST, SECOND, &setup), Err(Status::Discarded));
     assert_eq!(discarded_by(&nodes[FIRST].core), Rule::LineNotHeld);
-    // Its line permits the two nothing: the pipe ends, its keys erased.
+    // Its line permits the two nothing: the pipe ends, and its session is held no longer.
     let line = line_packet(&mut nodes, &later, SECOND, SECOND_LINE);
+    let slot = slot_of(&nodes[FIRST].core, &second);
     give_to(&mut nodes, FIRST, SECOND, &line).unwrap();
-    let peer = peer_of(&nodes, SECOND);
-    assert!(peer.pipe.keys.is_none());
-    assert!(!peer.place_unknown);
-    assert_eq!((peer.line_index, peer.link), (SECOND_LINE, PeerLink::default()));
-    let opened = nodes[FIRST].core.open_transfer(MESSAGE_TIME, second.as_bytes(), TRANSFER_LENGTH, PROTOCOL);
-    assert_eq!(opened, Err(Status::NoPeerSession));
-}
-
-#[test]
-fn the_former_host_is_an_ordinary_device_of_the_group_state_that_names_another_host() {
-    let mut memories = memories(&state_config(), DEVICES);
-    let mut nodes = on_earlier(&mut memories);
-    // The later group state names the second member host, at the line the first held before;
-    // the first stands at the line of the second.
-    let members = [nodes[SECOND].public.clone(), nodes[FIRST].public.clone(), nodes[HOST].public.clone()];
-    let later = numbered(TestGroup::new(first_suite(), &members, FIRST_LINE), LATER);
-    let message = host_line_of_lines(&later, &later.proven_line(FIRST_LINE), &later.proven_line(SECOND_LINE));
-    give(&mut nodes[FIRST].core, &anyone(), &message).unwrap();
-    confirm_with(&mut nodes[FIRST].core, Status::Ok);
-    assert_eq!(number_and_ready(&nodes, FIRST), (LATER, false));
-    assert!(peer_of(&nodes, SECOND).link.is_host);
-    assert!(!peer_of(&nodes, SECOND).place_unknown);
-    assert_eq!(peer_of(&nodes, SECOND).line_index, FIRST_LINE);
-    assert!(!peer_of(&nodes, HOST).link.is_host);
-    assert!(peer_of(&nodes, HOST).place_unknown);
-    // What only a host sends is not taken from the former one, nor a setup before its line.
-    let host_private = device_private(&nodes[HOST].core);
-    let issued = certificate(&later, &fields_of(&later), &host_private);
-    let first = nodes[FIRST].device();
-    let packet = certificate_packet(&mut nodes[HOST].core, &first, &issued);
-    assert_eq!(give_to(&mut nodes, FIRST, HOST, &packet), Err(Status::Discarded));
-    assert_eq!(discarded_by(&nodes[FIRST].core), Rule::PacketKindForKey);
-    let setup = setup_packet(&mut nodes, HOST);
-    assert_eq!(give_to(&mut nodes, FIRST, HOST, &setup), Err(Status::Discarded));
-    assert_eq!(discarded_by(&nodes[FIRST].core), Rule::LineNotHeld);
+    assert_second_forgotten(&mut nodes);
+    // Nothing of it stays in its place in the table, not even the address the line came from.
+    assert_eq!(nodes[FIRST].core.latest_address(slot), TransportAddress::EMPTY);
 }
 
 #[test]
@@ -246,7 +228,11 @@ fn a_new_group_state_and_its_certificate_wait_for_room_for_every_event_they_repo
     give_to(&mut nodes, FIRST, HOST, &packet).unwrap();
     confirm_with(&mut nodes[FIRST].core, Status::Ok);
     assert_eq!(number_and_ready(&nodes, FIRST), (EARLIER, true), "nothing changes without room");
-    // Polled, the events make room: the group state is taken with its certificate.
+    // Polled, the events make room: the group state is taken, and its certificate applied once its
+    // number is written.
+    nodes[FIRST].take_events();
+    assert_eq!(number_and_ready(&nodes, FIRST), (LATER, false));
+    write_certificate_number(&mut nodes[FIRST].core);
     nodes[FIRST].take_events();
     assert_eq!(number_and_ready(&nodes, FIRST), (LATER, true));
     let events = &nodes[FIRST].events;
@@ -404,4 +390,69 @@ fn a_certificate_that_came_with_a_group_state_is_not_taken_in_a_later_own_sessio
     nodes[FIRST].core.start_session(super::unit_session_support::START + 1).unwrap();
     confirm_with(&mut nodes[FIRST].core, Status::Ok);
     assert_eq!(number_and_ready(&nodes, FIRST), (LATER, false));
+}
+
+#[test]
+fn a_certificate_after_a_host_line_brings_the_line_packets_without_the_names_of_the_host() {
+    let mut memories = memories(&state_config(), DEVICES);
+    let mut nodes = on_earlier(&mut memories);
+    let later = numbered(group_of(&nodes, HOST_LINE), LATER);
+    for member in [FIRST, SECOND] {
+        let index = u16::try_from(member).unwrap();
+        give(&mut nodes[member].core, &anyone(), &host_line_message(&later, index)).unwrap();
+        confirm_with(&mut nodes[member].core, Status::Ok);
+        assert_eq!(number_and_ready(&nodes, member), (LATER, false));
+    }
+    // The host, which stays on the earlier group state here, gives them no names: what they ask is lost.
+    let between_members = |nodes: &mut [Node<'_>]| {
+        let (mut sealed, mut rounds) = (Vec::new(), Rounds::default());
+        loop {
+            rounds.begin();
+            let messages = collect(nodes);
+            if messages.is_empty() {
+                return sealed;
+            }
+            for message in messages {
+                for to in [FIRST, SECOND] {
+                    if reaches(nodes, &message, to) && message.from != HOST {
+                        let given = give_to(nodes, to, message.from, &message.bytes);
+                        assert_eq!(given, Ok(()), "{:?}", discarded_by(&nodes[to].core));
+                        sealed.push((message.from, message.bytes.clone()));
+                    }
+                }
+            }
+        }
+    };
+    // Each announces its session beside its line; nothing else goes before the certificate.
+    assert_eq!(between_members(&mut nodes).iter().map(|(from, _)| *from).collect::<Vec<_>>(), [FIRST, SECOND]);
+    let host_private = device_private(&nodes[HOST].core);
+    for member in [FIRST, SECOND] {
+        let device = nodes[member].device();
+        let issued = certificate(&later, &fields_of(&later), &host_private);
+        let packet = certificate_packet(&mut nodes[HOST].core, &device, &issued);
+        give_to(&mut nodes, member, HOST, &packet).unwrap();
+        write_certificate_number(&mut nodes[member].core);
+        assert_eq!(number_and_ready(&nodes, member), (LATER, true));
+        assert!(!nodes[member].core.group.unwrap().names);
+    }
+    between_members(&mut nodes);
+    // Each holds the line of the other now: a transfer between them is taken.
+    let device = nodes[SECOND].device();
+    nodes[FIRST].core.open_transfer(MESSAGE_TIME, device.as_bytes(), TRANSFER_LENGTH, PROTOCOL).unwrap();
+    nodes[SECOND].core.set_receive_limit(PROTOCOL, TRANSFER_LENGTH).unwrap();
+    assert_eq!(between_members(&mut nodes).len(), 1);
+    let sent = |nodes: &[Node<'_>]| peer_of(nodes, SECOND).lines_sent;
+    let lines_sent = sent(&nodes);
+    assert!(lines_sent > 0);
+    // The names that come later begin the line packets of this group state no second time.
+    confirm_with(&mut nodes[FIRST].core, Status::Ok);
+    nodes[FIRST].take_events();
+    let update = update_with(&host_private, &later, FIRST, |parts| parts.number = LATER);
+    let packet = sealed_between(&mut nodes, HOST, FIRST, &update);
+    let given = give_to(&mut nodes, FIRST, HOST, &packet);
+    assert_eq!(given, Ok(()), "{:?}", discarded_by(&nodes[FIRST].core));
+    confirm_with(&mut nodes[FIRST].core, Status::Ok);
+    assert!(nodes[FIRST].core.group.unwrap().names);
+    between_members(&mut nodes);
+    assert_eq!(sent(&nodes), lines_sent);
 }

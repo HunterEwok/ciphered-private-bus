@@ -7,8 +7,8 @@
 //! 1. The host answers a session announcement of its epoch from a device that no line of its group
 //!    state names with a `KeyNotInGroup` naming the device and the session.
 //! 2. The device answers a `KeyNotInGroup` that names its key and its current session, once in a
-//!    session, with an `AnnouncementWithState`: its group state, its line in it and its session
-//!    announcement.
+//!    session, with an `AnnouncementWithState` to its sender: its group state, its line in it and its
+//!    session announcement. So does a host: the group owner may have made another device the host.
 //! 3. The host checks it and answers with a `HostLine` of its group state with the proof that the
 //!    device's key is absent, which the device takes as format 7.4 says (see [`super::state`]).
 //!
@@ -75,7 +75,7 @@ pub(super) enum ClearReply {
         address: TransportAddress,
         /// The device.
         device: KeyReference,
-        /// The epoch of its group state.
+        /// The epoch of its session.
         epoch: u16,
     },
     /// The announcement held of the session of `device`, as it came, to the address of an
@@ -86,11 +86,9 @@ pub(super) enum ClearReply {
         /// The device.
         device: KeyReference,
     },
-    /// Group member: an `AnnouncementWithState` to the host of its group state.
+    /// An `AnnouncementWithState` to the sender of a `KeyNotInGroup`.
     WithState {
-        /// The host's key reference.
-        host: KeyReference,
-        /// The address to send it to.
+        /// The address of the `KeyNotInGroup`.
         address: TransportAddress,
     },
 }
@@ -172,20 +170,15 @@ impl Core<'_> {
         }
     }
 
-    /// Group member: takes a `KeyNotInGroup` from `from`; one that names its key and its current
-    /// session it answers, once in a session, with an `AnnouncementWithState` to the host of its
-    /// group state (format 7.6, item 2). The host of the group state it holds discards it: it
-    /// learns of its own removal from the group state that removes it.
+    /// Takes a `KeyNotInGroup` from `from`; one that names its key and its current session it answers,
+    /// once in a session, with an `AnnouncementWithState` to its sender, which may be a host after the
+    /// one it knows, also after the device itself (format 7.6, item 2).
     pub(super) fn take_key_not_in_group(
         &mut self,
         from: &TransportAddress,
         message: &KeyNotInGroup<'_>,
     ) -> Result<(), Refusal> {
-        let held = self.group.ok_or_else(|| internal(here!()))?;
         let discard = |rule, location| Refusal::Discard(Discard::new(rule, SECTION_REMOVAL_NOTICE, location));
-        if held.is_host() {
-            return Err(discard(Rule::Host, here!()));
-        }
         let own = self.device_reference().ok_or_else(|| internal(here!()))?;
         let session = self.session.ok_or_else(|| internal(here!()))?;
         let announced = matches!(session.announcing, Announcing::Made { .. });
@@ -198,13 +191,7 @@ impl Core<'_> {
         if self.clear_reply.is_some() {
             return Err(discard(Rule::Capacity, here!()));
         }
-        let host = self.held_host_reference()?;
-        // The host's address as its last message gave it, or that of this message.
-        let address = match self.peer_slot(host.as_bytes()) {
-            Some(slot) => Some(self.latest_address(slot)).filter(|address| address.length() > 0).unwrap_or(*from),
-            None => *from,
-        };
-        self.clear_reply = Some(ClearReply::WithState { host, address });
+        self.clear_reply = Some(ClearReply::WithState { address: *from });
         if let Some(own_session) = self.session.as_mut() {
             own_session.state_shown = true;
         }
@@ -240,17 +227,15 @@ impl Core<'_> {
             return Err(discard(Rule::Host, here!()));
         }
         let (suite, crypto) = self.group_crypto()?;
-        // The epoch of its group state is one the host serves, and from which it holds every owner key
-        // update; that of its session, which may be a later one, the host serves too.
+        // The epoch of its group state is one the host serves; that of its session, which may be a later
+        // one, is one from which it holds every owner key update.
         let state_epoch = message.group_state.group.epoch;
         let served = self.served_groups();
         let group = served.group(state_epoch)?.filter(|group| *group == message.group_state.group);
-        let Some(group) = group.filter(|_| self.can_bring_from(state_epoch)) else {
+        let session_epoch = message.announcement.epoch;
+        let Some(group) = group.filter(|_| self.can_bring_from(session_epoch)) else {
             return Err(discard(Rule::Epoch, here!()));
         };
-        if served.group(message.announcement.epoch)?.is_none() {
-            return Err(discard(Rule::Epoch, here!()));
-        }
         if (state_epoch, message.group_state.group_state_number) > (held.state_epoch, held.group_state_number) {
             return Err(discard(Rule::GroupStateNumber, here!()));
         }
@@ -284,14 +269,30 @@ impl Core<'_> {
         if !self.announcement_verifies(&announcement, super::receive::MemberKey::Given(message.line.line.member_key))? {
             return Err(discard(Rule::Signature, here!()));
         }
-        self.clear_reply = Some(ClearReply::Absence { address: *from, device, epoch: state_epoch });
+        self.clear_reply = Some(ClearReply::Absence { address: *from, device, epoch: session_epoch });
         self.mark_answered(device, Step::Absence);
         self.step(SECTION_REMOVAL_NOTICE, here!());
         Ok(())
     }
 
+    /// Whether an `AnnouncementWithState` waits to be sent.
+    pub(super) const fn owes_state_shown(&self) -> bool {
+        matches!(self.clear_reply, Some(ClearReply::WithState { .. }))
+    }
+
+    /// Drops the `AnnouncementWithState` that waits, if any.
+    pub(super) fn drop_state_shown(&mut self) {
+        if self.owes_state_shown() {
+            self.clear_reply = None;
+        }
+    }
+
     /// Writes the message of the removal notice waiting into the area of messages lent.
     pub(super) fn write_clear_reply(&mut self) -> Result<Option<Lending>, Failure> {
+        // The own announcement in it is to be signed first.
+        if self.owes_state_shown() && !self.own_announcement_is_signed() {
+            return Ok(None);
+        }
         let Some(reply) = self.clear_reply.take() else { return Ok(None) };
         let written = match reply {
             ClearReply::NotInGroup { address, device, session } => {
@@ -309,9 +310,7 @@ impl Core<'_> {
             ClearReply::Absence { address, device, epoch } => {
                 return self.write_absence(address, device, epoch);
             }
-            ClearReply::WithState { host, address } => {
-                (Destination::Device { device: host, address }, self.write_with_state()?)
-            }
+            ClearReply::WithState { address } => (Destination::Reply { address }, self.write_with_state()?),
             ClearReply::HeldAnnouncement { address, device } => match self.write_held_announcement(device)? {
                 Some(length) => (Destination::Device { device, address }, length),
                 // The session held is no longer there: nothing to send back.
@@ -323,8 +322,8 @@ impl Core<'_> {
     }
 
     /// Host: writes a `HostLine` of the group state it hosts with the proof that the key of
-    /// `device` is absent, after the owner key updates from `epoch`, that of the group state the device
-    /// showed (format 6.8, 7.6); nothing if it holds them no more.
+    /// `device` is absent, after the owner key updates from `epoch`, that of the session of the device
+    /// (format 6.8, 7.6); nothing if it holds them no more.
     fn write_absence(
         &mut self,
         address: TransportAddress,

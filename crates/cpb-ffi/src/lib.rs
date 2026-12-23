@@ -39,12 +39,15 @@ use core::ffi::c_char;
 use cpb::codec::CipherSuite;
 use cpb::status::{ErrorClass, Status};
 
+pub mod bootstrap_api;
 pub mod core_api;
 mod fields;
 pub mod host_api;
-pub mod not_built;
+pub mod manage_api;
+pub mod owner_key_api;
 pub mod peer_api;
 pub mod session_api;
+pub mod short_code_api;
 pub mod transfer_api;
 
 /// `CPB_API_VERSION_MAJOR`.
@@ -63,24 +66,11 @@ pub const API_VERSION: u32 =
 
 /// `CPB_BUILD_FEATURE_HOST`.
 pub const BUILD_FEATURE_HOST: u32 = 1;
-/// `CPB_BUILD_FEATURE_TOOL`.
-pub const BUILD_FEATURE_TOOL: u32 = 2;
 /// `CPB_BUILD_FEATURE_KEY_IN_LIBRARY`.
 pub const BUILD_FEATURE_KEY_IN_LIBRARY: u32 = 4;
 
-/// Every function of the host part is written in this version of the library; until then the
-/// part is not named, though the build feature is on, since its functions return
-/// `CPB_STATUS_NOT_BUILT` (`api.md` 2.7). The host part is `cpb_core_bind_group`,
-/// `cpb_core_suspend_member`, `cpb_core_cancel_suspension`, `cpb_core_certify_group_state`,
-/// `cpb_core_issue_bootstrapping_code`, `cpb_core_accept_bootstrapping_code`,
-/// `cpb_core_revoke_bootstrapping_code` and `cpb_core_enter_short_code`.
-const HOST_PART_WRITTEN: bool = false;
-/// Every function of the group owner's tool is written in this version of the library.
-const TOOL_PART_WRITTEN: bool = false;
-
 /// The parts of the interface this build has (`api.md` 2.7).
-const BUILD_FEATURES: u32 = feature_bit(cfg!(feature = "host") && HOST_PART_WRITTEN, BUILD_FEATURE_HOST)
-    | feature_bit(cfg!(feature = "tool") && TOOL_PART_WRITTEN, BUILD_FEATURE_TOOL)
+const BUILD_FEATURES: u32 = feature_bit(cfg!(feature = "host"), BUILD_FEATURE_HOST)
     | feature_bit(cfg!(feature = "key-in-library"), BUILD_FEATURE_KEY_IN_LIBRARY);
 
 const fn feature_bit(present: bool, bit: u32) -> u32 {
@@ -252,8 +242,18 @@ fn stop_on_panic(_info: &core::panic::PanicInfo<'_>) -> ! {
 mod tests;
 
 #[cfg(test)]
+mod bootstrap_tests;
+#[cfg(test)]
 mod core_tests;
+#[cfg(test)]
+mod device_tests;
 #[cfg(test)]
 mod group_tests;
 #[cfg(test)]
 mod layout_tests;
+#[cfg(test)]
+mod manage_tests;
+#[cfg(test)]
+mod owner_key_tests;
+#[cfg(test)]
+mod short_code_tests;

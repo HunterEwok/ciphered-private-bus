@@ -32,7 +32,9 @@ use super::unit_state::{
     state_config,
 };
 use super::unit_support::*;
-use crate::codec::{AnyMessage, MAX_EPOCH, MESSAGE_HEADER_LENGTH, PacketContent, SetupPacketContent, split_signature};
+use crate::codec::{
+    AnyMessage, MAX_EPOCH, MESSAGE_HEADER_LENGTH, MessageKind, PacketContent, SetupPacketContent, split_signature,
+};
 use crate::crypto::suite_crypto;
 use crate::status::Status;
 
@@ -40,6 +42,11 @@ use crate::status::Status;
 const NEXT_EPOCH: u16 = TEST_EPOCH + 1;
 /// The line of the first group member.
 const FIRST_LINE: u16 = 0;
+/// The line of the second one.
+const SECOND_LINE: u16 = 1;
+/// The messages of the host whose records a member that shows an earlier group state writes, one after
+/// the other: the `HostLine`, and the update after it, which brings the names.
+const TAKEN_FROM_THE_HOST: [MessageKind; 2] = [MessageKind::HostLine, MessageKind::Packet];
 /// The boot count of the first session of each core.
 const FIRST_BOOT_COUNT: u32 = 1;
 /// The boot count of the session after it.
@@ -223,9 +230,7 @@ fn a_member_in_its_new_epoch_obtains_the_group_state_of_that_epoch_from_the_host
     // The certificate names a group state of the epoch held: each member asks for it.
     let discarded = settle(&mut nodes);
     assert!(discarded.contains(&(FIRST, Rule::GroupStateNumber)), "{discarded:?}");
-    // The host also sends a HostLine to a member that shows an earlier group state; the update after
-    // it brings the names.
-    for _ in [RecordKind::HostLine, RecordKind::GroupState] {
+    for _ in TAKEN_FROM_THE_HOST {
         for member in [FIRST, SECOND] {
             confirm_with(&mut nodes[member].core, Status::Ok);
         }
@@ -253,9 +258,55 @@ fn any_group_state_of_the_new_epoch_is_later_than_the_one_kept() {
     give(&mut nodes[FIRST].core, &anyone(), &host_line_message(&before, FIRST_LINE)).unwrap_err();
     assert_eq!(discarded_by(&nodes[FIRST].core), Rule::Epoch);
     settle(&mut nodes);
-    confirm_with(&mut nodes[FIRST].core, Status::Ok);
-    settle(&mut nodes);
+    for _ in TAKEN_FROM_THE_HOST {
+        confirm_with(&mut nodes[FIRST].core, Status::Ok);
+        settle(&mut nodes);
+    }
     assert_eq!(number_and_ready(&nodes, FIRST), (EARLIER, true));
+}
+
+/// Gives node `to` the announcement of node `from`, which it discards; whether it asks the host for the
+/// group state then.
+fn asks_after_announcement(nodes: &mut [Node<'_>], from: usize, to: usize) -> bool {
+    let announcement = poll_message(&mut nodes[from].core).unwrap().bytes;
+    nodes[to].core.state_request_owed = false;
+    assert_eq!(give_to(nodes, to, from, &announcement), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[to].core), Rule::GroupStateNumber);
+    nodes[to].core.state_request_owed
+}
+
+#[test]
+fn a_group_state_of_the_same_number_in_another_epoch_is_another_one() {
+    let mut memories = memories(&state_config(), DEVICES);
+    let mut nodes = nodes_in(&mut memories, state_config());
+    let (earlier, _) = two_epochs(&nodes);
+    let next = earlier.in_next_epoch(EARLIER);
+    // The two members are in one epoch, and only the second holds a group state of it.
+    join(&mut nodes[FIRST].core, &earlier, FIRST_LINE);
+    give(&mut nodes[FIRST].core, &anyone(), &earlier.owner_key_update(&next)).unwrap();
+    confirm_with(&mut nodes[FIRST].core, Status::Ok);
+    join(&mut nodes[SECOND].core, &next, SECOND_LINE);
+    let state_of = |node: &Node<'_>| (node.core.state().epoch, node.core.state().group_state_number);
+    assert_eq!([FIRST, SECOND].map(|node| state_of(&nodes[node])), [(NEXT_EPOCH, EARLIER); 2]);
+    assert!(asks_after_announcement(&mut nodes, SECOND, FIRST));
+    assert!(!asks_after_announcement(&mut nodes, FIRST, SECOND));
+}
+
+#[test]
+fn an_announcement_of_a_later_epoch_is_asked_for_beside_a_later_group_state_being_written() {
+    let mut memories = memories(&state_config(), DEVICES);
+    let mut nodes = nodes_in(&mut memories, state_config());
+    let (earlier, next) = two_epochs(&nodes);
+    // The second member is in the next epoch and still holds the group state before.
+    join(&mut nodes[SECOND].core, &earlier, SECOND_LINE);
+    give(&mut nodes[SECOND].core, &anyone(), &earlier.owner_key_update(&next)).unwrap();
+    confirm_with(&mut nodes[SECOND].core, Status::Ok);
+    // The first writes a group state later than that one, but of the epoch before.
+    join(&mut nodes[FIRST].core, &earlier, FIRST_LINE);
+    let later = numbered(earlier, LATER);
+    give(&mut nodes[FIRST].core, &anyone(), &host_line_message(&later, FIRST_LINE)).unwrap();
+    assert!(nodes[FIRST].core.pending_state.is_some());
+    assert!(asks_after_announcement(&mut nodes, SECOND, FIRST));
 }
 
 #[test]
@@ -297,7 +348,7 @@ fn a_member_without_a_group_state_of_its_epoch_takes_no_certificate_and_no_trans
 fn start_with_group(node: &mut Node<'_>, group: &TestGroup, record: &[u8]) -> Result<(), Status> {
     for (kind, bytes) in group.member_records(FIRST_LINE) {
         let bytes = if kind == RecordKind::Group { record } else { &bytes };
-        load(&mut node.core, kind, bytes, SESSION_LOAD_PART).unwrap();
+        load(&mut node.core, kind, bytes, SESSION_LOAD_PART)?;
     }
     node.core.start_session(START)
 }
@@ -341,7 +392,7 @@ fn a_member_that_passed_several_epochs_by_updates_alone_goes_on_after_a_restart(
 }
 
 #[test]
-fn a_group_that_does_not_follow_that_of_the_group_state_is_refused_at_the_start() {
+fn a_group_that_does_not_follow_that_of_the_group_state_is_refused() {
     let refused = |record: fn(&TestGroup, &TestGroup) -> Vec<u8>, rule| {
         let mut memories = memories(&state_config(), DEVICES);
         let mut nodes = nodes_in(&mut memories, state_config());

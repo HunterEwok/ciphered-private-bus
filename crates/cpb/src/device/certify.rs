@@ -312,7 +312,7 @@ impl Core<'_> {
         let Some(hosted) = self.hosted else { return Ok(()) };
         // The host is ready while it holds a group state certificate it issued for the group
         // state it hosts (C.1, "Host").
-        if hosted.issued.is_some() && !self.certificate.in_session {
+        if hosted.issued.is_some() && !self.certificate.in_session && self.events.room(self.event_table) > 0 {
             self.report(Event::Ready)?;
             self.certificate.in_session = true;
         }
@@ -342,8 +342,13 @@ impl Core<'_> {
     }
 
     /// Opens the signature request of the draft, if one waits for it: its number and the length of
-    /// its content.
+    /// its content. None is asked for a device key in the library, whose draft
+    /// [`Self::advance_certificate`] signs once the generator gives bytes: not before the record of
+    /// the boot count and the random seed is confirmed (`api.md` 5.2).
     pub(super) fn next_certificate_request(&mut self) -> Result<Option<(u32, usize)>, Failure> {
+        if self.device_key.is_none_or(|key| key.location != KeyLocation::External) {
+            return Ok(None);
+        }
         let draft = self.hosted.and_then(|hosted| hosted.draft);
         let Some(draft) = draft.filter(|draft| draft.signing == Signing::Needed) else {
             return Ok(None);
@@ -541,8 +546,10 @@ impl Core<'_> {
         }
         self.areas.signed_marks.zeroize();
         for entry in self.peer_table.iter_mut() {
-            if let Some(peer) = entry.peer.as_mut().filter(|peer| peer.pipe.keys.is_some()) {
-                peer.certificate_owed = true;
+            // A device it bootstrapped gets no certificate before a group state names it (format 9.4).
+            let named = |peer: &&mut super::peers::Peer| peer.pipe.keys.is_some() && !peer.is_bootstrapped();
+            if let Some(peer) = entry.peer.as_mut().filter(named) {
+                peer.owe_certificate();
             }
         }
         self.step(SECTION_CERTIFICATE, here!());
@@ -675,7 +682,7 @@ fn next_host_number(hosted: Hosted) -> Option<u32> {
 }
 
 /// What the bitmaps of `marks` say of line `line_index`: suspended, revoked.
-fn marks_of(marks: &[u8], line_index: u16) -> (bool, bool) {
+pub(super) fn marks_of(marks: &[u8], line_index: u16) -> (bool, bool) {
     let half = marks.len().checked_div(MARK_HALVES).unwrap_or(0);
     let (suspended, revoked) = marks.split_at(half);
     (bit_of(suspended, line_index), bit_of(revoked, line_index))

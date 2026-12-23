@@ -14,7 +14,7 @@ use crate::core_api::{
     CoreHandle, KeyReferenceFields, LentBytes, TransportAddressFields, boundary, given_bytes, struct_size_of,
     structure_size, with_core, with_core_read,
 };
-use crate::fields::write_fields;
+use crate::fields::{lent, write_fields};
 
 /// The place in this file, as `cpb` names its own.
 macro_rules! here {
@@ -78,11 +78,6 @@ pub struct SignatureRequestFields {
     pub signed_content: LentBytes,
 }
 
-/// The bytes the library lends, null when there are none.
-const fn lent(bytes: &[u8]) -> LentBytes {
-    LentBytes { bytes: if bytes.is_empty() { core::ptr::null() } else { bytes.as_ptr() }, length: bytes.len() }
-}
-
 /// The fields of a transport address.
 const fn address_fields(address: &TransportAddress) -> TransportAddressFields {
     TransportAddressFields { length: address.length(), bytes: *address.padded_bytes() }
@@ -98,7 +93,7 @@ const fn address_fields(address: &TransportAddress) -> TransportAddressFields {
 unsafe fn write_destination(out: *mut DestinationFields, destination: &Destination) {
     let none = KeyReferenceFields::from(&cpb::device::log::KeyReference::NONE);
     let (device, address) = match destination {
-        Destination::AllDevices => (none, TransportAddress::EMPTY),
+        Destination::AllDevices | Destination::Application => (none, TransportAddress::EMPTY),
         Destination::Device { device, address } => (KeyReferenceFields::from(device), *address),
         Destination::Reply { address } => (none, *address),
     };

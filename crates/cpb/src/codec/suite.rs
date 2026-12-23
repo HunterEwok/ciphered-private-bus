@@ -118,8 +118,6 @@ pub struct SuiteLengths {
     pub aead_nonce: usize,
     /// `Nt`: authentication tag.
     pub aead_tag: usize,
-    /// `Nr`: response nonce, max(Nn, Nk).
-    pub response_nonce: usize,
     /// `Ncs`: salt of a short bootstrapping code.
     pub short_code_salt: Option<usize>,
     /// `Npe`: element of the group of the password-authenticated key exchange.
@@ -177,7 +175,6 @@ const LENGTHS_0001: SuiteLengths = SuiteLengths {
     aead_key: 32,
     aead_nonce: 12,
     aead_tag: 16,
-    response_nonce: 32,
     short_code_salt: Some(32),
     short_code_element: Some(65),
     short_code_host_confirmation: Some(32),
@@ -203,7 +200,6 @@ const LENGTHS_0002: SuiteLengths = SuiteLengths {
     aead_key: 32,
     aead_nonce: 12,
     aead_tag: 16,
-    response_nonce: 32,
     short_code_salt: Some(32),
     short_code_element: Some(65),
     short_code_host_confirmation: Some(32),
@@ -229,7 +225,6 @@ const LENGTHS_0003: SuiteLengths = SuiteLengths {
     aead_key: 32,
     aead_nonce: 12,
     aead_tag: 16,
-    response_nonce: 32,
     short_code_salt: Some(32),
     short_code_element: Some(65),
     short_code_host_confirmation: Some(32),
@@ -255,7 +250,6 @@ const LENGTHS_0004: SuiteLengths = SuiteLengths {
     aead_key: 32,
     aead_nonce: 12,
     aead_tag: 16,
-    response_nonce: 32,
     short_code_salt: Some(32),
     short_code_element: Some(97),
     short_code_host_confirmation: Some(64),
@@ -281,7 +275,6 @@ const LENGTHS_0005: SuiteLengths = SuiteLengths {
     aead_key: 32,
     aead_nonce: 16,
     aead_tag: 16,
-    response_nonce: 32,
     short_code_salt: Some(16),
     short_code_element: Some(64),
     short_code_host_confirmation: Some(32),
@@ -307,7 +300,6 @@ const LENGTHS_0006: SuiteLengths = SuiteLengths {
     aead_key: 16,
     aead_nonce: 12,
     aead_tag: 16,
-    response_nonce: 16,
     short_code_salt: None,
     short_code_element: None,
     short_code_host_confirmation: None,

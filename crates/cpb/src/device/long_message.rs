@@ -294,7 +294,7 @@ impl Core<'_> {
                 return Err(Rule::Malformed);
             }
             if message.failed.is_none() {
-                message.failed = self.follow_offered(&link, encoded).err();
+                message.failed = self.follow(&link, encoded).err();
             }
             area.copy_within(first.saturating_add(length)..message.held, first);
             message.held = message.held.saturating_sub(length);

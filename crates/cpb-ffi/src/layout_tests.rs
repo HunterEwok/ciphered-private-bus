@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use crate::SuiteLengths;
 use crate::core_api::*;
+use crate::manage_api::AdmissionRequestFields;
 use crate::peer_api::PeerStateFields;
 use crate::session_api::{DestinationFields, SignatureRequestFields, Transmit};
 
@@ -16,11 +17,6 @@ const HEADER: &str = include_str!("../../../include/cpb.h");
 
 /// The count of a field that is not an array.
 const ONE_VALUE: usize = 1;
-
-/// The structures of the header the library has no functions for yet: their functions answer
-/// `CPB_STATUS_NOT_BUILT`, so no type of the library stands for them.
-const NOT_WRITTEN: [&str; 5] =
-    ["cpb_group_binding", "cpb_key_erasure_request", "cpb_tool_config", "cpb_tool_admission_request", "cpb_tool_event"];
 
 /// What a structure of the library is, to compare with the header.
 struct Rust {
@@ -201,6 +197,10 @@ fn buffer_structures() -> Vec<Rust> {
             }
         ),
         rust!(
+            "cpb_admission_request",
+            AdmissionRequestFields { struct_size, device, device_key, proposed_display_name, code_number }
+        ),
+        rust!(
             "cpb_core_limits",
             CoreLimits {
                 max_peers,
@@ -249,6 +249,7 @@ fn state_structures() -> Vec<Rust> {
                 boot_count,
                 ready,
                 suspended,
+                waits_for_owner_key_updates,
                 device,
                 state_version,
                 peer_count,
@@ -332,7 +333,7 @@ fn every_structure_is_laid_out_as_the_header_lays_it_out() {
     let (types, enumerations) = header_types();
     let structures: Vec<Rust> =
         [buffer_structures(), state_structures(), event_structures()].into_iter().flatten().collect();
-    let mut named: Vec<&str> = structures.iter().map(|structure| structure.name).chain(NOT_WRITTEN).collect();
+    let mut named: Vec<&str> = structures.iter().map(|structure| structure.name).collect();
     named.sort_unstable();
     assert_eq!(named, types.keys().map(String::as_str).collect::<Vec<_>>());
     for structure in structures {

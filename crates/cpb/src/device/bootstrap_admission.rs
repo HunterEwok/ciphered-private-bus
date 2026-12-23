@@ -1,0 +1,604 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! The admission requests of a host (format 8.5; `api.md` 8.3): what it holds about each device it
+//! bootstrapped until the group owner decides.
+//!
+//! A request is made when the bootstrap acknowledgement comes, and kept as `CPB_RECORD_ADMISSION_REQUEST`
+//! at the record index of its slot. Only once that record is written does the host report it, tell
+//! the application that the code was used, and exchange session announcements with the device (format
+//! 9.9). A record that could not be written is written again when the device repeats its
+//! acknowledgement and when the next session of the host begins.
+//!
+//! | A request ends | By |
+//! | --- | --- |
+//! | the group owner refuses the device | `cpb_core_drop_admission_request` |
+//! | a group state the host takes names the key of the device | `delete_admitted_requests` |
+//! | the device is the host no longer | `delete_admission_requests` |
+//!
+//! The deletion of the record is written before the slot takes another request, so that no write and
+//! no deletion of one record index wait at the same time.
+
+use zeroize::Zeroize;
+
+use super::Core;
+use super::bootstrap::NO_LINE;
+use super::bootstrap_codes::{CodeCloseReason, OpenCodes};
+use super::bootstrap_exchange::{exchange_view, internal};
+use super::bootstrap_requests::{AdmissionRequest, decode_admission_request, encode_admission_request};
+use super::events::{Event, lay_in_event_place};
+use super::failure::{Failure, SECTION_RECORDS, here};
+use super::log::KeyReference;
+use super::names::Rule;
+use super::peers::PeerLink;
+use super::receive::{Discard, LineFacts, MemberKey, Refusal};
+use super::records::RecordRefusal;
+use super::store::StoreContent;
+use super::transmit::TransportAddress;
+use crate::codec::{Announcement, CipherSuite, DisplayName, OWN_MINOR_VERSION, SessionAnnouncement};
+use crate::status::Status;
+
+/// The section of the admission requests.
+const SECTION_REQUESTS: &core::ffi::CStr = c"format 8.5";
+
+/// Where a request is on its way into nonvolatile memory and to the application.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RequestStage {
+    /// Its record is to be written.
+    WriteOwed,
+    /// Its record is queued.
+    Writing,
+    /// Its record could not be written.
+    WriteFailed,
+    /// Its record is written; the application is to be told.
+    Stored,
+    /// The application was told.
+    Reported,
+}
+
+/// One request; its bytes are in the area of admission requests, as its record.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct HeldRequest {
+    /// Its place in the order of bootstrapping.
+    order: u32,
+    /// The key reference of the device.
+    device: KeyReference,
+    /// Bytes of its record.
+    length: usize,
+    /// The slot of its code and its exchange, until the application is told of the request.
+    code_slot: Option<usize>,
+    stage: RequestStage,
+}
+
+impl HeldRequest {
+    /// Whether it is in nonvolatile memory.
+    const fn is_stored(&self) -> bool {
+        matches!(self.stage, RequestStage::Stored | RequestStage::Reported)
+    }
+}
+
+/// Where the deletion of the record of a request that ended stands.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Deletion {
+    /// There is no record to delete.
+    #[default]
+    None,
+    /// It is to be queued.
+    Owed,
+    /// It is queued.
+    Writing,
+    /// It failed: it is written again in the next session.
+    Failed,
+}
+
+/// One entry of the table of admission requests.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RequestSlot {
+    request: Option<HeldRequest>,
+    deletion: Deletion,
+}
+
+impl RequestSlot {
+    /// Whether it takes another request.
+    const fn is_free(&self) -> bool {
+        self.request.is_none() && matches!(self.deletion, Deletion::None)
+    }
+
+    /// Its request, if that is in nonvolatile memory.
+    fn stored(&self) -> Option<&HeldRequest> {
+        self.request.as_ref().filter(|request| request.is_stored())
+    }
+}
+
+/// The place of slot `slot` in `area`, whose places are of `stride` bytes.
+fn place(stride: usize, slot: usize) -> Option<core::ops::Range<usize>> {
+    let start = stride.checked_mul(slot)?;
+    Some(start..start.checked_add(stride)?)
+}
+
+impl Core<'_> {
+    /// The slots of the table of admission requests.
+    const fn request_slots(&self) -> core::ops::Range<usize> {
+        0..self.request_table.len()
+    }
+
+    /// The request of slot `slot`.
+    fn held_request(&self, slot: usize) -> Option<&HeldRequest> {
+        self.request_table.get(slot)?.request.as_ref()
+    }
+
+    /// The request of slot `slot`, to change.
+    fn held_request_mut(&mut self, slot: usize) -> Option<&mut HeldRequest> {
+        self.request_table.get_mut(slot)?.request.as_mut()
+    }
+
+    /// Where the record of the request of slot `slot` is in the area of admission requests.
+    fn request_place(&self, slot: usize) -> Option<core::ops::Range<usize>> {
+        let start = place(self.areas.request_stride, slot)?.start;
+        Some(start..start.checked_add(self.held_request(slot)?.length)?)
+    }
+
+    /// Writes the record of the request of slot `slot` into the area of records lent; gives its length.
+    pub(super) fn write_request_record(&mut self, slot: usize) -> Result<usize, Status> {
+        let place = self.request_place(slot).ok_or(Status::Internal)?;
+        let out = self.areas.record_out.get_mut(..place.len()).ok_or(Status::Internal)?;
+        out.copy_from_slice(self.areas.admission_requests.get(place).ok_or(Status::Internal)?);
+        Ok(out.len())
+    }
+
+    /// The request of slot `slot` as its record holds it.
+    fn read_request(&self, slot: usize) -> Option<AdmissionRequest<'_>> {
+        decode_admission_request(self.areas.admission_requests.get(self.request_place(slot)?)?, &self.config).ok()
+    }
+
+    /// Whether the host can hold the admission request of one more new device (format 8.5).
+    pub(super) fn has_room_for_request(&self) -> bool {
+        self.request_table.iter().any(RequestSlot::is_free)
+    }
+
+    /// The slot of the request made with the code of slot `code_slot`, while the application is not
+    /// told of it.
+    fn request_of_code(&self, code_slot: usize) -> Option<usize> {
+        self.request_slots()
+            .find(|slot| self.held_request(*slot).is_some_and(|request| request.code_slot == Some(code_slot)))
+    }
+
+    /// The slot of the request of `device`, one whose record is written if `stored`.
+    fn request_of_device(&self, device: KeyReference, stored: bool) -> Option<usize> {
+        self.request_slots().find(|slot| {
+            self.held_request(*slot).is_some_and(|request| request.device == device && (request.is_stored() || !stored))
+        })
+    }
+
+    /// Whether an admission request of `device` is in nonvolatile memory: from then on the host
+    /// exchanges session announcements with it (format 9.9).
+    pub(super) fn holds_request_of(&self, device: KeyReference) -> bool {
+        self.request_of_device(device, true).is_some()
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // From the acknowledgement to the request (format 8.5, 9.9).
+
+    /// Whether the exchange of slot `slot` has its admission request already; a record of it that could
+    /// not be written is written again.
+    pub(super) fn retry_request_of_code(&mut self, slot: usize) -> bool {
+        let Some(request) = self.request_of_code(slot).and_then(|slot| self.held_request_mut(slot)) else {
+            return false;
+        };
+        if request.stage == RequestStage::WriteFailed {
+            request.stage = RequestStage::WriteOwed;
+        }
+        true
+    }
+
+    /// Takes the first bootstrap acknowledgement that came in the exchange of slot `slot`, with the display
+    /// name `name`: it makes the admission request and closes the code (format 9.9).
+    pub(super) fn take_bootstrap_ack(&mut self, slot: usize, name: DisplayName<'_>) -> Result<(), Refusal> {
+        let (suite, _) = self.group_crypto()?;
+        let exchange = self.exchange(slot).ok_or_else(|| internal(here!()))?;
+        let (device, code_number) = (exchange.device, exchange.code_number);
+        let discard = Discard::new(Rule::Capacity, SECTION_REQUESTS, here!()).of(device);
+        let free = self.request_table.iter().position(RequestSlot::is_free).ok_or(discard)?;
+        let order = self.next_request_order().ok_or(discard)?;
+        let area = place(self.areas.request_stride, free)
+            .and_then(|place| self.areas.admission_requests.get_mut(place))
+            .ok_or_else(|| internal(here!()))?;
+        let bytes = exchange_view(self.areas.exchange_bytes, suite, slot).ok_or_else(|| internal(here!()))?;
+        let request = AdmissionRequest {
+            suite,
+            order,
+            code_number: code_number.as_bytes(),
+            device_key: bytes.device_key,
+            proposed_display_name: name,
+        };
+        let length = encode_admission_request(&request, area).map_err(|_| internal(here!()))?;
+        let entry = self.request_table.get_mut(free).ok_or_else(|| internal(here!()))?;
+        entry.request =
+            Some(HeldRequest { order, device, length, code_slot: Some(slot), stage: RequestStage::WriteOwed });
+        // The code served its one bootstrapping; the exchange goes on until the record is written.
+        if !OpenCodes::close(self.code_table, slot, CodeCloseReason::Used, device) {
+            return Err(internal(here!()).into());
+        }
+        self.step(SECTION_REQUESTS, here!());
+        Ok(())
+    }
+
+    /// The place of the next request in the order of bootstrapping, after every one held.
+    fn next_request_order(&self) -> Option<u32> {
+        self.request_table
+            .iter()
+            .filter_map(|entry| entry.request.as_ref())
+            .map(|request| request.order)
+            .max()
+            .map_or(Some(0), |last| last.checked_add(1))
+    }
+
+    /// Goes on with the records of the requests: queues their writes and deletions as the table of
+    /// records has room, and tells the application of each written one, in the order of
+    /// bootstrapping.
+    pub(super) fn advance_admission_requests(&mut self) -> Result<(), Failure> {
+        for slot in self.request_slots() {
+            let Some(entry) = self.request_table.get(slot).copied() else { continue };
+            if !self.store.has_room(self.store_table, 1) {
+                break;
+            }
+            if entry.deletion == Deletion::Owed && !self.store_has_request(slot) {
+                self.queue_record(StoreContent::DeleteAdmissionRequest { slot })?;
+                self.set_deletion(slot, Deletion::Writing);
+            } else if entry.request.is_some_and(|request| request.stage == RequestStage::WriteOwed) {
+                self.queue_record(StoreContent::AdmissionRequest { slot })?;
+                if let Some(request) = self.held_request_mut(slot) {
+                    request.stage = RequestStage::Writing;
+                }
+            }
+        }
+        for _ in self.request_slots() {
+            if !self.events.has_room(self.event_table) {
+                return Ok(());
+            }
+            let next = self
+                .request_table
+                .iter()
+                .enumerate()
+                .filter_map(|(slot, entry)| entry.request.map(|request| (slot, request)))
+                .filter(|(_, request)| request.stage == RequestStage::Stored)
+                .min_by_key(|(_, request)| request.order);
+            let Some((slot, request)) = next else { return Ok(()) };
+            self.report_request(slot, &request)?;
+        }
+        Ok(())
+    }
+
+    /// Whether a record of slot `slot` waits to be written or confirmed.
+    fn store_has_request(&self, slot: usize) -> bool {
+        self.store.holds(self.store_table, |content| *content == StoreContent::AdmissionRequest { slot })
+    }
+
+    /// Sets where the deletion of the record of slot `slot` stands.
+    fn set_deletion(&mut self, slot: usize, deletion: Deletion) {
+        if let Some(entry) = self.request_table.get_mut(slot) {
+            entry.deletion = deletion;
+        }
+    }
+
+    /// Tells the application of the request of slot `slot`, whose record is written, and exchanges
+    /// session announcements with the device from now on (format 9.9).
+    fn report_request(&mut self, slot: usize, request: &HeldRequest) -> Result<(), Failure> {
+        let event_slot = self.events.next_slot(self.event_table).ok_or_else(|| internal(here!()))?;
+        let record = self
+            .areas
+            .admission_requests
+            .get(place(self.areas.request_stride, slot).ok_or_else(|| internal(here!()))?)
+            .and_then(|place| place.get(..request.length))
+            .ok_or_else(|| internal(here!()))?;
+        let read = decode_admission_request(record, &self.config).map_err(|_| internal(here!()))?;
+        let code_number = KeyReference::new(read.code_number).ok_or_else(|| internal(here!()))?;
+        let [name] = lay_in_event_place(self.areas.event_payloads, event_slot, [read.proposed_display_name.0])
+            .ok_or_else(|| internal(here!()))?;
+        self.report(Event::AdmissionRequestHeld { device: request.device, code_number, name })?;
+        if let Some(code_slot) = request.code_slot {
+            OpenCodes::request_reported(self.code_table, code_slot);
+            self.greet_bootstrapped(code_slot)?;
+            self.end_exchange(code_slot);
+        }
+        if let Some(request) = self.held_request_mut(slot) {
+            request.stage = RequestStage::Reported;
+            request.code_slot = None;
+        }
+        self.step(SECTION_REQUESTS, here!());
+        Ok(())
+    }
+
+    /// Takes the confirmation of the record of the request of slot `slot`.
+    pub(super) fn request_record_stored(&mut self, slot: usize, written: bool) {
+        // Another stage: the request ended while its record was written, and the deletion follows.
+        if let Some(request) = self.held_request_mut(slot).filter(|request| request.stage == RequestStage::Writing) {
+            request.stage = if written { RequestStage::Stored } else { RequestStage::WriteFailed };
+        }
+    }
+
+    /// Takes the confirmation of the deletion of the record of slot `slot`.
+    pub(super) fn request_record_deleted(&mut self, slot: usize, written: bool) {
+        self.set_deletion(slot, if written { Deletion::None } else { Deletion::Failed });
+    }
+
+    /// Whether the core holds an admission request.
+    pub(super) fn holds_requests(&self) -> bool {
+        self.request_table.iter().any(|entry| entry.request.is_some())
+    }
+
+    /// Whether records of admission requests are still to be deleted, and none of these failed.
+    pub(super) fn deletes_requests(&self) -> bool {
+        self.request_table.iter().any(|entry| matches!(entry.deletion, Deletion::Owed | Deletion::Writing))
+    }
+
+    /// Has what could not be written written again, when a session begins.
+    pub(super) fn retry_admission_requests(&mut self) {
+        for entry in self.request_table.iter_mut() {
+            if let Some(request) = entry.request.as_mut().filter(|request| request.stage == RequestStage::WriteFailed) {
+                request.stage = RequestStage::WriteOwed;
+            }
+            if entry.deletion == Deletion::Failed {
+                entry.deletion = Deletion::Owed;
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // The sessions of the devices bootstrapped (format 7.2, 8.5, 9.9).
+
+    /// Holds the session of the device of the exchange of slot `slot`, unless it announced one already:
+    /// the host owes it an addressed session announcement. Without a free entry of the table of
+    /// peers the device is heard when it announces its session itself.
+    fn greet_bootstrapped(&mut self, slot: usize) -> Result<(), Failure> {
+        let Some(exchange) = self.exchange(slot) else { return Ok(()) };
+        if self.peer_slot(exchange.device.as_bytes()).is_none() {
+            let facts = LineFacts { line_index: NO_LINE, link: PeerLink::default() };
+            self.hold_session_of_exchange(slot, facts)?;
+        }
+        Ok(())
+    }
+
+    /// Holds the session of the other device of the exchange of slot `slot` as that of a peer with
+    /// `facts`, if the table of peers has a free entry: the own addressed session announcement is owed
+    /// to it.
+    pub(super) fn hold_session_of_exchange(&mut self, slot: usize, facts: LineFacts) -> Result<(), Failure> {
+        let (Some(exchange), Some(peer)) = (self.exchange(slot), self.free_peer_slot()) else { return Ok(()) };
+        let (suite, _) = self.group_crypto()?;
+        let held = self.group.ok_or_else(|| internal(here!()))?;
+        let (device, session, boot_count, address) =
+            (exchange.device, exchange.session, exchange.boot_count, exchange.address);
+        // The area is taken out of the core while the session is read from it, and put back.
+        let area = core::mem::take(&mut self.areas.exchange_bytes);
+        let kept = match exchange_view(area, suite, slot) {
+            None => Err(internal(here!())),
+            Some(bytes) => {
+                let announced = Announcement::Session(SessionAnnouncement {
+                    minor_version: OWN_MINOR_VERSION,
+                    epoch: held.epoch,
+                    device: device.as_bytes(),
+                    session_key: bytes.session_key,
+                    boot_count,
+                    tail: &[],
+                    device_signature: &[],
+                });
+                self.keep_peer_session(peer, device, facts, session, &announced)
+            }
+        };
+        self.areas.exchange_bytes = area;
+        kept?;
+        self.remember_address(peer, &address, self.time);
+        Ok(())
+    }
+
+    /// Host: takes an announcement of a session of a device it bootstrapped and no group state it
+    /// holds names, checked with the key of its admission request, or of its exchange until the
+    /// request is written (format 8.5, 7.5). `None` if `device` is none of them.
+    pub(super) fn take_bootstrapped_announcement(
+        &mut self,
+        from: &TransportAddress,
+        announcement: &Announcement<'_>,
+        device: KeyReference,
+    ) -> Option<Result<(), Refusal>> {
+        let facts = LineFacts { line_index: NO_LINE, link: PeerLink::default() };
+        if let Some(slot) = self.request_of_device(device, false) {
+            let area = core::mem::take(&mut self.areas.admission_requests);
+            let record = place(self.areas.request_stride, slot).and_then(|place| area.get(place));
+            let length = self.held_request(slot).map_or(0, |request| request.length);
+            let request = record
+                .and_then(|record| record.get(..length))
+                .and_then(|record| decode_admission_request(record, &self.config).ok())
+                .map(|request| request.device_key);
+            let taken = match request {
+                Some(key) => self.take_checked_announcement(from, announcement, MemberKey::Given(key), facts, device),
+                None => Err(internal(here!()).into()),
+            };
+            self.areas.admission_requests = area;
+            return Some(taken);
+        }
+        let slot = self.exchange_slots().find(|slot| {
+            self.exchange(*slot).is_some_and(|exchange| exchange.device == device && exchange.keys.is_some())
+        })?;
+        let (suite, _) = self.group_crypto().ok()?;
+        let area = core::mem::take(&mut self.areas.exchange_bytes);
+        let taken = match exchange_view(area, suite, slot) {
+            Some(bytes) => {
+                self.take_checked_announcement(from, announcement, MemberKey::Given(bytes.device_key), facts, device)
+            }
+            None => Err(internal(here!()).into()),
+        };
+        self.areas.exchange_bytes = area;
+        Some(taken)
+    }
+
+    /// Whether the own answer owed to `peer` waits: a device this host bootstrapped is answered once its
+    /// admission request is written (format 9.9).
+    pub(super) fn answer_waits_for_request(&self, peer: &super::peers::Peer) -> bool {
+        peer.is_bootstrapped() && !self.holds_request_of(peer.device)
+    }
+
+    /// Forgets the session of the device of the exchange of slot `slot`, if it announced one before
+    /// its admission request was made and the exchange ends without one.
+    pub(super) fn forget_unrequested_peer(&mut self, slot: usize) {
+        let Some(device) = self.exchange(slot).map(|exchange| exchange.device) else { return };
+        if self.request_of_device(device, false).is_none() {
+            self.forget_bootstrapped_peer(device);
+        }
+    }
+
+    /// The same of every exchange.
+    pub(super) fn forget_unrequested_peers(&mut self) {
+        for slot in self.exchange_slots() {
+            self.forget_unrequested_peer(slot);
+        }
+    }
+
+    /// Forgets the session of `device`, if no group state held names that device.
+    fn forget_bootstrapped_peer(&mut self, device: KeyReference) {
+        let slot = self.peer_slot(device.as_bytes()).filter(|slot| {
+            self.peer_table
+                .get(*slot)
+                .and_then(|entry| entry.peer.as_ref())
+                .is_some_and(super::peers::Peer::is_bootstrapped)
+        });
+        if let Some(slot) = slot {
+            self.forget_peer(slot);
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // What the group owner decides on (`api.md` 8.3; see [`super::requests`]).
+
+    /// The slot of the stored request at `position` in the order of bootstrapping, from 0.
+    pub(super) fn request_at(&self, position: u32) -> Option<usize> {
+        let position = usize::try_from(position).ok()?;
+        let mut last: Option<(u32, usize)> = None;
+        for _ in 0..=position.min(self.request_table.len()) {
+            let next = self
+                .request_table
+                .iter()
+                .enumerate()
+                .filter_map(|(slot, entry)| entry.stored().map(|request| (request.order, slot)))
+                .filter(|(order, _)| last.is_none_or(|(last, _)| *order > last))
+                .min();
+            last = Some(next?);
+        }
+        last.map(|(_, slot)| slot)
+    }
+
+    /// What the application is given of the request of slot `slot`.
+    pub(super) fn request_state(&self, slot: usize) -> Option<super::requests::AdmissionRequest<'_>> {
+        let device = self.held_request(slot)?.device;
+        let request = self.read_request(slot)?;
+        Some(super::requests::AdmissionRequest {
+            device,
+            device_key: request.device_key,
+            proposed_display_name: request.proposed_display_name.0,
+            code_number: request.code_number,
+        })
+    }
+
+    /// The slot of the stored request whose code number is `code_number`; of two with one code
+    /// number, the first.
+    pub(super) fn request_by_number(&self, code_number: &[u8]) -> Option<usize> {
+        self.request_slots()
+            .filter(|slot| self.request_table.get(*slot).is_some_and(|entry| entry.stored().is_some()))
+            .find(|slot| self.read_request(*slot).is_some_and(|request| request.code_number == code_number))
+    }
+
+    /// Ends the request of slot `slot`: its record is deleted, and the session of its device forgotten
+    /// if `forgets_session`.
+    pub(super) fn delete_request(&mut self, slot: usize, forgets_session: bool) {
+        let Some(entry) = self.request_table.get_mut(slot) else { return };
+        let Some(request) = entry.request.take() else { return };
+        entry.deletion = Deletion::Owed;
+        if let Some(area) =
+            place(self.areas.request_stride, slot).and_then(|place| self.areas.admission_requests.get_mut(place))
+        {
+            area.zeroize();
+        }
+        self.store.unqueue(self.store_table, |content| *content == StoreContent::AdmissionRequest { slot });
+        if let Some(code_slot) = request.code_slot {
+            OpenCodes::request_reported(self.code_table, code_slot);
+            self.end_exchange(code_slot);
+        }
+        if forgets_session {
+            self.forget_bootstrapped_peer(request.device);
+        }
+    }
+
+    /// Deletes the admission requests of the devices that the group state the host holds names (format
+    /// 8.5, 11.4), and ends every exchange with one of them that has none yet, such as one with another code,
+    /// so that it leads to none. Their sessions stay: they take the place of their line.
+    pub(super) fn delete_admitted_requests(&mut self) {
+        for slot in self.request_slots() {
+            let device = self.held_request(slot).map(|request| request.device);
+            if device.is_some_and(|device| self.hosted_line_of(device.as_bytes()).is_some()) {
+                self.delete_request(slot, false);
+            }
+        }
+        for slot in self.exchange_slots() {
+            let device = self.exchange(slot).map(|exchange| exchange.device);
+            if device.is_some_and(|device| self.hosted_line_of(device.as_bytes()).is_some()) {
+                self.end_exchange(slot);
+            }
+        }
+    }
+
+    /// Deletes every admission request, when the device is the host no longer: they do not pass to the
+    /// next one (format 8.5, 11.6).
+    pub(super) fn delete_admission_requests(&mut self) {
+        for slot in self.request_slots() {
+            self.delete_request(slot, true);
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // The records given back (`api.md` 5.2).
+
+    /// Where the record given back under `index` goes: the place of its slot.
+    pub(super) fn loading_request(&self, index: u32) -> Option<usize> {
+        let slot = usize::try_from(index).ok()?;
+        self.request_table.get(slot)?.is_free().then_some(slot)
+    }
+
+    /// Takes the record of an admission request of `length` bytes given back under `index`, which is
+    /// in the place of its slot.
+    pub(super) fn load_admission_request(&mut self, index: u32, length: usize) -> Result<(), RecordRefusal> {
+        let slot = self.loading_request(index).ok_or(RecordRefusal::invalid("index"))?;
+        let record = place(self.areas.request_stride, slot)
+            .and_then(|place| self.areas.admission_requests.get(place))
+            .and_then(|place| place.get(..length))
+            .ok_or(RecordRefusal::invalid("length"))?;
+        let read = decode_admission_request(record, &self.config)?;
+        let same_order =
+            self.request_table.iter().any(|entry| entry.request.is_some_and(|request| request.order == read.order));
+        if same_order {
+            return Err(RecordRefusal::invalid("order"));
+        }
+        let crypto = crate::crypto::suite_crypto(read.suite).ok_or(RecordRefusal::invalid("cipher_suite"))?;
+        let device = super::bootstrap_checks::key_reference(crypto, read.device_key)
+            .map_err(|_| RecordRefusal::invalid("device_key"))?;
+        let request = HeldRequest { order: read.order, device, length, code_slot: None, stage: RequestStage::Reported };
+        let entry = self.request_table.get_mut(slot).ok_or(RecordRefusal::invalid("index"))?;
+        entry.request = Some(request);
+        Ok(())
+    }
+
+    /// Checks the admission requests given back against the group of the first session: a host keeps
+    /// those of its cipher suite that its group state does not name, and any other device deletes
+    /// them.
+    pub(super) fn take_admission_requests(&mut self, suite: Option<CipherSuite>) -> Result<(), Failure> {
+        if suite.is_none() || self.hosted.is_none() {
+            self.delete_admission_requests();
+            return Ok(());
+        }
+        let other_suite =
+            self.request_slots().filter_map(|slot| self.read_request(slot)).any(|request| Some(request.suite) != suite);
+        if other_suite {
+            return Err(Failure::new(Status::InvalidRecord, SECTION_RECORDS, here!()).with_rule(Rule::CipherSuite));
+        }
+        self.delete_admitted_requests();
+        Ok(())
+    }
+}

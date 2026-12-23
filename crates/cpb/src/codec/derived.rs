@@ -4,8 +4,7 @@
 //! Inputs that are never sent but are hashed, signed, keyed or expanded: the signature content
 //! (format 3.4), the content a new device signs (format 8.2), the short code context (format
 //! 8.6), the label of an expansion and the key context (format 10.1, 10.2), the binder input
-//! (format 10.3), the input of a reference hash (format 10.4) and the information of an owner
-//! request (format 11.3).
+//! (format 10.3) and the input of a reference hash (format 10.4).
 //!
 //! Each is written into a [`Sink`], which may be a hash, so that no input has to be held whole.
 
@@ -44,18 +43,8 @@ pub mod label {
     pub const KEY_POINTER: Label = Label(b"CPB key pointer");
     /// `BinderInput` (format 10.3).
     pub const BINDER: Label = Label(b"CPB binder");
-    /// `OwnerRequestInfo` (format 11.3).
-    pub const OWNER_REQUEST: Label = Label(b"CPB owner request");
     /// `ShortCodeContext` (format 8.6).
     pub const SHORT_CODE: Label = Label(b"CPB short code");
-    /// `RefHash` of `request_ref` (format 11.3, 11.4).
-    pub const REQUEST_REFERENCE: Label = Label(b"CPB request reference");
-    /// HPKE Export of the host response (format 11.4).
-    pub const HOST_RESPONSE: Label = Label(b"CPB host response");
-    /// `ExpandWithLabel` of the response key (format 11.4).
-    pub const RESPONSE_KEY: Label = Label(b"CPB response key");
-    /// `ExpandWithLabel` of the response nonce (format 11.4).
-    pub const RESPONSE_NONCE: Label = Label(b"CPB response nonce");
     /// `RefHash` of a key reference (format 10.4).
     pub const KEY_REFERENCE: Label = Label(b"CPB key reference");
     /// `RefHash` of a session reference (format 10.4).
@@ -82,12 +71,7 @@ pub mod label {
         PACKET_IV,
         KEY_POINTER,
         BINDER,
-        OWNER_REQUEST,
         SHORT_CODE,
-        REQUEST_REFERENCE,
-        HOST_RESPONSE,
-        RESPONSE_KEY,
-        RESPONSE_NONCE,
         KEY_REFERENCE,
         SESSION_REFERENCE,
         CODE_NUMBER,
@@ -280,11 +264,9 @@ impl KeyContext<'_> {
     }
 }
 
-/// The context of an expansion with a label (format 10.1, 10.2, 11.4).
+/// The context of an expansion with a label (format 10.1, 10.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KdfContext<'a> {
-    /// The empty context of the response key and nonce (format 11.4).
-    Empty,
     /// The key context of a packet key, IV or key pointer (format 10.2).
     Key(KeyContext<'a>),
     /// A context already held as bytes (format 10.1: `opaque context<0..2^16-1>`).
@@ -316,7 +298,6 @@ impl KdfLabel<'_> {
         put_u16(sink, self.length, KDF_LENGTH)?;
         write_label(sink, self.label)?;
         match self.context {
-            KdfContext::Empty => put_u16(sink, 0, KDF_CONTEXT),
             KdfContext::Key(context) => {
                 let mut counter = Counter::new();
                 context.write(&mut counter)?;
@@ -422,37 +403,5 @@ impl RefHashInput<'_> {
                 }
             }
         }
-    }
-}
-
-const INFO_RECIPIENT: Place = Place::new("OwnerRequestInfo", "recipient", "11.3");
-const INFO_SESSION: Place = Place::new("OwnerRequestInfo", "recipient_session", "11.3");
-
-/// `OwnerRequestInfo` (format 11.3): the HPKE info of an owner request.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct OwnerRequestInfo<'a> {
-    /// `cipher_suite`.
-    pub cipher_suite: CipherSuite,
-    /// `group`: of the epoch the recipient holds.
-    pub group: Group<'a>,
-    /// `recipient`, Nh bytes.
-    pub recipient: &'a [u8],
-    /// `recipient_session`, Nh bytes.
-    pub recipient_session: &'a [u8],
-}
-
-impl OwnerRequestInfo<'_> {
-    /// Writes the info.
-    ///
-    /// # Errors
-    ///
-    /// A field has the wrong length, or the sink is full.
-    pub fn write<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
-        let hash = self.cipher_suite.lengths().hash;
-        write_label(sink, label::OWNER_REQUEST)?;
-        write_suite(sink, self.cipher_suite)?;
-        self.group.write(self.cipher_suite, sink)?;
-        put_fixed(sink, self.recipient, hash, INFO_RECIPIENT)?;
-        put_fixed(sink, self.recipient_session, hash, INFO_SESSION)
     }
 }

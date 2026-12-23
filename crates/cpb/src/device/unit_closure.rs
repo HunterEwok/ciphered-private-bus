@@ -183,7 +183,9 @@ fn a_member_behind_is_sent_the_updates_from_its_epoch_and_then_the_closure_once_
         for message in &sent {
             let _ = give_to(&mut nodes, FIRST, HOST, &message.bytes);
         }
+        let mut rounds = Rounds::default();
         while nodes[FIRST].core.state().role == Role::Member {
+            rounds.begin();
             write_records(&mut nodes[FIRST].core);
             nodes[FIRST].take_events();
             settle(&mut nodes);
@@ -212,8 +214,7 @@ fn a_member_of_an_epoch_whose_updates_are_dropped_is_told_so_once_and_not_the_cl
     assert_eq!(packets.len(), 1);
     assert_eq!(packets[0].bytes.len(), UNAVAILABLE_LENGTH);
     give_to(&mut nodes, FIRST, HOST, &packets[0].bytes).unwrap();
-    write_records(&mut nodes[FIRST].core);
-    assert_eq!(nodes[FIRST].core.state().stop_reason, StopReason::UpdateUnavailable);
+    assert!(nodes[FIRST].core.state().waits_for_owner_key_updates);
 }
 
 #[test]
@@ -323,7 +324,9 @@ fn evidence_that_its_own_key_is_copied_stops_the_host_after_the_closure() {
         let copy = signed_again(&nodes[HOST], &group, &copy);
         let message = if by_announcement { copy } else { evidence_of(&group, &nodes[HOST].public, &own, &copy) };
         give_to(&mut nodes, HOST, FIRST, &message).unwrap();
+        let mut rounds = Rounds::default();
         while nodes[HOST].core.state().role != Role::Stopped {
+            rounds.begin();
             write_records(&mut nodes[HOST].core);
             nodes[HOST].take_events();
             sent_by(&mut nodes[HOST]);

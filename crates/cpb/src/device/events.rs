@@ -6,6 +6,8 @@
 
 use super::log::KeyReference;
 use super::names::StopReason;
+use super::short_code_device::WindowCloseReason;
+use super::short_code_records::ShortCodeFailures;
 use super::transfers::{EndReason, TransferId};
 use crate::codec::MAX_PAYLOAD_LENGTH;
 
@@ -13,10 +15,22 @@ use crate::codec::MAX_PAYLOAD_LENGTH;
 pub const EVENT_KIND_SESSION_STARTED: u32 = 0;
 /// `CPB_EVENT_STOPPED`, the value of `cpb_event_kind` of [`Event::Stopped`].
 pub const EVENT_KIND_STOPPED: u32 = 11;
+/// `CPB_EVENT_SHORT_CODE_ATTEMPT_FAILED`.
+pub const EVENT_KIND_SHORT_CODE_ATTEMPT_FAILED: u32 = 19;
+/// `CPB_EVENT_SHORT_CODE_WINDOW_CLOSED`.
+pub const EVENT_KIND_SHORT_CODE_WINDOW_CLOSED: u32 = 20;
 /// `CPB_EVENT_HOST_LOST`.
 pub const EVENT_KIND_HOST_LOST: u32 = 21;
 /// `CPB_EVENT_GROUP_CLOSED`.
 pub const EVENT_KIND_GROUP_CLOSED: u32 = 22;
+/// `CPB_EVENT_UPDATE_UNAVAILABLE`.
+pub const EVENT_KIND_UPDATE_UNAVAILABLE: u32 = 23;
+/// `CPB_EVENT_BOOTSTRAPPED`.
+pub const EVENT_KIND_BOOTSTRAPPED: u32 = 13;
+/// `CPB_EVENT_ADMISSION_REQUEST_HELD`.
+pub const EVENT_KIND_ADMISSION_REQUEST_HELD: u32 = 14;
+/// `CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED`.
+pub const EVENT_KIND_BOOTSTRAPPING_CODE_CLOSED: u32 = 15;
 /// `CPB_EVENT_PEER_SESSION_STARTED`.
 pub const EVENT_KIND_PEER_SESSION_STARTED: u32 = 4;
 /// `CPB_EVENT_EPOCH_CHANGED`.
@@ -48,7 +62,7 @@ pub const EVENT_KIND_TRANSFER_WRITABLE: u32 = 17;
 /// Where bytes an event lends lie until the next call into the core: the payload of an accepted
 /// data packet, or a display name as it was when the event happened, at the place of its event in
 /// the table of events.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PayloadPlace {
     pub(super) event_slot: usize,
     pub(super) offset: usize,
@@ -219,11 +233,57 @@ pub enum Event {
         reason: EndReason,
     },
     /// `CPB_EVENT_HOST_LOST`: the core took a group state that names another host and is the host no
-    /// longer (format 7.4, 11).
+    /// longer (format 7.4, 11.6).
     HostLost,
     /// `CPB_EVENT_GROUP_CLOSED`: the host took the group closure and goes on only for the group
     /// members behind (format 6.6).
     GroupClosed,
+    /// `CPB_EVENT_UPDATE_UNAVAILABLE`: the host told that it no longer keeps the owner key updates
+    /// the core needs to reach the current epoch, and the core waits for them (format 9.8).
+    UpdateUnavailable,
+    /// `CPB_EVENT_BOOTSTRAPPED`: the new device was bootstrapped: it knows the group and waits for a group
+    /// state that names it (goal 2).
+    Bootstrapped {
+        /// The host.
+        device: KeyReference,
+        /// The code number of its bootstrapping code.
+        code_number: KeyReference,
+    },
+    /// `CPB_EVENT_ADMISSION_REQUEST_HELD`: a new device was bootstrapped and waits for the decision of the
+    /// group owner (format 8.5).
+    AdmissionRequestHeld {
+        /// The new device.
+        device: KeyReference,
+        /// The code number of its bootstrapping code.
+        code_number: KeyReference,
+        /// The display name it proposed ([`super::Core::event_bytes`]).
+        name: PayloadPlace,
+    },
+    /// `CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED`: a bootstrapping code of the host closed (format 8.1).
+    BootstrappingCodeClosed {
+        /// The new device that was answered with it; none if none was.
+        device: KeyReference,
+        /// Its code number.
+        code_number: KeyReference,
+        /// The number the host gave it.
+        code_id: u32,
+        /// Why.
+        reason: super::bootstrap_codes::CodeCloseReason,
+    },
+    /// `CPB_EVENT_SHORT_CODE_ATTEMPT_FAILED`: an attempt with the short code of the new device failed (format
+    /// 8.6).
+    ShortCodeAttemptFailed {
+        /// The failed attempts, this one included.
+        counts: ShortCodeFailures,
+    },
+    /// `CPB_EVENT_SHORT_CODE_WINDOW_CLOSED`: the window for the short code of the new device closed (format
+    /// 8.6).
+    ShortCodeWindowClosed {
+        /// The failed attempts, one in progress included.
+        counts: ShortCodeFailures,
+        /// Why.
+        reason: WindowCloseReason,
+    },
     /// `CPB_EVENT_STOPPED`: the core takes no step in its group from now on (`api.md` 3.3).
     Stopped {
         /// Why.
@@ -252,6 +312,12 @@ impl Event {
             Self::TransferEnded { .. } => EVENT_KIND_TRANSFER_ENDED,
             Self::HostLost => EVENT_KIND_HOST_LOST,
             Self::GroupClosed => EVENT_KIND_GROUP_CLOSED,
+            Self::UpdateUnavailable => EVENT_KIND_UPDATE_UNAVAILABLE,
+            Self::Bootstrapped { .. } => EVENT_KIND_BOOTSTRAPPED,
+            Self::AdmissionRequestHeld { .. } => EVENT_KIND_ADMISSION_REQUEST_HELD,
+            Self::BootstrappingCodeClosed { .. } => EVENT_KIND_BOOTSTRAPPING_CODE_CLOSED,
+            Self::ShortCodeAttemptFailed { .. } => EVENT_KIND_SHORT_CODE_ATTEMPT_FAILED,
+            Self::ShortCodeWindowClosed { .. } => EVENT_KIND_SHORT_CODE_WINDOW_CLOSED,
             Self::Stopped { .. } => EVENT_KIND_STOPPED,
         }
     }

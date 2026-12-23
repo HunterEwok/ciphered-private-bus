@@ -351,13 +351,24 @@ fn with_epoch_moved(message: &mut AnnouncementWithLine<'_>, later: bool) {
 }
 
 #[test]
-fn an_announcement_of_a_later_epoch_is_discarded_and_the_state_asked_for() {
-    assert_eq!(discard_of_changed(|message, _| with_epoch_moved(message, true)), (Rule::GroupStateNumber, true));
+fn an_announcement_of_a_later_epoch_is_discarded_and_only_a_later_state_asked_for() {
+    assert_eq!(discard_of_changed(|message, _| with_epoch_moved(message, true)), (Rule::Epoch, false));
     let rule = discard_of_changed(|message, _| {
         with_epoch_moved(message, true);
         message.group_state_number -= 1;
     });
-    assert_eq!(rule, (Rule::GroupStateNumber, true), "a later epoch is asked for whatever its number");
+    assert_eq!(rule, (Rule::Epoch, false), "an earlier group state is not asked for");
+    let rule = discard_of_changed(|message, _| {
+        with_epoch_moved(message, true);
+        message.group_state_number += 1;
+    });
+    assert_eq!(rule, (Rule::GroupStateNumber, true), "a later number of the same epoch");
+    let rule = discard_of_changed(|message, _| {
+        with_epoch_moved(message, true);
+        message.group_state_epoch += EPOCH_STEP;
+        message.group_state_number -= 1;
+    });
+    assert_eq!(rule, (Rule::GroupStateNumber, true), "a group state of a later epoch, whatever its number");
 }
 
 #[test]

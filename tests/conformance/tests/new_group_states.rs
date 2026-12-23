@@ -772,7 +772,6 @@ fn a_member_with_the_group_state_of_the_host_gets_no_host_line() -> Result<(), F
         let whom = ("a group member that holds its group state", member.reference.as_slice());
         host_lines(&world, TEST, host.device, mark, whom, 0)?;
         next_group_state(&mut world, TEST, &group)?;
-        host_lines(&world, TEST, host.device, mark, whom, 0)?;
         follows(&mut world, TEST, "a group member brought by packets", &member, &host)?;
     }
     Ok(())

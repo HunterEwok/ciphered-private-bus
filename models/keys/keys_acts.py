@@ -28,7 +28,7 @@ The script also checks:
  - the bodies of the two restrictions, and of each variant of StoppedActsNothing, against the parts named here,
    and the lemmas that state them: a part left out by hand would leave a stopped device free;
  - that a device takes what the group owner signs from anybody: the rules that take a group state, a removal,
-   an owner key update record or the group closure hold no session, so no sender is asked for.
+   an owner key update record, the group closure or a group copy hold no session, so no sender is asked for.
 Comments, `//` and `/* */`, are read as blanks.
 
 usage: python3 keys_acts.py           compare keys.spthy with the text this script writes, and say where they differ
@@ -44,6 +44,7 @@ FACTS = {'Bound': (0, 1), 'Peer': (0, 1), 'Line': (0, 1), 'Made': (0, 7), 'CodeH
          'Entry': (0, 1)}
 # rules of the group owner and of the adversary: no step of a device
 NOT_DEVICE = {'Owner', 'Device', 'Found', 'ApproveRoot', 'ApproveUpdate', 'Approve', 'ApproveAbsent', 'ApproveClosure',
+              'ProveNextKey',
               'Capture', 'CaptureSession', 'CaptureSecret', 'CaptureAdmissions', 'RevealOwner', 'LeakCodeSecret',
               'GuessCode', 'OfflineTest', 'OfflineNumber', 'AdvTree', 'AdvAbsent'}
 # steps of a device that name no group, and why
@@ -59,44 +60,54 @@ NO_GROUP = {
                           'group names it (BootstrapTake)',
     'BootstrapAnswerNewShort': 'the second step of a new device with a short code, which holds no group yet; the step '
                                'that takes the group names it (BootstrapTake)',
+    'TakeCopy': 'a new device takes its group from a group copy and holds none before it',
 }
 # rule -> (the action it carries instead, or None for none, and why)
-EXEMPT = {'LearnClosure': (None, 'taking the group closure is not a step in the group (stopped_acts_nothing)'),
+EXEMPT = {'LearnClosure': (None, 'taking the group closure is not a step in the group '
+                                 '(nothing_is_done_after_group_closure)'),
           'SendUnavailable': ('ActsLeft', 'the host tells a member of a group it left that the update is unavailable '
-                                          '(executable_unavailable)')}
+                                          '(host_reports_that_it_cannot_bring_a_member_to_the_epoch)')}
 # rules of a session exchange: ActsLeft, and Exchange(device, group, host of the state of the !Peer it reads)
 EXCHANGE = ('Answer', 'AnswerBack', 'Accept')
 ACTIONS = ('Acts', 'ActsLeft', 'Exchange')
 # the rules that take what the group owner signs: from anybody, so with no session among their premises
-FROM_ANYONE = ('LearnState', 'PassEpoch', 'TakeRemoved', 'LearnClosure')
+FROM_ANYONE = ('LearnState', 'PassEpoch', 'TakeRemoved', 'LearnClosure', 'TakeCopy')
 SESSION_FACTS = ('Sess', 'Made', 'Got')
 
-# MovedActsNothing, and the parts of StoppedActsNothing: (name, the variant that drops it, text)
-MOVED_ACTS = '(All X G G2 s #i #j. Moved(X, G, G2, s) @ i & Acts(X, G) @ j ==> #j < #i | #j = #i)'
+# MovedActsNothing, and the parts of StoppedActsNothing: (name, the variant that drops it, text); each part has a
+# lemma of its own
+MOVED_STEPS = '(All X G G2 s #i #j. Moved(X, G, G2, s) @ i & Acts(X, G) @ j ==> #j < #i | #j = #i)'
 MOVED_EXCHANGE = '(All X G G2 s H #i #j. Moved(X, G, G2, s) @ i & Exchange(X, G, H) @ j & not (X = H) ==> #j < #i)'
-MOVED = MOVED_ACTS + ' & ' + MOVED_EXCHANGE
-# the variant that drops the second part of MovedActsNothing (MOVED_ACTS drops the whole restriction)
-MOVED_EXCHANGE_VARIANT = 'EXCHANGE_AFTER_MOVE'
+MOVED = MOVED_STEPS + ' & ' + MOVED_EXCHANGE
+# the variants that drop MovedActsNothing whole, and its second part only
+MOVED_VARIANT = 'WITHOUT_LEAVING_THE_EARLIER_EPOCH'
+MOVED_EXCHANGE_VARIANT = 'WITHOUT_END_OF_EXCHANGE_IN_EARLIER_EPOCH'
 STOP_PARTS = (
-    ('closure', 'CLOSED_ACTS', 'LearnedClosure(X, G, e)', 'X G e', 'X, G', False),
-    ('removal', 'REMOVED_ACTS', 'Removed(X, G, e)', 'X G e', 'X, G', True),
-    ('unavailable', 'UNAVAILABLE_ACTS', "StatePacketTaken(A, ekA, H, ekH, O, e, <'unavailable'>)", 'A ekA H ekH O e', 'A, O', True),
-    ('evidence', 'OWN_EVIDENCE_ACTS', 'Evidence(X, X, ek1, ek2, c)', 'X ek1 ek2 c G', 'X, G', False),
-    ('raise', 'RAISED_ACTS', 'Raised(X, c)', 'X c G', 'X, G', True),
+    ('closure', 'WITHOUT_STOP_AFTER_GROUP_CLOSURE', 'LearnedClosure(X, G, e)', 'X G e', 'X, G', False),
+    ('removal', 'WITHOUT_STOP_AFTER_REMOVAL', 'Removed(X, G, e)', 'X G e', 'X, G', True),
+    ('evidence', 'WITHOUT_STOP_AFTER_OWN_KEY_EVIDENCE', 'Evidence(X, X, ek1, ek2, c)', 'X ek1 ek2 c G', 'X, G', False),
+    ('raise', 'WITHOUT_END_OF_SESSION_AFTER_RAISE', 'Raised(X, c)', 'X c G', 'X, G', True),
 )
 
 
+# the lemma that states each part
+LEMMAS = {'closure': 'nothing_is_done_after_group_closure', 'removal': 'nothing_is_done_after_removal',
+          'evidence': 'nothing_is_done_after_evidence_against_the_own_key',
+          'raise': 'nothing_is_done_after_a_raise_of_the_boot_count'}
+
+
+def stop_part(part):
+    """one part of StoppedActsNothing: no Acts after the stop (or at it, where the step that stops is a step in
+    the group) and no ActsLeft after it"""
+    _, _, fact, vs, grp, same = next(p for p in STOP_PARTS if p[0] == part)
+    tail = '#j < #i | #j = #i' if same else '#j < #i'
+    return ('(All %s #i #j. %s @ i & Acts(%s) @ j ==> %s)' % (vs, fact, grp, tail)
+            + ' & (All %s #i #j. %s @ i & ActsLeft(%s) @ j ==> #j < #i)' % (vs, fact, grp))
+
+
 def stop_body(drop=None):
-    """the formula of StoppedActsNothing without the part named drop: for each stop, no Acts after it (or at it,
-    where the step that stops is a step in the group) and no ActsLeft after it"""
-    out = []
-    for name, variant, fact, vs, grp, same in STOP_PARTS:
-        if name == drop:
-            continue
-        tail = '#j < #i | #j = #i' if same else '#j < #i'
-        out.append('(All %s #i #j. %s @ i & Acts(%s) @ j ==> %s)' % (vs, fact, grp, tail))
-        out.append('(All %s #i #j. %s @ i & ActsLeft(%s) @ j ==> #j < #i)' % (vs, fact, grp))
-    return ' & '.join(out)
+    """the formula of StoppedActsNothing without the part named drop"""
+    return ' & '.join(stop_part(name) for name, *_ in STOP_PARTS if name != drop)
 
 
 def skip_comment(s, i):
@@ -215,8 +226,8 @@ def flat(t):
 def check_formulas(s):
     errors = []
     got = formulas(s, 'restriction')
-    want = {('MovedActsNothing', '#ifdef not MOVED_ACTS & not ' + MOVED_EXCHANGE_VARIANT): MOVED,
-            ('MovedActsNothing', '#ifdef ' + MOVED_EXCHANGE_VARIANT): MOVED_ACTS,
+    want = {('MovedActsNothing', '#ifdef not %s & not %s' % (MOVED_VARIANT, MOVED_EXCHANGE_VARIANT)): MOVED,
+            ('MovedActsNothing', '#ifdef ' + MOVED_EXCHANGE_VARIANT): MOVED_STEPS,
             ('StoppedActsNothing', '#ifdef not ' + ' & not '.join(v for _, v, *_ in STOP_PARTS if v)): stop_body()}
     for name, variant, *_ in STOP_PARTS:
         if variant:
@@ -233,7 +244,8 @@ def check_formulas(s):
         if k not in seen:
             errors.append('the restriction %s under %s is not in the model' % k)
     lemmas = {n: b for n, _, b in formulas(s, 'lemma')}
-    for name, body in (('moved_acts_nothing', MOVED), ('stopped_acts_nothing', stop_body())):
+    stated = [(LEMMAS[part], stop_part(part)) for part, *_ in STOP_PARTS]
+    for name, body in [('nothing_is_done_in_an_epoch_already_left', MOVED), *stated]:
         if lemmas.get(name) != flat(body):
             errors.append('the lemma %s does not state its restriction' % name)
     return errors

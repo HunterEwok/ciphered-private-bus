@@ -276,7 +276,7 @@ values = [
   { name = "CPB_STATUS_WRONG_STATE", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 9, description = "The call does not fit the state of the object, for example a record loaded after the session started, or a draft while something the group owner approved is not yet taken, or any call after cpb_core_wipe." },
   { name = "CPB_STATUS_NOT_PERMITTED", class = "CPB_ERROR_CLASS_NEEDS_PERSON", value = 10, description = "The group state the core holds gives no permission for this action (goal 7)." },
   { name = "CPB_STATUS_SUSPENDED", class = "CPB_ERROR_CLASS_RETRY_LATER", value = 11, description = "The host has suspended the outgoing transfers of this device (goal 9)." },
-  { name = "CPB_STATUS_NOT_READY", class = "CPB_ERROR_CLASS_RETRY_LATER", value = 12, description = "The device holds no group state certificate in this session yet and sends no transfer (goal 9)." },
+  { name = "CPB_STATUS_NOT_READY", class = "CPB_ERROR_CLASS_RETRY_LATER", value = 12, description = "The device holds no group state certificate in this session yet, or, on the host, no group state of the epoch of the receiver yet, and sends no transfer (goal 9, format 9.5)." },
   { name = "CPB_STATUS_NO_PEER_SESSION", class = "CPB_ERROR_CLASS_RETRY_LATER", value = 13, description = "The core holds no session of the named device." },
   { name = "CPB_STATUS_TRANSFER_LIMIT", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 14, description = "The packet number is beyond the declared transfer length, or the transfer already sent its last packet (goal 4)." },
   { name = "CPB_STATUS_UNKNOWN_TRANSFER", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 15, description = "The core holds no such transfer: it never opened it, the transfer ended (goal 3), or the application cancelled it (cpb_core_cancel_transfer)." },
@@ -361,7 +361,7 @@ values = [
   { name = "CPB_CHECK_PERMISSION", value = 12, description = "The group state gives the sender no permission (goal 7)." },
   { name = "CPB_CHECK_SUSPENSION", value = 13, description = "The sender is suspended (goal 9)." },
   { name = "CPB_CHECK_CERTIFICATE_FIRST", value = 14, description = "No group state certificate yet in this session, and the sender is not the host (goal 9)." },
-  { name = "CPB_CHECK_SESSION", value = 15, description = "The packet is for another session of the receiver, or from a session of the sender older than the one held (goal 7)." },
+  { name = "CPB_CHECK_SESSION", value = 15, description = "The packet is for another session of the receiver, or from a session of the sender older than the one held or than the last one taken (goal 7, format 7.5)." },
   { name = "CPB_CHECK_GROUP_STATE_NUMBER", value = 16, description = "The packet was made under another group state, or a group state or group state certificate is older than the one held (goals 2, 9; format 6.7)." },
   { name = "CPB_CHECK_CONFLICTING_GROUP_STATE", value = 17, description = "A group state differs from one accepted under the same number (goal 2)." },
   { name = "CPB_CHECK_EPOCH", value = 18, description = "A message of another epoch than the one the core can take (goal 10, format 6.5)." },
@@ -601,7 +601,7 @@ traced = true
 description = "What the core reports to the application."
 values = [
   { name = "CPB_EVENT_SESSION_STARTED", value = 0, description = "A new session began and was announced; transfers of the previous session ended." },
-  { name = "CPB_EVENT_READY", value = 1, description = "The core holds a group state certificate in this session and may send transfers (goal 9). The host holds the last one it issued, also in the new session after an owner key update made on it (format C.1)." },
+  { name = "CPB_EVENT_READY", value = 1, description = "The core holds a group state certificate in this session and may open transfers (goal 9). The host holds the last one it issued, also in the new session after an owner key update made on it (format C.1); until it holds a group state of the new epoch, it opens none to a group member of that epoch (CPB_STATUS_NOT_READY, format 9.5)." },
   { name = "CPB_EVENT_GROUP_STATE_ACCEPTED", value = 2, description = "The core accepted a newer group state: number, epoch, role, own display name and the group's display name." },
   { name = "CPB_EVENT_EPOCH_CHANGED", value = 3, description = "The core moved to the next epoch by an owner key update that came on its own or in a group copy, once for each update (goal 10). A core that reaches a later epoch with a HostLine or a group state update packet reports only CPB_EVENT_GROUP_STATE_ACCEPTED, which gives the epoch." },
   { name = "CPB_EVENT_PEER_SESSION_STARTED", value = 4, description = "A session of a device linked by a permission, or of the host, is now held; transfers with it can begin." },

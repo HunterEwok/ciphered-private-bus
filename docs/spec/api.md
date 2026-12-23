@@ -410,10 +410,10 @@ test that gives the same times gets the same outputs.
 | Group owner | `cpb_core_create_group`, `cpb_core_take_group_copy`, the functions of the draft, `cpb_core_approve_draft`, `cpb_core_drop_admission_request`, `cpb_core_update_owner_key`, `cpb_core_sign_group_closure` (Section 8) |
 | Reading | `cpb_core_get_state`, `cpb_core_get_peer`, `cpb_core_get_peer_address` (Section 5.3), `cpb_core_get_device_key`, `cpb_core_get_admission_request` (Section 8.3) |
 
-A command that the group state does not permit gives `CPB_STATUS_NOT_PERMITTED`; one that the
-device may not make before it holds the group state certificate in this session gives
-`CPB_STATUS_NOT_READY`; one while the host suspends the device gives `CPB_STATUS_SUSPENDED`
-([GOALS], goals 7 and 9).
+A command that the group state does not permit gives `CPB_STATUS_NOT_PERMITTED`; one that the device
+may not make before it holds the group state certificate in this session, or on the host before it
+holds a group state of the epoch of the receiver, gives `CPB_STATUS_NOT_READY`; one while the host
+suspends the device gives `CPB_STATUS_SUSPENDED` ([GOALS], goals 7 and 9).
 
 ## 5. Outputs
 
@@ -990,7 +990,13 @@ for and does what the core says; this section lists where an application can bre
   (Section 5.2).
 - **Backups.** A record copied to another device or restored from a backup makes the device's key
   look copied, and the device stops (Section 5.2). An application MUST keep records on the device,
-  the group copy excepted.
+  the group copy excepted. An image of the whole storage of a device holds its records too, whether
+  the maker of the device puts it back on the same device or on another one. Three kinds of record
+  lose their purpose when an older copy comes back: `CPB_RECORD_BOOT_COUNT_AND_SEED`, since the
+  device uses a boot count again; `CPB_RECORD_SHORT_CODE_FAILURES`, since the lower count gives an
+  attacker further attempts with the same code; and the records that the device has stopped (Section
+  3.3), since a device without them goes on in a group it has left. The core cannot tell an older
+  copy from the latest record ([FORMAT], Section 15).
 - **Next owner key.** A stolen next owner key gives the attacker control of the whole group
   ([GOALS], assumption 1). The application SHOULD keep it where the owner key of the current epoch is
   not, for example in another key store.
@@ -1148,7 +1154,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | Name | Value | Meaning |
 | --- | --- | --- |
 | `CPB_EVENT_SESSION_STARTED` | 0 | A new session began and was announced; transfers of the previous session ended. |
-| `CPB_EVENT_READY` | 1 | The core holds a group state certificate in this session and may send transfers (goal 9). The host holds the last one it issued, also in the new session after an owner key update made on it (format C.1). |
+| `CPB_EVENT_READY` | 1 | The core holds a group state certificate in this session and may open transfers (goal 9). The host holds the last one it issued, also in the new session after an owner key update made on it (format C.1); until it holds a group state of the new epoch, it opens none to a group member of that epoch (CPB_STATUS_NOT_READY, format 9.5). |
 | `CPB_EVENT_GROUP_STATE_ACCEPTED` | 2 | The core accepted a newer group state: number, epoch, role, own display name and the group's display name. |
 | `CPB_EVENT_EPOCH_CHANGED` | 3 | The core moved to the next epoch by an owner key update that came on its own or in a group copy, once for each update (goal 10). A core that reaches a later epoch with a HostLine or a group state update packet reports only CPB_EVENT_GROUP_STATE_ACCEPTED, which gives the epoch. |
 | `CPB_EVENT_PEER_SESSION_STARTED` | 4 | A session of a device linked by a permission, or of the host, is now held; transfers with it can begin. |
@@ -1215,7 +1221,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `CPB_STATUS_WRONG_STATE` | 9 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The call does not fit the state of the object, for example a record loaded after the session started, or a draft while something the group owner approved is not yet taken, or any call after cpb_core_wipe. |
 | `CPB_STATUS_NOT_PERMITTED` | 10 | `CPB_ERROR_CLASS_NEEDS_PERSON` | The group state the core holds gives no permission for this action (goal 7). |
 | `CPB_STATUS_SUSPENDED` | 11 | `CPB_ERROR_CLASS_RETRY_LATER` | The host has suspended the outgoing transfers of this device (goal 9). |
-| `CPB_STATUS_NOT_READY` | 12 | `CPB_ERROR_CLASS_RETRY_LATER` | The device holds no group state certificate in this session yet and sends no transfer (goal 9). |
+| `CPB_STATUS_NOT_READY` | 12 | `CPB_ERROR_CLASS_RETRY_LATER` | The device holds no group state certificate in this session yet, or, on the host, no group state of the epoch of the receiver yet, and sends no transfer (goal 9, format 9.5). |
 | `CPB_STATUS_NO_PEER_SESSION` | 13 | `CPB_ERROR_CLASS_RETRY_LATER` | The core holds no session of the named device. |
 | `CPB_STATUS_TRANSFER_LIMIT` | 14 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The packet number is beyond the declared transfer length, or the transfer already sent its last packet (goal 4). |
 | `CPB_STATUS_UNKNOWN_TRANSFER` | 15 | `CPB_ERROR_CLASS_UNRECOVERABLE` | The core holds no such transfer: it never opened it, the transfer ended (goal 3), or the application cancelled it (cpb_core_cancel_transfer). |
@@ -1256,7 +1262,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `CPB_CHECK_PERMISSION` | 12 | The group state gives the sender no permission (goal 7). |
 | `CPB_CHECK_SUSPENSION` | 13 | The sender is suspended (goal 9). |
 | `CPB_CHECK_CERTIFICATE_FIRST` | 14 | No group state certificate yet in this session, and the sender is not the host (goal 9). |
-| `CPB_CHECK_SESSION` | 15 | The packet is for another session of the receiver, or from a session of the sender older than the one held (goal 7). |
+| `CPB_CHECK_SESSION` | 15 | The packet is for another session of the receiver, or from a session of the sender older than the one held or than the last one taken (goal 7, format 7.5). |
 | `CPB_CHECK_GROUP_STATE_NUMBER` | 16 | The packet was made under another group state, or a group state or group state certificate is older than the one held (goals 2, 9; format 6.7). |
 | `CPB_CHECK_CONFLICTING_GROUP_STATE` | 17 | A group state differs from one accepted under the same number (goal 2). |
 | `CPB_CHECK_EPOCH` | 18 | A message of another epoch than the one the core can take (goal 10, format 6.5). |
@@ -1321,7 +1327,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | --- | --- | --- |
 | `[[bus_step]]` | 33 | steps of the honest parties of models/bus/bus.pyv |
 | `[[bus_step_outside]]` | 14 | steps of the attacker of models/bus/bus.pyv |
-| `[[keys_rule]]` | 45 | rules of the honest parties of models/keys/keys.spthy |
+| `[[keys_rule]]` | 47 | rules of the honest parties of models/keys/keys.spthy |
 | `[[keys_rule_outside]]` | 11 | rules of the attacker of models/keys/keys.spthy |
 | `[[message_kind]]` | 27 | message kinds, format 16.1 |
 | `[[packet_kind]]` | 10 | packet kinds, format 16.2 |

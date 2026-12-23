@@ -32,7 +32,8 @@ Every function of the header is defined, so a program written against the whole 
 The deepest stack that a call may use is a limit of every build target
 ([`docs/spec/api.md`](https://github.com/HunterEwok/ciphered-private-bus/blob/main/docs/spec/api.md),
 Section 2.7). The targets, the builds and the limits are in `.github/measurements.toml`; CI measures
-every call and fails when one exceeds the limit. To measure a build, and the size of the library on
+every call and fails when one exceeds the limit. The builds listed there without a limit hold the
+signature ML-DSA, and CI prints what they take. To measure a build, and the size of the library on
 a microcontroller:
 
 ```sh

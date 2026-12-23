@@ -4,7 +4,7 @@
 | Directory | Model | Tool | Check | Status |
 |---|---|---|---|---|
 | [`bus/`](bus/README.md) | The bus: group states, the host and suspensions, epochs, the owner key updates the host keeps, group closure, sessions, transfers, the receiver's thresholds, and an adversary that owns the network and may compromise any device. Proved for any size. | mypyvy with Z3 and with CVC4, each by itself | `sh check_bus.sh` | checked |
-| [`keys/`](keys/README.md) | The keys and messages of the bus: what proves the origin of every message, and bootstrapping of a new device by a bootstrapping code. | Tamarin | `sh check_keys.sh` | check pending |
+| [`keys/`](keys/README.md) | The keys and messages of the bus: what proves the origin of every message, and bootstrapping of a new device by a bootstrapping code. | Tamarin | `sh check_keys.sh` | checked |
 | [`bus-ivy/`](bus-ivy/README.md) | A second, independent model of the rules of the bus, written from the specification. | Ivy | `ivy_check bus.ivy` reads the skeleton | in development |
 | [`keys-proverif/`](keys-proverif/README.md) | A second, independent model of the keys and messages of the bus, written from the specification. | ProVerif | `proverif keys.pv` reads the skeleton | in development |
 
@@ -19,8 +19,9 @@ the skeletons.
 ([`../docs/spec/goals.md`](../docs/spec/goals.md)) to the properties of the two models that bear on
 it: proven by the properties named, wider in a model as its note says, met outside the models where
 its note says, a definition with nothing to prove, or open. Every property of the models is named
-by at least one sentence, save the inductive invariants of the bus model and the runs the keys
-prover builds. A sentence that says that a device or the group owner does something also names, in
+by at least one sentence, save the inductive invariants of the bus model and the helper lemmas of the
+keys model, which only its proof needs; the comment above every other lemma of the keys model quotes
+its sentence. A sentence that says that a device or the group owner does something also names, in
 `runs`, a run of a model in which it does it: a run the keys prover builds or a satisfiable trace of
 the bus model. `python3 .github/scripts/check_goals_trace.py` checks the table in both directions,
 and a sentence that changes leaves its row stale and fails the check. That a property says what
@@ -29,9 +30,9 @@ open; the check prints them on every run.
 
 ## Names in the models
 
-The texts of the models use the terms of the specification. The names inside `bus.pyv` and
-`keys.spthy`, and the comments in those two files, keep shorter or older words, so that the proved
-files stay as they were checked:
+The texts of the models use the terms of the specification, and so do the names of the lemmas and of
+the variants of `keys.spthy`. The other names inside `bus.pyv` and `keys.spthy`, and the comments in
+those two files, keep shorter or older words, so that the proved files stay as they were checked:
 
 | Term | `bus.pyv` | `keys.spthy` |
 |---|---|---|

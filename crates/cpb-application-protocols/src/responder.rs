@@ -85,7 +85,7 @@ impl ApplicationProtocols<'_> {
     fn mode_of(&self, protocol: u16, body: &[u8]) -> Option<RequestMode> {
         match self.form(protocol)?.modes {
             RequestModes::All(mode) => Some(mode),
-            RequestModes::ByBody(mode_of) => mode_of(body),
+            RequestModes::ByBody(modes) => modes.mode_of(body),
         }
     }
 

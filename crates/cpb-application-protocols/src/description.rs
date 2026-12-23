@@ -88,7 +88,7 @@ impl<'a> DeviceDescription<'a> {
         };
         let length = usize::from(reader.u16()?);
         let entries = reader.bytes(length)?;
-        if !reader.rest().is_empty() || !texts.are_valid() {
+        if !texts.are_valid() {
             return None;
         }
         let mut rest = Reader::new(entries);
@@ -109,15 +109,47 @@ impl<'a> DeviceDescription<'a> {
 
     /// The protocols the device takes from this one, in increasing order of number. If the request
     /// named protocols, one that is not here is one the device does not take.
-    pub fn protocols(&self) -> impl Iterator<Item = ProtocolEntry<'a>> + use<'a> {
-        let mut rest = Reader::new(self.entries);
-        core::iter::from_fn(move || read_entry(&mut rest))
+    #[must_use]
+    pub const fn protocols(&self) -> ProtocolEntries<'a> {
+        ProtocolEntries::new(self.entries)
     }
 
     /// The entry of protocol `number`.
     #[must_use]
     pub fn protocol(&self, number: u16) -> Option<ProtocolEntry<'a>> {
         self.protocols().find(|entry| entry.number == number)
+    }
+}
+
+/// The entries of a [`DeviceDescription`], one after another.
+#[derive(Clone, Debug)]
+pub struct ProtocolEntries<'a> {
+    rest: &'a [u8],
+}
+
+impl<'a> ProtocolEntries<'a> {
+    /// The entries in `bytes`, which [`Self::as_bytes`] gave; the first malformed one ends them.
+    #[must_use]
+    pub const fn new(bytes: &'a [u8]) -> Self {
+        Self { rest: bytes }
+    }
+
+    /// The bytes of the entries not read yet, in the form of the message (`application-protocols.md`
+    /// 5.1).
+    #[must_use]
+    pub const fn as_bytes(&self) -> &'a [u8] {
+        self.rest
+    }
+}
+
+impl<'a> Iterator for ProtocolEntries<'a> {
+    type Item = ProtocolEntry<'a>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        let mut reader = Reader::new(self.rest);
+        let entry = read_entry(&mut reader);
+        self.rest = reader.rest();
+        entry
     }
 }
 
@@ -156,7 +188,7 @@ impl<'a> Asked<'a> {
         let mut reader = Reader::new(body);
         let length = usize::from(reader.u8()?);
         let numbers = reader.bytes(length)?;
-        (reader.rest().is_empty() && numbers.as_chunks::<NUMBER_LENGTH>().1.is_empty()).then_some(Self { numbers })
+        numbers.as_chunks::<NUMBER_LENGTH>().1.is_empty().then_some(Self { numbers })
     }
 
     /// An empty list asks about every protocol.

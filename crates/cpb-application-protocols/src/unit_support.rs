@@ -130,7 +130,7 @@ pub(crate) fn definitions() -> [ProtocolDefinition<'static>; 6] {
         ProtocolDefinition {
             number: MIXED,
             private_name: "com.example.mixed",
-            form: form(RequestModes::ByBody(mode_of_mixed), Notifications::Every { longest: 1 }),
+            form: form(RequestModes::ByBody(&mode_of_mixed), Notifications::Every { longest: 1 }),
         },
         ProtocolDefinition {
             number: FILES,

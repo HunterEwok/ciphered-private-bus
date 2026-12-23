@@ -85,6 +85,9 @@ jobs:
           cargo build -p cpb-ffi --target thumbv7em-none-eabihf --release --locked
           cargo build -p cpb-ffi --target thumbv7em-none-eabihf --release --locked --no-default-features
           cargo build -p cpb-application-protocols --target thumbv7em-none-eabihf --release --locked
+          cargo build -p cpb-application-protocols-ffi --target thumbv7em-none-eabihf --release --locked
+          cargo build -p cpb-application-protocols-ffi --target thumbv7em-none-eabihf --release --locked \
+            --no-default-features
 
   stack:
     name: deepest stack (${{ matrix.target }}, ${{ matrix.build }})
@@ -179,6 +182,7 @@ jobs:
           for feature in host key-in-library suite-0x0001 suite-0x0002 suite-0x0003 suite-0x0004 suite-0x0005 suite-0x0006; do
             cargo test -p cpb-ffi --locked --no-default-features --features "$feature"
           done
+          cargo test -p cpb-application-protocols-ffi --locked --no-default-features
       # No cipher suite may build or pass only because another suite is switched on. The owner
       # signature of suite 0x0002 is generic code, compiled with the core and not with its
       # dependencies, and takes seconds unoptimized; so the core is optimized here. Debug assertions
@@ -202,13 +206,19 @@ jobs:
           persist-credentials: false
       - name: Install toolchain from rust-toolchain.toml
         run: rustup toolchain install
-      - name: Build the static library
-        run: cargo build -p cpb-ffi --release --locked
+      - name: Build the static libraries
+        run: cargo build -p cpb-ffi -p cpb-application-protocols-ffi --release --locked
       - name: Link a C11 program through include/cpb.h and run it
         run: |
           cc -std=c11 -Wall -Wextra -Werror -pedantic -I include crates/cpb-ffi/c/link_check.c \
             target/release/libcpb_ffi.a -o "$RUNNER_TEMP/link_check"
           "$RUNNER_TEMP/link_check" crates/cpb-ffi/testdata/group-of-four.bin
+      - name: Link a C11 program through both headers and run it
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror -pedantic -I include \
+            crates/cpb-application-protocols-ffi/c/link_check.c \
+            target/release/libcpb_application_protocols_ffi.a -o "$RUNNER_TEMP/protocols_link_check"
+          "$RUNNER_TEMP/protocols_link_check" crates/cpb-ffi/testdata/group-of-four.bin
 
   miri:
     name: Miri on the C boundary

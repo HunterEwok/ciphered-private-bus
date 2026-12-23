@@ -1,0 +1,517 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! Exchanges between two devices of a group through the exported functions alone.
+
+#![cfg(all(feature = "suite-0x0001", feature = "key-in-library", feature = "host"))]
+#![allow(unsafe_code, reason = "each call of an exported function passes the pointers of the test")]
+
+use core::ptr::null;
+
+use cpb::device::events::{EVENT_KIND_PACKET_ACCEPTED, EVENT_KIND_TRANSFER_OPENED};
+use cpb::device::names::DiagnosticsMode;
+use cpb::status::Status;
+use cpb_application_protocols::{DEVICE_DESCRIPTION, ECHO, ErrorCode, TRANSFER_RECEIPT};
+use cpb_ffi::core_api::{EventFields, KeyReferenceFields, LentBytes, cpb_core_get_state};
+use cpb_ffi::transfer_api::cpb_core_send_data;
+
+use crate::ProtocolsStatus;
+use crate::device_tests::*;
+use crate::exchange_api::*;
+use crate::setup_api::*;
+use crate::standard_api::*;
+use crate::structures::*;
+use crate::tests::enumerated;
+
+const NO_EXCHANGE: ExchangeIdFields = ExchangeIdFields { boot_count: 0, exchange_number: 0 };
+/// A device that is not in the group.
+static STRANGER: KeyReferenceFields = KeyReferenceFields { length: 32, bytes: [7; 64] };
+const NOTHING: LentBytes = LentBytes { bytes: null(), length: 0 };
+/// The time a message takes there and back in a test of Echo, in milliseconds.
+const ROUND_TRIP: u64 = 25;
+
+/// The same exchange.
+fn same(first: ExchangeIdFields, second: ExchangeIdFields) -> bool {
+    (first.boot_count, first.exchange_number) == (second.boot_count, second.exchange_number)
+}
+
+/// The phone sends a request to the lamp.
+fn ask(network: &Network, protocol: u16, body: &[u8]) -> ExchangeIdFields {
+    let (protocols, core, lamp, now) = network.at(PHONE);
+    let mut exchange = NO_EXCHANGE;
+    let (length, limit) = (body.len(), RESPONSE_PACKETS);
+    // SAFETY: the handles are live and the pointers are to values of the test.
+    ok(unsafe {
+        cpb_protocols_send_request(
+            protocols,
+            core,
+            now,
+            &raw const lamp,
+            protocol,
+            limit,
+            body.as_ptr(),
+            length,
+            &raw mut exchange,
+        )
+    });
+    exchange
+}
+
+/// The request that the lamp has to execute, with its body.
+fn request_at_lamp(network: &Network) -> (RequestFields, Vec<u8>) {
+    let event = network.devices[LAMP].event();
+    assert_eq!(event.kind, enumerated("CPB_PROTOCOLS_EVENT_REQUEST"));
+    assert!(same_device(&event.device, &network.devices[PHONE].reference));
+    // SAFETY: the kind names the member.
+    let request = unsafe { event.detail.request };
+    (request, bytes_of(request.body))
+}
+
+fn respond(network: &Network, request: u64, body: &[u8]) -> bool {
+    let (protocols, core, _, now) = network.at(LAMP);
+    let mut taken = false;
+    // SAFETY: the handles are live and the pointers are to values of the test.
+    ok(unsafe {
+        cpb_protocols_send_response(protocols, core, now, request, body.as_ptr(), body.len(), &raw mut taken)
+    });
+    taken
+}
+
+/// How the exchange of the phone ended.
+fn outcome(network: &Network, protocol: u16, exchange: ExchangeIdFields, name: &str) -> ExchangeEndedFields {
+    let event = network.devices[PHONE].event();
+    assert_eq!(event.kind, enumerated("CPB_PROTOCOLS_EVENT_EXCHANGE_ENDED"));
+    assert_eq!(usize::try_from(event.struct_size).unwrap(), size_of::<ProtocolsEventFields>());
+    assert!(same_device(&event.device, &network.devices[LAMP].reference));
+    assert_eq!(event.protocol, protocol);
+    assert!(same(event.exchange, exchange));
+    // SAFETY: the kind names the member.
+    let ended = unsafe { event.detail.exchange_ended };
+    assert_eq!(ended.outcome, enumerated(&format!("CPB_EXCHANGE_OUTCOME_{name}")));
+    ended
+}
+
+#[test]
+fn a_request_is_executed_once_and_its_response_comes_back() {
+    let mut network = Network::new();
+    let exchange = ask(&network, LOCK, b"open");
+    let mut message = NOTHING;
+    // SAFETY: the handle is live and the pointers are to values of the test.
+    ok(unsafe {
+        let phone = network.devices[PHONE].protocols;
+        cpb_protocols_get_request_message(phone, &raw const exchange, &raw mut message)
+    });
+    assert!(bytes_of(message).ends_with(b"open"));
+    network.run();
+
+    let (request, body) = request_at_lamp(&network);
+    assert_eq!((request.mode, body.as_slice()), (enumerated("CPB_REQUEST_MODE_AT_MOST_ONCE"), &b"open"[..]));
+    assert_eq!(request.max_response_length, RESPONSE_PACKETS);
+    let mut held = NOTHING;
+    // SAFETY: as above.
+    ok(unsafe { cpb_protocols_get_request_body(network.devices[LAMP].protocols, request.request, &raw mut held) });
+    assert_eq!(bytes_of(held), b"open");
+    assert!(respond(&network, request.request, b"opened"));
+    network.run();
+    let ended = outcome(&network, LOCK, exchange, "RESPONSE");
+    assert_eq!(bytes_of(ended.response), b"opened");
+    assert_eq!(ended.cause.kind, enumerated("CPB_EXCHANGE_CAUSE_NONE"));
+    for device in &network.devices {
+        device.has_no_event();
+        assert!(device.for_application.is_empty());
+    }
+}
+
+#[test]
+fn a_repeated_request_brings_the_kept_response() {
+    let mut network = Network::new();
+    let exchange = ask(&network, LOCK, b"open");
+    network.run();
+    let (request, _) = request_at_lamp(&network);
+    let mut copies = 0;
+    let (protocols, core, _, now) = network.at(PHONE);
+    // SAFETY: the handles are live and the pointers are to values of the test.
+    ok(unsafe { cpb_protocols_repeat_request(protocols, core, now, &raw const exchange, &raw mut copies) });
+    assert_eq!(copies, 2);
+    network.run();
+    network.devices[LAMP].has_no_event();
+    let logged = network.devices[LAMP].log();
+    let [record] = logged.as_slice() else { panic!("one record expected: {logged:?}") };
+    assert_eq!(record.cause, enumerated("CPB_PROTOCOLS_LOG_ALREADY_EXECUTING"));
+    assert_eq!((record.protocol, record.exchange_known, record.time), (LOCK, true, network.now));
+    assert!(same(record.exchange, exchange) && same_device(&record.device, &network.devices[PHONE].reference));
+    assert_eq!((record.error_code, record.core_status, record.dropped_before), (0, 0, 0));
+    respond(&network, request.request, b"opened");
+    network.run();
+    assert_eq!(bytes_of(outcome(&network, LOCK, exchange, "RESPONSE").response), b"opened");
+}
+
+#[test]
+fn an_error_brings_its_cause_in_debug_mode_only() {
+    for (mode, cause) in [(DiagnosticsMode::Debug, "the bolt is stuck"), (DiagnosticsMode::Release, "")] {
+        let mut network = Network::new();
+        let exchange = ask(&network, LOCK, b"open");
+        network.run();
+        let (request, _) = request_at_lamp(&network);
+        let (protocols, core, _, now) = network.at(LAMP);
+        let failed = ErrorCode::EXECUTION_FAILED.value();
+        // SAFETY: the handles are live and the text is static.
+        unsafe {
+            ok(cpb_protocols_set_diagnostics_mode(protocols, mode.value()));
+            let text = c"the bolt is stuck".as_ptr();
+            ok(cpb_protocols_send_error(protocols, core, now, request.request, failed, text));
+            let again = cpb_protocols_send_error(protocols, core, now, request.request, failed, null());
+            check(again, ProtocolsStatus::NotHeld);
+        }
+        network.run();
+        let ended = outcome(&network, LOCK, exchange, "ERROR");
+        assert_eq!((ended.error_code, text_of(ended.diagnostic).as_str()), (failed, cause));
+        assert_eq!(ended.execution, enumerated("CPB_REQUEST_EXECUTION_POSSIBLY_EXECUTED"));
+    }
+}
+
+#[test]
+fn the_function_of_the_application_tells_the_mode() {
+    let mut network = Network::new();
+    for (first, mode) in [(READ, "IDEMPOTENT"), (WRITE, "AT_MOST_ONCE")] {
+        ask(&network, MIXED, &[first, 0]);
+        network.run();
+        let (request, _) = request_at_lamp(&network);
+        assert_eq!(request.mode, enumerated(&format!("CPB_REQUEST_MODE_{mode}")));
+    }
+    // SAFETY: the counter lives as long as the device.
+    assert!(unsafe { network.devices[LAMP].mode_calls.read() } > 0);
+    let exchange = ask(&network, MIXED, &[]);
+    network.run();
+    outcome(&network, MIXED, exchange, "ERROR");
+    let logged = network.devices[LAMP].log();
+    assert_eq!(logged.len(), 1);
+    assert_eq!(logged[0].cause, enumerated("CPB_PROTOCOLS_LOG_MODE_NOT_TOLD"));
+}
+
+#[test]
+fn a_response_longer_than_the_requester_takes_is_answered_with_an_error() {
+    let mut network = Network::new();
+    let exchange = ask(&network, LOCK, b"open");
+    network.run();
+    let (request, _) = request_at_lamp(&network);
+    assert!(!respond(&network, request.request, &[0; 4_000]));
+    network.run();
+    let ended = outcome(&network, LOCK, exchange, "ERROR");
+    assert_eq!(ended.error_code, ErrorCode::RESPONSE_TOO_LONG.value());
+    assert_eq!(ended.execution, enumerated("CPB_REQUEST_EXECUTION_POSSIBLY_EXECUTED"));
+}
+
+#[test]
+fn an_exchange_without_an_answer_ends_and_is_resumed_in_a_later_session() {
+    let mut network = Network::new();
+    let exchange = ask(&network, LOCK, b"open");
+    let mut message = NOTHING;
+    let (protocols, core, lamp, now) = network.at(PHONE);
+    let mut unknown: UnknownFields = empty();
+    // SAFETY: the handles are live and the pointers are to values of the test.
+    let stored = unsafe {
+        ok(cpb_protocols_get_request_message(protocols, &raw const exchange, &raw mut message));
+        let stored = bytes_of(message);
+        ok(cpb_protocols_stop_waiting(protocols, core, now, &raw const exchange, &raw mut unknown));
+        stored
+    };
+    assert_eq!((unknown.copies, unknown.cause.kind), (1, enumerated("CPB_EXCHANGE_CAUSE_NONE")));
+    network.run();
+    let (request, _) = request_at_lamp(&network);
+    respond(&network, request.request, b"opened");
+    network.run();
+    network.devices[PHONE].has_no_event();
+
+    network.restart_session(PHONE);
+    let (protocols, core, _, now) = network.at(PHONE);
+    let mut resumed = NO_EXCHANGE;
+    // SAFETY: as above.
+    ok(unsafe {
+        cpb_protocols_resume_request(
+            protocols,
+            core,
+            now,
+            &raw const lamp,
+            LOCK,
+            stored.as_ptr(),
+            stored.len(),
+            &raw mut resumed,
+        )
+    });
+    assert!(same(resumed, exchange));
+    network.run();
+    network.devices[LAMP].has_no_event();
+    assert_eq!(bytes_of(outcome(&network, LOCK, exchange, "RESPONSE").response), b"opened");
+}
+
+#[test]
+fn a_new_session_of_the_responder_is_the_cause_of_an_unknown_outcome() {
+    let mut network = Network::new();
+    let exchange = ask(&network, LOCK, b"open");
+    network.run();
+    network.restart_session(LAMP);
+    let (protocols, core, _, now) = network.at(PHONE);
+    let mut unknown: UnknownFields = empty();
+    // SAFETY: the handles are live and the pointers are to values of the test.
+    ok(unsafe { cpb_protocols_stop_waiting(protocols, core, now, &raw const exchange, &raw mut unknown) });
+    assert_eq!(unknown.cause.kind, enumerated("CPB_EXCHANGE_CAUSE_PEER_RESTARTED"));
+}
+
+#[test]
+fn notifications_are_taken_as_the_definition_says() {
+    let mut network = Network::new();
+    let (protocols, core, lamp, now) = network.at(PHONE);
+    let (mut notification, body) = (NO_EXCHANGE, b"opened");
+    // SAFETY: the handles are live and the pointers are to values of the test.
+    unsafe {
+        let (receiver, sent) = (&raw const lamp, &raw mut notification);
+        ok(cpb_protocols_send_notification(protocols, core, now, receiver, LOCK, body.as_ptr(), body.len(), sent));
+        network.run();
+        ok(cpb_protocols_repeat_notification(protocols, core, now, &raw const notification));
+    }
+    network.run();
+    let event = network.devices[LAMP].event();
+    assert_eq!(event.kind, enumerated("CPB_PROTOCOLS_EVENT_NOTIFICATION"));
+    assert!(same(event.exchange, notification));
+    assert!(same_device(&event.device, &network.devices[PHONE].reference));
+    // SAFETY: the kind names the member.
+    assert_eq!((event.protocol, bytes_of(unsafe { event.detail.notification.body })), (LOCK, body.to_vec()));
+    // The copy is not taken again.
+    network.devices[LAMP].has_no_event();
+}
+
+#[test]
+fn echo_measures_the_round_trip() {
+    let mut network = Network::new();
+    let (protocols, core, lamp, now) = network.at(PHONE);
+    let (mut exchange, data) = (NO_EXCHANGE, b"probe");
+    // SAFETY: the handles are live and the pointers are to values of the test.
+    ok(unsafe {
+        let ended = &raw mut exchange;
+        cpb_protocols_send_echo(protocols, core, now, &raw const lamp, data.as_ptr(), data.len(), ended)
+    });
+    network.now += ROUND_TRIP;
+    network.run();
+    let ended = outcome(&network, ECHO, exchange, "ECHO");
+    assert_eq!((ended.round_trip_time_known, ended.round_trip_time), (true, ROUND_TRIP));
+}
+
+/// The entries of a description: the number, the longest transfer and the name of each.
+fn entries(description: &DescriptionFields) -> Vec<(u16, u32, String)> {
+    let mut entries = Vec::new();
+    for position in 0..description.entry_count {
+        let mut entry: EntryFields = empty();
+        // SAFETY: the event that lends the description is the last call on the protocols.
+        ok(unsafe { cpb_get_protocol_entry(&raw const *description, position, &raw mut entry) });
+        entries.push((entry.number, entry.max_transfer_length, text_of(entry.private_name)));
+    }
+    let mut entry: EntryFields = empty();
+    // SAFETY: as above.
+    let past = unsafe { cpb_get_protocol_entry(&raw const *description, description.entry_count, &raw mut entry) };
+    check(past, ProtocolsStatus::Empty);
+    entries
+}
+
+fn request_description(network: &Network, asked: &[u16]) -> ExchangeIdFields {
+    let (protocols, core, lamp, now) = network.at(PHONE);
+    let mut exchange = NO_EXCHANGE;
+    let (count, limit) = (asked.len(), RESPONSE_PACKETS);
+    // SAFETY: the handles are live and the pointers are to values of the test.
+    ok(unsafe {
+        cpb_protocols_request_description(
+            protocols,
+            core,
+            now,
+            &raw const lamp,
+            limit,
+            asked.as_ptr(),
+            count,
+            &raw mut exchange,
+        )
+    });
+    exchange
+}
+
+#[test]
+fn a_device_describes_itself_when_asked() {
+    let mut network = Network::new();
+    let exchange = request_description(&network, &[]);
+    network.run();
+    let description = outcome(&network, DEVICE_DESCRIPTION, exchange, "DESCRIPTION").description;
+    let texts = [description.manufacturer, description.model, description.software_version].map(text_of);
+    assert_eq!(texts, ["Example Ltd", "Lamp 3", ""]);
+    let listed = entries(&description);
+    let numbers: Vec<_> = listed.iter().map(|(number, _, _)| *number).collect();
+    assert_eq!(numbers, [ECHO, DEVICE_DESCRIPTION, TRANSFER_RECEIPT, LOCK, MIXED, FILES]);
+    assert_eq!(listed[3], (LOCK, 3, "com.example.lock".to_owned()));
+    assert_eq!(listed[0].2, "");
+
+    let (lamp, _, phone, _) = network.at(LAMP);
+    // SAFETY: the handle is live and the pointer is to a value of the test.
+    ok(unsafe { cpb_protocols_set_taken_from(lamp, LOCK, &raw const phone, false) });
+    let exchange = request_description(&network, &[LOCK, FILES]);
+    network.run();
+    let description = outcome(&network, DEVICE_DESCRIPTION, exchange, "DESCRIPTION").description;
+    assert_eq!(entries(&description).iter().map(|entry| entry.0).collect::<Vec<_>>(), [FILES]);
+}
+
+#[test]
+fn a_device_describes_itself_unasked() {
+    let mut network = Network::new();
+    let (protocols, core, lamp, now) = network.at(PHONE);
+    let mut notification = NO_EXCHANGE;
+    // SAFETY: the handles are live and the pointers are to values of the test.
+    ok(unsafe { cpb_protocols_send_description(protocols, core, now, &raw const lamp, &raw mut notification) });
+    network.run();
+    let event = network.devices[LAMP].event();
+    assert_eq!(event.kind, enumerated("CPB_PROTOCOLS_EVENT_DESCRIPTION"));
+    assert_eq!(event.protocol, DEVICE_DESCRIPTION);
+    assert!(same(event.exchange, notification));
+    // SAFETY: the kind names the member.
+    assert_eq!(text_of(unsafe { event.detail.description.model }), "Lamp 3");
+}
+
+fn receipt(network: &mut Network, transfer: TransferNameFields) -> u32 {
+    let (protocols, core, lamp, now) = network.at(PHONE);
+    let mut exchange = NO_EXCHANGE;
+    // SAFETY: the handles are live and the pointers are to values of the test.
+    ok(unsafe {
+        let transfer = &raw const transfer;
+        cpb_protocols_request_receipt(protocols, core, now, &raw const lamp, transfer, &raw mut exchange)
+    });
+    network.run();
+    outcome(network, TRANSFER_RECEIPT, exchange, "RECEIPT").receipt
+}
+
+#[test]
+fn a_receipt_tells_how_far_a_transfer_came() {
+    let mut network = Network::new();
+    let (protocols, core, lamp, now) = network.at(PHONE);
+    let mut transfer = TransferNameFields { boot_count: 0, group_state_number: 0, transfer_number: 0 };
+    let payload = b"file";
+    // SAFETY: the handles are live and the pointers are to values of the test.
+    unsafe {
+        let refused = cpb_protocols_open_transfer(protocols, core, now, &raw const lamp, 2, LOCK, &raw mut transfer);
+        check(refused, ProtocolsStatus::UnknownProtocol);
+        ok(cpb_protocols_open_transfer(protocols, core, now, &raw const lamp, 2, FILES, &raw mut transfer));
+    }
+    for (packet, name) in [(1, "INCOMPLETE"), (2, "COMPLETE")] {
+        // SAFETY: as above.
+        let sent = unsafe {
+            let (number, reference) = (transfer.transfer_number, &raw const lamp);
+            cpb_core_send_data(core, now, reference, number, packet, packet == 2, payload.as_ptr(), payload.len())
+        };
+        assert_eq!(sent, Status::Ok.value());
+        network.run();
+        assert_eq!(receipt(&mut network, transfer), enumerated(&format!("CPB_TRANSFER_RECEIPT_{name}")));
+    }
+    // The application reads such a transfer itself.
+    let seen = [EVENT_KIND_TRANSFER_OPENED, EVENT_KIND_PACKET_ACCEPTED, EVENT_KIND_PACKET_ACCEPTED];
+    assert_eq!(network.devices[LAMP].for_application, seen);
+}
+
+#[test]
+fn a_receipt_tells_of_a_notification_and_of_a_discarded_transfer() {
+    let mut network = Network::new();
+    let (protocols, core, lamp, now) = network.at(PHONE);
+    let mut transfer = TransferNameFields { boot_count: 0, group_state_number: 0, transfer_number: 0 };
+    let (mut notification, body) = (NO_EXCHANGE, b"opened");
+    // SAFETY: the handles are live and the pointers are to values of the test.
+    unsafe {
+        let (receiver, sent) = (&raw const lamp, &raw mut notification);
+        ok(cpb_protocols_send_notification(protocols, core, now, receiver, LOCK, body.as_ptr(), body.len(), sent));
+        ok(cpb_protocols_get_notification_transfer(protocols, &raw const notification, &raw mut transfer));
+    }
+    network.run();
+    assert_eq!(receipt(&mut network, transfer), enumerated("CPB_TRANSFER_RECEIPT_COMPLETE"));
+
+    // SAFETY: as above.
+    unsafe {
+        ok(cpb_protocols_open_transfer(protocols, core, now, &raw const lamp, 2, FILES, &raw mut transfer));
+        let (number, reference) = (transfer.transfer_number, &raw const lamp);
+        let sent = cpb_core_send_data(core, now, reference, number, 1, false, body.as_ptr(), body.len());
+        assert_eq!(sent, Status::Ok.value());
+    }
+    network.run();
+    let (protocols, core, phone, now) = network.at(LAMP);
+    let number = transfer.transfer_number;
+    // SAFETY: as above.
+    unsafe {
+        ok(cpb_protocols_discard_transfer(protocols, core, now, &raw const phone, number));
+    }
+    network.run();
+    // SAFETY: as above.
+    unsafe {
+        let again = cpb_protocols_discard_transfer(protocols, core, now, &raw const phone, number);
+        check(again, ProtocolsStatus::NotHeld);
+    }
+    assert_eq!(receipt(&mut network, transfer), enumerated("CPB_TRANSFER_RECEIPT_UNKNOWN"));
+}
+
+#[test]
+fn only_a_device_without_a_session_is_forgotten() {
+    let network = Network::new();
+    let (protocols, core, phone, now) = network.at(LAMP);
+    // SAFETY: the handles are live and the pointers are to values of the test.
+    unsafe {
+        let refused = cpb_protocols_forget_device(protocols, core, &raw const phone);
+        check(refused, ProtocolsStatus::InvalidArgument);
+        ok(cpb_protocols_forget_device(protocols, core, &raw const STRANGER));
+        ok(cpb_protocols_advance(protocols, core, now));
+    }
+}
+
+#[test]
+fn a_device_outside_the_group_has_no_session() {
+    let network = Network::new();
+    let (protocols, core, _, now) = network.at(PHONE);
+    let mut exchange = NO_EXCHANGE;
+    // SAFETY: the handles are live and the pointers are to values of the test.
+    let refused =
+        unsafe { cpb_protocols_send_echo(protocols, core, now, &raw const STRANGER, null(), 0, &raw mut exchange) };
+    check(refused, ProtocolsStatus::NoPeerSession);
+    assert!(same(exchange, NO_EXCHANGE));
+}
+
+#[test]
+fn protocols_made_during_a_session_wait_for_the_next() {
+    let mut network = Network::new();
+    let core = network.devices[PHONE].core;
+    let (_memory, protocols) = new_protocols(core);
+    let lamp = network.devices[LAMP].reference;
+    let mut exchange = NO_EXCHANGE;
+    let now = network.now;
+    // SAFETY: the handles are live and the pointers are to values of the test.
+    let refused = unsafe {
+        ok(cpb_protocols_define_echo(protocols, core, true));
+        cpb_protocols_send_echo(protocols, core, now, &raw const lamp, null(), 0, &raw mut exchange)
+    };
+    check(refused, ProtocolsStatus::SessionBeganBefore);
+    network.run();
+}
+
+#[test]
+fn the_status_of_the_core_is_told() {
+    let network = Network::new();
+    let (protocols, core, _, now) = network.at(PHONE);
+    let (_memory, bare) = new_core(LAMP);
+    let mut status = u32::MAX;
+    let event: EventFields = empty();
+    let mut taken = false;
+    // SAFETY: the handles are live and the pointers are to values of the test.
+    unsafe {
+        let told = cpb_protocols_last_core_status(protocols, &raw mut status);
+        check(told, ProtocolsStatus::Empty);
+        // A null pointer where the core belongs: the core itself refuses it.
+        let refused =
+            cpb_protocols_handle_event(protocols, core::ptr::null_mut(), now, &raw const event, &raw mut taken);
+        check(refused, ProtocolsStatus::CoreRefused);
+        ok(cpb_protocols_last_core_status(protocols, &raw mut status));
+        assert_eq!(status, Status::InvalidArgument.value());
+        // A core without a session makes the exchange impossible, not the call.
+        ok(cpb_protocols_advance(protocols, bare, now));
+        let mut state = empty();
+        assert_eq!(cpb_core_get_state(core, &raw mut state), Status::Ok.value());
+    }
+}

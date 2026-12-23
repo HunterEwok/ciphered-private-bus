@@ -9,6 +9,7 @@ use cpb::device::events::Event;
 use cpb::device::transfers::EndReason;
 use cpb::status::Status;
 
+use crate::transfers::OwnTransfers;
 use crate::unit_scripted::*;
 use crate::unit_support::*;
 use crate::*;
@@ -152,16 +153,40 @@ fn the_reports_about_a_transfer_go_to_the_one_that_sends_it() {
     };
     assert_eq!(bench.event(writable(FIRST, 2)), Handled::ForApplication);
     bench.device.data_results.push_back(Status::Blocked);
-    assert_eq!(bench.event(writable(SECOND, 1)), Handled::ForApplication);
+    assert_eq!(bench.event(writable(SECOND, 0)), Handled::ForApplication);
     bench.device.data_results.push_back(Status::Blocked);
     assert_eq!(bench.event(writable(FIRST, 1)), Handled::Taken);
     bench.device.data_results.push_back(Status::Blocked);
-    assert_eq!(bench.ended(outgoing(SECOND, 1), EndReason::PeerRestarted), Handled::ForApplication);
+    assert_eq!(bench.ended(outgoing(SECOND, 2), EndReason::PeerRestarted), Handled::ForApplication);
     assert_eq!(bench.causes(), []);
     assert_eq!(bench.ended(outgoing(FIRST, 1), EndReason::PeerRestarted), Handled::Taken);
     assert_eq!(bench.causes(), [LogCause::NotSent]);
     bench.protocols.advance(&mut bench.device, NOW);
     assert_eq!(bench.sent(), Vec::<Vec<u8>>::new());
+    // A report about a transfer that has carried its message is not for the application either.
+    assert_eq!(bench.event(writable(FIRST, 1)), Handled::Taken);
+    assert_eq!(bench.ended(outgoing(FIRST, 1), EndReason::PeerRestarted), Handled::Taken);
+    // The numbers begin again in a new group state, and the application may have the first ones.
+    bench.device.state.group_state_number += 1;
+    assert_eq!(bench.event(writable(FIRST, 1)), Handled::ForApplication);
+}
+
+#[test]
+fn the_latest_transfers_of_the_protocols_are_known() {
+    let mut own = OwnTransfers::default();
+    assert!(!own.contains(0) && !own.contains(1));
+    for number in [1, 3, 64] {
+        own.add(number);
+    }
+    let known = |own: &OwnTransfers| (0..=130).filter(|number| own.contains(*number)).collect::<Vec<_>>();
+    assert_eq!(known(&own), [1, 3, 64]);
+    own.add(65);
+    assert_eq!(known(&own), [3, 64, 65]);
+    own.add(129);
+    assert_eq!(known(&own), [129]);
+    own.add(u32::MAX);
+    assert_eq!(known(&own), []);
+    assert!(own.contains(u32::MAX) && !own.contains(u32::MAX - 1));
 }
 
 #[test]

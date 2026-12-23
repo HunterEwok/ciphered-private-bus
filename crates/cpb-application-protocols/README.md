@@ -4,7 +4,8 @@ Implementation of the standard application protocols of **Ciphered Private Bus**
 specified in
 [`docs/spec/application-protocols.md`](https://github.com/HunterEwok/ciphered-private-bus/blob/main/docs/spec/application-protocols.md).
 It has the form Request and Response, with which an application defines protocols of its own, and
-the protocol Echo. Device Description and Transfer Receipt are not in the crate yet.
+the protocols Echo, Device Description and Transfer Receipt. The C interface is in the crate
+`cpb-application-protocols-ffi`.
 
 The crate stands between the core of the bus, the crate `cpb`, and an application. It is a state
 machine without input or output, without a clock, written without the standard library and without
@@ -25,6 +26,17 @@ From then on it
 
 The crate sets no time to wait and sends no copy of a message by itself. The application calls
 `repeat_request` when it thinks that a message was lost, and `stop_waiting` when it no longer waits.
+
+The crate answers Echo, Device Description and Transfer Receipt itself. A description lists the
+defined protocols, without those that `set_taken_from` excepts for the device that asks, and the
+texts of `set_description_texts`. For a protocol of the form Request and Response its
+`max_transfer_length` is that of the longest request or notification the device takes; the
+length of a response is limited by each request.
+
+A protocol that does not use the form stays with the application: `handle_event` passes its events
+on. The crate counts the packets of its transfers all the same, to answer a question about one.
+`open_transfer` begins such a transfer and gives the name for `request_receipt`, and
+`discard_transfer` says that the application does not want one.
 
 The text that goes with an error to the other device names the reason only in the diagnostics mode
 `Debug`. In the mode `Release` the reason stays in the log of the device that has it.

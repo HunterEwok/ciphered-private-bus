@@ -66,6 +66,7 @@ impl ApplicationProtocols<'_> {
         let peer = Self::check_responder(device, responder)?;
         let slot = free_place(self.tables.exchanges).ok_or(Refusal::NoRoom)?;
         let number = device.open_transfer(now, responder, packets_of(length), protocol).map_err(Refusal::of_status)?;
+        self.own_transfers.add(number);
         // The boot count is the one the pipe of this transfer belongs to: nothing reached the logical
         // device in between.
         let header = RequestHeader { exchange: id, responder_boot_count: peer, max_response_length };
@@ -94,7 +95,7 @@ impl ApplicationProtocols<'_> {
 
     /// The device is ready to take a response of the length that the request states
     /// (`application-protocols.md` 3.5, item 1).
-    fn check_response_length(form: RequestResponse, max_response_length: u32) -> Result<(), Refusal> {
+    fn check_response_length(form: RequestResponse<'_>, max_response_length: u32) -> Result<(), Refusal> {
         if max_response_length < MIN_RESPONSE_LENGTH {
             return Err(Refusal::InvalidArgument);
         }
@@ -154,6 +155,7 @@ impl ApplicationProtocols<'_> {
         let number = device
             .open_transfer(now, &held.device, packets_of(held.length), held.protocol)
             .map_err(Refusal::of_status)?;
+        self.own_transfers.add(number);
         held.sending = Some(OpenTransfer { number, next_packet: MIN_PACKET_NUMBER });
         held.transfer = Some(number);
         held.copies = held.copies.saturating_add(1);
@@ -236,6 +238,7 @@ impl ApplicationProtocols<'_> {
         let slot = free_place(self.tables.exchanges).ok_or(Refusal::NoRoom)?;
         let number =
             device.open_transfer(now, responder, packets_of(message.len()), protocol).map_err(Refusal::of_status)?;
+        self.own_transfers.add(number);
         if let Some(bytes) = self.request_bytes_mut(slot).get_mut(..message.len()) {
             bytes.copy_from_slice(message);
         }

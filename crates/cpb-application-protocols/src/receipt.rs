@@ -49,10 +49,10 @@ impl TransferReceipt {
     /// means `unknown`.
     pub(crate) const fn read(body: &[u8]) -> Option<Self> {
         match body {
-            [RECEIPT_COMPLETE] => Some(Self::Complete),
-            [RECEIPT_INCOMPLETE] => Some(Self::Incomplete),
-            [_] => Some(Self::Unknown),
-            _ => None,
+            [RECEIPT_COMPLETE, ..] => Some(Self::Complete),
+            [RECEIPT_INCOMPLETE, ..] => Some(Self::Incomplete),
+            [_, ..] => Some(Self::Unknown),
+            [] => None,
         }
     }
 }
@@ -69,9 +69,7 @@ impl TransferName {
 
     fn read(body: &[u8]) -> Option<Self> {
         let mut reader = Reader::new(body);
-        let name =
-            Self { boot_count: reader.u32()?, group_state_number: reader.u32()?, transfer_number: reader.u32()? };
-        reader.rest().is_empty().then_some(name)
+        Some(Self { boot_count: reader.u32()?, group_state_number: reader.u32()?, transfer_number: reader.u32()? })
     }
 }
 

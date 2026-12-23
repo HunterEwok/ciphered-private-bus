@@ -346,7 +346,7 @@ fn a_definition_that_breaks_the_specification_is_refused() {
     for private_name in ["", "lamp", "com..lamp", ".lamp", "com.example.l\u{e4}mp", "com.example lamp"] {
         wrong.push(ProtocolDefinition { private_name, ..files });
     }
-    let form = |change: fn(&mut RequestResponse), definition: ProtocolDefinition<'static>| {
+    let form = |change: fn(&mut RequestResponse<'static>), definition: ProtocolDefinition<'static>| {
         let Form::RequestResponse(mut form) = definition.form else { panic!() };
         change(&mut form);
         ProtocolDefinition { form: Form::RequestResponse(form), ..definition }

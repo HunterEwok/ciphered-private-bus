@@ -233,16 +233,26 @@ fn as_many_ended_transfers_are_remembered_as_the_memory_has_places() {
 }
 
 #[test]
-fn a_question_of_another_length_is_malformed() {
-    for length in [0, 11, 13] {
+fn a_question_without_the_whole_name_is_malformed() {
+    for length in [0, 11] {
         let mut bench = bench();
         bench.message(FIRST, 1, TRANSFER_RECEIPT, &request(1, BOOT, 1, &vec![0; length]));
         assert_eq!(bench.sent(), [error(1, ErrorCode::MALFORMED_REQUEST, Some(LogCause::MalformedBody))]);
     }
 }
 
+/// A later version of the protocol adds fields at the end (`application-protocols.md` 2.3).
 #[test]
-fn every_answer_of_one_byte_is_a_receipt() {
+fn the_bytes_after_a_question_are_skipped() {
+    let mut bench = bench();
+    open(&mut bench, FIRST, 5);
+    let question = hex("01 00000007 0000002b 00000003 00000001 00000007 0000000c 00000005 0a0b");
+    bench.message(FIRST, 6, TRANSFER_RECEIPT, &question);
+    assert_eq!(bench.sent(), [hex("02 00000007 0000002b 02")]);
+}
+
+#[test]
+fn every_first_byte_of_an_answer_is_a_receipt() {
     let answers = [
         (&[1][..], Some(TransferReceipt::Complete)),
         (&[2], Some(TransferReceipt::Incomplete)),
@@ -250,7 +260,7 @@ fn every_answer_of_one_byte_is_a_receipt() {
         (&[0], Some(TransferReceipt::Unknown)),
         (&[255], Some(TransferReceipt::Unknown)),
         (&[], None),
-        (&[1, 1], None),
+        (&[1, 2], Some(TransferReceipt::Complete)),
     ];
     for (body, receipt) in answers {
         let mut bench = bench();

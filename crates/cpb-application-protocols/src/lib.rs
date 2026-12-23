@@ -73,7 +73,8 @@ use cpb::device::names::DiagnosticsMode;
 use cpb::status::Status;
 
 pub use description::{
-    DescriptionTexts, DeviceDescription, MAX_ASKED_PROTOCOLS, MAX_DESCRIPTION_TEXT_LENGTH, ProtocolEntry,
+    DescriptionTexts, DeviceDescription, MAX_ASKED_PROTOCOLS, MAX_DESCRIPTION_TEXT_LENGTH, ProtocolEntries,
+    ProtocolEntry,
 };
 pub use echo::MAX_ECHO_DATA_LENGTH;
 pub use event::{Handled, Outcome, ProtocolEvent, RequestHandle, Unknown};
@@ -85,13 +86,14 @@ pub use message::{
     REQUEST_HEADER_LENGTH,
 };
 pub use protocols::{
-    DEVICE_DESCRIPTION, ECHO, Form, MAX_PRIVATE_NAME_LENGTH, Notifications, PRIVATE_USE_FIRST, ProtocolDefinition,
-    RequestMode, RequestModes, RequestResponse, TRANSFER_RECEIPT,
+    DEVICE_DESCRIPTION, ECHO, Form, MAX_PRIVATE_NAME_LENGTH, ModeOfRequest, Notifications, PRIVATE_USE_FIRST,
+    ProtocolDefinition, RequestMode, RequestModes, RequestResponse, TRANSFER_RECEIPT,
 };
 pub use receipt::TransferReceipt;
 pub use records::{RequestRecord, Source};
 pub use refusal::{Cause, Refusal};
 pub use slots::{Exchange, Incoming, Outgoing};
+use transfers::OwnTransfers;
 pub use transfers::{IncomingTransfer, TransferName};
 
 use limits::{slot_length, slot_range};
@@ -148,6 +150,8 @@ pub struct ApplicationProtocols<'m> {
     /// The identifier used last.
     last_exchange: Option<ExchangeId>,
     lent: Option<Lent>,
+    /// The transfers of this session and group state that carry messages.
+    own_transfers: OwnTransfers,
 }
 
 impl<'m> ApplicationProtocols<'m> {
@@ -183,6 +187,7 @@ impl<'m> ApplicationProtocols<'m> {
             numbering: Numbering::of(&state),
             last_exchange: None,
             lent: None,
+            own_transfers: OwnTransfers::default(),
         };
         protocols.tables.erase();
         protocols.tables.protocols.fill(None);
@@ -306,7 +311,7 @@ impl<'m> ApplicationProtocols<'m> {
     }
 
     /// The definition of a protocol that uses Request and Response.
-    fn form(&self, protocol: u16) -> Option<RequestResponse> {
+    fn form(&self, protocol: u16) -> Option<RequestResponse<'m>> {
         match self.definition(protocol)?.form {
             Form::RequestResponse(form) => Some(form),
             Form::Other { .. } => None,
@@ -406,6 +411,7 @@ impl<'m> ApplicationProtocols<'m> {
         }
         let new_session = numbering.boot_count != self.numbering.boot_count;
         self.numbering = numbering;
+        self.own_transfers = OwnTransfers::default();
         for exchange in self.tables.exchanges.iter_mut().flatten() {
             if exchange.transfer.take().is_some() && exchange.outcome.is_none() {
                 exchange.cause = Some(Cause::TransfersRestarted);

@@ -169,6 +169,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cpb-application-protocols-ffi"
+version = "0.0.0"
+dependencies = [
+ "cpb",
+ "cpb-application-protocols",
+ "cpb-ffi",
+]
+
+[[package]]
 name = "cpb-ffi"
 version = "0.0.0"
 dependencies = [

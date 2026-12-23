@@ -27,6 +27,31 @@ pub struct TransferName {
     pub transfer_number: u32,
 }
 
+/// The transfers that carry messages of the protocols, the latest ones: the logical device reports
+/// events about them too, which are not for the application. Transfer numbers only increase, so the
+/// latest are the last number and a bit for each of those before it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct OwnTransfers {
+    last: u32,
+    /// Bit `n` stands for the number `last - n`.
+    opened: u64,
+}
+
+impl OwnTransfers {
+    /// The transfer `number`, which is higher than those before it, carries a message.
+    pub(crate) fn add(&mut self, number: u32) {
+        let further = number.saturating_sub(self.last);
+        self.opened = self.opened.checked_shl(further).unwrap_or(0) | 1;
+        self.last = number;
+    }
+
+    /// Whether the transfer `number` carries a message.
+    pub(crate) fn contains(&self, number: u32) -> bool {
+        let before = self.last.checked_sub(number);
+        before.and_then(|before| self.opened.checked_shr(before)).is_some_and(|opened| opened & 1 == 1)
+    }
+}
+
 /// One transfer this device takes or has taken whole.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct IncomingTransfer {

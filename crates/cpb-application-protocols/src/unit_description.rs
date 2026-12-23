@@ -126,8 +126,8 @@ fn a_device_is_told_only_what_is_taken_from_it() {
 
 #[test]
 fn a_question_that_breaks_the_specification_is_refused() {
-    // Without the length of the list; half a number; more than the list; less than the list.
-    for body in [&[][..], &[1, 0], &[0, 0], &[2, 0]] {
+    // Without the length of the list; half a number; less than the list.
+    for body in [&[][..], &[1, 0], &[2, 0]] {
         let mut bench = bench();
         bench.message(FIRST, 1, DEVICE_DESCRIPTION, &request(EXAMPLE, BOOT, 1, body));
         let malformed = error(EXAMPLE, ErrorCode::MALFORMED_REQUEST, Some(LogCause::MalformedBody));
@@ -209,7 +209,6 @@ fn a_description_is_checked_before_the_application_gets_it() {
     text_too_long.extend([b'a'; 129]);
     text_too_long.extend([0; 4]);
     let mut wrong = vec![
-        [&correct[..], &[0]].concat(),
         text_too_long,
         // Not UTF-8.
         vec![1, 0xFF, 0, 0, 0, 0],
@@ -233,6 +232,28 @@ fn a_description_is_checked_before_the_application_gets_it() {
         bench.message(SECOND, 1, DEVICE_DESCRIPTION, &message);
         assert_eq!((bench.seen(), bench.causes()), (vec![], vec![LogCause::MalformedBody]));
     }
+}
+
+/// A later version of the protocol adds fields at the end (`application-protocols.md` 2.3).
+#[test]
+fn the_bytes_after_the_known_fields_are_skipped() {
+    let correct = body_of_example();
+    let longer = [&correct[..], b"added"].concat();
+    let mut bench = bench();
+    let exchange = ask(&mut bench, &[]).unwrap();
+    answer(&mut bench, exchange, &correct);
+    let known = bench.seen();
+    assert!(matches!(known.as_slice(), [Seen::Description { .. }]), "{known:?}");
+    let exchange = ask(&mut bench, &[]).unwrap();
+    answer(&mut bench, exchange, &longer);
+    assert!(matches!(bench.seen().as_slice(), [Seen::Description { .. }]));
+    assert_eq!(DeviceDescription::read(&longer), DeviceDescription::read(&correct));
+
+    bench.sent();
+    bench.message(SECOND, 1, DEVICE_DESCRIPTION, &request(1, BOOT, 1, &[0]));
+    bench.message(THIRD, 1, DEVICE_DESCRIPTION, &request(1, BOOT, 1, &[0, 1, 2, 3]));
+    let sent = bench.sent();
+    assert_eq!(sent[0], sent[1]);
 }
 
 #[test]

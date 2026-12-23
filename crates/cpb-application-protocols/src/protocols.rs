@@ -35,15 +35,37 @@ pub enum RequestMode {
     AtMostOnce,
 }
 
+/// Tells the mode of a request from its body, as the specification of its protocol says
+/// (`application-protocols.md` 3.10). A function `fn(&[u8]) -> Option<RequestMode>` is one.
+pub trait ModeOfRequest {
+    /// The mode of the request whose body begins with `first_part`, the part in packet 1, at most 1007
+    /// bytes; `None` if it does not tell the mode, and the request is then answered with the error
+    /// `malformed_request`.
+    fn mode_of(&self, first_part: &[u8]) -> Option<RequestMode>;
+}
+
+impl<F: Fn(&[u8]) -> Option<RequestMode>> ModeOfRequest for F {
+    fn mode_of(&self, first_part: &[u8]) -> Option<RequestMode> {
+        self(first_part)
+    }
+}
+
 /// Which mode the requests of a protocol have.
-#[derive(Clone, Copy, Debug)]
-pub enum RequestModes {
+#[derive(Clone, Copy)]
+pub enum RequestModes<'m> {
     /// Every request has this mode.
     All(RequestMode),
-    /// The part of the body in packet 1, at most 1007 bytes, tells the mode; `None` if it does not,
-    /// and the request is then answered with the error `malformed_request`
-    /// (`application-protocols.md` 3.10).
-    ByBody(fn(&[u8]) -> Option<RequestMode>),
+    /// The body tells the mode.
+    ByBody(&'m (dyn ModeOfRequest + Sync)),
+}
+
+impl core::fmt::Debug for RequestModes<'_> {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::All(mode) => write!(formatter, "All({mode:?})"),
+            Self::ByBody(_) => formatter.write_str("ByBody"),
+        }
+    }
 }
 
 /// Which notifications of a protocol a device takes (`application-protocols.md` 3.8).
@@ -75,22 +97,22 @@ impl Notifications {
 
 /// How a protocol uses Request and Response.
 #[derive(Clone, Copy, Debug)]
-pub struct RequestResponse {
+pub struct RequestResponse<'m> {
     /// The longest request the device takes, in data packets; 0 if it answers none.
     pub longest_request: u32,
     /// The largest `max_response_length` the device sends in a request; 0 if it sends none.
     pub longest_response: u32,
     /// The mode of the requests.
-    pub modes: RequestModes,
+    pub modes: RequestModes<'m>,
     /// The notifications the device takes.
     pub notifications: Notifications,
 }
 
 /// What the transfers of a protocol carry.
 #[derive(Clone, Copy, Debug)]
-pub enum Form {
+pub enum Form<'m> {
     /// Messages of Request and Response, version 1.
-    RequestResponse(RequestResponse),
+    RequestResponse(RequestResponse<'m>),
     /// Anything else: the application reads the events of these transfers itself.
     Other {
         /// The longest transfer the device takes, in data packets.
@@ -106,7 +128,7 @@ pub struct ProtocolDefinition<'m> {
     /// For a number for private use, its name, such as `com.example.lamp`; otherwise empty.
     pub private_name: &'m str,
     /// What its transfers carry.
-    pub form: Form,
+    pub form: Form<'m>,
 }
 
 impl ProtocolDefinition<'_> {

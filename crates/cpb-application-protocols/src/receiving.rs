@@ -63,7 +63,9 @@ impl ApplicationProtocols<'_> {
                 self.incoming_ended(transfer, reason)
             }
             Event::TransferEnded { transfer, reason } => self.outgoing_ended(now, transfer, reason),
-            Event::TransferWritable { transfer, .. } if self.sends(transfer) => Handled::Taken,
+            Event::TransferWritable { transfer, .. } if self.own_transfers.contains(transfer.transfer_number) => {
+                Handled::Taken
+            }
             _ => {
                 self.device_changed(device, event, state_version);
                 Handled::ForApplication
@@ -76,16 +78,6 @@ impl ApplicationProtocols<'_> {
     /// Whose a transfer of `protocol` is.
     fn whose(&self, protocol: u16) -> Handled {
         if self.form(protocol).is_some() { Handled::Taken } else { Handled::ForApplication }
-    }
-
-    /// The message that `transfer` carries is being sent.
-    fn sends(&self, transfer: TransferId) -> bool {
-        self.tables
-            .exchanges
-            .iter()
-            .flatten()
-            .any(|exchange| exchange.device == transfer.device && exchange.transfer == Some(transfer.transfer_number))
-            || self.sending_message(transfer).is_some()
     }
 
     fn sending_message(&self, transfer: TransferId) -> Option<usize> {
@@ -185,11 +177,13 @@ impl ApplicationProtocols<'_> {
     }
 
     fn outgoing_ended(&mut self, now: u64, id: TransferId, reason: EndReason) -> Handled {
-        let own = self.sends(id);
+        if !self.own_transfers.contains(id.transfer_number) {
+            return Handled::ForApplication;
+        }
         // An end by a new session or group state of this device was followed already with its state:
         // a transfer that is open since then has the number of the one that ended.
-        if matches!(reason, EndReason::SessionEnded | EndReason::GroupStateChanged) || !own {
-            return if own { Handled::Taken } else { Handled::ForApplication };
+        if matches!(reason, EndReason::SessionEnded | EndReason::GroupStateChanged) {
+            return Handled::Taken;
         }
         for exchange in self.tables.exchanges.iter_mut().flatten() {
             if exchange.device == id.device && exchange.transfer == Some(id.transfer_number) {

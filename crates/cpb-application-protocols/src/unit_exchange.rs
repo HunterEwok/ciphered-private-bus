@@ -6,6 +6,8 @@
 
 use cpb::codec::MAX_PAYLOAD_LENGTH;
 
+use cpb::device::events::EVENT_KIND_TRANSFER_WRITABLE;
+
 use crate::unit_support::*;
 use crate::*;
 
@@ -460,9 +462,13 @@ fn transfers_of_another_form_are_for_the_application() {
     let core = &mut network.devices[PHONE].core;
     let transfer = core.open_transfer(now, lamp.as_bytes(), 1, FILES).unwrap();
     core.send_data(now, lamp.as_bytes(), transfer, 1, true, b"file").unwrap();
+    let (core, protocols, now) = network.at(PHONE);
+    protocols.send_echo(core, now, &lamp, b"probe").unwrap();
     network.run();
     let events = &network.devices[LAMP].for_application;
     assert_eq!(events.len(), 2, "{events:?}");
+    let kinds: Vec<_> = network.devices[PHONE].for_application.iter().map(|event| event.kind()).collect();
+    assert_eq!(kinds, [EVENT_KIND_TRANSFER_WRITABLE], "of its own transfer, not of the messages");
     assert_eq!(network.devices[LAMP].causes(), []);
 }
 

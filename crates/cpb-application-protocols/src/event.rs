@@ -26,6 +26,21 @@ pub enum Handled {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct RequestHandle(pub(crate) u64);
 
+impl RequestHandle {
+    /// The name with this value, for a program that keeps names as numbers. One that names no request
+    /// is refused where it is used.
+    #[must_use]
+    pub const fn new(value: u64) -> Self {
+        Self(value)
+    }
+
+    /// Its value.
+    #[must_use]
+    pub const fn value(self) -> u64 {
+        self.0
+    }
+}
+
 /// How an exchange ended (`application-protocols.md` 3.5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome<'a> {

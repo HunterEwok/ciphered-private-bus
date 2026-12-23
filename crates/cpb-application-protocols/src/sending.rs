@@ -119,6 +119,7 @@ impl ApplicationProtocols<'_> {
         let number = device
             .open_transfer(now, &message.device, packets_of(message.length), message.protocol)
             .map_err(Hold::of_status)?;
+        self.own_transfers.add(number);
         let state = device.state();
         if let Some(Some(message)) = self.tables.outgoing.get_mut(slot) {
             message.stage = OutgoingStage::Sending(OpenTransfer { number, next_packet: MIN_PACKET_NUMBER });

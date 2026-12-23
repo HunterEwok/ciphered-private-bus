@@ -1,0 +1,388 @@
+(* SPDX-License-Identifier: MPL-2.0 *)
+(* SPDX-FileCopyrightText: 2026 HunterEwok *)
+
+(* Bootstrapping with a short bootstrapping code in suite 0x0005, checked with SESPAKE (format,
+   Sections 8.5, 8.6, 9.9, 10.2 and 15; [RFC8133], Section 4).
+
+   The group is modelled as abstract Diffie-Hellman (exp, with the one equation that the order of
+   the two exponents does not matter), and "- Q_PW", "+ Q_PW" as two masks that only the same Q_PW
+   takes off, as in the symbolic models of PAKE protocols in ProVerif. The code is one weak secret
+   for every new device and host of the model ([GOALS] 2: a short number that a person types).
+
+   Each host session runs any number of exchanges: with the true code, and with codes the attacker
+   gives it as if a person typed them. The attacker may capture the state of a host session: its
+   session private key and the secrets of its exchanges under codes the attacker gave, alpha of
+   [RFC8133] included. A finished exchange under the true code leaves nothing behind (format,
+   Section 8.6). New devices are not captured here: Q_PW and salt allow an offline search of the
+   code (format, Section 15).
+
+   The new device makes one registration of its code and may take several attempts with it (format,
+   Section 8.6), each here in a session of its own. The attacker chooses the group state that a host
+   holds, so it is any.
+
+   A name of the new device depends on the copy of the process, which ProVerif always adds, and on
+   what stands in its brackets; by default it would hold every message received before, and the
+   terms grow large. Its exponent keeps the share of the host that it answers. The names of a host
+   exchange keep the code typed and the announcement answered: an attack on the exchange takes its
+   exponent and encapsulated secret from the capture of that very exchange, and without those
+   arguments ProVerif cannot tell that exchange from the others of the session when it builds the
+   trace. *)
+
+type scalar.
+type element.
+const base_point: element.
+fun exp(element, scalar): element.
+equation forall first: scalar, second: scalar;
+  exp(exp(base_point, first), second) = exp(exp(base_point, second), first).
+
+(* "u_1 = alpha*P - Q_PW" and "u_2 = beta*P + Q_PW" ([RFC8133], Section 4.3). *)
+fun mask_minus(element, element): element.
+fun unmask_minus(element, element): element.
+equation forall mask_key: element, value: element;
+  unmask_minus(mask_key, mask_minus(mask_key, value)) = value.
+equation forall mask_key: element, value: element;
+  mask_minus(mask_key, unmask_minus(mask_key, value)) = value.
+fun mask_plus(element, element): element.
+fun unmask_plus(element, element): element.
+equation forall mask_key: element, value: element;
+  unmask_plus(mask_key, mask_plus(mask_key, value)) = value.
+equation forall mask_key: element, value: element;
+  mask_plus(mask_key, unmask_plus(mask_key, value)) = value.
+
+(* "Q_PW = int(F(PW, salt, 2000))*Q_1" (format, Section 8.6). *)
+const first_point: element.
+fun password_scalar(bitstring, bitstring): scalar.
+letfun password_point(code: bitstring, salt: bitstring) =
+  exp(first_point, password_scalar(code, salt)).
+fun short_code_record(bitstring, bitstring): bitstring.
+
+(* K = HASH(src), MAC_A and MAC_B ([RFC8133], Section 4.3), with ID_ALG the ShortCodeContext. *)
+fun short_code_context(cipher_suite, group): bitstring [data].
+fun sespake_key(element): bitstring.
+fun mac_a_input(bitstring, bitstring, element, element, bitstring): bitstring [data].
+fun mac_b_input(bitstring, bitstring, element, element, bitstring): bitstring [data].
+fun sespake_mac(bitstring, bitstring): bitstring.
+const empty_confirmation: bitstring.
+
+free short_code: bitstring [private].
+
+const short_code_exchange: bitstring.
+const bootstrap_sequence_number: sequence_number.
+
+fun short_code_announcement_content(verification_key, encapsulation_key, bitstring, bitstring):
+  bitstring [data].
+fun short_code_host_announcement_content(cipher_suite, group, verification_key, encapsulation_key,
+  bitstring, bitstring, bitstring, bitstring, element): bitstring [data].
+fun short_code_device_announcement_content(bitstring, encapsulation_key, bitstring, bitstring,
+  bitstring, bitstring, element, bitstring): bitstring [data].
+fun short_code_confirmation(bitstring, bitstring, bitstring): bitstring [data].
+fun short_code_device_confirmation_content(bitstring, bitstring, bitstring): bitstring [data].
+fun short_code_key_material(shared_secret, shared_secret, bitstring): bitstring [data].
+fun short_code_key_context(bitstring, cipher_suite, group, bitstring, bitstring, bitstring,
+  bitstring, bitstring, bitstring): bitstring [data].
+fun bootstrap_packet_header(key_pointer, sequence_number): bitstring [data].
+fun group_state_content(bitstring, line_index, bitstring): bitstring [data].
+fun bootstrap_packet_content(bitstring, bitstring, bitstring): bitstring [data].
+fun bootstrap_ack_content(bitstring): bitstring [data].
+
+event NewDeviceKey(verification_key).
+event DeviceUsedShortCode(verification_key, bitstring).
+event HostSessionCaptured(verification_key, encapsulation_key).
+event HostBootstraps(verification_key, verification_key, bitstring).
+event HostSentBootstrap(verification_key, verification_key, bitstring, group, bitstring).
+event NewDeviceTookGroupState(verification_key, verification_key, bitstring, group, bitstring).
+event HostHoldsAdmissionRequest(verification_key, bitstring, verification_key, bitstring).
+
+(* property short_code_attempt_tests_one_guess
+   goal 2: "each attempt with a short code tests one guess" *)
+weaksecret short_code.
+
+(* The host holds an admission request for the key of a new device of the model by a short code
+   only if that device ran an exchange with the registration record of that code, even when the
+   attacker has captured the state of a host session and gives the host codes of its own (format,
+   Section 15, "Short bootstrapping code": hence the signed ShortCodeDeviceConfirmation). *)
+(* property admission_by_short_code_needs_the_device_code
+   goal 2: "A new device goes through bootstrapping for the group with a bootstrapping code" *)
+query host_key: verification_key, record: bitstring, device_key: verification_key,
+    proposed_name: bitstring;
+  event(HostHoldsAdmissionRequest(host_key, record, device_key, proposed_name))
+    && event(NewDeviceKey(device_key)) ==>
+    event(DeviceUsedShortCode(device_key, record)).
+
+(* The group whose state the new device takes is the group of a host into which its code was typed,
+   and the state is the one this host sent it (format, Sections 8.6 and 9.9). The attacker never
+   learns the code here, since it can only guess it, and a captured session of a host does not
+   help it. *)
+(* property new_device_learns_by_short_code_the_state_of_its_host
+   goal 2: "During bootstrapping, the new device learns the group state the host holds" *)
+query device_key: verification_key, host_key: verification_key, record: bitstring,
+    host_group: group, state: bitstring;
+  event(NewDeviceTookGroupState(device_key, host_key, record, host_group, state)) ==>
+    event(HostSentBootstrap(host_key, device_key, record, host_group, state)).
+
+(* As in bootstrap.pv, at each step of an exchange with a short code (format, Sections 7.3, 8.2
+   and 8.6). *)
+(* property host_bootstraps_no_device_with_a_copied_key
+   goal 8: "from then on keeps only a reference to that key" *)
+query host_key: verification_key, device_key: verification_key, copied_key: bitstring;
+  event(HostBootstraps(host_key, device_key, copied_key)) ==>
+    key_reference(device_key) <> copied_key.
+
+(* run the_host_holds_an_admission_request_by_short_code
+   goal 2: "A new device goes through bootstrapping for the group with a bootstrapping code" *)
+query host_key: verification_key, record: bitstring, device_key: verification_key,
+    proposed_name: bitstring;
+  event(HostHoldsAdmissionRequest(host_key, record, device_key, proposed_name)).
+
+(* The attacker owns the group of the host in this trace. When ProVerif unifies the inputs of the
+   derivation, it takes the owner key of the attacker for the key of the host, and the trace then
+   needs the attacker to know that key; so this run, and the breakage of
+   new_device_learns_by_short_code_the_state_of_its_host, look for their traces without that
+   heuristic. *)
+(* run a_new_device_takes_the_group_state_by_short_code
+   goal 2: "During bootstrapping, the new device learns the group state the host holds"
+   run setting: set unifyDerivation = false. *)
+query device_key: verification_key, host_key: verification_key, record: bitstring,
+    host_group: group, state: bitstring;
+  event(NewDeviceTookGroupState(device_key, host_key, record, host_group, state)).
+
+(* ---------------------------------------------------------------------------------------------- *)
+(* The new device, subject B of SESPAKE, keeps salt and Q_PW, not the code. *)
+
+let NewDevice(device_signing_key: signing_key) =
+  let device_key = verification_key_of(device_signing_key) in
+  new salt: bitstring;
+  let q_pw = password_point(short_code, salt) in
+  ! new session_private_key: decapsulation_key;
+  new boot_count: bitstring;
+  let session_key = encapsulation_key_of(session_private_key) in
+  let announcement = short_code_announcement_content(device_key, session_key, boot_count, salt) in
+  out(network, (announcement, sign(device_signing_key,
+    new_device_content_unnamed(kind_short_code_announcement, announcement))));
+  in(network, (host_content: bitstring, host_signature: bitstring));
+  let short_code_host_announcement_content(=group_cipher_suite, host_group, host_key,
+    host_session_key, host_boot_count, addressee, addressee_session, host_encapsulation,
+    share_p) = host_content in
+  (* format, Section 8.6 *)
+  if addressee = key_reference(device_key)
+    && addressee_session = session_reference(session_key) then
+  (* format, Section 8.6 *)
+  if verify(host_key, signature_content(group_cipher_suite, host_group,
+    kind_short_code_host_announcement, host_content), host_signature) then
+  new exponent[share_p]: scalar;
+  let share_v = mask_plus(q_pw, exp(base_point, exponent)) in
+  let shared_key = sespake_key(exp(unmask_minus(q_pw, share_p), exponent)) in
+  let context = short_code_context(group_cipher_suite, host_group) in
+  new randomness[]: encapsulation_randomness;
+  let own_encapsulation = encapsulation(host_session_key, randomness) in
+  let own_secret = encapsulated_secret(host_session_key, randomness) in
+  let device_content = short_code_device_announcement_content(key_reference(device_key),
+    session_key, boot_count, key_reference(host_key), session_reference(host_session_key),
+    own_encapsulation, share_v, empty_confirmation) in
+  event DeviceUsedShortCode(device_key, short_code_record(short_code, salt));
+  out(network, (device_content, sign(device_signing_key, signature_content(group_cipher_suite,
+    host_group, kind_short_code_device_announcement, device_content))));
+  in(network, confirmation: bitstring);
+  let short_code_confirmation(=key_reference(device_key), =session_reference(session_key),
+    mac_a) = confirmation in
+  (* format, Section 8.6 *)
+  if mac_a = sespake_mac(shared_key, mac_a_input(key_reference(host_key), salt, share_p,
+    share_v, context)) then
+  let device_confirmation = short_code_device_confirmation_content(key_reference(host_key),
+    session_reference(host_session_key), sespake_mac(shared_key,
+      mac_b_input(key_reference(device_key), salt, share_p, share_v, context))) in
+  out(network, (device_confirmation, sign(device_signing_key, signature_content(
+    group_cipher_suite, host_group, kind_short_code_device_confirmation,
+    device_confirmation))));
+  let host_secret = decapsulate(host_encapsulation, session_private_key) in
+  let device_context = short_code_key_context(short_code_exchange, group_cipher_suite,
+    host_group, key_reference(device_key), session_reference(session_key), boot_count,
+    key_reference(host_key), session_reference(host_session_key), host_boot_count) in
+  let host_context = short_code_key_context(short_code_exchange, group_cipher_suite,
+    host_group, key_reference(host_key), session_reference(host_session_key), host_boot_count,
+    key_reference(device_key), session_reference(session_key), boot_count) in
+  let sending_secret = hkdf_extract(short_code_key_material(own_secret, host_secret,
+    shared_key)) in
+  let receiving_secret = hkdf_extract(short_code_key_material(host_secret, own_secret,
+    shared_key)) in
+  in(network, (packet_pointer: key_pointer, sealed: bitstring, lines: line_list));
+  (* breakage of new_device_learns_by_short_code_the_state_of_its_host: the new device takes the
+     bootstrap packet without opening it with the key of the exchange
+     breakage code: let bootstrap_packet_content(state, owner_signature, host_line) = sealed in
+     breakage setting: set unifyDerivation = false. *)
+  let bootstrap_packet_content(state, owner_signature, host_line) = aead_open(
+    expand_packet_key(receiving_secret, host_context),
+    packet_nonce(expand_packet_iv(receiving_secret, host_context), bootstrap_sequence_number),
+    bootstrap_packet_header(packet_pointer, bootstrap_sequence_number), sealed) in
+  let group_of(owner_key, epoch, next_hash) = host_group in
+  (* format, Section 9.9 *)
+  if verify(owner_key, signature_content(group_cipher_suite, host_group, kind_group_state, state),
+    owner_signature) then
+  let group_state_content(state_number, host_index, root) = state in
+  (* format, Section 9.9: the line at the line index that the group state names as host, with the
+     key of the host's announcement *)
+  let group_state_line(=host_index, =host_key, host_permissions, host_name_hash) = host_line in
+  (* The inclusion proof of the host line, modelled by the list itself (primitives.pvl). *)
+  (* format, Section 9.9 *)
+  if root = lines_root(lines) && line_in_list(host_line, lines) then
+  event NewDeviceTookGroupState(device_key, host_key, short_code_record(short_code, salt),
+    host_group, state);
+  new proposed_name[]: bitstring;
+  let pointer = expand_key_pointer(sending_secret, device_context) in
+  out(network, (pointer, aead_seal(expand_packet_key(sending_secret, device_context),
+    packet_nonce(expand_packet_iv(sending_secret, device_context), bootstrap_sequence_number),
+    bootstrap_packet_header(pointer, bootstrap_sequence_number),
+    bootstrap_ack_content(proposed_name)))).
+
+(* ---------------------------------------------------------------------------------------------- *)
+(* One exchange of a host session, subject A of SESPAKE, with the code a person typed. *)
+
+let HostExchange(host_signing_key: signing_key, host_group: group,
+    session_private_key: decapsulation_key, boot_count: bitstring, typed_code: bitstring,
+    capturable: bool) =
+  let host_key = verification_key_of(host_signing_key) in
+  let session_key = encapsulation_key_of(session_private_key) in
+  in(network, (announcement: bitstring, announcement_signature: bitstring,
+    copied_key: bitstring));
+  let short_code_announcement_content(device_key, device_session_key, device_boot_count, salt) =
+    announcement in
+  (* format, Section 8.6 *)
+  if verify(device_key, new_device_content_unnamed(kind_short_code_announcement, announcement),
+    announcement_signature) then
+  (* breakage of host_bootstraps_no_device_with_a_copied_key: the host answers the announcement of a
+     new device without looking among the keys it keeps as copied *)
+  if key_reference(device_key) <> copied_key then
+  event HostBootstraps(host_key, device_key, copied_key);
+  let q_pw = password_point(typed_code, salt) in
+  new exponent[typed_code, announcement]: scalar;
+  let share_p = mask_minus(q_pw, exp(base_point, exponent)) in
+  new randomness[typed_code, announcement]: encapsulation_randomness;
+  let own_encapsulation = encapsulation(device_session_key, randomness) in
+  let own_secret = encapsulated_secret(device_session_key, randomness) in
+  let host_content = short_code_host_announcement_content(group_cipher_suite, host_group,
+    host_key, session_key, boot_count, key_reference(device_key),
+    session_reference(device_session_key), own_encapsulation, share_p) in
+  out(network, (host_content, sign(host_signing_key, signature_content(group_cipher_suite,
+    host_group, kind_short_code_host_announcement, host_content))));
+  (
+    ( if capturable then out(network, (exponent, own_secret)) )
+    |
+    ( in(network, (device_content: bitstring, device_signature: bitstring,
+        copied_key_then: bitstring));
+      let short_code_device_announcement_content(=key_reference(device_key),
+        =device_session_key, =device_boot_count, addressee, addressee_session,
+        device_encapsulation, share_v, =empty_confirmation) = device_content in
+      (* format, Section 8.6 *)
+      if addressee = key_reference(host_key)
+        && addressee_session = session_reference(session_key) then
+      (* format, Section 8.6 *)
+      if verify(device_key, signature_content(group_cipher_suite, host_group,
+        kind_short_code_device_announcement, device_content), device_signature) then
+      (* breakage of host_bootstraps_no_device_with_a_copied_key: the host takes the answer of a new
+         device without looking among the keys it keeps as copied *)
+      if key_reference(device_key) <> copied_key_then then
+      event HostBootstraps(host_key, device_key, copied_key_then);
+      (* breakage of short_code_attempt_tests_one_guess: K comes from Q_PW alone, not from src
+         breakage code: let shared_key = sespake_key(q_pw) in *)
+      let shared_key = sespake_key(exp(unmask_plus(q_pw, share_v), exponent)) in
+      let context = short_code_context(group_cipher_suite, host_group) in
+      out(network, short_code_confirmation(key_reference(device_key),
+        session_reference(device_session_key), sespake_mac(shared_key,
+          mac_a_input(key_reference(host_key), salt, share_p, share_v, context))));
+      in(network, (device_confirmation: bitstring, confirmation_signature: bitstring));
+      let short_code_device_confirmation_content(=key_reference(host_key),
+        =session_reference(session_key), mac_b) = device_confirmation in
+      (* In the trace of this breakage the attacker signs the host announcement with a key of its own;
+         when ProVerif unifies the inputs of the derivation it takes that key for the host's, and the
+         trace stops, so this breakage looks for its trace without that heuristic. *)
+      (* breakage of admission_by_short_code_needs_the_device_code: the host does not check the
+         signature of ShortCodeDeviceConfirmation
+         breakage setting: set unifyDerivation = false. *)
+      if verify(device_key, signature_content(group_cipher_suite, host_group,
+        kind_short_code_device_confirmation, device_confirmation), confirmation_signature) then
+      (* format, Section 8.6 *)
+      if mac_b = sespake_mac(shared_key, mac_b_input(key_reference(device_key), salt, share_p,
+        share_v, context)) then
+      let device_secret = decapsulate(device_encapsulation, session_private_key) in
+      let host_context = short_code_key_context(short_code_exchange, group_cipher_suite,
+        host_group, key_reference(host_key), session_reference(session_key), boot_count,
+        key_reference(device_key), session_reference(device_session_key), device_boot_count) in
+      let device_context = short_code_key_context(short_code_exchange, group_cipher_suite,
+        host_group, key_reference(device_key), session_reference(device_session_key),
+        device_boot_count, key_reference(host_key), session_reference(session_key),
+        boot_count) in
+      let sending_secret = hkdf_extract(short_code_key_material(own_secret, device_secret,
+        shared_key)) in
+      let receiving_secret = hkdf_extract(short_code_key_material(device_secret, own_secret,
+        shared_key)) in
+      in(network, (state: bitstring, owner_signature: bitstring, host_line: bitstring));
+      event HostSentBootstrap(host_key, device_key, short_code_record(typed_code, salt), host_group,
+        state);
+      let pointer = expand_key_pointer(sending_secret, host_context) in
+      out(network, (pointer, aead_seal(expand_packet_key(sending_secret, host_context),
+        packet_nonce(expand_packet_iv(sending_secret, host_context), bootstrap_sequence_number),
+        bootstrap_packet_header(pointer, bootstrap_sequence_number),
+        bootstrap_packet_content(state, owner_signature, host_line))));
+      in(network, (ack_pointer: key_pointer, sealed: bitstring,
+        copied_key_at_last: bitstring));
+      let bootstrap_ack_content(proposed_name) = aead_open(
+        expand_packet_key(receiving_secret, device_context),
+        packet_nonce(expand_packet_iv(receiving_secret, device_context),
+          bootstrap_sequence_number),
+        bootstrap_packet_header(ack_pointer, bootstrap_sequence_number), sealed) in
+      (* breakage of host_bootstraps_no_device_with_a_copied_key: the host holds an admission
+         request without looking among the keys it keeps as copied *)
+      if key_reference(device_key) <> copied_key_at_last then
+      event HostBootstraps(host_key, device_key, copied_key_at_last);
+      event HostHoldsAdmissionRequest(host_key, short_code_record(typed_code, salt), device_key,
+        proposed_name) )
+  ).
+
+(* A host session: exchanges with the true code, and with codes from the attacker; the attacker
+   may capture the session's private key. *)
+let HostSession(host_signing_key: signing_key, host_group: group) =
+  new session_private_key: decapsulation_key;
+  new boot_count: bitstring;
+  ( ( ! HostExchange(host_signing_key, host_group, session_private_key, boot_count, short_code,
+        false) )
+  | ( ! in(network, typed_code: bitstring);
+        HostExchange(host_signing_key, host_group, session_private_key, boot_count, typed_code,
+          true) )
+  | ( event HostSessionCaptured(verification_key_of(host_signing_key),
+        encapsulation_key_of(session_private_key));
+      out(network, session_private_key) ) ).
+
+(* The signatures of the key of a new device on the kinds that the other parts model. *)
+let OtherDeviceSignatures(device_signing_key: signing_key) =
+  ( ! in(network, (any_group: group, kind: message_kind, content: bitstring));
+      if kind <> kind_short_code_host_announcement then
+      if kind <> kind_short_code_device_announcement then
+      if kind <> kind_short_code_device_confirmation then
+      out(network, sign(device_signing_key,
+        signature_content(group_cipher_suite, any_group, kind, content))) )
+  | ( ! in(network, (code_kind: message_kind, code_group: group, content: bitstring));
+      out(network, sign(device_signing_key,
+        new_device_content_named(code_kind, group_cipher_suite, code_group, content))) )
+  | ( ! in(network, (code_kind: message_kind, content: bitstring));
+      if code_kind <> kind_short_code_announcement then
+      out(network, sign(device_signing_key, new_device_content_unnamed(code_kind, content))) ).
+
+(* A device that was bootstrapped may later become a host (format, Section 11.6), so the key of a
+   host may also have signed all that a new device signs. *)
+let OtherHostSignatures(host_signing_key: signing_key) =
+  ( ! in(network, (any_group: group, kind: message_kind, content: bitstring));
+      if kind <> kind_short_code_host_announcement then
+      out(network, sign(host_signing_key,
+        signature_content(group_cipher_suite, any_group, kind, content))) )
+  | NewDeviceSignatures(host_signing_key).
+
+process
+  ( ! new host_signing_key: signing_key;
+      in(network, host_group: group);
+      out(network, verification_key_of(host_signing_key));
+      ( ( ! HostSession(host_signing_key, host_group) )
+      | OtherHostSignatures(host_signing_key) ) )
+  | ( ! new device_signing_key: signing_key;
+        event NewDeviceKey(verification_key_of(device_signing_key));
+        out(network, verification_key_of(device_signing_key));
+        ( NewDevice(device_signing_key) | OtherDeviceSignatures(device_signing_key) ) )

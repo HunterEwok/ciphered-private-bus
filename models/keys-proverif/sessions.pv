@@ -135,25 +135,12 @@ query fresh_payload: bitstring; attacker(honest_pair_payload(fresh_payload)) pha
 query fresh_payload: bitstring; attacker(honest_pair_payload(fresh_payload)) phase 0.
 
 (* In phase 1 every session of phase 0 has ended and the attacker obtains the device keys of the
-   honest pair. *)
+   honest pair. A session also ends at an owner key update (format, Sections 6.5 and 7.1): a device
+   of the pair that takes one in phase 1 begins a session of the next epoch, and the attacker
+   captures that session too. *)
 (* property ended_session_payload_stays_secret
    goal 8: "Compromising a device does not expose sessions it ended before the compromise" *)
 query fresh_payload: bitstring; attacker(honest_pair_payload(fresh_payload)) phase 1.
-
-(* A session ends at an owner key update (format, Sections 6.5 and 7.1). A device of the honest pair
-   that takes the update in phase 1 begins a session in the next epoch, and the attacker then
-   captures that session too, besides the device key: the packets of the session that the update
-   ended stay secret. *)
-(* property session_ended_by_an_owner_key_update_stays_secret
-   goal 8: "Compromising a device does not expose sessions it ended before the compromise" *)
-query sender: verification_key, sender_session: bitstring, receiver: verification_key,
-    receiver_session: bitstring, held_group: group, new_owner_key: verification_key,
-    fresh_payload: bitstring;
-  attacker(honest_pair_payload(fresh_payload)) phase 1
-    && event(TransferPacketSent(sender, sender_session, receiver, receiver_session,
-      honest_pair_payload(fresh_payload)))
-    && event(SessionEndedByOwnerKeyUpdate(sender, sender_session, held_group, new_owner_key)) ==>
-    false.
 
 (* In phase 1 the sender's session has ended and its device key is the attacker's; the receiver
    still holds the keys of the pipe. The events of a capture are those of phase 0, before the
@@ -440,8 +427,8 @@ let Device(seed: group_seed, device_signing_key: signing_key, partner: verificat
             kind_owner_key_update, update), update_signature) then
           event SessionEndedByOwnerKeyUpdate(device_key, session_reference(own_session_key),
             held_group, new_owner_key);
-          (* breakage of session_ended_by_an_owner_key_update_stays_secret: the device keeps its
-             session key pair in the next epoch
+          (* breakage of ended_session_payload_stays_secret: the device keeps its session key pair in
+             the next epoch
              breakage code: let next_session_key = session_key in *)
           new next_session_key[]: decapsulation_key;
           out(network, next_session_key) )

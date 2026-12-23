@@ -18,15 +18,15 @@
 
    The new device makes one registration of its code and may take several attempts with it (format,
    Section 8.6), each here in a session of its own. The attacker chooses the group state that a host
-   holds and the keys that it keeps as copied, so they are any.
+   holds, so it is any.
 
    A name of the new device depends on the copy of the process, which ProVerif always adds, and on
    what stands in its brackets; by default it would hold every message received before, and the
    terms grow large. Its exponent keeps the share of the host that it answers. The names of a host
-   exchange keep their default arguments, the code typed and the announcement answered: an attack
-   on the exchange takes its exponent and encapsulated secret from the capture of that very
-   exchange, and without those arguments ProVerif cannot tell that exchange from the others of the
-   session when it builds the trace. *)
+   exchange keep the code typed and the announcement answered: an attack on the exchange takes its
+   exponent and encapsulated secret from the capture of that very exchange, and without those
+   arguments ProVerif cannot tell that exchange from the others of the session when it builds the
+   trace. *)
 
 type scalar.
 type element.
@@ -88,7 +88,7 @@ fun bootstrap_ack_content(bitstring): bitstring [data].
 event NewDeviceKey(verification_key).
 event DeviceUsedShortCode(verification_key, bitstring).
 event HostSessionCaptured(verification_key, encapsulation_key).
-event HostBootstraps(verification_key, verification_key, key_reference_list).
+event HostBootstraps(verification_key, verification_key, bitstring).
 event HostSentBootstrap(verification_key, verification_key, bitstring, group, bitstring).
 event NewDeviceTookGroupState(verification_key, verification_key, bitstring, group, bitstring).
 event HostHoldsAdmissionRequest(verification_key, bitstring, verification_key, bitstring).
@@ -124,9 +124,9 @@ query device_key: verification_key, host_key: verification_key, record: bitstrin
    and 8.6). *)
 (* property host_bootstraps_no_device_with_a_copied_key
    goal 8: "from then on keeps only a reference to that key" *)
-query host_key: verification_key, device_key: verification_key, copied_keys: key_reference_list;
-  event(HostBootstraps(host_key, device_key, copied_keys)) ==>
-    key_reference_absent(key_reference(device_key), copied_keys).
+query host_key: verification_key, device_key: verification_key, copied_key: bitstring;
+  event(HostBootstraps(host_key, device_key, copied_key)) ==>
+    key_reference(device_key) <> copied_key.
 
 (* run the_host_holds_an_admission_request_by_short_code
    goal 2: "A new device goes through bootstrapping for the group with a bootstrapping code" *)
@@ -236,7 +236,7 @@ let HostExchange(host_signing_key: signing_key, host_group: group,
   let host_key = verification_key_of(host_signing_key) in
   let session_key = encapsulation_key_of(session_private_key) in
   in(network, (announcement: bitstring, announcement_signature: bitstring,
-    copied_keys: key_reference_list));
+    copied_key: bitstring));
   let short_code_announcement_content(device_key, device_session_key, device_boot_count, salt) =
     announcement in
   (* format, Section 8.6 *)
@@ -244,12 +244,12 @@ let HostExchange(host_signing_key: signing_key, host_group: group,
     announcement_signature) then
   (* breakage of host_bootstraps_no_device_with_a_copied_key: the host answers the announcement of a
      new device without looking among the keys it keeps as copied *)
-  if key_reference_absent(key_reference(device_key), copied_keys) then
-  event HostBootstraps(host_key, device_key, copied_keys);
+  if key_reference(device_key) <> copied_key then
+  event HostBootstraps(host_key, device_key, copied_key);
   let q_pw = password_point(typed_code, salt) in
-  new exponent: scalar;
+  new exponent[typed_code, announcement]: scalar;
   let share_p = mask_minus(q_pw, exp(base_point, exponent)) in
-  new randomness: encapsulation_randomness;
+  new randomness[typed_code, announcement]: encapsulation_randomness;
   let own_encapsulation = encapsulation(device_session_key, randomness) in
   let own_secret = encapsulated_secret(device_session_key, randomness) in
   let host_content = short_code_host_announcement_content(group_cipher_suite, host_group,
@@ -261,7 +261,7 @@ let HostExchange(host_signing_key: signing_key, host_group: group,
     ( if capturable then out(network, (exponent, own_secret)) )
     |
     ( in(network, (device_content: bitstring, device_signature: bitstring,
-        copied_keys_then: key_reference_list));
+        copied_key_then: bitstring));
       let short_code_device_announcement_content(=key_reference(device_key),
         =device_session_key, =device_boot_count, addressee, addressee_session,
         device_encapsulation, share_v, =empty_confirmation) = device_content in
@@ -273,8 +273,8 @@ let HostExchange(host_signing_key: signing_key, host_group: group,
         kind_short_code_device_announcement, device_content), device_signature) then
       (* breakage of host_bootstraps_no_device_with_a_copied_key: the host takes the answer of a new
          device without looking among the keys it keeps as copied *)
-      if key_reference_absent(key_reference(device_key), copied_keys_then) then
-      event HostBootstraps(host_key, device_key, copied_keys_then);
+      if key_reference(device_key) <> copied_key_then then
+      event HostBootstraps(host_key, device_key, copied_key_then);
       (* breakage of short_code_attempt_tests_one_guess: K comes from Q_PW alone, not from src
          breakage code: let shared_key = sespake_key(q_pw) in *)
       let shared_key = sespake_key(exp(unmask_plus(q_pw, share_v), exponent)) in
@@ -317,7 +317,7 @@ let HostExchange(host_signing_key: signing_key, host_group: group,
         bootstrap_packet_header(pointer, bootstrap_sequence_number),
         bootstrap_packet_content(state, owner_signature, host_line))));
       in(network, (ack_pointer: key_pointer, sealed: bitstring,
-        copied_keys_at_last: key_reference_list));
+        copied_key_at_last: bitstring));
       let bootstrap_ack_content(proposed_name) = aead_open(
         expand_packet_key(receiving_secret, device_context),
         packet_nonce(expand_packet_iv(receiving_secret, device_context),
@@ -325,8 +325,8 @@ let HostExchange(host_signing_key: signing_key, host_group: group,
         bootstrap_packet_header(ack_pointer, bootstrap_sequence_number), sealed) in
       (* breakage of host_bootstraps_no_device_with_a_copied_key: the host holds an admission
          request without looking among the keys it keeps as copied *)
-      if key_reference_absent(key_reference(device_key), copied_keys_at_last) then
-      event HostBootstraps(host_key, device_key, copied_keys_at_last);
+      if key_reference(device_key) <> copied_key_at_last then
+      event HostBootstraps(host_key, device_key, copied_key_at_last);
       event HostHoldsAdmissionRequest(host_key, short_code_record(typed_code, salt), device_key,
         proposed_name) )
   ).

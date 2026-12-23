@@ -177,28 +177,3 @@ clauses
     index_first_in_list(index, index_list_cons(index, rest)).
 
 fun group_state_line(line_index, verification_key, index_list, bitstring): bitstring [data].
-
-(* A list of key references: the leaves of the key tree (format, Section 6.8), whose root is the hash
-   of the list, or the keys that a host keeps as copied (format, Section 7.3). A proof of absence is
-   modelled by the list itself, and its check by a key reference that differs from every key
-   reference of the list. *)
-type key_reference_list.
-fun key_reference_list_cons(bitstring, key_reference_list): key_reference_list [data].
-const empty_key_reference_list: key_reference_list [data].
-fun key_tree_root(key_reference_list): bitstring.
-
-pred key_reference_absent(bitstring, key_reference_list).
-clauses
-  forall reference: bitstring;
-    key_reference_absent(reference, empty_key_reference_list);
-  forall reference: bitstring, other: bitstring, rest: key_reference_list;
-    reference <> other && key_reference_absent(reference, rest) ->
-    key_reference_absent(reference, key_reference_list_cons(other, rest)).
-
-(* in runs and breakages: key_reference_absent_beside_one for key_reference_absent *)
-pred key_reference_absent_beside_one(bitstring, key_reference_list).
-clauses
-  forall reference: bitstring, other: bitstring;
-    reference <> other ->
-    key_reference_absent_beside_one(reference,
-      key_reference_list_cons(other, empty_key_reference_list)).

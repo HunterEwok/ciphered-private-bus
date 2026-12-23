@@ -58,7 +58,7 @@ event OwnerApprovedGroupState(group, bitstring, line_list).
 event NewDeviceKey(verification_key).
 event NewDeviceAnnounced(verification_key, bitstring).
 event DeviceProposedName(verification_key, bitstring, bitstring).
-event HostBootstraps(verification_key, verification_key, key_reference_list).
+event HostBootstraps(verification_key, verification_key, bitstring).
 event HostAnsweredSession(verification_key, bitstring, encapsulation_key).
 event HostSentBootstrap(verification_key, verification_key, bitstring, group, bitstring).
 event NewDeviceTookGroupState(verification_key, verification_key, bitstring, group, bitstring).
@@ -90,13 +90,15 @@ query host_key: verification_key, number: bitstring, device_key: verification_ke
 
 (* The host goes no step of a bootstrapping with a device whose key it keeps as copied: it answers
    no announcement of that key, takes no answer and holds no admission request (format, Sections 7.3,
-   8.4 and 8.5). HostBootstraps holds the keys the host keeps as copied at that step; the attacker
-   chooses them, so they are any keys. *)
+   8.4 and 8.5). The host of the model compares the key at each step with one key reference, which
+   the attacker chooses and HostBootstraps names. A host that keeps many keys as copied goes a step
+   only where the host of the model goes it with each of those keys, so the property holds for every
+   key it keeps, and the other properties of this file hold for that host too. *)
 (* property host_bootstraps_no_device_with_a_copied_key
    goal 8: "from then on keeps only a reference to that key" *)
-query host_key: verification_key, device_key: verification_key, copied_keys: key_reference_list;
-  event(HostBootstraps(host_key, device_key, copied_keys)) ==>
-    key_reference_absent(key_reference(device_key), copied_keys).
+query host_key: verification_key, device_key: verification_key, copied_key: bitstring;
+  event(HostBootstraps(host_key, device_key, copied_key)) ==>
+    key_reference(device_key) <> copied_key.
 
 (* property new_device_learns_the_group_state_of_its_host
    goal 2: "During bootstrapping, the new device learns the group state the host holds" *)
@@ -297,7 +299,7 @@ let HostSession(host_signing_key: signing_key, owner_signing_key: signing_key, h
     ( if capturable then event DeviceCaptured(host_key); out(network, session_private_key) )
     |
     ( ! in(network, (content: bitstring, device_signature: bitstring,
-          copied_keys: key_reference_list));
+          copied_key: bitstring));
       let new_device_announcement_content(device_key, device_session_key, device_boot_count,
         number, device_binder) = content in
       get open_codes(=host_key, code, code_kind, code_names_device, code_device) in
@@ -313,8 +315,8 @@ let HostSession(host_signing_key: signing_key, owner_signing_key: signing_key, h
         device_signature) then
       (* breakage of host_bootstraps_no_device_with_a_copied_key: the host answers the announcement
          of a new device without looking among the keys it keeps as copied *)
-      if key_reference_absent(key_reference(device_key), copied_keys) then
-      event HostBootstraps(host_key, device_key, copied_keys);
+      if key_reference(device_key) <> copied_key then
+      event HostBootstraps(host_key, device_key, copied_key);
       new randomness[]: encapsulation_randomness;
       let own_encapsulation = encapsulation(device_session_key, randomness) in
       let own_secret = encapsulated_secret(device_session_key, randomness) in
@@ -329,7 +331,7 @@ let HostSession(host_signing_key: signing_key, owner_signing_key: signing_key, h
         |
         (* The group state the host holds, with its own line, approved by the group owner. *)
         ( in(network, (device_content: bitstring, device_answer_signature: bitstring,
-            copied_keys_then: key_reference_list, state_number: bitstring, host_index: line_index,
+            copied_key_then: bitstring, state_number: bitstring, host_index: line_index,
             host_permissions: index_list, host_name_hash: bitstring, other_lines: line_list));
           let bootstrap_device_announcement_content(=key_reference(device_key),
             =device_session_key, =device_boot_count, answer_number, addressee, addressee_session,
@@ -344,8 +346,8 @@ let HostSession(host_signing_key: signing_key, owner_signing_key: signing_key, h
             kind_bootstrap_device_announcement, device_content), device_answer_signature) then
           (* breakage of host_bootstraps_no_device_with_a_copied_key: the host takes the answer of a
              new device without looking among the keys it keeps as copied *)
-          if key_reference_absent(key_reference(device_key), copied_keys_then) then
-          event HostBootstraps(host_key, device_key, copied_keys_then);
+          if key_reference(device_key) <> copied_key_then then
+          event HostBootstraps(host_key, device_key, copied_key_then);
           let host_line = group_state_line(host_index, host_key, host_permissions,
             host_name_hash) in
           let lines = line_list_cons(host_line, other_lines) in
@@ -374,7 +376,7 @@ let HostSession(host_signing_key: signing_key, owner_signing_key: signing_key, h
             bootstrap_packet_header(pointer, bootstrap_sequence_number),
             bootstrap_packet_content(state, owner_signature, host_line))));
           in(network, (ack_pointer: key_pointer, sealed: bitstring,
-            copied_keys_at_last: key_reference_list));
+            copied_key_at_last: bitstring));
           (* breakage of admission_request_names_the_bootstrapped_device: the host takes the
              bootstrap acknowledgement without opening it with the key of the exchange
              breakage code: let bootstrap_ack_content(proposed_name) = sealed in *)
@@ -388,8 +390,8 @@ let HostSession(host_signing_key: signing_key, owner_signing_key: signing_key, h
             bootstrap_packet_header(ack_pointer, bootstrap_sequence_number), sealed) in
           (* breakage of host_bootstraps_no_device_with_a_copied_key: the host holds an admission
              request without looking among the keys it keeps as copied *)
-          if key_reference_absent(key_reference(device_key), copied_keys_at_last) then
-          event HostBootstraps(host_key, device_key, copied_keys_at_last);
+          if key_reference(device_key) <> copied_key_at_last then
+          event HostBootstraps(host_key, device_key, copied_key_at_last);
           event HostHoldsAdmissionRequest(host_key, number, device_key, proposed_name) )
       ) )
   ).

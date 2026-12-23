@@ -2,7 +2,7 @@
 <!-- SPDX-FileCopyrightText: 2026 HunterEwok -->
 # The keys and messages of the bus in ProVerif
 
-ProVerif 2.05 proves all 35 properties of this model for any number of devices, groups and sessions.
+ProVerif 2.05 proves all 34 properties of this model for any number of devices, groups and sessions.
 Each of its 22 runs reaches the events of a property, and each of its 53 breakages gives an attack on
 the property it breaks; one property has no breakage (see [Limits of the checks](#limits-of-the-checks)).
 A property stated in several parts counts once for each of them.
@@ -99,8 +99,10 @@ Where the model gives the attacker more than the bus does:
 
 - The attacker chooses the Group that a device holds, in place of the chain of owner key updates that
   led to it. The properties of `owner.pv` therefore hold for every Group.
-- The attacker chooses the keys that a host keeps as copied at each step of a bootstrapping, and with
-  a short bootstrapping code also the group state that the host sends.
+- A host compares the key of a new device, at each step of a bootstrapping, with one key that the
+  attacker chooses, in place of all the keys that it keeps as copied. A host that keeps many goes a
+  step only where the host of the model goes it with each of them.
+- With a short bootstrapping code, the attacker chooses the group state that the host sends.
 - A device sets up a pipe with any device of its group state, not only with those it is linked to by
   a permission or through the host.
 - The attacker obtains every signature that the other parts model, on content of its choice.

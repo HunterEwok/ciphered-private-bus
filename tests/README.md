@@ -102,8 +102,6 @@ each file names, since the format does not define one.
 `EncapsulationRef`, the `RefHash` of the encapsulation under the label
 `"CPB encapsulation reference"`. `docs/spec/format-schema.json` does not have these two fields yet;
 `tools/cpb_format/schema.py` adds them in one place, and the vectors of both directories use them.
-The same file adds `group_state_epoch`, the epoch of the group state of the line, before
-`group_state_number` in `AnnouncementWithLine` (Section 7.5), which the schema does not have yet either.
 
 `tools/crypto_tests/test_bus_vectors.py` checks every file a second way: it reads each structure
 back with the reader of `tools/cpb_format/`, computes every hash, HMAC and HKDF value with other

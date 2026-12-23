@@ -1456,7 +1456,7 @@ class Cases:
             "AnnouncementWithLine",
             "group-state-epoch-after-that-of-the-announcement",
             lambda value: value.update(group_state_epoch=value["group_state_epoch"] + 1),
-            check=None,
+            check=rules.CHECK_MALFORMED,
             section="7.5",
             requirements=(),
             description="group_state_epoch one above epoch of the inner announcement",

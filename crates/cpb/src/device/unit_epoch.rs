@@ -297,7 +297,7 @@ fn a_member_without_a_group_state_of_its_epoch_takes_no_certificate_and_no_trans
 fn start_with_group(node: &mut Node<'_>, group: &TestGroup, record: &[u8]) -> Result<(), Status> {
     for (kind, bytes) in group.member_records(FIRST_LINE) {
         let bytes = if kind == RecordKind::Group { record } else { &bytes };
-        load(&mut node.core, kind, bytes, SESSION_LOAD_PART).unwrap();
+        load(&mut node.core, kind, bytes, SESSION_LOAD_PART)?;
     }
     node.core.start_session(START)
 }
@@ -341,7 +341,7 @@ fn a_member_that_passed_several_epochs_by_updates_alone_goes_on_after_a_restart(
 }
 
 #[test]
-fn a_group_that_does_not_follow_that_of_the_group_state_is_refused_at_the_start() {
+fn a_group_that_does_not_follow_that_of_the_group_state_is_refused() {
     let refused = |record: fn(&TestGroup, &TestGroup) -> Vec<u8>, rule| {
         let mut memories = memories(&state_config(), DEVICES);
         let mut nodes = nodes_in(&mut memories, state_config());

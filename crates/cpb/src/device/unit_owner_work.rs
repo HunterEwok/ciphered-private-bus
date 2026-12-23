@@ -510,3 +510,127 @@ fn a_change_waits_until_the_tables_have_room_for_what_it_brings() {
     node.core.handle_timeout(START).unwrap();
     assert_eq!(node.core.state().role, Role::Host);
 }
+
+/// What becomes of the group copy of a change that something else ends.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CopyOfDropped {
+    /// The application says before the change ends that it could not save it.
+    FailedBefore,
+    /// It says so after that.
+    FailedAfter,
+    /// It saves it after that.
+    SavedAfter,
+    /// The application has not asked for it yet.
+    NotPolled,
+}
+
+/// All of them.
+const COPIES_OF_DROPPED: [CopyOfDropped; 4] =
+    [CopyOfDropped::FailedBefore, CopyOfDropped::FailedAfter, CopyOfDropped::SavedAfter, CopyOfDropped::NotPolled];
+
+/// Has `node` begin what `act` approves up to its group copy, gives it `message` from the network, which ends
+/// it, and writes every record at the same time: what was approved is deleted.
+fn end_approved(
+    (node, storage): (&mut Node<'_>, &mut Storage),
+    keys: &OwnerKeys,
+    act: &dyn Fn(&mut Core<'_>),
+    copy: CopyOfDropped,
+    message: &[u8],
+) {
+    act(&mut node.core);
+    keys.answer(&mut node.core);
+    assert_eq!(storage.store_next(&mut node.core), Some((RecordKind::ApprovedChange, 0, false)));
+    let polled = (copy != CopyOfDropped::NotPolled).then(|| poll_record(&mut node.core).unwrap());
+    let confirm = |core: &mut Core<'_>, status: Status| {
+        let polled = polled.as_ref().unwrap();
+        assert_eq!(polled.kind, RecordKind::GroupCopy);
+        core.confirm_store(polled.store_id, status.value(), 0).unwrap();
+    };
+    if copy == CopyOfDropped::FailedBefore {
+        confirm(&mut node.core, Status::StorageFailed);
+    }
+    give(&mut node.core, &anyone(), message).unwrap();
+    let saved = storage.copy.take();
+    storage.store_all(node);
+    // The deletions do not wait for the copy.
+    assert!(!storage.has(RecordKind::ApprovedChange), "{copy:?}");
+    match copy {
+        CopyOfDropped::FailedAfter => confirm(&mut node.core, Status::StorageFailed),
+        CopyOfDropped::SavedAfter => confirm(&mut node.core, Status::Ok),
+        CopyOfDropped::FailedBefore | CopyOfDropped::NotPolled => {}
+    }
+    storage.store_all(node);
+    node.core.handle_timeout(RETRY).unwrap();
+    assert!(storage.store_all(node).is_empty(), "{copy:?}");
+    // One not asked for yet still is while the record of what ends it is written.
+    assert!(storage.copy.is_none() || copy == CopyOfDropped::NotPolled, "{copy:?}: no other copy is given");
+    storage.copy = saved;
+}
+
+#[test]
+fn an_update_made_on_the_host_ends_what_was_approved_on_a_member_with_a_copy_whatever_becomes_of_that() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    for copy_of_dropped in COPIES_OF_DROPPED {
+        let mut memories = memories(&config, DEVICES);
+        let (mut nodes, mut storages, copy) = devices_with_copy(&mut memories, &keys);
+        let before = storages[FIRST].kept();
+        let length = u64::try_from(copy.len()).unwrap();
+        nodes[FIRST].core.take_group_copy(START, length, 0, &copy, keys.next(0)).unwrap();
+        storages[FIRST].store_all(&mut nodes[FIRST]);
+        assert_ne!(storages[FIRST].kept(), before);
+        update(&mut nodes[HOST], &keys, 0);
+        storages[HOST].store_all(&mut nodes[HOST]);
+        let message = made_update(&mut nodes[HOST].core);
+        // The group owner had begun another one here.
+        let act = |core: &mut Core<'_>| core.update_owner_key(START, keys.next(0), keys.next(2)).unwrap();
+        end_approved((&mut nodes[FIRST], &mut storages[FIRST]), &keys, &act, copy_of_dropped, &message);
+        let state = nodes[FIRST].core.state();
+        assert_eq!((state.role, state.epoch), (Role::Member, NEXT_EPOCH));
+        assert_eq!(storages[FIRST].kept(), before, "{copy_of_dropped:?}");
+    }
+}
+
+#[test]
+fn the_group_closure_ends_what_was_approved_on_the_host_also_after_a_restart() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let approve_draft = |core: &mut Core<'_>| {
+        core.draft_begin().unwrap();
+        core.approve_draft(START).unwrap();
+    };
+    let approve_update = |core: &mut Core<'_>| core.update_owner_key(START, keys.next(0), keys.next(1)).unwrap();
+    let approvals: [&dyn Fn(&mut Core<'_>); 2] = [&approve_draft, &approve_update];
+    for (act, copy) in approvals.into_iter().flat_map(|act| COPIES_OF_DROPPED.map(|copy| (act, copy))) {
+        let mut memories = memories(&config, DEVICES);
+        let (mut nodes, mut storages, _) = started_devices(&mut memories, config);
+        let (host, storage) = (&mut nodes[HOST], &mut storages[HOST]);
+        host.core.sign_group_closure(keys.next(0)).unwrap();
+        keys.answer(&mut host.core);
+        let closure = poll_message(&mut host.core).unwrap().bytes;
+        let before = storage.clone();
+        end_approved((host, storage), &keys, act, copy, &closure);
+        assert_eq!(host.core.state().role, Role::HostAfterClosure);
+        let added: Vec<_> = storage.kept().into_iter().filter(|record| !before.kept().contains(record)).collect();
+        assert_eq!(added, [(RecordKind::GroupClosure, 0)]);
+
+        // The power is lost with the group closure written and what was approved not deleted yet.
+        let mut approving_memory = Memory::new(&config, 0);
+        let mut approving_storage = before.clone();
+        let mut approving = approving_storage.start(&mut approving_memory, config);
+        approving_storage.store_all(&mut approving);
+        act(&mut approving.core);
+        keys.answer(&mut approving.core);
+        approving_storage.store_next(&mut approving.core).unwrap();
+        assert!(approving_storage.has(RecordKind::ApprovedChange));
+        approving_storage.put(RecordKind::GroupClosure, 0, storage.bytes_of(RecordKind::GroupClosure, 0));
+        approving_storage.copy = None;
+        let mut restarted_memory = Memory::new(&config, 0);
+        let mut restarted = approving_storage.start(&mut restarted_memory, config);
+        approving_storage.store_all(&mut restarted);
+        assert_eq!(restarted.core.state().role, Role::HostAfterClosure);
+        assert_eq!(restarted.core.state().epoch, TEST_EPOCH);
+        assert!(approving_storage.copy.is_none(), "no copy of it is given again");
+        assert_eq!(approving_storage.kept(), storage.kept());
+    }
+}

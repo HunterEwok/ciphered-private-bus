@@ -61,7 +61,10 @@ impl Core<'_> {
             Subject::GroupState => self.take_approved_state(change),
             Subject::OwnerKeyUpdate => self.take_made_update(),
             Subject::Copy { updates, moves, proof_length } => {
-                self.take_copied_group(change, updates, moves, proof_length)
+                self.take_copied_group(change, updates, moves, proof_length)?;
+                // The epoch of the oldest update kept is one of the records of the copy: it does not wait for
+                // the next call, which may be of a copy that is refused and changes nothing.
+                self.advance_kept()
             }
         }
     }

@@ -293,7 +293,9 @@ impl Core<'_> {
         let follows = self.given_change_stands()?;
         // A group member has a group copy only whole: its proof is the last of its records. The proof of an
         // update on the way is of the Group after the one held.
-        let on_the_way = follows == Some(GivenChange::Follows(Subject::OwnerKeyUpdate));
+        // One that took the group closure takes nothing more the group owner approved (format 11.3, 11.4).
+        let closed = self.group_records.group_closure.is_some();
+        let on_the_way = !closed && follows == Some(GivenChange::Follows(Subject::OwnerKeyUpdate));
         let has_copy = self.group_records.full_group_state.is_some()
             && self.group_records.next_owner_key_proof.is_some()
             && (has_proof || on_the_way)
@@ -310,7 +312,7 @@ impl Core<'_> {
         } else {
             self.drop_given_copy();
         }
-        if hosts || (has_copy && on_the_way) {
+        if !closed && (hosts || (has_copy && on_the_way)) {
             self.take_given_change()?;
         } else {
             self.management.leftovers.add(Leftover::Approved, self.group_records.approved_change.take().is_some());

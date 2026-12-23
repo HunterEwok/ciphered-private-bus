@@ -17,8 +17,9 @@
 
 use super::config::Config;
 use super::events::{EVENT_KIND_GROUP_STATE_ACCEPTED, EVENT_KIND_READY, EVENT_KIND_STOPPED, Event};
-use super::group::NO_HOST_NUMBER;
+use super::group::{NEXT_INDEX, NO_HOST_NUMBER};
 use super::names::{RecordKind, Role, Rule, StopReason};
+use super::records::ONLY_INDEX;
 use super::state::EPOCH_RECORDS;
 use super::unit_epoch::ONE;
 use super::unit_group_support::{TEST_EPOCH, TestGroup};
@@ -390,9 +391,21 @@ fn a_record_that_fails_drops_the_chain_and_it_may_come_again() {
 
 /// Starts the first node from the records of `state` with `record` as its Group.
 fn start_from(node: &mut Node<'_>, state: &TestGroup, record: &[u8]) -> Result<(), Status> {
+    start_from_under(node, state, record, ONLY_INDEX)
+}
+
+/// The same with the group state and its lines under `generation_index`.
+fn start_from_under(
+    node: &mut Node<'_>,
+    state: &TestGroup,
+    record: &[u8],
+    generation_index: u32,
+) -> Result<(), Status> {
+    let of_state = [RecordKind::GroupState, RecordKind::OwnLine, RecordKind::HostLine];
+    let index_of = |kind| if of_state.contains(&kind) { generation_index } else { ONLY_INDEX };
     for (kind, bytes) in state.member_records(FIRST_LINE) {
         let bytes = if kind == RecordKind::Group { record } else { &bytes };
-        load(&mut node.core, kind, bytes, SESSION_LOAD_PART).unwrap();
+        load_at(&mut node.core, kind, index_of(kind), bytes, SESSION_LOAD_PART)?;
     }
     node.core.start_session(START)
 }
@@ -418,12 +431,15 @@ fn a_restart_before_the_group_is_written_goes_on_from_the_group_state() {
 }
 
 #[test]
-fn a_group_state_of_the_next_epoch_under_a_key_not_named_is_refused_at_the_start() {
+fn a_group_state_of_the_next_epoch_under_a_key_not_named_is_refused_under_either_index() {
     let mut memories = memories(&state_config(), DEVICES);
     let mut nodes = nodes_in(&mut memories, state_config());
     let groups = epochs(&nodes, LINKS);
     let mut before = groups[0].clone();
     before.next_owner_key_hash.clone_from(&groups[1].next_owner_key_hash);
-    assert_eq!(start_from(&mut nodes[FIRST], &groups[1], &before.group_record()), Err(Status::InvalidRecord));
-    assert_eq!(nodes[FIRST].core.last_error().unwrap().rule, Rule::NextOwnerKey);
+    for (node, index) in [(FIRST, ONLY_INDEX), (SECOND, NEXT_INDEX)] {
+        let node = &mut nodes[node];
+        assert_eq!(start_from_under(node, &groups[1], &before.group_record(), index), Err(Status::InvalidRecord));
+        assert_eq!(node.core.last_error().unwrap().rule, Rule::NextOwnerKey, "{index}");
+    }
 }

@@ -367,6 +367,26 @@ fn a_bootstrapped_device_becomes_the_host_by_a_group_copy() {
 }
 
 #[test]
+fn an_update_made_on_the_host_ends_what_was_approved_on_a_bootstrapped_device_whose_copy_was_not_saved() {
+    let keys = OwnerKeys::new();
+    let mut memories = memories(&config(), PAIR);
+    let (mut nodes, mut storages) = created_group(&mut memories, &keys);
+    bootstrap(&mut nodes, &mut storages, NEW);
+    let before = storages[NEW].kept();
+    give_copy(&mut nodes[NEW].core, &copy_of(&storages[HOST]), keys.public(1), COPY_PART).unwrap();
+    storages[NEW].store_all(&mut nodes[NEW]);
+    nodes[NEW].core.update_owner_key(START, keys.next(0), keys.next(2)).unwrap();
+    keys.answer(&mut nodes[NEW].core);
+    assert_eq!(storages[NEW].store_next(&mut nodes[NEW].core).map(|(kind, ..)| kind), Some(RecordKind::ApprovedChange));
+    assert_eq!(Storage::fail_next(&mut nodes[NEW].core), Some(RecordKind::GroupCopy));
+    update(&mut nodes[HOST], &keys, 0);
+    settle(&mut nodes, &mut storages);
+    assert_eq!(stands(&nodes[NEW]), (Role::NewDevice, NEXT_EPOCH, FIRST_GROUP_STATE_NUMBER));
+    assert!(nodes[NEW].core.is_bootstrapped());
+    assert_eq!(storages[NEW].kept(), before);
+}
+
+#[test]
 fn a_bootstrapped_device_that_takes_a_copy_loses_nothing_with_the_power() {
     let keys = OwnerKeys::new();
     let configuration = config();

@@ -388,15 +388,45 @@ fn a_group_state_whose_signature_does_not_verify_is_refused() {
     );
 }
 
+/// The Group and the group state of `group`, with the Group of another group of the same epoch.
+fn records_of_two_groups(group: &TestGroup) -> [(RecordKind, Vec<u8>); 2] {
+    let mut other = group.clone();
+    *other.next_owner_key_hash.last_mut().unwrap() ^= FLIPPED_BIT;
+    [(RecordKind::Group, other.group_record()), (RecordKind::GroupState, group.group_state_record())]
+}
+
 #[test]
-fn a_group_state_of_another_group_is_refused() {
-    refused_with(
-        |group, records| {
-            *group.next_owner_key_hash.last_mut().unwrap() ^= FLIPPED_BIT;
-            *record_of(records, RecordKind::Group) = group.group_record();
-        },
-        Rule::Epoch,
-    );
+fn a_group_state_of_another_group_is_refused_as_it_is_given_back_after_the_group_or_before_it() {
+    for group_first in [true, false] {
+        let mut memory = Memory::new(&test_config(), FILL_BYTE);
+        let (mut core, public) = device_with_key(&mut memory);
+        let mut records = records_of_two_groups(&group_of(&public));
+        if !group_first {
+            records.reverse();
+        }
+        let [(first, first_bytes), (second, second_bytes)] = records;
+        load(&mut core, first, &first_bytes, LOAD_PART).unwrap();
+        assert_eq!(load(&mut core, second, &second_bytes, LOAD_PART), Err(Status::InvalidRecord), "{second:?}");
+        assert_eq!(core.last_error().unwrap().rule, Rule::Epoch);
+        assert_eq!(core.start_session(NOW), Err(Status::WrongState));
+        assert_eq!(core.state().role, Role::Outside);
+        assert!(core.areas.group.iter().chain(&*core.areas.group_state).all(|byte| *byte == 0));
+    }
+}
+
+#[test]
+fn a_group_state_that_a_bootstrapping_left_of_another_group_does_not_keep_the_device_from_its_own() {
+    let mut memory = Memory::new(&test_config(), FILL_BYTE);
+    let (mut core, public) = device_with_key(&mut memory);
+    let group = group_of(&public);
+    let [_, (_, left)] = records_of_two_groups(&group);
+    let mut own = group;
+    *own.next_owner_key_hash.last_mut().unwrap() ^= FLIPPED_BIT;
+    own.sign();
+    load_all(&mut core, &own.member_records(OWN_INDEX));
+    load_at(&mut core, RecordKind::GroupState, SECOND_INDEX, &left, LOAD_PART).unwrap();
+    core.start_session(NOW).unwrap();
+    assert_eq!(core.state().role, Role::Member);
 }
 
 #[test]

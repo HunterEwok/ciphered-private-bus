@@ -28,6 +28,7 @@ use super::group::{
     HeldGroup, decode_group_state, decode_own_line, encode_group_state_record, encode_host_line_record,
     encode_own_line_record,
 };
+use super::manage_records::ManagedRecord;
 use super::names::RecordKind;
 use super::packets::CertificateHeld;
 use super::store::StoreContent;
@@ -216,12 +217,12 @@ impl Core<'_> {
         self.drop_every_update();
         // What failed before is tried once more.
         self.retry_kept_records();
-        self.management.waits = false;
         self.step(SECTION_FORMER_HOST, here!());
     }
 
     /// Whether such a device still has records of a host to delete, or a record of its group is being
-    /// written. After a deletion that failed it does not wait for the others of its kind.
+    /// written; a group copy the application has not answered for is none of them. After a deletion that
+    /// failed it does not wait for the others of its kind.
     pub(super) fn has_records_of_a_host(&self) -> bool {
         let being_written = self.store.holds(self.store_table, |content| {
             !matches!(
@@ -231,6 +232,7 @@ impl Core<'_> {
                     | StoreContent::CopiedEvidence { .. }
                     | StoreContent::CopiedReference { .. }
                     | StoreContent::DeleteCopiedEvidence { .. }
+                    | StoreContent::Managed(ManagedRecord::GroupCopy)
             )
         });
         being_written || self.deletes_requests() || self.deletes_kept_records() || self.deletes_managed_records()

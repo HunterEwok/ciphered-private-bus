@@ -294,6 +294,24 @@ pub(super) fn check_follows_state(
     Ok(())
 }
 
+/// Checks that the Group `of_state` of a group state given back and the Group `group` given back beside it
+/// are of one group: as [`check_follows_state`] says, or that of the group state is of a later epoch, whose
+/// group state is written before its Group. If that epoch is the next one, its owner key is the one `group`
+/// names (format 6.5).
+pub(super) fn check_one_group(
+    crypto: &dyn SuiteCrypto,
+    of_state: &Group<'_>,
+    group: &Group<'_>,
+) -> Result<(), Failure> {
+    if of_state.epoch <= group.epoch {
+        return check_follows_state(crypto, of_state, group);
+    }
+    if group.epoch.checked_add(1) == Some(of_state.epoch) && !is_next_owner_key(crypto, group, of_state.owner_key)? {
+        return Err(refused_set(Rule::NextOwnerKey, here!()));
+    }
+    Ok(())
+}
+
 /// The Group of the group state whose record, of `length` bytes, is in `area`: the one held, or that
 /// of an earlier epoch while the core holds no group state of its own (format 6.5).
 pub(super) fn state_group<'a>(area: &'a [u8], length: Option<usize>, config: &Config) -> Result<Group<'a>, Failure> {

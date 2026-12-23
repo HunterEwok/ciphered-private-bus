@@ -6,7 +6,8 @@
 - Every repository path that README.md names, in a link or in its tables, exists; so does every
   path that a tracked public text names in a relative link or in a code span. In a sparse checkout
   the texts left out of the working tree are not read, and a path to one of the files left out
-  counts as one that exists.
+  counts as one that exists. The published sources of others are not read: the paths in them are
+  those of their own repository.
 - A block of README.md marked `<!-- from FILE: SECTION -->` ... `<!-- end -->` is the text of
   that section of FILE, word for word, without the source notes in italics.
 - .github/about.toml holds a description of at most MAX_DESCRIPTION_LENGTH characters and at
@@ -58,6 +59,8 @@ OUTSIDE = {
     "src/setup_payload/SetupPayload.cpp",
     "src/crypto/CHIPCryptoPAL.h",
 }
+# Published sources of others, kept byte for byte.
+UNCHANGED_SOURCE_PREFIXES = ("crates/cpb-mldsa-native/mldsa-native/",)
 QUOTE_RE = re.compile(r"<!-- from (\S+): (.+?) -->\n(.*?)\n<!-- end -->", re.DOTALL)
 
 
@@ -91,7 +94,7 @@ def check_public_paths(root: Path, files: list[str], errors: list[str], left_out
     """A public text names only paths that exist: relative links of Markdown files and paths in
     code spans, read from the file's own folder or from the root."""
     for name in files:
-        if not name.endswith(PUBLIC_TEXT):
+        if not name.endswith(PUBLIC_TEXT) or name.startswith(UNCHANGED_SOURCE_PREFIXES):
             continue
         text = (root / name).read_text(encoding="utf-8")
         folder = Path(name).parent.as_posix()

@@ -26,6 +26,42 @@ that depend on keys and data. On a processor with a data cache, or with a cache 
 memory that holds the tables, their timing can depend on keys and data. No implementation of
 these algorithms without such tables is in the crate.
 
+## ML-DSA for little memory
+
+The signature ML-DSA of the cipher suites 0x0002 to 0x0004 has two implementations, and a build
+holds exactly one of them. The default is the crate `ml-dsa`, written in Rust. The other is the C
+library mldsa-native in the crate `cpb-mldsa-native`, compiled for less memory on the stack. The
+messages of the bus, the interface and `cpb_build_features` are the same with both.
+
+A cfg chooses the second one, not a Cargo feature, because features only add up and a build with
+every feature would hold both:
+
+```sh
+RUSTFLAGS='--cfg cpb_mldsa_backend="mldsa_native"' cargo build -p cpb-ffi --release
+```
+
+- `cargo doc` and tests in the documentation need the same flags in `RUSTDOCFLAGS`.
+- Cargo reads `RUSTFLAGS` in place of the `rustflags` of its configuration files, so a project that
+  has some there adds the cfg to them.
+- A build with another value of the cfg fails. A cfg with another name is no error: the build then
+  holds the default. The library holds the second implementation if `cargo tree`, run with the same
+  flags, lists `cpb-mldsa-native`.
+- The build needs a C compiler for the target. For a microcontroller, Clang and the archiver of LLVM
+  serve every target:
+
+```sh
+CC=clang AR=llvm-ar RUSTFLAGS='--cfg cpb_mldsa_backend="mldsa_native"' \
+  cargo build -p cpb-ffi --release --target thumbv7em-none-eabihf \
+  --no-default-features --features key-in-library,suite-0x0003
+```
+
+The builds of `.github/measurements.toml` whose names end in `mldsa-native` measure the stack of the
+library with it, beside the builds with the default:
+
+```sh
+python3 .github/scripts/measure_library.py stack cortex-m4f without-host-suite-0x0003-mldsa-native
+```
+
 ## Tests
 
 `cargo test` runs the unit tests, the vectors of the bus in `testdata/` included, without any

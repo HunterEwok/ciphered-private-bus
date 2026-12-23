@@ -47,6 +47,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   a C program that walks the life of a core, and runs Miri on the C boundary. The crate README
   states the known timing limitation of the table-based Kuznyechik, SM4 and
   GOST R 34.11-2012.
+- Second implementation of ML-DSA for devices with little memory, chosen when the library is built:
+  the C library mldsa-native v2.0.0, unchanged, in `crates/cpb-mldsa-native`. The default stays the
+  crate `ml-dsa`. `crates/cpb/README.md` says how to build with it, and CI tests and measures it.
 - Skeletons of two second, independent models in `models/`, in development and proving nothing
   yet: `models/bus-ivy/`, the rules of the bus in Ivy, and `models/keys-proverif/`, the keys and
   messages of the bus in ProVerif, each to be written from the specification. The table of models gains a status

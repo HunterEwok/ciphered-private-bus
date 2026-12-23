@@ -25,8 +25,13 @@ unreachable_pub = "deny"
 unused_qualifications = "deny"
 rust_2018_idioms = { level = "deny", priority = -1 }
 # Proof harnesses of the Kani model checker build only under `cfg(kani)`; the tests against the
-# published vectors of the algorithms only under `cfg(cpb_published_vectors)` (crates/cpb/README.md).
-unexpected_cfgs = { level = "deny", check-cfg = ["cfg(kani)", "cfg(cpb_published_vectors)"] }
+# published vectors of the algorithms only under `cfg(cpb_published_vectors)`; `cpb_mldsa_backend`
+# names the implementation of ML-DSA (crates/cpb/README.md).
+unexpected_cfgs = { level = "deny", check-cfg = [
+    "cfg(kani)",
+    "cfg(cpb_published_vectors)",
+    'cfg(cpb_mldsa_backend, values("mldsa_native"))',
+] }
 
 [workspace.lints.clippy]
 all = { level = "deny", priority = -1 }
@@ -62,6 +67,10 @@ panic = "abort"
 # unoptimized, one SLH-DSA-SHA2-192s signature takes many seconds. Dependencies are optimized;
 # the crates of this workspace keep every check of the dev profile.
 [profile.dev.package."*"]
+opt-level = 3
+
+# This crate of the workspace is a dependency in all but its place: the C library mldsa-native.
+[profile.dev.package.cpb-mldsa-native]
 opt-level = 3
 
 [profile.release]

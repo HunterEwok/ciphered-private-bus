@@ -82,6 +82,17 @@ class FrontPage(unittest.TestCase):
         (self.root / "docs" / "goals.md").write_text(GOALS + "\nSee [the readme](../README.md).\n", encoding="utf-8")
         self.assertEqual(self.errors(), [])
 
+    def test_unchanged_sources_name_paths_of_their_own_repository(self):
+        def errors_of(name: str) -> list[str]:
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("See `none/at/all` and [the notes](none.md).\n", encoding="utf-8")
+            return f.check(self.root, files=["README.md", "docs/goals.md", name])
+
+        for folder in f.UNCHANGED_SOURCE_PREFIXES:
+            self.assertEqual(errors_of(f"{folder}README.md"), [])
+        self.assertTrue(errors_of("crates/cpb-mldsa-native/README.md"))
+
     def sparse_checkout_errors(self) -> list[str]:
         """The errors of the repository when a sparse checkout leaves `code/` out of it."""
         (self.root / "code").mkdir()

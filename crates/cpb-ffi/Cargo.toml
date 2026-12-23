@@ -42,7 +42,8 @@ cpb = { path = "../cpb", default-features = false }
 [lints.rust]
 # Every lint below is an error, so that no `allow` in a crate and no missing flag of a build
 # can turn one off silently; an `allow` must carry its reason (see `allow_attributes_without_reason`).
-# The one crate with unsafe code: each block is allowed where it stands, with its reason.
+# One of the two crates that call or are called by C: each block of unsafe code is allowed where it
+# stands, with its reason.
 unsafe_code = "deny"
 missing_docs = "deny"
 missing_debug_implementations = "deny"
@@ -50,8 +51,13 @@ unreachable_pub = "deny"
 unused_qualifications = "deny"
 rust_2018_idioms = { level = "deny", priority = -1 }
 # Proof harnesses of the Kani model checker build only under `cfg(kani)`; the tests against the
-# published vectors of the algorithms only under `cfg(cpb_published_vectors)` (crates/cpb/README.md).
-unexpected_cfgs = { level = "deny", check-cfg = ["cfg(kani)", "cfg(cpb_published_vectors)"] }
+# published vectors of the algorithms only under `cfg(cpb_published_vectors)`; `cpb_mldsa_backend`
+# names the implementation of ML-DSA (crates/cpb/README.md).
+unexpected_cfgs = { level = "deny", check-cfg = [
+    "cfg(kani)",
+    "cfg(cpb_published_vectors)",
+    'cfg(cpb_mldsa_backend, values("mldsa_native"))',
+] }
 
 [lints.clippy]
 all = { level = "deny", priority = -1 }

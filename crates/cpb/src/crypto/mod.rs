@@ -52,6 +52,7 @@ mod mldsa87_mlkem1024;
 #[cfg(feature = "suite-0x0004")]
 mod mlkem1024;
 #[cfg(all(
+    not(cpb_mldsa_backend = "mldsa_native"),
     any(feature = "suite-0x0002", feature = "suite-0x0003", feature = "suite-0x0004"),
     any(test, feature = "key-in-library")
 ))]

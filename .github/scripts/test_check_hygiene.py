@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import subprocess
@@ -50,6 +51,19 @@ def path_errors(path: str) -> list[str]:
     return errors
 
 
+def tracked_file_errors(path: str, text: str) -> list[str]:
+    """The errors of a repository that tracks one file, `path`, with `text`."""
+    errors: list[str] = []
+    with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp):
+        file = Path(path)
+        file.parent.mkdir(parents=True)
+        file.write_text(text + "\n", encoding="utf-8")
+        for command in (("init", "--quiet"), ("add", "--all")):
+            subprocess.run(["git", *command], check=True, capture_output=True)
+        h.check_tracked_files(errors)
+    return errors
+
+
 class TextTests(unittest.TestCase):
     def test_clean_text_passes(self) -> None:
         for text in [
@@ -82,6 +96,24 @@ class TextTests(unittest.TestCase):
         self.assertNotEqual(text_errors("\u041f\u0440\u0438\u0432\u0435\u0442"), [])
         self.assertNotEqual(text_errors("\u4f60\u597d"), [])
         self.assertNotEqual(text_errors("emoji \U0001f600"), [])
+
+    def test_unchanged_sources_may_hold_other_characters(self) -> None:
+        name = "Stehl\u00e9"
+        self.assertNotEqual(tracked_file_errors("crates/cpb/src/lib.rs", name), [])
+        self.assertNotEqual(tracked_file_errors("crates/cpb-mldsa-native/src/lib.rs", name), [])
+        for folder in h.UNCHANGED_SOURCE_PREFIXES:
+            self.assertEqual(tracked_file_errors(f"{folder}sign.c", name), [])
+
+    def test_every_other_rule_applies_to_unchanged_sources(self) -> None:
+        for folder in h.UNCHANGED_SOURCE_PREFIXES:
+            for text in [
+                "\u041f\u0440\u0438\u0432\u0435\u0442",
+                "Written with ChatGPT",
+                "-----BEGIN PRIVATE KEY-----",
+                "see /home/alice/project/file.c",
+                "see decision 1",
+            ]:
+                self.assertNotEqual(tracked_file_errors(f"{folder}sign.c", text), [], text)
 
     def test_secrets_and_paths_fail(self) -> None:
         for text in [

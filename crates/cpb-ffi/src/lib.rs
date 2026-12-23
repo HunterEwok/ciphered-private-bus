@@ -3,7 +3,7 @@
 
 //! The C interface of **Ciphered Private Bus**: the static library behind `include/cpb.h`.
 //!
-//! This crate is the only place where the bus meets C. It turns the arguments of each function of
+//! An application in C meets the bus only here. The crate turns the arguments of each function of
 //! the header into values of the core (crate `cpb`), calls the core, and turns the result back. It
 //! holds no state of its own (`api.md` 2.4).
 //!

@@ -19,3 +19,18 @@ path = "docs/**"
 precedence = "closest"
 SPDX-FileCopyrightText = "2026 HunterEwok"
 SPDX-License-Identifier = "CC-BY-4.0"
+
+# The library mldsa-native, unchanged. Its files name their licenses and copyright; the text of its
+# LICENSE holds those of the library as a whole.
+[[annotations]]
+path = "crates/cpb-mldsa-native/mldsa-native/**"
+precedence = "closest"
+SPDX-FileCopyrightText = "The mldsa-native project authors"
+SPDX-License-Identifier = "Apache-2.0 OR ISC OR MIT"
+
+# Its documents name their license in a form that the tool cannot read.
+[[annotations]]
+path = "crates/cpb-mldsa-native/mldsa-native/**.md"
+precedence = "override"
+SPDX-FileCopyrightText = "The mldsa-native project authors"
+SPDX-License-Identifier = "CC-BY-4.0"

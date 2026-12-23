@@ -21,5 +21,5 @@ extend-ignore-re = ['"([0-9a-f]{2})+"']
 
 [files]
 # Test vectors of the core, kept byte for byte as they are published: their hexadecimal strings
-# are not words.
-extend-exclude = ["crates/cpb/testdata/**/*.json"]
+# are not words. The library mldsa-native is kept byte for byte too.
+extend-exclude = ["crates/cpb/testdata/**/*.json", "crates/cpb-mldsa-native/mldsa-native/**"]

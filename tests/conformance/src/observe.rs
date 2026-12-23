@@ -422,6 +422,8 @@ pub(crate) const MESSAGE_HEADER_LENGTH: usize = 7;
 pub(crate) const LENGTH_OFFSET: usize = 3;
 /// The bytes of `epoch` in a session announcement (format 7.1).
 const EPOCH_LENGTH: usize = 2;
+/// The bytes of `group_state_number` in an `AnnouncementWithLine` (format 7.5).
+const GROUP_STATE_NUMBER_LENGTH: usize = 4;
 /// The bytes of `boot_count` in a session announcement.
 const BOOT_COUNT_LENGTH: usize = 4;
 
@@ -512,6 +514,45 @@ pub fn held_announcements(
 pub fn announced_epoch(bytes: &[u8]) -> Option<u16> {
     let epoch = announcement_of(bytes)?.get(MESSAGE_HEADER_LENGTH..MESSAGE_HEADER_LENGTH.checked_add(EPOCH_LENGTH)?)?;
     Some(u16::from_be_bytes(epoch.try_into().ok()?))
+}
+
+/// Where the epoch and the number of the group state of the line stand in an `AnnouncementWithLine`: right
+/// after its header, the epoch first (format 7.5).
+const GROUP_STATE_OF_LINE: std::ops::Range<usize> =
+    MESSAGE_HEADER_LENGTH..MESSAGE_HEADER_LENGTH + EPOCH_LENGTH + GROUP_STATE_NUMBER_LENGTH;
+
+/// The epoch and the number of the group state of the line in an `AnnouncementWithLine` (format 7.5); none
+/// for other messages.
+#[must_use]
+pub fn group_state_of_line(bytes: &[u8]) -> Option<(u16, u32)> {
+    if message_kind(bytes) != Some(cpb_message_kind::CPB_MESSAGE_ANNOUNCEMENT_WITH_LINE) {
+        return None;
+    }
+    let (epoch, number) = bytes.get(GROUP_STATE_OF_LINE)?.split_at(EPOCH_LENGTH);
+    Some((u16::from_be_bytes(epoch.try_into().ok()?), u32::from_be_bytes(number.try_into().ok()?)))
+}
+
+/// An `AnnouncementWithLine` that names the group state of `epoch` and `number` for its line, and is `bytes`
+/// otherwise: no signature covers the two fields (format 7.5). None for other messages.
+#[must_use]
+pub fn with_group_state_of_line(bytes: &[u8], (epoch, number): (u16, u32)) -> Option<Vec<u8>> {
+    group_state_of_line(bytes)?;
+    let mut changed = bytes.to_vec();
+    let order = [epoch.to_be_bytes().as_slice(), number.to_be_bytes().as_slice()].concat();
+    changed.get_mut(GROUP_STATE_OF_LINE)?.copy_from_slice(&order);
+    Some(changed)
+}
+
+/// The epoch of the group state `device` accepted last, which an owner key update alone does not move (format
+/// 6.5, api.md A.2); none if it accepted none.
+#[must_use]
+pub fn epoch_of_group_state(world: &World, device: usize) -> Option<u16> {
+    world.events_since(Participant::Device(device), 0).iter().rev().find_map(|event| match &event.detail {
+        EventDetail::GroupState { epoch, .. } if event.kind == cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED => {
+            Some(*epoch)
+        }
+        _ => None,
+    })
 }
 
 /// The session a message announces, alone or with a line around it, read with the lengths of its

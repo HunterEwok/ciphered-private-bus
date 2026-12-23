@@ -907,6 +907,65 @@ class NewGroupStateTest(unittest.TestCase):
         group.host.pass_epoch(update)
         self.assertEqual((group.host.epoch, group.host.boot_count), (1, sessions))
 
+    def behind_in_the_epoch_of_the_host(self, *, host_state_missed: bool) -> tuple[JoinedGroup, Device, Device]:
+        """A host and a group member that both took an owner key update on its own; with
+        `host_state_missed` the member missed a group state of the epoch before it."""
+        group = JoinedGroup((FIRST_NAME,))
+        host, (member,) = group.host, group.members
+        group.network.gone.add(FIRST_NAME)
+        if host_state_missed:
+            group.next_state()
+        update = group.owner.key_update(advance=True)
+        for device in (host, member):
+            device.pass_epoch(update)
+        group.network.run()
+        return group, host, member
+
+    def test_an_equal_number_of_an_earlier_epoch_is_an_earlier_state(self) -> None:
+        """The host holds a group state of its epoch; a group member of the same epoch announces its line
+        in a group state of the epoch before, under the same number. The host brings it with a HostLine
+        (Section 7.4)."""
+        group, host, member = self.behind_in_the_epoch_of_the_host(host_state_missed=False)
+        group.give_state(host, group.owner.full_group_state(group.number, group.lines(group.devices)))
+        group.network.gone.remove(FIRST_NAME)
+        self.assertEqual((host.state_order, member.state_order), ((1, group.number), (0, group.number)))
+        self.assertEqual((host.epoch, member.epoch), (1, 1))
+        mark = group.marked()
+        member.start_session()
+        group.network.run()
+        self.assertEqual(len(group.messages(mark, host, member, "HostLine")), 1)
+        self.check_member_of(member, host)
+
+    def test_a_host_line_waits_for_a_group_state_the_member_can_check(self) -> None:
+        """The host holds a group state of the epoch before that of the member's announcement: it owes the
+        HostLine until the group owner gives it one of that epoch (Section 7.4)."""
+        group, host, member = self.behind_in_the_epoch_of_the_host(host_state_missed=True)
+        host.send_certificates = False
+        group.network.gone.remove(FIRST_NAME)
+        self.assertLess(member.state_order, host.state_order)
+        mark = group.marked()
+        member.start_session()
+        group.network.run()
+        self.assertEqual(group.messages(mark, host, member, "HostLine"), [])
+        group.give_state(host, group.owner.full_group_state(FIRST_GROUP_STATE, group.lines(group.devices)))
+        self.assertEqual(len(group.messages(mark, host, member, "HostLine")), 1)
+        self.assertEqual(member.state_order, (1, FIRST_GROUP_STATE))
+
+    def test_a_member_takes_the_line_of_its_own_group_state_alone(self) -> None:
+        """Under one number, the line of a group state of an earlier epoch is passed over, and that of a
+        later epoch is answered with a state request to the host (Section 7.5)."""
+        group = JoinedGroup((FIRST_NAME, SECOND_NAME))
+        receiver, sender = group.members
+        epoch, number = receiver.state_order
+        for step, asks in ((-1, 0), (1, 1)):
+            receiver.take_events()
+            mark = group.marked()
+            self.assertTrue(receiver.passes_over_line_of((epoch + step, number), sender.reference))
+            self.assertEqual(kinds(receiver)[:1], ["announcement_of_another_state"])
+            group.network.run()
+            self.assertEqual(len(group.messages(mark, receiver, group.host, rules.PACKET_TYPE)), asks)
+        self.assertFalse(receiver.passes_over_line_of((epoch, number), sender.reference))
+
     def test_a_host_line_carries_the_updates_a_test_gives(self) -> None:
         """A HostLine made with the owner key update to the epoch of its group state brings the group
         member there; without it the member stays (Section 7.4)."""

@@ -6,7 +6,7 @@
 //! line, and so learns the new lines of the others whatever order they take the group state in. A
 //! device that becomes the host tells each group member with a `HostLine`, and a host answers the
 //! announcement of a group member that fell behind with one, which carries the owner key updates that
-//! group member missed.
+//! group member missed. Which group state is the later one its epoch says before its number.
 
 #![deny(
     clippy::unwrap_used,
@@ -14,6 +14,8 @@
     clippy::panic,
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
+
+use std::cmp::Ordering;
 
 use cpb_conformance::captured::{
     Captured, CapturedDevice, bytes_of, device_with_held_key, join, owner_held_group, steps_since, took_step,
@@ -26,15 +28,15 @@ use cpb_conformance::group::{
 };
 use cpb_conformance::manage::{Change, FormerHost, approve, last_group_copy, move_host};
 use cpb_conformance::observe::{
-    confirm_all_but_the_certificate, deliver_holding, reported_kind, require_suites, required, sent_kinds, sent_to,
-    session_announcement, supported_suites,
+    announced_epoch, confirm_all_but_the_certificate, deliver_holding, reported_kind, require_suites, required,
+    sent_kinds, sent_to, session_announcement, supported_suites,
 };
 use cpb_conformance::runs::{member_at, transfer_goes_through};
 use cpb_conformance::states::message_kind;
 use cpb_conformance::{Failure, check};
 use cpb_simulator::interface::{Destination, EventDetail};
 use cpb_simulator::{DeviceConfig, Envelope, Participant, World};
-use cpb_sys::{cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_role};
+use cpb_sys::{CPB_FIRST_GROUP_STATE_NUMBER, cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_role};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x4E45_5753_5441_5445;
@@ -641,6 +643,184 @@ fn a_host_that_awaits_its_certificate_tells_a_late_member_afterwards() -> Result
         told_once_the_certificate_is_stored(&mut world, TEST, &captured, pair, TWO_SESSIONS, |world| {
             next_group_state(world, TEST, &group)
         })?;
+    }
+    Ok(())
+}
+
+/// A group member takes an owner key update and then misses the group states of the new epoch: it stands in
+/// the epoch of the host with a group state of the epoch before, whose number is above that of the host's
+/// group state, equal to it or below it, since the numbers begin again in each epoch. Its group state is the
+/// earlier one each time: when it announces a session with its line in it, the host sends it one `HostLine`,
+/// and it is ready in the group state of the host.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_group_state_of_an_earlier_epoch_is_earlier_whatever_its_number() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/new_group_states.rs::a_group_state_of_an_earlier_epoch_is_earlier_whatever_its_number";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    for suite in suites {
+        for number_of_the_host in [Ordering::Less, Ordering::Equal, Ordering::Greater] {
+            told_in_the_epoch_of_the_host(TEST, suite, number_of_the_host)?;
+        }
+    }
+    Ok(())
+}
+
+/// One run of `a_group_state_of_an_earlier_epoch_is_earlier_whatever_its_number`: the number of the host's
+/// group state is to that of the group member's as `number_of_the_host` says.
+fn told_in_the_epoch_of_the_host(
+    test: &str,
+    suite: cpb_cipher_suite,
+    number_of_the_host: Ordering,
+) -> Result<(), Failure> {
+    let mut world = World::new(SEED);
+    let group = group_with_members(&mut world, test, suite, TWO_MEMBERS)?;
+    begin_member_sessions(&mut world, test, &group)?;
+    let member = member_at(&group, 1)?;
+    let participant = Participant::Device(member.device);
+    let left = state_of(&mut world, member.device)?;
+    update_owner_key(&mut world, test, &group)?;
+    world.isolated.push(participant);
+    let wanted = match number_of_the_host {
+        Ordering::Less => CPB_FIRST_GROUP_STATE_NUMBER,
+        Ordering::Equal => left.group_state_number,
+        Ordering::Greater => left.group_state_number.saturating_add(1),
+    };
+    for _ in CPB_FIRST_GROUP_STATE_NUMBER..=wanted {
+        next_group_state(&mut world, test, &group)?;
+    }
+    world.isolated.retain(|isolated| *isolated != participant);
+    let (of_member, of_host) = (state_of(&mut world, member.device)?, state_of(&mut world, group.host.device)?);
+    step(
+        &world,
+        test,
+        "format 6.1, 6.5",
+        "a group member that took the owner key update alone is in the epoch of the host with the group state of the \
+         epoch before; the first group state of the new epoch has the number CPB_FIRST_GROUP_STATE_NUMBER",
+        &format!(
+            "group member: epoch {} then {}, group state {} then {}; host: epoch {}, group state {}, wanted {wanted}",
+            left.epoch,
+            of_member.epoch,
+            left.group_state_number,
+            of_member.group_state_number,
+            of_host.epoch,
+            of_host.group_state_number
+        ),
+        of_member.epoch > left.epoch
+            && of_member.epoch == of_host.epoch
+            && of_member.group_state_number == left.group_state_number
+            && of_host.group_state_number.cmp(&of_member.group_state_number) == number_of_the_host,
+    )?;
+    let mark = world.mark();
+    let call = world.start_session(member.device)?;
+    step_ok(&world, test, "api.md 3.1", call)?;
+    settle_network(&mut world, test)?;
+    let whom = ("a group member of its epoch with a group state of the epoch before", member.reference.as_slice());
+    host_lines(&world, test, group.host.device, mark, whom, 1)?;
+    follows(&mut world, test, "a group member told in the epoch of the host", &member, &group.host)
+}
+
+/// The host moves to a new epoch by an owner key update that a group member misses, and holds the group
+/// state of the epoch it left, as the group member does. The group member announces a session with its line
+/// in it: the host has no later group state to bring, so it sends no `HostLine` and answers with an announcement
+/// of the group member's epoch. Once the group owner approves a group state of the new epoch, packets bring
+/// the group member there.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_member_with_the_group_state_of_the_host_gets_no_host_line() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/new_group_states.rs::a_member_with_the_group_state_of_the_host_gets_no_host_line";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    for suite in suites {
+        let mut world = World::new(SEED);
+        let group = group_with_members(&mut world, TEST, suite, TWO_MEMBERS)?;
+        begin_member_sessions(&mut world, TEST, &group)?;
+        let (host, member) = (group.host.clone(), member_at(&group, 1)?);
+        let participant = Participant::Device(member.device);
+        world.isolated.push(participant);
+        update_owner_key(&mut world, TEST, &group)?;
+        world.isolated.retain(|isolated| *isolated != participant);
+        let (of_member, of_host) = (state_of(&mut world, member.device)?, state_of(&mut world, host.device)?);
+        let mark = world.mark();
+        let call = world.start_session(member.device)?;
+        step_ok(&world, TEST, "api.md 3.1", call)?;
+        settle_network(&mut world, TEST)?;
+        let answers: Vec<Option<u16>> = sent_to(&world, host.device, mark, ADDRESSED_ANNOUNCEMENT, &member.reference)
+            .iter()
+            .map(|envelope| announced_epoch(&envelope.bytes))
+            .collect();
+        check(
+            &world,
+            required(
+                TEST,
+                &[],
+                "format 7.1, 7.4",
+                "a host in a later epoch than its group state answers a group member that holds that group state with an \
+                 addressed announcement of the group member's epoch",
+            ),
+            &format!(
+                "group member: epoch {}, group state {}; host: epoch {}, group state {}; epochs of the answers \
+                 {answers:?}",
+                of_member.epoch, of_member.group_state_number, of_host.epoch, of_host.group_state_number
+            ),
+            of_host.epoch > of_member.epoch
+                && of_host.group_state_number == of_member.group_state_number
+                && answers.first() == Some(&Some(of_member.epoch)),
+        )?;
+        let whom = ("a group member that holds its group state", member.reference.as_slice());
+        host_lines(&world, TEST, host.device, mark, whom, 0)?;
+        next_group_state(&mut world, TEST, &group)?;
+        host_lines(&world, TEST, host.device, mark, whom, 0)?;
+        follows(&mut world, TEST, "a group member brought by packets", &member, &host)?;
+    }
+    Ok(())
+}
+
+/// A group member misses a group state and then takes the owner key update after it: it is in the epoch of
+/// the host with an earlier group state of the epoch before, and holds no Group to check the host's with. The
+/// host owes it a `HostLine` for its announcement and sends none, until the group owner approves a group state
+/// of their epoch: then it sends one, and the group member is ready there.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_host_line_waits_for_a_group_state_the_member_can_check() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/new_group_states.rs::a_host_line_waits_for_a_group_state_the_member_can_check";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    for suite in suites {
+        let mut world = World::new(SEED);
+        let group = group_with_members(&mut world, TEST, suite, TWO_MEMBERS)?;
+        begin_member_sessions(&mut world, TEST, &group)?;
+        let (host, member) = (group.host.clone(), member_at(&group, 1)?);
+        let participant = Participant::Device(member.device);
+        world.isolated.push(participant);
+        next_group_state(&mut world, TEST, &group)?;
+        world.isolated.retain(|isolated| *isolated != participant);
+        let mark = world.mark();
+        update_owner_key(&mut world, TEST, &group)?;
+        let (of_member, of_host) = (state_of(&mut world, member.device)?, state_of(&mut world, host.device)?);
+        step(
+            &world,
+            TEST,
+            "format 6.5",
+            "a group member that missed a group state takes the owner key update after it and keeps its own group state",
+            &format!(
+                "group member: epoch {}, group state {}; host: epoch {}, group state {}",
+                of_member.epoch, of_member.group_state_number, of_host.epoch, of_host.group_state_number
+            ),
+            of_member.epoch == of_host.epoch && of_member.group_state_number < of_host.group_state_number,
+        )?;
+        let call = world.start_session(member.device)?;
+        step_ok(&world, TEST, "api.md 3.1", call)?;
+        settle_network(&mut world, TEST)?;
+        let whom = ("a group member that could not check its group state", member.reference.as_slice());
+        host_lines(&world, TEST, host.device, mark, whom, 0)?;
+        next_group_state(&mut world, TEST, &group)?;
+        let whom = ("a group member once it holds a group state of the epoch", member.reference.as_slice());
+        host_lines(&world, TEST, host.device, mark, whom, 1)?;
+        follows(&mut world, TEST, "a group member told once the epoch has a group state", &member, &host)?;
     }
     Ok(())
 }

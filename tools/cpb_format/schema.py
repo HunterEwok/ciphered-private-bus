@@ -84,12 +84,31 @@ def with_encapsulation_references(types: dict[str, dict[str, Any]]) -> dict[str,
     return types | {ENCAPSULATION_REF: reference, KEY_CONTEXT: key_context}
 
 
+# Section 7.5 names the group state of the line in an AnnouncementWithLine by its epoch and its number.
+# docs/spec/format-schema.json does not carry the epoch yet: this is the one place that adds it, and it
+# goes once the schema has it.
+ANNOUNCEMENT_WITH_LINE = "AnnouncementWithLine"
+GROUP_STATE_NUMBER = "group_state_number"
+GROUP_STATE_EPOCH_FIELD = {"name": "group_state_epoch", "type": "uint16", "kind": "number", "width": 2}
+
+
+def with_group_state_epoch(types: dict[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """The types of the schema with the epoch of the group state before its number in AnnouncementWithLine."""
+    message = copy.deepcopy(types[ANNOUNCEMENT_WITH_LINE])
+    names = [field["name"] for field in message["fields"]]
+    if GROUP_STATE_EPOCH_FIELD["name"] in names:
+        return types
+    message["fields"].insert(names.index(GROUP_STATE_NUMBER), dict(GROUP_STATE_EPOCH_FIELD))
+    message.pop("size", None)
+    return types | {ANNOUNCEMENT_WITH_LINE: message}
+
+
 @cache
 def load(path: Path = SCHEMA) -> Schema:
     raw = json.loads(path.read_text(encoding="utf-8"))
     suites = {parse_suite_name(name): lengths for name, lengths in raw["cipher_suites"].items()}
     return Schema(
-        types=with_encapsulation_references({entry["name"]: entry for entry in raw["types"]}),
+        types=with_group_state_epoch(with_encapsulation_references({entry["name"]: entry for entry in raw["types"]})),
         suites=suites,
         numbers=dict(raw["named_numbers"]),
         version=raw["specification_version"],

@@ -729,7 +729,7 @@ tests = ["tests/conformance/tests/group_states.rs::announcements_need_a_permissi
 id = "R-036"
 section = "7.5"
 phrase = "`group_state_number` is that of the group state it holds; with a later number it discards the message and asks the host for that group state with a state request packet (Section 9.11), and with an earlier one it discards the message;"
-tests = ["tests/conformance/tests/group_states.rs::devices_take_announcements_and_packets_of_their_own_group_state"]
+tests = ["tests/conformance/tests/group_states.rs::a_member_takes_a_line_by_the_epoch_and_the_number_of_its_state", "tests/conformance/tests/group_states.rs::devices_take_announcements_and_packets_of_their_own_group_state"]
 
 [[receiver_check]]
 id = "R-037"

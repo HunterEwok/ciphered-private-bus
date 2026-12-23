@@ -102,6 +102,8 @@ each file names, since the format does not define one.
 `EncapsulationRef`, the `RefHash` of the encapsulation under the label
 `"CPB encapsulation reference"`. `docs/spec/format-schema.json` does not have these two fields yet;
 `tools/cpb_format/schema.py` adds them in one place, and the vectors of both directories use them.
+The same file adds `group_state_epoch`, the epoch of the group state of the line, before
+`group_state_number` in `AnnouncementWithLine` (Section 7.5), which the schema does not have yet either.
 
 `tools/crypto_tests/test_bus_vectors.py` checks every file a second way: it reads each structure
 back with the reader of `tools/cpb_format/`, computes every hash, HMAC and HKDF value with other
@@ -270,7 +272,8 @@ bootstrapping codes and group copies a run of the bus gave and give them to the 
 through every path by which bytes enter it (`docs/spec/api.md`, Sections 4.1, 5.2, 7.2 and 8.5), and
 play random schedules of a group: deliveries in any order, lost and repeated messages, transfers, new
 sessions, power failures, the next deadline, suspensions, next group states, owner key updates, group
-copies and changes of the host, with the oracle of the bus model after every step. A message or a code
+copies and changes of the host, with the oracle of the bus model after every step. Every run of these
+schedules also plays the ones named in `KEPT_SCHEDULES`, whatever its number of inputs. A message or a code
 that is taken is judged as well as one that is refused: what a signature or an authentication tag
 covers has to be what a participant made, and a refusal has to name its check and to change nothing.
 A changed group copy goes to the second reader of the format too, and a copy that it finds wrong must

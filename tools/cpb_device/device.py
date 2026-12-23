@@ -146,6 +146,9 @@ class PeerSession:
     # state, and whether the addressed announcement went out again after it.
     host_line_sent: bool = False
     answered_again: bool = False
+    # As the host: the epoch of the announcement it owes a HostLine for, while the group state it holds
+    # is of an earlier epoch, which the device could not check (Section 7.4).
+    host_line_owed_from: int | None = None
 
 
 @dataclass
@@ -343,11 +346,13 @@ class Device:
     def with_line(self, announcement: bytes) -> bytes:
         """An announcement inside an AnnouncementWithLine with this device's line (Section 7.5), or
         alone for the host and for a new device that no group state names."""
-        if self.own_line is None or self.is_host or self.group_state is None:
+        if self.own_line is None or self.is_host or self.state_order is None:
             return announcement
+        epoch, number = self.state_order
         value = {
             "header": {},
-            "group_state_number": self.group_state["group_state_number"],
+            "group_state_epoch": epoch,
+            "group_state_number": number,
             "line": self.own_line,
             "announcement": announcement,
         }
@@ -439,27 +444,28 @@ class Device:
         """Whether `device` is the host of the group state this device holds."""
         return self.host_line is not None and self.wire.key_reference(self.host_line["line"]["member_key"]) == device
 
-    def passes_over_line_of(self, group_state_number: int, device: bytes) -> bool:
-        """Whether a group member discards an announcement whose line is of `group_state_number`: it
-        takes a line of the group state it holds alone, and asks the host for a later one (Section
-        7.5)."""
-        if self.is_host or self.answer_everyone or self.own_line is None or self.group_state is None:
+    def passes_over_line_of(self, line_state: StateOrder, device: bytes) -> bool:
+        """Whether a group member discards an announcement whose line is of the group state
+        `line_state`: it takes a line of the group state it holds alone, and asks the host for a later
+        one (Section 7.5)."""
+        held = self.state_order
+        if self.is_host or self.answer_everyone or self.own_line is None or held is None:
             return False
-        held = self.group_state["group_state_number"]
-        if group_state_number == held or self.is_held_host(device):
+        if line_state == held or self.is_held_host(device):
             return False
-        self.tell("announcement_of_another_state", device=device, group_state_number=group_state_number)
-        if group_state_number > held:
+        epoch, number = line_state
+        self.tell("announcement_of_another_state", device=device, epoch=epoch, group_state_number=number)
+        if line_state > held:
             self.ask_host()
         return True
 
     def take_announcement(
-        self, data: bytes, line: dict[str, Any] | None, from_address: bytes, line_state_number: int | None = None
+        self, data: bytes, line: dict[str, Any] | None, from_address: bytes, line_state: StateOrder | None = None
     ) -> None:
         type_name, value = self.wire.read_any(data)
         if type_name not in rules.ANNOUNCEMENTS or value["device"] == self.reference or self.session is None:
             return
-        if line_state_number is not None and self.passes_over_line_of(line_state_number, value["device"]):
+        if line_state is not None and self.passes_over_line_of(line_state, value["device"]):
             return
         member_key = self.key_of(value["device"], line)
         if member_key is None and self.group_state is not None and not self.answer_everyone:
@@ -490,7 +496,7 @@ class Device:
             peer = held
             peer.address = from_address or peer.address
         if line is not None and self.group_state is not None:
-            peer.line, peer.line_of_state = line, (value["epoch"], line_state_number or 0)
+            peer.line, peer.line_of_state = line, line_state
         self.tell("announcement_taken", device=peer.device, boot_count=peer.boot_count)
         if not self.exchanges_with(peer, line):
             if line is not None and (peer.device, PAIR) in self.pipes:
@@ -498,7 +504,7 @@ class Device:
                 self.ended_pipes[(peer.device, PAIR)] = self.pipes.pop((peer.device, PAIR))
             return
         pipe = self.pipe_for(peer, PAIR, group or self.require_group())
-        self.bring_forward(pipe, value["epoch"], line_state_number)
+        self.bring_forward(pipe, value["epoch"], line_state)
         addressed = type_name == "AddressedSessionAnnouncement"
         if addressed and value["addressee"] == self.reference and value["addressee_session"] == self.session.reference:
             secret = self.wire.suite.kem.decap(value["encapsulation"], self.session.private_key)
@@ -511,29 +517,44 @@ class Device:
         self.complete(pipe)
         self.offer_line(pipe)
 
-    def bring_forward(self, pipe: Pipe, epoch: int, line_state_number: int | None) -> None:
+    def bring_forward(self, pipe: Pipe, epoch: int, line_state: StateOrder | None) -> None:
         """As the host that has issued its certificate: brings a group member that announces itself
-        with its line in an earlier group state, or in an earlier epoch, to the latest one with a
-        HostLine, once for each of its sessions, before it answers. When the member then announces the
-        same session with its line in the latest group state, sends it the same addressed announcement
-        again: it may have discarded the first one, not knowing yet that this device is the host."""
-        peer = pipe.peer
+        with its line in an earlier group state, or without a line in an earlier epoch, to the latest
+        one with a HostLine, once for each of its sessions, before it answers. When the member then
+        announces the same session with its line in the latest group state, sends it the same addressed
+        announcement again: it may have discarded the first one, not knowing yet that this device is
+        the host."""
+        peer, held = pipe.peer, self.state_order
         if (
             self.host is None
             or self.host.certificate is None
-            or self.group_state is None
+            or held is None
             or not self.send_host_lines
             or self.keeps_from(peer.device)
         ):
             return
-        held = self.group_state["group_state_number"]
-        behind = epoch < self.epoch or (line_state_number is not None and line_state_number < held)
+        behind = epoch < self.epoch if line_state is None else line_state < held
+        if not behind:
+            peer.host_line_owed_from = None
         if behind and not peer.host_line_sent:
-            self.send_host_line(peer.device, peer.address, epoch)
-            peer.host_line_sent = True
+            self.send_owed_host_line(peer, epoch)
         elif not behind and peer.host_line_sent and not peer.answered_again and pipe.sent_announcement:
             self.send(device_for(peer.device, peer.address), pipe.sent_announcement)
             peer.answered_again = True
+
+    def send_owed_host_line(self, peer: PeerSession, epoch: int) -> None:
+        """Sends the session `peer`, which announced itself in `epoch`, the HostLine this host owes it.
+        While the group state it holds is of an earlier epoch it owes it still: that device keeps the
+        Group of its own epoch alone and could not check the group state (Section 7.4)."""
+        if self.state_order is None:
+            return
+        state_epoch, _ = self.state_order
+        if state_epoch < epoch:
+            peer.host_line_owed_from = epoch
+            return
+        peer.host_line_owed_from = None
+        self.send_host_line(peer.device, peer.address, epoch)
+        peer.host_line_sent = True
 
     def pipe_for(self, peer: PeerSession, exchange: str, group: dict[str, Any], third: bytes = b"") -> Pipe:
         key = (peer.device, exchange)
@@ -1231,13 +1252,23 @@ class Device:
             self.hosted[former.full["group_state"]["group_state_number"]] = former
         self.host = HostState(value, lines)
         self.certify()
-        if former is None and self.send_host_lines:
-            for line in lines:
-                device = self.wire.key_reference(line["member_key"])
-                if device != self.reference and not self.keeps_from(device):
-                    self.send_host_line(device, b"", epoch_before)
+        if self.send_host_lines:
+            self.send_host_lines_of_a_new_state(epoch_before, new_host=former is None)
         self.send_to_pipes()
         return True
+
+    def send_host_lines_of_a_new_state(self, epoch_before: int, *, new_host: bool) -> None:
+        """The HostLines that go out with a group state the group owner gave this host: as a new host one
+        to every device it names, otherwise those it owes since an announcement (Section 7.4)."""
+        if new_host:
+            named = [self.wire.key_reference(line["member_key"]) for line in self.host.lines] if self.host else []
+            for device in named:
+                if device != self.reference and not self.keeps_from(device):
+                    self.send_host_line(device, b"", epoch_before)
+            return
+        for peer in list(self.peers.values()):
+            if peer.host_line_owed_from is not None and not self.keeps_from(peer.device):
+                self.send_owed_host_line(peer, peer.host_line_owed_from)
 
     def send_to_pipes(self) -> None:
         """What the host of a new group state sends over the pipes of its session: a new device it
@@ -1591,7 +1622,8 @@ class Device:
         elif type_name in rules.ANNOUNCEMENTS:
             self.take_announcement(data, None, from_address)
         elif type_name == "AnnouncementWithLine":
-            self.take_announcement(value["announcement"], value["line"], from_address, value["group_state_number"])
+            line_state = (value["group_state_epoch"], value["group_state_number"])
+            self.take_announcement(value["announcement"], value["line"], from_address, line_state)
         elif type_name == "HostLine":
             self.take_host_line(value)
         elif type_name == "NewDeviceAnnouncement":

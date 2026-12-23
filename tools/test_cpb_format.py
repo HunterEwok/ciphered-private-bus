@@ -31,6 +31,8 @@ NO_LINE = MAX_MEMBERS
 # Bytes that make a bitmap of one run longer than the 4 bytes of the run (format Section 5).
 LONGER_THAN_ONE_RUN = 6
 HEX_BASE = 16
+# The epoch 0 and the group state number 2 as an AnnouncementWithLine writes them (format Section 7.5).
+EPOCH_ZERO_NUMBER_TWO = bytes([0, 0, 0, 0, 0, 2])
 
 # The sizes of format.md Section 13.4 for the messages of a fixed size, in suites 0x0001 to 0x0006;
 # None where the suite does not define the message.
@@ -228,6 +230,32 @@ class PacketWeightTest(unittest.TestCase):
             )
         self.assertEqual((raised.exception.check, raised.exception.section), (rules.CHECK_MALFORMED, "9.1"))
         codec.read_any_message(self.packet_of_weight(heavier, SUITES[0]), codec.Context(SUITES[0]), load())
+
+
+class AnnouncementWithLineTest(unittest.TestCase):
+    """The group state of the line stands after the header, its epoch before its number (Section 7.5)."""
+
+    def test_the_epoch_and_the_number_follow_the_header(self) -> None:
+        value = samples.sample("AnnouncementWithLine", SUITES[0]) | {"group_state_epoch": 0, "group_state_number": 2}
+        data = codec.write("AnnouncementWithLine", value, codec.Context(SUITES[0]))
+        fields = data[codec.HEADER_LENGTH : codec.HEADER_LENGTH + len(EPOCH_ZERO_NUMBER_TWO)]
+        self.assertEqual(fields, EPOCH_ZERO_NUMBER_TWO)
+        read = codec.decode("AnnouncementWithLine", data, codec.Context(SUITES[0]))
+        self.assertEqual((read["group_state_epoch"], read["group_state_number"]), (0, 2))
+
+    def test_a_group_state_after_the_epoch_announced_is_refused(self) -> None:
+        context = codec.Context(SUITES[0])
+        value = samples.sample("AnnouncementWithLine", SUITES[0])
+        announced = codec.decode("SessionAnnouncement", value["announcement"], context)["epoch"]
+        for epoch in (announced, announced + 1):
+            data = codec.write("AnnouncementWithLine", value | {"group_state_epoch": epoch}, context)
+            with self.subTest(epoch=epoch):
+                if epoch == announced:
+                    codec.decode("AnnouncementWithLine", data, context)
+                    continue
+                with self.assertRaises(FormatError) as raised:
+                    codec.decode("AnnouncementWithLine", data, context)
+                self.assertEqual(raised.exception.section, "7.5")
 
 
 class VectorFileTest(unittest.TestCase):

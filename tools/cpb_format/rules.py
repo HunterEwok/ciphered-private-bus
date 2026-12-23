@@ -79,6 +79,12 @@ REST_HOLDS_MESSAGE = {
     ("AnnouncementWithState", "announcement"): ("7.6", ("SessionAnnouncement",)),
 }
 
+# Where `epoch` stands in a SessionAnnouncement and an AddressedSessionAnnouncement: after the message
+# header (Sections 3.1, 7.1 and 7.2).
+MESSAGE_HEADER_LENGTH = 7
+EPOCH_LENGTH = 2
+ANNOUNCEMENT_EPOCH = slice(MESSAGE_HEADER_LENGTH, MESSAGE_HEADER_LENGTH + EPOCH_LENGTH)
+
 # The one message whose last field runs to its end, so that it has no tail (Section 3.3).
 NO_TAIL = frozenset({PACKET_TYPE})
 
@@ -254,6 +260,7 @@ def check_values(schema: Schema, type_name: str, value: dict[str, Any], suite: i
         "DataPacketContent": _check_data_packet,
         "ShortCodeAnnouncement": _check_short_code_announcement,
         "HostLine": _check_host_line,
+        "AnnouncementWithLine": _check_announcement_with_line,
         "AnnouncementWithState": _check_announcement_with_state,
         "DisplayNames": _check_display_names,
         "GroupStateUpdatePacketContent": _check_group_state_update,
@@ -363,6 +370,14 @@ def _check_host_line(schema: Schema, value: dict[str, Any], suite: int) -> None:
     line_count = value["group_state"]["line_count"]
     for proven in value["own_line"]:
         _check_proven_line(proven, line_count)
+
+
+def _check_announcement_with_line(_schema: Schema, value: dict[str, Any], _suite: int) -> None:
+    """The group state of the line is of no later epoch than the announcement (Section 7.5)."""
+    announced = int.from_bytes(value["announcement"][ANNOUNCEMENT_EPOCH], "big")
+    if value["group_state_epoch"] > announced:
+        detail = f"group_state_epoch {value['group_state_epoch']} is later than epoch {announced} of announcement"
+        raise _malformed("7.5", detail)
 
 
 def _check_announcement_with_state(_schema: Schema, value: dict[str, Any], _suite: int) -> None:

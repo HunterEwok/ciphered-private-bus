@@ -1453,6 +1453,15 @@ class Cases:
             description="an AnnouncementWithLine that carries an addressed session announcement",
         )
         self.malformed(
+            "AnnouncementWithLine",
+            "group-state-epoch-after-that-of-the-announcement",
+            lambda value: value.update(group_state_epoch=value["group_state_epoch"] + 1),
+            check=None,
+            section="7.5",
+            requirements=(),
+            description="group_state_epoch one above epoch of the inner announcement",
+        )
+        self.malformed(
             "AnnouncementWithState",
             "addressed-announcement",
             lambda value: value.update(announcement=addressed),

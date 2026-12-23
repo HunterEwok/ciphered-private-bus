@@ -15,7 +15,10 @@
 //! session: then every group member is ready in the epoch and the group state of the host, and a transfer
 //! passes between two of them.
 //!
-//! A run gives `CPB_FUZZ_INPUTS` steps in all, 200 unless set, in schedules of `SCHEDULE_STEPS`.
+//! No host sends a `HostLine` that brings a group state of an epoch before that of the announcement it answers.
+//!
+//! A run gives `CPB_FUZZ_INPUTS` steps, 200 unless set, in schedules of `SCHEDULE_STEPS`, and those of
+//! `KEPT_SCHEDULES` besides.
 //! With `CPB_FUZZ_SCHEDULE_SEED` set to the seed of a result line it plays that schedule alone, and a schedule
 //! that fails then adds the account of its run (`cpb_conformance::account`).
 
@@ -26,26 +29,33 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
+use std::collections::HashMap;
+
 use cpb_conformance::account::account;
 use cpb_conformance::fuzz::{self, Watchdog, too_long};
 use cpb_conformance::group::{
     Group, begin_member_sessions, event_kinds, group_with_members, reported, settle_network, state_of, step, step_ok,
 };
-use cpb_conformance::judge::a_running_group_admits;
+use cpb_conformance::judge::{Lengths, a_running_group_admits, group_state_brought};
 use cpb_conformance::manage::{
     Change, FormerHost, GROUP_COPY_PART, approve, approve_on_new_host, last_group_copy, next_owner_keys, owner_moved,
     update_owner_key_on,
 };
-use cpb_conformance::observe::supported_suites;
+use cpb_conformance::observe::{announced_epoch, announced_session, suite_lengths, supported_suites};
+use cpb_conformance::states::message_kind;
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
+use cpb_simulator::interface::Destination;
 use cpb_simulator::world::Happening;
-use cpb_simulator::{Faults, Participant, Random, Start, World};
-use cpb_sys::{cpb_cipher_suite, cpb_event_kind, cpb_role, cpb_status};
+use cpb_simulator::{Envelope, Faults, Participant, Random, Start, World};
+use cpb_sys::{cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_role, cpb_status};
 
 /// The seed of every run in this file; each schedule mixes in its number.
 const SEED: u64 = 0x5343_4845_4455_4C45;
 /// Steps of one schedule.
 const SCHEDULE_STEPS: u64 = 100;
+/// The schedules that every run plays, however few steps it is asked for. In schedule 7 a group member comes
+/// into the epoch of the host with a group state of an earlier epoch, whose number is that of the host's.
+const KEPT_SCHEDULES: [u64; 1] = [7];
 /// Group members besides the host.
 const MEMBERS: usize = 2;
 /// One message in this many is lost.
@@ -252,6 +262,54 @@ fn unlawful_calls(world: &World, mark: usize) -> Vec<String> {
         .collect()
 }
 
+/// The `HostLine`s sent since `mark` that bring a group state of an epoch before that of the last announcement
+/// their sender took from the device they go to: that device has left the Group to check them with (format 7.4).
+fn host_lines_too_early(world: &World, suite: cpb_cipher_suite, mark: usize) -> Vec<String> {
+    let Some(lengths) = suite_lengths(suite) else { return Vec::new() };
+    let messages: HashMap<u64, &Envelope> = world.seen.iter().map(|envelope| (envelope.id, envelope)).collect();
+    let mut announced: HashMap<(Participant, Vec<u8>), u16> = HashMap::new();
+    let mut found = Vec::new();
+    for entry in world.history.get(mark..).unwrap_or_default() {
+        match &entry.happening {
+            Happening::Delivered { id, call } if call.is_ok() => {
+                let Some(message) = messages.get(id) else { continue };
+                let session = announced_session(&message.bytes, &lengths);
+                if let (Some(session), Some(epoch)) = (session, announced_epoch(&message.bytes)) {
+                    announced.insert((entry.participant, session.device), epoch);
+                }
+            }
+            Happening::Sent { id, .. } => {
+                let Some(message) = messages.get(id) else { continue };
+                let Destination::Device { key_reference, .. } = &message.destination else { continue };
+                if message_kind(&message.bytes) != Some(cpb_message_kind::CPB_MESSAGE_HOST_LINE) {
+                    continue;
+                }
+                let brought = Lengths::of(&lengths).and_then(|of_suite| group_state_brought(&message.bytes, of_suite));
+                let expected = announced.get(&(entry.participant, key_reference.clone()));
+                if let (Some((epoch, number)), Some(expected)) = (brought, expected) {
+                    if epoch < *expected {
+                        found.push(format!(
+                            "{:?} brought group state {number} of epoch {epoch} for an announcement of epoch {expected}",
+                            entry.participant
+                        ));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    found
+}
+
+/// The schedules of a run: the one asked for alone, or the first ones and those of `KEPT_SCHEDULES`.
+fn schedules_of_the_run(asked: Option<u64>) -> Vec<u64> {
+    if let Some(seed) = asked {
+        return vec![SEED ^ seed];
+    }
+    let first_ones = fuzz::inputs().div_ceil(SCHEDULE_STEPS).max(1);
+    (0..first_ones).chain(KEPT_SCHEDULES.into_iter().filter(|kept| *kept >= first_ones)).collect()
+}
+
 /// Whether the host moved to its epoch by an owner key update and the group owner has approved no group
 /// state there yet. No group member is ready then: a group state certificate names a group state of the
 /// epoch of the device that takes it (format 6.7, 9.6, 11.4).
@@ -349,11 +407,10 @@ fn fuzz_schedules_of_a_group() -> Result<(), Failure> {
     let suite = run_suite(TEST)?;
     let watchdog = Watchdog::start();
     let asked = fuzz::schedule_seed_asked();
-    let first = asked.map_or(0, |seed| SEED ^ seed);
-    let schedules = asked.map_or_else(|| fuzz::inputs().div_ceil(SCHEDULE_STEPS).max(1), |_| 1);
-    let all_steps = schedules.saturating_mul(SCHEDULE_STEPS);
+    let schedules = schedules_of_the_run(asked);
+    let all_steps = u64::try_from(schedules.len()).unwrap_or(u64::MAX).saturating_mul(SCHEDULE_STEPS);
     let mut failed = Vec::new();
-    for schedule in (first..).zip(0..schedules).map(|(schedule, _)| schedule) {
+    for (played, schedule) in (0_u64..).zip(schedules) {
         let mut world = World::new(SEED ^ schedule);
         let mut group = group_with_members(&mut world, TEST, suite, MEMBERS)?;
         world.faults = Faults { drop_one_in: DROP_ONE_IN, duplicate_one_in: DUPLICATE_ONE_IN, reorder: true };
@@ -371,7 +428,7 @@ fn fuzz_schedules_of_a_group() -> Result<(), Failure> {
             watchdog.end();
             fuzz::progress(
                 TEST,
-                schedule.saturating_sub(first).saturating_mul(SCHEDULE_STEPS).saturating_add(round).saturating_add(1),
+                played.saturating_mul(SCHEDULE_STEPS).saturating_add(round).saturating_add(1),
                 all_steps,
             );
             if let Err(error) = outcome {
@@ -416,6 +473,20 @@ fn fuzz_schedules_of_a_group() -> Result<(), Failure> {
                 failed.push(format!("schedule {schedule}, after its steps: {failure:?}"));
             }
         }
+        let early = host_lines_too_early(&world, suite, mark);
+        let claim = Claim {
+            test: TEST,
+            requirements: &[],
+            section: "format 7.4",
+            expected: "a host sends a HostLine only with a group state of an epoch not before that of the \
+                       announcement it answers",
+            strength: Strength::Required,
+        };
+        let observed = format!("schedule {schedule}: HostLines before such a group state: {early:?}");
+        if !early.is_empty() {
+            failed.push(observed.clone());
+        }
+        record(&world, claim, &observed, early.is_empty())?;
         if asked.is_some() && failed.len() > failed_before {
             tell_the_run(&mut world, TEST, &group, &steps)?;
         }

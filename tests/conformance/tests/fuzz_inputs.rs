@@ -53,7 +53,7 @@ use cpb_conformance::judge::{
     names_a_check, owes_a_check,
 };
 use cpb_conformance::manage::{GROUP_COPY_PART, last_group_copy, next_owner_keys};
-use cpb_conformance::observe::{suite_lengths, supported_suites};
+use cpb_conformance::observe::{epoch_of_group_state, suite_lengths, supported_suites};
 use cpb_conformance::states::{DeviceState, Snapshot, Subject, expect_state, message_kind, reach, snapshot};
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
 use cpb_simulator::device::Call;
@@ -280,7 +280,7 @@ impl FuzzedDevice {
             own: &self.own,
             host: &group.host.reference,
             lines: &lines,
-            held: (before.state.2, before.state.3),
+            held: (epoch_of_group_state(&self.world, self.subject.device).unwrap_or(before.state.2), before.state.3),
             answered: &self.answered,
             checks: &delivery.checks,
             genuine: &self.genuine,

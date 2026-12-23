@@ -173,6 +173,15 @@ pub(super) fn packet_past_its_limit(header: &[u8], message_length: u64, suite: O
     packet && suite.is_some_and(|suite| longer_than_any_packet(sealed_length, suite))
 }
 
+/// The bytes that `announcement` takes as it is written.
+fn length_written(announcement: &Announcement<'_>, suite: CipherSuite) -> Result<usize, Failure> {
+    let mut counter = crate::codec::Counter::new();
+    announcement
+        .write(suite, &mut counter)
+        .map_err(|_| Failure::new(Status::Internal, SECTION_ANNOUNCEMENT, here!()))?;
+    Ok(counter.total())
+}
+
 /// The facts of a line that checked: whose line, and what the group state says of the two.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct LineFacts {
@@ -664,7 +673,7 @@ impl Core<'_> {
         }
         let session = self.reference(label::SESSION_REFERENCE, announcement.session_key())?;
         let boot_count = announcement.boot_count();
-        let (slot, new_session) = match self.peer_slot(device.as_bytes()) {
+        let (place, new_session) = match self.peer_slot(device.as_bytes()) {
             Some(slot) => {
                 let (held_boot_count, held_session, held_epoch, held_length) = self
                     .peer_table
@@ -677,7 +686,7 @@ impl Core<'_> {
                     Ordering::Equal if held_session == session && held_epoch != announcement.epoch() => {
                         return Err(discard(Rule::Epoch, c"format 7.1", here!()));
                     }
-                    Ordering::Equal if held_session == session => (slot, false),
+                    Ordering::Equal if held_session == session => (Some(slot), false),
                     // The host takes no evidence about another key after the group closure (format 6.6).
                     Ordering::Equal if self.is_closed() => {
                         return Err(discard(Rule::GroupClosed, SECTION_CLOSED, here!()));
@@ -693,7 +702,7 @@ impl Core<'_> {
                     // A lower boot count is answered with the announcement held (format 7.3).
                     Ordering::Less => return Err(self.send_back(from, slot, device)),
                     // A later session replaces the one held and ends its pipe (format 7.5).
-                    Ordering::Greater => (slot, true),
+                    Ordering::Greater => (Some(slot), true),
                 }
             }
             // One before a session taken in the own session, whose pipe ended, is not taken either, and
@@ -701,7 +710,7 @@ impl Core<'_> {
             None if self.is_before_session_taken(device, boot_count) => {
                 return Err(discard(Rule::Session, SECTION_ANNOUNCEMENT, here!()));
             }
-            None => (self.free_peer_slot().ok_or_else(|| discard(Rule::Capacity, c"api 10", here!()))?, true),
+            None => (self.free_peer_slot(), true),
         };
         // A session public key Encap refuses is no session: the one held stays (format 4.9, 7.5).
         if new_session && !self.encapsulation_takes(announcement.session_key())? {
@@ -709,16 +718,9 @@ impl Core<'_> {
         }
         // The announcement is kept as it came, to be sent back (format 7.3); one too long for its
         // place is not taken.
-        let mut counter = crate::codec::Counter::new();
-        announcement.write(held.suite, &mut counter).map_err(|_| internal(here!()))?;
-        let announcement_length = counter.total();
+        let announcement_length = length_written(announcement, held.suite)?;
         // The first announcement of a session known from a bootstrapping exchange is kept too.
-        let keeps = new_session
-            || self
-                .peer_table
-                .get(slot)
-                .and_then(|entry| entry.peer.as_ref())
-                .is_some_and(|peer| peer.announcement_length == 0);
+        let keeps = new_session || place.is_some_and(|slot| self.holds_no_announcement(slot));
         if keeps && announcement_length > super::peers::held_announcement_room(held.suite) {
             return Err(discard(Rule::Capacity, SECTION_ANNOUNCEMENT, here!()));
         }
@@ -727,7 +729,9 @@ impl Core<'_> {
         let mut their_secret = zeroize::Zeroizing::new([0; MAX_SHARED_SECRET_LENGTH]);
         let mut their_encapsulation = [0; MAX_HASH_LENGTH];
         let decapsulated = match announcement {
-            Announcement::Addressed(addressed) if new_session || self.needs_their_secret(slot) => {
+            Announcement::Addressed(addressed)
+                if new_session || place.is_some_and(|slot| self.needs_their_secret(slot)) =>
+            {
                 let length = held.suite.lengths().shared_secret;
                 let secret = their_secret.get_mut(..length).ok_or_else(|| internal(here!()))?;
                 if !self.decapsulate(addressed.encapsulation, secret)? {
@@ -741,6 +745,11 @@ impl Core<'_> {
                 true
             }
             _ => false,
+        };
+        // Every check has passed, but every place for a session is taken.
+        let Some(slot) = place else {
+            self.begin_session_for_room()?;
+            return Err(discard(Rule::Capacity, SECTION_ANNOUNCEMENT, here!()));
         };
         // Without room to remember this session, the device begins a new session of its own, in which
         // nothing is remembered yet; the other device announces its session again to that one.
@@ -792,6 +801,35 @@ impl Core<'_> {
         peer.pipe.their_secret = true;
         peer.pipe.their_encapsulation = encapsulation;
         Ok(())
+    }
+
+    /// Makes room for the session of one more device when every place is taken: if some of the sessions held
+    /// are of devices that have not shown their lines in the group state held, the device forgets them and
+    /// begins a new session, as without room to remember a boot count (format 7.5). Every device that
+    /// exchanges packets with it answers the announcement of that session, also one whose session was
+    /// forgotten; a device that the group state names no more cannot. Without such sessions nothing changes. Only
+    /// a new group state brings such sessions, so no announcement begins one session after another.
+    fn begin_session_for_room(&mut self) -> Result<(), Failure> {
+        if !(0..self.peer_table.len()).any(|slot| self.place_unknown(slot)) {
+            return Ok(());
+        }
+        // First the session, which may have no room for its record: then nothing is forgotten.
+        self.begin_session()?;
+        for slot in 0..self.peer_table.len() {
+            if self.place_unknown(slot) {
+                self.forget_peer(slot);
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the session of slot `slot` is known from a bootstrapping exchange only, without an
+    /// announcement that others can check.
+    fn holds_no_announcement(&self, slot: usize) -> bool {
+        self.peer_table
+            .get(slot)
+            .and_then(|entry| entry.peer.as_ref())
+            .is_some_and(|peer| peer.announcement_length == 0)
     }
 
     /// Whether the pipe of slot `slot` still needs the secret of the other device: it holds

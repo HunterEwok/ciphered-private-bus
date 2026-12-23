@@ -333,7 +333,9 @@ pub enum Rule {
     /// A group state names another host than the group state of the same epoch that the device holds (format 6.1,
     /// 7.4, 9.7).
     OtherHostInEpoch,
-    /// A table of the core is full (outside the bus: goals, Outside the Bus).
+    /// A table of the core is full (outside the bus: goals, Outside the Bus). For a session announcement: no
+    /// room for the session or the boot count of one more device, after which the core may begin a new session
+    /// (format 7.5).
     Capacity,
 }
 

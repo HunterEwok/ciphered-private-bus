@@ -15,13 +15,14 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
-use cpb_conformance::captured::{Captured, Content, join, sealed, supported_suites};
+use cpb_conformance::captured::{Captured, CapturedDevice, Content, bytes_of, join, sealed, supported_suites};
 use cpb_conformance::catalog::remove_member;
 use cpb_conformance::group::{
-    admit_held_devices, bootstrap_with_host_code, event_kinds, hosted_group, new_device_with, reported, settle_network,
-    state_of,
+    Group, Member, admit_held_devices, bootstrap_with_host_code, event_kinds, hosted_group, new_device_with, reported,
+    settle_network, state_of, step,
 };
 use cpb_conformance::json::{self, Value};
+use cpb_conformance::manage::{Change, approve};
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record, skip};
 use cpb_simulator::interface::EventDetail;
 use cpb_simulator::results::Outcome;
@@ -119,8 +120,9 @@ fn a_full_table_of_sessions_takes_no_new_one_and_keeps_those_it_holds() -> Resul
 }
 
 /// A group member with room for the sessions of the host and of one other device meets one other member
-/// after another: the group owner leaves each out before the next one joins, so the member holds at most
-/// two sessions but remembers the boot count of each key it met. It has room for two keys at least. When
+/// after another. Before the next one joins, the group owner parts the two by their permissions, so that
+/// the member holds the session no more, and then leaves the other out: the member holds at most two
+/// sessions but remembers the boot count of each key it met. It has room for two keys at least. When
 /// it has none for one more, it discards the announcement and begins a new session, in which it takes
 /// that member's session; it never holds the session without a trace of what it forgot (format 7.5).
 ///
@@ -140,20 +142,25 @@ fn no_room_for_one_more_boot_count_begins_a_new_session() -> Result<(), Failure>
         config.limits.max_peers = HOST_AND_ONE_OTHER;
         let member = new_device_with(&mut world, TEST, "member", config)?;
         bootstrap_with_host_code(&mut world, TEST, &group, member, MEMBER_NAME)?;
-        admit_held_devices(&mut world, TEST, &mut group)?;
-        let participant = Participant::Device(member);
+        let admitted = admit_held_devices(&mut world, TEST, &mut group)?;
+        let member = admitted.first().cloned().ok_or("the member was not admitted")?;
+        let participant = Participant::Device(member.device);
         let mut lacked_room = false;
         for met in 1..=KEYS_TRIED {
-            let before = state_of(&mut world, member)?.boot_count;
+            let before = state_of(&mut world, member.device)?;
             let mark = world.mark();
             let other = join(&mut world, TEST, &captured, &mut group, "other member")?;
-            let sessions_begun = state_of(&mut world, member)?.boot_count.saturating_sub(before);
-            let took = holds_session_of(&world, member, mark, &other.reference);
-            let discarded: Vec<cpb_check> = world
+            // The announcement it made as it joined may name a group state the member did not hold yet.
+            captured.command(&mut world, &other, "start_session", [])?;
+            settle_network(&mut world, TEST)?;
+            let after = state_of(&mut world, member.device)?;
+            let sessions_begun = after.boot_count.saturating_sub(before.boot_count);
+            let took = holds_session_of(&world, member.device, mark, &other.reference);
+            let discarded: Vec<_> = world
                 .logs_since(participant, mark)
                 .iter()
                 .filter(|log| log.status == cpb_status::CPB_STATUS_DISCARDED)
-                .map(|log| log.check)
+                .map(|log| (log.check, log.message_kind, log.packet_kind))
                 .collect();
             lacked_room = sessions_begun > 0;
             let claim = Claim {
@@ -161,14 +168,18 @@ fn no_room_for_one_more_boot_count_begins_a_new_session() -> Result<(), Failure>
                 requirements: &["R-093"],
                 section: "format 7.1, 7.5; api.md cpb_core_limits.max_peers",
                 expected: "a group member with room for the sessions of the host and of one other device takes the \
-                           session of one other member after another, each left out before the next one joins: in the \
-                           session it is in, or, if it has no room to remember one more device key, by discarding the \
-                           announcement and beginning one new session; there is room for the first",
+                           session of one other member after another, each parted from it by the permissions before \
+                           the next one joins: in the session it is in, or, if it has no room to remember one more \
+                           device key, by discarding the announcement and beginning one new session; there is room \
+                           for the first",
                 strength: Strength::Required,
             };
             let observed = format!(
                 "{suite:?}: other member {met}: session taken {took}; sessions the member began {sessions_begun}; \
-                 checks of what it discarded {discarded:?}; events: {}",
+                 sessions of others it held before {}, after {}; what it discarded, by check, message and packet \
+                 {discarded:?}; events: {}",
+                before.peer_count,
+                after.peer_count,
                 event_kinds(&world, participant, mark)
             );
             let held = took
@@ -183,6 +194,7 @@ fn no_room_for_one_more_boot_count_begins_a_new_session() -> Result<(), Failure>
             if lacked_room {
                 break;
             }
+            part(&mut world, TEST, &group, &captured, &member, &other)?;
             let left_out = group.captured.first().cloned().ok_or("the group has no captured member")?;
             remove_member(&mut world, TEST, &mut group, &left_out)?;
         }
@@ -197,4 +209,32 @@ fn no_room_for_one_more_boot_count_begins_a_new_session() -> Result<(), Failure>
         }
     }
     fail_if_any(TEST, SEED, &failed)
+}
+
+/// The group owner approves a group state in which neither the group member nor the captured one may send
+/// to the other. The captured one shows the member its line in it, and the member holds its session no more.
+fn part(
+    world: &mut World,
+    test: &str,
+    group: &Group,
+    captured: &Captured,
+    member: &Member,
+    other: &CapturedDevice,
+) -> Result<(), Failure> {
+    let changes = [(&member.reference, &other.reference), (&other.reference, &member.reference)]
+        .map(|(sender, receiver)| Change::Permission { sender, receiver, allowed: false });
+    approve(world, test, group, &changes)?;
+    let announcement = bytes_of(&captured.command(world, other, "announcement", [])?, "bytes")?;
+    world.inject(Participant::Device(member.device), &other.address, announcement)?;
+    settle_network(world, test)?;
+    let device = world.devices.get_mut(member.device).ok_or("no such device")?;
+    let held = device.peer_named(&other.reference)?.map(|peer| peer.boot_count);
+    step(
+        world,
+        test,
+        "format 7.2, 7.5; api.md cpb_peer_state",
+        "a group member holds no session of another once the group state it holds no longer links the two",
+        &format!("boot count of the session held {held:?}"),
+        held.is_none(),
+    )
 }

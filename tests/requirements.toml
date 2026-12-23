@@ -735,7 +735,7 @@ tests = ["tests/conformance/tests/captured_host_lines.rs::a_host_takes_no_host_l
 id = "R-033"
 section = "7.5"
 phrase = "It takes a session announcement or an addressed session announcement of a device whose session it holds only if it is of that same session, with the same `boot_count` and `session_key`, or has a higher `boot_count`; with the same `boot_count` and another `session_key` the two are copied key evidence, and with a lower `boot_count` the device sends back the one it holds (Section 7.3)."
-tests = ["tests/conformance/tests/message_checks.rs::an_older_announcement_is_answered_with_the_newer_one"]
+tests = ["tests/conformance/tests/message_checks.rs::an_older_announcement_is_answered_with_the_newer_one", "tests/conformance/tests/remembered_boot_counts.rs::a_new_session_of_the_receiver_keeps_the_sessions_it_holds"]
 
 [[receiver_check]]
 id = "R-034"

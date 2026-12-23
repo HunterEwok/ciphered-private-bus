@@ -50,9 +50,9 @@ R="python3 $M/src/mypyvy.py trace --no-minimize-models"
 C2=; [ -z "$CVC4" ] || C2="env PATH=$CVC4:$PATH"
 search() {
   f=${1##*/}
-  # the run is asked on its cone of influence: the memory cells nothing in the run reads are left out
-  # (bus_slice.py says why the answer is the same); a ghost cell written at every step costs the solver
-  # a quantified update in every state of the run and changes no answer
+  # the run is asked on its cone of influence: the steps it does not take and the memory cells nothing in it reads are
+  # left out (bus_slice.py says why the answer is the same); a cell the run does not need costs the solver a quantified
+  # formula in every state of the run and changes no answer
   python3 bus_slice.py "$1" "$1.cone" > /dev/null || return
   if [ -z "$CVC4" ]; then o=$(seek "$1.cone")
   else
@@ -563,7 +563,7 @@ solvers="z3${CVC4:+ cvc4}"
 # while the last long check of a kind ends. After the queue: that a step can be taken, which is read from the
 # reachable runs found, and the single removals that give the same model as a removal written by hand. The reachable
 # runs start first: they take longest. After them come the two single removals that take longest.
-LONG_REMOVALS="host_trim__u_hlow take_state__u_held_l"
+LONG_REMOVALS="take_state__u_next_t take_state__u_threshold_t"
 for n in $LONG_REMOVALS; do grep -qx "$n" $T/sw.list || bad "there is no single removal $n"; done
 printf 'single %s\n' $LONG_REMOVALS > $T/first.list
 # a single removal with a run named for it keeps its own check

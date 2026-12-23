@@ -3,7 +3,7 @@
 
 | Directory | Model | Tool | Check | Status |
 |---|---|---|---|---|
-| [`bus/`](bus/README.md) | The bus: group states, the host and suspensions, epochs, the owner key updates the host keeps, group closure, sessions, transfers, the receiver's thresholds, and an adversary that owns the network and may compromise any device. Proved for any size. | mypyvy with Z3 and with CVC4, each by itself | `sh check_bus.sh` | checked |
+| [`bus/`](bus/README.md) | The bus: group states, the host and suspensions, epochs, the owner key updates the host keeps, group closure, sessions, the boot count a device keeps, the sequence numbers of packets, transfers, the receiver's thresholds, and an adversary that owns the network and may compromise any device. Proved for any size. | mypyvy with Z3 and with CVC4, each by itself | `sh check_bus.sh` | checked |
 | [`keys/`](keys/README.md) | The keys and messages of the bus: what proves the origin of every message, and bootstrapping of a new device by a bootstrapping code. | Tamarin | `sh check_keys.sh` | checked |
 | [`bus-ivy/`](bus-ivy/README.md) | A second, independent model of the rules of the bus, written from the specification. Proved for any size. | Ivy with Z3 | `python3 check_bus_ivy.py`, `python3 bus_ivy_controls.py` and `python3 bus_ivy_reachability.py` | checked |
 | [`keys-proverif/`](keys-proverif/README.md) | A second, independent model of the keys and messages of the bus, written from the specification: origin, permission and secrecy of session announcements, pipes and packets, what the group owner and the host sign, evidence of a copied device key, and bootstrapping with a bootstrapping code, a short one included. Proved for any size. | ProVerif | `bash check_keys_proverif.sh` | checked |

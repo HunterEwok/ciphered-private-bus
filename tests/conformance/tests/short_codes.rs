@@ -16,8 +16,10 @@
 )]
 
 use cpb_conformance::captured::{Captured, bytes_of, device_with_held_key, flip};
-use cpb_conformance::catalog::{SHORT_CODE_WINDOW_SECONDS, short_code_suites, skip_without_short_code};
-use cpb_conformance::core_commands::PROPOSED_NAME;
+use cpb_conformance::catalog::{
+    SHORT_CODE_WINDOW_SECONDS, short_code_digits, short_code_suites, skip_without_short_code,
+};
+use cpb_conformance::core_commands::{Arguments, Command, PROPOSED_NAME, Refusal, refuses};
 use cpb_conformance::group::{
     CODE_VALID_SECONDS, Group, event_kinds, hosted_group, new_device, settle_network, step, step_ok,
 };
@@ -32,7 +34,7 @@ use cpb_simulator::results::Outcome;
 use cpb_simulator::{Envelope, Participant, Start, World};
 use cpb_sys::{
     CPB_MAX_SHORT_CODE_FAILURES, CPB_MAX_SHORT_CODE_FAILURES_IN_A_ROW, CPB_MIN_PBKDF_ITERATIONS, cpb_cipher_suite,
-    cpb_code_close_reason, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_short_code_close_reason,
+    cpb_code_close_reason, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_short_code_close_reason, cpb_status,
 };
 
 /// The seed of every run in this file.
@@ -42,6 +44,8 @@ const SESPAKE_SUITE: cpb_cipher_suite = cpb_cipher_suite::CPB_CIPHER_SUITE_GOST2
 /// The attempt at whose `ShortCodeDeviceAnnouncement` the count of the host already stands at its limit
 /// in suite 0x0005, when it has not seen how those before ended.
 const FIRST_ATTEMPT_REFUSED_BY_ITS_COUNT: u32 = CPB_MAX_SHORT_CODE_FAILURES_IN_A_ROW + 1;
+/// Digits a person types on a host whose cipher suite has no short code.
+const DIGITS_OF_ANOTHER_SUITE: &str = "11111112";
 /// The digits of a short code, as the core writes them.
 const DIGITS: &str = "0123456789";
 
@@ -679,15 +683,20 @@ fn a_short_code_is_spent_after_its_failed_attempts_in_all() -> Result<(), Failur
         required(
             TEST,
             &["F-021"],
-            "format 8.6; api.md 7.3",
-            "a spent code is not taken again: cpb_core_open_short_code_window is refused and sends nothing; after \
-             cpb_core_issue_short_code makes a new code it returns CPB_STATUS_OK",
+            "format 8.6; api.md 7.3, A.4",
+            "a spent code is not taken again: cpb_core_open_short_code_window returns \
+             CPB_STATUS_SHORT_CODE_WINDOW_CLOSED and sends nothing; after cpb_core_issue_short_code makes a new code \
+             it returns CPB_STATUS_OK",
         ),
         &format!(
             "window with the spent code {:?}, sent {sent:?}; new code {:?}, window with it {:?}",
             refused.status, issued.status, opened.status
         ),
-        answer_discarded && !refused.is_ok() && sent.is_empty() && issued.is_ok() && opened.is_ok(),
+        answer_discarded
+            && refused.status == cpb_status::CPB_STATUS_SHORT_CODE_WINDOW_CLOSED
+            && sent.is_empty()
+            && issued.is_ok()
+            && opened.is_ok(),
     )
 }
 
@@ -886,4 +895,49 @@ fn a_device_confirmation_with_a_failed_signature_counts_against_the_code() -> Re
         ),
         closed_at == Some(CPB_MAX_SHORT_CODE_FAILURES_IN_A_ROW) && !bootstrap_sent,
     )
+}
+
+/// In a suite without a short bootstrapping code each function of one returns
+/// `CPB_STATUS_NOT_IN_SUITE` and changes nothing: on a new device the three that make a code and
+/// open and close its window, on a host the one that takes the digits a person typed.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_suite_without_short_codes_has_none_of_their_functions() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/short_codes.rs::a_suite_without_short_codes_has_none_of_their_functions";
+    let suites: Vec<cpb_cipher_suite> =
+        supported_suites().into_iter().filter(|suite| short_code_digits(*suite) == 0).collect();
+    if suites.is_empty() {
+        return skip(
+            SEED,
+            TEST,
+            "format 4.2, 4.11; api.md 7.3",
+            "a cipher suite without a short bootstrapping code",
+            "every cipher suite the build of the library supports has a short bootstrapping code",
+        );
+    }
+    let mut failed = Vec::new();
+    for suite in suites {
+        let mut world = World::new(SEED);
+        let host = hosted_group(&mut world, TEST, suite)?.host.device;
+        let device = new_device(&mut world, TEST, "new device", suite)?;
+        let given = Arguments { digits: DIGITS_OF_ANOTHER_SUITE.to_owned(), ..Arguments::of_no_device(suite) };
+        for (asked, command) in [
+            (device, Command::IssueShortCode),
+            (device, Command::OpenShortCodeWindow),
+            (device, Command::CloseShortCodeWindow),
+            (host, Command::EnterShortCode),
+        ] {
+            let expected = format!(
+                "in a suite whose short_code_digits is zero {} returns CPB_STATUS_NOT_IN_SUITE and changes nothing",
+                command.function()
+            );
+            let claim = required(TEST, &[], "api.md 7.3, A.1, A.4; format 4.2", &expected);
+            let refusal = Refusal::Status(cpb_status::CPB_STATUS_NOT_IN_SUITE);
+            if !refuses(&mut world, claim, asked, command, &given, refusal)? {
+                failed.push(format!("{suite:?}: {} was not refused as not in the suite", command.function()));
+            }
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
 }

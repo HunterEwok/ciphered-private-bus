@@ -182,6 +182,18 @@ impl DeviceConfig {
     }
 }
 
+/// One byte, by which memory offered to a core is too small or off its alignment.
+const ONE_BYTE: usize = 1;
+
+/// Memory `cpb_core_init` must refuse (api.md 2.2, A.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum UnfitMemory {
+    /// One byte less than `cpb_core_memory_size` gave.
+    OneByteShort,
+    /// As large as it gave, one byte off `CPB_MEMORY_ALIGNMENT`.
+    OffItsAlignment,
+}
+
 /// `sizeof` a structure, as its `struct_size` field takes it (api.md 2.3).
 #[must_use]
 pub fn struct_size<T>() -> u32 {
@@ -358,6 +370,42 @@ impl Device {
                 event_version: None,
             });
         }
+        Ok(call("cpb_core_init", status))
+    }
+
+    /// Asks the size and offers `cpb_core_init` memory it must refuse (api.md 2.2, A.4); the device
+    /// stays without power, whatever the call returns. Gives the call.
+    ///
+    /// # Errors
+    ///
+    /// The configuration has no size, or the allocator gives no memory.
+    pub fn init_refused(&self, offered: UnfitMemory) -> Result<Call, String> {
+        let config = self.config.as_interface();
+        let mut size = 0usize;
+        // SAFETY: both pointers are valid for the call; the library copies what it keeps.
+        let status = unsafe { cpb_sys::cpb_core_memory_size(&raw const config, &raw mut size) };
+        if status != cpb_status::CPB_STATUS_OK {
+            return Err(format!("cpb_core_memory_size gives {status:?} for {}", self.name));
+        }
+        // One byte more than the size, so that the memory beyond a shifted start is there too.
+        let room = size.checked_add(ONE_BYTE).ok_or("a size beyond the address space")?;
+        let mut memory = Memory::new(room).ok_or_else(|| format!("no memory of {room} bytes for {}", self.name))?;
+        let (start, given) = match offered {
+            UnfitMemory::OneByteShort => (0, size.saturating_sub(ONE_BYTE)),
+            UnfitMemory::OffItsAlignment => (ONE_BYTE, size),
+        };
+        let mut core: *mut cpb_core = std::ptr::null_mut();
+        // SAFETY: `start` and `given` together stay inside the block of `room` bytes, which outlives
+        // the call; the library refuses memory that is too small or misaligned.
+        let status = unsafe {
+            cpb_sys::cpb_core_init(
+                &raw mut core,
+                memory.as_mut_ptr().cast::<u8>().add(start).cast(),
+                given,
+                &raw const config,
+            )
+        };
+        // A core made all the same goes with its memory here: nothing calls it.
         Ok(call("cpb_core_init", status))
     }
 

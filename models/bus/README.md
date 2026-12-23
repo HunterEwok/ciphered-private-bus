@@ -76,8 +76,12 @@
   revokes that key (the key revocation is `l_copied` in the model, and a device so held back `marked`);
   a device that takes an announcement of another device under a lower boot count than the one it holds
   sends that one back, also to a device whose key the group state certificate it holds revokes, and a
-  device that takes an announcement signed with its own key under a boot count above its own makes the
-  evidence itself;
+  device that takes an announcement signed with its own key under a boot count above the one it keeps
+  raises the count it keeps to that one, announces a session under it, holds the evidence and stops, in
+  one step;
+- the boot count a device keeps in persistent memory: it is written at the start of a session, before
+  the session is announced, a device announces a session only under a count it keeps, and it begins no
+  second session under a count under which it announced one;
 - the sequence number under which every packet is sealed with the key of its direction: a sender never
   seals two packets with one key and one sequence number, and a receiver takes a packet whose content
   has no number of its own, here the update unavailable packet, only under a sequence number above that
@@ -159,6 +163,7 @@ a folder that gets them whole.
    suspension, nothing taken, sent or accepted against a key revocation, nothing sent but to the host,
    and nothing but packets of the host accepted, before the group state certificate, this session,
    this group state, at most once, no second packet sealed with one key and one sequence number,
+   no second session of a device under a boot count under which it announced one,
    only the session of a sender that the receiver holds, no older
    session of a sender, no older session of a receiver, no group state certificate taken, no transfer
    opened and no setup packet accepted while the group state held is not of the device's epoch, no
@@ -297,6 +302,10 @@ property (`--check-invariant`) or one step (`--check-transition`) at a time wher
   above the last one, not the next one, and the limit of the packets sealed with one key is not in the
   model. The bootstrapping is one step, and a state request packet and a line packet are no steps, so
   nothing is shown of their sequence numbers.
+- A session number is the boot count in the model, so two sessions under one boot count differ only by
+  who announced them. The start of a session writes the boot count and begins the session in one step:
+  a start cut short before the count is written is no step of the model. That a device announces a
+  session at every start is progress, which the model does not prove.
 - Some of what a device stores is in neither model as stored state: the admission requests a host
   holds and the groups of earlier epochs it keeps for the owner key update records it gives (the keys
   model has them only as facts that last), the count of failed attempts of a short code, and which

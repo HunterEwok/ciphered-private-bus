@@ -2065,3 +2065,28 @@ unsat trace {
   send
   assert sealed_twice
 }
+# device_that_took_its_own_announcement_announces_no_session
+#   goal 8: "A device that holds evidence that its own key is copied stops."
+#   a device takes an announcement signed with its own key under a boot count above the one it keeps and then
+#   announces the session it is in
+#   guard: announce__g1
+unsat trace {
+  compromise
+  adv_announce
+  take_own
+  announce
+  assert exists D, S. own_raised(D, S) & own_ann(D, boot(D))
+}
+# no_session_under_the_boot_count_of_an_announcement_taken
+#   goal 8: "Two session announcements from the same device with the same boot count but different session key pairs
+#   are evidence that the device's key has been copied: an uncompromised device does not make them."
+#   a device takes an announcement signed with its own key under a higher boot count and after a restart is in a
+#   session under that count
+#   free: take_own boot_kept
+unsat trace {
+  compromise
+  adv_announce
+  take_own
+  restart
+  assert exists D, S. own_raised(D, S) & boot(D) = S
+}

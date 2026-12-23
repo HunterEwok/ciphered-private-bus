@@ -118,7 +118,7 @@ MEMBER_EXCEPTIONS = {'bootstrap': 'the bootstrapping of a new device',
 BRINGING = {'announce': 'it announces a session, so that a member that fell behind can take its packet',
             'host_unavailable': 'it tells a member it cannot bring that it cannot',
             'host_trim': 'it drops its earliest owner key update records',
-            'take_own': 'it takes an announcement of its own key under a higher boot count, the evidence of a copy',
+            'take_own': 'it takes an announcement of its own key under a higher boot count, the evidence of a copy, which stops it',
             'take_evidence': 'it takes evidence that its own key is copied, which stops it'}
 CLOSING_GUARD = {'host_unavailable': '(hosting(h) | closing(h))'}
 

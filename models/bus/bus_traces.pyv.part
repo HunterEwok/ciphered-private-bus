@@ -1355,7 +1355,8 @@ sat trace {
 #   that someone else is using its key."
 #   a device is captured and the adversary announces a session of it under a higher boot count; the host takes it,
 #   then the announcement of the device itself under its own lower count, and sends back the one it holds; the device
-#   takes it, makes the evidence that its key is copied and takes it, and the host takes it too
+#   takes it, raises the boot count it keeps, holds the evidence that its key is copied and stops, and the host takes
+#   the evidence too
 sat trace {
   owner_decide
   create_group
@@ -1368,9 +1369,8 @@ sat trace {
   announce
   answer
   take_own
-  take_evidence
   host_evidence
-  assert exists D, H, X, S. answered(H, D, X, S) & own_raised(D) & copied(D, D) & copied(H, D) & host(known(H), H) & !bad(H) & H != D
+  assert exists D, H, X, S. answered(H, D, X, S) & own_raised(D, S) & copied(D, D) & copied(H, D) & host(known(H), H) & !bad(H) & H != D
 }
 # compromised_host_makes_a_member_wait
 #   goal 8: "A compromised host can send to any group member but cannot grant permissions to a device
@@ -1852,7 +1852,7 @@ sat trace {
   announce(another_member)
   answer(the_member, another_member, boot(another_member), forged_session)
   take_own(another_member, forged_session)
-  assert exists D, F, X, S. answered(D, F, X, S) & marked(D, F) & own_raised(F) & !copied(D, F) & !bad(D)
+  assert exists D, F, X, S. answered(D, F, X, S) & marked(D, F) & own_raised(F, S) & !copied(D, F) & !bad(D)
 }
 # revocation_ends_with_its_certificate
 #   goal 8: "A key revocation by the current host closes the exchange of packets with a device for as long as the host
@@ -2203,4 +2203,16 @@ sat trace {
   host_unavailable(the_host, the_member, boot(the_member), *)
   take_unavailable(the_member, the_host, boot(the_member), boot(the_host), *)
   assert exists D, H, X, M, P1, P2. unav_taken(D, X, H, M, P1) & unav_taken(D, X, H, M, P2) & !le_n(P2, P1) & sealed(H, M, D, X, P1) & sealed(H, M, D, X, P2) & X = boot(D) & !removed(D) & !pending(D) & !bad(D) & !bad(H)
+}
+# device_that_raised_its_boot_count_restarts_above_it
+#   goal 8: "It then announces a session with that boot count, and the group has the evidence."
+#   the adversary holds the key of a device and announces a session of it under a boot count the device has not
+#   reached; the device takes the announcement, raises the boot count it keeps to that one, announces a session under
+#   it and stops; after a restart its session is above that count, and it has still stopped
+sat trace {
+  compromise
+  adv_announce
+  take_own
+  restart
+  assert exists D, S. own_raised(D, S) & forged(D, S) & own_ann(D, S) & !le_s(boot(D), S) & copied(D, D)
 }

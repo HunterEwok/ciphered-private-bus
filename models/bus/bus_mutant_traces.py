@@ -284,6 +284,23 @@ T = [
   take_evidence
   assert exists D, F. copied(D, F) & !bad(F)
 }"""),
+ # a device starts a session and does not write its boot count: after it announced the session it starts another
+ #   one under the same count
+ ('the_boot_count_is_not_written_at_a_start', 'no_second_session_under_a_boot_count_announced', """sat trace {
+  restart
+  announce
+  restart
+  assert count_twice
+}"""),
+ # a device takes an announcement signed with its own key under a higher boot count and does not write that count:
+ #   it announces a session under it, and after a restart it starts another one under the same count
+ ('a_device_does_not_write_the_boot_count_it_takes', 'no_second_session_under_a_boot_count_announced', """sat trace {
+  compromise
+  adv_announce
+  take_own
+  restart
+  assert count_twice
+}"""),
 ]
 for name, prop, tr in T:
     src = open(f"{sys.argv[1]}/mut_{name}.pyv").read()

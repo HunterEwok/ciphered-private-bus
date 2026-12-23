@@ -700,8 +700,8 @@ properties = ["transfer_is_accepted_only_with_a_permission", "data_is_accepted_o
 section = "8. Limiting Damage"
 phrase = "At each startup a device announces a new session and states its boot"
 status = "proven"
-properties = ["session_announcement_is_made_by_its_device", "transfer_is_accepted_only_from_an_announced_session"]
-note = "proven: a session a device takes was announced by its device, and the run shows a restarted device announcing; that a device announces at every start is outside, progress of the device; that the boot count only increases is an assumption (Attacker and Assumptions)"
+properties = ["session_announcement_is_made_by_its_device", "transfer_is_accepted_only_from_an_announced_session", "session_is_announced_only_under_a_boot_count_kept"]
+note = "proven: a session a device takes was announced by its device, a device announces a session only under a boot count it keeps in nonvolatile memory, written at the start before the announcement, and the run shows a restarted device announcing; that a device announces at every start is outside, progress of the device; that the boot count only increases is an assumption (Attacker and Assumptions)"
 runs = ["after a restart a member takes a certificate packet for its new session and sends again"]
 event = true
 
@@ -709,7 +709,7 @@ event = true
 section = "8. Limiting Damage"
 phrase = "Two session announcements from the same device with the same boot"
 status = "proven"
-properties = ["two_sessions_with_one_boot_count_mean_a_copied_key", "no_copied_key_evidence_against_an_uncompromised_device", "key_is_held_as_copied_only_if_its_device_is_compromised"]
+properties = ["two_sessions_with_one_boot_count_mean_a_copied_key", "no_copied_key_evidence_against_an_uncompromised_device", "key_is_held_as_copied_only_if_its_device_is_compromised", "no_second_session_under_a_boot_count_announced"]
 runs = ["copied_key_announces_a_second_session_with_one_boot_count", "compromised_device_is_shown_by_copied_key_evidence"]
 
 [[sentence]]
@@ -732,9 +732,9 @@ event = true
 section = "8. Limiting Damage"
 phrase = "It then announces a session with that boot count, and the group has the evidence."
 status = "proven"
-properties = ["boot_count_is_raised_only_when_the_key_is_copied", "own_key_under_an_unreached_boot_count_gives_evidence", "nothing_is_done_after_a_raise_of_the_boot_count"]
-note = "the device sends the announcement of its session under the raised count in the step that raises it (`Raise`), and the run requires that announcement in the evidence the host takes; the bus model does not raise the count (bus header)"
-runs = ["member_with_a_copied_key_raises_its_boot_count"]
+properties = ["boot_count_is_raised_only_when_the_key_is_copied", "own_key_under_an_unreached_boot_count_gives_evidence", "nothing_is_done_after_a_raise_of_the_boot_count", "device_raises_its_boot_count_announces_under_it_and_stops"]
+note = "the device sends the announcement of its session under the raised count in the step that raises it (`Raise`), and the run requires that announcement in the evidence the host takes; in the bus model the device raises the count it keeps, announces under it, holds the evidence and stops in one step (`take_own`), and a session it starts later is above that count"
+runs = ["member_with_a_copied_key_raises_its_boot_count", "the adversary holds the key of a device and announces a session of it under a boot count the device has not reached"]
 event = true
 
 [[sentence]]

@@ -8,7 +8,9 @@
 #                                             each part of the interface alone, and the builds
 #   core_block.sh COMMIT mutants-list [LIST]  the mutants named in LIST, against every test of the core
 #   core_block.sh COMMIT full [BASE]          all of quick, the C interface under Miri, and the mutants of
-#                                             bootstrapping and of what changed from BASE to COMMIT
+#                                             bootstrapping and of what changed from BASE to COMMIT: those
+#                                             in the files of single suites against the tests of crypto/ in a
+#                                             build with every suite
 #
 # COMMIT and BASE are whole commit numbers; without BASE it is the first parent of COMMIT. LIST is
 # core_mutants_list.txt beside this script unless it is given: one mutant on a line, as cargo-mutants names it,
@@ -41,6 +43,11 @@ readonly HOST=x86_64-unknown-linux-gnu BARE_METAL=thumbv7em-none-eabihf
 readonly SUITES="suite-0x0001 suite-0x0002 suite-0x0003 suite-0x0004 suite-0x0005 suite-0x0006"
 readonly MUTANT_FEATURES=suite-0x0001,suite-0x0005
 readonly SOURCES=crates/cpb/src
+# What changed is tried with a suite of each kind of short code; the files that such a build leaves out, with
+# every suite.
+readonly CHANGED_FEATURES=key-in-library,$MUTANT_FEATURES
+readonly OF_SUITES_FEATURES=key-in-library,${SUITES// /,}
+readonly FILES_OF_SUITES=(mldsa mlkem slhdsa xwing one_shot_random sha384 gcm_stream sm2 sm3)
 
 readonly STEPS=5 LINE=240
 # Seconds.
@@ -161,7 +168,17 @@ git worktree prune
 take "taking the crates" cargo +$STABLE fetch -q --locked
 [ "$MODE" != full ] || take "building the library Miri runs with" cargo +$NIGHTLY miri setup -q
 if [ "$MODE" = full ]; then
-  git diff "${BASE:-$COMMIT^1}" "$COMMIT" -- $SOURCES > "$RUN/changed.diff" || stopped "no changes to $COMMIT"
+  # changed NAME PATH...: what changed in the paths, and the mutants of it.
+  changed() {
+    git diff "${BASE:-$COMMIT^1}" "$COMMIT" -- "${@:2}" > "$RUN/$1.diff" || stopped "no changes to $COMMIT"
+    : > "$RUN/$1.list"
+    [ ! -s "$RUN/$1.diff" ] ||
+      cargo +$STABLE mutants --list -p cpb --colors never --in-diff "$RUN/$1.diff" > "$RUN/$1.list" 2> "$RUN/take.txt" ||
+      stopped "cargo-mutants gives no list of the mutants of $1: $(tail -n 1 "$RUN/take.txt")"
+  }
+  readarray -t OF_SUITES < <(printf "$SOURCES/crypto/%s*\n" "${FILES_OF_SUITES[@]}")
+  changed changed $SOURCES "${OF_SUITES[@]/#/:!}"
+  changed changed-of-suites "${OF_SUITES[@]}"
 fi
 
 if [ "$MODE" = mutants-list ]; then
@@ -311,6 +328,18 @@ guard() {
   done
 }
 
+# start_changed NAME FEATURES ARGUMENT...: the mutants of NAME.diff, if it has one; the arguments are for cargo test.
+start_changed() {
+  local name=$1 features=$2
+  shift 2
+  if [ ! -s "$RUN/$name.list" ]; then
+    say "none for mutants-$name: no mutant is in what changed there" | tee -a "$ANSWERS"
+    return
+  fi
+  start_mutants "mutants-$name" $CHANGED_AT_A_TIME --in-diff "$RUN/$name.diff" --features "$features" -- \
+    --lib --locked "$@"
+}
+
 GUARD=''
 stop_all() {
   local session
@@ -332,7 +361,7 @@ case $MODE in
     start_mutants mutants-list "$JOBS" "${MUTATED[@]}" "${CHOICE[@]}" "${LEFT_OUT[@]}" \
       --features $MUTANT_FEATURES -- --lib --locked ;;
   full)
-    step "19 checks at once: the 12 of quick, five parts of the C interface under Miri, two sets of mutants; $HOW_TO_STOP"
+    step "20 checks at most: the 12 of quick, five parts of the C interface under Miri, three sets of mutants; $HOW_TO_STOP"
     start_quick
     for part in bootstrap manage group short_code; do start_miri $part "${part}_tests::"; done
     start_miri others --skip bootstrap_tests:: --skip manage_tests:: --skip group_tests:: --skip short_code_tests::
@@ -340,8 +369,8 @@ case $MODE in
       -f "$SOURCES/device/short_code_*.rs" -f "$SOURCES/device/bootstrap*.rs" -f $SOURCES/crypto/pbkdf2.rs \
       -f $SOURCES/crypto/sespake.rs -f $SOURCES/crypto/spake2plus.rs -f $SOURCES/crypto/short_code.rs \
       --features $MUTANT_FEATURES -- --lib --locked -- short_code spake pbkdf unit_bootstrap secrets
-    start_mutants mutants-changed $CHANGED_AT_A_TIME --in-diff "$RUN/changed.diff" --features suite-0x0001 -- \
-      --lib --locked ;;
+    start_changed changed "$CHANGED_FEATURES"
+    start_changed changed-of-suites "$OF_SUITES_FEATURES" -- crypto:: ;;
 esac
 if [ -n "$MUTANT_SESSIONS" ]; then
   guard &

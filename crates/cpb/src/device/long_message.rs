@@ -256,7 +256,7 @@ impl Core<'_> {
     /// # Errors
     ///
     /// The rule of reading the message breaks, or `CPB_CHECK_CAPACITY` for a message the area does
-    /// not hold.
+    /// not hold or that has a link to follow while a change of the group held is written.
     fn read_links(&mut self, message: &mut LongMessage, area: &mut [u8]) -> Result<(), Rule> {
         let suite = self.group.ok_or(Rule::None)?.suite;
         let first = message.list.saturating_add(LIST_LENGTH);
@@ -294,6 +294,10 @@ impl Core<'_> {
                 return Err(Rule::Malformed);
             }
             if message.failed.is_none() {
+                // A group copy may be taken between the parts: the Group being written is not replaced.
+                if self.changes_group() {
+                    return Err(Rule::Capacity);
+                }
                 message.failed = self.follow(&link, encoded).err();
             }
             area.copy_within(first.saturating_add(length)..message.held, first);

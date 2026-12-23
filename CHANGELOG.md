@@ -164,3 +164,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   tool configuration files, bot identities, and tool-named branches), and limits commit identities to the
   maintainer's only on the maintainer's own pull requests. A pre-push hook checks the
   branch name and the commits before they leave the machine. It has unit tests.
+
+### Fixed
+
+- A group member that takes a group copy between the parts of a message longer than its area for
+  messages received keeps the group of the copy: an owner key update of that message no longer
+  replaces it.

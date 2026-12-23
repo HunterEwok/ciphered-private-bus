@@ -81,7 +81,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   stopped device returns only by bootstrapping with a new device key. A new device can also be
   bootstrapped with a short numeric code checked with SPAKE2+, or with SESPAKE in the GOST
   suite, where the new device signs its key confirmation; the host keeps a short code only in
-  volatile memory. A group member receives the
+  volatile memory, and the new device deletes its registration of the code once it is
+  bootstrapped. A group member receives the
   evidence of a copied key only about the devices it exchanges packets with, and the host
   revokes the copied key in its certificates. A device holds one session of each other device and
   takes a later one only with a higher boot count; until its own session ends it takes none

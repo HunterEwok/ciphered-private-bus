@@ -24,9 +24,9 @@ use super::transmit::{Destination, TransportAddress};
 use super::unit_bootstrap_support::*;
 use super::unit_group_support::{TestGroup, key_pair_from};
 use super::unit_pipes_support::{Node, Passed, collect, memories};
-use super::unit_session_support::{START, external_core, join_as_host};
+use super::unit_session_support::{START, external_core_of, join_as_host};
 use super::unit_short_code_support::*;
-use super::unit_support::{Memory, first_suite};
+use super::unit_support::Memory;
 use crate::codec::{CipherSuite, MIN_PBKDF_ITERATIONS, MessageKind};
 use crate::crypto::{Signer, suite_crypto};
 
@@ -368,55 +368,53 @@ fn an_answer_goes_to_the_address_the_last_message_of_the_attempt_came_from() {
 
 #[test]
 fn keys_held_outside_the_library_sign_the_exchange_with_a_short_code() {
-    let suite = first_suite();
-    if suite.lengths().short_code_digits.is_none() {
-        return;
-    }
-    let config = external_bootstrap_config();
-    let mut memories = memories(&config, PAIR);
-    let crypto = suite_crypto(suite).unwrap();
-    let keys = FIRST_KEY_BYTES.map(|first| key_pair_from(crypto, Signer::Device, first));
-    let mut nodes: Vec<Node<'_>> = memories
-        .iter_mut()
-        .zip(&keys)
-        .enumerate()
-        .map(|(position, (memory, (_, public)))| Node {
-            core: external_core(memory, config, public),
-            public: public.clone(),
-            address: TransportAddress::new(format!("device {position}").as_bytes()).unwrap(),
-            events: Vec::new(),
-            payloads: Vec::new(),
-        })
-        .collect();
-    let group = TestGroup::new(suite, &[nodes[HOST].public.clone()], HOST_LINE);
-    join_as_host(&mut nodes[HOST].core, &group);
-    let digits = issue_short(&mut nodes[NEW], &mut Disk::default());
-    type_code(&mut nodes[HOST], &digits);
-    open_window(&mut nodes[NEW]);
-    let mut signed = [Vec::new(), Vec::new()];
-    for _ in 0..MOST_ROUNDS {
-        for (node, (private, _)) in keys.iter().enumerate() {
-            store_all(&mut nodes[node]);
-            signed[node].extend(sign_requests(&mut nodes[node], private));
+    for suite in short_code_suites() {
+        let config = external_bootstrap_config();
+        let mut memories = memories(&config, PAIR);
+        let crypto = suite_crypto(suite).unwrap();
+        let keys = FIRST_KEY_BYTES.map(|first| key_pair_from(crypto, Signer::Device, first));
+        let mut nodes: Vec<Node<'_>> = memories
+            .iter_mut()
+            .zip(&keys)
+            .enumerate()
+            .map(|(position, (memory, (_, public)))| Node {
+                core: external_core_of(suite, memory, config, public),
+                public: public.clone(),
+                address: TransportAddress::new(format!("device {position}").as_bytes()).unwrap(),
+                events: Vec::new(),
+                payloads: Vec::new(),
+            })
+            .collect();
+        let group = TestGroup::new(suite, &[nodes[HOST].public.clone()], HOST_LINE);
+        join_as_host(&mut nodes[HOST].core, &group);
+        let digits = issue_short(&mut nodes[NEW], &mut Disk::default());
+        type_code(&mut nodes[HOST], &digits);
+        open_window(&mut nodes[NEW]);
+        let mut signed = [Vec::new(), Vec::new()];
+        for _ in 0..MOST_ROUNDS {
+            for (node, (private, _)) in keys.iter().enumerate() {
+                store_all(&mut nodes[node]);
+                signed[node].extend(sign_requests(&mut nodes[node], private));
+            }
+            let messages = sent(&mut nodes);
+            deliver_all(&mut nodes, &messages);
         }
-        let messages = sent(&mut nodes);
-        deliver_all(&mut nodes, &messages);
+        let mut of_new = vec![MessageKind::ShortCodeAnnouncement, MessageKind::ShortCodeDeviceAnnouncement];
+        if counts_in_a_row(suite) {
+            of_new.push(MessageKind::ShortCodeDeviceConfirmation);
+        }
+        of_new.push(MessageKind::AddressedSessionAnnouncement);
+        assert_eq!(signed[NEW], of_new);
+        signed[HOST].retain(|kind| *kind != MessageKind::GroupStateCertificate);
+        assert_eq!(
+            signed[HOST],
+            [
+                MessageKind::SessionAnnouncement,
+                MessageKind::ShortCodeHostAnnouncement,
+                MessageKind::AddressedSessionAnnouncement,
+            ]
+        );
+        assert_eq!(nodes[HOST].core.admission_request(0).unwrap().device, nodes[NEW].device());
+        assert!(nodes[NEW].core.exchange(OWN_EXCHANGE).is_none());
     }
-    let mut of_new = vec![MessageKind::ShortCodeAnnouncement, MessageKind::ShortCodeDeviceAnnouncement];
-    if counts_in_a_row(suite) {
-        of_new.push(MessageKind::ShortCodeDeviceConfirmation);
-    }
-    of_new.push(MessageKind::AddressedSessionAnnouncement);
-    assert_eq!(signed[NEW], of_new);
-    signed[HOST].retain(|kind| *kind != MessageKind::GroupStateCertificate);
-    assert_eq!(
-        signed[HOST],
-        [
-            MessageKind::SessionAnnouncement,
-            MessageKind::ShortCodeHostAnnouncement,
-            MessageKind::AddressedSessionAnnouncement,
-        ]
-    );
-    assert_eq!(nodes[HOST].core.admission_request(0).unwrap().device, nodes[NEW].device());
-    assert!(nodes[NEW].core.exchange(OWN_EXCHANGE).is_none());
 }

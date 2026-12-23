@@ -17,7 +17,7 @@ use core::num::NonZeroU32;
 use super::names::RecordKind;
 use super::records::RecordRefusal;
 use super::short_code_records::*;
-use super::unit_bootstrap_support::{Disk, NEW, bootstrap_config};
+use super::unit_bootstrap_support::{Disk, NEW, bootstrap_config, host_and_new_of};
 use super::unit_pipes_support::memories;
 use super::unit_session_support::SESSION_LOAD_PART;
 use super::unit_short_code_support::*;

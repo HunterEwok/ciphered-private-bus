@@ -17,7 +17,7 @@ use super::Core;
 use super::bootstrap_codes::CodeCloseReason;
 use super::bootstrap_exchange::{
     device_answer_length, host_answer_length, longest_bootstrap_ack, longest_bootstrap_packet,
-    longest_bootstrapping_message, new_device_announcement_length, own_code_length,
+    longest_bootstrapping_message, longest_exchange_signature_content, new_device_announcement_length, own_code_length,
 };
 use super::events::Event;
 use super::names::{RecordKind, Rule, StoreOperation};
@@ -216,6 +216,30 @@ fn keys_held_outside_the_library_sign_the_bootstrapping() {
 }
 
 #[test]
+fn the_host_asks_for_the_signature_of_its_answer_after_that_of_its_session() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let mut host_memory = Memory::new(&external_bootstrap_config(), 0);
+    let mut nodes = bootstrap_nodes(&mut memories);
+    let private = host_with_external_key(&mut nodes, &mut host_memory);
+    let (code, _) = issue(&mut nodes[HOST], None);
+    start(&mut nodes[NEW], &code);
+    let announcement = message_of_bootstrapping(&mut nodes, NEW, MessageKind::NewDeviceAnnouncement);
+    // The announcement comes while a new session of the host is not signed yet.
+    nodes[HOST].core.start_session(START).unwrap();
+    store_all(&mut nodes[HOST]);
+    let request = nodes[HOST].core.poll_signature_request().unwrap().unwrap();
+    assert_eq!(request.message_kind, MessageKind::SessionAnnouncement);
+    let (request_id, content) = (request.request_id, request.signed_content.to_vec());
+    assert_eq!(deliver(&mut nodes, HOST, NEW, &announcement.bytes), Ok(()));
+    let is_answer = |kind: &MessageKind| *kind == MessageKind::BootstrapHostAnnouncement;
+    assert!(!sign_requests(&mut nodes[HOST], &private).iter().any(is_answer));
+    let mut signature = vec![0; first_suite().lengths().device_signature];
+    sign_with(&private, &content, &mut signature);
+    nodes[HOST].core.supply_signature(request_id, &signature).unwrap();
+    assert!(sign_requests(&mut nodes[HOST], &private).iter().any(is_answer));
+}
+
+#[test]
 fn a_cancelled_signature_answers_that_session_no_more_and_the_code_stays_open() {
     let mut memories = memories(&bootstrap_config(), PAIR);
     let mut host_memory = Memory::new(&external_bootstrap_config(), 0);
@@ -285,6 +309,8 @@ fn the_lengths_of_the_messages_are_those_the_memory_is_made_for() {
             assert_eq!(message.bytes.len(), length, "{kind:?}");
         }
         assert!(message.bytes.len() <= longest_bootstrapping_message(suite));
+        // What a side signs holds its message and more; a packet is not signed.
+        assert!(kind == MessageKind::Packet || length < longest_exchange_signature_content(suite), "{kind:?}");
         assert_eq!(deliver_all(&mut nodes, &[message]), []);
     }
     settle_all(&mut nodes);

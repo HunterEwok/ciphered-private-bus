@@ -19,14 +19,14 @@ use super::log::KeyReference;
 use super::names::{KeyLocation, RecordKind, Role, Rule, StoreOperation};
 use super::transmit::{Destination, TransportAddress};
 use super::unit_group_support::{TestGroup, key_pair_from};
-use super::unit_pipes_support::{Node, Passed, collect, device_core, discarded_by};
+use super::unit_pipes_support::{Node, Passed, collect, device_core, device_core_of, discarded_by};
 use super::unit_session_support::{SESSION_LOAD_PART, START, external_core, join, join_as_host};
 use super::unit_state::numbered;
 use super::unit_support::{
     Memory, Polled, config_with, entropy, first_suite, in_a_row, index_of, load, load_at, poll_record, store_next,
     test_limits,
 };
-use crate::codec::{MessageKind, read_message_header};
+use crate::codec::{CipherSuite, MessageKind, read_message_header};
 use crate::crypto::{Signer, suite_crypto};
 use crate::status::Status;
 
@@ -91,6 +91,21 @@ fn bootstrap_config_for(location: KeyLocation) -> Config {
 pub(super) fn host_and_new(memories: &mut [Memory]) -> (Vec<Node<'_>>, TestGroup) {
     let mut nodes = bootstrap_nodes(memories);
     let group = TestGroup::new(first_suite(), &[nodes[HOST].public.clone()], HOST_LINE);
+    join_as_host(&mut nodes[HOST].core, &group);
+    settle_all(&mut nodes);
+    nodes[HOST].event_kinds();
+    (nodes, group)
+}
+
+/// The cores of a test in `memories`, with device keys of `suite`: a host whose group holds it alone, and
+/// new devices.
+pub(super) fn host_and_new_of(suite: CipherSuite, memories: &mut [Memory]) -> (Vec<Node<'_>>, TestGroup) {
+    let mut nodes: Vec<Node<'_>> = memories
+        .iter_mut()
+        .enumerate()
+        .map(|(position, memory)| device_core_of(suite, memory, bootstrap_config(), position))
+        .collect();
+    let group = TestGroup::new(suite, &[nodes[HOST].public.clone()], HOST_LINE);
     join_as_host(&mut nodes[HOST].core, &group);
     settle_all(&mut nodes);
     nodes[HOST].event_kinds();
@@ -420,7 +435,12 @@ pub(super) fn naming_new_device(nodes: &[Node<'_>], number: u32) -> TestGroup {
 
 /// Signs `content` with the device key `private`, as the application does outside the library.
 pub(super) fn sign_with(private: &[u8], content: &[u8], signature: &mut [u8]) {
-    let crypto = suite_crypto(first_suite()).unwrap();
+    sign_in(first_suite(), private, content, signature);
+}
+
+/// The same with a device key of `suite`.
+fn sign_in(suite: CipherSuite, private: &[u8], content: &[u8], signature: &mut [u8]) {
+    let crypto = suite_crypto(suite).unwrap();
     let randomness = vec![RANDOMNESS_BYTE; crypto.private_lengths().signature(Signer::Device).randomness];
     crypto.sign(Signer::Device, private, &[content], &randomness, signature).unwrap();
 }
@@ -429,8 +449,8 @@ pub(super) fn sign_with(private: &[u8], content: &[u8], signature: &mut [u8]) {
 pub(super) fn sign_requests(node: &mut Node<'_>, private: &[u8]) -> Vec<MessageKind> {
     let mut kinds = Vec::new();
     while let Some(request) = in_a_row(node.core.poll_signature_request().unwrap()) {
-        let mut signature = vec![0; first_suite().lengths().device_signature];
-        sign_with(private, request.signed_content, &mut signature);
+        let mut signature = vec![0; request.cipher_suite.lengths().device_signature];
+        sign_in(request.cipher_suite, private, request.signed_content, &mut signature);
         kinds.push(request.message_kind);
         let request_id = request.request_id;
         node.core.supply_signature(request_id, &signature).unwrap();

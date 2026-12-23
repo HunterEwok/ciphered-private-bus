@@ -15,7 +15,7 @@
 ))]
 
 use super::Core;
-use super::bootstrap_exchange::OWN_EXCHANGE;
+use super::bootstrap_exchange::{OWN_EXCHANGE, OtherSide};
 use super::bootstrap_shown::ShownRecord;
 use super::log::KeyReference;
 use super::names::{RecordKind, Role, Rule};
@@ -29,6 +29,7 @@ use super::unit_support::{Memory, first_suite};
 use crate::codec::{AnyMessage, MessageKind, OWN_MINOR_VERSION};
 use crate::crypto::{Signer, suite_crypto};
 use crate::signed::sign_signed;
+use crate::status::Status;
 
 /// A host and one new device.
 const PAIR: usize = 2;
@@ -40,6 +41,8 @@ const SHOWN: u32 = 2;
 const POINTER_AT: usize = 8;
 /// A group state number that a device was shown.
 const STATE_NUMBER: u32 = 7;
+/// The exchange of the first code of a host.
+const FIRST_EXCHANGE: usize = 0;
 /// The first position of the admission requests.
 const FIRST_REQUEST: u32 = 0;
 
@@ -299,4 +302,24 @@ fn a_refused_admission_request_leaves_nothing_in_its_place_and_no_session_begins
     assert!(core.load_record(RecordKind::AdmissionRequest.value(), FIRST_REQUEST, length, 0, &record).is_err());
     assert!(core.areas.admission_requests.iter().all(|byte| *byte == 0));
     assert_eq!(nodes[NEW].core.state().role, Role::NewDevice);
+}
+
+#[test]
+fn a_device_key_of_another_length_begins_no_exchange() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let (mut nodes, _) = host_and_new(&mut memories);
+    let (code, _) = issue(&mut nodes[HOST], None);
+    start(&mut nodes[NEW], &code);
+    message_of_bootstrapping(&mut nodes, NEW, MessageKind::NewDeviceAnnouncement);
+    let session_key = nodes[NEW].core.areas.session_public[..first_suite().lengths().session_key].to_vec();
+    let (device, public, address) = (nodes[NEW].device(), nodes[NEW].public.clone(), nodes[NEW].address);
+    let mut begins_with = |device_key: &[u8]| {
+        let session = KeyReference::NONE;
+        let (boot_count, code_number) = (1, KeyReference::NONE);
+        let other =
+            OtherSide { device, device_key, session, session_key: &session_key, boot_count, code_number, address };
+        nodes[HOST].core.begin_exchange(FIRST_EXCHANGE, &other).map_err(|failure| failure.status)
+    };
+    assert_eq!(begins_with(&public[1..]), Err(Status::Internal));
+    assert_eq!(begins_with(&public), Ok(true));
 }

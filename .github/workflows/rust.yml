@@ -92,7 +92,16 @@ jobs:
       matrix:
         # The targets and builds of .github/measurements.toml.
         target: [x86_64, cortex-m4f, riscv32imac]
-        build: [full, without-host, without-host-suite-0x0001]
+        build:
+          - full
+          - without-host
+          - without-host-suite-0x0001
+          - without-host-suite-0x0002
+          - without-host-suite-0x0003
+          - without-host-suite-0x0004
+          - without-host-external-key-suite-0x0002
+          - without-host-external-key-suite-0x0003
+          - without-host-external-key-suite-0x0004
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:

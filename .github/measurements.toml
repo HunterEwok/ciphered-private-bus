@@ -46,6 +46,27 @@ cargo_arguments = [
 [build.without-host-suite-0x0001]
 cargo_arguments = ["--no-default-features", "--features", "key-in-library,suite-0x0001"]
 
+# The same part of the interface with one post-quantum cipher suite.
+[build.without-host-suite-0x0002]
+cargo_arguments = ["--no-default-features", "--features", "key-in-library,suite-0x0002"]
+
+[build.without-host-suite-0x0003]
+cargo_arguments = ["--no-default-features", "--features", "key-in-library,suite-0x0003"]
+
+[build.without-host-suite-0x0004]
+cargo_arguments = ["--no-default-features", "--features", "key-in-library,suite-0x0004"]
+
+# A small device whose private key lies outside the library, in one post-quantum cipher suite: the
+# application signs, and the library checks signatures and exchanges keys.
+[build.without-host-external-key-suite-0x0002]
+cargo_arguments = ["--no-default-features", "--features", "suite-0x0002"]
+
+[build.without-host-external-key-suite-0x0003]
+cargo_arguments = ["--no-default-features", "--features", "suite-0x0003"]
+
+[build.without-host-external-key-suite-0x0004]
+cargo_arguments = ["--no-default-features", "--features", "suite-0x0004"]
+
 # Functions that call themselves, directly or through others: at most how many activations of the
 # function are on the stack at once. A name stands with the parts of its path that tell it from
 # other functions; the name of a type stands for all its methods. A circle of calls that holds none

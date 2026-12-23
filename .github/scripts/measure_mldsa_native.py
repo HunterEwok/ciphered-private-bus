@@ -18,7 +18,8 @@ the seed calls it before it signs, and the stack of one is free before the other
 
 Clang writes the same representation (LLVM IR) and the same sections of frame sizes as the compiler
 of Rust, so the same graph is built from them. The functions that copy and fill memory are those of
-the compiler's runtime of Rust; they come from a build of the crate signature-stack.
+the compiler's runtime of Rust; they come from a build of the crate signature-stack. The device's own
+source of randomness is not counted; the output names it where it is called.
 
 Prints the deepest path of every function, then a table of all results. No limit is judged. A number
 with "or more" beside it has something that the graph does not know; it is named above it.
@@ -30,6 +31,7 @@ import argparse
 import hashlib
 import shutil
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import measure_library as method
@@ -39,6 +41,8 @@ TARGET = "cortex-m4f"
 RELEASE = "v2.0.0"
 SUM_OF_RELEASE = "eaacdef995a0dc56775355eab30e75a269f2d5fcd957ccb9233aca7c0481b495"
 SINGLE_UNIT = "mldsa_native.c"
+# The library takes the 32 random bytes of a signature from this function of the device.
+RANDOMNESS = "randombytes"
 SHIM = signature_stack.MANIFEST.parent / "include"
 # The implementation whose build gives the compiler's runtime.
 RUNTIME_FROM = "ml-dsa"
@@ -58,8 +62,7 @@ FLAGS = [
     "-nostdlibinc",
     "-isystem",
     str(SHIM),
-    # The caller gives all randomness; functions that the interface does not name stay inside.
-    "-DMLD_CONFIG_NO_RANDOMIZED_API",
+    # Functions that the interface does not name stay inside.
     "-DMLD_CONFIG_INTERNAL_API_QUALIFIER=static",
 ]
 
@@ -114,7 +117,7 @@ def main() -> int:
         print(f"measure_mldsa_native: {source} is not mldsa/ of {RELEASE}: its sum is {sum_of(source)}")
         return method.EXIT_FAILED
     config = method.read_config(method.CONFIG.read_text(encoding="utf-8"))
-    target = config.targets[TARGET]
+    target = replace(config.targets[TARGET], outside_functions=frozenset({RANDOMNESS}))
     method.LIBRARY_CRATE = signature_stack.CRATE
     print(method.run([arguments.clang, "--version"]))
     rows = []

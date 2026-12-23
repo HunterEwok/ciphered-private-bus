@@ -8,9 +8,9 @@
 # Each chain below ends in a stop that leaves the script, so nothing runs after a failed step.
 # shellcheck disable=SC2015
 set -o pipefail
-CORE=${1:-203b8e2bf4dec5e9520150623b3c5adeda9aa343}
-TESTS=${2:-24f4358dbd6ea53a252a2f16680c3a4e94c5fc9e}
-LONG_TESTS=0
+CORE=${1:-bd03cf043f8274a8587b8f368fa934af5d1ad030}
+TESTS=${2:-0509ee7ac1e3159a84c384e8e0fe906eccf683b8}
+LONG_TESTS=1
 RUNS=$HOME/cpb-runs
 RUST=1.97.0
 RUSTUP_URL=https://static.rust-lang.org/rustup/archive/1.29.4/x86_64-unknown-linux-gnu/rustup-init
@@ -21,7 +21,6 @@ WHAT="conformance tests"
 SHORT=${CORE:0:8}
 NAME=conformance-$SHORT
 LEAST_FREE_GB=8
-PROCESSORS_LEFT_FREE=10
 LONGEST_LINE=240
 STEPS=5
 STEP=0
@@ -126,7 +125,7 @@ READ
   fi
   say "  ok: the archive is of commit $TESTS; the packages are in $VENV"
 
-  JOBS=$(( $(nproc) - PROCESSORS_LEFT_FREE )); test "$JOBS" -ge 1 || JOBS=1
+  JOBS=$(nproc)
   step "the tests on the core of commit $SHORT, each in a process of its own, $JOBS processes at once: with every part, then without the host; a line per test; Ctrl-C stops them"
   cat > "$WORK/follow.py" << FOLLOW
 import collections, os, re, signal, sys, time

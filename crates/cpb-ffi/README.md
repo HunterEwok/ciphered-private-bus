@@ -6,7 +6,8 @@ built from the core in the crate `cpb`. The interface is specified in
 [`docs/spec/api.md`](https://github.com/HunterEwok/ciphered-private-bus/blob/main/docs/spec/api.md).
 
 The library is built without the standard library and stops rather than unwinds on a panic;
-no panic crosses the interface. The cargo features `host` and `key-in-library` select the parts
+no panic crosses the interface. (Only the tests of a crate above it build it with unwinding, and
+then with the standard library.) The cargo features `host` and `key-in-library` select the parts
 of the interface a build has (`cpb_build_features`).
 
 The host part is the functions of a device that hosts a group, with which the group owner manages

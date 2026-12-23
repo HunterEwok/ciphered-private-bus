@@ -1314,7 +1314,7 @@ tests = ["tests/conformance/tests/short_codes.rs::short_code_exchange_goes_step_
 id = "T-043"
 state = "New device"
 input = "`short_code_confirmation`"
-tests = ["tests/conformance/tests/short_codes.rs::a_forged_confirmation_fails_the_attempt", "tests/conformance/tests/short_codes.rs::short_code_exchange_goes_step_by_step"]
+tests = ["tests/conformance/tests/short_codes.rs::a_forged_confirmation_fails_the_attempt", "tests/conformance/tests/short_codes.rs::an_attempt_takes_no_second_confirmation", "tests/conformance/tests/short_codes.rs::short_code_exchange_goes_step_by_step"]
 
 [[transition]]
 id = "T-050"
@@ -1638,7 +1638,7 @@ tests = ["tests/conformance/tests/commands.rs::receivers_hold_back_packets_beyon
 id = "T-106"
 state = "Host without a group state certificate, Host"
 input = "`cpb_core_suspend_member`, `cpb_core_cancel_suspension`, `cpb_core_certify_group_state`"
-tests = ["tests/conformance/tests/commands.rs::host_suspends_and_certifies", "tests/conformance/tests/owner_key_and_closure.rs::the_host_certifies_the_group_state_it_holds_after_its_update"]
+tests = ["tests/conformance/tests/captured_certificates.rs::a_host_sends_no_two_certificates_under_one_host_number", "tests/conformance/tests/commands.rs::host_suspends_and_certifies", "tests/conformance/tests/owner_key_and_closure.rs::the_host_certifies_the_group_state_it_holds_after_its_update"]
 
 [[transition]]
 id = "T-107"

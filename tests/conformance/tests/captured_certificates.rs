@@ -12,7 +12,8 @@
 //! state, of a line that is not the sender's, with a broken inclusion proof or with a name whose
 //! hash does not match, is discarded naming its check; the first line packet of a session in a
 //! group state reports the peer's display name, a repeated one does not. The captured devices of
-//! `cpb_conformance::captured` send what no honest device sends.
+//! `cpb_conformance::captured` send what no honest device sends; as a group member one shows that a
+//! host signs no two certificates under one host number.
 
 #![deny(
     clippy::unwrap_used,
@@ -23,21 +24,22 @@
 
 use cpb_conformance::captured::{
     Captured, CapturedDevice, Content, bytes_change, bytes_of, captured_host_with_members, flip, join, sealed,
-    supported_suites, took_step,
+    steps_named, supported_suites, took_step,
 };
-use cpb_conformance::catalog::rename_group;
+use cpb_conformance::catalog::{rename_group, restart};
 use cpb_conformance::group::{
     GROUP_NAME, Group, Member, event_kinds, group_with_members, settle_network, state_of, step, step_ok,
 };
 use cpb_conformance::json::{self, Value};
-use cpb_conformance::observe::{devices_named, required};
+use cpb_conformance::observe::{asks_to_store, devices_named, required};
 use cpb_conformance::runs::{open_run_transfer, transfers_taken};
 use cpb_conformance::states::snapshot;
 use cpb_conformance::{Failure, fail_if_any, record};
 use cpb_simulator::interface::EventDetail;
 use cpb_simulator::results::Outcome;
+use cpb_simulator::storage::AfterPowerLoss;
 use cpb_simulator::{Participant, Start, World};
-use cpb_sys::{cpb_check, cpb_event_kind, cpb_status};
+use cpb_sys::{cpb_check, cpb_event_kind, cpb_record_kind, cpb_status};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x4345_5254_4c49_4e45;
@@ -478,6 +480,111 @@ fn names_of(world: &World, device: usize, mark: usize, peer: &[u8]) -> Vec<Vec<u
             _ => None,
         })
         .collect()
+}
+
+/// The record of the last group state certificate the host issued.
+const CERTIFICATE: cpb_record_kind = cpb_record_kind::CPB_RECORD_GROUP_STATE_CERTIFICATE;
+/// The different certificates a group member takes at the least in the test below: the first of the group
+/// state, the one that suspends, the one that lifts the suspension and the one of the last order.
+const DIFFERENT_CERTIFICATES: usize = 4;
+
+/// The host number of each group state certificate the captured device took since `mark` with the hash of
+/// everything its host signed in it, in the order it took them.
+fn certificates_taken(world: &World, device: &CapturedDevice, mark: usize) -> Vec<(i128, String)> {
+    steps_named(world, device, mark, "certificate_taken")
+        .iter()
+        .filter_map(|step| {
+            let number = step.get("host_number").and_then(Value::as_number)?;
+            let whole = step.get("reference").and_then(Value::as_text)?;
+            Some((number, whole.to_owned()))
+        })
+        .collect()
+}
+
+/// The host of `group` issues certificates, is started again, issues another, and loses its power with the
+/// next one signed and its write come to `written`; started again, it takes one more order.
+fn certifies_through_restarts(
+    world: &mut World,
+    test: &str,
+    group: &Group,
+    written: AfterPowerLoss,
+) -> Result<(), Failure> {
+    const SECTION: &str = "api.md 7.1, format 6.7";
+    let host = group.host.device;
+    let member = group.members.first().ok_or("the group has no member")?;
+    let call = world.suspend_member(host, &member.reference)?;
+    step_ok(world, test, SECTION, call)?;
+    settle_network(world, test)?;
+    restart(world, test, host)?;
+    let call = world.cancel_suspension(host, &member.reference)?;
+    step_ok(world, test, SECTION, call)?;
+    settle_network(world, test)?;
+    world.left_unconfirmed.push((host, CERTIFICATE));
+    let call = world.suspend_member(host, &member.reference)?;
+    step_ok(world, test, SECTION, call)?;
+    settle_network(world, test)?;
+    let asked = asks_to_store(world, host, CERTIFICATE);
+    step(
+        world,
+        test,
+        "format 6.7; api.md 5.2",
+        "a host that suspends a group member asks to write the group state certificate",
+        &format!("asked to write it: {asked}"),
+        asked,
+    )?;
+    world.lose_power_choosing(host, |_| written)?;
+    world.left_unconfirmed.clear();
+    let call = world.start_device(host, Start::default())?;
+    step_ok(world, test, "api.md 3.1", call)?;
+    settle_network(world, test)?;
+    let call = world.certify_group_state(host)?;
+    step_ok(world, test, SECTION, call)?;
+    settle_network(world, test)
+}
+
+/// A host signs no two group state certificates of one group state under one host number for its group
+/// members, also after it was started again and after the power failed at the write of one, which is then
+/// lost or written: each certificate a captured group member takes is the one it took before, whole, or has a
+/// higher host number (format 6.7).
+///
+/// Requirement: T-106
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_host_sends_no_two_certificates_under_one_host_number() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/captured_certificates.rs::a_host_sends_no_two_certificates_under_one_host_number";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        for written in [AfterPowerLoss::Old, AfterPowerLoss::New] {
+            let mut world = World::new(SEED);
+            let captured = Captured::attach(&mut world)?;
+            let mut group = group_with_members(&mut world, TEST, suite, ONE_MEMBER)?;
+            let mark = world.mark();
+            let witness = join(&mut world, TEST, &captured, &mut group, "captured member")?;
+            certifies_through_restarts(&mut world, TEST, &group, written)?;
+            let mut taken = certificates_taken(&world, &witness, mark);
+            taken.dedup();
+            let numbers: Vec<i128> = taken.iter().map(|(number, _)| *number).collect();
+            let claim = required(
+                TEST,
+                &["T-106"],
+                "format 6.7, 9.6; api.md 5.2, 7.1",
+                "each group state certificate a group member gets from its host is the one it got before, with \
+                 nothing in it changed, or has a higher host number, also after the host was started again and \
+                 after it lost its power with a certificate signed and its write unconfirmed; each order to the \
+                 host after a start brings the group member the next certificate",
+            );
+            let observed = format!(
+                "the write the power failed at came to {written:?}: host numbers of the different certificates, in \
+                 the order taken: {numbers:?}"
+            );
+            let held = taken.len() >= DIFFERENT_CERTIFICATES && numbers.is_sorted_by(|before, after| before < after);
+            if record(&world, claim, &observed, held)? == Outcome::Failed {
+                failed.push(format!("{suite:?}: {observed}"));
+            }
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
 }
 
 /// The group state number a captured device holds.

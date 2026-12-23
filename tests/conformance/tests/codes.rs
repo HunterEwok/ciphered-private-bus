@@ -174,6 +174,11 @@ fn host_refuses(
 fn announcement_with(world: &mut World, test: &str, device: usize, code: &[u8]) -> Result<Envelope, Failure> {
     let call = world.start_bootstrapping(device, code, b"new device")?;
     step_ok(world, test, "api.md 7.2", call)?;
+    new_device_announcement(world)
+}
+
+/// The new device announcement in flight, taken out of the network with everything else in flight.
+fn new_device_announcement(world: &mut World) -> Result<Envelope, Failure> {
     world
         .take_in_flight()
         .into_iter()
@@ -204,15 +209,20 @@ fn host_answers_only_the_code_it_holds_for_that_device() -> Result<(), Failure> 
         let (call, issued) =
             world.issue_bootstrapping_code(group.host.device, CODE_VALID_SECONDS, Some(&named_reference))?;
         step_ok(&world, TEST, "api.md 7.2", call)?;
-        let stranger = announcement_with(&mut world, TEST, other, &issued.code)?;
-        host_refuses(
-            &mut world,
-            TEST,
-            &group,
-            &stranger.from_address,
-            stranger.bytes,
-            "from a device its code does not name",
-        )?;
+        // The core of a device the code does not name may refuse the code itself; then nothing reaches the
+        // host, and a captured device tries it (`captured_bootstrapping.rs`).
+        let mark = world.mark();
+        let refused = world.start_bootstrapping(other, &issued.code, b"new device")?;
+        if refused.status == cpb_status::CPB_STATUS_INVALID_ARGUMENT {
+            let sent = world.sent_since(Participant::Device(other), mark).len();
+            let expected = "a device that refuses a bootstrapping code that names another device sends nothing";
+            check(&world, required(TEST, &[], "format 8.1", expected), &format!("{sent} messages"), sent == 0)?;
+        } else {
+            step_ok(&world, TEST, "api.md 7.2", refused)?;
+            let stranger = new_device_announcement(&mut world)?;
+            let what = "from a device its code does not name";
+            host_refuses(&mut world, TEST, &group, &stranger.from_address, stranger.bytes, what)?;
+        }
         let third = new_device(&mut world, TEST, "third device", suite)?;
         let (call, open_code) = world.issue_bootstrapping_code(group.host.device, CODE_VALID_SECONDS, None)?;
         step_ok(&world, TEST, "api.md 7.2", call)?;

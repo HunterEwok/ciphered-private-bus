@@ -108,7 +108,7 @@ class GroupTest(unittest.TestCase):
         run = write_results.parse_test_output(TEST_OUTPUT)
         results = [FAILED_CHECK, NOT_BUILT_STEP, SKIPPED_CHECK]
         groups = write_results.group_tests(run.statuses, results, WITHOUT_THE_HOST)
-        self.assertEqual(groups.not_built, {STOPPED_TEST: "cpb_core_create_group"})
+        self.assertEqual(groups.not_built, {STOPPED_TEST: ["cpb_core_create_group"]})
         self.assertEqual(groups.failed, ["tests/start.rs::checks_and_fails", "tests/start.rs::panics"])
         self.assertEqual(groups.skipped, ["tests/start.rs::passes"])
         self.assertEqual(groups.passed, [])
@@ -120,14 +120,21 @@ class GroupTest(unittest.TestCase):
         self.assertEqual(groups.not_built, {})
         self.assertIn("tests/start.rs::stops_early", groups.failed)
 
-    def test_not_built_of_a_function_the_build_has_is_a_failure(self) -> None:
+    def test_not_built_of_a_function_the_build_has_is_listed_apart(self) -> None:
         run = write_results.parse_test_output(TEST_OUTPUT)
         mandatory = {**NOT_BUILT_STEP, "observed": "cpb_core_receive returned CPB_STATUS_NOT_BUILT"}
         with_the_host = write_results.functions_left_out(HOST_ONLY)
-        for result, left_out in ((mandatory, WITHOUT_THE_HOST), (NOT_BUILT_STEP, with_the_host)):
-            groups = write_results.group_tests(run.statuses, [result], left_out)
+        create, receive = "cpb_core_create_group", "cpb_core_receive"
+        for results, left_out, functions in (
+            ([mandatory], WITHOUT_THE_HOST, [receive]),
+            ([NOT_BUILT_STEP], with_the_host, [create]),
+            ([mandatory, NOT_BUILT_STEP, mandatory], WITHOUT_THE_HOST, [create, receive]),
+        ):
+            groups = write_results.group_tests(run.statuses, results, left_out)
             self.assertEqual(groups.not_built, {})
-            self.assertIn("tests/start.rs::stops_early", groups.failed)
+            self.assertEqual(groups.undeclared, {STOPPED_TEST: functions})
+            rows = write_results.not_built_rows(groups.undeclared, results)
+            self.assertEqual(rows, [[NOT_BUILT_STEP["test"], NOT_BUILT_STEP["section"], ", ".join(functions)]])
 
     def test_another_failed_check_is_not_hidden_behind_not_built(self) -> None:
         run = write_results.parse_test_output(TEST_OUTPUT)
@@ -177,7 +184,7 @@ class GroupTest(unittest.TestCase):
         self.assertNotIn("stops_early", failures)
         self.assertIn("| tests/conformance/tests/start.rs::stops_early | api.md 3.1 | cpb_core_create_group |", text)
         self.assertIn("2 failed for another reason", text)
-        self.assertIn("1 stopped on CPB_STATUS_NOT_BUILT, 1 skipped", text)
+        self.assertIn("1 stopped on CPB_STATUS_NOT_BUILT of a part left out, 0 on CPB_STATUS_NOT_BUILT", text)
         self.assertIn("the build does not support suite 0x0005", text)
 
 

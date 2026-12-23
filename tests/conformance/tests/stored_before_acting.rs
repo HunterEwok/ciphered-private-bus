@@ -21,12 +21,12 @@ use cpb_conformance::group::{
     next_group_state_in_flight, settle_network, state_of, step_ok,
 };
 use cpb_conformance::manage::{close_group_in_flight, update_owner_key_in_flight};
-use cpb_conformance::observe::{holds_record, reported_kind};
-use cpb_conformance::states::waits_for_the_write;
+use cpb_conformance::observe::{STATE_REQUEST_LENGTH, holds_record, reported_kind};
+use cpb_conformance::states::{message_kind, waits_for_the_write};
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, life_cycle_suite, record};
 use cpb_simulator::results::Outcome;
 use cpb_simulator::storage::AfterPowerLoss;
-use cpb_simulator::{Start, World};
+use cpb_simulator::{Envelope, Start, World};
 use cpb_sys::{cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_status, cpb_stop_reason};
 
 /// The seed of every run in this file.
@@ -121,11 +121,17 @@ impl Step {
         }
     }
 
-    /// Whether a message of this kind from the device hangs on the records of the step. The device
-    /// announces a session of its own in the steps that begin one, or answers the announcement of the
-    /// host or of the other member: those say nothing of what it took.
-    fn sends(self, kind: cpb_message_kind) -> bool {
+    /// Whether this message of the device hangs on the records of the step. The device announces a
+    /// session of its own in the steps that begin one, or answers the announcement of the host or of
+    /// the other member, and asks its host for a group state it does not hold yet: those say nothing
+    /// of what it took.
+    fn sends(self, sent: &Envelope) -> bool {
+        let Some(kind) = message_kind(&sent.bytes) else {
+            return true;
+        };
         match self {
+            Self::GroupState => sent.bytes.len() != STATE_REQUEST_LENGTH,
+            Self::Closure => kind == cpb_message_kind::CPB_MESSAGE_GROUP_CLOSURE,
             Self::Bootstrapping => kind == cpb_message_kind::CPB_MESSAGE_PACKET,
             Self::Removal | Self::CopiedKey => {
                 kind == cpb_message_kind::CPB_MESSAGE_PACKET
@@ -221,7 +227,7 @@ fn a_step_waits_for_each_record_it_hangs_on() -> Result<(), Failure> {
             begin(&mut ready, TEST, step)?;
             let Ready { mut world, device, .. } = ready;
             let waited =
-                waits_for_the_write(&mut world, TEST, (device, mark), (*kind, step.event()), |kind| step.sends(kind));
+                waits_for_the_write(&mut world, TEST, (device, mark), (*kind, step.event()), |sent| step.sends(sent));
             if let Err(failure) = waited {
                 failed.push(format!("{step:?}, {kind:?}: {failure:?}"));
                 continue;

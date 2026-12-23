@@ -23,8 +23,8 @@ use cpb_conformance::captured::{
 };
 use cpb_conformance::group::{
     GROUP_NAME, Group, HOST_NAME, Member, admit_held_devices, begin_member_sessions, bootstrap_with_host_code,
-    epochs_changed_to, event_kinds, group_with_members, hosted_group, new_device, next_group_state, reported,
-    settle_network, state_of, step, step_ok,
+    event_kinds, group_with_members, hosted_group, new_device, next_group_state, reported, settle_network, state_of,
+    step, step_ok,
 };
 use cpb_conformance::json::{self, Value};
 use cpb_conformance::manage::{FormerHost, group_closure, last_group_copy, move_host_to_captured};
@@ -1049,8 +1049,8 @@ fn a_member_takes_a_new_host_and_epoch_from_a_host_line_anyone_brings() -> Resul
             requirements: &[],
             section: "format 6.5, 7.4, 11.6",
             expected: "a group member of the earlier epoch takes a bare HostLine from anyone that carries the owner \
-                       key update and the group state naming the new host: CPB_EVENT_EPOCH_CHANGED naming the next \
-                       epoch and CPB_EVENT_GROUP_STATE_ACCEPTED; it holds the group state of that epoch the group \
+                       key update and the group state naming the new host: CPB_EVENT_GROUP_STATE_ACCEPTED; it \
+                       holds the group state of that epoch the group \
                        owner approved on the new host, and stays a group member",
             strength: Strength::Required,
         };
@@ -1063,8 +1063,7 @@ fn a_member_takes_a_new_host_and_epoch_from_a_host_line_anyone_brings() -> Resul
             after.role,
             event_kinds(&world, participant, mark)
         );
-        let held = epochs_changed_to(&world, participant, mark) == [before.epoch.saturating_add(1)]
-            && reported(&world, participant, mark, cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED)
+        let held = reported(&world, participant, mark, cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED)
             && after.epoch == before.epoch.saturating_add(1)
             && i128::from(after.epoch) == hosted_epoch
             && i128::from(after.group_state_number) == hosted_number

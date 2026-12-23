@@ -14,7 +14,8 @@
 
 use cpb_conformance::catalog::update_owner_key;
 use cpb_conformance::group::{
-    Group, begin_member_sessions, event_kinds, group_with_members, hosted_group, settle_network, state_of, step_ok,
+    Group, begin_member_sessions, event_kinds, group_with_members, hosted_group, next_group_state, settle_network,
+    state_of, step_ok,
 };
 use cpb_conformance::manage::close_group;
 use cpb_conformance::observe::{
@@ -366,6 +367,7 @@ fn members_are_ready_again_in_the_next_epoch() -> Result<(), Failure> {
         let group = group_with_members(&mut world, TEST, suite, 2)?;
         begin_member_sessions(&mut world, TEST, &group)?;
         update_owner_key(&mut world, TEST, &group)?;
+        next_group_state(&mut world, TEST, &group)?;
         for member in &group.members {
             let call = world.start_session(member.device)?;
             step_ok(&world, TEST, "api.md 3.1", call)?;

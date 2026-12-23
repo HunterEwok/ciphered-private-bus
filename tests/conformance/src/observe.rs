@@ -4,12 +4,14 @@
 //! What a test reads of a run at the interface: the cipher suites the library supports, the
 //! messages, records and events of a device, and the time.
 
+use std::cell::Cell;
+
 use cpb_simulator::interface::{Destination, EventDetail};
 use cpb_simulator::storage::{Operation, Pending};
 use cpb_simulator::{AdmissionRequest, Envelope, Participant, World};
 use cpb_sys::{CPB_MILLISECONDS_PER_SECOND, cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_record_kind};
 
-use crate::group::{SETTLE_STEPS, state_of};
+use crate::group::{Member, SETTLE_STEPS, state_of};
 use crate::states::message_kind;
 use crate::{Claim, Failure, SUITES, Strength, supports};
 
@@ -309,6 +311,37 @@ pub fn deliver_holding(world: &mut World, is_held: impl Fn(&Envelope) -> bool) -
     }
     Err(Failure::from("the exchange did not end while messages were held"))
 }
+
+/// Delivers what is in flight and what follows until the host has answered a state request of `member`:
+/// gives the group state update packet of that answer, which is not delivered, nor is any later packet
+/// or `HostLine` for the member. The kind of a packet is sealed: the state request is the one packet of
+/// its length, and the update the longest packet of the answer (format 9.7, 9.11).
+///
+/// # Errors
+///
+/// As `deliver_holding`, or the host answered no state request of the member.
+pub fn held_group_state_update(world: &mut World, host: usize, member: &Member) -> Result<Envelope, Failure> {
+    let (host, asking) = (Participant::Device(host), Participant::Device(member.device));
+    let is_requested = Cell::new(false);
+    let held = deliver_holding(world, |envelope| {
+        let kind = message_kind(&envelope.bytes);
+        let is_packet = kind == Some(cpb_message_kind::CPB_MESSAGE_PACKET);
+        if envelope.from == asking && is_packet && envelope.bytes.len() == STATE_REQUEST_LENGTH {
+            is_requested.set(true);
+        }
+        let is_to_the_member = matches!(&envelope.destination, Destination::Device { key_reference, .. }
+            if *key_reference == member.reference);
+        let is_host_line = kind == Some(cpb_message_kind::CPB_MESSAGE_HOST_LINE);
+        envelope.from == host && is_to_the_member && (is_host_line || (is_packet && is_requested.get()))
+    })?;
+    held.into_iter()
+        .filter(|envelope| message_kind(&envelope.bytes) == Some(cpb_message_kind::CPB_MESSAGE_PACKET))
+        .max_by_key(|envelope| envelope.bytes.len())
+        .ok_or_else(|| Failure::from("the host answered no state request of the group member with a packet"))
+}
+
+/// The length of a state request packet (format 9.11).
+pub const STATE_REQUEST_LENGTH: usize = 40;
 
 /// The lengths of a cipher suite, as `cpb_get_suite_lengths` gives them; none where the library
 /// does not support it.

@@ -233,23 +233,24 @@ def rows_that_say(field: str) -> list[list[object]]:
 
 @dataclass
 class TestGroups:
-    """The tests of a run in the groups the results file counts apart."""
+    """The tests of a run in the groups the results file counts apart. `not_built` has the functions
+    of the parts the build leaves out; `undeclared` those that gave CPB_STATUS_NOT_BUILT although
+    cpb_build_features does not say that the build leaves them out."""
 
     passed: list[str] = field(default_factory=list)
     failed: list[str] = field(default_factory=list)
-    not_built: dict[tuple[str, str], str] = field(default_factory=dict)
+    not_built: dict[tuple[str, str], list[str]] = field(default_factory=dict)
+    undeclared: dict[tuple[str, str], list[str]] = field(default_factory=dict)
     skipped: list[str] = field(default_factory=list)
     not_run: list[str] = field(default_factory=list)
 
 
-def stopped_on(failures: list[str], left_out: frozenset[str]) -> str | None:
-    """The function of a part left out on which a test with these failed checks stopped: its one
-    failed check says that this function returned CPB_STATUS_NOT_BUILT. A test that failed anything
-    else failed."""
-    if len(failures) != 1:
-        return None
-    call = NOT_BUILT_CALL.search(failures[0])
-    return call.group("function") if call and call.group("function") in left_out else None
+def functions_not_built(failures: list[str]) -> list[str]:
+    """The functions that returned CPB_STATUS_NOT_BUILT to a test, if each of its failed checks says
+    that of a function; none if it failed anything else."""
+    calls = [NOT_BUILT_CALL.search(failure) for failure in failures]
+    functions = {call.group("function") for call in calls if call}
+    return sorted(functions) if all(calls) else []
 
 
 def group_tests(
@@ -257,10 +258,10 @@ def group_tests(
     results: list[dict[str, object]],
     left_out: frozenset[str] = frozenset(),
 ) -> TestGroups:
-    """Each test in one group: a failed test whose only failed check is a call that gave
-    CPB_STATUS_NOT_BUILT, for a function of a part the build leaves out, stopped there; a test that
-    passed with only skipped checks was skipped; a test with a failed check failed, whatever the
-    test program says of it."""
+    """Each test in one group: a failed test whose every failed check is a call that gave
+    CPB_STATUS_NOT_BUILT stopped there, for functions of a part the build leaves out or for others;
+    a test that passed with only skipped checks was skipped; a test with a failed check failed,
+    whatever the test program says of it."""
     failures: dict[tuple[str, str], list[str]] = {}
     outcomes: dict[tuple[str, str], set[str]] = {}
     for result in results:
@@ -274,8 +275,9 @@ def group_tests(
         failed = failures.get(key, [])
         if status == "ignored":
             groups.not_run.append(test)
-        elif status == "FAILED" and (function := stopped_on(failed, left_out)):
-            groups.not_built[key] = function
+        elif status == "FAILED" and (functions := functions_not_built(failed)):
+            group = groups.not_built if left_out.issuperset(functions) else groups.undeclared
+            group[key] = functions
         elif status == "FAILED" or failed:
             groups.failed.append(test)
         elif outcomes.get(key) == {OUTCOME_SKIPPED}:
@@ -287,10 +289,13 @@ def group_tests(
 
 def summary(groups: TestGroups, results: list[dict[str, object]]) -> list[str]:
     checks = Counter(str(result["outcome"]) for result in results)
-    total = len(groups.passed) + len(groups.failed) + len(groups.not_built) + len(groups.skipped) + len(groups.not_run)
+    counted = (groups.passed, groups.failed, groups.not_built, groups.undeclared, groups.skipped, groups.not_run)
+    total = sum(len(group) for group in counted)
     test_line = (
         f"- Tests: {total}: {len(groups.passed)} passed, {len(groups.failed)} failed for another reason, "
-        f"{len(groups.not_built)} stopped on CPB_STATUS_NOT_BUILT, {len(groups.skipped)} skipped, "
+        f"{len(groups.not_built)} stopped on CPB_STATUS_NOT_BUILT of a part left out, "
+        f"{len(groups.undeclared)} on CPB_STATUS_NOT_BUILT of a function that cpb_build_features does not say "
+        f"is left out, {len(groups.skipped)} skipped, "
         f"{len(groups.not_run)} not run."
     )
     check_line = (
@@ -301,14 +306,15 @@ def summary(groups: TestGroups, results: list[dict[str, object]]) -> list[str]:
     return [test_line, check_line, ""]
 
 
-def not_built_rows(groups: TestGroups, results: list[dict[str, object]]) -> list[list[object]]:
-    """Each test that stopped on CPB_STATUS_NOT_BUILT, with the function and the section."""
-    rows: list[list[object]] = []
+def not_built_rows(stopped: dict[tuple[str, str], list[str]], results: list[dict[str, object]]) -> list[list[object]]:
+    """Each of the tests that stopped on CPB_STATUS_NOT_BUILT once, with the section of its first
+    failed check and the functions."""
+    rows: dict[tuple[str, str], list[object]] = {}
     for result in results:
-        function = groups.not_built.get(file_and_test(str(result["test"])))
-        if result["outcome"] == OUTCOME_FAILED and function:
-            rows.append([result["test"], result["section"], function])
-    return sorted(rows, key=lambda row: str(row[0]))
+        key = file_and_test(str(result["test"]))
+        if result["outcome"] == OUTCOME_FAILED and key in stopped:
+            rows.setdefault(key, [result["test"], result["section"], ", ".join(stopped[key])])
+    return sorted(rows.values(), key=lambda row: str(row[0]))
 
 
 def skipped_rows(results: list[dict[str, object]]) -> list[list[object]]:
@@ -351,9 +357,8 @@ def write(arguments: argparse.Namespace) -> str:
     run = parse_test_output(arguments.test_output.read_text(encoding="utf-8")) if arguments.test_output else TestRun()
     check_header = ["Test", "Requirements", "Section", "Expected", "Observed", "Seed"]
     groups = group_tests(run.statuses, results, functions_left_out(arguments.build_features))
-    failures = [
-        row for row in check_rows(results, OUTCOME_FAILED) if file_and_test(str(row[0])) not in groups.not_built
-    ]
+    stopped = {**groups.not_built, **groups.undeclared}
+    failures = [row for row in check_rows(results, OUTCOME_FAILED) if file_and_test(str(row[0])) not in stopped]
     lines += ["## Summary", "", *summary(groups, results)[:-1], *run_filter(arguments.test_filter, run)]
     lines += run_status(arguments.exit_status, run.unended)
     lines += ["## Failures", "", *table(check_header, failures)]
@@ -361,8 +366,11 @@ def write(arguments: argparse.Namespace) -> str:
     lines += table(["Test program"], [[program] for program in run.unended])
     lines += ["## Tests That Stopped without a Result", ""]
     lines += table(["Test", "What it reported"], unreported_failures(run, results))
-    lines += ["## Stopped on CPB_STATUS_NOT_BUILT", ""]
-    lines += table(["Test", "Section", "First function that gave it"], not_built_rows(groups, results))
+    stopped_header = ["Test", "Section", "Functions that gave it"]
+    lines += ["## Stopped on CPB_STATUS_NOT_BUILT of a Part Left Out", ""]
+    lines += table(stopped_header, not_built_rows(groups.not_built, results))
+    lines += ["## Stopped on CPB_STATUS_NOT_BUILT That cpb_build_features Does Not Declare", ""]
+    lines += table(stopped_header, not_built_rows(groups.undeclared, results))
     lines += ["## Skipped: the Build Leaves Out What They Need", ""]
     lines += table(["Test", "Section", "Needs", "Reason"], skipped_rows(results))
     lines += ["## Deviations from a SHOULD", "", *table(check_header, check_rows(results, OUTCOME_DEVIATION))]

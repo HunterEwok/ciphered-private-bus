@@ -161,9 +161,10 @@ fn host_takes_only_updates_and_closures_the_next_owner_key_signs() -> Result<(),
             &world,
             TEST,
             "format 6.6; api.md A.2",
-            "the host takes the group closure of its epoch: CPB_EVENT_GROUP_CLOSED",
+            "the former host, a group member since it took the owner key update from the network, takes the group \
+             closure of its epoch: CPB_EVENT_STOPPED",
             &event_kinds(&world, Participant::Device(host), mark),
-            reported(&world, Participant::Device(host), mark, cpb_event_kind::CPB_EVENT_GROUP_CLOSED),
+            reported(&world, Participant::Device(host), mark, cpb_event_kind::CPB_EVENT_STOPPED),
         )?;
     }
     fail_if_any(TEST, SEED, &failed)

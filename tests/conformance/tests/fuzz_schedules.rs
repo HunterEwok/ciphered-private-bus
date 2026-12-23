@@ -29,7 +29,7 @@ use cpb_conformance::group::{
 };
 use cpb_conformance::judge::a_running_group_admits;
 use cpb_conformance::manage::{
-    FormerHost, GROUP_COPY_PART, approve_on_new_host, last_group_copy, next_owner_keys, owner_moved,
+    Change, FormerHost, GROUP_COPY_PART, approve, approve_on_new_host, last_group_copy, next_owner_keys, owner_moved,
     update_owner_key_on,
 };
 use cpb_conformance::observe::supported_suites;
@@ -261,6 +261,12 @@ fn works_again(world: &mut World, test: &str, group: &Group) -> Result<(), Failu
         world.cancel_suspension(host, &member.reference)?;
         settle_network(world, test)?;
     }
+    let [sender, receiver, ..] = group.members.as_slice() else {
+        return Err(Failure::from("the group has fewer than two members"));
+    };
+    // A former host is a group member now, and no line permits a transfer between it and another yet.
+    let permitted = Change::Permission { sender: &sender.reference, receiver: &receiver.reference, allowed: true };
+    approve(world, test, group, &[permitted])?;
     let of_host = state_of(world, host)?;
     for member in &group.members {
         let state = state_of(world, member.device)?;
@@ -283,9 +289,6 @@ fn works_again(world: &mut World, test: &str, group: &Group) -> Result<(), Failu
             state.ready && !state.suspended && is_with_the_host,
         )?;
     }
-    let [sender, receiver, ..] = group.members.as_slice() else {
-        return Err(Failure::from("the group has fewer than two members"));
-    };
     let taker = Participant::Device(receiver.device);
     let mark = world.mark();
     let (opened, _) = world.open_transfer(sender.device, &receiver.reference, TRANSFER_LENGTH, TRANSFER_PROTOCOL)?;

@@ -17,7 +17,7 @@ use cpb_conformance::catalog::{
 };
 use cpb_conformance::group::{
     Group, Member, admit_held_devices, begin_member_sessions, bootstrap_with_host_code, event_kinds,
-    group_with_members, hosted_group, new_device, reported, settle_network, state_of, step_ok,
+    group_with_members, hosted_group, new_device, next_group_state, reported, settle_network, state_of, step_ok,
 };
 use cpb_conformance::manage::{close_group, saved_group_copy};
 use cpb_conformance::observe::is_of_the_bootstrapping;
@@ -509,6 +509,7 @@ fn the_whole_life_of_a_group() -> Result<(), Failure> {
     stage_transfer(&mut world, TEST, "in the next group state", &second, &first)?;
 
     update_owner_key(&mut world, TEST, &group)?;
+    next_group_state(&mut world, TEST, &group)?;
     begin_member_sessions(&mut world, TEST, &group)?;
     in_the_epoch_of_the_host(&mut world, TEST, &group)?;
     stage_transfer(&mut world, TEST, "in the next epoch", &first, &second)?;

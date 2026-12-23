@@ -67,7 +67,7 @@ fn a_stolen_next_owner_key_moves_and_closes_the_group() -> Result<(), Failure> {
         &[],
         "models/bus/bus_traces.pyv.part, run 70; format 6.5, 11.6, 15",
         "the owner key update signed with the stolen next owner key moves the host and the group member to the next \
-         epoch; the host reports CPB_EVENT_EPOCH_CHANGED and CPB_EVENT_HOST_LOST and is a group member",
+         epoch; the host reports CPB_EVENT_HOST_LOST and is a group member",
     );
     let observed = format!(
         "epoch {before}; host then {}, role {:?}; member then {member_epoch}; host events: {}",
@@ -75,9 +75,7 @@ fn a_stolen_next_owner_key_moves_and_closes_the_group() -> Result<(), Failure> {
         host_state.role,
         event_kinds(&world, Participant::Device(host), mark)
     );
-    let told = [cpb_event_kind::CPB_EVENT_EPOCH_CHANGED, cpb_event_kind::CPB_EVENT_HOST_LOST]
-        .into_iter()
-        .all(|kind| reported(&world, Participant::Device(host), mark, kind));
+    let told = reported(&world, Participant::Device(host), mark, cpb_event_kind::CPB_EVENT_HOST_LOST);
     let moved = host_state.epoch == before.saturating_add(1)
         && member_epoch == host_state.epoch
         && host_state.role == cpb_role::CPB_ROLE_MEMBER

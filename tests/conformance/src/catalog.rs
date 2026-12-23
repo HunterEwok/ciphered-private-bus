@@ -97,6 +97,7 @@ pub fn bootstrap_with_short_code(
 pub fn remove_member(world: &mut World, test: &str, group: &mut Group, member: &Member) -> Result<(), Failure> {
     manage::approve(world, test, group, &[Change::Remove(&member.reference)])?;
     group.members.retain(|kept| kept.reference != member.reference);
+    group.captured.retain(|kept| kept.reference != member.reference);
     for kept in group.members.iter_mut().chain(&mut group.captured).chain([&mut group.host]) {
         if kept.line > member.line {
             kept.line = kept.line.saturating_sub(1);

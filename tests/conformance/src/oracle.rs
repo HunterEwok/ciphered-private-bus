@@ -609,7 +609,8 @@ fn incoming(view: &mut View, device: usize, packet: &Accepted<'_>, broken: &mut 
         return;
     };
     let own_role_host = view.last.as_ref().is_some_and(|state| state.role == cpb_role::CPB_ROLE_HOST);
-    if !view.ready && !own_role_host && view.host.as_deref() != Some(peer) {
+    // Between a restart or a new group state and the next snapshot the host is not known.
+    if !view.ready && !own_role_host && view.host.as_deref().is_some_and(|host| host != peer) {
         broken.push(Broken {
             property: "state_first",
             expected: "a group member accepts no packet of another group member before it holds a group state certificate in its session",
@@ -799,7 +800,9 @@ fn snapshot(view: &View, device: usize, state: &cpb_core_state, broken: &mut Vec
         return;
     };
     let same_state_epoch = view.snapshot_state_epoch == view.state_epoch;
-    if same_state_epoch && state.group_state_number < before.group_state_number {
+    // A device that takes an owner key update made on it drops the group state it held (format 11.6).
+    let dropped_its_state = state.role == cpb_role::CPB_ROLE_HOST_WITHOUT_GROUP_STATE && state.group_state_number == 0;
+    if same_state_epoch && !dropped_its_state && state.group_state_number < before.group_state_number {
         broken.push(Broken {
             property: "no_rollback",
             expected: "the group state a device holds never goes back",

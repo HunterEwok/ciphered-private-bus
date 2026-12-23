@@ -115,8 +115,12 @@ fn names_a_suite_not_implemented(vector: &Vector) -> bool {
 /// read from the body it may discard by its state instead, since in general it cannot read the body
 /// without the field lengths of a group's cipher suite, so those names are not asserted (format 3.5,
 /// 3.6; api.md A.5).
+///
+/// The same holds for each device and a message the transport never brings, a `FullGroupState`, which goes
+/// only inside a group copy (format 6.4, 11.5): it is discarded by its kind, whatever its body says.
 fn name_strength(receiver: Receiver, vector: &Vector, name: &str) -> Option<Strength> {
-    if receiver == Receiver::NewDevice && !checks_its_own_header(vector, name) {
+    let is_carried_only = message_kind(&vector.bytes) == Some(cpb_message_kind::CPB_MESSAGE_FULL_GROUP_STATE);
+    if (receiver == Receiver::NewDevice || is_carried_only) && !checks_its_own_header(vector, name) {
         return None;
     }
     match name {

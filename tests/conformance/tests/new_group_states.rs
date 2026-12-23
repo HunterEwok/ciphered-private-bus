@@ -304,7 +304,7 @@ fn former_host_shows_its_line(
     mark: usize,
 ) -> Result<(), Failure> {
     let epoch = state_of(world, group.host.device)?.epoch;
-    let moved = epochs_changed_to(world, Participant::Device(former.device), mark);
+    let moved = state_of(world, former.device)?.epoch;
     let started = reported(world, Participant::Device(former.device), mark, cpb_event_kind::CPB_EVENT_SESSION_STARTED);
     let announced = announced_again(world, former.device, mark);
     let one_session = announced.iter().all(|again| Some(again) == announced.first());
@@ -319,11 +319,11 @@ fn former_host_shows_its_line(
              announces it with its line; the new host sends no announcement with a line",
         ),
         &format!(
-            "epoch of the new host {epoch}; epochs the former host changed to {moved:?}, session started {started}, \
+            "epoch of the new host {epoch}; epoch of the former host {moved}, session started {started}, \
              announcements with a line {}, all of one session {one_session}; by the new host {by_the_new_host}",
             announced.len()
         ),
-        moved == [epoch] && started && !announced.is_empty() && one_session && by_the_new_host == 0,
+        moved == epoch && started && !announced.is_empty() && one_session && by_the_new_host == 0,
     )?;
     transfer_goes_through(world, test, "format 7.5, 9.5, 9.13", member, former)
 }

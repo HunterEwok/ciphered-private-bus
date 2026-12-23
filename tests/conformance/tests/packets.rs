@@ -19,7 +19,7 @@
 use cpb_conformance::catalog::{remove_member, rename_group, start_from_older_records, update_owner_key};
 use cpb_conformance::group::{
     Member, admit_held_devices, begin_member_sessions, bootstrap_with_host_code, event_kinds, group_with_members,
-    hosted_group, hosted_group_with, new_device, settle_network, state_of, step_ok,
+    hosted_group, hosted_group_with, new_device, next_group_state, settle_network, state_of, step_ok,
 };
 use cpb_conformance::observe::{holds_record, reported_kind, require_suites, required, supported_suites};
 use cpb_conformance::states::{discard_claim, discards, message_kind};
@@ -539,6 +539,7 @@ fn a_member_the_host_cannot_bring_forward_waits() -> Result<(), Failure> {
             update_owner_key(&mut world, TEST, &group)?;
         }
         let missed = owner_key_updates_sent(&world, group.host.device, before_the_updates);
+        next_group_state(&mut world, TEST, &group)?;
         world.isolated.retain(|isolated| *isolated != participant);
         let before = state_of(&mut world, device)?;
         for (begun, reports) in [("a new session", true), ("a further session", false), ("a restart", true)] {

@@ -651,7 +651,11 @@ impl World {
             return Err(self.broken(sender, violation));
         }
         self.check_origin(sender, "cpb_core_poll_transmit", key_reference, address, never_given)?;
-        shown.wrong_address(key_reference, address).map_or(Ok(()), |violation| Err(self.broken(sender, violation)))
+        // An announcement sent back alone goes where the earlier one came from, a message the device did not
+        // accept (format 7.3): `check_origin` alone judges its address.
+        let wrong =
+            shown.wrong_address(key_reference, address).filter(|_| !(is_member && is_bare_announcement(message)));
+        wrong.map_or(Ok(()), |violation| Err(self.broken(sender, violation)))
     }
 
     /// Checks that `address`, unless it is empty, is one from which `sender` was given a message of
@@ -1413,6 +1417,14 @@ impl World {
 fn is_evidence(message: &[u8]) -> bool {
     let kind = cpb_message_kind::CPB_MESSAGE_COPIED_KEY_EVIDENCE.0.to_le_bytes();
     message.get(KIND_OFFSET) == kind.first()
+}
+
+/// Whether `message` is a session announcement or an addressed one without a line: a group member sends its
+/// own with its line, and alone only one it sends back (format 7.3, 7.5).
+fn is_bare_announcement(message: &[u8]) -> bool {
+    [cpb_message_kind::CPB_MESSAGE_SESSION_ANNOUNCEMENT, cpb_message_kind::CPB_MESSAGE_ADDRESSED_SESSION_ANNOUNCEMENT]
+        .iter()
+        .any(|kind| message.get(KIND_OFFSET) == kind.0.to_le_bytes().first())
 }
 
 /// What a device shows of another when it sends it a message.

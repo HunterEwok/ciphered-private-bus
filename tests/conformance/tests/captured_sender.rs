@@ -459,7 +459,6 @@ fn starts_nothing_and_stops(
     };
     let started = format!("{:?}; announced boot counts {counts:?}; boot count {boot_count}", call.status);
     let first = record(world, none_started, &started, counts.is_empty() && boot_count == u32::MAX)?;
-    let mark = world.mark();
     let _ = world.tell_time(device, u64::MAX)?;
     let counts = announced_boot_counts(world, captured, reader, participant, mark)?;
     let state = state_of(world, device)?;
@@ -655,8 +654,8 @@ fn member_discards_announcements_changed_after_their_signature() -> Result<(), F
         }
         let members = [
             ("peer", json::hex(&second.reference)),
-            ("changes", json::object([("addressee", json::hex(&first.reference))])),
-            ("signed_changes", json::object([("addressee", json::hex(&second.reference))])),
+            ("changes", json::object([("addressee", bytes_change(&first.reference))])),
+            ("signed_changes", json::object([("addressee", bytes_change(&second.reference))])),
         ];
         let announcement = captured.command(&mut world, &sender, "announcement", members)?;
         let expected = "a group member discards an addressed session announcement that names it as addressee, with \

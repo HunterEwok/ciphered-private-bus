@@ -247,8 +247,9 @@ builds the library of one commit of the implementation with `tools/build_core_li
 that it exports every function of the header, runs every test, the marked ones included, and writes
 the results file with `tools/write_results.py`: for each check the test, the requirement rows and
 the section, what the text expects, what the library did, and the seed; the tests that stopped
-without a result; the deviations from a SHOULD; and the requirements on the implementation that no
-test can check through the interface.
+without a result; those that stopped on `CPB_STATUS_NOT_BUILT`, apart where `cpb_build_features`
+does not say that the function is left out; the deviations from a SHOULD; and the requirements on
+the implementation that no test can check through the interface.
 
 Then it does the same with the library built without the part of the host, as a device that never
 hosts a group has it (`docs/spec/api.md`, Section 2.7), and writes a second file beside the first,

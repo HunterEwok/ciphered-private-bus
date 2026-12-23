@@ -225,7 +225,10 @@ impl FuzzedDevice {
         match delivery.call.status {
             cpb_status::CPB_STATUS_OK => {
                 judged.is_spent |= delivery.more;
-                if let Some(reason) = must_discard(bytes, self.subject.state, &self.own, &self.genuine) {
+                let is_answered = self.only_names_an_unknown_key(bytes, (&before, &after), &delivery);
+                self.keep_answered_keys(&delivery);
+                let reason = must_discard(bytes, self.subject.state, &self.own, &self.genuine);
+                if let Some(reason) = reason.filter(|_| !is_answered) {
                     judged.breaks(
                         "api.md 4.1; format 3.5, 3.6",
                         "cpb_core_receive discards a message that every device in this state discards, or whose \
@@ -260,6 +263,54 @@ impl FuzzedDevice {
         Ok(judged)
     }
 
+    /// Whether what the device sent is an answer the format gives to a message the device does not take.
+    fn sends_a_lawful_answer(&self, bytes: &[u8], before: &Snapshot, delivery: &QuietDelivery) -> bool {
+        if delivery.transmits.is_empty() {
+            return true;
+        }
+        let group = &self.subject.group;
+        let lines: Vec<&[u8]> = std::iter::once(&group.host)
+            .chain(&group.members)
+            .chain(&group.captured)
+            .map(|member| member.reference.as_slice())
+            .collect();
+        let given = Given {
+            input: bytes,
+            state: self.subject.state,
+            own: &self.own,
+            host: &group.host.reference,
+            lines: &lines,
+            held: (before.state.2, before.state.3),
+            answered: &self.answered,
+            checks: &delivery.checks,
+            genuine: &self.genuine,
+        };
+        lawful_answer(&delivery.transmits, &given)
+    }
+
+    /// Keeps the keys the device answered with a `KeyNotInGroup`: it answers each once in a session.
+    fn keep_answered_keys(&mut self, delivery: &QuietDelivery) {
+        for answer in &delivery.transmits {
+            if message_kind(&answer.bytes) == Some(cpb_message_kind::CPB_MESSAGE_KEY_NOT_IN_GROUP) {
+                self.answered.extend(named_key(&answer.bytes, self.own.len()).map(<[u8]>::to_vec));
+            }
+        }
+    }
+
+    /// Whether all the device did with an announcement is to tell its sender that the group state does
+    /// not name its key: the device cannot check the signature of a key it does not hold (format 7.6).
+    fn only_names_an_unknown_key(
+        &self,
+        bytes: &[u8],
+        states: (&Snapshot, &Snapshot),
+        delivery: &QuietDelivery,
+    ) -> bool {
+        let is_told = matches!(delivery.transmits.as_slice(), [answer]
+            if message_kind(&answer.bytes) == Some(cpb_message_kind::CPB_MESSAGE_KEY_NOT_IN_GROUP));
+        let (before, after) = states;
+        is_told && !delivery.changed && before == after && self.sends_a_lawful_answer(bytes, before, delivery)
+    }
+
     fn judge_discard(
         &mut self,
         judged: &mut Judged,
@@ -267,26 +318,7 @@ impl FuzzedDevice {
         (before, after): (&Snapshot, &Snapshot),
         delivery: &QuietDelivery,
     ) {
-        let is_lawful = delivery.transmits.is_empty() || {
-            let group = &self.subject.group;
-            let lines: Vec<&[u8]> = std::iter::once(&group.host)
-                .chain(&group.members)
-                .chain(&group.captured)
-                .map(|member| member.reference.as_slice())
-                .collect();
-            let given = Given {
-                input: bytes,
-                state: self.subject.state,
-                own: &self.own,
-                host: &group.host.reference,
-                lines: &lines,
-                held: (before.state.2, before.state.3),
-                answered: &self.answered,
-                checks: &delivery.checks,
-                genuine: &self.genuine,
-            };
-            lawful_answer(&delivery.transmits, &given)
-        };
+        let is_lawful = self.sends_a_lawful_answer(bytes, before, delivery);
         if delivery.changed || after != before || !is_lawful {
             let kinds: Vec<_> = delivery.transmits.iter().map(|transmit| message_kind(&transmit.bytes)).collect();
             judged.breaks(
@@ -311,11 +343,7 @@ impl FuzzedDevice {
                 format!("discarded, checks {:?}; {:?} of {} bytes", delivery.checks, message_kind(bytes), bytes.len()),
             );
         }
-        for answer in &delivery.transmits {
-            if message_kind(&answer.bytes) == Some(cpb_message_kind::CPB_MESSAGE_KEY_NOT_IN_GROUP) {
-                self.answered.extend(named_key(&answer.bytes, self.own.len()).map(<[u8]>::to_vec));
-            }
-        }
+        self.keep_answered_keys(delivery);
     }
 
     fn wipe(&mut self) -> Judged {

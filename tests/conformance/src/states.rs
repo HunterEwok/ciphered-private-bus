@@ -21,7 +21,7 @@ use crate::group::{
     next_group_state, reported, settle_network, state_of, step, step_ok,
 };
 use crate::manage::{GROUP_COPY_PART, close_group, next_owner_keys};
-use crate::observe::{CERTIFICATE, asks_to_store, confirm_all_but, holds_record, sent_kinds};
+use crate::observe::{CERTIFICATE, asks_to_store, confirm_all_but, holds_record};
 use crate::{Claim, Failure, Strength, record};
 
 /// A host limit that no group of these tests fits in: the host is named for more group members
@@ -275,12 +275,16 @@ pub fn waits_for_the_write(
     test: &str,
     (device, mark): (usize, usize),
     (kind, acting): (cpb_record_kind, cpb_event_kind),
-    depends: impl Fn(cpb_message_kind) -> bool,
+    depends: impl Fn(&Envelope) -> bool,
 ) -> Result<(), Failure> {
     let asked = confirm_all_but(world, device, kind)?;
     let participant = Participant::Device(device);
-    let sent: Vec<cpb_message_kind> =
-        sent_kinds(world, device, mark).into_iter().filter(|kind| depends(*kind)).collect();
+    let sent: Vec<_> = world
+        .sent_since(participant, mark)
+        .into_iter()
+        .filter(|sent| depends(sent))
+        .map(|sent| message_kind(&sent.bytes))
+        .collect();
     step(
         world,
         test,

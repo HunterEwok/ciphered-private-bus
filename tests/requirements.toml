@@ -345,6 +345,14 @@ party = "core"
 tests = ["tests/conformance/tests/owner_signatures.rs::a_cancelled_owner_signature_undoes_the_call", "tests/conformance/tests/owner_signatures.rs::a_wrong_owner_signature_changes_nothing"]
 
 [[keyword]]
+id = "F-042"
+document = "format"
+section = "8.5"
+phrase = "The host holds no admission request for a key that its group state already names: it discards the bootstrap acknowledgement of a bootstrapping exchange with that key, begun before the group state named it, and MAY end the exchange earlier."
+party = "core"
+tests = ["tests/conformance/tests/former_hosts.rs::a_host_holds_no_admission_request_of_a_key_its_group_state_names"]
+
+[[keyword]]
 id = "A-001"
 document = "api"
 section = "2.3"
@@ -728,7 +736,7 @@ tests = ["tests/conformance/tests/group_states.rs::announcements_need_a_permissi
 [[receiver_check]]
 id = "R-036"
 section = "7.5"
-phrase = "`group_state_number` is that of the group state it holds; with a later number it discards the message and asks the host for that group state with a state request packet (Section 9.11), and with an earlier one it discards the message;"
+phrase = "(`group_state_epoch`, `group_state_number`) is the pair of the group state it holds; with a later pair (Section 5) it discards the message and asks the host for that group state with a state request packet (Section 9.11), and with an earlier one it discards the message;"
 tests = ["tests/conformance/tests/group_states.rs::a_member_takes_a_line_by_the_epoch_and_the_number_of_its_state", "tests/conformance/tests/group_states.rs::devices_take_announcements_and_packets_of_their_own_group_state"]
 
 [[receiver_check]]
@@ -788,8 +796,8 @@ tests = ["tests/conformance/tests/short_codes.rs::a_device_confirmation_with_a_f
 [[receiver_check]]
 id = "R-046"
 section = "9.5"
-phrase = "A receiver takes a setup or data packet only if its `group_state_number` is that of the group state the receiver holds (Section 9.13)."
-tests = ["tests/conformance/tests/captured_model.rs::setup_and_data_packets_name_the_group_state_the_receiver_holds", "tests/conformance/tests/group_states.rs::devices_take_announcements_and_packets_of_their_own_group_state"]
+phrase = "A receiver takes a setup or data packet only if the epoch of the key and `group_state_number` are the pair of the group state the receiver holds (Section 9.13)."
+tests = ["tests/conformance/tests/captured_epochs.rs::a_number_names_a_group_state_of_the_epoch_of_the_key", "tests/conformance/tests/captured_model.rs::setup_and_data_packets_name_the_group_state_the_receiver_holds", "tests/conformance/tests/group_states.rs::devices_take_announcements_and_packets_of_their_own_group_state"]
 
 [[receiver_check]]
 id = "R-047"
@@ -866,8 +874,8 @@ tests = ["tests/conformance/tests/captured_group_states.rs::new_device_discards_
 [[receiver_check]]
 id = "R-059"
 section = "9.13"
-phrase = "The receiver takes it only if `group_state_number` is that of the group state it holds, `RefHash(\"CPB key reference\", named_line.line.line.member_key)` is `sender` of the key of the packet (Section 10.2), the inclusion proof leads to the root of that group state (Section 6.2), and the hash of `named_line.name` equals the line's `display_name_hash` (Section 6.3)."
-tests = ["tests/conformance/tests/captured_certificates.rs::member_names_the_check_of_each_line_packet_it_discards", "tests/conformance/tests/packets.rs::devices_take_the_lines_of_the_devices_they_deal_with"]
+phrase = "The receiver takes it only if the epoch of the key and `group_state_number` are the pair of the group state it holds (Section 9.5), `RefHash(\"CPB key reference\", named_line.line.line.member_key)` is `sender` of the key of the packet (Section 10.2), the inclusion proof leads to the root of that group state (Section 6.2), and the hash of `named_line.name` equals the line's `display_name_hash` (Section 6.3)."
+tests = ["tests/conformance/tests/captured_certificates.rs::member_names_the_check_of_each_line_packet_it_discards", "tests/conformance/tests/captured_epochs.rs::a_number_names_a_group_state_of_the_epoch_of_the_key", "tests/conformance/tests/packets.rs::devices_take_the_lines_of_the_devices_they_deal_with"]
 
 [[receiver_check]]
 id = "R-060"
@@ -1007,6 +1015,36 @@ id = "R-086"
 section = "7.1"
 phrase = "A group member of an earlier epoch keeps no Group of that epoch and discards it."
 tests = ["tests/conformance/tests/former_hosts.rs::a_host_announces_its_session_in_its_own_epoch_alone"]
+
+[[receiver_check]]
+id = "R-087"
+section = "7.5"
+phrase = "The epoch of that group state is that of the announcement or, after an owner key update that the device took on its own, an earlier one (Section 6.5); an AnnouncementWithLine whose `group_state_epoch` is above `epoch` of its `announcement` is malformed."
+tests = ["tests/conformance/tests/group_states.rs::a_member_takes_a_line_by_the_epoch_and_the_number_of_its_state", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_group_member", "tests/conformance/tests/received_messages.rs::discarded_message_vectors_change_nothing_in_a_host"]
+
+[[receiver_check]]
+id = "R-088"
+section = "8.6"
+phrase = "The host closes the code after `max_short_code_failures_in_a_row` failed attempts in a row, until a person types it again, and after `max_short_code_failures` in all: at once if it saw the last of them fail, by a check of its own, and otherwise when it takes the next ShortCodeDeviceAnnouncement for that code, which it discards before it makes another MAC_A."
+tests = ["tests/conformance/tests/short_codes.rs::a_device_confirmation_with_a_failed_signature_counts_against_the_code", "tests/conformance/tests/short_codes.rs::failed_checks_close_a_short_code"]
+
+[[receiver_check]]
+id = "R-089"
+section = "9.9"
+phrase = "Until the host has taken a packet from that device, it does not know whether the device holds that group state, and sends the group state update packet again beside each certificate packet; the device takes the one it can use and discards the other."
+tests = ["tests/conformance/tests/new_group_states.rs::a_lost_first_group_state_comes_again_with_each_certificate"]
+
+[[receiver_check]]
+id = "R-090"
+section = "9.9"
+phrase = "If the new device's answer comes to the host again, the host discards it and sends the bootstrap packet again; a new device that has taken the bootstrap packet takes nothing from another one of the same exchange but sends its acknowledgement again, since the first one may have been lost."
+tests = ["tests/conformance/tests/codes.rs::a_lost_bootstrap_acknowledgement_is_sent_again"]
+
+[[receiver_check]]
+id = "R-091"
+section = "9.11"
+phrase = "A host whose group state is of an earlier epoch than the key discards the packet: no owner key update leads from the epoch of the member to that group state."
+tests = ["tests/conformance/tests/captured_epochs.rs::a_host_leaves_a_state_request_of_a_later_epoch_unanswered"]
 
 [[transition]]
 id = "T-001"

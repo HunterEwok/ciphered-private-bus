@@ -25,7 +25,7 @@ use cpb_conformance::observe::{
     announced_epoch, deliver_holding, group_state_of_line, holds_record, reported_kind, require_suites, required,
     sent_by_device, sent_kinds, sent_to, supported_suites, with_group_state_of_line,
 };
-use cpb_conformance::states::{discard_claim, discards, discards_naming_one_of, message_kind};
+use cpb_conformance::states::{discard_claim, discards, discards_naming, discards_naming_one_of, message_kind};
 use cpb_conformance::{Failure, check};
 use cpb_simulator::interface::EventDetail;
 use cpb_simulator::{Envelope, Participant, World};
@@ -212,6 +212,7 @@ fn announces_held(world: &mut World, test: &str, sender: &Member) -> Result<(Env
 /// epoch before, whatever the number, and asks for nothing.
 ///
 /// Requirement: R-036
+/// Requirement: R-087
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_member_takes_a_line_by_the_epoch_and_the_number_of_its_state() -> Result<(), Failure> {
@@ -273,10 +274,12 @@ fn lines_of_the_epoch_before(
         test,
         &["R-036"],
         "format 7.5",
-        "the host discards an AnnouncementWithLine that names a group state of a later epoch than its announcement",
+        "the host discards an AnnouncementWithLine that names a group state of a later epoch than its announcement \
+         as malformed: the log names CPB_CHECK_MALFORMED",
     );
     let beyond = naming(after, state.group_state_number)?;
-    if !discards(world, claim, host.device, &announcement.from_address, beyond.clone())? {
+    let malformed = cpb_check::CPB_CHECK_MALFORMED;
+    if !discards_naming(world, claim, host.device, &announcement.from_address, beyond.clone(), malformed)? {
         return Err(Failure::from(format!(
             "{test}: R-036 the host took a line of a later epoch than its announcement"
         )));
@@ -294,15 +297,17 @@ fn lines_of_the_epoch_before(
              state with a packet"
         } else {
             "a group member discards an AnnouncementWithLine that names a group state of a later epoch than its \
-             announcement"
+             announcement as malformed, naming CPB_CHECK_MALFORMED"
         };
+        let allowed: &[cpb_check] = if asks { &OF_ANOTHER_GROUP_STATE } else { &[malformed] };
         check(
             world,
             required(test, &["R-036"], "format 7.5, 9.11", expected),
             &format!("{:?}; checks logged {checks:?}; packets to the host {asked}; session taken {taken}", call.status),
             call.status == cpb_status::CPB_STATUS_DISCARDED
                 && !taken
-                && (!asks || (asked > 0 && checks.iter().any(|named| OF_ANOTHER_GROUP_STATE.contains(named)))),
+                && (!asks || asked > 0)
+                && checks.iter().any(|named| allowed.contains(named)),
         )?;
         settle_network(world, test)?;
     }

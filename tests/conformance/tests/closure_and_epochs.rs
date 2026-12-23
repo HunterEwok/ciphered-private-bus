@@ -302,15 +302,13 @@ fn update_in_state(
     let after = state_of(&mut world, device)?;
     let moved = after.epoch == before.epoch.saturating_add(1) && after.boot_count > before.boot_count;
     let host = row == "T-128";
-    let reported =
-        state == Bootstrapped || reported_kind(&world, device, mark, cpb_event_kind::CPB_EVENT_EPOCH_CHANGED);
+    let reported = reported_kind(&world, device, mark, cpb_event_kind::CPB_EVENT_EPOCH_CHANGED);
     let kept = !host || holds_record(&world, device, cpb_record_kind::CPB_RECORD_OWNER_KEY_UPDATE);
     let held = moved && reported && kept && after.role == before.role;
     let expected = format!(
         "in the state {} the device takes the owner key update of its epoch as a link, holds the Group of the next \
-         epoch and begins a new session in it, in the same role{}{}",
+         epoch and begins a new session in it, in the same role, reporting CPB_EVENT_EPOCH_CHANGED{}",
         state.name(),
-        if state == Bootstrapped { "" } else { ", reporting CPB_EVENT_EPOCH_CHANGED" },
         if host { ", keeping the update as CPB_RECORD_OWNER_KEY_UPDATE" } else { "" }
     );
     let observed = format!(

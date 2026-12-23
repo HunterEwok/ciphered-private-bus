@@ -140,9 +140,6 @@ struct View {
     sending: Sending,
     /// The last snapshot.
     last: Option<cpb_core_state>,
-    /// The epoch of the group state it was the host of, once an owner key update not made on it has moved it
-    /// to a later one: until it takes a group state of that one, its host number says nothing.
-    former_host_of: Option<u16>,
     /// The records it kept as host, once it is no longer the host.
     host_records: HostRecords,
     /// It gave a snapshot since it was last powered or wiped.
@@ -448,7 +445,6 @@ impl Oracle {
             }
             let honest = self.honest(device);
             let view = self.view(device);
-            view.former_host_of = former_host_of(view, &state);
             if honest {
                 same_host_in_epoch(view, device, &state, &mut broken);
                 snapshot(view, device, &state, &mut broken);
@@ -772,15 +768,11 @@ fn same_host_in_epoch(view: &mut View, device: usize, state: &cpb_core_state, br
     }
 }
 
-/// The epoch of the group state a device that shows `state` was the host of, if it is a former host. It
-/// deletes what it held as host, the group state certificate it issued last among it, and takes no other
-/// of that group state (format 6.5, 11.6).
-fn former_host_of(view: &View, state: &cpb_core_state) -> Option<u16> {
-    let was_the_host = view.last.as_ref().is_some_and(|last| last.role == cpb_role::CPB_ROLE_HOST);
-    let is_former = state.role == cpb_role::CPB_ROLE_MEMBER
-        && view.state_epoch < state.epoch
-        && (view.former_host_of.is_some() || was_the_host);
-    is_former.then_some(view.state_epoch)
+/// Whether a device that shows `state` is a group member in a later epoch than the group state it holds: an
+/// owner key update taken on its own moved it there. It holds no group state certificate of its epoch, and
+/// its host number is zero until it takes one (format 6.5; api.md 5.3).
+fn waits_for_a_state_of_its_epoch(view: &View, state: &cpb_core_state) -> bool {
+    state.role == cpb_role::CPB_ROLE_MEMBER && view.state_epoch < state.epoch
 }
 
 /// The checks of one snapshot against the one before and the events reported until it.
@@ -855,7 +847,7 @@ fn snapshot(view: &View, device: usize, state: &cpb_core_state, broken: &mut Vec
     }
     let same_state = same_state_epoch && state.group_state_number == before.group_state_number;
     if same_state
-        && view.former_host_of.is_none()
+        && !waits_for_a_state_of_its_epoch(view, state)
         && state.group_state_number != 0
         && state.host_number < before.host_number
     {
@@ -913,7 +905,7 @@ mod tests {
 
     use super::{
         Broken, GroupStateOrder, ONE_HOST, Oracle, Sending, SessionFields, WIPE, copied_has_no_session, evidence_kept,
-        former_host_of, same_host_in_epoch, snapshot,
+        same_host_in_epoch, snapshot,
     };
 
     /// The device under the oracle.
@@ -1074,7 +1066,7 @@ mod tests {
     }
 
     #[test]
-    fn the_host_number_goes_back_only_on_a_former_host() {
+    fn the_host_number_goes_back_only_in_an_epoch_after_the_group_state() {
         let of = |role, epoch, host_number| cpb_core_state {
             role,
             epoch,
@@ -1084,21 +1076,15 @@ mod tests {
         };
         let mut oracle = oracle();
         let view = oracle.view(DEVICE);
-        for (before, is_seen) in [(cpb_role::CPB_ROLE_MEMBER, true), (cpb_role::CPB_ROLE_HOST, false)] {
-            view.former_host_of = None;
+        let (member, host) = (cpb_role::CPB_ROLE_MEMBER, cpb_role::CPB_ROLE_HOST);
+        for (before, after, epoch, is_seen) in
+            [(member, member, 0, true), (member, member, 1, false), (host, member, 1, false), (host, host, 1, true)]
+        {
+            let mut found = Vec::new();
             view.last = Some(of(before, 0, 2));
-            // The number may go back at the change of the epoch or in a later snapshot of that epoch.
-            for host_number in [1, 0] {
-                let mut found = Vec::new();
-                let state = of(cpb_role::CPB_ROLE_MEMBER, 1, host_number);
-                view.former_host_of = former_host_of(view, &state);
-                snapshot(view, DEVICE, &state, &mut found);
-                assert_eq!(!found.is_empty(), is_seen);
-                view.last = Some(state);
-            }
+            snapshot(view, DEVICE, &of(after, epoch, 0), &mut found);
+            assert_eq!(!found.is_empty(), is_seen);
         }
-        view.state_epoch = 1;
-        assert_eq!(former_host_of(view, &of(cpb_role::CPB_ROLE_MEMBER, 1, 0)), None);
     }
 
     #[test]

@@ -36,7 +36,7 @@ use cpb_conformance::states::message_kind;
 use cpb_conformance::{Failure, check};
 use cpb_simulator::interface::{Destination, EventDetail};
 use cpb_simulator::{DeviceConfig, Envelope, Participant, World};
-use cpb_sys::{CPB_FIRST_GROUP_STATE_NUMBER, cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_role};
+use cpb_sys::{CPB_FIRST_GROUP_STATE_NUMBER, cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_role, cpb_status};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x4E45_5753_5441_5445;
@@ -52,6 +52,10 @@ const THREE_MEMBERS: usize = 3;
 const TWO_MEMBERS: usize = 2;
 /// The owner key updates a device that becomes the host missed.
 const TWO_UPDATES: usize = 2;
+/// The packets of the host to an admitted device with a group state certificate: the certificate packet, and
+/// the group state update packet too while the host has taken no packet from the device.
+const ONE_PACKET: usize = 1;
+const TWO_PACKETS: usize = 2;
 /// The sessions a late group member begins while the host awaits its certificate.
 const ONE_SESSION: usize = 1;
 const TWO_SESSIONS: usize = 2;
@@ -232,6 +236,112 @@ fn admitted_beside_a_member(test: &str, suite: cpb_cipher_suite, last: bool) -> 
     )?;
     transfer_goes_through(&mut world, test, "format 7.5, 9.5, 9.13", newcomer, &member)?;
     transfer_goes_through(&mut world, test, "format 7.5, 9.5, 9.13", &member, newcomer)
+}
+
+/// The first packets of the host to a device the group owner has admitted are lost. The host, which has
+/// taken no packet from that device, sends the group state update packet again beside its next certificate
+/// packet: the device takes the group state from the one and discards the other, in whatever order they
+/// come, and asks for nothing. Once the host has taken a packet from the device it sends the certificate
+/// packet alone (format 9.9).
+///
+/// Requirement: R-089
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_lost_first_group_state_comes_again_with_each_certificate() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/new_group_states.rs::a_lost_first_group_state_comes_again_with_each_certificate";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    for suite in suites {
+        for certificate_first in [false, true] {
+            admitted_after_a_loss(TEST, suite, certificate_first)?;
+        }
+    }
+    Ok(())
+}
+
+/// The packets the host sends the device of `reference` with its next group state certificate, taken out of
+/// the network, the shortest first: the certificate packet before the group state update packet.
+fn packets_of_a_certificate(
+    world: &mut World,
+    test: &str,
+    host: usize,
+    reference: &[u8],
+) -> Result<Vec<Envelope>, Failure> {
+    let call = world.certify_group_state(host)?;
+    step_ok(world, test, "api.md 7.1, format 6.7", call)?;
+    let mut packets = packets_to(world, host, reference)?;
+    packets.sort_by_key(|packet| packet.bytes.len());
+    Ok(packets)
+}
+
+/// The packets in flight, and those that follow, from the host to the device of `reference`, undelivered.
+fn packets_to(world: &mut World, host: usize, reference: &[u8]) -> Result<Vec<Envelope>, Failure> {
+    deliver_holding(world, |envelope| {
+        envelope.from == Participant::Device(host)
+            && message_kind(&envelope.bytes) == Some(PACKET)
+            && matches!(&envelope.destination, Destination::Device { key_reference, .. } if key_reference == reference)
+    })
+}
+
+fn admitted_after_a_loss(test: &str, suite: cpb_cipher_suite, certificate_first: bool) -> Result<(), Failure> {
+    let mut world = World::new(SEED);
+    let mut group = hosted_group(&mut world, test, suite)?;
+    let host = group.host.device;
+    let device = new_device(&mut world, test, "new device", suite)?;
+    bootstrap_with_host_code(&mut world, test, &group, device, NEW_NAME)?;
+    let reference = world.key_reference_of(device)?;
+    approve_held_devices_in_flight(&mut world, test, &mut group)?;
+    let lost = packets_to(&mut world, host, &reference)?.len();
+    let mut packets = packets_of_a_certificate(&mut world, test, host, &reference)?;
+    let again = packets.len();
+    if !certificate_first {
+        packets.reverse();
+    }
+    let participant = Participant::Device(device);
+    let mark = world.mark();
+    let mut statuses = Vec::new();
+    for packet in packets {
+        statuses.push(world.inject(participant, &packet.from_address, packet.bytes)?.status);
+    }
+    let taken = statuses.iter().filter(|status| **status == cpb_status::CPB_STATUS_OK).count();
+    let discarded = statuses.iter().filter(|status| **status == cpb_status::CPB_STATUS_DISCARDED).count();
+    settle_network(&mut world, test)?;
+    let accepted = [cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED, cpb_event_kind::CPB_EVENT_READY]
+        .map(|kind| world.events_since(participant, mark).iter().filter(|event| event.kind == kind).count());
+    let is_ready = state_of(&mut world, device)?.ready;
+    check(
+        &world,
+        required(
+            test,
+            &["R-089"],
+            "format 9.9",
+            "the host that has taken no packet from a device since the group owner admitted it sends the group state \
+             update packet again beside its next certificate packet, two packets; the device takes one of them, \
+             reporting CPB_EVENT_GROUP_STATE_ACCEPTED and CPB_EVENT_READY once each, and discards the other",
+        ),
+        &format!(
+            "{suite:?}, certificate packet first {certificate_first}: packets lost {lost}, sent with the next \
+             certificate {again}, {statuses:?}; accepted and ready {accepted:?}, ready at the end {is_ready}"
+        ),
+        lost > 0
+            && again == TWO_PACKETS
+            && (taken, discarded) == (ONE_PACKET, ONE_PACKET)
+            && accepted == [ONE_PACKET, ONE_PACKET]
+            && is_ready,
+    )?;
+    let alone = packets_of_a_certificate(&mut world, test, host, &reference)?.len();
+    check(
+        &world,
+        required(
+            test,
+            &["R-089"],
+            "format 6.7, 9.6, 9.9",
+            "the host that has taken a packet from the device sends it the certificate packet alone",
+        ),
+        &format!("{suite:?}: packets with a certificate {alone}"),
+        alone == ONE_PACKET,
+    )
 }
 
 /// Whether `device` shows the device with `reference` as its host (api.md 5.3).
@@ -996,5 +1106,10 @@ fn host_from_an_earlier_epoch(
     step_ok(&world, test, "api.md 3.1", call)?;
     settle_network(&mut world, test)?;
     host_lines(&world, test, new_host.device, mark, ("a member three epochs behind", &member.reference), 1)?;
+    let changed = epochs_changed_to(&world, behind[1], mark);
+    let expected = "a group member that a HostLine brings to a later epoch reports it with \
+                    CPB_EVENT_GROUP_STATE_ACCEPTED alone, without CPB_EVENT_EPOCH_CHANGED";
+    let observed = format!("epochs changed to {changed:?}; {}", event_kinds(&world, behind[1], mark));
+    check(&world, required(test, &[], "format 7.4; api.md A.2", expected), &observed, changed.is_empty())?;
     follows(&mut world, test, "a group member three epochs behind", &member, &new_host)
 }

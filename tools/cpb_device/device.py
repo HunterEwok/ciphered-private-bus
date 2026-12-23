@@ -685,7 +685,8 @@ class Device:
             self.tell("content", device=pipe.peer.device, type=type_name, length=len(data))
 
     def may_send_line(self, pipe: Pipe) -> bool:
-        """Whether this group member sends its line packet over `pipe`: to the host at once, to another
+        """Whether this group member sends its line packet over `pipe`, whose keys are of the epoch of the
+        group state it holds (Section 9.5): to the host at once, to another
         device once it holds the group state certificate of its group state taken in its session, only
         when it holds the line of that device in the same group state, so that a device the group
         state no longer names gets no name of it, and at most MOST_LINE_PACKETS times in one group
@@ -697,12 +698,18 @@ class Device:
         )
         return (
             pipe.ready
+            and self.holds_a_state_of(pipe)
             and not self.is_host
             and self.own_line is not None
             and self.own_name is not None
             and holds_what_it_needs
             and pipe.line_packets_sent[self.state_order] < MOST_LINE_PACKETS
         )
+
+    def holds_a_state_of(self, pipe: Pipe) -> bool:
+        """Whether the group state it holds is of the epoch of the keys of `pipe`: after an owner key
+        update taken on its own it is of the epoch before (Sections 6.5 and 9.5)."""
+        return self.state_order is not None and self.state_order[0] == pipe.group["epoch"]
 
     def offer_line(self, pipe: Pipe) -> None:
         """Sends the first line packet of the group state it holds over `pipe`, once it may."""
@@ -744,7 +751,7 @@ class Device:
         state = self.state_order
         if state is None or self.group_state is None:
             return
-        if value["group_state_number"] != self.group_state["group_state_number"]:
+        if (pipe.group["epoch"], value["group_state_number"]) != state:
             self.tell("line_packet_of_another_state", device=pipe.peer.device)
             return
         # A device that sends its line is a group member and no longer a new device (Section 9.9).
@@ -800,10 +807,14 @@ class Device:
         )
         return root == group_state["root"]
 
+    def epoch_of_state(self) -> int:
+        """The epoch of the group state it holds, or its own while it holds none."""
+        return self.group_state["group"]["epoch"] if self.group_state else self.epoch
+
     def updates_from(self, epoch: int) -> list[dict[str, Any]] | None:
         """The owner key updates from `epoch` to the epoch of the group state it holds, or None if it
         no longer holds, or never held, one of them (Sections 9.7 and 9.8)."""
-        last = self.group_state["group"]["epoch"] if self.group_state else self.epoch
+        last = self.epoch_of_state()
         updates = [update for update in self.owner_key_updates if epoch <= update["group"]["epoch"] < last]
         return updates if len(updates) == last - epoch else None
 
@@ -923,6 +934,7 @@ class Device:
 
     def take_group_state_update(self, _pipe: Pipe, value: dict[str, Any]) -> None:
         state = value["group_state"]
+        self.tell("group_state_update_came", names_number=value["group_state_number"])
         if self.state_order is not None and order_of(state) < self.state_order:
             return
         group = self.group_reached(value["owner_key_updates"])
@@ -1391,6 +1403,10 @@ class Device:
     def take_state_request(self, pipe: Pipe, value: dict[str, Any]) -> None:
         self.tell("state_request_taken", device=pipe.peer.device, group_state_number=value["group_state_number"])
         if not self.is_host or not self.send_updates:
+            return
+        if self.epoch_of_state() < pipe.group["epoch"]:
+            # No owner key update leads from there to the group state it holds (Section 9.11).
+            self.tell("state_request_of_a_later_epoch", device=pipe.peer.device)
             return
         if self.updates_from(pipe.group["epoch"]) is None:
             self.seal_content(pipe, self.update_unavailable())

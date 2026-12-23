@@ -13,13 +13,18 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
-use cpb_conformance::catalog::{SHORT_CODE_WINDOW_SECONDS, short_code_suites, skip_without_short_code};
-use cpb_conformance::group::{CODE_VALID_SECONDS, hosted_group, new_device, reported, settle_network, step, step_ok};
+use cpb_conformance::catalog::{
+    SHORT_CODE_WINDOW_SECONDS, restart, short_code_suites, skip_without_short_code, update_owner_key,
+};
+use cpb_conformance::group::{
+    CODE_VALID_SECONDS, hosted_group, new_device, next_group_state, reported, settle_network, state_of, step, step_ok,
+};
 use cpb_conformance::observe::{first_of_kind, relay, required, run_for};
 use cpb_conformance::runs::run_suite;
 use cpb_conformance::states::{discard_claim, discards_naming_one_of, message_kind};
 use cpb_conformance::{Failure, check, fail_if_any, record};
 use cpb_simulator::interface::EventDetail;
+use cpb_simulator::results::Outcome;
 use cpb_simulator::{Envelope, Participant, World};
 use cpb_sys::{
     CPB_MIN_PBKDF_ITERATIONS, cpb_check, cpb_cipher_suite, cpb_code_close_reason, cpb_event_kind, cpb_message_kind,
@@ -163,10 +168,7 @@ impl OpenCode {
 fn a_revoked_code_bootstraps_no_device() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/code_closing.rs::a_revoked_code_bootstraps_no_device";
     let mut failed = Vec::new();
-    let suite = run_suite(TEST)?;
-    let mut cases = vec![(suite, CodeSource::Host), (suite, CodeSource::NewDevice)];
-    cases.extend(short_code_suites().first().map(|suite| (*suite, CodeSource::Typed)));
-    for ((suite, source), when) in cases
+    for ((suite, source), when) in code_sources(TEST)?
         .into_iter()
         .flat_map(|case| [RevokedWhen::BeforeUse, RevokedWhen::MidBootstrapping].map(|when| (case, when)))
     {
@@ -231,6 +233,111 @@ fn a_revoked_code_bootstraps_no_device() -> Result<(), Failure> {
             held,
         )?;
         if !held {
+            failed.push(observed);
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// A code of each source, with a cipher suite that has it.
+fn code_sources(test: &str) -> Result<Vec<(cpb_cipher_suite, CodeSource)>, Failure> {
+    let suite = run_suite(test)?;
+    let mut sources = vec![(suite, CodeSource::Host), (suite, CodeSource::NewDevice)];
+    sources.extend(short_code_suites().first().map(|suite| (*suite, CodeSource::Typed)));
+    Ok(sources)
+}
+
+/// What came of a bootstrapping with a code: whether the new device was bootstrapped, how many admission
+/// requests the host gives the application, and how many codes the host has reported closed.
+fn outcome_of(world: &mut World, mark: usize, host: usize, device: usize) -> Result<(bool, usize, usize), Failure> {
+    let bootstrapped = reported(world, Participant::Device(device), mark, cpb_event_kind::CPB_EVENT_BOOTSTRAPPED);
+    let requests = world.admission_requests(host)?.1.len();
+    let events = world.events_since(Participant::Device(host), mark);
+    let closed =
+        events.iter().filter(|event| event.kind == cpb_event_kind::CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED).count();
+    Ok((bootstrapped, requests, closed))
+}
+
+/// The host starts again while it holds a code open, one it issued, one a new device issued or a short
+/// code typed on it: it holds codes in volatile memory only, so the code is closed, without an event, and a
+/// new device that begins with it is not bootstrapped (format 8.1, 8.6; api.md 7.2).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_restart_of_the_host_closes_its_codes_without_an_event() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/code_closing.rs::a_restart_of_the_host_closes_its_codes_without_an_event";
+    let mut failed = Vec::new();
+    for (suite, source) in code_sources(TEST)? {
+        let mut world = World::new(SEED);
+        let host = hosted_group(&mut world, TEST, suite)?.host.device;
+        let device = new_device(&mut world, TEST, "new device", suite)?;
+        let code = OpenCode::of(&mut world, TEST, source, host, device)?;
+        let mark = world.mark();
+        restart(&mut world, TEST, host)?;
+        code.begin(&mut world, TEST, device)?;
+        settle_network(&mut world, TEST)?;
+        let (bootstrapped, requests, closed) = outcome_of(&mut world, mark, host, device)?;
+        let expected = "after a restart the host holds no open code: it reports no \
+                        CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED for the one it held, holds no admission request of a new \
+                        device that begins with it, and that device is not bootstrapped";
+        let claim = required(TEST, &[], "format 8.1, 8.6; api.md 7.2", expected);
+        let observed = format!(
+            "code of {source:?}: bootstrapped {bootstrapped}, admission requests {requests}, codes closed {closed}"
+        );
+        let held = !bootstrapped && requests == 0 && closed == 0;
+        if record(&world, claim, &observed, held)? == Outcome::Failed {
+            failed.push(observed);
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// The group owner updates the owner key while the host holds a code open, and approves the first group
+/// state of the new epoch. A code the host issued names the Group of the epoch before: no new device is
+/// bootstrapped with it, although it stays open, and the host revokes it as an open one. A code a new device
+/// issued names no Group and bootstraps that device into the new epoch (format 8.1).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn only_a_code_of_the_new_device_serves_after_an_owner_key_update() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/code_closing.rs::only_a_code_of_the_new_device_serves_after_an_owner_key_update";
+    let mut failed = Vec::new();
+    let suite = run_suite(TEST)?;
+    for source in [CodeSource::Host, CodeSource::NewDevice] {
+        let mut world = World::new(SEED);
+        let group = hosted_group(&mut world, TEST, suite)?;
+        let host = group.host.device;
+        let device = new_device(&mut world, TEST, "new device", suite)?;
+        let code = OpenCode::of(&mut world, TEST, source, host, device)?;
+        update_owner_key(&mut world, TEST, &group)?;
+        next_group_state(&mut world, TEST, &group)?;
+        let mark = world.mark();
+        code.begin(&mut world, TEST, device)?;
+        settle_network(&mut world, TEST)?;
+        let (bootstrapped, requests, closed) = outcome_of(&mut world, mark, host, device)?;
+        let epochs = (state_of(&mut world, device)?.epoch, state_of(&mut world, host)?.epoch);
+        let revoked = world.revoke_bootstrapping_code(host, code.code_id)?.status;
+        let (expected, held) = if source == CodeSource::Host {
+            let held = !bootstrapped && requests == 0 && closed == 0 && revoked == cpb_status::CPB_STATUS_OK;
+            (
+                "after an owner key update no new device is bootstrapped with a code the host issued before it: no \
+                 CPB_EVENT_BOOTSTRAPPED and no admission request; the code stays open, and the host can revoke it",
+                held,
+            )
+        } else {
+            let held = bootstrapped && requests == 1 && epochs.0 == epochs.1;
+            (
+                "a code a new device issued serves in any epoch: after an owner key update it bootstraps that device \
+                 into the epoch of the host, and the host holds its admission request",
+                held,
+            )
+        };
+        let observed = format!(
+            "code of {source:?}: bootstrapped {bootstrapped}, admission requests {requests}, codes closed {closed}; \
+             epochs of the new device and the host {epochs:?}; revoked then {revoked:?}"
+        );
+        if record(&world, required(TEST, &[], "format 8.1; api.md 7.2", expected), &observed, held)? == Outcome::Failed
+        {
             failed.push(observed);
         }
     }

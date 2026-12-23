@@ -907,6 +907,35 @@ class NewGroupStateTest(unittest.TestCase):
         group.host.pass_epoch(update)
         self.assertEqual((group.host.epoch, group.host.boot_count), (1, sessions))
 
+    def test_a_pipe_of_a_later_epoch_carries_nothing_of_a_group_state(self) -> None:
+        """Every device took the owner key update on its own and holds the group state of the epoch
+        before: under the keys of the new epoch a line packet is of another group state, whatever its
+        number, and the host leaves a state request unanswered (Sections 9.5, 9.11 and 9.13)."""
+        group = JoinedGroup((FIRST_NAME, SECOND_NAME))
+        host, (receiver, sender) = group.host, group.members
+        update = group.owner.key_update(advance=True)
+        group.marked()
+        for device in group.devices:
+            device.pass_epoch(update)
+        group.network.run()
+        self.assertNotIn("line_packet_of_another_state", kinds(receiver))
+        sender.line_packet_to(receiver.reference)
+        sender.send_content(host.reference, "StateRequestPacketContent", {})
+        group.network.run()
+        self.assertIn("line_packet_of_another_state", kinds(receiver))
+        self.assertIn("state_request_of_a_later_epoch", kinds(host))
+        self.assertNotIn("group_state_update_came", kinds(sender))
+
+    def test_the_host_gives_back_the_number_of_a_state_request(self) -> None:
+        """The host does not compare the number a group member names with its own (Section 9.11)."""
+        group = JoinedGroup((FIRST_NAME,))
+        (member,) = group.members
+        for number in (group.number, group.number + NEXT_STATE_STEP):
+            member.send_content(group.host.reference, "StateRequestPacketContent", {"group_state_number": number})
+            group.network.run()
+            named = [event["names_number"] for event in member.events if event["event"] == "group_state_update_came"]
+            self.assertEqual(named[-1:], [number])
+
     def behind_in_the_epoch_of_the_host(self, *, host_state_missed: bool) -> tuple[JoinedGroup, Device, Device]:
         """A host and a group member that both took an owner key update on its own; with
         `host_state_missed` the member missed a group state of the epoch before it."""

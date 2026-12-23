@@ -398,6 +398,7 @@ fn bootstrapping_that(loses: Loses, test: &str, suite: cpb_cipher_suite) -> Resu
 ///
 /// Requirement: T-035
 /// Requirement: T-053
+/// Requirement: R-090
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_lost_bootstrap_acknowledgement_is_sent_again() -> Result<(), Failure> {
@@ -417,7 +418,7 @@ fn a_lost_bootstrap_acknowledgement_is_sent_again() -> Result<(), Failure> {
         let expected = "the host discards a bootstrap device announcement it has taken: CPB_STATUS_DISCARDED, the \
                         log names CPB_CHECK_ONCE, nothing stored or reported; it sends its bootstrap packet once \
                         more, one packet to the new device, and nothing else";
-        let claim = discard_claim(TEST, &["T-035"], "format 8.4, 9.9, C.3; api.md A.5", expected);
+        let claim = discard_claim(TEST, &["T-035", "R-090"], "format 8.4, 9.9, C.3; api.md A.5", expected);
         let again = PacketAgain { to: &new_device_reference, count: ONE_PACKET..=ONE_PACKET };
         let (address, bytes) = (device_announcement.from_address.as_slice(), device_announcement.bytes);
         let once = [cpb_check::CPB_CHECK_ONCE];
@@ -428,7 +429,7 @@ fn a_lost_bootstrap_acknowledgement_is_sent_again() -> Result<(), Failure> {
         let expected = "the new device discards another bootstrap packet of the exchange in which it took one: \
                         CPB_STATUS_DISCARDED, nothing stored or reported; it sends its bootstrap acknowledgement \
                         once more, one packet to the host, and nothing else";
-        let claim = discard_claim(TEST, &["T-053"], "format 9.9, C.3", expected);
+        let claim = discard_claim(TEST, &["T-053", "R-090"], "format 9.9, C.3", expected);
         let again = PacketAgain { to: &group.host.reference, count: ONE_PACKET..=ONE_PACKET };
         let message = (packet.from_address.as_slice(), packet.bytes);
         if !discards_and_sends_again(&mut world, claim, device, message, &[], &again)? {

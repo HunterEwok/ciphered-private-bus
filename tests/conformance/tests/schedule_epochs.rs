@@ -54,6 +54,9 @@ const TWO_UPDATES: usize = 2;
 const ONE_KEPT_UPDATE: u32 = 1;
 /// How far above the group state the host holds the key store numbers the next one it signs.
 const LATER_GROUP_STATE: u32 = 2;
+/// The host number a group member shows until it has taken a group state certificate in the epoch it is in
+/// (api.md 5.3).
+const NO_CERTIFICATE_OF_THE_EPOCH: u32 = 0;
 /// The transport address the messages of the group owner come from: anyone may deliver them.
 const OWNER_ADDRESS: &[u8] = b"owner";
 /// The display name of the group in the group state approved after the group closure was made.
@@ -129,21 +132,23 @@ fn member_passes_before_its_host(test: &str, suite: cpb_cipher_suite, failed: &m
         test,
         "models/bus/bus_traces.pyv.part, run 83; format 6.5, 7.1",
         "the group member takes the owner key update alone: CPB_EVENT_EPOCH_CHANGED naming the next epoch, the next \
-         epoch, a new session, and no group state certificate in it",
+         epoch, a new session, and no group state certificate in it, so its host number is 0",
         &format!(
-            "epoch {} then {}; epochs changed to {:?}; boot count {} then {}; ready {}; events: {}",
+            "epoch {} then {}; epochs changed to {:?}; boot count {} then {}; ready {}, host number {}; events: {}",
             before.epoch,
             passed.epoch,
             epochs_changed_to(&world, participant, mark),
             before.boot_count,
             passed.boot_count,
             passed.ready,
+            passed.host_number,
             event_kinds(&world, participant, mark)
         ),
         epochs_changed_to(&world, participant, mark) == [before.epoch.saturating_add(1)]
             && passed.epoch == before.epoch.saturating_add(1)
             && passed.boot_count > before.boot_count
-            && !passed.ready,
+            && !passed.ready
+            && passed.host_number == NO_CERTIFICATE_OF_THE_EPOCH,
     )?;
     nothing_before_a_group_state_of_its_epoch(&mut world, test, &group, &member, failed)?;
     let mark = world.mark();
@@ -393,11 +398,13 @@ fn a_member_passes_two_epochs_by_one_group_state_update() -> Result<(), Failure>
         "models/bus/bus_traces.pyv.part, run 33; format 9.5, 9.7, 13.3",
         "a group member two epochs behind takes, in one group state update packet, both owner key updates and the \
          group state two epochs above its own: CPB_EVENT_GROUP_STATE_ACCEPTED and then, in the session it begins \
-         there, CPB_EVENT_READY are reported once each, and the member is ready in the host's epoch",
+         there, CPB_EVENT_READY are reported once each, and the member is ready in the host's epoch; it reports no \
+         CPB_EVENT_EPOCH_CHANGED, which is for an owner key update that comes on its own",
     );
     let held = host_epoch == before.epoch.saturating_add(two_epochs)
         && after.epoch == host_epoch
         && after.ready
+        && epochs_changed_to(&world, participant, mark).is_empty()
         && accepted_once_then_ready(&world, participant, mark);
     record(&world, claim, &observed, held)?;
     fail_if_any(TEST, SEED, &if held { Vec::new() } else { vec![observed] })

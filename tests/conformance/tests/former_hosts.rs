@@ -836,6 +836,8 @@ fn a_host_ends_no_bootstrapping_with_a_key_it_learned_is_copied() -> Result<(), 
 /// owner approves the request, and only then the host is given the last message, or the last two, of the
 /// other exchange. The bootstrap acknowledgment gives no admission request (format 8.5, 9.9, 11.3). A host
 /// may drop the other exchange before that.
+///
+/// Requirement: F-042
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_host_holds_no_admission_request_of_a_key_its_group_state_names() -> Result<(), Failure> {

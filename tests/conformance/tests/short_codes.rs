@@ -192,11 +192,12 @@ fn short_code_exchange_goes_step_by_step() -> Result<(), Failure> {
 /// counts against the code, which the host closes with `CPB_CODE_FAILED_CHECKS` after
 /// `max_short_code_failures` failed checks; never before. In suite 0x0005 the host learns of no
 /// failure: it counts an attempt when it takes the `ShortCodeDeviceAnnouncement` and lowers the count
-/// once `MAC_B` verifies, so it closes the code in the first exchange that begins with
-/// `max_short_code_failures_in_a_row` attempts counted. The text does not say at which message of that
-/// exchange; no exchange of the code gives a bootstrap packet.
+/// once `MAC_B` verifies, so it closes the code when it takes the first such message after
+/// `max_short_code_failures_in_a_row` attempts counted, which it discards before it makes another
+/// `MAC_A`. No exchange of the code gives a bootstrap packet.
 ///
 /// Requirement: T-037
+/// Requirement: R-088
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn failed_checks_close_a_short_code() -> Result<(), Failure> {
@@ -218,7 +219,6 @@ fn failed_checks_close_a_short_code() -> Result<(), Failure> {
             if suite == SESPAKE_SUITE { FIRST_ATTEMPT_REFUSED_BY_ITS_COUNT } else { CPB_MAX_SHORT_CODE_FAILURES };
         let mark = world.mark();
         let mut closed_after = None;
-        let sespake = suite == SESPAKE_SUITE;
         let mut confirmed_at_the_end = false;
         for attempt in 1..=limit {
             let attempt_mark = world.mark();
@@ -238,22 +238,19 @@ fn failed_checks_close_a_short_code() -> Result<(), Failure> {
             }
         }
         let bootstrapped = sent_kinds(&world, host, mark).contains(&cpb_message_kind::CPB_MESSAGE_PACKET);
-        let ending = if sespake {
-            ""
-        } else {
-            ", and sends no ShortCodeConfirmation in that attempt; its log names CPB_CHECK_SHORT_CODE"
-        };
-        let ended_so = sespake || (!confirmed_at_the_end && names_the_short_code(&world, host, mark));
+        // The check that fails is that of confirmV; in suite 0x0005 the count alone closes the code.
+        let is_named = suite == SESPAKE_SUITE || names_the_short_code(&world, host, mark);
+        let ending = if suite == SESPAKE_SUITE { "" } else { "; its log names CPB_CHECK_SHORT_CODE" };
         check(
             &world,
             required(
                 TEST,
-                &["T-037"],
+                &["T-037", "R-088"],
                 "format C.3, 8.6; api.md 7.3",
                 &format!(
                     "every failed attempt counts against the code: the host reports \
                      CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED with CPB_CODE_FAILED_CHECKS at attempt {limit} and not \
-                     before, and sends no bootstrap packet{ending}"
+                     before, sends no ShortCodeConfirmation in that attempt and no bootstrap packet{ending}"
                 ),
             ),
             &format!(
@@ -262,7 +259,7 @@ fn failed_checks_close_a_short_code() -> Result<(), Failure> {
                 names_the_short_code(&world, host, mark),
                 event_kinds(&world, Participant::Device(host), mark)
             ),
-            closed_after == Some(limit) && !bootstrapped && ended_so,
+            closed_after == Some(limit) && !bootstrapped && !confirmed_at_the_end && is_named,
         )?;
     }
     Ok(())
@@ -884,6 +881,7 @@ fn a_short_code_answer_reaches_only_its_addressee() -> Result<(), Failure> {
 /// attempt `max_short_code_failures_in_a_row`, whose outcome it has seen, never before.
 ///
 /// Requirement: R-045
+/// Requirement: R-088
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_device_confirmation_with_a_failed_signature_counts_against_the_code() -> Result<(), Failure> {

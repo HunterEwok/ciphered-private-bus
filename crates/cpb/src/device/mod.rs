@@ -144,6 +144,8 @@ mod unit_kept;
 #[cfg(test)]
 mod unit_load_managed;
 #[cfg(test)]
+mod unit_long_discarded;
+#[cfg(test)]
 mod unit_long_message;
 #[cfg(test)]
 mod unit_manage;

@@ -124,7 +124,9 @@ pub(super) fn assert_unmoved(nodes: &mut [Node<'_>]) {
     assert!(state.ready);
     assert!(node.event_kinds().is_empty());
     assert_eq!(poll_record(&mut node.core), None);
-    assert!(node.core.areas.next_group.iter().all(|byte| *byte == 0), "no candidate stays");
+    // Erased, or never written.
+    let empty = |fill: u8| node.core.areas.next_group.iter().all(|byte| *byte == fill);
+    assert!(empty(0) || empty(PIPE_FILL_BYTE), "no candidate stays");
     assert_eq!(node.core.group_records.next_group, None);
 }
 

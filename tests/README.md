@@ -3,9 +3,7 @@
 The conformance suite checks an implementation of the bus against the specification. It drives an
 implementation only through the C interface, `include/cpb.h`, and builds nothing from its sources:
 it links a static library of the implementation and calls the functions of the header
-([C interface](../docs/spec/api.md), Section 11.3). It is written apart from the implementation, and
-no change touches both: `.github/scripts/check_change_scope.py` checks every commit and every pull
-request.
+([C interface](../docs/spec/api.md), Section 11.3). It is written apart from the implementation.
 
 ## Layout
 

@@ -6,12 +6,11 @@
 | [`bus/`](bus/README.md) | The bus: group states, the host and suspensions, epochs, the owner key updates the host keeps, group closure, sessions, transfers, the receiver's thresholds, and an adversary that owns the network and may compromise any device. Proved for any size. | mypyvy with Z3 and with CVC4, each by itself | `sh check_bus.sh` | checked |
 | [`keys/`](keys/README.md) | The keys and messages of the bus: what proves the origin of every message, and bootstrapping of a new device by a bootstrapping code. | Tamarin | `sh check_keys.sh` | checked |
 | [`bus-ivy/`](bus-ivy/README.md) | A second, independent model of the rules of the bus, written from the specification. Proved for any size. | Ivy with Z3 | `python3 check_bus_ivy.py`, `python3 bus_ivy_controls.py` and `python3 bus_ivy_reachability.py` | checked |
-| [`keys-proverif/`](keys-proverif/README.md) | A second, independent model of the keys and messages of the bus, written from the specification. | ProVerif | `proverif keys.pv` reads the skeleton | in development |
+| [`keys-proverif/`](keys-proverif/README.md) | A second, independent model of the keys and messages of the bus, written from the specification: origin, permission and secrecy of session announcements, pipes and packets, what the group owner and the host sign, evidence of a copied device key, and bootstrapping with a bootstrapping code, a short one included. Proved for any size. | ProVerif | `bash check_keys_proverif.sh` | checked |
 
 The bus model takes the origin of messages as assumptions on the environment; the keys model
 proves them as lemmas. The model in Ivy takes the origin of messages as assumptions too. Each
-check of these three models prints one `PASS` or `FAIL` line per check and ends with `ALL PASS`.
-The model in development proves nothing yet: its tool only reads the skeleton.
+check of these four models prints one `PASS` or `FAIL` line per check and ends with `ALL PASS`.
 
 ## The goals and the properties
 
@@ -50,7 +49,7 @@ those two files, keep shorter or older words, so that the proved files stay as t
 | CVC4 [10] | New York University and University of Iowa, 2011 | 1.8 | A second solver, asked every obligation of the proof and every question about a run or a variant once more. mypyvy starts it with finite model finding [11]; a question it does not answer so is also put to it with enumerative instantiation [18]. |
 | Tamarin prover [1] | ETH Zurich and IMDEA Software Institute, 2013 | 1.12.0 | Reads `keys.spthy` and proves or refutes each lemma. |
 | Maude [5] | Universidad Complutense de Madrid, Universidad de Malaga, SRI International and University of Illinois at Urbana-Champaign, 2007 | 3.5.1 | Started by Tamarin itself for unification of terms modulo the equations of the model. |
-| ProVerif [17] | INRIA Paris, 2016 | 2.05 | Reads the skeleton of `keys-proverif/keys.pv`; the model is in development. |
+| ProVerif [17] | INRIA Paris, 2016 | 2.05 | Reads each part of `keys-proverif/` and answers each query for any number of sessions, with an attack trace where a query is false. |
 | Ivy [8] | Tel Aviv University, Microsoft Research and University of California at Berkeley, 2016 | 1.8.26 | Reads `bus-ivy/bus.ivy`, writes the proof obligations and gives them to Z3, which it brings with it in version 5.5.0. |
 | mypyvy [7] | University of Washington, Tel Aviv University and VMware Research, 2024 | commit cd80557 | Reads `bus.pyv`, writes the proof obligations and the queries for runs, and gives them to a solver. |
 

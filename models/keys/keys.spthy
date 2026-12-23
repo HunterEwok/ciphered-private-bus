@@ -1422,7 +1422,8 @@ rule EndPipe:
 
 // A learns a session of a member B from an announcement of B addressed to nobody, or to A's own
 // session, and answers it once for each pipe (`PipeOnce`). An announcement addressed to another session is
-// not taken.
+// not taken. The action `AnsweredAnnouncementTo` names the address of the announcement answered beside the secret
+// of the answer, so that a run can say which of the two is answered; no restriction reads it.
 rule Answer:
   let ekA = pk(skA)
       to  = <B, ekB, aenc(~ss, ekB)>
@@ -1430,6 +1431,7 @@ rule Answer:
     [ !Ltk(A, ltkA), !Sess(A, skA, cA), !Peer(A, O, s, e, H, peerof(B, D)), In(<B, ekB, cB, 'any', sigB>), Fr(~ss) ]
   --[ ActsLeft(A, O), Exchange(A, O, H), Use(skA),
       EqAnnouncement(verify(sigB, announcement(s, O, B, ekB, cB, 'any'), B), true),
+      AnsweredAnnouncementTo(A, ~ss, 'any'),
       PipeAnswered(A, ekA, B, ekB, ~ss), Other(A, B),
       Learn(A, B, ekB, cB),
       Answered(A, ekA, B, ekB, ~ss) ]->
@@ -1444,6 +1446,7 @@ rule AnswerBack:
     [ !Ltk(A, ltkA), !Sess(A, skA, cA), !Peer(A, O, s, e, H, peerof(B, D)), In(<B, ekB, cB, toB, sigB>), Fr(~ss) ]
   --[ ActsLeft(A, O), Exchange(A, O, H), Use(skA),
       EqAnnouncement(verify(sigB, announcement(s, O, B, ekB, cB, toB), B), true),
+      AnsweredAnnouncementTo(A, ~ss, toB),
       PipeAnswered(A, ekA, B, ekB, ~ss), Other(A, B),
       Learn(A, B, ekB, cB),
       Answered(A, ekA, B, ekB, ~ss) ]->
@@ -2545,34 +2548,37 @@ lemma group_member_takes_a_setup_packet: exists-trace
 
 // Two members make a pipe of their sessions and use it, end it on both sides and make it again in the same
 // sessions: each answers the other, each takes the answer of the other, the host sends a setup packet and the
-// other member takes it; each ends the pipe; each answers again and each takes the new answer of the other. Every
-// honest step of the run is named, in the order in which it is taken: only the host announces its session to
-// nobody in particular, the other member answers it, and the host answers that answer, both times. The run ends
-// with the new pipe made. A packet taken under a pipe made after an end is in the run after this one. No run of
-// the model shows a packet taken under the new pipe where, before the end, each member had answered the other
-// and taken its answer.
-// run (axiom 6): a pipe that carried a packet ends on both sides and a new one is made in the same sessions.
+// other member takes it; each ends the pipe; each answers again, each takes the new answer of the other, and a
+// setup packet is sent and taken under the new pipe. Every honest step of the run is named, in the order in which
+// it is taken: only the host announces its session to nobody in particular, the other member answers it, and the
+// host answers that answer, both times.
+// run (axiom 6): a pipe ends, a new one is made in the same sessions and carries a packet.
 //   "A device accepts a packet only if it belongs to its current pipe with the sender, and at most once."
 lemma two_group_members_make_a_new_pipe_after_the_first_ended [heuristic={pipe_ends_first}]: exists-trace
-  "Ex O1 w1 Q e H ekH B ekB ssB1 ssH1 ssB2 ssH2 e3 t3 q3 m3
-      #f1 #f2 #o1 #o2 #r1 #p1 #p2 #y #a #a2 #b1 #b2 #b3 #b4 #i1 #j1 #x1 #x2 #d1 #d2 #d3 #d4.
+  "Ex O1 w1 Q e H ekH B ekB ssB1 ssH1 ssB2 ssH2 e3 t3 q3 m3 e4 t4 q4 m4
+      #f1 #f2 #o1 #o2 #r1 #p1 #p2 #y #a #a2 #b1 #b2 #b3 #b4 #i1 #j1 #x1 #x2 #d1 #d2 #d3 #d4 #i2 #j2.
       Founded(B, <O1, w1, h(Q)>) @ f1 & Founded(H, <O1, w1, h(Q)>) @ f2 & not (B = H)
     & Owner(O1) @ o1 & Owner(Q) @ o2 & ApprovedRoot(<O1, w1, h(Q)>, e, H) @ r1
     & Learned(B, <O1, w1, h(Q)>, e, H, H) @ a & Learned(H, <O1, w1, h(Q)>, e, H, B) @ a2
     & Approved(<O1, w1, h(Q)>, e, H, H) @ p1 & Approved(<O1, w1, h(Q)>, e, H, B) @ p2
     & Acts(H, <O1, w1, h(Q)>) @ y & #a < #y & #a2 < #y
     & Answered(B, ekB, H, ekH, ssB1) @ b1 & Answered(H, ekH, B, ekB, ssH1) @ b2
+    & AnsweredAnnouncementTo(B, ssB1, 'any') @ b1 & AnsweredAnnouncementTo(H, ssH1, <H, ekH, aenc(ssB1, ekH)>) @ b2
     & Accepted(B, ekB, H, ekH, ssH1) @ b3 & Accepted(H, ekH, B, ekB, ssB1) @ b4
     & Sent(<O1, w1, h(Q)>, 'setup', <e3, H, ekH, B, ekB, t3, q3>, m3) @ i1
     & Received(<O1, w1, h(Q)>, 'setup', <e3, H, ekH, B, ekB, t3, q3>, m3) @ j1
     & UsePipe(H, ekH, B, ekB, ssH1, ssB1) @ i1 & UsePipe(B, ekB, H, ekH, ssB1, ssH1) @ j1
     & PipeEnded(B, ekB, H, ekH) @ x1 & PipeEnded(H, ekH, B, ekB) @ x2 & #j1 < #x1 & #j1 < #x2
     & Answered(B, ekB, H, ekH, ssB2) @ d1 & Answered(H, ekH, B, ekB, ssH2) @ d2
+    & AnsweredAnnouncementTo(B, ssB2, 'any') @ d1 & AnsweredAnnouncementTo(H, ssH2, <H, ekH, aenc(ssB2, ekH)>) @ d2
     & Accepted(B, ekB, H, ekH, ssH2) @ d3 & Accepted(H, ekH, B, ekB, ssB2) @ d4
     & #x1 < #d1 & #x1 < #d3 & #x2 < #d2 & #x2 < #d4
-    & (All v0 v1 v2 v3 v4 v5 #z. UsePipe(v0, v1, v2, v3, v4, v5) @ z ==> #z = #i1 | #z = #j1)
-    & (All O3 k1 h1 m1 #z. Sent(O3, k1, h1, m1) @ z ==> #z = #i1)
-    & (All O3 k1 h1 m1 #z. Received(O3, k1, h1, m1) @ z ==> #z = #j1)
+    & Sent(<O1, w1, h(Q)>, 'setup', <e4, H, ekH, B, ekB, t4, q4>, m4) @ i2
+    & Received(<O1, w1, h(Q)>, 'setup', <e4, H, ekH, B, ekB, t4, q4>, m4) @ j2
+    & UsePipe(H, ekH, B, ekB, ssH2, ssB2) @ i2 & UsePipe(B, ekB, H, ekH, ssB2, ssH2) @ j2
+    & (All v0 v1 v2 v3 v4 v5 #z. UsePipe(v0, v1, v2, v3, v4, v5) @ z ==> #z = #i1 | #z = #j1 | #z = #i2 | #z = #j2)
+    & (All O3 k1 h1 m1 #z. Sent(O3, k1, h1, m1) @ z ==> #z = #i1 | #z = #i2)
+    & (All O3 k1 h1 m1 #z. Received(O3, k1, h1, m1) @ z ==> #z = #j1 | #z = #j2)
     & (All D G #z. Founded(D, G) @ z ==> #z = #f1 | #z = #f2)
     & (All O1 O2 O3 #z #z2 #z3. Owner(O1) @ z & Owner(O2) @ z2 & Owner(O3) @ z3 ==> #z = #z2 | #z = #z3 | #z2 = #z3)
     & (All G e1 H1 #z. ApprovedRoot(G, e1, H1) @ z ==> #z = #r1)
@@ -2583,62 +2589,8 @@ lemma two_group_members_make_a_new_pipe_after_the_first_ended [heuristic={pipe_e
     & (All D ek #z. Start(D, ek) @ z ==> (D = B & ek = ekB) | (D = H & ek = ekH))
     & (All D ek1 ek2 #z #z2. Start(D, ek1) @ z & Start(D, ek2) @ z2 ==> #z = #z2)
     & #y < #b1 & #b1 < #b2 & #b2 < #b4 & #b4 < #b3 & #b3 < #i1 & #i1 < #j1 & #j1 < #x1
-    & #x1 < #x2 & #x2 < #d1 & #d1 < #d2 & #d2 < #d4 & #d4 < #d3
-    & (All D G #z. Acts(D, G) @ z ==> #z = #a | #z = #a2 | #z = #y | #z = #i1 | #z = #j1)
-    & (All D #z. Owner(D) @ z ==> #z = #o1 | #z = #o2)
-    & (All v0 v1 v2 v3 #z. Approved(v0, v1, v2, v3) @ z ==> #z = #p1 | #z = #p2)
-    & not (Ex v0 v1 v2 v3 v4 v5 #z. Listed(v0, v1, v2, v3, v4, v5) @ z)
-    & not (Ex v0 v1 #z. KeyOut(v0, v1) @ z)
-    & not (Ex D #z. Captured(D) @ z)
-    & not (Ex D ek #z. CapturedSess(D, ek) @ z)
-    & not (Ex O #z. RevealOwner(O) @ z)
-    & not (Ex i H1 f1 N1 g1 q1 P1 #z. CodeIssued(i, H1, f1, N1, g1, q1, P1) @ z)
-    & not (Ex v0 v1 v2 v3 v4 v5 v6 #z. StatePacketSent(v0, v1, v2, v3, v4, v5, v6) @ z)
-    & not (Ex t2 #z. AdvTree(t2) @ z)
-    & not (Ex z1 z2 z3 z4 #z. Moved(z1, z2, z3, z4) @ z)
-    & not (Ex z1 z2 z3 #z. ApprovedUpdate(z1, z2, z3) @ z)
-    & not (Ex A B c1 c2 #z. SentBack(A, B, c1, c2) @ z)
-    & not (Ex D c #z. Raised(D, c) @ z)"
-
-// A member answers the session of the host and ends its pipe with that session before the host has answered. It
-// answers again, the host answers that answer, each takes the answer of the other, and the host sends a setup
-// packet that the member takes under the new pipe: the answer of the member and the answer it has taken both come
-// after the end, as the erasure of the keys of an ended pipe asks (`PipeErased`). Every honest step of the run is
-// named, in the order in which it is taken. Before the end only the member had answered; a pipe that carried a
-// packet and ended on both sides is in the run before this one.
-// run (axiom 6): a pipe made after an end carries a packet.
-//   "A device accepts a packet only if it belongs to its current pipe with the sender, and at most once."
-lemma pipe_made_after_an_end_carries_a_setup_packet [heuristic={packets}]: exists-trace
-  "Ex O1 w1 Q e H ekH B ekB ssB1 ssB2 ssH2 e4 t4 q4 m4
-      #f1 #f2 #o1 #o2 #r1 #p1 #p2 #y #a #a2 #b1 #x1 #d1 #d2 #d3 #d4 #i2 #j2.
-      Founded(B, <O1, w1, h(Q)>) @ f1 & Founded(H, <O1, w1, h(Q)>) @ f2 & not (B = H)
-    & Owner(O1) @ o1 & Owner(Q) @ o2 & ApprovedRoot(<O1, w1, h(Q)>, e, H) @ r1
-    & Learned(B, <O1, w1, h(Q)>, e, H, H) @ a & Learned(H, <O1, w1, h(Q)>, e, H, B) @ a2
-    & Approved(<O1, w1, h(Q)>, e, H, H) @ p1 & Approved(<O1, w1, h(Q)>, e, H, B) @ p2
-    & Acts(H, <O1, w1, h(Q)>) @ y & #a < #y & #a2 < #y
-    & Answered(B, ekB, H, ekH, ssB1) @ b1
-    & PipeEnded(B, ekB, H, ekH) @ x1
-    & Answered(B, ekB, H, ekH, ssB2) @ d1 & Answered(H, ekH, B, ekB, ssH2) @ d2
-    & Accepted(B, ekB, H, ekH, ssH2) @ d3 & Accepted(H, ekH, B, ekB, ssB2) @ d4
-    & #x1 < #d1 & #x1 < #d3
-    & Sent(<O1, w1, h(Q)>, 'setup', <e4, H, ekH, B, ekB, t4, q4>, m4) @ i2
-    & Received(<O1, w1, h(Q)>, 'setup', <e4, H, ekH, B, ekB, t4, q4>, m4) @ j2
-    & UsePipe(H, ekH, B, ekB, ssH2, ssB2) @ i2 & UsePipe(B, ekB, H, ekH, ssB2, ssH2) @ j2
-    & (All v0 v1 v2 v3 v4 v5 #z. UsePipe(v0, v1, v2, v3, v4, v5) @ z ==> #z = #i2 | #z = #j2)
-    & (All O3 k1 h1 m1 #z. Sent(O3, k1, h1, m1) @ z ==> #z = #i2)
-    & (All O3 k1 h1 m1 #z. Received(O3, k1, h1, m1) @ z ==> #z = #j2)
-    & (All D G #z. Founded(D, G) @ z ==> #z = #f1 | #z = #f2)
-    & (All O1 O2 O3 #z #z2 #z3. Owner(O1) @ z & Owner(O2) @ z2 & Owner(O3) @ z3 ==> #z = #z2 | #z = #z3 | #z2 = #z3)
-    & (All G e1 H1 #z. ApprovedRoot(G, e1, H1) @ z ==> #z = #r1)
-    & (All v0 v1 v2 v3 v4 #z. Learned(v0, v1, v2, v3, v4) @ z ==> #z = #a | #z = #a2)
-    & (All v0 v1 v2 v3 v4 #z. Answered(v0, v1, v2, v3, v4) @ z ==> #z = #b1 | #z = #d1 | #z = #d2)
-    & (All v0 v1 v2 v3 v4 #z. Accepted(v0, v1, v2, v3, v4) @ z ==> #z = #d3 | #z = #d4)
-    & (All v0 v1 v2 v3 #z. PipeEnded(v0, v1, v2, v3) @ z ==> #z = #x1)
-    & (All D ek #z. Start(D, ek) @ z ==> (D = B & ek = ekB) | (D = H & ek = ekH))
-    & (All D ek1 ek2 #z #z2. Start(D, ek1) @ z & Start(D, ek2) @ z2 ==> #z = #z2)
-    & #y < #b1 & #b1 < #x1 & #x1 < #d1 & #d1 < #d2 & #d2 < #d4 & #d4 < #d3 & #d3 < #i2
-    & #i2 < #j2
-    & (All D G #z. Acts(D, G) @ z ==> #z = #a | #z = #a2 | #z = #y | #z = #i2 | #z = #j2)
+    & #x1 < #x2 & #x2 < #d1 & #d1 < #d2 & #d2 < #d4 & #d4 < #d3 & #d3 < #i2 & #i2 < #j2
+    & (All D G #z. Acts(D, G) @ z ==> #z = #a | #z = #a2 | #z = #y | #z = #i1 | #z = #j1 | #z = #i2 | #z = #j2)
     & (All D #z. Owner(D) @ z ==> #z = #o1 | #z = #o2)
     & (All v0 v1 v2 v3 #z. Approved(v0, v1, v2, v3) @ z ==> #z = #p1 | #z = #p2)
     & not (Ex v0 v1 v2 v3 v4 v5 #z. Listed(v0, v1, v2, v3, v4, v5) @ z)
@@ -4034,10 +3986,9 @@ lemma packets_are_taken_only_from_group_members:
 // state model says (`../bus/bus.pyv`, its assumption on the pipe end rests on this lemma). What rests on the
 // restriction `PipeErased`: that a device uses no key of an ended pipe, the erasure itself. The model assumes it
 // and the lemma states it again, so that the state model names a lemma; it proves nothing beyond the
-// restriction. What the model shows besides is that the end leaves the two sessions able to make a new pipe
-// (two_group_members_make_a_new_pipe_after_the_first_ended) and that a pipe made after an end carries a packet
-// (pipe_made_after_an_end_carries_a_setup_packet). The variant WITHOUT_ERASURE_OF_ENDED_PIPE_KEYS, which keeps
-// the keys of an ended pipe, breaks it.
+// restriction. What the model shows besides is that the end leaves the two sessions able to make a new pipe and
+// use it (two_group_members_make_a_new_pipe_after_the_first_ended). The variant WITHOUT_ERASURE_OF_ENDED_PIPE_KEYS,
+// which keeps the keys of an ended pipe, breaks it.
 // property (axiom 6): after a pipe ends, a packet is accepted only under a new one.
 //   "A device accepts a packet only if it belongs to its current pipe with the sender, and at most once."
 #ifdef WITHOUT_ERASURE_OF_ENDED_PIPE_KEYS

@@ -1705,10 +1705,6 @@ lemma = "two_group_members_make_a_new_pipe_after_the_first_ended"
 tests = ["tests/conformance/tests/captured_model.rs::an_ended_pipe_opens_nothing_and_is_made_again", "tests/conformance/tests/life_cycle.rs::the_whole_life_of_a_group"]
 
 [[keys_run]]
-lemma = "pipe_made_after_an_end_carries_a_setup_packet"
-tests = ["tests/conformance/tests/captured_model.rs::an_ended_pipe_opens_nothing_and_is_made_again", "tests/conformance/tests/life_cycle.rs::the_whole_life_of_a_group"]
-
-[[keys_run]]
 lemma = "host_reports_that_it_cannot_bring_a_member_to_the_epoch"
 tests = ["tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_forward_stops"]
 

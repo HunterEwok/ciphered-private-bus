@@ -232,11 +232,10 @@ and with `ALL PASS`.
      to the next epoch only by a record the next owner key approved, unless that key is revealed or is no
      owner key;
    - a **run** is one the prover must build, named by what happens in it: a bootstrapping by a long code
-     and by a short one, two members that exchange packets, a pipe made again after its end and a
-     packet taken under a pipe made after an end, the owner key update and the closure with their
-     members behind, a former host, a new device that becomes the host from a group copy after the
-     host is lost, a member that becomes the host, a removal and a new group state brought by anybody,
-     and a device that finds its key copied;
+     and by a short one, two members that exchange packets, a pipe made again after its end, the owner
+     key update and the closure with their members behind, a former host, a new device that becomes the
+     host from a group copy after the host is lost, a member that becomes the host, a removal and a new
+     group state brought by anybody, and a device that finds its key copied;
    - an **exception** is a run too. A property names its exceptions, such as a session captured while it
      ran, and for every exception there is a run the prover must build, in a small world stated in the
      lemma, with no capture the exception does not name: an exception no run reaches would make the
@@ -251,11 +250,6 @@ and with `ALL PASS`.
    under a leaked code secret, is narrower than its exception: the code is long, the host founded
    the group and the group owner has approved no group state yet, and the run has one exchange.
    It shows that the exception is reached, not that a short code or a later group state reaches it.
-   Two runs show a pipe made again. In `two_group_members_make_a_new_pipe_after_the_first_ended` two
-   members make a pipe, a packet is taken under it, both end it, and both make a new pipe in the same
-   sessions. In `pipe_made_after_an_end_carries_a_setup_packet` a member that has answered the host
-   ends its pipe, a new pipe is made, and a packet is taken under it. No run shows a packet taken
-   under the new pipe where, before the end, each member had answered the other and taken its answer.
 3. **Variants.** The header of `keys.spthy` lists variants of the model with one defect each, named
    `WITHOUT_...` by the check they leave out, and the lemma each must falsify; the prover must find the
    counterexample. The output calls it a **breakage** of that lemma and says after `when` what the

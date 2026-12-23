@@ -64,7 +64,6 @@ impl Sink for Bytes {
     }
 }
 
-/// A key pair of `signer`, from the first candidate that is a key: (private, public).
 /// The generation of the records a test gives back first.
 pub(super) const FIRST_GENERATION: u32 = 0;
 /// The mark in a record that a name follows.
@@ -72,6 +71,7 @@ pub(super) const NAME_PRESENT_MARK: u8 = 1;
 /// The mark in a record that no name follows.
 pub(super) const NAME_ABSENT_MARK: u8 = 0;
 
+/// A key pair of `signer`, from the first candidate that is a key: (private, public).
 pub(super) fn key_pair(crypto: &dyn SuiteCrypto, signer: Signer) -> (Vec<u8>, Vec<u8>) {
     key_pair_from(crypto, signer, FIRST_CANDIDATE_BYTE)
 }

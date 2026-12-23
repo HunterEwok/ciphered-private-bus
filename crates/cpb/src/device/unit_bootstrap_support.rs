@@ -63,8 +63,9 @@ pub(super) const MOST_ROUNDS: usize = 32;
 /// The first byte of the candidates for the device keys held outside the library, one for each side.
 pub(super) const FIRST_KEY_BYTES: [u8; 2] = [0x20, 0x21];
 /// The first byte of the candidates for the keys of the devices whose admission requests a test gives
-/// back, by the order of the requests.
-const FIRST_REQUEST_KEY_BYTES: [u8; 2] = [0x21, 0x51];
+/// back, by the order of the requests. In suite 0x0005 a candidate of equal bytes is a key only up to
+/// 0x3F: the order of its curve is just above 2^254 (RFC 7836, Appendix A.2).
+const FIRST_REQUEST_KEY_BYTES: [u8; 2] = [0x21, 0x31];
 /// A byte of the random input of the signatures made outside the library.
 const RANDOMNESS_BYTE: u8 = 0x5C;
 

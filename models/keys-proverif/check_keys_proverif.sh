@@ -27,6 +27,10 @@
 # traceBacktracking, reconstructTrace): they change how ProVerif looks for a trace, never the model
 # or the answer true, and a trace it prints is still a trace of the whole model.
 #
+# A breakage comment may hold a line "breakage names: NAME[VARIABLES]" too: in the file of that
+# breakage `new NAME[...]` gets these variables in its brackets. They say how ProVerif tells apart the
+# names that the copies of a process make, and leave the process as it is.
+#
 # A parallel branch `( ... )` after a comment "not in the breakages of NAME, ...: why" is replaced by
 # `0` in the files of the breakages of those properties only, so that ProVerif saturates fewer
 # rules there. A process without some of its parallel branches has only traces of the whole
@@ -138,6 +142,7 @@ breakage_comment = re.compile(
     r"\(\*\s*breakage of ([a-z][a-z0-9_]*):\s*(.*?)(?:\n\s*breakage code:\s*(.*?))?\s*\*\)", re.S)
 narrow_comment = re.compile(r"in runs and breakages: ([a-z_]+) for ([a-z_]+)")
 setting_line = re.compile(r"\n\s*(?:breakage|run) setting:\s*(set ([A-Za-z]+) = [A-Za-z0-9]+\.)")
+names_line = re.compile(r"\n\s*breakage names:\s*([a-z][a-z0-9_]*)\[([a-z0-9_, ]+)\]")
 trace_search_settings = {"unifyDerivation", "traceBacktracking", "reconstructTrace"}
 no_breakage_comment = re.compile(r"\(\*\s*no breakage of ([a-z][a-z0-9_]*):\s*(.*?)\s*\*\)", re.S)
 without_breakage = []
@@ -270,6 +275,15 @@ def leave_out_branches(text, name):
     return text
 
 
+def with_name_variables(text, comment):
+    """The text with the variables that the comment of a breakage gives to the names it lists."""
+    for name, variables in names_line.findall(comment):
+        text, replaced = re.subn(rf"\bnew {name}\[[^\]]*\]", f"new {name}[{variables}]", text)
+        if replaced != 1:
+            raise ValueError(f"\"breakage names\" needs one `new {name}[...]`, found {replaced}")
+    return text
+
+
 def break_statement(text, position, code):
     """The part with the statement that follows position (after any further comments) replaced:
     by `code` when the breakage gives one, otherwise an `if CONDITION then` becomes
@@ -324,15 +338,16 @@ for file_name in sorted(os.listdir(model_dir)):
     for found in breakage_comment.finditer(text):
         name, changed, code = found.groups()
         settings = settings_of(found.group(0), file_name, f"breakage of {name}")
-        changed = setting_line.sub("", "\n" + changed).strip()
-        code = setting_line.sub("", "\n" + code).strip() if code else code
+        changed = names_line.sub("", setting_line.sub("", "\n" + changed)).strip()
+        if code:
+            code = names_line.sub("", setting_line.sub("", "\n" + code)).strip()
         if name not in properties:
             errors.append(f"{file_name}: breakage of a property that does not exist: {name}")
             continue
         broken.add(name)
         try:
-            broken_body = without_queries(
-                leave_out_branches(break_statement(text, found.end(), code), name))
+            broken_body = with_name_variables(without_queries(leave_out_branches(
+                break_statement(text, found.end(), code), name)), found.group(0))
         except ValueError as error:
             errors.append(f"{file_name}: {error}")
             continue

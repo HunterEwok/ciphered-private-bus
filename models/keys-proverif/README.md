@@ -72,7 +72,8 @@ each trace found is a trace of the full model. Properties use lists of any lengt
 
 A breakage may also leave out parallel branches of a process that its attack does not use, each named
 in the model with the reason it is not needed. A run or a breakage may tell ProVerif not to unify
-derivations while it looks for a trace. Both change only the search: an answer "false" still comes with
+derivations while it looks for a trace, and a breakage may tell it which variables tell the names of
+two copies of a process apart. All three change only the search: an answer "false" still comes with
 a trace of the process, and the properties and runs keep every branch.
 
 ## Assumptions

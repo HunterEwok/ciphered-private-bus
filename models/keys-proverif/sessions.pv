@@ -438,9 +438,14 @@ let Device(seed: group_seed, device_signing_key: signing_key, partner: verificat
             kind_owner_key_update, update), update_signature) then
           event SessionEndedByOwnerKeyUpdate(device_key, session_reference(own_session_key),
             held_group, new_owner_key);
+          (* The attack needs both devices of the pair, whose lines have different places in one list
+             of lines. With no variables in its brackets, a session private key would be the same name
+             for every group state, and ProVerif would derive it from a list in which the line of the
+             device is the first; so in this breakage its name holds the group state. *)
           (* breakage of ended_session_payload_stays_secret: the device keeps its session key pair in
              the next epoch
-             breakage code: let next_session_key = session_key in *)
+             breakage code: let next_session_key = session_key in
+             breakage names: session_key[held_group, state] *)
           new next_session_key[]: decapsulation_key;
           out(network, next_session_key) )
         |

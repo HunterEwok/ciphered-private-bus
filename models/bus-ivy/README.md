@@ -17,16 +17,21 @@ comment above it names the place. They cover:
 - the [axioms](../../docs/spec/goals.md#axioms): a device performs only permitted actions, only
   group members exchange packets, a device accepts a signature of one above it only if it is
   current, never rolls back what it has accepted, and accepts a packet only in its current pipe
-  with the sender and at most once;
+  with the sender and at most once; so too for a kind of packet that has only its sequence number,
+  and for the sessions of a sender whose link was taken away and given back;
 - [group integrity](../../docs/spec/goals.md#2-group-integrity): group states the group owner
   approves, the group state certificate the host issues, and removal of a group member by a new
   group state;
 - [transfer independence](../../docs/spec/goals.md#3-direct-exchange-and-transfer-independence)
   and [flow control](../../docs/spec/goals.md#4-flow-control): a transfer ends with a change of the
   group state or a restart of its sender or receiver, and the receiver accepts no packet beyond the
-  transfer length, its own limit or its threshold;
-- [limiting damage](../../docs/spec/goals.md#8-limiting-damage): sessions and boot counts,
-  evidence of a copied key, key revocation, and no return of a copied key by bootstrapping;
+  transfer length, its own limit or its threshold; it makes room for a new transfer by forgetting a
+  finished one, while the open ones go on below the threshold;
+- [confidentiality](../../docs/spec/goals.md#7-confidentiality-and-authenticity): a device seals no
+  two packets with the same key and sequence number;
+- [limiting damage](../../docs/spec/goals.md#8-limiting-damage): sessions, boot counts
+  that a device stores before it announces them, evidence of a copied key, key revocation, and no
+  return of a copied key by bootstrapping;
 - [suspension](../../docs/spec/goals.md#9-suspension): suspensions the host records under a host
   number, and no exchange with devices other than the host before the group state certificate;
 - [recovery, owner key update and group closure](../../docs/spec/goals.md#10-recovery-owner-key-update-and-group-closure):
@@ -78,11 +83,13 @@ creation of the group on, to show that what the properties speak about does happ
 between two group members, a new host on a new device, on a bootstrapped device and on a group
 member, a former host that learns of the change, a group member that passes through the epochs it
 missed, one that waits for owner key updates the host no longer keeps, a copied key that the host
-revokes, a suspension that is lifted, the group closure, and what the goals name as residual risk
+revokes, a suspension that is lifted, a link that is taken away and given back, a device that
+restarts between storing a boot count and announcing it, an open transfer that goes on after a
+later one has made room for another, the group closure, and what the goals name as residual risk
 of a stolen owner key. Every step of the model is in at least one run.
 
 The last two scripts check several variants at a time, half as many as there are processors;
-`--jobs` sets another number.
+`--jobs` sets another number. The longest runs start first.
 
 ## What it assumes
 
@@ -102,21 +109,33 @@ The numbers are those of the
 - **6.** A group member holds its group state whole.
 - **8.** Only the host and the new device know a bootstrapping code; a compromised host may use it.
 
-Numbers of epochs, group states, sessions, transfers and packets are ordered and do not wrap. A
-group state and a group state certificate are well formed, as Sections 6.1, 6.2 and 6.7 of the
-message format require.
+What a device knows of a copied key it keeps in the model for good. By the message format the host
+keeps the evidence as long as the group state has a line with that key.
+
+An encapsulation is made for one pipe, and a device derives the keys of a pipe once: while the pipe
+lasts, another encapsulation for the same two sessions changes nothing.
+
+Numbers of epochs, group states, sessions, transfers and packets, and sequence numbers, are ordered
+and do not wrap. A group state and a group state certificate are well formed, as Sections 6.1, 6.2
+and 6.7 of the message format require.
 
 ## What it leaves out
 
 - **Safety alone.** The model shows that nothing bad happens, not that an exchange succeeds: the
   attacker may stop any message.
-- **Cryptography and bytes.** Encodings, lengths, sequence numbers and the exchange of
-  bootstrapping belong to the message format and to the models of the keys.
+- **Cryptography and bytes.** Encodings, lengths and the exchange of bootstrapping belong to the
+  message format and to the models of the keys.
+- **Gaps in sequence numbers.** Under one key they only grow; that they grow by one is left out,
+  which allows more. A packet with a number of its own, such as a data packet, is taken under any
+  key between the two sessions, which gives the attacker more than the message format does.
+- **State request, line and evidence packets.** Of the kinds without a number of their own the
+  model has the update unavailable packet; a sequence number guards the others in the same way. What
+  a line or evidence says may be delivered at any time without them.
 - **Inclusion proofs.** A device reads names and permissions from the signed group state itself.
 - **Time, queues and limits of memory**, display names, application protocols, admission requests
   and the count of packets that fail authentication.
-- **Messages that only ask for another one**: a state request packet, `KeyNotInGroup` and
-  `AnnouncementWithState`. What they ask for may be delivered at any time without them.
+- **Messages that only ask for another one**: `KeyNotInGroup` and `AnnouncementWithState`. What they
+  ask for may be delivered at any time without them.
 - **What a session stands for.** One step begins a new session both after a restart and within
   one startup.
 

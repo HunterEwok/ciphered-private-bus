@@ -101,15 +101,41 @@ def become_host(device: str, state: str, session: str) -> str:
     )
 
 
-def link(one: str, other: str, state: str, group: str = "first_group") -> str:
-    """Two devices hold a pipe between the sessions named after them."""
+def take_next_state_on_all(state: str, next_state: str) -> str:
+    """The host, the lamp and the switch take the next group state of the first epoch."""
+    return (
+        approve_state("hub", "first_group", next_state, "hub_session", after=state)
+        + f"""
+        take_state_as_member(lamp, first_group, {next_state}, lamp_session)
+        take_state_as_member(switch, first_group, {next_state}, switch_session)
+    """
+    )
+
+
+def device_of(session: str) -> str:
+    """A session has the name of its device; `next_` stands before that of a later session."""
+    return session.removeprefix("next_").removesuffix("_session")
+
+
+def link(one_session: str, other_session: str, state: str, group: str = "first_group", again: str = "") -> str:
+    """Two devices hold a pipe: one takes the announcement of the other and answers it first.
+
+    `again` begins the names of the encapsulations and keys of a pipe that comes back between two
+    sessions.
+    """
+    one, other = device_of(one_session), device_of(other_session)
+    from_one, from_other = f"{again}{one}_encapsulation_for_{other}", f"{again}{other}_encapsulation_for_{one}"
+    key, other_key = f"{again}{one}_to_{other}_key", f"{again}{other}_to_{one}_key"
     return f"""
-        take_session({one}, {state}, {other}_session, {group})
-        take_session({other}, {state}, {one}_session, {group})
-        address_session({one}, {one}_session, {other}_session, {group})
-        address_session({other}, {other}_session, {one}_session, {group})
-        hold_pipe({one}, {one}_session, {other}_session, {group})
-        hold_pipe({other}, {other}_session, {one}_session, {group})
+        announce_session({other}, {other_session})
+        take_session({one}, {state}, {other_session}, {group})
+        address_session({one}, {one_session}, {other_session}, {group}, {from_one})
+        take_session({other}, {state}, {one_session}, {group})
+        address_session({other}, {other_session}, {one_session}, {group}, {from_other})
+        hold_pipe({one}, {one_session}, {other_session}, {group}, {from_one}, {from_other},
+                  {key}, {other_key})
+        hold_pipe({other}, {other_session}, {one_session}, {group}, {from_other}, {from_one},
+                  {other_key}, {key})
     """
 
 
@@ -123,6 +149,19 @@ ADMIT_LAMP = (
     + "take_state_as_member(lamp, first_group, second_state, lamp_session)"
 )
 
+ADMIT_LAMP_AND_SWITCH = (
+    BOOTSTRAP_LAMP
+    + "bootstrap_device(hub, switch, first_state, switch_session)"
+    + take_next_state_on_all("first_state", "second_state")
+)
+
+# The switch and the lamp have a pipe, and the third group state no longer links them.
+TAKE_LINK_AWAY = (
+    ADMIT_LAMP_AND_SWITCH
+    + link("switch_session", "lamp_session", "second_state")
+    + take_next_state_on_all("second_state", "third_state")
+)
+
 # A group member takes the copy with the group state it holds.
 LAMP_TAKES_COPY = """
     take_copy_as_member(lamp, first_group, first_group, second_state, first_group, first_group,
@@ -134,20 +173,23 @@ LAMP_WAITS = (
     ADMIT_LAMP
     + update_key_on_the_host("hub", "first_group", "second_group", "next_hub_session")
     + "drop_owner_key_updates(hub, oldest_kept_epoch)"
-    + link("next_hub", "lamp", "second_state").replace("(next_hub,", "(hub,")
+    + link("next_hub_session", "lamp_session", "second_state")
     + """
-        send_update_unavailable(hub, next_hub_session, lamp_session, first_group)
-        take_update_unavailable(lamp, lamp_session, second_state, next_hub_session, first_group)
+        send_update_unavailable(hub, next_hub_session, lamp_session, first_group, hub_to_lamp_key,
+                                first_sequence_number)
+        take_update_unavailable(lamp, lamp_session, second_state, next_hub_session, first_group,
+                                hub_to_lamp_key, first_sequence_number)
     """
 )
 
 # The attacker has the keys of the hub and a pipe with the lamp under them.
 CAPTURE_HUB = """
     attacker_compromises_device(hub)
-    attacker_addresses(hub_session, lamp_session, first_group)
+    attacker_addresses(hub_session, lamp_session, first_group, attacker_encapsulation)
     take_session(lamp, second_state, hub_session, first_group)
-    address_session(lamp, lamp_session, hub_session, first_group)
-    hold_pipe(lamp, lamp_session, hub_session, first_group)
+    address_session(lamp, lamp_session, hub_session, first_group, lamp_encapsulation)
+    hold_pipe(lamp, lamp_session, hub_session, first_group, lamp_encapsulation,
+              attacker_encapsulation, lamp_to_hub_key, hub_to_lamp_key)
 """
 
 # Two sessions of the switch under one boot count: its key is copied.
@@ -231,12 +273,10 @@ RUNS = (
             take_owner_key_update(hub, first_group, second_group, next_hub_session)
             take_state_as_member(hub, second_group, third_state, next_hub_session)
         """
-        + link("next_hub", "next_lamp", "third_state", "second_group")
-        .replace("(next_hub,", "(hub,")
-        .replace("(next_lamp,", "(lamp,")
+        + link("next_lamp_session", "next_hub_session", "third_state", "second_group")
         + """
             send_certificate(lamp, next_lamp_session, next_hub_session, second_group,
-                             third_certificate)
+                             third_certificate, lamp_to_hub_key, first_sequence_number)
             take_certificate(hub, next_hub_session, third_state, next_lamp_session, second_group,
                              third_certificate)
         """,
@@ -323,6 +363,7 @@ RUNS = (
         + """
             take_owner_key_update(hub, first_group, second_group, next_hub_session)
             take_state_as_member(hub, second_group, third_state, next_hub_session)
+            announce_session(lamp, next_lamp_session)
             take_session(hub, third_state, next_lamp_session, second_group)
             pass_evidence(hub, switch, third_state, next_lamp_session)
             take_evidence(lamp, third_state, switch, switch_session, first_group,
@@ -340,7 +381,7 @@ RUNS = (
     Run(
         name="bootstrapped_device_has_a_pipe_with_the_host",
         address="axiom 2: the host exchanges packets with a device that is not a group member yet",
-        steps=BOOTSTRAP_LAMP + link("hub", "lamp", "first_state"),
+        steps=BOOTSTRAP_LAMP + link("hub_session", "lamp_session", "first_state"),
         then="pipe(hub, lamp_session, first_group) & ~state_names(first_state, lamp)",
     ),
     Run(
@@ -410,6 +451,7 @@ RUNS = (
         address="goal 8: the host revokes a copied key, and the device with that key stops",
         steps=ADMIT_LAMP
         + """
+            announce_session(lamp, lamp_session)
             attacker_compromises_device(lamp)
             attacker_begins_session(copied_session)
             attacker_announces(copied_session, first_group)
@@ -438,7 +480,7 @@ RUNS = (
         """,
         then="held_state(lamp, third_state) & held_group(lamp, second_group)"
         " & role(lamp) = group_member & ~waits_for_updates(lamp)"
-        " & took_update_unavailable(lamp_session, next_hub_session, first_group)",
+        " & took_update_unavailable(hub_to_lamp_key, first_sequence_number)",
     ),
     Run(
         name="compromised_host_makes_a_member_wait",
@@ -446,12 +488,13 @@ RUNS = (
         steps=ADMIT_LAMP
         + CAPTURE_HUB
         + """
-            attacker_seals_update_unavailable(hub_session, lamp_session, first_group)
-            take_update_unavailable(lamp, lamp_session, second_state, hub_session, first_group)
+            attacker_seals_update_unavailable(hub_to_lamp_key, first_sequence_number)
+            take_update_unavailable(lamp, lamp_session, second_state, hub_session, first_group,
+                                    hub_to_lamp_key, first_sequence_number)
         """,
         then="waits_for_updates(lamp) & role(lamp) = group_member"
         " & current_session(lamp, lamp_session)"
-        " & ~made_update_unavailable(hub_session, lamp_session, first_group)",
+        " & ~made_update_unavailable(hub_to_lamp_key, first_sequence_number)",
     ),
     Run(
         name="compromised_host_sends_as_the_host",
@@ -478,24 +521,85 @@ RUNS = (
         " end_of_transfer)",
     ),
     Run(
+        name="removed_link_leaves_the_boot_count",
+        address="axiom 5: a device remembers the boot count of a sender whose link was taken away",
+        steps=TAKE_LINK_AWAY,
+        then="~pipe(lamp, switch_session, first_group) & ~peer_session(lamp, switch_session)"
+        " & remembers_boot_count(lamp, switch)"
+        " & highest_boot_count(lamp, switch) = session_boot_count(switch_session)",
+    ),
+    Run(
+        name="link_is_given_back",
+        address="axiom 5: the same session is taken again once the link is back, under new keys",
+        steps=TAKE_LINK_AWAY
+        + take_next_state_on_all("third_state", "fourth_state")
+        + link("switch_session", "lamp_session", "fourth_state", again="new_"),
+        then="~may_send(third_state, lamp, switch) & ~may_send(third_state, switch, lamp)"
+        " & pipe(lamp, switch_session, first_group) & opens_with(lamp, new_switch_to_lamp_key)"
+        " & ~opens_with(lamp, switch_to_lamp_key)",
+    ),
+    Run(
+        name="restarted_receiver_takes_an_earlier_session",
+        address="Assumption 7: what a receiver remembers of a sender lasts as long as its own session",
+        steps=ADMIT_LAMP
+        + """
+            announce_session(hub, hub_session)
+            take_session(lamp, second_state, hub_session, first_group)
+            start_session(hub, next_hub_session)
+            announce_session(hub, next_hub_session)
+            take_session(lamp, second_state, next_hub_session, first_group)
+            start_session(lamp, next_lamp_session)
+            take_session(lamp, second_state, hub_session, first_group)
+        """,
+        then="peer_session(lamp, hub_session) & took_session(lamp_session, next_hub_session)"
+        " & session_boot_count(hub_session) < session_boot_count(next_hub_session)",
+    ),
+    Run(
+        name="device_restarts_before_it_announces",
+        address="Assumption 5: a boot count that was stored and not announced is passed over",
+        steps=CREATE_GROUP
+        + """
+            start_session(hub, unannounced_session)
+            start_session(hub, next_hub_session)
+            announce_session(hub, next_hub_session)
+        """,
+        then="~announced(unannounced_session, first_group) & announced(next_hub_session, first_group)"
+        " & session_boot_count(unannounced_session) < session_boot_count(next_hub_session)",
+    ),
+    Run(
+        name="next_update_unavailable_packet_is_taken",
+        address="axiom 6: a second packet of a kind without a number of its own is taken as well",
+        steps=LAMP_WAITS
+        + """
+            send_update_unavailable(hub, next_hub_session, lamp_session, first_group,
+                                    hub_to_lamp_key, second_sequence_number)
+            take_update_unavailable(lamp, lamp_session, second_state, next_hub_session,
+                                    first_group, hub_to_lamp_key, second_sequence_number)
+        """,
+        then="took_update_unavailable(hub_to_lamp_key, first_sequence_number)"
+        " & took_update_unavailable(hub_to_lamp_key, second_sequence_number)"
+        " & first_sequence_number < second_sequence_number",
+    ),
+    Run(
         name="host_transfer_ends",
         address="goal 4: a transfer from the host, one packet of it sent again, arrives whole and is forgotten",
         steps=ADMIT_LAMP
         + "issue_certificate(hub, second_state, second_certificate)"
-        + link("hub", "lamp", "second_state")
+        + link("hub_session", "lamp_session", "second_state")
         + """
-            open_transfer(hub, hub_session, second_state, lamp_session, transfer, last_packet)
+            open_transfer(hub, hub_session, second_state, lamp_session, transfer, last_packet,
+                          hub_to_lamp_key, first_sequence_number)
             take_setup(lamp, lamp_session, second_state, hub_session, transfer, last_packet,
                        own_limit)
             send_data(hub, hub_session, second_state, lamp_session, transfer, last_packet,
-                      first_packet, more_packets)
+                      first_packet, more_packets, hub_to_lamp_key, second_sequence_number)
             send_data(hub, hub_session, second_state, lamp_session, transfer, last_packet,
-                      first_packet, more_packets)
+                      first_packet, more_packets, hub_to_lamp_key, third_sequence_number)
             take_data(lamp, lamp_session, second_state, hub_session, transfer, first_packet,
                       more_packets)
             forget_packets(lamp, hub_session, transfer, first_packet)
             send_data(hub, hub_session, second_state, lamp_session, transfer, last_packet,
-                      last_packet, end_of_transfer)
+                      last_packet, end_of_transfer, hub_to_lamp_key, fourth_sequence_number)
             take_data(lamp, lamp_session, second_state, hub_session, transfer, last_packet,
                       end_of_transfer)
             forget_transfers(lamp, hub_session, transfer)
@@ -503,24 +607,61 @@ RUNS = (
         """,
         then="accepted_data(lamp_session, hub_session, second_state, transfer, last_packet,"
         " end_of_transfer) & first_packet < last_packet"
-        " & transfer_forgotten(lamp, hub_session, transfer)",
+        " & transfer_number_refused(lamp, hub_session, transfer)",
+    ),
+    Run(
+        name="finished_transfer_makes_room",
+        address="goal 4: an open transfer goes on below the threshold, and a new one is taken above it",
+        steps=ADMIT_LAMP
+        + "issue_certificate(hub, second_state, second_certificate)"
+        + link("hub_session", "lamp_session", "second_state")
+        + """
+            open_transfer(hub, hub_session, second_state, lamp_session, long_transfer, last_packet,
+                          hub_to_lamp_key, first_sequence_number)
+            open_transfer(hub, hub_session, second_state, lamp_session, short_transfer, last_packet,
+                          hub_to_lamp_key, second_sequence_number)
+            take_setup(lamp, lamp_session, second_state, hub_session, long_transfer, last_packet,
+                       own_limit)
+            take_setup(lamp, lamp_session, second_state, hub_session, short_transfer, last_packet,
+                       own_limit)
+            send_data(hub, hub_session, second_state, lamp_session, short_transfer, last_packet,
+                      last_packet, end_of_transfer, hub_to_lamp_key, third_sequence_number)
+            take_data(lamp, lamp_session, second_state, hub_session, short_transfer, last_packet,
+                      end_of_transfer)
+            forget_finished_transfer(lamp, hub_session, short_transfer, last_packet)
+            send_data(hub, hub_session, second_state, lamp_session, long_transfer, last_packet,
+                      first_packet, more_packets, hub_to_lamp_key, fourth_sequence_number)
+            take_data(lamp, lamp_session, second_state, hub_session, long_transfer, first_packet,
+                      more_packets)
+            open_transfer(hub, hub_session, second_state, lamp_session, new_transfer, last_packet,
+                          hub_to_lamp_key, fifth_sequence_number)
+            take_setup(lamp, lamp_session, second_state, hub_session, new_transfer, last_packet,
+                       own_limit)
+        """,
+        then="transfer_number_refused(lamp, hub_session, long_transfer)"
+        " & packet_taken(lamp, hub_session, long_transfer, first_packet)"
+        " & transfer_taken(lamp, hub_session, new_transfer)"
+        " & ~transfer_taken(lamp, hub_session, short_transfer)",
     ),
     Run(
         name="suspension_is_lifted",
         address="goal 9: a group member is suspended, then opens a transfer again",
         steps=ADMIT_LAMP
         + "issue_certificate(hub, second_state, second_certificate)"
-        + link("hub", "lamp", "second_state")
+        + link("hub_session", "lamp_session", "second_state")
         + """
             issue_certificate(hub, second_state, suspending_certificate)
-            send_certificate(hub, hub_session, lamp_session, first_group, suspending_certificate)
+            send_certificate(hub, hub_session, lamp_session, first_group, suspending_certificate,
+                             hub_to_lamp_key, first_sequence_number)
             take_certificate(lamp, lamp_session, second_state, hub_session, first_group,
                              suspending_certificate)
             issue_certificate(hub, second_state, lifting_certificate)
-            send_certificate(hub, hub_session, lamp_session, first_group, lifting_certificate)
+            send_certificate(hub, hub_session, lamp_session, first_group, lifting_certificate,
+                             hub_to_lamp_key, second_sequence_number)
             take_certificate(lamp, lamp_session, second_state, hub_session, first_group,
                              lifting_certificate)
-            open_transfer(lamp, lamp_session, second_state, hub_session, transfer, last_packet)
+            open_transfer(lamp, lamp_session, second_state, hub_session, transfer, last_packet,
+                          lamp_to_hub_key, first_sequence_number)
         """,
         then="certificate_suspends(suspending_certificate, lamp)"
         " & was_accepted_certificate(lamp, suspending_certificate)"
@@ -529,29 +670,26 @@ RUNS = (
     Run(
         name="members_exchange_a_transfer",
         address="goal 3: a transfer goes from one group member to another, not through the host",
-        steps=BOOTSTRAP_LAMP
-        + "bootstrap_device(hub, switch, first_state, switch_session)"
-        + approve_state("hub", "first_group", "second_state", "hub_session", after="first_state")
+        steps=ADMIT_LAMP_AND_SWITCH
+        + "issue_certificate(hub, second_state, second_certificate)"
+        + link("hub_session", "lamp_session", "second_state")
+        + link("hub_session", "switch_session", "second_state")
+        + link("switch_session", "lamp_session", "second_state")
         + """
-            take_state_as_member(lamp, first_group, second_state, lamp_session)
-            take_state_as_member(switch, first_group, second_state, switch_session)
-            issue_certificate(hub, second_state, second_certificate)
-        """
-        + link("hub", "lamp", "second_state")
-        + link("hub", "switch", "second_state")
-        + link("switch", "lamp", "second_state")
-        + """
-            send_certificate(hub, hub_session, lamp_session, first_group, second_certificate)
+            send_certificate(hub, hub_session, lamp_session, first_group, second_certificate,
+                             hub_to_lamp_key, first_sequence_number)
             take_certificate(lamp, lamp_session, second_state, hub_session, first_group,
                              second_certificate)
-            send_certificate(hub, hub_session, switch_session, first_group, second_certificate)
+            send_certificate(hub, hub_session, switch_session, first_group, second_certificate,
+                             hub_to_switch_key, first_sequence_number)
             take_certificate(switch, switch_session, second_state, hub_session, first_group,
                              second_certificate)
-            open_transfer(switch, switch_session, second_state, lamp_session, transfer, last_packet)
+            open_transfer(switch, switch_session, second_state, lamp_session, transfer, last_packet,
+                          switch_to_lamp_key, first_sequence_number)
             take_setup(lamp, lamp_session, second_state, switch_session, transfer, last_packet,
                        own_limit)
             send_data(switch, switch_session, second_state, lamp_session, transfer, last_packet,
-                      last_packet, end_of_transfer)
+                      last_packet, end_of_transfer, switch_to_lamp_key, second_sequence_number)
             take_data(lamp, lamp_session, second_state, switch_session, transfer, last_packet,
                       end_of_transfer)
         """,
@@ -649,9 +787,12 @@ def check_runs(model: str, jobs: int, folder: Path, report: Report) -> None:
         possible = is_possible(variant_of(model, run), run.name, folder)
         return possible, time.monotonic() - begin
 
-    for run, (possible, seconds) in run_together(jobs, result_of, RUNS):
+    def size_of(run: Run) -> int:
+        return len(calls_of(run.steps))
+
+    for run, (possible, seconds) in run_together(jobs, result_of, RUNS, size_of):
         report.add(
-            f"run {run.name}, {len(calls_of(run.steps))} steps, {seconds:.0f} s",
+            f"run {run.name}, {size_of(run)} steps, {seconds:.0f} s",
             run.address,
             "possible" if possible else "impossible",
             "possible",

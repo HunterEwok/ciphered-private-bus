@@ -147,12 +147,18 @@ def default_jobs() -> int:
     return max(1, (os.cpu_count() or 1) // 2)
 
 
-def run_together(jobs: int, run: Callable, items: Iterable) -> Iterator[tuple]:
-    """Runs a check for several items at a time and gives each with its result, in their order."""
+def run_together(jobs: int, run: Callable, items: Iterable, size: Callable | None = None) -> Iterator[tuple]:
+    """Runs a check for several items at a time and gives each with its result, in their order.
+
+    With `size` the largest items start first, so that no long check is left alone at the end.
+    """
     items = list(items)
+    order = sorted(range(len(items)), key=lambda place: -size(items[place]) if size else place)
     pool = ThreadPoolExecutor(jobs)
     try:
-        yield from zip(items, pool.map(run, items), strict=True)
+        started = {place: pool.submit(run, items[place]) for place in order}
+        for place, item in enumerate(items):
+            yield item, started[place].result()
     finally:
         # After an interrupt no further check begins.
         pool.shutdown(cancel_futures=True)

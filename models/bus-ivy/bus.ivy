@@ -32,6 +32,7 @@ type host_number
 type boot_count
 type transfer_number
 type packet_number
+type sequence_number
 
 instantiate epoch_order : total_order(epoch)
 instantiate group_state_number_order : total_order(group_state_number)
@@ -39,6 +40,7 @@ instantiate host_number_order : total_order(host_number)
 instantiate boot_count_order : total_order(boot_count)
 instantiate transfer_number_order : total_order(transfer_number)
 instantiate packet_number_order : total_order(packet_number)
+instantiate sequence_number_order : total_order(sequence_number)
 
 # The next epoch is one above (Format 6.5: "the device counts it").
 relation next_epoch(E:epoch, F:epoch)
@@ -100,6 +102,25 @@ axiom [host_is_not_revoked] ~certificate_revokes(C, state_host(certificate_state
 type session
 function session_device(N:session) : device
 function session_boot_count(N:session) : boot_count
+
+# A secret encapsulated to the public key of the session key pair of another device, in an addressed
+# session announcement (Format 7.2).
+type encapsulation
+
+# The key of one direction of a pipe. It is derived from the encapsulations of both sides, from both
+# sessions and from the Group: the same ones give the same key (Format 10.2).
+type packet_key
+function key_sender(K:packet_key) : session
+function key_receiver(K:packet_key) : session
+function key_group(K:packet_key) : group
+function sender_encapsulation(K:packet_key) : encapsulation
+function receiver_encapsulation(K:packet_key) : encapsulation
+
+axiom [key_is_derived]
+    key_sender(K) = key_sender(L) & key_receiver(K) = key_receiver(L) & key_group(K) = key_group(L)
+    & sender_encapsulation(K) = sender_encapsulation(L)
+    & receiver_encapsulation(K) = receiver_encapsulation(L)
+    -> K = L
 
 # The end-of-transfer flag of a data packet (Format 9.5).
 type end_flag = {more_packets, end_of_transfer}
@@ -175,7 +196,14 @@ relation copy_is_saved(D:device)                        # the application has th
 relation current_session(D:device, M:session)
 relation ready(D:device)                    # holds a certificate of its state in this session
 relation peer_session(D:device, N:session)  # the session D holds of another device
+relation remembers_boot_count(D:device, X:device)   # D has taken a session of X in its session
+function highest_boot_count(D:device, X:device) : boot_count    # and this is the highest of them
 relation pipe(D:device, N:session, G:group) # D holds the keys of its pipe with N, over G
+relation own_encapsulation(D:device, N:session, G:group, E:encapsulation)   # made for that pipe
+relation seals_with(D:device, K:packet_key)
+relation opens_with(D:device, K:packet_key)
+relation sequence_number_used(D:device, K:packet_key, Q:sequence_number)
+relation update_unavailable_taken(D:device, K:packet_key, Q:sequence_number)
 
 # D was told that the host lacks the owner key updates it needs, and waits for them (Format 9.8). No
 # step depends on it: such a device acts as any group member. It stays over start_session, which is
@@ -192,7 +220,7 @@ relation taken_length(D:device, N:session, T:transfer_number, L:packet_number)
 relation taken_limit(D:device, N:session, T:transfer_number, L:packet_number)
 relation end_taken(D:device, N:session, T:transfer_number, P:packet_number)
 relation packet_taken(D:device, N:session, T:transfer_number, P:packet_number)
-relation transfer_forgotten(D:device, N:session, T:transfer_number)     # at or below the threshold
+relation transfer_number_refused(D:device, N:session, T:transfer_number)    # up to the threshold
 relation packet_forgotten(D:device, N:session, T:transfer_number, P:packet_number)
 
 ################################################################################
@@ -201,10 +229,13 @@ relation packet_forgotten(D:device, N:session, T:transfer_number, P:packet_numbe
 
 relation session_begun(N:session)
 relation announced(N:session, G:group)                      # signed over G (Format 7.1)
-relation addressed(M:session, N:session, G:group)           # from M to N (Format 7.2)
+relation encapsulation_made(E:encapsulation)
+relation addressed(M:session, N:session, G:group, E:encapsulation)     # from M to N (Format 7.2)
 relation certificate_signed(C:certificate)
+# A packet of a kind that has numbers of its own is here under every key of the pipe, which gives the
+# attacker more than Format 9.1 does; one of a kind without them has its key and sequence number.
 relation certificate_packet(M:session, N:session, G:group, C:certificate)           # Format 9.6
-relation update_unavailable_packet(M:session, N:session, G:group)                   # Format 9.8
+relation update_unavailable_packet(K:packet_key, Q:sequence_number)                 # Format 9.8
 relation setup_packet(M:session, N:session, G:group, I:group_state_number,
                       T:transfer_number, L:packet_number)                           # Format 9.5
 relation data_packet(M:session, N:session, G:group, I:group_state_number,
@@ -232,8 +263,12 @@ relation was_stopped(D:device)
 relation took_closure(D:device, G:group)
 relation begun_by_device(M:session)
 relation ended_unexposed(M:session)         # ended while the attacker did not know its keys
-relation made_update_unavailable(M:session, N:session, G:group)
-relation took_update_unavailable(M:session, N:session, G:group)
+relation took_session(M:session, N:session)  # in its session M a device took the session N
+relation was_sealed(K:packet_key, Q:sequence_number)    # a device sealed a packet so
+relation was_sealed_again(K:packet_key, Q:sequence_number)              # and then another one
+relation made_update_unavailable(K:packet_key, Q:sequence_number)
+relation took_update_unavailable(K:packet_key, Q:sequence_number)
+relation was_below_threshold(M:session, N:session, S:group_state, T:transfer_number)    # or at it
 relation made_setup(M:session, N:session, G:group, I:group_state_number,
                     T:transfer_number, L:packet_number)
 relation made_data(M:session, N:session, G:group, I:group_state_number,
@@ -299,7 +334,14 @@ definition certified_to_take(D, S, X) = ready(D) | role(D) = host | X = state_ho
 relation later_than_held(D:device, S:group_state)
 definition later_than_held(D, S) = exists T. held_state(D, T) & later_state(S, T)
 
-# D can begin the session M (Format 7.1, 13.2).
+# D can seal its next packet to N over G with the key K under the sequence number Q, which is
+# above those it has used with that key (Format 9.2).
+relation seals_next(D:device, N:session, G:group, K:packet_key, Q:sequence_number)
+definition seals_next(D, N, G, K, Q) =
+    seals_with(D, K) & key_receiver(K) = N & key_group(K) = G
+    & (forall R. sequence_number_used(D, K, R) -> R < Q)
+
+# D can begin the session M, whose boot count is above the one it has stored (Format 7.1, 13.2).
 relation fresh_session(D:device, M:session)
 definition fresh_session(D, M) =
     session_device(M) = D & ~session_begun(M) & own_boot_count(D) < session_boot_count(M)
@@ -346,7 +388,13 @@ after init {
     current_session(D, M) := false;
     ready(D) := false;
     peer_session(D, N) := false;
+    remembers_boot_count(D, X) := false;
     pipe(D, N, G) := false;
+    own_encapsulation(D, N, G, E) := false;
+    seals_with(D, K) := false;
+    opens_with(D, K) := false;
+    sequence_number_used(D, K, Q) := false;
+    update_unavailable_taken(D, K, Q) := false;
     waits_for_updates(D) := false;
     transfer_number_used(D, T) := false;
     transfer_opened(D, N, T, L) := false;
@@ -357,15 +405,16 @@ after init {
     taken_limit(D, N, T, L) := false;
     end_taken(D, N, T, P) := false;
     packet_taken(D, N, T, P) := false;
-    transfer_forgotten(D, N, T) := false;
+    transfer_number_refused(D, N, T) := false;
     packet_forgotten(D, N, T, P) := false;
 
     session_begun(N) := false;
     announced(N, G) := false;
-    addressed(M, N, G) := false;
+    encapsulation_made(E) := false;
+    addressed(M, N, G, E) := false;
     certificate_signed(C) := false;
     certificate_packet(M, N, G, C) := false;
-    update_unavailable_packet(M, N, G) := false;
+    update_unavailable_packet(K, Q) := false;
     setup_packet(M, N, G, I, T, L) := false;
     data_packet(M, N, G, I, T, P, F) := false;
     attacker_knows_device_key(D) := false;
@@ -386,8 +435,12 @@ after init {
     took_closure(D, G) := false;
     begun_by_device(M) := false;
     ended_unexposed(M) := false;
-    made_update_unavailable(M, N, G) := false;
-    took_update_unavailable(M, N, G) := false;
+    took_session(M, N) := false;
+    was_sealed(K, Q) := false;
+    was_sealed_again(K, Q) := false;
+    made_update_unavailable(K, Q) := false;
+    took_update_unavailable(K, Q) := false;
+    was_below_threshold(M, N, S, T) := false;
     made_setup(M, N, G, I, T, L) := false;
     made_data(M, N, G, I, T, P, F) := false;
     accepted_setup(M, N, S, T, L) := false;
@@ -409,29 +462,63 @@ action end_transfers(d:device) = {
     taken_limit(d, N, T, L) := false;
     end_taken(d, N, T, P) := false;
     packet_taken(d, N, T, P) := false;
-    transfer_forgotten(d, N, T) := false;
+    transfer_number_refused(d, N, T) := false;
     packet_forgotten(d, N, T, P) := false
 }
 
-# A session ends: its private key, its pipes and the sessions of others go (Format 7.1, 7.2). The
-# host keeps the certificate it issued; a group member needs one again (Format C.3, `startup`).
+# A pipe lasts no longer than the device holds the session at its other end: its keys go, both
+# encapsulations and the numbers that go with the keys (Format 7.2).
+action end_pipes_without_a_peer(d:device) = {
+    pipe(d, N, G) := pipe(d, N, G) & peer_session(d, N);
+    own_encapsulation(d, N, G, E) := own_encapsulation(d, N, G, E) & peer_session(d, N);
+    seals_with(d, K) := seals_with(d, K) & peer_session(d, key_receiver(K));
+    opens_with(d, K) := opens_with(d, K) & peer_session(d, key_sender(K));
+    sequence_number_used(d, K, Q) := sequence_number_used(d, K, Q)
+                                     & peer_session(d, key_receiver(K));
+    update_unavailable_taken(d, K, Q) := update_unavailable_taken(d, K, Q)
+                                         & peer_session(d, key_sender(K))
+}
+
+# A session ends: its private key, its pipes, the sessions of others and the boot counts it
+# remembers of them go (Format 7.1, 7.2, 7.5). The host keeps the certificate it issued; a group
+# member needs one again (Format C.3, `startup`).
 action end_session(d:device) = {
     ended_unexposed(M) := ended_unexposed(M)
                           | current_session(d, M) & ~attacker_knows_session(M);
     current_session(d, M) := false;
     peer_session(d, N) := false;
-    pipe(d, N, G) := false;
+    remembers_boot_count(d, X) := false;
+    call end_pipes_without_a_peer(d);
     ready(d) := ready(d) & role(d) = host;
     call end_transfers(d)
 }
 
-# A session begins and is announced over every Group the device checks sessions over (Format 7.1).
+# The device announces its session over the Group it holds, the host too (Format 7.1).
+action announce(d:device, m:session) = {
+    announced(m, G) := announced(m, G) | held_group(d, G)
+}
+
+# A session begins: the device raises its boot count and stores it. The announcement is a step of its
+# own, and a device that restarts between the two begins with a higher one (Format 7.1; API 5.2).
 action begin_session(d:device, m:session) = {
     current_session(d, M) := M = m;
     session_begun(m) := true;
     begun_by_device(m) := true;
-    own_boot_count(d) := session_boot_count(m);
-    announced(m, G) := announced(m, G) | checks_over(d, G)
+    own_boot_count(d) := session_boot_count(m)
+}
+
+# The device seals a packet (Format 9.2).
+action seal(d:device, k:packet_key, q:sequence_number) = {
+    was_sealed_again(k, q) := was_sealed_again(k, q) | was_sealed(k, q);
+    was_sealed(k, q) := true;
+    sequence_number_used(d, k, q) := true
+}
+
+# The receiver raises its threshold of transfer numbers of a sender (Goals, goal 4; Format 9.5).
+action raise_threshold(d:device, n:session, t:transfer_number) = {
+    transfer_number_refused(d, n, T) := transfer_number_refused(d, n, T) | T <= t;
+    was_below_threshold(M, n, S, T) := was_below_threshold(M, n, S, T)
+                                       | current_session(d, M) & held_state(d, S) & T <= t
 }
 
 # What the group owner approved on the device and it has not taken goes, and the group copy with it
@@ -496,10 +583,11 @@ action keep_own_update(d:device, g:group, h:group) = {
     copy_is_saved(d) := false
 }
 
-# What the new group state no longer lets the device exchange packets with goes (Format 7.2).
+# What the new group state no longer lets the device exchange packets with goes; the boot counts it
+# has taken stay (Format 7.2, 7.5).
 action drop_unlinked_pipes(d:device, s:group_state) = {
     peer_session(d, N) := peer_session(d, N) & exchanges(d, s, session_device(N));
-    pipe(d, N, G) := pipe(d, N, G) & exchanges(d, s, session_device(N))
+    call end_pipes_without_a_peer(d)
 }
 
 # What a device held as host goes when it stops being the host; what it knows of copied keys stays
@@ -755,12 +843,13 @@ action attacker_announces(n:session, g:group) = {
     announced(n, g) := true
 }
 
-# addresses it to any session (Format 7.2),
-action attacker_addresses(m:session, n:session, g:group) = {
+# addresses it to any session, with any encapsulation (Format 7.2),
+action attacker_addresses(m:session, n:session, g:group, e:encapsulation) = {
     require attacker_knows_device_key(session_device(m));
     require session_begun(m) & session_begun(n);
     announced(m, g) := true;
-    addressed(m, n, g) := true
+    encapsulation_made(e) := true;
+    addressed(m, n, g, e) := true
 }
 
 # and signs any certificate, if the device is the host that the group state names (Format 6.7).
@@ -777,9 +866,9 @@ action attacker_seals_certificate(m:session, n:session, g:group, c:certificate) 
 }
 
 # The same for an update unavailable packet (Format 9.8),
-action attacker_seals_update_unavailable(m:session, n:session, g:group) = {
-    require attacker_knows_session(m) | attacker_knows_session(n);
-    update_unavailable_packet(m, n, g) := true
+action attacker_seals_update_unavailable(k:packet_key, q:sequence_number) = {
+    require attacker_knows_session(key_sender(k)) | attacker_knows_session(key_receiver(k));
+    update_unavailable_packet(k, q) := true
 }
 
 # a setup packet (Format 9.5),
@@ -871,6 +960,13 @@ action start_session(d:device, m:session) = {
     call begin_session(d, m)
 }
 
+# It announces the session it has begun, whose boot count it has stored; so it may again (Format 7.1;
+# API 5.2).
+action announce_session(d:device, m:session) = {
+    require active(d) & current_session(d, m);
+    call announce(d, m)
+}
+
 # The session under the largest boot count ends (Format 13.2).
 action end_last_session(d:device) = {
     require active(d) & own_boot_count(d) = largest_boot_count;
@@ -886,11 +982,13 @@ action raise_boot_count(d:device, n:session, g:group, m:session) = {
     require fresh_session(d, m) & session_boot_count(m) = session_boot_count(n);
     call end_session(d);
     call begin_session(d, m);
+    call announce(d, m);
     call stop(d)
 }
 
 # A device takes the session of another device: the one it holds again, or one with a higher boot
-# count, which replaces it and ends the pipe with it (Format 7.5).
+# count, which replaces it and ends the pipe with it. If it holds none, it takes one whose boot count
+# is not below the highest it has taken of that device in its own session (Format 7.5).
 action take_session(d:device, s:group_state, n:session, g:group) = {
     require active(d) & held_state(d, s) & exchanges(d, s, session_device(n));
     require announced(n, g) & checks_over(d, g);
@@ -898,24 +996,42 @@ action take_session(d:device, s:group_state, n:session, g:group) = {
     require in_force(d, C) -> ~certificate_revokes(C, session_device(n));
     require peer_session(d, N) & session_device(N) = session_device(n)
             -> N = n | session_boot_count(N) < session_boot_count(n);
-    pipe(d, N, G) := pipe(d, N, G) & (session_device(N) = session_device(n) -> N = n);
+    require remembers_boot_count(d, session_device(n))
+            -> highest_boot_count(d, session_device(n)) <= session_boot_count(n);
     peer_session(d, N) := N = n
-                          | peer_session(d, N) & session_device(N) ~= session_device(n)
+                          | peer_session(d, N) & session_device(N) ~= session_device(n);
+    call end_pipes_without_a_peer(d);
+    remembers_boot_count(d, session_device(n)) := true;
+    highest_boot_count(d, session_device(n)) := session_boot_count(n);
+    took_session(M, n) := took_session(M, n) | current_session(d, M)
 }
 
-# It answers with an addressed session announcement over the same Group (Format 7.2).
-action address_session(d:device, m:session, n:session, g:group) = {
+# It answers with an addressed session announcement over the same Group, once for each pipe and with
+# an encapsulation that is new (Format 7.2; Assumption 10).
+action address_session(d:device, m:session, n:session, g:group, e:encapsulation) = {
     require active(d) & current_session(d, m) & peer_session(d, n);
     require announced(n, g) & checks_over(d, g);
+    require ~own_encapsulation(d, n, g, E) & ~encapsulation_made(e);
+    encapsulation_made(e) := true;
+    own_encapsulation(d, n, g, E) := E = e;
     announced(m, g) := true;
-    addressed(m, n, g) := true
+    addressed(m, n, g, e) := true
 }
 
-# Once each has addressed the other over one Group, it holds the keys of the pipe (Format 10.2).
-action hold_pipe(d:device, m:session, n:session, g:group) = {
+# Once each has addressed the other over one Group, it holds the keys of the pipe, one for each
+# direction, and derives them once: another encapsulation of the same session changes nothing while
+# the pipe lasts (Format 7.2, 10.2).
+action hold_pipe(d:device, m:session, n:session, g:group, own:encapsulation, other:encapsulation,
+                 sending:packet_key, receiving:packet_key) = {
     require active(d) & current_session(d, m) & peer_session(d, n) & checks_over(d, g);
-    require addressed(m, n, g) & addressed(n, m, g);
-    pipe(d, n, g) := true
+    require ~pipe(d, n, g) & own_encapsulation(d, n, g, own) & addressed(n, m, g, other);
+    require key_sender(sending) = m & key_receiver(sending) = n & key_group(sending) = g;
+    require sender_encapsulation(sending) = own & receiver_encapsulation(sending) = other;
+    require key_sender(receiving) = n & key_receiver(receiving) = m & key_group(receiving) = g;
+    require sender_encapsulation(receiving) = other & receiver_encapsulation(receiving) = own;
+    pipe(d, n, g) := true;
+    seals_with(d, sending) := true;
+    opens_with(d, receiving) := true
 }
 
 ################################################################################
@@ -941,7 +1057,7 @@ action take_evidence(d:device, s:group_state, x:device, n1:session, g1:group, n2
     };
     was_refused(d, x) := true;
     peer_session(d, N) := peer_session(d, N) & session_device(N) ~= x;
-    pipe(d, N, G) := pipe(d, N, G) & session_device(N) ~= x
+    call end_pipes_without_a_peer(d)
 }
 
 # A group member that still holds evidence, as a former host does, gives it to the host of its group
@@ -1043,9 +1159,12 @@ action issue_certificate(d:device, s:group_state, c:certificate) = {
 
 # It sends its latest certificate to a session of an epoch from which it holds every owner key
 # update (Format 9.6).
-action send_certificate(d:device, m:session, n:session, g:group, c:certificate) = {
+action send_certificate(d:device, m:session, n:session, g:group, c:certificate, k:packet_key,
+                        q:sequence_number) = {
     require role(d) = host & stored_certificate(d, c);
     require current_session(d, m) & pipe(d, n, g) & brings_from(d, g);
+    require seals_next(d, n, g, k, q);
+    call seal(d, k, q);
     certificate_packet(m, n, g, c) := true
 }
 
@@ -1089,23 +1208,33 @@ action drop_owner_key_updates(d:device, e:epoch) = {
 }
 
 # The host tells a session of an earlier epoch that it cannot bring it on (Format 9.8).
-action send_update_unavailable(d:device, m:session, n:session, g:group) = {
+action send_update_unavailable(d:device, m:session, n:session, g:group, k:packet_key,
+                               q:sequence_number) = {
     require current_session(d, m) & pipe(d, n, g);
     require serves_group(d, g) & ~brings_from(d, g);
-    update_unavailable_packet(m, n, g) := true;
-    made_update_unavailable(m, n, g) := true
+    require seals_next(d, n, g, k, q);
+    call seal(d, k, q);
+    update_unavailable_packet(k, q) := true;
+    made_update_unavailable(k, q) := true
 }
 
 # A group member takes it from the host of its group state, over its own Group. It waits for the
 # missing owner key updates, which it takes from anyone, and the packet changes nothing else: its
 # session, its certificate and its transfers stay. It waits until a later epoch or a later group
-# state (Format 9.8; Goals, goal 10).
-action take_update_unavailable(d:device, m:session, s:group_state, n:session, g:group) = {
+# state. The packet has no number of its own, so its sequence number is to be above that of each one
+# it took under the same key (Format 9.8, 9.12; Goals, goal 10).
+action take_update_unavailable(d:device, m:session, s:group_state, n:session, g:group,
+                               k:packet_key, q:sequence_number) = {
     require role(d) = group_member & current_session(d, m) & held_state(d, s) & held_group(d, g);
-    require pipe(d, n, g) & update_unavailable_packet(n, m, g);
+    require pipe(d, n, g) & update_unavailable_packet(k, q);
+    require opens_with(d, k) & key_sender(k) = n & key_receiver(k) = m & key_group(k) = g;
     require session_device(n) = state_host(s);
+    require update_unavailable_taken(d, k, R) -> R < q;
+    # axiom 6: an update unavailable packet is taken at most once.
+    assert [update_unavailable_taken_at_most_once] ~took_update_unavailable(k, q);
+    update_unavailable_taken(d, k, q) := true;
     waits_for_updates(d) := true;
-    took_update_unavailable(m, n, g) := true
+    took_update_unavailable(k, q) := true
 }
 
 # The group closure of the epoch the device holds: the host goes on only to bring group members
@@ -1132,7 +1261,7 @@ action take_closure(d:device, g:group) = {
 # under that group state alone. A group member sends to a device other than the host only with a
 # certificate taken in its current session (Format 9.5).
 action open_transfer(d:device, m:session, s:group_state, n:session, t:transfer_number,
-                     l:packet_number) = {
+                     l:packet_number, k:packet_key, q:sequence_number) = {
     require in_group(d) & current_session(d, m) & held_state(d, s);
     require held_group(d, state_group(s)) & pipe(d, n, state_group(s));
     require may_send(s, d, session_device(n)) & certified_to_open(d, s, session_device(n));
@@ -1140,8 +1269,10 @@ action open_transfer(d:device, m:session, s:group_state, n:session, t:transfer_n
             -> ~certificate_suspends(C, d) & ~certificate_revokes(C, session_device(n));
     require ~refuses(d, session_device(n));
     require transfer_number_used(d, T) -> T < t;
+    require seals_next(d, n, state_group(s), k, q);
     # goal 9: a suspended member opens no transfer.
     assert [no_transfer_while_suspended] in_force(d, C) -> ~certificate_suspends(C, d);
+    call seal(d, k, q);
     transfer_number_used(d, t) := true;
     transfer_opened(d, n, t, l) := true;
     setup_packet(m, n, state_group(s), state_number(s), t, l) := true;
@@ -1152,17 +1283,20 @@ action open_transfer(d:device, m:session, s:group_state, n:session, t:transfer_n
 # sends the one with the end-of-transfer flag, which has the highest number; after that it sends no
 # packet of the transfer, whatever its number (Format 9.5; API 6.1).
 action send_data(d:device, m:session, s:group_state, n:session, t:transfer_number,
-                 l:packet_number, p:packet_number, f:end_flag) = {
+                 l:packet_number, p:packet_number, f:end_flag, k:packet_key,
+                 q:sequence_number) = {
     require in_group(d) & current_session(d, m) & held_state(d, s);
     require held_group(d, state_group(s)) & pipe(d, n, state_group(s));
     require transfer_opened(d, n, t, l) & p <= l;
     require ~end_sent(d, n, t, P);
     require packet_sent(d, n, t, P) & f = end_of_transfer -> P < p;
+    require seals_next(d, n, state_group(s), k, q);
     require in_force(d, C)
             -> ~certificate_suspends(C, d) & ~certificate_revokes(C, session_device(n));
     require ~refuses(d, session_device(n));
     # goal 9: a suspended member sends no packet.
     assert [no_packet_while_suspended] in_force(d, C) -> ~certificate_suspends(C, d);
+    call seal(d, k, q);
     packet_sent(d, n, t, p) := true;
     end_sent(d, n, t, p) := end_sent(d, n, t, p) | f = end_of_transfer;
     data_packet(m, n, state_group(s), state_number(s), t, p, f) := true;
@@ -1186,9 +1320,12 @@ action take_setup(d:device, m:session, s:group_state, n:session, t:transfer_numb
     require in_force(d, C) -> ~certificate_suspends(C, session_device(n))
                               & ~certificate_revokes(C, session_device(n));
     require ~refuses(d, session_device(n));
-    require ~transfer_taken(d, n, t) & ~transfer_forgotten(d, n, t);
+    require ~transfer_taken(d, n, t) & ~transfer_number_refused(d, n, t);
     # axiom 6: a transfer is taken at most once.
     assert [transfer_taken_at_most_once] ~accepted_setup(m, n, s, t, L);
+    # goal 4: no new transfer at or below the threshold. The receiver "does not accept a packet or
+    # transfer whose number is at or below that threshold".
+    assert [no_new_transfer_below_the_threshold] ~was_below_threshold(m, n, s, t);
     # goal 9: no transfer from a suspended sender.
     assert [no_transfer_from_a_suspended_sender]
         in_force(d, C) -> ~certificate_suspends(C, session_device(n));
@@ -1202,8 +1339,8 @@ action take_setup(d:device, m:session, s:group_state, n:session, t:transfer_numb
 }
 
 # A data packet of a transfer it has taken, once for each number, within the length and its own
-# limit, above its threshold, and none after the one with the end-of-transfer flag (Goals, goal 4;
-# Format 9.5).
+# limit, above the threshold of that transfer, and none after the one with the end-of-transfer flag
+# (Goals, goal 4; Format 9.5).
 action take_data(d:device, m:session, s:group_state, n:session, t:transfer_number,
                  p:packet_number, f:end_flag) = {
     require in_group(d) & current_session(d, m) & held_state(d, s);
@@ -1231,11 +1368,11 @@ action take_data(d:device, m:session, s:group_state, n:session, t:transfer_numbe
     accepted_data(m, n, s, t, p, f) := true
 }
 
-# The receiver raises its threshold of transfer numbers of a sender and forgets the transfers at
-# or below it (Goals, goal 4; Format 9.5).
+# The application has the receiver raise its threshold of transfer numbers of a sender and forget the
+# transfers at or below it (Goals, goal 4; Format 9.5; Format C.3, `cpb_core_forget_transfers`).
 action forget_transfers(d:device, n:session, t:transfer_number) = {
     require in_group(d);
-    transfer_forgotten(d, n, T) := transfer_forgotten(d, n, T) | T <= t;
+    call raise_threshold(d, n, t);
     transfer_taken(d, n, T) := transfer_taken(d, n, T) & t < T;
     taken_length(d, n, T, L) := taken_length(d, n, T, L) & t < T;
     taken_limit(d, n, T, L) := taken_limit(d, n, T, L) & t < T;
@@ -1244,7 +1381,23 @@ action forget_transfers(d:device, n:session, t:transfer_number) = {
     packet_forgotten(d, n, T, P) := packet_forgotten(d, n, T, P) & t < T
 }
 
-# The same for the packet numbers of one transfer (Goals, goal 4; Format 9.5).
+# To have room for another transfer the receiver forgets one of which it has taken the packet with
+# the end-of-transfer flag, and its threshold is then at least the number of that one. Every other
+# transfer stays: one that is open goes on at or below the threshold, and its packets are held to
+# the packet threshold of their own transfer (Goals, goal 4; Format 9.5).
+action forget_finished_transfer(d:device, n:session, t:transfer_number, p:packet_number) = {
+    require in_group(d) & transfer_taken(d, n, t) & end_taken(d, n, t, p);
+    call raise_threshold(d, n, t);
+    transfer_taken(d, n, t) := false;
+    taken_length(d, n, t, L) := false;
+    taken_limit(d, n, t, L) := false;
+    end_taken(d, n, t, P) := false;
+    packet_taken(d, n, t, P) := false;
+    packet_forgotten(d, n, t, P) := false
+}
+
+# The receiver raises its threshold of the packet numbers of one transfer (Goals, goal 4;
+# Format 9.5).
 action forget_packets(d:device, n:session, t:transfer_number, p:packet_number) = {
     require in_group(d) & transfer_taken(d, n, t);
     packet_forgotten(d, n, t, P) := packet_forgotten(d, n, t, P) | P <= p;
@@ -1313,6 +1466,16 @@ invariant [no_certificate_rollback]
     & certificate_state(B) = certificate_state(C)
     -> B = C | certificate_number(B) < certificate_number(C)
 
+# axiom 5: a device takes nothing from an earlier session of a sender. It "never replaces what it has
+# accepted with anything new under a lower or the same number": within a session of its own, once it
+# has taken a session of another device, no session it holds of that device has a lower boot count,
+# and it takes packets only from sessions it holds. So it is also after the link between the two was
+# taken away and given back (Format 7.5).
+invariant [no_earlier_session_of_a_sender]
+    took_session(M, K) & current_session(D, M) & peer_session(D, N)
+    & session_device(K) = session_device(N)
+    -> session_boot_count(K) <= session_boot_count(N)
+
 # axiom 6: a setup packet is one that the sender made. A device "accepts a packet only if it belongs
 # to its current pipe with the sender, and at most once"; "at most once" is in the assertions of
 # take_setup and take_data.
@@ -1323,8 +1486,9 @@ invariant [accepted_setup_is_made_by_the_sender]
 # axiom 6: an update unavailable packet is one that the sender made. The sender is the host of the
 # group state that the receiver holds (Format 9.8).
 invariant [taken_update_unavailable_is_made_by_the_sender]
-    took_update_unavailable(M, N, G) & ~attacker_knows_session(M) & ~attacker_knows_session(N)
-    -> made_update_unavailable(N, M, G)
+    took_update_unavailable(K, Q) & ~attacker_knows_session(key_sender(K))
+    & ~attacker_knows_session(key_receiver(K))
+    -> made_update_unavailable(K, Q)
 
 ################################################################################
 # Properties: goal 2, Group Integrity
@@ -1391,14 +1555,19 @@ invariant [within_length_and_limit]
     packet_taken(D, N, T, P)
     -> (taken_length(D, N, T, L) -> P <= L) & (taken_limit(D, N, T, K) -> P <= K)
 
-# goal 4: no transfer below the threshold. The receiver "does not accept a packet or transfer whose
-# number is at or below that threshold".
-invariant [no_transfer_below_the_threshold]
-    transfer_taken(D, N, T) -> ~transfer_forgotten(D, N, T)
-
-# goal 4: no packet below the threshold.
+# goal 4: no packet below the threshold of its transfer. That no new transfer is taken below the
+# threshold of transfers is in the assertions of take_setup.
 invariant [no_packet_below_the_threshold]
     packet_taken(D, N, T, P) -> ~packet_forgotten(D, N, T, P)
+
+################################################################################
+# Properties: goal 7, Confidentiality and Authenticity
+################################################################################
+
+# goal 7: no two packets under one key and one sequence number. "Only the sender and receiver of a
+# packet can read its payload": a sender "MUST NOT seal two packets with the same key and sequence
+# number", which would repeat a nonce (Format 9.2, 15).
+invariant [no_sequence_number_is_used_twice] ~was_sealed_again(K, Q)
 
 ################################################################################
 # Properties: goal 8, Limiting Damage
@@ -1411,6 +1580,20 @@ invariant [ended_sessions_stay_unexposed] ended_unexposed(M) -> ~attacker_knows_
 # goal 8: the boot count grows with each session. "its boot count, which only increases".
 invariant [boot_count_is_the_highest_used]
     begun_by_device(M) -> session_boot_count(M) <= own_boot_count(session_device(M))
+
+# goal 8: each session has a higher boot count than all before it. "At each startup a device
+# announces a new session and states its boot count, which only increases": the session a device can
+# announce is above every other one it has begun, before a restart too.
+invariant [each_session_has_a_higher_boot_count]
+    current_session(D, M) & begun_by_device(N) & session_device(N) = D
+    -> N = M | session_boot_count(N) < session_boot_count(M)
+
+# Assumption 5: a boot count is stored before it is announced. What is in nonvolatile memory "by
+# every device: its boot count" is no lower than any it has announced, so none comes again after a
+# restart.
+invariant [boot_count_is_stored_before_it_is_announced]
+    announced(M, G) & ~attacker_knows_device_key(session_device(M))
+    -> session_boot_count(M) <= own_boot_count(session_device(M))
 
 # goal 8: one session for each boot count. "an uncompromised device does not make them".
 invariant [uncompromised_device_makes_no_evidence]
@@ -1821,6 +2004,15 @@ invariant [known_session_is_begun] attacker_knows_session(M) -> session_begun(M)
 invariant [ended_session_is_over]
     ended_unexposed(M) -> session_begun(M) & ~current_session(D, M)
 
+# helps no_earlier_session_of_a_sender
+invariant [taken_session_is_of_a_begun_one] took_session(M, N) -> session_begun(M)
+
+# helps no_earlier_session_of_a_sender
+invariant [taken_boot_count_is_remembered]
+    took_session(M, N) & current_session(D, M)
+    -> remembers_boot_count(D, session_device(N))
+       & session_boot_count(N) <= highest_boot_count(D, session_device(N))
+
 # helps only_members_exchange_packets
 invariant [peer_is_linked]
     peer_session(D, N) & held_state(D, S) -> exchanges(D, S, session_device(N))
@@ -1831,12 +2023,59 @@ invariant [pipe_is_with_the_peer] pipe(D, N, G) -> peer_session(D, N)
 # helps no_exchange_with_itself
 invariant [peer_is_another_device] peer_session(D, N) -> session_device(N) ~= D
 
+# Keys of pipes: an encapsulation is made for one pipe, so no key comes back with a later one.
+
+# helps no_sequence_number_is_used_twice
+invariant [held_encapsulation_was_made] own_encapsulation(D, N, G, E) -> encapsulation_made(E)
+
+# helps no_sequence_number_is_used_twice
+invariant [encapsulation_is_for_one_pipe]
+    own_encapsulation(D, N, G, E) & own_encapsulation(X, M, H, E) -> D = X & N = M & G = H
+
+# helps no_sequence_number_is_used_twice
+invariant [sealing_key_is_of_a_pipe]
+    seals_with(D, K)
+    -> current_session(D, key_sender(K)) & pipe(D, key_receiver(K), key_group(K))
+       & own_encapsulation(D, key_receiver(K), key_group(K), sender_encapsulation(K))
+
+# helps update_unavailable_taken_at_most_once
+invariant [opening_key_is_of_a_pipe]
+    opens_with(D, K)
+    -> current_session(D, key_receiver(K)) & pipe(D, key_sender(K), key_group(K))
+       & own_encapsulation(D, key_sender(K), key_group(K), receiver_encapsulation(K))
+
+# helps no_sequence_number_is_used_twice
+invariant [sealed_packet_has_a_made_encapsulation]
+    was_sealed(K, Q) -> encapsulation_made(sender_encapsulation(K))
+
+# helps no_sequence_number_is_used_twice
+invariant [sealing_key_lasts_with_its_encapsulation]
+    was_sealed(K, Q) & own_encapsulation(D, N, G, sender_encapsulation(K)) -> seals_with(D, K)
+
+# helps no_sequence_number_is_used_twice
+invariant [used_sequence_number_is_remembered]
+    was_sealed(K, Q) & seals_with(D, K) -> sequence_number_used(D, K, Q)
+
+# helps update_unavailable_taken_at_most_once
+invariant [taken_packet_has_a_made_encapsulation]
+    took_update_unavailable(K, Q) -> encapsulation_made(receiver_encapsulation(K))
+
+# helps update_unavailable_taken_at_most_once
+invariant [opening_key_lasts_with_its_encapsulation]
+    took_update_unavailable(K, Q) & own_encapsulation(D, N, G, receiver_encapsulation(K))
+    -> opens_with(D, K)
+
+# helps update_unavailable_taken_at_most_once
+invariant [taken_sequence_number_is_remembered]
+    took_update_unavailable(K, Q) & opens_with(D, K) -> update_unavailable_taken(D, K, Q)
+
 # Packets.
 
 # helps taken_update_unavailable_is_made_by_the_sender
 invariant [update_unavailable_is_made_by_sender_or_thief]
-    update_unavailable_packet(M, N, G) & ~attacker_knows_session(M) & ~attacker_knows_session(N)
-    -> made_update_unavailable(M, N, G)
+    update_unavailable_packet(K, Q) & ~attacker_knows_session(key_sender(K))
+    & ~attacker_knows_session(key_receiver(K))
+    -> made_update_unavailable(K, Q)
 
 # helps accepted_setup_is_made_by_the_sender
 invariant [setup_is_made_by_sender_or_thief]
@@ -1855,16 +2094,31 @@ invariant [accepted_setup_is_of_a_held_state]
 # helps transfer_taken_at_most_once
 invariant [accepted_setup_is_remembered]
     accepted_setup(M, N, S, T, L) & current_session(D, M) & held_state(D, S)
-    -> transfer_taken(D, N, T) | transfer_forgotten(D, N, T)
+    -> transfer_taken(D, N, T) | transfer_number_refused(D, N, T)
+
+# helps no_new_transfer_below_the_threshold
+invariant [threshold_is_of_a_held_state]
+    was_below_threshold(M, N, S, T) -> session_begun(M) & was_held_state(session_device(M), S)
+
+# helps no_new_transfer_below_the_threshold
+invariant [threshold_is_remembered]
+    was_below_threshold(M, N, S, T) & current_session(D, M) & held_state(D, S)
+    -> transfer_number_refused(D, N, T)
 
 # helps packet_taken_at_most_once
 invariant [accepted_data_is_of_a_held_state]
     accepted_data(M, N, S, T, P, F) -> session_begun(M) & was_held_state(session_device(M), S)
 
 # helps packet_taken_at_most_once
+invariant [accepted_data_is_of_a_known_transfer]
+    accepted_data(M, N, S, T, P, F) & current_session(D, M) & held_state(D, S)
+    -> transfer_taken(D, N, T) | transfer_number_refused(D, N, T)
+
+# helps packet_taken_at_most_once
 invariant [accepted_data_is_remembered]
     accepted_data(M, N, S, T, P, F) & current_session(D, M) & held_state(D, S)
-    -> packet_taken(D, N, T, P) | packet_forgotten(D, N, T, P) | transfer_forgotten(D, N, T)
+    & transfer_taken(D, N, T)
+    -> packet_taken(D, N, T, P) | packet_forgotten(D, N, T, P)
 
 # helps no_packet_below_the_threshold
 invariant [packets_only_of_a_taken_transfer]
@@ -1908,6 +2162,7 @@ export bootstrap_device
 export take_copy_as_new_device
 export take_copy_as_member
 export start_session
+export announce_session
 export end_last_session
 export raise_boot_count
 export take_session
@@ -1932,4 +2187,5 @@ export cancel_transfer
 export take_setup
 export take_data
 export forget_transfers
+export forget_finished_transfer
 export forget_packets

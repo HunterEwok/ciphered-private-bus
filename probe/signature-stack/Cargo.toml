@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# Checks and makes one ML-DSA signature with each of several implementations, to measure the stack
+# that each takes. Outside the workspace: nothing of it is in the library.
+[package]
+name = "signature-stack"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.89"
+license = "MPL-2.0"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["staticlib"]
+doctest = false
+test = false
+
+[features]
+# One implementation in each build.
+ml-dsa = ["dep:ml-dsa", "dep:rand_core", "dep:shake"]
+fips204 = ["dep:fips204"]
+libcrux-ml-dsa = ["dep:libcrux-ml-dsa"]
+ml-dsa-lean = ["dep:ml-dsa-lean"]
+quantaegis-ml-dsa = ["dep:quantaegis-ml-dsa", "dep:quantaegis-core"]
+
+[dependencies]
+# The features of the library's own use of the crate.
+ml-dsa = { version = "=0.1.3", default-features = false, features = ["zeroize", "rand_core"], optional = true }
+shake = { version = "=0.1.0", default-features = false, optional = true }
+rand_core = { version = "=0.10.1", default-features = false, optional = true }
+fips204 = { version = "=0.5.2", default-features = false, features = ["ml-dsa-44", "ml-dsa-87"], optional = true }
+libcrux-ml-dsa = { version = "=0.0.13", default-features = false, features = ["mldsa44", "mldsa87"], optional = true }
+ml-dsa-lean = { version = "=0.3.0", default-features = false, optional = true }
+quantaegis-ml-dsa = { version = "=0.3.0", default-features = false, optional = true }
+quantaegis-core = { version = "=0.3.0", default-features = false, optional = true }
+
+# The release profile of the library.
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+overflow-checks = true
+panic = "abort"

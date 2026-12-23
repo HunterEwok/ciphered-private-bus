@@ -57,7 +57,7 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   specification consists of the goals, the glossary, the message format and the interface. The
   glossary defines a message as a unit of bus exchange whose kind its header names, a packet as
   a message sent within a pipe and sealed with its keys, the sender and the receiver of any
-  message, a session as the operation of a device between two of the five events that end one, a
+  message, a session as the operation of a device between two of the events that end one, a
   current signature, key revocation, and a device that stops as one that
   takes no further part in the group, also after a restart; a device that has stopped and the host
   that has taken the group closure have no key in force. The assumptions list by

@@ -137,7 +137,7 @@ fn mlkem_1024_of_the_pq_draft() {
 /// The tests of the published files of ACVP and Wycheproof.
 #[cfg(cpb_published_vectors)]
 mod published {
-    use ml_dsa::MlDsa87;
+    use super::super::mldsa::MlDsa87;
 
     use super::super::unit_mldsa::{self, MLDSA_87};
     use super::super::unit_support::{published, wycheproof_where_applicable};

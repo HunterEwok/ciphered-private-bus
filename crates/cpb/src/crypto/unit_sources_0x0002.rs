@@ -118,8 +118,8 @@ fn derived_key_pairs_and_hedged_signatures_round_trip() {
 /// The tests of the published files of ACVP and Wycheproof.
 #[cfg(cpb_published_vectors)]
 mod published {
-    use ml_dsa::MlDsa44;
 
+    use super::super::mldsa::MlDsa44;
     use super::super::unit_mldsa::{self, MlDsaVectors, acvp_tests, pure_form};
     use super::super::unit_support::{published, wycheproof_where_applicable};
     use super::super::{mldsa, slhdsa};

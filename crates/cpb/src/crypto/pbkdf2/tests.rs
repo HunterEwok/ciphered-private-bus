@@ -116,7 +116,7 @@ fn a_short_output_is_the_start_of_a_long_one() {
 #[cfg(cpb_published_vectors)]
 fn wycheproof<M: Mac + KeyInit + FixedOutput + Clone>(file: &str, expected_tests: usize) {
     let vectors: serde_json::Value = serde_json::from_str(&super::super::unit_support::published(file)).unwrap();
-    let mut count = 0;
+    let mut count: usize = 0;
     for group in vectors["testGroups"].as_array().unwrap() {
         for test in group["tests"].as_array().unwrap() {
             let bytes = |name: &str| hex(test[name].as_str().unwrap());
@@ -126,7 +126,7 @@ fn wycheproof<M: Mac + KeyInit + FixedOutput + Clone>(file: &str, expected_tests
             pbkdf2::<M>(&bytes("password"), &bytes("salt"), NonZeroU32::new(iterations).unwrap(), &mut derived)
                 .unwrap();
             assert_eq!(derived == expected, test["result"] == "valid", "{file}: test {}", test["tcId"]);
-            count += 1;
+            count = count.checked_add(1).unwrap();
         }
     }
     assert_eq!(count, expected_tests, "{file}");

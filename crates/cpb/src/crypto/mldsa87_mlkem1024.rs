@@ -7,11 +7,10 @@
 //! The signatures are those of [`super::mldsa`], the key encapsulation that of
 //! [`super::mlkem1024`], the rest that of [`super::sha384_aes256gcm`]. Both signatures are hedged.
 
-use ml_dsa::MlDsa87;
-
 #[cfg(any(test, feature = "key-in-library"))]
 use super::LibrarySigner;
 use super::aead_stream::AeadStream;
+use super::mldsa::MlDsa87;
 use super::sha384_aes256gcm as common;
 use super::short_code::ShortCodeCrypto;
 use super::{CryptoError, Feed, PrivateLengths, SignatureLengths, Signer, SuiteCrypto, mldsa, mlkem1024};

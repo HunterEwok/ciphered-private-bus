@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (C) 2026 HunterEwok
 
-//! Unit tests of the module `mldsa`.
+//! Unit tests of the module `mldsa::rustcrypto`.
 
 use ml_dsa::MlDsa44;
 use rand_core::TryRng as _;
 
+use super::super::{EMPTY_CONTEXT, SEED_LENGTH};
 use super::*;
 
 /// The seed of the key of the tests, and the byte of its `rnd`.

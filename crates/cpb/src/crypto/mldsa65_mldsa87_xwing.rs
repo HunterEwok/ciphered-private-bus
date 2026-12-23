@@ -9,11 +9,10 @@
 //! The signatures are those of [`super::mldsa`], the key encapsulation that of [`super::xwing`],
 //! the rest that of [`super::sha256_chacha20poly1305`]. Both signatures are hedged.
 
-use ml_dsa::{MlDsa65, MlDsa87};
-
 #[cfg(any(test, feature = "key-in-library"))]
 use super::LibrarySigner;
 use super::aead_stream::AeadStream;
+use super::mldsa::{MlDsa65, MlDsa87};
 use super::sha256_chacha20poly1305 as common;
 use super::short_code::ShortCodeCrypto;
 use super::{CryptoError, Feed, PrivateLengths, SignatureLengths, Signer, SuiteCrypto, mldsa, xwing};

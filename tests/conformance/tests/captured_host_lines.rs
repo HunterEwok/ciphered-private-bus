@@ -24,7 +24,7 @@ use cpb_conformance::group::{
     next_group_state, reported, settle_network, state_of, step, step_ok,
 };
 use cpb_conformance::json::{self, Value};
-use cpb_conformance::manage::{FormerHost, group_closure, move_host_to_captured};
+use cpb_conformance::manage::{Change, FormerHost, approve, group_closure, move_host_to_captured};
 use cpb_conformance::observe::required;
 use cpb_conformance::states::{
     discard_claim, discards, discards_naming, discards_naming_one_of, only_waits_for_owner_key_updates, snapshot,
@@ -42,6 +42,14 @@ const ANYONE_ADDRESS: &[u8] = b"anyone";
 const MISSED_UPDATES: u16 = 2;
 /// The line of the one group member, beside the host's line 0.
 const LINE_OF_THE_MEMBER: i128 = 1;
+/// The lines of that group: the first index it does not have.
+const LINES_OF_THE_GROUP: i128 = 2;
+/// In a group of three lines, the index of the new host and that of the last line. The path of the last
+/// line is one hash, which leads from there to the root of the group; in a group of two lines the same
+/// hash would lead there from the index of the new host.
+const LINE_OF_THE_NEW_HOST: i128 = 1;
+/// See `LINE_OF_THE_NEW_HOST`.
+const LAST_OF_THREE_LINES: i128 = 2;
 
 /// How a captured host is asked for a message with one failing part: the part, the changes to the
 /// honest message, and the members of the command beside them.
@@ -85,7 +93,10 @@ fn broken_path() -> Value {
 /// The messages that fail one of the checks 1, 2, 4 and 5 of format 7.4, everything before the
 /// failing part being right. `own_line_changes` lays changes to a proven line where the message
 /// keeps the receiver's own.
-fn faults(member: &Member, host: &CapturedDevice, own_line_changes: impl Fn(Value) -> Value) -> Vec<Fault> {
+fn faults(behind: &mut Behind, own_line_changes: impl Fn(Value) -> Value) -> Result<Vec<Fault>, Failure> {
+    let Behind { world, captured, member, host, .. } = behind;
+    let (line, proof) = captured.proven_line(world, host, &member.reference)?;
+    let line_of_the_member = json::object([("line", line), ("proof", proof)]);
     let mut outsider = member.reference.clone();
     if let Some(first) = outsider.first_mut() {
         *first ^= u8::MAX;
@@ -93,7 +104,8 @@ fn faults(member: &Member, host: &CapturedDevice, own_line_changes: impl Fn(Valu
     let links = |first: Value, second: Value| json::object([("owner_key_updates", Value::Array(vec![first, second]))]);
     let host_line = |proof: Value| json::object([("host_line", json::object([("proof", proof)]))]);
     let own_line = json::object([("proof", broken_path())]);
-    vec![
+    let beyond_the_group = json::object([("proof", json::object([("line_index", number(LINES_OF_THE_GROUP))]))]);
+    Ok(vec![
         Fault::changing("the first owner key update not signed (check 1)", links(broken_signature(), json::object([])))
             .naming(&[cpb_check::CPB_CHECK_SIGNATURE]),
         Fault::changing(
@@ -113,6 +125,19 @@ fn faults(member: &Member, host: &CapturedDevice, own_line_changes: impl Fn(Valu
         Fault::changing("the host's line with a broken inclusion proof (check 4)", host_line(broken_path()))
             .naming(&[cpb_check::CPB_CHECK_INCLUSION_PROOF]),
         Fault::changing(
+            "the line of the member, with its right proof, as the host's (check 4)",
+            json::object([("host_line", line_of_the_member)]),
+        ),
+        Fault::changing(
+            "the host's line with the proof of a group of one line (check 4)",
+            host_line(json::object([("path", Value::Array(Vec::new()))])),
+        )
+        .naming(&[cpb_check::CPB_CHECK_INCLUSION_PROOF]),
+        Fault::changing(
+            "the receiver's line at an index that only a longer group has (check 5)",
+            json::object([("own_line", Value::Array(vec![own_line_changes(beyond_the_group)]))]),
+        ),
+        Fault::changing(
             "the receiver's line with a broken inclusion proof (check 5)",
             json::object([("own_line", Value::Array(vec![own_line_changes(own_line)]))]),
         )
@@ -124,7 +149,7 @@ fn faults(member: &Member, host: &CapturedDevice, own_line_changes: impl Fn(Valu
         ),
         Fault::placing("no line, and the proof that another key is absent (check 5)", "absent", &outsider)
             .naming(&[cpb_check::CPB_CHECK_ABSENCE_PROOF]),
-    ]
+    ])
 }
 
 /// A captured host two epochs ahead of a core group member that heard nothing of either owner key
@@ -228,7 +253,7 @@ fn a_host_line_that_fails_a_check_moves_the_member_nowhere() -> Result<(), Failu
     for suite in supported_suites(TEST, &mut failed) {
         let mut behind = member_two_epochs_behind(TEST, suite)?;
         let mut cases: Vec<(&str, &[cpb_check], Vec<u8>)> = Vec::new();
-        for fault in faults(&behind.member, &behind.host, |line| line) {
+        for fault in faults(&mut behind, |line| line)? {
             let mut fields = vec![("changes", fault.changes), ("carry_updates", Value::Bool(true))];
             fields.extend(fault.in_place);
             cases.push((fault.what, fault.named, host_line(&mut behind, fields)?));
@@ -300,7 +325,7 @@ fn an_update_packet_that_fails_a_check_moves_the_member_nowhere() -> Result<(), 
     for suite in supported_suites(TEST, &mut failed) {
         let mut behind = member_two_epochs_behind(TEST, suite)?;
         asks_the_host(TEST, &mut behind)?;
-        for fault in faults(&behind.member, &behind.host, |line| json::object([("line", line)])) {
+        for fault in faults(&mut behind, |line| json::object([("line", line)]))? {
             let mut fields = vec![("changes", fault.changes)];
             fields.extend(fault.in_place);
             let packet = update_packet(&mut behind, fields)?;
@@ -590,6 +615,81 @@ fn a_host_takes_a_host_line_that_names_another_host() -> Result<(), Failure> {
             if record(&world, claim, &observed, held && lost)? == Outcome::Failed {
                 failed.push(format!("T-027 {suite:?}, removed {removed}: {observed}"));
             }
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// The group owner moves the host to the second of three lines while the former host is out of reach. Anyone
+/// brings the former host the `HostLine` of the new one with the third line, that of another group member, in
+/// place of the new host's: with its right proof; with that proof under the index of the new host, which
+/// leads to the root of the group state in a group of two lines and in none of three; and with the proof of
+/// the new host. The former host discards each and stays the host of its group state; the honest
+/// `HostLine` it takes (format 6.2, 7.4, check 4).
+///
+/// Requirement: R-030
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_right_proof_of_another_line_names_no_host() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/captured_host_lines.rs::a_right_proof_of_another_line_names_no_host";
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let (mut group, _) = owner_held_group(&mut world, TEST, &captured, suite)?;
+        let new_host = join(&mut world, TEST, &captured, &mut group, "new host")?;
+        let third = join(&mut world, TEST, &captured, &mut group, "third")?;
+        let (former, reference) = (group.host.device, group.host.reference.clone());
+        // The line of a host permits nothing: without permissions the third line differs from it in its key alone.
+        let silent = [&group.host.reference, &new_host.reference].map(|receiver| Change::Permission {
+            sender: &third.reference,
+            receiver,
+            allowed: false,
+        });
+        approve(&mut world, TEST, &group, &silent)?;
+        world.isolated.push(Participant::Device(former));
+        move_host_to_captured(&mut world, TEST, &mut group, &new_host, FormerHost::Stays)?;
+        world.isolated.retain(|isolated| *isolated != Participant::Device(former));
+        let (_, proof_of_the_host) = captured.proven_line(&mut world, &new_host, &new_host.reference)?;
+        let (line, proof) = captured.proven_line(&mut world, &new_host, &third.reference)?;
+        let index_of = |of: &Value| of.get("line_index").and_then(Value::as_number);
+        let indexes = (index_of(&proof_of_the_host), index_of(&proof));
+        if indexes != (Some(LINE_OF_THE_NEW_HOST), Some(LAST_OF_THREE_LINES)) {
+            return Err(Failure::from(format!("{TEST}: the lines of the new host and the third are at {indexes:?}")));
+        }
+        let path = proof.get("path").cloned().ok_or("the proof has no path")?;
+        let moved = json::object([("line_index", number(LINE_OF_THE_NEW_HOST)), ("path", path)]);
+        let cases: [(&str, Value, &[cpb_check]); 3] = [
+            ("its right proof", proof, &[]),
+            ("its path under the index of the host", moved, &[cpb_check::CPB_CHECK_INCLUSION_PROOF]),
+            ("the proof of the host's line", proof_of_the_host, &[cpb_check::CPB_CHECK_INCLUSION_PROOF]),
+        ];
+        for (what, proof, named) in cases {
+            let changes = json::object([("host_line", json::object([("line", line.clone()), ("proof", proof)]))]);
+            let request = [("peer", json::hex(&reference)), ("changes", changes), ("carry_updates", Value::Bool(true))];
+            let (result, _) = captured.quietly(&mut world, &new_host, "host_line", request)?;
+            let expected = format!(
+                "a device discards a HostLine that gives the line of a group member that is not the host as \
+                 host_line, with {what}: CPB_STATUS_DISCARDED, nothing sent, stored or reported"
+            );
+            let claim = discard_claim(TEST, &["R-030"], "format 6.2, 7.4", &expected);
+            let bytes = bytes_of(&result, "bytes")?;
+            if !discards_naming_one_of(&mut world, claim, former, ANYONE_ADDRESS, bytes, named)? {
+                failed.push(format!("R-030 {suite:?}: the line of another group member with {what} was not discarded"));
+            }
+        }
+        let (mark, status) = bring(&mut world, TEST, &captured, &new_host, former)?;
+        let (observed, held) = became_member(&mut world, &captured, &new_host, former, mark)?;
+        let claim = Claim {
+            test: TEST,
+            requirements: &["R-030"],
+            section: "format 7.4, 11.6",
+            expected: "the former host takes the honest HostLine after them and is a group member of its group state",
+            strength: Strength::Required,
+        };
+        let observed = format!("{status:?}; {observed}");
+        if record(&world, claim, &observed, held)? == Outcome::Failed {
+            failed.push(format!("R-030 {suite:?}: {observed}"));
         }
     }
     fail_if_any(TEST, SEED, &failed)

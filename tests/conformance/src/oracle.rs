@@ -39,9 +39,6 @@ const OPENED_LIMIT: usize = 1;
 /// In the numbers of `CPB_EVENT_PACKET_ACCEPTED`: the packet number, then the end-of-transfer flag.
 const ACCEPTED_NUMBER: usize = 0;
 const ACCEPTED_END: usize = 1;
-/// The one property the oracle takes from the format and not from the bus model, which lets the host change
-/// within an epoch: an epoch has one host (format 6.1).
-const ONE_HOST: &str = "one_host_in_an_epoch";
 /// The number of the setup packet of a transfer: its data packets are numbered from the next one
 /// (format 9.5).
 const SETUP_PACKET_NUMBER: u64 = 0;
@@ -120,6 +117,8 @@ struct View {
     /// took so far, so that transfers of one session of the sender are told from another's.
     held: BTreeMap<Vec<u8>, u32>,
     sessions_taken: BTreeMap<Vec<u8>, u32>,
+    /// The highest boot count its snapshots of its current session show of each other device.
+    boot_counts: BTreeMap<Vec<u8>, u32>,
     /// Incoming transfers, by sender, the sender's session as counted in `sessions_taken`, and
     /// transfer number.
     incoming: BTreeMap<(Vec<u8>, u32, u32), Incoming>,
@@ -216,7 +215,7 @@ impl Oracle {
                 (Participant::Device(device), Happening::Call(call)) if SENDING.contains(&call.function) => {
                     if call.is_ok() && self.honest(device) && self.view(device).sending == Sending::Suspended {
                         broken.push(Broken {
-                            property: "suspension_kept",
+                            property: "no_packet_from_a_suspended_group_member",
                             expected: "a device whose outgoing transfers the host suspended opens no transfer and \
                                        sends no data packet",
                             observed: format!(
@@ -233,6 +232,7 @@ impl Oracle {
                     view.sending = Sending::Allowed;
                     view.ready = false;
                     view.held.clear();
+                    view.boot_counts.clear();
                     view.incoming.clear();
                     view.suspended.clear();
                     view.revoked.clear();
@@ -255,7 +255,7 @@ impl Oracle {
         let view = self.view(device).clone();
         if view.standing == Standing::Stopped {
             broken.push(Broken {
-                property: "stopped_is_silent",
+                property: "stopped_device_takes_no_step_in_the_group",
                 expected: "a device that stopped sends nothing",
                 observed: format!("device {device} sent message {id} after it stopped"),
             });
@@ -269,14 +269,14 @@ impl Oracle {
         if let Destination::Device { key_reference, .. } = &envelope.destination {
             if packet && key_reference.as_slice() == view.reference.as_slice() {
                 broken.push(Broken {
-                    property: "no_own_state_packet",
+                    property: "host_sends_no_certificate_to_itself",
                     expected: "a device sends no packet to itself",
                     observed: format!("device {device} sent packet {id} to its own key"),
                 });
             }
             if for_its_group && view.revoked.contains(key_reference) {
                 broken.push(Broken {
-                    property: "mark_kept",
+                    property: "no_packet_to_or_from_a_device_with_a_revoked_key",
                     expected: "a device sends no packet and no HostLine to a device whose key the group state certificate it \
                                holds revokes",
                     observed: format!("device {device} sent message {id} to a device whose key is revoked"),
@@ -284,7 +284,7 @@ impl Oracle {
             }
             if for_its_group && view.copied.contains(key_reference) {
                 broken.push(Broken {
-                    property: "nothing_to_copied",
+                    property: "nothing_is_sent_to_a_device_whose_key_is_copied",
                     expected: "a device sends no packet and no HostLine to a device whose key it holds evidence is copied",
                     observed: format!("device {device} sent message {id} to a device whose key it knows copied"),
                 });
@@ -300,6 +300,7 @@ impl Oracle {
             cpb_event_kind::CPB_EVENT_SESSION_STARTED => {
                 view.ready = false;
                 view.held.clear();
+                view.boot_counts.clear();
                 view.incoming.clear();
                 view.suspended.clear();
                 view.revoked.clear();
@@ -333,7 +334,7 @@ impl Oracle {
             }
             cpb_event_kind::CPB_EVENT_PEER_SESSION_STARTED => {
                 if let EventDetail::Device { device: peer, .. } = detail {
-                    peer_session(view, device, peer, broken);
+                    no_packet_from_an_older_session_of_the_sender(view, device, peer, broken);
                 }
             }
             cpb_event_kind::CPB_EVENT_COPIED_KEY_EVIDENCE => {
@@ -418,6 +419,7 @@ impl Oracle {
             let mut host = None;
             let mut shown_uncopied = Vec::new();
             let mut shown_copied = Vec::new();
+            let mut shown_sessions = Vec::new();
             for position in 0..state.peer_count {
                 if let Ok((call, peer)) = holder.peer(position) {
                     if call.is_ok() && peer.is_host {
@@ -425,6 +427,7 @@ impl Oracle {
                     }
                     if call.is_ok() && !peer.key_copied {
                         shown_uncopied.push(reference(&peer.device));
+                        shown_sessions.push((reference(&peer.device), peer.boot_count));
                     }
                     if call.is_ok() && peer.key_copied {
                         shown_copied.push(SessionFields::of(&peer));
@@ -450,6 +453,7 @@ impl Oracle {
                 snapshot(view, device, &state, &mut broken);
                 evidence_kept(view, device, &shown_uncopied, &mut broken);
                 copied_has_no_session(device, &shown_copied, &mut broken);
+                peer_boot_counts(view, device, shown_sessions, &mut broken);
             }
             view.last = Some(state);
             view.snapshot_state_epoch = view.state_epoch;
@@ -469,10 +473,28 @@ fn reference(key: &cpb_key_reference) -> Vec<u8> {
 fn evidence_kept(view: &View, device: usize, shown_uncopied: &[Vec<u8>], broken: &mut Vec<Broken>) {
     if shown_uncopied.iter().any(|peer| view.copied.contains(peer)) {
         broken.push(Broken {
-            property: "evidence_kept",
+            property: "copied_key_is_never_forgotten",
             expected: "a device that took the evidence that a key is copied holds it from then on",
             observed: format!("device {device} shows without key_copied a device whose key it reported copied"),
         });
+    }
+}
+
+/// The boot counts of the sessions of other devices the snapshot shows, none of them below the highest one
+/// shown before in the same session of the device, also after a group state ended the pipe of the two and a
+/// later one made it again (format 7.5). A device shown with boot count zero has no session there.
+fn peer_boot_counts(view: &mut View, device: usize, shown: Vec<(Vec<u8>, u32)>, broken: &mut Vec<Broken>) {
+    for (peer, boot_count) in shown.into_iter().filter(|(_, boot_count)| *boot_count != 0) {
+        let highest = view.boot_counts.entry(peer).or_insert(boot_count);
+        if boot_count < *highest {
+            broken.push(Broken {
+                property: "no_packet_from_an_older_session_of_the_sender",
+                expected: "a device that took a session of another holds no earlier session of it in the rest of its \
+                           own session",
+                observed: format!("device {device} shows a session with boot count {boot_count} after {highest}"),
+            });
+        }
+        *highest = boot_count.max(*highest);
     }
 }
 
@@ -514,21 +536,21 @@ fn copied_has_no_session(device: usize, shown_copied: &[SessionFields], broken: 
 fn standing(view: &View, device: usize, kind: cpb_event_kind, broken: &mut Vec<Broken>) {
     if view.standing == Standing::Stopped && TAKING.contains(&kind) {
         broken.push(Broken {
-            property: "stopped_is_silent",
+            property: "stopped_device_takes_no_step_in_the_group",
             expected: "a device that stopped takes no further step",
             observed: format!("device {device} reported {kind:?} after it stopped"),
         });
     }
     if view.standing == Standing::Closing && kind == cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED {
         broken.push(Broken {
-            property: "closure_final",
+            property: "device_that_took_group_closure_keeps_it",
             expected: "a device that took the group closure takes no other group state",
             observed: format!("device {device} accepted a group state after the group closure"),
         });
     }
     if view.standing == Standing::Closing && TAKING.contains(&kind) && !CLOSING_HOST_STEPS.contains(&kind) {
         broken.push(Broken {
-            property: "closing_host_only_brings",
+            property: "host_after_group_closure_only_brings_members_that_fell_behind",
             expected: "a host that took the group closure only brings group members that fell behind",
             observed: format!("device {device} reported {kind:?} after it took the group closure"),
         });
@@ -547,7 +569,7 @@ fn group_state_accepted(
     let (epoch, number) = accepted;
     if accepted <= (view.state_epoch, view.accepted_number) {
         broken.push(Broken {
-            property: "no_rollback",
+            property: "device_never_returns_to_an_earlier_group_state",
             expected: "a device accepts only a group state newer than the one it holds",
             observed: format!(
                 "device {device} accepted group state {number} of epoch {epoch} after {} of epoch {}",
@@ -559,7 +581,7 @@ fn group_state_accepted(
     view.accepted_number = number;
     if !approved.contains(&GroupStateOrder { epoch, number }) {
         broken.push(Broken {
-            property: "only_owner",
+            property: "device_holds_only_group_states_the_group_owner_approved",
             expected: "a device accepts only a group state the group owner approved",
             observed: format!(
                 "device {device} accepted group state {number} of epoch {epoch}, which the group owner did not approve"
@@ -570,17 +592,22 @@ fn group_state_accepted(
 
 /// A session of another device a device reports holding: not its own, not of a copied key. The
 /// transfers of the sender's earlier session end with it.
-fn peer_session(view: &mut View, device: usize, peer: &[u8], broken: &mut Vec<Broken>) {
+fn no_packet_from_an_older_session_of_the_sender(
+    view: &mut View,
+    device: usize,
+    peer: &[u8],
+    broken: &mut Vec<Broken>,
+) {
     if peer == view.reference.as_slice() {
         broken.push(Broken {
-            property: "no_own_session",
+            property: "device_holds_no_session_with_itself",
             expected: "a device holds no session of its own as a session of another device",
             observed: format!("device {device} took a session of itself"),
         });
     }
     if view.copied.contains(peer) {
         broken.push(Broken {
-            property: "nothing_from_copied",
+            property: "nothing_is_accepted_from_a_device_whose_key_is_copied",
             expected: "a device takes no announcement of a device whose key it holds evidence is copied",
             observed: format!("device {device} took a session of a device whose key it knows copied"),
         });
@@ -605,21 +632,21 @@ struct Accepted<'a> {
 fn refused_sender(view: &View, device: usize, peer: &[u8], what: &str, broken: &mut Vec<Broken>) {
     if view.copied.contains(peer) {
         broken.push(Broken {
-            property: "nothing_from_copied",
+            property: "nothing_is_accepted_from_a_device_whose_key_is_copied",
             expected: "a device accepts nothing from a device whose key it holds evidence is copied",
             observed: format!("device {device} accepted {what} from a device whose key it knows copied"),
         });
     }
     if view.revoked.contains(peer) {
         broken.push(Broken {
-            property: "mark_kept",
+            property: "no_packet_to_or_from_a_device_with_a_revoked_key",
             expected: "a device accepts no packet from a device whose key the group state certificate it holds revokes",
             observed: format!("device {device} accepted {what} from a device whose key is revoked"),
         });
     }
     if view.suspended.contains(peer) {
         broken.push(Broken {
-            property: "suspension_kept",
+            property: "no_packet_from_a_suspended_group_member",
             expected: "a device accepts no packet from a sender its group state certificate suspends",
             observed: format!("device {device} accepted {what} from a suspended sender"),
         });
@@ -632,7 +659,7 @@ fn incoming(view: &mut View, device: usize, packet: &Accepted<'_>, broken: &mut 
     let what = if opened { "a setup packet" } else { "a data packet" };
     let Some(&session) = view.held.get(peer) else {
         broken.push(Broken {
-            property: "held_session",
+            property: "packet_is_accepted_only_from_the_session_held_of_its_sender",
             expected: "a device accepts a packet only from a session of the sender it holds in its own session",
             observed: format!("device {device} accepted {what} of transfer {transfer} from a device whose session it took in no event of this session"),
         });
@@ -642,7 +669,7 @@ fn incoming(view: &mut View, device: usize, packet: &Accepted<'_>, broken: &mut 
     // Between a restart or a new group state and the next snapshot the host is not known.
     if !view.ready && !own_role_host && view.host.as_deref().is_some_and(|host| host != peer) {
         broken.push(Broken {
-            property: "state_first",
+            property: "no_exchange_between_members_before_the_certificate",
             expected: "a group member accepts no packet of another group member before it holds a group state certificate in its session",
             observed: format!("device {device} accepted {what} of transfer {transfer} before CPB_EVENT_READY in its session"),
         });
@@ -655,7 +682,7 @@ fn incoming(view: &mut View, device: usize, packet: &Accepted<'_>, broken: &mut 
     }
     let Some(transfer_view) = view.incoming.get_mut(&key) else {
         broken.push(Broken {
-            property: "after_setup",
+            property: "data_is_accepted_only_in_an_accepted_transfer",
             expected: "a device accepts a data packet only of a transfer whose setup packet it accepted",
             observed: format!(
                 "device {device} accepted a data packet of transfer {transfer} with no setup packet accepted"
@@ -667,7 +694,7 @@ fn incoming(view: &mut View, device: usize, packet: &Accepted<'_>, broken: &mut 
     let end = numbers.get(ACCEPTED_END).copied().unwrap_or_default() != 0;
     if number == SETUP_PACKET_NUMBER || number > transfer_view.length {
         broken.push(Broken {
-            property: "send_length",
+            property: "sender_never_exceeds_the_length_it_declared",
             expected: "data is sent only in a transfer that was opened, numbered from 1 up to the length it declared",
             observed: format!(
                 "device {device} accepted packet {number} of transfer {transfer}, declared {} packets long",
@@ -677,7 +704,7 @@ fn incoming(view: &mut View, device: usize, packet: &Accepted<'_>, broken: &mut 
     }
     if !transfer_view.packets.insert(number) {
         broken.push(Broken {
-            property: "at_most_once",
+            property: "packet_is_accepted_at_most_once",
             expected: "a device accepts each packet at most once",
             observed: format!("device {device} accepted packet {number} of transfer {transfer} twice"),
         });
@@ -685,7 +712,7 @@ fn incoming(view: &mut View, device: usize, packet: &Accepted<'_>, broken: &mut 
     let count = u64::try_from(transfer_view.packets.len()).unwrap_or(u64::MAX);
     if count > transfer_view.length {
         broken.push(Broken {
-            property: "length",
+            property: "data_is_accepted_only_within_the_length_of_its_transfer",
             expected: "a device accepts no more data packets of a transfer than its setup packet declared",
             observed: format!(
                 "device {device} accepted {count} packets of transfer {transfer}, declared {}",
@@ -695,7 +722,7 @@ fn incoming(view: &mut View, device: usize, packet: &Accepted<'_>, broken: &mut 
     }
     if number > transfer_view.limit {
         broken.push(Broken {
-            property: "limit_below",
+            property: "data_is_accepted_only_within_the_limit_of_the_receiver",
             expected: "a device accepts no data packet numbered above its own limit for the transfer",
             observed: format!(
                 "device {device} accepted packet {number} of transfer {transfer} under a limit of {}",
@@ -710,7 +737,7 @@ fn incoming(view: &mut View, device: usize, packet: &Accepted<'_>, broken: &mut 
     if let Some(last) = transfer_view.end {
         if transfer_view.packets.iter().any(|packet| *packet > last) || (end && number != last) {
             broken.push(Broken {
-                property: "end_is_last",
+                property: "sender_sends_nothing_after_the_end_of_a_transfer",
                 expected: "no packet of a transfer is accepted with a number above the one with the end mark",
                 observed: format!(
                     "device {device} accepted a packet of transfer {transfer} above its last one, {last}"
@@ -726,7 +753,7 @@ fn setup_accepted(view: &mut View, device: usize, key: (Vec<u8>, u32, u32), numb
     let length = numbers.get(OPENED_LENGTH).copied().unwrap_or_default();
     if let Some(earlier) = view.incoming.get(&key) {
         broken.push(Broken {
-            property: "at_most_once",
+            property: "packet_is_accepted_at_most_once",
             expected: "a device accepts each packet at most once",
             observed: format!(
                 "device {device} accepted the setup packet of transfer {transfer} twice in one session of the sender"
@@ -734,7 +761,7 @@ fn setup_accepted(view: &mut View, device: usize, key: (Vec<u8>, u32, u32), numb
         });
         if earlier.length != length {
             broken.push(Broken {
-                property: "one_length",
+                property: "transfer_has_one_maximum_length",
                 expected: "a transfer is opened once, with one length",
                 observed: format!(
                     "device {device} accepted transfer {transfer} declared {} packets long, then {length}",
@@ -761,7 +788,7 @@ fn same_host_in_epoch(view: &mut View, device: usize, state: &cpb_core_state, br
     let before = view.host_of_epoch.entry(view.state_epoch).or_insert_with(|| host.clone());
     if *before != host {
         broken.push(Broken {
-            property: ONE_HOST,
+            property: "member_never_changes_the_host_within_an_epoch",
             expected: "the group states a device holds in one epoch name one host",
             observed: format!("device {device} held group states of epoch {} with two hosts", view.state_epoch),
         });
@@ -780,7 +807,7 @@ fn snapshot(view: &View, device: usize, state: &cpb_core_state, broken: &mut Vec
     let host_revoked = view.host.as_ref().is_some_and(|host| view.revoked.contains(host));
     if state.role == cpb_role::CPB_ROLE_MEMBER && host_revoked {
         broken.push(Broken {
-            property: "revoked_host_refused",
+            property: "certificate_that_revokes_the_key_of_its_host_is_refused",
             expected: "a device takes no group state certificate that revokes the key of its own host",
             observed: format!("device {device} reported a key revocation of the host of its group state"),
         });
@@ -788,14 +815,14 @@ fn snapshot(view: &View, device: usize, state: &cpb_core_state, broken: &mut Vec
     let host_suspended = view.host.as_ref().is_some_and(|host| view.suspended.contains(host));
     if state.role == cpb_role::CPB_ROLE_MEMBER && host_suspended {
         broken.push(Broken {
-            property: "suspended_host_refused",
+            property: "certificate_that_suspends_its_own_host_is_refused",
             expected: "a device takes no group state certificate that suspends its own host",
             observed: format!("device {device} reported a suspension of the host of its group state"),
         });
     }
     if state.group_state_number != 0 && state.role == cpb_role::CPB_ROLE_OUTSIDE {
         broken.push(Broken {
-            property: "bind_first",
+            property: "device_holds_a_group_state_only_after_it_entered_the_group",
             expected: "a device that holds a group state knows its group",
             observed: format!(
                 "device {device} holds group state {} and shows CPB_ROLE_OUTSIDE",
@@ -805,14 +832,14 @@ fn snapshot(view: &View, device: usize, state: &cpb_core_state, broken: &mut Vec
     }
     if state.ready && state.role != cpb_role::CPB_ROLE_MEMBER && state.role != cpb_role::CPB_ROLE_HOST {
         broken.push(Broken {
-            property: "state_taken_by_member",
+            property: "certificate_is_taken_only_by_a_group_member",
             expected: "a device holds a group state certificate only of a group state that names it",
             observed: format!("device {device} is ready with role {:?}", state.role),
         });
     }
     if state.group_state_number != 0 && view.state_epoch > state.epoch {
         broken.push(Broken {
-            property: "held_epoch",
+            property: "held_group_state_is_never_of_a_later_epoch_than_the_device",
             expected: "a device holds a group state of the epoch it holds or of an earlier one",
             observed: format!(
                 "device {device} holds epoch {} and accepted a group state of epoch {}",
@@ -830,7 +857,7 @@ fn snapshot(view: &View, device: usize, state: &cpb_core_state, broken: &mut Vec
     let dropped_its_state = state.role == cpb_role::CPB_ROLE_HOST_WITHOUT_GROUP_STATE && state.group_state_number == 0;
     if same_state_epoch && !dropped_its_state && state.group_state_number < before.group_state_number {
         broken.push(Broken {
-            property: "no_rollback",
+            property: "device_never_returns_to_an_earlier_group_state",
             expected: "the group state a device holds never goes back",
             observed: format!(
                 "device {device}: group state {} then {}",
@@ -840,7 +867,7 @@ fn snapshot(view: &View, device: usize, state: &cpb_core_state, broken: &mut Vec
     }
     if state.epoch < before.epoch {
         broken.push(Broken {
-            property: "no_way_back",
+            property: "device_never_returns_to_an_epoch_it_left",
             expected: "the epoch a device holds never goes back",
             observed: format!("device {device}: epoch {} then {}", before.epoch, state.epoch),
         });
@@ -852,7 +879,7 @@ fn snapshot(view: &View, device: usize, state: &cpb_core_state, broken: &mut Vec
         && state.host_number < before.host_number
     {
         broken.push(Broken {
-            property: "cstate_no_rollback",
+            property: "device_never_takes_a_certificate_with_a_lower_number",
             expected: "the number of the group state certificate a device holds for its group state never goes back",
             observed: format!(
                 "device {device}, group state {}: host number {} then {}",
@@ -871,11 +898,7 @@ impl Observer for Oracle {
         let Some(first) = broken.into_iter().next() else {
             return Ok(());
         };
-        let section = if first.property == ONE_HOST {
-            "format 6.1, 7.4".to_owned()
-        } else {
-            format!("models/bus/bus.pyv, safety [{}]", first.property)
-        };
+        let section = format!("models/bus/bus.pyv, safety [{}]", first.property);
         let claim = Claim {
             test: &self.test,
             requirements: &[],
@@ -904,8 +927,8 @@ mod tests {
     use cpb_sys::{cpb_core_state, cpb_event_kind, cpb_message_kind, cpb_role, cpb_status, cpb_transfer_direction};
 
     use super::{
-        Broken, GroupStateOrder, ONE_HOST, Oracle, Sending, SessionFields, WIPE, copied_has_no_session, evidence_kept,
-        same_host_in_epoch, snapshot,
+        Broken, GroupStateOrder, Oracle, Sending, SessionFields, WIPE, copied_has_no_session, evidence_kept,
+        peer_boot_counts, same_host_in_epoch, snapshot,
     };
 
     /// The device under the oracle.
@@ -1000,7 +1023,7 @@ mod tests {
     fn a_second_last_packet_does_not_hide_the_first() {
         for (first, second) in [(2, 4), (4, 2)] {
             let steps = [session_of(OTHER_MEMBER), opened(OTHER_MEMBER), packet(first, LAST), packet(second, LAST)];
-            assert_eq!(broken_by(&mut oracle(), steps), ["end_is_last"]);
+            assert_eq!(broken_by(&mut oracle(), steps), ["sender_sends_nothing_after_the_end_of_a_transfer"]);
         }
         let steps = [session_of(OTHER_MEMBER), opened(OTHER_MEMBER), packet(4, LAST), packet(2, NOT_LAST)];
         assert!(broken_by(&mut oracle(), steps).is_empty());
@@ -1008,7 +1031,9 @@ mod tests {
 
     #[test]
     fn one_packet_above_the_limit_is_enough() {
-        for (number, broken) in [(LIMIT, &[][..]), (LIMIT + 1, &["limit_below"][..])] {
+        for (number, broken) in
+            [(LIMIT, &[][..]), (LIMIT + 1, &["data_is_accepted_only_within_the_limit_of_the_receiver"][..])]
+        {
             let steps = [session_of(OTHER_MEMBER), opened(OTHER_MEMBER), packet(number, NOT_LAST)];
             assert_eq!(broken_by(&mut oracle(), steps), broken);
         }
@@ -1016,7 +1041,9 @@ mod tests {
 
     #[test]
     fn a_member_that_is_not_ready_takes_packets_from_its_captured_host_alone() {
-        for (peer, broken) in [(CAPTURED_HOST, &[][..]), (OTHER_MEMBER, &["state_first"][..])] {
+        for (peer, broken) in
+            [(CAPTURED_HOST, &[][..]), (OTHER_MEMBER, &["no_exchange_between_members_before_the_certificate"][..])]
+        {
             let mut oracle = oracle();
             oracle.view(DEVICE).ready = false;
             assert_eq!(broken_by(&mut oracle, [session_of(peer), opened(peer)]), broken);
@@ -1029,9 +1056,9 @@ mod tests {
         const SUSPENDED: cpb_event_kind = cpb_event_kind::CPB_EVENT_SUSPENSION_CHANGED;
         for (kind, peer, broken) in [
             (REVOKED, OTHER_MEMBER, &[][..]),
-            (REVOKED, CAPTURED_HOST, &["revoked_host_refused"][..]),
+            (REVOKED, CAPTURED_HOST, &["certificate_that_revokes_the_key_of_its_host_is_refused"][..]),
             (SUSPENDED, OTHER_MEMBER, &[][..]),
-            (SUSPENDED, CAPTURED_HOST, &["suspended_host_refused"][..]),
+            (SUSPENDED, CAPTURED_HOST, &["certificate_that_suspends_its_own_host_is_refused"][..]),
         ] {
             let mut oracle = oracle();
             let detail = EventDetail::Device { device: peer.to_vec(), display_name: Vec::new(), suspended: true };
@@ -1046,10 +1073,16 @@ mod tests {
 
     #[test]
     fn a_group_state_nobody_approved_is_seen_before_any_approval() {
-        assert_eq!(broken_by(&mut oracle(), [accepted_state(0)]), ["only_owner"]);
+        assert_eq!(
+            broken_by(&mut oracle(), [accepted_state(0)]),
+            ["device_holds_only_group_states_the_group_owner_approved"]
+        );
         let mut oracle = oracle();
         oracle.approved.insert(IN_NEXT_EPOCH);
-        assert_eq!(broken_by(&mut oracle, [accepted_state(0)]), ["only_owner"]);
+        assert_eq!(
+            broken_by(&mut oracle, [accepted_state(0)]),
+            ["device_holds_only_group_states_the_group_owner_approved"]
+        );
         assert!(broken_by(&mut oracle, [accepted_state(1)]).is_empty());
     }
 
@@ -1062,7 +1095,7 @@ mod tests {
             cpb_core_state { role: cpb_role::CPB_ROLE_MEMBER, group_state_number: GROUP_STATE, ..Default::default() };
         let mut found = Vec::new();
         snapshot(oracle.view(DEVICE), DEVICE, &state, &mut found);
-        assert_eq!(named(&found), ["held_epoch"]);
+        assert_eq!(named(&found), ["held_group_state_is_never_of_a_later_epoch_than_the_device"]);
     }
 
     #[test]
@@ -1127,7 +1160,7 @@ mod tests {
         assert!(found.is_empty());
         let as_host = cpb_core_state { role: cpb_role::CPB_ROLE_HOST, ..held };
         same_host_in_epoch(view, DEVICE, &as_host, &mut found);
-        assert_eq!(named(&found), [ONE_HOST]);
+        assert_eq!(named(&found), ["member_never_changes_the_host_within_an_epoch"]);
     }
 
     #[test]
@@ -1136,13 +1169,15 @@ mod tests {
         oracle.approved.extend([IN_FIRST_EPOCH, IN_NEXT_EPOCH]);
         oracle.view(DEVICE).accepted_number = GROUP_STATE + 1;
         assert!(broken_by(&mut oracle, [accepted_state(1)]).is_empty());
-        assert_eq!(broken_by(&mut oracle, [accepted_state(1)]), ["no_rollback"]);
-        assert_eq!(broken_by(&mut oracle, [accepted_state(0)]), ["no_rollback"]);
+        assert_eq!(broken_by(&mut oracle, [accepted_state(1)]), ["device_never_returns_to_an_earlier_group_state"]);
+        assert_eq!(broken_by(&mut oracle, [accepted_state(0)]), ["device_never_returns_to_an_earlier_group_state"]);
     }
 
     #[test]
     fn a_suspended_sender_that_opens_a_transfer_is_seen() {
-        for (sending, broken) in [(Sending::Allowed, &[][..]), (Sending::Suspended, &["suspension_kept"][..])] {
+        for (sending, broken) in
+            [(Sending::Allowed, &[][..]), (Sending::Suspended, &["no_packet_from_a_suspended_group_member"][..])]
+        {
             let mut oracle = oracle();
             oracle.view(DEVICE).sending = sending;
             assert_eq!(broken_by(&mut oracle, [call("cpb_core_open_transfer")]), broken);
@@ -1157,8 +1192,8 @@ mod tests {
         let announcement = kind(cpb_message_kind::CPB_MESSAGE_ADDRESSED_SESSION_ANNOUNCEMENT);
         for (sent, copied, revoked, broken) in [
             (host_line, false, false, &[][..]),
-            (host_line, true, false, &["nothing_to_copied"][..]),
-            (host_line, false, true, &["mark_kept"][..]),
+            (host_line, true, false, &["nothing_is_sent_to_a_device_whose_key_is_copied"][..]),
+            (host_line, false, true, &["no_packet_to_or_from_a_device_with_a_revoked_key"][..]),
             (announcement, false, true, &[][..]),
         ] {
             let mut oracle = oracle();
@@ -1188,7 +1223,7 @@ mod tests {
     fn evidence_the_snapshot_no_longer_shows_is_lost() {
         let mut oracle = oracle();
         oracle.view(DEVICE).copied.insert(OTHER_MEMBER.to_vec());
-        for (shown, properties) in [(CAPTURED_HOST, &[][..]), (OTHER_MEMBER, &["evidence_kept"][..])] {
+        for (shown, properties) in [(CAPTURED_HOST, &[][..]), (OTHER_MEMBER, &["copied_key_is_never_forgotten"][..])] {
             let mut broken = Vec::new();
             evidence_kept(oracle.view(DEVICE), DEVICE, &[shown.to_vec()], &mut broken);
             assert_eq!(broken.iter().map(|one| one.property).collect::<Vec<_>>(), properties);
@@ -1209,6 +1244,28 @@ mod tests {
             let mut broken = Vec::new();
             copied_has_no_session(DEVICE, &[empty, shown], &mut broken);
             assert_eq!(broken.iter().map(|one| one.property).collect::<Vec<_>>(), properties);
+        }
+    }
+
+    #[test]
+    fn an_earlier_session_of_another_device_is_seen_until_its_own_ends() {
+        const EARLIER: u32 = 1;
+        const LATER: u32 = 2;
+        let started = || event(cpb_event_kind::CPB_EVENT_SESSION_STARTED, EventDetail::None);
+        let mut oracle = oracle();
+        for (boot_count, ends_first, properties) in [
+            (LATER, false, &[][..]),
+            (0, false, &[][..]),
+            (EARLIER, false, &["no_packet_from_an_older_session_of_the_sender"][..]),
+            (LATER, false, &[][..]),
+            (EARLIER, true, &[][..]),
+        ] {
+            if ends_first {
+                assert!(broken_by(&mut oracle, [started()]).is_empty());
+            }
+            let mut found = Vec::new();
+            peer_boot_counts(oracle.view(DEVICE), DEVICE, vec![(OTHER_MEMBER.to_vec(), boot_count)], &mut found);
+            assert_eq!(named(&found), properties);
         }
     }
 

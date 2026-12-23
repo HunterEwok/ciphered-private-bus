@@ -14,15 +14,18 @@
 )]
 
 use cpb_conformance::captured::{Captured, owner_held_group};
-use cpb_conformance::catalog::rename_group;
-use cpb_conformance::group::{epochs_changed_to, event_kinds, group_with_members, settle_network, state_of, step_ok};
+use cpb_conformance::catalog::{rename_group, restart};
+use cpb_conformance::group::{
+    epochs_changed_to, event_kinds, group_with_members, next_group_state, settle_network, state_of, step_ok,
+};
 use cpb_conformance::json;
 use cpb_conformance::manage::{
     Change, approve_in_flight, group_closure, next_owner_keys, owner_moved, update_owner_key_in_flight,
 };
 use cpb_conformance::observe::{
-    asked_to_write, group_states_taken, names_kind, require_suites, required, sent_kinds, supported_suites,
+    CERTIFICATE, asked_to_write, group_states_taken, names_kind, require_suites, required, sent_kinds, supported_suites,
 };
+use cpb_conformance::runs::{RUN_TRANSFER_LENGTH, member_at, open_run_transfer, transfer_goes_through};
 use cpb_conformance::states::{DeviceState, Subject, discards, message_kind, reach, snapshot};
 use cpb_conformance::{Failure, check, fail_if_any, life_cycle_suite, record};
 use cpb_simulator::interface::Destination;
@@ -355,6 +358,61 @@ fn the_group_closure_drops_what_was_approved_and_not_taken() -> Result<(), Failu
         if record(&world, claim, &observed, held)? == Outcome::Failed {
             failed.push(observed);
         }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// After an owner key update made on it the host stays the host and holds the group state of the epoch
+/// before. It certifies that group state again, under the next host number, stores the group state
+/// certificate and is ready, also after a restart (run `host_goes_on_after_its_own_owner_key_update`); it
+/// opens no transfer to a group member that passed into the new epoch too, until it holds a group state of
+/// that epoch (format 6.7, 9.5, 11.4; api.md 4, 8.4).
+///
+/// Requirement: T-106
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn the_host_certifies_the_group_state_it_holds_after_its_update() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/owner_key_and_closure.rs::the_host_certifies_the_group_state_it_holds_after_its_update";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    let mut failed = Vec::new();
+    for suite in suites {
+        let mut world = World::new(SEED);
+        let group = group_with_members(&mut world, TEST, suite, MEMBERS)?;
+        let member = member_at(&group, 0)?;
+        let host = group.host.device;
+        let before = state_of(&mut world, host)?;
+        update_owner_key_in_flight(&mut world, TEST, &group)?;
+        settle_network(&mut world, TEST)?;
+        world.left_unconfirmed.push((host, CERTIFICATE));
+        let call = world.certify_group_state(host)?;
+        let certified = asked_to_write(&world, host, CERTIFICATE).is_some();
+        world.left_unconfirmed.clear();
+        world.answer_held_stores(host)?;
+        settle_network(&mut world, TEST)?;
+        let after = state_of(&mut world, host)?;
+        let (opened, _) = open_run_transfer(&mut world, &group.host, &member, RUN_TRANSFER_LENGTH)?;
+        restart(&mut world, TEST, host)?;
+        let again = state_of(&mut world, host)?;
+        let shown = [&after, &again].map(|state| (state.role, state.ready, state.epoch, state.group_state_number));
+        let wanted = (cpb_role::CPB_ROLE_HOST, true, before.epoch.saturating_add(1), before.group_state_number);
+        let expected = "the host that updated the owner key takes cpb_core_certify_group_state: CPB_STATUS_OK, it asks to \
+                        write the group state certificate and is the host, ready, in the new epoch with the group state \
+                        of the epoch before, also after a restart; cpb_core_open_transfer to a group member gives \
+                        CPB_STATUS_NOT_READY";
+        let section = "models/bus/bus_traces.pyv.part, run host_goes_on_after_its_own_owner_key_update; format 6.7, 9.5, \
+                       11.4, C.3; api.md 4, 8.4";
+        let observed = format!(
+            "{:?}, asked to write {certified}; open_transfer {opened:?}; (role, ready, epoch, group state) {shown:?}",
+            call.status
+        );
+        let held = call.is_ok() && certified && opened == cpb_status::CPB_STATUS_NOT_READY && shown == [wanted; 2];
+        if record(&world, required(TEST, &["T-106"], section, expected), &observed, held)? == Outcome::Failed {
+            failed.push(format!("{suite:?}: {observed}"));
+        }
+        next_group_state(&mut world, TEST, &group)?;
+        let section = "format 11.3, 11.4, 9.5";
+        transfer_goes_through(&mut world, TEST, section, &group.host, &member)?;
     }
     fail_if_any(TEST, SEED, &failed)
 }

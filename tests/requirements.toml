@@ -165,7 +165,7 @@ document = "format"
 section = "7.3"
 phrase = "A device that receives a SessionAnnouncement or AddressedSessionAnnouncement whose signature verifies with its own device key and whose `boot_count` is above its own MUST raise its boot count in nonvolatile memory to that value and announce a session with it."
 party = "core"
-tests = ["tests/conformance/tests/announcements.rs::a_raised_boot_count_without_a_signature_stops_no_device", "tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it"]
+tests = ["tests/conformance/tests/announcements.rs::a_raised_boot_count_is_written_before_it_is_announced", "tests/conformance/tests/announcements.rs::a_raised_boot_count_without_a_signature_stops_no_device", "tests/conformance/tests/announcements.rs::a_running_copy_of_a_device_stops_it"]
 
 [[keyword]]
 id = "F-019"
@@ -197,7 +197,7 @@ document = "format"
 section = "9.2"
 phrase = "`sequence_number` is 0 for the first packet sealed with a key and grows by 1 with each packet sealed with that key; a sender MUST NOT seal two packets with the same key and sequence number."
 party = "core"
-tests = ["tests/conformance/tests/power_loss.rs::packets_are_numbered_from_zero_by_one_under_each_key", "tests/conformance/tests/power_loss.rs::power_lost_at_writes_reuses_no_number"]
+tests = ["tests/conformance/tests/power_loss.rs::a_packet_sent_again_is_the_same_or_has_the_next_number", "tests/conformance/tests/power_loss.rs::packets_are_numbered_from_zero_by_one_under_each_key", "tests/conformance/tests/power_loss.rs::power_lost_at_writes_reuses_no_number"]
 
 [[keyword]]
 id = "F-023"
@@ -701,7 +701,7 @@ tests = ["tests/conformance/tests/group_states.rs::a_host_line_is_taken_only_whe
 id = "R-030"
 section = "7.4"
 phrase = "`host_line.proof.line_index` equals `group_state.host`, and the inclusion proof leads to `group_state.root` (Section 6.2)."
-tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_host_lines_whose_host_line_proof_fails", "tests/conformance/tests/captured_host_lines.rs::a_host_line_that_fails_a_check_moves_the_member_nowhere"]
+tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_host_lines_whose_host_line_proof_fails", "tests/conformance/tests/captured_host_lines.rs::a_host_line_that_fails_a_check_moves_the_member_nowhere", "tests/conformance/tests/captured_host_lines.rs::a_right_proof_of_another_line_names_no_host"]
 
 [[receiver_check]]
 id = "R-031"
@@ -713,7 +713,7 @@ tests = ["tests/conformance/tests/captured_host_lines.rs::a_host_line_that_fails
 id = "R-032"
 section = "7.4"
 phrase = "A device that `group_state` names as host takes that group state only by an approval of the group owner on it (Section 11.3), and discards a HostLine whose `group_state` names it as host."
-tests = ["tests/conformance/tests/captured_host_lines.rs::a_host_takes_no_host_line_that_names_it_as_host", "tests/conformance/tests/group_states.rs::a_host_line_is_taken_only_when_later_and_not_by_its_host"]
+tests = ["tests/conformance/tests/captured_host_lines.rs::a_host_takes_no_host_line_that_names_it_as_host", "tests/conformance/tests/former_hosts.rs::a_member_does_not_become_the_host_by_a_host_line", "tests/conformance/tests/group_states.rs::a_host_line_is_taken_only_when_later_and_not_by_its_host"]
 
 [[receiver_check]]
 id = "R-033"
@@ -845,7 +845,7 @@ tests = ["tests/conformance/tests/captured_group_states.rs::new_device_discards_
 id = "R-054"
 section = "9.7"
 phrase = "The receiver takes the packet only if `owner_key_updates`, `group_state`, `host_line`, `own_line` and `own_absence` pass the checks 1, 2, 4 and 5 of a HostLine (Section 7.4), and discards the whole packet otherwise; in place of check 3, the last item below says what it takes when `group_state` is not later than the group state it holds."
-tests = ["tests/conformance/tests/captured_group_states.rs::member_takes_no_group_state_signed_for_another_group", "tests/conformance/tests/captured_host_lines.rs::an_update_packet_that_fails_a_check_moves_the_member_nowhere", "tests/conformance/tests/failed_packets.rs::an_update_packet_with_a_broken_tag_leaves_the_epoch"]
+tests = ["tests/conformance/tests/captured_group_states.rs::member_takes_no_group_state_signed_for_another_group", "tests/conformance/tests/captured_host_lines.rs::an_update_packet_that_fails_a_check_moves_the_member_nowhere", "tests/conformance/tests/failed_packets.rs::an_update_packet_in_parts_with_a_broken_tag_leaves_no_trace", "tests/conformance/tests/failed_packets.rs::an_update_packet_with_a_broken_tag_leaves_the_epoch"]
 
 [[receiver_check]]
 id = "R-055"
@@ -1045,6 +1045,12 @@ id = "R-091"
 section = "9.11"
 phrase = "A host whose group state is of an earlier epoch than the key discards the packet: no owner key update leads from the epoch of the member to that group state."
 tests = ["tests/conformance/tests/captured_epochs.rs::a_host_leaves_a_state_request_of_a_later_epoch_unanswered"]
+
+[[receiver_check]]
+id = "R-092"
+section = "7.5"
+phrase = "While it holds no session of that device, it discards an announcement with a lower `boot_count` than the one it remembers and sends nothing back, since it holds no announcement to send; one with the same or a higher `boot_count` it takes by the checks of this section, as for a new pipe."
+tests = ["tests/conformance/tests/remembered_boot_counts.rs::a_host_discards_a_lower_boot_count_of_a_device_that_came_back", "tests/conformance/tests/remembered_boot_counts.rs::a_host_does_not_answer_a_removed_device_with_a_lower_boot_count", "tests/conformance/tests/remembered_boot_counts.rs::a_lower_boot_count_is_discarded_after_the_two_are_linked_again"]
 
 [[transition]]
 id = "T-001"
@@ -1326,7 +1332,7 @@ tests = ["tests/conformance/tests/life_cycle.rs::group_members_send_a_transfer"]
 id = "T-059"
 state = "Host without a group state certificate, Host"
 input = "`setup`"
-tests = ["tests/conformance/tests/packets.rs::host_takes_a_transfer_of_a_member_once"]
+tests = ["tests/conformance/tests/packets.rs::host_takes_a_transfer_of_a_member_once", "tests/conformance/tests/schedule_hosts.rs::a_host_takes_a_transfer_before_its_first_certificate"]
 
 [[transition]]
 id = "T-060"
@@ -1596,7 +1602,7 @@ tests = ["tests/conformance/tests/commands.rs::receivers_hold_back_packets_beyon
 id = "T-106"
 state = "Host without a group state certificate, Host"
 input = "`cpb_core_suspend_member`, `cpb_core_cancel_suspension`, `cpb_core_certify_group_state`"
-tests = ["tests/conformance/tests/commands.rs::host_suspends_and_certifies"]
+tests = ["tests/conformance/tests/commands.rs::host_suspends_and_certifies", "tests/conformance/tests/owner_key_and_closure.rs::the_host_certifies_the_group_state_it_holds_after_its_update"]
 
 [[transition]]
 id = "T-107"

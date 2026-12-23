@@ -970,7 +970,9 @@ fn member_discards_state_packets_of_its_host_in_the_clear() -> Result<(), Failur
 /// A new device takes a bootstrap packet only if the owner signature of its group state verifies
 /// over the Group it names (a Group changed after the signature fails it),
 /// the host line proof is at the host's index and the host line carries the device key of the
-/// bootstrap host announcement; the honest bootstrap packet after them it takes (format 9.9).
+/// bootstrap host announcement; the honest bootstrap packet after them it takes (format 9.9). The
+/// line of a group member in place of the host's is discarded with its right proof as well as under
+/// the index of the host, and so is the host's line with the proof of a group of one line.
 /// Requirement: R-058
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
@@ -980,8 +982,11 @@ fn new_device_discards_bootstrap_packets_that_do_not_match_the_host() -> Result<
     for suite in supported_suites(TEST, &mut failed) {
         let mut world = World::new(SEED);
         let captured = Captured::attach(&mut world)?;
-        let (_, host) = captured_host_group(&mut world, TEST, &captured, suite)?;
+        let (group, host) = captured_host_with_members(&mut world, TEST, &captured, suite, 1)?;
         captured.set(&mut world, &host, "send_bootstrap", Value::Bool(false))?;
+        let member = group.members.first().ok_or("the group has no member")?;
+        let (line, proof) = captured.proven_line(&mut world, &host, &member.reference)?;
+        let (_, proof_of_the_host) = captured.proven_line(&mut world, &host, &host.reference)?;
         let device = new_device(&mut world, TEST, "new device", suite)?;
         let issued = captured.command(&mut world, &host, "issue_code", [])?;
         let call = world.start_bootstrapping(device, &bytes_of(&issued, "code")?, NEW_DEVICE_NAME)?;
@@ -999,6 +1004,9 @@ fn new_device_discards_bootstrap_packets_that_do_not_match_the_host() -> Result<
                 json::object([("line_index", Value::Number(LINE_OF_THE_FIRST_MEMBER))]),
             )]),
             json::object([("host_line", json::object([("member_key", flip())]))]),
+            json::object([("host_line", line.clone()), ("host_line_proof", proof)]),
+            json::object([("host_line", line), ("host_line_proof", proof_of_the_host)]),
+            json::object([("host_line_proof", json::object([("path", Value::Array(Vec::new()))]))]),
             json::object([("group_state", json::object([("group", json::object([("next_owner_key_hash", flip())]))]))]),
         ];
         for change in changes {

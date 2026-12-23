@@ -222,7 +222,7 @@ model reads its relations:
 | a group state the group owner signs, asked with `cpb_core_poll_signature_request` | `issued(E)` |
 | `epoch` of the state snapshot; the epoch of `CPB_EVENT_GROUP_STATE_ACCEPTED` | `oepoch(D)`; `g_epoch(known(D))` |
 | `role` other than `CPB_ROLE_OUTSIDE` | `bound(D)` |
-| `CPB_EVENT_STOPPED`; `CPB_EVENT_GROUP_CLOSED` of the host | `no_update(D)` or `ended(D)`; `closing(D)` |
+| `CPB_EVENT_STOPPED`; `CPB_EVENT_GROUP_CLOSED` of the host | `stopped(D)`; `closing(D)` |
 | `CPB_EVENT_SESSION_STARTED`, a power failure | the device starts a session (`restart`): what it held of others' sessions ends |
 | `CPB_EVENT_READY`; `ready`, `host_number` of the state snapshot | `has_l(D)`; `held_l(D)` |
 | `CPB_EVENT_PEER_SESSION_STARTED` | `peer(D, F, X)`: the session of another device it holds |

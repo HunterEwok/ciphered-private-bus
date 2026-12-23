@@ -927,6 +927,23 @@ impl Captured {
         Ok(bytes_of(&self.quietly(world, bearer, "host_line_of", request)?.0, "bytes")?)
     }
 
+    /// The line of the device `member` in the group state `host` hosts, with its right inclusion proof, as
+    /// `changes` to a message take it: its members are `line` and `proof` (format 6.2, 7.4).
+    ///
+    /// # Errors
+    ///
+    /// The group state does not name the device, or the process failed.
+    pub fn proven_line(
+        &self,
+        world: &mut World,
+        host: &CapturedDevice,
+        member: &[u8],
+    ) -> Result<(Value, Value), Failure> {
+        let (proven, _) = self.quietly(world, host, "proven_line", [("peer", json::hex(member))])?;
+        let part = |name| proven.get(name).cloned().ok_or_else(|| format!("the line of the device has no {name}"));
+        Ok((part("line")?, part("proof")?))
+    }
+
     /// As `host_line_of`, of the full group state in the group copy `copy` (format 11.5), without owner key
     /// updates.
     ///

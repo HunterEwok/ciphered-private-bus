@@ -509,7 +509,7 @@ impl Core<'_> {
             }
             // A device the group state does not name learns from the host that the group owner
             // removed it (format 7.6).
-            return self.answer_not_in_group(from, device, announcement.epoch(), announcement.session_key());
+            return self.answer_not_in_group(from, device, announcement);
         };
         let full = self.hosted_full_group_state()?.ok_or_else(|| internal(here!()))?;
         let line = super::host::line_at(&full, line_index).ok_or_else(|| internal(here!()))?;
@@ -696,6 +696,11 @@ impl Core<'_> {
                     Ordering::Greater => (slot, true),
                 }
             }
+            // One before a session taken in the own session, whose pipe ended, is not taken either, and
+            // there is no announcement held to send back (format 7.5).
+            None if self.is_before_session_taken(device, boot_count) => {
+                return Err(discard(Rule::Session, SECTION_ANNOUNCEMENT, here!()));
+            }
             None => (self.free_peer_slot().ok_or_else(|| discard(Rule::Capacity, c"api 10", here!()))?, true),
         };
         // A session public key Encap refuses is no session: the one held stays (format 4.9, 7.5).
@@ -737,6 +742,12 @@ impl Core<'_> {
             }
             _ => false,
         };
+        // Without room to remember this session, the device begins a new session of its own, in which
+        // nothing is remembered yet; the other device announces its session again to that one.
+        if !self.remember_taken(device, boot_count) {
+            self.begin_session()?;
+            return Err(discard(Rule::Capacity, SECTION_ANNOUNCEMENT, here!()));
+        }
         // The line of a session held, which came in the announcement, gives the place of the
         // device in a later group state held (format 9.13).
         if !new_session
@@ -756,16 +767,30 @@ impl Core<'_> {
             self.keep_announcement(slot, announcement, announcement_length)?;
         }
         if decapsulated {
-            let length = held.suite.lengths().shared_secret;
-            let bytes = peer_bytes(self.areas.peer_bytes, held.suite, slot).ok_or_else(|| internal(here!()))?;
-            bytes.their_secret.copy_from_slice(their_secret.get(..length).ok_or_else(|| internal(here!()))?);
-            let peer =
-                self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()).ok_or_else(|| internal(here!()))?;
-            peer.pipe.their_secret = true;
-            peer.pipe.their_encapsulation = their_encapsulation;
+            self.keep_their_secret(slot, held.suite, &their_secret, their_encapsulation)?;
         }
         self.remember_address(slot, from, self.time);
         self.step(SECTION_ANNOUNCEMENT, here!());
+        Ok(())
+    }
+
+    /// Keeps the secret that the device of slot `slot` encapsulated, in the first bytes of `secret`, and the
+    /// reference of its encapsulation in the pipe with it.
+    fn keep_their_secret(
+        &mut self,
+        slot: usize,
+        suite: CipherSuite,
+        secret: &[u8; MAX_SHARED_SECRET_LENGTH],
+        encapsulation: [u8; MAX_HASH_LENGTH],
+    ) -> Result<(), Failure> {
+        let internal = |location| Failure::new(Status::Internal, SECTION_ANNOUNCEMENT, location);
+        let bytes = peer_bytes(self.areas.peer_bytes, suite, slot).ok_or_else(|| internal(here!()))?;
+        let secret = secret.get(..suite.lengths().shared_secret).ok_or_else(|| internal(here!()))?;
+        bytes.their_secret.copy_from_slice(secret);
+        let peer =
+            self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()).ok_or_else(|| internal(here!()))?;
+        peer.pipe.their_secret = true;
+        peer.pipe.their_encapsulation = encapsulation;
         Ok(())
     }
 

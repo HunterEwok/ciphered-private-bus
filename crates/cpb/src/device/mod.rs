@@ -73,6 +73,7 @@ mod state;
 pub mod store;
 mod take_change;
 mod take_copy;
+pub mod taken_sessions;
 pub mod transfers;
 pub mod transmit;
 mod waiting;
@@ -203,6 +204,8 @@ mod unit_support;
 #[cfg(test)]
 mod unit_take_copy;
 #[cfg(test)]
+mod unit_taken_sessions;
+#[cfg(test)]
 mod unit_transfers;
 #[cfg(test)]
 mod unit_waiting;
@@ -234,6 +237,7 @@ use self::receive::Receiving;
 use self::records::{DeviceKeyRecord, ONLY_INDEX, RECORD_HEADER_LENGTH, RecordHeader, RecordRefusal};
 use self::session::{Announcing, OwnSession};
 use self::store::{StoreContent, StoreQueue, StoreSlot};
+use self::taken_sessions::TakenSessionSlot;
 use self::transfers::{QueueSlot, TransferSlot, TransferState};
 use self::transmit::Lending;
 use crate::codec::{CipherSuite, Label, MessageKind, RefHashInput, RefHashValue, label};
@@ -255,6 +259,8 @@ pub struct Tables<'m> {
     pub addresses: &'m mut [AddressSlot],
     /// The copied keys, `max_copied_keys` entries.
     pub copied: &'m mut [CopiedSlot],
+    /// The devices whose sessions the core took in its own session, twice `max_peers` entries.
+    pub taken_sessions: &'m mut [TakenSessionSlot],
     /// The transfers, `max_open_transfers` entries.
     pub transfers: &'m mut [TransferSlot],
     /// The outgoing data packets, `max_queued_packets` entries.
@@ -280,6 +286,7 @@ impl Tables<'_> {
             (self.peers.len(), plan.peer_slots),
             (self.addresses.len(), plan.address_slots),
             (self.copied.len(), plan.copied_slots),
+            (self.taken_sessions.len(), plan.taken_session_slots),
             (self.transfers.len(), plan.transfer_slots),
             (self.queue.len(), plan.queue_slots),
             (self.codes.len(), plan.code_slots),
@@ -840,6 +847,8 @@ pub struct Core<'m> {
     address_table: &'m mut [AddressSlot],
     /// The copied keys (format 7.3).
     copied_table: &'m mut [CopiedSlot],
+    /// The boot counts of the sessions taken in the own session (format 7.5).
+    taken_sessions: &'m mut [TakenSessionSlot],
     transfer_table: &'m mut [TransferSlot],
     queue_table: &'m mut [QueueSlot],
     /// Host: the open bootstrapping codes (format 8.1).
@@ -951,6 +960,7 @@ impl<'m> Core<'m> {
             peers,
             addresses,
             copied,
+            taken_sessions,
             transfers,
             queue,
             codes,
@@ -969,6 +979,7 @@ impl<'m> Core<'m> {
             peer_table: peers,
             address_table: addresses,
             copied_table: copied,
+            taken_sessions,
             transfer_table: transfers,
             queue_table: queue,
             code_table: codes,
@@ -2629,6 +2640,7 @@ impl<'m> Core<'m> {
         }
         self.address_table.fill(AddressSlot::default());
         self.copied_table.fill(CopiedSlot::default());
+        self.taken_sessions.fill(TakenSessionSlot::default());
         for slot in self.transfer_table.iter_mut() {
             *slot = TransferSlot::default();
         }

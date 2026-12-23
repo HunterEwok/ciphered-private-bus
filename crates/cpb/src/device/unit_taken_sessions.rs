@@ -1,0 +1,287 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! Unit tests of the boot counts a device remembers of the sessions it took in its own session: an
+//! announcement of an earlier session of a device is not taken either once the session held of that
+//! device has gone with its pipe (format 7.2, 7.5).
+
+#![cfg(any(
+    feature = "suite-0x0001",
+    feature = "suite-0x0002",
+    feature = "suite-0x0003",
+    feature = "suite-0x0004",
+    feature = "suite-0x0005",
+    feature = "suite-0x0006"
+))]
+
+use super::log::KeyReference;
+use super::names::Rule;
+use super::taken_sessions::TakenSessionSlot;
+use super::unit_bootstrap_support as bootstrapping;
+use super::unit_group_support::{Bytes, TestGroup};
+use super::unit_new_state::{assert_second_forgotten, first_takes, on_earlier, second_beside_line};
+use super::unit_pipes_support::*;
+use super::unit_session_support::{START, confirm_records, poll_message};
+use super::unit_state::{LATER, anyone, confirm_with, fields_of, host_line_message, numbered, state_config};
+use super::unit_support::*;
+use crate::codec::{
+    Announcement, AnnouncementWithLine, Element, MessageKind, OWN_MINOR_VERSION, ProvenLine, Reader,
+    SessionAnnouncement,
+};
+use crate::status::Status;
+
+/// A host and a new device.
+const PAIR: usize = 2;
+/// The lines of the two group members.
+const FIRST_LINE: u16 = 0;
+const SECOND_LINE: u16 = 1;
+/// The group state in which the two members are linked again.
+const LINKED_AGAIN: u32 = LATER + 1;
+/// The first byte of the key references that fill a table: no device of the tests has one of them.
+const FILLER_REFERENCE_BYTE: u8 = 0xF1;
+
+/// `announcement`, a session announcement, beside line `index` of `group`.
+fn beside(group: &TestGroup, index: u16, announcement: &[u8]) -> Vec<u8> {
+    let line = group.proven_line(index);
+    let message = AnnouncementWithLine {
+        minor_version: OWN_MINOR_VERSION,
+        group_state_epoch: group.epoch,
+        group_state_number: group.group_state_number,
+        line: ProvenLine::read(&mut Reader::new(&line), group.suite).unwrap(),
+        announcement: Announcement::Session(session_in(announcement)),
+        tail: &[],
+    };
+    let mut bytes = Bytes::default();
+    message.write(group.suite, &mut bytes).unwrap();
+    bytes.0
+}
+
+/// A session announcement of node `node` with `boot_count` and the session public key of node `key_of`.
+fn announcement_of(nodes: &[Node<'_>], group: &TestGroup, node: usize, key_of: usize, boot_count: u32) -> Vec<u8> {
+    let session_key = nodes[key_of].core.areas.session_public.to_vec();
+    let device = nodes[node].device();
+    let session = SessionAnnouncement {
+        minor_version: OWN_MINOR_VERSION,
+        epoch: group.epoch,
+        device: device.as_bytes(),
+        session_key: &session_key[..group.suite.lengths().session_key],
+        boot_count,
+        tail: &[],
+        device_signature: &[],
+    };
+    signed_again(&nodes[node], group, &session)
+}
+
+/// The group state [`LINKED_AGAIN`], which links the two members, on nodes of which the first held a
+/// session of the second and forgot it with the group state before, which linked them no more.
+fn linked_again(memories: &mut [Memory]) -> (Vec<Node<'_>>, TestGroup) {
+    let mut nodes = on_earlier(memories);
+    let mut later = group_of(&nodes, HOST_LINE);
+    later.lines[FIRST].permissions = vec![HOST_LINE];
+    later.lines[SECOND].permissions = vec![HOST_LINE];
+    let later = numbered(later, LATER);
+    first_takes(&mut nodes, &later, FIRST_LINE, fields_of(&later));
+    let message = second_beside_line(&nodes, &later, SECOND_LINE);
+    assert_eq!(give_to(&mut nodes, FIRST, SECOND, &message), Err(Status::Discarded));
+    assert_second_forgotten(&mut nodes);
+    let again = numbered(group_of(&nodes, HOST_LINE), LINKED_AGAIN);
+    give(&mut nodes[FIRST].core, &anyone(), &host_line_message(&again, FIRST_LINE)).unwrap();
+    confirm_with(&mut nodes[FIRST].core, Status::Ok);
+    assert_eq!(nodes[FIRST].core.state().group_state_number, LINKED_AGAIN);
+    // What the first sends of itself is not looked at here.
+    while poll_message(&mut nodes[FIRST].core).is_some() {}
+    (nodes, again)
+}
+
+/// Checks that node `to` discards `message` of node `from` for its session, holds none of that device,
+/// and sends nothing back.
+fn assert_earlier_refused(nodes: &mut [Node<'_>], to: usize, from: usize, message: &[u8]) {
+    let device = nodes[from].device();
+    assert_eq!(give_to(nodes, to, from, message), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[to].core), Rule::Session);
+    assert_eq!(nodes[to].core.last_error().unwrap().device, device);
+    assert_eq!(nodes[to].core.peer_slot(device.as_bytes()), None);
+    assert!(nodes[to].core.clear_reply.is_none(), "there is no announcement held to send back");
+}
+
+/// The boot count of the session node `node` holds of node `other`.
+fn held_boot_count(nodes: &[Node<'_>], node: usize, other: usize) -> u32 {
+    let slot = slot_of(&nodes[node].core, &nodes[other].device());
+    nodes[node].core.peer_table[slot].peer.as_ref().unwrap().boot_count
+}
+
+#[test]
+fn an_earlier_session_of_a_device_linked_again_is_not_taken() {
+    let mut memories = memories(&state_config(), DEVICES);
+    let (mut nodes, group) = linked_again(&mut memories);
+    let taken = nodes[SECOND].core.state().boot_count;
+    let earlier = announcement_of(&nodes, &group, SECOND, SECOND, taken.checked_sub(1).unwrap());
+    let earlier = beside(&group, SECOND_LINE, &earlier);
+    assert_earlier_refused(&mut nodes, FIRST, SECOND, &earlier);
+    assert!(poll_message(&mut nodes[FIRST].core).is_none());
+    // The session taken before begins a new pipe, and after it a later one is remembered in its place.
+    let same = beside(&group, SECOND_LINE, &announcement_of(&nodes, &group, SECOND, SECOND, taken));
+    give_to(&mut nodes, FIRST, SECOND, &same).unwrap();
+    assert_eq!(held_boot_count(&nodes, FIRST, SECOND), taken);
+    let next = taken.checked_add(1).unwrap();
+    let later = beside(&group, SECOND_LINE, &announcement_of(&nodes, &group, SECOND, HOST, next));
+    give_to(&mut nodes, FIRST, SECOND, &later).unwrap();
+    let slot = slot_of(&nodes[FIRST].core, &nodes[SECOND].device());
+    nodes[FIRST].core.forget_peer(slot);
+    assert_earlier_refused(&mut nodes, FIRST, SECOND, &same);
+}
+
+#[test]
+fn another_session_key_with_the_same_boot_count_is_no_evidence() {
+    let mut memories = memories(&state_config(), DEVICES);
+    let (mut nodes, group) = linked_again(&mut memories);
+    let taken = nodes[SECOND].core.state().boot_count;
+    let other_key = beside(&group, SECOND_LINE, &announcement_of(&nodes, &group, SECOND, HOST, taken));
+    give_to(&mut nodes, FIRST, SECOND, &other_key).unwrap();
+    assert_eq!(held_boot_count(&nodes, FIRST, SECOND), taken);
+    assert!(poll_record(&mut nodes[FIRST].core).is_none(), "no evidence is written");
+}
+
+#[test]
+fn a_new_own_session_remembers_no_boot_count() {
+    let mut memories = memories(&state_config(), DEVICES);
+    let (mut nodes, group) = linked_again(&mut memories);
+    let earlier = nodes[SECOND].core.state().boot_count.checked_sub(1).unwrap();
+    let message = beside(&group, SECOND_LINE, &announcement_of(&nodes, &group, SECOND, SECOND, earlier));
+    assert_earlier_refused(&mut nodes, FIRST, SECOND, &message);
+    nodes[FIRST].core.start_session(START + 1).unwrap();
+    confirm_records(&mut nodes[FIRST].core);
+    give_to(&mut nodes, FIRST, SECOND, &message).unwrap();
+    assert_eq!(held_boot_count(&nodes, FIRST, SECOND), earlier);
+}
+
+/// Fills the free entries of the table of `core` with devices that are none of the test.
+fn fill_taken_sessions(core: &mut super::Core<'_>) {
+    for (position, slot) in core.taken_sessions.iter_mut().enumerate() {
+        if slot.device == KeyReference::NONE {
+            let device = KeyReference::new(&[FILLER_REFERENCE_BYTE, u8::try_from(position).unwrap()]).unwrap();
+            *slot = TakenSessionSlot { device, boot_count: 1 };
+        }
+    }
+}
+
+#[test]
+fn a_new_own_session_begins_without_room_to_remember_a_device() {
+    let mut memories = memories(&state_config(), DEVICES);
+    let mut nodes = on_earlier(&mut memories);
+    let group = numbered(group_of(&nodes, HOST_LINE), nodes[FIRST].core.state().group_state_number);
+    let boot_count = nodes[FIRST].core.state().boot_count;
+    let message = beside(
+        &group,
+        SECOND_LINE,
+        &announcement_of(&nodes, &group, SECOND, SECOND, nodes[SECOND].core.state().boot_count),
+    );
+    // A device that has an entry is taken with a full table.
+    fill_taken_sessions(&mut nodes[FIRST].core);
+    let slot = slot_of(&nodes[FIRST].core, &nodes[SECOND].device());
+    nodes[FIRST].core.forget_peer(slot);
+    give_to(&mut nodes, FIRST, SECOND, &message).unwrap();
+    assert_eq!(nodes[FIRST].core.state().boot_count, boot_count);
+    // One that has none is not, and no entry is given up for it: the own session ends.
+    nodes[FIRST].core.forget_peer(slot);
+    nodes[FIRST].core.forget_taken_sessions();
+    fill_taken_sessions(&mut nodes[FIRST].core);
+    assert_eq!(give_to(&mut nodes, FIRST, SECOND, &message), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[FIRST].core), Rule::Capacity);
+    assert_eq!(nodes[FIRST].core.state().boot_count, boot_count.checked_add(1).unwrap());
+    assert!(nodes[FIRST].core.taken_sessions.iter().all(|slot| *slot == TakenSessionSlot::default()));
+    confirm_records(&mut nodes[FIRST].core);
+    give_to(&mut nodes, FIRST, SECOND, &message).unwrap();
+    // The two make a pipe in the new session; its table of events may be full for a packet meanwhile.
+    assert!(settle(&mut nodes).iter().all(|(node, rule)| (*node, *rule) == (FIRST, Rule::Capacity)));
+    let second = nodes[SECOND].device();
+    let slot = slot_of(&nodes[FIRST].core, &second);
+    assert!(nodes[FIRST].core.peer_table[slot].peer.as_ref().unwrap().pipe.keys.is_some());
+}
+
+#[test]
+fn a_host_takes_no_earlier_session_of_a_member_it_forgot() {
+    let mut memories = memories(&host_config(), DEVICES);
+    let (mut nodes, group) = hosted_nodes(&mut memories);
+    assert!(settle(&mut nodes).is_empty());
+    let taken = held_boot_count(&nodes, HOST, FIRST);
+    let slot = slot_of(&nodes[HOST].core, &nodes[FIRST].device());
+    nodes[HOST].core.forget_peer(slot);
+    let earlier = announcement_of(&nodes, &group, FIRST, FIRST, taken.checked_sub(1).unwrap());
+    for message in [beside(&group, FIRST_LINE, &earlier), earlier] {
+        assert_earlier_refused(&mut nodes, HOST, FIRST, &message);
+    }
+    let same = beside(&group, FIRST_LINE, &announcement_of(&nodes, &group, FIRST, FIRST, taken));
+    give_to(&mut nodes, HOST, FIRST, &same).unwrap();
+    assert_eq!(held_boot_count(&nodes, HOST, FIRST), taken);
+}
+
+#[test]
+fn a_new_device_and_its_host_take_no_earlier_session() {
+    let mut memories = memories(&bootstrapping::bootstrap_config(), PAIR);
+    let (mut nodes, group) = bootstrapping::host_and_new(&mut memories);
+    bootstrapping::bootstrap(&mut nodes, bootstrapping::NEW);
+    let ends = [(bootstrapping::HOST, bootstrapping::NEW), (bootstrapping::NEW, bootstrapping::HOST)];
+    for (to, from) in ends {
+        let taken = held_boot_count(&nodes, to, from);
+        let slot = slot_of(&nodes[to].core, &nodes[from].device());
+        nodes[to].core.forget_peer(slot);
+        let earlier = announcement_of(&nodes, &group, from, from, taken.checked_sub(1).unwrap());
+        assert_earlier_refused(&mut nodes, to, from, &earlier);
+        let same = announcement_of(&nodes, &group, from, from, taken);
+        give_to(&mut nodes, to, from, &same).unwrap();
+        assert_eq!(held_boot_count(&nodes, to, from), taken);
+    }
+}
+
+/// Checks that a host holds the session of a new device once the exchange with it confirms it, and
+/// remembers of it only what `prepare` made it remember.
+fn assert_exchange_is_apart(prepare: impl Fn(&mut super::Core<'_>, KeyReference)) {
+    let mut memories = memories(&bootstrapping::bootstrap_config(), PAIR);
+    let (mut nodes, _) = bootstrapping::host_and_new(&mut memories);
+    let (code, _) = bootstrapping::issue(&mut nodes[bootstrapping::HOST], None);
+    bootstrapping::start(&mut nodes[bootstrapping::NEW], &code);
+    let new = nodes[bootstrapping::NEW].device();
+    prepare(&mut nodes[bootstrapping::HOST].core, new);
+    let boot_count = nodes[bootstrapping::HOST].core.state().boot_count;
+    let known = nodes[bootstrapping::HOST].core.taken_sessions.to_vec();
+    for kind in [MessageKind::NewDeviceAnnouncement, MessageKind::Packet] {
+        let message = bootstrapping::message_of_bootstrapping(&mut nodes, bootstrapping::NEW, kind);
+        bootstrapping::deliver(&mut nodes, bootstrapping::HOST, bootstrapping::NEW, &message.bytes).unwrap();
+    }
+    // The admission request is written, and the host looks to exchange sessions with the device.
+    assert!(!bootstrapping::store_all(&mut nodes[bootstrapping::HOST]).is_empty());
+    let host = &nodes[bootstrapping::HOST].core;
+    assert_eq!(host.state().boot_count, boot_count);
+    assert!(host.peer_slot(new.as_bytes()).is_some());
+    assert_eq!(*host.taken_sessions, *known);
+}
+
+#[test]
+fn a_boot_count_of_a_bootstrapping_is_not_remembered_nor_compared() {
+    assert_exchange_is_apart(|_, _| ());
+    assert_exchange_is_apart(|host, new| assert!(host.remember_taken(new, u32::MAX)));
+    assert_exchange_is_apart(|host, _| fill_taken_sessions(host));
+}
+
+#[test]
+fn a_host_gives_no_answer_to_an_earlier_session_of_a_key_of_no_line() {
+    let mut memories = memories(&host_config(), DEVICES + 1);
+    let (group_memories, outsider) = memories.split_at_mut(DEVICES);
+    let (mut nodes, group) = hosted_nodes(group_memories);
+    assert!(settle(&mut nodes).is_empty());
+    nodes.push(device_core(&mut outsider[0], host_config(), DEVICES));
+    let removed = nodes[DEVICES].device();
+    let taken = nodes[FIRST].core.state().boot_count;
+    let next = taken.checked_add(1).unwrap();
+    // The host took a session of the key while a line named it.
+    assert!(nodes[HOST].core.remember_taken(removed, next));
+    let earlier = announcement_of(&nodes, &group, DEVICES, FIRST, taken);
+    assert_earlier_refused(&mut nodes, HOST, DEVICES, &earlier);
+    let host = &mut nodes[HOST].core;
+    assert!(poll_message(host).is_none());
+    let same = announcement_of(&nodes, &group, DEVICES, FIRST, next);
+    give_to(&mut nodes, HOST, DEVICES, &same).unwrap();
+    let answer = poll_message(&mut nodes[HOST].core).unwrap();
+    assert_eq!(bootstrapping::kind_of(&answer.bytes), MessageKind::KeyNotInGroup);
+}

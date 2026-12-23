@@ -15,7 +15,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   runs the life of a core: its memory, the records it stores and reads back with their forms,
   the boot count and random seed, the device key, the start of a session, events, log records
   and the wipe; and, for a group member, the group it keeps in its records, the announcement
-  of its session and the sessions of other devices, the pipes between devices with their packet
+  of its session and the sessions of other devices, of which it takes none earlier than one it took
+  before in its own session, the pipes between devices with their packet
   keys, group state certificate and line packets, and transfers of data packets with flow
   control and receive limits; for a host, the whole group state, group state certificates with
   suspensions and key revocations, the host lines, update packets and requests for the group

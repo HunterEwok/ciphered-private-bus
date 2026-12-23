@@ -25,7 +25,7 @@ use super::unit_packets_support::sealed_by;
 use super::unit_pipes_support::*;
 use super::unit_session_support::{SESSION_LOAD_PART, START, poll_message};
 use super::unit_support::*;
-use super::{AddressSlot, CopiedSlot, EventSlot, LogRecord, QueueSlot, StoreSlot};
+use super::{AddressSlot, CopiedSlot, EventSlot, LogRecord, QueueSlot, StoreSlot, TakenSessionSlot};
 use crate::codec::{
     AnnouncedSession, Announcement, AnnouncementWithLine, AnyMessage, CopiedKeyEvidence, Element,
     EvidencePacketContent, MESSAGE_HEADER_LENGTH, OWN_MINOR_VERSION, PacketContent, REGISTERED_SUITES,
@@ -1263,6 +1263,7 @@ fn the_wipe_of_a_host_with_peers_pipes_transfers_and_copied_keys_leaves_every_ta
             .unwrap();
         assert!(core.peer_table.iter().any(|slot| slot.peer.as_ref().is_some_and(|peer| peer.pipe.keys.is_some())));
         assert!(core.copied_table.iter().any(|slot| *slot != CopiedSlot::default()));
+        assert!(core.taken_sessions.iter().any(|slot| *slot != TakenSessionSlot::default()));
         assert!(core.transfer_table.iter().any(|slot| slot.transfer.is_some()));
         assert!(core.queue_table.iter().any(|slot| *slot != QueueSlot::default()));
         assert!(core.event_table.iter().any(|slot| *slot != EventSlot::default()));
@@ -1277,6 +1278,7 @@ fn the_wipe_of_a_host_with_peers_pipes_transfers_and_copied_keys_leaves_every_ta
     assert!(memory.peers.iter().all(|slot| slot.peer.is_none()));
     assert!(memory.addresses.iter().all(|slot| *slot == AddressSlot::default()));
     assert!(memory.copied.iter().all(|slot| *slot == CopiedSlot::default()));
+    assert!(memory.taken_sessions.iter().all(|slot| *slot == TakenSessionSlot::default()));
     assert!(memory.transfers.iter().all(|slot| slot.transfer.is_none()));
     assert!(memory.queue.iter().all(|slot| *slot == QueueSlot::default()));
 }

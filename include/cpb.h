@@ -1024,9 +1024,10 @@ typedef enum cpb_short_code_close_reason {
      */
     CPB_SHORT_CODE_FAILURES_IN_A_ROW = 2,
     /**
-     * CPB_MAX_SHORT_CODE_FAILURES failed attempts: the code is spent. A device that shows its code
-     * issues a new one; a device whose code is printed is bootstrapped with a long bootstrapping
-     * code.
+     * CPB_MAX_SHORT_CODE_FAILURES failed attempts. With SPAKE2+ (suites 0x0001 to 0x0004) a person
+     * may open a new window with the same code, which sets the count back to zero. With SESPAKE
+     * (suite 0x0005) the code is spent: a device that shows its code issues a new one, and a device
+     * whose code is printed is bootstrapped with a long bootstrapping code.
      */
     CPB_SHORT_CODE_SPENT = 3,
     /**
@@ -1146,12 +1147,15 @@ typedef enum cpb_record_kind {
     CPB_RECORD_REMOVED = 26,
     /**
      * New device: the registration of its short bootstrapping code, the salt and iterations and w0
-     * and L, or Q_PW with SESPAKE; not the code (format 8.6).
+     * and L, or Q_PW with SESPAKE; not the code. Deleted once the device is bootstrapped with any
+     * code, creates a group or takes a group copy, and, with SESPAKE, once the code is spent
+     * (format 8.6).
      */
     CPB_RECORD_SHORT_CODE_REGISTRATION = 27,
     /**
      * New device: its counts of failed attempts with the short bootstrapping code, written before
-     * each attempt (format 8.6).
+     * each attempt. Deleted once the device is bootstrapped with any code, creates a group or takes
+     * a group copy; those of a spent code stay until the device issues a new one (format 8.6).
      */
     CPB_RECORD_SHORT_CODE_FAILURES = 28,
     /**
@@ -2018,7 +2022,8 @@ typedef struct cpb_event_bootstrapping {
  */
 typedef struct cpb_event_short_code {
     /**
-     * Failed attempts with this code; at CPB_MAX_SHORT_CODE_FAILURES it is spent.
+     * Failed attempts: with SPAKE2+ those in this window, with SESPAKE all those with this code. At
+     * CPB_MAX_SHORT_CODE_FAILURES the window closes with CPB_SHORT_CODE_SPENT.
      */
     uint32_t failures;
     /**

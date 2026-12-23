@@ -287,7 +287,7 @@ fn a_new_device_discards_an_answer_for_another_device_or_with_another_signature(
         assert_eq!(pass(&mut nodes, &answer), Ok(()));
         let confirmation = messages_now(&mut nodes, &mut disk).remove(0);
         nodes[NEW].core.close_short_code_window(START).unwrap();
-        assert_eq!(pass(&mut nodes, &confirmation), Err(Rule::None));
+        assert_eq!(pass(&mut nodes, &confirmation), Err(Rule::ShortCode));
     }
 }
 

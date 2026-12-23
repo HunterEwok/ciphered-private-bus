@@ -58,7 +58,7 @@ const SECTION_FUNCTIONS: &core::ffi::CStr = c"api 7.2";
 /// The section of the bootstrapping codes.
 const SECTION_CODES: &core::ffi::CStr = c"format 8.1";
 /// The section of the bootstrap host announcement.
-const SECTION_HOST_ANSWER: &core::ffi::CStr = c"format 8.3";
+pub(super) const SECTION_HOST_ANSWER: &core::ffi::CStr = c"format 8.3";
 /// The section of the bootstrap packets.
 const SECTION_PACKETS: &core::ffi::CStr = c"format 9.9";
 /// The section of the records of the device.

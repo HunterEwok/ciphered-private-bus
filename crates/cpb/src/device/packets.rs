@@ -47,7 +47,7 @@ use crate::status::Status;
 /// The section of the kinds of packet and their directions.
 const SECTION_KINDS: &core::ffi::CStr = c"format 9.4";
 /// The section of the key pointer.
-const SECTION_POINTER: &core::ffi::CStr = c"format 9.3";
+pub(super) const SECTION_POINTER: &core::ffi::CStr = c"format 9.3";
 /// The section of failed authentication.
 const SECTION_FAILED: &core::ffi::CStr = c"format 9.10";
 /// The section of sequence numbers.

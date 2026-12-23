@@ -273,6 +273,11 @@ fn stop_at(
     panic!("no message {kind:?}");
 }
 
+/// The rule by which a new device discards a message of `kind` of an attempt whose window is closed.
+fn rule_without_window(kind: MessageKind) -> Rule {
+    if kind == MessageKind::Packet { Rule::PacketKey } else { Rule::ShortCode }
+}
+
 #[test]
 fn a_window_closes_at_its_end_with_the_attempt_in_it() {
     for suite in short_code_suites() {
@@ -294,7 +299,8 @@ fn a_window_closes_at_its_end_with_the_attempt_in_it() {
             assert_eq!(nodes[NEW].core.poll_deadline(), Ok(None));
             // No further message of the attempt is taken, the bootstrap packet included.
             for message in waiting.iter().filter(|message| message.from == HOST) {
-                assert_eq!(pass_at(&mut nodes, message, window_end()), Err(Rule::None));
+                let rule = rule_without_window(kind_of(&message.bytes));
+                assert_eq!(pass_at(&mut nodes, message, window_end()), Err(rule));
             }
             assert!(nodes[NEW].core.exchange(OWN_EXCHANGE).is_none());
             store_to(&mut nodes[NEW], &mut disk);
@@ -318,12 +324,15 @@ fn an_attempt_in_progress_fails_before_a_window_that_closes_early() {
     for suite in short_code_suites() {
         for close in closes {
             let mut memories = memories(&bootstrap_config(), PAIR);
-            let (mut nodes, mut disk, _) = stop_at(suite, &mut memories, MessageKind::ShortCodeConfirmation);
+            let (mut nodes, mut disk, waiting) = stop_at(suite, &mut memories, MessageKind::ShortCodeConfirmation);
             store_to(&mut nodes[NEW], &mut disk);
             assert_eq!(short_code_events(&mut nodes[NEW]), []);
             close(&mut nodes[NEW]);
             let reasons = [None, Some(WindowCloseReason::ClosedEarly)];
             assert_eq!(short_code_events(&mut nodes[NEW]), reasons.map(|reason| (all_in_a_row(suite, 1), reason)));
+            for message in waiting.iter().filter(|message| message.from == HOST) {
+                assert_eq!(pass(&mut nodes, message), Err(rule_without_window(kind_of(&message.bytes))));
+            }
         }
     }
 }
@@ -372,7 +381,7 @@ fn a_message_that_comes_at_the_end_of_the_window_is_discarded() {
     for suite in short_code_suites() {
         let mut memories = memories(&bootstrap_config(), PAIR);
         let (mut nodes, _, waiting) = stop_at(suite, &mut memories, MessageKind::ShortCodeConfirmation);
-        assert_eq!(pass_at(&mut nodes, &waiting[0], window_end()), Err(Rule::None));
+        assert_eq!(pass_at(&mut nodes, &waiting[0], window_end()), Err(Rule::ShortCode));
         let counts = all_in_a_row(suite, 1);
         let reasons = [None, Some(WindowCloseReason::TimePassed)];
         assert_eq!(short_code_events(&mut nodes[NEW]), reasons.map(|reason| (counts, reason)));

@@ -13,14 +13,16 @@
 //! links the two.
 
 use super::Core;
+use super::bootstrap_device::SECTION_HOST_ANSWER;
 use super::bootstrap_exchange::{OwnAnswer, OwnPacket, SECTION_BOOTSTRAPPING, internal};
 use super::failure::{Failure, here};
 use super::group::HeldGroup;
 use super::log::KeyReference;
 use super::names::Rule;
-use super::packets::open_sealed;
+use super::packets::{SECTION_POINTER, open_sealed};
 use super::peers::Peer;
 use super::receive::{Discard, Refusal, SECTION_READING, rule_of};
+use super::short_code_host::SECTION_SHORT_CODE;
 use super::transmit::{Lending, TransportAddress};
 use crate::codec::{AnyMessage, KEY_POINTER_LENGTH, MessageKind, PacketContent, PacketHeader};
 use crate::limits::FailedOpen;
@@ -41,6 +43,20 @@ const SECTION_KINDS: &core::ffi::CStr = c"format 9.4";
 /// Whether `held` is the group of a bootstrapped device, whose group state names no line of it.
 pub(super) const fn names_no_own_line(held: &HeldGroup) -> bool {
     held.own_index == NO_LINE
+}
+
+/// Why a device without a group discards a message of `kind` while it bootstraps with no code, and the
+/// section: no code of its own is open, the window of its short code is closed, or it holds no key. Any other
+/// message is one that no new device takes.
+const fn without_bootstrapping(kind: Option<MessageKind>) -> (Rule, &'static core::ffi::CStr) {
+    match kind {
+        Some(MessageKind::BootstrapHostAnnouncement) => (Rule::BootstrappingCode, SECTION_HOST_ANSWER),
+        Some(MessageKind::ShortCodeHostAnnouncement | MessageKind::ShortCodeConfirmation) => {
+            (Rule::ShortCode, SECTION_SHORT_CODE)
+        }
+        Some(MessageKind::Packet) => (Rule::PacketKey, SECTION_POINTER),
+        _ => (Rule::None, SECTION_BOOTSTRAPPING),
+    }
 }
 
 impl Peer {
@@ -115,7 +131,8 @@ impl Core<'_> {
     pub(super) fn take_as_new_device(&mut self, from: &TransportAddress, bytes: &mut [u8]) -> Result<(), Refusal> {
         self.close_passed_window();
         let Some(suite) = self.bootstrapping.map(|bootstrapping| bootstrapping.suite) else {
-            return Err(Discard::new(Rule::None, SECTION_BOOTSTRAPPING, here!()).into());
+            let (rule, section) = without_bootstrapping(self.receiving_kind);
+            return Err(Discard::new(rule, section, here!()).into());
         };
         if self.receiving_kind == Some(MessageKind::Packet) {
             return self.take_packet(from, bytes);

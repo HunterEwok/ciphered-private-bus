@@ -101,17 +101,17 @@ fn a_new_device_takes_nothing_but_the_messages_of_its_bootstrapping() {
     let mut memories = memories(&bootstrap_config(), PAIR);
     let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
     start_on(&mut nodes[NEW], &mut disks[NEW]).unwrap();
-    // In a session without a code it takes none, also of bootstrapping.
-    assert_discards_every_message(&mut nodes, NEW, &[]);
-    let (code, _) = issue(&mut nodes[HOST], None);
-    start(&mut nodes[NEW], &code);
-    store_on(&mut nodes[NEW], &mut disks[NEW]);
-    assert!(poll_message(&mut nodes[NEW].core).is_some());
     // Not every suite has a short code, and the vectors of one without it no message of it.
     let of_short_code = ["ShortCodeHostAnnouncement", "ShortCodeConfirmation"];
     let has_short_code = first_suite().lengths().short_code_digits.is_some();
     let mut checked = vec!["BootstrapHostAnnouncement", "Packet"];
     checked.extend(of_short_code.into_iter().filter(|_| has_short_code));
+    // In a session without a code it takes none, also of bootstrapping.
+    assert_discards_every_message(&mut nodes, NEW, &checked);
+    let (code, _) = issue(&mut nodes[HOST], None);
+    start(&mut nodes[NEW], &code);
+    store_on(&mut nodes[NEW], &mut disks[NEW]);
+    assert!(poll_message(&mut nodes[NEW].core).is_some());
     assert_discards_every_message(&mut nodes, NEW, &checked);
 }
 

@@ -599,7 +599,9 @@ impl Protocols {
         let status = self.call(|object, _| unsafe { sys::cpb_protocols_poll_event(object, &raw mut event) });
         match status {
             cpb_protocols_status::CPB_PROTOCOLS_STATUS_OK => copy_event(&event).map(Some),
-            cpb_protocols_status::CPB_PROTOCOLS_STATUS_EMPTY => Ok(None),
+            // Once wiped, the protocols give nothing more.
+            cpb_protocols_status::CPB_PROTOCOLS_STATUS_EMPTY
+            | cpb_protocols_status::CPB_PROTOCOLS_STATUS_WRONG_STATE => Ok(None),
             other => Err(Violation { function: POLL_EVENT, detail: format!("returned {other:?}") }),
         }
     }
@@ -611,7 +613,8 @@ impl Protocols {
         let status = self.call(|object, _| unsafe { sys::cpb_protocols_poll_log(object, &raw mut record) });
         match status {
             cpb_protocols_status::CPB_PROTOCOLS_STATUS_OK => {}
-            cpb_protocols_status::CPB_PROTOCOLS_STATUS_EMPTY => return Ok(None),
+            cpb_protocols_status::CPB_PROTOCOLS_STATUS_EMPTY
+            | cpb_protocols_status::CPB_PROTOCOLS_STATUS_WRONG_STATE => return Ok(None),
             other => return Err(Violation { function: POLL_LOG, detail: format!("returned {other:?}") }),
         }
         if !cpb_protocols_log_cause::ALL.contains(&record.cause) {

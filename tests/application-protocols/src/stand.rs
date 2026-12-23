@@ -271,6 +271,15 @@ impl Stand {
         Ok(self.world.after_layer_call(position, "the protocols were made".to_owned())?)
     }
 
+    /// Makes the protocols of a member again, in the session it is in.
+    ///
+    /// # Errors
+    ///
+    /// The library refused to make or define them.
+    pub fn make_again(&mut self, party: usize) -> Result<(), Failure> {
+        self.make_protocols(party)
+    }
+
     fn party(&self, party: usize) -> Result<&Party, Failure> {
         self.parties.get(party).ok_or_else(|| Failure::from("no such member"))
     }

@@ -4,6 +4,7 @@
 //! What the tests of docs/spec/application-protocols.md share: a second writer and reader of its
 //! messages, and the protocols of a device behind `include/cpb_application_protocols.h`.
 
+pub mod library;
 pub mod messages;
 pub mod protocols;
 pub mod scenes;

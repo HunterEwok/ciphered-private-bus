@@ -1363,7 +1363,8 @@ stored a group state certificate of its group state (Section 6.7):
 - A device that becomes the host of a group state, not having been the host before, sends one to
   each other group member of that group state, with that group member's line. `owner_key_updates` is
   the owner key updates made on that device, from the latest Group of the group copy it took on
-  (Section 11.6).
+  (Section 11.6). To a group member whose session the host holds in a later epoch than that of its
+  group state, it owes this HostLine as in the case below.
 - A host sends one to a group member whose announcement does not come with its line in the group
   state the host holds, once for each session of that group member, before it answers the
   announcement. The announcement comes with that line if (`group_state_epoch`, `group_state_number`)
@@ -2302,7 +2303,8 @@ struct {
 ```
 
 Sent by a group member to one session of the host when a certificate packet names a later group
-state or a later epoch than the member holds (Section 9.6), and once after it has taken a later
+state or a later epoch than the member holds (Section 9.6), when an AnnouncementWithLine of a device
+other than the host names a later group state (Section 7.5), and once after it has taken a later
 group state from a HostLine, which carries no display names (Section 7.4), in the session in which
 it exchanges packets with the host of that group state. A group member that waits for owner key
 updates sends none in the session in which the host told it so (Section 9.8). `group_state_number`

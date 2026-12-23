@@ -15,7 +15,7 @@
 
 use super::approved::{encode_next_owner_key_proof, next_owner_key_proof_length, proof_place};
 use super::failure::{Failure, SECTION_LIMITS, SECTION_PARTS, here};
-use super::group::{encode_group_record, with_header};
+use super::group::{encode_group_record, line_count_place, with_header};
 use super::group_copy::COPY_PREFIX_LENGTH;
 use super::host::{check_lines, decode_full_group_state, hosted_keys_length, hosted_members, longest_full_group_state};
 use super::kept::{Epochs, longest_kept_update, put_update, update_message};
@@ -97,6 +97,8 @@ pub(super) struct IncomingCopy {
     length: u64,
     /// Bytes of it that came.
     received: u64,
+    /// Bytes of it before the message being read.
+    before: u64,
     /// What comes next.
     stage: Stage,
     /// Bytes held of it.
@@ -127,6 +129,7 @@ impl IncomingCopy {
         Self {
             length,
             received: 0,
+            before: 0,
             stage: Stage::Prefix,
             held: 0,
             list_left: 0,
@@ -172,8 +175,8 @@ impl Core<'_> {
     ///   key that is not Nko bytes, and for another one than with the parts before.
     /// - With the last part: `CPB_STATUS_DISCARDED` for a copy that cannot be read or fails a check, which
     ///   the log record names; `CPB_STATUS_CAPACITY` for one beyond the limits of the core: with more
-    ///   lines than it hosts, or a group state older than the owner key updates it keeps. The core takes
-    ///   nothing of it.
+    ///   lines than it hosts, a group state older than the owner key updates it keeps, or more bytes of a
+    ///   later minor version than it has room for. The core takes nothing of it.
     pub fn take_group_copy(
         &mut self,
         now: u64,
@@ -287,6 +290,7 @@ impl Core<'_> {
                     if let Err(refused) = self.read_copied_message(copy, suite)? {
                         copy.dropped = Some(refused);
                     }
+                    copy.before = copy.before.saturating_add(wide(copy.held));
                     copy.held = 0;
                 }
                 Ok(_) => {}
@@ -296,7 +300,8 @@ impl Core<'_> {
     }
 
     /// Bytes of the message that `copy` is being read in, as far as they are known: those of its header, and
-    /// then all of them.
+    /// then all of them. One that runs past what is left of the copy, or of its list, is refused by its
+    /// length (format 3.5).
     fn wanted_of_copy(&self, copy: &IncomingCopy, suite: CipherSuite) -> Result<Result<usize, Refused>, Failure> {
         let (kind, longest) = match copy.stage {
             Stage::Prefix => return Ok(Ok(COPY_PREFIX_LENGTH)),
@@ -322,11 +327,48 @@ impl Core<'_> {
         };
         let content = header.length.map_or(0, u64::from);
         let whole = content.saturating_add(wide(MESSAGE_HEADER_LENGTH));
-        let room = if copy.stage == Stage::Update { copy.list_left } else { copy.length };
+        let left = copy.length.saturating_sub(copy.before);
+        let room = if copy.stage == Stage::Update { copy.list_left } else { left };
         if whole > room {
             return Ok(Err(Refused::by(Rule::Length, here!())));
         }
-        Ok(usize::try_from(whole).ok().filter(|whole| *whole <= longest).ok_or_else(|| Refused::beyond_limits(here!())))
+        if let Some(whole) = usize::try_from(whole).ok().filter(|whole| *whole <= longest) {
+            return Ok(Ok(whole));
+        }
+        // Only a tail of a later minor version can be longer than what the core has room for (format 3.3).
+        if is_later_minor_version(header.minor_version) {
+            return Ok(Err(Refused::beyond_limits(here!())));
+        }
+        if copy.stage == Stage::FullGroupState {
+            return self.wanted_of_long_state(copy, suite);
+        }
+        Ok(Err(Refused::by(Rule::Malformed, here!())))
+    }
+
+    /// Bytes of a full group state longer than the longest the core hosts that tell why it is: those up to
+    /// `line_count`. With more lines than the core hosts it is beyond its limits; otherwise it has bytes
+    /// that belong to no field.
+    fn wanted_of_long_state(&self, copy: &IncomingCopy, suite: CipherSuite) -> Result<Result<usize, Refused>, Failure> {
+        let place = MESSAGE_HEADER_LENGTH.saturating_add(line_count_place(suite));
+        let end = place.saturating_add(size_of::<u16>());
+        if copy.held < end {
+            return Ok(Ok(end));
+        }
+        let bytes = self.areas.approved.get(with_header(0)..with_header(end)).ok_or_else(|| internal(here!()))?;
+        let group_state = bytes.get(MESSAGE_HEADER_LENGTH..).ok_or_else(|| internal(here!()))?;
+        match read_message_header(group_state) {
+            Ok(header) if is_later_minor_version(header.minor_version) => {
+                return Ok(Err(Refused::beyond_limits(here!())));
+            }
+            Ok(header) if header.kind == MessageKind::GroupState => {}
+            Ok(_) => return Ok(Err(Refused::by(Rule::Malformed, here!()))),
+            Err(error) => return Ok(Err(Refused::unreadable(&error, here!()))),
+        }
+        let line_count = bytes.get(place..).and_then(|bytes| bytes.try_into().ok()).map(u16::from_be_bytes);
+        if line_count.ok_or_else(|| internal(here!()))? > hosted_members(self.config.limits()) {
+            return Ok(Err(Refused::beyond_limits(here!())));
+        }
+        Ok(Err(Refused::by(Rule::Malformed, here!())))
     }
 
     /// Reads the message of `copy` that came whole, and goes on to the next.

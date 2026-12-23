@@ -149,6 +149,14 @@ pub fn group_state_length(suite: CipherSuite) -> usize {
     .fold(MESSAGE_HEADER_LENGTH, usize::saturating_add)
 }
 
+/// Bytes of a `GroupState` of `suite` before its `line_count`, in any minor version (format 6.1).
+#[must_use]
+pub fn line_count_place(suite: CipherSuite) -> usize {
+    [SUITE_FIELD, group_length(suite), NUMBER_FIELD, LINE_INDEX_FIELD, NUMBER_FIELD, suite.lengths().hash]
+        .into_iter()
+        .fold(MESSAGE_HEADER_LENGTH, usize::saturating_add)
+}
+
 /// Bytes of the longest `LineSet`: the three lengths and the bitmap of `max_members` lines, which
 /// no other form exceeds (format 5).
 #[must_use]

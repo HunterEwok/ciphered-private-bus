@@ -44,6 +44,8 @@ const PARTS: [usize; 3] = [1, 100, usize::MAX];
 const FIRST_PART: usize = 20;
 /// The bits a test changes of a byte.
 const CHANGED: u8 = 1;
+/// A major version that no message has.
+const NO_MAJOR_VERSION: u8 = 0;
 /// The bytes from one the test changes to the next.
 const STRIDE: usize = 37;
 /// The place of the minor version in the header of a message.
@@ -85,15 +87,46 @@ fn with_length(mut copy: Vec<u8>, content: usize) -> Vec<u8> {
     copy
 }
 
+/// The number of four bytes at `place` of `copy`.
+fn number_at(copy: &[u8], place: usize) -> usize {
+    let bytes = copy[place..].first_chunk().unwrap();
+    usize::try_from(u32::from_be_bytes(*bytes)).unwrap()
+}
+
+/// The place after the message at `place` of `copy`.
+fn after_message(copy: &[u8], place: usize) -> usize {
+    let content = number_at(copy, place.checked_add(LENGTH_PLACE).unwrap());
+    place.checked_add(MESSAGE_HEADER_LENGTH).unwrap().checked_add(content).unwrap()
+}
+
+/// `copy` with `more` added to the number of four bytes at `place`.
+fn with_more(mut copy: Vec<u8>, place: usize, more: usize) -> Vec<u8> {
+    let number = u32::try_from(number_at(&copy, place).checked_add(more).unwrap()).unwrap();
+    copy[place..].first_chunk_mut().map(|bytes| *bytes = number.to_be_bytes()).unwrap();
+    copy
+}
+
+/// `copy` with `more` bytes at the end of its message at `place`, in every length around them but that of
+/// the list of owner key updates.
+fn with_longer_message(copy: &[u8], place: usize, more: usize) -> Vec<u8> {
+    let (before, after) = copy.split_at(after_message(copy, place));
+    let longer = [before, &vec![0; more], after].concat();
+    with_more(with_more(longer, place.checked_add(LENGTH_PLACE).unwrap(), more), LENGTH_PLACE, more)
+}
+
+/// `copy` with a later minor version in the header at `place`.
+fn with_later_minor_version(mut copy: Vec<u8>, place: usize) -> Vec<u8> {
+    let minor_version = &mut copy[place.checked_add(MINOR_VERSION_PLACE).unwrap()];
+    *minor_version = minor_version.checked_add(1).unwrap();
+    copy
+}
+
 /// `copy` without the first of its owner key updates, which nothing signs as one of the copy.
 fn without_first_update(copy: &[u8]) -> Vec<u8> {
-    let number = |place: usize| {
-        let bytes = copy[place..].first_chunk().unwrap();
-        usize::try_from(u32::from_be_bytes(*bytes)).unwrap()
-    };
-    let first = MESSAGE_HEADER_LENGTH.checked_add(number(PREFIX_LENGTH + LENGTH_PLACE)).unwrap();
-    let list = u32::try_from(number(LIST_PLACE).checked_sub(first).unwrap()).unwrap().to_be_bytes();
-    let rest = &copy[PREFIX_LENGTH.checked_add(first).unwrap()..];
+    let end = after_message(copy, PREFIX_LENGTH);
+    let first = end.checked_sub(PREFIX_LENGTH).unwrap();
+    let list = u32::try_from(number_at(copy, LIST_PLACE).checked_sub(first).unwrap()).unwrap().to_be_bytes();
+    let rest = &copy[end..];
     let shorter = [&copy[..LIST_PLACE], &list, rest].concat();
     let content = shorter.len().checked_sub(MESSAGE_HEADER_LENGTH).unwrap();
     with_length(shorter, content)
@@ -669,8 +702,7 @@ fn a_copy_has_more_fields_only_in_a_later_minor_version() {
     let copy = [copy_of(&storages[HOST]).as_slice(), &MORE_FIELDS].concat();
     let content = copy.len().checked_sub(MESSAGE_HEADER_LENGTH).unwrap();
     let own = with_length(copy, content);
-    let mut later = own.clone();
-    later[MINOR_VERSION_PLACE] = later[MINOR_VERSION_PLACE].checked_add(1).unwrap();
+    let later = with_later_minor_version(own.clone(), 0);
     for part in PARTS {
         let mut memory = Memory::new(&config, 0);
         let (mut node, mut storage) = new_device(&mut memory, config, NEW_DEVICE);
@@ -726,6 +758,82 @@ fn a_copy_is_refused_by_the_first_check_it_does_not_pass() {
     assert_eq!(refused_by(&new.core), Rule::Signature);
     assert_eq!(new.core.last_error().unwrap().section, c"format 6.9");
     give_copy(&mut new.core, &alone, keys.next(0), alone.len()).unwrap();
+}
+
+/// Gives a new device whose limits are `limits` the copy `copy` in any parts: it takes nothing of it and
+/// returns `status`; the rule it names.
+fn refusal_of(copy: &[u8], next: &[u8], limits: Limits, status: Status) -> Rule {
+    let config = config_with(limits, KeyLocation::InLibrary);
+    let mut memory = Memory::new(&config, 0);
+    let (mut node, _) = new_device(&mut memory, config, NEW_DEVICE);
+    let rules = PARTS.map(|part| {
+        assert_eq!(give_copy(&mut node.core, copy, next, part), Err(status), "{part}");
+        assert!(poll_record(&mut node.core).is_none());
+        refused_by(&node.core)
+    });
+    assert!(rules.iter().all(|rule| *rule == rules[0]), "{rules:?}");
+    rules[0]
+}
+
+#[test]
+fn a_copy_with_a_message_longer_than_its_place_or_its_fields_is_discarded() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, mut storages, _) = devices_with_copy(&mut memories, config, &keys, [0, 0]);
+    update(&mut nodes[HOST], &keys, 0);
+    storages[HOST].store_all(&mut nodes[HOST]);
+    let copy = copy_of(&storages[HOST]);
+    let more = MORE_FIELDS.len();
+    let state = after_message(&copy, PREFIX_LENGTH);
+    let proof = after_message(&copy, state);
+    assert_eq!(after_message(&copy, proof), copy.len());
+    let refusal = |copy: &[u8]| refusal_of(copy, keys.next(1), managing_limits(), Status::Discarded);
+    // Past the end of the copy, also by one byte and by all that a length can say.
+    let everything = usize::try_from(u32::MAX).unwrap();
+    for place in [state, proof].map(|place| place.checked_add(LENGTH_PLACE).unwrap()) {
+        let left = everything.checked_sub(number_at(&copy, place)).unwrap();
+        for longer in [copy.len(), left] {
+            assert_eq!(refusal(&with_more(copy.clone(), place, longer)), Rule::Length, "{place}");
+        }
+    }
+    assert_eq!(refusal(&with_more(copy.clone(), proof.checked_add(LENGTH_PLACE).unwrap(), 1)), Rule::Length);
+    // Past the end of the list of owner key updates, though not of the copy.
+    assert_eq!(refusal(&with_longer_message(&copy, PREFIX_LENGTH, more)), Rule::Length);
+    // Bytes after the last field, with room for them.
+    let longer_update = with_more(with_longer_message(&copy, PREFIX_LENGTH, more), LIST_PLACE, more);
+    assert_eq!(refusal(&longer_update), Rule::Malformed);
+    assert_eq!(refusal(&with_longer_message(&copy, proof, more)), Rule::Malformed);
+    let longest = super::host::longest_full_group_state(first_suite(), HOST_LINE.checked_add(1).unwrap());
+    let longer_state = with_longer_message(&copy, state, longest);
+    assert_eq!(refusal(&with_longer_message(&copy, state, more)), Rule::Malformed);
+    let limits = |lines: u16| Limits { max_hosted_members: u32::from(lines), ..managing_limits() };
+    let hosts_all = limits(HOST_LINE.checked_add(1).unwrap());
+    assert_eq!(refusal_of(&longer_state, keys.next(1), hosts_all, Status::Discarded), Rule::Malformed);
+    // With more lines than the device hosts it is beyond its limits, whatever follows them.
+    refusal_of(&longer_state, keys.next(1), limits(HOST_LINE), Status::Capacity);
+    // What a later minor version adds has no place.
+    let group_state = state.checked_add(MESSAGE_HEADER_LENGTH).unwrap();
+    for (longer, place) in [
+        (&longer_update, PREFIX_LENGTH),
+        (&longer_state, state),
+        (&longer_state, group_state),
+        (&with_longer_message(&copy, proof, more), proof),
+    ] {
+        let later = with_later_minor_version(longer.clone(), place);
+        refusal_of(&later, keys.next(1), hosts_all, Status::Capacity);
+    }
+    // The group state in it is read as far as its header and its lines.
+    let of_another_kind = longer_state[state.checked_add(KIND_PLACE).unwrap()];
+    for (place, value, rule) in
+        [(0, NO_MAJOR_VERSION, Rule::MajorVersion), (KIND_PLACE, of_another_kind, Rule::Malformed)]
+    {
+        let mut changed = longer_state.clone();
+        let byte = &mut changed[group_state.checked_add(place).unwrap()];
+        assert_ne!(*byte, value);
+        *byte = value;
+        assert_eq!(refusal_of(&changed, keys.next(1), hosts_all, Status::Discarded), rule);
+    }
 }
 
 #[test]

@@ -267,6 +267,16 @@ pub struct ListIter<'a, T> {
     element: PhantomData<T>,
 }
 
+impl<'a, T: Element<'a>> ListIter<'a, T> {
+    /// The next element beside its encoding, for an element that is a message of its own.
+    pub fn next_with_encoding(&mut self) -> Option<Result<(T, &'a [u8]), DecodeError>> {
+        let rest = self.reader.peek_rest();
+        let item = self.next()?;
+        let length = rest.len().saturating_sub(self.reader.remaining());
+        Some(item.map(|element| (element, rest.get(..length).unwrap_or(rest))))
+    }
+}
+
 impl<'a, T: Element<'a>> Iterator for ListIter<'a, T> {
     type Item = Result<T, DecodeError>;
 

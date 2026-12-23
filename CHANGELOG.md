@@ -24,8 +24,13 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   for every device, a later group state taken from an update packet or a host line, which ends
   the transfers open under the earlier one, and the evidence of a copied device key, kept in
   its records, passed on to the host and its members, and refusing that device for good, the
-  device itself stopping on evidence of its own key. `crates/cpb-ffi` exports the functions of `include/cpb.h` for
-  these; a function not yet written returns `CPB_STATUS_NOT_BUILT`. CI
+  device itself stopping on evidence of its own key; and the epochs of a group: owner key updates
+  taken on their own or, for a group member several epochs behind, in a host line or an update
+  packet of any length, the owner key updates a host keeps to bring group members to its epoch, the
+  update unavailable packet when it no longer holds them, the group closure at a group member and
+  at the host, and the host that a later group state replaces. `crates/cpb-ffi` exports the
+  functions of `include/cpb.h` for these; a function not yet written returns
+  `CPB_STATUS_NOT_BUILT`. CI
   builds both crates for a microcontroller without an operating system, links the library into
   a C program that walks the life of a core, and runs Miri on the C boundary. The crate README
   states the known timing limitation of the table-based Kuznyechik, SM4 and
@@ -55,8 +60,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   group state, with the suspensions and the key revocations, and sends it in a certificate
   packet; a group member keeps the host number and the hash of the last one it accepted, so no
   other certificate replaces it under the same number, also after a restart. A group member
-  keeps only its own line, the host's line and the group state; each device brings its line
-  with its session announcement. Each epoch names the next owner key by its hash, and only that
+  keeps only its own line, the host's line and the group state; each device brings its line,
+  with the epoch and number of its group state, with its session announcement. Each epoch names the next owner key by its hash, and only that
   key moves the group to the next epoch or closes it; a group member takes an owner key update
   from anyone. Only the group owner closes the group: a group member that takes the group
   closure stops, and the host from then on only brings group members that fell behind to the

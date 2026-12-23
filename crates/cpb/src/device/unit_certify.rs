@@ -961,7 +961,7 @@ const TEST_TRANSFER_LENGTH: u32 = 4;
 const TEST_PROTOCOL: u16 = 1;
 
 /// The test group of three lines with `public` on the host's line.
-fn group_with_host(public: &[u8]) -> TestGroup {
+pub(super) fn group_with_host(public: &[u8]) -> TestGroup {
     let suite = first_suite();
     let members: Vec<Vec<u8>> = (0..DEVICES)
         .map(|line| {
@@ -1032,7 +1032,7 @@ fn member_of(group: &TestGroup, line: u16) -> KeyReference {
 }
 
 /// Signs `content` with the device key `private`.
-fn sign(suite: CipherSuite, private: &[u8], content: &[u8]) -> Vec<u8> {
+pub(super) fn sign(suite: CipherSuite, private: &[u8], content: &[u8]) -> Vec<u8> {
     let crypto = suite_crypto(suite).unwrap();
     let randomness = vec![RANDOMNESS_BYTE; crypto.private_lengths().signature(Signer::Device).randomness];
     let mut signature = vec![0; suite.lengths().device_signature];

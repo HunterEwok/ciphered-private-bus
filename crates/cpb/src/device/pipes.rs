@@ -24,7 +24,7 @@ use super::peers::{
     Answer, MAX_SHARED_SECRET_LENGTH, ONCE_KINDS, PeerPart, PipeKeys, ReceiveKey, peer_bytes, peer_part,
 };
 use super::receive::Discard;
-use super::session::{Announcing, MAX_DRAWN_BYTES, held_group, sign_in_library, write_signature_content};
+use super::session::{Announcing, MAX_DRAWN_BYTES, sign_in_library, write_signature_content};
 use super::{Core, Phase};
 use crate::codec::{AddressedSessionAnnouncement, Exchange, KeyContext, OWN_MINOR_VERSION, REGISTERED_SUITES, label};
 use crate::crypto::schedule::{PacketKeyInput, PacketKeys};
@@ -185,8 +185,12 @@ impl Core<'_> {
         let device = self.device_reference().ok_or_else(|| internal(here!()))?;
         let session = self.session.ok_or_else(|| internal(here!()))?;
         let peer = self.peer_table.get(slot).and_then(|entry| entry.peer.as_ref()).ok_or_else(|| internal(here!()))?;
+        let served = self.served_epochs();
         let areas = &mut self.areas;
-        let group = held_group(areas.group, self.group_records.group, &self.config)?;
+        let group = served
+            .among(areas.group, areas.kept_updates, areas.hosted_groups, &self.config)
+            .group(peer.epoch)?
+            .ok_or_else(|| internal(here!()))?;
         let announcement = answer(
             suite,
             &AnswerFrom {
@@ -343,7 +347,7 @@ impl Core<'_> {
         let session = self.session.ok_or_else(|| internal(here!()))?;
         let own = self.device_reference().ok_or_else(|| internal(here!()))?;
         let peer = self.peer_table.get(slot).and_then(|entry| entry.peer.as_ref()).ok_or_else(|| internal(here!()))?;
-        let group = held_group(self.areas.group, self.group_records.group, &self.config)?;
+        let group = self.served_groups().group(peer.epoch)?.ok_or_else(|| internal(here!()))?;
         let area = &*self.areas.peer_bytes;
         let own_secret = peer_part(area, suite, slot, PeerPart::OwnSecret).ok_or_else(|| internal(here!()))?;
         let their_secret = peer_part(area, suite, slot, PeerPart::TheirSecret).ok_or_else(|| internal(here!()))?;
@@ -407,7 +411,7 @@ impl Core<'_> {
 
 /// What an addressed session announcement takes of the own session.
 pub(super) struct AnswerFrom<'a> {
-    /// The Group held.
+    /// The Group of the epoch of the pipe.
     pub(super) group: &'a crate::codec::Group<'a>,
     /// The own device.
     pub(super) device: &'a KeyReference,

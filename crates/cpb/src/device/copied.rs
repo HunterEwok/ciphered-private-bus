@@ -326,11 +326,10 @@ impl Core<'_> {
 
     /// The work of [`Self::take_own_announcement`].
     fn hold_own_announcement(&mut self, announcement: &Announcement<'_>, own: KeyReference) -> Result<(), Refusal> {
-        let held = self.group.ok_or_else(|| internal(here!()))?;
         let discard = |rule, location| Refusal::Discard(Discard::new(rule, SECTION_EVIDENCE, location).of(own));
-        // A device keeps only the Group of the epoch it holds, over which the signature is checked
-        // (format 7.1).
-        if announcement.epoch() != held.epoch {
+        // The signature is checked over the Group of its epoch: the one held or, for a host, an earlier
+        // one it serves (format 7.1).
+        if self.served_groups().group(announcement.epoch())?.is_none() {
             return Err(discard(Rule::Epoch, here!()));
         }
         if !self.announcement_verifies(announcement, MemberKey::Own)? {
@@ -382,9 +381,12 @@ impl Core<'_> {
         let suite = self.group.ok_or_else(|| internal(here!()))?.suite;
         let kind = u16::try_from(RecordKind::CopiedKeyEvidence.value()).map_err(|_| internal(here!()))?;
         let config = self.config;
-        let records = self.group_records;
+        let served = self.served_epochs();
         let areas = &mut self.areas;
-        let group = held_group(areas.group, records.group, &config)?;
+        let group = served
+            .among(areas.group, areas.kept_updates, areas.hosted_groups, &config)
+            .group(received.epoch())?
+            .ok_or_else(|| internal(here!()))?;
         let device_key = areas.device_public.get(..suite.lengths().device_key).ok_or_else(|| internal(here!()))?;
         let stride = areas.evidence_stride;
         let place = stride
@@ -514,6 +516,7 @@ impl Core<'_> {
         let hosted_length = self.hosted.map(|hosted| hosted.record_length);
         let config = self.config;
         let records = self.group_records;
+        let served = self.served_epochs();
         let areas = &mut self.areas;
         let held_bytes = peer_part(areas.peer_bytes, suite, slot, PeerPart::Announcement { length })
             .ok_or_else(|| internal(here!()))?;
@@ -522,10 +525,14 @@ impl Core<'_> {
             Ok(AnyMessage::AddressedSessionAnnouncement(addressed)) => Announcement::Addressed(addressed),
             _ => return Err(internal(here!()).into()),
         };
-        let group = held_group(areas.group, records.group, &config)?;
-        if first.epoch() != group.epoch || announcement.epoch() != group.epoch {
+        // Each of the two stands beside the Group it is signed over; a device keeps its key in every
+        // epoch (format 7.3).
+        let served = served.among(areas.group, areas.kept_updates, areas.hosted_groups, &config);
+        let (Some(first_group), Some(second_group)) =
+            (served.group(first.epoch())?, served.group(announcement.epoch())?)
+        else {
             return Err(Discard::new(Rule::Epoch, SECTION_EVIDENCE, here!()).of(device).into());
-        }
+        };
         let host_line;
         let hosted;
         let device_key = match member_key {
@@ -550,8 +557,8 @@ impl Core<'_> {
             minor_version: OWN_MINOR_VERSION,
             cipher_suite: suite,
             device_key,
-            first: AnnouncedSession { group, announcement: first },
-            second: AnnouncedSession { group, announcement: *announcement },
+            first: AnnouncedSession { group: first_group, announcement: first },
+            second: AnnouncedSession { group: second_group, announcement: *announcement },
             tail: &[],
         };
         let stride = areas.evidence_stride;
@@ -561,6 +568,16 @@ impl Core<'_> {
             .ok_or_else(|| internal(here!()))?;
         let Ok(length) = write_evidence_record(&evidence, suite, target) else { return Err(capacity()) };
         self.queue_copied(place, device, CopiedState::StoringEvidence { length, referenced: false })
+    }
+
+    /// The former host owes the evidence it kept to the host after it, as a group member does (format
+    /// 7.3).
+    pub(super) fn pass_evidence_on(&mut self) {
+        for entry in self.copied_table.iter_mut() {
+            if let CopiedState::HostKept { length } = entry.state {
+                entry.state = CopiedState::ToHost { length };
+            }
+        }
     }
 
     /// The place of slot `slot`, which the plan of the memory always gives.
@@ -879,7 +896,8 @@ impl Core<'_> {
             _ => None,
         });
         let Some((slot, length)) = owed else { return Ok(None) };
-        if !self.store.has_room(self.store_table, 1) {
+        // A host is to be a group member of another before it hands evidence on.
+        if self.group.is_some_and(|held| held.is_host()) || !self.store.has_room(self.store_table, 1) {
             return Ok(None);
         }
         let host = self.held_host_reference()?;

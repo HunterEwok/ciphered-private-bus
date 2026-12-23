@@ -43,15 +43,15 @@ files stay as they were checked:
 
 ### Programs
 
-| Program | Version | What it does here |
-|---|---|---|
-| mypyvy [7] | commit cd80557 | Reads `bus.pyv`, writes the proof obligations and the queries for runs, and gives them to a solver. |
-| Z3 [6] | 5.5.0 | The solver mypyvy starts: answers every obligation of the proof; a run and a variant are asked of it first, and of CVC4 as well if Z3 has not answered in twenty seconds. |
-| CVC4 [10] | 1.8 | A second solver, asked the obligations of the proof once more. mypyvy starts it with finite model finding [11]. |
-| Tamarin prover [1] | 1.12.0 | Reads `keys.spthy` and proves or refutes each lemma. |
-| Maude [5] | 3.5.1 | Started by Tamarin itself for unification of terms modulo the equations of the model. |
-| Ivy [8] | 1.8.26 | Reads the skeleton of `bus-ivy/bus.ivy`; the model is in development. |
-| ProVerif [17] | 2.05 | Reads the skeleton of `keys-proverif/keys.pv`; the model is in development. |
+| Program | Institutions of the authors, year of the paper | Version | What it does here |
+|---|---|---|---|
+| Z3 [6] | Microsoft Research, 2008 | 5.5.0 | The solver mypyvy starts: answers every obligation of the proof; a run and a variant are asked of it first, and of CVC4 as well if Z3 has not answered in twenty seconds. |
+| CVC4 [10] | New York University and University of Iowa, 2011 | 1.8 | A second solver, asked the obligations of the proof once more. mypyvy starts it with finite model finding [11]. |
+| Tamarin prover [1] | ETH Zurich and IMDEA Software Institute, 2013 | 1.12.0 | Reads `keys.spthy` and proves or refutes each lemma. |
+| Maude [5] | Universidad Complutense de Madrid, Universidad de Malaga, SRI International and University of Illinois at Urbana-Champaign, 2007 | 3.5.1 | Started by Tamarin itself for unification of terms modulo the equations of the model. |
+| ProVerif [17] | INRIA Paris, 2016 | 2.05 | Reads the skeleton of `keys-proverif/keys.pv`; the model is in development. |
+| Ivy [8] | Tel Aviv University, Microsoft Research and University of California at Berkeley, 2016 | 1.8.26 | Reads the skeleton of `bus-ivy/bus.ivy`; the model is in development. |
+| mypyvy [7] | University of Washington, Tel Aviv University and VMware Research, 2024 | commit cd80557 | Reads `bus.pyv`, writes the proof obligations and the queries for runs, and gives them to a solver. |
 
 ### Methods
 

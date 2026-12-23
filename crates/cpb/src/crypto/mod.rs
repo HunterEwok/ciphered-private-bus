@@ -9,6 +9,7 @@
 //!   sets (format 4.2).
 //! - [`suite_crypto`] gives the provider of a suite that this build has; each suite is built only
 //!   with its cargo feature.
+//! - [`aead_stream`] is the authenticated encryption of a suite over a text that comes in parts.
 //! - [`drbg`] is `HMAC_DRBG` with SHA-256 of NIST SP 800-90A, the generator of every key and random
 //!   value in every suite (`api.md` 2.5).
 //! - [`hpke`] is HPKE in its base mode (RFC 9180) over the provider of a suite, for the exchange
@@ -17,7 +18,10 @@
 //! Every function checks the length of each slice it is given and fails with a [`CryptoError`]
 //! rather than panicking. No secret is part of an error.
 
+pub mod aead_stream;
 pub mod drbg;
+#[cfg(any(feature = "suite-0x0004", feature = "suite-0x0006"))]
+mod gcm_stream;
 #[cfg(feature = "suite-0x0005")]
 mod gost256_gost512_kuznyechikmgm;
 #[cfg(feature = "suite-0x0005")]
@@ -293,6 +297,14 @@ pub trait SuiteCrypto: Sync {
     /// [`CryptoError::Length`] as for [`Self::aead_seal`], [`CryptoError::Open`] if the tag does
     /// not match.
     fn aead_open(&self, key: &[u8], nonce: &[u8], aad: &[u8], buffer: &mut [u8]) -> Result<(), CryptoError>;
+
+    /// Begins `AEAD-Seal` or `AEAD-Open` of a text that comes in parts: the same bytes as
+    /// [`Self::aead_seal`] and [`Self::aead_open`] give for the whole of it.
+    ///
+    /// # Errors
+    ///
+    /// [`CryptoError::Length`] if the key is not Nk bytes or the nonce not Nn bytes.
+    fn aead_stream(&self, key: &[u8], nonce: &[u8], aad: &[u8]) -> Result<aead_stream::AeadStream, CryptoError>;
 
     /// The key that seals and opens the packet of `sequence_number` under the Nk-byte packet key
     /// `key` (format 9.2): `key` itself, or `TLSTREE(key, sequence_number)` in suite 0x0005

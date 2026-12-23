@@ -234,6 +234,38 @@ fn a_new_device_and_its_host_take_no_earlier_session() {
     }
 }
 
+#[test]
+fn another_session_key_is_no_evidence_against_a_session_known_from_a_bootstrapping_only() {
+    let mut memories = memories(&bootstrapping::bootstrap_config(), PAIR);
+    let (mut nodes, group) = bootstrapping::host_and_new(&mut memories);
+    let (code, _) = bootstrapping::issue(&mut nodes[bootstrapping::HOST], None);
+    bootstrapping::start(&mut nodes[bootstrapping::NEW], &code);
+    let (to, from) = (bootstrapping::HOST, bootstrapping::NEW);
+    for kind in [MessageKind::NewDeviceAnnouncement, MessageKind::Packet] {
+        let message = bootstrapping::message_of_bootstrapping(&mut nodes, from, kind);
+        bootstrapping::deliver(&mut nodes, to, from, &message.bytes).unwrap();
+    }
+    assert!(!bootstrapping::store_all(&mut nodes[to]).is_empty());
+    let taken = held_boot_count(&nodes, to, from);
+    let slot = slot_of(&nodes[to].core, &nodes[from].device());
+    let session_held = |nodes: &[Node<'_>]| {
+        let held = nodes[to].core.peer_table[slot].peer.as_ref().unwrap();
+        (held.session, held.announcement_length)
+    };
+    let before = session_held(&nodes);
+    assert_eq!(before.1, 0, "it came in messages that others cannot check");
+    let other_key = announcement_of(&nodes, &group, from, to, taken);
+    assert_eq!(give_to(&mut nodes, to, from, &other_key), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[to].core), Rule::Session);
+    assert_eq!(nodes[to].core.last_error().unwrap().device, nodes[from].device());
+    assert!(poll_record(&mut nodes[to].core).is_none(), "no evidence is written");
+    assert_eq!(session_held(&nodes), before);
+    // The announcement of the session held is taken after it.
+    let same = announcement_of(&nodes, &group, from, from, taken);
+    give_to(&mut nodes, to, from, &same).unwrap();
+    assert_eq!(session_held(&nodes), (before.0, same.len()));
+}
+
 /// Checks that a host holds the session of a new device once the exchange with it confirms it, and
 /// remembers of it only what `prepare` made it remember.
 fn assert_exchange_is_apart(prepare: impl Fn(&mut super::Core<'_>, KeyReference)) {

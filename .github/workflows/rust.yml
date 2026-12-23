@@ -183,6 +183,9 @@ jobs:
             cargo test -p cpb-ffi --locked --no-default-features --features "$feature"
           done
           cargo test -p cpb-application-protocols-ffi --locked --no-default-features
+      # Whether an error tells the other device its cause follows the build.
+      - name: Test the application protocols in a release build
+        run: cargo test -p cpb-application-protocols --release --locked
       # No cipher suite may build or pass only because another suite is switched on. The owner
       # signature of suite 0x0002 is generic code, compiled with the core and not with its
       # dependencies, and takes seconds unoptimized; so the core is optimized here. Debug assertions

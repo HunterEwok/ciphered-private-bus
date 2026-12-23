@@ -98,9 +98,17 @@ pub(crate) fn tables_of<'m>(plan: &Plan) -> Tables<'m> {
     }
 }
 
-pub(crate) fn protocols_with<D: LogicalDevice>(limits: Limits, device: &D) -> ApplicationProtocols<'static> {
+/// Protocols as an application makes them.
+pub(crate) fn new_protocols<D: LogicalDevice>(limits: Limits, device: &D) -> ApplicationProtocols<'static> {
     let plan = limits.plan(device.max_open_transfers()).unwrap();
     ApplicationProtocols::new(limits, tables_of(&plan), device).unwrap()
+}
+
+/// Protocols whose errors carry their cause in every build, which the tests compare.
+pub(crate) fn protocols_with<D: LogicalDevice>(limits: Limits, device: &D) -> ApplicationProtocols<'static> {
+    let mut protocols = new_protocols(limits, device);
+    protocols.set_diagnostics_mode(DiagnosticsMode::Debug);
+    protocols
 }
 
 /// The first byte of a request of [`MIXED`] that is idempotent.

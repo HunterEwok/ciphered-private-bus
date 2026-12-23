@@ -150,7 +150,9 @@ fn a_protocol_that_is_defined_anew_keeps_its_place() {
 #[test]
 fn the_diagnostics_follow_the_build_at_first() {
     let mut bench = Bench::new(limits());
-    bench.protocols.set_diagnostics_mode(DiagnosticsMode::FollowBuild);
+    let of_new_protocols = new_protocols(limits(), &bench.device).diagnostics;
+    assert_eq!(of_new_protocols, DiagnosticsMode::FollowBuild);
+    bench.protocols.set_diagnostics_mode(of_new_protocols);
     bench.message(FIRST, 1, MIXED, &request(1, BOOT, 1, b""));
     let cause = cfg!(debug_assertions).then_some(LogCause::ModeNotTold);
     assert_eq!(bench.sent(), [error(1, ErrorCode::MALFORMED_REQUEST, cause)]);

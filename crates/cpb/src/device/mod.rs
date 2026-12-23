@@ -819,7 +819,8 @@ pub struct CoreState {
     pub epoch: u16,
     /// The number of the group state it holds; 0 without a group.
     pub group_state_number: u32,
-    /// The host number of the group state certificate it holds; 0 without one.
+    /// The host number of the group state certificate it holds, for the host the last one it issued; 0
+    /// without one, and for a group member until it has taken one in the epoch it is in.
     pub host_number: u32,
     /// The boot count of its session, or the last one stored before it.
     pub boot_count: u32,
@@ -2526,7 +2527,11 @@ impl<'m> Core<'m> {
             group_state_number: group.map_or(0, |group| group.group_state_number),
             host_number: match self.hosted.and_then(|hosted| hosted.issued) {
                 Some(issued) => issued.host_number,
-                None => group.and_then(|group| group.certificate).map_or(0, |certificate| certificate.host_number),
+                // Of a certificate of the epoch before it keeps only what its record needs (format 6.7).
+                None => group
+                    .filter(|group| !group.waits_for_state())
+                    .and_then(|group| group.certificate)
+                    .map_or(0, |certificate| certificate.host_number),
             },
             boot_count: self.boot_count,
             ready: self.is_ready(),

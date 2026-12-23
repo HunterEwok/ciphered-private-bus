@@ -1,0 +1,544 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+"""Measures the static library of the C interface: the deepest stack of every call of
+include/cpb.h, and the size of its code and static memory on a microcontroller.
+
+  measure_library.py stack TARGET BUILD            measure and print
+  measure_library.py stack TARGET BUILD --check    also fail if a call exceeds the limit
+  measure_library.py size TARGET BUILD             size of the code and of the static memory
+  measure_library.py list                          the targets and builds, one pair on a line
+
+Targets, builds and limits are in .github/measurements.toml.
+
+Stack. The method is static analysis of the call graph with the frame sizes that the compiler
+itself reports (-Z emit-stack-sizes), as in the tool cargo-call-stack; that tool reads only whole
+programs, and this is a library. The stack of a call is the largest sum of frames along a path of
+the graph from the function of the interface. The graph comes from the optimized intermediate
+representation of every crate (llvm_call_graph.py), so it holds paths that no test takes. The
+standard library's `core` and `alloc` are built with the library, because the precompiled ones carry
+no frame sizes; the compiler is the one of rust-toolchain.toml, with its unstable options allowed.
+
+The result is a bound from above, with these exceptions:
+
+  * Assembly inside a function, and functions written in assembly, are not counted; the output
+    names every function on a path that holds assembly.
+  * Functions of the platform's C library (`outside_functions`) are not counted; the output names
+    them.
+  * The compiler inserts calls of its runtime (copying memory, long division) that the graph does
+    not show. The deepest function of the runtime is added once below every other function.
+  * Functions that may call each other in a circle, as the graph sees it, have no longest path.
+    The library has no recursion, so such a circle is counted as the sum of its frames times
+    ACTIVATIONS_IN_A_CIRCLE: one function may be active more than once, as a writer that is given
+    another writer. The output names every circle.
+  * The way into the panic handler is not counted: it does not return to the application.
+  * Interrupts use the stack of the call they interrupt on some devices; that is the device's
+    part.
+
+Size. The library is linked into one image with every function of the interface kept and every
+section that nothing refers to dropped, as a firmware would be. The memory of a core is not static:
+the application gives it (cpb_core_memory_size).
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+import tomllib
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass, field
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import elf_object
+import llvm_call_graph as ir
+
+ROOT = Path(__file__).resolve().parents[2]
+CONFIG = ROOT / ".github" / "measurements.toml"
+INTERFACE = ROOT / "docs" / "spec" / "api.toml"
+OUTPUT = ROOT / "target" / "measurements"
+LIBRARY_CRATE = "cpb-ffi"
+LIBRARY_FILE = "libcpb_ffi.a"
+
+# How many times one function of a circle of the graph can be active at once: the writer of a
+# message, the writer of a list inside it, and the hash of one element of that list.
+ACTIVATIONS_IN_A_CIRCLE = 3
+# The crate of the functions that the compiler calls by itself, and how their names begin.
+RUNTIME_MODULE_PREFIX = "compiler_builtins-"
+RUNTIME_NAME_PREFIX = "__"
+RUNTIME_MEMORY_FUNCTIONS = {"bcmp", "memcmp", "memcpy", "memmove", "memset", "strlen"}
+# Calls of these names are instructions or calls of the runtime, never functions of a module.
+INTRINSIC_PREFIX = "llvm."
+# Tables for unwinding the stack: the library never unwinds, and a firmware drops them.
+UNWINDING_SECTIONS = (".ARM.exidx", ".ARM.extab", ".eh_frame")
+
+EXIT_PASSED = 0
+EXIT_FAILED = 1
+
+
+class MeasureError(Exception):
+    """The measurement cannot be made, and why."""
+
+
+@dataclass(frozen=True)
+class Target:
+    """A build target of measurements.toml."""
+
+    name: str
+    triple: str
+    pointer_bytes: int
+    return_address_bytes: int
+    outside_functions: frozenset[str]
+    board: str | None
+
+
+@dataclass(frozen=True)
+class Config:
+    """The contents of measurements.toml."""
+
+    targets: dict[str, Target]
+    builds: dict[str, list[str]]
+    limits: dict[str, dict[str, int]]
+
+    def limit(self, target: str, build: str) -> int | None:
+        """The deepest stack allowed for a build of a target, None if it is not set."""
+        return self.limits.get(target, {}).get(build)
+
+
+def read_config(text: str) -> Config:
+    """Reads the text of measurements.toml."""
+    data = tomllib.loads(text)
+    targets = {
+        name: Target(
+            name,
+            table["triple"],
+            table["pointer_bytes"],
+            table["return_address_bytes"],
+            frozenset(table["outside_functions"]),
+            table.get("board"),
+        )
+        for name, table in data["target"].items()
+    }
+    builds = {name: table["cargo_arguments"] for name, table in data["build"].items()}
+    limits = data["deepest_stack_limit_bytes"]
+    for target, by_build in limits.items():
+        if target not in targets or not set(by_build) <= set(builds):
+            raise MeasureError(f"a stack limit names no target or no build: {target}: {', '.join(by_build)}")
+    return Config(targets, builds, limits)
+
+
+def interface_functions() -> list[str]:
+    """The names of all functions of include/cpb.h, from the description it is built from."""
+    with INTERFACE.open("rb") as file:
+        return [function["name"] for function in tomllib.load(file)["function"]]
+
+
+def run(command: list[str], environment: dict[str, str] | None = None) -> str:
+    """Runs a program and returns what it prints; its messages go to the terminal."""
+    print("+", " ".join(command), file=sys.stderr, flush=True)
+    done = subprocess.run(
+        command, cwd=ROOT, env=os.environ | (environment or {}), stdout=subprocess.PIPE, text=True, check=False
+    )
+    if done.returncode != 0:
+        raise MeasureError(f"{command[0]} ended with code {done.returncode}")
+    return done.stdout
+
+
+def build_library(target: Target, arguments: list[str], folder: Path, environment: dict[str, str]) -> Path:
+    """Builds the static library into the empty `folder` and returns the folder of its files."""
+    if folder.exists():
+        shutil.rmtree(folder)
+    command = ["cargo", "build", "--package", LIBRARY_CRATE, "--release", "--locked"]
+    run([*command, "--target", target.triple, "--target-dir", str(folder), *arguments], environment)
+    return folder / target.triple / "release"
+
+
+# A function in the graph: the name of its module and its own name.
+Node = tuple[str, str]
+
+
+@dataclass(frozen=True)
+class CompiledModule:
+    """One module of the library: its calls, and the frames of its functions."""
+
+    name: str
+    code: ir.Module
+    frames: dict[str, int]
+
+    def is_runtime(self) -> bool:
+        """Whether the module holds functions that the compiler calls by itself."""
+        return self.name.startswith(RUNTIME_MODULE_PREFIX)
+
+
+@dataclass
+class Depth:
+    """The deepest stack below and with one function, and the next function on that path."""
+
+    total: int
+    next_node: Node | None
+
+
+@dataclass
+class CallGraph:
+    """The functions of all modules and the calls between them."""
+
+    modules: dict[str, CompiledModule]
+    target: Target
+    by_name: dict[str, list[Node]] = field(default_factory=dict)
+    # The functions a pointer may lead to, by their types.
+    by_signature: dict[ir.Signature, list[Node]] = field(default_factory=dict)
+    never_return: set[str] = field(default_factory=set)
+    edges: dict[Node, set[Node]] = field(default_factory=dict)
+    outside: set[str] = field(default_factory=set)
+    places: dict[str, set[int | None]] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        for module_name, module in self.modules.items():
+            for name in module.code.functions:
+                self.by_name.setdefault(name, []).append((module_name, name))
+            for function in [*module.code.functions.values(), *module.code.declarations.values()]:
+                if module.code.never_returns(function.attributes):
+                    self.never_return.add(function.name)
+        for module_name, module in self.modules.items():
+            for name, places in module.code.places.items():
+                for node in self.named(module_name, name):
+                    self.places.setdefault(node[1], set()).update(places)
+        for name in self.places:
+            for node in self.by_name.get(name, []):
+                self.by_signature.setdefault(self.function(node).signature, []).append(node)
+
+    def function(self, node: Node) -> ir.Function:
+        """The function of a node."""
+        module, name = node
+        return self.modules[module].code.functions[name]
+
+    def named(self, module: str, name: str) -> list[Node]:
+        """The functions that `name` means in `module`: its own one, or one of another module."""
+        aliases = self.modules[module].code.aliases
+        while name in aliases:
+            name = aliases[name]
+        if name in self.modules[module].code.functions:
+            return [(module, name)]
+        if name in self.by_name:
+            return self.by_name[name]
+        for other in self.modules.values():
+            if name in other.code.aliases:
+                return self.named(other.name, name)
+        return []
+
+    def pointed(self, call: ir.Call) -> list[Node]:
+        """The functions that a call through a pointer may reach."""
+        candidates = self.by_signature.get(call.signature, [])
+        if call.slot is not None:
+            at_this_place = [node for node in candidates if self.places[node[1]] & {call.slot, None}]
+            candidates = at_this_place or candidates
+        return candidates
+
+    def callees(self, node: Node) -> set[Node]:
+        """The functions that a function may call, without those that never return."""
+        known = self.edges.get(node)
+        if known is not None:
+            return known
+        module = self.modules[node[0]]
+        found: set[Node] = set()
+        for call in self.function(node).calls:
+            if not module.code.never_returns(call.attributes):
+                found.update(self.reached(node, call))
+        self.edges[node] = found
+        return found
+
+    def reached(self, node: Node, call: ir.Call) -> list[Node]:
+        """The functions that one call of `node` may reach."""
+        if call.callee is None:
+            reached = self.pointed(call)
+            if not reached:
+                raise MeasureError(f"{node[1]} calls through a pointer that leads to no known function")
+        elif call.callee.startswith(INTRINSIC_PREFIX) or call.callee in self.never_return:
+            return []
+        else:
+            reached = self.named(node[0], call.callee)
+            if not reached and call.callee not in self.target.outside_functions:
+                raise MeasureError(f"{node[1]} calls {call.callee}, which no module holds")
+            if not reached:
+                self.outside.add(call.callee)
+        return [found for found in reached if found[1] not in self.never_return]
+
+    def frame(self, node: Node) -> int:
+        """The stack that one activation of a function takes."""
+        module, name = node
+        if name not in self.modules[module].frames:
+            raise MeasureError(f"the frame of {name} in {module} is not known: its size changes at run time")
+        return self.modules[module].frames[name] + self.target.return_address_bytes
+
+
+def circles_first(graph: CallGraph, roots: Iterable[Node]) -> Iterator[list[Node]]:
+    """The functions reachable from `roots` in groups that call each other in a circle, each group
+    after all groups it calls (Tarjan, "Depth-first search and linear graph algorithms", 1972)."""
+    order: dict[Node, int] = {}
+    lowest: dict[Node, int] = {}
+    open_nodes: list[Node] = []
+    is_open: set[Node] = set()
+    for root in roots:
+        if root in order:
+            continue
+        path = [(root, iter(sorted(graph.callees(root))))]
+        order[root] = lowest[root] = len(order)
+        open_nodes.append(root)
+        is_open.add(root)
+        while path:
+            node, rest = path[-1]
+            callee = next(rest, None)
+            if callee is None:
+                path.pop()
+                if path:
+                    caller = path[-1][0]
+                    lowest[caller] = min(lowest[caller], lowest[node])
+                if lowest[node] == order[node]:
+                    start = open_nodes.index(node)
+                    group = open_nodes[start:]
+                    del open_nodes[start:]
+                    is_open.difference_update(group)
+                    yield group
+            elif callee not in order:
+                order[callee] = lowest[callee] = len(order)
+                open_nodes.append(callee)
+                is_open.add(callee)
+                path.append((callee, iter(sorted(graph.callees(callee)))))
+            elif callee in is_open:
+                lowest[node] = min(lowest[node], order[callee])
+
+
+@dataclass
+class Depths:
+    """The depth of every function reachable from the interface, and the circles on the way."""
+
+    by_node: dict[Node, Depth] = field(default_factory=dict)
+    circles: list[list[Node]] = field(default_factory=list)
+
+
+def measure_depths(graph: CallGraph, roots: Iterable[Node], runtime_bytes: int) -> Depths:
+    """The deepest stack of every function reachable from `roots`."""
+    depths = Depths()
+    for group in circles_first(graph, roots):
+        members = set(group)
+        below = set().union(*(graph.callees(node) for node in group)) - members
+        # A stable choice among equal depths, so that two runs print the same path.
+        deepest = max(sorted(below), key=lambda node: depths.by_node[node].total, default=None)
+        base = runtime_bytes if deepest is None else depths.by_node[deepest].total
+        frames = sum(graph.frame(node) for node in group)
+        is_circle = len(group) > 1 or group[0] in graph.callees(group[0])
+        if is_circle:
+            depths.circles.append(sorted(group))
+            frames *= ACTIVATIONS_IN_A_CIRCLE
+        depths.by_node.update({node: Depth(base + frames, deepest) for node in group})
+    return depths
+
+
+def runtime_functions(graph: CallGraph) -> list[Node]:
+    """The functions of the compiler's runtime that a call may be inserted to."""
+    return [
+        (module.name, name)
+        for module in graph.modules.values()
+        if module.is_runtime()
+        for name in module.code.functions
+        if name.startswith(RUNTIME_NAME_PREFIX) or name in RUNTIME_MEMORY_FUNCTIONS
+        if name not in graph.never_return
+    ]
+
+
+def read_modules(folder: Path, target: Target) -> dict[str, CompiledModule]:
+    """Every module that the compiler wrote below `folder`: its representation and its object."""
+    modules = {}
+    for path in sorted(folder.rglob("*.ll")):
+        code = ir.read_module(path.read_text(encoding="utf-8"), target.pointer_bytes)
+        compiled = path.with_suffix(".o")
+        if not compiled.exists():
+            raise MeasureError(f"{path.name} has no object file beside it")
+        modules[path.stem] = CompiledModule(path.stem, code, elf_object.ElfObject.read(compiled).stack_frames())
+    if not any(module.is_runtime() for module in modules.values()):
+        raise MeasureError(f"the build wrote no module of the compiler's runtime below {folder}")
+    return modules
+
+
+def path_of(depths: Depths, node: Node) -> list[Node]:
+    """The functions of the deepest path from `node`; of a circle, only the one it is entered by."""
+    path = []
+    step: Node | None = node
+    while step is not None:
+        path.append(step)
+        step = depths.by_node[step].next_node
+    return path
+
+
+@dataclass(frozen=True)
+class StackResult:
+    """The deepest stack of every function of the interface."""
+
+    depth_by_function: dict[str, int]
+    deepest: str
+    lines: list[str]
+
+
+def measure_stack(graph: CallGraph, functions: list[str]) -> StackResult:
+    """Measures every function of `functions` and describes the result."""
+    roots = {}
+    for name in functions:
+        nodes = graph.by_name.get(name, []) or [node for module in graph.modules for node in graph.named(module, name)]
+        if not nodes:
+            raise MeasureError(f"the library has no function {name}")
+        roots[name] = nodes[0]
+    runtime = runtime_functions(graph)
+    runtime_depths = measure_depths(graph, runtime, 0)
+    runtime_bytes = max((runtime_depths.by_node[node].total for node in runtime), default=0)
+    depths = measure_depths(graph, roots.values(), runtime_bytes)
+    by_function = {name: depths.by_node[node].total for name, node in roots.items()}
+    ordered = sorted(by_function, key=lambda name: (-by_function[name], name))
+    path = path_of(depths, roots[ordered[0]])
+    lines = [f"  {by_function[name]:>9}  {name}" for name in ordered]
+    lines.append(f"The deepest path, {ordered[0]}, with the frame of each function:")
+    lines.extend(f"  {graph.frame(node):>9}  {node[1]}" for node in path)
+    lines.append(f"  {runtime_bytes:>9}  the deepest function of the compiler's runtime")
+    for circle in depths.circles:
+        frames = sum(graph.frame(node) for node in circle)
+        lines.append(f"A circle of {len(circle)}, {frames} bytes, counted {ACTIVATIONS_IN_A_CIRCLE} times:")
+        lines.extend(f"  {graph.frame(node):>9}  {node[1]}" for node in circle)
+    assembly = sorted({node[1] for node in depths.by_node if graph.function(node).has_assembly})
+    lines.append(f"Assembly, not counted, in: {', '.join(assembly) or 'no function'}")
+    lines.append(f"Functions of the C library, not counted: {', '.join(sorted(graph.outside)) or 'none'}")
+    return StackResult(by_function, ordered[0], lines)
+
+
+def judge(result: StackResult, target: str, build: str, limit: int | None) -> tuple[bool, list[str]]:
+    """Whether the deepest call is within the limit, and what to say of it."""
+    name = f"deepest_stack_limit_bytes.{target}.{build}"
+    deepest = result.depth_by_function[result.deepest]
+    if limit is None:
+        return False, [f"The deepest call takes {deepest} bytes ({result.deepest}); the limit {name} is not set."]
+    over = [function for function, depth in result.depth_by_function.items() if depth > limit]
+    if not over:
+        return True, [f"The deepest call takes {deepest} bytes ({result.deepest}), within {name} = {limit}."]
+    lines = [f"The deepest call takes {deepest} bytes ({result.deepest}), over {name} = {limit}. Over the limit:"]
+    lines.extend(f"  {result.depth_by_function[function]:>9}  {function}" for function in sorted(over))
+    return False, lines
+
+
+def stack_command(config: Config, target: Target, build: str, check: bool) -> int:
+    """Builds the library with the frame sizes, measures it and prints the result."""
+    environment = {
+        # Allows the unstable options below in the compiler of rust-toolchain.toml.
+        "RUSTC_BOOTSTRAP": "1",
+        "RUSTFLAGS": "-Z emit-stack-sizes --emit=llvm-ir,obj",
+    }
+    arguments = ["-Z", "build-std=core,alloc", *config.builds[build]]
+    folder = build_library(target, arguments, OUTPUT / f"stack-{target.name}-{build}", environment)
+    graph = CallGraph(read_modules(folder, target), target)
+    result = measure_stack(graph, interface_functions())
+    passed, verdict = judge(result, target.name, build, config.limit(target.name, build))
+    print(f"Deepest stack in bytes, target {target.name} ({target.triple}), build {build}:")
+    print("\n".join([*result.lines, *verdict]))
+    return EXIT_PASSED if passed or not check else EXIT_FAILED
+
+
+@dataclass
+class Size:
+    """The size of an image in bytes, by what it needs the memory for."""
+
+    code: int = 0
+    constants: int = 0
+    initialized_data: int = 0
+    zeroed_data: int = 0
+    unwinding_tables: int = 0
+
+    def flash(self) -> int:
+        """What stands in flash memory: the initial values of data are copied from there."""
+        return self.code + self.constants + self.initialized_data
+
+    def static_memory(self) -> int:
+        """What takes RAM all the time."""
+        return self.initialized_data + self.zeroed_data
+
+
+def size_of_image(image: elf_object.ElfObject) -> Size:
+    """The size of the sections of `image` that are loaded."""
+    size = Size()
+    for section in image.sections:
+        if not section.is_loaded():
+            continue
+        if section.name.startswith(UNWINDING_SECTIONS):
+            size.unwinding_tables += section.size
+        elif section.kind == elf_object.SECTION_WITHOUT_BYTES:
+            size.zeroed_data += section.size
+        elif section.flags & elf_object.FLAG_EXECUTABLE:
+            size.code += section.size
+        elif section.flags & elf_object.FLAG_WRITABLE:
+            size.initialized_data += section.size
+        else:
+            size.constants += section.size
+    return size
+
+
+def linker() -> Path:
+    """The linker that comes with the Rust toolchain."""
+    lines = run(["rustc", "--version", "--verbose"]).splitlines()
+    host = next(line.removeprefix("host: ") for line in lines if line.startswith("host: "))
+    sysroot = Path(run(["rustc", "--print", "sysroot"]).strip())
+    return sysroot / "lib" / "rustlib" / host / "bin" / "rust-lld"
+
+
+def size_command(config: Config, target: Target, build: str) -> int:
+    """Builds and links the library as it is shipped, and prints its size."""
+    if target.board is None:
+        raise MeasureError(f"the target {target.name} is no microcontroller")
+    folder = build_library(target, config.builds[build], OUTPUT / f"size-{target.name}-{build}", {})
+    image = folder / "image.elf"
+    kept = [f"--undefined={name}" for name in interface_functions()]
+    options = ["-flavor", "gnu", "--gc-sections", "--entry=0", *kept]
+    run([str(linker()), *options, str(folder / LIBRARY_FILE), "-o", str(image)])
+    size = size_of_image(elf_object.ElfObject.read(image))
+    print(f"Size in bytes, target {target.name} ({target.triple}; {target.board}), build {build}:")
+    print(f"  {size.flash():>9}  flash: {size.code} code, {size.constants} constants, {size.initialized_data} data")
+    print(f"  {size.static_memory():>9}  static memory: {size.initialized_data} data, {size.zeroed_data} zeroed")
+    print(f"  {size.unwinding_tables:>9}  tables for unwinding, not counted: a firmware drops them")
+    return EXIT_PASSED
+
+
+def list_command(config: Config) -> int:
+    """Prints every target with every build, and whether it is a microcontroller."""
+    for target in config.targets.values():
+        for build in config.builds:
+            print(target.name, build, "microcontroller" if target.board else "computer")
+    return EXIT_PASSED
+
+
+def main(arguments: list[str]) -> int:
+    """Runs the command line."""
+    config = read_config(CONFIG.read_text(encoding="utf-8"))
+    parser = argparse.ArgumentParser(description="Measures the static library of the C interface.")
+    commands = parser.add_subparsers(dest="command", required=True)
+    for command in ("stack", "size"):
+        subparser = commands.add_parser(command)
+        subparser.add_argument("target", choices=config.targets)
+        subparser.add_argument("build", choices=config.builds)
+        if command == "stack":
+            subparser.add_argument("--check", action="store_true", help="fail if a call exceeds the limit")
+    commands.add_parser("list")
+    options = parser.parse_args(arguments)
+    if options.command == "list":
+        return list_command(config)
+    target = config.targets[options.target]
+    if options.command == "size":
+        return size_command(config, target, options.build)
+    return stack_command(config, target, options.build, options.check)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except (MeasureError, ir.IrError, elf_object.ElfError) as error:
+        print(f"measure_library: {error}", file=sys.stderr)
+        sys.exit(EXIT_FAILED)

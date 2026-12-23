@@ -1,0 +1,313 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+"""Reads who calls whom from the LLVM intermediate representation (IR) that rustc writes with
+--emit=llvm-ir, the text after all optimizations (LLVM Language Reference Manual).
+
+A direct call names its function. A call through a pointer names only the types of its result and
+arguments; when the pointer was read from a table of methods (vtable), also the place in the table.
+The functions such a call may reach are those whose address the program takes, with the same types
+and, where it is known, at the same place of a table. That set holds every function the call can
+really reach, and may hold others.
+
+A call of a function that never returns is left out: in this library that is the way into the
+panic handler, which stops the process or the device.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+
+OPENING = "([{<"
+CLOSING = ")]}>"
+BITS_PER_BYTE = 8
+HEX_BASE = 16
+
+NAME = r'(?:"[^"]*"|[-\w$.]+)'
+GLOBAL_NAME_RE = re.compile(rf"@{NAME}")
+CALLEE_RE = re.compile(rf"[@%]{NAME}(?=\()")
+ASSEMBLY_RE = re.compile(r"asm\s")
+ASSIGNMENT_RE = re.compile(rf"^(?P<name>%{NAME}) = (?P<operation>.*)$")
+CALL_RE = re.compile(r"^(?:(?:tail|musttail|notail) )?(?:call|invoke) (?P<rest>.*)$")
+LOAD_RE = re.compile(rf"^load ptr, ptr (?P<address>%{NAME})(?P<rest>.*)$")
+FIELD_RE = re.compile(rf"^getelementptr (?:\w+ )*i8, ptr (?P<base>%{NAME}), i\d+ (?P<offset>\d+)$")
+ATTRIBUTES_RE = re.compile(r"^attributes (?P<group>#\d+) = \{(?P<attributes>.*)\}$")
+GLOBAL_RE = re.compile(rf"^(?P<name>@{NAME}) = (?P<rest>.*)$")
+ARRAY_OF_BYTES_RE = re.compile(r"^\[(?P<length>\d+) x i8\]$")
+INTEGER_RE = re.compile(r"^i(?P<bits>\d+)$")
+ESCAPE_RE = re.compile(r"\\([0-9A-Fa-f]{2})")
+
+NEVER_RETURNS = "noreturn"
+# A copy of a function of another module, for inlining only; the module holds no code of it.
+COPY_FOR_INLINING = "available_externally"
+# A table of methods is constant, so a pointer to a method is read with this mark.
+READ_FROM_CONSTANT = "!invariant.load"
+# A name that begins so is kept as written, without a prefix of the platform.
+KEPT_AS_WRITTEN = "\x01"
+
+
+class IrError(Exception):
+    """A line that this program cannot read; nothing is guessed about it."""
+
+
+@dataclass(frozen=True)
+class Signature:
+    """The types of the result and of the arguments of a function, as the IR writes them."""
+
+    result: str
+    arguments: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class Call:
+    """One call; `callee` is None where the function is reached through a pointer."""
+
+    signature: Signature
+    callee: str | None
+    # The offset in a table of methods the pointer was read from, None where it is not known.
+    slot: int | None
+    attributes: frozenset[str]
+
+
+@dataclass
+class Function:
+    """A function the module holds the code of, or only declares."""
+
+    name: str
+    signature: Signature
+    attributes: frozenset[str]
+    calls: list[Call] = field(default_factory=list)
+    has_assembly: bool = False
+
+
+@dataclass
+class Module:
+    """One file of the IR."""
+
+    pointer_bytes: int
+    functions: dict[str, Function] = field(default_factory=dict)
+    declarations: dict[str, Function] = field(default_factory=dict)
+    aliases: dict[str, str] = field(default_factory=dict)
+    attribute_groups: dict[str, frozenset[str]] = field(default_factory=dict)
+    # The offsets at which the address of a function stands in the constants of the module; None
+    # stands for a place that is not known, and for an address the code itself takes.
+    places: dict[str, set[int | None]] = field(default_factory=dict)
+
+    def never_returns(self, attributes: frozenset[str]) -> bool:
+        """Whether the attributes, or the groups they name, say that a call does not return."""
+        groups = (self.attribute_groups.get(name, frozenset()) for name in attributes)
+        return NEVER_RETURNS in attributes or any(NEVER_RETURNS in group for group in groups)
+
+    def take_address(self, name: str, place: int | None) -> None:
+        """Records that the address of `name` stands at `place`."""
+        self.places.setdefault(name, set()).add(place)
+
+
+def plain_name(token: str) -> str:
+    """The name of a function or value without its sign, quotes and escapes."""
+    name = token[1:]
+    if name.startswith('"'):
+        name = ESCAPE_RE.sub(lambda match: chr(int(match[1], HEX_BASE)), name[1:-1])
+    return name.removeprefix(KEPT_AS_WRITTEN)
+
+
+def outside_brackets(text: str) -> Iterator[int]:
+    """The positions of `text` that lie in no brackets and no quotes, opening brackets included."""
+    depth = 0
+    quoted = False
+    for position, char in enumerate(text):
+        if quoted or char == '"':
+            if depth == 0 and not quoted:
+                yield position
+            quoted = quoted != (char == '"')
+        elif char in OPENING:
+            if depth == 0:
+                yield position
+            depth += 1
+        elif char in CLOSING:
+            depth -= 1
+        elif depth == 0:
+            yield position
+
+
+def split_outside(text: str, separator: str) -> list[str]:
+    """The parts of `text` between the separators that lie in no brackets, without empty ones."""
+    cuts = [position for position in outside_brackets(text) if text[position] == separator]
+    starts = [0, *(cut + 1 for cut in cuts)]
+    parts = (text[start:end].strip() for start, end in zip(starts, [*cuts, len(text)], strict=True))
+    return [part for part in parts if part]
+
+
+def bracketed(text: str, start: int) -> int:
+    """The position after the bracket that closes the one at `start`."""
+    depth = 0
+    quoted = False
+    for position in range(start, len(text)):
+        char = text[position]
+        if char == '"':
+            quoted = not quoted
+        elif not quoted:
+            depth += (char in OPENING) - (char in CLOSING)
+            if depth == 0:
+                return position + 1
+    raise IrError(f"a bracket is not closed: {text}")
+
+
+@dataclass(frozen=True)
+class CallText:
+    """The parts of a call or of the first line of a function: `callee` is None for assembly."""
+
+    callee: str | None
+    signature: Signature
+    attributes: frozenset[str]
+
+
+def read_call_text(text: str) -> CallText:
+    """Reads `[words] TYPE @name(TYPE [words], ...) [words]`."""
+    for position in outside_brackets(text):
+        starts_a_word = position == 0 or text[position - 1] == " "
+        if not starts_a_word:
+            continue
+        if ASSEMBLY_RE.match(text, position):
+            return CallText(None, Signature("", ()), frozenset())
+        match = CALLEE_RE.match(text, position)
+        if match:
+            end = bracketed(text, match.end())
+            words = split_outside(text[:position], " ")
+            if not words:
+                raise IrError(f"a function has no type: {text}")
+            arguments = split_outside(text[match.end() + 1 : end - 1], ",")
+            types = tuple(split_outside(argument, " ")[0] for argument in arguments)
+            attributes = frozenset(word.rstrip(",") for word in [*words, *split_outside(text[end:], " ")])
+            return CallText(match[0], Signature(words[-1], types), attributes)
+    raise IrError(f"no function found: {text}")
+
+
+class ModuleReader:
+    """Reads the text of one module line by line."""
+
+    def __init__(self, text: str, pointer_bytes: int) -> None:
+        self.module = Module(pointer_bytes)
+        self.function: Function | None = None
+        # Of the function being read: the values read from memory, and the places in it, by name.
+        self.loads: dict[str, tuple[str, bool]] = {}
+        self.fields: dict[str, tuple[str, int]] = {}
+        for line in text.splitlines():
+            self.read_line(line)
+        if self.function is not None:
+            raise IrError(f"the function {self.function.name} has no end")
+
+    def read_line(self, line: str) -> None:
+        """Reads one line, inside a function or outside of all."""
+        if self.function is not None:
+            if line == "}":
+                self.function = None
+            else:
+                self.read_instruction(self.function, line.strip())
+        elif line.startswith("define "):
+            self.read_definition(line)
+        elif line.startswith("declare "):
+            text = read_call_text(line)
+            name = plain_name(text.callee or "")
+            self.module.declarations[name] = Function(name, text.signature, text.attributes)
+        elif match := ATTRIBUTES_RE.match(line):
+            self.module.attribute_groups[match["group"]] = frozenset(match["attributes"].split())
+        elif match := GLOBAL_RE.match(line):
+            self.read_global(plain_name(match["name"]), match["rest"])
+
+    def read_definition(self, line: str) -> None:
+        """Reads the first line of a function with its code."""
+        text = read_call_text(line.removesuffix("{"))
+        name = plain_name(text.callee or "")
+        self.function = Function(name, text.signature, text.attributes)
+        self.loads = {}
+        self.fields = {}
+        copy = COPY_FOR_INLINING in text.attributes
+        kept = self.module.declarations if copy else self.module.functions
+        kept[name] = self.function
+
+    def read_instruction(self, function: Function, line: str) -> None:
+        """Reads one instruction: a call, a step to a function pointer, or a taken address."""
+        assignment = ASSIGNMENT_RE.match(line)
+        operation = assignment["operation"] if assignment else line
+        if operation.startswith("callbr "):
+            raise IrError(f"a call this program does not read: {line}")
+        callee = None
+        if match := CALL_RE.match(operation):
+            callee = self.read_call(function, match["rest"])
+        elif assignment and (match := LOAD_RE.match(operation)):
+            self.loads[assignment["name"]] = (match["address"], READ_FROM_CONSTANT in match["rest"])
+        elif assignment and (match := FIELD_RE.match(operation.split(", !")[0])):
+            self.fields[assignment["name"]] = (match["base"], int(match["offset"]))
+        used = GLOBAL_NAME_RE.findall(operation)
+        if callee in used:
+            used.remove(callee)
+        for name in used:
+            self.module.take_address(plain_name(name), None)
+
+    def read_call(self, function: Function, rest: str) -> str | None:
+        """Adds the call to `function` and returns the name it is made by, or None for assembly."""
+        text = read_call_text(rest)
+        if text.callee is None:
+            function.has_assembly = True
+        elif text.callee.startswith("@"):
+            function.calls.append(Call(text.signature, plain_name(text.callee), None, text.attributes))
+        else:
+            function.calls.append(Call(text.signature, None, self.slot_of(text.callee), text.attributes))
+        return text.callee
+
+    def slot_of(self, pointer: str) -> int | None:
+        """The offset in a table of methods that `pointer` was read from, None if not known."""
+        address, is_constant = self.loads.get(pointer, ("", False))
+        if not is_constant or address not in self.fields:
+            return None
+        slot = 0
+        while address in self.fields:
+            address, offset = self.fields[address]
+            slot += offset
+        return slot
+
+    def read_global(self, name: str, rest: str) -> None:
+        """Reads a constant or a variable: an alias, or the addresses its value holds."""
+        words = split_outside(rest, " ")
+        if "alias" in words:
+            target = GLOBAL_NAME_RE.search(rest)
+            if target is None:
+                raise IrError(f"the alias {name} names no function")
+            self.module.aliases[name] = plain_name(target[0])
+            return
+        for index, word in enumerate(words):
+            if word in {"constant", "global"} and index + 2 < len(words):
+                self.read_value(words[index + 2].removesuffix(","))
+                return
+
+    def read_value(self, value: str) -> None:
+        """Records the functions named in a constant value, with their offsets where known."""
+        if not value.startswith("<{"):
+            for name in GLOBAL_NAME_RE.findall(value):
+                self.module.take_address(plain_name(name), None)
+            return
+        offset: int | None = 0
+        for element in split_outside(value.removeprefix("<{").removesuffix("}>"), ","):
+            element_type, *element_value = split_outside(element, " ")
+            for name in GLOBAL_NAME_RE.findall(" ".join(element_value)):
+                self.module.take_address(plain_name(name), offset)
+            size = self.size_of(element_type)
+            offset = None if offset is None or size is None else offset + size
+
+    def size_of(self, element_type: str) -> int | None:
+        """The size in bytes of a type that a table of methods is made of, None for another."""
+        if element_type == "ptr":
+            return self.module.pointer_bytes
+        if match := ARRAY_OF_BYTES_RE.match(element_type):
+            return int(match["length"])
+        if match := INTEGER_RE.match(element_type):
+            return int(match["bits"]) // BITS_PER_BYTE
+        return None
+
+
+def read_module(text: str, pointer_bytes: int) -> Module:
+    """Reads the text of one module."""
+    return ModuleReader(text, pointer_bytes).module

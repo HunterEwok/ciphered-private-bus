@@ -1,0 +1,119 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+"""Tests for llvm_call_graph.py: the forms of calls, tables of methods and attributes that rustc
+writes, and lines it refuses.
+
+Run: python3 -m unittest discover -s .github/scripts -p 'test_llvm_call_graph.py'
+"""
+
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import llvm_call_graph as ir
+
+MODULE = r"""; ModuleID = 'sample'
+target triple = "thumbv7em-none-unknown-eabihf"
+
+@vtable.0 = private constant <{ [12 x i8], ptr, ptr }> <{ [12 x i8] c",}\22\00", ptr @first_method, ptr @"odd$LT$" }>
+@table = internal constant [2 x ptr] [ptr @by_table, ptr null], align 4
+@same = unnamed_addr alias void (ptr), ptr @first_method
+
+; Function Attrs: nounwind
+define internal noundef zeroext i1 @caller(ptr align 4 %self, ptr %table, { i32, i32 } %0) #0 personality ptr @p {
+start:
+  %5 = getelementptr inbounds nuw i8, ptr %table, i32 16
+  %1 = load ptr, ptr %5, align 4, !invariant.load !3, !nonnull !3
+  %2 = tail call noundef range(i32 0, 3) i32 %1(ptr noundef nonnull %self, i32 noundef 7) #2, !dbg !9
+  %3 = load ptr, ptr %self, align 4
+  call void %3(ptr sret([8 x i8]) align 4 %self)
+  call void @direct(ptr nonnull @callback, i32 3)
+  tail call void asm sideeffect "nop", "~{memory}"() #1
+  call void @stop(ptr @message) #2
+  call void @llvm.memcpy.p0.p0.i32(ptr align 4 %self, ptr align 4 %table, i32 8, i1 false)
+  ret i1 true
+}
+
+define void @first_method(ptr %self) #0 {
+  ret void
+}
+
+define available_externally void @copied() #0 {
+  ret void
+}
+
+declare void @direct(ptr, i32) #0
+declare void @stop(ptr) #2
+
+attributes #0 = { nounwind "target-cpu"="generic" }
+attributes #1 = { nounwind }
+attributes #2 = { cold noreturn nounwind }
+"""
+
+
+class Reading(unittest.TestCase):
+    def setUp(self):
+        self.module = ir.read_module(MODULE, 4)
+        self.calls = self.module.functions["caller"].calls
+
+    def test_functions_and_declarations(self):
+        self.assertEqual(set(self.module.functions), {"caller", "first_method"})
+        self.assertEqual(set(self.module.declarations), {"direct", "stop", "copied"})
+        self.assertEqual(self.module.functions["caller"].signature, ir.Signature("i1", ("ptr", "ptr", "{ i32, i32 }")))
+
+    def test_direct_calls(self):
+        self.assertEqual(
+            [call.callee for call in self.calls if call.callee],
+            ["direct", "stop", "llvm.memcpy.p0.p0.i32"],
+        )
+
+    def test_a_call_of_a_method_knows_its_place(self):
+        method, pointer = (call for call in self.calls if call.callee is None)
+        self.assertEqual((method.signature, method.slot), (ir.Signature("i32", ("ptr", "i32")), 16))
+        self.assertEqual((pointer.signature, pointer.slot), (ir.Signature("void", ("ptr",)), None))
+
+    def test_assembly_is_noted_and_is_no_call(self):
+        self.assertTrue(self.module.functions["caller"].has_assembly)
+        self.assertFalse(self.module.functions["first_method"].has_assembly)
+        self.assertEqual(len(self.calls), 5)
+
+    def test_places_of_addresses(self):
+        self.assertEqual(self.module.places["first_method"], {12})
+        self.assertEqual(self.module.places["odd$LT$"], {16})
+        self.assertEqual(self.module.places["by_table"], {None})
+        self.assertEqual(self.module.places["callback"], {None})
+        self.assertNotIn("direct", self.module.places)
+
+    def test_aliases(self):
+        self.assertEqual(self.module.aliases, {"same": "first_method"})
+
+    def test_attributes_through_groups(self):
+        by_name = {call.callee: call for call in self.calls}
+        self.assertTrue(self.module.never_returns(by_name["stop"].attributes))
+        self.assertFalse(self.module.never_returns(by_name["direct"].attributes))
+        self.assertTrue(self.module.never_returns(self.module.declarations["stop"].attributes))
+
+
+class Refusing(unittest.TestCase):
+    def test_lines_it_cannot_read(self):
+        for body in ("  call void", "  callbr void @f() to label %a [label %b]", "  call void @f(ptr"):
+            with self.subTest(body=body), self.assertRaises(ir.IrError):
+                ir.read_module(f"define void @f() {{\n{body}\n}}\n", 8)
+
+    def test_a_function_without_an_end(self):
+        with self.assertRaises(ir.IrError):
+            ir.read_module("define void @f() {\n  ret void\n", 8)
+
+
+class Names(unittest.TestCase):
+    def test_quotes_and_escapes(self):
+        self.assertEqual(ir.plain_name("@plain.1"), "plain.1")
+        self.assertEqual(ir.plain_name(r'@"a\22b"'), 'a"b')
+        self.assertEqual(ir.plain_name(r'@"\01_name"'), "_name")
+
+
+if __name__ == "__main__":
+    unittest.main()

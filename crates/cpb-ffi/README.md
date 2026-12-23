@@ -28,3 +28,15 @@ memory is zero but a four-byte mark at its start, by which every later call on t
 `CPB_STATUS_WRONG_STATE`.
 
 Every function of the header is defined, so a program written against the whole header links.
+
+The deepest stack that a call may use is a limit of every build target
+([`docs/spec/api.md`](https://github.com/HunterEwok/ciphered-private-bus/blob/main/docs/spec/api.md),
+Section 2.7). The targets, the builds and the limits are in `.github/measurements.toml`; CI measures
+every call and fails when one exceeds the limit. To measure a build, and the size of the library on
+a microcontroller:
+
+```sh
+rustup component add rust-src
+python3 .github/scripts/measure_library.py stack cortex-m4f without-host
+python3 .github/scripts/measure_library.py size cortex-m4f without-host
+```

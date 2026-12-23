@@ -204,10 +204,10 @@ impl Core<'_> {
     ///
     /// # Errors
     ///
-    /// `CPB_STATUS_WRONG_STATE` while something the group owner approved is not taken yet, and after a
-    /// group copy until the group owner updates the owner key; `CPB_STATUS_NOT_HOST` on a device that
-    /// neither hosts the group nor is to; `CPB_STATUS_GROUP_CLOSED` after the group closure;
-    /// `CPB_STATUS_STOPPED` once stopped.
+    /// `CPB_STATUS_WRONG_STATE` while something the group owner approved is not taken yet, after a
+    /// group copy until the group owner updates the owner key, and after the group closure;
+    /// `CPB_STATUS_NOT_HOST` on a device that neither hosts the group nor is to; `CPB_STATUS_STOPPED` once
+    /// stopped.
     pub fn draft_begin(&mut self) -> Result<(), Status> {
         let result = self.begin_draft();
         self.finish(result)

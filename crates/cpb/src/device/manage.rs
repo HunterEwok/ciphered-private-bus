@@ -353,8 +353,9 @@ impl Core<'_> {
         }
         let held = self.group.ok_or_else(|| Failure::new(Status::NotHost, section, here!()))?;
         if self.is_group_host() {
+            // The group owner changes nothing more in a closed group (`api.md` 7.1).
             if self.is_closed() {
-                return Err(Failure::new(Status::GroupClosed, section, here!()));
+                return Err(Failure::new(Status::WrongState, section, here!()));
             }
             return Ok(Manager::Host { suite: held.suite });
         }
@@ -452,8 +453,8 @@ impl Core<'_> {
     ///
     /// `CPB_STATUS_WRONG_STATE` without a draft that has a line of this device, a session lifetime and
     /// the display name of the group, while something approved is not taken yet, and on a host that lacks
-    /// the next owner key proof of its Group, without which there is no group copy;
-    /// `CPB_STATUS_NOT_HOST`, `CPB_STATUS_GROUP_CLOSED` and `CPB_STATUS_STOPPED` as
+    /// the next owner key proof of its Group, without which there is no group copy, or whose group is
+    /// closed; `CPB_STATUS_NOT_HOST` and `CPB_STATUS_STOPPED` as
     /// [`Self::draft_begin`]; `CPB_STATUS_NEEDS_ENTROPY` without a random seed for the salts of new names;
     /// `CPB_STATUS_NUMBER_EXHAUSTED` once the epoch has no group state number left.
     pub fn approve_draft(&mut self, now: u64) -> Result<(), Status> {
@@ -483,8 +484,8 @@ impl Core<'_> {
     ///
     /// `CPB_STATUS_INVALID_ARGUMENT` for a key that is not Nko bytes, and with `CPB_CHECK_NEXT_OWNER_KEY`
     /// for one that the Group does not name; `CPB_STATUS_WRONG_STATE` on a device that created the group
-    /// before its first group state, and while something approved is not taken yet;
-    /// `CPB_STATUS_NOT_HOST`, `CPB_STATUS_GROUP_CLOSED` and `CPB_STATUS_STOPPED` as
+    /// before its first group state, while something approved is not taken yet, and after the group closure;
+    /// `CPB_STATUS_NOT_HOST` and `CPB_STATUS_STOPPED` as
     /// [`Self::draft_begin`]; `CPB_STATUS_NUMBER_EXHAUSTED` in the last epoch; `CPB_STATUS_CAPACITY` if
     /// the core no longer keeps an owner key update since its last group state, so that no group copy could
     /// lead from it.

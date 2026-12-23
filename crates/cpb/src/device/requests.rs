@@ -34,7 +34,7 @@ impl Core<'_> {
     /// # Errors
     ///
     /// `CPB_STATUS_EMPTY` past the last request; `CPB_STATUS_NOT_HOST` on a device that does not host the
-    /// group; `CPB_STATUS_GROUP_CLOSED` after the group closure; `CPB_STATUS_STOPPED` once stopped.
+    /// group; `CPB_STATUS_WRONG_STATE` after the group closure; `CPB_STATUS_STOPPED` once stopped.
     pub fn admission_request(&self, position: u32) -> Result<AdmissionRequest<'_>, Status> {
         self.check_admitting().map_err(|failure| failure.status)?;
         let slot = self.request_at(position).ok_or(Status::Empty)?;

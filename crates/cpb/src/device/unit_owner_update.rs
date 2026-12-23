@@ -299,9 +299,9 @@ fn a_group_closure_made_on_the_host_goes_to_the_application_and_changes_nothing_
         assert_eq!(nodes[member].core.state().stop_reason, StopReason::GroupClosed);
     }
     let host = &mut nodes[HOST].core;
-    assert_eq!(host.sign_group_closure(keys.next(0)), Err(Status::GroupClosed));
-    assert_eq!(host.update_owner_key(START, keys.next(0), keys.next(1)), Err(Status::GroupClosed));
-    assert_eq!(host.draft_begin(), Err(Status::GroupClosed));
+    assert_eq!(host.sign_group_closure(keys.next(0)), Err(Status::WrongState));
+    assert_eq!(host.update_owner_key(START, keys.next(0), keys.next(1)), Err(Status::WrongState));
+    assert_eq!(host.draft_begin(), Err(Status::WrongState));
 }
 
 /// The epochs of the updates `storage` has the records of, and those of the Groups.

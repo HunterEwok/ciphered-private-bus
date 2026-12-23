@@ -523,7 +523,7 @@ fn a_group_closure_is_made_with_a_copy_too_and_by_a_host_without_a_group_state()
         storages[member].store_all(&mut nodes[member]);
     }
     assert_eq!(nodes[SECOND].core.state().stop_reason, StopReason::GroupClosed);
-    assert_eq!(nodes[HOST].core.draft_begin(), Err(Status::GroupClosed));
+    assert_eq!(nodes[HOST].core.draft_begin(), Err(Status::WrongState));
 }
 
 #[test]

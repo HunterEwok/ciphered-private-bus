@@ -262,12 +262,17 @@ takes, a single removal that gives the same model as a removal of check 5, and t
 a run is reported as such, not as a run that does not exist.
 
 A run is asked on the cone of influence of the run (`bus_slice.py`): the copy of the model given to
-the solver leaves out the memory cells that nothing in the run reads, that is no condition of a step,
-axiom, definition or claim of the run, and no change or initial condition of a cell that is read. A
-cell is left out only if each step sets it once, as a function of the state before the step; it then has
-exactly one value after each step and nothing depends on it, so the copy has a run exactly when the
-model has one. Most of the cells left out are ghost cells that only the properties read, and the
-properties are not part of a question about a run.
+the solver leaves out what the run does not depend on, so the copy has a run exactly when the model has
+one. It leaves out the steps the run does not name, since a run names each of its steps, and the memory
+cells that nothing in the run reads, that is no condition of a step of the run, axiom, definition in use
+or claim of the run, and no change or initial value of a cell that is read. A cell is left out only if
+each step of the run sets it at most once, as a function of the state before the step; it then has
+exactly one value after each step and nothing depends on it. Most of these cells are ghost cells that
+only the properties read, and the properties are not part of a question about a run. Numbers that the
+steps of the run only take in ascending order, each above the last one of its row, are left out too if
+the run asks nothing else of them: a number above the last one always exists, so the condition forbids
+no run. The sequence numbers of packets are such numbers in a run that takes no update unavailable
+packet and claims nothing about them.
 
 mypyvy does not check that the verification conditions lie in a decidable fragment. A result
 "all ok" is a proof. The time Z3 takes on one question depends on its random seed: a second under

@@ -4,20 +4,22 @@
 //! What a test reads of a run at the interface: the cipher suites the library supports, the
 //! messages, records and events of a device, and the time.
 
-use cpb_simulator::interface::EventDetail;
-use cpb_simulator::storage::Pending;
-use cpb_simulator::{Envelope, Participant, World};
+use std::cell::Cell;
+
+use cpb_simulator::interface::{Destination, EventDetail};
+use cpb_simulator::storage::{Operation, Pending};
+use cpb_simulator::{AdmissionRequest, Device, Envelope, Participant, World};
 use cpb_sys::{
-    CPB_MILLISECONDS_PER_SECOND, cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_record_kind,
-    cpb_tool_event_kind,
+    CPB_MILLISECONDS_PER_SECOND, cpb_cipher_suite, cpb_code_close_reason, cpb_event_kind, cpb_message_kind,
+    cpb_record_kind,
 };
 
-use crate::group::{SETTLE_STEPS, state_of};
+use crate::group::{Member, SETTLE_STEPS, state_of};
 use crate::states::message_kind;
 use crate::{Claim, Failure, SUITES, Strength, supports};
 
 /// The record of the last group state certificate a host issued.
-const CERTIFICATE: cpb_record_kind = cpb_record_kind::CPB_RECORD_GROUP_STATE_CERTIFICATE;
+pub const CERTIFICATE: cpb_record_kind = cpb_record_kind::CPB_RECORD_GROUP_STATE_CERTIFICATE;
 
 /// The cipher suites the library supports, as `cpb_get_suite_lengths` says.
 #[must_use]
@@ -115,35 +117,6 @@ pub fn devices_named(world: &World, device: usize, mark: usize, kind: cpb_event_
         .collect()
 }
 
-/// An admission request a tool reported (`cpb_tool_admission_request`).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct GivenAdmissionRequest {
-    /// The key reference of the new device.
-    pub device: Vec<u8>,
-    /// Its public device key.
-    pub device_key: Vec<u8>,
-    /// The display name it proposed.
-    pub proposed_name: Vec<u8>,
-    /// The number of the bootstrapping code it used.
-    pub code_number: Vec<u8>,
-}
-
-/// The admission requests a tool reported since `mark`, in order.
-#[must_use]
-pub fn admission_requests_given(world: &World, tool: usize, mark: usize) -> Vec<GivenAdmissionRequest> {
-    world
-        .tool_events_since(Participant::Tool(tool), mark)
-        .iter()
-        .filter(|event| event.kind == cpb_tool_event_kind::CPB_TOOL_EVENT_ADMISSION_REQUEST.0)
-        .map(|event| GivenAdmissionRequest {
-            device: event.admission_device.clone(),
-            device_key: event.admission_device_key.clone(),
-            proposed_name: event.admission_display_name.clone(),
-            code_number: event.admission_code_number.clone(),
-        })
-        .collect()
-}
-
 /// Whether `given` says of `device` what its bootstrapping with `proposed_name` showed: its key and
 /// key reference, that name, and the code number its new device announcement carries (format 8.2,
 /// 8.5).
@@ -153,7 +126,7 @@ pub fn admission_requests_given(world: &World, tool: usize, mark: usize) -> Vec<
 /// The device does not exist or has no power.
 pub fn is_of_the_bootstrapping(
     world: &mut World,
-    given: &GivenAdmissionRequest,
+    given: &AdmissionRequest,
     device: usize,
     proposed_name: &[u8],
 ) -> Result<bool, Failure> {
@@ -162,7 +135,7 @@ pub fn is_of_the_bootstrapping(
     let used = !number.is_empty()
         && announced.iter().any(|envelope| envelope.bytes.windows(number.len()).any(|bytes| bytes == number));
     Ok(used
-        && given.proposed_name == proposed_name
+        && given.proposed_display_name == proposed_name
         && given.device_key == world.device_key(device)?
         && given.device == world.key_reference_of(device)?)
 }
@@ -182,6 +155,32 @@ pub fn names_kind(pending: &Pending, kind: cpb_record_kind) -> bool {
     pending.name.kind == kind.0
 }
 
+/// The group states a device accepted since `mark`: number and display name of the group.
+#[must_use]
+pub fn group_states_taken(world: &World, device: usize, mark: usize) -> Vec<(u32, Vec<u8>)> {
+    world
+        .events_since(Participant::Device(device), mark)
+        .iter()
+        .filter(|event| event.kind == cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED)
+        .filter_map(|event| match &event.detail {
+            EventDetail::GroupState { group_state_number, group_display_name, .. } => {
+                Some((*group_state_number, group_display_name.clone()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+/// The bytes of the record of `kind` that `device` asks to write and that is not answered yet.
+#[must_use]
+pub fn asked_to_write(world: &World, device: usize, kind: cpb_record_kind) -> Option<Vec<u8>> {
+    let pending = world.devices.get(device)?.store.pending();
+    pending.iter().filter(|pending| names_kind(pending, kind)).find_map(|pending| match &pending.operation {
+        Operation::Write(record) => Some(record.bytes.clone()),
+        Operation::Delete => None,
+    })
+}
+
 /// As `confirm_all_but`, for the group state certificate of the host.
 ///
 /// # Errors
@@ -198,26 +197,79 @@ pub fn confirm_all_but_the_certificate(world: &mut World, host: usize) -> Result
 ///
 /// A participant broke a rule of the interface.
 pub fn confirm_all_but(world: &mut World, keeper: usize, kind: cpb_record_kind) -> Result<bool, Failure> {
-    let answered = |device: usize, pending: &Pending| device != keeper || !names_kind(pending, kind);
+    confirm_all_that(world, |device, pending| device != keeper || !names_kind(pending, kind))?;
+    Ok(asks_to_store(world, keeper, kind))
+}
+
+/// Confirms the writes that `answered` chooses by the device and the write, those that follow from them
+/// too, and delivers the messages, until none of either is left.
+fn confirm_all_that(world: &mut World, answered: impl Fn(usize, &Pending) -> bool) -> Result<(), Failure> {
     for _ in 0..SETTLE_STEPS {
         let others = world
             .devices
             .iter()
             .enumerate()
             .any(|(device, holder)| holder.store.pending().iter().any(|pending| answered(device, pending)));
-        let of_tools = world.tools.iter().any(|tool| !tool.store.pending().is_empty());
-        if !others && !of_tools && world.network.is_empty() {
+        if !others && world.network.is_empty() {
             break;
-        }
-        for tool in 0..world.tools.len() {
-            world.answer_held_tool_stores(tool)?;
         }
         for device in 0..world.devices.len() {
             world.answer_picked_stores(device, |pending| answered(device, pending))?;
         }
         let _ = world.run_messages(SETTLE_STEPS)?;
     }
-    Ok(asks_to_store(world, keeper, kind))
+    Ok(())
+}
+
+/// Confirms the first `count` writes `device` asks for while every write is held, one at a time, and every
+/// write of the other participants, of which one may follow from another, as the group copy of a host
+/// follows from the change approved on it (api.md 8.3); gives whether another of `device` is left
+/// unconfirmed.
+///
+/// # Errors
+///
+/// A participant broke a rule of the interface.
+pub fn confirm_first(world: &mut World, device: usize, count: usize) -> Result<bool, Failure> {
+    for confirmed in 0..=count {
+        let _ = world.run_messages(SETTLE_STEPS)?;
+        confirm_all_that(world, |other, _| other != device)?;
+        let oldest =
+            world.devices.get(device).and_then(|holder| holder.store.pending().first().map(|pending| pending.store_id));
+        let Some(oldest) = oldest else { return Ok(false) };
+        if confirmed < count {
+            world.answer_picked_stores(device, |pending| pending.store_id == oldest)?;
+        }
+    }
+    Ok(true)
+}
+
+/// Confirms the writes that wait on every device but `device`, whose power failed, so that the others go on
+/// as `World::store_policy` says from now on.
+///
+/// # Errors
+///
+/// A participant broke a rule of the interface.
+pub fn confirm_the_others(world: &mut World, device: usize) -> Result<(), Failure> {
+    for other in (0..world.devices.len()).filter(|other| *other != device) {
+        if world.devices.get(other).is_some_and(Device::is_powered) {
+            world.answer_held_stores(other)?;
+        }
+    }
+    Ok(())
+}
+
+/// Why each bootstrapping code of `host` closed that closed since `mark`, in the order it reported them.
+#[must_use]
+pub fn code_close_reasons(world: &World, host: usize, mark: usize) -> Vec<cpb_code_close_reason> {
+    world
+        .events_since(Participant::Device(host), mark)
+        .iter()
+        .filter(|event| event.kind == cpb_event_kind::CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED)
+        .filter_map(|event| match &event.detail {
+            EventDetail::Bootstrapping { close_reason, .. } => Some(cpb_code_close_reason(*close_reason)),
+            _ => None,
+        })
+        .collect()
 }
 
 /// Whether a device reported an event of `kind` since `mark`.
@@ -270,6 +322,21 @@ pub fn sent_by_device(world: &World, device: usize, kind: cpb_message_kind) -> V
         .collect()
 }
 
+/// The messages of `kind` that `sender` addressed to the device with the key reference `reference` since
+/// `mark`.
+#[must_use]
+pub fn sent_to(world: &World, sender: usize, mark: usize, kind: cpb_message_kind, reference: &[u8]) -> Vec<Envelope> {
+    world
+        .sent_since(Participant::Device(sender), mark)
+        .into_iter()
+        .filter(|envelope| message_kind(&envelope.bytes) == Some(kind))
+        .filter(|envelope| {
+            matches!(&envelope.destination, Destination::Device { key_reference, .. } if key_reference == reference)
+        })
+        .cloned()
+        .collect()
+}
+
 /// The most rounds of delivery `deliver_holding` makes before it gives up.
 const HOLDING_ROUNDS: usize = 64;
 
@@ -305,6 +372,37 @@ pub fn deliver_holding(world: &mut World, is_held: impl Fn(&Envelope) -> bool) -
     Err(Failure::from("the exchange did not end while messages were held"))
 }
 
+/// Delivers what is in flight and what follows until the host has answered a state request of `member`:
+/// gives the group state update packet of that answer, which is not delivered, nor is any later packet
+/// or `HostLine` for the member. The kind of a packet is sealed: the state request is the one packet of
+/// its length, and the update the longest packet of the answer (format 9.7, 9.11).
+///
+/// # Errors
+///
+/// As `deliver_holding`, or the host answered no state request of the member.
+pub fn held_group_state_update(world: &mut World, host: usize, member: &Member) -> Result<Envelope, Failure> {
+    let (host, asking) = (Participant::Device(host), Participant::Device(member.device));
+    let is_requested = Cell::new(false);
+    let held = deliver_holding(world, |envelope| {
+        let kind = message_kind(&envelope.bytes);
+        let is_packet = kind == Some(cpb_message_kind::CPB_MESSAGE_PACKET);
+        if envelope.from == asking && is_packet && envelope.bytes.len() == STATE_REQUEST_LENGTH {
+            is_requested.set(true);
+        }
+        let is_to_the_member = matches!(&envelope.destination, Destination::Device { key_reference, .. }
+            if *key_reference == member.reference);
+        let is_host_line = kind == Some(cpb_message_kind::CPB_MESSAGE_HOST_LINE);
+        envelope.from == host && is_to_the_member && (is_host_line || (is_packet && is_requested.get()))
+    })?;
+    held.into_iter()
+        .filter(|envelope| message_kind(&envelope.bytes) == Some(cpb_message_kind::CPB_MESSAGE_PACKET))
+        .max_by_key(|envelope| envelope.bytes.len())
+        .ok_or_else(|| Failure::from("the host answered no state request of the group member with a packet"))
+}
+
+/// The length of a state request packet (format 9.11).
+pub const STATE_REQUEST_LENGTH: usize = 40;
+
 /// The lengths of a cipher suite, as `cpb_get_suite_lengths` gives them; none where the library
 /// does not support it.
 #[must_use]
@@ -319,11 +417,13 @@ pub fn suite_lengths(suite: cpb_cipher_suite) -> Option<cpb_sys::cpb_suite_lengt
 }
 
 /// The bytes of a message header (format 3.1).
-pub(crate) const MESSAGE_HEADER_LENGTH: usize = 7;
+pub const MESSAGE_HEADER_LENGTH: usize = 7;
 /// Where `length` is in a message header.
-pub(crate) const LENGTH_OFFSET: usize = 3;
+pub const LENGTH_OFFSET: usize = 3;
 /// The bytes of `epoch` in a session announcement (format 7.1).
 const EPOCH_LENGTH: usize = 2;
+/// The bytes of `group_state_number` in an `AnnouncementWithLine` (format 7.5).
+const GROUP_STATE_NUMBER_LENGTH: usize = 4;
 /// The bytes of `boot_count` in a session announcement.
 const BOOT_COUNT_LENGTH: usize = 4;
 
@@ -406,6 +506,53 @@ pub fn held_announcements(
         }
     }
     held
+}
+
+/// The epoch of the announcement in `bytes`, addressed or not, alone or inside a message that ends with one
+/// (format 7.1, 7.2); none for other messages.
+#[must_use]
+pub fn announced_epoch(bytes: &[u8]) -> Option<u16> {
+    let epoch = announcement_of(bytes)?.get(MESSAGE_HEADER_LENGTH..MESSAGE_HEADER_LENGTH.checked_add(EPOCH_LENGTH)?)?;
+    Some(u16::from_be_bytes(epoch.try_into().ok()?))
+}
+
+/// Where the epoch and the number of the group state of the line stand in an `AnnouncementWithLine`: right
+/// after its header, the epoch first (format 7.5).
+const GROUP_STATE_OF_LINE: std::ops::Range<usize> =
+    MESSAGE_HEADER_LENGTH..MESSAGE_HEADER_LENGTH + EPOCH_LENGTH + GROUP_STATE_NUMBER_LENGTH;
+
+/// The epoch and the number of the group state of the line in an `AnnouncementWithLine` (format 7.5); none
+/// for other messages.
+#[must_use]
+pub fn group_state_of_line(bytes: &[u8]) -> Option<(u16, u32)> {
+    if message_kind(bytes) != Some(cpb_message_kind::CPB_MESSAGE_ANNOUNCEMENT_WITH_LINE) {
+        return None;
+    }
+    let (epoch, number) = bytes.get(GROUP_STATE_OF_LINE)?.split_at(EPOCH_LENGTH);
+    Some((u16::from_be_bytes(epoch.try_into().ok()?), u32::from_be_bytes(number.try_into().ok()?)))
+}
+
+/// An `AnnouncementWithLine` that names the group state of `epoch` and `number` for its line, and is `bytes`
+/// otherwise: no signature covers the two fields (format 7.5). None for other messages.
+#[must_use]
+pub fn with_group_state_of_line(bytes: &[u8], (epoch, number): (u16, u32)) -> Option<Vec<u8>> {
+    group_state_of_line(bytes)?;
+    let mut changed = bytes.to_vec();
+    let order = [epoch.to_be_bytes().as_slice(), number.to_be_bytes().as_slice()].concat();
+    changed.get_mut(GROUP_STATE_OF_LINE)?.copy_from_slice(&order);
+    Some(changed)
+}
+
+/// The epoch of the group state `device` accepted last, which an owner key update alone does not move (format
+/// 6.5, api.md A.2); none if it accepted none.
+#[must_use]
+pub fn epoch_of_group_state(world: &World, device: usize) -> Option<u16> {
+    world.events_since(Participant::Device(device), 0).iter().rev().find_map(|event| match &event.detail {
+        EventDetail::GroupState { epoch, .. } if event.kind == cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED => {
+            Some(*epoch)
+        }
+        _ => None,
+    })
 }
 
 /// The session a message announces, alone or with a line around it, read with the lengths of its

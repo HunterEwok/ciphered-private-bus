@@ -16,15 +16,14 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
-use cpb_conformance::catalog::rename_group;
-use cpb_conformance::group::{Member, begin_member_sessions, group_with_members, reported, step_ok};
-use cpb_conformance::observe::suite_lengths;
+use cpb_conformance::group::{begin_member_sessions, group_with_members, reported, settle_network, step_ok};
+use cpb_conformance::manage::{Change, approve_in_flight};
+use cpb_conformance::observe::{held_group_state_update, suite_lengths};
 use cpb_conformance::states::{message_kind, snapshot};
 use cpb_conformance::vectors::{self, Outcome as VectorOutcome, ReadAs};
 use cpb_conformance::{Claim, Failure, Strength, check, life_cycle_suite};
 use cpb_simulator::device::Call;
-use cpb_simulator::interface::Destination;
-use cpb_simulator::{DeviceConfig, Envelope, Participant, Start, World};
+use cpb_simulator::{DeviceConfig, Participant, Start, World};
 use cpb_sys::{cpb_check, cpb_event_kind, cpb_message_kind, cpb_status};
 
 /// The seed of every run in this file.
@@ -58,7 +57,7 @@ const START: u64 = 0;
 const ONE_BYTE: u64 = 1;
 /// The group members of the group in which a member is given a message in parts.
 const ONE_MEMBER: usize = 1;
-/// The display name the tool gives the group in the next group state.
+/// The display name of the group in the next group state.
 const NEW_GROUP_NAME: &[u8] = b"group taken in parts";
 
 /// A message a receiver discards, from the vectors of `life_cycle_suite()`.
@@ -274,11 +273,13 @@ fn a_message_too_long_to_hold_is_discarded_at_its_last_part() -> Result<(), Fail
     let unchanged = snapshot(&mut world, member.device)? == before && world.sent_since(receiver, mark).is_empty();
     let mark = world.mark();
     let taken = world.inject(receiver, &announcement.from_address, announcement.bytes.clone())?;
+    // The host has already answered the session it holds of the group member: that answer is in flight.
+    settle_network(&mut world, TEST)?;
     let session = reported(&world, receiver, mark, cpb_event_kind::CPB_EVENT_PEER_SESSION_STARTED);
     let claim = Claim {
         test: TEST,
         requirements: &[],
-        section: "format 3.3; api.md 2.6, 4.1, A.6",
+        section: "format 3.3; api.md 2.6, 4.1, A.5",
         expected: "a session announcement with a tail of a later minor version, one byte longer than the memory of \
                    the core, given in parts: every part but the last returns CPB_STATUS_OK, the last \
                    CPB_STATUS_DISCARDED with a log record that names CPB_CHECK_CAPACITY; the group member sends nothing \
@@ -306,20 +307,6 @@ enum Feeding {
     ReplacingAStartedMessage,
 }
 
-/// The packets the host sent since `mark` to `member`, which was out of reach of the network.
-fn packets_for(world: &World, host: usize, mark: usize, member: &Member) -> Vec<Envelope> {
-    world
-        .sent_since(Participant::Device(host), mark)
-        .into_iter()
-        .filter(|envelope| message_kind(&envelope.bytes) == Some(cpb_message_kind::CPB_MESSAGE_PACKET))
-        .filter(|envelope| {
-            matches!(&envelope.destination, Destination::Device { key_reference, .. }
-                if *key_reference == member.reference)
-        })
-        .cloned()
-        .collect()
-}
-
 /// A group member is given the group state update packet of its host in parts, as `feeding` says:
 /// the parts it refuses, or the message they began, take nothing of the packet, which the group
 /// member takes whole: its last part returns `CPB_STATUS_OK` and the group member reports
@@ -334,17 +321,10 @@ fn a_group_member_takes_a_packet_given_in_parts() -> Result<(), Failure> {
         begin_member_sessions(&mut world, TEST, &group)?;
         let member = group.members.first().cloned().ok_or("the group has no group member")?;
         let participant = Participant::Device(member.device);
-        world.isolated.push(participant);
-        let mark = world.mark();
-        rename_group(&mut world, TEST, &group, NEW_GROUP_NAME)?;
-        world.isolated.retain(|isolated| *isolated != participant);
-        let mut packets = packets_for(&world, group.host.device, mark, &member);
-        let last_packet = packets.pop().ok_or("the host sent the group member no packet")?;
-        for envelope in packets {
-            let _ = world.inject(participant, &envelope.from_address, envelope.bytes)?;
-        }
-        let from = last_packet.from_address.as_slice();
-        let message = last_packet.bytes.as_slice();
+        approve_in_flight(&mut world, TEST, &group, &[Change::GroupName(NEW_GROUP_NAME)])?;
+        let update = held_group_state_update(&mut world, group.host.device, &member)?;
+        let from = update.from_address.as_slice();
+        let message = update.bytes.as_slice();
         if message.len() < SHORTEST_MESSAGE {
             return Err(Failure::from("the packet of the host is shorter than the test splits"));
         }

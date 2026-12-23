@@ -3,8 +3,8 @@
 
 """Checks vectors/crypto/ a second way: every structure is read back by tools/cpb_format, every
 HMAC and HKDF is computed again by another implementation (Python's hmac over OpenSSL, gostcrypto's
-HMAC for GOST R 34.11-2012), and every signature, encapsulation, packet and owner exchange is
-verified or opened as a receiver would.
+HMAC for GOST R 34.11-2012), and every signature, encapsulation and packet is verified
+or opened as a receiver would.
 
     python3 -m unittest discover -s tools/crypto_tests
 """
@@ -22,7 +22,7 @@ from typing import Any
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import second_arithmetic
-from cpb_crypto import curves, hpke, pake, suites
+from cpb_crypto import curves, pake, suites
 from cpb_crypto.kem import KemError
 from cpb_format import codec
 from cpb_format.schema import load, parse_suite_name, suite_name
@@ -37,10 +37,8 @@ VALID = "valid"
 INVALID = "invalid"
 HKDF_COUNTER_LIMIT = 255
 KDF_LABEL_PREFIX = b"CPB "
-OWNER_REQUEST_LABEL = b"CPB owner request"
 ENCAPSULATION_REFERENCE_LABEL = b"CPB encapsulation reference"
 DIRECTION_SEPARATOR = " to "
-ADMISSION_REQUEST = "AdmissionRequest"
 # format.md, Section 8.6: the hash of SPAKE2+ in each suite, by its name in Python's hashlib.
 SPAKE2PLUS_HASH_NAMES = {
     "P256-SHA256-HKDF-SHA256-HMAC-SHA256": "sha256",
@@ -71,8 +69,7 @@ GOST_KDF_PREFIX = b"\x01"
 GOST_KDF_SEPARATOR = b"\x00"
 GOST_KDF_LENGTH_FIELD = b"\x01\x00"
 BINDER_LABEL = b"CPB binder"
-HOST_RESPONSE_LABEL = b"CPB host response"
-REQUEST_REFERENCE_LABEL = b"CPB request reference"
+NEXT_OWNER_KEY_LABEL = b"CPB next owner key"
 # format.md, Section 10.2: the labels of the three outputs of a direction, each with the name of
 # its length in format.md, Section 2.4 (Nk and Nn of the suite, Nkp of every suite).
 PACKET_KEY_OUTPUTS = (("key", b"packet key", "Nk"), ("iv", b"packet iv", "Nn"), ("key_pointer", b"key pointer", "Nkp"))
@@ -445,14 +442,27 @@ class BusVectors(unittest.TestCase):
                 with self.subTest(suite=suite_name(number), signer=case["signer"], description=case["description"]):
                     content = raw(case["signature_content"])
                     fields = self.read(number, "SignatureContent", content)
-                    if case["result"] == VALID:
+                    if case["result"] == VALID and case["signer"] == "next_owner":
+                        self.assertEqual(
+                            self.next_owner_key_hash(number, raw(case["public_key"])),
+                            fields["group"]["next_owner_key_hash"],
+                        )
+                    elif case["result"] == VALID:
                         self.assertEqual(case["public_key"], keys[case["signer"]])
+                    if case["result"] == VALID:
                         self.assertEqual(fields["cipher_suite"], self.schema.enum_names("CipherSuite")[number])
                         self.assertEqual(fields["group"], self.group_of(document))
                     scheme = suite.device_signature if case["signer"] == "device" else suite.owner_signature
                     accepted = scheme.verify(raw(case["public_key"]), content, raw(case["signature"]))
                     self.assertIn(case["result"], {VALID, INVALID})
                     self.assertEqual(accepted, case["result"] == VALID)
+
+    def next_owner_key_hash(self, number: int, owner_key: bytes) -> bytes:
+        """The hash that names a next owner key in a Group (Sections 5, 6.9 and 10.4)."""
+        value = {"cipher_suite": number, "owner_key": owner_key}
+        encoded = codec.write("NextOwnerKey", value, codec.Context(number), self.schema)
+        hashed = {"label": NEXT_OWNER_KEY_LABEL, "value": encoded}
+        return second_hash(number, codec.write("RefHashInput", hashed, codec.Context(number), self.schema))
 
     def test_key_encapsulation(self) -> None:
         for number, document in vector_files():
@@ -510,82 +520,6 @@ class BusVectors(unittest.TestCase):
             "key_pointer": bytes(suites.KEY_POINTER_LENGTH),
             "sequence_number": 0,
         }
-
-    def test_owner_requests(self) -> None:
-        for number, document in vector_files():
-            suite = suites.SUITES[number]
-            for case in document["owner_requests"]:
-                with self.subTest(suite=suite_name(number), description=case["description"]):
-                    info = self.read(number, "OwnerRequestInfo", raw(case["owner_request_info"]))
-                    self.assertEqual(info["label"], OWNER_REQUEST_LABEL)
-                    request = raw(case["owner_request"])
-                    fields = self.read(number, "OwnerRequest", request)
-                    aad = raw(case["aad"])
-                    self.assertEqual(request[: len(aad)], aad)
-                    context = suite.hpke.setup_base_receiver(
-                        fields["enc"], raw(case["recipient_private_key"]), raw(case["owner_request_info"])
-                    )
-                    if case["result"] == INVALID:
-                        with self.assertRaises(hpke.HpkeError):
-                            context.open(aad, fields["ciphertext"])
-                        continue
-                    content = context.open(aad, fields["ciphertext"])
-                    self.assertEqual(content.hex(), case["content"])
-                    self.read(number, "OwnerRequestContent", content)
-                    self.check_host_response(number, case, context, fields["enc"])
-                    self.check_admission_requests(number, document["keys"]["devices"], case)
-
-    def check_host_response(self, number: int, case: dict[str, Any], context: hpke.Context, enc: bytes) -> None:
-        """The tool's side of Section 11.4: the same secret from the context, then the response opens."""
-        suite = suites.SUITES[number]
-        response = case["host_response"]
-        lengths = suite.lengths
-        secret = context.export(HOST_RESPONSE_LABEL, lengths["Nr"])
-        self.assertEqual(secret.hex(), response["secret"])
-        host_response = raw(response["host_response"])
-        fields = self.read(number, "HostResponse", host_response)
-        self.assertEqual(fields["request_ref"], suite.ref_hash(REQUEST_REFERENCE_LABEL, enc))
-        # Section 11.4: the bytes of HostResponse from major_version to the end of response_nonce; the
-        # ciphertext runs to the end of the message.
-        aad = host_response[: len(host_response) - len(fields["ciphertext"])]
-        self.assertTrue(aad.endswith(fields["response_nonce"]))
-        self.assertEqual(aad.hex(), response["aad"])
-        prk = second_extract(number, enc + fields["response_nonce"], secret)
-        key = suite.expand_with_label(prk, b"response key", b"", lengths["Nk"])
-        nonce = suite.expand_with_label(prk, b"response nonce", b"", lengths["Nn"])
-        self.assertEqual((prk.hex(), key.hex(), nonce.hex()), (response["prk"], response["key"], response["nonce"]))
-        opened = suite.aead.open(key, nonce, aad, fields["ciphertext"])
-        self.assertEqual(opened.hex(), response["content"])
-
-    def check_admission_requests(self, number: int, devices: dict[str, Any], case: dict[str, Any]) -> None:
-        """The tool takes an AdmissionRequest of the response only if its cipher suite and Group are
-        those of OwnerRequestInfo of the request, its host is the recipient of the request, and its
-        host_signature verifies with the recipient's key (Section 11.4)."""
-        suite = suites.SUITES[number]
-        info = self.read(number, "OwnerRequestInfo", raw(case["owner_request_info"]))
-        content = raw(case["host_response"]["content"])
-        listed = self.read(number, "HostResponseContent", content)["admission_requests"]
-        recipient_key = next(
-            raw(device["public_key"]) for device in devices.values() if raw(device["key_ref"]) == info["recipient"]
-        )
-        entries = case["host_response"]["admission_requests"]
-        self.assertEqual(len(listed), len(entries))
-        for entry, value in zip(entries, listed, strict=True):
-            data = raw(entry["admission_request"])
-            self.assertEqual(self.read(number, ADMISSION_REQUEST, data), value)
-            to_be_signed = data[: len(data) - suite.lengths["Nsd"]]
-            signature_content = codec.write(
-                "SignatureContent",
-                {"cipher_suite": info["cipher_suite"], "group": info["group"], "to_be_signed": to_be_signed},
-                codec.Context(number),
-                self.schema,
-            )
-            taken = (value["cipher_suite"], value["group"], value["host"]) == (
-                info["cipher_suite"],
-                info["group"],
-                info["recipient"],
-            ) and suite.device_signature.verify(recipient_key, signature_content, value["host_signature"])
-            self.assertEqual(taken, entry["taken"], entry["description"])
 
 
 class ShortCodeVectors(unittest.TestCase):

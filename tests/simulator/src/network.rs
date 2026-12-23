@@ -14,8 +14,8 @@ use crate::interface::Destination;
 pub enum Participant {
     /// The device at this position of the world.
     Device(usize),
-    /// The group owner's tool at this position of the world.
-    Tool(usize),
+    /// The group owner at this position of the world, who has a message given to a device.
+    Owner(usize),
     /// The attacker, who sends from any address.
     Attacker,
     /// The captured device at this position of the world, which the test runs itself.

@@ -1,14 +1,14 @@
 # SPDX-License-Identifier: MPL-2.0
 # Copyright (C) 2026 HunterEwok
 
-"""The cipher suites of format.md, Section 4: for each, its algorithms, the lengths of Section 4.2
-and the HPKE identifiers of Section 11.2, and the steps of Sections 9 to 11 built from them."""
+"""The cipher suites of format.md, Section 4: for each, its algorithms, the lengths of Section 4.2,
+and the steps of Sections 9 and 10 built from them."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 
-from cpb_crypto import aead, gost, hashing, hpke, kem, signatures
+from cpb_crypto import aead, gost, hashing, kem, signatures
 from cpb_crypto.aead import Aead
 from cpb_crypto.hashing import HashFunction, hkdf_expand, hkdf_extract
 from cpb_crypto.kem import Kem
@@ -25,17 +25,8 @@ REF_VALUE_LENGTH_FIELD = 4
 # format.md, Section 9.1: Nkp, the length of a key pointer, and of a sequence number.
 KEY_POINTER_LENGTH = 8
 SEQUENCE_NUMBER_LENGTH = 8
-# The identifiers of the HPKE algorithms ([RFC9180], Section 7; [HPKE-PQ], Section 8.1; [XWING],
-# Section 7) that format.md, Section 11.2, names.
-KEM_DHKEM_P256 = 0x0010
-KEM_XWING = 0x647A
-KEM_MLKEM1024 = 0x0042
-KDF_HKDF_SHA256 = 0x0001
-KDF_HKDF_SHA384 = 0x0002
-AEAD_AES_256_GCM = 0x0002
-AEAD_CHACHA20_POLY1305 = 0x0003
 # The numbers of the cipher suites (format.md, Section 4.1); suites 0x0005 and 0x0006 also use theirs
-# as their HPKE identifiers (Section 11.2).
+# as the kem_id of their DHKEM (Sections 4.7 and 4.8).
 SUITE_0X0001 = 0x0001
 SUITE_0X0002 = 0x0002
 SUITE_0X0003 = 0x0003
@@ -79,7 +70,6 @@ class CipherSuite:
     hash_function: HashFunction
     aead: Aead
     packet_aead: PacketAead
-    hpke_identifiers: tuple[int, int, int]
 
     @property
     def lengths(self) -> dict[str, int]:
@@ -96,13 +86,7 @@ class CipherSuite:
             "Nk": self.aead.key_length,
             "Nn": self.aead.nonce_length,
             "Nt": self.aead.tag_length,
-            "Nr": max(self.aead.nonce_length, self.aead.key_length),
         }
-
-    @property
-    def hpke(self) -> hpke.HpkeSuite:
-        kem_id, kdf_id, aead_id = self.hpke_identifiers
-        return hpke.HpkeSuite(self.kem, self.hash_function, self.aead, kem_id, kdf_id, aead_id)
 
     def hkdf_extract(self, salt: bytes, input_keying_material: bytes) -> bytes:
         return hkdf_extract(self.hash_function, salt, input_keying_material)
@@ -158,7 +142,6 @@ SUITES = {
         hashing.SHA256,
         aead.CHACHA20_POLY1305,
         PacketAead(aead.CHACHA20_POLY1305),
-        (KEM_DHKEM_P256, KDF_HKDF_SHA256, AEAD_CHACHA20_POLY1305),
     ),
     SUITE_0X0002: CipherSuite(
         SUITE_0X0002,
@@ -168,7 +151,6 @@ SUITES = {
         hashing.SHA256,
         aead.CHACHA20_POLY1305,
         PacketAead(aead.CHACHA20_POLY1305),
-        (KEM_XWING, KDF_HKDF_SHA256, AEAD_CHACHA20_POLY1305),
     ),
     SUITE_0X0003: CipherSuite(
         SUITE_0X0003,
@@ -178,7 +160,6 @@ SUITES = {
         hashing.SHA256,
         aead.CHACHA20_POLY1305,
         PacketAead(aead.CHACHA20_POLY1305),
-        (KEM_XWING, KDF_HKDF_SHA256, AEAD_CHACHA20_POLY1305),
     ),
     SUITE_0X0004: CipherSuite(
         SUITE_0X0004,
@@ -188,7 +169,6 @@ SUITES = {
         hashing.SHA384,
         aead.AES_256_GCM,
         PacketAead(aead.AES_256_GCM),
-        (KEM_MLKEM1024, KDF_HKDF_SHA384, AEAD_AES_256_GCM),
     ),
     SUITE_0X0005: CipherSuite(
         SUITE_0X0005,
@@ -198,7 +178,6 @@ SUITES = {
         gost.STREEBOG256,
         GOST_KUZNYECHIK_MGM,
         PacketAead(GOST_KUZNYECHIK_MGM, tlstree=True),
-        (SUITE_0X0005, SUITE_0X0005, SUITE_0X0005),
     ),
     SUITE_0X0006: CipherSuite(
         SUITE_0X0006,
@@ -208,6 +187,5 @@ SUITES = {
         hashing.SM3,
         aead.SM4_GCM,
         PacketAead(aead.SM4_GCM),
-        (SUITE_0X0006, SUITE_0X0006, SUITE_0X0006),
     ),
 }

@@ -161,9 +161,10 @@ fn host_takes_only_updates_and_closures_the_next_owner_key_signs() -> Result<(),
             &world,
             TEST,
             "format 6.6; api.md A.2",
-            "the host takes the group closure of its epoch: CPB_EVENT_GROUP_CLOSED",
+            "the former host, a group member since it took the owner key update from the network, takes the group \
+             closure of its epoch: CPB_EVENT_STOPPED",
             &event_kinds(&world, Participant::Device(host), mark),
-            reported(&world, Participant::Device(host), mark, cpb_event_kind::CPB_EVENT_GROUP_CLOSED),
+            reported(&world, Participant::Device(host), mark, cpb_event_kind::CPB_EVENT_STOPPED),
         )?;
     }
     fail_if_any(TEST, SEED, &failed)
@@ -201,7 +202,8 @@ fn host_discards_an_update_whose_next_owner_key_names_another_suite() -> Result<
                         that of the update, though its Group names that key by its hash and the key signs it: \
                         CPB_STATUS_DISCARDED, nothing sent, stored or reported";
         let claim = discard_claim(TEST, &[], "format 6.5", expected);
-        if !discards(&mut world, claim, group.host.device, OWNER_ADDRESS, update)? {
+        let named = cpb_check::CPB_CHECK_CIPHER_SUITE;
+        if !discards_naming(&mut world, claim, group.host.device, OWNER_ADDRESS, update, named)? {
             failed.push(format!("{suite:?}: an update whose next owner key names another suite was taken"));
         }
     }

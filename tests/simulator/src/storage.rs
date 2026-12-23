@@ -8,9 +8,14 @@
 //! the application then gives back the record it holds, the old one or the new one, both whole.
 //! A write may also fail, and is then confirmed with `CPB_STATUS_STORAGE_FAILED`. The store holds
 //! the records as opaque bytes: their contents are the implementation's (format 15 and api.md 5.2
-//! give only that a record begins with its kind and the version of its form).
+//! give only that a record begins with its kind and the version of its form). The group copy is the
+//! one record that leaves the device: its bytes are the `GroupCopy` message itself, with no kind and
+//! no version before it (format 11.5), and the application keeps it outside, and never gives it back
+//! with the others (api.md 5.2).
 
 use std::collections::BTreeMap;
+
+use cpb_sys::cpb_record_kind;
 
 /// The kind and index that name a record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -19,6 +24,14 @@ pub struct RecordName {
     pub kind: u32,
     /// The index within the kind.
     pub index: u32,
+}
+
+impl RecordName {
+    /// Whether it names a group copy, which the application saves outside the device.
+    #[must_use]
+    pub fn is_group_copy(self) -> bool {
+        self.kind == cpb_record_kind::CPB_RECORD_GROUP_COPY.0
+    }
 }
 
 /// A record as the application holds it.
@@ -65,6 +78,8 @@ pub enum AfterPowerLoss {
 #[derive(Clone, Debug, Default)]
 pub struct RecordStore {
     records: BTreeMap<RecordName, Record>,
+    /// The group copies the application saved outside the device, by their index.
+    group_copies: BTreeMap<u32, Record>,
     pending: Vec<Pending>,
     writes: u64,
 }
@@ -91,6 +106,12 @@ impl RecordStore {
     #[must_use]
     pub fn get(&self, name: RecordName) -> Option<&Record> {
         self.records.get(&name)
+    }
+
+    /// The group copy the application saved outside the device under `index`, if it holds one.
+    #[must_use]
+    pub fn group_copy(&self, index: u32) -> Option<&Record> {
+        self.group_copies.get(&index)
     }
 
     /// How many records the store holds.
@@ -169,6 +190,12 @@ impl RecordStore {
     fn apply(&mut self, pending: Pending) {
         self.writes = self.writes.saturating_add(1);
         match pending.operation {
+            Operation::Write(record) if pending.name.is_group_copy() => {
+                self.group_copies.insert(pending.name.index, record);
+            }
+            Operation::Delete if pending.name.is_group_copy() => {
+                self.group_copies.remove(&pending.name.index);
+            }
             Operation::Write(record) => {
                 self.records.insert(pending.name, record);
             }
@@ -181,9 +208,11 @@ impl RecordStore {
 
 #[cfg(test)]
 mod tests {
+    use cpb_sys::cpb_record_kind;
+
     use super::{AfterPowerLoss, Operation, Pending, Record, RecordName, RecordStore};
 
-    const NAME: RecordName = RecordName { kind: cpb_sys::cpb_record_kind::CPB_RECORD_BOOT_COUNT_AND_SEED.0, index: 0 };
+    const NAME: RecordName = RecordName { kind: cpb_record_kind::CPB_RECORD_BOOT_COUNT_AND_SEED.0, index: 0 };
     const FORM_VERSION: u16 = 1;
     const RECORD_LENGTH: usize = 4;
     const FIRST_STORE: u32 = 1;
@@ -237,6 +266,23 @@ mod tests {
             assert!(store.pending().is_empty());
             assert_eq!(store.get(NAME).map(|record| record.bytes.clone()), Some(vec![expected; RECORD_LENGTH]));
         }
+    }
+
+    #[test]
+    fn a_group_copy_is_kept_outside_the_records_of_the_device() {
+        let name = RecordName { kind: cpb_record_kind::CPB_RECORD_GROUP_COPY.0, index: 0 };
+        let mut store = RecordStore::new();
+        store.request(Pending { name, ..write(FIRST_STORE, OLD_BYTE) });
+        assert!(store.group_copy(name.index).is_none());
+        assert!(store.commit(FIRST_STORE));
+        assert!(store.is_empty() && store.names().is_empty() && store.get(name).is_none());
+        assert_eq!(
+            store.group_copy(name.index).map(|record| record.bytes.clone()),
+            Some(vec![OLD_BYTE; RECORD_LENGTH])
+        );
+        store.request(Pending { store_id: SECOND_STORE, name, operation: Operation::Delete });
+        assert!(store.commit(SECOND_STORE));
+        assert!(store.group_copy(name.index).is_none());
     }
 
     #[test]

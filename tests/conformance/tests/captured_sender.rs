@@ -16,16 +16,20 @@
 )]
 
 use cpb_conformance::captured::{
-    BOOTSTRAPPING, Captured, CapturedDevice, Content, PAIR, SECOND_ANNOUNCEMENT, bootstrap_captured,
-    bootstrap_with_captured_code, bytes_change, bytes_of, captured_host_group, captured_host_with_members,
-    device_with_held_key, flip, group_value, join, sealed, supported_suites,
+    BOOTSTRAPPING, Captured, CapturedDevice, Content, PAIR, SECOND_ANNOUNCEMENT, bootstrap_with_captured_code,
+    bytes_change, bytes_of, captured_host_group, captured_host_with_members, device_with_held_key, flip, join, sealed,
+    supported_suites,
 };
 use cpb_conformance::group::{
-    Group, Member, admit_held_devices, approve_held_devices, bootstrap_with_host_code, event_kinds, group_with_members,
-    hosted_group, hosted_group_with, new_device, reported, settle_network, state_of, step, step_ok,
+    Group, Member, admit_held_devices, bootstrap_with_host_code, event_kinds, group_with_members, hosted_group,
+    new_device, next_group_state, reported, settle_network, state_of, step, step_ok,
 };
 use cpb_conformance::json::{self, Value};
-use cpb_conformance::states::{TOO_FEW_HOSTED_MEMBERS, discard_claim, discards, discards_naming, message_kind};
+use cpb_conformance::observe::CERTIFICATE;
+use cpb_conformance::states::{
+    DeviceState, PacketAgain, discard_claim, discards, discards_and_sends_again, discards_naming, expect_state,
+    message_kind,
+};
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
 use cpb_simulator::results::Outcome;
 use cpb_simulator::storage::{Record, RecordName};
@@ -46,16 +50,19 @@ const ONLY_RECORD_INDEX: u32 = 0;
 const TWO_CORE_MEMBERS: usize = 2;
 
 /// The packet contents a bootstrapped device discards under any key (format C.3, T-053).
-const NOT_FOR_A_BOOTSTRAPPED_DEVICE: [&str; 8] = [
+const NOT_FOR_A_BOOTSTRAPPED_DEVICE: [&str; 7] = [
     "SetupPacketContent",
     "DataPacketContent",
     "CertificatePacketContent",
     "UpdateUnavailablePacketContent",
     "StateRequestPacketContent",
     "EvidencePacketContent",
-    "BootstrapPacketContent",
     "BootstrapAckPacketContent",
 ];
+/// The packet of the host that a bootstrapped device has taken already (T-053).
+const TAKEN_ALREADY: &str = "BootstrapPacketContent";
+/// The bootstrap acknowledgement it may send once more for it.
+const ONE_PACKET: usize = 1;
 /// The packet contents a group member discards under the pair key of its host (T-064, T-065).
 const NOT_FOR_A_MEMBER: [&str; 3] =
     ["BootstrapPacketContent", "BootstrapAckPacketContent", "StateRequestPacketContent"];
@@ -96,7 +103,8 @@ fn each_discarded(
 
 /// A bootstrapped device takes from its host nothing but the group state update packet that names
 /// it: every other packet, under the key of the bootstrapping exchange or of the pair exchange
-/// that follows it, it discards (format C.3, 9.4, 9.9).
+/// that follows it, it discards; for another bootstrap packet of that exchange it may send its
+/// bootstrap acknowledgement once more, which may have been lost (format C.3, 9.4, 9.9).
 /// Requirement: F-024
 /// Requirement: T-053
 #[test]
@@ -111,8 +119,8 @@ fn bootstrapped_device_discards_every_packet_but_its_group_state_update() -> Res
         let device = new_device(&mut world, TEST, "bootstrapped device", suite)?;
         bootstrap_with_captured_code(&mut world, TEST, &captured, &host, device, b"bootstrapped device")?;
         let expected = "a bootstrapped device discards setup, data, certificate, update unavailable, state request, \
-                        evidence, bootstrap and bootstrap acknowledgement packets of its host under either key: \
-                        CPB_STATUS_DISCARDED, nothing sent, stored or reported";
+                        evidence and bootstrap acknowledgement packets of its host under either key, and a bootstrap \
+                        packet under the key of their pipe: CPB_STATUS_DISCARDED, nothing sent, stored or reported";
         let claim = discard_claim(TEST, &["T-053", "F-024"], "format C.3, 9.4, 9.9", expected);
         for exchange in [BOOTSTRAPPING, PAIR] {
             each_discarded(
@@ -125,6 +133,17 @@ fn bootstrapped_device_discards_every_packet_but_its_group_state_update() -> Res
                 claim,
                 &mut failed,
             )?;
+        }
+        each_discarded(&mut world, &captured, &host, device, PAIR, &[TAKEN_ALREADY], claim, &mut failed)?;
+        let expected = "a bootstrapped device discards another bootstrap packet of the exchange in which it took one: \
+                        CPB_STATUS_DISCARDED, nothing stored or reported; while it holds the key of the exchange \
+                        it may send its bootstrap acknowledgement once more, and it sends nothing else";
+        let claim = discard_claim(TEST, &["T-053"], "format C.3, 9.9", expected);
+        let reference = world.key_reference_of(device)?;
+        let packet = sealed(&mut world, &captured, &host, &reference, Content::sample(TAKEN_ALREADY, BOOTSTRAPPING))?;
+        let again = PacketAgain { to: &host.reference, count: 0..=ONE_PACKET };
+        if !discards_and_sends_again(&mut world, claim, device, (&host.address, packet), &[], &again)? {
+            failed.push(format!("T-053 {suite:?}: another bootstrap packet was not discarded"));
         }
     }
     fail_if_any(TEST, SEED, &failed)
@@ -207,23 +226,11 @@ fn host_discards_packets_that_only_a_host_sends() -> Result<(), Failure> {
 
         let mut world = World::new(SEED);
         let captured = Captured::attach(&mut world)?;
-        let mut config = DeviceConfig::new(suite);
-        config.limits.max_hosted_members = TOO_FEW_HOSTED_MEMBERS;
-        let mut group = hosted_group_with(&mut world, TEST, config)?;
-        let member = bootstrap_captured(&mut world, TEST, &captured, &group, "captured member")?;
-        let device = new_device(&mut world, TEST, "member", suite)?;
-        bootstrap_with_host_code(&mut world, TEST, &group, device, b"member")?;
-        let mark = world.mark();
-        approve_held_devices(&mut world, TEST, &mut group)?;
-        let host = Participant::Device(group.host.device);
-        step(
-            &world,
-            TEST,
-            "api.md 7.1, A.2",
-            "a host whose limits cannot hold the group it is named to host reports CPB_EVENT_HOST_NEEDS_MEMORY",
-            &event_kinds(&world, host, mark),
-            reported(&world, host, mark, cpb_event_kind::CPB_EVENT_HOST_NEEDS_MEMORY),
-        )?;
+        let mut group = hosted_group(&mut world, TEST, suite)?;
+        let member = join(&mut world, TEST, &captured, &mut group, "captured member")?;
+        world.left_unconfirmed.push((group.host.device, CERTIFICATE));
+        next_group_state(&mut world, TEST, &group)?;
+        expect_state(&mut world, TEST, group.host.device, DeviceState::HostWithoutCertificate)?;
         let claim = discard_claim(TEST, &["T-068", "T-074", "F-024"], "format C.3, 9.4", expected);
         each_discarded(
             &mut world,
@@ -270,8 +277,8 @@ fn device_raised_to_the_largest_boot_count_starts_no_other_session() -> Result<(
         let (device, holder) = device_with_held_key(&mut world, TEST, &captured, "member", suite)?;
         bootstrap_with_host_code(&mut world, TEST, &group, device, b"member")?;
         admit_held_devices(&mut world, TEST, &mut group)?;
-        let binding = world.group_of_tool(group.tool)?;
-        captured.command(&mut world, &holder, "bind_group", [("group", group_value(&binding))])?;
+        let binding = captured.group_of(&mut world, &group)?;
+        captured.command(&mut world, &holder, "bind_group", [("group", binding.clone())])?;
         let largest = Value::Number(i128::from(u32::MAX - 1));
         captured.command(
             &mut world,
@@ -335,8 +342,8 @@ fn record_near_the_largest_boot_count(
     let (raised, holder) = device_with_held_key(world, test, captured, "raised device", suite)?;
     bootstrap_with_host_code(world, test, group, raised, b"raised device")?;
     admit_held_devices(world, test, group)?;
-    let binding = world.group_of_tool(group.tool)?;
-    captured.command(world, &holder, "bind_group", [("group", group_value(&binding))])?;
+    let binding = captured.group_of(world, group)?;
+    captured.command(world, &holder, "bind_group", [("group", binding.clone())])?;
     let before = u32::MAX.saturating_sub(STARTS_LEFT).saturating_sub(1);
     captured.set(world, &holder, "boot_count", Value::Number(i128::from(before)))?;
     let (_, sent) = captured.quietly(world, &holder, "start_session", [])?;
@@ -452,7 +459,6 @@ fn starts_nothing_and_stops(
     };
     let started = format!("{:?}; announced boot counts {counts:?}; boot count {boot_count}", call.status);
     let first = record(world, none_started, &started, counts.is_empty() && boot_count == u32::MAX)?;
-    let mark = world.mark();
     let _ = world.tell_time(device, u64::MAX)?;
     let counts = announced_boot_counts(world, captured, reader, participant, mark)?;
     let state = state_of(world, device)?;
@@ -557,10 +563,13 @@ fn member_discards_announcements_whose_key_or_encapsulation_the_kem_rejects() ->
             let members = [("peer", json::hex(&reference)), ("changes", changes)];
             let announcement = captured.command(&mut world, &sender, "announcement", members)?;
             let expected = "a group member discards an addressed session announcement whose encapsulation Decap \
-                            rejects: CPB_STATUS_DISCARDED, nothing sent, stored or reported";
-            let claim = discard_claim(TEST, &["R-009"], "format 4.9, 3.5", expected);
-            if !discards(&mut world, claim, member, &sender.address, bytes_of(&announcement, "bytes")?)? {
-                failed.push(format!("R-009 {suite:?}: not discarded, or something changed"));
+                            rejects: CPB_STATUS_DISCARDED, the log names CPB_CHECK_DECAPSULATION, nothing sent, \
+                            stored or reported";
+            let claim = discard_claim(TEST, &["R-009"], "format 4.9, 3.5; api.md A.5", expected);
+            let bytes = bytes_of(&announcement, "bytes")?;
+            let named = cpb_check::CPB_CHECK_DECAPSULATION;
+            if !discards_naming(&mut world, claim, member, &sender.address, bytes, named)? {
+                failed.push(format!("R-009 {suite:?}: not discarded naming {named:?}, or something changed"));
             }
         }
         let members = [("peer", json::hex(&reference)), ("changes", json::object([]))];
@@ -643,20 +652,22 @@ fn member_discards_announcements_changed_after_their_signature() -> Result<(), F
         let expected = "a group member discards a session announcement whose boot count was raised after the device \
                         signed it: CPB_STATUS_DISCARDED, nothing sent, stored or reported";
         let claim = discard_claim(TEST, &[], "format 7.1, 3.4", expected);
-        if !discards(&mut world, claim, first.device, &sender.address, bytes_of(&announcement, "bytes")?)? {
+        let (bytes, named) = (bytes_of(&announcement, "bytes")?, cpb_check::CPB_CHECK_SIGNATURE);
+        if !discards_naming(&mut world, claim, first.device, &sender.address, bytes, named)? {
             failed.push(format!("{suite:?}: an announcement with a boot count it was not signed with was taken"));
         }
         let members = [
             ("peer", json::hex(&second.reference)),
-            ("changes", json::object([("addressee", json::hex(&first.reference))])),
-            ("signed_changes", json::object([("addressee", json::hex(&second.reference))])),
+            ("changes", json::object([("addressee", bytes_change(&first.reference))])),
+            ("signed_changes", json::object([("addressee", bytes_change(&second.reference))])),
         ];
         let announcement = captured.command(&mut world, &sender, "announcement", members)?;
         let expected = "a group member discards an addressed session announcement that names it as addressee, with \
                         its session and an encapsulation to it, where the device signed another addressee: \
                         CPB_STATUS_DISCARDED, nothing sent, stored or reported";
         let claim = discard_claim(TEST, &[], "format 7.2, 3.4", expected);
-        if !discards(&mut world, claim, second.device, &sender.address, bytes_of(&announcement, "bytes")?)? {
+        let bytes = bytes_of(&announcement, "bytes")?;
+        if !discards_naming(&mut world, claim, second.device, &sender.address, bytes, named)? {
             failed.push(format!("{suite:?}: an announcement readdressed after its signature was taken"));
         }
         if let Some(observed) = one_addressed_announcement_for_each_pipe(&mut world, TEST, &captured, &sender, &second)?
@@ -784,7 +795,7 @@ fn member_discards_announcements_addressed_elsewhere_before_answering() -> Resul
                  sent, stored or reported",
                 check.map_or_else(String::new, |check| format!("the log names {check:?}, "))
             );
-            let claim = discard_claim(TEST, &[], "format 7.2, 7.3, 7.5; api.md A.6", &expected);
+            let claim = discard_claim(TEST, &[], "format 7.2, 7.3, 7.5; api.md A.5", &expected);
             let bytes = bytes_of(&announcement, "bytes")?;
             let discarded = match check {
                 Some(check) => discards_naming(&mut world, claim, member.device, &sender.address, bytes, check)?,
@@ -813,8 +824,8 @@ fn host_discards_announcements_of_strangers_addressed_elsewhere_before_answering
         let group = group_with_members(&mut world, TEST, suite, 1)?;
         let member = group.members.first().cloned().ok_or("the group has no member")?;
         let stranger = captured.add(&mut world, "stranger", suite)?;
-        let binding = world.group_of_tool(group.tool)?;
-        captured.command(&mut world, &stranger, "bind_group", [("group", group_value(&binding))])?;
+        let binding = captured.group_of(&mut world, &group)?;
+        captured.command(&mut world, &stranger, "bind_group", [("group", binding.clone())])?;
         let _ = captured.quietly(&mut world, &stranger, "start_session", [])?;
         let call = world.start_session(group.host.device)?;
         step_ok(&world, TEST, "api.md 3.1, 4.3", call)?;
@@ -831,7 +842,7 @@ fn host_discards_announcements_of_strangers_addressed_elsewhere_before_answering
                  name: CPB_STATUS_DISCARDED, the log names CPB_CHECK_ADDRESSEE, no KeyNotInGroup, nothing sent, \
                  stored or reported"
             );
-            let claim = discard_claim(TEST, &[], "format 7.2, 7.6; api.md A.6", &expected);
+            let claim = discard_claim(TEST, &[], "format 7.2, 7.6; api.md A.5", &expected);
             let bytes = bytes_of(&announcement, "bytes")?;
             let check = cpb_check::CPB_CHECK_ADDRESSEE;
             if !discards_naming(&mut world, claim, group.host.device, &stranger.address, bytes, check)? {

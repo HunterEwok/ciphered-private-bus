@@ -6,10 +6,10 @@
 
 Each file holds, with the section of the message format that defines it: ExpandWithLabel (10.1),
 the packet keys of each key exchange (10.2), the binder (10.3), RefHash (10.4), signatures over
-SignatureContent (3.4), key encapsulation (4.9), sealed packets (9.1, 9.2), and an owner request
-with its host response (11.3, 11.4). Every structure is written by tools/cpb_format from the schema
-and every algorithm comes from tools/cpb_crypto, checked first by tools/crypto_tests. All inputs are
-derived from fixed labels, so the files are written again byte for byte.
+SignatureContent (3.4), key encapsulation (4.9) and sealed packets (9.1, 9.2). Every structure is
+written by tools/cpb_format from the schema and every algorithm comes from tools/cpb_crypto, checked
+first by tools/crypto_tests. All inputs are derived from fixed labels, so the files are written again
+byte for byte.
 
 A case that a receiver must accept has the result "valid", and one it must refuse "invalid".
 Signatures are vectors to verify:
@@ -91,17 +91,11 @@ REF_HASH_LABELS = (
     "CPB group state",
     "CPB group state certificate",
     "CPB next owner key",
-    "CPB request reference",
     "CPB encapsulation reference",
 )
-EXPAND_LABELS = ("packet key", "packet iv", "key pointer", "response key", "response nonce")
-OWNER_REQUEST_LABEL = b"CPB owner request"
-HOST_RESPONSE_LABEL = b"CPB host response"
+EXPAND_LABELS = ("packet key", "packet iv", "key pointer")
 BINDER_LABEL = b"CPB binder"
 ENCAPSULATION_REFERENCE_LABEL = b"CPB encapsulation reference"
-EMPTY_LIST = b"\x00\x00\x00\x00"
-ADMISSION_REQUEST = "AdmissionRequest"
-ADMISSION_DISPLAY_NAME = b"Hall sensor"
 
 
 def material(label: str, length: int) -> bytes:
@@ -250,8 +244,9 @@ class SuiteVectors:
         self.context = codec.Context(suite.number)
         self.lengths = suite.lengths
         self.owner_private, self.owner_public = self.signature_key_pair(suite.owner_signature, "owner key, epoch 3")
-        _, next_owner_public = self.signature_key_pair(suite.owner_signature, "owner key, epoch 4")
-        next_owner_key = self.write("NextOwnerKey", {"cipher_suite": suite.number, "owner_key": next_owner_public})
+        next_owner = self.signature_key_pair(suite.owner_signature, "owner key, epoch 4")
+        self.next_owner_private, self.next_owner_public = next_owner
+        next_owner_key = self.write("NextOwnerKey", {"cipher_suite": suite.number, "owner_key": self.next_owner_public})
         self.group = {
             "owner_key": self.owner_public,
             "epoch": GROUP_EPOCH,
@@ -293,7 +288,6 @@ class SuiteVectors:
             "signatures": self.signatures(),
             "key_encapsulation": self.key_encapsulation(),
             "packets": self.packets(),
-            "owner_requests": self.owner_requests(),
         } | ({"short_code": self.short_code()} if self.suite.number in SHORT_CODE_SUITES else {})
 
     def key_forms(self) -> dict[str, Any]:
@@ -332,9 +326,9 @@ class SuiteVectors:
         return cases
 
     def output_length(self, label: str) -> int:
-        if label in {"packet key", "response key"}:
+        if label == "packet key":
             return self.lengths["Nk"]
-        if label in {"packet iv", "response nonce"}:
+        if label == "packet iv":
             return self.lengths["Nn"]
         return suites.KEY_POINTER_LENGTH
 
@@ -790,6 +784,40 @@ class SuiteVectors:
                         "result": result,
                     }
                 )
+        return cases + self.next_owner_signatures()
+
+    def next_owner_signatures(self) -> list[dict[str, Any]]:
+        """The signature of a NextOwnerKeyProof (format.md, Section 6.9): the same key also signs an
+        owner key update and a group closure, and the kind in the signed bytes keeps the three apart."""
+        scheme = self.suite.owner_signature
+        fields = {"cipher_suite": self.suite.number, "group": self.group, "owner_signature": bytes(self.lengths["Nso"])}
+        proof = self.write("NextOwnerKeyProof", fields)
+        to_be_signed = proof[: len(proof) - self.lengths["Nso"]]
+        signature = scheme.sign(
+            self.next_owner_private, self.signature_content(to_be_signed, self.suite.number, self.group)
+        )
+        kinds = self.schema.enum_values(codec.MESSAGE_KIND_TYPE)
+        cases = []
+        for kind, description, result in (
+            ("next_owner_key_proof", "a next owner key proof as made", VALID),
+            ("owner_key_update", "a next owner key proof read as an owner key update", INVALID),
+            ("group_closure", "a next owner key proof read as a group closure", INVALID),
+        ):
+            of_kind = to_be_signed[: codec.KIND_OFFSET] + bytes([kinds[kind]]) + to_be_signed[codec.KIND_OFFSET + 1 :]
+            content = self.signature_content(of_kind, self.suite.number, self.group)
+            if scheme.verify(self.next_owner_public, content, signature) != (result == VALID):
+                raise AssertionError(f"{self.label('next owner')}: {description} does not verify as {result}")
+            cases.append(
+                {
+                    "section": "6.9",
+                    "signer": "next_owner",
+                    "description": description,
+                    "public_key": self.next_owner_public.hex(),
+                    "signature_content": content.hex(),
+                    "signature": signature.hex(),
+                    "result": result,
+                }
+            )
         return cases
 
     def verification_key_cases(
@@ -1080,183 +1108,6 @@ class SuiteVectors:
                 raise AssertionError(f"{self.label('packet')}: {case['description']}")
         return cases
 
-    def owner_requests(self) -> list[dict[str, Any]]:
-        recipient = self.devices["B"]
-        info = self.write(
-            "OwnerRequestInfo",
-            {
-                "label": OWNER_REQUEST_LABEL,
-                "cipher_suite": self.suite.number,
-                "group": self.group,
-                "recipient": recipient["key_ref"],
-                "recipient_session": recipient["session_ref"],
-            },
-        )
-        hpke = self.suite.hpke
-        cases = []
-        for number, with_authorization in enumerate((False, True)):
-            randomness = material(self.label(f"owner request randomness {number}"), self.suite.kem.randomness_length)
-            enc, sender = hpke.setup_base_sender(recipient["session_public_key"], info, randomness)
-            messages = self.authorization(enc) if with_authorization else b""
-            content = self.write("OwnerRequestContent", {"messages": messages})
-            placeholder = bytes(len(content) + self.lengths["Nt"])
-            fields = {
-                "recipient": recipient["key_ref"],
-                "recipient_session": recipient["session_ref"],
-                "enc": enc,
-                "ciphertext": placeholder,
-            }
-            unsealed = self.write("OwnerRequest", fields)
-            aad = unsealed[: len(unsealed) - len(placeholder)]
-            ciphertext = sender.seal(aad, content)
-            request = aad + ciphertext
-            response = self.host_response(enc, info, aad, ciphertext, number)
-            cases.append(
-                {
-                    "section": "11.3",
-                    "description": "with an owner request authorization" if with_authorization else "with no message",
-                    "recipient_private_key": recipient["session_private_key"].hex(),
-                    "recipient_public_key": recipient["session_public_key"].hex(),
-                    "owner_request_info": info.hex(),
-                    "owner_request": request.hex(),
-                    "aad": aad.hex(),
-                    "enc": enc.hex(),
-                    "content": content.hex(),
-                    "host_response": response,
-                    "result": VALID,
-                }
-            )
-        first = bytes.fromhex(cases[0]["owner_request"])
-        aad_length = len(bytes.fromhex(cases[0]["aad"]))
-        for description, changed in (
-            ("one bit of the ciphertext changed", flip(first, -1)),
-            ("one bit of recipient changed (associated data)", flip(first, codec.HEADER_LENGTH)),
-        ):
-            cases.append(
-                {
-                    "section": "11.3",
-                    "description": description,
-                    "recipient_private_key": recipient["session_private_key"].hex(),
-                    "recipient_public_key": recipient["session_public_key"].hex(),
-                    "owner_request_info": info.hex(),
-                    "owner_request": changed.hex(),
-                    "aad": changed[:aad_length].hex(),
-                    "enc": cases[0]["enc"],
-                    "content": None,
-                    "host_response": None,
-                    "result": INVALID,
-                }
-            )
-        return cases
-
-    def authorization(self, enc: bytes) -> bytes:
-        recipient = self.devices["B"]
-        fields = {
-            "recipient": recipient["key_ref"],
-            "recipient_session": recipient["session_ref"],
-            "request_ref": self.suite.ref_hash(b"CPB request reference", enc),
-            "owner_signature": bytes(self.lengths["Nso"]),
-        }
-        unsigned = self.write("OwnerRequestAuthorization", fields)
-        to_be_signed = unsigned[: len(unsigned) - self.lengths["Nso"]]
-        signature = self.suite.owner_signature.sign(
-            self.owner_private, self.signature_content(to_be_signed, self.suite.number, self.group)
-        )
-        return to_be_signed + signature
-
-    def host_response(self, enc: bytes, info: bytes, aad: bytes, ciphertext: bytes, number: int) -> dict[str, Any]:
-        """format.md, Section 11.4, from the recipient's side."""
-        recipient = self.devices["B"]
-        receiver = self.suite.hpke.setup_base_receiver(enc, recipient["session_private_key"], info)
-        receiver.open(aad, ciphertext)
-        nonce_length = self.lengths["Nr"]
-        secret = receiver.export(HOST_RESPONSE_LABEL, nonce_length)
-        response_nonce = material(self.label(f"response nonce {number}"), nonce_length)
-        prk = self.suite.hkdf_extract(enc + response_nonce, secret)
-        key = self.suite.expand_with_label(prk, b"response key", b"", self.lengths["Nk"])
-        nonce = self.suite.expand_with_label(prk, b"response nonce", b"", self.lengths["Nn"])
-        request_ref = self.suite.ref_hash(b"CPB request reference", enc)
-        admissions = self.admission_requests() if number else []
-        values = [codec.decode(ADMISSION_REQUEST, data, self.context, self.schema) for data, _, _ in admissions]
-        content = self.write("HostResponseContent", {"admission_requests": values})
-        placeholder = bytes(len(content) + self.lengths["Nt"])
-        unsealed = self.write(
-            "HostResponse", {"request_ref": request_ref, "response_nonce": response_nonce, "ciphertext": placeholder}
-        )
-        response_aad = unsealed[: len(unsealed) - len(placeholder)]
-        sealed = self.suite.aead.seal(key, nonce, response_aad, content)
-        return {
-            "section": "11.4",
-            "secret": secret.hex(),
-            "response_nonce": response_nonce.hex(),
-            "prk": prk.hex(),
-            "key": key.hex(),
-            "nonce": nonce.hex(),
-            "aad": response_aad.hex(),
-            "content": content.hex(),
-            "admission_requests": [
-                {"description": description, "admission_request": data.hex(), "taken": taken}
-                for data, taken, description in admissions
-            ],
-            "host_response": (response_aad + sealed).hex(),
-        }
-
-    def admission_requests(self) -> list[tuple[bytes, bool, str]]:
-        """The admission requests of a host response, each with whether the tool takes it: only one
-        whose `cipher_suite` and `group` are those of OwnerRequestInfo of its request, whose `host` is
-        the `recipient` of the request, and whose `host_signature` verifies with the recipient's key
-        (format.md, Section 11.4). The recipient, device B, is the host."""
-        host = self.devices["B"]
-        signature_length = self.lengths["Nsd"]
-        other_group = dict(self.group, epoch=GROUP_EPOCH + 1)
-        other_host = self.devices["A"]["key_ref"]
-        own = self.suite.number
-        variants = [
-            ("of the Group and the host of the request, signed by the host", own, self.group, host["key_ref"], False),
-            ("of another Group, of the next epoch, signed by the host", own, other_group, host["key_ref"], False),
-            (
-                "of the Group and the host of the request, host_signature changed",
-                own,
-                self.group,
-                host["key_ref"],
-                True,
-            ),
-            ("naming another device as the host, signed by the host", own, self.group, other_host, False),
-        ]
-        same_lengths = SUITE_OF_THE_SAME_LENGTHS.get(own)
-        if same_lengths is not None:
-            # The fields of a message have the lengths of the suite it names: only a suite with the
-            # same lengths makes one that differs in the suite alone.
-            variants.append(
-                ("of another cipher suite, signed by the host", same_lengths, self.group, host["key_ref"], False)
-            )
-        admissions = []
-        for number, (description, cipher_suite, group, named_host, broken) in enumerate(variants):
-            taken = (cipher_suite, group, named_host, broken) == (own, self.group, host["key_ref"], False)
-            fields = {
-                "cipher_suite": cipher_suite,
-                "group": group,
-                "host": named_host,
-                "code_number": material(self.label(f"admission code number {number}"), self.lengths["Nh"]),
-                "new_device_key": self.devices["A"]["public_key"],
-                "proposed_display_name": ADMISSION_DISPLAY_NAME,
-                "host_signature": bytes(signature_length),
-            }
-            unsigned = self.write(ADMISSION_REQUEST, fields)
-            to_be_signed = unsigned[: len(unsigned) - signature_length]
-            content = self.signature_content(to_be_signed, cipher_suite, group)
-            signature = self.suite.device_signature.sign(host["private_key"], content)
-            if broken:
-                signature = flip(signature, -1)
-            verifies = self.suite.device_signature.verify(
-                host["public_key"], self.signature_content(to_be_signed, own, self.group), signature
-            )
-            named = (cipher_suite, group, named_host) == (own, self.group, host["key_ref"])
-            if (named and verifies) != taken:
-                raise AssertionError(f"{self.label('admission request')}: {description}")
-            admissions.append((to_be_signed + signature, taken, description))
-        return admissions
-
 
 def high_s(signature: bytes) -> bytes:
     """An ECDSA P-256 signature r || s with s replaced by n - s."""
@@ -1279,8 +1130,6 @@ KEY_FORMS = {
 MLKEM_COEFFICIENT_ABOVE_Q = b"\xff\x0f"
 # format.md, Section 8.6: the exchange of the short bootstrapping code in each suite that has one.
 SESPAKE_SUITE = suites.SUITE_0X0005
-# The suites whose lengths are all the same (Section 4.2).
-SUITE_OF_THE_SAME_LENGTHS = {suites.SUITE_0X0001: suites.SUITE_0X0006, suites.SUITE_0X0006: suites.SUITE_0X0001}
 # A valid code of eight digits, and of eleven in suite 0x0005, and another the host may type.
 SHORT_CODE = b"20202021"
 OTHER_SHORT_CODE = b"20202022"

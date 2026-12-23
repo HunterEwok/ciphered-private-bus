@@ -38,3 +38,5 @@ allowed-confusables = ["×", "–", "‘", "’"]
 # The check scripts run git and Vale, found on PATH, with arguments they build themselves; that is
 # their job (S603: subprocess call, S607: executable by name).
 ".github/scripts/*.py" = ["S603", "S607"]
+# It runs Cargo and the test programs Cargo built.
+"tools/run_tests.py" = ["S603"]

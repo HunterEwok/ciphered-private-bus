@@ -18,7 +18,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from typing import Any
 
-from cpb_format import codec, rules, samples
+from cpb_format import rules, samples
 from cpb_format.errors import FormatError
 
 from cpb_device import short_code, tree
@@ -27,12 +27,7 @@ from cpb_device.wire import (
     DISPLAY_NAME,
     ENCAPSULATION_REFERENCE,
     GROUP_NAME,
-    HOST_RESPONSE_LABEL,
     NEXT_OWNER_KEY,
-    OWNER_REQUEST_LABEL,
-    REQUEST_REFERENCE,
-    RESPONSE_KEY,
-    RESPONSE_NONCE,
     RandomSource,
     Wire,
 )
@@ -58,14 +53,6 @@ SECOND_ANNOUNCEMENT = "second_announcement"
 # The keys of a bootstrapping exchange derived without the code secret, or of a short code exchange
 # without K_shared, which only the tags of its messages then bind (format.md, Sections 8.2, 8.6, 10.2).
 TAG_ONLY_KEYS = "tag_only_keys"
-# What a test asks of the host responses a captured host makes (format.md, Section 11.4): the key
-# derived without the secret exported from the request, the keys of the request before under the
-# reference of this one, the host signature of each admission request broken.
-RESPONSE_NOT_EXPORTED = "response_not_exported"
-RESPONSE_OTHER_REQUEST = "response_other_request"
-ADMISSION_UNSIGNED = "admission_unsigned"
-# The honest response with one byte beyond the last field of its HostResponseContent.
-RESPONSE_TAIL = "response_tail"
 # What a test asks of copied key evidence about the device's own key, where the keys model has a
 # variant that leaves out a check (format.md, Section 7.3): the second signature broken, the two boot
 # counts apart, the same session public key twice, the second announcement signed by another device.
@@ -92,9 +79,9 @@ SAMPLE_APPLICATION_PROTOCOL = 0xF000
 # (format.md, Section 9.13).
 MOST_LINE_PACKETS = 2
 CODE_LENGTH_NAME = "Ncode"
-# Packet kinds that come only from the host (Section 9.4).
 # The messages of the group owner that anyone may deliver in the clear (format.md, Sections 6.5 and 6.6).
 OWNER_MESSAGES_IN_THE_CLEAR = frozenset({"GroupClosure", "OwnerKeyUpdate"})
+# Packet kinds that come only from the host (Section 9.4).
 FROM_HOST = frozenset({"certificate", "group_state_update", "update_unavailable", "evidence"})
 # A group state among the others of its group: its epoch, then its number (format.md, Section 6.1).
 StateOrder = tuple[int, int]
@@ -110,16 +97,6 @@ def device_for(destination_reference: bytes, address: bytes = b"") -> dict[str, 
 
 def reply_to(address: bytes) -> dict[str, Any]:
     return {"kind": "reply", "address": address}
-
-
-def split_messages(data: bytes) -> list[bytes]:
-    """Whole messages one after another, each read by its own header (format.md, Section 11.3)."""
-    messages = []
-    while data:
-        length = int.from_bytes(data[codec.HEADER_PREFIX_LENGTH : codec.HEADER_LENGTH], codec.BYTE_ORDER)
-        messages.append(data[: codec.HEADER_LENGTH + length])
-        data = data[codec.HEADER_LENGTH + length :]
-    return messages
 
 
 def line_set_holds(line_set: dict[str, Any], index: int) -> bool:
@@ -169,6 +146,9 @@ class PeerSession:
     # state, and whether the addressed announcement went out again after it.
     host_line_sent: bool = False
     answered_again: bool = False
+    # As the host: the epoch of the announcement it owes a HostLine for, while the group state it holds
+    # is of an earlier epoch, which the device could not check (Section 7.4).
+    host_line_owed_from: int | None = None
 
 
 @dataclass
@@ -263,8 +243,7 @@ class Device:
         # As the host: the codes it issued, the new devices it bootstraps and their admission requests.
         self.issued: dict[bytes, IssuedCode] = {}
         self.new_devices: dict[bytes, dict[str, Any]] = {}
-        # What it keeps of each admission request: what the request says of the new device. The Group and
-        # the signature it gives in its answer to the tool (Section 11.4).
+        # What it keeps of each new device until the group owner decides on it (Section 8.5).
         self.admission_requests: list[dict[str, Any]] = []
         # Answer the session announcement of every device, whatever the group state says: the
         # attacker's device deals with anyone who answers.
@@ -289,13 +268,9 @@ class Device:
         # Changes a test makes to the announcements of bootstrapping it signs, by message type:
         # "changes" before the signature, "signed_changes" after it.
         self.message_changes: dict[str, dict[str, Any]] = {}
-        # How it answers the group owner's tool: empty for the format, else one of the variants above.
-        self.response_variant = ""
-        # The receiving context and `enc` of the request it answered last.
-        self.last_request: tuple[Any, bytes] | None = None
         # The group states it hosted before the one it hosts, by number.
         self.hosted: dict[int, HostState] = {}
-        # Every message of the group owner it took, as the reader of the format reads it.
+        # Every message of the group owner that came in the clear, as the reader of the format reads it.
         self.owner_messages: list[tuple[str, dict[str, Any]]] = []
         # The owner key updates it took, in order of epoch (Section 13.3).
         self.owner_key_updates: list[dict[str, Any]] = []
@@ -371,11 +346,13 @@ class Device:
     def with_line(self, announcement: bytes) -> bytes:
         """An announcement inside an AnnouncementWithLine with this device's line (Section 7.5), or
         alone for the host and for a new device that no group state names."""
-        if self.own_line is None or self.is_host or self.group_state is None:
+        if self.own_line is None or self.is_host or self.state_order is None:
             return announcement
+        epoch, number = self.state_order
         value = {
             "header": {},
-            "group_state_number": self.group_state["group_state_number"],
+            "group_state_epoch": epoch,
+            "group_state_number": number,
             "line": self.own_line,
             "announcement": announcement,
         }
@@ -467,27 +444,28 @@ class Device:
         """Whether `device` is the host of the group state this device holds."""
         return self.host_line is not None and self.wire.key_reference(self.host_line["line"]["member_key"]) == device
 
-    def passes_over_line_of(self, group_state_number: int, device: bytes) -> bool:
-        """Whether a group member discards an announcement whose line is of `group_state_number`: it
-        takes a line of the group state it holds alone, and asks the host for a later one (Section
-        7.5)."""
-        if self.is_host or self.answer_everyone or self.own_line is None or self.group_state is None:
+    def passes_over_line_of(self, line_state: StateOrder, device: bytes) -> bool:
+        """Whether a group member discards an announcement whose line is of the group state
+        `line_state`: it takes a line of the group state it holds alone, and asks the host for a later
+        one (Section 7.5)."""
+        held = self.state_order
+        if self.is_host or self.answer_everyone or self.own_line is None or held is None:
             return False
-        held = self.group_state["group_state_number"]
-        if group_state_number == held or self.is_held_host(device):
+        if line_state == held or self.is_held_host(device):
             return False
-        self.tell("announcement_of_another_state", device=device, group_state_number=group_state_number)
-        if group_state_number > held:
+        epoch, number = line_state
+        self.tell("announcement_of_another_state", device=device, epoch=epoch, group_state_number=number)
+        if line_state > held:
             self.ask_host()
         return True
 
     def take_announcement(
-        self, data: bytes, line: dict[str, Any] | None, from_address: bytes, line_state_number: int | None = None
+        self, data: bytes, line: dict[str, Any] | None, from_address: bytes, line_state: StateOrder | None = None
     ) -> None:
         type_name, value = self.wire.read_any(data)
         if type_name not in rules.ANNOUNCEMENTS or value["device"] == self.reference or self.session is None:
             return
-        if line_state_number is not None and self.passes_over_line_of(line_state_number, value["device"]):
+        if line_state is not None and self.passes_over_line_of(line_state, value["device"]):
             return
         member_key = self.key_of(value["device"], line)
         if member_key is None and self.group_state is not None and not self.answer_everyone:
@@ -518,7 +496,7 @@ class Device:
             peer = held
             peer.address = from_address or peer.address
         if line is not None and self.group_state is not None:
-            peer.line, peer.line_of_state = line, (value["epoch"], line_state_number or 0)
+            peer.line, peer.line_of_state = line, line_state
         self.tell("announcement_taken", device=peer.device, boot_count=peer.boot_count)
         if not self.exchanges_with(peer, line):
             if line is not None and (peer.device, PAIR) in self.pipes:
@@ -526,7 +504,7 @@ class Device:
                 self.ended_pipes[(peer.device, PAIR)] = self.pipes.pop((peer.device, PAIR))
             return
         pipe = self.pipe_for(peer, PAIR, group or self.require_group())
-        self.bring_forward(pipe, value["epoch"], line_state_number)
+        self.bring_forward(pipe, value["epoch"], line_state)
         addressed = type_name == "AddressedSessionAnnouncement"
         if addressed and value["addressee"] == self.reference and value["addressee_session"] == self.session.reference:
             secret = self.wire.suite.kem.decap(value["encapsulation"], self.session.private_key)
@@ -539,29 +517,44 @@ class Device:
         self.complete(pipe)
         self.offer_line(pipe)
 
-    def bring_forward(self, pipe: Pipe, epoch: int, line_state_number: int | None) -> None:
+    def bring_forward(self, pipe: Pipe, epoch: int, line_state: StateOrder | None) -> None:
         """As the host that has issued its certificate: brings a group member that announces itself
-        with its line in an earlier group state, or in an earlier epoch, to the latest one with a
-        HostLine, once for each of its sessions, before it answers. When the member then announces the
-        same session with its line in the latest group state, sends it the same addressed announcement
-        again: it may have discarded the first one, not knowing yet that this device is the host."""
-        peer = pipe.peer
+        with its line in an earlier group state, or without a line in an earlier epoch, to the latest
+        one with a HostLine, once for each of its sessions, before it answers. When the member then
+        announces the same session with its line in the latest group state, sends it the same addressed
+        announcement again: it may have discarded the first one, not knowing yet that this device is
+        the host."""
+        peer, held = pipe.peer, self.state_order
         if (
             self.host is None
             or self.host.certificate is None
-            or self.group_state is None
+            or held is None
             or not self.send_host_lines
             or self.keeps_from(peer.device)
         ):
             return
-        held = self.group_state["group_state_number"]
-        behind = epoch < self.epoch or (line_state_number is not None and line_state_number < held)
+        behind = epoch < self.epoch if line_state is None else line_state < held
+        if not behind:
+            peer.host_line_owed_from = None
         if behind and not peer.host_line_sent:
-            self.send_host_line(peer.device, peer.address, epoch)
-            peer.host_line_sent = True
+            self.send_owed_host_line(peer, epoch)
         elif not behind and peer.host_line_sent and not peer.answered_again and pipe.sent_announcement:
             self.send(device_for(peer.device, peer.address), pipe.sent_announcement)
             peer.answered_again = True
+
+    def send_owed_host_line(self, peer: PeerSession, epoch: int) -> None:
+        """Sends the session `peer`, which announced itself in `epoch`, the HostLine this host owes it.
+        While the group state it holds is of an earlier epoch it owes it still: that device keeps the
+        Group of its own epoch alone and could not check the group state (Section 7.4)."""
+        if self.state_order is None:
+            return
+        state_epoch, _ = self.state_order
+        if state_epoch < epoch:
+            peer.host_line_owed_from = epoch
+            return
+        peer.host_line_owed_from = None
+        self.send_host_line(peer.device, peer.address, epoch)
+        peer.host_line_sent = True
 
     def pipe_for(self, peer: PeerSession, exchange: str, group: dict[str, Any], third: bytes = b"") -> Pipe:
         key = (peer.device, exchange)
@@ -692,22 +685,31 @@ class Device:
             self.tell("content", device=pipe.peer.device, type=type_name, length=len(data))
 
     def may_send_line(self, pipe: Pipe) -> bool:
-        """Whether this group member sends its line packet over `pipe`: to a device other than the
-        host, once it holds the group state certificate of its group state taken in its session, only
+        """Whether this group member sends its line packet over `pipe`, whose keys are of the epoch of the
+        group state it holds (Section 9.5): to the host at once, to another
+        device once it holds the group state certificate of its group state taken in its session, only
         when it holds the line of that device in the same group state, so that a device the group
         state no longer names gets no name of it, and at most MOST_LINE_PACKETS times in one group
         state (Section 9.13). The captured host sends none: a test that needs its name sends one."""
+        holds_what_it_needs = self.is_held_host(pipe.peer.device) or (
+            self.certificate_in_session
+            and pipe.peer.line_of_state == self.state_order
+            and self.exchanges_with(pipe.peer, pipe.peer.line)
+        )
         return (
             pipe.ready
+            and self.holds_a_state_of(pipe)
             and not self.is_host
             and self.own_line is not None
             and self.own_name is not None
-            and self.certificate_in_session
-            and not self.is_held_host(pipe.peer.device)
-            and pipe.peer.line_of_state == self.state_order
-            and self.exchanges_with(pipe.peer, pipe.peer.line)
+            and holds_what_it_needs
             and pipe.line_packets_sent[self.state_order] < MOST_LINE_PACKETS
         )
+
+    def holds_a_state_of(self, pipe: Pipe) -> bool:
+        """Whether the group state it holds is of the epoch of the keys of `pipe`: after an owner key
+        update taken on its own it is of the epoch before (Sections 6.5 and 9.5)."""
+        return self.state_order is not None and self.state_order[0] == pipe.group["epoch"]
 
     def offer_line(self, pipe: Pipe) -> None:
         """Sends the first line packet of the group state it holds over `pipe`, once it may."""
@@ -749,9 +751,11 @@ class Device:
         state = self.state_order
         if state is None or self.group_state is None:
             return
-        if value["group_state_number"] != self.group_state["group_state_number"]:
+        if (pipe.group["epoch"], value["group_state_number"]) != state:
             self.tell("line_packet_of_another_state", device=pipe.peer.device)
             return
+        # A device that sends its line is a group member and no longer a new device (Section 9.9).
+        self.new_devices.pop(pipe.peer.device, None)
         pipe.peer.line, pipe.peer.line_of_state = value["named_line"]["line"], state
         pipe.line_packets_taken[state] += 1
         first_after_its_own = pipe.line_packets_taken[state] == 1 and pipe.line_packets_sent[state] == 1
@@ -803,10 +807,14 @@ class Device:
         )
         return root == group_state["root"]
 
+    def epoch_of_state(self) -> int:
+        """The epoch of the group state it holds, or its own while it holds none."""
+        return self.group_state["group"]["epoch"] if self.group_state else self.epoch
+
     def updates_from(self, epoch: int) -> list[dict[str, Any]] | None:
         """The owner key updates from `epoch` to the epoch of the group state it holds, or None if it
         no longer holds, or never held, one of them (Sections 9.7 and 9.8)."""
-        last = self.group_state["group"]["epoch"] if self.group_state else self.epoch
+        last = self.epoch_of_state()
         updates = [update for update in self.owner_key_updates if epoch <= update["group"]["epoch"] < last]
         return updates if len(updates) == last - epoch else None
 
@@ -838,7 +846,7 @@ class Device:
 
     def take_host_line(self, value: dict[str, Any]) -> None:
         """Takes a later group state from a HostLine, whoever brings it (Section 7.4). One that names
-        this device as host it leaves to the group owner's tool."""
+        this device as host it leaves to the group owner, who gives it the group copy."""
         state = value["group_state"]
         group = self.group_reached(value["owner_key_updates"])
         own_line = value["own_line"][0] if value["own_line"] else None
@@ -926,6 +934,7 @@ class Device:
 
     def take_group_state_update(self, _pipe: Pipe, value: dict[str, Any]) -> None:
         state = value["group_state"]
+        self.tell("group_state_update_came", names_number=value["group_state_number"])
         if self.state_order is not None and order_of(state) < self.state_order:
             return
         group = self.group_reached(value["owner_key_updates"])
@@ -1142,7 +1151,7 @@ class Device:
 
     def bind_group(self, group: dict[str, Any]) -> None:
         """The cipher suite and Group the group owner gives the host of the first group state
-        outside the bus (Section 11.1)."""
+        with which it creates the group (Section 11.2)."""
         self.group = group
 
     def line_of(self, device: bytes) -> dict[str, Any] | None:
@@ -1196,16 +1205,15 @@ class Device:
         ]
         return {"neighbors": neighbors}
 
-    def full_group_state_holds(self, value: dict[str, Any]) -> bool:
-        """Whether a FullGroupState is what the group owner signed in the epoch this device holds: the
-        signature, the two roots over the lines and the hash of each name (Sections 6.1 to 6.4 and
-        6.8)."""
+    def full_group_state_holds(self, value: dict[str, Any], group: dict[str, Any] | None) -> bool:
+        """Whether a FullGroupState is what the group owner signed in `group`: the signature, the two
+        roots over the lines and the hash of each name (Sections 6.1 to 6.4 and 6.8)."""
         state, lines, names = value["group_state"], value["lines"], value["display_names"]
         encoded = [self.wire.write("GroupStateLine", line) for line in lines]
         keys = sorted({self.wire.key_reference(line["member_key"]) for line in lines})
         return (
-            self.group is not None
-            and self.approved(state, self.group)
+            group is not None
+            and self.approved(state, group)
             and len(keys) == len(lines) == len(names["member_names"]) == state["line_count"]
             and tree.root(self.wire.digest, encoded) == state["root"]
             and tree.root(self.wire.digest, keys) == state["key_root"]
@@ -1220,7 +1228,7 @@ class Device:
         return self.wire.ref(label, self.wire.write("SaltedName", salted_name))
 
     def take_owner_key_update(self, update: dict[str, Any]) -> bool:
-        """Takes the next owner key update of an owner request (Section 11); gives whether it did."""
+        """Takes the next owner key update the group owner gives it (Section 11.4); gives whether it did."""
         group = self.group_reached([update])
         if group is None:
             self.tell("owner_message_refused", type="OwnerKeyUpdate")
@@ -1231,10 +1239,10 @@ class Device:
         return True
 
     def take_full_group_state(self, value: dict[str, Any]) -> bool:
-        """Takes a later full group state of an owner request (Sections 6.4 and 11), as the host it
+        """Takes a later full group state the group owner gives it (Sections 6.4 and 11.3), as the host it
         names, as a former host or as a removed one; gives whether it did."""
         state, lines = value["group_state"], value["lines"]
-        if not self.full_group_state_holds(value):
+        if not self.full_group_state_holds(value, self.group):
             self.tell("owner_message_refused", type="FullGroupState")
             return False
         if self.group_state is not None and order_of(state) <= order_of(self.group_state):
@@ -1243,6 +1251,7 @@ class Device:
         own_index = next((index for index, line in enumerate(lines) if line["member_key"] == self.public_key), None)
         own_line = None if own_index is None else self.proven_among(lines, own_index)
         host_line = self.proven_among(lines, state["host"])
+        epoch_before = self.group_state["group"]["epoch"] if self.group_state else self.epoch
         self.hold_group_state([], self.require_group(), state, host_line, own_line)
         names = value["display_names"]
         self.group_name = names["group_name"]
@@ -1255,13 +1264,23 @@ class Device:
             self.hosted[former.full["group_state"]["group_state_number"]] = former
         self.host = HostState(value, lines)
         self.certify()
-        if former is None and self.send_host_lines:
-            for line in lines:
-                device = self.wire.key_reference(line["member_key"])
-                if device != self.reference and not self.keeps_from(device):
-                    self.send_host_line(device, b"", self.epoch)
+        if self.send_host_lines:
+            self.send_host_lines_of_a_new_state(epoch_before, new_host=former is None)
         self.send_to_pipes()
         return True
+
+    def send_host_lines_of_a_new_state(self, epoch_before: int, *, new_host: bool) -> None:
+        """The HostLines that go out with a group state the group owner gave this host: as a new host one
+        to every device it names, otherwise those it owes since an announcement (Section 7.4)."""
+        if new_host:
+            named = [self.wire.key_reference(line["member_key"]) for line in self.host.lines] if self.host else []
+            for device in named:
+                if device != self.reference and not self.keeps_from(device):
+                    self.send_host_line(device, b"", epoch_before)
+            return
+        for peer in list(self.peers.values()):
+            if peer.host_line_owed_from is not None and not self.keeps_from(peer.device):
+                self.send_owed_host_line(peer, peer.host_line_owed_from)
 
     def send_to_pipes(self) -> None:
         """What the host of a new group state sends over the pipes of its session: a new device it
@@ -1315,7 +1334,8 @@ class Device:
         }
         value = merge(value, self.with_line_sets(changes))
         data = self.wire.signed("GroupStateCertificate", value, self.private_key, value["group"])
-        return self.wire.read("GroupStateCertificate", data)
+        # Not read back: a test may ask for a certificate that breaks a rule.
+        return value | {"host_signature": data[len(data) - self.wire.signature_length("GroupStateCertificate") :]}
 
     def with_line_sets(self, changes: dict[str, Any]) -> dict[str, Any]:
         """`changes` with each {"lines": [...]} written as the one encoding of that set of line
@@ -1383,6 +1403,10 @@ class Device:
     def take_state_request(self, pipe: Pipe, value: dict[str, Any]) -> None:
         self.tell("state_request_taken", device=pipe.peer.device, group_state_number=value["group_state_number"])
         if not self.is_host or not self.send_updates:
+            return
+        if self.epoch_of_state() < pipe.group["epoch"]:
+            # No owner key update leads from there to the group state it holds (Section 9.11).
+            self.tell("state_request_of_a_later_epoch", device=pipe.peer.device)
             return
         if self.updates_from(pipe.group["epoch"]) is None:
             self.seal_content(pipe, self.update_unavailable())
@@ -1572,112 +1596,34 @@ class Device:
         )
         self.tell("admission_request_held", device=pipe.peer.device)
 
-    def signed_admission_request(self, kept: dict[str, Any], group: dict[str, Any]) -> dict[str, Any]:
-        """The AdmissionRequest of what it keeps of a new device, in the Group of the request it
-        answers, whatever epoch the new device bootstrapped in (Sections 8.5 and 11.4)."""
-        request = {
-            "header": {},
-            "cipher_suite": self.wire.suite_number,
-            "group": group,
-            "host": self.reference,
-            **kept,
-            "host_signature": b"",
-        }
-        return self.wire.read("AdmissionRequest", self.signed_message("AdmissionRequest", request, group))
+    # What the group owner does on the host (format.md, Sections 11.3 to 11.5).
 
-    def take_owner_request(self, data: bytes, value: dict[str, Any], from_address: bytes) -> None:
-        """Opens a request of the group owner's tool, takes its messages and answers it (Sections
-        11.3 and 11.4)."""
-        if self.session is None or self.group is None or value["recipient"] != self.reference:
-            return
-        opened_in = self.group
-        info = self.wire.write(
-            "OwnerRequestInfo",
-            {
-                "label": OWNER_REQUEST_LABEL,
-                "cipher_suite": self.wire.suite_number,
-                "group": self.group,
-                "recipient": self.reference,
-                "recipient_session": self.session.reference,
-            },
-        )
-        receiver = self.wire.suite.hpke.setup_base_receiver(value["enc"], self.session.private_key, info)
-        aad = data[: len(data) - len(value["ciphertext"])]
-        try:
-            content = receiver.open(aad, value["ciphertext"])
-        except Exception:
-            self.tell("owner_request_not_opened")
-            return
-        messages = split_messages(self.wire.read("OwnerRequestContent", content)["messages"])
-        authorized = False
-        taken_state = False
+    def take_from_owner(self, messages: list[bytes]) -> None:
+        """Takes the full group states and owner key updates that the group owner approved for this
+        device, in order. A device of the attacker makes no group copy before it takes them."""
+        opened_in, taken_state = self.group, False
         for message in messages:
-            type_name, content_value = self.wire.read_any(message)
-            self.tell("owner_message", kind=codec.read_header(message, self.wire.schema)["kind"])
-            self.owner_messages.append((type_name, content_value))
+            type_name, value = self.wire.read_any(message)
             if type_name == "OwnerKeyUpdate":
-                self.take_owner_key_update(content_value)
+                self.take_owner_key_update(value)
             elif type_name == "FullGroupState":
-                taken_state = self.take_full_group_state(content_value) or taken_state
-            elif type_name == "OwnerRequestAuthorization":
-                authorized = self.authorizes(message, content_value, value, opened_in)
-        held = self.admission_requests if authorized and self.is_host else []
-        requests = [self.signed_admission_request(kept, opened_in) for kept in held]
-        if authorized and not self.response_variant and "AdmissionRequest" not in self.message_changes:
-            self.admission_requests = []
-        self.host_response(receiver, value["enc"], from_address, requests)
-        # It answers in the session the request was sealed to, and only then begins the new one
-        # (Section 11.3).
-        if self.group != opened_in:
+                taken_state = self.take_full_group_state(value) or taken_state
+            else:
+                raise ValueError(f"the group owner approves no {type_name}")
+        self.show_new_state(opened_in, taken_state=taken_state)
+
+    def show_new_state(self, before: dict[str, Any] | None, *, taken_state: bool) -> None:
+        """In another epoch than that of `before` it begins a session; in the same one it announces
+        its session again with its line of the group state it took (Sections 7.1 and 7.5)."""
+        if self.group != before:
             self.start_session()
         elif taken_state:
             self.announce_again()
 
-    def authorizes(self, data: bytes, value: dict[str, Any], request: dict[str, Any], group: dict[str, Any]) -> bool:
-        """Whether an OwnerRequestAuthorization is of this request and signed in `group`, the epoch the
-        request was opened in (Section 11.3)."""
-        holds = (
-            value["recipient"] == request["recipient"]
-            and value["recipient_session"] == request["recipient_session"]
-            and value["request_ref"] == self.wire.ref(REQUEST_REFERENCE, request["enc"])
-            and self.wire.verifies("OwnerRequestAuthorization", data, group["owner_key"], group, by_owner=True)
-        )
-        if not holds:
-            self.tell("owner_message_refused", type="OwnerRequestAuthorization")
-        return holds
-
-    def host_response(self, receiver: Any, enc: bytes, from_address: bytes, requests: list[dict[str, Any]]) -> None:
-        lengths = self.wire.lengths
-        variant = self.response_variant
-        keyed_by = (receiver, enc)
-        if variant == RESPONSE_OTHER_REQUEST and self.last_request is not None:
-            keyed_by = self.last_request
-        self.last_request = (receiver, enc)
-        secret = keyed_by[0].export(HOST_RESPONSE_LABEL, lengths["Nr"])
-        if variant == RESPONSE_NOT_EXPORTED:
-            secret = bytes(lengths["Nr"])
-        response_nonce = self.random.take("response nonce", lengths["Nr"])
-        prk = self.wire.suite.hkdf_extract(keyed_by[1] + response_nonce, secret)
-        key = self.wire.suite.expand_with_label(prk, RESPONSE_KEY, b"", lengths["Nk"])
-        nonce = self.wire.suite.expand_with_label(prk, RESPONSE_NONCE, b"", lengths["Nn"])
-        if variant == ADMISSION_UNSIGNED:
-            requests = [merge(request, {"host_signature": FLIP}) for request in requests]
-        content = self.wire.write("HostResponseContent", {"admission_requests": requests})
-        if variant == RESPONSE_TAIL:
-            content += bytes(1)
-        placeholder = bytes(len(content) + lengths["Nt"])
-        unsealed = self.wire.write(
-            "HostResponse",
-            {
-                "header": {},
-                "request_ref": self.wire.ref(REQUEST_REFERENCE, enc),
-                "response_nonce": response_nonce,
-                "ciphertext": placeholder,
-            },
-        )
-        aad = unsealed[: len(unsealed) - len(placeholder)]
-        self.send(reply_to(from_address), aad + self.wire.suite.aead.seal(key, nonce, aad, content))
-        self.tell("host_response_sent", admission_requests=len(requests))
+    def take_admission_requests(self) -> list[dict[str, Any]]:
+        """What it kept of each new device, which it then keeps no more."""
+        kept, self.admission_requests = self.admission_requests, []
+        return kept
 
     # Every message that comes in.
 
@@ -1692,7 +1638,8 @@ class Device:
         elif type_name in rules.ANNOUNCEMENTS:
             self.take_announcement(data, None, from_address)
         elif type_name == "AnnouncementWithLine":
-            self.take_announcement(value["announcement"], value["line"], from_address, value["group_state_number"])
+            line_state = (value["group_state_epoch"], value["group_state_number"])
+            self.take_announcement(value["announcement"], value["line"], from_address, line_state)
         elif type_name == "HostLine":
             self.take_host_line(value)
         elif type_name == "NewDeviceAnnouncement":
@@ -1711,8 +1658,6 @@ class Device:
             self.take_short_code_confirmation(value)
         elif type_name == "ShortCodeDeviceConfirmation":
             self.take_short_code_device_confirmation(data, value, from_address)
-        elif type_name == "OwnerRequest":
-            self.take_owner_request(data, value, from_address)
         elif type_name in OWNER_MESSAGES_IN_THE_CLEAR:
             self.owner_messages.append((type_name, value))
             self.tell("message_ignored", type=type_name)
@@ -1747,6 +1692,7 @@ class Device:
             "device_signature": b"",
         }
         type_name = "SessionAnnouncement"
+        pipe = None
         if device is not None:
             pipe = self.pipe_for(self.peers[device], PAIR, group)
             secret, encapsulation = self.encapsulate(pipe.peer.session_key)
@@ -1767,6 +1713,9 @@ class Device:
         data = self.wire.signed(type_name, merge(value, changes), self.private_key, group)
         if signed_changes:
             data = self.wire.write(type_name, merge(self.wire.read(type_name, data), signed_changes))
+        if pipe is not None and not (changes or signed_changes or fresh_session_key):
+            # The other side may have answered an earlier announcement of this session already.
+            self.complete(pipe)
         return self.with_line(data)
 
     def evidence(self, variant: str = "", signer: bytes | None = None) -> bytes:
@@ -1844,15 +1793,16 @@ class Device:
         device: bytes,
         changes: dict[str, Any],
         certificate_changes: dict[str, Any],
-        held_number: int = 0,
+        held_number: int,
         *,
         absent: bytes | None = None,
         own_line_of: bytes | None = None,
     ) -> bytes:
-        """Seals to `device` a group state update packet with `changes`, whose group state certificate
-        has `certificate_changes` and is signed with its device key. With `absent`, no own line and
-        the proof that the key reference `absent` is absent in its place; with `own_line_of`, the
-        line and the name of that device, with a right proof, in place of the receiver's."""
+        """Seals to `device`, which holds the group state `held_number`, a group state update packet with
+        `changes`, whose group state certificate has `certificate_changes` and is signed with its device
+        key. With `absent`, no own line and the proof that the key reference `absent` is absent in its
+        place; with `own_line_of`, the line and the name of that device, with a right proof, in place
+        of the receiver's."""
         value = self.group_state_update_value(device, held_number)
         if absent is not None:
             value |= {"own_line": [], "own_absence": self.absence_proof(absent)}
@@ -1913,15 +1863,16 @@ class Device:
         }
         return self.wire.write("HostLine", merge(message, changes))
 
-    def host_line_of(self, full_group_state: bytes, device: bytes) -> bytes:
+    def host_line_of(self, full_group_state: bytes, device: bytes, updates: list[bytes]) -> bytes:
         """The HostLine for `device` of any full group state that names it (Section 7.4), whoever is
-        its host: anyone who holds the lines can make it, since only the group owner signs in it."""
+        its host, with the owner key updates `updates`: anyone who holds the lines can make it, since
+        only the group owner signs in it."""
         value = self.wire.read("FullGroupState", full_group_state)
         state, lines = value["group_state"], value["lines"]
         keys = [self.wire.key_reference(line["member_key"]) for line in lines]
         message = {
             "header": {},
-            "owner_key_updates": [],
+            "owner_key_updates": [self.wire.read("OwnerKeyUpdate", update) for update in updates],
             "group_state": state,
             "host_line": self.proven_among(lines, state["host"]),
             "own_line": [self.proven_among(lines, keys.index(device))],

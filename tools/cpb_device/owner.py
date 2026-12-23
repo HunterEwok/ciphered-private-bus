@@ -1,13 +1,14 @@
 # SPDX-License-Identifier: MPL-2.0
 # Copyright (C) 2026 HunterEwok
 
-"""A group owner's tool as far as the captured devices and their tests need one: the Group, full
-group states, owner requests and the admission requests of a host response (format.md, Sections
-6.1 to 6.5, 11.3 and 11.4). It is not the tool under test; it stands in for one where a test runs
-captured devices without a core."""
+"""The group owner as far as the tests need one: the owner keys, which the group owner holds outside the
+core, and what they sign, the Group, full group states, owner key updates, group closures, next owner
+key proofs and group copies (format.md, Sections 6.1 to 6.6, 6.9 and 11.5). It writes them from the
+format alone, for the captured devices and for a core that a test gives what no honest host makes."""
 
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from typing import Any
 
 from cpb_format import rules
@@ -17,17 +18,14 @@ from cpb_device.device import merge
 from cpb_device.wire import (
     DISPLAY_NAME,
     GROUP_NAME,
-    HOST_RESPONSE_LABEL,
     NEXT_OWNER_KEY,
-    OWNER_REQUEST_LABEL,
-    REQUEST_REFERENCE,
-    RESPONSE_KEY,
-    RESPONSE_NONCE,
     RandomSource,
     Wire,
 )
 
 SESSION_LIFETIME = 3600
+# The number of the first group state of each epoch (Section 2.4, first_group_state_number).
+FIRST_GROUP_STATE = 1
 
 # Which owner key an owner key update reveals or a group closure names (Sections 6.5 and 6.6): the
 # next owner key the Group names by its hash, the owner key of the Group itself, or a new key the
@@ -35,17 +33,61 @@ SESSION_LIFETIME = 3600
 NEXT_KEY = "next"
 CURRENT_KEY = "current"
 FRESH_KEY = "fresh"
+# The field of a group copy that holds the group state (Section 11.5).
+FULL_GROUP_STATE_FIELD = "full_group_state"
+
+
+@dataclass
+class DraftLine:
+    """A line of a draft: the device, its display name with its salt, and the lines it may send to."""
+
+    key: bytes
+    name: dict[str, Any]
+    permitted: set[int] = field(default_factory=set)
+
+
+@dataclass
+class Draft:
+    """A group state the group owner has not approved yet (Section 11.3)."""
+
+    group_name: dict[str, Any]
+    session_lifetime: int
+    host: int = 0
+    lines: list[DraftLine] = field(default_factory=list)
+
+    @classmethod
+    def of(cls, full: dict[str, Any]) -> Draft:
+        """A draft as it begins: the full group state `full`."""
+        state, names = full["group_state"], full["display_names"]
+        lines = [
+            DraftLine(line["member_key"], name, set(rules.line_set_members(line["permissions"])))
+            for line, name in zip(full["lines"], names["member_names"], strict=True)
+        ]
+        return cls(names["group_name"], state["max_session_lifetime"], state["host"], lines)
+
+    def keep(self, kept: list[int]) -> None:
+        """Leaves the lines `kept` alone; the numbers of the lines in the permissions follow. Without the
+        line of the host the first line is the host's until another is named."""
+        place = {index: position for position, index in enumerate(kept)}
+        self.lines = [self.lines[index] for index in kept]
+        for line in self.lines:
+            line.permitted = {place[index] for index in line.permitted if index in place}
+        self.host = place.get(self.host, 0)
+
+    def link_all(self) -> None:
+        """Every line but the host's may send to every other line."""
+        for index, line in enumerate(self.lines):
+            line.permitted = set() if index == self.host else set(range(len(self.lines))) - {index}
 
 
 class Owner:
-    """The group owner's tool, as far as the test needs it: the Group, full group states and owner
-    requests (format.md, Sections 6.1 to 6.5 and 11.3)."""
+    """The group owner, as far as a test needs one."""
 
     def __init__(self, suite_number: int, seed: bytes = b"owner") -> None:
         self.wire = Wire(suite_number)
         self.random = RandomSource(seed)
-        # Every owner key it made, private by public: a tool that holds its owner keys outside the
-        # library (api.md 5.4) asks it for each signature.
+        # Every owner key it made, private by public: a core asks it for each signature of the group
+        # owner (api.md 5.4).
         self.private_keys: dict[bytes, bytes] = {}
         self.public_key = self.new_key()
         self.private_key = self.private_keys[self.public_key]
@@ -59,7 +101,6 @@ class Owner:
         # The cipher suite its next owner key names (Section 6.5): the one of the group, unless an
         # update was made to name another.
         self.next_suite = suite_number
-        self.requests: dict[bytes, Any] = {}
         # The Group of the epoch before the current one, and its next owner key, once an update moved it.
         self.previous: tuple[dict[str, Any], bytes] | None = None
 
@@ -112,22 +153,26 @@ class Owner:
         next_suite: int | None = None,
         foreign_suite: int | None = None,
         context: dict[str, Any] | None = None,
+        after: bytes | None = None,
     ) -> bytes:
         """An owner key update of the Group it holds (Section 6.5) that reveals the key `revealed`
         names, signed with that key over the Group the update names, with `changes` made before the
-        signature and `signed_changes` after it. With `advance` the store then holds the Group of the
+        signature and `signed_changes` after it. With `advance` it then holds the Group of the
         next epoch, as a device that takes the update does. With `next_suite` the hash of the key after
         the revealed one covers that cipher suite in place of the suite of the group, so the next
         update reveals a NextOwnerKey of that suite. With `foreign_suite` it is the update of a group
         of that cipher suite in the same epoch, right in every field. With `context` the update names
-        its Group and the signature covers that Group with `context` merged into it (Section 3.4)."""
+        its Group and the signature covers that Group with `context` merged into it (Section 3.4).
+        With `after` that key, one it made, is the next owner key after the revealed one, so that a core
+        can make the same update (Section 11.6)."""
         if foreign_suite is not None:
             foreign = Owner(foreign_suite, b"group of another suite")
             foreign.group["epoch"] = self.group["epoch"]
             return foreign.key_update()
         new_owner_key = self.owner_key(revealed)
         suite_after = next_suite or self.wire.suite_number
-        after = self.new_key() if next_suite is None else self.key_named_for(next_suite)
+        if after is None:
+            after = self.new_key() if next_suite is None else self.key_named_for(next_suite)
         next_after = self.wire.write("NextOwnerKey", self.next_owner_key(after, suite_after))
         update = {
             "header": {},
@@ -153,6 +198,19 @@ class Owner:
             self.public_key, self.private_key, self.next_key = new_owner_key, private_key, after
             self.next_suite = suite_after
         return self.resigned("OwnerKeyUpdate", signed, signed_changes)
+
+    def follow_update(self, next_key: bytes) -> None:
+        """Holds the Group a core made with an owner key update of its own (Section 11.4) that named
+        `next_key` as the next owner key after the revealed one."""
+        self.previous = (self.group, self.next_key)
+        next_owner = self.wire.write("NextOwnerKey", self.next_owner_key(next_key))
+        self.group = {
+            "owner_key": self.next_key,
+            "epoch": self.group["epoch"] + 1,
+            "next_owner_key_hash": self.wire.ref(NEXT_OWNER_KEY, next_owner),
+        }
+        self.public_key, self.private_key = self.next_key, self.private_keys[self.next_key]
+        self.next_key, self.next_suite = next_key, self.wire.suite_number
 
     def closure(
         self,
@@ -198,29 +256,68 @@ class Owner:
     ) -> bytes:
         """The line `host` is the host's; every other line may send to every line but its own, except
         that neither of the two lines `unlinked` may send to the other."""
-        names = [self.salted(name) for _, name in members]
-        lines = []
-        for index, (key, _) in enumerate(members):
+        draft = Draft(self.salted(b"group"), SESSION_LIFETIME, host=host)
+        for index, (key, name) in enumerate(members):
             apart = unlinked if unlinked is not None and index in unlinked else (index,)
-            others = [other for other in range(len(members)) if other not in apart]
-            permissions = rules.line_set_of([] if index == host else others, len(members))
-            lines.append(
-                {
-                    "member_key": key,
-                    "permissions": permissions,
-                    "display_name_hash": self.wire.ref(DISPLAY_NAME, self.wire.write("SaltedName", names[index])),
-                }
-            )
-        group_name = self.salted(b"group")
+            others = {other for other in range(len(members)) if other not in apart}
+            draft.lines.append(DraftLine(key, self.salted(name), set() if index == host else others))
+        return self.approved(number, draft, state_changes=state_changes, full_changes=full_changes)
+
+    def next_group_state(self, held: dict[str, Any], changes: dict[str, Any]) -> bytes:
+        """The full group state the group owner approves after `held` (Section 11.3), in the Group it holds
+        itself: `held` without the devices of `removed`, with those of `added`, and with the group name,
+        the session lifetime and the host that `changes` name. With `link_all` every line but the host's
+        may send to every other; then each of `permissions` changes whether `sender` may send to
+        `receiver`. Devices are named by key reference; one of `added` has a `key` and a `name`. The
+        first group state of an epoch has the number 1 (Section 6.1)."""
+        draft = Draft.of(held)
+        removed = set(changes.get("removed", []))
+        references = [self.wire.key_reference(line.key) for line in draft.lines]
+        draft.keep([index for index, reference in enumerate(references) if reference not in removed])
+        draft.lines += [DraftLine(added["key"], self.salted(added["name"])) for added in changes.get("added", [])]
+        index_of = {self.wire.key_reference(line.key): index for index, line in enumerate(draft.lines)}
+        draft.host = index_of[changes["host"]] if "host" in changes else draft.host
+        if changes.get("link_all", False):
+            draft.link_all()
+        for permission in changes.get("permissions", []):
+            sender, receiver = draft.lines[index_of[permission["sender"]]], index_of[permission["receiver"]]
+            sender.permitted = sender.permitted - {receiver} | ({receiver} if permission["allowed"] else set())
+        draft.lines[draft.host].permitted = set()
+        if "group_name" in changes:
+            draft.group_name = self.salted(changes["group_name"])
+        draft.session_lifetime = changes.get("session_lifetime", draft.session_lifetime)
+        same_epoch = held["group_state"]["group"]["epoch"] == self.group["epoch"]
+        number = held["group_state"]["group_state_number"] + 1 if same_epoch else FIRST_GROUP_STATE
+        return self.approved(number, draft)
+
+    def approved(
+        self,
+        number: int,
+        draft: Draft,
+        *,
+        state_changes: dict[str, Any] | None = None,
+        full_changes: dict[str, Any] | None = None,
+    ) -> bytes:
+        """The full group state of `draft` with the number `number`, signed by the group owner."""
+        names = [line.name for line in draft.lines]
+        lines = [
+            {
+                "member_key": line.key,
+                "permissions": rules.line_set_of(sorted(line.permitted), len(draft.lines)),
+                "display_name_hash": self.wire.ref(DISPLAY_NAME, self.wire.write("SaltedName", line.name)),
+            }
+            for line in draft.lines
+        ]
+        group_name = draft.group_name
         encoded = [self.wire.write("GroupStateLine", line) for line in lines]
-        keys = sorted(self.wire.key_reference(key) for key, _ in members)
+        keys = sorted(self.wire.key_reference(line.key) for line in draft.lines)
         state = {
             "header": {},
             "cipher_suite": self.wire.suite_number,
             "group": self.group,
             "group_state_number": number,
-            "host": host,
-            "max_session_lifetime": SESSION_LIFETIME,
+            "host": draft.host,
+            "max_session_lifetime": draft.session_lifetime,
             "group_name_hash": self.wire.ref(GROUP_NAME, self.wire.write("SaltedName", group_name)),
             "line_count": len(lines),
             "root": tree.root(self.wire.digest, encoded),
@@ -248,101 +345,46 @@ class Owner:
         signed = self.wire.signed("GroupState", named, self.private_key, group, by_owner=True)
         return self.wire.read("GroupState", signed)["owner_signature"]
 
-    def request(
+    def next_owner_key_proof(
         self,
-        announcement: bytes,
-        host_key: bytes,
-        messages: list[bytes],
         *,
-        authorized: bool = False,
-        authorizations: int = 0,
-        authorization_fields: dict[str, Any] | None = None,
-        authorization_changes: dict[str, Any] | None = None,
-        to_another_key: bool = False,
-        in_previous_epoch: bool = False,
-        content: bytes | None = None,
+        signing: str = NEXT_KEY,
+        changes: dict[str, Any] | None = None,
+        signed_changes: dict[str, Any] | None = None,
     ) -> bytes:
-        """An owner request to the session of `announcement` with `messages` and, after them, as many
-        authorizations as asked (one if `authorized`) (Section 11.3), each with
-        `authorization_fields` made before its signature and `authorization_changes` after it. With
-        `to_another_key` it is sealed to a new key pair of its own, so the secret it encapsulates is
-        not one the session can take. With `in_previous_epoch` the request and its authorizations are
-        of the Group before the last update that moved the store, as a request that carries that update
-        is. With `content`, those bytes are sealed as the OwnerRequestContent in place of the
-        messages."""
-        group = self.previous[0] if in_previous_epoch and self.previous is not None else self.group
-        value = self.wire.read("SessionAnnouncement", announcement)
-        if not self.wire.verifies("SessionAnnouncement", announcement, host_key, group):
-            raise ValueError("the session announcement is not signed by the host")
-        info = self.wire.write(
-            "OwnerRequestInfo",
-            {
-                "label": OWNER_REQUEST_LABEL,
-                "cipher_suite": self.wire.suite_number,
-                "group": group,
-                "recipient": value["device"],
-                "recipient_session": self.wire.session_reference(value["session_key"]),
-            },
-        )
-        randomness = self.random.take("hpke", self.wire.suite.kem.randomness_length)
-        recipient_key = value["session_key"]
-        if to_another_key:
-            kem = self.wire.suite.kem
-            recipient_key = kem.key_pair(self.random.take("another key pair", kem.seed_length))[1]
-        enc, sender = self.wire.suite.hpke.setup_base_sender(recipient_key, info, randomness)
-        for _ in range(max(authorizations, int(authorized))):
-            authorization = {
-                "header": {},
-                "recipient": value["device"],
-                "recipient_session": self.wire.session_reference(value["session_key"]),
-                "request_ref": self.wire.ref(REQUEST_REFERENCE, enc),
-                "owner_signature": b"",
-            }
-            authorization = merge(authorization, authorization_fields or {})
-            private_key = self.private_keys[group["owner_key"]] if in_previous_epoch else self.private_key
-            signed = self.wire.signed("OwnerRequestAuthorization", authorization, private_key, group, by_owner=True)
-            if authorization_changes:
-                written = merge(self.wire.read("OwnerRequestAuthorization", signed), authorization_changes)
-                signed = self.wire.write("OwnerRequestAuthorization", written)
-            messages = [*messages, signed]
-        if content is None:
-            content = self.wire.write("OwnerRequestContent", {"messages": b"".join(messages)})
-        placeholder = bytes(len(content) + self.wire.lengths["Nt"])
-        unsealed = self.wire.write(
-            "OwnerRequest",
-            {
-                "header": {},
-                "recipient": value["device"],
-                "recipient_session": self.wire.session_reference(value["session_key"]),
-                "enc": enc,
-                "ciphertext": placeholder,
-            },
-        )
-        aad = unsealed[: len(unsealed) - len(placeholder)]
-        self.requests[self.wire.ref(REQUEST_REFERENCE, enc)] = (enc, sender)
-        return aad + sender.seal(aad, content)
+        """The next owner key proof of the Group it holds (Section 6.9), signed with the key `signing`
+        names, with `changes` made before the signature and `signed_changes` after it."""
+        value = {
+            "header": {},
+            "cipher_suite": self.wire.suite_number,
+            "group": self.group,
+            "owner_signature": b"",
+        }
+        value = merge(value, changes or {})
+        private_key = self.private_keys[self.owner_key(signing)]
+        signed = self.wire.signed("NextOwnerKeyProof", value, private_key, value["group"], by_owner=True)
+        return self.resigned("NextOwnerKeyProof", signed, signed_changes)
 
-    def admission_epochs(self, response: bytes) -> list[int]:
-        """The epoch of the Group of each admission request in the response to one of its requests: the
-        Group it holds, or the one before (Section 11.4)."""
-        groups = [self.group] if self.previous is None else [self.group, self.previous[0]]
-        epochs = []
-        for request in self.admission_requests(response):
-            if request["group"] not in groups:
-                raise ValueError("an admission request names a Group the store never held")
-            epochs.append(request["group"]["epoch"])
-        return epochs
-
-    def admission_requests(self, response: bytes) -> list[dict[str, Any]]:
-        value = self.wire.read("HostResponse", response)
-        enc, sender = self.requests.pop(value["request_ref"])
-        lengths = self.wire.lengths
-        secret = sender.export(HOST_RESPONSE_LABEL, lengths["Nr"])
-        prk = self.wire.suite.hkdf_extract(enc + value["response_nonce"], secret)
-        key = self.wire.suite.expand_with_label(prk, RESPONSE_KEY, b"", lengths["Nk"])
-        nonce = self.wire.suite.expand_with_label(prk, RESPONSE_NONCE, b"", lengths["Nn"])
-        aad = response[: len(response) - len(value["ciphertext"])]
-        content = self.wire.suite.aead.open(key, nonce, aad, value["ciphertext"])
-        if content is None:
-            raise ValueError("the host response does not open")
-        return self.wire.read("HostResponseContent", content)["admission_requests"]
+    def group_copy(
+        self,
+        full_group_state: bytes,
+        updates: list[bytes],
+        *,
+        proof: bytes | None = None,
+        changes: dict[str, Any] | None = None,
+    ) -> bytes:
+        """The group copy of `full_group_state` with `updates` (Section 11.5) and `proof`, or the proof
+        of the Group it holds, with `changes` made to the whole, which has no signature of its own. A
+        full group state without changes goes in as it is, also one that breaks a rule."""
+        changes = changes or {}
+        kept_whole = FULL_GROUP_STATE_FIELD not in changes
+        copied = {
+            "header": {},
+            "cipher_suite": self.wire.suite_number,
+            "owner_key_updates": [self.wire.read("OwnerKeyUpdate", update) for update in updates],
+            FULL_GROUP_STATE_FIELD: full_group_state
+            if kept_whole
+            else self.wire.read("FullGroupState", full_group_state),
+            "next_owner_key_proof": self.wire.read("NextOwnerKeyProof", proof or self.next_owner_key_proof()),
+        }
+        return self.wire.write("GroupCopy", merge(copied, changes))

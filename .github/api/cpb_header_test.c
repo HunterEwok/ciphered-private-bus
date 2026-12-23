@@ -16,6 +16,7 @@ _Static_assert(CPB_CODE_SECRET_LENGTH == 32u, "CPB_CODE_SECRET_LENGTH of the for
 _Static_assert(CPB_KEY_POINTER_LENGTH == 8u, "CPB_KEY_POINTER_LENGTH of the format");
 _Static_assert(CPB_MAX_MEMBERS == 65535u, "CPB_MAX_MEMBERS of the format");
 _Static_assert(CPB_MAX_EPOCH == 65535u, "CPB_MAX_EPOCH of the format");
+_Static_assert(CPB_FIRST_GROUP_STATE_NUMBER == 1u, "CPB_FIRST_GROUP_STATE_NUMBER of the format");
 _Static_assert(CPB_CLOSURE_STATE_NUMBER == 4294967295u, "CPB_CLOSURE_STATE_NUMBER of the format");
 _Static_assert(CPB_MAX_LINE_LIST_ENTRIES == 4096u, "CPB_MAX_LINE_LIST_ENTRIES of the format");
 _Static_assert(CPB_MAX_PATH_HASHES == 16u, "CPB_MAX_PATH_HASHES of the format");
@@ -52,8 +53,6 @@ _Static_assert(sizeof(cpb_transfer_end_reason) == sizeof(uint32_t), "cpb_transfe
 _Static_assert(sizeof(cpb_record_kind) == sizeof(uint32_t), "cpb_record_kind is 32 bits");
 _Static_assert(sizeof(cpb_store_operation) == sizeof(uint32_t), "cpb_store_operation is 32 bits");
 _Static_assert(sizeof(cpb_event_kind) == sizeof(uint32_t), "cpb_event_kind is 32 bits");
-_Static_assert(sizeof(cpb_tool_event_kind) == sizeof(uint32_t), "cpb_tool_event_kind is 32 bits");
-_Static_assert(sizeof(cpb_draft_kind) == sizeof(uint32_t), "cpb_draft_kind is 32 bits");
 
 /* Every function is declared with the parameters of api.toml. */
 int cpb_header_test(void);
@@ -75,6 +74,14 @@ int cpb_header_test(void)
         const cpb_log_record *, char *, size_t, size_t *) =
         cpb_describe_log_record;
     (void)cpb_describe_log_record_pointer;
+    cpb_status (*cpb_make_owner_key_pair_pointer)(
+        cpb_cipher_suite, const uint8_t *, size_t, uint8_t *, size_t, size_t *, uint8_t *, size_t, size_t *) =
+        cpb_make_owner_key_pair;
+    (void)cpb_make_owner_key_pair_pointer;
+    cpb_status (*cpb_sign_with_owner_key_pointer)(
+        cpb_cipher_suite, const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *, size_t, uint8_t *, size_t, size_t *) =
+        cpb_sign_with_owner_key;
+    (void)cpb_sign_with_owner_key_pointer;
     cpb_status (*cpb_core_memory_size_pointer)(
         const cpb_core_config *, size_t *) =
         cpb_core_memory_size;
@@ -109,10 +116,6 @@ int cpb_header_test(void)
         const cpb_core *, uint8_t *, size_t, size_t *) =
         cpb_core_get_device_key;
     (void)cpb_core_get_device_key_pointer;
-    cpb_status (*cpb_core_bind_group_pointer)(
-        cpb_core *, const cpb_group_binding *) =
-        cpb_core_bind_group;
-    (void)cpb_core_bind_group_pointer;
     cpb_status (*cpb_core_start_session_pointer)(cpb_core *, uint64_t) = cpb_core_start_session;
     (void)cpb_core_start_session_pointer;
     cpb_status (*cpb_core_set_session_lifetime_pointer)(
@@ -243,133 +246,57 @@ int cpb_header_test(void)
         cpb_core *, uint64_t, uint32_t) =
         cpb_core_revoke_bootstrapping_code;
     (void)cpb_core_revoke_bootstrapping_code_pointer;
-    cpb_status (*cpb_tool_memory_size_pointer)(
-        const cpb_tool_config *, size_t *) =
-        cpb_tool_memory_size;
-    (void)cpb_tool_memory_size_pointer;
-    cpb_status (*cpb_tool_init_pointer)(
-        cpb_tool **, void *, size_t, const cpb_tool_config *) =
-        cpb_tool_init;
-    (void)cpb_tool_init_pointer;
-    cpb_status (*cpb_tool_wipe_pointer)(cpb_tool *) = cpb_tool_wipe;
-    (void)cpb_tool_wipe_pointer;
-    cpb_status (*cpb_tool_set_diagnostics_mode_pointer)(
-        cpb_tool *, cpb_diagnostics_mode) =
-        cpb_tool_set_diagnostics_mode;
-    (void)cpb_tool_set_diagnostics_mode_pointer;
-    cpb_status (*cpb_tool_add_entropy_pointer)(
-        cpb_tool *, const uint8_t *, size_t) =
-        cpb_tool_add_entropy;
-    (void)cpb_tool_add_entropy_pointer;
-    cpb_status (*cpb_tool_load_record_pointer)(
-        cpb_tool *, cpb_record_kind, uint32_t, uint64_t, uint64_t, const uint8_t *, size_t) =
-        cpb_tool_load_record;
-    (void)cpb_tool_load_record_pointer;
-    cpb_status (*cpb_tool_set_external_owner_keys_pointer)(
-        cpb_tool *, const uint8_t *, size_t, const uint8_t *, size_t) =
-        cpb_tool_set_external_owner_keys;
-    (void)cpb_tool_set_external_owner_keys_pointer;
-    cpb_status (*cpb_tool_set_external_next_owner_key_pointer)(
-        cpb_tool *, const uint8_t *, size_t) =
-        cpb_tool_set_external_next_owner_key;
-    (void)cpb_tool_set_external_next_owner_key_pointer;
-    cpb_status (*cpb_tool_poll_signature_request_pointer)(
-        cpb_tool *, cpb_signature_request *) =
-        cpb_tool_poll_signature_request;
-    (void)cpb_tool_poll_signature_request_pointer;
-    cpb_status (*cpb_tool_supply_signature_pointer)(
-        cpb_tool *, uint32_t, const uint8_t *, size_t) =
-        cpb_tool_supply_signature;
-    (void)cpb_tool_supply_signature_pointer;
-    cpb_status (*cpb_tool_cancel_signature_request_pointer)(
-        cpb_tool *, uint32_t) =
-        cpb_tool_cancel_signature_request;
-    (void)cpb_tool_cancel_signature_request_pointer;
-    cpb_status (*cpb_tool_poll_key_erasure_pointer)(
-        cpb_tool *, cpb_key_erasure_request *) =
-        cpb_tool_poll_key_erasure;
-    (void)cpb_tool_poll_key_erasure_pointer;
-    cpb_status (*cpb_tool_confirm_key_erasure_pointer)(
-        cpb_tool *, uint32_t, cpb_status, int32_t) =
-        cpb_tool_confirm_key_erasure;
-    (void)cpb_tool_confirm_key_erasure_pointer;
-    cpb_status (*cpb_tool_create_group_pointer)(
-        cpb_tool *, const uint8_t *, size_t, const uint8_t *, size_t) =
-        cpb_tool_create_group;
-    (void)cpb_tool_create_group_pointer;
-    cpb_status (*cpb_tool_get_group_pointer)(
-        const cpb_tool *, cpb_group_binding *) =
-        cpb_tool_get_group;
-    (void)cpb_tool_get_group_pointer;
-    cpb_status (*cpb_tool_draft_begin_pointer)(cpb_tool *, cpb_draft_kind) = cpb_tool_draft_begin;
-    (void)cpb_tool_draft_begin_pointer;
-    cpb_status (*cpb_tool_draft_add_member_pointer)(
-        cpb_tool *, const uint8_t *, size_t, const uint8_t *, size_t, uint16_t *) =
-        cpb_tool_draft_add_member;
-    (void)cpb_tool_draft_add_member_pointer;
-    cpb_status (*cpb_tool_draft_remove_member_pointer)(
-        cpb_tool *, const cpb_key_reference *) =
-        cpb_tool_draft_remove_member;
-    (void)cpb_tool_draft_remove_member_pointer;
-    cpb_status (*cpb_tool_draft_find_member_pointer)(
-        const cpb_tool *, const cpb_key_reference *, uint16_t *) =
-        cpb_tool_draft_find_member;
-    (void)cpb_tool_draft_find_member_pointer;
-    cpb_status (*cpb_tool_draft_set_permissions_pointer)(
-        cpb_tool *, uint16_t, uint16_t, uint16_t, bool) =
-        cpb_tool_draft_set_permissions;
-    (void)cpb_tool_draft_set_permissions_pointer;
-    cpb_status (*cpb_tool_draft_set_host_pointer)(
-        cpb_tool *, uint16_t, uint32_t) =
-        cpb_tool_draft_set_host;
-    (void)cpb_tool_draft_set_host_pointer;
-    cpb_status (*cpb_tool_draft_set_session_lifetime_pointer)(
-        cpb_tool *, uint32_t) =
-        cpb_tool_draft_set_session_lifetime;
-    (void)cpb_tool_draft_set_session_lifetime_pointer;
-    cpb_status (*cpb_tool_draft_set_group_name_pointer)(
-        cpb_tool *, const uint8_t *, size_t) =
-        cpb_tool_draft_set_group_name;
-    (void)cpb_tool_draft_set_group_name_pointer;
-    cpb_status (*cpb_tool_approve_draft_pointer)(cpb_tool *) = cpb_tool_approve_draft;
-    (void)cpb_tool_approve_draft_pointer;
-    cpb_status (*cpb_tool_update_owner_key_pointer)(cpb_tool *) = cpb_tool_update_owner_key;
-    (void)cpb_tool_update_owner_key_pointer;
-    cpb_status (*cpb_tool_close_group_pointer)(cpb_tool *) = cpb_tool_close_group;
-    (void)cpb_tool_close_group_pointer;
-    cpb_status (*cpb_tool_release_alternate_group_state_pointer)(
-        cpb_tool *) =
-        cpb_tool_release_alternate_group_state;
-    (void)cpb_tool_release_alternate_group_state_pointer;
-    cpb_status (*cpb_tool_give_owner_key_update_pointer)(
-        cpb_tool *, const uint8_t *, size_t) =
-        cpb_tool_give_owner_key_update;
-    (void)cpb_tool_give_owner_key_update_pointer;
-    cpb_status (*cpb_tool_request_admission_requests_pointer)(
-        cpb_tool *) =
-        cpb_tool_request_admission_requests;
-    (void)cpb_tool_request_admission_requests_pointer;
-    cpb_status (*cpb_tool_receive_pointer)(
-        cpb_tool *, const cpb_transport_address *, const uint8_t *, size_t) =
-        cpb_tool_receive;
-    (void)cpb_tool_receive_pointer;
-    cpb_status (*cpb_tool_poll_transmit_pointer)(
-        cpb_tool *, cpb_transmit *) =
-        cpb_tool_poll_transmit;
-    (void)cpb_tool_poll_transmit_pointer;
-    cpb_status (*cpb_tool_poll_store_pointer)(cpb_tool *, cpb_store *) = cpb_tool_poll_store;
-    (void)cpb_tool_poll_store_pointer;
-    cpb_status (*cpb_tool_confirm_store_pointer)(
-        cpb_tool *, uint32_t, cpb_status, int32_t) =
-        cpb_tool_confirm_store;
-    (void)cpb_tool_confirm_store_pointer;
-    cpb_status (*cpb_tool_poll_event_pointer)(cpb_tool *, cpb_tool_event *) = cpb_tool_poll_event;
-    (void)cpb_tool_poll_event_pointer;
-    cpb_status (*cpb_tool_poll_log_pointer)(cpb_tool *, cpb_log_record *) = cpb_tool_poll_log;
-    (void)cpb_tool_poll_log_pointer;
-    cpb_status (*cpb_tool_last_error_pointer)(
-        const cpb_tool *, cpb_log_record *) =
-        cpb_tool_last_error;
-    (void)cpb_tool_last_error_pointer;
+    cpb_status (*cpb_core_create_group_pointer)(
+        cpb_core *, cpb_cipher_suite, const uint8_t *, size_t, const uint8_t *, size_t) =
+        cpb_core_create_group;
+    (void)cpb_core_create_group_pointer;
+    cpb_status (*cpb_core_take_group_copy_pointer)(
+        cpb_core *, uint64_t, uint64_t, uint64_t, const uint8_t *, size_t, const uint8_t *, size_t) =
+        cpb_core_take_group_copy;
+    (void)cpb_core_take_group_copy_pointer;
+    cpb_status (*cpb_core_get_admission_request_pointer)(
+        const cpb_core *, uint32_t, cpb_admission_request *) =
+        cpb_core_get_admission_request;
+    (void)cpb_core_get_admission_request_pointer;
+    cpb_status (*cpb_core_drop_admission_request_pointer)(
+        cpb_core *, const uint8_t *, size_t) =
+        cpb_core_drop_admission_request;
+    (void)cpb_core_drop_admission_request_pointer;
+    cpb_status (*cpb_core_draft_begin_pointer)(cpb_core *) = cpb_core_draft_begin;
+    (void)cpb_core_draft_begin_pointer;
+    cpb_status (*cpb_core_draft_add_member_pointer)(
+        cpb_core *, const uint8_t *, size_t, const uint8_t *, size_t, uint16_t *) =
+        cpb_core_draft_add_member;
+    (void)cpb_core_draft_add_member_pointer;
+    cpb_status (*cpb_core_draft_remove_member_pointer)(
+        cpb_core *, const cpb_key_reference *) =
+        cpb_core_draft_remove_member;
+    (void)cpb_core_draft_remove_member_pointer;
+    cpb_status (*cpb_core_draft_find_member_pointer)(
+        const cpb_core *, const cpb_key_reference *, uint16_t *) =
+        cpb_core_draft_find_member;
+    (void)cpb_core_draft_find_member_pointer;
+    cpb_status (*cpb_core_draft_set_permissions_pointer)(
+        cpb_core *, uint16_t, uint16_t, uint16_t, bool) =
+        cpb_core_draft_set_permissions;
+    (void)cpb_core_draft_set_permissions_pointer;
+    cpb_status (*cpb_core_draft_set_session_lifetime_pointer)(
+        cpb_core *, uint32_t) =
+        cpb_core_draft_set_session_lifetime;
+    (void)cpb_core_draft_set_session_lifetime_pointer;
+    cpb_status (*cpb_core_draft_set_group_name_pointer)(
+        cpb_core *, const uint8_t *, size_t) =
+        cpb_core_draft_set_group_name;
+    (void)cpb_core_draft_set_group_name_pointer;
+    cpb_status (*cpb_core_approve_draft_pointer)(cpb_core *, uint64_t) = cpb_core_approve_draft;
+    (void)cpb_core_approve_draft_pointer;
+    cpb_status (*cpb_core_update_owner_key_pointer)(
+        cpb_core *, uint64_t, const uint8_t *, size_t, const uint8_t *, size_t) =
+        cpb_core_update_owner_key;
+    (void)cpb_core_update_owner_key_pointer;
+    cpb_status (*cpb_core_sign_group_closure_pointer)(
+        cpb_core *, const uint8_t *, size_t) =
+        cpb_core_sign_group_closure;
+    (void)cpb_core_sign_group_closure_pointer;
     return 0;
 }

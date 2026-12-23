@@ -33,6 +33,8 @@ pub const INPUTS_VARIABLE: &str = "CPB_FUZZ_INPUTS";
 pub const DEFAULT_INPUT_SECONDS: u64 = 5;
 /// The variable that sets the time limit of one input, in seconds.
 pub const INPUT_SECONDS_VARIABLE: &str = "CPB_FUZZ_INPUT_SECONDS";
+/// The variable that gives the seed of the one schedule to play again.
+pub const SCHEDULE_SEED_VARIABLE: &str = "CPB_FUZZ_SCHEDULE_SEED";
 /// The variable that names a file to which the fuzzers append how far they are.
 pub const PROGRESS_VARIABLE: &str = "CPB_FUZZ_PROGRESS";
 /// A fuzzer notes how far it is after this many inputs.
@@ -80,6 +82,13 @@ pub fn inputs() -> u64 {
         .and_then(|value| value.parse().ok())
         .unwrap_or(SHORT_RUN_INPUTS)
         .max(FEWEST_INPUTS)
+}
+
+/// The seed of the one schedule this run plays again, with the account of what happened: the seed of a
+/// result line, in `CPB_FUZZ_SCHEDULE_SEED`; none in a run that looks for findings.
+#[must_use]
+pub fn schedule_seed_asked() -> Option<u64> {
+    std::env::var(SCHEDULE_SEED_VARIABLE).ok().and_then(|value| value.parse().ok())
 }
 
 /// One kind of change of an input.

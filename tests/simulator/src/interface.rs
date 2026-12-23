@@ -153,6 +153,8 @@ pub enum Destination {
         /// That address.
         address: Vec<u8>,
     },
+    /// The application itself, which sends the message to nobody until the group owner says so.
+    Application,
 }
 
 impl Destination {
@@ -166,6 +168,7 @@ impl Destination {
             cpb_destination_kind::CPB_DESTINATION_REPLY => {
                 Ok(Self::Reply { address: address_bytes(function, &destination.transport_address)? })
             }
+            cpb_destination_kind::CPB_DESTINATION_APPLICATION => Ok(Self::Application),
             other => Err(Violation { function, detail: format!("destination kind {other:?}") }),
         }
     }
@@ -180,7 +183,8 @@ pub struct Transmit {
     pub bytes: Vec<u8>,
 }
 
-/// A signature the core or the tool asks of a key held outside the library (api.md 5.4).
+/// A signature the core asks of a key it does not hold: an owner key, or a device key held outside
+/// the library (api.md 5.4).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SignatureRequest {
     /// The number to answer with.

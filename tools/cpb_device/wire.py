@@ -3,7 +3,7 @@
 
 """The messages of one cipher suite as a device writes, signs, seals and reads them: the second
 reader and writer of tools/cpb_format with the algorithms of tools/cpb_crypto (format.md, Sections
-3.4, 9.1, 9.2, 10 and 11)."""
+3.4, 9.1, 9.2 and 10)."""
 
 from __future__ import annotations
 
@@ -24,13 +24,8 @@ GROUP_NAME = b"CPB group name"
 GROUP_STATE = b"CPB group state"
 CERTIFICATE = b"CPB group state certificate"
 NEXT_OWNER_KEY = b"CPB next owner key"
-REQUEST_REFERENCE = b"CPB request reference"
 ENCAPSULATION_REFERENCE = b"CPB encapsulation reference"
 BINDER_LABEL = b"CPB binder"
-OWNER_REQUEST_LABEL = b"CPB owner request"
-HOST_RESPONSE_LABEL = b"CPB host response"
-RESPONSE_KEY = b"response key"
-RESPONSE_NONCE = b"response nonce"
 PACKET_HEADER = "PacketHeader"
 SIGNATURE_CONTENT = "SignatureContent"
 NEW_DEVICE_CONTENT_NAMED = "NewDeviceContentNamed"

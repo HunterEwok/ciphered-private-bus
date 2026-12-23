@@ -5,7 +5,7 @@
 """Writes the message vectors in vectors/format/, one file for each cipher suite.
 
 Each vector is bytes and what a receiver does with them: takes them, with the value it reads, or
-discards them, with the check of api.md Appendix A.6 the text names and the section of format.md
+discards them, with the check of api.md Appendix A.5 the text names and the section of format.md
 that says so. The expected outcome of every vector is written here by hand from the text; the
 reader in tools/cpb_format must agree with each one, or nothing is written. Every accepted signed
 structure is signed by tools/cpb_crypto, so the generator runs with the libraries of
@@ -54,12 +54,12 @@ TAIL = b"\x00\x01\x02"
 # Header bytes (Section 3.1).
 MAJOR_VERSION_OFFSET = 0
 MINOR_VERSION_OFFSET = 1
-KIND_OFFSET = 2
+KIND_OFFSET = codec.KIND_OFFSET
 EARLIER_MAJOR_VERSION = codec.MAJOR_VERSION - 1
 LATER_MAJOR_VERSION = codec.MAJOR_VERSION + 1
-# Kinds no message has: the three reserved values of Section 3.1 and the first and last unassigned.
-RESERVED_KINDS = (0x00, 0x06, 0x15)
-UNASSIGNED_KINDS = (0x20, 0xFF)
+# Kinds no message has: the reserved values of Section 16.1, and the first and the last unassigned.
+RESERVED_KINDS = (0x00, 0x06, 0x11, 0x13, 0x14, 0x15, 0x16)
+UNASSIGNED_KINDS = (0x22, 0xFF)
 # Cipher suites no implementation of this version has: the first unassigned value and private use.
 UNASSIGNED_SUITE = 0x0007
 PRIVATE_USE_SUITE = 0xF000
@@ -85,8 +85,6 @@ HOST_LINE = 0
 MEMBER_LINE = 1
 TWO_LINES = 2
 THREE_LINES = 3
-# Where `kind` stands in a message header (Section 3.1).
-KIND_OFFSET = codec.KIND_OFFSET
 # The byte that fills the sealed part of a packet too long to write out.
 FILLER_BYTE = 0
 SET_FOR_LIST = (5,)
@@ -118,8 +116,6 @@ CODES_ISSUED_BY_THE_HOST = {
     "code-issued-by-the-host": "bootstrapping_code",
     "code-naming-the-device": "bootstrapping_code_named_device",
 }
-# The field of OwnerRequestContent that holds whole messages one after another (Section 11.3).
-REQUEST_MESSAGES_FIELD = (codec.OWNER_REQUEST_CONTENT, "messages")
 
 FORMAT_TEXT = ROOT / "docs" / "spec" / "format.md"
 SECTION_HEADING = re.compile(r"^#{2,3} (?:Appendix )?([0-9A-Z]+(?:\.[0-9]+)?)\. ")
@@ -225,12 +221,11 @@ def read(read_as: str, type_name: str | None, data: bytes, context: codec.Contex
     return codec.decode(type_name, data, context, schema)
 
 
-SIGNER_ROLES = (samples.OWNER, samples.NEXT_OWNER, samples.DEVICE)
-SIGNING_KEY_SCHEMES = {samples.OWNER: "owner", samples.NEXT_OWNER: "owner", samples.DEVICE: "device"}
+SIGNER_ROLES = (samples.OWNER, samples.NEXT_OWNER, samples.OWNER_AFTER_NEXT, samples.DEVICE)
 
 
 class SuiteSigner:
-    """The three signing keys of the vectors of one cipher suite, each from a seed fixed by its
+    """The signing keys of the vectors of one cipher suite, each from a seed fixed by its
     label, and the signatures they make, each made once."""
 
     def __init__(self, suite: int) -> None:
@@ -242,9 +237,7 @@ class SuiteSigner:
             self.keys[role] = scheme.key_pair(seed)
 
     def scheme(self, role: str) -> Any:
-        if SIGNING_KEY_SCHEMES[role] == "owner":
-            return self.suite.owner_signature
-        return self.suite.device_signature
+        return self.suite.device_signature if role == samples.DEVICE else self.suite.owner_signature
 
     def public_key(self, role: str) -> bytes:
         return self.keys[role][1]
@@ -257,7 +250,7 @@ class SuiteSigner:
         return self.suite.ref_hash(label, value)
 
     def verifies(self, content: bytes, signature: bytes) -> bool:
-        """Whether the signature verifies over `content` under one of the three keys."""
+        """Whether the signature verifies over `content` under one of the signing keys."""
         return any(
             self.scheme(role).verify(self.public_key(role), content, signature)
             for role in SIGNER_ROLES
@@ -348,24 +341,33 @@ class SuiteVectors:
             self.check_group_reached(f"{suite_name(self.suite)} {vector.identifier}: the {link_type}", holder)
 
     def holders_of_links(self, type_name: str, value: dict[str, Any]) -> Iterator[tuple[str, dict[str, Any]]]:
-        """`value` and each structure inside it that holds owner key updates beside a group state."""
-        if value.get(samples.LINKS_FIELD) and samples.LINKED_STATE_FIELD in value:
+        """`value` and each structure inside it that holds owner key updates beside a group state, or,
+        in a group copy, beside the full group state that holds it."""
+        if value.get(samples.LINKS_FIELD) and value.keys() & {samples.LINKED_STATE_FIELD, samples.FULL_STATE_FIELD}:
             yield type_name, value
         for field_type, item in nested_structures(self.schema, type_name, value):
             yield from self.holders_of_links(field_type, item)
 
     def check_group_reached(self, place: str, holder: dict[str, Any]) -> None:
-        """The group state, and the certificate beside it, are of the Group the last owner key update
-        reaches, and the owner key of that Group signed the group state (Sections 6.5, 7.4 and 9.7)."""
-        reached = samples.group_reached(holder[samples.LINKS_FIELD][-1])
-        for name in samples.FIELDS_OF_THE_GROUP_REACHED:
-            if name in holder and holder[name]["group"] != reached:
-                raise ValueError(f"{place} holds a {name} of another Group than its last owner key update reaches")
-        state = holder[samples.LINKED_STATE_FIELD]
+        """The group state, and the certificate and the next owner key proof beside it, are of the Group
+        the last owner key update reaches, and the owner key of that Group signed the group state
+        (Sections 6.5, 7.4, 9.7 and 11.5). In a group copy the updates may also go on from the Group of
+        the group state; the proof is of the Group the last one reaches all the same."""
+        links = holder[samples.LINKS_FIELD]
+        reached = samples.group_reached(links[-1])
+        with_state = holder.get(samples.FULL_STATE_FIELD, holder)
+        state = with_state[samples.LINKED_STATE_FIELD]
+        goes_on = with_state is not holder and state["group"] == links[0]["group"]
+        for part in (holder, with_state):
+            for name in samples.FIELDS_OF_THE_GROUP_REACHED:
+                of_the_state = part is with_state and goes_on
+                if name in part and part[name]["group"] != (links[0]["group"] if of_the_state else reached):
+                    raise ValueError(f"{place} holds a {name} of another Group than its owner key updates reach")
         data = codec.write(GROUP_STATE_TYPE, state, self.context(), self.schema)
         content = samples.signature_content(self.schema, self.suite, GROUP_STATE_TYPE, data, state, self.signer)
-        if not self.signer.scheme(samples.OWNER).verify(reached["owner_key"], content, state["owner_signature"]):
-            raise ValueError(f"{place} holds a group state that the owner key it reaches did not sign")
+        owner_key = state["group"]["owner_key"]
+        if not self.signer.scheme(samples.OWNER).verify(owner_key, content, state["owner_signature"]):
+            raise ValueError(f"{place} holds a group state that the owner key of its Group did not sign")
 
     def signed_parts(self, type_name: str, value: dict[str, Any], *, outer: bool = True) -> Iterator[Any]:
         """Each signed structure in `value`, the messages held as bytes included, with whether it is
@@ -373,7 +375,7 @@ class SuiteVectors:
         for field_type, item in nested_structures(self.schema, type_name, value):
             yield from self.signed_parts(field_type, item, outer=False)
         for name, data in value.items():
-            if (type_name, name) in rules.REST_HOLDS_MESSAGE or (type_name, name) == REQUEST_MESSAGES_FIELD:
+            if (type_name, name) in rules.REST_HOLDS_MESSAGE:
                 for message in split_messages(data):
                     inner_type, inner = codec.read_any_message(message, self.context(), self.schema)
                     yield from self.signed_parts(inner_type, inner, outer=False)
@@ -499,14 +501,15 @@ NESTED_PLACES = (
     ("AnnouncementWithLine", "announcement", "SessionAnnouncement"),
     ("CopiedKeyEvidence", "first", "SessionAnnouncement"),
     ("CopiedKeyEvidence", "second", "SessionAnnouncement"),
-    ("OwnerRequestContent", "messages", "GroupClosure"),
     ("CertificatePacketContent", "group_state_certificate", "GroupStateCertificate"),
     ("GroupStateUpdatePacketContent", "owner_key_updates", "OwnerKeyUpdate"),
     ("GroupStateUpdatePacketContent", "group_state", "GroupState"),
     ("GroupStateUpdatePacketContent", "group_state_certificate", "GroupStateCertificate"),
     ("BootstrapPacketContent", "group_state", "GroupState"),
     ("EvidencePacketContent", "evidence", "CopiedKeyEvidence"),
-    ("HostResponseContent", "admission_requests", "AdmissionRequest"),
+    ("GroupCopy", "owner_key_updates", "OwnerKeyUpdate"),
+    ("GroupCopy", "full_group_state", "FullGroupState"),
+    ("GroupCopy", "next_owner_key_proof", "NextOwnerKeyProof"),
 )
 # The fields that are an AnnouncedSession, whose announcement is a whole message (Section 7.3).
 ANNOUNCED_SESSIONS = frozenset({"first", "second"})
@@ -515,6 +518,7 @@ EXTRA_BYTE = b"\x00"
 
 HOST_LINE_TYPE = "HostLine"
 GROUP_STATE_TYPE = "GroupState"
+GROUP_COPY_TYPE = "GroupCopy"
 NEW_DEVICE_ANNOUNCEMENT = "NewDeviceAnnouncement"
 
 # The first message of the short bootstrapping code (Section 8.6): a suite that cannot write it has no
@@ -887,6 +891,7 @@ class Cases:
     def value_cases(self) -> None:
         numbers = self.schema.numbers
         closure = numbers[rules.LAST_GROUP_STATE_NUMBER_NAME]
+        before_first = numbers[rules.FIRST_GROUP_STATE_NUMBER_NAME] - 1
         for type_name in GROUP_STATE_NUMBER_TYPES:
             self.malformed(
                 type_name,
@@ -895,6 +900,14 @@ class Cases:
                 section="13.1",
                 requirements=("R-006",),
                 description="group_state_number closure_state_number, which only the group closure has",
+            )
+            self.malformed(
+                type_name,
+                "group-state-number-before-the-first",
+                lambda value: value.update(group_state_number=before_first),
+                section="13.1",
+                requirements=("R-006",),
+                description="group_state_number 0, before first_group_state_number of an epoch",
             )
         self.malformed(
             "GroupState",
@@ -923,8 +936,8 @@ class Cases:
         self.certificate_cases()
         self.full_group_state_cases()
         self.host_line_cases()
-        self.list_cases()
         self.owner_cases()
+        self.group_copy_cases()
         self.announcement_cases()
         self.packet_content_cases()
         self.nested_beyond_cases()
@@ -1202,8 +1215,7 @@ class Cases:
     def reading_cases(self) -> None:
         """Values the text rules out by its sentences, not by its structures: the permissions of a line
         outside a FullGroupState against the line_count beside it, a line's own index in its
-        permissions, a DisplayNames without member names, and a message of a kind Section 11.3 does
-        not allow in an OwnerRequestContent."""
+        permissions, and a DisplayNames without member names."""
         self.member_line_cases("HostLine", lambda value: value["own_line"][0])
         self.member_line_cases("AnnouncementWithState", lambda value: value["line"])
         self.member_line_cases("GroupStateUpdatePacketContent", lambda value: value["own_line"][0]["line"])
@@ -1223,25 +1235,6 @@ class Cases:
             requirements=("R-006",),
             description="member_names is empty, while line_count of a group state is at least 1",
         )
-        announcement = self.write("SessionAnnouncement", self.sample("SessionAnnouncement"))
-        names = self.write("DisplayNames", self.sample("DisplayNames"))
-        for name, message, what in (
-            ("message-of-known-kind", announcement, "a SessionAnnouncement, a known kind Section 11.3 does not allow"),
-            (
-                "message-of-unknown-kind",
-                with_byte(names, KIND_OFFSET, RESERVED_KINDS[-1]),
-                "a message of a reserved kind",
-            ),
-        ):
-            self.malformed(
-                codec.OWNER_REQUEST_CONTENT,
-                name,
-                lambda value, message=message: value.update(messages=message),
-                section="11.3",
-                requirements=("R-065",),
-                description=f"messages holds {what}; at the interface the log record of the discarded "
-                "request names CPB_CHECK_OWNER_REQUEST",
-            )
 
     def heavier_packet_case(self) -> None:
         """In suite 0x0005 a packet of weight P, the longest of the suite, is read, and one block
@@ -1387,16 +1380,6 @@ class Cases:
             description="an inclusion proof whose bytes are not a whole number of hashes",
         )
 
-    def list_cases(self) -> None:
-        self.malformed(
-            "AdmissionRequest",
-            "display-name-empty",
-            lambda value: value.update(proposed_display_name=b""),
-            section="2.2",
-            requirements=("R-006",),
-            description="a display name of no bytes, below the floor of 1",
-        )
-
     def owner_cases(self) -> None:
         other = next(suite for suite in self.schema.suites if suite != self.suite)
         other_name = self.schema.enum_names(codec.CIPHER_SUITE_TYPE)[other]
@@ -1420,75 +1403,42 @@ class Cases:
             requirements=(),
             description="closing_key names another cipher suite than the group",
         )
-        authorization = self.write(rules.REQUEST_AUTHORIZATION, self.sample(rules.REQUEST_AUTHORIZATION))
-        state = self.write("GroupState", self.sample("GroupState"))
-        self.malformed(
-            codec.OWNER_REQUEST_CONTENT,
-            "two-authorizations",
-            lambda value: value.update(messages=authorization + authorization),
-            section="11.3",
-            requirements=("R-065",),
-            description="messages holds two owner request authorizations",
+
+    def group_copy_cases(self) -> None:
+        """The places of owner key updates in a group copy (Section 11.5): none, or updates that go on
+        from the Group of the group state in it; those that lead to it are in the well-formed copy."""
+        self.out.accept(
+            "GroupCopy/no-owner-key-update",
+            READ_AS_MESSAGE,
+            GROUP_COPY_TYPE,
+            self.write(GROUP_COPY_TYPE, self.group_copy(links=[])),
+            section="11.5",
+            requirements=(),
+            description="a GroupCopy without an owner key update: its proof is of the Group of its group state",
         )
-        self.malformed(
-            codec.OWNER_REQUEST_CONTENT,
-            "message-of-another-kind",
-            lambda value: value.update(messages=state),
-            section="11.3",
-            requirements=("R-065",),
-            description="messages holds a GroupState",
+        update = self.sample("OwnerKeyUpdate")
+        self.out.accept(
+            "GroupCopy/owner-key-update-from-the-group-of-its-state",
+            READ_AS_MESSAGE,
+            GROUP_COPY_TYPE,
+            self.write(GROUP_COPY_TYPE, self.group_copy(links=[update])),
+            section="11.5",
+            requirements=(),
+            description="a GroupCopy whose owner key update begins at the Group of its group state: its proof is of "
+            "the Group the update reaches, and the owner key of the earlier Group signed the group state",
         )
-        closure = self.write("GroupClosure", self.sample("GroupClosure"))
-        suite_at = self.suite_offset("GroupClosure", self.sample("GroupClosure"))
-        for name, message, section, what in (
-            (
-                "message-of-major-version-2",
-                with_byte(closure, MAJOR_VERSION_OFFSET, LATER_MAJOR_VERSION),
-                "3.2",
-                "of another major version",
-            ),
-            (
-                "message-of-a-suite-not-implemented",
-                with_byte(closure, suite_at, PRIVATE_USE_SUITE >> rules.BITS_PER_BYTE),
-                "3.5",
-                "of a cipher suite the receiver does not implement",
-            ),
-            (
-                "message-runs-past-list",
-                with_length(closure, length_of(closure) + 1),
-                "3.5",
-                "whose length runs past the end of the list",
-            ),
-        ):
-            self.malformed(
-                codec.OWNER_REQUEST_CONTENT,
-                name,
-                lambda value, message=message: value.update(messages=message),
-                section=section,
-                requirements=("R-065",),
-                description=f"messages holds a GroupClosure {what}: the whole content is malformed",
-            )
-        tag_length = int(self.schema.suites[self.suite]["Nt"] or 0)
-        shortest = tag_length + rules.SEALED_LIST_LENGTH_BYTES
-        for type_name in rules.SEALED_CONTENT_TYPES:
-            self.malformed(
-                type_name,
-                "ciphertext-shorter-than-its-list-length",
-                lambda value, length=shortest - 1: value.update(ciphertext=bytes(length)),
-                section="13.4",
-                requirements=("R-006",),
-                description="a ciphertext of Nt + 3 bytes, which holds no length of the list it seals",
-            )
-            if self.defined(type_name):
-                self.out.accept(
-                    f"{type_name}/ciphertext-of-its-list-length",
-                    read_as_of(type_name),
-                    type_name,
-                    self.changed(type_name, lambda value, length=shortest: value.update(ciphertext=bytes(length))),
-                    section="13.4",
-                    requirements=(),
-                    description="a ciphertext of Nt + 4 bytes, read before it is opened",
-                )
+
+    def group_copy(self, links: list[dict[str, Any]]) -> dict[str, Any]:
+        """A GroupCopy whose group state is of the Group of the vectors, and `links` go on from it."""
+        value = self.sample(GROUP_COPY_TYPE)
+        value[samples.LINKS_FIELD] = links
+        group = samples.SampleMaker(self.suite, samples.GROUP_TYPE, self.schema, self.signer).structure(
+            samples.GROUP_TYPE
+        )
+        value[samples.FULL_STATE_FIELD][samples.LINKED_STATE_FIELD]["group"] = group
+        value[samples.PROOF_FIELD]["group"] = samples.group_reached(links[-1]) if links else group
+        self.sign_again(GROUP_COPY_TYPE, value)
+        return value
 
     def announcement_cases(self) -> None:
         addressed = self.write("AddressedSessionAnnouncement", self.sample("AddressedSessionAnnouncement"))
@@ -1501,6 +1451,15 @@ class Cases:
             section="7.5",
             requirements=(),
             description="an AnnouncementWithLine that carries an addressed session announcement",
+        )
+        self.malformed(
+            "AnnouncementWithLine",
+            "group-state-epoch-after-that-of-the-announcement",
+            lambda value: value.update(group_state_epoch=value["group_state_epoch"] + 1),
+            check=rules.CHECK_MALFORMED,
+            section="7.5",
+            requirements=(),
+            description="group_state_epoch one above epoch of the inner announcement",
         )
         self.malformed(
             "AnnouncementWithState",

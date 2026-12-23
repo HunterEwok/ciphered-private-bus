@@ -18,6 +18,7 @@ use cpb_conformance::group::{begin_member_sessions, event_kinds, group_with_memb
 use cpb_conformance::observe::{reported_kind, require_suites, required, sent_by_device, supported_suites};
 use cpb_conformance::states::{message_kind, snapshot};
 use cpb_conformance::{Failure, check, record};
+use cpb_simulator::interface::Destination;
 use cpb_simulator::{Envelope, Participant, World};
 use cpb_sys::{cpb_check, cpb_event_kind, cpb_message_kind, cpb_status};
 
@@ -165,7 +166,7 @@ fn a_changed_message_is_discarded_by_the_check_it_fails() -> Result<(), Failure>
         let mark = world.mark();
         let call = world.start_session(group.host.device)?;
         step_ok(&world, TEST, "api.md 3.1", call)?;
-        let _ = world.take_in_flight();
+        let in_flight = world.take_in_flight();
         let announcement = world
             .sent_since(Participant::Device(group.host.device), mark)
             .into_iter()
@@ -179,6 +180,9 @@ fn a_changed_message_is_discarded_by_the_check_it_fails() -> Result<(), Failure>
         }
         let mark = world.mark();
         let _ = world.inject(Participant::Device(member.device), &announcement.from_address, announcement.bytes)?;
+        for envelope in in_flight.iter().filter(|envelope| envelope.destination != Destination::AllDevices) {
+            world.deliver_to(envelope, Participant::Device(member.device))?;
+        }
         settle_network(&mut world, TEST)?;
         check(
             &world,

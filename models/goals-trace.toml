@@ -7,8 +7,9 @@
 # definition or an explanation, nothing to prove) or open (no model covers it yet).
 # A sentence that says that a device or the group owner does something has event = true; it is proven only if
 # the properties named prove what it may and may not do, and runs names a reachable run in which it does it;
-# without such a run its status is outside. A run is an `executable_` lemma of the keys model, or a `sat trace`
-# of models/bus/bus_traces.pyv.part named by a phrase of its comment.
+# without such a run its status is outside. A run is a lemma of the keys model that the prover builds, or a
+# `sat trace` of models/bus/bus_traces.pyv.part named by a phrase of its comment. Every lemma of the keys model
+# names in the comment above it the sentence it speaks of, and the row of that sentence names the lemma.
 
 # ---------- Purpose and Scope
 
@@ -21,15 +22,15 @@ status = "text"
 section = "Purpose and Scope"
 phrase = "Group members exchange data directly under permissions the group owner approves."
 status = "proven"
-properties = ["send_setup", "send_d", "accept_setup", "accept_d"]
-runs = ["executable_setup", "two members, neither of them the host, exchange data"]
+properties = ["transfer_is_opened_only_with_a_permission", "data_is_sent_only_with_a_permission", "transfer_is_accepted_only_with_a_permission", "data_is_accepted_only_with_a_permission"]
+runs = ["group_member_takes_a_setup_packet", "two members, neither of them the host, exchange data"]
 event = true
 
 [[sentence]]
 section = "Purpose and Scope"
 phrase = "The bus trusts neither the network nor intermediaries."
 status = "proven"
-properties = ["packet_authentic", "authentic_setup", "authentic_d"]
+properties = ["accepted_packet_is_made_by_its_sender", "accepted_setup_packet_was_made_by_its_sender", "accepted_data_packet_was_made_by_its_sender"]
 note = "the adversary owns the network in both models"
 
 [[sentence]]
@@ -75,7 +76,7 @@ status = "text"
 section = "Application Space"
 phrase = "Each transfer is finite and has a maximum length stated at the start."
 status = "proven"
-properties = ["one_length", "send_length", "length"]
+properties = ["transfer_has_one_maximum_length", "sender_never_exceeds_the_length_it_declared", "data_is_accepted_only_within_the_length_of_its_transfer"]
 
 [[sentence]]
 section = "Application Space"
@@ -111,13 +112,24 @@ status = "text"
 
 [[sentence]]
 section = "System Components"
-phrase = "They hold the owner key and, kept apart, the next owner key, and"
+phrase = "They manage the group on the host and approve each change with a"
 status = "proven"
-properties = ["only_owner", "state_authentic", "update_by_next_key"]
+properties = ["device_holds_only_group_states_the_group_owner_approved", "group_state_is_approved_by_the_group_owner", "epoch_begins_only_by_the_group_owner_or_a_stolen_next_key"]
+note = "that the group owner does it on the host is not in the models: they take each approval as a step of the group owner"
 
 [[sentence]]
 section = "System Components"
-phrase = "They do not take part in data exchange."
+phrase = "They keep the owner key and, apart from it, the next owner key"
+status = "text"
+
+[[sentence]]
+section = "System Components"
+phrase = "The bus does not store these keys."
+status = "text"
+
+[[sentence]]
+section = "System Components"
+phrase = "The group owner does not take part in data exchange."
 status = "text"
 
 [[sentence]]
@@ -129,17 +141,17 @@ status = "text"
 section = "System Components"
 phrase = "The group owner designates a group member as the host."
 status = "proven"
-properties = ["host_is_member"]
-runs = ["a member becomes the host of a new group state and certifies it"]
+properties = ["host_is_a_group_member"]
+runs = ["member_becomes_the_host_after_an_owner_key_update"]
 event = true
 
 [[sentence]]
 section = "System Components"
-phrase = "It performs bootstrapping with new devices for the group and passes"
+phrase = "It keeps the full group state, performs bootstrapping with new devices"
 status = "proven"
-properties = ["bootstrapped_by_host", "bootstrapping_host", "admission_authentic", "admission_signed", "suspension_certified", "window_holds_own_epoch", "removed_by_owner"]
-note = "the group state that shows a device its removal is delivered by anyone, the host among them"
-runs = ["executable_bootstrapping", "executable_tool_exchange", "executable_unavailable", "executable_removal_from_anyone", "the host suspends a member; the member learns it from the group state certificate it takes"]
+properties = ["only_the_host_bootstraps_a_new_device", "host_admits_only_a_new_device_that_took_its_group", "every_suspension_is_in_a_group_state_certificate", "host_keeps_no_owner_key_updates_beyond_its_own_epoch", "member_is_removed_only_by_a_group_state_without_its_key"]
+note = "the group state that shows a device its removal is delivered by anyone, the host among them; how the host shows a new device to the group owner is in docs/spec/api.md"
+runs = ["new_device_goes_through_bootstrapping_with_a_long_code", "host_reports_that_it_cannot_bring_a_member_to_the_epoch", "removed_member_learns_of_its_removal_from_any_device", "the host suspends a member; the member learns it from the group state certificate it takes"]
 event = true
 
 [[sentence]]
@@ -156,7 +168,7 @@ status = "text"
 section = "System Components"
 phrase = "It trusts only the owner key it received when it entered the group and"
 status = "proven"
-properties = ["move_by_owner", "update_by_next_key", "epoch_by_epoch", "state_authentic"]
+properties = ["next_epoch_is_approved_by_the_named_next_owner_key", "epoch_begins_only_by_the_group_owner_or_a_stolen_next_key", "missed_epochs_are_passed_one_by_one_in_order", "group_state_is_approved_by_the_group_owner"]
 
 [[sentence]]
 section = "System Components"
@@ -167,8 +179,8 @@ status = "text"
 section = "System Components"
 phrase = "It has no permissions and can go through bootstrapping for the group"
 status = "proven"
-properties = ["bootstrapping_host", "code_binder"]
-runs = ["executable_bootstrapping"]
+properties = ["host_admits_only_a_new_device_that_took_its_group", "host_answers_only_a_holder_of_the_long_code"]
+runs = ["new_device_goes_through_bootstrapping_with_a_long_code"]
 event = true
 
 [[sentence]]
@@ -207,7 +219,7 @@ status = "text"
 section = "System Components"
 phrase = "It carries a bootstrapping code from one side of the bootstrapping to"
 status = "outside"
-note = "the carrier is outside the bus; the keys model takes its result as trusted (Found, the device key the tool holds)"
+note = "the carrier is outside the bus; the keys model takes its result as trusted (Found)"
 
 [[sentence]]
 section = "System Components"
@@ -231,7 +243,7 @@ status = "text"
 section = "Topology"
 phrase = "Each permission is a one-way, end-to-end link from a sender to a receiver."
 status = "proven"
-properties = ["send_setup", "accept_setup"]
+properties = ["transfer_is_opened_only_with_a_permission", "transfer_is_accepted_only_with_a_permission"]
 
 [[sentence]]
 section = "Topology"
@@ -247,7 +259,7 @@ status = "text"
 section = "Topology"
 phrase = "A group member learns of suspensions only from the host."
 status = "proven"
-properties = ["state_by_host_key", "fresh_state", "state_packet_from_host", "state_packet_to_signed"]
+properties = ["held_certificate_is_signed_by_the_host_of_the_held_group_state", "held_certificate_was_sent_for_the_current_session", "certificate_is_taken_only_from_the_host", "certificate_is_sent_only_to_a_session_its_device_announced"]
 runs = ["the host suspends a member; the member learns it from the group state certificate it takes"]
 event = true
 
@@ -262,7 +274,7 @@ status = "text"
 section = "Bus Properties"
 phrase = "Data goes directly from sender to receiver because there is no"
 status = "proven"
-properties = ["authentic_d", "packet_authentic"]
+properties = ["accepted_data_packet_was_made_by_its_sender", "accepted_packet_is_made_by_its_sender"]
 
 [[sentence]]
 section = "Bus Properties"
@@ -274,13 +286,13 @@ note = "liveness is not in the models (bus README, Limits)"
 section = "Bus Properties"
 phrase = "Compromising one group member exposes only its own links."
 status = "proven"
-properties = ["packet_secret", "session_secret"]
+properties = ["payload_is_read_only_by_sender_and_receiver", "shared_secret_of_a_pipe_is_known_only_to_its_devices"]
 
 [[sentence]]
 section = "Bus Properties"
 phrase = "A permission is one-way, so permission to send does not grant"
 status = "proven"
-properties = ["send_setup", "accept_setup"]
+properties = ["transfer_is_opened_only_with_a_permission", "transfer_is_accepted_only_with_a_permission"]
 
 [[sentence]]
 section = "Bus Properties"
@@ -299,7 +311,7 @@ status = "text"
 section = "Axioms"
 phrase = "The CPB logical device performs only permitted actions."
 status = "proven"
-properties = ["send_setup", "send_d", "accept_setup", "accept_d"]
+properties = ["transfer_is_opened_only_with_a_permission", "data_is_sent_only_with_a_permission", "transfer_is_accepted_only_with_a_permission", "data_is_accepted_only_with_a_permission"]
 
 [[sentence]]
 section = "Axioms"
@@ -310,14 +322,15 @@ status = "text"
 section = "Axioms"
 phrase = "Only group members exchange packets."
 status = "proven"
-properties = ["members_only", "state_packet_to_member", "state_taken_by_member", "accept_setup", "accept_d", "send_setup", "send_d"]
+properties = ["packets_are_taken_only_from_group_members", "certificate_is_sent_only_to_a_group_member", "certificate_is_taken_only_by_a_group_member", "transfer_is_accepted_only_with_a_permission", "data_is_accepted_only_with_a_permission", "transfer_is_opened_only_with_a_permission", "data_is_sent_only_with_a_permission", "host_without_a_group_state_has_no_session"]
+note = "the keys model proves where a packet comes from: the receiver learned the sender's line in a group state of the group (packets_are_taken_only_from_group_members), not that the line is in the group state it holds now; whether a device takes a packet as a member of its current group state is the bus model's (transfer_is_accepted_only_with_a_permission, data_is_accepted_only_with_a_permission)"
 
 [[sentence]]
 section = "Axioms"
 phrase = "The one exception is the host: it may exchange packets with a device outside"
 status = "proven"
-properties = ["bootstrapping_host", "unavailable_only_behind", "unavailable_to_signed", "closing_host_only_brings"]
-runs = ["executable_bootstrapping", "executable_unavailable", "the owner key changes and the host moves to the new epoch; it keeps the owner key update records only from the new epoch on"]
+properties = ["host_admits_only_a_new_device_that_took_its_group", "update_unavailable_comes_only_to_a_member_that_fell_behind", "update_unavailable_goes_only_to_an_announced_session", "host_after_group_closure_only_brings_members_that_fell_behind"]
+runs = ["new_device_goes_through_bootstrapping_with_a_long_code", "host_reports_that_it_cannot_bring_a_member_to_the_epoch", "member_that_fell_behind_the_kept_updates_waits"]
 event = true
 
 [[sentence]]
@@ -334,9 +347,9 @@ status = "text"
 section = "Axioms"
 phrase = "A device accepts a signature of one above it if and only if the signature is current."
 status = "proven"
-properties = ["state_authentic", "state_by_host_key", "cstate_authentic", "closure_authentic", "move_by_record", "replaced_host_silent"]
+properties = ["group_state_is_approved_by_the_group_owner", "held_certificate_is_signed_by_the_host_of_the_held_group_state", "certificate_entry_is_signed_by_the_host", "group_closure_is_signed_with_the_next_owner_key", "device_enters_an_epoch_only_with_its_owner_key_update", "replaced_host_certifies_nothing_a_member_holds"]
 note = "the owner signature over a group state, a closure or an update from anyone; the host signature only in a packet of the device's current pipe with the host of the group state it holds; the 'if' half: the runs, and bus_axioms.py checks that `take_state` holds the conditions of a current signature of the group owner and nothing about a sender"
-runs = ["executable_state_from_anyone", "executable_state_by_chain"]
+runs = ["group_member_takes_a_new_state_from_any_device", "member_behind_takes_a_new_state_without_any_host"]
 event = true
 
 [[sentence]]
@@ -348,7 +361,7 @@ status = "text"
 section = "Axioms"
 phrase = "A device never replaces what it has accepted with anything new"
 status = "proven"
-properties = ["no_rollback", "cstate_no_rollback", "no_way_back", "no_state_of_left_epoch", "one_cstate_per_number", "no_substitution"]
+properties = ["device_never_returns_to_an_earlier_group_state", "device_never_takes_a_certificate_with_a_lower_number", "device_never_returns_to_an_epoch_it_left", "device_takes_no_group_state_of_an_epoch_it_left", "host_never_signs_two_certificates_under_one_number", "device_never_takes_another_certificate_under_the_same_number"]
 
 [[sentence]]
 section = "Axioms"
@@ -359,7 +372,8 @@ status = "text"
 section = "Axioms"
 phrase = "A device accepts a packet only if it belongs to its current pipe with the sender"
 status = "proven"
-properties = ["at_most_once", "this_session", "held_session", "peer_session", "receiver_session", "announced_first", "ended_session_setup", "ended_session_d", "packet_authentic", "accepted_under_current_pipe"]
+properties = ["packet_is_accepted_at_most_once", "accepted_packet_is_of_the_current_session_of_the_receiver", "packet_is_accepted_only_from_the_session_held_of_its_sender", "no_packet_from_an_older_session_of_the_sender", "no_packet_is_sent_to_an_older_session_of_the_receiver", "transfer_is_accepted_only_from_an_announced_session", "no_forged_setup_packet_in_a_session_ended_before_the_compromise", "no_forged_data_packet_in_a_session_ended_before_the_compromise", "accepted_packet_is_made_by_its_sender", "no_packet_is_accepted_under_an_ended_pipe"]
+runs = ["two_group_members_make_a_new_pipe_after_the_first_ended"]
 # ---------- 1. Interoperability
 
 [[sentence]]
@@ -372,8 +386,8 @@ note = "a property of the specification text"
 section = "1. Interoperability"
 phrase = "Any two independent implementations of the same major specification"
 status = "outside"
-note = "interoperability rests on the format and its conformance; that the entire group uses one cipher suite across its epochs: move_suite"
-properties = ["move_suite"]
+note = "interoperability rests on the format and its conformance; that the entire group uses one cipher suite across its epochs: owner_key_update_keeps_the_cipher_suite"
+properties = ["owner_key_update_keeps_the_cipher_suite"]
 
 # ---------- 2. Group Integrity
 
@@ -381,54 +395,54 @@ properties = ["move_suite"]
 section = "2. Group Integrity"
 phrase = "The group owner approves a group state, which is given a unique number."
 status = "proven"
-properties = ["only_owner", "state_authentic"]
+properties = ["device_holds_only_group_states_the_group_owner_approved", "group_state_is_approved_by_the_group_owner"]
 note = "one group state under one number is an assumption on the group owner (Attacker and Assumptions); the keys model takes it as a restriction (Once)"
-runs = ["executable_group"]
+runs = ["group_member_takes_a_certificate_and_data_from_the_host"]
 event = true
 
 [[sentence]]
 section = "2. Group Integrity"
 phrase = "The host issues a group state certificate for it with the suspensions and key"
 status = "proven"
-properties = ["signed_by_host", "cstate_authentic", "suspension_certified", "cstate_names_copied"]
-runs = ["the host certifies the group state; a member takes it and sends a packet with data to the host", "the host suspends a member; the member learns it from the group state certificate it takes"]
+properties = ["only_the_host_signs_its_group_state_certificates", "certificate_entry_is_signed_by_the_host", "every_suspension_is_in_a_group_state_certificate", "last_certificate_revokes_every_key_the_host_holds_as_copied"]
+runs = ["the host certifies the group state; a member takes it and sends a packet with data to the host", "the host suspends a member; the member learns it from the group state certificate it takes", "group_member_takes_a_certificate_and_data_from_the_host"]
 event = true
 
 [[sentence]]
 section = "2. Group Integrity"
 phrase = "A new device goes through bootstrapping for the group with a bootstrapping code."
 status = "proven"
-properties = ["bootstrapping_device", "bootstrapping_host", "code_binder"]
-runs = ["executable_bootstrapping", "executable_short_code"]
+properties = ["new_device_takes_a_group_only_from_a_holder_of_the_code", "host_admits_only_a_new_device_that_took_its_group", "host_answers_only_a_holder_of_the_long_code"]
+runs = ["new_device_goes_through_bootstrapping_with_a_long_code", "new_device_goes_through_bootstrapping_with_a_short_code"]
 event = true
 
 [[sentence]]
 section = "2. Group Integrity"
 phrase = "The bootstrapping code is valid for one device and for a limited time."
 status = "wider"
-properties = ["code_once"]
-note = "the time limit of a bootstrapping code is left out of the keys model"
+properties = ["bootstrapping_code_is_used_once", "no_guess_of_a_short_code_after_its_time_is_over", "host_takes_only_the_new_device_named_in_the_code"]
+note = "the time limit of a long bootstrapping code is left out of the keys model"
 
 [[sentence]]
 section = "2. Group Integrity"
 phrase = "It is either a secret of at least 128 bits or a short number that the"
 status = "wider"
-properties = ["short_code_guessed", "guess_in_window", "code_secret"]
+properties = ["short_code_is_learned_only_by_reading_or_an_attempt", "no_guess_of_a_short_code_after_its_time_is_over", "bootstrapping_code_is_not_learned_from_messages"]
 note = "the count of failed attempts is left out: one step closes the window"
 
 [[sentence]]
 section = "2. Group Integrity"
 phrase = "During bootstrapping, the new device learns the group state the host"
 status = "proven"
-properties = ["shown_kept", "shown_by_bootstrap", "bootstrapping_host_in_state"]
-runs = ["executable_bootstrapping", "the host bootstraps a new device; the group owner approves a group state that names it"]
+properties = ["new_device_accepts_only_a_group_state_later_than_the_one_shown", "group_state_is_shown_only_to_a_bootstrapped_device", "new_device_takes_only_a_host_named_by_the_group_owner", "new_device_takes_a_group_only_from_a_holder_of_the_code"]
+runs = ["new_device_goes_through_bootstrapping_with_a_long_code", "the host bootstraps a new device; the group owner approves a group state that names it"]
 event = true
 
 [[sentence]]
 section = "2. Group Integrity"
 phrase = "Only a group state that the group owner approves makes the new device a group member."
 status = "proven"
-properties = ["bootstrapping_host_in_state", "only_owner", "bootstrapped_by_host", "bind_first"]
+properties = ["new_device_takes_only_a_host_named_by_the_group_owner", "device_holds_only_group_states_the_group_owner_approved", "only_the_host_bootstraps_a_new_device", "device_holds_a_group_state_only_after_it_entered_the_group"]
 runs = ["the host bootstraps a new device; the group owner approves a group state that names it"]
 event = true
 
@@ -436,23 +450,24 @@ event = true
 section = "2. Group Integrity"
 phrase = "Bootstrapping grants the device no permissions because only a group"
 status = "proven"
-properties = ["accept_setup", "send_setup"]
+properties = ["transfer_is_accepted_only_with_a_permission", "transfer_is_opened_only_with_a_permission"]
 
 [[sentence]]
 section = "2. Group Integrity"
 phrase = "A group member is removed if a new group state that the group owner approved"
 status = "proven"
-properties = ["removed_by_owner", "removal_authentic"]
-runs = ["executable_removal_from_anyone", "the group owner approves a new group state without a member; the member takes it with no step of the host"]
+properties = ["member_is_removed_only_by_a_group_state_without_its_key", "removal_follows_a_state_the_group_owner_approved", "only_the_group_owner_removes_a_member"]
+note = "the keys model proves that a removal comes from the group owner (removal_follows_a_state_the_group_owner_approved) for any device bound to the group; that the device was a member before and that the group state is a later one is the bus model's (member_is_removed_only_by_a_group_state_without_its_key)"
+runs = ["removed_member_learns_of_its_removal_from_any_device", "the group owner approves a new group state without a member; the member takes it with no step of the host", "former_host_is_removed_as_any_group_member"]
 event = true
 
 [[sentence]]
 section = "2. Group Integrity"
 phrase = "The host shows the device the new group state, and the device reports"
 status = "proven"
-properties = ["removed_stops", "stopped_is_silent", "stopped_acts_nothing"]
+properties = ["removed_member_stops", "stopped_device_takes_no_step_in_the_group", "nothing_is_done_after_removal"]
 note = "proven: a device that takes a group state that removes it stops and does nothing more in the group; the bus model takes the group state from anyone and has no step of the host for showing it, the keys run delivers it from anyone, the host among them; that the host sends it and the network brings it is outside, progress; the report to the application is in docs/spec/api.md"
-runs = ["executable_removal_from_anyone", "the group owner approves a new group state without a member; the member takes it with no step of the host"]
+runs = ["removed_member_learns_of_its_removal_from_any_device", "the group owner approves a new group state without a member; the member takes it with no step of the host"]
 event = true
 
 [[sentence]]
@@ -465,16 +480,16 @@ note = "each group is modelled alone; a device in a second group is left out (ke
 section = "2. Group Integrity"
 phrase = "The group owner gives the group and each group member a display name"
 status = "outside"
-properties = ["name_authentic"]
-note = "that the group owner gives the names is an event no run shows; name_authentic proves that a member takes only the names the group owner approved, the name of a member by its hash in its line, the name of the group by its hash in the group state"
+properties = ["display_name_is_given_by_the_group_owner"]
+note = "that the group owner gives the names is an event no run shows; display_name_is_given_by_the_group_owner proves that a member takes only the names the group owner approved, the name of a member by its hash in its line, the name of the group by its hash in the group state"
 event = true
 
 [[sentence]]
 section = "2. Group Integrity"
 phrase = "The display names are the same for all group members and are hidden"
 status = "wider"
-properties = ["name_unique", "state_packet_secret", "proposed_name_secret"]
-note = "the same at every member for the name of a member and of the group (name_unique); hidden: the names a state packet carries stand for a fresh secret (state_packet_secret); the two names the keys model checks by their hash are public values there"
+properties = ["display_name_is_the_same_for_all_group_members", "display_names_from_the_host_are_hidden_from_the_network", "proposed_display_name_is_read_only_by_the_host", "admission_request_keeps_the_name_its_device_proposed"]
+note = "the same at every member for the name of a member and of the group (display_name_is_the_same_for_all_group_members); hidden: the names a state packet carries stand for a fresh secret (display_names_from_the_host_are_hidden_from_the_network); the name a new device proposes is hidden too (proposed_display_name_is_read_only_by_the_host), and a captured host gives only names proposed to it (admission_request_keeps_the_name_its_device_proposed); the two names the keys model checks by their hash are public values there"
 
 [[sentence]]
 section = "2. Group Integrity"
@@ -493,19 +508,19 @@ status = "text"
 section = "3. Direct Exchange and Transfer Independence"
 phrase = "Data goes directly from the sender to the receiver."
 status = "proven"
-properties = ["authentic_d", "packet_authentic"]
+properties = ["accepted_data_packet_was_made_by_its_sender", "accepted_packet_is_made_by_its_sender"]
 
 [[sentence]]
 section = "3. Direct Exchange and Transfer Independence"
 phrase = "Neither the host nor any other group member is in the data path."
 status = "proven"
-properties = ["packet_secret", "authentic_d"]
+properties = ["payload_is_read_only_by_sender_and_receiver", "accepted_data_packet_was_made_by_its_sender"]
 
 [[sentence]]
 section = "3. Direct Exchange and Transfer Independence"
 phrase = "A group member does not exchange data with itself."
 status = "proven"
-properties = ["no_self_exchange", "no_own_session"]
+properties = ["no_device_exchanges_packets_with_itself", "device_holds_no_session_with_itself"]
 
 [[sentence]]
 section = "3. Direct Exchange and Transfer Independence"
@@ -517,14 +532,14 @@ note = "the models allow any number of open transfers; that they proceed is live
 section = "3. Direct Exchange and Transfer Independence"
 phrase = "The outcome of a transfer depends only on the transfer itself, the"
 status = "proven"
-properties = ["this_state", "this_session", "held_session", "peer_session", "receiver_session"]
+properties = ["accepted_packet_is_of_the_group_state_the_receiver_holds", "accepted_packet_is_of_the_current_session_of_the_receiver", "packet_is_accepted_only_from_the_session_held_of_its_sender", "no_packet_from_an_older_session_of_the_sender", "no_packet_is_sent_to_an_older_session_of_the_receiver"]
 note = "proven: what a receiver accepts in a transfer is decided by that transfer, the group state and the sessions of its sender and receiver; that a step of another transfer leaves this one able to go on is outside, progress, which no safety property states; a receiver that forgets (goal 4) refuses what it forgot"
 
 [[sentence]]
 section = "3. Direct Exchange and Transfer Independence"
 phrase = "If the group state changes or the sender or receiver restarts, the"
 status = "proven"
-properties = ["move_ends_session", "this_state", "this_session", "session_one_epoch_s", "session_one_epoch_r"]
+properties = ["session_ends_with_its_epoch_its_lifetime_or_a_stop", "accepted_packet_is_of_the_group_state_the_receiver_holds", "accepted_packet_is_of_the_current_session_of_the_receiver", "packet_is_sent_in_a_session_of_the_epoch_of_its_group_state", "packet_is_accepted_in_a_session_of_the_epoch_of_its_state"]
 note = "the transfer ends for each side at a step of its own: for the side that restarts or takes the new group state in that step, for the other side when it takes the announcement of the new session or the new group state; until then it may still accept a packet the other side sent before; the application starts the transfer again"
 
 [[sentence]]
@@ -551,15 +566,15 @@ note = "the format reads neither the application protocol number nor the payload
 section = "4. Flow Control"
 phrase = "At the start of a transfer, the sender sets its maximum length in packets."
 status = "proven"
-properties = ["one_length", "send_length"]
-runs = ["executable_setup", "two members, neither of them the host, exchange data"]
+properties = ["transfer_has_one_maximum_length", "sender_never_exceeds_the_length_it_declared"]
+runs = ["group_member_takes_a_setup_packet", "two members, neither of them the host, exchange data"]
 event = true
 
 [[sentence]]
 section = "4. Flow Control"
 phrase = "The receiver sets the maximum number of packets it will accept for"
 status = "proven"
-properties = ["length", "limit_below", "limit_one_rank_one_packet", "limit_one_packet_one_rank", "after_setup"]
+properties = ["data_is_accepted_only_within_the_length_of_its_transfer", "data_is_accepted_only_within_the_limit_of_the_receiver", "each_place_in_a_transfer_is_taken_by_one_packet", "each_packet_takes_one_place_in_a_transfer", "data_is_accepted_only_in_an_accepted_transfer"]
 runs = ["a packet of a transfer is accepted without the end mark, then the last one with it"]
 event = true
 
@@ -572,7 +587,7 @@ status = "text"
 section = "4. Flow Control"
 phrase = "It then remembers a threshold, the highest number it has forgotten,"
 status = "proven"
-properties = ["thresholds_kept"]
+properties = ["nothing_at_or_below_a_threshold_is_accepted"]
 runs = ["the receiver forgets a transfer, and the same sender opens the next one"]
 event = true
 
@@ -616,31 +631,31 @@ note = "a property of the specification text: the host's own rules are named in 
 section = "7. Confidentiality and Authenticity"
 phrase = "A group member sends transfers only to group members to which the"
 status = "proven"
-properties = ["send_setup", "send_d"]
+properties = ["transfer_is_opened_only_with_a_permission", "data_is_sent_only_with_a_permission"]
 
 [[sentence]]
 section = "7. Confidentiality and Authenticity"
 phrase = "A permission is one-way, so permission for one group member to send to"
 status = "proven"
-properties = ["send_setup", "accept_setup"]
+properties = ["transfer_is_opened_only_with_a_permission", "transfer_is_accepted_only_with_a_permission"]
 
 [[sentence]]
 section = "7. Confidentiality and Authenticity"
 phrase = "The host has permission to send to every group member."
 status = "proven"
-properties = ["host_perm_all"]
+properties = ["host_may_send_to_every_group_member"]
 
 [[sentence]]
 section = "7. Confidentiality and Authenticity"
 phrase = "A group member accepts a packet only if it has not been modified, and a transfer"
 status = "proven"
-properties = ["packet_authentic", "authentic_setup", "authentic_d", "accept_setup", "accept_d", "members_only"]
+properties = ["accepted_packet_is_made_by_its_sender", "accepted_setup_packet_was_made_by_its_sender", "accepted_data_packet_was_made_by_its_sender", "transfer_is_accepted_only_with_a_permission", "data_is_accepted_only_with_a_permission", "packets_are_taken_only_from_group_members", "packet_from_the_host_is_made_by_the_host"]
 
 [[sentence]]
 section = "7. Confidentiality and Authenticity"
 phrase = "Only the sender and receiver of a packet can read its payload."
 status = "proven"
-properties = ["packet_secret", "session_secret"]
+properties = ["payload_is_read_only_by_sender_and_receiver", "shared_secret_of_a_pipe_is_known_only_to_its_devices"]
 
 # ---------- 8. Limiting Damage
 
@@ -648,19 +663,20 @@ properties = ["packet_secret", "session_secret"]
 section = "8. Limiting Damage"
 phrase = "An attacker who controls devices in the group can act through them"
 status = "proven"
-properties = ["accept_setup", "accept_d", "packet_secret"]
+properties = ["transfer_is_accepted_only_with_a_permission", "data_is_accepted_only_with_a_permission", "payload_is_read_only_by_sender_and_receiver"]
+runs = ["compromised_sender_exposes_the_secret_of_its_pipe", "compromised_receiver_exposes_the_secret_of_its_pipe", "attacker_session_under_a_copied_key_gets_a_pipe_secret", "compromised_sender_session_exposes_its_payload", "compromised_receiver_session_exposes_its_payload", "attacker_session_under_a_copied_key_reads_its_payload", "compromised_host_session_exposes_display_names", "compromised_member_session_exposes_display_names", "attacker_session_under_a_copied_key_reads_display_names", "compromised_new_device_session_exposes_the_proposed_name", "compromised_host_session_exposes_the_proposed_name", "attacker_session_under_a_copied_host_key_gets_the_name", "compromised_host_exposes_the_admission_request"]
 
 [[sentence]]
 section = "8. Limiting Damage"
 phrase = "Compromising one group member exposes only its own links."
 status = "proven"
-properties = ["packet_secret", "session_secret"]
+properties = ["payload_is_read_only_by_sender_and_receiver", "shared_secret_of_a_pipe_is_known_only_to_its_devices"]
 
 [[sentence]]
 section = "8. Limiting Damage"
 phrase = "Compromising a device does not expose sessions it ended before the"
 status = "proven"
-properties = ["ended_session_setup", "ended_session_d", "ended_session_state_packet", "ended_session_end", "ended_session_unused", "packet_secret", "ended_session_not_captured"]
+properties = ["no_forged_setup_packet_in_a_session_ended_before_the_compromise", "no_forged_data_packet_in_a_session_ended_before_the_compromise", "no_forged_certificate_packet_in_an_ended_session_of_the_host", "no_forged_end_of_transfer_in_a_session_ended_before_compromise", "device_never_goes_on_in_a_session_it_ended", "payload_is_read_only_by_sender_and_receiver", "ended_session_is_not_exposed_by_a_later_compromise"]
 
 [[sentence]]
 section = "8. Limiting Damage"
@@ -677,13 +693,13 @@ status = "text"
 section = "8. Limiting Damage"
 phrase = "A compromised host can send to any group member but cannot grant"
 status = "proven"
-properties = ["accept_setup", "accept_d", "host_perm_all"]
+properties = ["transfer_is_accepted_only_with_a_permission", "data_is_accepted_only_with_a_permission", "host_may_send_to_every_group_member"]
 
 [[sentence]]
 section = "8. Limiting Damage"
 phrase = "At each startup a device announces a new session and states its boot"
 status = "proven"
-properties = ["session_announced", "announced_first"]
+properties = ["session_announcement_is_made_by_its_device", "transfer_is_accepted_only_from_an_announced_session"]
 note = "proven: a session a device takes was announced by its device, and the run shows a restarted device announcing; that a device announces at every start is outside, progress of the device; that the boot count only increases is an assumption (Attacker and Assumptions)"
 runs = ["after a restart a member takes a certificate packet for its new session and sends again"]
 event = true
@@ -692,47 +708,48 @@ event = true
 section = "8. Limiting Damage"
 phrase = "Two session announcements from the same device with the same boot"
 status = "proven"
-properties = ["copied_key_evidence", "evidence_of_captured", "copied_only_captured"]
+properties = ["two_sessions_with_one_boot_count_mean_a_copied_key", "no_copied_key_evidence_against_an_uncompromised_device", "key_is_held_as_copied_only_if_its_device_is_compromised"]
+runs = ["copied_key_announces_a_second_session_with_one_boot_count", "compromised_device_is_shown_by_copied_key_evidence"]
 
 [[sentence]]
 section = "8. Limiting Damage"
 phrase = "A group member that receives a session announcement from a device with"
 status = "outside"
-properties = ["answer_lower"]
-note = "that it sends is an event: liveness is not in the models (bus README, Limits); the bus model answers only when a higher count is on the network (answer_lower), the keys model sends back under any count (SendBack, wider)"
+properties = ["announcement_is_sent_back_only_to_a_lower_boot_count"]
+note = "that it sends is an event: liveness is not in the models (bus README, Limits); the bus model answers only when a higher count is on the network (announcement_is_sent_back_only_to_a_lower_boot_count), the keys model sends back under any count (SendBack, wider)"
 event = true
 
 [[sentence]]
 section = "8. Limiting Damage"
 phrase = "A device that receives an announcement signed with its own key and a"
 status = "proven"
-properties = ["raise_only_captured", "own_higher_only_captured"]
-runs = ["executable_raise", "a device is captured and the adversary announces a session of it under a higher boot count"]
+properties = ["boot_count_is_raised_only_when_the_key_is_copied", "own_key_under_an_unreached_boot_count_gives_evidence"]
+runs = ["member_with_a_copied_key_raises_its_boot_count", "a device is captured and the adversary announces a session of it under a higher boot count"]
 event = true
 
 [[sentence]]
 section = "8. Limiting Damage"
 phrase = "It then announces a session with that boot count, and the group has the evidence."
 status = "proven"
-properties = ["raise_only_captured", "own_higher_only_captured"]
-note = "the run shows the announcement under the raised count; the bus model does not raise the count (bus header)"
-runs = ["executable_raise"]
+properties = ["boot_count_is_raised_only_when_the_key_is_copied", "own_key_under_an_unreached_boot_count_gives_evidence", "nothing_is_done_after_a_raise_of_the_boot_count"]
+note = "the device sends the announcement of its session under the raised count in the step that raises it (`Raise`), and the run requires that announcement in the evidence the host takes; the bus model does not raise the count (bus header)"
+runs = ["member_with_a_copied_key_raises_its_boot_count"]
 event = true
 
 [[sentence]]
 section = "8. Limiting Damage"
 phrase = "A group member that receives evidence that its own key, the host's key"
 status = "outside"
-properties = ["evidence_kept", "blocked_on_evidence"]
-note = "that it passes the evidence to the host is an event no run shows: in both models the host takes evidence from anyone; evidence_kept and blocked_on_evidence prove what it keeps and refuses; the report to the application is in docs/spec/api.md"
+properties = ["copied_key_is_never_forgotten", "key_is_held_as_copied_only_on_evidence"]
+note = "that it passes the evidence to the host is an event no run shows: in both models the host takes evidence from anyone; copied_key_is_never_forgotten and key_is_held_as_copied_only_on_evidence prove what it keeps and refuses; the report to the application is in docs/spec/api.md"
 event = true
 
 [[sentence]]
 section = "8. Limiting Damage"
 phrase = "The host keeps the evidence, revokes the device's key in every group state"
 status = "proven"
-properties = ["cstate_names_copied", "cstate_copied_real", "evidence_sent_real", "evidence_sent_held", "evidence_sent_to_peer"]
-note = "a host that knows a key is copied only by the key reference it kept as a group member revokes that key and sends no evidence until it takes the evidence itself"
+properties = ["last_certificate_revokes_every_key_the_host_holds_as_copied", "certificate_revokes_only_copied_keys_of_group_members", "host_sends_only_real_evidence", "host_sends_only_evidence_it_keeps", "evidence_goes_only_to_members_that_exchange_with_the_device"]
+note = "a host that knows a key is copied only by the key reference it kept as a group member revokes that key and sends no evidence until it takes the evidence itself; the host of the model never forgets a copied key or its evidence, while docs/spec/format.md, Section 7.3, has it keep the evidence as long as its group state has a line of that key, so the model has no run in which a host accepts such a key after it has dropped the evidence"
 runs = ["evidence that the key of a member is copied appears and the host takes it; the host sends it to a member", "the host takes evidence that the key of a member is copied and certifies a state that names it", "a member takes evidence that the key of its host is copied and keeps the key reference", "it then takes the evidence again by a step of its own"]
 event = true
 
@@ -740,20 +757,20 @@ event = true
 section = "8. Limiting Damage"
 phrase = "A key revocation by the current host closes the exchange of packets"
 status = "proven"
-properties = ["mark_kept", "nothing_from_copied", "nothing_to_copied", "revoked_host_refused", "host_never_marked"]
+properties = ["no_packet_to_or_from_a_device_with_a_revoked_key", "nothing_is_accepted_from_a_device_whose_key_is_copied", "nothing_is_sent_to_a_device_whose_key_is_copied", "certificate_that_revokes_the_key_of_its_host_is_refused", "held_certificate_never_revokes_the_key_of_its_host"]
 note = "a device follows the key revocations of the certified group state it holds: one the host has made since reaches it with a later certified group state, and until then it acts on the one it holds"
 
 [[sentence]]
 section = "8. Limiting Damage"
 phrase = "Evidence of a copied key that the group member has checked itself closes"
 status = "proven"
-properties = ["copied_only_captured", "evidence_about_held", "evidence_of_captured", "nothing_from_copied", "nothing_to_copied", "evidence_kept"]
+properties = ["key_is_held_as_copied_only_if_its_device_is_compromised", "evidence_is_taken_only_about_a_device_whose_entry_is_held", "no_copied_key_evidence_against_an_uncompromised_device", "nothing_is_accepted_from_a_device_whose_key_is_copied", "nothing_is_sent_to_a_device_whose_key_is_copied", "copied_key_is_never_forgotten"]
 
 [[sentence]]
 section = "8. Limiting Damage"
 phrase = "A device that holds evidence that its own key is copied stops."
 status = "proven"
-properties = ["stopped_is_silent", "stopped_acts_nothing"]
+properties = ["stopped_device_takes_no_step_in_the_group", "nothing_is_done_after_evidence_against_the_own_key"]
 runs = ["evidence that the key of a device is copied appears, and the device itself takes it"]
 event = true
 # ---------- 9. Suspension
@@ -762,7 +779,7 @@ event = true
 section = "9. Suspension"
 phrase = "Without involving the group owner, the host can suspend another group"
 status = "proven"
-properties = ["suspension_shape", "suspension_certified", "suspension_kept", "suspended_host_refused", "host_never_suspended"]
+properties = ["only_a_group_member_other_than_the_host_is_suspended", "every_suspension_is_in_a_group_state_certificate", "no_packet_from_a_suspended_group_member", "certificate_that_suspends_its_own_host_is_refused", "held_certificate_never_suspends_its_host"]
 runs = ["a transfer goes on after the host suspended its sender and cancelled the suspension"]
 event = true
 
@@ -770,20 +787,20 @@ event = true
 section = "9. Suspension"
 phrase = "A new group state approved by the group owner starts with no suspensions."
 status = "proven"
-properties = ["suspension_certified", "first_cstate_unsuspended", "cstate_is_current"]
+properties = ["every_suspension_is_in_a_group_state_certificate", "first_certificate_of_a_group_state_suspends_nobody", "last_certificate_lists_exactly_the_current_suspensions"]
 note = "the first certified group state the host signs for a group state suspends no member, and the host suspends only by certifying it again"
 
 [[sentence]]
 section = "9. Suspension"
 phrase = "The host adds no permissions."
 status = "proven"
-properties = ["accept_setup", "accept_d"]
+properties = ["transfer_is_accepted_only_with_a_permission", "data_is_accepted_only_with_a_permission"]
 
 [[sentence]]
 section = "9. Suspension"
 phrase = "The host records suspensions in the group state certificate under a host number."
 status = "proven"
-properties = ["suspension_certified", "certified_shape", "suspension_kept", "cstate_no_rollback", "fresh_cstate", "cstate_is_current", "one_cstate_per_number"]
+properties = ["every_suspension_is_in_a_group_state_certificate", "certificate_suspends_only_members_other_than_the_host", "no_packet_from_a_suspended_group_member", "device_never_takes_a_certificate_with_a_lower_number", "certificate_is_no_older_than_the_session_that_took_it", "last_certificate_lists_exactly_the_current_suspensions", "host_never_signs_two_certificates_under_one_number"]
 runs = ["the host suspends a member; the member learns it from the group state certificate it takes"]
 event = true
 
@@ -791,65 +808,98 @@ event = true
 section = "9. Suspension"
 phrase = "After each startup, update of the group state and expiry of the session"
 status = "wider"
-properties = ["state_first", "waits_for_session", "no_own_state_packet"]
+properties = ["no_exchange_between_members_before_the_certificate", "device_without_a_session_takes_no_step", "host_sends_no_certificate_to_itself"]
 note = "the model has no clock: a session may run out at any time (`expire`)"
 # ---------- 10. Recovery, Owner Key Update and Group Closure
 
 [[sentence]]
 section = "10. Recovery, Owner Key Update and Group Closure"
-phrase = "With a new group state, the group owner makes any device named as a"
+phrase = "The group owner makes any device the host, a group member or a new device."
 status = "proven"
-properties = ["host_is_member", "replaced_host_silent", "state_authentic"]
-runs = ["a member becomes the host of a new group state and certifies it", "the group owner approves in advance a second group state with another host; the first host is lost"]
+properties = ["host_is_a_group_member", "replaced_host_certifies_nothing_a_member_holds", "group_state_is_approved_by_the_group_owner", "new_host_takes_only_a_group_state_that_names_it", "new_host_begins_its_epoch_only_with_the_group_owner", "host_holds_only_an_epoch_begun_on_it"]
+runs = ["member_becomes_the_host_after_an_owner_key_update", "new_device_becomes_the_host_from_a_signed_copy", "group_owner_creates_a_group_and_its_first_host", "group_member_becomes_the_host_in_a_new_epoch"]
 event = true
 
 [[sentence]]
 section = "10. Recovery, Owner Key Update and Group Closure"
-phrase = "The group owner may approve such a group state in advance."
-status = "text"
-note = "the group owner signs any group state asked of it in the keys model"
+phrase = "The device receives the full group state as a copy that the group owner"
+status = "proven"
+properties = ["group_copy_gives_only_a_group_of_the_owner_key_named"]
+runs = ["new_device_becomes_the_host_from_a_group_copy"]
+event = true
+note = "proven: a new device that takes a copy holds a group that the group owner made with the next owner key given to it, and the run takes one; how the copy is saved and reaches the device is outside the models; that a device takes the group state in it as one from anyone, and its other checks, are in docs/spec/format.md, Section 11.5"
+
+[[sentence]]
+section = "10. Recovery, Owner Key Update and Group Closure"
+phrase = "On that device the group owner moves the group to a new epoch with the next"
+status = "proven"
+properties = ["new_host_begins_its_epoch_only_with_the_group_owner", "host_holds_only_an_epoch_begun_on_it", "new_host_takes_only_a_group_state_that_names_it", "device_enters_an_epoch_only_with_its_owner_key_update", "no_step_into_the_next_epoch_without_its_owner_key", "group_state_is_approved_by_the_group_owner"]
+note = "how the group owner gives the signatures on that device is in docs/spec/format.md, Section 11.6"
+runs = ["new_device_becomes_the_host_from_a_signed_copy", "member_becomes_the_host_after_an_owner_key_update", "new_device_becomes_the_host_from_a_group_copy"]
+event = true
+
+[[sentence]]
+section = "10. Recovery, Owner Key Update and Group Closure"
+phrase = "The former host takes no part in this: it learns from the new host"
+status = "proven"
+properties = ["replaced_host_certifies_nothing_a_member_holds", "only_the_current_host_acts_as_the_host"]
+runs = ["former_host_learns_of_the_new_host_from_its_group_state", "former_host_stops_acting_after_an_owner_key_update", "member_behind_takes_a_new_state_without_any_host"]
+event = true
 
 [[sentence]]
 section = "10. Recovery, Owner Key Update and Group Closure"
 phrase = "The group owner can move the group to a new owner key through an owner key update."
 status = "proven"
-properties = ["move_by_owner", "move_by_next_key", "move_by_record"]
-runs = ["executable_pass_epoch", "executable_two_moves"]
+properties = ["next_epoch_is_approved_by_the_named_next_owner_key", "no_step_into_the_next_epoch_without_its_owner_key", "device_enters_an_epoch_only_with_its_owner_key_update"]
+runs = ["host_and_group_member_pass_to_the_next_epoch", "absent_group_member_passes_two_epochs_in_order"]
 event = true
 
 [[sentence]]
 section = "10. Recovery, Owner Key Update and Group Closure"
 phrase = "Each epoch names, by its hash, the owner key of the next epoch, which"
 status = "proven"
-properties = ["update_by_next_key", "closure_by_next_key", "move_by_owner", "closure_authentic", "state_authentic"]
+properties = ["epoch_begins_only_by_the_group_owner_or_a_stolen_next_key", "group_is_closed_only_by_the_group_owner_or_a_stolen_next_key", "next_epoch_is_approved_by_the_named_next_owner_key", "group_closure_is_signed_with_the_next_owner_key", "group_copy_gives_only_a_group_of_the_owner_key_named"]
+note = "the confirmation is the proof in a group copy: a new device takes none that the next owner key of the group did not sign (group_copy_gives_only_a_group_of_the_owner_key_named); that the key signs it once is a duty of the group owner (docs/spec/format.md, Section 6.9)"
 
 [[sentence]]
 section = "10. Recovery, Owner Key Update and Group Closure"
-phrase = "Once the owner key update is made, the group owner's tool erases the"
+phrase = "The owner key of an epoch approves only the group states of that epoch."
+status = "wider"
+properties = ["group_state_is_approved_by_the_group_owner"]
+note = "the keys model proves that a device takes a group state only if the owner key of its group signed that state for that group, whose name holds the epoch; what the owner key signs is wider there: it signs a group state of any epoch the network asks for (ApproveRoot), and that the group owner signs only what it means to is assumption 9 of the goals"
+
+[[sentence]]
+section = "10. Recovery, Owner Key Update and Group Closure"
+phrase = "The bus holds no copies of the owner keys."
+status = "text"
+
+[[sentence]]
+section = "10. Recovery, Owner Key Update and Group Closure"
+phrase = "Once the owner key update is made, the group owner destroys the"
 status = "outside"
-note = "the erasure is not modelled: a past owner key may be stolen at any time (keys exception_move_past_key)"
+note = "the destruction is not modelled: a past owner key may be stolen at any time (stolen_owner_key_of_a_past_epoch_leads_a_member_away)"
 
 [[sentence]]
 section = "10. Recovery, Owner Key Update and Group Closure"
 phrase = "Everything the group owner approves states the epoch number."
 status = "proven"
-properties = ["state_authentic", "held_epoch", "move_by_owner", "closure_authentic"]
+properties = ["group_state_is_approved_by_the_group_owner", "held_group_state_is_never_of_a_later_epoch_than_the_device", "next_epoch_is_approved_by_the_named_next_owner_key", "group_closure_is_signed_with_the_next_owner_key"]
 
 [[sentence]]
 section = "10. Recovery, Owner Key Update and Group Closure"
 phrase = "A group member that was absent passes through the epochs it missed in order,"
 status = "proven"
-properties = ["epoch_by_epoch", "move_by_record", "moved_acts_nothing", "window_holds_own_epoch", "window_kept", "member_keeps_no_records"]
-runs = ["executable_two_moves", "a device passes two owner key updates at once"]
+properties = ["missed_epochs_are_passed_one_by_one_in_order", "device_enters_an_epoch_only_with_its_owner_key_update", "nothing_is_done_in_an_epoch_already_left", "host_keeps_no_owner_key_updates_beyond_its_own_epoch", "host_brings_a_member_only_from_an_epoch_it_keeps_updates_of", "only_the_host_keeps_owner_key_updates", "host_keeps_every_owner_key_update_up_to_its_epoch"]
+runs = ["absent_group_member_passes_two_epochs_in_order", "a device passes two owner key updates at once"]
 event = true
 
 [[sentence]]
 section = "10. Recovery, Owner Key Update and Group Closure"
 phrase = "To a group member that fell further behind, the host reports that it"
 status = "proven"
-properties = ["unavailable_from_host", "unavailable_by_host", "unavailable_authentic", "unavailable_only_behind", "unavailable_only_below", "unavailable_to_signed", "no_update_kept", "stopped_is_silent", "state_packet_from_host"]
-note = "the report to the application is in docs/spec/api.md"
-runs = ["executable_unavailable", "the owner key changes and the host moves to the new epoch; it keeps the owner key update records only from the new epoch on"]
+properties = ["only_the_host_makes_update_unavailable", "update_unavailable_is_taken_only_from_the_current_host", "update_unavailable_taken_was_made_by_the_host", "update_unavailable_comes_only_to_a_member_that_fell_behind", "update_is_unavailable_only_below_the_updates_the_host_keeps", "update_unavailable_goes_only_to_an_announced_session", "only_the_group_owner_removes_a_member", "device_enters_an_epoch_only_with_its_owner_key_update", "certificate_is_taken_only_from_the_host"]
+note = "that the group member does not stop and is not removed is what only_the_group_owner_removes_a_member and the runs show; that it waits, asking the host no more in that session, is in no cell of the models and is in docs/spec/format.md, Section 9.8; without the missing records it stays in its epoch (device_enters_an_epoch_only_with_its_owner_key_update), and a device with a new device key is another device in the models; the report to the application is in docs/spec/api.md"
+runs = ["host_reports_that_it_cannot_bring_a_member_to_the_epoch", "member_that_fell_behind_the_kept_updates_waits", "member_that_waited_takes_the_missing_update_and_goes_on", "member_told_so_waits_and_goes_on_by_the_missing_records"]
 event = true
 
 [[sentence]]
@@ -862,16 +912,16 @@ note = "the models have no largest epoch (an epoch number does not overflow); th
 section = "10. Recovery, Owner Key Update and Group Closure"
 phrase = "The group owner can close the group and may approve group closure in advance."
 status = "proven"
-properties = ["closure_authentic", "closure_by_next_key"]
-runs = ["executable_closure", "executable_closure_later"]
+properties = ["group_closure_is_signed_with_the_next_owner_key", "group_is_closed_only_by_the_group_owner_or_a_stolen_next_key"]
+runs = ["group_member_takes_the_group_closure", "member_behind_passes_an_epoch_and_takes_the_closure"]
 event = true
 
 [[sentence]]
 section = "10. Recovery, Owner Key Update and Group Closure"
 phrase = "Group closure ends the group: a group member that takes it stops"
 status = "proven"
-properties = ["closing_only_host", "closing_host_only_brings", "closure_reached", "closure_authentic", "closure_final", "closed_empty", "closed_is_last", "top_is_closure", "stopped_is_silent", "stopped_acts_nothing"]
-runs = ["executable_closure", "executable_unavailable_after_closure", "a member that holds a group state certificate takes the group closure of its group"]
+properties = ["only_the_host_goes_on_after_group_closure", "host_after_group_closure_only_brings_members_that_fell_behind", "group_closure_is_taken_only_in_its_own_group", "group_closure_is_signed_with_the_next_owner_key", "device_that_took_group_closure_keeps_it", "closed_group_has_no_host_no_members_and_no_permissions", "group_closure_is_the_last_group_state_of_its_epoch", "last_number_of_an_epoch_belongs_to_group_closure", "stopped_device_takes_no_step_in_the_group", "nothing_is_done_after_group_closure"]
+runs = ["group_member_takes_the_group_closure", "host_of_a_closed_group_still_answers_a_member_behind", "a member that holds a group state certificate takes the group closure of its group"]
 event = true
 # ---------- Outside the Bus
 
@@ -929,7 +979,7 @@ status = "text"
 section = "Outside the Bus"
 phrase = "The bus conceals the payload and the display names; it does not"
 status = "proven"
-properties = ["packet_secret", "state_packet_secret"]
+properties = ["payload_is_read_only_by_sender_and_receiver", "display_names_from_the_host_are_hidden_from_the_network"]
 note = "that it does not conceal who exchanges data with whom is a non-guarantee, not in the models"
 
 [[sentence]]
@@ -946,7 +996,7 @@ status = "text"
 section = "Outside the Bus"
 phrase = "Protection against group states approved with a stolen owner key in"
 status = "text"
-note = "keys exception_state_owner_key"
+runs = ["stolen_owner_key_approves_a_group_state"]
 
 [[sentence]]
 section = "Outside the Bus"
@@ -992,20 +1042,21 @@ note = "the network adversary of both models, with the capture of devices"
 section = "Attacker and Assumptions"
 phrase = "The attacker can compromise any number of devices, including the host,"
 status = "text"
+runs = ["compromised_device_key_announces_a_session_of_the_attacker", "compromised_device_key_makes_a_pipe_for_the_attacker", "compromised_sender_session_makes_a_packet_for_the_attacker", "compromised_receiver_session_makes_a_packet_to_itself", "attacker_session_under_a_copied_key_makes_a_packet", "compromised_host_session_makes_a_packet_for_the_attacker", "compromised_member_session_makes_a_host_packet_to_itself", "attacker_session_under_a_copied_host_key_makes_a_packet", "copied_device_key_goes_through_bootstrapping"]
 note = "the network adversary of both models, with the capture of devices"
 
 [[sentence]]
 section = "Attacker and Assumptions"
 phrase = "**What the bus protects against.** The bus protects against"
 status = "proven"
-properties = ["packet_secret", "packet_authentic", "authentic_setup", "authentic_d", "at_most_once"]
+properties = ["payload_is_read_only_by_sender_and_receiver", "accepted_packet_is_made_by_its_sender", "accepted_setup_packet_was_made_by_its_sender", "accepted_data_packet_was_made_by_its_sender", "packet_is_accepted_at_most_once"]
 
 [[sentence]]
 section = "Attacker and Assumptions"
 phrase = "The receiver can detect that a transfer has been cut short by checking"
 status = "proven"
-properties = ["end_is_last", "authentic_end", "end_kept"]
-note = "proven: the end mark names the last packet and comes only from the sender; a transfer is whole when every packet up to that number is accepted; that a mark that does not come means the transfer was cut short, not delayed, is outside: the application decides it, with a time limit of its own"
+properties = ["sender_sends_nothing_after_the_end_of_a_transfer", "accepted_end_of_transfer_flag_was_set_by_the_sender", "end_of_transfer_flag_is_never_removed_from_a_packet", "receiver_accepts_nothing_after_the_end_of_a_transfer"]
+note = "proven: the end mark names the last packet and comes only from the sender, and nothing above it is accepted; a transfer is whole when every packet up to that number is accepted; that a mark that does not come means the transfer was cut short, not delayed, is outside: the application decides it, with a time limit of its own"
 runs = ["a packet of a transfer is accepted without the end mark, then the last one with it"]
 event = true
 
@@ -1038,13 +1089,14 @@ status = "text"
 section = "Attacker and Assumptions"
 phrase = "If the owner key of an epoch is stolen, the bus meets its goals again"
 status = "proven"
-properties = ["no_way_back", "moved_acts_nothing"]
+properties = ["device_never_returns_to_an_epoch_it_left", "nothing_is_done_in_an_epoch_already_left", "device_takes_no_group_state_of_an_epoch_it_left", "epoch_begins_only_by_the_group_owner_or_a_stolen_next_key", "next_epoch_is_approved_by_the_named_next_owner_key"]
+note = "the model of the bus shows that a device that took the owner key update takes and does nothing of the epoch it left and that the next epoch begins only by the group owner or with a stolen next owner key; that the update is approved by the next owner key named before is in the model of the keys"
 
 [[sentence]]
 section = "Attacker and Assumptions"
 phrase = "The group owner does not approve two group states with the same number"
 status = "text"
-note = "an assumption on the group owner: the keys model takes it as restrictions (`Once` of a group state number and of an owner key update record), the bus model as its assumption 1; the tool signs with each next owner key at most one owner key update (docs/spec/format.md, Section 11)"
+note = "an assumption on the group owner: the keys model takes it as restrictions (`Once` of a group state number, and one owner key update record for each group it leaves: a record is unique for its group, owner key, epoch and next owner key hash together, not for the next owner key alone, which is a weaker assumption), the bus model as its assumption 1; the host asks for at most one owner key update with each next owner key (docs/spec/format.md, Section 11.4)"
 
 [[sentence]]
 section = "Attacker and Assumptions"
@@ -1090,10 +1142,11 @@ status = "text"
 section = "Attacker and Assumptions"
 phrase = "A bootstrapping code is known only to the host and the new device"
 status = "text"
+runs = ["bootstrapping_code_is_read_by_the_attacker", "read_code_gets_an_answer_from_the_host", "read_code_gives_a_new_device_a_group_of_the_attacker", "guessed_short_code_gives_a_group_of_the_attacker", "read_short_code_gives_a_group_of_the_attacker", "read_code_and_host_session_replace_the_named_host", "read_code_and_new_device_session_replace_the_named_host", "read_code_and_copied_host_key_replace_the_named_host", "read_code_admits_a_device_that_took_no_group"]
 
 [[sentence]]
 section = "Attacker and Assumptions"
-phrase = "When the group is created, the cipher suite, the owner key and the"
+phrase = "The device on which the group owner approves a change is not"
 status = "text"
 
 [[sentence]]
@@ -1106,17 +1159,41 @@ note = "outside the models, which take every key and random value as new; the ru
 section = "Attacker and Assumptions"
 phrase = "**Residual risk.** A compromised host can suspend group members until"
 status = "text"
+runs = ["compromised_host_signs_any_certificate"]
+
+[[sentence]]
+section = "Attacker and Assumptions"
+phrase = "If the host is compromised at the moment the group owner approves"
+status = "text"
+
+[[sentence]]
+section = "Attacker and Assumptions"
+phrase = "Without the group owner's signature, a compromised host does not"
+status = "proven"
+properties = ["group_state_is_approved_by_the_group_owner", "device_holds_only_group_states_the_group_owner_approved"]
+
+[[sentence]]
+section = "Attacker and Assumptions"
+phrase = "A copy of the full group state may lag behind the last change"
+status = "text"
 
 [[sentence]]
 section = "Attacker and Assumptions"
 phrase = "A stolen owner key of the current epoch gives the attacker control of"
 status = "text"
+runs = ["stolen_owner_key_approves_a_group_state", "stolen_owner_key_gives_a_display_name", "stolen_owner_key_gives_two_names_to_the_group", "stolen_next_owner_key_closes_the_group", "stolen_next_owner_key_makes_a_false_group_copy", "stolen_owner_key_removes_a_group_member", "stolen_next_owner_key_leads_a_member_away", "member_led_away_follows_further_keys_of_the_attacker", "stolen_next_owner_key_changes_the_cipher_suite", "stolen_owner_key_names_a_host_to_a_new_device"]
 
 [[sentence]]
 section = "Attacker and Assumptions"
 phrase = "A stolen owner key of an epoch the group has left, including one taken"
 status = "text"
-note = "keys exception_move_past_key"
+runs = ["stolen_owner_key_of_a_past_epoch_approves_a_group_state", "stolen_owner_key_of_a_past_epoch_closes_the_group", "stolen_owner_key_of_a_past_epoch_leads_a_member_away"]
+
+[[sentence]]
+section = "Attacker and Assumptions"
+phrase = "A stolen owner key of the current epoch does the same to the group members"
+status = "text"
+runs = ["stolen_owner_key_leads_a_member_behind_away"]
 
 [[sentence]]
 section = "Attacker and Assumptions"
@@ -1154,12 +1231,12 @@ status = "text"
 
 [[sentence]]
 section = "Group Life Cycle"
-phrase = "The group owner creates the owner key and the next owner key and"
+phrase = "On the device that will be the first host, the group owner creates"
 status = "text"
 
 [[sentence]]
 section = "Group Life Cycle"
-phrase = "At the same time, the group owner may approve both group closure and"
+phrase = "At the same time, the group owner may approve group closure in advance."
 status = "text"
 
 [[sentence]]
@@ -1171,16 +1248,16 @@ status = "text"
 section = "Group Life Cycle"
 phrase = "The host performs bootstrapping with the new device using a bootstrapping code."
 status = "proven"
-properties = ["bootstrapping_host"]
-runs = ["executable_bootstrapping"]
+properties = ["host_admits_only_a_new_device_that_took_its_group"]
+runs = ["new_device_goes_through_bootstrapping_with_a_long_code"]
 event = true
 
 [[sentence]]
 section = "Group Life Cycle"
 phrase = "During bootstrapping, the device learns the group and its owner key,"
 status = "proven"
-properties = ["bootstrapping_device", "bootstrapping_key_holder", "bootstrapping_named_host", "code_named", "code_named_host", "code_named_group", "announcement_agreement"]
-runs = ["executable_bootstrapping"]
+properties = ["new_device_takes_a_group_only_from_a_holder_of_the_code", "admission_request_names_the_key_of_its_own_device", "a_read_code_does_not_replace_the_named_host", "host_takes_only_the_new_device_named_in_the_code", "new_device_takes_only_the_host_named_in_the_code", "new_device_takes_only_the_group_named_in_the_code", "host_admits_only_a_new_device_that_took_its_group"]
+runs = ["new_device_goes_through_bootstrapping_with_a_long_code"]
 event = true
 
 [[sentence]]
@@ -1190,15 +1267,13 @@ status = "text"
 
 [[sentence]]
 section = "Group Life Cycle"
-phrase = "The host passes the new device to the group owner's tool only in"
-status = "proven"
-properties = ["request_secret", "response_to_tool", "response_secret", "admission_authentic", "admission_signed"]
-runs = ["executable_tool_exchange"]
-event = true
+phrase = "The host shows the new device to the group owner."
+status = "outside"
+note = "how the host shows it is in docs/spec/api.md"
 
 [[sentence]]
 section = "Group Life Cycle"
-phrase = "The group owner approves a new group state naming the device as a"
+phrase = "The group owner, on the host, approves a new group state naming the"
 status = "text"
 
 [[sentence]]
@@ -1216,7 +1291,7 @@ status = "text"
 section = "Group Life Cycle"
 phrase = "At each startup, a group member begins a session, announces it, and"
 status = "wider"
-properties = ["session_announced", "announced_first"]
+properties = ["session_announcement_is_made_by_its_device", "transfer_is_accepted_only_from_an_announced_session"]
 note = "both models take the announcement of any member, not only of one a permission links"
 runs = ["after a restart a member takes a certificate packet for its new session and sends again"]
 event = true
@@ -1225,7 +1300,7 @@ event = true
 section = "Group Life Cycle"
 phrase = "In response, it obtains the group state certificate from the host."
 status = "proven"
-properties = ["state_first", "authentic_state"]
+properties = ["no_exchange_between_members_before_the_certificate", "accepted_certificate_packet_was_made_by_the_host"]
 runs = ["after a restart a member takes a certificate packet for its new session and sends again"]
 event = true
 
@@ -1238,8 +1313,8 @@ status = "text"
 section = "Group Life Cycle"
 phrase = "The sender begins the transfer with a setup packet that states the"
 status = "proven"
-properties = ["end_is_last", "one_length"]
-runs = ["executable_setup", "a packet of a transfer is accepted without the end mark, then the last one with it"]
+properties = ["sender_sends_nothing_after_the_end_of_a_transfer", "transfer_has_one_maximum_length"]
+runs = ["group_member_takes_a_setup_packet", "a packet of a transfer is accepted without the end mark, then the last one with it"]
 event = true
 
 [[sentence]]
@@ -1256,6 +1331,7 @@ status = "text"
 section = "Group Life Cycle"
 phrase = "The group member begins a new session at step 4."
 status = "text"
+runs = ["device_ends_its_session"]
 
 [[sentence]]
 section = "Group Life Cycle"
@@ -1264,15 +1340,22 @@ status = "text"
 
 [[sentence]]
 section = "Group Life Cycle"
-phrase = "Permissions, group membership, and the host change only through a new"
+phrase = "Permissions and group membership change only through a new group state"
 status = "proven"
-properties = ["only_owner"]
+properties = ["device_holds_only_group_states_the_group_owner_approved"]
+
+[[sentence]]
+section = "Group Life Cycle"
+phrase = "The host changes only together with an owner key update, on the device that"
+status = "proven"
+properties = ["member_never_changes_the_host_within_an_epoch", "host_holds_only_an_epoch_begun_on_it", "new_host_begins_its_epoch_only_with_the_group_owner", "only_the_current_host_acts_as_the_host", "replaced_host_certifies_nothing_a_member_holds"]
+note = "in the model the owner key of an epoch may approve a group state with another host, as a thief of that key would; no device that holds a group state of the epoch takes it"
 
 [[sentence]]
 section = "Group Life Cycle"
 phrase = "Between group states, the host can suspend a group member."
 status = "proven"
-properties = ["suspension_shape", "suspension_kept"]
+properties = ["only_a_group_member_other_than_the_host_is_suspended", "no_packet_from_a_suspended_group_member"]
 
 [[sentence]]
 section = "Group Life Cycle"
@@ -1283,47 +1366,47 @@ status = "text"
 section = "Group Life Cycle"
 phrase = "The group owner can replace the owner key with a new owner key whose hash"
 status = "proven"
-properties = ["update_by_next_key", "move_by_owner"]
-runs = ["executable_pass_epoch"]
+properties = ["epoch_begins_only_by_the_group_owner_or_a_stolen_next_key", "next_epoch_is_approved_by_the_named_next_owner_key"]
+runs = ["host_and_group_member_pass_to_the_next_epoch"]
 event = true
 
 [[sentence]]
 section = "Group Life Cycle"
 phrase = "The new owner key signs the record of the update."
 status = "proven"
-properties = ["update_by_next_key"]
-runs = ["executable_pass_epoch"]
+properties = ["epoch_begins_only_by_the_group_owner_or_a_stolen_next_key"]
+runs = ["host_and_group_member_pass_to_the_next_epoch"]
 event = true
 
 [[sentence]]
 section = "Group Life Cycle"
 phrase = "At each update the group owner at once creates the next owner key"
 status = "outside"
-note = "a step of the group owner's tool; in the keys model every update names the hash of the key after it"
+note = "a step of the group owner; in the keys model every update names the hash of the key after it"
 
 [[sentence]]
 section = "Group Life Cycle"
 phrase = "The update begins a new epoch and changes only the owner key"
 status = "proven"
-properties = ["move_by_record", "update_by_next_key", "own_epoch"]
+properties = ["device_enters_an_epoch_only_with_its_owner_key_update", "epoch_begins_only_by_the_group_owner_or_a_stolen_next_key", "no_transfer_until_the_group_state_is_of_the_current_epoch"]
 note = "the record names only the new owner key (keys ApproveUpdate); a member that passes by the record keeps the group state it holds (bus pass_epoch)"
-runs = ["executable_pass_epoch"]
+runs = ["host_and_group_member_pass_to_the_next_epoch"]
 event = true
 
 [[sentence]]
 section = "Group Life Cycle"
 phrase = "A group member verifies the record of the update and passes into the new"
 status = "proven"
-properties = ["move_by_record", "epoch_by_epoch", "move_by_owner", "own_epoch", "no_state_of_left_epoch"]
-runs = ["executable_pass_epoch", "a member passes into the next epoch by the owner key update record alone, with the group state it holds"]
+properties = ["device_enters_an_epoch_only_with_its_owner_key_update", "missed_epochs_are_passed_one_by_one_in_order", "next_epoch_is_approved_by_the_named_next_owner_key", "no_transfer_until_the_group_state_is_of_the_current_epoch", "device_takes_no_group_state_of_an_epoch_it_left"]
+runs = ["host_and_group_member_pass_to_the_next_epoch", "a member passes into the next epoch by the owner key update record alone, with the group state it holds", "host_begins_a_new_session_after_an_owner_key_update"]
 event = true
 
 [[sentence]]
 section = "Group Life Cycle"
 phrase = "If it has missed several updates, the host gives it their records"
 status = "proven"
-properties = ["state_packet_from_host", "state_packet_authentic", "window_kept", "move_by_record"]
-runs = ["executable_state_by_chain", "a device passes two owner key updates at once"]
+properties = ["certificate_is_taken_only_from_the_host", "packet_from_the_host_is_made_by_the_host", "host_brings_a_member_only_from_an_epoch_it_keeps_updates_of", "device_enters_an_epoch_only_with_its_owner_key_update"]
+runs = ["member_behind_takes_a_new_state_without_any_host", "a device passes two owner key updates at once"]
 event = true
 
 [[sentence]]
@@ -1335,8 +1418,8 @@ status = "text"
 section = "Group Life Cycle"
 phrase = "The group owner makes group closure known, signed with the next owner"
 status = "proven"
-properties = ["closure_by_next_key", "closure_final"]
-runs = ["executable_closure"]
+properties = ["group_is_closed_only_by_the_group_owner_or_a_stolen_next_key", "device_that_took_group_closure_keeps_it"]
+runs = ["group_member_takes_the_group_closure"]
 event = true
 # ---------- Conformance
 

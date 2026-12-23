@@ -67,6 +67,7 @@ fn line_of(world: &World, devices: &[NamedDevice], entry: &Entry) -> Option<Stri
         Happening::Sent { id, .. } => Some(format!("sends message {id}{}", message_of(world, devices, *id))),
         Happening::Delivered { id, call } => Some(format!("is given message {id}: {:?}", call.status)),
         Happening::Dropped { id } => Some(format!("drops message {id}")),
+        Happening::Repeated { id, copied } => Some(format!("repeats message {copied} as message {id}")),
         Happening::PowerLost => Some("loses its power".to_owned()),
         _ => None,
     }

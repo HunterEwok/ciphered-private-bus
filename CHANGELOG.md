@@ -75,7 +75,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   evidence of a copied key only about the devices it exchanges packets with, and the host
   revokes the copied key in its certificates. A device holds one session of each other device and
   takes a later one only with a higher boot count; until its own session ends it takes none
-  older than the last one it took, also after the two were no longer linked. A pipe ends with either of its sessions or when
+  older than the last one it took, also after the two were no longer linked. A group member
+  without room for one more session gives up that of a device that has not shown its line in
+  the group state it holds. A pipe ends with either of its sessions or when
   a later session or group state replaces it; a device then erases the keys of the pipe and the
   secrets of both encapsulations, and answers a session announcement once for each pipe. A device
   erases its session private key whenever its session ends. A device keeps a random seed in

@@ -627,7 +627,9 @@ typedef enum cpb_check {
      */
     CPB_CHECK_OTHER_HOST_IN_EPOCH = 35,
     /**
-     * A table of the core is full (outside the bus: goals, Outside the Bus).
+     * A table of the core is full (outside the bus: goals, Outside the Bus). For a session
+     * announcement: the core has no room for one more session and holds none it may give up, or no
+     * room to remember one more boot count (format 7.5).
      */
     CPB_CHECK_CAPACITY = 30,
     /** Makes the enumeration 32 bits wide; never a value. */
@@ -1627,7 +1629,9 @@ typedef struct cpb_log_record {
 typedef struct cpb_core_limits {
     /**
      * Devices whose sessions the core holds at once: those a permission links it with, and the
-     * host.
+     * host. A group member without room for one more gives up the session of a device that has not
+     * shown its line in the group state it holds, or discards the announcement with
+     * CPB_CHECK_CAPACITY (format 7.5).
      */
     uint32_t max_peers;
     /**

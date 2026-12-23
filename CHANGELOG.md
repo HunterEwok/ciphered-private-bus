@@ -56,10 +56,13 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 - Second implementation of ML-DSA for devices with little memory, chosen when the library is built:
   the C library mldsa-native v2.0.0, unchanged, in `crates/cpb-mldsa-native`. The default stays the
   crate `ml-dsa`. `crates/cpb/README.md` says how to build with it, and CI tests and measures it.
-- Skeletons of two second, independent models in `models/`, in development and proving nothing
-  yet: `models/bus-ivy/`, the rules of the bus in Ivy, and `models/keys-proverif/`, the keys and
-  messages of the bus in ProVerif, each to be written from the specification. The table of models gains a status
-  column.
+- Second, independent model of the rules of the bus in Ivy, `models/bus-ivy/`, written from the
+  specification: its properties are proved for any number of devices, sessions and transfers,
+  each fails when a rule it rests on is taken away, and runs from the creation of the group show
+  that what they speak about happens. CI runs the whole of it.
+- Skeleton of a second, independent model of the keys and messages of the bus in ProVerif,
+  `models/keys-proverif/`, in development and proving nothing yet, to be written from the
+  specification. The table of models gains a status column.
 - Goals and glossary of the bus in `docs/spec/`: six axioms (permitted actions, membership,
   hierarchy, subordination, no rollback and the pipe), what the bus guarantees, against whom,
   what an application receives from it, and the terms the specification is written in; the

@@ -9,10 +9,11 @@
 # PART_LEFT_OUT, a feature of the package such as host, the library is built without that part of the
 # interface (docs/spec/api.md, Section 2.7) and with everything else. Nothing of the build's output is
 # shown, since warnings and errors of a compiler quote source lines; a failed build gives only its
-# exit status.
+# exit status. With CPB_CONFORMANCE_SUITE=application-protocols it builds the package
+# cpb-application-protocols-ffi in place of cpb-ffi: one library of both headers of include/.
 #
 #   sh tools/build_core_library.sh COMMIT OUTPUT_FOLDER [PART_LEFT_OUT]
-#   cd tests && CPB_LIBRARY_DIR=OUTPUT_FOLDER cargo test --workspace -- --include-ignored
+#   CPB_CONFORMANCE_SUITE=application-protocols sh tools/build_core_library.sh COMMIT OUTPUT_FOLDER
 #
 # COMMIT is the full 40-digit name of the commit. OUTPUT_FOLDER receives libcpb.a, libcpb.so (see
 # tools/wrap_library.sh) and build-info.txt: the commit, the compiler and the SHA-256 of each file.
@@ -39,7 +40,17 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 repository=${CPB_REPOSITORY:-$(git -C "$root" remote get-url origin)}
 mkdir -p "$2"
 output=$(cd "$2" && pwd)
-package=cpb-ffi
+case ${CPB_CONFORMANCE_SUITE:-core} in
+    core)
+        package=cpb-ffi
+        declarations=cpb-sys
+        ;;
+    application-protocols)
+        package=cpb-application-protocols-ffi
+        declarations=cpb-application-protocols-sys
+        ;;
+    *) echo "CPB_CONFORMANCE_SUITE is core or application-protocols" >&2; exit 2 ;;
+esac
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 checkout=$work/checkout
@@ -80,17 +91,16 @@ if [ "$status" -ne 0 ]; then
     echo "the build of $package at $commit failed with exit status $status; its output is not shown" >&2
     exit 1
 fi
-libraries=$(find "$work/target/release" -maxdepth 1 -name 'lib*.a')
-count=$(printf '%s\n' "$libraries" | grep -c . || true)
-if [ "$count" -ne 1 ]; then
-    echo "the build of $package left $count static libraries, not one" >&2
+static_library=$work/target/release/lib$(printf '%s' "$package" | tr - _).a
+if [ ! -f "$static_library" ]; then
+    echo "the build of $package left no static library" >&2
     exit 1
 fi
 native=$(sed -n 's/^.*native-static-libs: //p' "$build_log" | tail -n 1)
 compiler=$(cd "$checkout" && rustc --version)
 
-cp "$libraries" "$output/libcpb.a"
-NATIVE_LIBRARIES=$native sh "$root/tools/wrap_library.sh" "$output/libcpb.a" "$output"
+cp "$static_library" "$output/libcpb.a"
+NATIVE_LIBRARIES=$native sh "$root/tools/wrap_library.sh" "$output/libcpb.a" "$output" "$declarations"
 {
     echo "commit: $commit"
     echo "package: $package"

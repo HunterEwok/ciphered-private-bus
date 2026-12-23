@@ -4,6 +4,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import io
 import tempfile
 import unittest
 from pathlib import Path
@@ -56,9 +58,15 @@ class LinkTest(unittest.TestCase):
         self.original_root = link_requirements.ROOT
         link_requirements.ROOT = root
         self.addCleanup(setattr, link_requirements, "ROOT", self.original_root)
-        self.original_folder = link_requirements.TEST_FOLDER
-        link_requirements.TEST_FOLDER = self.path.parent
-        self.addCleanup(setattr, link_requirements, "TEST_FOLDER", self.original_folder)
+        self.table = root / "tests" / "requirements.toml"
+        self.table.write_text(TABLE, encoding="utf-8")
+        self.other_table = root / "tests" / "application-protocols.toml"
+        self.other_table.write_text(TABLE, encoding="utf-8")
+        self.other_folder = root / "tests" / "application-protocols" / "tests"
+        self.other_folder.mkdir(parents=True)
+        self.original_tables = link_requirements.TABLES
+        link_requirements.TABLES = {self.table: self.path.parent, self.other_table: self.other_folder}
+        self.addCleanup(setattr, link_requirements, "TABLES", self.original_tables)
 
     def test_a_citation_names_the_test_it_stands_above(self) -> None:
         cited = link_requirements.citations_of_file(self.path)
@@ -68,9 +76,10 @@ class LinkTest(unittest.TestCase):
         self.assertNotIn("T-003", cited)
 
     def test_a_citation_of_a_whole_file_is_an_error(self) -> None:
-        self.assertEqual(link_requirements.file_citations(), [])
+        self.assertEqual(link_requirements.file_citations(self.path.parent), [])
         self.path.write_text("//! Requirement: F-001\n" + TEST_FILE, encoding="utf-8")
-        self.assertEqual(link_requirements.file_citations(), ["tests/conformance/tests/sample.rs:1: F-001"])
+        misplaced = link_requirements.file_citations(self.path.parent)
+        self.assertEqual(misplaced, ["tests/conformance/tests/sample.rs:1: F-001"])
         self.assertNotIn(
             "tests/conformance/tests/sample.rs::second_test",
             link_requirements.citations_of_file(self.path)["F-001"],
@@ -84,6 +93,20 @@ class LinkTest(unittest.TestCase):
         self.assertIn('tests = ["tests/conformance/tests/sample.rs::first_test", "tests/other.rs::kept"]', result)
         again, changed_again = link_requirements.linked(result, cited)
         self.assertEqual((again, changed_again), (result, []))
+
+    def test_each_table_is_linked_with_its_own_tests(self) -> None:
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(link_requirements.main(["--check"]), 1)
+            self.assertEqual(link_requirements.main([]), 0)
+            self.assertEqual(link_requirements.main(["--check"]), 0)
+        self.assertIn("sample.rs::first_test", self.table.read_text(encoding="utf-8"))
+        self.assertEqual(self.other_table.read_text(encoding="utf-8"), TABLE)
+        (self.other_folder / "bytes.rs").write_text(TEST_FILE, encoding="utf-8")
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(link_requirements.main(["--check"]), 1)
+            self.assertEqual(link_requirements.main([]), 0)
+        self.assertIn("application-protocols/tests/bytes.rs::first_test", self.other_table.read_text(encoding="utf-8"))
+        self.assertNotIn("bytes.rs", self.table.read_text(encoding="utf-8"))
 
 
 if __name__ == "__main__":

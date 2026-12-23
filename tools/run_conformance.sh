@@ -13,10 +13,13 @@
 # Python that CPB_PYTHON names, with the libraries of tools/requirements.txt installed. With
 # CPB_CONFORMANCE_FILTER set, only the tests whose names contain it run, such as fuzz_ for a long run
 # of the fuzzers, and only with the whole library. CPB_CONFORMANCE_JOBS says how many tests run at once;
-# without it there is one for each processor.
+# without it there is one for each processor. With CPB_CONFORMANCE_SUITE=application-protocols the tests
+# of include/cpb_application_protocols.h run in place of those of include/cpb.h, against the whole
+# library of both headers and only once, since their groups need a host.
 #
 #   sh tools/run_conformance.sh COMMIT RESULTS_FILE
 #   CPB_CONFORMANCE_LONG=1 sh tools/run_conformance.sh COMMIT RESULTS_FILE
+#   CPB_CONFORMANCE_SUITE=application-protocols sh tools/run_conformance.sh COMMIT RESULTS_FILE
 #   CPB_CONFORMANCE_FILTER=fuzz_ CPB_FUZZ_INPUTS=100000 sh tools/run_conformance.sh COMMIT RESULTS_FILE
 
 set -eu
@@ -30,12 +33,18 @@ results_file=$2
 root=$(cd "$(dirname "$0")/.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+suite=${CPB_CONFORMANCE_SUITE:-core}
+# The crate of tests/ whose exports.map lists the functions the library has to export.
+declarations=cpb-sys
+if [ "$suite" = application-protocols ]; then
+    declarations=cpb-application-protocols-sys
+fi
 # CPB_BUILD_FEATURE_HOST of docs/spec/api.toml.
 host_feature=1
 
 # Fails the run of one library before any test: writes what is wrong into its results file.
 report_failed_build() {
-    python3 "$root/tools/write_results.py" --commit "$commit" --output "$1" --build-failure "$2"
+    python3 "$root/tools/write_results.py" --suite "$suite" --commit "$commit" --output "$1" --build-failure "$2"
 }
 
 # run_library RESULTS_FILE PART_LEFT_OUT: builds the library, without PART_LEFT_OUT unless that is
@@ -57,15 +66,11 @@ run_library() (
         exit 1
     fi
 
-    python3 -c '
-import sys, tomllib
-with open(sys.argv[1], "rb") as handle:
-    print("\n".join(function["name"] for function in tomllib.load(handle)["function"]))
-' "$root/docs/spec/api.toml" | sort >"$folder/declared.txt"
+    sed -n 's/^ *\(cpb_[a-z0-9_]*\);$/\1/p' "$root/tests/$declarations/exports.map" | sort >"$folder/declared.txt"
     nm -D --defined-only "$library/libcpb.so" | awk '{print $NF}' | sort >"$folder/exported.txt"
     comm -23 "$folder/declared.txt" "$folder/exported.txt" >"$folder/missing.txt"
     if [ -s "$folder/missing.txt" ]; then
-        python3 "$root/tools/write_results.py" --commit "$commit" --output "$results" \
+        python3 "$root/tools/write_results.py" --suite "$suite" --commit "$commit" --output "$results" \
             --build-info "$library/build-info.txt" --missing-functions "$folder/missing.txt"
         exit 1
     fi
@@ -81,7 +86,7 @@ print(ctypes.CDLL(sys.argv[1]).cpb_build_features())
     fi
 
     # Every test has a process of its own, several at once; each appends whole lines to results.jsonl.
-    set --
+    set -- --suite "$suite"
     if [ -n "${CPB_CONFORMANCE_JOBS:-}" ]; then
         set -- "$@" --jobs "$CPB_CONFORMANCE_JOBS"
     fi
@@ -94,7 +99,7 @@ print(ctypes.CDLL(sys.argv[1]).cpb_build_features())
     status=0
     CPB_LIBRARY_DIR=$library CPB_RESULTS_LOG=$folder/results.jsonl \
         python3 "$root/tools/run_tests.py" "$@" >"$folder/test-output.txt" 2>&1 || status=$?
-    python3 "$root/tools/write_results.py" --commit "$commit" --output "$results" \
+    python3 "$root/tools/write_results.py" --suite "$suite" --commit "$commit" --output "$results" \
         --build-info "$library/build-info.txt" --results-log "$folder/results.jsonl" \
         --test-output "$folder/test-output.txt" --build-features "$build_features" --exit-status "$status" \
         --test-filter "${CPB_CONFORMANCE_FILTER:-}"
@@ -105,7 +110,7 @@ print(ctypes.CDLL(sys.argv[1]).cpb_build_features())
 set +e
 run_library "$results_file" ""
 status=$?
-if [ -z "${CPB_CONFORMANCE_FILTER:-}" ]; then
+if [ -z "${CPB_CONFORMANCE_FILTER:-}" ] && [ "$suite" = core ]; then
     # Most tests stop here at the first function of the host, and the file lists them apart.
     run_library "${results_file%.md}-without-host.md" host
 fi

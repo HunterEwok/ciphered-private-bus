@@ -18,7 +18,8 @@ programs, and this is a library. The stack of a call is the largest sum of frame
 the graph from the function of the interface. The graph comes from the optimized intermediate
 representation of every crate (llvm_call_graph.py), so it holds paths that no test takes. A call
 through a pointer may reach the functions of its types whose address is taken by a function or a
-constant that the interface leads to; what only unused code holds is no such function. The
+constant that the interface leads to; what only unused code holds is no such function. A pointer read
+from a known place of a known constant leads to the function there alone. The
 standard library's `core` is built with the library, because the precompiled one carries no frame
 sizes; the compiler is the one of rust-toolchain.toml, with its unstable options allowed. The library
 allocates nothing, so `alloc` is not built.
@@ -304,13 +305,29 @@ class CallGraph:
                 return self.named(other.name, name)
         return []
 
-    def pointed(self, call: ir.Call) -> list[Node]:
-        """The functions that a call through a pointer may reach."""
+    def pointed(self, module: str, call: ir.Call) -> list[Node]:
+        """The functions that a call through a pointer in `module` may reach: the one that a constant
+        holds where the pointer was read, or else every one of the same types."""
+        held = [] if call.source is None else self.held_at(module, *call.source)
+        if held:
+            return held
         candidates = self.by_signature.get(call.signature, [])
         if call.slot is not None:
             at_this_place = [node for node in candidates if self.places[node] & {call.slot, None}]
             candidates = at_this_place or candidates
         return candidates
+
+    def held_at(self, module: str, name: str, offset: int) -> list[Node]:
+        """The function whose address the constant that `name` means in `module` holds at `offset`;
+        none if it is no constant or that place is not known."""
+        return [
+            node
+            for holder, constant in self.constants(module, name)
+            if constant in self.modules[holder].code.constants
+            for held, place in self.modules[holder].code.taken[constant]
+            if place == offset
+            for node in self.named(holder, held)
+        ]
 
     def callees(self, node: Node) -> set[Node]:
         """The functions that a function may call, without those that never return."""
@@ -326,7 +343,7 @@ class CallGraph:
     def reached(self, node: Node, call: ir.Call) -> list[Node]:
         """The functions that one call of `node` may reach."""
         if call.callee is None:
-            reached = self.pointed(call)
+            reached = self.pointed(node[0], call)
             if not reached:
                 self.gaps[f"{node[1]} calls through a pointer that leads to no known function"] = node
         elif call.callee.startswith(INTRINSIC_PREFIX):

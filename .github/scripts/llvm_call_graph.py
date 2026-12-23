@@ -8,7 +8,8 @@ A direct call names its function. A call through a pointer names only the types 
 arguments; when the pointer was read from a table of methods (vtable), also the place in the table.
 The functions such a call may reach are those whose address the program takes, with the same types
 and, where it is known, at the same place of a table. That set holds every function the call can
-really reach, and may hold others. So this module notes which function or constant holds which
+really reach, and may hold others. Where the table itself is known, a constant with a name, the call
+reaches the one function at that place. So this module notes which function or constant holds which
 address: one that only unused code holds never gets into a pointer.
 
 A call of a function that never returns is left out, with the addresses it is given: in this library
@@ -32,8 +33,12 @@ CALLEE_RE = re.compile(rf"[@%]{NAME}(?=\()")
 ASSEMBLY_RE = re.compile(r"asm\s")
 ASSIGNMENT_RE = re.compile(rf"^(?P<name>%{NAME}) = (?P<operation>.*)$")
 CALL_RE = re.compile(r"^(?:(?:tail|musttail|notail) )?(?:call|invoke) (?P<rest>.*)$")
-LOAD_RE = re.compile(rf"^load ptr, ptr (?P<address>%{NAME})(?P<rest>.*)$")
-FIELD_RE = re.compile(rf"^getelementptr (?:\w+ )*i8, ptr (?P<base>%{NAME}), i\d+ (?P<offset>\d+)$")
+LOAD_RE = re.compile(rf"^load ptr, ptr (?P<address>[@%]{NAME})(?P<rest>.*)$")
+FIELD_RE = re.compile(rf"^getelementptr (?:\w+ )*i8, ptr (?P<base>[@%]{NAME}), i\d+ (?P<offset>\d+)$")
+# The same two steps in one, from a table that the compiler knows by its name.
+LOAD_FROM_TABLE_RE = re.compile(
+    rf"^load ptr, ptr getelementptr (?:\w+ )*\(i8, ptr (?P<table>@{NAME}), i\d+ (?P<offset>\d+)\)(?P<rest>.*)$"
+)
 ATTRIBUTES_RE = re.compile(r"^attributes (?P<group>#\d+) = \{(?P<attributes>.*)\}$")
 GLOBAL_RE = re.compile(rf"^(?P<name>@{NAME}) = (?P<rest>.*)$")
 ARRAY_OF_BYTES_RE = re.compile(r"^\[(?P<length>\d+) x i8\]$")
@@ -74,6 +79,9 @@ class Call:
     attributes: frozenset[str]
     # The functions and constants whose addresses the call passes on.
     given: frozenset[str] = frozenset()
+    # The name of the constant or variable the pointer was read from and the offset in it, None where
+    # they are not known.
+    source: tuple[str, int] | None = None
 
 
 @dataclass
@@ -96,6 +104,8 @@ class Module:
     declarations: dict[str, Function] = field(default_factory=dict)
     aliases: dict[str, str] = field(default_factory=dict)
     attribute_groups: dict[str, frozenset[str]] = field(default_factory=dict)
+    # The constants the module holds the value of: what they hold never changes.
+    constants: set[str] = field(default_factory=set)
     # The addresses that every constant of the module holds, and those that every function takes
     # outside of its calls: each a name and the offset it stands at in the constant. None stands for
     # a place that is not known, and for an address the code itself takes.
@@ -204,7 +214,7 @@ class ModuleReader:
         self.module = Module(pointer_bytes)
         self.function: Function | None = None
         # Of the function being read: the values read from memory, and the places in it, by name.
-        self.loads: dict[str, tuple[str, bool]] = {}
+        self.loads: dict[str, tuple[str, int, bool]] = {}
         self.fields: dict[str, tuple[str, int]] = {}
         for line in text.splitlines():
             self.read_line(line)
@@ -249,8 +259,11 @@ class ModuleReader:
         if match := CALL_RE.match(operation):
             self.read_call(function, match["rest"])
             return
-        if assignment and (match := LOAD_RE.match(operation)):
-            self.loads[assignment["name"]] = (match["address"], READ_FROM_CONSTANT in match["rest"])
+        if assignment and (match := LOAD_FROM_TABLE_RE.match(operation)):
+            is_constant = READ_FROM_CONSTANT in match["rest"]
+            self.loads[assignment["name"]] = (match["table"], int(match["offset"]), is_constant)
+        elif assignment and (match := LOAD_RE.match(operation)):
+            self.loads[assignment["name"]] = (match["address"], 0, READ_FROM_CONSTANT in match["rest"])
         elif assignment and (match := FIELD_RE.match(operation.split(", !")[0])):
             self.fields[assignment["name"]] = (match["base"], int(match["offset"]))
         for name in GLOBAL_NAME_RE.findall(operation):
@@ -269,20 +282,22 @@ class ModuleReader:
             used.remove(text.callee)
         is_direct = text.callee.startswith("@")
         callee = plain_name(text.callee) if is_direct else None
-        slot = None if is_direct else self.slot_of(text.callee)
+        slot, source = (None, None) if is_direct else self.read_from(text.callee)
         given = frozenset(plain_name(name) for name in used)
-        function.calls.append(Call(text.signature, callee, slot, text.attributes, given))
+        function.calls.append(Call(text.signature, callee, slot, text.attributes, given, source))
 
-    def slot_of(self, pointer: str) -> int | None:
-        """The offset in a table of methods that `pointer` was read from, None if not known."""
-        address, is_constant = self.loads.get(pointer, ("", False))
-        if not is_constant or address not in self.fields:
-            return None
-        slot = 0
+    def read_from(self, pointer: str) -> tuple[int | None, tuple[str, int] | None]:
+        """The offset in a table of methods that `pointer` was read from, and the constant or variable
+        with the offset in it; each None if not known."""
+        if pointer not in self.loads:
+            return None, None
+        address, place, is_constant = self.loads[pointer]
+        is_in_table = address in self.fields or address.startswith("@")
         while address in self.fields:
             address, offset = self.fields[address]
-            slot += offset
-        return slot
+            place += offset
+        source = (plain_name(address), place) if address.startswith("@") else None
+        return place if is_constant and is_in_table else None, source
 
     def read_global(self, name: str, rest: str) -> None:
         """Reads a constant or a variable: an alias, or the addresses its value holds."""
@@ -297,6 +312,8 @@ class ModuleReader:
             return
         for index, word in enumerate(words):
             if word in {"constant", "global"} and index + 2 < len(words):
+                if word == "constant":
+                    self.module.constants.add(name)
                 self.module.taken.setdefault(name, set())
                 self.read_value(name, words[index + 2].removesuffix(","))
                 return

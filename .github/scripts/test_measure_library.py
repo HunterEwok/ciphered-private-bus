@@ -193,6 +193,25 @@ class Stack(unittest.TestCase):
         unknown = text.replace(", !invariant.load !1", "")
         self.assertEqual(self.depth({"m": (table + unknown + function("a") + function("b"), frames)}), 101)
 
+    def test_a_method_of_a_known_table_is_found_alone(self):
+        value = "<{ [12 x i8], ptr, ptr }> <{ [12 x i8] zeroinitializer, ptr @a, ptr @b }>\n"
+        frames = {"cpb_f": 1, "a": 10, "b": 100, "c": 1000}
+        functions = function("a") + function("b") + function("c")
+        text = function(
+            "cpb_f",
+            "store ptr @c, ptr %a",
+            "%1 = load ptr, ptr getelementptr inbounds nuw (i8, ptr @table, i32 12), align 4",
+            "call void %1(ptr %a, ptr %t)",
+        )
+        self.assertEqual(self.depth({"m": (f"@table = constant {value}" + text + functions, frames)}), 11)
+        elsewhere = "@table = external constant [20 x i8]\n" + text
+        modules = {"m": (elsewhere, {"cpb_f": 1}), "n": (f"@table = constant {value}" + functions, frames)}
+        self.assertEqual(self.depth(modules), 11)
+        # What is no constant, or holds no function there, leads to every function with these types.
+        for table in (f"@table = global {value}", f"@table = constant {value}".replace("12 x i8", "16 x i8")):
+            with self.subTest(table=table):
+                self.assertEqual(self.depth({"m": (table + text + functions, frames)}), 1001)
+
     def test_everything_that_is_not_known_is_named_with_a_way_to_it(self):
         text = function("cpb_f", call("a"), call("b")) + function("a", "call void %t(ptr %a)")
         text += function("b", call("gone"), call("c")) + function("c")

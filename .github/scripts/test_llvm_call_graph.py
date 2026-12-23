@@ -77,6 +77,37 @@ class Reading(unittest.TestCase):
         self.assertEqual((method.signature, method.slot), (ir.Signature("i32", ("ptr", "i32")), 16))
         self.assertEqual((pointer.signature, pointer.slot), (ir.Signature("void", ("ptr",)), None))
 
+    def source_of_a_call(self, *steps):
+        """The place and the source of a call through %1, which `steps` make."""
+        lines = "\n".join(["define void @f() {", *steps, "call void %1(ptr null)", "ret void", "}"])
+        (made,) = ir.read_module(f"{lines}\n", 4).functions["f"].calls
+        return made.slot, made.source
+
+    def test_a_call_of_a_method_of_a_known_table(self):
+        mark = "align 4, !invariant.load !3"
+        in_one = f'%1 = load ptr, ptr getelementptr inbounds nuw (i8, ptr @"a.b", i32 44), {mark}'
+        self.assertEqual(self.source_of_a_call(in_one), (44, ("a.b", 44)))
+        in_two = ("%2 = getelementptr inbounds i8, ptr @table, i32 16", f"%1 = load ptr, ptr %2, {mark}")
+        self.assertEqual(self.source_of_a_call(*in_two), (16, ("table", 16)))
+        self.assertEqual(self.source_of_a_call(f"%1 = load ptr, ptr @table, {mark}"), (0, ("table", 0)))
+        # Without the mark only the table can say that its value does not change.
+        unmarked = "%1 = load ptr, ptr getelementptr (i8, ptr @table, i32 8), align 4"
+        self.assertEqual(self.source_of_a_call(unmarked), (None, ("table", 8)))
+
+    def test_a_call_from_a_place_that_is_not_known(self):
+        mark = "align 4, !invariant.load !3"
+        for step in (
+            f"%1 = load ptr, ptr getelementptr (i8, ptr @table, i32 %n), {mark}",
+            f"%1 = load ptr, ptr %t, {mark}",
+            "%1 = phi ptr [ %2, %a ], [ %3, %b ]",
+        ):
+            with self.subTest(step=step):
+                self.assertEqual(self.source_of_a_call(step), (None, None))
+
+    def test_constants_are_told_from_variables(self):
+        module = ir.read_module("@c = constant [1 x ptr] [ptr @a]\n@v = global [1 x ptr] [ptr @a]\n", 4)
+        self.assertEqual(module.constants, {"c"})
+
     def test_assembly_is_noted_and_is_no_call(self):
         self.assertTrue(self.module.functions["caller"].has_assembly)
         self.assertFalse(self.module.functions["first_method"].has_assembly)

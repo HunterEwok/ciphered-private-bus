@@ -10,9 +10,12 @@ copies that a host makes.
 
 from __future__ import annotations
 
+import contextlib
 from typing import Any
 
+from cpb_format import codec
 from cpb_format.errors import FormatError
+from cpb_format.rules import CHECK_MALFORMED
 
 from cpb_device.device import Device, order_of
 from cpb_device.wire import NEXT_OWNER_KEY
@@ -58,6 +61,45 @@ def lines_named(device: Device, data: bytes) -> int | None:
         return len(device.wire.read("GroupCopy", data)["full_group_state"]["lines"])
     except FormatError:
         return None
+
+
+class TailReader(codec.Reader):
+    """Reads the fields of a message in order, and notes a message inside it that ends with the tail of a
+    later minor version (Section 3.3)."""
+
+    found = False
+
+    def read_nested_message(self, cursor: codec.Cursor, type_name: str, suite_box: list[int]) -> dict[str, Any]:
+        header = codec.read_expected_header(type_name, cursor.data[cursor.position :], self.schema)
+        prefix = cursor.data[cursor.position : cursor.position + codec.HEADER_LENGTH]
+        length = int.from_bytes(prefix[codec.HEADER_PREFIX_LENGTH :], codec.BYTE_ORDER)
+        whole = cursor.take(codec.HEADER_LENGTH + length, type_name)
+        known = codec.fixed_size(self.schema, type_name, suite_box[0]) or self.length_of_fields(
+            type_name, whole, suite_box[0]
+        )
+        is_later = header["minor_version"] > self.context.minor_version
+        if len(whole) < known or (len(whole) > known and not is_later):
+            raise FormatError(CHECK_MALFORMED, "3.3", f"{type_name} is not as long as its fields")
+        self.found |= len(whole) > known
+        return header
+
+    def length_of_fields(self, type_name: str, data: bytes, suite: int) -> int:
+        """How many bytes of `data` the fields of the message take, each message among them whole."""
+        cursor, suite_box = codec.Cursor(data), [suite]
+        for field in self.schema.types[type_name]["fields"]:
+            self.read_field(cursor, field, suite_box, owner=type_name)
+        return cursor.position
+
+
+def holds_a_later_tail(device: Device, data: bytes) -> bool:
+    """Whether a message inside the group copy `data` is of a later minor version than the device reads and
+    longer than the fields it knows, but ends within the list, the message or the copy that holds it. The rest
+    of the copy may be wrong: this looks at the messages up to the first that cannot be read."""
+    reader = TailReader(device.wire.schema, device.wire.context)
+    with contextlib.suppress(FormatError):
+        codec.read_expected_header("GroupCopy", data, reader.schema)
+        reader.length_of_fields("GroupCopy", data, device.wire.suite_number)
+    return reader.found
 
 
 def groups_of(

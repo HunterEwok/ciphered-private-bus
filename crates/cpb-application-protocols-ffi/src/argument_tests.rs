@@ -437,3 +437,10 @@ fn an_entry_is_read_only_from_a_description() {
         check(cpb_get_protocol_entry(&raw const description, 0, &raw mut entry), ProtocolsStatus::Empty);
     }
 }
+
+/// The kind of the event names the member, which the detail alone does not know.
+#[test]
+fn the_detail_of_an_event_is_shown_by_its_name_only() {
+    let event: ProtocolsEventFields = empty();
+    assert!(format!("{event:?}").contains("detail: ProtocolsEventDetail"));
+}

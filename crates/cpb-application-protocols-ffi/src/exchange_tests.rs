@@ -9,9 +9,11 @@
 use core::ptr::null;
 
 use cpb::device::events::{EVENT_KIND_PACKET_ACCEPTED, EVENT_KIND_TRANSFER_OPENED};
+use cpb::device::log::KeyReference;
 use cpb::device::names::DiagnosticsMode;
+use cpb::device::transfers::RECEIVE_LIMIT_ENTRIES;
 use cpb::status::Status;
-use cpb_application_protocols::{DEVICE_DESCRIPTION, ECHO, ErrorCode, TRANSFER_RECEIPT};
+use cpb_application_protocols::{DEVICE_DESCRIPTION, ECHO, ErrorCode, LogicalDevice, TRANSFER_RECEIPT};
 use cpb_ffi::core_api::{EventFields, KeyReferenceFields, LentBytes, cpb_core_get_state};
 use cpb_ffi::transfer_api::cpb_core_send_data;
 
@@ -19,6 +21,7 @@ use crate::ProtocolsStatus;
 use crate::argument_tests::{
     a_structure_of_a_later_version_keeps_the_bytes_that_are_not_known, the_pointers_of_a_request_are_checked,
 };
+use crate::core_device::CoreDevice;
 use crate::device_tests::*;
 use crate::exchange_api::*;
 use crate::setup_api::*;
@@ -27,6 +30,8 @@ use crate::structures::*;
 use crate::tests::enumerated;
 
 const NO_EXCHANGE: ExchangeIdFields = ExchangeIdFields { boot_count: 0, exchange_number: 0 };
+/// The first of the protocol numbers that no definition of the tests has.
+const FIRST_UNUSED: u16 = 0xF100;
 /// A device that is not in the group.
 static STRANGER: KeyReferenceFields = KeyReferenceFields { length: 32, bytes: [7; 64] };
 const NOTHING: LentBytes = LentBytes { bytes: null(), length: 0 };
@@ -136,6 +141,7 @@ exchanges! {
     only_a_device_without_a_session_is_forgotten,
     a_device_outside_the_group_has_no_session,
     protocols_made_during_a_session_wait_for_the_next,
+    a_refusal_of_the_core_is_passed_on,
     a_structure_of_a_later_version_keeps_the_bytes_that_are_not_known,
     the_pointers_of_a_request_are_checked,
 }
@@ -510,6 +516,26 @@ fn a_device_outside_the_group_has_no_session(network: &mut Network) {
         unsafe { cpb_protocols_send_echo(protocols, core, now, &raw const STRANGER, null(), 0, &raw mut exchange) };
     check(refused, ProtocolsStatus::NoPeerSession);
     assert!(same(exchange, NO_EXCHANGE));
+}
+
+fn a_refusal_of_the_core_is_passed_on(network: &mut Network) {
+    let (_, core, lamp, now) = network.at(PHONE);
+    let stranger = KeyReference::new(&STRANGER.bytes[..usize::from(STRANGER.length)]).unwrap();
+    let lamp = KeyReference::new(&lamp.bytes[..usize::from(lamp.length)]).unwrap();
+    // SAFETY: the handle is live, and nothing else uses the core until the end of the test.
+    let mut device = unsafe { CoreDevice::new(core, MAX_OPEN_TRANSFERS) }.unwrap();
+    assert_eq!(device.max_open_transfers(), MAX_OPEN_TRANSFERS);
+    assert!(device.peer(&lamp).is_some() && device.peer(&stranger).is_none());
+    let transfer = device.open_transfer(now, &lamp, 2, FILES).unwrap();
+    assert_eq!(device.cancel_transfer(now, &lamp, transfer), Ok(()));
+    assert_eq!(device.cancel_transfer(now, &lamp, transfer), Err(Status::UnknownTransfer));
+    assert_eq!(device.forget_transfers(&stranger, 1), Err(Status::NoPeerSession));
+    // The core has places for the limits of so many protocols and refuses one more.
+    let refused = (FIRST_UNUSED..=u16::MAX).find_map(|protocol| device.set_receive_limit(protocol, 1).err());
+    assert_eq!(refused, Some(Status::Capacity));
+    for protocol in (FIRST_UNUSED..).take(RECEIVE_LIMIT_ENTRIES) {
+        assert_eq!(device.set_receive_limit(protocol, DEFAULT_RECEIVE_LIMIT), Ok(()));
+    }
 }
 
 fn protocols_made_during_a_session_wait_for_the_next(network: &mut Network) {

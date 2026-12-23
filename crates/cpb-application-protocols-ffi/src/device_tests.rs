@@ -49,6 +49,8 @@ const START: u64 = 1_000;
 /// Rounds after which a network that still carries messages is taken for one that never stops.
 const MANY_ROUNDS: usize = 64;
 const ADDRESS_LENGTH: u8 = 1;
+/// The packets a core takes in a transfer of a protocol without a limit of its own.
+pub(crate) const DEFAULT_RECEIVE_LIMIT: u32 = 4;
 /// Transfers each core holds open.
 pub(crate) const MAX_OPEN_TRANSFERS: u32 = 4;
 
@@ -287,7 +289,7 @@ pub(crate) fn new_core(device: usize) -> (Memory, *mut CoreHandle) {
         cipher_suite_count: 1,
         limits: CORE_LIMITS,
         device_key_location: KeyLocation::InLibrary.value(),
-        default_receive_limit: 4,
+        default_receive_limit: DEFAULT_RECEIVE_LIMIT,
     };
     let mut size = 0;
     let mut core = null_mut();

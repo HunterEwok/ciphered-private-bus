@@ -6,7 +6,7 @@
 //! closure, an owner key update, what the group owner approved on the host and its group copy, the Group
 //! and the group state shown in bootstrapping. The power that fails at any write of such a step,
 //! whatever the write left, keeps the device from none of them: started again from the records it has,
-//! it ends where the step leads.
+//! it ends where the step leads. So it does after a write the application could not make.
 
 #![deny(
     clippy::unwrap_used,
@@ -21,13 +21,15 @@ use cpb_conformance::group::{
     next_group_state_in_flight, settle_network, state_of, step_ok,
 };
 use cpb_conformance::manage::{close_group_in_flight, update_owner_key_in_flight};
-use cpb_conformance::observe::{STATE_REQUEST_LENGTH, holds_record, reported_kind};
+use cpb_conformance::observe::{STATE_REQUEST_LENGTH, confirm_all_but, holds_record, names_kind, reported_kind};
 use cpb_conformance::states::{message_kind, waits_for_the_write};
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, life_cycle_suite, record};
 use cpb_simulator::results::Outcome;
 use cpb_simulator::storage::AfterPowerLoss;
-use cpb_simulator::{Envelope, Start, World};
-use cpb_sys::{cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_status, cpb_stop_reason};
+use cpb_simulator::{Envelope, Participant, Start, World};
+use cpb_sys::{
+    cpb_event_kind, cpb_log_level, cpb_message_kind, cpb_record_kind, cpb_role, cpb_status, cpb_stop_reason,
+};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x5354_4f52_4544;
@@ -37,6 +39,9 @@ const MOST_WRITES: usize = 32;
 const PROPOSED_NAME: &[u8] = b"new device";
 /// The group name of the group state after the one the power failed in.
 const NEXT_GROUP_NAME: &[u8] = b"renamed after the power failed";
+/// `StorePolicy::failure_one_in` under which every write fails, and that under which none does.
+const EVERY_WRITE: u64 = 1;
+const NO_WRITE: u64 = 0;
 /// What a write left unconfirmed may have come to when the power failed (api.md 5.2).
 const LEFT: [AfterPowerLoss; 2] = [AfterPowerLoss::Old, AfterPowerLoss::New];
 
@@ -356,6 +361,77 @@ fn the_power_may_fail_at_any_write_of_a_step() -> Result<(), Failure> {
         }
         if cuts == 0 {
             failed.push(format!("{step:?}: the device asked for no write"));
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// Tells `device` that the write of `kind` it waits for failed, with every other write held; gives
+/// what the device made of it: whether it logged the failure as a warning with the code of the
+/// platform, and whether its last error stayed as it was.
+fn fail_the_write(world: &mut World, device: usize, kind: cpb_record_kind) -> Result<(bool, bool), Failure> {
+    let code = world.store_policy.underlying_code;
+    let (_, before) = world.devices.get_mut(device).ok_or("no such device")?.last_error()?;
+    let mark = world.mark();
+    world.store_policy.failure_one_in = EVERY_WRITE;
+    world.answer_picked_stores(device, |pending| names_kind(pending, kind))?;
+    world.store_policy.failure_one_in = NO_WRITE;
+    let warned = world.logs_since(Participant::Device(device), mark).iter().any(|log| {
+        log.level == cpb_log_level::CPB_LOG_WARNING
+            && log.status == cpb_status::CPB_STATUS_STORAGE_FAILED
+            && log.underlying_code == code
+    });
+    let (_, after) = world.devices.get_mut(device).ok_or("no such device")?.last_error()?;
+    Ok((warned, before == after))
+}
+
+/// The application cannot make one write a step hangs on: it confirms it with
+/// `CPB_STATUS_STORAGE_FAILED`, the device logs a warning with the code of the platform, and its last
+/// error stays as it was. Started again from the records it has, the device ends where the step
+/// leads (api.md 5.2, 9.2).
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_step_whose_write_failed_can_be_made_again() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/stored_before_acting.rs::a_step_whose_write_failed_can_be_made_again";
+    let mut failed = Vec::new();
+    for step in Step::ALL {
+        for kind in step.records() {
+            let mut ready = ready_for(TEST, step)?;
+            begin(&mut ready, TEST, step)?;
+            let device = ready.device;
+            let world = &mut ready.world;
+            let asked = confirm_all_but(world, device, *kind)?;
+            let (warned, same_error) = fail_the_write(world, device, *kind)?;
+            world.store_policy.hold = false;
+            world.answer_held_stores(device)?;
+            settle_network(world, TEST)?;
+            world.lose_power(device)?;
+            let kept = holds_record(world, device, cpb_record_kind::CPB_RECORD_COPIED_KEY_EVIDENCE);
+            let call = world.start_device(device, Start::default())?;
+            // A device that kept the record that stops it is started, and begins no session.
+            let stopped = state_of(world, device)?.role == cpb_role::CPB_ROLE_STOPPED;
+            let started = call.is_ok() || (stopped && call.status == cpb_status::CPB_STATUS_STOPPED);
+            settle_network(world, TEST)?;
+            let ended = started && ends_where_the_step_leads(&mut ready, TEST, step, kept)?;
+            let claim = Claim {
+                test: TEST,
+                requirements: &[],
+                section: "api.md 5.2, 9.2",
+                expected: "a write of the step confirmed with CPB_STATUS_STORAGE_FAILED gives a CPB_LOG_WARNING record \
+                           with that status and the code of the platform and leaves cpb_core_last_error as it was; \
+                           started again from the records it has, the device ends where the step leads",
+                strength: Strength::Required,
+            };
+            let state = state_of(&mut ready.world, device)?;
+            let observed = format!(
+                "{step:?}, {kind:?}: asked to write it: {asked}; warning logged: {warned}; last error unchanged: \
+                 {same_error}; start {:?}; role {:?}, ready {}, epoch {}, group state {}, stop reason {:?}",
+                call.status, state.role, state.ready, state.epoch, state.group_state_number, state.stop_reason
+            );
+            let held = asked && warned && same_error && ended;
+            if record(&ready.world, claim, &observed, held)? == Outcome::Failed {
+                failed.push(observed);
+            }
         }
     }
     fail_if_any(TEST, SEED, &failed)

@@ -2,12 +2,13 @@
 # Copyright (C) 2026 HunterEwok
 
 # Checks that every requirement of the message format and the interface has its row in
-# tests/requirements.toml and a test that checks it, that every property and run of the models of
-# the bus has its row in tests/model.toml, that the message vectors are what
-# tools/make_vectors.py writes, that every algorithm of the cipher suites in tools/cpb_crypto
-# passes the vectors of its defining text and of the published collections, that the cryptographic
-# vectors of the bus are what tools/make_crypto_vectors.py writes, and that the simulator and
-# the tests of the bus build and run on the stub library.
+# tests/requirements.toml and a test that checks it, and every requirement of the application
+# protocols one in tests/application-protocols.toml; that every property and run of the models of
+# the bus has its row in tests/model.toml; that the message vectors are what tools/make_vectors.py
+# and tools/make_application_protocol_vectors.py write; that every algorithm of the cipher suites in
+# tools/cpb_crypto passes the vectors of its defining text and of the published collections; that
+# the cryptographic vectors of the bus are what tools/make_crypto_vectors.py writes; and that the
+# simulator and the tests of the bus and of the application protocols build and run on the stub library.
 
 name: conformance
 
@@ -38,6 +39,10 @@ jobs:
         run: python3 tools/link_requirements.py --check
       - name: Check that every requirement has its row and a test
         run: python3 .github/scripts/check_requirements.py
+      - name: Test the checker of the requirement table of the application protocols
+        run: python3 -m unittest discover -s .github/scripts -p 'test_check_protocol_requirements.py'
+      - name: Check that every requirement of the application protocols has its row and a test
+        run: python3 .github/scripts/check_protocol_requirements.py
       - name: Test the checker of the model table
         run: python3 -m unittest discover -s .github/scripts -p 'test_check_model_table.py'
       - name: Check that every property and run of the models has its row
@@ -60,6 +65,8 @@ jobs:
         run: '"$RUNNER_TEMP/crypto/bin/python" -m unittest discover -s tools -p "test_*.py"'
       - name: Check that the vectors are what the generator writes, byte for byte
         run: '"$RUNNER_TEMP/crypto/bin/python" tools/make_vectors.py --check'
+      - name: Check that the vectors of the application protocols are what the generator writes
+        run: python3 tools/make_application_protocol_vectors.py --check
       - name: Install the validator
         run: |
           python3 -m venv "$RUNNER_TEMP/vectors"
@@ -71,6 +78,10 @@ jobs:
           "$RUNNER_TEMP/vectors/bin/check-jsonschema" --schemafile vectors/schema.json vectors/format/*.json
           "$RUNNER_TEMP/vectors/bin/check-jsonschema" --check-metaschema vectors/crypto-schema.json
           "$RUNNER_TEMP/vectors/bin/check-jsonschema" --schemafile vectors/crypto-schema.json vectors/crypto/*.json
+          "$RUNNER_TEMP/vectors/bin/check-jsonschema" --check-metaschema \
+            vectors/application-protocols-schema.json
+          "$RUNNER_TEMP/vectors/bin/check-jsonschema" --schemafile \
+            vectors/application-protocols-schema.json vectors/application-protocols/*.json
 
   crypto:
     name: crypto

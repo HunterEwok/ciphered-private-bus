@@ -29,7 +29,9 @@ check it. The program checks that:
   * a row that names tests may say in `not_reached` what of its requirement they do not reach, and
     why: a row without it claims that its tests cover the whole requirement;
   * every test a row names is `<path>::<function>`, a `#[test]` function of that file;
-  * every `Requirement: <identifier>` that a file under tests/ or tools/ cites names a row;
+  * every `Requirement: <identifier>` that a file under tests/ or tools/ cites names a row; the files of
+    tests/application-protocols/ cite the rows of tests/application-protocols.toml, which
+    check_protocol_requirements.py checks;
   * every section that such a file cites as `api.md 5.2` or `format 6.1, 7.4` exists in that document.
 
   check_requirements.py            check the table
@@ -52,6 +54,8 @@ TABLE = ROOT / "tests" / "requirements.toml"
 FORMAT = ROOT / "docs" / "spec" / "format.md"
 API = ROOT / "docs" / "spec" / "api.md"
 CITING_FOLDERS = ("tests", "tools")
+# The tests of the application protocols cite the rows of their own table, tests/application-protocols.toml.
+OTHER_TABLE_FOLDER = "tests/application-protocols/"
 CITING_SUFFIXES = (".rs", ".py", ".sh", ".toml", ".json", ".md")
 
 KEY_WORDS = re.compile(
@@ -417,8 +421,11 @@ def citing_files() -> dict[str, str]:
 
 
 def citations_in(files: dict[str, str]) -> dict[str, list[str]]:
+    """The places that cite each row of the table, but for the files that cite the rows of another one."""
     found: dict[str, list[str]] = {}
     for name, text in files.items():
+        if name.startswith(OTHER_TABLE_FOLDER):
+            continue
         for line_number, line in enumerate(text.splitlines(), 1):
             for identifier in CITATION.findall(line):
                 found.setdefault(identifier, []).append(f"{name}:{line_number}")

@@ -634,6 +634,7 @@ fn a_responder_without_room_executes_nothing_more() -> Result<(), Failure> {
 /// Requirement: L-013
 /// Requirement: P-026
 /// Requirement: S-022
+/// Requirement: P-033
 #[test]
 #[ignore = "needs an implementation of include/cpb_application_protocols.h"]
 fn a_malformed_request_is_refused() -> Result<(), Failure> {

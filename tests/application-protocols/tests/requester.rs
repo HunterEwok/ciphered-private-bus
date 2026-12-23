@@ -346,6 +346,7 @@ fn an_exchange_without_an_answer_ends_unknown() -> Result<(), Failure> {
 
 /// The first answer decides; each later one, equal or not, is discarded.
 ///
+/// Requirement: S-010
 /// Requirement: S-012
 /// Requirement: P-014
 /// Requirement: L-001
@@ -389,6 +390,7 @@ fn the_first_answer_decides() -> Result<(), Failure> {
 /// Only the device that was asked, in the protocol it was asked in, with the identifier of the exchange,
 /// answers it.
 ///
+/// Requirement: S-010
 /// Requirement: S-012
 /// Requirement: P-014
 #[test]

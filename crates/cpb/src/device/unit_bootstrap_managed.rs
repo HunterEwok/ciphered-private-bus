@@ -231,6 +231,39 @@ fn a_device_not_admitted_yet_keeps_its_request_and_its_session() {
 }
 
 #[test]
+fn a_group_state_that_names_a_device_ends_its_exchange_with_another_code() {
+    let keys = OwnerKeys::new();
+    let mut memories = memories(&config(), PAIR);
+    let (mut nodes, mut storages) = created_group(&mut memories, &keys);
+    // The device begins with one code, up to its signed announcement, and is bootstrapped with another.
+    let (code, _) = issue(&mut nodes[HOST], None);
+    start(&mut nodes[NEW], &code);
+    let late = (0..MOST_ROUNDS).find_map(|_| {
+        let messages = sent(&mut nodes);
+        let of_kind = |message: &&super::unit_pipes_support::Passed| {
+            super::unit_bootstrap_support::kind_of(&message.bytes) == MessageKind::BootstrapDeviceAnnouncement
+        };
+        let found = messages.iter().find(of_kind).cloned();
+        if found.is_none() {
+            deliver_all(&mut nodes, &messages);
+        }
+        found
+    });
+    let late = late.unwrap();
+    bootstrap(&mut nodes, &mut storages, NEW);
+    assert!(nodes[HOST].core.exchange(FIRST_EXCHANGE).is_some());
+    admit(&mut nodes, &mut storages, &keys, NEW);
+    assert!(nodes[HOST].core.exchange_slots().all(|slot| nodes[HOST].core.exchange(slot).is_none()));
+    nodes[HOST].take_events();
+    nodes[HOST].events.clear();
+    assert_eq!(deliver_all(&mut nodes, &[late]), [(HOST, Rule::BootstrappingCode)]);
+    settle(&mut nodes, &mut storages);
+    assert!(!nodes[HOST].events.iter().any(|event| matches!(event, Event::AdmissionRequestHeld { .. })));
+    assert_eq!(nodes[HOST].core.admission_request(0), Err(Status::Empty));
+    assert_eq!(nodes[NEW].core.state().role, Role::Member);
+}
+
+#[test]
 fn a_bootstrapped_device_waits_as_a_new_device_through_an_owner_key_update() {
     let keys = OwnerKeys::new();
     let mut memories = memories(&config(), PAIR);

@@ -518,7 +518,8 @@ impl Core<'_> {
     }
 
     /// Deletes the admission requests of the devices that the group state the host holds names (format
-    /// 8.5, 11.4). Their sessions stay: they take the place of their line.
+    /// 8.5, 11.4), and ends every exchange with one of them that has none yet, such as one with another code,
+    /// so that it leads to none. Their sessions stay: they take the place of their line.
     pub(super) fn delete_admitted_requests(&mut self) {
         for slot in self.request_slots() {
             let device = self.held_request(slot).map(|request| request.device);
@@ -531,6 +532,12 @@ impl Core<'_> {
     /// Deletes every admission request, when the device is the host no longer: they do not pass to the
     /// next one (format 8.5, 11.6).
     pub(super) fn delete_admission_requests(&mut self) {
+        for slot in self.exchange_slots() {
+            let device = self.exchange(slot).map(|exchange| exchange.device);
+            if device.is_some_and(|device| self.hosted_line_of(device.as_bytes()).is_some()) {
+                self.end_exchange(slot);
+            }
+        }
         for slot in self.request_slots() {
             self.delete_request(slot, true);
         }

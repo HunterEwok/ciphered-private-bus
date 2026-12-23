@@ -259,7 +259,9 @@ and with `ALL PASS`.
    owner key update. A run of the small world is a run of the variant, so
    the counterexample stands. For many variants the lemma is stated, in that variant only, for one
    run named step by step, with any other step making it hold; a counterexample to that narrower
-   statement is one to the lemma; that narrower statement holds wherever the lemma does. Every property
+   statement is one to the lemma; that narrower statement holds wherever the lemma does. So is the variant
+   in which a device that holds a group takes another: its counterexample is a device that founds two
+   groups and learns a group state of each. Every property
    and every helper is named by at least one variant,
    so no lemma holds for a reason other than the rule it is there for. That is not completeness: a
    variant shows that one check is needed for its lemma, not that the lemmas say everything the format

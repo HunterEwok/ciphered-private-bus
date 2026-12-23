@@ -3669,14 +3669,36 @@ lemma accepted_packet_is_made_by_its_sender [heuristic={packets}]:
 // A device learns group states of one group, until an owner key update leads it to the next epoch: each way
 // into a group binds the device to that group and to no other (`OneGroup`). The proof of the lemma after this
 // one asks for the group of a device at every announcement that the device signs; this lemma answers once.
-// The variant WITHOUT_ONE_GROUP_OF_A_DEVICE, in which a device that holds a group takes another, states it
-// without `reuse` and searches it in the default order of the prover.
+// The variant WITHOUT_ONE_GROUP_OF_A_DEVICE, in which a device that holds a group takes another, states it for
+// one run: a device founds two groups and learns a group state of each; every other honest step is named. This
+// form is weaker than the lemma: it assumes no less and has no fewer cases that make it hold.
 // helper of accepted_packet_is_made_by_its_sender: a device learns the group states of one group only, until
 //   an owner key update.
 #ifdef WITHOUT_ONE_GROUP_OF_A_DEVICE
 lemma device_learns_states_of_one_group:
-  "All D G1 G2 e1 H1 X1 e2 H2 X2 #i #j.
-      Learned(D, G1, e1, H1, X1) @ i & Learned(D, G2, e2, H2, X2) @ j ==>
+  "All D G1 G2 e1 H1 X1 e2 H2 X2 #i #j #f1 #f2 #r1 #r2 #p1 #p2.
+      Learned(D, G1, e1, H1, X1) @ i & Learned(D, G2, e2, H2, X2) @ j
+    & Founded(D, G1) @ f1 & Founded(D, G2) @ f2
+    & ApprovedRoot(G1, e1, H1) @ r1 & ApprovedRoot(G2, e2, H2) @ r2
+    & Approved(G1, e1, H1, X1) @ p1 & Approved(G2, e2, H2, X2) @ p2
+    & (All v0 v1 v2 #x #y #z. Owner(v0) @ x & Owner(v1) @ y & Owner(v2) @ z ==> #x = #y | #x = #z | #y = #z)
+    & (All v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x ==> #x = #i | #x = #j)
+    & (All v0 v1 #x. Founded(v0, v1) @ x ==> #x = #f1 | #x = #f2)
+    & (All v0 v1 v2 #x. ApprovedRoot(v0, v1, v2) @ x ==> #x = #r1 | #x = #r2)
+    & (All v0 v1 v2 v3 #x. Approved(v0, v1, v2, v3) @ x ==> #x = #p1 | #x = #p2)
+    & not (Ex v0 v1 v2 v3 v4 v5 #x. Listed(v0, v1, v2, v3, v4, v5) @ x)
+    & not (Ex v0 v1 #x. KeyOut(v0, v1) @ x)
+    & not (Ex v0 #x. AdvTree(v0) @ x)
+    & not (Ex v0 #x. Captured(v0) @ x)
+    & not (Ex v0 v1 #x. CapturedSess(v0, v1) @ x)
+    & not (Ex v0 #x. RevealOwner(v0) @ x)
+    & not (Ex v0 v1 #x. Start(v0, v1) @ x)
+    & not (Ex v0 v1 v2 v3 v4 v5 v6 #x. CodeIssued(v0, v1, v2, v3, v4, v5, v6) @ x)
+    & not (Ex v0 v1 v2 v3 v4 v5 v6 #x. StatePacketSent(v0, v1, v2, v3, v4, v5, v6) @ x)
+    & not (Ex v0 v1 v2 #x. ApprovedUpdate(v0, v1, v2) @ x)
+    & not (Ex v0 v1 v2 v3 #x. SentBack(v0, v1, v2, v3) @ x)
+    & not (Ex v0 v1 #x. Raised(v0, v1) @ x)
+    ==>
       G1 = G2 | (Ex Ga Gb s #m. Moved(D, Ga, Gb, s) @ m)"
 #else
 lemma device_learns_states_of_one_group [reuse, heuristic={group_first}]:

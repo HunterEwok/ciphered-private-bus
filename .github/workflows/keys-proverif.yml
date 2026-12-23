@@ -5,7 +5,8 @@
 # breakage, with ProVerif 2.05 built from its pinned source. It runs when the model or this workflow
 # changes. A runner has 4 processors and 16 GiB of memory, and the largest check needs about 380 MiB, so
 # four checks run at once. The job keeps the longest time GitHub allows, so that the workflow adds no
-# limit of its own to the checks.
+# limit of its own to the checks. The runner is Ubuntu 24.04, because ProVerif 2.05 is built with the
+# OCaml 4.14 of its package ocaml-nox.
 
 name: keys-proverif
 
@@ -35,7 +36,7 @@ env:
 jobs:
   check:
     name: keys-proverif
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 360
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -7,7 +7,13 @@
 
 [workspace]
 resolver = "3"
-members = ["conformance", "cpb-sys", "simulator"]
+members = [
+    "application-protocols",
+    "conformance",
+    "cpb-application-protocols-sys",
+    "cpb-sys",
+    "simulator",
+]
 
 [workspace.package]
 version = "0.0.0"

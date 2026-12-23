@@ -23,7 +23,7 @@ pub mod world;
 
 pub use captured::{CapturedDevices, CapturedOutputs, CapturedSlot};
 pub use commands::{AdmissionRequest, IssuedCode};
-pub use device::{Call, Device, DeviceConfig, Outputs};
+pub use device::{Call, Device, DeviceConfig, Layer, Outputs};
 pub use network::{Envelope, Network, Participant};
 pub use owner::{GroupOwner, OwnerAnswer, OwnerKeyPair};
 pub use random::Random;

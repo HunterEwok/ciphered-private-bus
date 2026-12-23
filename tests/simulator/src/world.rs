@@ -55,6 +55,8 @@ pub enum Happening {
     Event(Event),
     /// A log record.
     Log(LogRecord),
+    /// What the layer above a core did (`crate::device::Layer`), or a call into it, as it tells it.
+    Layer(String),
     /// A message put in flight.
     Sent {
         /// Its number.
@@ -463,6 +465,17 @@ impl World {
         call
     }
 
+    /// Notes in the history what a test did with the layer above the core of a device
+    /// (`Happening::Layer`), and answers what follows.
+    ///
+    /// # Errors
+    ///
+    /// The device does not exist or has no power, or broke a rule of the interface.
+    pub fn after_layer_call(&mut self, position: usize, line: String) -> Result<(), String> {
+        self.log(Participant::Device(position), Happening::Layer(line));
+        self.settle(Participant::Device(position))
+    }
+
     /// Records a call made outside the methods of the world, as `core_command` makes them.
     pub(crate) fn record_call(&mut self, participant: Participant, call: Call) {
         self.log(participant, Happening::Call(call));
@@ -566,6 +579,14 @@ impl World {
         names
     }
 
+    /// Everything a device gives now, with the time of the world for the layer above its core.
+    fn poll_device(&mut self, position: usize) -> Result<Outputs, String> {
+        let now = self.now;
+        let device = self.device(position)?;
+        device.now = now;
+        device.poll()
+    }
+
     /// Polls a participant until it is quiet and answers what it gave: messages go in flight,
     /// store requests are answered as `store_policy` says, signature requests go to the signer.
     ///
@@ -580,7 +601,7 @@ impl World {
             return Ok(());
         };
         loop {
-            let outputs = self.device(position)?.poll()?;
+            let outputs = self.poll_device(position)?;
             if let Some(slot) = self.deadlines.get_mut(position) {
                 *slot = outputs.deadline;
             }
@@ -618,6 +639,9 @@ impl World {
         }
         for record in outputs.logs {
             self.log(participant, Happening::Log(record));
+        }
+        for line in outputs.layer {
+            self.log(participant, Happening::Layer(line));
         }
         for request in outputs.signature_requests {
             self.ask_signer(participant, request)?;
@@ -1133,7 +1157,7 @@ impl World {
         let mut delivery =
             QuietDelivery { call, checks: Vec::new(), more: false, transmits: Vec::new(), changed: false };
         loop {
-            let mut outputs = self.device(position)?.poll()?;
+            let mut outputs = self.poll_device(position)?;
             if let Some(slot) = self.deadlines.get_mut(position) {
                 *slot = outputs.deadline;
             }

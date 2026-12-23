@@ -1,0 +1,1261 @@
+{
+ "$schema": "../application-protocols-schema.json",
+ "vectors": [
+  {
+   "id": "example-a.1-request",
+   "section": "A.1",
+   "application_protocol": 1,
+   "bytes": "01000000070000002a0000000300000001cafe",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 42
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": "cafe"
+   }
+  },
+  {
+   "id": "example-a.1-response",
+   "section": "A.1",
+   "application_protocol": 1,
+   "bytes": "02000000070000002acafe",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 42
+    },
+    "body": "cafe"
+   }
+  },
+  {
+   "id": "example-a.2-request",
+   "section": "A.2",
+   "application_protocol": 2,
+   "bytes": "01000000070000002c000000030000000100",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 44
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "asked": []
+    }
+   }
+  },
+  {
+   "id": "example-a.2-response",
+   "section": "A.2",
+   "application_protocol": 2,
+   "bytes": "02000000070000002c074578616d706c65064c616d7020320000250001000000010000020000000100f0010000000410636f6d2e6578616d706c652e6c616d70",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 44
+    },
+    "body": {
+     "manufacturer": "Example",
+     "model": "Lamp 2",
+     "software_version": "",
+     "protocols": [
+      {
+       "number": 1,
+       "max_transfer_length": 1,
+       "private_name": ""
+      },
+      {
+       "number": 2,
+       "max_transfer_length": 1,
+       "private_name": ""
+      },
+      {
+       "number": 61441,
+       "max_transfer_length": 4,
+       "private_name": "com.example.lamp"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "example-a.3-request",
+   "section": "A.3",
+   "application_protocol": 3,
+   "bytes": "01000000070000002b0000000300000001000000070000000c00000005",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 43
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "boot_count": 7,
+     "group_state_number": 12,
+     "transfer_number": 5
+    }
+   }
+  },
+  {
+   "id": "example-a.3-response",
+   "section": "A.3",
+   "application_protocol": 3,
+   "bytes": "02000000070000002b01",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 43
+    },
+    "body": "complete"
+   }
+  },
+  {
+   "id": "example-a.4-error",
+   "section": "A.4",
+   "application_protocol": 61441,
+   "bytes": "03000000070000002e0005",
+   "outcome": "accept",
+   "value": {
+    "kind": "error",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 46
+    },
+    "code": 5,
+    "diagnostic": ""
+   }
+  },
+  {
+   "id": "request-without-a-body",
+   "section": "3.1",
+   "application_protocol": 61441,
+   "bytes": "01000000070000002a0000000300000001",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 42
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": ""
+   }
+  },
+  {
+   "id": "request-that-fills-its-packet",
+   "section": "3.2",
+   "application_protocol": 61441,
+   "bytes": "01000000070000002a00000003000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 42
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+   }
+  },
+  {
+   "id": "request-of-two-packets",
+   "section": "3.2",
+   "application_protocol": 61441,
+   "bytes": "01000000070000002a00000003000000010000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000102",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 42
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000102"
+   }
+  },
+  {
+   "id": "request-with-the-greatest-numbers",
+   "section": "3.1",
+   "application_protocol": 61441,
+   "bytes": "01ffffffffffffffffffffffffffffffff",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 4294967295,
+     "exchange_number": 4294967295
+    },
+    "responder_boot_count": 4294967295,
+    "max_response_length": 4294967295,
+    "body": ""
+   }
+  },
+  {
+   "id": "response-without-a-body",
+   "section": "3.1",
+   "application_protocol": 61441,
+   "bytes": "02000000070000002a",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 42
+    },
+    "body": ""
+   }
+  },
+  {
+   "id": "notification-without-a-body",
+   "section": "3.1",
+   "application_protocol": 61441,
+   "bytes": "04000000070000002a",
+   "outcome": "accept",
+   "value": {
+    "kind": "notification",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 42
+    },
+    "body": ""
+   }
+  },
+  {
+   "id": "notification-with-a-body",
+   "section": "3.1",
+   "application_protocol": 61441,
+   "bytes": "04000000070000002acafe",
+   "outcome": "accept",
+   "value": {
+    "kind": "notification",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 42
+    },
+    "body": "cafe"
+   }
+  },
+  {
+   "id": "error-with-a-diagnostic",
+   "section": "3.9",
+   "application_protocol": 61441,
+   "bytes": "03000000070000002a00056e6f20726f6f6d",
+   "outcome": "accept",
+   "value": {
+    "kind": "error",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 42
+    },
+    "code": 5,
+    "diagnostic": "no room"
+   }
+  },
+  {
+   "id": "error-with-the-longest-diagnostic",
+   "section": "3.9",
+   "application_protocol": 61441,
+   "bytes": "03000000070000002a0005646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464",
+   "outcome": "accept",
+   "value": {
+    "kind": "error",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 42
+    },
+    "code": 5,
+    "diagnostic": "ddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+   }
+  },
+  {
+   "id": "error-with-a-code-that-is-not-assigned",
+   "section": "3.9",
+   "application_protocol": 61441,
+   "bytes": "03000000070000002a000a",
+   "outcome": "accept",
+   "value": {
+    "kind": "error",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 42
+    },
+    "code": 10,
+    "diagnostic": ""
+   }
+  },
+  {
+   "id": "error-of-the-protocol",
+   "section": "3.9",
+   "application_protocol": 61441,
+   "bytes": "03000000070000002a8000",
+   "outcome": "accept",
+   "value": {
+    "kind": "error",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 42
+    },
+    "code": 32768,
+    "diagnostic": ""
+   }
+  },
+  {
+   "id": "error-with-a-diagnostic-too-long",
+   "section": "3.9",
+   "application_protocol": 61441,
+   "bytes": "03000000070000002a000564646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464646464",
+   "outcome": "accept",
+   "value": {
+    "kind": "error",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 42
+    },
+    "code": 5,
+    "diagnostic": null
+   }
+  },
+  {
+   "id": "error-with-a-diagnostic-not-utf-8",
+   "section": "3.9",
+   "application_protocol": 61441,
+   "bytes": "03000000070000002a0005ff",
+   "outcome": "accept",
+   "value": {
+    "kind": "error",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 42
+    },
+    "code": 5,
+    "diagnostic": null
+   }
+  },
+  {
+   "id": "error-with-0-bytes-of-its-code",
+   "section": "3.1",
+   "application_protocol": 61441,
+   "bytes": "03000000070000002a",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "error-with-1-bytes-of-its-code",
+   "section": "3.1",
+   "application_protocol": 61441,
+   "bytes": "03000000070000002a00",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "echo-without-data",
+   "section": "4",
+   "application_protocol": 1,
+   "bytes": "01000000070000002a0000000300000001",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 42
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": ""
+   }
+  },
+  {
+   "id": "echo-of-the-longest-data",
+   "section": "4",
+   "application_protocol": 1,
+   "bytes": "01000000070000002a0000000300000001000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedee",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 42
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedee"
+   }
+  },
+  {
+   "id": "echo-response-of-the-longest-data",
+   "section": "4",
+   "application_protocol": 1,
+   "bytes": "02000000070000002a000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedee",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 42
+    },
+    "body": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedee"
+   }
+  },
+  {
+   "id": "description-asked-about-some-out-of-order",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "01000000070000002a000000030000000106f0010001f001",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 42
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "asked": [
+      61441,
+      1,
+      61441
+     ]
+    }
+   }
+  },
+  {
+   "id": "description-asked-about-the-most-protocols",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "01000000070000002a0000000300000001fe000100020003000400050006000700080009000a000b000c000d000e000f0010001100120013001400150016001700180019001a001b001c001d001e001f0020002100220023002400250026002700280029002a002b002c002d002e002f0030003100320033003400350036003700380039003a003b003c003d003e003f0040004100420043004400450046004700480049004a004b004c004d004e004f0050005100520053005400550056005700580059005a005b005c005d005e005f0060006100620063006400650066006700680069006a006b006c006d006e006f0070007100720073007400750076007700780079007a007b007c007d007e007f",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 42
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "asked": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18,
+      19,
+      20,
+      21,
+      22,
+      23,
+      24,
+      25,
+      26,
+      27,
+      28,
+      29,
+      30,
+      31,
+      32,
+      33,
+      34,
+      35,
+      36,
+      37,
+      38,
+      39,
+      40,
+      41,
+      42,
+      43,
+      44,
+      45,
+      46,
+      47,
+      48,
+      49,
+      50,
+      51,
+      52,
+      53,
+      54,
+      55,
+      56,
+      57,
+      58,
+      59,
+      60,
+      61,
+      62,
+      63,
+      64,
+      65,
+      66,
+      67,
+      68,
+      69,
+      70,
+      71,
+      72,
+      73,
+      74,
+      75,
+      76,
+      77,
+      78,
+      79,
+      80,
+      81,
+      82,
+      83,
+      84,
+      85,
+      86,
+      87,
+      88,
+      89,
+      90,
+      91,
+      92,
+      93,
+      94,
+      95,
+      96,
+      97,
+      98,
+      99,
+      100,
+      101,
+      102,
+      103,
+      104,
+      105,
+      106,
+      107,
+      108,
+      109,
+      110,
+      111,
+      112,
+      113,
+      114,
+      115,
+      116,
+      117,
+      118,
+      119,
+      120,
+      121,
+      122,
+      123,
+      124,
+      125,
+      126,
+      127
+     ]
+    }
+   }
+  },
+  {
+   "id": "description-request-with-an-added-field",
+   "section": "2.3",
+   "application_protocol": 2,
+   "bytes": "01000000070000002a000000030000000106f0010001f001000102",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 42
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "asked": [
+      61441,
+      1,
+      61441
+     ]
+    }
+   }
+  },
+  {
+   "id": "description-of-nothing",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "02000000070000002a0000000000",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 42
+    },
+    "body": {
+     "manufacturer": "",
+     "model": "",
+     "software_version": "",
+     "protocols": []
+    }
+   }
+  },
+  {
+   "id": "description-at-the-edges-of-its-rules",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "02000000070000002a8078787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878780ad0bbd0b0d0bcd0bfd0b0807878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878011c00000000000000efffffffffff00f000000000000178ffff00000001ff6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 42
+    },
+    "body": {
+     "manufacturer": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "model": "\u043b\u0430\u043c\u043f\u0430",
+     "software_version": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+     "protocols": [
+      {
+       "number": 0,
+       "max_transfer_length": 0,
+       "private_name": ""
+      },
+      {
+       "number": 61439,
+       "max_transfer_length": 4294967295,
+       "private_name": ""
+      },
+      {
+       "number": 61440,
+       "max_transfer_length": 0,
+       "private_name": "x"
+      },
+      {
+       "number": 65535,
+       "max_transfer_length": 1,
+       "private_name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "description-as-a-notification",
+   "section": "5.2",
+   "application_protocol": 2,
+   "bytes": "04000000070000002a000000000700010000000100",
+   "outcome": "accept",
+   "value": {
+    "kind": "notification",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 42
+    },
+    "body": {
+     "manufacturer": "",
+     "model": "",
+     "software_version": "",
+     "protocols": [
+      {
+       "number": 1,
+       "max_transfer_length": 1,
+       "private_name": ""
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "description-with-an-added-field",
+   "section": "2.3",
+   "application_protocol": 2,
+   "bytes": "02000000070000002a000000000700010000000100000102",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 42
+    },
+    "body": {
+     "manufacturer": "",
+     "model": "",
+     "software_version": "",
+     "protocols": [
+      {
+       "number": 1,
+       "max_transfer_length": 1,
+       "private_name": ""
+      }
+     ]
+    }
+   }
+  },
+  {
+   "id": "receipt-complete",
+   "section": "6.1",
+   "application_protocol": 3,
+   "bytes": "02000000070000002a01",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 42
+    },
+    "body": "complete"
+   }
+  },
+  {
+   "id": "receipt-incomplete",
+   "section": "6.1",
+   "application_protocol": 3,
+   "bytes": "02000000070000002a02",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 42
+    },
+    "body": "incomplete"
+   }
+  },
+  {
+   "id": "receipt-unknown",
+   "section": "6.1",
+   "application_protocol": 3,
+   "bytes": "02000000070000002a03",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 42
+    },
+    "body": "unknown"
+   }
+  },
+  {
+   "id": "receipt-of-the-value-0x00",
+   "section": "6.1",
+   "application_protocol": 3,
+   "bytes": "02000000070000002a00",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 42
+    },
+    "body": "unknown"
+   }
+  },
+  {
+   "id": "receipt-of-the-value-0x04",
+   "section": "6.1",
+   "application_protocol": 3,
+   "bytes": "02000000070000002a04",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 42
+    },
+    "body": "unknown"
+   }
+  },
+  {
+   "id": "receipt-of-the-value-0xff",
+   "section": "6.1",
+   "application_protocol": 3,
+   "bytes": "02000000070000002aff",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 42
+    },
+    "body": "unknown"
+   }
+  },
+  {
+   "id": "receipt-with-an-added-field",
+   "section": "2.3",
+   "application_protocol": 3,
+   "bytes": "02000000070000002a01000102",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 42
+    },
+    "body": "complete"
+   }
+  },
+  {
+   "id": "receipt-request-with-an-added-field",
+   "section": "2.3",
+   "application_protocol": 3,
+   "bytes": "01000000070000002a0000000300000001000000070000000c00000005000102",
+   "outcome": "accept",
+   "value": {
+    "kind": "request",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 42
+    },
+    "responder_boot_count": 3,
+    "max_response_length": 1,
+    "body": {
+     "boot_count": 7,
+     "group_state_number": 12,
+     "transfer_number": 5
+    }
+   }
+  },
+  {
+   "id": "message-of-0-bytes",
+   "section": "3.2",
+   "application_protocol": 1,
+   "bytes": "",
+   "outcome": "discard"
+  },
+  {
+   "id": "message-of-1-bytes",
+   "section": "3.2",
+   "application_protocol": 1,
+   "bytes": "01",
+   "outcome": "discard"
+  },
+  {
+   "id": "message-of-2-bytes",
+   "section": "3.2",
+   "application_protocol": 1,
+   "bytes": "0100",
+   "outcome": "discard"
+  },
+  {
+   "id": "message-of-3-bytes",
+   "section": "3.2",
+   "application_protocol": 1,
+   "bytes": "010000",
+   "outcome": "discard"
+  },
+  {
+   "id": "message-of-4-bytes",
+   "section": "3.2",
+   "application_protocol": 1,
+   "bytes": "01000000",
+   "outcome": "discard"
+  },
+  {
+   "id": "message-of-5-bytes",
+   "section": "3.2",
+   "application_protocol": 1,
+   "bytes": "0100000007",
+   "outcome": "discard"
+  },
+  {
+   "id": "message-of-6-bytes",
+   "section": "3.2",
+   "application_protocol": 1,
+   "bytes": "010000000700",
+   "outcome": "discard"
+  },
+  {
+   "id": "message-of-7-bytes",
+   "section": "3.2",
+   "application_protocol": 1,
+   "bytes": "01000000070000",
+   "outcome": "discard"
+  },
+  {
+   "id": "message-of-8-bytes",
+   "section": "3.2",
+   "application_protocol": 1,
+   "bytes": "0100000007000000",
+   "outcome": "discard"
+  },
+  {
+   "id": "message-of-the-kind-0x00",
+   "section": "3.2",
+   "application_protocol": 1,
+   "bytes": "00000000070000002a0000000300000001cafe",
+   "outcome": "discard"
+  },
+  {
+   "id": "message-of-the-kind-0x05",
+   "section": "3.2",
+   "application_protocol": 1,
+   "bytes": "05000000070000002a0000000300000001cafe",
+   "outcome": "discard"
+  },
+  {
+   "id": "message-of-the-kind-0xff",
+   "section": "3.2",
+   "application_protocol": 1,
+   "bytes": "ff000000070000002a0000000300000001cafe",
+   "outcome": "discard"
+  },
+  {
+   "id": "request-of-9-bytes",
+   "section": "3.6",
+   "application_protocol": 1,
+   "bytes": "01000000070000002a",
+   "outcome": "discard"
+  },
+  {
+   "id": "request-of-16-bytes",
+   "section": "3.6",
+   "application_protocol": 1,
+   "bytes": "01000000070000002a00000003000000",
+   "outcome": "discard"
+  },
+  {
+   "id": "request-that-takes-no-response",
+   "section": "3.6",
+   "application_protocol": 1,
+   "bytes": "01000000070000002a0000000300000000cafe",
+   "outcome": "discard"
+  },
+  {
+   "id": "notification-of-echo",
+   "section": "3.8",
+   "application_protocol": 1,
+   "bytes": "04000000070000002a01",
+   "outcome": "discard"
+  },
+  {
+   "id": "notification-of-transfer-receipt",
+   "section": "3.8",
+   "application_protocol": 3,
+   "bytes": "04000000070000002a01",
+   "outcome": "discard"
+  },
+  {
+   "id": "description-request-without-a-list",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "01000000070000002a0000000300000001",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "description-request-cut-short",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "01000000070000002a0000000300000001040001",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "description-request-with-half-a-number",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "01000000070000002a000000030000000103000100",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "receipt-request-without-a-name",
+   "section": "6.1",
+   "application_protocol": 3,
+   "bytes": "01000000070000002a0000000300000001",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "receipt-request-cut-short",
+   "section": "6.1",
+   "application_protocol": 3,
+   "bytes": "01000000070000002a0000000300000001000000070000000c000000",
+   "outcome": "malformed_request"
+  },
+  {
+   "id": "description-without-a-byte",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "02000000070000002a",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "unasked-description-without-a-byte",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "04000000070000002a",
+   "outcome": "discard"
+  },
+  {
+   "id": "description-with-a-text-cut-short",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "02000000070000002a074578",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "unasked-description-with-a-text-cut-short",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "04000000070000002a074578",
+   "outcome": "discard"
+  },
+  {
+   "id": "description-with-a-text-too-long",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "02000000070000002a8178787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787800000000",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "unasked-description-with-a-text-too-long",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "04000000070000002a8178787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787800000000",
+   "outcome": "discard"
+  },
+  {
+   "id": "description-with-a-text-not-utf-8",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "02000000070000002a01ff00000000",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "unasked-description-with-a-text-not-utf-8",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "04000000070000002a01ff00000000",
+   "outcome": "discard"
+  },
+  {
+   "id": "description-without-a-list",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "02000000070000002a000000",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "unasked-description-without-a-list",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "04000000070000002a000000",
+   "outcome": "discard"
+  },
+  {
+   "id": "description-with-half-the-length-of-its-list",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "02000000070000002a00000000",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "unasked-description-with-half-the-length-of-its-list",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "04000000070000002a00000000",
+   "outcome": "discard"
+  },
+  {
+   "id": "description-with-a-list-cut-short",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "02000000070000002a0000000017f0010000000410636f6d2e6578616d706c652e6c616d",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "unasked-description-with-a-list-cut-short",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "04000000070000002a0000000017f0010000000410636f6d2e6578616d706c652e6c616d",
+   "outcome": "discard"
+  },
+  {
+   "id": "description-with-a-list-that-ends-inside-an-entry",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "02000000070000002a00000000050001000000",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "unasked-description-with-a-list-that-ends-inside-an-entry",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "04000000070000002a00000000050001000000",
+   "outcome": "discard"
+  },
+  {
+   "id": "description-with-an-entry-without-a-name-field",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "02000000070000002a0000000006000100000001",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "unasked-description-with-an-entry-without-a-name-field",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "04000000070000002a0000000006000100000001",
+   "outcome": "discard"
+  },
+  {
+   "id": "description-with-a-name-beyond-its-list",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "02000000070000002a0000000017f0010000000411636f6d2e6578616d706c652e6c616d7078",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "unasked-description-with-a-name-beyond-its-list",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "04000000070000002a0000000017f0010000000411636f6d2e6578616d706c652e6c616d7078",
+   "outcome": "discard"
+  },
+  {
+   "id": "description-with-a-repeated-number",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "02000000070000002a000000000e0001000000010000010000000100",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "unasked-description-with-a-repeated-number",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "04000000070000002a000000000e0001000000010000010000000100",
+   "outcome": "discard"
+  },
+  {
+   "id": "description-with-decreasing-numbers",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "02000000070000002a000000000e0003000000010000010000000100",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "unasked-description-with-decreasing-numbers",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "04000000070000002a000000000e0003000000010000010000000100",
+   "outcome": "discard"
+  },
+  {
+   "id": "description-with-a-private-number-without-a-name",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "02000000070000002a0000000007f0000000000100",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "unasked-description-with-a-private-number-without-a-name",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "04000000070000002a0000000007f0000000000100",
+   "outcome": "discard"
+  },
+  {
+   "id": "description-with-the-last-private-number-without-a-name",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "02000000070000002a0000000007ffff0000000100",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "unasked-description-with-the-last-private-number-without-a-name",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "04000000070000002a0000000007ffff0000000100",
+   "outcome": "discard"
+  },
+  {
+   "id": "description-with-a-name-for-a-public-number",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "02000000070000002a0000000008efff000000010178",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "unasked-description-with-a-name-for-a-public-number",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "04000000070000002a0000000008efff000000010178",
+   "outcome": "discard"
+  },
+  {
+   "id": "description-with-a-space-in-a-name",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "02000000070000002a000000000af0010000000103612062",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "unasked-description-with-a-space-in-a-name",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "04000000070000002a000000000af0010000000103612062",
+   "outcome": "discard"
+  },
+  {
+   "id": "description-with-an-underscore-in-a-name",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "02000000070000002a000000000af0010000000103615f62",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "unasked-description-with-an-underscore-in-a-name",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "04000000070000002a000000000af0010000000103615f62",
+   "outcome": "discard"
+  },
+  {
+   "id": "description-with-a-name-not-ascii",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "02000000070000002a0000000009f0010000000102c3a4",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "unasked-description-with-a-name-not-ascii",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "04000000070000002a0000000009f0010000000102c3a4",
+   "outcome": "discard"
+  },
+  {
+   "id": "receipt-without-a-value",
+   "section": "6.1",
+   "application_protocol": 3,
+   "bytes": "02000000070000002a",
+   "outcome": "response_not_understood"
+  }
+ ]
+}

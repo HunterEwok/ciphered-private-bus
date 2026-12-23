@@ -32,7 +32,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 TESTS = Path(__file__).resolve().parents[1] / "tests"
-BUILD = ("cargo", "test", "--workspace", "--no-run", "--message-format=json-render-diagnostics")
+BUILD = ("cargo", "test", "--no-run", "--message-format=json-render-diagnostics")
+# The packages of each suite: a library of include/cpb.h alone does not link the tests of the
+# application protocols.
+CORE_SUITE = "core"
+SUITES = {
+    CORE_SUITE: ("cpb-conformance", "cpb-simulator", "cpb-sys"),
+    "application-protocols": ("cpb-application-protocols-tests", "cpb-application-protocols-sys"),
+}
 LONG_TEST = "long_"
 LISTED_TEST = ": test"
 # The exit statuses of a test program and of `cargo test`.
@@ -62,9 +69,10 @@ def test_program(message: dict[str, object]) -> Program | None:
     return Program(message["executable"], folder, f"{unit}{source}")
 
 
-def build() -> list[Program] | None:
-    """Builds the test programs; none if they do not build, with what Cargo said already printed."""
-    built = subprocess.run(BUILD, cwd=TESTS, stdout=subprocess.PIPE, text=True, check=False)
+def build(suite: str) -> list[Program] | None:
+    """Builds the test programs of a suite; none if they do not build, with what Cargo said already printed."""
+    command = [*BUILD, *(f"--package={package}" for package in SUITES[suite])]
+    built = subprocess.run(command, cwd=TESTS, stdout=subprocess.PIPE, text=True, check=False)
     if built.returncode:
         return None
     programs = (test_program(json.loads(line)) for line in built.stdout.splitlines() if line.startswith("{"))
@@ -128,12 +136,13 @@ def run_all(tests: list[tuple[Program, str]], jobs: int) -> int:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--jobs", type=int, default=len(os.sched_getaffinity(0)))
+    parser.add_argument("--suite", choices=sorted(SUITES), default=CORE_SUITE)
     parser.add_argument("--long", action="store_true")
     parser.add_argument("--filter", default="")
     arguments = parser.parse_args(argv)
     if arguments.jobs < 1:
         parser.error("--jobs takes a number of at least 1")
-    programs = build()
+    programs = build(arguments.suite)
     if programs is None:
         return SOME_FAILED
     tests = [(program, test) for program in programs for test in tests_of(program)]

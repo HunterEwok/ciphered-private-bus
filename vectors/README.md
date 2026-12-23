@@ -1,14 +1,16 @@
 # Test Vectors
 
 Test vectors for an implementation of Ciphered Private Bus: byte strings and what the
-[message format](../docs/spec/format.md) says an implementation does with them. Every file is JSON,
-one for each cipher suite, and names the section of the format behind each case. Byte strings are
-lowercase hexadecimal.
+[message format](../docs/spec/format.md) and the
+[application protocols](../docs/spec/application-protocols.md) say an implementation does with them.
+Every file is JSON, those of the format one for each cipher suite, and names the section of the text
+behind each case. Byte strings are lowercase hexadecimal.
 
 | Directory | What it holds | Schema |
 | --- | --- | --- |
 | `format/` | messages, packet contents and structures, and whether a receiver takes them, with the value it reads, or discards them, with the check of the [interface](../docs/spec/api.md), Appendix A.6 | `schema.json` |
 | `crypto/` | what the algorithms of a cipher suite give where the format uses them: the key schedule, references, binders, signatures, key encapsulation, packets and the exchange of the short bootstrapping code | `crypto-schema.json` |
+| `application-protocols/` | messages of the application protocols and what their receiver does with them | `application-protocols-schema.json` |
 | `sources/` | the examples that the texts defining the algorithms print (RFCs and drafts), each with the section it comes from | none: one file for each text |
 
 A signature or an encapsulation in these files is an input to signature verification or `Decap`.
@@ -78,6 +80,27 @@ encapsulation that carried each side's secret, by its `EncapsulationRef`: the `R
 encapsulation under the label `"CPB encapsulation reference"`, Nh bytes (Section 10.4). Its length is
 13 + Nko + 7 × Nh bytes. `docs/spec/format-schema.json` does not have these two fields yet; every
 file here has them.
+
+## Vectors of the Application Protocols
+
+A vector of `application-protocols/` is one message: `bytes` is what the data packets of its transfer
+carry, one after another, in a transfer of the protocol `application_protocol`. The number 0xF001 stands
+for a protocol for private use that has the form Request and Response and takes every body. `outcome` says
+what the receiver does ([application protocols](../docs/spec/application-protocols.md)):
+
+| `outcome` | What the receiver does |
+| --- | --- |
+| `accept` | it takes the message and reads `value` |
+| `discard` | it discards the message without an answer (Sections 3.2 and 3.6, line 1) |
+| `malformed_request` | the responder answers the request with this error (Section 3.6, line 9) |
+| `response_not_understood` | this is the outcome of the exchange for the requester (Section 3.5) |
+
+Each vector is read with no regard to what the receiver remembers: a request is one of the session
+it names and was not taken before, and a response or an error answers an exchange that has no outcome
+yet, of a request the vector fits. The responder can send to the requester and has room. `value` has
+the fields of the message, with the body of a protocol of the document in its own fields; bytes a later
+version may add after the fields (Section 2.3) are not in it. `diagnostic` is `null` where the receiver
+ignores the one it was sent (Section 3.9).
 
 ## Cryptographic Vectors of the Bus
 

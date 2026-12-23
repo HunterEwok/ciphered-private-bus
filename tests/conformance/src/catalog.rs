@@ -25,14 +25,20 @@ pub const CATALOG_PROTOCOL: u16 = 9;
 /// The payload of the one data packet of a catalog transfer.
 pub const CATALOG_PAYLOAD: &[u8] = b"catalog";
 
-/// The digits of a short bootstrapping code in a cipher suite, or 0 if it has none.
+/// The lengths the library gives for a cipher suite, none if it does not support it (api.md A.1).
 #[must_use]
-pub fn short_code_digits(suite: cpb_sys::cpb_cipher_suite) -> u32 {
+pub fn lengths_of(suite: cpb_sys::cpb_cipher_suite) -> Option<cpb_suite_lengths> {
     let mut lengths = cpb_suite_lengths { struct_size: 0, ..Default::default() };
     lengths.struct_size = u32::try_from(size_of::<cpb_suite_lengths>()).unwrap_or(u32::MAX);
     // SAFETY: the structure is valid for writing during the call; the function keeps nothing.
     let status = unsafe { cpb_sys::cpb_get_suite_lengths(suite, &raw mut lengths) };
-    if status == cpb_status::CPB_STATUS_OK { lengths.short_code_digits } else { 0 }
+    (status == cpb_status::CPB_STATUS_OK).then_some(lengths)
+}
+
+/// The digits of a short bootstrapping code in a cipher suite, or 0 if it has none.
+#[must_use]
+pub fn short_code_digits(suite: cpb_sys::cpb_cipher_suite) -> u32 {
+    lengths_of(suite).map_or(0, |lengths| lengths.short_code_digits)
 }
 
 /// The cipher suites the library supports that have a short bootstrapping code.

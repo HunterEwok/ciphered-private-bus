@@ -31,6 +31,8 @@ NO_LINE = MAX_MEMBERS
 # Bytes that make a bitmap of one run longer than the 4 bytes of the run (format Section 5).
 LONGER_THAN_ONE_RUN = 6
 HEX_BASE = 16
+# The epoch 0 and the group state number 2 as an AnnouncementWithLine writes them (format Section 7.5).
+EPOCH_ZERO_NUMBER_TWO = bytes([0, 0, 0, 0, 0, 2])
 
 # The sizes of format.md Section 13.4 for the messages of a fixed size, in suites 0x0001 to 0x0006;
 # None where the suite does not define the message.
@@ -53,10 +55,11 @@ FIXED_SIZES = {
     "ShortCodeDeviceAnnouncement": (398, 4960, 5849, 8079, 363, None),
     "ShortCodeConfirmation": (103, 103, 103, 167, 103, None),
     "ShortCodeDeviceConfirmation": (None, None, None, None, 167, None),
-    "OwnerRequestAuthorization": (167, 16327, 4730, 4778, 231, 167),
+    "NextOwnerKeyProof": (172, 16315, 7262, 7278, 299, 172),
 }
-# AdmissionRequest is this many bytes plus the display name, in suites 0x0001 to 0x0006.
-ADMISSION_REQUEST_BASE = (302, 3888, 7961, 9967, 364, 302)
+# GroupCopy is this many bytes, plus its owner key updates and its full group state,
+# in suites 0x0001 to 0x0006.
+GROUP_COPY_BASE = (185, 16328, 7275, 7291, 312, 185)
 
 
 def size_in(type_name: str, suite: int) -> int | None:
@@ -76,11 +79,15 @@ class SizeTest(unittest.TestCase):
                 with self.subTest(type_name=type_name, suite=suite_name(suite)):
                     self.assertEqual(size_in(type_name, suite), size)
 
-    def test_admission_request_is_base_plus_display_name(self) -> None:
-        name_length = len(samples.SAMPLE_DISPLAY_NAME)
-        for suite, base in zip(SUITES, ADMISSION_REQUEST_BASE, strict=True):
-            with self.subTest(suite=suite_name(suite)):
-                self.assertEqual(size_in("AdmissionRequest", suite), base + name_length)
+    def test_group_copy_is_base_plus_updates_and_full_group_state(self) -> None:
+        for suite, base, update in zip(SUITES, GROUP_COPY_BASE, FIXED_SIZES["OwnerKeyUpdate"], strict=True):
+            context = codec.Context(suite)
+            value = samples.sample("GroupCopy", suite)
+            full_group_state = len(codec.write("FullGroupState", value["full_group_state"], context))
+            for updates in ([], value["owner_key_updates"], value["owner_key_updates"] * 2):
+                with self.subTest(suite=suite_name(suite), updates=len(updates)):
+                    size = len(codec.write("GroupCopy", value | {"owner_key_updates": updates}, context))
+                    self.assertEqual(size, base + len(updates) * update + full_group_state)
 
 
 class RoundTripTest(unittest.TestCase):
@@ -223,6 +230,32 @@ class PacketWeightTest(unittest.TestCase):
             )
         self.assertEqual((raised.exception.check, raised.exception.section), (rules.CHECK_MALFORMED, "9.1"))
         codec.read_any_message(self.packet_of_weight(heavier, SUITES[0]), codec.Context(SUITES[0]), load())
+
+
+class AnnouncementWithLineTest(unittest.TestCase):
+    """The group state of the line stands after the header, its epoch before its number (Section 7.5)."""
+
+    def test_the_epoch_and_the_number_follow_the_header(self) -> None:
+        value = samples.sample("AnnouncementWithLine", SUITES[0]) | {"group_state_epoch": 0, "group_state_number": 2}
+        data = codec.write("AnnouncementWithLine", value, codec.Context(SUITES[0]))
+        fields = data[codec.HEADER_LENGTH : codec.HEADER_LENGTH + len(EPOCH_ZERO_NUMBER_TWO)]
+        self.assertEqual(fields, EPOCH_ZERO_NUMBER_TWO)
+        read = codec.decode("AnnouncementWithLine", data, codec.Context(SUITES[0]))
+        self.assertEqual((read["group_state_epoch"], read["group_state_number"]), (0, 2))
+
+    def test_a_group_state_after_the_epoch_announced_is_refused(self) -> None:
+        context = codec.Context(SUITES[0])
+        value = samples.sample("AnnouncementWithLine", SUITES[0])
+        announced = codec.decode("SessionAnnouncement", value["announcement"], context)["epoch"]
+        for epoch in (announced, announced + 1):
+            data = codec.write("AnnouncementWithLine", value | {"group_state_epoch": epoch}, context)
+            with self.subTest(epoch=epoch):
+                if epoch == announced:
+                    codec.decode("AnnouncementWithLine", data, context)
+                    continue
+                with self.assertRaises(FormatError) as raised:
+                    codec.decode("AnnouncementWithLine", data, context)
+                self.assertEqual(raised.exception.section, "7.5")
 
 
 class VectorFileTest(unittest.TestCase):

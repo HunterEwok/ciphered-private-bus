@@ -17,10 +17,13 @@
 
 use super::config::Config;
 use super::events::{EVENT_KIND_GROUP_STATE_ACCEPTED, EVENT_KIND_READY, EVENT_KIND_STOPPED, Event};
+use super::group::{NEXT_INDEX, NO_HOST_NUMBER};
 use super::names::{RecordKind, Role, Rule, StopReason};
+use super::records::ONLY_INDEX;
+use super::state::EPOCH_RECORDS;
 use super::unit_epoch::ONE;
 use super::unit_group_support::{TEST_EPOCH, TestGroup};
-use super::unit_packets_support::{certificate, device_private};
+use super::unit_packets_support::{CertificateFields, certificate, device_private};
 use super::unit_pipes_support::*;
 use super::unit_removal::absence_host_line;
 use super::unit_session_support::{SESSION_LOAD_PART, START, join};
@@ -182,6 +185,41 @@ fn a_host_line_brings_a_member_through_the_epochs_it_missed() {
 }
 
 #[test]
+fn a_member_shows_no_host_number_of_the_epoch_before() {
+    let mut memories = memories(&state_config(), DEVICES);
+    let (mut nodes, groups) = ready_nodes(&mut memories, LINKS);
+    let first = &mut nodes[FIRST].core;
+    let accepted = first.group.unwrap().certificate;
+    assert_eq!(Some(first.state().host_number), accepted.map(|certificate| certificate.host_number));
+    assert_ne!(first.state().host_number, NO_HOST_NUMBER);
+    // An owner key update alone brings neither a group state nor a certificate of its epoch.
+    give(first, &anyone(), &groups[0].owner_key_update(&groups[1])).unwrap();
+    write_records(first);
+    let state = first.state();
+    assert_eq!((state.epoch, state.group_state_number), (groups[1].epoch, EARLIER));
+    assert_eq!((state.host_number, state.ready), (NO_HOST_NUMBER, false));
+    // What it keeps of the certificate for its record stays (format 6.7).
+    assert_eq!(first.group.unwrap().certificate, accepted);
+}
+
+#[test]
+fn a_certificate_without_a_host_number_beside_a_group_state_of_a_later_epoch_is_not_accepted() {
+    let mut memories = memories(&state_config(), DEVICES);
+    let (mut nodes, groups) = ready_nodes(&mut memories, LINKS);
+    let reached = &groups[LINKS];
+    let host_private = device_private(&nodes[HOST].core);
+    let update = update_with(&host_private, reached, FIRST, |parts| {
+        parts.certificate = CertificateFields { host_number: NO_HOST_NUMBER, ..fields_of(reached) };
+    });
+    let packet = sealed_between(&mut nodes, HOST, FIRST, &with_links(&update, UPDATE_LIST, &links_of(&groups)));
+    give_to(&mut nodes, FIRST, HOST, &packet).unwrap();
+    let written = write_records(&mut nodes[FIRST].core);
+    assert!(!kinds_of(&written).contains(&RecordKind::CertificateNumber));
+    assert_moved(&mut nodes[FIRST], reached);
+    assert_eq!(nodes[FIRST].core.group.unwrap().certificate, None);
+}
+
+#[test]
 fn an_update_packet_brings_the_group_state_of_a_later_epoch_with_its_certificate() {
     let mut later_memories = memories(&state_config(), DEVICES);
     let mut memories = memories(&state_config(), DEVICES);
@@ -228,7 +266,7 @@ fn assert_refused(nodes: &mut [Node<'_>], reached: &TestGroup, links: &[Vec<u8>]
 }
 
 #[test]
-fn the_move_with_a_group_state_waits_for_room_for_the_record_of_its_session() {
+fn the_move_with_a_group_state_waits_for_room_for_every_record_it_asks_to_write() {
     let mut memories = memories(&state_config(), DEVICES);
     let (mut nodes, groups) = ready_nodes(&mut memories, LINKS);
     let core = &mut nodes[FIRST].core;
@@ -242,11 +280,14 @@ fn the_move_with_a_group_state_waits_for_room_for_the_record_of_its_session() {
     let last = poll_record(core).unwrap();
     fill_events(core);
     core.confirm_store(last.store_id, Status::Ok.value(), 0).unwrap();
-    // Room for the acceptance comes, and none for the record of the new session.
+    // Room for the acceptance comes, and none for the boot count of the new session, the Group and
+    // the number of a group state certificate.
     fill_records(core);
     while core.poll_event().unwrap().is_some() {}
-    assert_eq!(core.state().epoch, TEST_EPOCH);
-    store_next(core);
+    for _ in 0..EPOCH_RECORDS {
+        assert_eq!(core.state().epoch, TEST_EPOCH);
+        store_next(core);
+    }
     assert_eq!(core.state().epoch, REACHED_EPOCH);
 }
 
@@ -368,9 +409,21 @@ fn a_record_that_fails_drops_the_chain_and_it_may_come_again() {
 
 /// Starts the first node from the records of `state` with `record` as its Group.
 fn start_from(node: &mut Node<'_>, state: &TestGroup, record: &[u8]) -> Result<(), Status> {
+    start_from_under(node, state, record, ONLY_INDEX)
+}
+
+/// The same with the group state and its lines under `generation_index`.
+fn start_from_under(
+    node: &mut Node<'_>,
+    state: &TestGroup,
+    record: &[u8],
+    generation_index: u32,
+) -> Result<(), Status> {
+    let of_state = [RecordKind::GroupState, RecordKind::OwnLine, RecordKind::HostLine];
+    let index_of = |kind| if of_state.contains(&kind) { generation_index } else { ONLY_INDEX };
     for (kind, bytes) in state.member_records(FIRST_LINE) {
         let bytes = if kind == RecordKind::Group { record } else { &bytes };
-        load(&mut node.core, kind, bytes, SESSION_LOAD_PART).unwrap();
+        load_at(&mut node.core, kind, index_of(kind), bytes, SESSION_LOAD_PART)?;
     }
     node.core.start_session(START)
 }
@@ -396,12 +449,15 @@ fn a_restart_before_the_group_is_written_goes_on_from_the_group_state() {
 }
 
 #[test]
-fn a_group_state_of_the_next_epoch_under_a_key_not_named_is_refused_at_the_start() {
+fn a_group_state_of_the_next_epoch_under_a_key_not_named_is_refused_under_either_index() {
     let mut memories = memories(&state_config(), DEVICES);
     let mut nodes = nodes_in(&mut memories, state_config());
     let groups = epochs(&nodes, LINKS);
     let mut before = groups[0].clone();
     before.next_owner_key_hash.clone_from(&groups[1].next_owner_key_hash);
-    assert_eq!(start_from(&mut nodes[FIRST], &groups[1], &before.group_record()), Err(Status::InvalidRecord));
-    assert_eq!(nodes[FIRST].core.last_error().unwrap().rule, Rule::NextOwnerKey);
+    for (node, index) in [(FIRST, ONLY_INDEX), (SECOND, NEXT_INDEX)] {
+        let node = &mut nodes[node];
+        assert_eq!(start_from_under(node, &groups[1], &before.group_record(), index), Err(Status::InvalidRecord));
+        assert_eq!(node.core.last_error().unwrap().rule, Rule::NextOwnerKey, "{index}");
+    }
 }

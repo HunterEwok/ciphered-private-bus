@@ -15,28 +15,30 @@
 //! The core seals its own line packets and state requests under the sending key of a pipe, and
 //! begins a new session when the key may seal no further packet (format 9.2).
 
-use zeroize::Zeroizing;
+use zeroize::{Zeroize, Zeroizing};
 
-use super::Core;
+use super::bootstrap::names_no_own_line;
+use super::certify::marks_of as bitmap_marks_of;
 use super::events::{Event, lay_in_event_place};
 use super::failure::{Failure, SECTION_LIMITS, here};
-use super::group::{AcceptedCertificate, LONGEST_SALTED_NAME, decode_host_line, decode_own_line};
+use super::group::{AcceptedCertificate, LONGEST_SALTED_NAME, NO_HOST_NUMBER, decode_host_line, decode_own_line};
+use super::host::{set_bit, split_marks};
 use super::log::{KeyReference, MAX_HASH_LENGTH};
-use super::names::Rule;
+use super::names::{RecordKind, Rule};
 use super::peers::{ONCE_KINDS, Peer, PeerLink, PeerMarks, PipeKeys, peer_bytes};
 use super::receive::{Discard, Refusal, SECTION_READING, rule_of};
 use super::session::held_group;
 use super::store::StoreContent;
 use super::transfers::EndReason;
 use super::transmit::{Destination, Lending, TransportAddress};
+use super::{Core, ONLY_INDEX};
 use crate::codec::{
     AnyMessage, Element, GroupStateCertificate, KEY_POINTER_LENGTH, LinePacketContent, NamedLine, OWN_MINOR_VERSION,
     PACKET_HEADER_LENGTH, Packet, PacketContent, PacketHeader, PacketKind, SliceWriter, StateRequestPacketContent,
     label, split_signature,
 };
 use crate::crypto::aead_stream::AeadStream;
-use crate::crypto::hpke::{MAX_KEY_LENGTH, MAX_NONCE_LENGTH};
-use crate::crypto::schedule::{PacketKeys, packet_nonce};
+use crate::crypto::schedule::{MAX_KEY_LENGTH, MAX_NONCE_LENGTH, PacketKeys, packet_nonce};
 use crate::crypto::{CryptoError, Signer};
 use crate::limits::{FailedOpen, SealLimit};
 use crate::signed::verify_signed;
@@ -45,7 +47,7 @@ use crate::status::Status;
 /// The section of the kinds of packet and their directions.
 const SECTION_KINDS: &core::ffi::CStr = c"format 9.4";
 /// The section of the key pointer.
-const SECTION_POINTER: &core::ffi::CStr = c"format 9.3";
+pub(super) const SECTION_POINTER: &core::ffi::CStr = c"format 9.3";
 /// The section of failed authentication.
 const SECTION_FAILED: &core::ffi::CStr = c"format 9.10";
 /// The section of sequence numbers.
@@ -105,17 +107,33 @@ fn key_and_nonce(
     packet_nonce(keys.iv()?, sequence_number, nonce)
 }
 
-/// The group state certificate the core holds for the group state it holds (format 6.7).
+/// The group state certificate in force for the group state the core holds (format 6.7), and the one
+/// taken after it whose number is not stored yet.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct CertificateHeld {
-    /// Its length in the area of the certificate, once one is taken; the core keeps no copy
-    /// across a restart, only its number and hash.
-    pub(super) length: Option<usize>,
+    /// Its suspensions and key revocations are in the area of marks in force, once one is in force;
+    /// the core keeps no copy across a restart, only its number and hash.
+    pub(super) marks_held: bool,
     /// One was taken in the current session (format 6.7, 9.13), or, at the host, one it issued
     /// is stored: `CPB_EVENT_READY` was reported.
     pub(super) in_session: bool,
     /// It suspends this device (format 6.7).
     pub(super) own_suspended: bool,
+    /// The one taken last, until its number is stored and what it says is applied (`api.md` 5.2).
+    pub(super) taken: Option<CertificateTaken>,
+}
+
+/// A group state certificate that passed every check, but changes nothing before the record of its
+/// number is confirmed (`api.md` 5.2, format 6.7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct CertificateTaken {
+    /// Its number and its hash.
+    pub(super) accepted: AcceptedCertificate,
+    /// Its length in the area of the certificate; `None` if no session goes on in which it was
+    /// taken: only its number is kept then, and the host gives it again.
+    pub(super) length: Option<usize>,
+    /// The `store_id` of the record of its number, until that record is confirmed.
+    pub(super) store_id: Option<u32>,
 }
 
 /// What a group state certificate changes for one device.
@@ -129,8 +147,7 @@ impl Core<'_> {
     /// Takes the packet `bytes` from `from`: opens it in place and takes its content.
     pub(super) fn take_packet(&mut self, from: &TransportAddress, bytes: &mut [u8]) -> Result<(), Refusal> {
         let internal = |location| Failure::new(Status::Internal, SECTION_KINDS, location);
-        let held = self.group.ok_or_else(|| internal(here!()))?;
-        let suite = held.suite;
+        let (suite, _) = self.group_crypto()?;
         let header = Packet::decode(bytes, suite)
             .map_err(|error| Discard::new(rule_of(&error), SECTION_READING, here!()))?
             .header;
@@ -140,6 +157,12 @@ impl Core<'_> {
         // A packet whose pointer names no key is counted against none and discarded below.
         if !self.has_room_for_failure(header.key_pointer) {
             return Err(Discard::new(Rule::Capacity, SECTION_TABLES, here!()).into());
+        }
+        let tag = suite.lengths().aead_tag;
+        let plaintext_length = sealed.len().checked_sub(tag).ok_or_else(|| internal(here!()))?;
+        if let Some(slot) = self.open_in_exchange(&header, aad, sealed)? {
+            let plaintext: &[u8] = sealed.get(..plaintext_length).ok_or_else(|| internal(here!()))?;
+            return self.take_opened_in_exchange(from, slot, header.sequence_number, plaintext);
         }
         let mut opened = None;
         for slot in 0..self.peer_table.len() {
@@ -151,8 +174,6 @@ impl Core<'_> {
         let Some(slot) = opened else {
             return Err(self.count_failed_packet(header.key_pointer, sealed.len())?.into());
         };
-        let tag = suite.lengths().aead_tag;
-        let plaintext_length = sealed.len().checked_sub(tag).ok_or_else(|| internal(here!()))?;
         let plaintext: &[u8] = sealed.get(..plaintext_length).ok_or_else(|| internal(here!()))?;
         self.take_opened(from, slot, header.sequence_number, plaintext)
     }
@@ -161,7 +182,8 @@ impl Core<'_> {
     /// opens under none of them.
     pub(super) fn has_room_for_failure(&self, pointer: [u8; KEY_POINTER_LENGTH]) -> bool {
         let keys = (0..self.peer_table.len()).filter(|slot| self.receive_pointer(*slot) == Some(pointer)).count();
-        self.events.room(self.event_table) >= keys
+        let exchanges = self.exchange_slots().filter(|slot| self.exchange_pointer(*slot) == Some(pointer)).count();
+        self.events.room(self.event_table) >= keys.saturating_add(exchanges)
     }
 
     /// The slot of the first pipe whose receiving key has `pointer`.
@@ -180,11 +202,7 @@ impl Core<'_> {
     /// match, and then `sealed` is as it came.
     fn open_under(&self, slot: usize, header: &PacketHeader, aad: &[u8], sealed: &mut [u8]) -> Result<bool, Failure> {
         self.with_receiving_key(slot, header.sequence_number, |crypto, key, nonce| {
-            match crypto.aead_open(key, nonce, aad, sealed) {
-                Ok(()) => Ok(true),
-                Err(CryptoError::Open) => Ok(false),
-                Err(error) => Err(error),
-            }
+            open_whole(crypto, key, nonce, aad, sealed)
         })
     }
 
@@ -204,7 +222,6 @@ impl Core<'_> {
     ) -> Result<T, Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_FAILED, location);
         let (suite, crypto) = self.group_crypto()?;
-        let lengths = suite.lengths();
         let keys = self
             .peer_table
             .get(slot)
@@ -212,12 +229,7 @@ impl Core<'_> {
             .and_then(|peer| peer.pipe.keys.as_ref())
             .and_then(|keys| keys.receive.as_ref())
             .ok_or_else(|| internal(here!()))?;
-        let mut record_key = Zeroizing::new([0; MAX_KEY_LENGTH]);
-        let mut nonce = Zeroizing::new([0; MAX_NONCE_LENGTH]);
-        let record_key = record_key.get_mut(..lengths.aead_key).ok_or_else(|| internal(here!()))?;
-        let nonce = nonce.get_mut(..lengths.aead_nonce).ok_or_else(|| internal(here!()))?;
-        key_and_nonce(crypto, &keys.keys, sequence_number, record_key, nonce).map_err(|_| internal(here!()))?;
-        open(crypto, record_key, nonce).map_err(|_| internal(here!()))
+        with_key_and_nonce(crypto, suite, &keys.keys, sequence_number, open)
     }
 
     /// Counts a packet of `sealed_length` bytes that opened under none of the keys with
@@ -228,6 +240,15 @@ impl Core<'_> {
         sealed_length: usize,
     ) -> Result<Discard, Failure> {
         let mut discard = Discard::new(Rule::PacketKey, SECTION_POINTER, here!());
+        for slot in self.exchange_slots() {
+            if self.exchange_pointer(slot) != Some(pointer) {
+                continue;
+            }
+            if let Some(device) = self.count_failed_in_exchange(slot, sealed_length) {
+                self.report(Event::KeyDropped { device })?;
+                discard = Discard::new(Rule::FailedAuthenticationLimit, SECTION_FAILED, here!()).of(device);
+            }
+        }
         for slot in 0..self.peer_table.len() {
             if self.receive_pointer(slot) != Some(pointer) {
                 continue;
@@ -263,12 +284,18 @@ impl Core<'_> {
         let device = peer.device;
         let (sender_is_host, key_revoked, place_unknown) =
             (peer.link.is_host, peer.marks.key_revoked, peer.place_unknown);
+        let sender_is_bootstrapped = peer.is_bootstrapped();
         let taken = peer.pipe.keys.as_ref().and_then(|keys| keys.receive.as_ref()).map(|receive| receive.taken);
         let discard = |rule, section, location| Refusal::Discard(Discard::new(rule, section, location).of(device));
         let content = PacketContent::decode(plaintext, held.suite)
             .map_err(|error| discard(rule_of(&error), SECTION_READING, here!()))?;
         let kind = content.kind();
         self.receiving_packet_kind = Some(kind);
+        self.check_packet_for_bootstrapped(&content, device, sender_is_bootstrapped)?;
+        // A device sends no packet of a pipe before it holds a group state that names it (format 9.4).
+        if let Some(peer) = self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()) {
+            peer.unnamed_from = None;
+        }
         if !kind_fits_key(kind, sender_is_host, held.is_host()) {
             return Err(discard(Rule::PacketKindForKey, SECTION_KINDS, here!()));
         }
@@ -314,7 +341,10 @@ impl Core<'_> {
         {
             *last = Some(sequence_number);
         }
-        self.remember_address(slot, from, self.time);
+        // A line that lets the two exchange no packets had the sender forgotten.
+        if self.peer_table.get(slot).is_some_and(|entry| entry.peer.is_some()) {
+            self.remember_address(slot, from, self.time);
+        }
         self.step(SECTION_KINDS, here!());
         Ok(())
     }
@@ -372,19 +402,24 @@ impl Core<'_> {
             return Err(discard(Rule::Signature, c"format 3.4", here!()));
         }
         let hash = self.reference(label::GROUP_STATE_CERTIFICATE, to_be_signed)?;
-        let takes = match held.certificate {
-            None => true,
+        // The last one accepted, its number stored or not, and whether that was in this session.
+        let (last, in_session) = match self.certificate.taken {
+            Some(taken) => (Some(taken.accepted), taken.length.is_some()),
+            None => (held.certificate, self.certificate.in_session),
+        };
+        let takes = match last {
+            None => certificate.host_number != NO_HOST_NUMBER,
             Some(accepted) => {
                 certificate.host_number > accepted.host_number
                     || (certificate.host_number == accepted.host_number
                         && accepted.hash.get(..lengths.hash) == Some(hash.as_bytes())
-                        && !self.certificate.in_session)
+                        && !in_session)
             }
         };
         if !takes {
             return Err(discard(Rule::GroupStateNumber, SECTION_CERTIFICATE, here!()));
         }
-        self.apply_certificate(device, &certificate, message, hash)
+        self.hold_certificate(device, &certificate, message, hash)
     }
 
     /// The events taking `certificate` reports where the own line is `own_index`, as the core
@@ -412,8 +447,9 @@ impl Core<'_> {
     }
 
     /// Takes `certificate`, written as `message`, whose hash is `hash` and which every check
-    /// passed: it is held whole, its number kept, its marks applied and reported.
-    fn apply_certificate(
+    /// passed: it is held whole and its number is asked to be stored, unless it is stored already;
+    /// what it says is applied once it is (`api.md` 5.2).
+    fn hold_certificate(
         &mut self,
         device: KeyReference,
         certificate: &GroupStateCertificate<'_>,
@@ -423,83 +459,154 @@ impl Core<'_> {
         let internal = |location| Failure::new(Status::Internal, SECTION_CERTIFICATE, location);
         let discard = |rule, section, location| Refusal::Discard(Discard::new(rule, section, location).of(device));
         let held = self.group.ok_or_else(|| internal(here!()))?;
-        let lengths = held.suite.lengths();
+        let mut accepted = AcceptedCertificate { host_number: certificate.host_number, hash: [0; MAX_HASH_LENGTH] };
+        accepted
+            .hash
+            .get_mut(..held.suite.lengths().hash)
+            .ok_or_else(|| internal(here!()))?
+            .copy_from_slice(hash.as_bytes());
         // Room for every event and the record, before anything changes.
-        let own = self.device_reference().ok_or_else(|| internal(here!()))?;
-        let own_suspended = certificate.suspended.contains(held.own_index);
+        let number = |content: &StoreContent| *content == StoreContent::CertificateNumber;
+        // Accepted before in a session that ended: its number is stored, or its record waits.
+        let recorded = match self.certificate.taken {
+            Some(taken) => (taken.accepted == accepted).then_some(taken.store_id),
+            None => (held.certificate == Some(accepted)).then_some(None),
+        };
         let events = self.certificate_events(certificate, held.own_index);
-        let record_queued = self.store.queued(self.store_table, |content| *content == StoreContent::CertificateNumber);
-        if self.events.room(self.event_table) < events || (!record_queued && !self.store.has_room(self.store_table, 1))
-        {
+        let has_room = recorded.is_some()
+            || self.store.queued(self.store_table, number)
+            || self.store.has_room(self.store_table, 1);
+        if self.events.room(self.event_table) < events || !has_room {
             return Err(discard(Rule::Capacity, SECTION_TABLES, here!()));
         }
-        // Taken: held whole, its number kept, its marks applied.
+        // Taken: held whole, its number to be stored.
         let place = self.areas.certificate.get_mut(..message.len()).ok_or_else(|| internal(here!()))?;
         place.copy_from_slice(message);
-        self.certificate.length = Some(message.len());
-        let mut accepted = AcceptedCertificate { host_number: certificate.host_number, hash: [0; MAX_HASH_LENGTH] };
-        accepted.hash.get_mut(..lengths.hash).ok_or_else(|| internal(here!()))?.copy_from_slice(hash.as_bytes());
+        let store_id = if let Some(store_id) = recorded {
+            store_id
+        } else {
+            // The record of the number of an earlier one, not lent yet, is of no use any more.
+            self.store.unqueue(self.store_table, number);
+            Some(self.queue_record(StoreContent::CertificateNumber)?)
+        };
+        self.certificate.taken = Some(CertificateTaken { accepted, length: Some(message.len()), store_id });
+        self.step(SECTION_CERTIFICATE, here!());
+        self.apply_certificate()?;
+        Ok(())
+    }
+
+    /// The record `store_id` of the number of a group state certificate is written, or not: if it is
+    /// that of the one taken last, that one is accepted, and applied at the next step. One whose
+    /// number is not written is dropped, and the one before stays (`api.md` 5.2).
+    pub(super) fn certificate_number_stored(&mut self, store_id: u32, written: bool) {
+        if written {
+            self.note_member_record(RecordKind::CertificateNumber, ONLY_INDEX, true);
+        }
+        let Some(taken) = self.certificate.taken.as_mut().filter(|taken| taken.store_id == Some(store_id)) else {
+            return;
+        };
+        if !written {
+            self.certificate.taken = None;
+            self.areas.certificate.zeroize();
+            return;
+        }
+        taken.store_id = None;
+        let accepted = taken.accepted;
         if let Some(group) = self.group.as_mut() {
             group.certificate = Some(accepted);
         }
-        if !record_queued {
-            self.queue_record(StoreContent::CertificateNumber)?;
+    }
+
+    /// Applies the group state certificate taken last, once its number is stored: its suspensions and
+    /// key revocations, each reported, and the readiness of the core (format 6.7, 9.5). What finds no
+    /// room in the table of events goes on at a later step.
+    pub(super) fn apply_certificate(&mut self) -> Result<(), Failure> {
+        let internal = |location| Failure::new(Status::Internal, SECTION_CERTIFICATE, location);
+        let Some(taken) = self.certificate.taken.filter(|taken| taken.store_id.is_none()) else { return Ok(()) };
+        let Some(length) = taken.length else {
+            self.certificate.taken = None;
+            return Ok(());
+        };
+        let held = self.group.ok_or_else(|| internal(here!()))?;
+        let own = self.device_reference().ok_or_else(|| internal(here!()))?;
+        let message = self.areas.certificate.get(..length).ok_or_else(|| internal(here!()))?;
+        let Ok(AnyMessage::GroupStateCertificate(certificate)) = AnyMessage::decode(message, held.suite) else {
+            return Err(internal(here!()));
+        };
+        self.areas.marks_in_force.fill(0);
+        let (suspended, revoked) = split_marks(self.areas.marks_in_force).ok_or_else(|| internal(here!()))?;
+        for (bitmap, lines) in [(suspended, certificate.suspended), (revoked, certificate.revoked)] {
+            for index in lines.indexes() {
+                set_bit(bitmap, index, true).ok_or_else(|| internal(here!()))?;
+            }
         }
+        self.certificate.marks_held = true;
+        let (own_suspended, _) = self.certificate_marks(held.own_index);
         if own_suspended != self.certificate.own_suspended {
+            if !self.events.has_room(self.event_table) {
+                return Ok(());
+            }
             self.certificate.own_suspended = own_suspended;
             self.report(Event::SuspensionChanged { device: own, suspended: own_suspended })?;
         }
         for peer_slot in 0..self.peer_table.len() {
-            // A device whose line in the group state held is not taken yet gets its marks with it.
-            let Some(peer) = self
-                .peer_table
-                .get_mut(peer_slot)
-                .and_then(|entry| entry.peer.as_mut())
-                .filter(|peer| !peer.place_unknown)
-            else {
-                continue;
-            };
-            let marks = marks_of(certificate, peer.line_index);
-            let device = peer.device;
-            let (suspension_changed, revocation_changed) =
-                (marks.suspended != peer.marks.suspended, marks.revoked != peer.marks.key_revoked);
-            peer.marks.suspended = marks.suspended;
-            peer.marks.key_revoked = marks.revoked;
-            if suspension_changed {
-                self.report(Event::SuspensionChanged { device, suspended: marks.suspended })?;
-            }
-            if revocation_changed {
-                self.report(Event::KeyRevocationChanged { device, revoked: marks.revoked })?;
-                if marks.revoked {
-                    self.end_transfers(Some(device), EndReason::PeerKeyRevoked);
-                }
+            if !self.apply_marks_to(peer_slot)? {
+                return Ok(());
             }
         }
         if !self.certificate.in_session {
+            if !self.events.has_room(self.event_table) {
+                return Ok(());
+            }
             self.certificate.in_session = true;
             self.report(Event::Ready)?;
         }
+        self.certificate.taken = None;
+        self.areas.certificate.zeroize();
         self.step(SECTION_CERTIFICATE, here!());
         Ok(())
     }
 
-    /// What the group state certificate held says of line `line_index`: nothing before one is
-    /// taken.
+    /// Gives the device of slot `peer_slot` the marks in force of its line, and reports each that
+    /// changes; false while the table of events has no room for that.
+    fn apply_marks_to(&mut self, peer_slot: usize) -> Result<bool, Failure> {
+        // A device whose line in the group state held is not taken yet gets its marks with it.
+        let peer = self.peer_table.get(peer_slot).and_then(|entry| entry.peer.as_ref());
+        let Some(peer) = peer.filter(|peer| !peer.place_unknown) else { return Ok(true) };
+        let (device, marks_before) = (peer.device, peer.marks);
+        let (suspended, revoked) = self.certificate_marks(peer.line_index);
+        let suspension_changes = suspended != marks_before.suspended;
+        let revocation_changes = revoked != marks_before.key_revoked;
+        let changes = usize::from(suspension_changes).saturating_add(usize::from(revocation_changes));
+        if self.events.room(self.event_table) < changes {
+            return Ok(false);
+        }
+        if let Some(peer) = self.peer_table.get_mut(peer_slot).and_then(|entry| entry.peer.as_mut()) {
+            peer.marks.suspended = suspended;
+            peer.marks.key_revoked = revoked;
+        }
+        if suspension_changes {
+            self.report(Event::SuspensionChanged { device, suspended })?;
+        }
+        if revocation_changes {
+            self.report(Event::KeyRevocationChanged { device, revoked })?;
+            if revoked {
+                self.end_transfers(Some(device), EndReason::PeerKeyRevoked);
+            }
+        }
+        Ok(true)
+    }
+
+    /// What the group state certificate in force says of line `line_index`: whether it is suspended
+    /// and whether its key is revoked; nothing before one is in force.
     pub(super) fn certificate_marks(&self, line_index: u16) -> (bool, bool) {
         if self.hosted.is_some() {
             return self.hosted_marks_of(line_index);
         }
-        let Some(group) = self.group else { return (false, false) };
-        let Some(bytes) = self.certificate.length.and_then(|length| self.areas.certificate.get(..length)) else {
+        if !self.certificate.marks_held {
             return (false, false);
-        };
-        match AnyMessage::decode(bytes, group.suite) {
-            Ok(AnyMessage::GroupStateCertificate(certificate)) => {
-                let marks = marks_of(&certificate, line_index);
-                (marks.suspended, marks.revoked)
-            }
-            _ => (false, false),
         }
+        bitmap_marks_of(self.areas.marks_in_force, line_index)
     }
 
     // ---------------------------------------------------------------------------------------
@@ -538,12 +645,17 @@ impl Core<'_> {
         if !self.leads_to_root(line)? {
             return Err(discard(Rule::InclusionProof, c"format 6.2", here!()));
         }
-        let (own, _) = self.own_line_facts()?;
         let is_host = their_index == held.host;
-        let place_link = PeerLink {
-            is_host,
-            may_send_to: held.is_host() || own.line.line.permissions.contains(their_index),
-            may_receive_from: is_host || line.line.permissions.contains(held.own_index),
+        // A device that was bootstrapped takes the line of the host before it has one of its own.
+        let place_link = if self.is_bootstrapped() {
+            PeerLink { is_host, may_send_to: false, may_receive_from: false }
+        } else {
+            let (own, _) = self.own_line_facts()?;
+            PeerLink {
+                is_host,
+                may_send_to: held.is_host() || own.line.line.permissions.contains(their_index),
+                may_receive_from: is_host || line.line.permissions.contains(held.own_index),
+            }
         };
         let mut written = [0; LONGEST_SALTED_NAME];
         let mut writer = SliceWriter::new(&mut written);
@@ -585,8 +697,8 @@ impl Core<'_> {
     /// Takes line `index` of the group state held, which gives `link`, as the place of the device
     /// of slot `slot`, with the marks the certificate held gives that line, and reports what
     /// changes, with room for `more_events` events the caller reports after (format 7.2, 9.13).
-    /// A line that lets the two exchange no packets ends their pipe (format 7.2). Gives whether
-    /// the pipe goes on.
+    /// A line that lets the two exchange no packets ends their pipe, and the device is forgotten
+    /// with its session (format 7.2, 7.5). Gives whether the pipe goes on.
     pub(super) fn take_place(
         &mut self,
         slot: usize,
@@ -595,6 +707,10 @@ impl Core<'_> {
         more_events: usize,
     ) -> Result<bool, Refusal> {
         let internal = |location| Failure::new(Status::Internal, SECTION_LINE, location);
+        if !link.lets_packets_pass() {
+            self.forget_peer(slot);
+            return Ok(false);
+        }
         let peer = self.peer_table.get(slot).and_then(|entry| entry.peer.as_ref()).ok_or_else(|| internal(here!()))?;
         let (device, held_marks) = (peer.device, peer.marks);
         let (suspended, key_revoked) = self.certificate_marks(index);
@@ -604,18 +720,11 @@ impl Core<'_> {
         if self.events.room(self.event_table) < changes.saturating_add(more_events) {
             return Err(Discard::new(Rule::Capacity, SECTION_TABLES, here!()).of(device).into());
         }
-        let goes_on = link.lets_packets_pass();
-        if !goes_on {
-            self.end_pipe(slot);
-        }
         let peer =
             self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()).ok_or_else(|| internal(here!()))?;
         peer.line_index = index;
         peer.link = link;
         peer.place_unknown = false;
-        if !goes_on {
-            return Ok(false);
-        }
         peer.marks = marks;
         if marks.suspended != held_marks.suspended {
             self.report(Event::SuspensionChanged { device, suspended: marks.suspended })?;
@@ -636,9 +745,11 @@ impl Core<'_> {
     /// state held (format 9.6, 9.7, 9.11, 9.13): the packet gives a display name, and a device the
     /// new group state may have removed gets none.
     pub(super) fn write_next_packet(&mut self) -> Result<Option<Lending>, Failure> {
-        let Some(held) = self.group else { return Ok(None) };
+        // A device no group state names yet has no packet to send (format 9.4, 9.13).
+        let Some(held) = self.group.filter(|held| !names_no_own_line(held)) else { return Ok(None) };
         let (suite, crypto) = self.group_crypto()?;
         if self.state_request_owed
+            && !self.missing_updates.withholds_state_request()
             && !held.is_host()
             && let Some(slot) = self.sending_slot(|peer| peer.link.is_host)
         {
@@ -668,10 +779,9 @@ impl Core<'_> {
             return Ok(Some(Lending::whole(sent)));
         }
         let ready = self.sends_to_any_member();
-        let names = held.names;
         let wanted = |peer: &Peer| {
             peer.lines_owed > 0
-                && names
+                && held.own_name
                 // The packet is of the group state of its number in the epoch of its key (format 9.13).
                 && peer.epoch == held.state_epoch
                 && (peer.link.is_host || (ready && !peer.place_unknown))
@@ -693,7 +803,7 @@ impl Core<'_> {
             .and_then(|length| self.areas.own_line.get(..length))
             .ok_or_else(|| internal(here!()))?;
         let record = decode_own_line(own_line, &self.config).map_err(|_| internal(here!()))?;
-        // Line packets are owed only once the core holds its own display name.
+        // Line packets are sent only once the core holds its own display name.
         let (line, name) = (record.line, record.name.ok_or_else(|| internal(here!()))?);
         let content = PacketContent::Line(LinePacketContent {
             group_state_number: held.group_state_number,
@@ -757,6 +867,56 @@ impl Core<'_> {
             entry.peer.as_ref().is_some_and(|peer| peer.pipe.keys.is_some() && !peer.marks.key_revoked && wanted(peer))
         })
     }
+}
+
+/// Gives `open` the key and nonce of the packet of `sequence_number` under `keys` in `suite`, and
+/// erases them.
+fn with_key_and_nonce<T>(
+    crypto: &dyn crate::crypto::SuiteCrypto,
+    suite: crate::codec::CipherSuite,
+    keys: &PacketKeys,
+    sequence_number: u64,
+    open: impl FnOnce(&dyn crate::crypto::SuiteCrypto, &[u8], &[u8]) -> Result<T, CryptoError>,
+) -> Result<T, Failure> {
+    let internal = |location| Failure::new(Status::Internal, SECTION_FAILED, location);
+    let lengths = suite.lengths();
+    let mut record_key = Zeroizing::new([0; MAX_KEY_LENGTH]);
+    let mut nonce = Zeroizing::new([0; MAX_NONCE_LENGTH]);
+    let record_key = record_key.get_mut(..lengths.aead_key).ok_or_else(|| internal(here!()))?;
+    let nonce = nonce.get_mut(..lengths.aead_nonce).ok_or_else(|| internal(here!()))?;
+    key_and_nonce(crypto, keys, sequence_number, record_key, nonce).map_err(|_| internal(here!()))?;
+    open(crypto, record_key, nonce).map_err(|_| internal(here!()))
+}
+
+/// Opens `sealed` in place with `key` and `nonce`; `false` if the tag does not match, and then
+/// `sealed` is as it came.
+fn open_whole(
+    crypto: &dyn crate::crypto::SuiteCrypto,
+    key: &[u8],
+    nonce: &[u8],
+    aad: &[u8],
+    sealed: &mut [u8],
+) -> Result<bool, CryptoError> {
+    match crypto.aead_open(key, nonce, aad, sealed) {
+        Ok(()) => Ok(true),
+        Err(CryptoError::Open) => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+/// Opens the packet of `sequence_number`, whose header is `aad`, in place under `keys`; `false` if the
+/// tag does not match, and then `sealed` is as it came.
+pub(super) fn open_sealed(
+    crypto: &dyn crate::crypto::SuiteCrypto,
+    suite: crate::codec::CipherSuite,
+    keys: &PacketKeys,
+    sequence_number: u64,
+    aad: &[u8],
+    sealed: &mut [u8],
+) -> Result<bool, Failure> {
+    with_key_and_nonce(crypto, suite, keys, sequence_number, |crypto, key, nonce| {
+        open_whole(crypto, key, nonce, aad, sealed)
+    })
 }
 
 /// Seals `content` under the sending key of `keys` into `out` and gives the length of the packet;

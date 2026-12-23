@@ -15,7 +15,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   runs the life of a core: its memory, the records it stores and reads back with their forms,
   the boot count and random seed, the device key, the start of a session, events, log records
   and the wipe; and, for a group member, the group it keeps in its records, the announcement
-  of its session and the sessions of other devices, the pipes between devices with their packet
+  of its session and the sessions of other devices, of which it takes none earlier than one it took
+  before in its own session, the pipes between devices with their packet
   keys, group state certificate and line packets, and transfers of data packets with flow
   control and receive limits; for a host, the whole group state, group state certificates with
   suspensions and key revocations, the host lines, update packets and requests for the group
@@ -27,9 +28,20 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   device itself stopping on evidence of its own key; and the epochs of a group: owner key updates
   taken on their own or, for a group member several epochs behind, in a host line or an update
   packet of any length, the owner key updates a host keeps to bring group members to its epoch, the
-  update unavailable packet when it no longer holds them, the group closure at a group member and
-  at the host, and the host that a later group state replaces. `crates/cpb-ffi` exports the
-  functions of `include/cpb.h` for these; a function not yet written returns
+  update unavailable packet when it no longer holds them, after which the group member waits for
+  them and goes on, the group closure at a group member and at the host, and the one host of each
+  epoch, which an owner key update made elsewhere or a group state with another host replaces;
+  and the work of the group owner on the host: a group created on a new device, drafts of a group
+  state and their approval, the owner key update and the group closure, each signed through
+  a signature request, the group copy the application saves with every change, and a
+  device that takes a group copy and becomes the host; the bootstrapping of a new device by a
+  bootstrapping code of the host or of the device, or by a short code, with SPAKE2+ or SESPAKE by
+  the cipher suite and the failed attempts counted in nonvolatile memory, where the records of a
+  short code are deleted once the device needs it no more, and the admission request the host keeps
+  for the group owner; and
+  owner keys kept as bytes, a key pair made from random bytes and a
+  signature with it. `crates/cpb-ffi` exports every
+  function of `include/cpb.h`; one of a part left out of the build returns
   `CPB_STATUS_NOT_BUILT`. CI
   builds both crates for a microcontroller without an operating system, links the library into
   a C program that walks the life of a core, and runs Miri on the C boundary. The crate README
@@ -45,7 +57,7 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   specification consists of the goals, the glossary, the message format and the interface. The
   glossary defines a message as a unit of bus exchange whose kind its header names, a packet as
   a message sent within a pipe and sealed with its keys, the sender and the receiver of any
-  message, a session as the operation of a device between two of the five events that end one, a
+  message, a session as the operation of a device between two of the events that end one, a
   current signature, key revocation, and a device that stops as one that
   takes no further part in the group, also after a restart; a device that has stopped and the host
   that has taken the group closure have no key in force. The assumptions list by
@@ -54,14 +66,14 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   from.
 - Message format of the bus in `docs/spec/format.md`: the bytes of every message, packets included,
   six cipher suites (classical, post-quantum with ML-DSA keys that hardware key stores hold,
-  CNSA 2.0, GOST and SM), key derivation, the exchange with the group owner's tool, limits,
+  CNSA 2.0, GOST and SM), key derivation, the management of the group on the host, limits,
   registries, and the states of a device as a normative state machine, each state with the outcome
   of every input. The host issues a group state certificate for each
   group state, with the suspensions and the key revocations, and sends it in a certificate
   packet; a group member keeps the host number and the hash of the last one it accepted, so no
   other certificate replaces it under the same number, also after a restart. A group member
-  keeps only its own line, the host's line and the group state; each device brings its line
-  with its session announcement. Each epoch names the next owner key by its hash, and only that
+  keeps only its own line, the host's line and the group state; each device brings its line,
+  with the epoch and number of its group state, with its session announcement. Each epoch names the next owner key by its hash, and only that
   key moves the group to the next epoch or closes it; a group member takes an owner key update
   from anyone. Only the group owner closes the group: a group member that takes the group
   closure stops, and the host from then on only brings group members that fell behind to the
@@ -70,36 +82,42 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   stopped device returns only by bootstrapping with a new device key. A new device can also be
   bootstrapped with a short numeric code checked with SPAKE2+, or with SESPAKE in the GOST
   suite, where the new device signs its key confirmation; the host keeps a short code only in
-  volatile memory. A group member receives the
+  volatile memory, and the new device deletes its registration of the code once it is
+  bootstrapped, creates a group or takes a group copy. A group member receives the
   evidence of a copied key only about the devices it exchanges packets with, and the host
   revokes the copied key in its certificates. A device holds one session of each other device and
-  takes a later one only with a higher boot count. A pipe ends with either of its sessions or when
+  takes a later one only with a higher boot count; until its own session ends it takes none
+  older than the last one it took, also after the two were no longer linked. A group member
+  without room for one more session forgets those of the devices that have not shown their line in
+  the group state it holds, and begins a new session. A pipe ends with either of its sessions or when
   a later session or group state replaces it; a device then erases the keys of the pipe and the
   secrets of both encapsulations, and answers a session announcement once for each pipe. A device
   erases its session private key whenever its session ends. A device keeps a random seed in
   nonvolatile memory and writes a new one at each startup before it makes any key or random
   value. A group state certificate that
   revokes its own host is malformed. A host issues the first group state certificate of a group
-  state at once and keeps the full group state it hosts in nonvolatile memory; a device named as
-  host takes its group state only from the group owner's tool; any device but the host stops on
+  state at once and keeps the full group state it hosts in nonvolatile memory; any device but the host stops on
   the group closure; a device that takes the first line packet of a group state from a session it
-  has already sent its own to sends its own once more. The number of an alternate group state goes
-  to no other group state, and a new group state or an owner key update makes the alternate group
-  state the tool keeps unusable.
+  has already sent its own to sends its own once more. All group states of one epoch name one
+  host. The group owner approves group states, updates the owner key
+  and closes the group on the host, and holds the owner keys outside the bus. A group copy, which
+  the application carries to a new host, holds the group state, the display names, the owner key
+  updates and a proof made with the next owner key; a device that takes it with that key becomes
+  the host once the group owner updates the owner key and approves a group state on it, whether
+  the former host works or is lost.
 - C interface of the bus in `docs/spec/api.md`, part of the specification with the goals, the
   glossary and the message format: a core without input or output that the
   application drives with messages, time, random bytes and commands, and that answers with
   messages to send, records to keep with confirmation, events, signature requests and log
-  records; and the group owner's tool, which holds the next owner key apart, approves the group
-  closure in advance, erases the owner key of an epoch that has ended, and tells a former host
-  that it is no longer the host. Records stay on the device and carry the version of their form.
+  records. On the host the group owner creates the group, decides on admission requests, approves
+  group states from a draft, updates the owner key and signs the group closure in advance; every
+  signature of an owner key is a signature request, so the core never holds a private owner key.
+  Each approval gives the application a group copy to keep outside the host. Records stay on the device and carry the version of their form.
   The sender can cancel a transfer it opened, the host can revoke a bootstrapping code and a new
   device can close the window of its short code before their time, and the application wipes a
-  core or a tool before it frees its memory. The tool keeps an alternate group state approved in
-  advance and sends it only when the group owner releases it, the host being lost. The core and
-  the tool keep a random seed, the core in one record with the boot count, write a new one at each
-  startup before they make any key or random value, and need bytes from a random source only for
-  their first one.
+  core before it frees its memory. The core keeps a random seed in one record with the
+  boot count, writes a new one at each startup before it makes any key or random value, and needs
+  bytes from a random source only for its first one.
   `docs/spec/api.toml` describes it; `check_api.py`
   builds `include/cpb.h` and the reference tables from it, checks it against the message
   format and the traceability table `docs/spec/api-trace.toml`, and CI compiles the header
@@ -111,8 +129,7 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   does something also names a run of a model in which it does it; `check_goals_trace.py` checks
   that every run named is reachable.
 - Symbolic model of the keys and messages of the bus in `models/keys/`: the origin of every
-  message, bootstrapping of a new device with a bootstrapping code, and the sealed exchange of
-  the group owner's tool with the host.
+  message, and bootstrapping of a new device with a bootstrapping code.
 - Terminology check with [Vale](https://vale.sh) in the hygiene check (CI and Git hooks);
   rules in `.github/vale/`.
 - Linters in CI and the pre-commit hook: ShellCheck, Ruff, wemake-python-styleguide (bare

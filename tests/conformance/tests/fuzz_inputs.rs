@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (C) 2026 HunterEwok
 
-//! Fuzzers of every path by which bytes enter a core or a tool (api.md 4.1, 5.2, 7.2, 8): messages
-//! from the transport, records given back at a start, and bootstrapping codes. Each input is a
-//! message, record or code of a run of the bus, changed (`cpb_conformance::fuzz`); a run gives
+//! Fuzzers of the paths by which bytes enter a core (api.md 4.1, 5.2, 7.2, 8.5): messages
+//! from the transport, records given back at a start, bootstrapping codes, and group copies. Each
+//! input is a message, record, code or copy of a run of the bus, changed (`cpb_conformance::fuzz`); a run gives
 //! `CPB_FUZZ_INPUTS` inputs to each, 200 unless set.
 //!
 //! On every input the calls return within the time limit of the run (`CPB_FUZZ_INPUT_SECONDS`, 5
@@ -24,8 +24,11 @@
 //! A changed code is refused where its header, its fields or its side are wrong; no signature
 //! covers a code, so any other may be taken.
 //!
+//! A changed group copy is judged by the second reader of the format (`tools/cpb_device/group_copy.py`),
+//! which makes the checks of format 11.5 on it: a copy that fails one for every device is discarded.
+//!
 //! A library that answers every input alike passes none of them: each fuzzer also gives what is
-//! right, a record or a code as it was made or the next step of the bus, and expects it to be taken.
+//! right, a record, a code or a copy as it was made or the next step of the bus, and expects it to be taken.
 //! An input that was taken may have changed the device, so the next goes to a device made anew.
 
 #![deny(
@@ -37,24 +40,27 @@
 
 use std::collections::BTreeSet;
 
+use cpb_conformance::captured::{Captured, CapturedDevice, CheckedCopy};
+use cpb_conformance::catalog::update_owner_key;
 use cpb_conformance::core_commands::Refusal;
 use cpb_conformance::fuzz::{self, Watchdog, mutate, too_long};
 use cpb_conformance::group::{
-    Group, admit_held_devices, begin_member_sessions, bootstrap_with_host_code, hosted_group, new_device,
-    settle_network, step_ok,
+    admit_held_devices, approve_first_state, begin_member_sessions, bootstrap_with_host_code, group_with_members,
+    hosted_group, new_device, next_group_state, settle_network, step_ok,
 };
 use cpb_conformance::judge::{
     CodeReader, Genuine, Given, Lengths, code_fault, header_fault, lawful_answer, must_discard, named_key,
-    names_a_check, tool_must_discard,
+    names_a_check, owes_a_check,
 };
-use cpb_conformance::observe::{suite_lengths, supported_suites};
+use cpb_conformance::manage::{GROUP_COPY_PART, last_group_copy, next_owner_keys};
+use cpb_conformance::observe::{epoch_of_group_state, suite_lengths, supported_suites};
 use cpb_conformance::states::{DeviceState, Snapshot, Subject, expect_state, message_kind, reach, snapshot};
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
 use cpb_simulator::device::Call;
 use cpb_simulator::storage::{Record, RecordName, RecordStore};
 use cpb_simulator::world::QuietDelivery;
 use cpb_simulator::{DeviceConfig, Participant, Random, Start, World};
-use cpb_sys::{cpb_check, cpb_cipher_suite, cpb_message_kind, cpb_status};
+use cpb_sys::{cpb_cipher_suite, cpb_message_kind, cpb_record_kind, cpb_status};
 
 /// The seed of every run in this file; each fuzzer mixes in its own number.
 const SEED: u64 = 0x4655_5A5A_494E_5055;
@@ -66,12 +72,9 @@ const CODE_SECONDS: u32 = 3600;
 const PROPOSED_NAME: &[u8] = b"fuzzed device";
 /// The function by which a core takes a record.
 const LOAD_RECORD: &str = "cpb_core_load_record";
-/// Of every so many inputs of the codes the first are the codes as they were issued.
+/// Of every so many inputs of the codes, and of the group copies, the first are as they were made.
 const UNCHANGED_EVERY: u64 = 10;
-/// A tool gets this many inputs before the next takes its place: its world keeps every message it
-/// was given.
-const INPUTS_OF_ONE_TOOL: u64 = 1000;
-/// A world of the codes gets this many devices before the next world takes its place.
+/// A world of the codes or of the group copies gets this many devices before the next world takes its place.
 const DEVICES_OF_ONE_WORLD: usize = 32;
 
 /// What an input showed that the text does not allow.
@@ -105,7 +108,7 @@ impl Judged {
     }
 }
 
-/// Judges the wipe that ends a device or a tool after its inputs, as an application ends it (api.md
+/// Judges the wipe that ends a device after its inputs, as an application ends it (api.md
 /// 3.4).
 fn wipe_of(given: Result<(Call, usize), String>) -> Judged {
     let mut judged = Judged::default();
@@ -113,7 +116,7 @@ fn wipe_of(given: Result<(Call, usize), String>) -> Judged {
         Ok((call, _)) if call.is_ok() => {}
         other => judged.breaks(
             "api.md 3.4",
-            "after its inputs the object is wiped: cpb_core_wipe or cpb_tool_wipe returns CPB_STATUS_OK",
+            "after its inputs the device is wiped: cpb_core_wipe returns CPB_STATUS_OK",
             format!("{:?}", other.map(|(call, _)| call)),
         ),
     }
@@ -222,7 +225,10 @@ impl FuzzedDevice {
         match delivery.call.status {
             cpb_status::CPB_STATUS_OK => {
                 judged.is_spent |= delivery.more;
-                if let Some(reason) = must_discard(bytes, self.subject.state, &self.own, &self.genuine) {
+                let is_answered = self.only_names_an_unknown_key(bytes, (&before, &after), &delivery);
+                self.keep_answered_keys(&delivery);
+                let reason = must_discard(bytes, self.subject.state, &self.own, &self.genuine);
+                if let Some(reason) = reason.filter(|_| !is_answered) {
                     judged.breaks(
                         "api.md 4.1; format 3.5, 3.6",
                         "cpb_core_receive discards a message that every device in this state discards, or whose \
@@ -257,6 +263,54 @@ impl FuzzedDevice {
         Ok(judged)
     }
 
+    /// Whether what the device sent is an answer the format gives to a message the device does not take.
+    fn sends_a_lawful_answer(&self, bytes: &[u8], before: &Snapshot, delivery: &QuietDelivery) -> bool {
+        if delivery.transmits.is_empty() {
+            return true;
+        }
+        let group = &self.subject.group;
+        let lines: Vec<&[u8]> = std::iter::once(&group.host)
+            .chain(&group.members)
+            .chain(&group.captured)
+            .map(|member| member.reference.as_slice())
+            .collect();
+        let given = Given {
+            input: bytes,
+            state: self.subject.state,
+            own: &self.own,
+            host: &group.host.reference,
+            lines: &lines,
+            held: (epoch_of_group_state(&self.world, self.subject.device).unwrap_or(before.state.2), before.state.3),
+            answered: &self.answered,
+            checks: &delivery.checks,
+            genuine: &self.genuine,
+        };
+        lawful_answer(&delivery.transmits, &given)
+    }
+
+    /// Keeps the keys the device answered with a `KeyNotInGroup`: it answers each once in a session.
+    fn keep_answered_keys(&mut self, delivery: &QuietDelivery) {
+        for answer in &delivery.transmits {
+            if message_kind(&answer.bytes) == Some(cpb_message_kind::CPB_MESSAGE_KEY_NOT_IN_GROUP) {
+                self.answered.extend(named_key(&answer.bytes, self.own.len()).map(<[u8]>::to_vec));
+            }
+        }
+    }
+
+    /// Whether all the device did with an announcement is to tell its sender that the group state does
+    /// not name its key: the device cannot check the signature of a key it does not hold (format 7.6).
+    fn only_names_an_unknown_key(
+        &self,
+        bytes: &[u8],
+        states: (&Snapshot, &Snapshot),
+        delivery: &QuietDelivery,
+    ) -> bool {
+        let is_told = matches!(delivery.transmits.as_slice(), [answer]
+            if message_kind(&answer.bytes) == Some(cpb_message_kind::CPB_MESSAGE_KEY_NOT_IN_GROUP));
+        let (before, after) = states;
+        is_told && !delivery.changed && before == after && self.sends_a_lawful_answer(bytes, before, delivery)
+    }
+
     fn judge_discard(
         &mut self,
         judged: &mut Judged,
@@ -264,26 +318,7 @@ impl FuzzedDevice {
         (before, after): (&Snapshot, &Snapshot),
         delivery: &QuietDelivery,
     ) {
-        let is_lawful = delivery.transmits.is_empty() || {
-            let group = &self.subject.group;
-            let lines: Vec<&[u8]> = std::iter::once(&group.host)
-                .chain(&group.members)
-                .chain(&group.captured)
-                .map(|member| member.reference.as_slice())
-                .collect();
-            let given = Given {
-                input: bytes,
-                state: self.subject.state,
-                own: &self.own,
-                host: &group.host.reference,
-                lines: &lines,
-                held: (before.state.2, before.state.3),
-                answered: &self.answered,
-                checks: &delivery.checks,
-                genuine: &self.genuine,
-            };
-            lawful_answer(&delivery.transmits, &given)
-        };
+        let is_lawful = self.sends_a_lawful_answer(bytes, before, delivery);
         if delivery.changed || after != before || !is_lawful {
             let kinds: Vec<_> = delivery.transmits.iter().map(|transmit| message_kind(&transmit.bytes)).collect();
             judged.breaks(
@@ -301,18 +336,14 @@ impl FuzzedDevice {
                 ),
             );
         }
-        if !names_a_check(&delivery.checks) {
+        if owes_a_check(bytes, self.subject.state) && !names_a_check(&delivery.checks) {
             judged.breaks(
-                "api.md 4.1, 9.2, A.6",
+                "api.md 4.1, 9.2, A.5",
                 "the log record of a discarded message names the check that failed",
-                format!("discarded, checks {:?}", delivery.checks),
+                format!("discarded, checks {:?}; {:?} of {} bytes", delivery.checks, message_kind(bytes), bytes.len()),
             );
         }
-        for answer in &delivery.transmits {
-            if message_kind(&answer.bytes) == Some(cpb_message_kind::CPB_MESSAGE_KEY_NOT_IN_GROUP) {
-                self.answered.extend(named_key(&answer.bytes, self.own.len()).map(<[u8]>::to_vec));
-            }
-        }
+        self.keep_answered_keys(delivery);
     }
 
     fn wipe(&mut self) -> Judged {
@@ -334,19 +365,18 @@ impl FuzzedDevice {
                 admit_held_devices(world, test, &mut self.subject.group)?;
                 expect_state(world, test, device, DeviceState::Member)
             }
-            DeviceState::FirstHostWithoutGroupState | DeviceState::MemberWithoutCertificate => {
+            DeviceState::HostWithoutGroupState => {
+                approve_first_state(world, test, &self.subject.group)?;
+                expect_state(world, test, device, DeviceState::Host)
+            }
+            DeviceState::MemberWithoutCertificate => {
                 for envelope in &self.subject.held {
                     for recipient in world.recipients(envelope) {
                         world.deliver_to(envelope, recipient)?;
                     }
                 }
                 settle_network(world, test)?;
-                let next = if self.subject.state == DeviceState::MemberWithoutCertificate {
-                    DeviceState::Member
-                } else {
-                    DeviceState::Host
-                };
-                expect_state(world, test, device, next)
+                expect_state(world, test, device, DeviceState::Member)
             }
             DeviceState::Member | DeviceState::Host => begin_member_sessions(world, test, &self.subject.group),
             DeviceState::HostWithoutCertificate | DeviceState::HostAfterClosure | DeviceState::Stopped => Ok(()),
@@ -389,126 +419,15 @@ fn fuzz_messages_to_a_device_in_each_state() -> Result<(), Failure> {
     fail_if_any(TEST, SEED, &failed)
 }
 
-/// The group owner's tool of a group with a host and group members.
-struct FuzzedTool {
-    world: World,
-    group: Group,
-    seeds: Vec<Vec<u8>>,
-    /// The messages made before the inputs.
-    genuine: Genuine,
-}
-
-impl FuzzedTool {
-    fn reach(test: &str, (suite, lengths): (cpb_cipher_suite, Lengths)) -> Result<Self, Failure> {
-        let mut world = World::new(SEED);
-        let group = reach(&mut world, test, DeviceState::Host, suite)?.group;
-        let seeds = carried(&world);
-        let genuine = Genuine::of(&world, lengths);
-        Ok(Self { world, group, seeds, genuine })
-    }
-
-    fn records(&self) -> Vec<(RecordName, Record)> {
-        self.world.tools.get(self.group.tool).map(|tool| records_of(&tool.store)).unwrap_or_default()
-    }
-
-    fn wipe(&mut self) -> Judged {
-        wipe_of(self.world.wipe_tool(self.group.tool))
-    }
-
-    /// Gives the tool one input and judges what it did with it.
-    fn judge(&mut self, bytes: &[u8]) -> Judged {
-        let tool = Participant::Tool(self.group.tool);
-        let mut judged = Judged::default();
-        let before = self.records();
-        let mark = self.world.mark();
-        // `inject` runs the oracle as well.
-        let call = match self.world.inject(tool, FUZZ_ADDRESS, bytes.to_vec()) {
-            Ok(call) => call,
-            Err(error) => {
-                judged.breaks_a_rule(&error);
-                return judged;
-            }
-        };
-        self.world.take_in_flight();
-        let sent = self.world.sent_since(tool, mark).len();
-        let events = self.world.tool_events_since(tool, mark).len();
-        let asked = self.world.signature_requests_since(tool, mark).len()
-            + self.world.writes_since(tool, mark).len()
-            + self.world.key_erasures_since(tool, mark).len();
-        let quiet = sent == 0 && events == 0 && asked == 0 && self.records() == before;
-        let checks: Vec<cpb_check> = self.world.logs_since(tool, mark).iter().map(|log| log.check).collect();
-        judged.is_spent = !quiet;
-        let did = format!(
-            "{:?}; checks {checks:?}; sent {sent}, events {events}, writes and requests {asked}, same records {}",
-            call.status,
-            self.records() == before
-        );
-        match call.status {
-            cpb_status::CPB_STATUS_OK => {
-                if let Some(reason) = tool_must_discard(bytes, &self.genuine) {
-                    judged.breaks(
-                        "api.md 4.1, 8; format 3.5, 11.1, 11.4",
-                        "cpb_tool_receive takes the session announcement of the host and a host response, each as it \
-                         was made, and discards every other message",
-                        format!("{did}; but {reason}"),
-                    );
-                }
-            }
-            cpb_status::CPB_STATUS_DISCARDED if !quiet || !names_a_check(&checks) => judged.breaks(
-                "api.md 4.1, 8, 9.2; format 3.5",
-                "a message the tool discards changes nothing: no message, event, write or request, the same records; \
-                 and its log record names the check that failed",
-                did,
-            ),
-            cpb_status::CPB_STATUS_DISCARDED => {}
-            cpb_status::CPB_STATUS_CAPACITY if quiet && header_fault(bytes).is_none() => {}
-            _ => judged.breaks(
-                "api.md 4.1, 8",
-                "cpb_tool_receive takes a message (CPB_STATUS_OK), discards it (CPB_STATUS_DISCARDED) or finds a \
-                 table full for a well-formed one, which changes nothing then (CPB_STATUS_CAPACITY, api.md 2.2)",
-                did,
-            ),
-        }
-        judged
-    }
-}
-
-/// Changed messages given to the group owner's tool: each is discarded unchanged, or is one it takes;
-/// afterwards the tool still admits a device.
-#[test]
-#[ignore = "needs an implementation of include/cpb.h"]
-fn fuzz_messages_to_the_tool() -> Result<(), Failure> {
-    const TEST: &str = "tests/conformance/tests/fuzz_inputs.rs::fuzz_messages_to_the_tool";
-    const SECTION: &str = "api.md 4.1, 8; format 3.5";
-    let suite = run_suite(TEST)?;
-    let watchdog = Watchdog::start();
-    let mut fuzzed = FuzzedTool::reach(TEST, suite)?;
-    let mut random = Random::new(SEED);
-    let mut failed = Vec::new();
-    let inputs = fuzz::inputs();
-    for input in 0..inputs {
-        let (bytes, label) = changed_input(&mut random, &fuzzed.seeds, input);
-        let watched = too_long(TEST, SECTION, SEED, &label);
-        let judged = watchdog.watch(watched.clone(), || fuzzed.judge(&bytes));
-        failed.extend(findings(&fuzzed.world, TEST, &label, judged.broken)?);
-        if judged.is_spent || input % INPUTS_OF_ONE_TOOL == INPUTS_OF_ONE_TOOL - 1 {
-            let next = FuzzedTool::reach(TEST, suite)?;
-            let mut spent = std::mem::replace(&mut fuzzed, next);
-            let ended = watchdog.watch(watched, || spent.wipe());
-            failed.extend(findings(&spent.world, TEST, &label, ended.broken)?);
-        }
-        fuzz::progress(TEST, input.saturating_add(1), inputs);
-    }
-    let device = new_device(&mut fuzzed.world, TEST, "device after the inputs", suite.0)?;
-    bootstrap_with_host_code(&mut fuzzed.world, TEST, &fuzzed.group, device, PROPOSED_NAME)?;
-    admit_held_devices(&mut fuzzed.world, TEST, &mut fuzzed.group)?;
-    ran(&fuzzed.world, TEST, SECTION, inputs, &watchdog)?;
-    fail_if_any(TEST, SEED, &failed)
-}
-
-/// The records of a store, with their names.
+/// The records of a store that a core is given back at a start (api.md 5.2: every one but the group
+/// copy), with their names.
 fn records_of(store: &RecordStore) -> Vec<(RecordName, Record)> {
-    store.records().map(|(name, record)| (*name, record.clone())).collect()
+    const GROUP_COPY: cpb_record_kind = cpb_record_kind::CPB_RECORD_GROUP_COPY;
+    store
+        .records()
+        .filter(|(name, _)| name.kind != GROUP_COPY.0)
+        .map(|(name, record)| (*name, record.clone()))
+        .collect()
 }
 
 /// A device that is started again and again with the records of another, one of them changed.
@@ -578,7 +497,7 @@ impl FuzzedStart {
         let has_defect = calls.iter().any(|call| call.status == cpb_status::CPB_STATUS_INTERNAL);
         if loads.is_empty() || !is_named || has_defect {
             judged.breaks(
-                "api.md 3.1, 5.2, A.5",
+                "api.md 3.1, 5.2, A.4",
                 "cpb_core_load_record takes a record or refuses it with CPB_STATUS_INVALID_RECORD, \
                  CPB_STATUS_RECORD_TOO_NEW or CPB_STATUS_UNSUPPORTED_CIPHER_SUITE, and no call returns \
                  CPB_STATUS_INTERNAL",
@@ -587,7 +506,7 @@ impl FuzzedStart {
         }
         if is_empty && !loads.contains(&cpb_status::CPB_STATUS_INVALID_RECORD) {
             judged.breaks(
-                "api.md 5.2, A.5",
+                "api.md 5.2, A.4",
                 "a record begins with its kind and the version of its form, so an empty one is malformed: \
                  CPB_STATUS_INVALID_RECORD",
                 format!("load_record {loads:?}"),
@@ -604,7 +523,7 @@ impl FuzzedStart {
 #[ignore = "needs an implementation of include/cpb.h"]
 fn fuzz_records_given_back_at_a_start() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/fuzz_inputs.rs::fuzz_records_given_back_at_a_start";
-    const SECTION: &str = "api.md 3.1, 5.2, A.5";
+    const SECTION: &str = "api.md 3.1, 5.2, A.4";
     let (suite, _) = run_suite(TEST)?;
     let watchdog = Watchdog::start();
     let mut failed = Vec::new();
@@ -763,7 +682,7 @@ fn judge_code(call: Call, is_unchanged: bool, fault: Option<&str>, did: &str) ->
         judged.breaks("api.md 7.2; format 3.5, 8.1", "a malformed code is refused", format!("{did}, but {fault}"));
     }
     if !call.is_ok() && !is_refusal {
-        judged.breaks("api.md 2.7, 7.2, A.5", REFUSES_A_CODE, did.to_owned());
+        judged.breaks("api.md 2.7, 7.2, A.4", REFUSES_A_CODE, did.to_owned());
     }
     judged
 }
@@ -802,6 +721,162 @@ fn fuzz_bootstrapping_codes() -> Result<(), Failure> {
                 fuzzed.take_a_new_device(TEST, suite)?;
             } else {
                 fuzzed = FuzzedCodes::reach(TEST, suite)?;
+            }
+        }
+        fuzz::progress(TEST, input.saturating_add(1), inputs);
+    }
+    ran(&fuzzed.world, TEST, SECTION, inputs, &watchdog)?;
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// The sizes of the parts a group copy is given in, by the input: small ones, and the whole at once.
+const COPY_PARTS: [usize; 3] = [GROUP_COPY_PART, 257, usize::MAX];
+
+/// A group member and a new device, which are given the copies of the host.
+struct FuzzedCopies {
+    world: World,
+    captured: Captured,
+    /// The second reader, a captured device outside the group.
+    reader: CapturedDevice,
+    /// The copies as the host made them: one that ends with an owner key update, and one of the group
+    /// state after it.
+    copies: Vec<Vec<u8>>,
+    /// The public next owner key of both.
+    next_owner_key: Vec<u8>,
+    member: usize,
+    new_device: usize,
+}
+
+impl FuzzedCopies {
+    fn reach(test: &str, suite: cpb_cipher_suite) -> Result<Self, Failure> {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let reader = captured.add_detached(&mut world, "reader", suite)?;
+        let group = group_with_members(&mut world, test, suite, 1)?;
+        let member = group.members.first().ok_or("the group has no member")?.device;
+        update_owner_key(&mut world, test, &group)?;
+        let mut copies = vec![last_group_copy(&world, &group)?];
+        next_group_state(&mut world, test, &group)?;
+        copies.push(last_group_copy(&world, &group)?);
+        let (next_owner_key, _) = next_owner_keys(&mut world, &group)?;
+        let mut fuzzed = Self { world, captured, reader, copies, next_owner_key, member, new_device: member };
+        fuzzed.take_a_new_device(test, suite)?;
+        Ok(fuzzed)
+    }
+
+    fn take_a_new_device(&mut self, test: &str, suite: cpb_cipher_suite) -> Result<(), Failure> {
+        self.new_device = new_device(&mut self.world, test, "fuzzed new device", suite)?;
+        settle_network(&mut self.world, test)
+    }
+
+    /// Whether the full group state of a copy is beyond the limits of the device: it can be read, and says
+    /// it has more lines than the device holds.
+    fn exceeds_the_limits(&self, device: usize, checked: &CheckedCopy) -> bool {
+        let held = self.world.devices.get(device).map(|device| i128::from(device.config.limits.max_hosted_members));
+        checked.lines.is_some_and(|lines| held.is_some_and(|held| lines > held))
+    }
+
+    /// Gives `copy` to the device, and judges what it did with it by what the second reader found.
+    fn judge_copy(
+        &mut self,
+        device: usize,
+        (copy, part_size): (&[u8], usize),
+        is_unchanged: bool,
+        checked: &CheckedCopy,
+    ) -> Result<Judged, Failure> {
+        const SECTION: &str = "api.md 8.5; format 3.5, 11.5";
+        let mut judged = Judged::default();
+        let participant = Participant::Device(device);
+        let before = snapshot(&mut self.world, device)?;
+        let mark = self.world.mark();
+        let call = match self.world.take_group_copy(device, copy, part_size, &self.next_owner_key) {
+            Ok(call) => call,
+            Err(error) => {
+                judged.breaks_a_rule(&error);
+                return Ok(judged);
+            }
+        };
+        if let Err(error) = self.world.observe() {
+            judged.breaks_a_rule(&error);
+        }
+        let quiet = self.world.sent_since(participant, mark).is_empty()
+            && self.world.events_since(participant, mark).is_empty()
+            && self.world.signature_requests_since(participant, mark).is_empty()
+            && snapshot(&mut self.world, device)? == before;
+        let checks: Vec<_> = self.world.logs_since(participant, mark).iter().map(|log| log.check).collect();
+        let did = format!("device {device}: {:?}, checks {checks:?}, changed nothing {quiet}", call.status);
+        if is_unchanged && !call.is_ok() {
+            judged.breaks(SECTION, "a group copy is taken as the host made it: CPB_STATUS_OK", did.clone());
+        }
+        if let (Some(fault), true) = (&checked.failed, call.is_ok()) {
+            judged.breaks(
+                SECTION,
+                "a group copy that fails a check of format 11.5 is not taken",
+                format!("{did}, but it fails the check {fault:?}"),
+            );
+        }
+        // The text gives no order between the checks and the limits of the core (format 11.5, api.md A.1);
+        // bytes that are no group copy, or no bytes at all, are discarded whatever the limits. A core may have
+        // no room for the tail of a message of a later minor version, and finds that before what follows it.
+        let is_named = call.status == cpb_status::CPB_STATUS_DISCARDED && names_a_check(&checks);
+        let is_full = call.status == cpb_status::CPB_STATUS_CAPACITY
+            && (checked.holds_a_later_tail || self.exceeds_the_limits(device, checked));
+        if !call.is_ok() && !(quiet && (is_named || is_full)) {
+            judged.breaks(
+                SECTION,
+                "a group copy that is not taken gives CPB_STATUS_DISCARDED, or CPB_STATUS_CAPACITY for a group state \
+                 beyond the limits of the core or for a message in the copy that has the tail of a later minor \
+                 version, changes nothing, and the log record of a discard names the check",
+                did,
+            );
+        }
+        judged.is_spent |= call.is_ok();
+        Ok(judged)
+    }
+
+    /// Gives `copy` to the group member and to the new device.
+    fn judge(&mut self, copy: &[u8], part_size: usize) -> Result<Judged, Failure> {
+        let checked = self.captured.check_group_copy(&mut self.world, &self.reader, (copy, &self.next_owner_key))?;
+        let is_unchanged = self.copies.iter().any(|original| original == copy);
+        let of_member = self.judge_copy(self.member, (copy, part_size), is_unchanged, &checked)?;
+        let mut judged = self.judge_copy(self.new_device, (copy, part_size), is_unchanged, &checked)?;
+        judged.broken.extend(of_member.broken);
+        judged.is_spent |= of_member.is_spent;
+        self.world.take_in_flight();
+        Ok(judged)
+    }
+}
+
+/// Changed group copies (format 11.5) given in parts to a group member and to a new device, and among
+/// them the copies as the host made them.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn fuzz_group_copies() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/fuzz_inputs.rs::fuzz_group_copies";
+    const SECTION: &str = "api.md 8.5; format 11.5";
+    let (suite, _) = run_suite(TEST)?;
+    let watchdog = Watchdog::start();
+    let mut fuzzed = FuzzedCopies::reach(TEST, suite)?;
+    let mut random = Random::new(SEED);
+    let mut failed = Vec::new();
+    let inputs = fuzz::inputs();
+    for input in 0..inputs {
+        // The inputs begin with the copies as they were made.
+        let turn = input % UNCHANGED_EVERY;
+        let (copy, name) = match usize::try_from(turn).ok().and_then(|turn| fuzzed.copies.get(turn)) {
+            Some(unchanged) => (unchanged.clone(), format!("input {input} (group copy {turn} as made)")),
+            None => changed_input(&mut random, &fuzzed.copies, input),
+        };
+        let choice = random.below(u64::try_from(COPY_PARTS.len()).unwrap_or(1));
+        let part_size = usize::try_from(choice).ok().and_then(|at| COPY_PARTS.get(at)).copied().unwrap_or(usize::MAX);
+        let watched = too_long(TEST, SECTION, SEED, &name);
+        let judged = watchdog.watch(watched, || fuzzed.judge(&copy, part_size))?;
+        failed.extend(findings(&fuzzed.world, TEST, &name, judged.broken)?);
+        if judged.is_spent {
+            if fuzzed.world.devices.len() < DEVICES_OF_ONE_WORLD && fuzzed.world.violations().is_empty() {
+                fuzzed.take_a_new_device(TEST, suite)?;
+            } else {
+                fuzzed = FuzzedCopies::reach(TEST, suite)?;
             }
         }
         fuzz::progress(TEST, input.saturating_add(1), inputs);

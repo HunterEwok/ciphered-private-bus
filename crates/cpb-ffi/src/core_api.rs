@@ -27,8 +27,9 @@ use cpb::device::events::Event;
 use cpb::device::failure::{Failure, SECTION_ARGUMENTS, SECTION_STRUCTURE_SIZES};
 use cpb::device::log::{KeyReference, LogRecord, MAX_HASH_LENGTH};
 
-use crate::fields::{given_reference, write_fields};
+use crate::fields::{given_reference, lent, write_fields};
 use cpb::device::names::{DiagnosticsMode, KeyLocation, LogLevel, RecordKind, Rule};
+use cpb::device::short_code_records::ShortCodeFailures;
 use cpb::device::transfers::TransferId;
 use cpb::device::{Core, CoreState, StorePart, Tables};
 use cpb::status::Status;
@@ -239,6 +240,8 @@ pub struct CoreStateFields {
     pub ready: bool,
     /// `suspended`.
     pub suspended: bool,
+    /// `waits_for_owner_key_updates`.
+    pub waits_for_owner_key_updates: bool,
     /// `device`.
     pub device: KeyReferenceFields,
     /// `state_version`.
@@ -660,8 +663,12 @@ pub unsafe extern "C" fn cpb_core_init(
             peers: place_table(memory, layout.peers.offset, layout.peers.count),
             addresses: place_table(memory, layout.addresses.offset, layout.addresses.count),
             copied: place_table(memory, layout.copied.offset, layout.copied.count),
+            taken_sessions: place_table(memory, layout.taken_sessions.offset, layout.taken_sessions.count),
             transfers: place_table(memory, layout.transfers.offset, layout.transfers.count),
             queue: place_table(memory, layout.queue.offset, layout.queue.count),
+            codes: place_table(memory, layout.codes.offset, layout.codes.count),
+            exchanges: place_table(memory, layout.exchanges.offset, layout.exchanges.count),
+            requests: place_table(memory, layout.requests.offset, layout.requests.count),
             bytes: place_table(memory, layout.bytes.offset, layout.bytes.count),
         }
     };
@@ -853,13 +860,15 @@ const SECTION_BUILDS: &CStr = c"api 2.7";
 
 /// The records only a host keeps: a build without the host part takes none of them (`api.md` 2.7,
 /// Appendix A.4).
-const HOST_RECORDS: [RecordKind; 6] = [
+const HOST_RECORDS: [RecordKind; 8] = [
     RecordKind::FullGroupState,
     RecordKind::GroupStateCertificate,
     RecordKind::OwnerKeyUpdate,
     RecordKind::OldestKeptEpoch,
     RecordKind::HostedGroup,
     RecordKind::AdmissionRequest,
+    RecordKind::NextOwnerKeyProof,
+    RecordKind::ApprovedChange,
 ];
 
 /// `cpb_core_generate_device_key`; `CPB_STATUS_NOT_BUILT` in a build without private keys in the
@@ -1010,8 +1019,8 @@ pub unsafe extern "C" fn cpb_core_confirm_store(
     unsafe { with_core(core, |core| core.confirm_store(store_id, result, underlying_code)) }
 }
 
-/// Bytes the core lends for an event: a display name or a payload in `bytes`, and the group's
-/// display name in `group_name`.
+/// Bytes the core lends for an event: a display name or a payload in `bytes`, the group's display
+/// name in `group_name`, and the number of a bootstrapping code in `code_number`.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct EventLent<'a> {
     /// The display name of the device or the payload the event names; the own display name for
@@ -1020,11 +1029,8 @@ pub(crate) struct EventLent<'a> {
     /// The group's display name, for `CPB_EVENT_GROUP_STATE_ACCEPTED` and
     /// `CPB_EVENT_EPOCH_CHANGED`.
     pub(crate) group_name: &'a [u8],
-}
-
-/// `bytes` lent: a null pointer for none.
-fn lent(bytes: &[u8]) -> LentBytes {
-    LentBytes { bytes: if bytes.is_empty() { core::ptr::null() } else { bytes.as_ptr() }, length: bytes.len() }
+    /// The code number, for the events of bootstrapping.
+    pub(crate) code_number: &'a [u8],
 }
 
 /// Writes a transfer into `place`, field by field.
@@ -1042,6 +1048,26 @@ unsafe fn write_transfer(place: *mut TransferFields, transfer: &TransferId) {
                 peer: KeyReferenceFields::from(&transfer.device),
                 direction: transfer.direction.value(),
                 transfer_number: transfer.transfer_number,
+            }
+        );
+    }
+}
+
+/// Writes the failures of the short code of this device and why its window closed into `out`.
+///
+/// # Safety
+///
+/// `out` is aligned and valid for writes of a whole `cpb_event_short_code`.
+#[allow(unsafe_code, reason = "writes the fields of a structure the caller passes")]
+unsafe fn write_short_code(out: *mut EventShortCode, counts: ShortCodeFailures, close_reason: u32) {
+    // SAFETY: the caller keeps the contract of `# Safety`.
+    unsafe {
+        write_fields!(
+            out,
+            EventShortCode {
+                failures: counts.failures,
+                failures_in_a_row: counts.in_a_row,
+                close_reason: close_reason,
             }
         );
     }
@@ -1079,8 +1105,20 @@ pub(crate) unsafe fn write_event(
                 }
             );
         };
+        let bootstrapping = |place: *mut EventBootstrapping, device: &KeyReference, name: &[u8], closed: (u32, u32)| {
+            write_fields!(
+                place,
+                EventBootstrapping {
+                    device: KeyReferenceFields::from(device),
+                    code_number: lent(lent_by_core.code_number),
+                    proposed_display_name: lent(name),
+                    code_id: closed.0,
+                    close_reason: closed.1,
+                }
+            );
+        };
         match event {
-            Event::SessionStarted | Event::Ready | Event::HostLost | Event::GroupClosed => {}
+            Event::SessionStarted | Event::Ready | Event::HostLost | Event::GroupClosed | Event::UpdateUnavailable => {}
             Event::GroupStateAccepted { epoch, group_state_number, role, .. }
             | Event::EpochChanged { epoch, group_state_number, role, .. } => {
                 write_fields!(
@@ -1133,6 +1171,19 @@ pub(crate) unsafe fn write_event(
                 write_fields!(place, EventTransferEnded { reason: reason.value() } then { transfer });
                 write_transfer(&raw mut (*place).transfer, &transfer);
             }
+            Event::Bootstrapped { device, .. } => {
+                bootstrapping(&raw mut (*detail).bootstrapping, &device, &[], (0, 0));
+            }
+            Event::AdmissionRequestHeld { device, .. } => {
+                bootstrapping(&raw mut (*detail).bootstrapping, &device, lent_bytes, (0, 0));
+            }
+            Event::BootstrappingCodeClosed { device, code_id, reason, .. } => {
+                bootstrapping(&raw mut (*detail).bootstrapping, &device, &[], (code_id, reason.value()));
+            }
+            Event::ShortCodeAttemptFailed { counts } => write_short_code(&raw mut (*detail).short_code, counts, 0),
+            Event::ShortCodeWindowClosed { counts, reason } => {
+                write_short_code(&raw mut (*detail).short_code, counts, reason.value());
+            }
             Event::Stopped { reason } => {
                 write_fields!(&raw mut (*detail).stopped, EventStopped { reason: reason.value() });
             }
@@ -1157,12 +1208,22 @@ pub unsafe extern "C" fn cpb_core_poll_event(core: *mut CoreHandle, event: *mut 
             // it lends.
             let lent_by_core = match polled {
                 Event::PeerDisplayName { name: place, .. } | Event::PacketAccepted { payload: place, .. } => {
-                    EventLent { bytes: core.event_bytes(place), group_name: &[] }
+                    EventLent { bytes: core.event_bytes(place), ..EventLent::default() }
+                }
+                Event::AdmissionRequestHeld { name, .. } => EventLent {
+                    bytes: core.event_bytes(name),
+                    group_name: &[],
+                    code_number: core.event_code_number().as_bytes(),
+                },
+                Event::Bootstrapped { .. } | Event::BootstrappingCodeClosed { .. } => {
+                    EventLent { code_number: core.event_code_number().as_bytes(), ..EventLent::default() }
                 }
                 Event::GroupStateAccepted { own_name, group_name, .. }
-                | Event::EpochChanged { own_name, group_name, .. } => {
-                    EventLent { bytes: core.event_bytes(own_name), group_name: core.event_bytes(group_name) }
-                }
+                | Event::EpochChanged { own_name, group_name, .. } => EventLent {
+                    bytes: core.event_bytes(own_name),
+                    group_name: core.event_bytes(group_name),
+                    code_number: &[],
+                },
                 _ => EventLent::default(),
             };
             write_event(event, polled, state_version, struct_size, lent_by_core);
@@ -1283,6 +1344,7 @@ pub(crate) unsafe fn write_state(out: *mut CoreStateFields, snapshot: &CoreState
                 boot_count: snapshot.boot_count,
                 ready: snapshot.ready,
                 suspended: snapshot.suspended,
+                waits_for_owner_key_updates: snapshot.waits_for_owner_key_updates,
                 device: KeyReferenceFields::from(&snapshot.device),
                 state_version: snapshot.state_version,
                 peer_count: snapshot.peer_count,

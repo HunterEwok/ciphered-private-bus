@@ -16,13 +16,17 @@ use p256::ecdsa::signature::hazmat::PrehashVerifier;
 use p256::ecdsa::{Signature, VerifyingKey};
 use p256::elliptic_curve::sec1::ToSec1Point;
 use p256::{NonZeroScalar, PublicKey};
+#[cfg(any(test, feature = "key-in-library"))]
 use sha2::Sha256;
 use zeroize::{Zeroize, Zeroizing};
 
+#[cfg(any(test, feature = "key-in-library"))]
+use super::LibrarySigner;
 use super::aead_stream::AeadStream;
-use super::hpke::{kem_suite_id, labeled_expand, labeled_extract};
+use super::dhkem::{kem_suite_id, labeled_expand, labeled_extract};
 use super::sha256_chacha20poly1305::{self as common, HASH_LENGTH, check_length, sha256};
-use super::{CryptoError, Feed, HpkeIds, PrivateLengths, SignatureLengths, Signer, SuiteCrypto, check_signed_parts};
+use super::short_code::ShortCodeCrypto;
+use super::{CryptoError, Feed, PrivateLengths, SignatureLengths, Signer, SuiteCrypto, check_signed_parts};
 use crate::codec::CipherSuite;
 
 /// The provider of suite 0x0001.
@@ -37,10 +41,6 @@ const THIS_SUITE: CipherSuite = CipherSuite::P256ChaCha20Poly1305Sha256;
 
 /// `kem_id` of DHKEM(P-256, HKDF-SHA256) (RFC 9180, Section 7.1).
 const KEM_ID: u16 = 0x0010;
-/// `kdf_id` of HKDF-SHA256 (RFC 9180, Section 7.2).
-const KDF_ID: u16 = 0x0001;
-/// `aead_id` of `ChaCha20Poly1305` (RFC 9180, Section 7.3).
-const AEAD_ID: u16 = 0x0003;
 
 /// Bytes of a scalar of P-256, `Nsk` (RFC 9180, Section 7.1).
 const SCALAR_LENGTH: usize = 32;
@@ -79,6 +79,7 @@ fn private_scalar(bytes: &[u8]) -> Result<Zeroizing<NonZeroScalar>, CryptoError>
 /// The signature `r || s` of `digest` with `k` of RFC 6979, Section 3.2, and `additional` as the
 /// additional data of Section 3.6: the randomness of a hedged signature, or none for the
 /// deterministic signature of the RFC.
+#[cfg(any(test, feature = "key-in-library"))]
 pub(super) fn sign_digest(scalar: &NonZeroScalar, digest: &[u8], additional: &[u8]) -> [u8; SIGNATURE_LENGTH] {
     let (value, _) = ecdsa::hazmat::sign_prehashed_rfc6979::<p256::NistP256, Sha256>(scalar, digest, additional);
     value.to_bytes().into()
@@ -107,18 +108,38 @@ impl P256ChaCha20Poly1305 {
         check_length(shared, HASH_LENGTH)?;
         let suite_id = kem_suite_id(KEM_ID);
         let mut prk = Zeroizing::new([0; HASH_LENGTH]);
-        labeled_extract(self, &suite_id, &[], b"eae_prk", &[dh], &mut *prk)?;
-        labeled_expand(self, &suite_id, &*prk, b"shared_secret", &[enc, public], shared)
+        labeled_extract(self, &suite_id, b"eae_prk", dh, &mut *prk)?;
+        labeled_expand(self, &suite_id, &*prk, b"shared_secret", [enc, public], shared)
     }
+}
+
+/// The key pair of the private key in `candidate`, the same for both signers.
+#[cfg(any(test, feature = "key-in-library"))]
+fn make_key_pair(candidate: &[u8], private: &mut [u8], public: &mut [u8]) -> Result<(), CryptoError> {
+    check_length(private, SCALAR_LENGTH)?;
+    check_length(public, POINT_LENGTH)?;
+    let scalar = private_scalar(candidate)?;
+    private.copy_from_slice(candidate);
+    write_point(&PublicKey::from_secret_scalar(&scalar), public)
+}
+
+/// `Sign`, the same for both signers.
+#[cfg(any(test, feature = "key-in-library"))]
+fn sign(private: &[u8], message: &[&[u8]], randomness: &[u8], signature: &mut [u8]) -> Result<(), CryptoError> {
+    check_length(randomness, SIGNATURE_RANDOMNESS)?;
+    check_length(signature, SIGNATURE_LENGTH)?;
+    check_signed_parts(message)?;
+    let scalar = private_scalar(private).map_err(|error| match error {
+        CryptoError::NotAKey => CryptoError::Encoding,
+        other => other,
+    })?;
+    signature.copy_from_slice(&sign_digest(&scalar, &sha256(message), randomness));
+    Ok(())
 }
 
 impl SuiteCrypto for P256ChaCha20Poly1305 {
     fn suite(&self) -> CipherSuite {
         THIS_SUITE
-    }
-
-    fn hpke_ids(&self) -> HpkeIds {
-        HpkeIds { kem: KEM_ID, kdf: KDF_ID, aead: AEAD_ID }
     }
 
     fn private_lengths(&self) -> PrivateLengths {
@@ -177,9 +198,9 @@ impl SuiteCrypto for P256ChaCha20Poly1305 {
         check_length(public, POINT_LENGTH)?;
         let suite_id = kem_suite_id(KEM_ID);
         let mut prk = Zeroizing::new([0; HASH_LENGTH]);
-        let found = labeled_extract(self, &suite_id, &[], b"dkp_prk", &[ikm], &mut *prk).and_then(|()| {
+        let found = labeled_extract(self, &suite_id, b"dkp_prk", ikm, &mut *prk).and_then(|()| {
             for counter in 0..=LAST_CANDIDATE {
-                labeled_expand(self, &suite_id, &*prk, b"candidate", &[&[counter]], private)?;
+                labeled_expand(self, &suite_id, &*prk, b"candidate", [&[counter], &[]], private)?;
                 if let Some(byte) = private.first_mut() {
                     *byte &= CANDIDATE_BITMASK;
                 }
@@ -223,37 +244,9 @@ impl SuiteCrypto for P256ChaCha20Poly1305 {
         self.extract_and_expand(&*dh, enc, public, shared)
     }
 
-    fn signature_key_pair(
-        &self,
-        _signer: Signer,
-        candidate: &[u8],
-        private: &mut [u8],
-        public: &mut [u8],
-    ) -> Result<(), CryptoError> {
-        check_length(private, SCALAR_LENGTH)?;
-        check_length(public, POINT_LENGTH)?;
-        let scalar = private_scalar(candidate)?;
-        private.copy_from_slice(candidate);
-        write_point(&PublicKey::from_secret_scalar(&scalar), public)
-    }
-
-    fn sign(
-        &self,
-        _signer: Signer,
-        private: &[u8],
-        message: &[&[u8]],
-        randomness: &[u8],
-        signature: &mut [u8],
-    ) -> Result<(), CryptoError> {
-        check_length(randomness, SIGNATURE_RANDOMNESS)?;
-        check_length(signature, SIGNATURE_LENGTH)?;
-        check_signed_parts(message)?;
-        let scalar = private_scalar(private).map_err(|error| match error {
-            CryptoError::NotAKey => CryptoError::Encoding,
-            other => other,
-        })?;
-        signature.copy_from_slice(&sign_digest(&scalar, &sha256(message), randomness));
-        Ok(())
+    #[cfg(any(test, feature = "key-in-library"))]
+    fn library_signer(&self) -> &'static dyn LibrarySigner {
+        &SUITE
     }
 
     fn verify(&self, _signer: Signer, public: &[u8], message: &[&[u8]], signature: &[u8]) -> Result<(), CryptoError> {
@@ -262,5 +255,40 @@ impl SuiteCrypto for P256ChaCha20Poly1305 {
         check_length(signature, SIGNATURE_LENGTH).map_err(|_| CryptoError::Encoding)?;
         let value = Signature::from_slice(signature).map_err(|_| CryptoError::Encoding)?;
         key.verify_prehash(&sha256(message), &value).map_err(|_| CryptoError::Verify)
+    }
+
+    fn short_code(&self) -> Option<&'static dyn ShortCodeCrypto> {
+        Some(&super::spake2plus::SPAKE2_PLUS_P256)
+    }
+}
+
+#[cfg(any(test, feature = "key-in-library"))]
+impl LibrarySigner for P256ChaCha20Poly1305 {
+    fn device_key_pair(&self, candidate: &[u8], private: &mut [u8], public: &mut [u8]) -> Result<(), CryptoError> {
+        make_key_pair(candidate, private, public)
+    }
+
+    fn owner_key_pair(&self, candidate: &[u8], private: &mut [u8], public: &mut [u8]) -> Result<(), CryptoError> {
+        make_key_pair(candidate, private, public)
+    }
+
+    fn sign_as_device(
+        &self,
+        private: &[u8],
+        message: &[&[u8]],
+        randomness: &[u8],
+        signature: &mut [u8],
+    ) -> Result<(), CryptoError> {
+        sign(private, message, randomness, signature)
+    }
+
+    fn sign_as_owner(
+        &self,
+        private: &[u8],
+        message: &[&[u8]],
+        randomness: &[u8],
+        signature: &mut [u8],
+    ) -> Result<(), CryptoError> {
+        sign(private, message, randomness, signature)
     }
 }

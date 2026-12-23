@@ -46,8 +46,9 @@ enum RunsOut {
 }
 
 /// The session of a group member, then of the host, runs out: the device begins a new session, the
-/// member takes a certificate packet for it, and a transfer goes through again, from the member to
-/// the host (run 47) and from the host to the member (run 60).
+/// member takes a certificate packet for it, and a transfer goes through again, from the member to the
+/// host (run `member_sends_again_after_its_session_lifetime_expired`) and from the host to the member
+/// (run `host_goes_on_after_its_session_lifetime_expired`).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_session_that_runs_out_is_followed_by_one_that_sends_again() -> Result<(), Failure> {
@@ -58,8 +59,14 @@ fn a_session_that_runs_out_is_followed_by_one_that_sends_again() -> Result<(), F
     let member = member_at(&group, 0)?;
     for runs_out in [RunsOut::Member, RunsOut::Host] {
         let (device, section) = match runs_out {
-            RunsOut::Member => (member.device, "models/bus/bus_traces.pyv.part, run 47"),
-            RunsOut::Host => (group.host.device, "models/bus/bus_traces.pyv.part, run 60"),
+            RunsOut::Member => (
+                member.device,
+                "models/bus/bus_traces.pyv.part, run member_sends_again_after_its_session_lifetime_expired",
+            ),
+            RunsOut::Host => (
+                group.host.device,
+                "models/bus/bus_traces.pyv.part, run host_goes_on_after_its_session_lifetime_expired",
+            ),
         };
         let call = world.set_session_lifetime(device, SHORT_SESSION_LIFETIME)?;
         step_ok(&world, TEST, "api.md 3.1, format 7.1", call)?;
@@ -91,10 +98,12 @@ fn is_packet(envelope: &Envelope) -> bool {
 /// The host certifies twice more (a suspension of the member and its end), and the group member
 /// restarts; the two exchange addressed session announcements, and the host's certificate packet is
 /// held. Before it holds a certificate in its session, the member accepts the setup packet of a
-/// transfer of the host (run 5). Given the certificate packet then, it holds the same certificate as
-/// before the restart, under the same host number (run 80), which is the host's last (impossible run
-/// 31). Restarted once more, with every message of the host held, it discards that certificate
-/// packet while it holds no session of the host (impossible run 26).
+/// transfer of the host (run `restarted_member_accepts_the_host_before_its_certificate`). Given the
+/// certificate packet then, it holds the same certificate as before the restart, under the same host
+/// number (run `restarted_member_takes_its_last_certificate_again`), which is the host's last
+/// (impossible run `host_answers_only_with_its_last_certificate`). Restarted once more, with every
+/// message of the host held, it discards that certificate packet while it holds no session of the host
+/// (impossible run `no_certificate_is_taken_without_a_session_of_the_host`).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_restarted_member_takes_the_host_messages_in_the_order_given() -> Result<(), Failure> {
@@ -105,10 +114,10 @@ fn a_restarted_member_takes_the_host_messages_in_the_order_given() -> Result<(),
     let member = member_at(&group, 0)?;
     let host = group.host.device;
     let call = world.suspend_member(host, &member.reference)?;
-    step_ok(&world, TEST, "api.md 4.5, format 6.7", call)?;
+    step_ok(&world, TEST, "api.md 7.1, format 6.7", call)?;
     settle_network(&mut world, TEST)?;
     let call = world.cancel_suspension(host, &member.reference)?;
-    step_ok(&world, TEST, "api.md 4.5, format 6.7", call)?;
+    step_ok(&world, TEST, "api.md 7.1, format 6.7", call)?;
     settle_network(&mut world, TEST)?;
     let before = state_of(&mut world, member.device)?.host_number;
     world.lose_power(member.device)?;
@@ -137,7 +146,8 @@ fn a_restarted_member_takes_the_host_messages_in_the_order_given() -> Result<(),
     let claim = Claim {
         test: TEST,
         requirements: &[],
-        section: "models/bus/bus_traces.pyv.part, run 5; format 9.5",
+        section: "models/bus/bus_traces.pyv.part, run restarted_member_accepts_the_host_before_its_certificate; format \
+                  9.5",
         expected: "after a restart, before it holds a group state certificate in its session, a group member accepts \
                    the setup packet of a transfer of the host: CPB_EVENT_TRANSFER_OPENED while not ready",
         strength: Strength::Required,
@@ -154,7 +164,8 @@ fn a_restarted_member_takes_the_host_messages_in_the_order_given() -> Result<(),
     let after = state_of(&mut world, member.device)?;
     let last = state_of(&mut world, host)?.host_number;
     let claim = Claim {
-        section: "models/bus/bus_traces.pyv.part, run 80; bus_impossible.pyv.part, run 31; format 6.7",
+        section: "models/bus/bus_traces.pyv.part, run restarted_member_takes_its_last_certificate_again; \
+                  bus_impossible.pyv.part, run host_answers_only_with_its_last_certificate; format 6.7",
         expected: "given the certificate packet, the group member holds again the certificate it held before the \
                    restart, under the same host number, the host's last: CPB_EVENT_READY",
         ..claim
@@ -178,7 +189,13 @@ fn a_restarted_member_takes_the_host_messages_in_the_order_given() -> Result<(),
     let _ = deliver_holding(&mut world, |envelope| envelope.from == from_host)?;
     let expected = "a group member that holds no session of the host discards its certificate packet: \
                     CPB_STATUS_DISCARDED, nothing sent, stored or reported";
-    let claim = discard_claim(TEST, &[], "models/bus/bus_impossible.pyv.part, run 26; format 7.5, 9.4", expected);
+    let claim = discard_claim(
+        TEST,
+        &[],
+        "models/bus/bus_impossible.pyv.part, run no_certificate_is_taken_without_a_session_of_the_host; format 7.5, \
+         9.4",
+        expected,
+    );
     for packet in &packets {
         if !discards(&mut world, claim, member.device, &packet.from_address, packet.bytes.clone())? {
             failed.push("a certificate packet was taken while the member held no session of the host".to_owned());
@@ -187,8 +204,9 @@ fn a_restarted_member_takes_the_host_messages_in_the_order_given() -> Result<(),
     fail_if_any(TEST, SEED, &failed)
 }
 
-/// A device that the host bootstrapped but no group state names yet begins a session: the host
-/// answers it and sends it no group state certificate (impossible run 86).
+/// A device that the host bootstrapped but no group state names yet begins a session: the host answers
+/// it and sends it no group state certificate (impossible run
+/// `host_sends_no_certificate_to_a_device_outside_the_group`).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn host_certifies_nothing_to_a_device_its_group_state_does_not_name() -> Result<(), Failure> {
@@ -207,7 +225,8 @@ fn host_certifies_nothing_to_a_device_its_group_state_does_not_name() -> Result<
         let claim = Claim {
             test: TEST,
             requirements: &[],
-            section: "models/bus/bus_impossible.pyv.part, run 86; format 7.5, 9.6, 9.9",
+            section: "models/bus/bus_impossible.pyv.part, run host_sends_no_certificate_to_a_device_outside_the_group; \
+                      format 7.5, 9.6, 9.9",
             expected: "the host answers the session of a device it bootstrapped, so that the two hold a pipe, and \
                        sends no certificate packet to it while its group state does not name it",
             strength: Strength::Required,

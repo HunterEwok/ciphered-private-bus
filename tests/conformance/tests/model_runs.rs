@@ -39,9 +39,10 @@ fn only_member(group: &Group) -> Result<Member, Failure> {
     member_at(group, 0)
 }
 
-/// The host sends a transfer to a group member that holds its group state certificate (run 2); the
-/// group owner then approves a next group state, and the host sends it another transfer in it
-/// (run 14: the transfer numbers of a group state are its own).
+/// The host sends a transfer to a group member that holds its group state certificate (run
+/// `host_sends_data_to_a_member`); the group owner then approves a next group state, and the host sends
+/// it another transfer in it (run `transfer_numbers_of_the_host_start_anew_after_a_new_group_state`:
+/// the transfer numbers of a group state are its own).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn host_sends_a_transfer_to_a_member_in_each_group_state() -> Result<(), Failure> {
@@ -50,13 +51,25 @@ fn host_sends_a_transfer_to_a_member_in_each_group_state() -> Result<(), Failure
     let suite = run_suite(TEST)?;
     let group = group_with_members(&mut world, TEST, suite, ONE_MEMBER)?;
     let member = only_member(&group)?;
-    transfer_goes_through(&mut world, TEST, "models/bus/bus_traces.pyv.part, run 2", &group.host, &member)?;
+    transfer_goes_through(
+        &mut world,
+        TEST,
+        "models/bus/bus_traces.pyv.part, run host_sends_data_to_a_member",
+        &group.host,
+        &member,
+    )?;
     rename_group(&mut world, TEST, &group, FIRST_NEW_NAME)?;
-    transfer_goes_through(&mut world, TEST, "models/bus/bus_traces.pyv.part, run 14", &group.host, &member)
+    transfer_goes_through(
+        &mut world,
+        TEST,
+        "models/bus/bus_traces.pyv.part, run transfer_numbers_of_the_host_start_anew_after_a_new_group_state",
+        &group.host,
+        &member,
+    )
 }
 
-/// A group member begins a new session, takes the host's certificate packet for it and sends the
-/// host a transfer again (run 4).
+/// A group member begins a new session, takes the host's certificate packet for it and sends the host a
+/// transfer again (run `member_sends_again_after_a_restart`).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn member_sends_again_after_a_new_session() -> Result<(), Failure> {
@@ -65,15 +78,28 @@ fn member_sends_again_after_a_new_session() -> Result<(), Failure> {
     let suite = run_suite(TEST)?;
     let group = group_with_members(&mut world, TEST, suite, ONE_MEMBER)?;
     let member = only_member(&group)?;
-    transfer_goes_through(&mut world, TEST, "models/bus/bus_traces.pyv.part, run 1", &member, &group.host)?;
+    transfer_goes_through(
+        &mut world,
+        TEST,
+        "models/bus/bus_traces.pyv.part, run member_sends_data_to_the_host",
+        &member,
+        &group.host,
+    )?;
     begin_member_sessions(&mut world, TEST, &group)?;
-    transfer_goes_through(&mut world, TEST, "models/bus/bus_traces.pyv.part, run 4", &member, &group.host)
+    transfer_goes_through(
+        &mut world,
+        TEST,
+        "models/bus/bus_traces.pyv.part, run member_sends_again_after_a_restart",
+        &member,
+        &group.host,
+    )
 }
 
-/// The host suspends a group member and begins a new session: the member takes the certificate
-/// packet of the new session, which still holds the suspension, and cannot open a transfer (run 11).
-/// The group owner then approves a next group state, which starts with no suspension: the member
-/// sends the host a transfer in it (run 12).
+/// The host suspends a group member and begins a new session: the member takes the certificate packet
+/// of the new session, which still holds the suspension, and cannot open a transfer (run
+/// `suspension_survives_a_restart_of_the_host`). The group owner then approves a next group state,
+/// which starts with no suspension: the member sends the host a transfer in it (run
+/// `suspended_member_sends_again_after_a_new_group_state`).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_suspension_outlives_a_new_session_of_the_host_and_ends_with_its_group_state() -> Result<(), Failure> {
@@ -85,7 +111,7 @@ fn a_suspension_outlives_a_new_session_of_the_host_and_ends_with_its_group_state
     let host = group.host.device;
 
     let call = world.suspend_member(host, &member.reference)?;
-    step_ok(&world, TEST, "api.md 4.5, format 6.7", call)?;
+    step_ok(&world, TEST, "api.md 7.1, format 6.7", call)?;
     settle_network(&mut world, TEST)?;
     let mark = world.mark();
     let call = world.start_session(host)?;
@@ -100,7 +126,7 @@ fn a_suspension_outlives_a_new_session_of_the_host_and_ends_with_its_group_state
         required(
             TEST,
             &[],
-            "models/bus/bus_traces.pyv.part, run 11",
+            "models/bus/bus_traces.pyv.part, run suspension_survives_a_restart_of_the_host",
             "after the host's new session the group member is ready again and the certificate it takes holds the \
              suspension: cpb_core_open_transfer returns CPB_STATUS_SUSPENDED",
         ),
@@ -112,13 +138,19 @@ fn a_suspension_outlives_a_new_session_of_the_host_and_ends_with_its_group_state
     )?;
 
     rename_group(&mut world, TEST, &group, FIRST_NEW_NAME)?;
-    transfer_goes_through(&mut world, TEST, "models/bus/bus_traces.pyv.part, run 12", &member, &group.host)
+    transfer_goes_through(
+        &mut world,
+        TEST,
+        "models/bus/bus_traces.pyv.part, run suspended_member_sends_again_after_a_new_group_state",
+        &member,
+        &group.host,
+    )
 }
 
 /// A group member opens a transfer to the host; the host suspends the member, which takes the
-/// certificate that holds the suspension, and then cancels the suspension, which the member takes
-/// too: the member sends the data packets of the transfer it opened, and the host accepts each
-/// (run 16).
+/// certificate that holds the suspension, and then cancels the suspension, which the member takes too:
+/// the member sends the data packets of the transfer it opened, and the host accepts each (run
+/// `transfer_goes_on_after_a_suspension_is_cancelled`).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_transfer_goes_on_after_a_suspension_of_its_sender_is_cancelled() -> Result<(), Failure> {
@@ -133,11 +165,11 @@ fn a_transfer_goes_on_after_a_suspension_of_its_sender_is_cancelled() -> Result<
     let mark = world.mark();
     let (call, transfer) =
         world.open_transfer(member.device, &group.host.reference, RUN_TRANSFER_LENGTH, RUN_TRANSFER_PROTOCOL)?;
-    step_ok(&world, TEST, "api.md 4.4, format 9.5", call)?;
+    step_ok(&world, TEST, "api.md 6.1, format 9.5", call)?;
     settle_network(&mut world, TEST)?;
     let suspension = world.mark();
     let call = world.suspend_member(host, &member.reference)?;
-    step_ok(&world, TEST, "api.md 4.5, format 6.7", call)?;
+    step_ok(&world, TEST, "api.md 7.1, format 6.7", call)?;
     settle_network(&mut world, TEST)?;
     let changes = devices_named(&world, member.device, suspension, cpb_event_kind::CPB_EVENT_SUSPENSION_CHANGED);
     let suspended = state_of(&mut world, member.device)?.suspended;
@@ -149,7 +181,8 @@ fn a_transfer_goes_on_after_a_suspension_of_its_sender_is_cancelled() -> Result<
         required(
             TEST,
             &[],
-            "models/bus/bus_traces.pyv.part, run 16; format 6.7; api.md 4.4, 5.3",
+            "models/bus/bus_traces.pyv.part, run transfer_goes_on_after_a_suspension_is_cancelled; format 6.7; api.md \
+             5.3, 6.1",
             "the group member holds the certificate that suspends it: one CPB_EVENT_SUSPENSION_CHANGED that names its \
              own key as suspended, cpb_core_get_state shows it suspended, and cpb_core_send_data returns \
              CPB_STATUS_SUSPENDED",
@@ -160,7 +193,7 @@ fn a_transfer_goes_on_after_a_suspension_of_its_sender_is_cancelled() -> Result<
             && refused.status == cpb_status::CPB_STATUS_SUSPENDED,
     )?;
     let call = world.cancel_suspension(host, &member.reference)?;
-    step_ok(&world, TEST, "api.md 4.5, format 6.7", call)?;
+    step_ok(&world, TEST, "api.md 7.1, format 6.7", call)?;
     settle_network(&mut world, TEST)?;
     let mut statuses = Vec::new();
     for packet in FIRST_DATA_PACKET..=RUN_TRANSFER_LENGTH {
@@ -182,7 +215,7 @@ fn a_transfer_goes_on_after_a_suspension_of_its_sender_is_cancelled() -> Result<
         required(
             TEST,
             &[],
-            "models/bus/bus_traces.pyv.part, run 16",
+            "models/bus/bus_traces.pyv.part, run transfer_goes_on_after_a_suspension_is_cancelled",
             "after the suspension is cancelled the group member sends the data packets of the transfer it opened \
              before it (CPB_STATUS_OK each), and the host accepts each once",
         ),

@@ -76,7 +76,7 @@ fn each_signer_has_its_parameter_set_and_hedged_signatures() {
 /// The tests of the published files of ACVP and Wycheproof.
 #[cfg(cpb_published_vectors)]
 mod published {
-    use ml_dsa::{MlDsa65, MlDsa87};
+    use super::super::mldsa::{MlDsa65, MlDsa87};
 
     use super::super::unit_mldsa::{self, MLDSA_87, MlDsaVectors};
     use super::super::unit_support::hex_value as hex;

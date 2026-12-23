@@ -10,11 +10,15 @@
 pub enum Role {
     /// No group yet.
     Outside,
+    /// The device on which the group owner creates the group, or that is to become the host with a group copy, before
+    /// the first group state it hosts: it holds no session and takes nothing from the network (format 11.2, 11.6).
+    HostWithoutGroupState,
     /// Bootstrapped: knows the group, but no group state names it yet (goal 2).
     NewDevice,
     /// A group member.
     Member,
-    /// The host of the group state it holds. A newer group state that names another host ends the role at once
+    /// The host of the group: the group owner approved on it the group state it holds. An owner key update that was
+    /// not made on it, or a `HostLine` whose group state names another host, ends the role at once
     /// (`CPB_EVENT_HOST_LOST`).
     Host,
     /// The host that took the group closure: it only brings group members that fell behind to the epoch of the group
@@ -26,14 +30,22 @@ pub enum Role {
 
 impl Role {
     /// Every value, in the order of the header.
-    pub const ALL: [Self; 6] =
-        [Self::Outside, Self::NewDevice, Self::Member, Self::Host, Self::HostAfterClosure, Self::Stopped];
+    pub const ALL: [Self; 7] = [
+        Self::Outside,
+        Self::HostWithoutGroupState,
+        Self::NewDevice,
+        Self::Member,
+        Self::Host,
+        Self::HostAfterClosure,
+        Self::Stopped,
+    ];
 
     /// The value of the enumeration in the header.
     #[must_use]
     pub const fn value(self) -> u32 {
         match self {
             Self::Outside => 0,
+            Self::HostWithoutGroupState => 6,
             Self::NewDevice => 1,
             Self::Member => 2,
             Self::Host => 3,
@@ -53,6 +65,7 @@ impl Role {
     pub const fn name(self) -> &'static str {
         match self {
             Self::Outside => "CPB_ROLE_OUTSIDE",
+            Self::HostWithoutGroupState => "CPB_ROLE_HOST_WITHOUT_GROUP_STATE",
             Self::NewDevice => "CPB_ROLE_NEW_DEVICE",
             Self::Member => "CPB_ROLE_MEMBER",
             Self::Host => "CPB_ROLE_HOST",
@@ -69,16 +82,12 @@ pub enum StopReason {
     None,
     /// The core holds evidence that its own device key is copied (goal 8).
     OwnKeyCopied,
-    /// The host reported that it cannot bring the device to the current epoch (goal 10, format 9.8).
-    UpdateUnavailable,
-    /// The core took the group closure as a group member, as a device that has been bootstrapped, or as the host of
-    /// the first group state before it took one (goal 10). The host of the group state it holds does not stop: it
-    /// reports `CPB_EVENT_GROUP_CLOSED` (format 6.6).
+    /// The core took the group closure as a group member or as a device that has been bootstrapped (goal 10). The
+    /// host does not stop: it reports `CPB_EVENT_GROUP_CLOSED` (format 6.6).
     GroupClosed,
     /// A later group state the group owner approved does not name the device's key, with the proof that the key is
-    /// absent: in a `HostLine` (format 7.4, 7.6), in a group state update packet (format 9.7), or sent by the tool to
-    /// the core as former host (format 11). It returns to the group only by bootstrapping with a new device key (goal
-    /// 2).
+    /// absent: in a `HostLine` (format 7.4, 7.6) or in a group state update packet (format 9.7). It returns to the
+    /// group only by bootstrapping with a new device key (goal 2).
     Removed,
     /// The boot count reached its largest value and the last session ended (format 13.2).
     BootCountExhausted,
@@ -86,14 +95,8 @@ pub enum StopReason {
 
 impl StopReason {
     /// Every value, in the order of the header.
-    pub const ALL: [Self; 6] = [
-        Self::None,
-        Self::OwnKeyCopied,
-        Self::UpdateUnavailable,
-        Self::GroupClosed,
-        Self::Removed,
-        Self::BootCountExhausted,
-    ];
+    pub const ALL: [Self; 5] =
+        [Self::None, Self::OwnKeyCopied, Self::GroupClosed, Self::Removed, Self::BootCountExhausted];
 
     /// The value of the enumeration in the header.
     #[must_use]
@@ -101,7 +104,6 @@ impl StopReason {
         match self {
             Self::None => 0,
             Self::OwnKeyCopied => 1,
-            Self::UpdateUnavailable => 2,
             Self::GroupClosed => 3,
             Self::Removed => 5,
             Self::BootCountExhausted => 4,
@@ -120,7 +122,6 @@ impl StopReason {
         match self {
             Self::None => "CPB_STOP_NONE",
             Self::OwnKeyCopied => "CPB_STOP_OWN_KEY_COPIED",
-            Self::UpdateUnavailable => "CPB_STOP_UPDATE_UNAVAILABLE",
             Self::GroupClosed => "CPB_STOP_GROUP_CLOSED",
             Self::Removed => "CPB_STOP_REMOVED",
             Self::BootCountExhausted => "CPB_STOP_BOOT_COUNT_EXHAUSTED",
@@ -131,7 +132,7 @@ impl StopReason {
 /// Where a private key is (`cpb_key_location`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeyLocation {
-    /// The core or the tool holds the private key and signs itself; the key is a secret record.
+    /// The core holds the private key and signs itself; the key is a secret record.
     InLibrary,
     /// A key store of the platform holds the key (secure element, TPM, security key); the library asks the
     /// application for each signature with a signature request and never sees the private key.
@@ -310,7 +311,7 @@ pub enum Rule {
     /// The core holds the group closure: a group member takes nothing further, and the host takes no group state,
     /// `HostLine` or packet (goal 10, format 6.6).
     GroupClosed,
-    /// The core takes no step in its group (goals 8, 10; format 9.8).
+    /// The core takes no step in its group (goals 2, 8 and 10; format 6.6, 7.3, 7.6).
     Stopped,
     /// A line does not lead to the signed root (format 6.2).
     InclusionProof,
@@ -320,20 +321,21 @@ pub enum Rule {
     BootstrappingCode,
     /// A message that only the host of the group state may make came from another device (format 9.6, 9.8).
     Host,
-    /// An owner request that fails to open, is malformed, or carries an authorization that does not verify with the
-    /// owner key of the epoch the core held when it opened the request (format 11.3). A core that is no longer the
-    /// host answers with an empty list (format 11.4).
-    OwnerRequest,
     /// The group state certificate the core holds revokes the sender's key (goal 8, format 6.7).
     KeyRevoked,
     /// A key confirmation of a short bootstrapping code did not verify, or its window is closed (format 8.6).
     ShortCode,
     /// A proof of absence in a `HostLine` or a group state update packet does not verify (format 6.8, 7.4, 9.7).
     AbsenceProof,
-    /// An owner key update or group closure reveals a key whose hash is not the next owner key hash of the Group
-    /// (format 6.5, 6.6).
+    /// The next owner key that an owner key update or a group closure reveals, or that the application gives, does
+    /// not have the next owner key hash of the Group (format 6.5, 6.6, 6.9, 11.1).
     NextOwnerKey,
-    /// A table of the core is full (outside the bus: goals, Outside the Bus).
+    /// A group state names another host than the group state of the same epoch that the device holds (format 6.1,
+    /// 7.4, 9.7).
+    OtherHostInEpoch,
+    /// A table of the core is full (outside the bus: goals, Outside the Bus). For a session announcement: no
+    /// room for the session or the boot count of one more device, after which the core may begin a new session
+    /// (format 7.5).
     Capacity,
 }
 
@@ -369,11 +371,11 @@ impl Rule {
         Self::LineNotHeld,
         Self::BootstrappingCode,
         Self::Host,
-        Self::OwnerRequest,
         Self::KeyRevoked,
         Self::ShortCode,
         Self::AbsenceProof,
         Self::NextOwnerKey,
+        Self::OtherHostInEpoch,
         Self::Capacity,
     ];
 
@@ -410,11 +412,11 @@ impl Rule {
             Self::LineNotHeld => 26,
             Self::BootstrappingCode => 27,
             Self::Host => 28,
-            Self::OwnerRequest => 29,
             Self::KeyRevoked => 31,
             Self::ShortCode => 32,
             Self::AbsenceProof => 33,
             Self::NextOwnerKey => 34,
+            Self::OtherHostInEpoch => 35,
             Self::Capacity => 30,
         }
     }
@@ -458,11 +460,11 @@ impl Rule {
             Self::LineNotHeld => "CPB_CHECK_LINE_NOT_HELD",
             Self::BootstrappingCode => "CPB_CHECK_BOOTSTRAPPING_CODE",
             Self::Host => "CPB_CHECK_HOST",
-            Self::OwnerRequest => "CPB_CHECK_OWNER_REQUEST",
             Self::KeyRevoked => "CPB_CHECK_KEY_REVOKED",
             Self::ShortCode => "CPB_CHECK_SHORT_CODE",
             Self::AbsenceProof => "CPB_CHECK_ABSENCE_PROOF",
             Self::NextOwnerKey => "CPB_CHECK_NEXT_OWNER_KEY",
+            Self::OtherHostInEpoch => "CPB_CHECK_OTHER_HOST_IN_EPOCH",
             Self::Capacity => "CPB_CHECK_CAPACITY",
         }
     }
@@ -533,8 +535,6 @@ pub enum RecordKind {
     /// The key reference of a device whose key is copied, kept after the evidence is passed to the host (goal 8). The
     /// index is the slot.
     CopiedKeyReference,
-    /// That the device took an update unavailable packet (assumption 5, format 9.8).
-    UpdateUnavailable,
     /// That the group owner removed the device (assumption 5: that it has stopped; format 7.4, 9.7).
     Removed,
     /// New device: the registration of its short bootstrapping code, the salt and iterations and w0 and L, or `Q_PW`
@@ -543,47 +543,43 @@ pub enum RecordKind {
     /// New device: its counts of failed attempts with the short bootstrapping code, written before each attempt
     /// (format 8.6).
     ShortCodeFailures,
-    /// Tool: the private next owner key, which the application keeps apart from the current one (format 6.5).
-    NextOwnerKey,
     /// The group closure the device took. A group member has stopped; the host brings group members that fell behind
     /// to its epoch and gives it to them (assumption 5, goal 10, format 6.6).
     GroupClosure,
-    /// Host: the full group state it hosts (format 6.4).
+    /// Host: the full group state it hosts. On a device that took a group copy, the one of the copy, from which it
+    /// begins its draft; it does not make the device the host (format 6.4, 11.5).
     FullGroupState,
     /// Host: the last group state certificate it issued, with its suspensions and key revocations, written before it
     /// is sent (assumption 5).
     GroupStateCertificate,
-    /// Host: one owner key update it keeps; the index is the epoch it leaves (format 13.3).
+    /// Host, and a device that took a group copy: one owner key update it keeps, made on it or taken in a group copy;
+    /// the index is the epoch it leaves (format 13.3).
     OwnerKeyUpdate,
     /// Host: the epoch of the oldest owner key update it keeps (assumption 5, format 13.3).
     OldestKeptEpoch,
-    /// Host: the Group of an epoch in which it has been the host; the index is the epoch (format 13.3).
+    /// Host: the Group of an epoch in which it is or has been the host; the index is the epoch (format 13.3). The
+    /// core is the host after a restart only with this record of the epoch it is in: a device that stops being the
+    /// host deletes these records, and a group copy writes none.
     HostedGroup,
-    /// Host: an admission request it holds for the tool; the index is the slot (format 8.5).
+    /// Host: an admission request it holds until the group owner decides on it; the index is the slot (format 8.5).
     AdmissionRequest,
-    /// Tool: the private owner key of the current epoch (goals, System Components).
-    OwnerKey,
-    /// Tool: the cipher suite, the Group and the last group state number it approved (assumption 1).
-    ToolGroup,
-    /// Tool: with index 0, its current group state, the one it last approved or released; with index 1, the alternate
-    /// group state it keeps until the group owner releases it (format 6.1).
-    ToolGroupState,
-    /// Tool: one owner key update; the index is the epoch it leaves. The tool keeps every one from epoch 0, to send
-    /// them to a former host and with the group closure, checked by its own hash (format 11).
-    ToolOwnerKeyUpdate,
-    /// Tool: the hash with which it checks the owner key updates it gets back from the application.
-    ToolOwnerKeyUpdatesHash,
-    /// Tool: its random seed, written at each startup before the tool makes any key or random value (format 15).
-    /// Secret.
-    ToolRandomSeed,
-    /// Tool: the group closure of the current epoch, approved in advance with the next owner key when that key was
-    /// made (format 6.6).
-    ToolGroupClosure,
+    /// Host, and a device that took a group copy: the next owner key proof of the Group it holds, which it puts into
+    /// each group copy (format 6.9, 11.5).
+    NextOwnerKeyProof,
+    /// Host, and a device that took a group copy: what the group owner approved and the device has not yet taken, a
+    /// group state with its number, or an owner key update with its next owner key proof. Written before the group
+    /// copy (format 11.3, 11.4).
+    ApprovedChange,
+    /// Host, and a device that took a group copy: the group copy with the last approved group state or owner key
+    /// update, which the application saves outside this device (format 11.5). It holds every display name and no
+    /// private key. `cpb_core_take_group_copy` takes it on the device that is to become the host;
+    /// `cpb_core_load_record` refuses it with `CPB_STATUS_INVALID_ARGUMENT`.
+    GroupCopy,
 }
 
 impl RecordKind {
     /// Every value, in the order of the header.
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 23] = [
         Self::DeviceKey,
         Self::BootCountAndSeed,
         Self::Group,
@@ -594,11 +590,9 @@ impl RecordKind {
         Self::ShownGroupState,
         Self::CopiedKeyEvidence,
         Self::CopiedKeyReference,
-        Self::UpdateUnavailable,
         Self::Removed,
         Self::ShortCodeRegistration,
         Self::ShortCodeFailures,
-        Self::NextOwnerKey,
         Self::GroupClosure,
         Self::FullGroupState,
         Self::GroupStateCertificate,
@@ -606,13 +600,9 @@ impl RecordKind {
         Self::OldestKeptEpoch,
         Self::HostedGroup,
         Self::AdmissionRequest,
-        Self::OwnerKey,
-        Self::ToolGroup,
-        Self::ToolGroupState,
-        Self::ToolOwnerKeyUpdate,
-        Self::ToolOwnerKeyUpdatesHash,
-        Self::ToolRandomSeed,
-        Self::ToolGroupClosure,
+        Self::NextOwnerKeyProof,
+        Self::ApprovedChange,
+        Self::GroupCopy,
     ];
 
     /// The value of the enumeration in the header.
@@ -629,11 +619,9 @@ impl RecordKind {
             Self::ShownGroupState => 8,
             Self::CopiedKeyEvidence => 9,
             Self::CopiedKeyReference => 10,
-            Self::UpdateUnavailable => 11,
             Self::Removed => 26,
             Self::ShortCodeRegistration => 27,
             Self::ShortCodeFailures => 28,
-            Self::NextOwnerKey => 29,
             Self::GroupClosure => 12,
             Self::FullGroupState => 13,
             Self::GroupStateCertificate => 15,
@@ -641,13 +629,9 @@ impl RecordKind {
             Self::OldestKeptEpoch => 17,
             Self::HostedGroup => 18,
             Self::AdmissionRequest => 19,
-            Self::OwnerKey => 20,
-            Self::ToolGroup => 21,
-            Self::ToolGroupState => 22,
-            Self::ToolOwnerKeyUpdate => 23,
-            Self::ToolOwnerKeyUpdatesHash => 24,
-            Self::ToolRandomSeed => 30,
-            Self::ToolGroupClosure => 25,
+            Self::NextOwnerKeyProof => 31,
+            Self::ApprovedChange => 32,
+            Self::GroupCopy => 33,
         }
     }
 
@@ -671,11 +655,9 @@ impl RecordKind {
             Self::ShownGroupState => "CPB_RECORD_SHOWN_GROUP_STATE",
             Self::CopiedKeyEvidence => "CPB_RECORD_COPIED_KEY_EVIDENCE",
             Self::CopiedKeyReference => "CPB_RECORD_COPIED_KEY_REFERENCE",
-            Self::UpdateUnavailable => "CPB_RECORD_UPDATE_UNAVAILABLE",
             Self::Removed => "CPB_RECORD_REMOVED",
             Self::ShortCodeRegistration => "CPB_RECORD_SHORT_CODE_REGISTRATION",
             Self::ShortCodeFailures => "CPB_RECORD_SHORT_CODE_FAILURES",
-            Self::NextOwnerKey => "CPB_RECORD_NEXT_OWNER_KEY",
             Self::GroupClosure => "CPB_RECORD_GROUP_CLOSURE",
             Self::FullGroupState => "CPB_RECORD_FULL_GROUP_STATE",
             Self::GroupStateCertificate => "CPB_RECORD_GROUP_STATE_CERTIFICATE",
@@ -683,13 +665,9 @@ impl RecordKind {
             Self::OldestKeptEpoch => "CPB_RECORD_OLDEST_KEPT_EPOCH",
             Self::HostedGroup => "CPB_RECORD_HOSTED_GROUP",
             Self::AdmissionRequest => "CPB_RECORD_ADMISSION_REQUEST",
-            Self::OwnerKey => "CPB_RECORD_OWNER_KEY",
-            Self::ToolGroup => "CPB_RECORD_TOOL_GROUP",
-            Self::ToolGroupState => "CPB_RECORD_TOOL_GROUP_STATE",
-            Self::ToolOwnerKeyUpdate => "CPB_RECORD_TOOL_OWNER_KEY_UPDATE",
-            Self::ToolOwnerKeyUpdatesHash => "CPB_RECORD_TOOL_OWNER_KEY_UPDATES_HASH",
-            Self::ToolRandomSeed => "CPB_RECORD_TOOL_RANDOM_SEED",
-            Self::ToolGroupClosure => "CPB_RECORD_TOOL_GROUP_CLOSURE",
+            Self::NextOwnerKeyProof => "CPB_RECORD_NEXT_OWNER_KEY_PROOF",
+            Self::ApprovedChange => "CPB_RECORD_APPROVED_CHANGE",
+            Self::GroupCopy => "CPB_RECORD_GROUP_COPY",
         }
     }
 }

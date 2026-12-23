@@ -2,7 +2,7 @@
 // Copyright (C) 2026 HunterEwok
 
 //! The end of the part a group member has in its group, by a message it took: a removal (format
-//! 7.6, 9.7), an update unavailable packet (format 9.8) or the group closure (format 6.6).
+//! 7.6, 9.7) or the group closure (format 6.6).
 //!
 //! The core writes first the record that says so, and only once it is written it reports
 //! `CPB_EVENT_STOPPED` and takes no further step in the group, also after a restart (`api.md` 3.3,
@@ -11,7 +11,6 @@
 use super::Core;
 use super::failure::{Failure, here};
 use super::group::{close, encode_group_record, group_length, open, place, refused, with_header};
-use super::log::KeyReference;
 use super::names::{RecordKind, Rule, StopReason};
 use super::receive::{Discard, Refusal};
 use super::records::RecordRefusal;
@@ -24,8 +23,6 @@ use crate::status::Status;
 
 /// The section of the group closure.
 const SECTION_CLOSURE: &core::ffi::CStr = c"format 6.6";
-/// The section of the update unavailable packet.
-const SECTION_UNAVAILABLE: &core::ffi::CStr = c"format 9.8";
 /// The section of the records and their confirmation.
 const SECTION_STORE: &core::ffi::CStr = c"api 5.2";
 
@@ -46,9 +43,6 @@ pub enum Ending {
         /// The number of that group state.
         group_state_number: u32,
     },
-    /// The host holds no longer the owner key updates the device needs:
-    /// `CPB_RECORD_UPDATE_UNAVAILABLE`.
-    UpdateUnavailable,
     /// The group owner closed the group: `CPB_RECORD_GROUP_CLOSURE`.
     GroupClosed,
 }
@@ -58,7 +52,6 @@ impl Ending {
     pub(super) const fn record_kind(self) -> RecordKind {
         match self {
             Self::Removed { .. } => RecordKind::Removed,
-            Self::UpdateUnavailable => RecordKind::UpdateUnavailable,
             Self::GroupClosed => RecordKind::GroupClosure,
         }
     }
@@ -67,7 +60,6 @@ impl Ending {
     pub(super) const fn stop_reason(self) -> StopReason {
         match self {
             Self::Removed { .. } => StopReason::Removed,
-            Self::UpdateUnavailable => StopReason::UpdateUnavailable,
             Self::GroupClosed => StopReason::GroupClosed,
         }
     }
@@ -80,6 +72,8 @@ pub(super) struct PendingEnding {
     ending: Ending,
     /// Whether its record is written.
     stored: bool,
+    /// Whether the core was the host until then: it deletes the records of a host before it stops.
+    was_host: bool,
 }
 
 /// Bytes of a `GroupClosure` of `suite` in this minor version, without a tail (format 6.6, 13.4).
@@ -174,13 +168,6 @@ impl Core<'_> {
         self.begin_ending(Ending::GroupClosed, SECTION_CLOSURE)
     }
 
-    /// Takes the update unavailable packet of the host `device` (format 9.8): the host cannot bring
-    /// this group member to the current epoch, and the core stops.
-    pub(super) fn take_update_unavailable(&mut self, device: KeyReference) -> Result<(), Refusal> {
-        self.check_room_for_ending().map_err(|rule| Discard::new(rule, SECTION_STORE, here!()).of(device))?;
-        self.begin_ending(Ending::UpdateUnavailable, SECTION_UNAVAILABLE)
-    }
-
     /// One change of the group held is written at a time, and an end needs room for its record.
     pub(super) fn check_room_for_ending(&self) -> Result<(), Rule> {
         if self.changes_group() || !self.store.has_room(self.store_table, ENDING_RECORDS) {
@@ -192,7 +179,7 @@ impl Core<'_> {
     /// Asks for the record of `ending`, found in `section`: the core stops once it is written.
     pub(super) fn begin_ending(&mut self, ending: Ending, section: &'static core::ffi::CStr) -> Result<(), Refusal> {
         self.queue_record(StoreContent::Ending(ending))?;
-        self.pending_ending = Some(PendingEnding { ending, stored: false });
+        self.pending_ending = Some(PendingEnding { ending, stored: false, was_host: false });
         self.step(section, here!());
         Ok(())
     }
@@ -220,7 +207,7 @@ impl Core<'_> {
     /// Stops the core after an end whose record is written, once the table of events has room for
     /// `CPB_EVENT_STOPPED`.
     pub(super) fn advance_ending(&mut self) -> Result<(), Failure> {
-        let Some(pending) = self.pending_ending.filter(|pending| pending.stored) else { return Ok(()) };
+        let Some(mut pending) = self.pending_ending.filter(|pending| pending.stored) else { return Ok(()) };
         if pending.ending == Ending::GroupClosed && self.group.is_some_and(|held| held.is_host()) {
             // The end is over before the session begins, which may stop the core.
             self.pending_ending = None;
@@ -229,11 +216,33 @@ impl Core<'_> {
             }
             return Ok(());
         }
-        if !self.stop_hosting()? || !self.events.has_room(self.event_table) {
+        let hosts = self.is_group_host();
+        if !self.stop_hosting()? {
+            return Ok(());
+        }
+        if hosts {
+            pending.was_host = true;
+            self.pending_ending = Some(pending);
+            self.begin_deletions_before_stop();
+        }
+        if pending.was_host && self.has_records_of_a_host() || !self.events.has_room(self.event_table) {
             return Ok(());
         }
         self.pending_ending = None;
         self.stop(pending.ending.stop_reason())
+    }
+
+    /// Has the core stop by `ending`, whose record was given back, once the records of a host given back
+    /// with it are deleted.
+    pub(super) fn end_after_deletions(&mut self, ending: Ending) {
+        self.pending_ending = Some(PendingEnding { ending, stored: true, was_host: true });
+        self.step(SECTION_STORE, here!());
+    }
+
+    /// Whether the record of the end is written, and the core only deletes the records of a host before
+    /// it stops: it takes and sends nothing more (C.3, host, `host_line`).
+    pub(super) fn ends_after_deletions(&self) -> bool {
+        self.pending_ending.is_some_and(|pending| pending.was_host)
     }
 
     /// Checks the group closure given back, if there is one, against the Group given back (format

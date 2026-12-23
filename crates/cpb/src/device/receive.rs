@@ -18,6 +18,8 @@
 //! the addressee, and last the signature, the costliest check. The session rules of format 7.5
 //! follow.
 
+use core::cmp::Ordering;
+
 use super::failure::{Failure, SECTION_PARTS, here};
 use super::group::{self, ReadLine};
 use super::log::{KeyReference, LogRecord, MAX_HASH_LENGTH};
@@ -28,9 +30,9 @@ use super::peers::{
 use super::transmit::TransportAddress;
 use super::{Core, Phase};
 use crate::codec::{
-    AddressedSessionAnnouncement, Announcement, AnnouncementWithLine, AnyMessage, Check, CipherSuite, DecodeError,
-    Element, MESSAGE_HEADER_LENGTH, MessageKind, PACKET_HEADER_LENGTH, SliceWriter, label, longer_than_any_packet,
-    named_cipher_suite, read_message_header,
+    Announcement, AnnouncementWithLine, AnyMessage, Check, CipherSuite, DecodeError, Element, MESSAGE_HEADER_LENGTH,
+    MessageKind, PACKET_HEADER_LENGTH, SliceWriter, label, longer_than_any_packet, named_cipher_suite,
+    read_message_header,
 };
 use crate::crypto::Signer;
 use crate::signed::verify_signed;
@@ -169,6 +171,15 @@ pub(super) fn packet_past_its_limit(header: &[u8], message_length: u64, suite: O
     let packet = read_message_header(header).is_ok_and(|read| read.kind == MessageKind::Packet);
     let sealed_length = usize::try_from(message_length).unwrap_or(usize::MAX).saturating_sub(PACKET_HEADER_LENGTH);
     packet && suite.is_some_and(|suite| longer_than_any_packet(sealed_length, suite))
+}
+
+/// The bytes that `announcement` takes as it is written.
+fn length_written(announcement: &Announcement<'_>, suite: CipherSuite) -> Result<usize, Failure> {
+    let mut counter = crate::codec::Counter::new();
+    announcement
+        .write(suite, &mut counter)
+        .map_err(|_| Failure::new(Status::Internal, SECTION_ANNOUNCEMENT, here!()))?;
+    Ok(counter.total())
 }
 
 /// The facts of a line that checked: whose line, and what the group state says of the two.
@@ -312,15 +323,13 @@ impl Core<'_> {
     pub(super) fn take_message(&mut self, from: &TransportAddress, bytes: &mut [u8]) -> Result<(), Refusal> {
         self.receiving_kind = read_message_header(bytes).ok().map(|header| header.kind);
         self.receiving_packet_kind = None;
-        let stopped = matches!(self.phase, Phase::Stopped(_));
+        let stopped = matches!(self.phase, Phase::Stopped(_)) || self.ends_after_deletions();
         let Some(held) = self.group.filter(|_| !stopped) else {
             self.read_without_taking(bytes)?;
             if stopped {
                 return Err(Discard::new(Rule::Stopped, c"api 3.3", here!()).into());
             }
-            // A device outside any group takes the messages of bootstrapping, which this version
-            // of the library does not take yet.
-            return Err(Discard::new(Rule::None, SECTION_MESSAGES, here!()).into());
+            return self.take_as_new_device(from, bytes);
         };
         let closed = |location| Refusal::Discard(Discard::new(Rule::GroupClosed, SECTION_CLOSED, location));
         if self.receiving_kind == Some(MessageKind::Packet) {
@@ -355,6 +364,9 @@ impl Core<'_> {
                 return Err(Discard::new(Rule::CopiedKey, SECTION_SEND_BACK, here!()).of(device).into());
             }
         }
+        if self.is_bootstrapped() {
+            Self::check_message_for_bootstrapped(&message)?;
+        }
         // After the group closure the host takes nothing but the announcements of group members and
         // evidence that its own key is copied (format 6.6).
         if self.is_closed()
@@ -377,6 +389,21 @@ impl Core<'_> {
             AnyMessage::KeyNotInGroup(message) => self.take_key_not_in_group(from, &message),
             AnyMessage::AnnouncementWithState(message) => self.take_announcement_with_state(from, &message, bytes),
             AnyMessage::CopiedKeyEvidence(message) => self.take_copied_key_evidence(&message, false),
+            AnyMessage::NewDeviceAnnouncement(message) if held.is_host() => {
+                self.take_new_device_announcement(from, &message, bytes)
+            }
+            AnyMessage::BootstrapDeviceAnnouncement(message) if held.is_host() => {
+                self.take_bootstrap_device_announcement(from, &message, bytes)
+            }
+            AnyMessage::ShortCodeAnnouncement(message) if held.is_host() => {
+                self.take_short_code_announcement(from, &message, bytes)
+            }
+            AnyMessage::ShortCodeDeviceAnnouncement(message) if held.is_host() => {
+                self.take_short_code_device_announcement(from, &message, bytes)
+            }
+            AnyMessage::ShortCodeDeviceConfirmation(message) if held.is_host() => {
+                self.take_short_code_device_confirmation(from, &message, bytes)
+            }
             _ => Err(Discard::new(Rule::None, SECTION_MESSAGES, here!()).into()),
         }
     }
@@ -384,7 +411,7 @@ impl Core<'_> {
     /// Reads `bytes` by the rules of format 3.5 without taking it: in the suite of the group held,
     /// or, outside a group, in the suite the message names, if the configuration has it. The
     /// rules that need a suite are left out when there is none.
-    fn read_without_taking(&self, bytes: &[u8]) -> Result<(), Discard> {
+    pub(super) fn read_without_taking(&self, bytes: &[u8]) -> Result<(), Discard> {
         let reading = |rule, location| Discard::new(rule, SECTION_READING, location);
         let length = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
         let header = bytes.get(..MESSAGE_HEADER_LENGTH).unwrap_or(bytes);
@@ -392,6 +419,7 @@ impl Core<'_> {
         let suite = self
             .group
             .map(|held| held.suite)
+            .or_else(|| self.bootstrapping.map(|bootstrapping| bootstrapping.suite))
             .or_else(|| named_cipher_suite(bytes).filter(|suite| self.config.supports(*suite)));
         if let Some(suite) = suite {
             AnyMessage::decode(bytes, suite).map_err(|error| reading(rule_of(&error), here!()))?;
@@ -433,8 +461,7 @@ impl Core<'_> {
 
     /// Takes an announcement that came alone: a group member takes only the host's, checked with
     /// the host's line it holds, and the host the announcement of any group member, checked with
-    /// the line of it that it holds (format 7.5). The announcements of new devices, which also come
-    /// alone, are not taken by this version of the library.
+    /// the line of it that it holds (format 7.5).
     fn take_host_announcement(
         &mut self,
         from: &TransportAddress,
@@ -444,21 +471,28 @@ impl Core<'_> {
         let held = self.group.ok_or_else(|| internal(here!()))?;
         let device = KeyReference::new(announcement.device()).ok_or_else(|| internal(here!()))?;
         if held.is_host() {
-            return self.take_hosted_announcement(from, announcement, device);
+            // Without a line it may be that of a former host that does not know this one yet (format 7.4).
+            self.take_hosted_announcement(from, announcement, device)?;
+            // A device it bootstrapped waits for the group state that names it, and needs no `HostLine`.
+            if self.hosted_line_of(device.as_bytes()).is_some() {
+                self.note_group_state_shown(device, false);
+            }
+            return Ok(());
         }
         if self.held_host_reference()? != device {
             return Err(Discard::new(Rule::LineNotHeld, SECTION_ANNOUNCEMENT, here!()).of(device).into());
         }
-        let (own, _) = self.own_line_facts()?;
-        let facts = LineFacts {
-            line_index: held.host,
-            link: PeerLink {
-                is_host: true,
-                may_send_to: own.line.line.permissions.contains(held.host),
-                may_receive_from: true,
-            },
+        // A device that was bootstrapped has no line yet, and exchanges no transfers.
+        let (may_send_to, may_receive_from) = if self.is_bootstrapped() {
+            (false, false)
+        } else {
+            (self.own_line_facts()?.0.line.line.permissions.contains(held.host), true)
         };
-        self.take_checked_announcement(from, announcement, MemberKey::HostLine, facts, device)
+        let facts =
+            LineFacts { line_index: held.host, link: PeerLink { is_host: true, may_send_to, may_receive_from } };
+        self.take_checked_announcement(from, announcement, MemberKey::HostLine, facts, device)?;
+        self.owe_evidence_to_host();
+        Ok(())
     }
 
     /// Takes the announcement of a group member at the host, alone or beside a line: checked with
@@ -478,9 +512,13 @@ impl Core<'_> {
             if self.is_closed() {
                 return Err(Discard::new(Rule::LineNotHeld, SECTION_CLOSED, here!()).of(device).into());
             }
+            // A device it bootstrapped is checked with the key of its admission request (format 8.5).
+            if let Some(taken) = self.take_bootstrapped_announcement(from, announcement, device) {
+                return taken;
+            }
             // A device the group state does not name learns from the host that the group owner
             // removed it (format 7.6).
-            return self.answer_not_in_group(from, device, announcement.epoch(), announcement.session_key());
+            return self.answer_not_in_group(from, device, announcement);
         };
         let full = self.hosted_full_group_state()?.ok_or_else(|| internal(here!()))?;
         let line = super::host::line_at(&full, line_index).ok_or_else(|| internal(here!()))?;
@@ -506,11 +544,14 @@ impl Core<'_> {
         let held = self.group.ok_or_else(|| internal(here!()))?;
         let device = KeyReference::new(message.announcement.device()).ok_or_else(|| internal(here!()))?;
         // The host holds every line of its group state and checks each announcement with the line
-        // it holds; the line beside it is not needed (format 7.5). Its group state number tells
-        // whether the member knows this host.
+        // it holds; the line beside it is not needed (format 7.5). Which group state that line is of
+        // tells whether the member knows this host.
         if self.hosted.is_some() {
+            let shows_hosted = self.is_line_of_hosted(message)?;
             self.take_hosted_announcement(from, &message.announcement, device)?;
-            self.note_group_state_shown(device, message.group_state_number);
+            if self.hosted_line_of(device.as_bytes()).is_some() {
+                self.note_group_state_shown(device, shows_hosted);
+            }
             return Ok(());
         }
         // The host's announcement is checked with the host's line held, whatever line comes beside
@@ -539,21 +580,19 @@ impl Core<'_> {
             }
             return Err(self.send_back(from, slot, device));
         }
-        // 1. The epoch and the group state number: a later one is asked of the host (format 7.5,
-        // 9.11); an announcement of an earlier epoch has no Group the receiver keeps (format 7.1).
+        // 1. The epoch and the group state: a later group state is asked of the host (format 7.5, 9.11). An
+        // announcement of an epoch whose Group the receiver does not hold is discarded without an answer
+        // (format 7.1, 3.5): of a later epoch it learns from its host.
         let epoch = message.announcement.epoch();
-        if epoch > held.epoch {
-            self.owe_state_request(epoch, message.group_state_number);
-            return Err(discard(Rule::GroupStateNumber, here!()));
-        }
-        if epoch < held.epoch {
+        let shown = (message.group_state_epoch, message.group_state_number);
+        let shown_to_held = shown.cmp(&(held.state_epoch, held.group_state_number));
+        if epoch < held.epoch || epoch > held.epoch && shown_to_held != Ordering::Greater {
             return Err(discard(Rule::Epoch, here!()));
         }
-        if message.group_state_number > held.group_state_number {
-            self.owe_state_request(epoch, message.group_state_number);
-            return Err(discard(Rule::GroupStateNumber, here!()));
-        }
-        if message.group_state_number < held.group_state_number {
+        if shown_to_held != Ordering::Equal {
+            if shown_to_held == Ordering::Greater {
+                self.owe_state_request(message.group_state_epoch, message.group_state_number);
+            }
             return Err(discard(Rule::GroupStateNumber, here!()));
         }
         let line = &message.line;
@@ -574,7 +613,8 @@ impl Core<'_> {
         let their_permits = line.line.permissions.contains(held.own_index);
         if !held.is_host() && !own_permits && !their_permits {
             // The line of a device whose place in a later group state was not known yet: no
-            // permission links the two any longer, so their pipe ends (format 7.2).
+            // permission links the two any longer, so their pipe ends and its session is not held
+            // any more (format 7.2, 7.5).
             if let Some(slot) = self.peer_slot(device.as_bytes()).filter(|slot| self.place_unknown(*slot)) {
                 self.take_place(slot, their_index, PeerLink::default(), NO_MORE_EVENTS)?;
                 self.step(SECTION_ANNOUNCEMENT, here!());
@@ -605,7 +645,7 @@ impl Core<'_> {
 
     /// Takes an announcement whose line checked: the epoch, the addressee and the signature, then
     /// the session rules of format 7.5 and the encapsulation of an addressed announcement.
-    fn take_checked_announcement(
+    pub(super) fn take_checked_announcement(
         &mut self,
         from: &TransportAddress,
         announcement: &Announcement<'_>,
@@ -627,35 +667,44 @@ impl Core<'_> {
         }
         let session = self.reference(label::SESSION_REFERENCE, announcement.session_key())?;
         let boot_count = announcement.boot_count();
-        let (slot, new_session) = match self.peer_slot(device.as_bytes()) {
+        let (place, new_session) = match self.peer_slot(device.as_bytes()) {
             Some(slot) => {
-                let (held_boot_count, held_session, held_epoch) = self
+                let (held_boot_count, held_session, held_epoch, held_length) = self
                     .peer_table
                     .get(slot)
                     .and_then(|entry| entry.peer.as_ref())
-                    .map(|peer| (peer.boot_count, peer.session, peer.epoch))
+                    .map(|peer| (peer.boot_count, peer.session, peer.epoch, peer.announcement_length))
                     .ok_or_else(|| internal(here!()))?;
                 match boot_count.cmp(&held_boot_count) {
                     // A session is of one epoch: it ends at an owner key update (format 7.1).
-                    core::cmp::Ordering::Equal if held_session == session && held_epoch != announcement.epoch() => {
+                    Ordering::Equal if held_session == session && held_epoch != announcement.epoch() => {
                         return Err(discard(Rule::Epoch, c"format 7.1", here!()));
                     }
-                    core::cmp::Ordering::Equal if held_session == session => (slot, false),
+                    Ordering::Equal if held_session == session => (Some(slot), false),
                     // The host takes no evidence about another key after the group closure (format 6.6).
-                    core::cmp::Ordering::Equal if self.is_closed() => {
+                    Ordering::Equal if self.is_closed() => {
                         return Err(discard(Rule::GroupClosed, SECTION_CLOSED, here!()));
                     }
+                    // The session held came in a bootstrapping exchange, whose messages are no evidence.
+                    Ordering::Equal if held_length == 0 => {
+                        return Err(discard(Rule::Session, c"format 7.3", here!()));
+                    }
                     // Another key with the same boot count is copied key evidence (format 7.3).
-                    core::cmp::Ordering::Equal => {
+                    Ordering::Equal => {
                         return self.evidence_from_sessions(slot, device, announcement, member_key);
                     }
                     // A lower boot count is answered with the announcement held (format 7.3).
-                    core::cmp::Ordering::Less => return Err(self.send_back(from, slot, device)),
+                    Ordering::Less => return Err(self.send_back(from, slot, device)),
                     // A later session replaces the one held and ends its pipe (format 7.5).
-                    core::cmp::Ordering::Greater => (slot, true),
+                    Ordering::Greater => (Some(slot), true),
                 }
             }
-            None => (self.free_peer_slot().ok_or_else(|| discard(Rule::Capacity, c"api 10", here!()))?, true),
+            // One before a session taken in the own session, whose pipe ended, is not taken either, and
+            // there is no announcement held to send back (format 7.5).
+            None if self.is_before_session_taken(device, boot_count) => {
+                return Err(discard(Rule::Session, SECTION_ANNOUNCEMENT, here!()));
+            }
+            None => (self.free_peer_slot(), true),
         };
         // A session public key Encap refuses is no session: the one held stays (format 4.9, 7.5).
         if new_session && !self.encapsulation_takes(announcement.session_key())? {
@@ -663,10 +712,10 @@ impl Core<'_> {
         }
         // The announcement is kept as it came, to be sent back (format 7.3); one too long for its
         // place is not taken.
-        let mut counter = crate::codec::Counter::new();
-        announcement.write(held.suite, &mut counter).map_err(|_| internal(here!()))?;
-        let announcement_length = counter.total();
-        if new_session && announcement_length > super::peers::held_announcement_room(held.suite) {
+        let announcement_length = length_written(announcement, held.suite)?;
+        // The first announcement of a session known from a bootstrapping exchange is kept too.
+        let keeps = new_session || place.is_some_and(|slot| self.holds_no_announcement(slot));
+        if keeps && announcement_length > super::peers::held_announcement_room(held.suite) {
             return Err(discard(Rule::Capacity, SECTION_ANNOUNCEMENT, here!()));
         }
         // The encapsulation of an addressed announcement, before anything is kept: a rejected
@@ -674,10 +723,12 @@ impl Core<'_> {
         let mut their_secret = zeroize::Zeroizing::new([0; MAX_SHARED_SECRET_LENGTH]);
         let mut their_encapsulation = [0; MAX_HASH_LENGTH];
         let decapsulated = match announcement {
-            Announcement::Addressed(addressed) if new_session || self.needs_their_secret(slot) => {
+            Announcement::Addressed(addressed)
+                if new_session || place.is_some_and(|slot| self.needs_their_secret(slot)) =>
+            {
                 let length = held.suite.lengths().shared_secret;
                 let secret = their_secret.get_mut(..length).ok_or_else(|| internal(here!()))?;
-                if !self.decapsulate(addressed, secret)? {
+                if !self.decapsulate(addressed.encapsulation, secret)? {
                     return Err(discard(Rule::Decapsulation, c"format 4.9", here!()));
                 }
                 let reference = self.reference(label::ENCAPSULATION_REFERENCE, addressed.encapsulation)?;
@@ -689,6 +740,17 @@ impl Core<'_> {
             }
             _ => false,
         };
+        // Every check has passed, but every place for a session is taken.
+        let Some(slot) = place else {
+            self.begin_session_for_room()?;
+            return Err(discard(Rule::Capacity, SECTION_ANNOUNCEMENT, here!()));
+        };
+        // Without room to remember this session, the device begins a new session of its own, in which
+        // nothing is remembered yet; the other device announces its session again to that one.
+        if !self.remember_taken(device, boot_count) {
+            self.begin_session()?;
+            return Err(discard(Rule::Capacity, SECTION_ANNOUNCEMENT, here!()));
+        }
         // The line of a session held, which came in the announcement, gives the place of the
         // device in a later group state held (format 9.13).
         if !new_session
@@ -703,20 +765,65 @@ impl Core<'_> {
             self.end_transfers(Some(device), super::transfers::EndReason::PeerRestarted);
             self.end_pipe(slot);
             self.keep_peer_session(slot, device, facts, session, announcement)?;
+        }
+        if keeps {
             self.keep_announcement(slot, announcement, announcement_length)?;
         }
         if decapsulated {
-            let length = held.suite.lengths().shared_secret;
-            let bytes = peer_bytes(self.areas.peer_bytes, held.suite, slot).ok_or_else(|| internal(here!()))?;
-            bytes.their_secret.copy_from_slice(their_secret.get(..length).ok_or_else(|| internal(here!()))?);
-            let peer =
-                self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()).ok_or_else(|| internal(here!()))?;
-            peer.pipe.their_secret = true;
-            peer.pipe.their_encapsulation = their_encapsulation;
+            self.keep_their_secret(slot, held.suite, &their_secret, their_encapsulation)?;
         }
         self.remember_address(slot, from, self.time);
         self.step(SECTION_ANNOUNCEMENT, here!());
         Ok(())
+    }
+
+    /// Keeps the secret that the device of slot `slot` encapsulated, in the first bytes of `secret`, and the
+    /// reference of its encapsulation in the pipe with it.
+    fn keep_their_secret(
+        &mut self,
+        slot: usize,
+        suite: CipherSuite,
+        secret: &[u8; MAX_SHARED_SECRET_LENGTH],
+        encapsulation: [u8; MAX_HASH_LENGTH],
+    ) -> Result<(), Failure> {
+        let internal = |location| Failure::new(Status::Internal, SECTION_ANNOUNCEMENT, location);
+        let bytes = peer_bytes(self.areas.peer_bytes, suite, slot).ok_or_else(|| internal(here!()))?;
+        let secret = secret.get(..suite.lengths().shared_secret).ok_or_else(|| internal(here!()))?;
+        bytes.their_secret.copy_from_slice(secret);
+        let peer =
+            self.peer_table.get_mut(slot).and_then(|entry| entry.peer.as_mut()).ok_or_else(|| internal(here!()))?;
+        peer.pipe.their_secret = true;
+        peer.pipe.their_encapsulation = encapsulation;
+        Ok(())
+    }
+
+    /// Makes room for the session of one more device when every place is taken: if some of the sessions held
+    /// are of devices that have not shown their lines in the group state held, the device forgets them and
+    /// begins a new session, as without room to remember a boot count (format 7.5). Every device that
+    /// exchanges packets with it answers the announcement of that session, also one whose session was
+    /// forgotten; a device that the group state names no more cannot. Without such sessions nothing changes. Only
+    /// a new group state brings such sessions, so no announcement begins one session after another.
+    fn begin_session_for_room(&mut self) -> Result<(), Failure> {
+        if !(0..self.peer_table.len()).any(|slot| self.place_unknown(slot)) {
+            return Ok(());
+        }
+        // First the session, which may have no room for its record: then nothing is forgotten.
+        self.begin_session()?;
+        for slot in 0..self.peer_table.len() {
+            if self.place_unknown(slot) {
+                self.forget_peer(slot);
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether the session of slot `slot` is known from a bootstrapping exchange only, without an
+    /// announcement that others can check.
+    fn holds_no_announcement(&self, slot: usize) -> bool {
+        self.peer_table
+            .get(slot)
+            .and_then(|entry| entry.peer.as_ref())
+            .is_some_and(|peer| peer.announcement_length == 0)
     }
 
     /// Whether the pipe of slot `slot` still needs the secret of the other device: it holds
@@ -737,7 +844,7 @@ impl Core<'_> {
 
     /// Keeps a new session of a device in slot `slot`: its line facts, its boot count, its session
     /// and its session public key; a new pipe begins.
-    fn keep_peer_session(
+    pub(super) fn keep_peer_session(
         &mut self,
         slot: usize,
         device: KeyReference,
@@ -777,9 +884,10 @@ impl Core<'_> {
             certificate_owed: false,
             evidence_from: None,
             closing_from,
-            shown: GroupStateShown::NotEarlier,
+            shown: GroupStateShown::None,
             host_line: HostLineAnswer::NotOwed,
             update_owed: None,
+            unnamed_from: None,
             marks,
             pipe: Pipe::new(),
         });
@@ -816,10 +924,15 @@ impl Core<'_> {
     /// this kind waits at a time.
     pub(super) fn send_back(&mut self, from: &TransportAddress, slot: usize, device: KeyReference) -> Refusal {
         let discard = |rule, location| Refusal::Discard(Discard::new(rule, SECTION_SEND_BACK, location).of(device));
-        let copied =
-            self.peer_table.get(slot).and_then(|entry| entry.peer.as_ref()).is_some_and(|peer| peer.marks.key_copied);
-        if copied {
+        let Some(peer) = self.peer_table.get(slot).and_then(|entry| entry.peer.as_ref()) else {
+            return discard(Rule::Session, here!());
+        };
+        if peer.marks.key_copied {
             return discard(Rule::CopiedKey, here!());
+        }
+        // The session of a bootstrapping exchange was announced in no message that others can check.
+        if peer.announcement_length == 0 {
+            return discard(Rule::Session, here!());
         }
         if self.clear_reply.is_some() {
             return discard(Rule::Capacity, here!());
@@ -910,9 +1023,9 @@ impl Core<'_> {
         Ok(verify_signed(crypto, Signer::Device, key, &group, to_be_signed, signature).is_ok())
     }
 
-    /// `Decap` of the encapsulation of `addressed` with the own session private key into `secret`; false
-    /// if it is rejected (format 4.9).
-    fn decapsulate(&self, addressed: &AddressedSessionAnnouncement<'_>, secret: &mut [u8]) -> Result<bool, Failure> {
+    /// `Decap` of `encapsulation` with the own session private key into `secret`; false if it is
+    /// rejected (format 4.9).
+    pub(super) fn decapsulate(&self, encapsulation: &[u8], secret: &mut [u8]) -> Result<bool, Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_ADDRESSED, location);
         let (suite, crypto) = self.group_crypto()?;
         let private = self
@@ -921,7 +1034,7 @@ impl Core<'_> {
             .get(..crypto.private_lengths().kem_private_key)
             .ok_or_else(|| internal(here!()))?;
         let public = self.areas.session_public.get(..suite.lengths().session_key).ok_or_else(|| internal(here!()))?;
-        Ok(crypto.kem_decap(addressed.encapsulation, private, public, secret).is_ok())
+        Ok(crypto.kem_decap(encapsulation, private, public, secret).is_ok())
     }
 }
 

@@ -124,7 +124,7 @@ pub fn send_transfer(world: &mut World, test: &str, sender: &Member, receiver: &
                 packet == RUN_TRANSFER_LENGTH,
                 RUN_PAYLOAD,
             )?;
-            step_ok(world, test, "api.md 4.4, format 9.5", call)?;
+            step_ok(world, test, "api.md 6.1, format 9.5", call)?;
         }
     }
     settle_network(world, test)?;

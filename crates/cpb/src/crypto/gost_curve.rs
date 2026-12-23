@@ -2,7 +2,8 @@
 // Copyright (C) 2026 HunterEwok
 
 //! The elliptic curves of GOST R 34.10-2012 that suite 0x0005 uses (format 4.7): signatures of
-//! RFC 7091, Section 6, and the ECDHE of RFC 9367, Section 6.1.1.
+//! RFC 7091, Section 6, the ECDHE of RFC 9367, Section 6.1.1, and the points of SESPAKE
+//! (RFC 8133; format 8.6).
 //!
 //! - A curve is `y^2 = x^3 + a x + b` over the prime field of `p`, with a subgroup of prime order
 //!   `q` and the cofactor `h = m / q` (RFC 7836, Appendix A).
@@ -11,6 +12,7 @@
 //!   EUROCRYPT 2016, Algorithm 1 (any `a`). On a curve with points of order 2 they fail only for
 //!   two points whose difference has order 2; every sum here is of two points whose difference is
 //!   in the subgroup of order `q`, or a doubling, so none of them fails (see [`Curve::multiply`]).
+//!   The one exception is a sum with a share of SESPAKE (see [`Curve::add`]).
 //! - A scalar multiple is taken by a Montgomery ladder over every bit of the scalar, with the
 //!   same operations whatever its value; the arithmetic is that of `crypto-bigint`, whose
 //!   Montgomery forms, inversion and reduction run in time that does not depend on the values.
@@ -39,6 +41,15 @@ pub(super) struct Point<const LIMBS: usize> {
 }
 
 impl<const LIMBS: usize> Point<LIMBS> {
+    /// `other` in place of `self` if `choice` is true, with the same operations either way.
+    pub(super) fn select(&self, other: &Self, choice: Choice) -> Self {
+        Self {
+            x: self.x.ct_select(&other.x, choice),
+            y: self.y.ct_select(&other.y, choice),
+            z: self.z.ct_select(&other.z, choice),
+        }
+    }
+
     /// Swaps `self` and `other` if `choice` is true, with the same operations either way.
     fn swap_if(&mut self, other: &mut Self, choice: Choice) {
         self.x.ct_swap(&mut other.x, choice);
@@ -125,7 +136,10 @@ impl<const LIMBS: usize> Curve<LIMBS> {
     }
 
     /// `P + Q`: Algorithm 1 of Renes, Costello and Batina, step for step, for any `a`.
-    fn add(&self, first: &Point<LIMBS>, second: &Point<LIMBS>) -> Point<LIMBS> {
+    ///
+    /// For two points whose difference has order 2 all three coordinates of the result are zero, and
+    /// [`Self::is_infinity`] holds for it and for every multiple of it.
+    pub(super) fn add(&self, first: &Point<LIMBS>, second: &Point<LIMBS>) -> Point<LIMBS> {
         let (x1, y1, z1) = (first.x, first.y, first.z);
         let (x2, y2, z2) = (second.x, second.y, second.z);
         let mut t0 = x1.mul(&x2);
@@ -176,7 +190,7 @@ impl<const LIMBS: usize> Curve<LIMBS> {
     /// The two points of the ladder always differ by `point`, so each sum is exception-free when
     /// `point` is not of order 2: a caller passes a point of the subgroup of order `q`, or checks
     /// first that its y coordinate is not zero.
-    fn multiply(&self, point: &Point<LIMBS>, scalar: &Uint<LIMBS>) -> Point<LIMBS> {
+    pub(super) fn multiply(&self, point: &Point<LIMBS>, scalar: &Uint<LIMBS>) -> Point<LIMBS> {
         let mut low = self.infinity();
         let mut high = *point;
         let mut bit = ladder_steps::<LIMBS>();
@@ -193,7 +207,7 @@ impl<const LIMBS: usize> Curve<LIMBS> {
     }
 
     /// `h · point`, a point of the subgroup of order `q` (RFC 9367, Section 6.1.1, step 6).
-    fn clear_cofactor(&self, point: &Point<LIMBS>) -> Point<LIMBS> {
+    pub(super) fn clear_cofactor(&self, point: &Point<LIMBS>) -> Point<LIMBS> {
         let mut result = *point;
         for _ in 0..self.cofactor_doublings {
             result = self.add(&result, &result);
@@ -228,8 +242,41 @@ impl<const LIMBS: usize> Curve<LIMBS> {
         Ok((point.x.mul(&inverse).retrieve(), point.y.mul(&inverse).retrieve()))
     }
 
+    /// The base point `P`.
+    pub(super) const fn base(&self) -> &Point<LIMBS> {
+        &self.base
+    }
+
+    /// `-point`.
+    pub(super) const fn negate(point: &Point<LIMBS>) -> Point<LIMBS> {
+        Point { x: point.x, y: point.y.neg(), z: point.z }
+    }
+
+    /// Whether `point` is the point at infinity.
+    pub(super) fn is_infinity(&self, point: &Point<LIMBS>) -> Choice {
+        point.z.ct_eq(&FixedMontyForm::zero(&self.field))
+    }
+
+    /// The scalar of `low | high`, each of the bytes of a scalar and little-endian, modulo `q`.
+    pub(super) fn reduce_scalar(&self, low: &[u8], high: &[u8]) -> Result<Zeroizing<Uint<LIMBS>>, CryptoError> {
+        if low.len() != Self::BYTES || high.len() != Self::BYTES {
+            return Err(CryptoError::Length);
+        }
+        let wide = Zeroizing::new((Uint::<LIMBS>::from_le_slice(low), Uint::<LIMBS>::from_le_slice(high)));
+        Ok(Zeroizing::new(Uint::rem_wide(*wide, &self.order)))
+    }
+
+    /// `h * scalar mod q`, `h` being the cofactor.
+    pub(super) fn times_cofactor(&self, scalar: &Uint<LIMBS>) -> Zeroizing<Uint<LIMBS>> {
+        let mut multiple = Zeroizing::new(self.scalar(scalar));
+        for _ in 0..self.cofactor_doublings {
+            *multiple = multiple.double();
+        }
+        Zeroizing::new(multiple.retrieve())
+    }
+
     /// Writes `x | y` of `point`, each little-endian.
-    fn encode(point: &Point<LIMBS>, out: &mut [u8]) -> Result<(), CryptoError> {
+    pub(super) fn encode(point: &Point<LIMBS>, out: &mut [u8]) -> Result<(), CryptoError> {
         if out.len() != Self::POINT_BYTES {
             return Err(CryptoError::Length);
         }
@@ -296,6 +343,7 @@ impl<const LIMBS: usize> Curve<LIMBS> {
     /// of the core, read little-endian and reduced modulo `q`. [`CryptoError::Sign`] if `k`, `r`
     /// or `s` is zero, which happens with a probability of about `1 / q`: the caller signs again
     /// with new bytes.
+    #[cfg(any(test, feature = "key-in-library"))]
     pub(super) fn sign_digest(
         &self,
         private: &Uint<LIMBS>,
@@ -315,6 +363,7 @@ impl<const LIMBS: usize> Curve<LIMBS> {
     }
 
     /// `(r, s)` with the given `k`, `0 < k < q`, written `r | s`, each little-endian.
+    #[cfg(any(test, feature = "key-in-library"))]
     pub(super) fn sign_with_k(
         &self,
         private: &Uint<LIMBS>,

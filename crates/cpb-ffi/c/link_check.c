@@ -23,10 +23,10 @@
 
 /*
  * The parts of the interface the library under test was built with: by default the default build
- * of the crate, which has all three. A check of another build defines it on the command line.
+ * of the crate, which has both. A check of another build defines it on the command line.
  */
 #ifndef EXPECTED_BUILD_FEATURES
-#define EXPECTED_BUILD_FEATURES (CPB_BUILD_FEATURE_HOST | CPB_BUILD_FEATURE_TOOL | CPB_BUILD_FEATURE_KEY_IN_LIBRARY)
+#define EXPECTED_BUILD_FEATURES (CPB_BUILD_FEATURE_HOST | CPB_BUILD_FEATURE_KEY_IN_LIBRARY)
 #endif
 
 /*
@@ -169,6 +169,8 @@ static const generic_function every_function[] = {
     (generic_function)&cpb_status_class,
     (generic_function)&cpb_status_text,
     (generic_function)&cpb_describe_log_record,
+    (generic_function)&cpb_make_owner_key_pair,
+    (generic_function)&cpb_sign_with_owner_key,
     (generic_function)&cpb_core_memory_size,
     (generic_function)&cpb_core_init,
     (generic_function)&cpb_core_wipe,
@@ -178,7 +180,6 @@ static const generic_function every_function[] = {
     (generic_function)&cpb_core_generate_device_key,
     (generic_function)&cpb_core_set_external_device_key,
     (generic_function)&cpb_core_get_device_key,
-    (generic_function)&cpb_core_bind_group,
     (generic_function)&cpb_core_start_session,
     (generic_function)&cpb_core_set_session_lifetime,
     (generic_function)&cpb_core_receive,
@@ -214,42 +215,20 @@ static const generic_function every_function[] = {
     (generic_function)&cpb_core_close_short_code_window,
     (generic_function)&cpb_core_enter_short_code,
     (generic_function)&cpb_core_revoke_bootstrapping_code,
-    (generic_function)&cpb_tool_memory_size,
-    (generic_function)&cpb_tool_init,
-    (generic_function)&cpb_tool_wipe,
-    (generic_function)&cpb_tool_set_diagnostics_mode,
-    (generic_function)&cpb_tool_add_entropy,
-    (generic_function)&cpb_tool_load_record,
-    (generic_function)&cpb_tool_set_external_owner_keys,
-    (generic_function)&cpb_tool_set_external_next_owner_key,
-    (generic_function)&cpb_tool_poll_signature_request,
-    (generic_function)&cpb_tool_supply_signature,
-    (generic_function)&cpb_tool_cancel_signature_request,
-    (generic_function)&cpb_tool_poll_key_erasure,
-    (generic_function)&cpb_tool_confirm_key_erasure,
-    (generic_function)&cpb_tool_create_group,
-    (generic_function)&cpb_tool_get_group,
-    (generic_function)&cpb_tool_draft_begin,
-    (generic_function)&cpb_tool_draft_add_member,
-    (generic_function)&cpb_tool_draft_remove_member,
-    (generic_function)&cpb_tool_draft_find_member,
-    (generic_function)&cpb_tool_draft_set_permissions,
-    (generic_function)&cpb_tool_draft_set_host,
-    (generic_function)&cpb_tool_draft_set_session_lifetime,
-    (generic_function)&cpb_tool_draft_set_group_name,
-    (generic_function)&cpb_tool_approve_draft,
-    (generic_function)&cpb_tool_update_owner_key,
-    (generic_function)&cpb_tool_close_group,
-    (generic_function)&cpb_tool_release_alternate_group_state,
-    (generic_function)&cpb_tool_give_owner_key_update,
-    (generic_function)&cpb_tool_request_admission_requests,
-    (generic_function)&cpb_tool_receive,
-    (generic_function)&cpb_tool_poll_transmit,
-    (generic_function)&cpb_tool_poll_store,
-    (generic_function)&cpb_tool_confirm_store,
-    (generic_function)&cpb_tool_poll_event,
-    (generic_function)&cpb_tool_poll_log,
-    (generic_function)&cpb_tool_last_error,
+    (generic_function)&cpb_core_create_group,
+    (generic_function)&cpb_core_take_group_copy,
+    (generic_function)&cpb_core_get_admission_request,
+    (generic_function)&cpb_core_drop_admission_request,
+    (generic_function)&cpb_core_draft_begin,
+    (generic_function)&cpb_core_draft_add_member,
+    (generic_function)&cpb_core_draft_remove_member,
+    (generic_function)&cpb_core_draft_find_member,
+    (generic_function)&cpb_core_draft_set_permissions,
+    (generic_function)&cpb_core_draft_set_session_lifetime,
+    (generic_function)&cpb_core_draft_set_group_name,
+    (generic_function)&cpb_core_approve_draft,
+    (generic_function)&cpb_core_update_owner_key,
+    (generic_function)&cpb_core_sign_group_closure,
 };
 
 static int failures = 0;
@@ -276,11 +255,10 @@ static void count_answer(part_answers *answers, cpb_status status)
     }
 }
 
-/* Every function of the host, called with no core: a written one refuses the argument. */
+/* Every function of the host, called with no core: one that is built refuses the argument. */
 static part_answers host_answers(void)
 {
     part_answers answers = {0u, 0u};
-    count_answer(&answers, cpb_core_bind_group(NULL, NULL));
     count_answer(&answers, cpb_core_suspend_member(NULL, 0, NULL));
     count_answer(&answers, cpb_core_cancel_suspension(NULL, 0, NULL));
     count_answer(&answers, cpb_core_certify_group_state(NULL, 0));
@@ -288,64 +266,40 @@ static part_answers host_answers(void)
     count_answer(&answers, cpb_core_accept_bootstrapping_code(NULL, 0, 0, NULL, 0, NULL));
     count_answer(&answers, cpb_core_enter_short_code(NULL, 0, 0, NULL, 0, NULL));
     count_answer(&answers, cpb_core_revoke_bootstrapping_code(NULL, 0, 0));
+    count_answer(&answers, cpb_core_create_group(NULL, (cpb_cipher_suite)0, NULL, 0, NULL, 0));
+    count_answer(&answers, cpb_core_take_group_copy(NULL, 0, 0, 0, NULL, 0, NULL, 0));
+    count_answer(&answers, cpb_core_get_admission_request(NULL, 0, NULL));
+    count_answer(&answers, cpb_core_drop_admission_request(NULL, NULL, 0));
+    count_answer(&answers, cpb_core_draft_begin(NULL));
+    count_answer(&answers, cpb_core_draft_add_member(NULL, NULL, 0, NULL, 0, NULL));
+    count_answer(&answers, cpb_core_draft_remove_member(NULL, NULL));
+    count_answer(&answers, cpb_core_draft_find_member(NULL, NULL, NULL));
+    count_answer(&answers, cpb_core_draft_set_permissions(NULL, 0, 0, 0, false));
+    count_answer(&answers, cpb_core_draft_set_session_lifetime(NULL, 0));
+    count_answer(&answers, cpb_core_draft_set_group_name(NULL, NULL, 0));
+    count_answer(&answers, cpb_core_approve_draft(NULL, 0));
+    count_answer(&answers, cpb_core_update_owner_key(NULL, 0, NULL, 0, NULL, 0));
+    count_answer(&answers, cpb_core_sign_group_closure(NULL, NULL, 0));
     return answers;
 }
 
-/* Every function of the group owner's tool, called with no tool. */
-static part_answers tool_answers(void)
-{
-    part_answers answers = {0u, 0u};
-    count_answer(&answers, cpb_tool_memory_size(NULL, NULL));
-    count_answer(&answers, cpb_tool_init(NULL, NULL, 0, NULL));
-    count_answer(&answers, cpb_tool_wipe(NULL));
-    count_answer(&answers, cpb_tool_set_diagnostics_mode(NULL, (cpb_diagnostics_mode)0));
-    count_answer(&answers, cpb_tool_add_entropy(NULL, NULL, 0));
-    count_answer(&answers, cpb_tool_load_record(NULL, (cpb_record_kind)0, 0, 0, 0, NULL, 0));
-    count_answer(&answers, cpb_tool_set_external_owner_keys(NULL, NULL, 0, NULL, 0));
-    count_answer(&answers, cpb_tool_set_external_next_owner_key(NULL, NULL, 0));
-    count_answer(&answers, cpb_tool_poll_signature_request(NULL, NULL));
-    count_answer(&answers, cpb_tool_supply_signature(NULL, 0, NULL, 0));
-    count_answer(&answers, cpb_tool_cancel_signature_request(NULL, 0));
-    count_answer(&answers, cpb_tool_poll_key_erasure(NULL, NULL));
-    count_answer(&answers, cpb_tool_confirm_key_erasure(NULL, 0, (cpb_status)0, 0));
-    count_answer(&answers, cpb_tool_create_group(NULL, NULL, 0, NULL, 0));
-    count_answer(&answers, cpb_tool_get_group(NULL, NULL));
-    count_answer(&answers, cpb_tool_draft_begin(NULL, (cpb_draft_kind)0));
-    count_answer(&answers, cpb_tool_draft_add_member(NULL, NULL, 0, NULL, 0, NULL));
-    count_answer(&answers, cpb_tool_draft_remove_member(NULL, NULL));
-    count_answer(&answers, cpb_tool_draft_find_member(NULL, NULL, NULL));
-    count_answer(&answers, cpb_tool_draft_set_permissions(NULL, 0, 0, 0, 0));
-    count_answer(&answers, cpb_tool_draft_set_host(NULL, 0, 0));
-    count_answer(&answers, cpb_tool_draft_set_session_lifetime(NULL, 0));
-    count_answer(&answers, cpb_tool_draft_set_group_name(NULL, NULL, 0));
-    count_answer(&answers, cpb_tool_approve_draft(NULL));
-    count_answer(&answers, cpb_tool_update_owner_key(NULL));
-    count_answer(&answers, cpb_tool_close_group(NULL));
-    count_answer(&answers, cpb_tool_release_alternate_group_state(NULL));
-    count_answer(&answers, cpb_tool_give_owner_key_update(NULL, NULL, 0));
-    count_answer(&answers, cpb_tool_request_admission_requests(NULL));
-    count_answer(&answers, cpb_tool_receive(NULL, NULL, NULL, 0));
-    count_answer(&answers, cpb_tool_poll_transmit(NULL, NULL));
-    count_answer(&answers, cpb_tool_poll_store(NULL, NULL));
-    count_answer(&answers, cpb_tool_confirm_store(NULL, 0, (cpb_status)0, 0));
-    count_answer(&answers, cpb_tool_poll_event(NULL, NULL));
-    count_answer(&answers, cpb_tool_poll_log(NULL, NULL));
-    count_answer(&answers, cpb_tool_last_error(NULL, NULL));
-    return answers;
-}
-
-/* The function of keys the library holds, called with no core. */
+/* Every function of keys the library holds, called with no core and no place to write. */
 static part_answers key_in_library_answers(void)
 {
     part_answers answers = {0u, 0u};
     count_answer(&answers, cpb_core_generate_device_key(NULL, CPB_CIPHER_SUITE_P256_CHACHA20POLY1305_SHA256));
+    count_answer(&answers, cpb_make_owner_key_pair(CPB_CIPHER_SUITE_P256_CHACHA20POLY1305_SHA256, NULL, 0,
+                                                   NULL, 0, NULL, NULL, 0, NULL));
+    count_answer(&answers, cpb_sign_with_owner_key(CPB_CIPHER_SUITE_P256_CHACHA20POLY1305_SHA256, NULL, 0,
+                                                   NULL, 0, NULL, 0, NULL, 0, NULL));
     return answers;
 }
 
-/* The bit of a part whose every function is written, or none. */
-static uint32_t written_part(part_answers answers, uint32_t bit)
+/* Whether the functions of a part answer as the build says: all of them, or none with NOT_BUILT. */
+static int part_answers_as_built(part_answers answers, uint32_t bit)
 {
-    return answers.not_built == 0u ? bit : 0u;
+    unsigned not_built = ((uint32_t)(EXPECTED_BUILD_FEATURES) & bit) != 0u ? 0u : answers.functions;
+    return answers.not_built == not_built;
 }
 
 /* The configuration of the cores of this check, with one suite and the key where it says. */
@@ -1208,29 +1162,17 @@ int main(int argc, char **argv)
     cpb_suite_lengths lengths;
     const char *text = NULL;
     part_answers host = host_answers();
-    part_answers tool = tool_answers();
     part_answers key_in_library = key_in_library_answers();
-    uint32_t written = 0;
     uint32_t named = 0;
     uint32_t expected = (uint32_t)(EXPECTED_BUILD_FEATURES);
 
     expect(cpb_api_version() == CPB_API_VERSION, "cpb_api_version is the version of the header");
-    /*
-     * A part is named exactly when the build has it and every function of it is written; while it
-     * is being written some of them answer NOT_BUILT and the part is not named yet. A part left out
-     * of the build is never named, and all its functions answer NOT_BUILT.
-     */
-    written = written_part(host, CPB_BUILD_FEATURE_HOST) | written_part(tool, CPB_BUILD_FEATURE_TOOL) |
-              written_part(key_in_library, CPB_BUILD_FEATURE_KEY_IN_LIBRARY);
     named = cpb_build_features();
-    expect(named == (expected & written),
-           "cpb_build_features names exactly the parts the build has whose every function is written");
-    expect((expected & CPB_BUILD_FEATURE_HOST) != 0u || host.not_built == host.functions,
-           "every host function of a build without the host answers CPB_STATUS_NOT_BUILT");
-    expect((expected & CPB_BUILD_FEATURE_TOOL) != 0u || tool.not_built == tool.functions,
-           "every function of the tool in a build without the tool answers CPB_STATUS_NOT_BUILT");
-    expect((expected & CPB_BUILD_FEATURE_KEY_IN_LIBRARY) != 0u || key_in_library.not_built == key_in_library.functions,
-           "a build without keys in the library makes none");
+    expect(named == expected, "cpb_build_features names exactly the parts the build has");
+    expect(part_answers_as_built(host, CPB_BUILD_FEATURE_HOST),
+           "the host functions answer CPB_STATUS_NOT_BUILT exactly in a build without the host");
+    expect(part_answers_as_built(key_in_library, CPB_BUILD_FEATURE_KEY_IN_LIBRARY),
+           "the functions of keys in the library answer CPB_STATUS_NOT_BUILT exactly in a build without them");
 
     memset(&lengths, 0, sizeof lengths);
     lengths.struct_size = (uint32_t)sizeof lengths;
@@ -1255,8 +1197,8 @@ int main(int argc, char **argv)
     if ((named & CPB_BUILD_FEATURE_KEY_IN_LIBRARY) != 0u) {
         check_life_with_key_in_library();
     }
-    /* The group needs the host functions this version has written, and keys in the library. */
-    if (host.not_built < host.functions && (named & CPB_BUILD_FEATURE_KEY_IN_LIBRARY) != 0u) {
+    /* The group needs the host functions and keys in the library. */
+    if ((named & CPB_BUILD_FEATURE_HOST) != 0u && (named & CPB_BUILD_FEATURE_KEY_IN_LIBRARY) != 0u) {
         if (argc != 2) {
             expect(0, "the check is given the file of the group of four");
         } else {

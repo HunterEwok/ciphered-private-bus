@@ -3,8 +3,8 @@
 
 | Directory | Model | Tool | Check | Status |
 |---|---|---|---|---|
-| [`bus/`](bus/README.md) | The bus: group states, the host and suspensions, epochs, the owner key updates the host keeps, group closure, sessions, transfers, the receiver's thresholds, and an adversary that owns the network and may compromise any device. Proved for any size. | mypyvy with Z3; the proof also with CVC4 | `sh check_bus.sh` | checked |
-| [`keys/`](keys/README.md) | The keys and messages of the bus: what proves the origin of every message, bootstrapping of a new device by a bootstrapping code, and the sealed exchange of the group owner's tool with the host. | Tamarin | `sh check_keys.sh` | checked |
+| [`bus/`](bus/README.md) | The bus: group states, the host and suspensions, epochs, the owner key updates the host keeps, group closure, sessions, transfers, the receiver's thresholds, and an adversary that owns the network and may compromise any device. Proved for any size. | mypyvy with Z3 and with CVC4, each by itself | `sh check_bus.sh` | checked |
+| [`keys/`](keys/README.md) | The keys and messages of the bus: what proves the origin of every message, and bootstrapping of a new device by a bootstrapping code. | Tamarin | `sh check_keys.sh` | checked |
 | [`bus-ivy/`](bus-ivy/README.md) | A second, independent model of the rules of the bus, written from the specification. | Ivy | `ivy_check bus.ivy` reads the skeleton | in development |
 | [`keys-proverif/`](keys-proverif/README.md) | A second, independent model of the keys and messages of the bus, written from the specification. | ProVerif | `proverif keys.pv` reads the skeleton | in development |
 
@@ -19,39 +19,40 @@ the skeletons.
 ([`../docs/spec/goals.md`](../docs/spec/goals.md)) to the properties of the two models that bear on
 it: proven by the properties named, wider in a model as its note says, met outside the models where
 its note says, a definition with nothing to prove, or open. Every property of the models is named
-by at least one sentence, save the inductive invariants of the bus model and the runs the keys
-prover builds. A sentence that says that a device or the group owner does something also names, in
+by at least one sentence, save the inductive invariants of the bus model and the helper lemmas of the
+keys model, which only its proof needs; the comment above every other lemma of the keys model quotes
+its sentence. A sentence that says that a device or the group owner does something also names, in
 `runs`, a run of a model in which it does it: a run the keys prover builds or a satisfiable trace of
 the bus model. `python3 .github/scripts/check_goals_trace.py` checks the table in both directions,
 and a sentence that changes leaves its row stale and fails the check. That a property says what
-its sentence says is a judgment the check cannot make. 0 of the 214 sentences of the goals are
+its sentence says is a judgment the check cannot make. 0 of the 225 sentences of the goals are
 open; the check prints them on every run.
 
 ## Names in the models
 
-The texts of the models use the terms of the specification. The names inside `bus.pyv` and
-`keys.spthy`, and the comments in those two files, keep shorter or older words, so that the proved
-files stay as they were checked:
+The texts of the models use the terms of the specification, and so do the names of the lemmas and of
+the variants of `keys.spthy`. The other names inside `bus.pyv` and `keys.spthy`, and the comments in
+those two files, keep shorter or older words, so that the proved files stay as they were checked:
 
 | Term | `bus.pyv` | `keys.spthy` |
 |---|---|---|
 | group state certificate | `cstate` (sort), `l`, `the_l`, `has_l`, `take_cstate`; "certified group state" in comments | `cstate`, `CStateSigned`, `CStateTaken`; "certified group state" in comments |
 | certificate packet | `state_packet`, `hstate_packet`, `acc_state`, `host_send_state`; "state packet" in comments | `SendStatePacket`, `ReceiveStatePacket`, `StatePacketSent`, `StatePacketTaken`; "state packet" in comments |
-| key revocation | `l_copied`; a device held back by it is `marked`, `mark_kept` | the same term |
+| key revocation | `l_copied`; a device held back by it is `marked`, `no_packet_to_or_from_a_device_with_a_revoked_key` | the same term |
 
 ## Tools, methods and references
 
 ### Programs
 
-| Program | Version | What it does here |
-|---|---|---|
-| mypyvy [7] | commit cd80557 | Reads `bus.pyv`, writes the proof obligations and the queries for runs, and gives them to a solver. |
-| Z3 [6] | 5.5.0 | The solver mypyvy starts: answers every obligation of the proof; a run and a variant are asked of it first, and of CVC4 as well if Z3 has not answered in twenty seconds. |
-| CVC4 [10] | 1.8 | A second solver, asked the obligations of the proof once more. mypyvy starts it with finite model finding [11]. |
-| Tamarin prover [1] | 1.12.0 | Reads `keys.spthy` and proves or refutes each lemma. |
-| Maude [5] | 3.5.1 | Started by Tamarin itself for unification of terms modulo the equations of the model. |
-| Ivy [8] | 1.8.26 | Reads the skeleton of `bus-ivy/bus.ivy`; the model is in development. |
-| ProVerif [17] | 2.05 | Reads the skeleton of `keys-proverif/keys.pv`; the model is in development. |
+| Program | Institutions of the authors, year of the paper | Version | What it does here |
+|---|---|---|---|
+| Z3 [6] | Microsoft Research, 2008 | 5.5.0 | The solver mypyvy starts: answers every obligation of the proof; a run and a variant are asked of it as well. |
+| CVC4 [10] | New York University and University of Iowa, 2011 | 1.8 | A second solver, asked every obligation of the proof and every question about a run or a variant once more. mypyvy starts it with finite model finding [11]; a question it does not answer so is also put to it with enumerative instantiation [18]. |
+| Tamarin prover [1] | ETH Zurich and IMDEA Software Institute, 2013 | 1.12.0 | Reads `keys.spthy` and proves or refutes each lemma. |
+| Maude [5] | Universidad Complutense de Madrid, Universidad de Malaga, SRI International and University of Illinois at Urbana-Champaign, 2007 | 3.5.1 | Started by Tamarin itself for unification of terms modulo the equations of the model. |
+| ProVerif [17] | INRIA Paris, 2016 | 2.05 | Reads the skeleton of `keys-proverif/keys.pv`; the model is in development. |
+| Ivy [8] | Tel Aviv University, Microsoft Research and University of California at Berkeley, 2016 | 1.8.26 | Reads the skeleton of `bus-ivy/bus.ivy`; the model is in development. |
+| mypyvy [7] | University of Washington, Tel Aviv University and VMware Research, 2024 | commit cd80557 | Reads `bus.pyv`, writes the proof obligations and the queries for runs, and gives them to a solver. |
 
 ### Methods
 
@@ -69,18 +70,21 @@ The bus model:
   removed in turn (steps of the adversary, ghost cells and the network are not varied); the proof
   must fail, or the removal must be one of the listed harmless ones.
 - **A second solver.** The obligations of the proof are also given to CVC4, a solver written
-  independently of Z3.
-- **Restarts and a portfolio of solvers.** The time a solver takes on one question has a heavy
-  tail [14]: under one random seed it answers in a second, under another it gives no answer in
-  minutes. A question about a proof is therefore put again with a new seed and a longer limit, the
-  remedy shown for randomized algorithms of this kind in [13]. The limits are twenty seconds for two
-  pairs of seeds, then two minutes for the same pairs, then four minutes for a new seed and twice the
-  time for each new seed after it; they are not taken from the sequence of [13], because some
-  questions are answered surely but slowly, and many short tries would only cut them off. A question
-  about a run, or about a variant of the model, is put to Z3, and if Z3 has not answered in twenty
-  seconds to CVC4 beside it, and the first answer is taken, a portfolio of two solvers [15]; without
-  CVC4 it is put to Z3 alone.
-  The proof of the model itself is not shared so: each solver proves every obligation.
+  independently of Z3, and every question about a run or a variant of the model is answered by each
+  of the two by itself.
+- **Restarts and a portfolio of solvers.** The time a solver takes on one question has a heavy tail
+  [14]: under one random seed it answers in a second, under another it gives no answer in minutes. A
+  question about a proof is therefore put again with a new seed and a longer limit, the remedy shown
+  for randomized algorithms of this kind in [13]. The limits are twenty seconds for two pairs of
+  seeds, then two minutes for the same pairs, then four minutes for a new seed and twice the time
+  for each new seed after it; they are not taken from the sequence of [13], because some questions
+  are answered surely but slowly, and many short tries would only cut them off. A question about a
+  run, or about a variant of the model, is put to Z3 and to CVC4 beside it, at once for a run that
+  is looked for and otherwise if Z3 has not answered in twenty seconds, and the first answer gives a
+  first result, a portfolio of two solvers [15]; the other solver is then asked the same question
+  from nothing, by several differing attempts at once where one gives no answer. Without CVC4 it is
+  put to Z3 alone. The proof of the model itself is not shared so: each solver proves every
+  obligation.
 
 The keys model:
 
@@ -144,3 +148,6 @@ The keys model:
 17. B. Blanchet. Modeling and Verifying Security Protocols with the Applied Pi Calculus and
     ProVerif. Foundations and Trends in Privacy and Security 1(1-2), pp. 1-135, 2016.
     doi:10.1561/3300000004
+18. A. Reynolds, H. Barbosa, P. Fontaine. Revisiting Enumerative Instantiation. Tools and Algorithms
+    for the Construction and Analysis of Systems (TACAS 2018), Lecture Notes in Computer Science,
+    pp. 112-131. doi:10.1007/978-3-319-89963-3_7

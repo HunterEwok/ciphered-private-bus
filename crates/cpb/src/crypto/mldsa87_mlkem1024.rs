@@ -7,11 +7,13 @@
 //! The signatures are those of [`super::mldsa`], the key encapsulation that of
 //! [`super::mlkem1024`], the rest that of [`super::sha384_aes256gcm`]. Both signatures are hedged.
 
-use ml_dsa::MlDsa87;
-
+#[cfg(any(test, feature = "key-in-library"))]
+use super::LibrarySigner;
 use super::aead_stream::AeadStream;
+use super::mldsa::MlDsa87;
 use super::sha384_aes256gcm as common;
-use super::{CryptoError, Feed, HpkeIds, PrivateLengths, SignatureLengths, Signer, SuiteCrypto, mldsa, mlkem1024};
+use super::short_code::ShortCodeCrypto;
+use super::{CryptoError, Feed, PrivateLengths, SignatureLengths, Signer, SuiteCrypto, mldsa, mlkem1024};
 use crate::codec::CipherSuite;
 
 /// The provider of suite 0x0004.
@@ -32,22 +34,12 @@ const MLDSA_LENGTHS: SignatureLengths = SignatureLengths {
 /// The suite of this provider.
 const THIS_SUITE: CipherSuite = CipherSuite::MlDsa87MlKem1024Aes256GcmSha384;
 
-/// `kem_id` of ML-KEM-1024 (format 11.2; \[HPKE-PQ\], Sections 3 and 8.1).
-const KEM_ID: u16 = 0x0042;
-/// `kdf_id` of HKDF-SHA384 (RFC 9180, Section 7.2).
-const KDF_ID: u16 = 0x0002;
-/// `aead_id` of AES-256-GCM (RFC 9180, Section 7.3).
-const AEAD_ID: u16 = 0x0002;
 /// Bytes of the input keying material the core draws for a session key pair: the seed itself.
 const KEM_SEED_LENGTH: usize = mlkem1024::PRIVATE_KEY_LENGTH;
 
 impl SuiteCrypto for MlDsa87MlKem1024 {
     fn suite(&self) -> CipherSuite {
         THIS_SUITE
-    }
-
-    fn hpke_ids(&self) -> HpkeIds {
-        HpkeIds { kem: KEM_ID, kdf: KDF_ID, aead: AEAD_ID }
     }
 
     fn private_lengths(&self) -> PrivateLengths {
@@ -114,32 +106,49 @@ impl SuiteCrypto for MlDsa87MlKem1024 {
         mlkem1024::decapsulate(enc, private, public, shared)
     }
 
-    fn signature_key_pair(
-        &self,
-        signer: Signer,
-        candidate: &[u8],
-        private: &mut [u8],
-        public: &mut [u8],
-    ) -> Result<(), CryptoError> {
+    #[cfg(any(test, feature = "key-in-library"))]
+    fn library_signer(&self) -> &'static dyn LibrarySigner {
+        &SUITE
+    }
+
+    fn verify(&self, signer: Signer, public: &[u8], message: &[&[u8]], signature: &[u8]) -> Result<(), CryptoError> {
         // Both signers use ML-DSA-87 (format 4.6).
         let (Signer::Device | Signer::Owner) = signer;
+        mldsa::verify::<MlDsa87>(public, message, signature)
+    }
+
+    fn short_code(&self) -> Option<&'static dyn ShortCodeCrypto> {
+        Some(&super::spake2plus::SPAKE2_PLUS_P384)
+    }
+}
+
+#[cfg(any(test, feature = "key-in-library"))]
+impl LibrarySigner for MlDsa87MlKem1024 {
+    fn device_key_pair(&self, candidate: &[u8], private: &mut [u8], public: &mut [u8]) -> Result<(), CryptoError> {
         mldsa::key_pair::<MlDsa87>(candidate, private, public)
     }
 
-    fn sign(
+    fn owner_key_pair(&self, candidate: &[u8], private: &mut [u8], public: &mut [u8]) -> Result<(), CryptoError> {
+        mldsa::key_pair::<MlDsa87>(candidate, private, public)
+    }
+
+    fn sign_as_device(
         &self,
-        signer: Signer,
         private: &[u8],
         message: &[&[u8]],
         randomness: &[u8],
         signature: &mut [u8],
     ) -> Result<(), CryptoError> {
-        let (Signer::Device | Signer::Owner) = signer;
         mldsa::sign::<MlDsa87>(private, message, randomness, signature)
     }
 
-    fn verify(&self, signer: Signer, public: &[u8], message: &[&[u8]], signature: &[u8]) -> Result<(), CryptoError> {
-        let (Signer::Device | Signer::Owner) = signer;
-        mldsa::verify::<MlDsa87>(public, message, signature)
+    fn sign_as_owner(
+        &self,
+        private: &[u8],
+        message: &[&[u8]],
+        randomness: &[u8],
+        signature: &mut [u8],
+    ) -> Result<(), CryptoError> {
+        mldsa::sign::<MlDsa87>(private, message, randomness, signature)
     }
 }

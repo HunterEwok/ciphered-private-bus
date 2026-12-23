@@ -15,9 +15,9 @@ the properties of the models that bear on it. The program checks that:
   * every status is one of proven, wider, outside, text and open; a proven row names at least one
     property, and a wider or outside row says in its note what is wider or where the sentence is
     met;
-  * every run a row names in `runs` is reachable: a run that begins with `executable_` is a lemma
-    of models/keys/keys.spthy, which check_keys.sh proves to have a trace, and any other run is a
-    phrase of the comment of exactly one `sat trace` of models/bus/bus_traces.pyv.part, which
+  * every run a row names in `runs` is reachable: it is an `exists-trace` lemma of
+    models/keys/keys.spthy, which check_keys.sh proves to have a trace, or its name or a phrase
+    stands in the comment of exactly one `sat trace` of models/bus/bus_traces.pyv.part, which
     check_bus.sh shows to be satisfiable;
   * a row marked `event = true`, whose sentence says that a device or the group owner does
     something, is proven only if it names at least one run in which it does it;
@@ -25,8 +25,11 @@ the properties of the models that bear on it. The program checks that:
     models/keys/keys.spthy, and no name is both: check_bus.sh proves every `safety` line and
     check_keys.sh every lemma, so a property named here is one a check proves;
   * every property of the models is named by a row, except the inductive invariants of the bus
-    model (`aux_`) and the runs the keys prover must build (`executable_`, `exception_`): a property
-    that bears on no sentence of the goals is seen;
+    model (`aux_`) and the lemmas the keys model calls a helper: a property that bears on no
+    sentence of the goals is seen;
+  * the comment above every lemma of the keys model says where the goals ask for it, in words of
+    the goals (models/keys/keys_names.py), and the row of the sentence with those words names the
+    lemma: in `properties`, or in `runs` if it is a run;
   * models/README.md states how many sentences are open, out of how many.
 
 An open row is allowed: the program prints every one, and their number, on every run. That a
@@ -45,6 +48,8 @@ from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(1, str(Path(__file__).resolve().parents[2] / "models" / "keys"))
+import keys_names
 from check_api import goal_sentences, normalize_space
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -58,7 +63,8 @@ README = ROOT / "models" / "README.md"
 STATUSES = ("proven", "wider", "outside", "text", "open")
 NEEDS_NOTE = ("wider", "outside")
 README_COUNT = re.compile(r"(\d+) of the (\d+) sentences of the goals are open")
-KEYS_RUN = "executable_"
+ONE_WORD = re.compile(r"^\w+$")
+BUILT_LEMMA = re.compile(r"^lemma (\w+)[^\n]*: exists-trace$", re.MULTILINE)
 FIELDS = ("section", "phrase", "status", "properties", "note", "runs", "event")
 TRACE_COMMENT = re.compile(r"((?:^#.*\n)+)sat trace \{", re.MULTILINE)
 
@@ -92,24 +98,44 @@ def bus_runs(traces: str) -> list[str]:
     return [normalize_space(re.sub(r"^#", " ", comment, flags=re.MULTILINE)) for comment in found]
 
 
-def run_errors(where: str, runs: object, keys_names: list[str], comments: list[str]) -> list[str]:
+def run_errors(where: str, runs: object, built: set[str], comments: list[str]) -> list[str]:
     """The errors of the runs one row names."""
     if not isinstance(runs, list) or not all(isinstance(run, str) and run for run in runs):
         return [f"{where}: runs is not a list of names"]
     errors: list[str] = []
     for run in runs:
-        if run.startswith(KEYS_RUN):
-            if run not in keys_names:
-                errors.append(f"{where}: the run {run} is no lemma of keys.spthy")
+        if run in built:
             continue
         hits = sum(normalize_space(run) in comment for comment in comments)
-        if hits != 1:
+        if ONE_WORD.match(run) and hits == 0:
+            errors.append(f"{where}: the run {run} is no exists-trace lemma of keys.spthy and names no sat trace")
+        elif hits != 1:
             errors.append(f"{where}: {hits} sat traces of bus_traces.pyv.part have a comment that says: {run}")
     return errors
 
 
-def needs_row(name: str) -> bool:
-    return not name.startswith(("aux_", "executable_", "exception_"))
+def address_errors(
+    lemmas: list[keys_names.Lemma], parts: list[tuple[str, list[str]]], rows: dict[tuple[str, int], dict[str, Any]]
+) -> list[str]:
+    """The lemmas of the keys model whose words of the goals stand in no row that names the lemma."""
+    errors: list[str] = []
+    for lemma in lemmas:
+        if lemma.kind == keys_names.HELPER:
+            continue
+        field = "runs" if lemma.built else "properties"
+        hits = [
+            (section, index)
+            for section, found in parts
+            for index, sentence in enumerate(found)
+            if lemma.quote in sentence
+        ]
+        if len(hits) != 1:
+            errors.append(f"keys.spthy: {len(hits)} sentences of the goals have the words of {lemma.name}")
+        elif lemma.name not in rows.get(hits[0], {}).get(field, []):
+            section, index = hits[0]
+            sentence = dict(parts)[section][index]
+            errors.append(f"goals-trace.toml: {field} of this sentence does not name {lemma.name}: {sentence}")
+    return errors
 
 
 def check(
@@ -124,12 +150,17 @@ def check(
     if [sentence for _name, found in parts for sentence in found] != whole:
         errors.append("goals.md: the sentences of its sections are not the sentences of the whole")
     by_section = dict(parts)
-    bus_names, keys_names = bus_properties(bus), keys_properties(keys)
-    both = sorted(set(bus_names) & set(keys_names))
+    bus_names, lemma_names = bus_properties(bus), keys_properties(keys)
+    both = sorted(set(bus_names) & set(lemma_names))
     errors.extend(f"{name} is both a safety of bus.pyv and a lemma of keys.spthy" for name in both)
-    known = set(bus_names) | set(keys_names)
+    known = set(bus_names) | set(lemma_names)
     comments = bus_runs(traces)
+    built = set(BUILT_LEMMA.findall(keys))
+    lemmas, _variants, model_errors = keys_names.read_model(keys, goals)
+    errors.extend(f"keys.spthy: {error}" for error in model_errors)
+    unnamed = built | {lemma.name for lemma in lemmas if lemma.kind == keys_names.HELPER}
     rows: dict[tuple[str, int], int] = {}
+    table: dict[tuple[str, int], dict[str, Any]] = {}
     named: set[str] = set()
     open_rows: list[str] = []
     for number, row in enumerate(trace.get("sentence", []), 1):
@@ -156,6 +187,7 @@ def check(
             if key in rows:
                 errors.append(f"{where}: the sentence of row {rows[key]} has a second row")
             rows[key] = number
+            table[key] = row
         if status not in STATUSES:
             errors.append(f"{where}: the status {status!r} is none of {', '.join(STATUSES)}")
         if status == "proven" and not properties:
@@ -163,7 +195,7 @@ def check(
         if status in NEEDS_NOTE and not note:
             what = "wider" if status == "wider" else "outside and where"
             errors.append(f"{where}: a {status} sentence says in no note what is {what}")
-        errors.extend(run_errors(where, runs, keys_names, comments))
+        errors.extend(run_errors(where, runs, built, comments))
         if not isinstance(event, bool):
             errors.append(f"{where}: event is not true or false")
         elif event and status == "proven" and not runs:
@@ -178,9 +210,10 @@ def check(
         for index, sentence in enumerate(found):
             if (section, index) not in rows:
                 errors.append(f"goals-trace.toml: no row for the sentence of {section!r}: {sentence}")
-    for name in bus_names + keys_names:
-        if needs_row(name) and name not in named:
+    for name in bus_names + lemma_names:
+        if name not in named and name not in unnamed and not name.startswith("aux_"):
             errors.append(f"goals-trace.toml: the property {name} is named by no row")
+    errors.extend(address_errors(lemmas, parts, table))
     stated = README_COUNT.search(normalize_space(readme))
     want = (len(open_rows), len(whole))
     if not stated or (int(stated.group(1)), int(stated.group(2))) != want:

@@ -19,14 +19,19 @@
 use cpb_conformance::catalog::{remove_member, rename_group, start_from_older_records, update_owner_key};
 use cpb_conformance::group::{
     Member, admit_held_devices, begin_member_sessions, bootstrap_with_host_code, event_kinds, group_with_members,
-    hosted_group, hosted_group_with, new_device, settle_network, state_of, step_ok,
+    hosted_group, hosted_group_with, new_device, next_group_state, settle_network, state_of, step_ok,
 };
-use cpb_conformance::observe::{holds_record, reported_kind, require_suites, required, supported_suites};
+use cpb_conformance::observe::{
+    code_close_reasons, holds_record, reported_kind, require_suites, required, supported_suites,
+};
 use cpb_conformance::states::{discard_claim, discards, message_kind};
 use cpb_conformance::{Failure, check};
 use cpb_simulator::interface::{Destination, EventDetail};
 use cpb_simulator::{DeviceConfig, Envelope, Participant, Start, World};
-use cpb_sys::{cpb_check, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_status, cpb_stop_reason};
+use cpb_sys::{
+    cpb_check, cpb_code_close_reason, cpb_core_state, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role,
+    cpb_status, cpb_stop_reason,
+};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x5041_434B_4554_5321;
@@ -44,6 +49,8 @@ const PAYLOAD: &[u8] = b"packet";
 const FIRST_DATA_PACKET: u32 = 1;
 /// The owner key updates a host that keeps the fewest keeps (format 13.3).
 const ONE_KEPT_UPDATE: u32 = 1;
+/// An address no device of these tests uses: anyone may deliver a message (format 3.5).
+const ANYONE_ADDRESS: &[u8] = b"anyone";
 /// Owner key updates a group member misses while it is out of reach: more than the host keeps.
 const MISSED_UPDATES: usize = 2;
 /// Group members of the evidence test: the receiver of the evidence and the device whose key is
@@ -87,6 +94,7 @@ fn packets_to(world: &World, sender: usize, mark: usize, reference: &[u8]) -> Ve
         .filter(|envelope| match &envelope.destination {
             Destination::Device { key_reference, .. } => key_reference == reference,
             Destination::AllDevices | Destination::Reply { .. } => true,
+            Destination::Application => false,
         })
         .cloned()
         .collect()
@@ -125,7 +133,7 @@ fn send_transfer(world: &mut World, test: &str, sender: &Member, receiver: &Memb
                 packet == TRANSFER_LENGTH,
                 PAYLOAD,
             )?;
-            step_ok(world, test, "api.md 4.4, format 9.5", call)?;
+            step_ok(world, test, "api.md 6.1, format 9.5", call)?;
         }
     }
     settle_network(world, test)?;
@@ -476,7 +484,7 @@ fn a_removed_member_gets_no_packet_and_learns_it_in_its_next_session() -> Result
         )?;
         let session = world.mark();
         let call = world.start_session(removed.device)?;
-        step_ok(&world, TEST, "api.md 3.1, 7.6", call)?;
+        step_ok(&world, TEST, "api.md 3.1, format 7.6", call)?;
         settle_network(&mut world, TEST)?;
         let gone = state_of(&mut world, removed.device)?;
         check(
@@ -507,14 +515,15 @@ fn a_removed_member_gets_no_packet_and_learns_it_in_its_next_session() -> Result
 
 /// A host that keeps one owner key update; a group member misses two while it is out of reach and
 /// then announces a new session in its old epoch: the host answers with an update unavailable
-/// packet, and the member keeps that it took it and stops.
+/// packet, and the member waits in its epoch. A further session gives no further event, one after a
+/// restart does. The missing owner key update, whoever gives it, ends the wait, and from there the
+/// host brings the member to the current epoch.
 ///
 /// Requirement: T-063
-/// Requirement: F-027
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
-fn a_member_the_host_cannot_bring_forward_stops() -> Result<(), Failure> {
-    const TEST: &str = "tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_forward_stops";
+fn a_member_the_host_cannot_bring_forward_waits() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/packets.rs::a_member_the_host_cannot_bring_forward_waits";
     let suites = supported_suites();
     require_suites(TEST, &suites)?;
     for suite in suites {
@@ -526,65 +535,124 @@ fn a_member_the_host_cannot_bring_forward_stops() -> Result<(), Failure> {
         bootstrap_with_host_code(&mut world, TEST, &group, device, b"member")?;
         admit_held_devices(&mut world, TEST, &mut group)?;
         begin_member_sessions(&mut world, TEST, &group)?;
-        let member = group.members.first().cloned().ok_or("the group has no member")?;
-        let participant = Participant::Device(member.device);
+        let participant = Participant::Device(device);
         world.isolated.push(participant);
+        let before_the_updates = world.mark();
         for _ in 0..MISSED_UPDATES {
             update_owner_key(&mut world, TEST, &group)?;
         }
+        let missed = owner_key_updates_sent(&world, group.host.device, before_the_updates);
+        next_group_state(&mut world, TEST, &group)?;
         world.isolated.retain(|isolated| *isolated != participant);
+        let before = state_of(&mut world, device)?;
+        for (begun, reports) in [("a new session", true), ("a further session", false), ("a restart", true)] {
+            let mark = world.mark();
+            if begun == "a restart" {
+                world.lose_power(device)?;
+                let call = world.start_device(device, Start::default())?;
+                step_ok(&world, TEST, "api.md 3.1", call)?;
+            } else {
+                let call = world.start_session(device)?;
+                step_ok(&world, TEST, "api.md 3.1", call)?;
+            }
+            settle_network(&mut world, TEST)?;
+            waits_in_its_epoch(&mut world, TEST, (device, mark), before, (begun, reports))?;
+        }
+        let update = missed.first().cloned().ok_or("the host sent no owner key update")?;
+        let current = state_of(&mut world, group.host.device)?;
         let mark = world.mark();
-        let call = world.start_session(member.device)?;
-        step_ok(&world, TEST, "api.md 3.1", call)?;
+        world.inject(participant, ANYONE_ADDRESS, update)?;
         settle_network(&mut world, TEST)?;
-        let after = state_of(&mut world, member.device)?;
+        let after = state_of(&mut world, device)?;
         check(
             &world,
             required(
                 TEST,
                 &["T-063"],
-                "format C.3, 9.8, 13.3",
-                "a group member whose epoch is older than the oldest owner key update the host keeps takes the host's \
-                 update unavailable packet: it keeps that it took it (CPB_RECORD_UPDATE_UNAVAILABLE), reports \
-                 CPB_EVENT_STOPPED and stops with CPB_STOP_UPDATE_UNAVAILABLE",
+                "format 6.5, 9.7, 9.8, 13.3",
+                "the first missing owner key update, given from any address, ends the wait: the group member moves \
+                 into the next epoch, and its host, which keeps the update from there on, brings it to the current \
+                 epoch and group state, where it is ready",
             ),
             &format!(
-                "role {:?}, stop reason {:?}; kept: {}; events: {}",
+                "waits {}; role {:?}, epoch {} then {} (host {}), group state {} (host {}), ready {}; events: {}",
+                after.waits_for_owner_key_updates,
                 after.role,
-                after.stop_reason,
-                holds_record(&world, member.device, cpb_record_kind::CPB_RECORD_UPDATE_UNAVAILABLE),
+                before.epoch,
+                after.epoch,
+                current.epoch,
+                after.group_state_number,
+                current.group_state_number,
+                after.ready,
                 event_kinds(&world, participant, mark)
             ),
-            after.role == cpb_role::CPB_ROLE_STOPPED
-                && after.stop_reason == cpb_stop_reason::CPB_STOP_UPDATE_UNAVAILABLE
-                && holds_record(&world, member.device, cpb_record_kind::CPB_RECORD_UPDATE_UNAVAILABLE)
-                && reported_kind(&world, member.device, mark, cpb_event_kind::CPB_EVENT_STOPPED),
-        )?;
-        world.lose_power(member.device)?;
-        let mark = world.mark();
-        let call = world.start_device(member.device, Start::default())?;
-        settle_network(&mut world, TEST)?;
-        let restarted = state_of(&mut world, member.device)?;
-        let sent = world.sent_since(participant, mark).len();
-        check(
-            &world,
-            required(
-                TEST,
-                &["F-027"],
-                "format 9.8",
-                "after a restart the group member that took an update unavailable packet is still stopped with \
-                 CPB_STOP_UPDATE_UNAVAILABLE and announces no session",
-            ),
-            &format!(
-                "start {:?}; role {:?}, stop reason {:?}; messages sent {sent}",
-                call.status, restarted.role, restarted.stop_reason
-            ),
-            restarted.role == cpb_role::CPB_ROLE_STOPPED
-                && restarted.stop_reason == cpb_stop_reason::CPB_STOP_UPDATE_UNAVAILABLE
-                && sent == 0,
+            !after.waits_for_owner_key_updates
+                && after.role == cpb_role::CPB_ROLE_MEMBER
+                && (after.epoch, after.group_state_number) == (current.epoch, current.group_state_number)
+                && after.ready,
         )?;
     }
     Ok(())
+}
+
+/// The owner key updates `device` sent since `mark`, each once, in the order it sent them first.
+fn owner_key_updates_sent(world: &World, device: usize, mark: usize) -> Vec<Vec<u8>> {
+    let mut updates: Vec<Vec<u8>> = Vec::new();
+    for envelope in world.sent_since(Participant::Device(device), mark) {
+        if message_kind(&envelope.bytes) == Some(cpb_message_kind::CPB_MESSAGE_OWNER_KEY_UPDATE)
+            && !updates.contains(&envelope.bytes)
+        {
+            updates.push(envelope.bytes.clone());
+        }
+    }
+    updates
+}
+
+/// A group member whose host lacks the owner key updates from its epoch on waits for them in that
+/// epoch, still a group member with the group state of `before`, and reports the wait after `begun`
+/// if `reports`.
+fn waits_in_its_epoch(
+    world: &mut World,
+    test: &str,
+    (device, mark): (usize, usize),
+    before: cpb_core_state,
+    (begun, reports): (&str, bool),
+) -> Result<(), Failure> {
+    let after = state_of(world, device)?;
+    let events = world
+        .events_since(Participant::Device(device), mark)
+        .iter()
+        .filter(|event| event.kind == cpb_event_kind::CPB_EVENT_UPDATE_UNAVAILABLE)
+        .count();
+    check(
+        world,
+        required(
+            test,
+            &["T-063"],
+            "format C.3, 9.8, 13.3; api.md 3.3",
+            &format!(
+                "a group member whose epoch is older than the oldest owner key update the host keeps takes the host's \
+                 update unavailable packet after {begun}: it waits in its epoch (waits_for_owner_key_updates), stays \
+                 a group member with the group state it holds, and {}",
+                if reports { "reports CPB_EVENT_UPDATE_UNAVAILABLE once" } else { "does not report it again" }
+            ),
+        ),
+        &format!(
+            "waits {}; role {:?}, stop reason {:?}, epoch {} then {}, group state {} then {}; events: {}",
+            after.waits_for_owner_key_updates,
+            after.role,
+            after.stop_reason,
+            before.epoch,
+            after.epoch,
+            before.group_state_number,
+            after.group_state_number,
+            event_kinds(world, Participant::Device(device), mark)
+        ),
+        after.waits_for_owner_key_updates
+            && after.role == cpb_role::CPB_ROLE_MEMBER
+            && (after.epoch, after.group_state_number) == (before.epoch, before.group_state_number)
+            && events == usize::from(reports),
+    )
 }
 
 /// The host takes the first bootstrap acknowledgement of a bootstrapping exchange of its own: it
@@ -610,7 +678,7 @@ fn host_takes_the_first_bootstrap_acknowledgement() -> Result<(), Failure> {
             world.events_since(Participant::Device(host), mark).iter().filter(|event| event.kind == kind).count()
         };
         let held = count(cpb_event_kind::CPB_EVENT_ADMISSION_REQUEST_HELD);
-        let closed = count(cpb_event_kind::CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED);
+        let closed = code_close_reasons(&world, host, mark);
         check(
             &world,
             required(
@@ -619,10 +687,12 @@ fn host_takes_the_first_bootstrap_acknowledgement() -> Result<(), Failure> {
                 "format C.3, 8.5, 9.9",
                 "the host takes the bootstrap acknowledgement of its own exchange once: it keeps the admission request \
                  (CPB_RECORD_ADMISSION_REQUEST) and reports CPB_EVENT_ADMISSION_REQUEST_HELD and \
-                 CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED once each",
+                 CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED once each, the code closed as used (CPB_CODE_USED)",
             ),
-            &format!("held {held}, closed {closed}; host: {}", event_kinds(&world, Participant::Device(host), mark)),
-            held == 1 && closed == 1 && holds_record(&world, host, cpb_record_kind::CPB_RECORD_ADMISSION_REQUEST),
+            &format!("held {held}, closed {closed:?}; host: {}", event_kinds(&world, Participant::Device(host), mark)),
+            held == 1
+                && closed == [cpb_code_close_reason::CPB_CODE_USED]
+                && holds_record(&world, host, cpb_record_kind::CPB_RECORD_ADMISSION_REQUEST),
         )?;
         for packet in packets_to(&world, device, mark, &group.host.reference) {
             let claim = discard_claim(

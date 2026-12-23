@@ -18,12 +18,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use cpb_conformance::catalog::rename_group;
 use cpb_conformance::group::{
-    Group, Member, SETTLE_STEPS, begin_member_sessions, group_with_members, reported, settle_network, state_of, step,
-    step_ok,
+    CODE_VALID_SECONDS, Group, Member, SETTLE_STEPS, approve_held_devices_in_flight, begin_member_sessions,
+    group_with_members, hosted_group, new_device, reported, settle_network, state_of, step, step_ok,
 };
 use cpb_conformance::observe::{
-    AnnouncedSession, announced_session, asks_to_store, confirm_all_but_the_certificate, names_kind, require_suites,
-    required, suite_lengths, supported_suites,
+    AnnouncedSession, announced_session, asks_to_store, confirm_all_but_the_certificate, deliver_holding, names_kind,
+    require_suites, required, suite_lengths, supported_suites,
 };
 use cpb_conformance::states::message_kind;
 use cpb_conformance::{Failure, check, fail_if_any, record};
@@ -38,6 +38,11 @@ use cpb_sys::{cpb_event_kind, cpb_message_kind, cpb_record_kind};
 const SEED: u64 = 0x504F_5745_524C_4F53;
 
 const PACKET: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_PACKET;
+const BOOTSTRAP_DEVICE_ANNOUNCEMENT: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_BOOTSTRAP_DEVICE_ANNOUNCEMENT;
+/// The display name the new device proposes.
+const NEW_DEVICE_NAME: &[u8] = b"new device";
+/// The group state certificates issued while the packets of the host to the admitted device are lost.
+const LOST_CERTIFICATES: usize = 2;
 const SUSPENSION_CHANGED: cpb_event_kind = cpb_event_kind::CPB_EVENT_SUSPENSION_CHANGED;
 
 /// Where the key pointer begins in a packet header (format 9.1).
@@ -177,6 +182,139 @@ fn packets_are_numbered_from_zero_by_one_under_each_key() -> Result<(), Failure>
         )?;
     }
     Ok(())
+}
+
+/// Key pointers under which a packet that is not the next one, by the sequence numbers 0, 1, 2 and so on
+/// in the order they were sent, differs from the packet sent before under its number; with the count of
+/// packets sent again byte for byte.
+fn wrongly_repeated(world: &World) -> (Vec<String>, usize) {
+    let mut sent: BTreeMap<Vec<u8>, BTreeMap<u64, Vec<u8>>> = BTreeMap::new();
+    let mut wrong = Vec::new();
+    let mut repeated: usize = 0;
+    for (pointer, number, envelope) in packets(world) {
+        let under_the_key = sent.entry(pointer.clone()).or_default();
+        let next = under_the_key.last_key_value().map_or(0, |(last, _)| last.saturating_add(1));
+        match under_the_key.get(&number) {
+            Some(before) if *before == envelope.bytes => repeated = repeated.saturating_add(1),
+            None if number == next => {}
+            _ => wrong.push(format!("key pointer {pointer:02x?}: another packet {number} where {next} was due")),
+        }
+        let _ = under_the_key.entry(number).or_insert(envelope.bytes);
+    }
+    (wrong, repeated)
+}
+
+/// A device as a destination names it: its key reference and its address, to which a packet of a
+/// bootstrapping exchange may go as a reply (api.md 5.1).
+struct Addressee {
+    key_reference: Vec<u8>,
+    address: Vec<u8>,
+}
+
+impl Addressee {
+    fn of(world: &mut World, device: usize) -> Result<Self, Failure> {
+        let key_reference = world.key_reference_of(device)?;
+        let address = world.devices.get(device).ok_or("no such device")?.address.clone();
+        Ok(Self { key_reference, address })
+    }
+
+    /// Whether `envelope` is a packet to this device.
+    fn is_sent_a_packet_in(&self, envelope: &Envelope) -> bool {
+        let to_it = match &envelope.destination {
+            Destination::Device { key_reference, .. } => *key_reference == self.key_reference,
+            Destination::Reply { address } => *address == self.address,
+            Destination::AllDevices | Destination::Application => false,
+        };
+        to_it && message_kind(&envelope.bytes) == Some(PACKET)
+    }
+}
+
+/// The packets `from` sent the device `to` since `mark`.
+fn packets_sent_to(world: &World, from: usize, to: &Addressee, mark: usize) -> usize {
+    world
+        .sent_since(Participant::Device(from), mark)
+        .into_iter()
+        .filter(|envelope| to.is_sent_a_packet_in(envelope))
+        .count()
+}
+
+/// Every packet a device sends again because the first one was lost is that packet, byte for byte, or
+/// one with the next sequence number of its key: the bootstrap packet of the host and the bootstrap
+/// acknowledgement of the new device, once more for the bootstrap device announcement given again; the
+/// group state update packet of the host, once more with each group state certificate until the admitted
+/// device answers (format 9.2, 9.9).
+///
+/// Requirement: F-022
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_packet_sent_again_is_the_same_or_has_the_next_number() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/power_loss.rs::a_packet_sent_again_is_the_same_or_has_the_next_number";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    let mut failed = Vec::new();
+    for suite in suites {
+        let mut world = World::new(SEED);
+        let mut group = hosted_group(&mut world, TEST, suite)?;
+        let host = group.host.device;
+        let device = new_device(&mut world, TEST, "new device", suite)?;
+        let (the_host, the_device) = (Addressee::of(&mut world, host)?, Addressee::of(&mut world, device)?);
+        let (call, issued) = world.issue_bootstrapping_code(host, CODE_VALID_SECONDS, None)?;
+        step_ok(&world, TEST, "api.md 7.2", call)?;
+        let mark = world.mark();
+        let call = world.start_bootstrapping(device, &issued.code, NEW_DEVICE_NAME)?;
+        step_ok(&world, TEST, "api.md 7.2", call)?;
+        let from_the_device = Participant::Device(device);
+        let lost_acknowledgements = deliver_holding(&mut world, |envelope| {
+            envelope.from == from_the_device && message_kind(&envelope.bytes) == Some(PACKET)
+        })?;
+        let announcement = world
+            .sent_since(from_the_device, mark)
+            .into_iter()
+            .rfind(|envelope| message_kind(&envelope.bytes) == Some(BOOTSTRAP_DEVICE_ANNOUNCEMENT))
+            .cloned()
+            .ok_or("the new device sent no bootstrap device announcement")?;
+        let _ = world.inject(Participant::Device(host), &announcement.from_address, announcement.bytes)?;
+        settle_network(&mut world, TEST)?;
+        let bootstrap_packets = packets_sent_to(&world, host, &the_device, mark);
+        let acknowledgements = packets_sent_to(&world, device, &the_host, mark);
+        let admission = world.mark();
+        approve_held_devices_in_flight(&mut world, TEST, &mut group)?;
+        for _ in 0..LOST_CERTIFICATES {
+            let to_the_device = |envelope: &Envelope| {
+                envelope.from == Participant::Device(host) && the_device.is_sent_a_packet_in(envelope)
+            };
+            let _ = deliver_holding(&mut world, to_the_device)?;
+            let call = world.certify_group_state(host)?;
+            step_ok(&world, TEST, "api.md 7.1, format 6.7", call)?;
+        }
+        let updates_and_certificates = packets_sent_to(&world, host, &the_device, admission);
+        settle_network(&mut world, TEST)?;
+        let is_ready = state_of(&mut world, device)?.ready;
+        let (wrong, repeated) = wrongly_repeated(&world);
+        let sent_again = !lost_acknowledgements.is_empty()
+            && bootstrap_packets > 1
+            && acknowledgements > 1
+            && updates_and_certificates > LOST_CERTIFICATES + 1;
+        let claim = required(
+            TEST,
+            &["F-022"],
+            "format 9.2, 9.9",
+            "the host and the new device send their packets again after the first ones were lost, and the device \
+             becomes ready; under each key every packet has the next of the sequence numbers 0, 1, 2 and so on, \
+             or is byte for byte a packet sent before",
+        );
+        let observed = format!(
+            "{suite:?}: bootstrap packets {bootstrap_packets}, acknowledgements {acknowledgements}, of them held back \
+             {}, packets of the host after the admission {updates_and_certificates}; ready {is_ready}; {} packets, \
+             {repeated} of them the same as one before; wrong: {wrong:?}",
+            lost_acknowledgements.len(),
+            packets(&world).len()
+        );
+        if record(&world, claim, &observed, sent_again && is_ready && wrong.is_empty())? == Outcome::Failed {
+            failed.push(observed);
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
 }
 
 /// One round of work: a transfer each way, a new session of a group member, a certificate of the
@@ -340,8 +478,8 @@ fn record_of(world: &World, device: usize, kind: cpb_record_kind) -> Option<Reco
     world.devices.get(device)?.store.get(RecordName { kind: kind.0, index: 0 }).cloned()
 }
 
-/// The host, out of reach, is given the next group state with its writes held; it has every write
-/// but the group state certificate confirmed when its power fails. Started again, it issues the
+/// The host takes the next group state the group owner approved on it; it has every write but the
+/// group state certificate confirmed when its power fails. Started again, it issues the
 /// group state certificate of that group state before any message reaches it, and while the
 /// certificate is not written it brings no group member to that group state; once it is, the group
 /// members take the next group state and become ready in it.
@@ -360,25 +498,8 @@ fn a_host_restarted_without_its_certificate_issues_it_first() -> Result<(), Fail
         let host = group.host.device;
         let certificate_before = record_of(&world, host, CERTIFICATE);
         let full_state_before = record_of(&world, host, FULL_GROUP_STATE);
-        world.isolated.push(Participant::Device(host));
-        let mark = world.mark();
+        world.left_unconfirmed.push((host, CERTIFICATE));
         rename_group(&mut world, TEST, &group, NEW_GROUP_NAME)?;
-        let for_host = messages_to(&world, Participant::Tool(group.tool), mark, &group.host.reference);
-        world.isolated.retain(|isolated| *isolated != Participant::Device(host));
-        world.store_policy.hold = true;
-        for envelope in for_host {
-            let _ = world.inject(Participant::Device(host), &envelope.from_address, envelope.bytes)?;
-        }
-        for _ in 0..SETTLE_STEPS {
-            let others = world
-                .devices
-                .get(host)
-                .is_some_and(|holder| holder.store.pending().iter().any(|pending| !names_kind(pending, CERTIFICATE)));
-            if !others {
-                break;
-            }
-            world.answer_picked_stores(host, |pending| !names_kind(pending, CERTIFICATE))?;
-        }
         world.lose_power_choosing(host, |_| AfterPowerLoss::Old)?;
         let full_state_written = record_of(&world, host, FULL_GROUP_STATE) != full_state_before;
         let certificate_kept = record_of(&world, host, CERTIFICATE) == certificate_before;
@@ -390,6 +511,8 @@ fn a_host_restarted_without_its_certificate_issues_it_first() -> Result<(), Fail
             &format!("full group state written {full_state_written}, certificate unchanged {certificate_kept}"),
             full_state_written && certificate_kept,
         )?;
+        world.left_unconfirmed.clear();
+        world.store_policy.hold = true;
         issues_the_certificate_first(&mut world, TEST, SECTION, &group)?;
         world.store_policy.hold = false;
         world.answer_held_stores(host)?;
@@ -476,18 +599,6 @@ fn sent_but_announcements(world: &World, device: usize, mark: usize) -> usize {
         .iter()
         .filter(|envelope| message_kind(&envelope.bytes) != Some(cpb_message_kind::CPB_MESSAGE_SESSION_ANNOUNCEMENT))
         .count()
-}
-
-/// What `sender` sent since `mark` to the device with `reference`.
-fn messages_to(world: &World, sender: Participant, mark: usize, reference: &[u8]) -> Vec<Envelope> {
-    world
-        .sent_since(sender, mark)
-        .into_iter()
-        .filter(|envelope| {
-            matches!(&envelope.destination, Destination::Device { key_reference, .. } if key_reference == reference)
-        })
-        .cloned()
-        .collect()
 }
 
 /// What the host and one group member show of the suspension of that group member since `mark`.

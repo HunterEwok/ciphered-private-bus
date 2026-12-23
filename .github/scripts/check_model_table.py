@@ -10,9 +10,11 @@ tests/model.toml has one row for each of:
   * [[run]]: each `sat trace` of models/bus/bus_traces.pyv.part and each `unsat trace` of
     models/bus/bus_impossible.pyv.part, by its file and its number in the file, with the comment
     above it as `says`;
-  * [[keys_run]]: each `executable_` lemma of models/keys/keys.spthy;
+  * [[keys_run]]: each lemma of models/keys/keys.spthy that the comment above it calls a run (a run
+    of an exception, which the comment calls so, has no row: it needs a captured device or a stolen
+    key);
   * [[keys_variant]]: each variant the header of models/keys/keys.spthy lists, with the lemma it
-    falsifies and its description.
+    breaks and what it changes, as models/keys/keys_names.py reads them.
 
 A [[keys_restriction]] row names a restriction of models/keys/keys.spthy that states what a device
 does, and which no lemma or variant checks; only those the tests check have a row.
@@ -46,6 +48,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "models" / "keys"))
+import keys_names
+
 ROOT = Path(__file__).resolve().parents[2]
 TABLE = ROOT / "tests" / "model.toml"
 BUS_MODEL = ROOT / "models" / "bus" / "bus.pyv"
@@ -62,28 +67,22 @@ SAFETY = re.compile(r"^safety \[(\w+)\]", re.MULTILINE)
 TRACE_START = re.compile(r"^(?:un)?sat trace \{")
 # Lines of the comment above a trace that are not its description.
 TRACE_NOTE = re.compile(r"^(?:guard|free|init):")
-EXECUTABLE = re.compile(r"^lemma (executable_\w+)", re.MULTILINE)
 RESTRICTION = re.compile(r"^restriction (\w+):", re.MULTILINE)
-VARIANT_HEADER = " * Variants with one defect each"
-VARIANT_END = " * Variants that drop one of two lines"
-VARIANT_LINE = re.compile(r"^ \*   ([A-Z_]+)\s+(.*?)\s+-> (\w+)\s*$")
 TEST_NAME = re.compile(r"^([\w/.-]+\.rs)::(\w+)$")
-# What a test calls in place of the interface function cpb_core_<name> or cpb_tool_<name>:
+# What a test calls in place of the interface function cpb_core_<name>:
 # World::<name>.
-CORE_FUNCTION = re.compile(r"^cpb_(?:core|tool)_(\w+)$")
+CORE_FUNCTION = re.compile(r"^cpb_core_(\w+)$")
 LINE_COMMENT = re.compile(r"^\s*//.*$", re.MULTILINE)
 STRUCTURE_MEMBER = re.compile(r"^cpb_\w+\.(\w+)$")
 # What the simulator does as the application in every run, under every test: it sizes the memory,
-# polls every output, delivers messages to their destinations, tells the time, answers signature
-# requests, gives the tool the owner key updates it asks for and carries the group from the tool to
-# its first host. A test names none of these itself.
+# polls every output, delivers messages to their destinations, tells the time and answers signature
+# requests, those for the group owner with owner keys it makes. A test names none of these itself.
 APPLICATION_LOOP = frozenset(
     (
         "CPB_DESTINATION_ALL_DEVICES",
         "CPB_DESTINATION_DEVICE",
         "CPB_DESTINATION_REPLY",
         "CPB_MAX_HASH_LENGTH",
-        "CPB_TOOL_EVENT_OWNER_KEY_UPDATES_WANTED",
         "cpb_core_get_device_key",
         "cpb_core_handle_timeout",
         "cpb_core_memory_size",
@@ -93,16 +92,8 @@ APPLICATION_LOOP = frozenset(
         "cpb_core_poll_store",
         "cpb_core_poll_transmit",
         "cpb_core_supply_signature",
-        "cpb_tool_get_group",
-        "cpb_tool_give_owner_key_update",
-        "cpb_tool_memory_size",
-        "cpb_tool_poll_event",
-        "cpb_tool_poll_key_erasure",
-        "cpb_tool_poll_log",
-        "cpb_tool_poll_signature_request",
-        "cpb_tool_poll_store",
-        "cpb_tool_poll_transmit",
-        "cpb_tool_supply_signature",
+        "cpb_make_owner_key_pair",
+        "cpb_sign_with_owner_key",
         "cpb_transmit.message_length",
         "cpb_core_limits.max_message_part",
     ),
@@ -148,7 +139,7 @@ def read_traces(text: str) -> list[Trace]:
             while index < len(lines) and not lines[index].startswith("}"):
                 step = lines[index].strip()
                 if step and not step.startswith("assert"):
-                    steps.append(step)
+                    steps.append(step.partition("(")[0])  # a step may name its arguments
                 index += 1
             says = " ".join(part for part in comment if part and not TRACE_NOTE.match(part))
             traces.append(Trace(len(traces) + 1, says, tuple(steps)))
@@ -159,18 +150,15 @@ def read_traces(text: str) -> list[Trace]:
     return traces
 
 
+def read_runs(text: str) -> list[str]:
+    """The lemmas the keys model calls a run."""
+    return [lemma.name for lemma in keys_names.read_lemmas(text, []) if lemma.kind == keys_names.RUN]
+
+
 def read_variants(text: str) -> list[tuple[str, str, str]]:
-    """The variants with one defect each the header of the keys model lists: name, lemma, says."""
-    start = text.find(VARIANT_HEADER)
-    end = text.find(VARIANT_END, start)
-    if start < 0 or end < 0:
-        return []
-    variants = []
-    for line in text[start:end].split("\n"):
-        match = VARIANT_LINE.match(line)
-        if match:
-            variants.append((match.group(1), match.group(3), match.group(2)))
-    return variants
+    """The variants the header of the keys model lists that break a lemma: name, lemma, says."""
+    variants = keys_names.read_variants(text, [])
+    return [(row.name, row.lemma, row.when) for row in variants if row.effect == keys_names.BREAKS]
 
 
 def defined_tests(root: Path) -> set[str]:
@@ -218,7 +206,7 @@ class Context:
 
     safeties: list[str]
     traces: dict[str, list[Trace]]
-    executable: list[str]
+    keys_runs: list[str]
     variants: list[tuple[str, str, str]]
     restrictions: set[str]
     oracle_text: str
@@ -242,7 +230,7 @@ def load_context(root: Path) -> Context:
     return Context(
         safeties=SAFETY.findall(bus),
         traces=traces,
-        executable=EXECUTABLE.findall(keys),
+        keys_runs=read_runs(keys),
         variants=read_variants(keys),
         restrictions=set(RESTRICTION.findall(keys)),
         oracle_text=(root / ORACLE.relative_to(ROOT)).read_text(encoding="utf-8"),
@@ -292,7 +280,7 @@ def check_table(table: dict[str, Any], context: Context) -> Result:
             result.errors.append(f"{where}: `narrowed_by` says, in words, which part the core does not reach")
 
     keys_runs = table.get("keys_run", [])
-    one_row_each("keys_run", (row.get("lemma") for row in keys_runs), context.executable, result)
+    one_row_each("keys_run", (row.get("lemma") for row in keys_runs), context.keys_runs, result)
     for row in keys_runs:
         check_status(row, f"keys_run {row.get('lemma')}", context, result)
 

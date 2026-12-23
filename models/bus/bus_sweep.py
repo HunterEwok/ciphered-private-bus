@@ -17,8 +17,8 @@ GHOST = {'max_known','sent_setup','sent_d','sent_d_len','acc_setup','acc_d','acc
          'net_dl','sent_end','acc_end','acc_plain','adopted','old_peer','late_to',
          'updated','upd_suite','own_upd','own_closed','moved','left','ended','acted','stop_used','close_used','closed_from',
          'bootstrapped','base_l','signed','answered','own_raised','evidence','from_copied','to_copied','susp_used','unready',
-         'ever_copied','ref_taken','below_threshold','unavail','hunav_sent','hunav_for','unav_taken','beyond_window','unav_off','rm_by','hev_sent','ev_other',
-         'mark_used','first_l','acc_state','substituted','ann_taken','not_held','other_epoch','back_state','host_revoked','host_suspended'}
+         'ever_copied','ref_taken','below_threshold','unavail','hunav_sent','hunav_for','unav_taken','beyond_window','unav_off','unav_not_host','rm_by','hev_sent','ev_other',
+         'mark_used','begun_on','updated_on','held_host','other_host_taken','host_used','hunav_low','first_l','acc_state','substituted','ann_taken','not_held','other_epoch','back_state','host_revoked','host_suspended'}
 def split_top(s):
     out, depth, cur = [], 0, ''
     for ch in s:
@@ -47,7 +47,7 @@ for m in re.finditer(r'^transition (\w+)\((.*?)\)\n  modifies (.*?)\n((?:  .*\n)
         if 'new(' in c: continue
         gi += 1
         rest = conj[:i] + conj[i+1:]
-        open('%s/%s__g%d.txt' % (sys.argv[1], name, gi), 'w').write(c + '\n')
+        open('%s/%s__g%d.txt' % (sys.argv[1], name, gi), 'w').write('%s has not the condition %s\n' % (name, ' '.join(c.split())))
         emit('g%d' % gi, rest, mods)
         x = AGAIN.get('%s__g%d' % (name, gi))
         if x:
@@ -61,6 +61,6 @@ for m in re.finditer(r'^transition (\w+)\((.*?)\)\n  modifies (.*?)\n((?:  .*\n)
         rest = [re.sub(r'new\((%s\([^()]*\))\)' % x, r'\1', c) if lead(c) in GHOST else c
                 for c in conj if not re.search(r'new\(%s[(),= ]' % x, c) or lead(c) in GHOST]
         if len(rest) == len(conj) or not any('new(' in c for c in rest): continue
-        open('%s/%s__u_%s.txt' % (sys.argv[1], name, x), 'w').write('keeps %s unchanged\n' % x)
+        open('%s/%s__u_%s.txt' % (sys.argv[1], name, x), 'w').write('%s leaves %s as it was\n' % (name, x))
         emit('u_' + x, rest, [y for y in mods if y != x])
 print('\n'.join(names))

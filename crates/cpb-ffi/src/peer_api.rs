@@ -14,7 +14,7 @@ use crate::core_api::{
     CoreHandle, KeyReferenceFields, LentBytes, TransportAddressFields, boundary, given_bytes, struct_size_of,
     with_core, with_core_read,
 };
-use crate::fields::{given_address, given_reference, put, write_fields};
+use crate::fields::{given_address, given_reference, lent, put, write_fields};
 
 /// The place in this file, as `cpb` names its own.
 macro_rules! here {
@@ -56,11 +56,6 @@ pub struct PeerStateFields {
     pub last_received: u64,
     /// `address_count`.
     pub address_count: u32,
-}
-
-/// The bytes the library lends, null when there are none.
-const fn lent(bytes: &[u8]) -> LentBytes {
-    LentBytes { bytes: if bytes.is_empty() { core::ptr::null() } else { bytes.as_ptr() }, length: bytes.len() }
 }
 
 /// Writes a device whose session the core holds into `out`, with the caller's `struct_size`.

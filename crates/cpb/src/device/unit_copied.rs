@@ -25,7 +25,7 @@ use super::unit_packets_support::sealed_by;
 use super::unit_pipes_support::*;
 use super::unit_session_support::{SESSION_LOAD_PART, START, poll_message};
 use super::unit_support::*;
-use super::{AddressSlot, CopiedSlot, EventSlot, LogRecord, QueueSlot, StoreSlot};
+use super::{AddressSlot, CopiedSlot, EventSlot, LogRecord, QueueSlot, StoreSlot, TakenSessionSlot};
 use crate::codec::{
     AnnouncedSession, Announcement, AnnouncementWithLine, AnyMessage, CopiedKeyEvidence, Element,
     EvidencePacketContent, MESSAGE_HEADER_LENGTH, OWN_MINOR_VERSION, PacketContent, REGISTERED_SUITES,
@@ -57,6 +57,11 @@ const TEST_EVIDENCE_PACKETS: u8 = 2;
 const TRANSFER_LENGTH: u32 = 64;
 /// The application protocol of that transfer.
 const PROTOCOL: u16 = 7;
+
+/// How often the record of a raised boot count fails to be written before it is written.
+const FAILED_WRITES: usize = 2;
+/// More outputs than a device has before it stops because its key is copied.
+const MOST_OUTPUTS: usize = 8;
 
 /// The configuration of these tests: that of most tests, with room for copied keys.
 fn copied_config() -> Config {
@@ -317,6 +322,9 @@ fn a_copied_device_stays_in_the_list_with_nothing_of_its_session_and_its_marks_a
         events_of(&mut nodes[HOST]);
     }
     settle(&mut nodes);
+    while let Some(polled) = poll_record(&mut nodes[FIRST].core) {
+        written(&mut nodes[FIRST], &polled);
+    }
     assert!(events_of(&mut nodes[FIRST]).contains(&Event::KeyRevocationChanged { device: second, revoked: true }));
     assert_eq!(seen(&nodes).2, (0, 0, 0, vec![]));
 }
@@ -585,14 +593,23 @@ fn records_of_copied_keys_given_back_are_kept_and_a_stale_evidence_is_deleted() 
         Err(Status::PeerKeyCopied)
     );
 
-    // The evidence alone was not passed yet: it goes to the host after the start.
+    // The evidence alone was not passed yet: it goes to the host once it announces itself.
     let mut memory = Memory::new(&copied_config(), PIPE_FILL_BYTE);
     let (mut restarted, stored) = restarted_with(&mut memory, &group, core::slice::from_ref(&evidence));
     assert!(stored.unwrap().iter().all(|polled| polled.kind != RecordKind::CopiedKeyReference));
-    let to_host = Destination::Device { device: nodes[HOST].device(), address: TransportAddress::EMPTY };
-    let sent: Vec<(Destination, Vec<u8>)> =
-        core::iter::from_fn(|| poll_message(&mut restarted.core)).map(|sent| (sent.destination, sent.bytes)).collect();
-    assert!(sent.contains(&(to_host, evidence.2[RECORD_HEADER_LENGTH + SUITE_LENGTH..].to_vec())));
+    let sent_by = |core: &mut super::Core<'_>| -> Vec<(Destination, Vec<u8>)> {
+        core::iter::from_fn(|| poll_message(core)).map(|sent| (sent.destination, sent.bytes)).collect()
+    };
+    let message = &evidence.2[RECORD_HEADER_LENGTH + SUITE_LENGTH..];
+    assert!(sent_by(&mut restarted.core).iter().all(|(_, bytes)| bytes != message), "no address to send it to");
+    let address = nodes[HOST].address;
+    give(&mut restarted.core, &address, &from_node(&first_round, HOST)).unwrap();
+    let to_host = Destination::Device { device: nodes[HOST].device(), address };
+    let sent = sent_by(&mut restarted.core);
+    assert_eq!(sent.iter().filter(|(to, bytes)| *to == to_host && bytes == message).count(), 1);
+    // The same announcement again brings it no second time.
+    let _ = give(&mut restarted.core, &address, &from_node(&first_round, HOST));
+    assert!(sent_by(&mut restarted.core).iter().all(|(_, bytes)| bytes != message));
     let reference_again = poll_record(&mut restarted.core).unwrap();
     assert_reference_record(&reference_again, FIRST_SLOT, &nodes[SECOND]);
 
@@ -701,6 +718,101 @@ fn an_announcement_under_the_own_key_with_a_higher_boot_count_is_answered_and_th
     // Another device holds the copy: the announcement of the same boot count is evidence there.
     give_to(&mut nodes, FIRST, SECOND, &copy).unwrap();
     taken_as_evidence(&mut nodes, FIRST, SECOND, &announced.bytes);
+}
+
+#[test]
+fn a_raised_boot_count_that_cannot_be_written_is_as_before_and_raised_again_by_the_next_copy() {
+    let mut memories = memories(&copied_host_config(), DEVICES);
+    let (mut nodes, group, first_round) = settled_hosted_group(&mut memories);
+    for (copied, from) in [(SECOND, FIRST), (HOST, FIRST)] {
+        let own = from_node(&first_round, copied);
+        let own_boot_count = session_in(&own).boot_count;
+        let higher = own_boot_count.checked_add(TEST_COPIED_KEYS).unwrap();
+        let copy = if copied == HOST {
+            // The host announces its session without a line.
+            let copy = SessionAnnouncement { boot_count: higher, ..session_in(&own) };
+            signed_again(&nodes[HOST], &group, &copy)
+        } else {
+            with_boot_count(&nodes[copied], &group, &own, higher)
+        };
+        // Each time the record fails, nothing is announced and no evidence is written.
+        for _ in 0..FAILED_WRITES {
+            taken_as_evidence(&mut nodes, copied, from, &copy);
+            let raised = poll_record(&mut nodes[copied].core).unwrap();
+            assert_eq!(raised.kind, RecordKind::BootCountAndSeed);
+            nodes[copied].core.confirm_store(raised.store_id, Status::StorageFailed.value(), 0).unwrap();
+            assert_eq!(nodes[copied].core.state().boot_count, own_boot_count);
+            assert_eq!(nodes[copied].core.state().stop_reason, StopReason::None);
+            assert!(poll_message(&mut nodes[copied].core).is_none());
+            assert!(poll_record(&mut nodes[copied].core).is_none());
+            // Its own announcement come back is no reason to raise it.
+            assert_eq!(give_to(&mut nodes, copied, from, &own), Err(Status::Discarded));
+            assert_eq!(discarded_by(&nodes[copied].core), Rule::Session);
+        }
+        taken_as_evidence(&mut nodes, copied, from, &copy);
+        let raised = poll_record(&mut nodes[copied].core).unwrap();
+        assert_eq!(raised.kind, RecordKind::BootCountAndSeed);
+        assert!(poll_message(&mut nodes[copied].core).is_none(), "nothing before its record is confirmed");
+        written(&mut nodes[copied], &raised);
+        assert_eq!(nodes[copied].core.state().boot_count, higher);
+        let (mut announced, mut evidence) = (None, None);
+        for _ in 0..MOST_OUTPUTS {
+            if let Some(record) = poll_record(&mut nodes[copied].core) {
+                written(&mut nodes[copied], &record);
+                evidence = evidence.or((record.kind == RecordKind::CopiedKeyEvidence).then_some(record));
+            }
+            announced = announced.or(poll_message(&mut nodes[copied].core));
+            nodes[copied].take_events();
+        }
+        let announced = announced.unwrap();
+        assert_eq!(session_in(&announced.bytes).boot_count, higher);
+        let expected = evidence_of(&group, &nodes[copied].public, &copy, &announced.bytes);
+        assert_evidence_record(&evidence.unwrap(), OWN_SLOT, &expected);
+        let state = nodes[copied].core.state();
+        assert_eq!((state.role, state.stop_reason), (Role::Stopped, StopReason::OwnKeyCopied));
+    }
+}
+
+/// Restarts the second group member in `memory` with its device key, its records of `group` and the
+/// record `boot` of its boot count, and starts its session.
+fn second_restarted<'m>(memory: &'m mut Memory, group: &TestGroup, boot: &Polled) -> super::Core<'m> {
+    let config = copied_config();
+    let mut core = memory.core(config);
+    load(&mut core, RecordKind::BootCountAndSeed, &boot.bytes, SESSION_LOAD_PART).unwrap();
+    load(&mut core, RecordKind::DeviceKey, &device_key_record(config, SECOND), SESSION_LOAD_PART).unwrap();
+    for (kind, bytes) in group.member_records(u16::try_from(SECOND).unwrap()) {
+        load(&mut core, kind, &bytes, SESSION_LOAD_PART).unwrap();
+    }
+    core.start_session(START).unwrap();
+    core
+}
+
+#[test]
+fn a_restart_before_a_raised_boot_count_is_announced_raises_it_again() {
+    let mut memories = memories(&copied_config(), DEVICES);
+    let (mut nodes, group, first_round) = settled_group(&mut memories);
+    let own = from_node(&first_round, SECOND);
+    let higher = session_in(&own).boot_count.checked_add(TEST_COPIED_KEYS).unwrap();
+    let copy = with_boot_count(&nodes[SECOND], &group, &own, higher);
+    taken_as_evidence(&mut nodes, SECOND, FIRST, &copy);
+    let raised = poll_record(&mut nodes[SECOND].core).unwrap();
+    assert_eq!(raised.kind, RecordKind::BootCountAndSeed);
+    assert!(poll_message(&mut nodes[SECOND].core).is_none(), "nothing is announced before its record is confirmed");
+    // The record was written, and the power went before anything was announced: the device raises the boot
+    // count once more, and again announces nothing before that is written.
+    let mut memory = Memory::new(&copied_config(), PIPE_FILL_BYTE);
+    let mut core = second_restarted(&mut memory, &group, &raised);
+    let again = higher.checked_add(1).unwrap();
+    assert_eq!(core.state().boot_count, again);
+    assert!(poll_message(&mut core).is_none());
+    let next = store_next(&mut core);
+    assert_eq!(next.kind, RecordKind::BootCountAndSeed);
+    assert_ne!(next.bytes, raised.bytes);
+    assert_eq!(session_in(&poll_message(&mut core).unwrap().bytes).boot_count, again);
+    // The copy, of an earlier session now, is no evidence of its own any more.
+    assert_eq!(give(&mut core, &nodes[FIRST].address, &copy), Err(Status::Discarded));
+    assert_eq!(discarded_by(&core), Rule::Session);
+    assert_eq!(core.state().role, Role::Member);
 }
 
 #[test]
@@ -1251,6 +1363,7 @@ fn the_wipe_of_a_host_with_peers_pipes_transfers_and_copied_keys_leaves_every_ta
             .unwrap();
         assert!(core.peer_table.iter().any(|slot| slot.peer.as_ref().is_some_and(|peer| peer.pipe.keys.is_some())));
         assert!(core.copied_table.iter().any(|slot| *slot != CopiedSlot::default()));
+        assert!(core.taken_sessions.iter().any(|slot| *slot != TakenSessionSlot::default()));
         assert!(core.transfer_table.iter().any(|slot| slot.transfer.is_some()));
         assert!(core.queue_table.iter().any(|slot| *slot != QueueSlot::default()));
         assert!(core.event_table.iter().any(|slot| *slot != EventSlot::default()));
@@ -1265,6 +1378,7 @@ fn the_wipe_of_a_host_with_peers_pipes_transfers_and_copied_keys_leaves_every_ta
     assert!(memory.peers.iter().all(|slot| slot.peer.is_none()));
     assert!(memory.addresses.iter().all(|slot| *slot == AddressSlot::default()));
     assert!(memory.copied.iter().all(|slot| *slot == CopiedSlot::default()));
+    assert!(memory.taken_sessions.iter().all(|slot| *slot == TakenSessionSlot::default()));
     assert!(memory.transfers.iter().all(|slot| slot.transfer.is_none()));
     assert!(memory.queue.iter().all(|slot| *slot == QueueSlot::default()));
 }

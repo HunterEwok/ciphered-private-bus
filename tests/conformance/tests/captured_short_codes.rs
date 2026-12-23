@@ -25,10 +25,10 @@ use cpb_conformance::group::{
     CODE_VALID_SECONDS, event_kinds, hosted_group, new_device, reported, settle_network, step, step_ok,
 };
 use cpb_conformance::json::{self, Value};
-use cpb_conformance::states::{discard_claim, discards};
+use cpb_conformance::states::{discard_claim, discards_naming};
 use cpb_conformance::{Failure, fail_if_any};
 use cpb_simulator::{Participant, World};
-use cpb_sys::{CPB_MIN_PBKDF_ITERATIONS, cpb_event_kind};
+use cpb_sys::{CPB_MIN_PBKDF_ITERATIONS, cpb_check, cpb_event_kind};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x4341_5053_484f_5254;
@@ -50,8 +50,9 @@ fn takes_only_under_the_shared_key(
         "a device discards {type_name} sealed under keys of a short code exchange derived without its shared key: \
          CPB_STATUS_DISCARDED, nothing sent, stored or reported"
     );
-    let discarded =
-        discards(world, discard_claim(test, &[], "format 8.6, 10.2", &expected), receiver, &sender.address, packet)?;
+    let claim = discard_claim(test, &[], "format 8.6, 10.2; api.md A.5", &expected);
+    let named = cpb_check::CPB_CHECK_PACKET_KEY;
+    let discarded = discards_naming(world, claim, receiver, &sender.address, packet, named)?;
     let packet = sealed(world, captured, sender, &reference, content())?;
     let mark = world.mark();
     let participant = Participant::Device(receiver);

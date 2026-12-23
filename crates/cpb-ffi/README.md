@@ -6,15 +6,13 @@ built from the core in the crate `cpb`. The interface is specified in
 [`docs/spec/api.md`](https://github.com/HunterEwok/ciphered-private-bus/blob/main/docs/spec/api.md).
 
 The library is built without the standard library and stops rather than unwinds on a panic;
-no panic crosses the interface. The cargo features `host`, `tool` and `key-in-library` select
-the parts of the interface a build has (`cpb_build_features`); a part whose functions this
-version of the library does not yet carry is not named there.
+no panic crosses the interface. The cargo features `host` and `key-in-library` select the parts
+of the interface a build has (`cpb_build_features`).
 
-The host part is the functions of a device that hosts a group: `cpb_core_bind_group`,
-`cpb_core_suspend_member`, `cpb_core_cancel_suspension`, `cpb_core_certify_group_state`,
-`cpb_core_issue_bootstrapping_code`, `cpb_core_accept_bootstrapping_code`,
-`cpb_core_revoke_bootstrapping_code` and `cpb_core_enter_short_code`. The tool part is every function
-whose name begins with `cpb_tool_`, and the key-in-library part is `cpb_core_generate_device_key`.
+The host part is the functions of a device that hosts a group, with which the group owner manages
+it: the functions of [`docs/spec/api.md`](https://github.com/HunterEwok/ciphered-private-bus/blob/main/docs/spec/api.md)
+that are marked there as the part of the host. The key-in-library part is
+`cpb_core_generate_device_key`, `cpb_make_owner_key_pair` and `cpb_sign_with_owner_key`.
 
 On a device without an operating system the panic handler waits in a loop until the device
 resets: on a device without a watchdog timer that means until the power is cycled.
@@ -30,5 +28,16 @@ memory is zero but a four-byte mark at its start, by which every later call on t
 `CPB_STATUS_WRONG_STATE`.
 
 Every function of the header is defined, so a program written against the whole header links.
-A function this version of the library does not yet carry reads none of its arguments and
-returns `CPB_STATUS_NOT_BUILT`.
+
+The deepest stack that a call may use is a limit of every build target
+([`docs/spec/api.md`](https://github.com/HunterEwok/ciphered-private-bus/blob/main/docs/spec/api.md),
+Section 2.7). The targets, the builds and the limits are in `.github/measurements.toml`; CI measures
+every call and fails when one exceeds the limit. The builds listed there without a limit hold the
+signature ML-DSA, and CI prints what they take. To measure a build, and the size of the library on
+a microcontroller:
+
+```sh
+rustup component add rust-src
+python3 .github/scripts/measure_library.py stack cortex-m4f without-host
+python3 .github/scripts/measure_library.py size cortex-m4f without-host
+```

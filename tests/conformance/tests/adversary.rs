@@ -249,15 +249,28 @@ fn an_announcement_assembled_from_two_is_discarded() -> Result<(), Failure> {
             required(
                 TEST,
                 &["R-037"],
-                "format 7.5; api.md A.6",
+                "format 7.5; api.md A.5",
                 "the log names what the message failed: the line is not that of the device of the announcement \
                  (CPB_CHECK_LINE_NOT_HELD), so its key does not verify the signature either (CPB_CHECK_SIGNATURE)",
             ),
             &format!("{named:?}"),
             named.iter().any(|name| MISMATCHED_LINE_CHECKS.contains(name)),
         )?;
+        // The addressed announcement the other group member sent the receiver was lost with the first.
+        let addressed: Vec<Envelope> = world
+            .sent_since(Participant::Device(announced.device), begun)
+            .into_iter()
+            .filter(|envelope| {
+                matches!(&envelope.destination, Destination::Device { key_reference, .. }
+                    if *key_reference == receiver.reference)
+            })
+            .cloned()
+            .collect();
         let mark = world.mark();
         world.inject(participant, &genuine.from_address, genuine.bytes)?;
+        for envelope in addressed {
+            world.inject(participant, &envelope.from_address, envelope.bytes)?;
+        }
         settle_network(&mut world, TEST)?;
         check(
             &world,
@@ -265,8 +278,8 @@ fn an_announcement_assembled_from_two_is_discarded() -> Result<(), Failure> {
                 TEST,
                 &["R-037"],
                 "format 7.5; api.md A.2",
-                "the group member takes the same announcement with the line of its own device: \
-                 CPB_EVENT_PEER_SESSION_STARTED",
+                "the group member takes the same announcement with the line of its own device, and the addressed one \
+                 that follows it: CPB_EVENT_PEER_SESSION_STARTED",
             ),
             &event_kinds(&world, participant, mark),
             reported(&world, participant, mark, cpb_event_kind::CPB_EVENT_PEER_SESSION_STARTED),

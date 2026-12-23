@@ -84,13 +84,11 @@ static cpb_error_class stub_status_class(cpb_status status) {
     case CPB_STATUS_INTERNAL: return CPB_ERROR_CLASS_UNRECOVERABLE;
     case CPB_STATUS_NOT_BUILT: return CPB_ERROR_CLASS_UNRECOVERABLE;
     case CPB_STATUS_SIGNATURE_CANCELLED: return CPB_ERROR_CLASS_NEEDS_PERSON;
-    case CPB_STATUS_HOST_MAY_LACK_MEMORY: return CPB_ERROR_CLASS_NEEDS_PERSON;
     case CPB_STATUS_NOT_IN_SUITE: return CPB_ERROR_CLASS_UNRECOVERABLE;
     case CPB_STATUS_RECORD_TOO_NEW: return CPB_ERROR_CLASS_UNRECOVERABLE;
     case CPB_STATUS_PEER_KEY_REVOKED: return CPB_ERROR_CLASS_RETRY_LATER;
     case CPB_STATUS_PEER_KEY_COPIED: return CPB_ERROR_CLASS_UNRECOVERABLE;
     case CPB_STATUS_SHORT_CODE_WINDOW_CLOSED: return CPB_ERROR_CLASS_NEEDS_PERSON;
-    case CPB_STATUS_KEY_NOT_ERASED: return CPB_ERROR_CLASS_NEEDS_PERSON;
     case CPB_STATUS_GROUP_CLOSED: return CPB_ERROR_CLASS_UNRECOVERABLE;
     case CPB_STATUS_SEED_NOT_STORED: return CPB_ERROR_CLASS_RETRY_LATER;
     case CPB_STATUS_BLOCKED: return CPB_ERROR_CLASS_RETRY_LATER;
@@ -125,13 +123,11 @@ static const char *stub_status_text(cpb_status status) {
     case CPB_STATUS_INTERNAL: return "CPB_STATUS_INTERNAL";
     case CPB_STATUS_NOT_BUILT: return "CPB_STATUS_NOT_BUILT";
     case CPB_STATUS_SIGNATURE_CANCELLED: return "CPB_STATUS_SIGNATURE_CANCELLED";
-    case CPB_STATUS_HOST_MAY_LACK_MEMORY: return "CPB_STATUS_HOST_MAY_LACK_MEMORY";
     case CPB_STATUS_NOT_IN_SUITE: return "CPB_STATUS_NOT_IN_SUITE";
     case CPB_STATUS_RECORD_TOO_NEW: return "CPB_STATUS_RECORD_TOO_NEW";
     case CPB_STATUS_PEER_KEY_REVOKED: return "CPB_STATUS_PEER_KEY_REVOKED";
     case CPB_STATUS_PEER_KEY_COPIED: return "CPB_STATUS_PEER_KEY_COPIED";
     case CPB_STATUS_SHORT_CODE_WINDOW_CLOSED: return "CPB_STATUS_SHORT_CODE_WINDOW_CLOSED";
-    case CPB_STATUS_KEY_NOT_ERASED: return "CPB_STATUS_KEY_NOT_ERASED";
     case CPB_STATUS_GROUP_CLOSED: return "CPB_STATUS_GROUP_CLOSED";
     case CPB_STATUS_SEED_NOT_STORED: return "CPB_STATUS_SEED_NOT_STORED";
     case CPB_STATUS_BLOCKED: return "CPB_STATUS_BLOCKED";
@@ -161,6 +157,14 @@ const char * cpb_status_text(cpb_status status) {
 
 cpb_status cpb_describe_log_record(const cpb_log_record * record, char * text, size_t capacity, size_t * length) {
     (void)record; (void)text; (void)capacity; (void)length; return CPB_STATUS_NOT_BUILT;
+}
+
+cpb_status cpb_make_owner_key_pair(cpb_cipher_suite cipher_suite, const uint8_t * random_bytes, size_t random_length, uint8_t * private_key, size_t private_key_capacity, size_t * private_key_length, uint8_t * public_key, size_t public_key_capacity, size_t * public_key_length) {
+    (void)cipher_suite; (void)random_bytes; (void)random_length; (void)private_key; (void)private_key_capacity; (void)private_key_length; (void)public_key; (void)public_key_capacity; (void)public_key_length; return CPB_STATUS_NOT_BUILT;
+}
+
+cpb_status cpb_sign_with_owner_key(cpb_cipher_suite cipher_suite, const uint8_t * private_key, size_t private_key_length, const uint8_t * random_bytes, size_t random_length, const uint8_t * content, size_t content_length, uint8_t * signature, size_t signature_capacity, size_t * signature_length) {
+    (void)cipher_suite; (void)private_key; (void)private_key_length; (void)random_bytes; (void)random_length; (void)content; (void)content_length; (void)signature; (void)signature_capacity; (void)signature_length; return CPB_STATUS_NOT_BUILT;
 }
 
 cpb_status cpb_core_memory_size(const cpb_core_config * config, size_t * size) {
@@ -197,10 +201,6 @@ cpb_status cpb_core_set_external_device_key(cpb_core * core, cpb_cipher_suite ci
 
 cpb_status cpb_core_get_device_key(const cpb_core * core, uint8_t * buffer, size_t capacity, size_t * length) {
     (void)core; (void)buffer; (void)capacity; (void)length; return CPB_STATUS_NOT_BUILT;
-}
-
-cpb_status cpb_core_bind_group(cpb_core * core, const cpb_group_binding * group) {
-    (void)core; (void)group; return CPB_STATUS_NOT_BUILT;
 }
 
 cpb_status cpb_core_start_session(cpb_core * core, uint64_t now) {
@@ -343,146 +343,58 @@ cpb_status cpb_core_revoke_bootstrapping_code(cpb_core * core, uint64_t now, uin
     (void)core; (void)now; (void)code_id; return CPB_STATUS_NOT_BUILT;
 }
 
-cpb_status cpb_tool_memory_size(const cpb_tool_config * config, size_t * size) {
-    return stub_memory_size(config, size);
+cpb_status cpb_core_create_group(cpb_core * core, cpb_cipher_suite cipher_suite, const uint8_t * owner_key, size_t owner_key_length, const uint8_t * next_owner_key, size_t next_owner_key_length) {
+    (void)core; (void)cipher_suite; (void)owner_key; (void)owner_key_length; (void)next_owner_key; (void)next_owner_key_length; return CPB_STATUS_NOT_BUILT;
 }
 
-cpb_status cpb_tool_init(cpb_tool ** tool, void * memory, size_t memory_size, const cpb_tool_config * config) {
-    return stub_init((void **)tool, memory, memory_size, config);
+cpb_status cpb_core_take_group_copy(cpb_core * core, uint64_t now, uint64_t copy_length, uint64_t offset, const uint8_t * bytes, size_t length, const uint8_t * next_owner_key, size_t next_owner_key_length) {
+    (void)core; (void)now; (void)copy_length; (void)offset; (void)bytes; (void)length; (void)next_owner_key; (void)next_owner_key_length; return CPB_STATUS_NOT_BUILT;
 }
 
-cpb_status cpb_tool_wipe(cpb_tool * tool) {
-    return stub_wipe(tool);
+cpb_status cpb_core_get_admission_request(const cpb_core * core, uint32_t position, cpb_admission_request * request) {
+    (void)core; (void)position; (void)request; return CPB_STATUS_NOT_BUILT;
 }
 
-cpb_status cpb_tool_set_diagnostics_mode(cpb_tool * tool, cpb_diagnostics_mode mode) {
-    (void)tool; (void)mode; return CPB_STATUS_NOT_BUILT;
+cpb_status cpb_core_drop_admission_request(cpb_core * core, const uint8_t * code_number, size_t length) {
+    (void)core; (void)code_number; (void)length; return CPB_STATUS_NOT_BUILT;
 }
 
-cpb_status cpb_tool_add_entropy(cpb_tool * tool, const uint8_t * bytes, size_t length) {
-    (void)tool; (void)bytes; (void)length; return CPB_STATUS_NOT_BUILT;
+cpb_status cpb_core_draft_begin(cpb_core * core) {
+    (void)core; return CPB_STATUS_NOT_BUILT;
 }
 
-cpb_status cpb_tool_load_record(cpb_tool * tool, cpb_record_kind record_kind, uint32_t record_index, uint64_t record_length, uint64_t offset, const uint8_t * bytes, size_t length) {
-    (void)tool; (void)record_kind; (void)record_index; (void)record_length; (void)offset; (void)bytes; (void)length; return CPB_STATUS_NOT_BUILT;
+cpb_status cpb_core_draft_add_member(cpb_core * core, const uint8_t * code_number, size_t code_number_length, const uint8_t * display_name, size_t name_length, uint16_t * line_index) {
+    (void)core; (void)code_number; (void)code_number_length; (void)display_name; (void)name_length; (void)line_index; return CPB_STATUS_NOT_BUILT;
 }
 
-cpb_status cpb_tool_set_external_owner_keys(cpb_tool * tool, const uint8_t * owner_key, size_t owner_key_length, const uint8_t * next_owner_key, size_t next_owner_key_length) {
-    (void)tool; (void)owner_key; (void)owner_key_length; (void)next_owner_key; (void)next_owner_key_length; return CPB_STATUS_NOT_BUILT;
+cpb_status cpb_core_draft_remove_member(cpb_core * core, const cpb_key_reference * device) {
+    (void)core; (void)device; return CPB_STATUS_NOT_BUILT;
 }
 
-cpb_status cpb_tool_set_external_next_owner_key(cpb_tool * tool, const uint8_t * public_key, size_t length) {
-    (void)tool; (void)public_key; (void)length; return CPB_STATUS_NOT_BUILT;
+cpb_status cpb_core_draft_find_member(const cpb_core * core, const cpb_key_reference * device, uint16_t * line_index) {
+    (void)core; (void)device; (void)line_index; return CPB_STATUS_NOT_BUILT;
 }
 
-cpb_status cpb_tool_poll_signature_request(cpb_tool * tool, cpb_signature_request * request) {
-    (void)tool; (void)request; return CPB_STATUS_EMPTY;
+cpb_status cpb_core_draft_set_permissions(cpb_core * core, uint16_t sender_line, uint16_t first_receiver_line, uint16_t receiver_count, bool allowed) {
+    (void)core; (void)sender_line; (void)first_receiver_line; (void)receiver_count; (void)allowed; return CPB_STATUS_NOT_BUILT;
 }
 
-cpb_status cpb_tool_supply_signature(cpb_tool * tool, uint32_t request_id, const uint8_t * signature, size_t length) {
-    (void)tool; (void)request_id; (void)signature; (void)length; return CPB_STATUS_NOT_BUILT;
+cpb_status cpb_core_draft_set_session_lifetime(cpb_core * core, uint32_t seconds) {
+    (void)core; (void)seconds; return CPB_STATUS_NOT_BUILT;
 }
 
-cpb_status cpb_tool_cancel_signature_request(cpb_tool * tool, uint32_t request_id) {
-    (void)tool; (void)request_id; return CPB_STATUS_NOT_BUILT;
+cpb_status cpb_core_draft_set_group_name(cpb_core * core, const uint8_t * display_name, size_t name_length) {
+    (void)core; (void)display_name; (void)name_length; return CPB_STATUS_NOT_BUILT;
 }
 
-cpb_status cpb_tool_poll_key_erasure(cpb_tool * tool, cpb_key_erasure_request * request) {
-    (void)tool; (void)request; return CPB_STATUS_EMPTY;
+cpb_status cpb_core_approve_draft(cpb_core * core, uint64_t now) {
+    (void)core; (void)now; return CPB_STATUS_NOT_BUILT;
 }
 
-cpb_status cpb_tool_confirm_key_erasure(cpb_tool * tool, uint32_t request_id, cpb_status result, int32_t underlying_code) {
-    (void)tool; (void)request_id; (void)result; (void)underlying_code; return CPB_STATUS_NOT_BUILT;
+cpb_status cpb_core_update_owner_key(cpb_core * core, uint64_t now, const uint8_t * next_owner_key, size_t next_owner_key_length, const uint8_t * new_next_owner_key, size_t new_next_owner_key_length) {
+    (void)core; (void)now; (void)next_owner_key; (void)next_owner_key_length; (void)new_next_owner_key; (void)new_next_owner_key_length; return CPB_STATUS_NOT_BUILT;
 }
 
-cpb_status cpb_tool_create_group(cpb_tool * tool, const uint8_t * host_device_key, size_t length, const uint8_t * host_display_name, size_t name_length) {
-    (void)tool; (void)host_device_key; (void)length; (void)host_display_name; (void)name_length; return CPB_STATUS_NOT_BUILT;
-}
-
-cpb_status cpb_tool_get_group(const cpb_tool * tool, cpb_group_binding * group) {
-    (void)tool; (void)group; return CPB_STATUS_NOT_BUILT;
-}
-
-cpb_status cpb_tool_draft_begin(cpb_tool * tool, cpb_draft_kind kind) {
-    (void)tool; (void)kind; return CPB_STATUS_NOT_BUILT;
-}
-
-cpb_status cpb_tool_draft_add_member(cpb_tool * tool, const uint8_t * device_key, size_t key_length, const uint8_t * display_name, size_t name_length, uint16_t * line_index) {
-    (void)tool; (void)device_key; (void)key_length; (void)display_name; (void)name_length; (void)line_index; return CPB_STATUS_NOT_BUILT;
-}
-
-cpb_status cpb_tool_draft_remove_member(cpb_tool * tool, const cpb_key_reference * device) {
-    (void)tool; (void)device; return CPB_STATUS_NOT_BUILT;
-}
-
-cpb_status cpb_tool_draft_find_member(const cpb_tool * tool, const cpb_key_reference * device, uint16_t * line_index) {
-    (void)tool; (void)device; (void)line_index; return CPB_STATUS_NOT_BUILT;
-}
-
-cpb_status cpb_tool_draft_set_permissions(cpb_tool * tool, uint16_t sender_line, uint16_t first_receiver_line, uint16_t receiver_count, bool allowed) {
-    (void)tool; (void)sender_line; (void)first_receiver_line; (void)receiver_count; (void)allowed; return CPB_STATUS_NOT_BUILT;
-}
-
-cpb_status cpb_tool_draft_set_host(cpb_tool * tool, uint16_t host_line, uint32_t host_max_members) {
-    (void)tool; (void)host_line; (void)host_max_members; return CPB_STATUS_NOT_BUILT;
-}
-
-cpb_status cpb_tool_draft_set_session_lifetime(cpb_tool * tool, uint32_t seconds) {
-    (void)tool; (void)seconds; return CPB_STATUS_NOT_BUILT;
-}
-
-cpb_status cpb_tool_draft_set_group_name(cpb_tool * tool, const uint8_t * display_name, size_t name_length) {
-    (void)tool; (void)display_name; (void)name_length; return CPB_STATUS_NOT_BUILT;
-}
-
-cpb_status cpb_tool_approve_draft(cpb_tool * tool) {
-    (void)tool; return CPB_STATUS_NOT_BUILT;
-}
-
-cpb_status cpb_tool_update_owner_key(cpb_tool * tool) {
-    (void)tool; return CPB_STATUS_NOT_BUILT;
-}
-
-cpb_status cpb_tool_close_group(cpb_tool * tool) {
-    (void)tool; return CPB_STATUS_NOT_BUILT;
-}
-
-cpb_status cpb_tool_release_alternate_group_state(cpb_tool * tool) {
-    (void)tool; return CPB_STATUS_NOT_BUILT;
-}
-
-cpb_status cpb_tool_give_owner_key_update(cpb_tool * tool, const uint8_t * bytes, size_t length) {
-    (void)tool; (void)bytes; (void)length; return CPB_STATUS_NOT_BUILT;
-}
-
-cpb_status cpb_tool_request_admission_requests(cpb_tool * tool) {
-    (void)tool; return CPB_STATUS_NOT_BUILT;
-}
-
-cpb_status cpb_tool_receive(cpb_tool * tool, const cpb_transport_address * from, const uint8_t * bytes, size_t length) {
-    (void)tool; (void)from; (void)bytes; (void)length; return CPB_STATUS_NOT_BUILT;
-}
-
-cpb_status cpb_tool_poll_transmit(cpb_tool * tool, cpb_transmit * transmit) {
-    (void)tool; (void)transmit; return CPB_STATUS_EMPTY;
-}
-
-cpb_status cpb_tool_poll_store(cpb_tool * tool, cpb_store * store) {
-    (void)tool; (void)store; return CPB_STATUS_EMPTY;
-}
-
-cpb_status cpb_tool_confirm_store(cpb_tool * tool, uint32_t store_id, cpb_status result, int32_t underlying_code) {
-    (void)tool; (void)store_id; (void)result; (void)underlying_code; return CPB_STATUS_NOT_BUILT;
-}
-
-cpb_status cpb_tool_poll_event(cpb_tool * tool, cpb_tool_event * event) {
-    (void)tool; (void)event; return CPB_STATUS_EMPTY;
-}
-
-cpb_status cpb_tool_poll_log(cpb_tool * tool, cpb_log_record * record) {
-    (void)tool; (void)record; return CPB_STATUS_EMPTY;
-}
-
-cpb_status cpb_tool_last_error(const cpb_tool * tool, cpb_log_record * record) {
-    (void)tool; (void)record; return CPB_STATUS_NOT_BUILT;
+cpb_status cpb_core_sign_group_closure(cpb_core * core, const uint8_t * next_owner_key, size_t next_owner_key_length) {
+    (void)core; (void)next_owner_key; (void)next_owner_key_length; return CPB_STATUS_NOT_BUILT;
 }

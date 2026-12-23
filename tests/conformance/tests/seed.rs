@@ -169,7 +169,7 @@ fn the_first_random_seed_takes_the_whole_minimum_in_any_parts() -> Result<(), Fa
         let claim = Claim {
             test: TEST,
             requirements: &["F-037"],
-            section: "format 15; api.md 2.5, A.1, A.5",
+            section: "format 15; api.md 2.5, A.1, A.4",
             expected: &expected,
             strength: Strength::Required,
         };
@@ -210,7 +210,7 @@ fn a_device_without_a_random_seed_begins_no_session() -> Result<(), Failure> {
     let claim = Claim {
         test: TEST,
         requirements: &["F-037"],
-        section: "format 15; api.md 2.5, 3.1, A.5",
+        section: "format 15; api.md 2.5, 3.1, A.4",
         expected: "with no random seed and no random bytes, cpb_core_start_session returns CPB_STATUS_NEEDS_ENTROPY, \
                    keeps no CPB_RECORD_BOOT_COUNT_AND_SEED and sends nothing; after CPB_MIN_ENTROPY_LENGTH random \
                    bytes it returns CPB_STATUS_OK and keeps that record",

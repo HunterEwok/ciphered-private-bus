@@ -14,24 +14,26 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
+use cpb_conformance::catalog::update_owner_key;
 use cpb_conformance::group::{
     Group, begin_member_sessions, event_kinds, group_with_members, hosted_group, settle_network, state_of, step_ok,
 };
+use cpb_conformance::manage::close_group;
 use cpb_conformance::observe::{
-    AnnouncedSession, announced_session, held_announcements, require_suites, required, sent_by_device, sent_kinds,
-    session_announcement, suite_lengths, supported_suites,
+    AnnouncedSession, announced_session, confirm_all_but, held_announcements, names_kind, require_suites, required,
+    sent_by_device, sent_kinds, session_announcement, suite_lengths, supported_suites,
 };
 use cpb_conformance::states::{DeviceState, Subject, discard_claim, discards, reach, sends_back};
-use cpb_conformance::{Failure, check, fail_if_any, record};
+use cpb_conformance::{Failure, check, fail_if_any, life_cycle_suite, record};
 use cpb_simulator::interface::EventDetail;
 use cpb_simulator::results::Outcome;
+use cpb_simulator::storage::AfterPowerLoss;
 use cpb_simulator::{Envelope, Participant, Start, World};
-use cpb_sys::{cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_role, cpb_stop_reason, cpb_suite_lengths};
-
-use DeviceState::{
-    Bootstrapped, FirstHostWithoutGroupState, Host, HostAfterClosure, HostWithoutCertificate, Member,
-    MemberWithoutCertificate,
+use cpb_sys::{
+    cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_stop_reason, cpb_suite_lengths,
 };
+
+use DeviceState::{Bootstrapped, Host, HostAfterClosure, HostWithoutCertificate, Member, MemberWithoutCertificate};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x414E_4E4F_554E_4345;
@@ -44,21 +46,19 @@ const KEY_NOT_IN_GROUP: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_KEY_NOT
 const ANYONE_ADDRESS: &[u8] = b"anyone";
 const PACKET: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_PACKET;
 
+/// The record of the boot count and the random seed.
+const BOOT_COUNT: cpb_record_kind = cpb_record_kind::CPB_RECORD_BOOT_COUNT_AND_SEED;
+/// `StorePolicy::failure_one_in` under which every write fails, and that under which none does.
+const EVERY_WRITE: u64 = 1;
+const NO_WRITE: u64 = 0;
+
 /// The states whose rows stop the device at an announcement of a copy of its own key.
-const ANNOUNCING_STATES: [DeviceState; 7] = [
-    FirstHostWithoutGroupState,
-    Bootstrapped,
-    MemberWithoutCertificate,
-    Member,
-    HostWithoutCertificate,
-    Host,
-    HostAfterClosure,
-];
+const ANNOUNCING_STATES: [DeviceState; 6] =
+    [Bootstrapped, MemberWithoutCertificate, Member, HostWithoutCertificate, Host, HostAfterClosure];
 
 /// The row of C.3 for a session announcement in a state.
 const fn announcement_row(state: DeviceState) -> &'static str {
     match state {
-        FirstHostWithoutGroupState => "T-011",
         Bootstrapped => "T-012",
         MemberWithoutCertificate | Member => "T-013",
         HostWithoutCertificate => "T-017",
@@ -182,7 +182,7 @@ fn copy_in_state(
         sent_kinds(&world, device, mark),
         event_kinds(&world, Participant::Device(device), mark)
     );
-    record(&world, required(test, &[row], "format C.3, 7.3, 9.8", &expected), &observed, held)?;
+    record(&world, required(test, &[row], "format C.3, 7.3", &expected), &observed, held)?;
     if !held {
         failed.push(format!("{row} {}: {observed}", state.name()));
     }
@@ -190,6 +190,139 @@ fn copy_in_state(
         failed.push(format!("{row} {}: {observed}", state.name()));
     }
     Ok(())
+}
+
+/// What comes between the write of the raised boot count and its confirmation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Between {
+    /// Nothing: the application confirms the write.
+    Nothing,
+    /// The application cannot make the write.
+    FailedWrite,
+    /// The power fails and the record keeps its old value.
+    PowerLoss,
+}
+
+/// An announcement of a copy of the device's own key makes it raise its boot count: it asks to write
+/// the raised count and announces no session under it before the write is confirmed. A write that fails,
+/// or a restart before the write was made, leaves the count as it was, and the same announcement makes
+/// the device raise it once more (format 7.3; api.md 5.2). Each device ends stopped, with a session
+/// announced under the boot count of the copy.
+///
+/// Requirement: F-018
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_raised_boot_count_is_written_before_it_is_announced() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/announcements.rs::a_raised_boot_count_is_written_before_it_is_announced";
+    let mut failed = Vec::new();
+    for state in [Member, Host] {
+        for between in [Between::Nothing, Between::FailedWrite, Between::PowerLoss] {
+            if let Some(observed) = raised_after(TEST, state, between)? {
+                failed.push(format!("{}, {between:?}: {observed}", state.name()));
+            }
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// The boot counts under which `device` announced a session since `mark`.
+fn boot_counts_announced(world: &World, device: usize, mark: usize, lengths: &cpb_suite_lengths) -> Vec<u32> {
+    world
+        .sent_since(Participant::Device(device), mark)
+        .iter()
+        .filter_map(|envelope| announced_session(&envelope.bytes, lengths))
+        .map(|session| session.boot_count)
+        .collect()
+}
+
+/// The last session announcement of a copy of `device` whose boot count is more than one restart of the
+/// device ahead of its own, and that boot count; the copy has no power afterwards and nothing of it is
+/// in flight.
+fn announcement_of_a_copy(world: &mut World, test: &str, device: usize) -> Result<(Envelope, u32), Failure> {
+    /// The sessions the copy begins after its first one.
+    const SESSIONS_AHEAD: usize = 2;
+    let (copy, mut boot_count) = start_copy(world, test, device)?;
+    for _ in 0..SESSIONS_AHEAD {
+        let _ = world.take_in_flight();
+        let call = world.start_session(copy)?;
+        step_ok(world, test, "api.md 3.1", call)?;
+        boot_count = state_of(world, copy)?.boot_count;
+    }
+    let sent = world
+        .take_in_flight()
+        .into_iter()
+        .find(|envelope| envelope.from == Participant::Device(copy) && session_announcement(&envelope.bytes).is_some())
+        .ok_or("the copy announced no session")?;
+    world.devices.get_mut(copy).ok_or("no such device")?.power_off();
+    Ok((sent, boot_count))
+}
+
+/// One run of `a_raised_boot_count_is_written_before_it_is_announced`; gives what was not as it says.
+fn raised_after(test: &str, state: DeviceState, between: Between) -> Result<Option<String>, Failure> {
+    let suite = life_cycle_suite();
+    let lengths = suite_lengths(suite).ok_or("the library gives no lengths for a suite it supports")?;
+    let mut world = World::new(SEED);
+    let device = reach(&mut world, test, state, suite)?.device;
+    let participant = Participant::Device(device);
+    let (announcement, boot_count) = announcement_of_a_copy(&mut world, test, device)?;
+    let start = world.mark();
+    world.store_policy.hold = true;
+    let _ = world.inject(participant, &announcement.from_address, announcement.bytes.clone())?;
+    let asked = confirm_all_but(&mut world, device, BOOT_COUNT)?;
+    let early = boot_counts_announced(&world, device, start, &lengths);
+    match between {
+        Between::Nothing => {}
+        Between::FailedWrite => {
+            world.store_policy.failure_one_in = EVERY_WRITE;
+            world.answer_picked_stores(device, |pending| names_kind(pending, BOOT_COUNT))?;
+            world.store_policy.failure_one_in = NO_WRITE;
+        }
+        Between::PowerLoss => world.lose_power_choosing(device, |_| AfterPowerLoss::Old)?,
+    }
+    let unwritten =
+        if between == Between::Nothing { Vec::new() } else { boot_counts_announced(&world, device, start, &lengths) };
+    world.store_policy.hold = false;
+    if between == Between::PowerLoss {
+        let call = world.start_device(device, Start::default())?;
+        step_ok(&world, test, "api.md 3.1", call)?;
+    } else {
+        world.answer_held_stores(device)?;
+    }
+    settle_network(&mut world, test)?;
+    let before_again = boot_counts_announced(&world, device, start, &lengths);
+    if between != Between::Nothing {
+        let _ = world.inject(participant, &announcement.from_address, announcement.bytes)?;
+        settle_network(&mut world, test)?;
+    }
+    let after = state_of(&mut world, device)?;
+    let announced = boot_counts_announced(&world, device, start, &lengths);
+    let kept_back = !early.contains(&boot_count)
+        && !unwritten.contains(&boot_count)
+        && (between == Between::Nothing || !before_again.contains(&boot_count));
+    let stopped = after.role == cpb_role::CPB_ROLE_STOPPED
+        && after.stop_reason == cpb_stop_reason::CPB_STOP_OWN_KEY_COPIED
+        && after.boot_count == boot_count
+        && announced.contains(&boot_count);
+    let claim = required(
+        test,
+        &["F-018"],
+        "format 7.3; api.md 5.2",
+        "a device given an announcement under its own key with a higher boot count asks to write \
+         CPB_RECORD_BOOT_COUNT_AND_SEED and announces no session with that boot count before the write is \
+         confirmed; after a failed write, or a restart that kept the old record, the same announcement makes it \
+         raise the count again; it ends stopped with CPB_STOP_OWN_KEY_COPIED, a session announced with that boot \
+         count",
+    );
+    let observed = format!(
+        "{between:?}: the copy announced {boot_count}; asked to write {asked}; announced before the confirmation \
+         {early:?}, before the announcement came again {before_again:?}, in all {announced:?}; role {:?}, stop reason \
+         {:?}, boot count {}",
+        after.role, after.stop_reason, after.boot_count
+    );
+    let held = asked && kept_back && stopped;
+    record(&world, claim, &observed, held)?;
+    Ok((!held).then_some(observed))
 }
 
 /// The session the device announced after it raised its boot count, read on the wire: it carries
@@ -239,14 +372,13 @@ fn raised_session_is_evidence(
     );
     let row = announcement_row(subject.state);
     let held = raised && (evidence || !member);
-    Ok((record(world, required(test, &[row], "format 7.3, 9.8", &expected), &observed, held)? == Outcome::Failed)
+    Ok((record(world, required(test, &[row], "format 7.3", &expected), &observed, held)? == Outcome::Failed)
         .then_some(observed))
 }
 
 /// A copy of the device, started from its records, announces a higher boot count with the same
 /// key: the device in each state that announces sessions stops, its own key copied.
 ///
-/// Requirement: T-011
 /// Requirement: T-012
 /// Requirement: T-013
 /// Requirement: T-016
@@ -363,33 +495,6 @@ fn devices_answer_their_host_and_send_back_the_newer_session() -> Result<(), Fai
     Ok(())
 }
 
-/// A first host without a group state discards a session announcement of another device: it holds
-/// no line to check it with.
-///
-/// Requirement: T-011
-#[test]
-#[ignore = "needs an implementation of include/cpb.h"]
-fn first_host_discards_announcements_of_other_devices() -> Result<(), Failure> {
-    const TEST: &str = "tests/conformance/tests/announcements.rs::first_host_discards_announcements_of_other_devices";
-    let suites = supported_suites();
-    require_suites(TEST, &suites)?;
-    for suite in suites {
-        let mut world = World::new(SEED);
-        let subject = reach(&mut world, TEST, FirstHostWithoutGroupState, suite)?;
-        let foreign = foreign_host_announcement(&mut world, TEST, suite, subject.device)?;
-        let claim = discard_claim(
-            TEST,
-            &["T-011"],
-            "format C.3, 7.5",
-            "a first host without a group state discards the session announcement of another device",
-        );
-        if !discards(&mut world, claim, subject.device, &foreign.from_address, foreign.bytes)? {
-            return Err(Failure::from(format!("{TEST}: T-011 took an announcement of another device")));
-        }
-    }
-    Ok(())
-}
-
 /// The host takes a group member's new session and answers it; once the two have exchanged addressed
 /// session announcements it sends a certificate packet, and the member is ready. A host without a
 /// group state certificate answers the same and sends none.
@@ -465,7 +570,11 @@ fn host_answers_strangers_once_and_old_addresses_not_at_all() -> Result<(), Fail
         begin_member_sessions(&mut world, TEST, &other)?;
         let stranger = other.members.first().cloned().ok_or("the other group has no member")?;
         let line_announcement =
-            sent_by_device(&world, stranger.device, ANNOUNCEMENT_WITH_LINE).pop().ok_or("no announcement")?;
+            // With its line the member sends addressed announcements too, which name another device.
+            sent_by_device(&world, stranger.device, ANNOUNCEMENT_WITH_LINE)
+                .into_iter()
+                .rfind(|envelope| session_announcement(&envelope.bytes).is_some())
+                .ok_or("the stranger announced no session")?;
         let group = group_with_members(&mut world, TEST, suite, 1)?;
         let host = group.host.device;
         let mut answers = Vec::new();
@@ -535,9 +644,7 @@ fn host_after_the_closure_sends_it_alone_to_a_member_of_its_epoch() -> Result<()
         let group = group_with_members(&mut world, TEST, suite, 1)?;
         let member = group.members.first().cloned().ok_or("the group has no member")?;
         world.isolated.push(Participant::Device(member.device));
-        let call = world.close_group(group.tool)?;
-        step_ok(&world, TEST, "api.md 8, format 6.6", call)?;
-        settle_network(&mut world, TEST)?;
+        close_group(&mut world, TEST, &group)?;
         world.isolated.retain(|participant| *participant != Participant::Device(member.device));
         let before = state_of(&mut world, member.device)?;
         let mark = world.mark();
@@ -551,7 +658,7 @@ fn host_after_the_closure_sends_it_alone_to_a_member_of_its_epoch() -> Result<()
             required(
                 TEST,
                 &["T-020"],
-                "format C.3, 6.6, 9.8",
+                "format C.3, 6.6, 7.3",
                 "the host after the group closure answers a member of the epoch of the closure with the group closure \
                  and no owner key update: the member stays in its epoch and stops with CPB_STOP_GROUP_CLOSED",
             ),
@@ -584,12 +691,8 @@ fn host_after_the_closure_brings_members_to_its_end() -> Result<(), Failure> {
         let group = group_with_members(&mut world, TEST, suite, 1)?;
         let member = group.members.first().cloned().ok_or("the group has no member")?;
         world.isolated.push(Participant::Device(member.device));
-        let call = world.update_owner_key(group.tool)?;
-        step_ok(&world, TEST, "api.md 8, format 6.5", call)?;
-        settle_network(&mut world, TEST)?;
-        let call = world.close_group(group.tool)?;
-        step_ok(&world, TEST, "api.md 8, format 6.6", call)?;
-        settle_network(&mut world, TEST)?;
+        update_owner_key(&mut world, TEST, &group)?;
+        close_group(&mut world, TEST, &group)?;
         world.isolated.retain(|participant| *participant != Participant::Device(member.device));
         let before = state_of(&mut world, member.device)?;
         let mark = world.mark();
@@ -603,7 +706,7 @@ fn host_after_the_closure_brings_members_to_its_end() -> Result<(), Failure> {
             required(
                 TEST,
                 &["T-020"],
-                "format C.3, 6.6, 9.8",
+                "format C.3, 6.6, 7.3",
                 "the host after the group closure answers the member of the earlier epoch with the owner key update it \
                  missed and the group closure: the member moves one epoch on and stops with CPB_STOP_GROUP_CLOSED",
             ),

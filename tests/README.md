@@ -3,9 +3,7 @@
 The conformance suite checks an implementation of the bus against the specification. It drives an
 implementation only through the C interface, `include/cpb.h`, and builds nothing from its sources:
 it links a static library of the implementation and calls the functions of the header
-([C interface](../docs/spec/api.md), Section 11.3). It is written apart from the implementation, and
-no change touches both: `.github/scripts/check_change_scope.py` checks every commit and every pull
-request.
+([C interface](../docs/spec/api.md), Section 11.3). It is written apart from the implementation.
 
 ## Layout
 
@@ -18,10 +16,10 @@ request.
 | `tests/conformance/` | the tests of the bus from the text | Rust |
 | `tests/stub/` | a library of the header that does nothing on the bus | C, written by `tools/make_ffi.py` |
 | `tools/build_stub.sh`, `tools/build_core_library.sh`, `tools/wrap_library.sh` | the builds of the library the tests link | shell |
-| `tools/run_conformance.sh`, `tools/write_results.py` | a run against one commit of the implementation, and its results file | shell, Python |
+| `tools/run_conformance.sh`, `tools/library_features.py`, `tools/run_tests.py`, `tools/write_results.py` | a run against one commit of the implementation, whole and without the host, and its results files | shell, Python |
 | `tools/cpb_format/` | a second reader and writer of the message format, read from `docs/spec/format-schema.json` | Python |
 | `tools/make_vectors.py` | the generator of the message vectors | Python |
-| `tools/cpb_device/`, `tools/captured_device.py` | devices whose keys the attacker holds, and a group owner's key store, for the simulator | Python, on `tools/cpb_format` and `tools/cpb_crypto` |
+| `tools/cpb_device/`, `tools/captured_device.py` | devices whose keys the attacker holds, and a group owner with the owner keys, for the simulator | Python, on `tools/cpb_format` and `tools/cpb_crypto` |
 | `vectors/format/` | message vectors, one file for each cipher suite | JSON, `vectors/schema.json` |
 | `tools/cpb_crypto/` | the algorithms of the cipher suites | Python, on the libraries of `tools/requirements.txt` |
 | `tools/crypto_tests/` | the check of each algorithm against the vectors of its source | Python |
@@ -65,7 +63,7 @@ under it, against the vectors of its source:
 
 | Source | Where | Algorithms |
 | --- | --- | --- |
-| the text that defines the algorithm | `vectors/sources/`, written from the text by `tools/extract_source_vectors.py` | SHA-256, SHA-384 (RFC 6234), HMAC (RFC 4231), HKDF (RFC 5869), ChaCha20-Poly1305 (RFC 8439), SM4-GCM (RFC 8998), DHKEM(P-256) (RFC 9180), ECDSA P-256 (RFC 6979), X-Wing (its draft, revision 11), SM3 and SM2 (the examples of GB/T 32905 and GB/T 32918.2 in their drafts), GOST R 34.11-2012 (RFC 6986), Kuznyechik (RFC 7801), MGM (RFC 9058), HMAC, the key derivation and the parameter sets of GOST (RFC 7836), GOST R 34.10-2012 (RFC 7091), and HKDF, TLSTREE, Kuznyechik-MGM records, ECDHE and signatures as TLS 1.3 uses them (RFC 9367, Example 1), HPKE in base mode (RFC 9180, A.5.1; draft-ietf-hpke-pq, revision 05, A.3.1 and A.5.1), SPAKE2+ on P-256 and P-384 (RFC 9383, Appendix C), SESPAKE on id-tc26-gost-3410-2012-256-paramSetA (RFC 8133, Appendix A.2.6) |
+| the text that defines the algorithm | `vectors/sources/`, written from the text by `tools/extract_source_vectors.py` | SHA-256, SHA-384 (RFC 6234), HMAC (RFC 4231), HKDF (RFC 5869), ChaCha20-Poly1305 (RFC 8439), SM4-GCM (RFC 8998), DHKEM(P-256) (RFC 9180), ECDSA P-256 (RFC 6979), X-Wing (its draft, revision 11), SM3 and SM2 (the examples of GB/T 32905 and GB/T 32918.2 in their drafts), GOST R 34.11-2012 (RFC 6986), Kuznyechik (RFC 7801), MGM (RFC 9058), HMAC, the key derivation and the parameter sets of GOST (RFC 7836), GOST R 34.10-2012 (RFC 7091), and HKDF, TLSTREE, Kuznyechik-MGM records, ECDHE and signatures as TLS 1.3 uses them (RFC 9367, Example 1), the key encapsulation of the HPKE cases with ML-KEM-1024 and X-Wing (draft-ietf-hpke-pq, revision 05, A.3.1 and A.5.1), SPAKE2+ on P-256 and P-384 (RFC 9383, Appendix C), SESPAKE on id-tc26-gost-3410-2012-256-paramSetA (RFC 8133, Appendix A.2.6) |
 | Project Wycheproof | fetched by `tools/fetch_vector_sources.py` | HMAC, HKDF, ChaCha20-Poly1305, AES-GCM, SM4-GCM, ECDSA P-256, ECDH P-256, X25519, ML-DSA, ML-KEM |
 | NIST ACVP server | fetched by `tools/fetch_vector_sources.py` | ML-DSA, ML-KEM, SLH-DSA-SHA2-192s |
 
@@ -85,12 +83,12 @@ pinned fails.
 Each file of `vectors/crypto/` holds, for one cipher suite, what the algorithms of the suite give
 in the places where the [message format](../docs/spec/format.md) uses them: `ExpandWithLabel` and the
 key schedule of each key exchange in both directions (Sections 10.1 and 10.2), every `RefHash` label
-(Section 10.4), the binder (Section 10.3), signatures over `SignatureContent` (Section 3.4),
-`Encap` and `Decap` to the session key pairs (Section 4.9), packets sealed at chosen sequence numbers
-(Section 9.2), the owner request with its host response (Sections 11.3 and 11.4), and the exchange
-of the short bootstrapping code with the cases each side refuses (Section 8.6). Every input
-comes from SHAKE256 of a label, so the files are the same on every run, and
-`tools/make_crypto_vectors.py --check` fails if a file differs from what the generator writes.
+(Section 10.4), the binder (Section 10.3), signatures over `SignatureContent` (Section 3.4), those
+of a next owner key proof with them (Section 6.9), `Encap` and `Decap` to the session key pairs
+(Section 4.9), packets sealed at chosen sequence numbers (Section 9.2), and the exchange of the short
+bootstrapping code with the cases each side refuses (Section 8.6). Every input comes from SHAKE256 of
+a label, so the files are the same on every run, and `tools/make_crypto_vectors.py --check` fails if a
+file differs from what the generator writes.
 
 A case has the result `valid` where a receiver accepts it, `invalid` where it refuses it, and
 `acceptable` where the text allows either. A signature or an encapsulation in these files is an input
@@ -105,17 +103,16 @@ each file names, since the format does not define one.
 
 `tools/crypto_tests/test_bus_vectors.py` checks every file a second way: it reads each structure
 back with the reader of `tools/cpb_format/`, computes every hash, HMAC and HKDF value with other
-libraries, verifies every signature, opens every encapsulation and packet, and opens the owner
-request and the host response from the side of the receiver. `test_second_implementations.py` beside
-it opens the packets and verifies the signatures whose keys are points with code apart from
-`tools/cpb_crypto/`, which first passes the published examples.
+libraries, verifies every signature, and opens every encapsulation and packet.
+`test_second_implementations.py` beside it opens the packets and verifies the signatures whose keys
+are points with code apart from `tools/cpb_crypto/`, which first passes the published examples.
 
 ## Message Vectors
 
 Each file of `vectors/format/` holds the vectors of one cipher suite. A vector is bytes, how a
 receiver comes to read them (from the transport, as the plaintext of a packet, or as a structure
 the implementation builds itself), and what the receiver does: it takes them, with the value it
-reads, or discards them, with the check of the [interface](../docs/spec/api.md), Appendix A.6, that
+reads, or discards them, with the check of the [interface](../docs/spec/api.md), Appendix A.5, that
 the format names, or `null` where the format says that the bytes are discarded without naming a
 check. Every vector names the section of the format that says so and the rows of
 `tests/requirements.toml` it shows. Where bytes break more than one rule, the vector names the check
@@ -127,7 +124,7 @@ suite does not define, such as a short code message in suite 0x0006, is discarde
 
 The expected outcome of each vector is written by hand in `tools/make_vectors.py` from the text, and
 the reader of `tools/cpb_format/` must agree with it before the file is written. Every signature in
-an accepted vector verifies, by the algorithms of `tools/cpb_crypto/`, under one of three signing keys
+an accepted vector verifies, by the algorithms of `tools/cpb_crypto/`, under one of the signing keys
 that the file lists, and every field that names a signing key holds it; an accepted signed structure
 also gives the content its signature covers (Section 3.4), and `tools/crypto_tests/` verifies each, and
 each signature inside an accepted vector over the Group the text gives it.
@@ -145,11 +142,11 @@ structure the suite defines and the cases whose bytes the suite changes.
 
 ## Simulator
 
-`tests/simulator/` runs many cores and tools of one library in one program, as the
+`tests/simulator/` runs many cores of one library in one program, as the
 [interface](../docs/spec/api.md), Section 11.3, describes, each only through the header. Everything
 around them comes from one seed: the network, which delivers, delays, repeats, reorders, drops,
 changes or adds messages; the time; the random bytes of the platform; the key store outside the
-library; and the nonvolatile memory. A store request waits for its confirmation as long as a test
+library, with the device keys and the owner keys; and the nonvolatile memory. A store request waits for its confirmation as long as a test
 wants, and the power can fail at any point between the two: the memory then gives back the old
 record or the new one, whole, as Section 5.2 of the interface says, and a write can also fail. Each
 call, output and fault goes into the history of the run, which a failed test prints with its seed;
@@ -169,9 +166,11 @@ joins a group as any device does: it bootstraps with a code, takes its group sta
 sessions and exchanges packets; it can also be the host. A test then has it seal, under the keys
 it holds, what an honest device does not send: a packet of a kind its key does not carry, a group
 state certificate under a number it already used, a group state update packet that is malformed, a
-packet under the keys of a session it has ended. It also holds owner keys for a tool that keeps
-them outside the library ([interface](../docs/spec/api.md), Section 5.4), and the device key of a
-core that keeps its key outside, so that a test signs what the owner or that device never signed.
+packet under the keys of a session it has ended. Beside it stands the group owner, with the owner keys
+that no core holds ([interface](../docs/spec/api.md), Section 8.1): it signs what a core asks it to,
+and writes full group states, owner key updates, group closures, next owner key proofs and group
+copies that no honest host makes. The device key of a core that keeps its key outside is there too, so
+that a test signs what that device never signed.
 
 `tools/captured_device.py` serves these devices to the simulator, one JSON line for each request
 and each answer; the simulator delivers what they send and gives them what is sent to them, as for
@@ -198,8 +197,8 @@ cd tests && CPB_PYTHON=/tmp/cpb-crypto/bin/python CPB_LIBRARY_DIR=/tmp/cpb-stub 
 `tests/model.toml` ties the [bus model](../models/bus/) and the [keys model](../models/keys/) to
 the tests. It has a row for each `safety` line of `models/bus/bus.pyv`, for each run of
 `bus_traces.pyv.part`, which a core can take, and of `bus_impossible.pyv.part`, which no core may
-take, for each `executable_` lemma of `models/keys/keys.spthy` and for each variant its header
-lists. A row names the tests that reproduce the run or check the property, or says what the tests
+take, for each lemma of `models/keys/keys.spthy` that its comment calls a run and for each variant
+its header lists that breaks a lemma. A row names the tests that reproduce the run or check the property, or says what the tests
 still need (`awaits`) or why the interface does not show it (`outside`); a row of an impossible run
 with tests also says how the core refuses it (`refused_by`), and a row of a run the format allows
 only in part says which part a core does not reach and why (`narrowed_by`). A test named by a run passes through
@@ -218,10 +217,10 @@ model reads its relations:
 | What the simulator sees | Relation of the bus model |
 | --- | --- |
 | `group_state_number` of the state snapshot (`cpb_core_get_state`), `CPB_EVENT_GROUP_STATE_ACCEPTED` | `known(D)`, the group state a device holds |
-| `CPB_TOOL_EVENT_GROUP_STATE_APPROVED` of the tool | `issued(E)` |
+| a group state the group owner signs, asked with `cpb_core_poll_signature_request` | `issued(E)` |
 | `epoch` of the state snapshot; the epoch of `CPB_EVENT_GROUP_STATE_ACCEPTED` | `oepoch(D)`; `g_epoch(known(D))` |
 | `role` other than `CPB_ROLE_OUTSIDE` | `bound(D)` |
-| `CPB_EVENT_STOPPED`; `CPB_EVENT_GROUP_CLOSED` of the host | `no_update(D)` or `ended(D)`; `closing(D)` |
+| `CPB_EVENT_STOPPED`; `CPB_EVENT_GROUP_CLOSED` of the host | `stopped(D)`; `closing(D)` |
 | `CPB_EVENT_SESSION_STARTED`, a power failure | the device starts a session (`restart`): what it held of others' sessions ends |
 | `CPB_EVENT_READY`; `ready`, `host_number` of the state snapshot | `has_l(D)`; `held_l(D)` |
 | `CPB_EVENT_PEER_SESSION_STARTED` | `peer(D, F, X)`: the session of another device it holds |
@@ -246,29 +245,45 @@ builds the library of one commit of the implementation with `tools/build_core_li
 that it exports every function of the header, runs every test, the marked ones included, and writes
 the results file with `tools/write_results.py`: for each check the test, the requirement rows and
 the section, what the text expects, what the library did, and the seed; the tests that stopped
-without a result; the deviations from a SHOULD; and the requirements on the implementation that no
-test can check through the interface.
+without a result; those that stopped on `CPB_STATUS_NOT_BUILT`, apart where `cpb_build_features`
+does not say that the function is left out; the deviations from a SHOULD; and the requirements on
+the implementation that no test can check through the interface.
+
+Then it does the same with the library built without the part of the host, as a device that never
+hosts a group has it (`docs/spec/api.md`, Section 2.7), and writes a second file beside the first,
+whose name ends with `-without-host`. There a function of the host has to return
+`CPB_STATUS_NOT_BUILT`, and the tests whose group has a core as its host stop at the first such
+function; the rest, those with a captured host among them, check a group member without that part.
+
+`tools/run_tests.py` runs the tests: it builds the test programs once and gives each test a process
+of its own, as many at once as `CPB_CONFORMANCE_JOBS` says or, without it, one for each processor.
+A test that crashes ends no other.
 
 The long tests, whose names begin with `long_`, such as the one that brings a key of suite 0x0005
 to its limit of 2^21 failed packets, are left out of that run and are run with
 `CPB_CONFORMANCE_LONG=1` before the command.
 
-The fuzzers, in the test files whose names begin with `fuzz_`, change the messages, records and
-bootstrapping codes a run of the bus gave and give them to the implementation through every path by
-which bytes enter it (`docs/spec/api.md`, Sections 4.1, 5.2 and 7.2), and play random schedules of a
-group: deliveries in any order, lost and repeated messages, transfers, new sessions, power failures,
-the next deadline, suspensions, next group states and owner key updates, with the oracle of the bus
-model after every step. A message or a code that is taken is judged as well as one that is refused:
-what a signature or an authentication tag covers has to be what a participant made, and a refusal has
-to name its check and to change nothing. What is right is given too, a record or a code as it was
-made or the next step of the bus after the inputs, so an implementation that answers every input
-alike does not pass. Everything comes from the seed of the run, so an input repeats from the seed
+The fuzzers, in the test files whose names begin with `fuzz_`, change the messages, records,
+bootstrapping codes and group copies a run of the bus gave and give them to the implementation
+through every path by which bytes enter it (`docs/spec/api.md`, Sections 4.1, 5.2, 7.2 and 8.5), and
+play random schedules of a group: deliveries in any order, lost and repeated messages, transfers, new
+sessions, power failures, the next deadline, suspensions, next group states, owner key updates, group
+copies and changes of the host, with the oracle of the bus model after every step. Every run of these
+schedules also plays the ones named in `KEPT_SCHEDULES`, whatever its number of inputs. A message or a code
+that is taken is judged as well as one that is refused: what a signature or an authentication tag
+covers has to be what a participant made, and a refusal has to name its check and to change nothing.
+A changed group copy goes to the second reader of the format too, and a copy that it finds wrong must
+not be taken. What is right is given too, a record, a code or a copy as it was made or the next step
+of the bus after the inputs, so an implementation that answers every input alike does not pass. Everything comes from the seed of the run, so an input repeats from the seed
 and its number in the result line. Each fuzzer gives 200 inputs in that run; `CPB_FUZZ_INPUTS` before
 the command sets another number for a long run, and `CPB_CONFORMANCE_FILTER=fuzz_` runs the fuzzers
 alone. An input whose calls have not returned within the limit, five seconds unless
 `CPB_FUZZ_INPUT_SECONDS` sets another, ends the run with the result line of that input, which names
 the limit, as a fuzzer does with a hang. With `CPB_FUZZ_PROGRESS` naming a file, each fuzzer appends
-to it how many of its inputs it has given, every thousand.
+to it how many of its inputs it has given, every thousand. With `CPB_FUZZ_SCHEDULE_SEED` set to the seed
+of a result line of the schedules, only that schedule is played again, and if it fails, a further result
+line gives the account of its run: what every device was asked, sent, took, reported and logged, in order,
+and what it holds at the end.
 
 The build fetches the commit into a temporary folder, builds the package `cpb-ffi` there with
 `cargo rustc --release --locked`, keeps only the static library and deletes the folder. It shows

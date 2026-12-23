@@ -8,14 +8,13 @@
 //! state of format Appendix C.1.
 
 use cpb_simulator::{Envelope, Participant, Start, World};
-use cpb_sys::{
-    CPB_MIN_PBKDF_ITERATIONS, cpb_draft_kind, cpb_event_kind, cpb_message_kind, cpb_status, cpb_suite_lengths,
-};
+use cpb_sys::{CPB_MIN_PBKDF_ITERATIONS, cpb_event_kind, cpb_message_kind, cpb_role, cpb_status, cpb_suite_lengths};
 
 use crate::group::{
     CODE_VALID_SECONDS, Group, Member, approve_held_devices, bootstrap_with_host_code, event_kinds, new_device,
-    reported, settle_network, step, step_ok,
+    reported, settle_network, state_of, step, step_ok,
 };
+use crate::manage::{self, Change};
 use crate::states::message_kind;
 use crate::{Failure, supports};
 
@@ -90,20 +89,21 @@ pub fn bootstrap_with_short_code(
     )
 }
 
-/// The tool approves a group state without `member` (api.md 8, format 6.1); the network settles.
+/// The group owner approves a group state without `member` (api.md 8.3, format 11.3); the network settles.
 ///
 /// # Errors
 ///
 /// A step did not give what the text says.
 pub fn remove_member(world: &mut World, test: &str, group: &mut Group, member: &Member) -> Result<(), Failure> {
-    let call = world.draft_begin(group.tool, cpb_draft_kind::CPB_DRAFT_NEXT)?;
-    step_ok(world, test, "api.md 8", call)?;
-    let call = world.draft_remove_member(group.tool, &member.reference)?;
-    step_ok(world, test, "api.md 8", call)?;
-    let call = world.approve_draft(group.tool)?;
-    step_ok(world, test, "api.md 8, format 6.1", call)?;
+    manage::approve(world, test, group, &[Change::Remove(&member.reference)])?;
     group.members.retain(|kept| kept.reference != member.reference);
-    settle_network(world, test)
+    group.captured.retain(|kept| kept.reference != member.reference);
+    for kept in group.members.iter_mut().chain(&mut group.captured).chain([&mut group.host]) {
+        if kept.line > member.line {
+            kept.line = kept.line.saturating_sub(1);
+        }
+    }
+    Ok(())
 }
 
 /// [`remove_member`], then the next session of `member`, in which the host shows it the group state
@@ -121,34 +121,48 @@ pub fn remove_member_and_tell_it(
 ) -> Result<(), Failure> {
     remove_member(world, test, group, member)?;
     let call = world.start_session(member.device)?;
-    step_ok(world, test, "api.md 3.1, 7.6", call)?;
+    step_ok(world, test, "api.md 3.1, format 7.6", call)?;
     settle_network(world, test)
 }
 
-/// The tool approves a next group state that only gives the group the display name `name`
-/// (api.md 8, format 6.1); the network settles.
+/// The group owner approves a next group state that only gives the group the display name `name`
+/// (api.md 8.3, format 11.3); the network settles.
 ///
 /// # Errors
 ///
 /// A step did not give what the text says.
 pub fn rename_group(world: &mut World, test: &str, group: &Group, name: &[u8]) -> Result<(), Failure> {
-    let call = world.draft_begin(group.tool, cpb_draft_kind::CPB_DRAFT_NEXT)?;
-    step_ok(world, test, "api.md 8", call)?;
-    let call = world.draft_set_group_name(group.tool, name)?;
-    step_ok(world, test, "api.md 8", call)?;
-    let call = world.approve_draft(group.tool)?;
-    step_ok(world, test, "api.md 8, format 6.1", call)?;
-    settle_network(world, test)
+    manage::approve(world, test, group, &[Change::GroupName(name)])
 }
 
-/// The tool moves the group to the next owner key (api.md 8, format 6.5); the network settles.
+/// The group owner moves the group to the next owner key (api.md 8.4, format 6.5, 11.4); the network settles.
 ///
 /// # Errors
 ///
 /// A step did not give what the text says.
 pub fn update_owner_key(world: &mut World, test: &str, group: &Group) -> Result<(), Failure> {
-    let call = world.update_owner_key(group.tool)?;
-    step_ok(world, test, "api.md 8, format 6.5", call)?;
+    manage::update_owner_key_in_flight(world, test, group)?;
+    settle_network(world, test)
+}
+
+/// The power of `device` fails and it starts again from its records, with a new session; a host without a
+/// group state begins none and is told the time (api.md 3.1, 8.3). The network settles.
+///
+/// # Errors
+///
+/// A step did not give what the text says.
+pub fn restart(world: &mut World, test: &str, device: usize) -> Result<(), Failure> {
+    let role = state_of(world, device)?.role;
+    world.lose_power(device)?;
+    if role == cpb_role::CPB_ROLE_HOST_WITHOUT_GROUP_STATE {
+        let call = world.prepare_device(device, Start::default())?;
+        step_ok(world, test, "api.md 3.1, 8.3", call)?;
+        let call = world.tell_time(device, world.now)?;
+        step_ok(world, test, "api.md 4.2, 8.3", call)?;
+    } else {
+        let call = world.start_device(device, Start::default())?;
+        step_ok(world, test, "api.md 3.1", call)?;
+    }
     settle_network(world, test)
 }
 
@@ -202,7 +216,7 @@ impl Catalog {
 /// has short codes, and admitted; the group members begin sessions and one sends another a
 /// transfer; a group member starts from an older copy of its records, so that its key shows as
 /// copied; a group member that never got the group state that removes it begins a session, and
-/// learns its removal from the host; the tool updates the owner key and closes the group. The
+/// learns its removal from the host; the group owner updates the owner key and closes the group. The
 /// group needs no member before the run. Gives every message of the run.
 ///
 /// # Errors
@@ -261,9 +275,7 @@ pub fn run_catalog(world: &mut World, test: &str, group: &mut Group, isolated: &
         settle_network(world, test)?;
     }
     update_owner_key(world, test, group)?;
-    let call = world.close_group(group.tool)?;
-    step_ok(world, test, "api.md 8, format 6.6", call)?;
-    settle_network(world, test)?;
+    manage::close_group(world, test, group)?;
     world.isolated.retain(|participant| !isolated.iter().any(|device| *participant == Participant::Device(*device)));
     let messages = world.seen.get(start..).unwrap_or_default().to_vec();
     Ok(Catalog { messages })

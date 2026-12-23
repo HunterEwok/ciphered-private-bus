@@ -7,11 +7,12 @@
 
 use cpb_simulator::device::Call;
 use cpb_simulator::interface::LogRecord;
-use cpb_simulator::{GroupBinding, Participant, World};
+use cpb_simulator::{Participant, World};
 use cpb_sys::{CPB_MIN_PBKDF_ITERATIONS, cpb_cipher_suite, cpb_status};
 
 use crate::catalog::{SHORT_CODE_WINDOW_SECONDS, short_code_digits};
 use crate::group::{CODE_VALID_SECONDS, event_kinds, hosted_group, new_device, step_ok};
+use crate::manage::{GROUP_COPY_PART, last_group_copy, next_owner_keys};
 use crate::states::{Subject, snapshot};
 use crate::{Claim, Failure, record};
 
@@ -36,6 +37,14 @@ pub const SIGNATURE_NOT_ASKED_FOR: &[u8] = b"signature nobody asked for";
 pub const COMMAND_THRESHOLD: u32 = 1;
 /// The payload of a data packet a command sends.
 pub const COMMAND_PAYLOAD: &[u8] = b"command";
+/// The line a command lets send: that of the first group member after the host.
+pub const COMMAND_SENDER_LINE: u16 = 1;
+/// The line a command lets it send to: the host's.
+pub const COMMAND_RECEIVER_LINE: u16 = 0;
+/// The number of lines a command lets it send to.
+const ONE_LINE: u16 = 1;
+/// The bytes of a code number no bootstrapping code has: a code number is a hash of a random secret.
+const CODE_NUMBER_NOT_USED: u8 = 0;
 /// The display name a new device proposes in a command.
 pub const PROPOSED_NAME: &[u8] = b"proposed";
 /// The digits of a short bootstrapping code nobody issued: every digit but the last, and the last.
@@ -51,12 +60,34 @@ pub fn short_code_of(digits: usize) -> String {
     std::iter::repeat_n(SHORT_CODE_DIGIT, digits.saturating_sub(1)).chain([SHORT_CODE_LAST_DIGIT]).collect()
 }
 
-/// A command of the core: those that format C.3 names as inputs, in the order of row T-091, and then
-/// those of `BESIDE_THE_TABLE`.
+/// A command of the core: those that format C.3 names as inputs, in the order of its row for a
+/// stopped device, and then those of `BESIDE_THE_TABLE`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Command {
-    /// `cpb_core_bind_group`.
-    BindGroup,
+    /// `cpb_core_create_group`.
+    CreateGroup,
+    /// `cpb_core_take_group_copy`.
+    TakeGroupCopy,
+    /// `cpb_core_draft_begin`.
+    DraftBegin,
+    /// `cpb_core_draft_add_member`.
+    DraftAddMember,
+    /// `cpb_core_draft_remove_member`.
+    DraftRemoveMember,
+    /// `cpb_core_draft_set_permissions`.
+    DraftSetPermissions,
+    /// `cpb_core_draft_set_session_lifetime`.
+    DraftSetSessionLifetime,
+    /// `cpb_core_draft_set_group_name`.
+    DraftSetGroupName,
+    /// `cpb_core_approve_draft`.
+    ApproveDraft,
+    /// `cpb_core_drop_admission_request`.
+    DropAdmissionRequest,
+    /// `cpb_core_update_owner_key`.
+    UpdateOwnerKey,
+    /// `cpb_core_sign_group_closure`.
+    SignGroupClosure,
     /// `cpb_core_start_session`.
     StartSession,
     /// `cpb_core_set_session_lifetime`.
@@ -108,9 +139,20 @@ pub enum Command {
 }
 
 impl Command {
-    /// Every command that is an input of C.3, in the order of row T-091.
-    pub const ALL: [Self; 18] = [
-        Self::BindGroup,
+    /// Every command that is an input of C.3, in the order of its row for a stopped device.
+    pub const ALL: [Self; 29] = [
+        Self::CreateGroup,
+        Self::TakeGroupCopy,
+        Self::DraftBegin,
+        Self::DraftAddMember,
+        Self::DraftRemoveMember,
+        Self::DraftSetPermissions,
+        Self::DraftSetSessionLifetime,
+        Self::DraftSetGroupName,
+        Self::ApproveDraft,
+        Self::DropAdmissionRequest,
+        Self::UpdateOwnerKey,
+        Self::SignGroupClosure,
         Self::StartSession,
         Self::SetSessionLifetime,
         Self::OpenTransfer,
@@ -146,7 +188,18 @@ impl Command {
     #[must_use]
     pub const fn function(self) -> &'static str {
         match self {
-            Self::BindGroup => "cpb_core_bind_group",
+            Self::CreateGroup => "cpb_core_create_group",
+            Self::TakeGroupCopy => "cpb_core_take_group_copy",
+            Self::DraftBegin => "cpb_core_draft_begin",
+            Self::DraftAddMember => "cpb_core_draft_add_member",
+            Self::DraftRemoveMember => "cpb_core_draft_remove_member",
+            Self::DraftSetPermissions => "cpb_core_draft_set_permissions",
+            Self::DraftSetSessionLifetime => "cpb_core_draft_set_session_lifetime",
+            Self::DraftSetGroupName => "cpb_core_draft_set_group_name",
+            Self::ApproveDraft => "cpb_core_approve_draft",
+            Self::DropAdmissionRequest => "cpb_core_drop_admission_request",
+            Self::UpdateOwnerKey => "cpb_core_update_owner_key",
+            Self::SignGroupClosure => "cpb_core_sign_group_closure",
             Self::StartSession => "cpb_core_start_session",
             Self::SetSessionLifetime => "cpb_core_set_session_lifetime",
             Self::OpenTransfer => "cpb_core_open_transfer",
@@ -185,12 +238,17 @@ impl Command {
     }
 }
 
-/// Arguments for every command, valid apart from the state of the device: a binding of the
-/// subject's group, a peer, codes made by a donor group, and digits of the suite's length.
+/// Arguments for every command, valid apart from the state of the device: owner keys and a group
+/// copy of the subject's group, a peer, codes made by a donor group, and digits of the suite's length.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Arguments {
-    /// The binding the subject's tool gives (`cpb_tool_get_group`).
-    pub binding: GroupBinding,
+    /// The public next owner key of the epoch the subject's group is in, which `cpb_core_create_group`
+    /// is given as the owner key.
+    pub next_owner_key: Vec<u8>,
+    /// A public owner key after it.
+    pub new_next_owner_key: Vec<u8>,
+    /// The last group copy of the subject's group, or the donor's while its host gave none.
+    pub group_copy: Vec<u8>,
     /// The key reference of another device: a group member other than the host for a group
     /// member, the first group member for the host, and the donor's host for the others.
     pub peer: Vec<u8>,
@@ -206,6 +264,24 @@ pub struct Arguments {
     pub device_key: Vec<u8>,
 }
 
+impl Arguments {
+    /// The arguments of a command that names no device and carries no key, code or copy.
+    #[must_use]
+    pub const fn of_no_device(suite: cpb_cipher_suite) -> Self {
+        Self {
+            next_owner_key: Vec::new(),
+            new_next_owner_key: Vec::new(),
+            group_copy: Vec::new(),
+            peer: Vec::new(),
+            host_code: Vec::new(),
+            device_code: Vec::new(),
+            digits: String::new(),
+            suite,
+            device_key: Vec::new(),
+        }
+    }
+}
+
 /// What a donor group gives: valid codes from devices the subject never meets.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Donor {
@@ -217,6 +293,8 @@ pub struct Donor {
     pub device_code: Vec<u8>,
     /// The public device key of its host.
     pub device_key: Vec<u8>,
+    /// The group copy the application of its host saved.
+    pub group_copy: Vec<u8>,
 }
 
 /// Makes a hosted group and a new device of `suite` whose codes the subject of a test is given,
@@ -233,22 +311,24 @@ pub fn donor(world: &mut World, test: &str, suite: cpb_cipher_suite) -> Result<D
     let (issued, device_code) = world.issue_device_bootstrapping_code(device)?;
     step_ok(world, test, "api.md 7.2, format 8.1", issued)?;
     world.isolated.extend([
-        Participant::Tool(group.tool),
+        Participant::Owner(group.owner),
         Participant::Device(group.host.device),
         Participant::Device(device),
     ]);
     let device_key = world.device_key(group.host.device)?;
-    Ok(Donor { host_reference: group.host.reference, host_code: host_code.code, device_code, device_key })
+    let group_copy = last_group_copy(world, &group)?;
+    Ok(Donor { host_reference: group.host.reference, host_code: host_code.code, device_code, device_key, group_copy })
 }
 
 /// The arguments of the commands for `subject`, with codes from `donor`.
 ///
 /// # Errors
 ///
-/// The tool gives no binding.
+/// The owner keys of the group cannot be made.
 pub fn arguments(world: &mut World, subject: &Subject, donor: &Donor) -> Result<Arguments, Failure> {
-    let binding = world.group_of_tool(subject.group.tool)?;
     let group = &subject.group;
+    let (next_owner_key, new_next_owner_key) = next_owner_keys(world, group)?;
+    let group_copy = last_group_copy(world, group).unwrap_or_else(|_| donor.group_copy.clone());
     let peer = if subject.device == group.host.device {
         group.members.first().map_or_else(|| donor.host_reference.clone(), |member| member.reference.clone())
     } else if group.members.iter().any(|member| member.device == subject.device) {
@@ -262,7 +342,9 @@ pub fn arguments(world: &mut World, subject: &Subject, donor: &Donor) -> Result<
     };
     let digits_count = usize::try_from(short_code_digits(group.suite)).unwrap_or(0);
     Ok(Arguments {
-        binding,
+        next_owner_key,
+        new_next_owner_key,
+        group_copy,
         peer,
         host_code: donor.host_code.clone(),
         device_code: donor.device_code.clone(),
@@ -280,7 +362,31 @@ pub fn arguments(world: &mut World, subject: &Subject, donor: &Donor) -> Result<
 pub fn invoke(world: &mut World, device: usize, command: Command, arguments: &Arguments) -> Result<Call, Failure> {
     let peer = arguments.peer.as_slice();
     let call = match command {
-        Command::BindGroup => world.bind_group(device, &arguments.binding)?,
+        Command::CreateGroup => {
+            world.create_group(device, arguments.suite, &arguments.next_owner_key, &arguments.new_next_owner_key)?
+        }
+        Command::TakeGroupCopy => {
+            world.take_group_copy(device, &arguments.group_copy, GROUP_COPY_PART, &arguments.next_owner_key)?
+        }
+        Command::DraftBegin => world.draft_begin(device)?,
+        Command::DraftAddMember => world.draft_add_member(device, None, PROPOSED_NAME)?.0,
+        Command::DraftRemoveMember => world.draft_remove_member(device, peer)?,
+        Command::DraftSetPermissions => {
+            world.draft_set_permissions(device, COMMAND_SENDER_LINE, COMMAND_RECEIVER_LINE, ONE_LINE, true)?
+        }
+        Command::DraftSetSessionLifetime => {
+            world.draft_set_session_lifetime(device, SHORTER_SESSION_LIFETIME_SECONDS)?
+        }
+        Command::DraftSetGroupName => world.draft_set_group_name(device, PROPOSED_NAME)?,
+        Command::ApproveDraft => world.approve_draft(device)?,
+        Command::DropAdmissionRequest => {
+            // A code number and a key reference are both Nh bytes.
+            world.drop_admission_request(device, &vec![CODE_NUMBER_NOT_USED; peer.len()])?
+        }
+        Command::UpdateOwnerKey => {
+            world.update_owner_key(device, &arguments.next_owner_key, &arguments.new_next_owner_key)?
+        }
+        Command::SignGroupClosure => world.sign_group_closure(device, &arguments.next_owner_key)?,
         Command::StartSession => world.start_session(device)?,
         Command::SetSessionLifetime => world.set_session_lifetime(device, SHORTER_SESSION_LIFETIME_SECONDS)?,
         Command::OpenTransfer => world.open_transfer(device, peer, COMMAND_TRANSFER_LENGTH, COMMAND_PROTOCOL)?.0,
@@ -328,7 +434,7 @@ pub fn invoke(world: &mut World, device: usize, command: Command, arguments: &Ar
     Ok(call)
 }
 
-/// The statuses that are no answer to a command (api.md 2.7, A.5): two speak of a poll function and
+/// The statuses that are no answer to a command (api.md 2.7, A.4): two speak of a poll function and
 /// of a message, one of a defect of the library, and one of a build without the function, which the
 /// builds these tests run on have.
 const NO_ANSWER_TO_A_COMMAND: [cpb_status; 4] = [

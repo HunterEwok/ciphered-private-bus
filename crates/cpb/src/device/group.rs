@@ -149,6 +149,14 @@ pub fn group_state_length(suite: CipherSuite) -> usize {
     .fold(MESSAGE_HEADER_LENGTH, usize::saturating_add)
 }
 
+/// Bytes of a `GroupState` of `suite` before its `line_count`, in any minor version (format 6.1).
+#[must_use]
+pub fn line_count_place(suite: CipherSuite) -> usize {
+    [SUITE_FIELD, group_length(suite), NUMBER_FIELD, LINE_INDEX_FIELD, NUMBER_FIELD, suite.lengths().hash]
+        .into_iter()
+        .fold(MESSAGE_HEADER_LENGTH, usize::saturating_add)
+}
+
 /// Bytes of the longest `LineSet`: the three lengths and the bitmap of `max_members` lines, which
 /// no other form exceeds (format 5).
 #[must_use]
@@ -294,6 +302,24 @@ pub(super) fn check_follows_state(
     Ok(())
 }
 
+/// Checks that the Group `of_state` of a group state given back and the Group `group` given back beside it
+/// are of one group: as [`check_follows_state`] says, or that of the group state is of a later epoch, whose
+/// group state is written before its Group. If that epoch is the next one, its owner key is the one `group`
+/// names (format 6.5).
+pub(super) fn check_one_group(
+    crypto: &dyn SuiteCrypto,
+    of_state: &Group<'_>,
+    group: &Group<'_>,
+) -> Result<(), Failure> {
+    if of_state.epoch <= group.epoch {
+        return check_follows_state(crypto, of_state, group);
+    }
+    if group.epoch.checked_add(1) == Some(of_state.epoch) && !is_next_owner_key(crypto, group, of_state.owner_key)? {
+        return Err(refused_set(Rule::NextOwnerKey, here!()));
+    }
+    Ok(())
+}
+
 /// The Group of the group state whose record, of `length` bytes, is in `area`: the one held, or that
 /// of an earlier epoch while the core holds no group state of its own (format 6.5).
 pub(super) fn state_group<'a>(area: &'a [u8], length: Option<usize>, config: &Config) -> Result<Group<'a>, Failure> {
@@ -410,7 +436,7 @@ pub fn decode_group_state<'a>(bytes: &'a [u8], config: &Config) -> Result<GroupS
 
 /// A line read from a record, with the bytes it was read from: the leaf of the tree of lines is
 /// hashed from them (format 6.2). The reader takes one encoding of each line, so these are the
-/// bytes the group owner's tool hashed.
+/// bytes the host hashed when it made the group state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ReadLine<'a> {
     /// The line with its proof.
@@ -599,6 +625,22 @@ pub fn encode_group_record(
     Ok(writer.written())
 }
 
+/// Makes the record at the start of `record` one of `kind` in its current form: its other fields are the
+/// same in both kinds.
+///
+/// # Errors
+///
+/// `CPB_STATUS_INTERNAL` if `record` is shorter than a header, a defect.
+pub(super) fn mark_record(record: &mut [u8], kind: RecordKind) -> Result<(), Status> {
+    let form = current_form(kind).ok_or(Status::Internal)?;
+    let kind = u16::try_from(kind.value()).map_err(|_| Status::Internal)?;
+    let mut writer = SliceWriter::new(record);
+    for field in [kind, form] {
+        writer.put(&field.to_be_bytes(), place(GROUP_RECORD, "header")).map_err(|_| Status::Internal)?;
+    }
+    Ok(())
+}
+
 /// Writes the record of the host number and the hash of a group state certificate.
 ///
 /// # Errors
@@ -653,6 +695,10 @@ impl GroupRecords<'_> {
     }
 }
 
+/// The `host_number` a group member holds while it has accepted no group state certificate of its
+/// group state: a certificate under it is never taken, since it is not above (format 6.7).
+pub(super) const NO_HOST_NUMBER: u32 = 0;
+
 /// The host number and the hash of the last group state certificate a group member accepted for
 /// the group state it holds (format 6.7).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -692,12 +738,23 @@ pub struct HeldGroup {
     pub generation: u32,
     /// Whether the core holds the group's display name and its own (format 9.7).
     pub names: bool,
+    /// Whether it holds its own, with which it sends its line packets (format 9.13).
+    pub own_name: bool,
+    /// Whether the device is the host of its group. The group state of the epoch before may name a
+    /// device as host that is no longer (format 11.6).
+    pub hosts: bool,
 }
 
 impl HeldGroup {
-    /// Whether the device is the host of the group state it holds.
+    /// Whether the device is the host of its group.
     #[must_use]
     pub const fn is_host(&self) -> bool {
+        self.hosts
+    }
+
+    /// Whether the group state held names the device itself as host.
+    #[must_use]
+    pub const fn names_itself_host(&self) -> bool {
         self.own_index == self.host
     }
 
@@ -782,8 +839,7 @@ pub fn take_group(
     if records.is_empty() {
         return Ok(None);
     }
-    // A group member holds its Group, its group state and its own line (C.1); the host's line too
-    // unless it is the host.
+    // A group member holds its Group, its group state, its own line and the host's line (C.1).
     let (Some(group), Some(group_state), Some(own_line)) = (records.group, records.group_state, records.own_line)
     else {
         return Err(refused_set(Rule::None, here!()));
@@ -824,26 +880,26 @@ pub fn take_group(
     }
 
     // The host's line (format 6.2). A host keeps the full group state it hosts (C.1): records of
-    // a group member that name the device as host are not a set the core takes.
-    match (own_index == state.host, records.host_line) {
-        (false, Some(host_line)) => {
-            let host_record = decode_host_line(host_line, config).map_err(refusal)?;
-            if host_record.suite != suite {
-                return Err(refused_set(Rule::CipherSuite, here!()));
-            }
-            if host_record.generation != state_record.generation {
-                return Err(refused_set(Rule::None, here!()));
-            }
-            let host = host_record.line;
-            if host.line.proof.line_index != state.host {
-                return Err(refused_set(Rule::Host, here!()));
-            }
-            host.line.line.check_host_line().map_err(|_| refused_set(Rule::Malformed, here!()))?;
-            if !line_leads_to_root(crypto, &host, &state)? {
-                return Err(refused_set(Rule::InclusionProof, here!()));
-            }
-        }
-        (true, _) | (false, None) => return Err(refused_set(Rule::Host, here!())),
+    // a group member that name the device as host are a set the core takes only once it has left the
+    // epoch of that group state, and with it the place of the host (format 11.6).
+    let waits_for_state = state.group.epoch != group.epoch;
+    let Some(host_line) = records.host_line.filter(|_| own_index != state.host || waits_for_state) else {
+        return Err(refused_set(Rule::Host, here!()));
+    };
+    let host_record = decode_host_line(host_line, config).map_err(refusal)?;
+    if host_record.suite != suite {
+        return Err(refused_set(Rule::CipherSuite, here!()));
+    }
+    if host_record.generation != state_record.generation {
+        return Err(refused_set(Rule::None, here!()));
+    }
+    let host = host_record.line;
+    if host.line.proof.line_index != state.host {
+        return Err(refused_set(Rule::Host, here!()));
+    }
+    host.line.line.check_host_line().map_err(|_| refused_set(Rule::Malformed, here!()))?;
+    if !line_leads_to_root(crypto, &host, &state)? {
+        return Err(refused_set(Rule::InclusionProof, here!()));
     }
 
     // The last group state certificate accepted, if it certifies this group state (format 6.7).
@@ -875,6 +931,8 @@ pub fn take_group(
         certificate,
         generation: state_record.generation,
         names: state_record.group_name.is_some() && own_record.name.is_some(),
+        own_name: own_record.name.is_some(),
+        hosts: false,
     }))
 }
 

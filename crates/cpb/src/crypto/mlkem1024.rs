@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (C) 2026 HunterEwok
 
-//! ML-KEM-1024 (FIPS 203) as the HPKE KEM of suite 0x0004 (format 4.6, 11.2; \[HPKE-PQ\],
+//! ML-KEM-1024 (FIPS 203) as the HPKE KEM of suite 0x0004 (format 4.6; \[HPKE-PQ\],
 //! Section 3): the private key is the 64-byte seed `d || z`, from which `KeyGen_internal` makes
 //! the encapsulation and decapsulation keys; `Encap` is `ML-KEM.Encaps` with the 32 bytes `m` it
 //! draws given by the caller, `Decap` is `ML-KEM.Decaps`.

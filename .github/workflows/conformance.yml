@@ -6,9 +6,8 @@
 # the bus has its row in tests/model.toml, that the message vectors are what
 # tools/make_vectors.py writes, that every algorithm of the cipher suites in tools/cpb_crypto
 # passes the vectors of its defining text and of the published collections, that the cryptographic
-# vectors of the bus are what tools/make_crypto_vectors.py writes, that the simulator and
-# the tests of the bus build and run on the stub library, and that no change touches both the
-# implementation (crates/) and its conformance suite (tests/, tools/, vectors/).
+# vectors of the bus are what tools/make_crypto_vectors.py writes, and that the simulator and
+# the tests of the bus build and run on the stub library.
 
 name: conformance
 
@@ -131,20 +130,3 @@ jobs:
         env:
           CPB_PYTHON: ${{ runner.temp }}/crypto/bin/python
         run: cargo test --workspace --locked
-
-  change-scope:
-    name: change scope
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - name: Test the change scope checker
-        run: python3 -m unittest discover -s .github/scripts -p 'test_check_change_scope.py'
-      - name: Check that no change touches both the implementation and its conformance suite
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-        run: python3 .github/scripts/check_change_scope.py

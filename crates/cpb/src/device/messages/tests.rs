@@ -12,7 +12,7 @@ const SESSION_ANNOUNCEMENT_SIZES: [usize; 6] = [174, 3681, 4570, 6256, 173, 174]
 const ADDRESSED_SIZES: [usize; 6] = [303, 4865, 5754, 7920, 301, 303];
 /// `AnnouncementWithLine` with a `SessionAnnouncement`, without permissions and path hashes
 /// (format 13.4).
-const WITH_LINE_BASE: [usize; 6] = [292, 5046, 6575, 8917, 290, 292];
+const WITH_LINE_BASE: [usize; 6] = [294, 5048, 6577, 8919, 292, 294];
 /// `AnnouncementWithState` with a `SessionAnnouncement`, without permissions and path hashes
 /// (format 13.4).
 const WITH_STATE_BASE: [usize; 6] = [568, 21_465, 13_941, 16_347, 693, 568];

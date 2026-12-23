@@ -19,23 +19,12 @@ use super::frame::read_whole;
 use super::unit_samples::{VecSink, add, keep};
 use super::*;
 
-/// The released set of vectors this module reads.
-const RELEASE: &str = "vectors-2e9cffb";
-const VECTOR_DIRECTORY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/vectors-2e9cffb/format");
+const VECTOR_DIRECTORY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/vectors-2641baa/format");
 
 /// Characters of one byte written in hexadecimal.
 const HEX_DIGITS_PER_BYTE: usize = 2;
 /// The base of hexadecimal.
 const HEX_RADIX: u32 = 16;
-
-/// Vectors withdrawn from [`RELEASE`] until the next release, which leaves them out: the release,
-/// the file and the id. Each must still be in its file, so that the list is emptied when they go.
-const WITHDRAWN: &[(&str, &str, &str)] = &[];
-
-/// Whether the vector `id` of `file` is withdrawn from [`RELEASE`].
-fn withdrawn(file: &str, id: &str) -> bool {
-    WITHDRAWN.iter().any(|&(release, name, withdrawn_id)| release == RELEASE && name == file && withdrawn_id == id)
-}
 
 /// The names of the cipher suites (format 16.3).
 fn suite_name(suite: CipherSuite) -> &'static str {
@@ -279,12 +268,8 @@ json_message! {
     BootstrapDeviceAnnouncement {
         device, session_key, boot_count, code_number, addressee, addressee_session, encapsulation, device_signature
     }
-    AdmissionRequest {
-        cipher_suite, group, host, code_number, new_device_key, proposed_display_name, host_signature
-    }
-    OwnerRequestAuthorization { recipient, recipient_session, request_ref, owner_signature }
     HostLine { owner_key_updates, group_state, host_line, own_line, own_absence }
-    AnnouncementWithLine { group_state_number, line, announcement }
+    AnnouncementWithLine { group_state_epoch, group_state_number, line, announcement }
     ShortCodeAnnouncement { device_key, session_key, boot_count, pbkdf_salt, pbkdf_iterations, device_signature }
     ShortCodeHostAnnouncement {
         cipher_suite, group, device_key, session_key, boot_count, addressee, addressee_session, encapsulation,
@@ -297,6 +282,8 @@ json_message! {
     ShortCodeConfirmation { addressee, addressee_session, confirm_p }
     KeyNotInGroup { device, session }
     ShortCodeDeviceConfirmation { addressee, addressee_session, confirm_b, device_signature }
+    GroupCopy { cipher_suite, owner_key_updates, full_group_state, next_owner_key_proof }
+    NextOwnerKeyProof { cipher_suite, group, owner_signature }
 }
 
 /// `announcement` of an `AnnouncementWithState` is a byte string that holds a whole
@@ -312,24 +299,6 @@ impl Json for AnnouncementWithState<'_> {
             ("announcement", Value::from(hex(&announcement.0))),
         ])
     }
-}
-
-/// The messages of the group owner's tool have no tail in the first minor version (format 11).
-macro_rules! json_tool_message {
-    ($($message:ident { $($field:ident),* })*) => {
-        $(impl Json for $message<'_> {
-            fn json(&self, suite: CipherSuite) -> Value {
-                let mut fields = vec![("header", message_header(self, suite, MessageKind::$message, self.minor_version))];
-                $(fields.push((stringify!($field), self.$field.json(suite)));)*
-                object(fields)
-            }
-        })*
-    };
-}
-
-json_tool_message! {
-    OwnerRequest { recipient, recipient_session, enc, ciphertext }
-    HostResponse { request_ref, response_nonce, ciphertext }
 }
 
 impl Json for Packet<'_> {
@@ -363,11 +332,7 @@ impl Json for AnyMessage<'_> {
             Self::NewDeviceAnnouncement(message) => message.json(suite),
             Self::BootstrapHostAnnouncement(message) => message.json(suite),
             Self::BootstrapDeviceAnnouncement(message) => message.json(suite),
-            Self::AdmissionRequest(message) => message.json(suite),
             Self::Packet(message) => message.json(suite),
-            Self::OwnerRequest(message) => message.json(suite),
-            Self::HostResponse(message) => message.json(suite),
-            Self::OwnerRequestAuthorization(message) => message.json(suite),
             Self::HostLine(message) => message.json(suite),
             Self::AnnouncementWithLine(message) => message.json(suite),
             Self::ShortCodeAnnouncement(message) => message.json(suite),
@@ -377,6 +342,8 @@ impl Json for AnyMessage<'_> {
             Self::KeyNotInGroup(message) => message.json(suite),
             Self::AnnouncementWithState(message) => message.json(suite),
             Self::ShortCodeDeviceConfirmation(message) => message.json(suite),
+            Self::GroupCopy(message) => message.json(suite),
+            Self::NextOwnerKeyProof(message) => message.json(suite),
         }
     }
 }
@@ -407,18 +374,6 @@ impl Json for PacketContent<'_> {
             Self::Line(content) => content_fields!(content, suite, kind; group_state_number, named_line),
             Self::Evidence(content) => content_fields!(content, suite, kind; evidence),
         }
-    }
-}
-
-impl Json for OwnerRequestContent<'_> {
-    fn json(&self, _suite: CipherSuite) -> Value {
-        object(vec![("messages", Value::from(hex(self.encoded())))])
-    }
-}
-
-impl Json for HostResponseContent<'_> {
-    fn json(&self, suite: CipherSuite) -> Value {
-        object(vec![("admission_requests", self.admission_requests.json(suite))])
     }
 }
 
@@ -515,14 +470,6 @@ fn read(vector: &Vector<'_>, suite: CipherSuite) -> Option<Reading> {
         ("structure", Some("KeyAbsenceProof")) => read_element::<KeyAbsenceProof<'_>>(bytes, suite),
         ("structure", Some("AnnouncedSession")) => read_element::<AnnouncedSession<'_>>(bytes, suite),
         ("structure", Some("NamedLine")) => read_element::<NamedLine<'_>>(bytes, suite),
-        ("structure", Some("OwnerRequestContent")) => {
-            reading(OwnerRequestContent::decode(bytes, suite), suite, |content, sink| content.encode(sink).unwrap())
-        }
-        ("structure", Some("HostResponseContent")) => {
-            reading(HostResponseContent::decode(bytes, suite), suite, |content, sink| {
-                content.encode(suite, sink).unwrap();
-            })
-        }
         _ => return None,
     })
 }
@@ -559,7 +506,7 @@ fn group_of(value: &Value) -> Group<'static> {
 }
 
 /// `bytes` with the label the core writes, `fixed`, replaced by `label`: a one-byte length and
-/// the label start each structure that carries one (format 10.1, 10.3, 10.4, 11.3, 8.6). The
+/// the label start each structure that carries one (format 10.1, 10.3, 10.4, 8.6). The
 /// vectors give each structure a label of their own to check its form; the labels of the core
 /// are checked against the text by `labels_are_those_of_the_text`.
 fn with_label(bytes: &[u8], fixed: Label, label: &[u8]) -> Vec<u8> {
@@ -659,17 +606,6 @@ fn build(name: &str, value: &Value, suite: CipherSuite) -> Option<Vec<u8>> {
                 .unwrap();
             return Some(with_label(&sink.0, label::KEY_REFERENCE, bytes_of(&value["label"])));
         }
-        "OwnerRequestInfo" => {
-            OwnerRequestInfo {
-                cipher_suite: suite_of(&value["cipher_suite"]),
-                group: group_of(&value["group"]),
-                recipient: bytes_of(&value["recipient"]),
-                recipient_session: bytes_of(&value["recipient_session"]),
-            }
-            .write(&mut sink)
-            .unwrap();
-            return Some(with_label(&sink.0, label::OWNER_REQUEST, bytes_of(&value["label"])));
-        }
         _ => return None,
     }
     Some(sink.0)
@@ -682,7 +618,6 @@ struct Outcome {
     disagreements: Vec<String>,
     named_where_the_text_names_none: BTreeMap<String, usize>,
     vectors: usize,
-    withdrawn: usize,
 }
 
 fn run_vector(vector: &Vector<'_>, suite: CipherSuite, outcome: &mut Outcome) -> Result<(), String> {
@@ -736,10 +671,6 @@ fn run_file(name: &str) -> Outcome {
     let suite = CipherSuite::from_value(suite_value).unwrap();
     let mut outcome = Outcome::default();
     for raw in file["vectors"].as_array().unwrap() {
-        if withdrawn(name, raw["id"].as_str().unwrap()) {
-            outcome.withdrawn = add(outcome.withdrawn, 1);
-            continue;
-        }
         let vector = Vector::new(raw);
         outcome.vectors = add(outcome.vectors, 1);
         if let Err(problem) = run_vector(&vector, suite, &mut outcome) {
@@ -754,8 +685,8 @@ fn check_file(name: &str) {
     let outcome = run_file(name);
     assert!(outcome.vectors > 0);
     println!(
-        "{name}: {} vectors, {} withdrawn; checks named where the text names none: {:?}",
-        outcome.vectors, outcome.withdrawn, outcome.named_where_the_text_names_none
+        "{name}: {} vectors; checks named where the text names none: {:?}",
+        outcome.vectors, outcome.named_where_the_text_names_none
     );
     assert!(
         outcome.disagreements.is_empty(),
@@ -794,15 +725,4 @@ fn vectors_of_suite_0x0005() {
 #[test]
 fn vectors_of_suite_0x0006() {
     check_file("0x0006");
-}
-
-#[test]
-fn every_withdrawn_vector_is_in_its_release() {
-    for &(release, name, id) in WITHDRAWN {
-        assert_eq!(release, RELEASE, "the withdrawn vector {name} {id} is of another release");
-        let path = format!("{VECTOR_DIRECTORY}/{name}.json");
-        let file: Value = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
-        let present = file["vectors"].as_array().unwrap().iter().any(|vector| vector["id"].as_str() == Some(id));
-        assert!(present, "{name} {id} is no longer in {release}: take it off the list of withdrawn vectors");
-    }
 }

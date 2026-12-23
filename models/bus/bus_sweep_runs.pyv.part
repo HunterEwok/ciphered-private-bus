@@ -6,7 +6,7 @@
 # state where the named proved property is false. It must be found on the variant and be absent on the model.
 # The line before a run is "# <removal> <property>".
 
-# take_announce__g1 announced_first
+# take_announce__g1 transfer_is_accepted_only_from_an_announced_session
 sat trace {
   owner_decide
   bind

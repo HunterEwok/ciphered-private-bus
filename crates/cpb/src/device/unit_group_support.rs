@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (C) 2026 HunterEwok
 
-//! A group for the unit tests of the core, made as the group owner's tool makes one: the owner key,
+//! A group for the unit tests of the core, made as a host makes one: the owner key,
 //! one line per device key the test gives, the tree of lines, the signed group state, and the records
 //! a group member keeps of it.
 
@@ -14,13 +14,15 @@
     feature = "suite-0x0006"
 ))]
 
+use super::approved::{encode_next_owner_key_proof, proof_place};
 use super::ending::GROUP_CLOSURE_FORM;
 use super::group::{self, CertificateNumber};
+use super::kept::HOSTED_GROUP_FORM;
 use super::names::RecordKind;
 use crate::codec::{
     CipherSuite, DisplayNames, EncodeError, FullGroupState, Group, GroupClosure, GroupState, List,
-    MAX_MEMBER_LIST_ELEMENTS, NextOwnerKey, OWN_MINOR_VERSION, OwnerKeyUpdate, Place, Reader, RefHashInput,
-    RefHashValue, SALT_LENGTH, SaltedName, Sink, encode_line_set, label,
+    MAX_MEMBER_LIST_ELEMENTS, NextOwnerKey, NextOwnerKeyProof, OWN_MINOR_VERSION, OwnerKeyUpdate, Place, Reader,
+    RefHashInput, RefHashValue, SALT_LENGTH, SaltedName, Sink, encode_line_set, label, split_signature,
 };
 use crate::crypto::schedule::ref_hash;
 use crate::crypto::{Signer, SuiteCrypto, suite_crypto};
@@ -62,7 +64,6 @@ impl Sink for Bytes {
     }
 }
 
-/// A key pair of `signer`, from the first candidate that is a key: (private, public).
 /// The generation of the records a test gives back first.
 pub(super) const FIRST_GENERATION: u32 = 0;
 /// The mark in a record that a name follows.
@@ -70,6 +71,7 @@ pub(super) const NAME_PRESENT_MARK: u8 = 1;
 /// The mark in a record that no name follows.
 pub(super) const NAME_ABSENT_MARK: u8 = 0;
 
+/// A key pair of `signer`, from the first candidate that is a key: (private, public).
 pub(super) fn key_pair(crypto: &dyn SuiteCrypto, signer: Signer) -> (Vec<u8>, Vec<u8>) {
     key_pair_from(crypto, signer, FIRST_CANDIDATE_BYTE)
 }
@@ -143,6 +145,8 @@ pub(super) struct TestGroup {
     pub(super) group_state_number: u32,
     /// A `key_root` signed in place of the root of the key tree, to test its check.
     pub(super) key_root_override: Option<Vec<u8>>,
+    /// A `line_count` signed in place of the number of the lines, to test the proofs against it.
+    pub(super) line_count_override: Option<u16>,
     /// The signed `GroupState`, whole.
     pub(super) state: Vec<u8>,
 }
@@ -179,6 +183,7 @@ impl TestGroup {
             lines,
             group_state_number: TEST_GROUP_STATE_NUMBER,
             key_root_override: None,
+            line_count_override: None,
             state: Vec::new(),
         };
         group.sign();
@@ -302,6 +307,43 @@ impl TestGroup {
         let mut whole = Bytes::default();
         crate::codec::Element::write(&closure, self.suite, &mut whole).unwrap();
         whole.0
+    }
+
+    /// The next owner key proof of the Group of this epoch, signed with the owner key the tests use in the
+    /// next one, which the Group names ([`Self::naming_next_owner`]).
+    pub(super) fn next_owner_key_proof(&self) -> Vec<u8> {
+        let next = self.epoch.checked_add(EPOCH_STEP).unwrap();
+        self.next_owner_key_proof_signed(&owner_key_pair(self.crypto(), next).0)
+    }
+
+    /// The next owner key proof of the Group of this epoch, signed with `owner_private`.
+    pub(super) fn next_owner_key_proof_signed(&self, owner_private: &[u8]) -> Vec<u8> {
+        let placeholder = vec![0; self.suite.lengths().owner_signature];
+        let mut proof = NextOwnerKeyProof {
+            minor_version: OWN_MINOR_VERSION,
+            cipher_suite: self.suite,
+            group: self.group(),
+            tail: &[],
+            owner_signature: &placeholder,
+        };
+        let mut unsigned = Bytes::default();
+        crate::codec::Element::write(&proof, self.suite, &mut unsigned).unwrap();
+        let (to_be_signed, _) = split_signature(&unsigned.0, placeholder.len()).unwrap();
+        let signature = self.owner_signature(owner_private, to_be_signed);
+        proof.owner_signature = &signature;
+        let mut whole = Bytes::default();
+        crate::codec::Element::write(&proof, self.suite, &mut whole).unwrap();
+        whole.0
+    }
+
+    /// `CPB_RECORD_NEXT_OWNER_KEY_PROOF` of the Group of this epoch, asked for on the device.
+    pub(super) fn next_owner_key_proof_record(&self) -> Vec<u8> {
+        let message = self.next_owner_key_proof();
+        let mut out = vec![0; RECORD_BUFFER];
+        let write = |sink: &mut dyn Sink| sink.put(&message, proof_place());
+        let length = encode_next_owner_key_proof(self.suite, true, &write, &mut out).unwrap();
+        out.truncate(length);
+        out
     }
 
     /// The record of the group closure `message`.
@@ -454,7 +496,7 @@ impl TestGroup {
             host: self.host,
             max_session_lifetime: TEST_SESSION_LIFETIME,
             group_name_hash: &group_name_hash,
-            line_count: self.line_count(),
+            line_count: self.line_count_override.unwrap_or_else(|| self.line_count()),
             root: &root,
             key_root: &key_root,
             tail,
@@ -603,10 +645,27 @@ impl TestGroup {
         self.record(RecordKind::FullGroupState, &self.full_group_state())
     }
 
-    /// The records the host keeps when it holds the full group state: its Group and the full group
-    /// state.
+    /// `CPB_RECORD_APPROVED_CHANGE` of a group owner who approved this group state.
+    pub(super) fn approved_change_record(&self) -> Vec<u8> {
+        self.record(RecordKind::ApprovedChange, &self.full_group_state())
+    }
+
+    /// `CPB_RECORD_HOSTED_GROUP`: the Group of an epoch in which the device is or was the host.
+    pub(super) fn hosted_group_record(&self) -> Vec<u8> {
+        let whole = self.group_record();
+        let kind = u16::try_from(RecordKind::HostedGroup.value()).unwrap();
+        let start = [kind.to_be_bytes(), HOSTED_GROUP_FORM.to_be_bytes()].concat();
+        [&start[..], &whole[start.len()..]].concat()
+    }
+
+    /// The records the host keeps when it holds the full group state: its Group, that it is the host in
+    /// its epoch, and the full group state.
     pub(super) fn host_records(&self) -> Vec<(RecordKind, Vec<u8>)> {
-        vec![(RecordKind::Group, self.group_record()), (RecordKind::FullGroupState, self.full_group_state_record())]
+        vec![
+            (RecordKind::Group, self.group_record()),
+            (RecordKind::HostedGroup, self.hosted_group_record()),
+            (RecordKind::FullGroupState, self.full_group_state_record()),
+        ]
     }
 
     /// The records a group member at `index` keeps: its Group, the group state, its own line and,

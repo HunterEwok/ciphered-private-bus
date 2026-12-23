@@ -14,13 +14,22 @@
 //! | devices whose sessions the core holds | `max_peers` | [`PeerSlot`] |
 //! | their transport addresses | `max_peers` x `max_addresses_per_peer` | [`AddressSlot`] |
 //! | copied keys | `max_copied_keys` + 1, the last for the own key | [`CopiedSlot`] |
+//! | devices whose sessions the core took in its own session | 2 x `max_peers` | [`TakenSessionSlot`] |
+//! | open bootstrapping codes | `max_bootstrapping_codes` | [`CodeSlot`] |
+//! | bootstrapping exchanges | `max_bootstrapping_codes`, at least 1 | [`ExchangeSlot`] |
+//! | admission requests | `max_admission_requests` | [`RequestSlot`] |
 //! | bytes | the sum of the areas of [`ByteAreas`] | `u8` |
 //!
 //! A table that is full gives `CPB_STATUS_CAPACITY` (`api.md` 2.2).
 
+use super::approved;
+use super::bootstrap_admission::RequestSlot;
+use super::bootstrap_codes::CodeSlot;
+use super::bootstrap_exchange::{self, ExchangeSlot};
+use super::bootstrap_requests;
 use super::copied::{self, CopiedSlot};
 use super::events::EventSlot;
-use super::failure::{Failure, SECTION_LIMITS, SECTION_MEMORY, SECTION_SUITES, here};
+use super::failure::{Failure, SECTION_LIMITS, SECTION_MEMORY, SECTION_START, SECTION_SUITES, here};
 use super::group;
 use super::host;
 use super::kept;
@@ -31,9 +40,10 @@ use super::peers::{self, AddressSlot, PeerSlot};
 use super::records;
 use super::session;
 use super::store::StoreSlot;
+use super::taken_sessions::{self, TakenSessionSlot};
 use super::transfers::{QueueSlot, TransferSlot};
 use super::window;
-use crate::codec::{CipherSuite, MAX_PAYLOAD_LENGTH, REGISTERED_SUITES};
+use crate::codec::{CipherSuite, MAX_MEMBERS, MAX_PAYLOAD_LENGTH, REGISTERED_SUITES};
 use crate::crypto::{Signer, suite_crypto};
 use crate::status::Status;
 
@@ -41,7 +51,7 @@ use crate::status::Status;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Limits {
     /// Devices whose sessions the core holds at once: those a permission links it with, and the
-    /// host.
+    /// host. A group member without room for one more may begin a new session (format 7.5).
     pub max_peers: u32,
     /// Transfers open at once, sent and received together.
     pub max_open_transfers: u32,
@@ -55,7 +65,7 @@ pub struct Limits {
     pub kept_owner_key_updates: u32,
     /// Host: Groups of earlier epochs it keeps (format 13.3).
     pub max_hosted_epochs: u32,
-    /// Host: admission requests it holds for the tool (format 8.5).
+    /// Host: admission requests it holds until the group owner decides on them (format 8.5).
     pub max_admission_requests: u32,
     /// Bootstrapping codes open at once.
     pub max_bootstrapping_codes: u32,
@@ -101,8 +111,9 @@ impl Config {
     /// # Errors
     ///
     /// `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE` for a suite this build does not carry;
-    /// `CPB_STATUS_INVALID_ARGUMENT` for no suite, a suite named twice, or a limit below its least
-    /// value.
+    /// `CPB_STATUS_NOT_BUILT` for a device key in the library in a build that holds none (`api.md`
+    /// 2.7); `CPB_STATUS_INVALID_ARGUMENT` for no suite, a suite named twice, or a limit below its
+    /// least value.
     pub fn new(
         suites: &[CipherSuite],
         limits: Limits,
@@ -110,6 +121,9 @@ impl Config {
         default_receive_limit: u32,
     ) -> Result<Self, Failure> {
         let invalid = |location| Failure::new(Status::InvalidArgument, SECTION_SUITES, location);
+        if device_key_location == KeyLocation::InLibrary && !cfg!(any(test, feature = "key-in-library")) {
+            return Err(Failure::new(Status::NotBuilt, SECTION_START, here!()));
+        }
         if suites.is_empty() {
             return Err(invalid(here!()));
         }
@@ -169,6 +183,9 @@ impl Config {
         let count = |limit: u32| {
             usize::try_from(limit).map_err(|_| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))
         };
+        let product = |slots: usize, length: usize| {
+            slots.checked_mul(length).ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))
+        };
         let largest = |length: fn(CipherSuite) -> usize| self.suites().map(length).max().unwrap_or(0);
         let hosted = host::hosted_members(&self.limits);
         let largest_hosted =
@@ -178,6 +195,10 @@ impl Config {
         let copied_slots = count(self.limits.max_copied_keys)?
             .checked_add(copied::OWN_EVIDENCE_SLOTS)
             .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))?;
+        // A new device has one exchange, whatever codes the device could open as a host.
+        let code_slots = count(self.limits.max_bootstrapping_codes)?;
+        let exchange_slots = code_slots.max(bootstrap_exchange::NEW_DEVICE_EXCHANGES);
+        let request_slots = count(self.limits.max_admission_requests)?;
         let areas = ByteAreas {
             record_in: largest(records::largest_record).max(largest_hosted(kept::longest_update_record)),
             record_out: largest_hosted(record_out_length),
@@ -196,6 +217,14 @@ impl Config {
             hosted_groups: kept::hosted_groups_length(&self.limits, largest_hosted(kept::hosted_group_record_length))
                 .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))?,
             hosted_keys: largest_hosted(host::hosted_keys_length),
+            approved: largest_hosted(approved::approved_length),
+            next_owner_key_proof: largest_hosted(approved::next_owner_key_proof_record_length),
+            next_owner_key: largest_hosted(super::manage::next_owner_key_length),
+            owner_closure: largest_hosted(super::manage::owner_closure_length),
+            draft: largest_hosted(super::drafts::draft_length),
+            owner_scratch: largest_hosted(super::manage::owner_scratch_length),
+            copy_updates: kept::kept_updates_length(&self.limits, largest_hosted(kept::longest_update_record))
+                .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))?,
             issued_certificate: largest_hosted(host::issued_certificate_record_length),
             signed_certificate: largest_hosted(host::issued_certificate_record_length),
             hosted_marks: host::hosted_marks_length(hosted),
@@ -205,7 +234,9 @@ impl Config {
             session_public: largest(|suite| suite.lengths().session_key),
             session_signature: largest(|suite| suite.lengths().device_signature),
             signature_content: largest(session::longest_signature_content)
-                .max(largest_hosted(host::longest_certificate_signature_content)),
+                .max(largest(bootstrap_exchange::longest_exchange_signature_content))
+                .max(largest_hosted(host::longest_certificate_signature_content))
+                .max(largest_hosted(super::manage::longest_owner_signature_content)),
             message_out: largest(messages::longest_message_sent)
                 .max(largest_hosted(messages::longest_host_message_sent))
                 .max(largest_hosted(super::closure::longest_closing_message)),
@@ -219,30 +250,21 @@ impl Config {
                 .unwrap_or(0),
             message_in: largest(messages::longest_message_taken),
             answer_signature: largest(|suite| suite.lengths().device_signature),
-            kept_signatures: largest_hosted(host::kept_signature_length)
-                .checked_mul(count(self.limits.max_peers)?)
-                .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))?,
-            evidence: copied_slots
-                .checked_mul(largest(copied::held_evidence_room))
-                .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))?,
-            peer_bytes: count(self.limits.max_peers)?
-                .checked_mul(largest(peers::peer_bytes_length))
-                .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))?,
+            kept_signatures: product(count(self.limits.max_peers)?, largest_hosted(host::kept_signature_length))?,
+            evidence: product(copied_slots, largest(copied::held_evidence_room))?,
+            peer_bytes: product(count(self.limits.max_peers)?, largest(peers::peer_bytes_length))?,
             certificate: generations(largest(messages::longest_certificate).saturating_add(group::TAIL_ALLOWANCE)),
-            windows: count(self.limits.max_open_transfers)?
-                .checked_mul(window::bits_length(self.limits.receive_window))
-                .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))?,
-            queued_payloads: count(self.limits.max_queued_packets)?
-                .checked_mul(MAX_PAYLOAD_LENGTH)
-                .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))?,
-            event_payloads: count(self.limits.max_queued_outputs)?
-                .checked_mul(MAX_PAYLOAD_LENGTH)
-                .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))?,
+            marks_in_force: host::hosted_marks_length(MAX_MEMBERS),
+            windows: product(count(self.limits.max_open_transfers)?, window::bits_length(self.limits.receive_window))?,
+            queued_payloads: product(count(self.limits.max_queued_packets)?, MAX_PAYLOAD_LENGTH)?,
+            event_payloads: product(count(self.limits.max_queued_outputs)?, MAX_PAYLOAD_LENGTH)?,
+            exchange_bytes: product(exchange_slots, largest(bootstrap_exchange::exchange_bytes_length))?,
+            own_code: largest(bootstrap_exchange::own_code_length),
+            own_short_code: largest(super::short_code_records::short_code_registration_length),
+            admission_requests: product(request_slots, largest(bootstrap_requests::longest_admission_request_record))?,
         };
         let peer_slots = count(self.limits.max_peers)?;
-        let address_slots = peer_slots
-            .checked_mul(count(self.limits.max_addresses_per_peer)?)
-            .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))?;
+        let address_slots = product(peer_slots, count(self.limits.max_addresses_per_peer)?)?;
         Ok(MemoryPlan {
             store_slots: count(self.limits.max_queued_outputs)?,
             event_slots: count(self.limits.max_queued_outputs)?,
@@ -250,8 +272,12 @@ impl Config {
             peer_slots,
             address_slots,
             copied_slots,
+            taken_session_slots: product(peer_slots, taken_sessions::DEVICES_PER_PEER)?,
             transfer_slots: count(self.limits.max_open_transfers)?,
             queue_slots: count(self.limits.max_queued_packets)?,
+            code_slots,
+            exchange_slots,
+            request_slots,
             areas,
         })
     }
@@ -261,9 +287,11 @@ impl Config {
 /// host issues included, for `suite` and `hosted` hosted members.
 fn record_out_length(suite: CipherSuite, hosted: u16) -> usize {
     records::largest_record(suite)
+        .max(bootstrap_requests::longest_admission_request_record(suite))
         .max(host::issued_certificate_record_length(suite, hosted))
         .max(copied::reference_record_length(suite))
         .max(kept::longest_update_record(suite, hosted))
+        .max(approved::next_owner_key_proof_record_length(suite, hosted))
 }
 
 /// Bytes of the candidate from which the core makes a device key of `suite`; 0 for a suite this
@@ -319,11 +347,26 @@ pub struct ByteAreas {
     /// Host: the owner key updates it keeps, `kept_owner_key_updates` + 1 times the longest
     /// [`kept::longest_update_record`] and its length.
     pub kept_updates: usize,
-    /// Host: the Groups of the earlier epochs it serves, `max_hosted_epochs` times the longest
-    /// [`kept::hosted_group_record_length`] and its length.
+    /// Host: the Groups of the epoch it is the host in and of the earlier ones it serves,
+    /// `max_hosted_epochs` + 1 times the longest [`kept::hosted_group_record_length`] and its length.
     pub hosted_groups: usize,
     /// Host: the key reference of each line it hosts and the lines in the order of their keys.
     pub hosted_keys: usize,
+    /// Host: what the group owner approved, or the full group state and the next owner key proof of a group
+    /// copy being taken, the longest [`approved::approved_length`].
+    pub approved: usize,
+    /// Host: the record of the next owner key proof of the Group it holds.
+    pub next_owner_key_proof: usize,
+    /// Host: the public next owner key whose signature it asks for.
+    pub next_owner_key: usize,
+    /// Host: a group closure made for the application, until it is lent.
+    pub owner_closure: usize,
+    /// Host: the draft of the next group state.
+    pub draft: usize,
+    /// Host: what it puts together for the group owner only for a while.
+    pub owner_scratch: usize,
+    /// Host: the owner key updates of a group copy being taken, as `kept_updates`.
+    pub copy_updates: usize,
     /// Host: the record of the last group state certificate it issued, signed and stored.
     pub issued_certificate: usize,
     /// Host: the record of the group state certificate it signed, until its record is confirmed.
@@ -361,8 +404,10 @@ pub struct ByteAreas {
     /// [`peers::peer_bytes_length`].
     pub peer_bytes: usize,
     /// The group state certificate taken for the group state held (format 6.7), its tail
-    /// included, and the one that came with a group state being taken.
+    /// included, until it is in force, and the one that came with a group state being taken.
     pub certificate: usize,
+    /// The bitmaps of the group state certificate in force.
+    pub marks_in_force: usize,
     /// The bits of the window of each transfer, `max_open_transfers` times
     /// [`window::bits_length`] of `receive_window`.
     pub windows: usize,
@@ -372,6 +417,16 @@ pub struct ByteAreas {
     /// The payload of each accepted data packet until its event is polled, `max_queued_outputs`
     /// times `CPB_MAX_PAYLOAD_LENGTH`.
     pub event_payloads: usize,
+    /// The bytes of each bootstrapping exchange, `max_bootstrapping_codes`, at least 1, times the
+    /// longest [`bootstrap_exchange::exchange_bytes_length`].
+    pub exchange_bytes: usize,
+    /// New device: the bootstrapping code it began with and the display name it proposes.
+    pub own_code: usize,
+    /// New device: the record of the registration of its short bootstrapping code.
+    pub own_short_code: usize,
+    /// Host: the record of each admission request, `max_admission_requests` times the longest
+    /// [`bootstrap_requests::longest_admission_request_record`].
+    pub admission_requests: usize,
 }
 
 /// Bytes of an area that holds one record of each generation of the records of a group state
@@ -402,6 +457,13 @@ impl ByteAreas {
             self.kept_updates,
             self.hosted_groups,
             self.hosted_keys,
+            self.approved,
+            self.next_owner_key_proof,
+            self.next_owner_key,
+            self.owner_closure,
+            self.draft,
+            self.owner_scratch,
+            self.copy_updates,
             self.issued_certificate,
             self.signed_certificate,
             self.hosted_marks,
@@ -419,9 +481,14 @@ impl ByteAreas {
             self.evidence,
             self.peer_bytes,
             self.certificate,
+            self.marks_in_force,
             self.windows,
             self.queued_payloads,
             self.event_payloads,
+            self.exchange_bytes,
+            self.own_code,
+            self.own_short_code,
+            self.admission_requests,
         ]
         .into_iter()
         .try_fold(self.record_in, usize::checked_add)
@@ -444,10 +511,18 @@ pub struct MemoryPlan {
     pub address_slots: usize,
     /// Entries of the table of copied keys.
     pub copied_slots: usize,
+    /// Entries of the table of the devices whose sessions the core took in its own session.
+    pub taken_session_slots: usize,
     /// Entries of the table of transfers.
     pub transfer_slots: usize,
     /// Entries of the queue of outgoing data packets.
     pub queue_slots: usize,
+    /// Entries of the table of open bootstrapping codes.
+    pub code_slots: usize,
+    /// Entries of the table of bootstrapping exchanges.
+    pub exchange_slots: usize,
+    /// Entries of the table of admission requests.
+    pub request_slots: usize,
     /// The areas of bytes.
     pub areas: ByteAreas,
 }
@@ -476,10 +551,18 @@ pub struct Layout {
     pub addresses: Placement,
     /// The copied keys.
     pub copied: Placement,
+    /// The devices whose sessions the core took in its own session.
+    pub taken_sessions: Placement,
     /// The transfers.
     pub transfers: Placement,
     /// The queue of outgoing data packets.
     pub queue: Placement,
+    /// The open bootstrapping codes.
+    pub codes: Placement,
+    /// The bootstrapping exchanges.
+    pub exchanges: Placement,
+    /// The admission requests.
+    pub requests: Placement,
     /// The bytes.
     pub bytes: Placement,
     /// The size of the whole memory.
@@ -511,9 +594,29 @@ impl MemoryPlan {
         let peers = place(self.peer_slots, size_of::<PeerSlot>(), align_of::<PeerSlot>())?;
         let addresses = place(self.address_slots, size_of::<AddressSlot>(), align_of::<AddressSlot>())?;
         let copied = place(self.copied_slots, size_of::<CopiedSlot>(), align_of::<CopiedSlot>())?;
+        let taken_sessions =
+            place(self.taken_session_slots, size_of::<TakenSessionSlot>(), align_of::<TakenSessionSlot>())?;
         let transfers = place(self.transfer_slots, size_of::<TransferSlot>(), align_of::<TransferSlot>())?;
         let queue = place(self.queue_slots, size_of::<QueueSlot>(), align_of::<QueueSlot>())?;
+        let codes = place(self.code_slots, size_of::<CodeSlot>(), align_of::<CodeSlot>())?;
+        let exchanges = place(self.exchange_slots, size_of::<ExchangeSlot>(), align_of::<ExchangeSlot>())?;
+        let requests = place(self.request_slots, size_of::<RequestSlot>(), align_of::<RequestSlot>())?;
         let bytes = place(self.areas.total()?, 1, 1)?;
-        Ok(Layout { store, events, log, peers, addresses, copied, transfers, queue, bytes, size: end })
+        Ok(Layout {
+            store,
+            events,
+            log,
+            peers,
+            addresses,
+            copied,
+            taken_sessions,
+            transfers,
+            queue,
+            codes,
+            exchanges,
+            requests,
+            bytes,
+            size: end,
+        })
     }
 }

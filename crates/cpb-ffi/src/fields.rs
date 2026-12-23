@@ -36,6 +36,11 @@ const _: () = assert!(size_of::<LentBytes>() == size_of::<*const u8>() + size_of
 const _: () = assert!(size_of::<KeyReferenceFields>() == size_of::<u8>() + MAX_HASH_LENGTH);
 const _: () = assert!(size_of::<TransportAddressFields>() == size_of::<u8>() + MAX_TRANSPORT_ADDRESS_LENGTH);
 
+/// The bytes the library lends, null when there are none.
+pub(crate) const fn lent(bytes: &[u8]) -> LentBytes {
+    LentBytes { bytes: if bytes.is_empty() { core::ptr::null() } else { bytes.as_ptr() }, length: bytes.len() }
+}
+
 /// Writes `value` into `place`, a field of a structure of the caller.
 ///
 /// # Safety

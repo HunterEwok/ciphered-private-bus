@@ -25,7 +25,7 @@ use super::{Core, Phase};
 use crate::codec::{
     CipherSuite, EncodeError, Group, MessageKind, OWN_MINOR_VERSION, SessionAnnouncement, Sink, SliceWriter,
 };
-use crate::crypto::{Signer, SuiteCrypto, suite_crypto};
+use crate::crypto::{Signer, SuiteCrypto, library_signer, suite_crypto};
 use crate::status::Status;
 
 /// The most bytes the core draws from its generator at once: the input of a session key pair or
@@ -38,9 +38,15 @@ pub const MILLISECONDS_PER_SECOND: u64 = 1000;
 
 /// The value of `cpb_signing_key` for the device key (`api.md` 5.4).
 pub const SIGNING_KEY_DEVICE: u32 = 0;
+/// `CPB_SIGNING_KEY_OWNER`: the owner key of the current epoch.
+pub const SIGNING_KEY_OWNER: u32 = 1;
+/// `CPB_SIGNING_KEY_NEXT_OWNER`: the next owner key.
+pub const SIGNING_KEY_NEXT_OWNER: u32 = 2;
 
 /// The purpose of the signature of a session announcement, in the words of `api.md` 5.4.
 pub const PURPOSE_SESSION_ANNOUNCEMENT: &CStr = c"announce a new session of this device";
+/// The purpose of the signature of a new device announcement, in the words of `api.md` 5.4.
+pub const PURPOSE_NEW_DEVICE_ANNOUNCEMENT: &CStr = c"begin bootstrapping of this device";
 
 /// Bytes of `cipher_suite` and of `epoch` in `SignatureContent` (format 3.4).
 const NUMBER_FIELD: usize = 2;
@@ -68,6 +74,19 @@ pub(super) enum Announcing {
     Unannounced,
 }
 
+/// What the signature of the own announcement held covers. The same session is announced to a group
+/// with another content than before bootstrapping (format 7.1, 8.2), so a device that came to hold a
+/// group in it signs once more.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum AnnouncementSignature {
+    /// The `NewDeviceAnnouncement`: no `SessionAnnouncement` of this session is signed yet.
+    NewDevice,
+    /// The same, and the signature of the `SessionAnnouncement` is asked with this request.
+    Requested(u32),
+    /// The `SessionAnnouncement`, with the Group held.
+    Session,
+}
+
 /// A session begun with [`Core::start_session`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct OwnSession {
@@ -81,6 +100,8 @@ pub(super) struct OwnSession {
     pub(super) began: u64,
     /// Where its announcement stands.
     pub(super) announcing: Announcing,
+    /// What the signature held covers, once the session is announced.
+    pub(super) signature: AnnouncementSignature,
     /// `RefHash("CPB session reference", session_key)` once the key pair is made; none before.
     pub(super) reference: KeyReference,
     /// Group member: whether it answered a `KeyNotInGroup` in this session (format 7.6).
@@ -96,21 +117,22 @@ impl OwnSession {
             stored: false,
             began,
             announcing: Announcing::WaitsForRecord,
+            signature: AnnouncementSignature::Session,
             reference: KeyReference::NONE,
             state_shown: false,
         }
     }
 }
 
-/// A signature the core asks of the application, for a device key held outside the library
-/// (`cpb_signature_request`).
+/// A signature the core asks of the application: of a device key held outside the library, or of the
+/// group owner (`cpb_signature_request`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SignatureRequest<'a> {
     /// The number to give the signature back with.
     pub request_id: u32,
     /// The suite whose device signature algorithm to use.
     pub cipher_suite: CipherSuite,
-    /// Which key signs: [`SIGNING_KEY_DEVICE`].
+    /// Which key signs: [`SIGNING_KEY_DEVICE`], [`SIGNING_KEY_OWNER`] or [`SIGNING_KEY_NEXT_OWNER`].
     pub signing_key: u32,
     /// The public key that signs.
     pub public_key: &'a [u8],
@@ -178,23 +200,26 @@ pub(super) fn sign_in_library(
     random: &mut super::random::RandomSource,
     signature: &mut [u8],
 ) -> Result<(), Failure> {
+    let signer = library_signer(crypto).ok_or_else(|| Failure::new(Status::NotBuilt, SECTION_SIGNATURES, here!()))?;
     let lengths = crypto.private_lengths().signature(Signer::Device);
     let mut drawn = Zeroizing::new([0; MAX_DRAWN_BYTES]);
     let randomness = drawn
         .get_mut(..lengths.randomness)
         .ok_or_else(|| Failure::new(Status::Internal, SECTION_SIGNATURES, here!()))?;
     random.fill(randomness).map_err(|_| Failure::new(Status::NumberExhausted, SECTION_RANDOMNESS, here!()))?;
-    crypto
-        .sign(Signer::Device, private, &[content], randomness, signature)
+    signer
+        .sign_as_device(private, &[content], randomness, signature)
         .map_err(|_| Failure::new(Status::Internal, SECTION_SIGNATURES, here!()))
 }
 
 impl Core<'_> {
-    /// The provider of the suite of the group the core holds.
+    /// The provider of the suite of the group the core holds, or of the one a new device is bootstrapped
+    /// into.
     pub(super) fn group_crypto(&self) -> Result<(CipherSuite, &'static dyn SuiteCrypto), Failure> {
         let suite = self
             .group
             .map(|group| group.suite)
+            .or_else(|| self.bootstrapping.map(|bootstrapping| bootstrapping.suite))
             .ok_or_else(|| Failure::new(Status::Internal, SECTION_SESSION, here!()))?;
         let crypto = suite_crypto(suite).ok_or_else(|| Failure::new(Status::Internal, SECTION_SESSION, here!()))?;
         Ok((suite, crypto))
@@ -209,6 +234,12 @@ impl Core<'_> {
         self.areas.signature_content.zeroize();
         self.session = None;
         self.certificate.in_session = false;
+        // One taken in it whose number is not stored yet, or that is not applied yet, is given again
+        // by the host in the next session (format 6.7).
+        if let Some(taken) = self.certificate.taken.as_mut() {
+            taken.length = None;
+        }
+        self.areas.certificate.zeroize();
         // A certificate taken in the session ends with it, also one that waits for its group
         // state to be written (format 9.5, 9.6).
         if let Some(pending) = self.pending_state.as_mut() {
@@ -218,17 +249,20 @@ impl Core<'_> {
         self.areas.next_certificate.zeroize();
         self.end_transfers(None, super::transfers::EndReason::SessionEnded);
         self.transfers.last_number = None;
+        self.end_bootstrapping_session();
         self.end_pipes();
+        self.forget_taken_sessions();
     }
 
     /// Makes the key pair and the announcement of the own session once its record is confirmed,
-    /// when the table of events has room for `CPB_EVENT_SESSION_STARTED`. Without a group nothing
-    /// is announced.
+    /// when the table of events has room for `CPB_EVENT_SESSION_STARTED`. Without a group only a
+    /// session of a bootstrapping is announced.
     pub(super) fn advance_own_session(&mut self) -> Result<(), Failure> {
         let Some(session) = self.session.filter(|session| session.announcing == Announcing::KeysNeeded) else {
-            return Ok(());
+            return self.sign_for_group_held();
         };
-        if self.group.is_none() || !matches!(self.phase, Phase::Started) {
+        let announces = self.group.is_some() || self.bootstrapping.is_some();
+        if !announces || !matches!(self.phase, Phase::Started) {
             self.set_announcing(Announcing::Unannounced);
             return Ok(());
         }
@@ -240,22 +274,69 @@ impl Core<'_> {
         let content_length = self.write_own_announcement_content(session.boot_count)?;
         match key.location {
             KeyLocation::InLibrary => {
-                let (suite, crypto) = self.group_crypto()?;
-                let lengths = crypto.private_lengths().signature(Signer::Device);
-                let internal = || Failure::new(Status::Internal, SECTION_SIGNATURES, here!());
-                let areas = &mut self.areas;
-                let private = areas.device_private.get(..lengths.private_key).ok_or_else(internal)?;
-                let content = areas.signature_content.get(..content_length).ok_or_else(internal)?;
-                let signature =
-                    areas.session_signature.get_mut(..suite.lengths().device_signature).ok_or_else(internal)?;
-                sign_in_library(crypto, private, content, &mut self.random, signature)?;
-                self.areas.signature_content.zeroize();
+                self.sign_own_announcement(content_length)?;
                 self.announcement_made()
             }
             KeyLocation::External => {
                 self.set_announcing(Announcing::SignatureNeeded);
                 Ok(())
             }
+        }
+    }
+
+    /// Signs the first `content_length` bytes of the area of content to sign with the device key in
+    /// the library: the signature of the own announcement.
+    fn sign_own_announcement(&mut self, content_length: usize) -> Result<(), Failure> {
+        let (suite, crypto) = self.group_crypto()?;
+        let lengths = crypto.private_lengths().signature(Signer::Device);
+        let internal = || Failure::new(Status::Internal, SECTION_SIGNATURES, here!());
+        let areas = &mut self.areas;
+        let private = areas.device_private.get(..lengths.private_key).ok_or_else(internal)?;
+        let content = areas.signature_content.get(..content_length).ok_or_else(internal)?;
+        let signature = areas.session_signature.get_mut(..suite.lengths().device_signature).ok_or_else(internal)?;
+        sign_in_library(crypto, private, content, &mut self.random, signature)?;
+        self.areas.signature_content.zeroize();
+        Ok(())
+    }
+
+    /// Signs the `SessionAnnouncement` of a session announced before the device held a group, now
+    /// that it holds one, if the device key is in the library: the signature held till then covers
+    /// the `NewDeviceAnnouncement` (format 7.1, 8.2).
+    fn sign_for_group_held(&mut self) -> Result<(), Failure> {
+        let Some(session) = self.session_signed_as_new_device() else { return Ok(()) };
+        if self.device_key.is_none_or(|key| key.location != KeyLocation::InLibrary) {
+            return Ok(());
+        }
+        let content_length = self.write_own_announcement_content(session.boot_count)?;
+        self.sign_own_announcement(content_length)?;
+        self.set_announcement_signature(AnnouncementSignature::Session);
+        self.step(SECTION_SESSION, here!());
+        Ok(())
+    }
+
+    /// The own session if the device holds a group, but only the `NewDeviceAnnouncement` of the
+    /// session is signed.
+    fn session_signed_as_new_device(&self) -> Option<OwnSession> {
+        self.session.filter(|session| {
+            self.group.is_some()
+                && matches!(session.announcing, Announcing::Made { .. })
+                && session.signature == AnnouncementSignature::NewDevice
+        })
+    }
+
+    /// Whether the announcement the device now sends of its session is signed: a
+    /// `NewDeviceAnnouncement` without a group, a `SessionAnnouncement` with one.
+    pub(super) fn own_announcement_is_signed(&self) -> bool {
+        self.session.is_some_and(|session| {
+            matches!(session.announcing, Announcing::Made { .. })
+                && (self.group.is_none() || session.signature == AnnouncementSignature::Session)
+        })
+    }
+
+    /// Sets what the signature of the own announcement held covers.
+    fn set_announcement_signature(&mut self, signature: AnnouncementSignature) {
+        if let Some(session) = self.session.as_mut() {
+            session.signature = signature;
         }
     }
 
@@ -290,9 +371,13 @@ impl Core<'_> {
         Ok(())
     }
 
-    /// Writes the `SignatureContent` of the own `SessionAnnouncement` (format 3.4, 7.1) into the
-    /// area of content to sign; returns its length.
+    /// Writes the `SignatureContent` of the own `SessionAnnouncement` (format 3.4, 7.1), or what a new
+    /// device signs in place of it (format 8.2), into the area of content to sign; returns its
+    /// length.
     fn write_own_announcement_content(&mut self, boot_count: u32) -> Result<usize, Failure> {
+        if self.group.is_none() {
+            return self.write_new_device_announcement_content();
+        }
         let (suite, _) = self.group_crypto()?;
         let device = self.device_reference().ok_or_else(|| Failure::new(Status::Internal, SECTION_SESSION, here!()))?;
         let group = held_group(self.areas.group, self.group_records.group, &self.config)?;
@@ -320,6 +405,11 @@ impl Core<'_> {
 
     /// The announcement is signed: it is queued, and `CPB_EVENT_SESSION_STARTED` reported.
     fn announcement_made(&mut self) -> Result<(), Failure> {
+        self.set_announcement_signature(if self.group.is_some() {
+            AnnouncementSignature::Session
+        } else {
+            AnnouncementSignature::NewDevice
+        });
         self.set_announcing(Announcing::Made { queued: true });
         self.report(Event::SessionStarted)?;
         self.step(SECTION_SESSION, here!());
@@ -346,14 +436,22 @@ impl Core<'_> {
         let advanced = self
             .advance_own_session()
             .and_then(|()| self.advance_certificate())
+            .and_then(|()| self.apply_certificate())
             .and_then(|()| self.advance_group_state())
             .and_then(|()| self.advance_ending())
             .and_then(|()| self.advance_epoch_records())
             .and_then(|()| self.advance_epoch())
+            .and_then(|()| self.advance_management())
             .and_then(|()| self.advance_copied())
+            .and_then(|()| self.advance_bootstrapping())
             .and_then(|()| self.advance_answers())
             .and_then(|()| self.complete_pipes())
             .and_then(|()| self.report_transfers());
+        self.log_failed_advance(advanced);
+    }
+
+    /// Logs the failure of a step the core took by itself.
+    pub(super) fn log_failed_advance(&mut self, advanced: Result<(), Failure>) {
         if let Err(failure) = advanced {
             let record = LogRecord::of_failure(&failure, LogLevel::Error, self.time, self.effective_diagnostics());
             self.log.push(self.log_table, record);
@@ -376,13 +474,19 @@ impl Core<'_> {
         let Some((request_id, content_length, message_kind, purpose)) = self.finish(result)? else {
             return Ok(None);
         };
-        let suite = self.group.map(|group| group.suite).ok_or(Status::Internal)?;
-        let public_key = self.device_public_key().ok_or(Status::Internal)?;
+        let (signing_key, public_key, suite) = match self.owner_request_key(request_id) {
+            Some(owner) => owner,
+            None => (
+                SIGNING_KEY_DEVICE,
+                self.device_public_key().ok_or(Status::Internal)?,
+                self.group_crypto().map_err(|failure| failure.status)?.0,
+            ),
+        };
         let signed_content = self.areas.signature_content.get(..content_length).ok_or(Status::Internal)?;
         Ok(Some(SignatureRequest {
             request_id,
             cipher_suite: suite,
-            signing_key: SIGNING_KEY_DEVICE,
+            signing_key,
             public_key,
             message_kind,
             purpose,
@@ -394,6 +498,9 @@ impl Core<'_> {
     /// the kind of the message and the purpose. The own announcement comes before any answer.
     fn next_signature_request(&mut self) -> Result<Option<(u32, usize, MessageKind, &'static CStr)>, Failure> {
         let Some(session) = self.session.filter(|session| session.announcing == Announcing::SignatureNeeded) else {
+            if let Some((request_id, length)) = self.next_group_announcement_request()? {
+                return Ok(Some((request_id, length, MessageKind::SessionAnnouncement, PURPOSE_SESSION_ANNOUNCEMENT)));
+            }
             if let Some((request_id, length)) = self.next_certificate_request()? {
                 return Ok(Some((
                     request_id,
@@ -402,21 +509,51 @@ impl Core<'_> {
                     super::certify::PURPOSE_CERTIFICATE,
                 )));
             }
-            return Ok(self.next_answer_request()?.map(|(request_id, length)| {
-                (
+            if let Some(request) = self.next_exchange_request()? {
+                return Ok(Some(request));
+            }
+            if let Some((request_id, length)) = self.next_answer_request()? {
+                return Ok(Some((
                     request_id,
                     length,
                     MessageKind::AddressedSessionAnnouncement,
                     super::pipes::PURPOSE_ADDRESSED_ANNOUNCEMENT,
-                )
-            }));
+                )));
+            }
+            let request = self.next_owner_request()?;
+            return Ok(request
+                .map(|request| (request.request_id, request.content_length, request.message_kind, request.purpose)));
         };
         let content_length = self.write_own_announcement_content(session.boot_count)?;
         self.last_request_id = self.last_request_id.wrapping_add(1);
         let request_id = self.last_request_id;
         self.set_announcing(Announcing::SignatureRequested(request_id));
         self.step(SECTION_SIGNATURES, here!());
-        Ok(Some((request_id, content_length, MessageKind::SessionAnnouncement, PURPOSE_SESSION_ANNOUNCEMENT)))
+        let (kind, purpose) = if self.group.is_some() {
+            (MessageKind::SessionAnnouncement, PURPOSE_SESSION_ANNOUNCEMENT)
+        } else {
+            let short = self.announces_short_code();
+            let kind = if short { MessageKind::ShortCodeAnnouncement } else { MessageKind::NewDeviceAnnouncement };
+            (kind, PURPOSE_NEW_DEVICE_ANNOUNCEMENT)
+        };
+        Ok(Some((request_id, content_length, kind, purpose)))
+    }
+
+    /// Asks for the signature of the `SessionAnnouncement` of a session announced before the device
+    /// held a group, once a message that carries it waits to be sent: the number of the request and
+    /// the length of its content.
+    fn next_group_announcement_request(&mut self) -> Result<Option<(u32, usize)>, Failure> {
+        let Some(session) = self.session_signed_as_new_device() else { return Ok(None) };
+        let waited_for = session.announcing == (Announcing::Made { queued: true }) || self.owes_state_shown();
+        if !waited_for {
+            return Ok(None);
+        }
+        let content_length = self.write_own_announcement_content(session.boot_count)?;
+        self.last_request_id = self.last_request_id.wrapping_add(1);
+        let request_id = self.last_request_id;
+        self.set_announcement_signature(AnnouncementSignature::Requested(request_id));
+        self.step(SECTION_SIGNATURES, here!());
+        Ok(Some((request_id, content_length)))
     }
 
     /// Takes the signature for request `request_id` (`cpb_core_supply_signature`): the message that
@@ -441,17 +578,46 @@ impl Core<'_> {
             self.session.filter(|session| session.announcing == Announcing::SignatureRequested(request_id))
         else {
             return self
-                .take_certificate_signature(request_id, signature)
+                .take_group_announcement_signature(request_id, signature)
+                .or_else(|| self.take_certificate_signature(request_id, signature))
+                .or_else(|| self.take_exchange_signature(request_id, signature))
                 .or_else(|| self.take_answer_signature(request_id, signature))
+                .or_else(|| self.take_owner_signature(request_id, signature))
                 .unwrap_or_else(|| Err(invalid(here!())));
         };
+        self.check_announcement_signature(session.boot_count, signature)?;
+        // The announcement is made only with `CPB_EVENT_SESSION_STARTED`: nothing changes without
+        // room for it, and the request stays open.
+        if self.events.room(self.event_table) == 0 {
+            return Err(Failure::new(Status::Capacity, super::failure::SECTION_LIMITS, here!()));
+        }
+        self.hold_announcement_signature(signature)?;
+        self.announcement_made()
+    }
+
+    /// Takes the signature of the `SessionAnnouncement` of a session announced before the device
+    /// held a group; `None` if `request_id` is not that request.
+    fn take_group_announcement_signature(&mut self, request_id: u32, signature: &[u8]) -> Option<Result<(), Failure>> {
+        let session =
+            self.session.filter(|session| session.signature == AnnouncementSignature::Requested(request_id))?;
+        Some(self.check_announcement_signature(session.boot_count, signature).and_then(|()| {
+            self.hold_announcement_signature(signature)?;
+            self.set_announcement_signature(AnnouncementSignature::Session);
+            self.step(SECTION_SESSION, here!());
+            Ok(())
+        }))
+    }
+
+    /// Checks `signature` over the content of the own announcement of `boot_count`.
+    fn check_announcement_signature(&mut self, boot_count: u32, signature: &[u8]) -> Result<(), Failure> {
+        let invalid = |location| Failure::new(Status::InvalidArgument, SECTION_SIGNATURES, location);
         let (suite, crypto) = self.group_crypto()?;
         if signature.len() != suite.lengths().device_signature {
             return Err(invalid(here!()));
         }
         // The content is written again from what the core holds: the request lent it, and the
         // application might have written into the bytes it was lent.
-        let content_length = self.write_own_announcement_content(session.boot_count)?;
+        let content_length = self.write_own_announcement_content(boot_count)?;
         let public =
             self.device_public_key().ok_or_else(|| Failure::new(Status::Internal, SECTION_SIGNATURES, here!()))?;
         let content = self
@@ -462,18 +628,18 @@ impl Core<'_> {
         if crypto.verify(Signer::Device, public, &[content], signature).is_err() {
             return Err(invalid(here!()).with_rule(super::names::Rule::Signature));
         }
-        // The announcement is made only with `CPB_EVENT_SESSION_STARTED`: nothing changes without
-        // room for it, and the request stays open.
-        if self.events.room(self.event_table) == 0 {
-            return Err(Failure::new(Status::Capacity, super::failure::SECTION_LIMITS, here!()));
-        }
+        Ok(())
+    }
+
+    /// Holds `signature`, just checked, as that of the own announcement.
+    fn hold_announcement_signature(&mut self, signature: &[u8]) -> Result<(), Failure> {
         self.areas
             .session_signature
             .get_mut(..signature.len())
             .ok_or_else(|| Failure::new(Status::Internal, SECTION_SIGNATURES, here!()))?
             .copy_from_slice(signature);
         self.areas.signature_content.zeroize();
-        self.announcement_made()
+        Ok(())
     }
 
     /// Takes the word of the application that the signature for `request_id` will not come
@@ -494,16 +660,36 @@ impl Core<'_> {
         self.check_not_wiped()?;
         if !self.session.is_some_and(|session| session.announcing == Announcing::SignatureRequested(request_id)) {
             return self
-                .drop_certificate_request(request_id)
+                .drop_group_announcement_request(request_id)
+                .or_else(|| self.drop_certificate_request(request_id))
+                .or_else(|| self.drop_exchange_request(request_id))
                 .or_else(|| self.drop_answer_request(request_id))
+                .or_else(|| self.drop_owner_request(request_id))
                 .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_SIGNATURES, here!()));
         }
         self.set_announcing(Announcing::Unannounced);
+        self.log_cancelled_announcement();
+        Ok(())
+    }
+
+    /// Drops what waited for the signature of the `SessionAnnouncement` of a session announced before
+    /// the device held a group; the next message that carries it asks again. `None` if `request_id` is
+    /// not that request.
+    fn drop_group_announcement_request(&mut self, request_id: u32) -> Option<()> {
+        self.session.filter(|session| session.signature == AnnouncementSignature::Requested(request_id))?;
+        self.set_announcement_signature(AnnouncementSignature::NewDevice);
+        self.set_announcing(Announcing::Made { queued: false });
+        self.drop_state_shown();
+        self.log_cancelled_announcement();
+        Some(())
+    }
+
+    /// Erases the content whose signature the application cancelled, and logs that.
+    fn log_cancelled_announcement(&mut self) {
         self.areas.signature_content.zeroize();
         let failure = Failure::new(Status::SignatureCancelled, SECTION_SIGNATURES, here!());
         let record = LogRecord::of_failure(&failure, LogLevel::Warning, self.time, self.effective_diagnostics());
         self.log.push(self.log_table, record);
-        Ok(())
     }
 
     // ---------------------------------------------------------------------------------------
@@ -549,7 +735,7 @@ impl Core<'_> {
         if self.is_wiped() {
             return Err(Status::WrongState);
         }
-        Ok(self.session_deadline())
+        Ok([self.session_deadline(), self.bootstrapping_deadline()].into_iter().flatten().min())
     }
 
     /// Takes the time when a deadline has come (`cpb_core_handle_timeout`): at the end of the
@@ -564,6 +750,12 @@ impl Core<'_> {
     pub fn handle_timeout(&mut self, now: u64) -> Result<(), Status> {
         let result = self.check_going(SECTION_TIME).and_then(|()| {
             self.time = now;
+            // Records that failed are tried again now.
+            self.retry_managed_records();
+            self.retry_kept_records();
+            self.take_records_without_state()?;
+            self.advance_and_log();
+            self.bootstrapping_timeout();
             match self.session_deadline() {
                 Some(deadline) if deadline <= now => {
                     self.step(SECTION_TIME, here!());

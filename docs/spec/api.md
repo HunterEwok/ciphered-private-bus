@@ -1290,7 +1290,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `CPB_CHECK_ABSENCE_PROOF` | 33 | A proof of absence in a HostLine or a group state update packet does not verify (format 6.8, 7.4, 9.7). |
 | `CPB_CHECK_NEXT_OWNER_KEY` | 34 | The next owner key that an owner key update or a group closure reveals, or that the application gives, does not have the next owner key hash of the Group (format 6.5, 6.6, 6.9, 11.1). |
 | `CPB_CHECK_OTHER_HOST_IN_EPOCH` | 35 | A group state names another host than the group state of the same epoch that the device holds (format 6.1, 7.4, 9.7). |
-| `CPB_CHECK_CAPACITY` | 30 | A table of the core is full (outside the bus: goals, Outside the Bus). |
+| `CPB_CHECK_CAPACITY` | 30 | A table of the core is full (outside the bus: goals, Outside the Bus). For a session announcement: no room for the session or the boot count of one more device, after which the core may begin a new session (format 7.5). |
 
 ### A.6. Constants
 

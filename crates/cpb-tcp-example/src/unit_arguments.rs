@@ -22,6 +22,15 @@ fn every_command_reads_its_options() {
         })
     );
     assert_eq!(
+        read("init-host --name Lamp --data d --owner o --group Home"),
+        Ok(Command::InitHost {
+            data: data.clone(),
+            owner: owner.clone(),
+            name: "Lamp".to_owned(),
+            group: "Home".to_owned()
+        })
+    );
+    assert_eq!(
         read("issue-code --data d --owner o --listen a:1"),
         Ok(Command::IssueCode { data: data.clone(), owner: owner.clone(), listen: "a:1".to_owned() })
     );

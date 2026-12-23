@@ -355,6 +355,23 @@ fn an_error_shows_its_cause_as_the_build_and_the_option_say() {
 }
 
 #[test]
+fn a_refusal_of_the_logical_device_stands_with_its_cause_in_the_log_of_every_build() {
+    const PHRASE: &str = "This code cannot be used. Please copy the whole code of the host.";
+    /// The logical device names the place of its source file only with details.
+    const CAUSE: &str = "at crates/cpb/src/";
+    let place = Place::new("wrong-code");
+    let mut device = place.start(&["join", "--data", "phone", "--name", "Phone", "--peer", ANY_PORT]);
+    device.type_line("00");
+    let (status, seen) = device.end();
+    assert!(!status.success());
+    assert!(seen.contains(&format!("error: {PHRASE}")), "{seen:#?}");
+    assert_eq!(seen.iter().any(|line| line.contains(CAUSE)), cfg!(debug_assertions), "{seen:#?}");
+    let log = place.log("phone");
+    let entry = &log[log.find(PHRASE).expect("the phrase is in the log")..];
+    assert!(entry.contains("CPB_STATUS_") && entry.contains(CAUSE), "{entry}");
+}
+
+#[test]
 fn a_program_that_uses_a_directory_keeps_others_out() {
     let place = Place::new("in-use");
     place.make_group();

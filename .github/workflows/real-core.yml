@@ -1,0 +1,84 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# Runs the conformance suite on the library this commit builds, so that a change by which the core or
+# the application protocols leave the specification does not pass. The workflow `conformance` builds
+# the same tests on the stub library and needs no core; here every test runs, those that wait for an
+# implementation included, and the fuzzers with their usual number of inputs. Only the tests whose names
+# begin with long_ are left out. The tests of the core are dealt out to several jobs, each test to
+# one of them (tools/run_tests.py).
+
+name: real-core
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: real-core-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  core:
+    name: real core (${{ matrix.part }} of ${{ strategy.job-total }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3, 4]
+    env:
+      PART: ${{ matrix.part }}/${{ strategy.job-total }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Install the libraries of the captured devices, each pinned by hash
+        run: |
+          python3 -m venv "$RUNNER_TEMP/crypto"
+          "$RUNNER_TEMP/crypto/bin/pip" install --require-hashes --no-deps --only-binary :all: \
+            -r tools/requirements.txt
+      - name: Build the library of the core as it is released
+        env:
+          CPB_REPOSITORY: ${{ github.workspace }}
+        run: sh tools/build_core_library.sh "$(git rev-parse HEAD)" "$RUNNER_TEMP/library"
+      - name: Run this part of the tests
+        env:
+          CPB_LIBRARY_DIR: ${{ runner.temp }}/library
+          CPB_PYTHON: ${{ runner.temp }}/crypto/bin/python
+        run: python3 tools/run_tests.py --part "$PART"
+
+  application-protocols:
+    name: real application protocols
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CPB_CONFORMANCE_SUITE: application-protocols
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Build the library of the core and of the application protocols as it is released
+        env:
+          CPB_REPOSITORY: ${{ github.workspace }}
+        run: sh tools/build_core_library.sh "$(git rev-parse HEAD)" "$RUNNER_TEMP/library"
+      - name: Run every test of the application protocols
+        env:
+          CPB_LIBRARY_DIR: ${{ runner.temp }}/library
+        run: python3 tools/run_tests.py --suite "$CPB_CONFORMANCE_SUITE"

@@ -271,6 +271,7 @@ impl Captured {
         Ok(CheckedCopy {
             failed: result.get("failed").and_then(Value::as_text).map(str::to_owned),
             lines: result.get("lines").and_then(Value::as_number),
+            holds_a_later_tail: result.get("holds_a_later_tail") == Some(&Value::Bool(true)),
         })
     }
 
@@ -601,6 +602,9 @@ pub struct CheckedCopy {
     pub failed: Option<String>,
     /// How many lines its group state has; none if the copy cannot be read.
     pub lines: Option<i128>,
+    /// Whether a message inside it is of a later minor version and longer than the fields the reader knows
+    /// (format 3.3), whatever else is wrong with the copy after it.
+    pub holds_a_later_tail: bool,
 }
 
 /// The owner keys of a key store the captured devices' process holds.

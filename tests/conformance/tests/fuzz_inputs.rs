@@ -816,14 +816,17 @@ impl FuzzedCopies {
             );
         }
         // The text gives no order between the checks and the limits of the core (format 11.5, api.md A.1);
-        // bytes that are no group copy, or no bytes at all, are discarded whatever the limits.
+        // bytes that are no group copy, or no bytes at all, are discarded whatever the limits. A core may have
+        // no room for the tail of a message of a later minor version, and finds that before what follows it.
         let is_named = call.status == cpb_status::CPB_STATUS_DISCARDED && names_a_check(&checks);
-        let is_full = call.status == cpb_status::CPB_STATUS_CAPACITY && self.exceeds_the_limits(device, checked);
+        let is_full = call.status == cpb_status::CPB_STATUS_CAPACITY
+            && (checked.holds_a_later_tail || self.exceeds_the_limits(device, checked));
         if !call.is_ok() && !(quiet && (is_named || is_full)) {
             judged.breaks(
                 SECTION,
                 "a group copy that is not taken gives CPB_STATUS_DISCARDED, or CPB_STATUS_CAPACITY for a group state \
-                 beyond the limits of the core, changes nothing, and the log record of a discard names the check",
+                 beyond the limits of the core or for a message in the copy that has the tail of a later minor \
+                 version, changes nothing, and the log record of a discard names the check",
                 did,
             );
         }

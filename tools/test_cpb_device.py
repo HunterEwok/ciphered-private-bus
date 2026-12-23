@@ -44,6 +44,14 @@ from cpb_device.server import Server, from_changes, serve, to_changes, to_json
 from cpb_device.short_code import SPAKE2PLUS_OF_SUITE
 from cpb_device.wire import CODE_NUMBER, NEXT_OWNER_KEY, Wire
 from cpb_format import rules
+from cpb_format.codec import (
+    BYTE_ORDER,
+    HEADER_LENGTH,
+    HEADER_PREFIX_LENGTH,
+    KIND_OFFSET,
+    LENGTH_FIELD_WIDTH,
+    MINOR_VERSION,
+)
 from cpb_format.errors import FormatError
 from make_crypto_vectors import high_s
 
@@ -67,6 +75,18 @@ THIRD_NAME = b"third"
 SESPAKE_SUITE = 0x0005
 SHORT_CODE_SUITES = (*SPAKE2PLUS_OF_SUITE, SESPAKE_SUITE)
 SHORT_CODES = (b"20202021", b"20202021202")
+LATER_MINOR = MINOR_VERSION + 1
+# The messages inside a full group state, by structure, and the fields that hold them (Section 6.4).
+STATE_PARTS = {"GroupState": "group_state", "DisplayNames": "display_names"}
+
+
+def with_length_and_minor(whole: bytes, message: bytes, added: int, minor_version: int) -> bytes:
+    """`whole` with the header of the message in it changed: its length by `added`, and its minor version."""
+    start = whole.index(message)
+    header = whole[start : start + HEADER_LENGTH]
+    length = int.from_bytes(header[HEADER_PREFIX_LENGTH:], BYTE_ORDER) + added
+    changed = bytes([header[0], minor_version, header[KIND_OFFSET]]) + length.to_bytes(LENGTH_FIELD_WIDTH, BYTE_ORDER)
+    return whole[:start] + changed + whole[start + HEADER_LENGTH :]
 
 
 class Network:
@@ -592,6 +612,40 @@ class GroupCopyTest(unittest.TestCase):
             self.assertEqual(self.failed(self.new_device, changed), group_copy.MALFORMED)
             self.assertIsNone(group_copy.lines_named(self.new_device, changed))
         self.assertEqual(group_copy.lines_named(self.new_device, copied), len(self.group.devices))
+
+    def test_a_later_tail_inside_a_copy_is_found(self) -> None:
+        state = self.state()
+        updates = [self.owner.key_update(advance=True) for _ in range(TWO_EPOCHS)]
+        proof = self.owner.next_owner_key_proof()
+        copied = self.owner.group_copy(state, updates, proof=proof)
+        full = self.owner.wire.read("FullGroupState", state)
+        group_state, names = (self.owner.wire.write(kind, full[field]) for kind, field in STATE_PARTS.items())
+        followed = (updates[0], state, group_state)
+        last = (updates[1], names, proof)
+
+        def holds(changed: bytes) -> bool:
+            return group_copy.holds_a_later_tail(self.new_device, changed)
+
+        self.assertFalse(holds(copied))
+        for message in followed:
+            self.assertTrue(holds(with_length_and_minor(copied, message, 1, LATER_MINOR)))
+        for message in (*followed, *last):
+            self.assertFalse(holds(with_length_and_minor(copied, message, 1, MINOR_VERSION)))
+            self.assertFalse(holds(with_length_and_minor(copied, message, 0, LATER_MINOR)))
+            self.assertFalse(holds(with_length_and_minor(copied, message, len(copied), LATER_MINOR)))
+        # Each of these ends the list, the message or the copy that holds it.
+        for message in last:
+            self.assertFalse(holds(with_length_and_minor(copied, message, 1, LATER_MINOR)))
+        tail = b"\x00"
+        longer = with_length_and_minor(copied, proof, len(tail), LATER_MINOR) + tail
+        self.assertTrue(holds(longer))
+        whole = with_length_and_minor(longer, longer, len(tail), MINOR_VERSION)
+        self.assertTrue(holds(whole))
+        self.assertEqual(group_copy.lines_named(self.new_device, whole), len(self.group.devices))
+        # The tail of the copy itself is no message inside it.
+        own_tail = with_length_and_minor(copied, copied, len(tail), LATER_MINOR) + tail
+        self.assertFalse(holds(own_tail))
+        self.assertIsNone(self.failed(self.new_device, own_tail))
 
     def test_a_copy_of_another_group_fails_on_a_group_member_alone(self) -> None:
         other = Owner(STATE_SUITE, b"another owner")

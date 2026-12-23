@@ -6,7 +6,8 @@
 include/cpb.h, and the size of its code and static memory on a microcontroller.
 
   measure_library.py stack TARGET BUILD            measure and print
-  measure_library.py stack TARGET BUILD --check    also fail if a call exceeds the limit
+  measure_library.py stack TARGET BUILD --check    also fail if a call exceeds the limit, or if there is
+                                                   none and the build is not listed as one without
   measure_library.py size TARGET BUILD             size of the code and of the static memory
   measure_library.py list                          the targets and builds, one pair on a line
 
@@ -118,6 +119,8 @@ class Config:
     # At most how many activations of a function that calls itself are on the stack at once.
     activations: dict[str, int]
     limits: dict[str, dict[str, int]]
+    # The builds that are measured on every target without a limit.
+    without_limit: frozenset[str]
 
     def limit(self, target: str, build: str) -> int | None:
         """The deepest stack allowed for a build of a target, None if it is not set."""
@@ -147,7 +150,14 @@ def read_config(text: str) -> Config:
     for target, by_build in limits.items():
         if target not in targets or not set(by_build) <= set(builds):
             raise MeasureError(f"a stack limit names no target or no build: {target}: {', '.join(by_build)}")
-    return Config(targets, builds, activations, limits)
+    without_limit = frozenset(data["stack_without_limit"]["builds"])
+    if not without_limit <= set(builds):
+        raise MeasureError(f"stack_without_limit names no build: {', '.join(sorted(without_limit - set(builds)))}")
+    for target, by_build in limits.items():
+        if without_limit & set(by_build):
+            both = ", ".join(sorted(without_limit & set(by_build)))
+            raise MeasureError(f"builds with a stack limit on {target} are in stack_without_limit too: {both}")
+    return Config(targets, builds, activations, limits, without_limit)
 
 
 def interface_functions() -> list[str]:
@@ -631,13 +641,17 @@ def measure_stack(graph: CallGraph, functions: list[str], activations: dict[str,
     return StackResult(by_function, ordered[0], lines, not_counted)
 
 
-def judge(result: StackResult, target: str, build: str, limit: int | None) -> tuple[bool, list[str]]:
-    """Whether the deepest call is within the limit, and what to say of it."""
+def judge(
+    result: StackResult, target: str, build: str, limit: int | None, *, needs_limit: bool = True
+) -> tuple[bool, list[str]]:
+    """Whether the deepest call is within the limit, or the build needs none, and what to say of it."""
     name = f"deepest_stack_limit_bytes.{target}.{build}"
     deepest = result.depth_by_function[result.deepest]
     if result.not_counted:
         head = f"The deepest call takes {deepest} bytes ({result.deepest}) or more. Not counted:"
         return False, [head, *(f"  {gap}" for gap in result.not_counted)]
+    if limit is None and not needs_limit:
+        return True, [f"The deepest call takes {deepest} bytes ({result.deepest}); build {build} has no limit."]
     if limit is None:
         return False, [f"The deepest call takes {deepest} bytes ({result.deepest}); the limit {name} is not set."]
     over = [function for function, depth in result.depth_by_function.items() if depth > limit]
@@ -659,7 +673,8 @@ def stack_command(config: Config, target: Target, build: str, check: bool) -> in
     folder = build_library(target, arguments, OUTPUT / f"stack-{target.name}-{build}", environment)
     graph = CallGraph(read_modules(folder, target), target)
     result = measure_stack(graph, interface_functions(), config.activations)
-    passed, verdict = judge(result, target.name, build, config.limit(target.name, build))
+    limit = config.limit(target.name, build)
+    passed, verdict = judge(result, target.name, build, limit, needs_limit=build not in config.without_limit)
     print(f"Deepest stack in bytes, target {target.name} ({target.triple}), build {build}:")
     print("\n".join([*result.lines, *verdict]))
     if result.not_counted:
@@ -750,7 +765,11 @@ def main(arguments: list[str]) -> int:
         subparser.add_argument("target", choices=config.targets)
         subparser.add_argument("build", choices=config.builds)
         if command == "stack":
-            subparser.add_argument("--check", action="store_true", help="fail if a call exceeds the limit")
+            subparser.add_argument(
+                "--check",
+                action="store_true",
+                help="fail if a call exceeds the limit, or a build that needs one has none",
+            )
     commands.add_parser("list")
     options = parser.parse_args(arguments)
     if options.command == "list":

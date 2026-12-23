@@ -94,8 +94,24 @@ quicksort = 31
 # 8191, 1023, 127, 15 and 1.
 median3_rec = 5
 
+# The builds that are measured without a limit, on every target: they hold ML-DSA, whose crate
+# ml-dsa keeps expanded keys on the stack, 57344 bytes for the matrix A of one key of ML-DSA-87
+# alone. Their numbers are printed.
+[stack_without_limit]
+builds = [
+  "full",
+  "without-host",
+  "without-host-suite-0x0002",
+  "without-host-suite-0x0003",
+  "without-host-suite-0x0004",
+  "without-host-external-key-suite-0x0002",
+  "without-host-external-key-suite-0x0003",
+  "without-host-external-key-suite-0x0004",
+]
+
 # The limits in bytes, by the names of the target and the build: a tenth more than was measured,
-# rounded up to a multiple of 1024. A build without a limit is measured but does not pass the check.
+# rounded up to a multiple of 1024. A build with neither a limit nor a place in the list above is
+# measured but does not pass the check.
 [deepest_stack_limit_bytes.x86_64]
 without-host-suite-0x0001 = 56320
 

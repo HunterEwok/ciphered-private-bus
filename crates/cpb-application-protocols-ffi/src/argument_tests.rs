@@ -7,6 +7,8 @@
 #![cfg(all(feature = "suite-0x0001", feature = "key-in-library", feature = "host"))]
 #![allow(unsafe_code, reason = "each call of an exported function passes the pointers of the test")]
 
+use core::any::Any;
+use core::cell::RefCell;
 use core::ffi::{CStr, c_char};
 use core::ptr::{null, null_mut};
 
@@ -82,13 +84,31 @@ fn calls() -> Vec<(&'static str, Call)> {
     }
 }
 
-/// A place for an output of a call; it is never freed.
-fn out<T>(value: T) -> *mut T {
-    Box::leak(Box::new(value))
+/// The values the calls point to, which live until the test ends.
+struct Kept(Vec<*mut dyn Any>);
+
+impl Drop for Kept {
+    fn drop(&mut self) {
+        for value in self.0.drain(..) {
+            // SAFETY: `out` made it with `Box::into_raw`, and the test that used it is over.
+            drop(unsafe { Box::from_raw(value) });
+        }
+    }
 }
 
-/// A value for an input of a call; it is never freed.
-fn given<T>(value: T) -> *const T {
+thread_local! {
+    static KEPT: RefCell<Kept> = const { RefCell::new(Kept(Vec::new())) };
+}
+
+/// A place for an output of a call, until the test ends.
+fn out<T: 'static>(value: T) -> *mut T {
+    let place = Box::into_raw(Box::new(value));
+    KEPT.with_borrow_mut(|kept| kept.0.push(place));
+    place
+}
+
+/// A value for an input of a call, until the test ends.
+fn given<T: 'static>(value: T) -> *const T {
     out(value)
 }
 
@@ -304,8 +324,8 @@ fn a_definition_whose_values_name_nothing_is_refused() {
     let (_core_memory, core) = new_core(LAMP);
     let (_memory, protocols) = new_protocols(core);
     let define = |definition: DefinitionFields| {
-        // SAFETY: the handles are live; the definition is never freed, as the header demands.
-        unsafe { cpb_protocols_define_protocol(protocols, core, Box::leak(Box::new(definition))) }
+        // SAFETY: the handles are live; the definition outlives the protocols, as the header demands.
+        unsafe { cpb_protocols_define_protocol(protocols, core, given(definition)) }
     };
     let good = DefinitionFields {
         number: LOCK,

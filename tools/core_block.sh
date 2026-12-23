@@ -63,7 +63,7 @@ readonly MLDSA_NATIVE_CFG='--cfg cpb_mldsa_backend="mldsa_native"'
 
 readonly STEPS=5 LINE=240
 # Seconds.
-readonly FETCH_LIMIT=300 FETCH_LINE_EVERY=10 ALIVE_EVERY=60 GUARD_EVERY=5 MUTANT_LIMIT=300
+readonly FETCH_LIMIT=300 FETCH_LINE_EVERY=10 ALIVE_EVERY=60 STOP_LIMIT=10 GUARD_EVERY=5 MUTANT_LIMIT=300
 readonly PROCESSORS_OF_A_MUTANT=3 CHANGED_AT_A_TIME=2
 # GiB.
 readonly GUARD_LIMIT=8 LOW_MEMORY=16
@@ -144,7 +144,7 @@ say "  ok: $USED processors, all of them for the block; $FREE GiB of memory are 
 
 # ---------------------------------------------------------------------------------------------------------
 step "tools; what is missing goes to $TOOLS only"
-for program in git curl cc sha256sum setsid taskset awk comm; do
+for program in git curl cc sha256sum setsid taskset awk comm pgrep pkill; do
   command -v "$program" > /dev/null || stopped "$program is not here"
 done
 export RUSTUP_HOME=$TOOLS/rust/rustup CARGO_HOME=$TOOLS/rust/cargo PATH=$TOOLS/rust/cargo/bin:$PATH
@@ -415,10 +415,21 @@ start_changed() {
 }
 
 GUARD=''
+# Ends every process of the checks that still go, also one that a check put into a group of its own: first by
+# asking, then by force.
 stop_all() {
-  local session
-  for session in $SESSIONS; do kill -- "-$session" 2> /dev/null; done
-  [ -z "$GUARD" ] || kill "$GUARD" 2> /dev/null
+  local signal session live=''
+  if [ -n "$GUARD" ]; then
+    kill "$GUARD" 2> /dev/null
+    pkill -P "$GUARD"
+  fi
+  for session in $SESSIONS; do [ ! -d "/proc/$session" ] || live="$live,$session"; done
+  live=${live#,}
+  [ -n "$live" ] || return 0
+  for signal in TERM KILL; do
+    pkill -$signal -s "$live"
+    for _ in $(seq "$STOP_LIMIT"); do pgrep -s "$live" > /dev/null || return 0; sleep 1; done
+  done
 }
 BY_HAND=''
 BEGUN=$(date +%s)

@@ -46,7 +46,7 @@ readonly CLANG_PROGRAMS=$TOOLS/$CLANG_ARCHIVE/bin
 
 readonly STEPS=5 LINE=240
 # Seconds.
-readonly FETCH_LIMIT=300 FETCH_LINE_EVERY=10 ALIVE_EVERY=60
+readonly FETCH_LIMIT=300 FETCH_LINE_EVERY=10 ALIVE_EVERY=60 STOP_LIMIT=10
 # Measurements that build at once; the others wait for a place.
 readonly AT_A_TIME=12
 # GiB.
@@ -126,7 +126,7 @@ say "  ok: $USED processors, all of them for the block; $FREE GiB of memory are 
 
 # ---------------------------------------------------------------------------------------------------------
 step "tools; what is missing goes to $TOOLS only"
-for program in git curl cc sha256sum setsid taskset awk python3; do
+for program in git curl cc sha256sum setsid taskset awk python3 pgrep pkill; do
   command -v "$program" > /dev/null || stopped "$program is not here"
 done
 python3 -c "import tomllib" 2> /dev/null || stopped "python3 is older than 3.11"
@@ -201,9 +201,17 @@ tool_tests() {
 export TOOL_TESTS
 export -f tool_tests
 
+# Ends every process of the checks that still go, also one that a check put into a group of its own: first by
+# asking, then by force.
 stop_all() {
-  local session
-  for session in $SESSIONS; do kill -- "-$session" 2> /dev/null; done
+  local signal session live=''
+  for session in $SESSIONS; do [ ! -d "/proc/$session" ] || live="$live,$session"; done
+  live=${live#,}
+  [ -n "$live" ] || return 0
+  for signal in TERM KILL; do
+    pkill -$signal -s "$live"
+    for _ in $(seq "$STOP_LIMIT"); do pgrep -s "$live" > /dev/null || return 0; sleep 1; done
+  done
 }
 BY_HAND=''
 BEGUN=$(date +%s)

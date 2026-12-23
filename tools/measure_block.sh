@@ -40,6 +40,8 @@ readonly STEPS=5 LINE=240
 # Seconds.
 readonly FETCH_LIMIT=300 FETCH_LINE_EVERY=10 ALIVE_EVERY=60
 readonly PROCESSORS_LEFT_FREE=10
+# Measurements that build at once; the others wait for a place.
+readonly AT_A_TIME=12
 # GiB.
 readonly LEAST_MEMORY=16
 readonly KIB_OF_A_GIB=1048576
@@ -177,12 +179,30 @@ trap 'BY_HAND=1' INT
 trap stop_all EXIT
 trap 'exit 1' HUP TERM
 step "the tests of the tools, the stack of $(wc -l < "$RUN/list.txt") builds and the size of" \
-  "$(grep -c ' microcontroller$' "$RUN/list.txt"), at once; SIGINT stops them and prints the answers so far"
+  "$(grep -c ' microcontroller$' "$RUN/list.txt"), $AT_A_TIME at a time; SIGINT stops them and prints the answers so far"
 start tool-tests bash -c tool_tests
+# The measurements that wait for a place, each as kind:target:build.
+WAITING=''
 while read -r target build kind; do
-  start "stack-$target-$build" python3 $MEASURE stack "$target" "$build"
-  [ "$kind" != microcontroller ] || start "size-$target-$build" python3 $MEASURE size "$target" "$build"
+  WAITING="$WAITING stack:$target:$build"
+  [ "$kind" != microcontroller ] || WAITING="$WAITING size:$target:$build"
 done < "$RUN/list.txt"
+
+start_waiting() {
+  local measurement what target build rest='' running
+  running=$(echo "$LEFT" | wc -w)
+  for measurement in $WAITING; do
+    if [ "$running" -lt $AT_A_TIME ]; then
+      IFS=: read -r what target build <<< "$measurement"
+      start "$what-$target-$build" python3 $MEASURE "$what" "$target" "$build"
+      running=$((running + 1))
+    else
+      rest="$rest $measurement"
+    fi
+  done
+  WAITING=$rest
+}
+start_waiting
 
 # ---------------------------------------------------------------------------------------------------------
 # The answers.
@@ -210,16 +230,17 @@ result() {
 }
 
 SPOKEN=$BEGUN
-while [ -n "$LEFT" ] && [ -z "$BY_HAND" ]; do
+while [ -n "$LEFT$WAITING" ] && [ -z "$BY_HAND" ]; do
   sleep 2
   REST=''
   for check in $LEFT; do
     if [ -s "$RUN/$check.rc" ]; then result "$check"; else REST="$REST $check"; fi
   done
   LEFT=$REST
+  start_waiting
   if [ -n "$LEFT" ] && [ $(($(date +%s) - SPOKEN)) -ge $ALIVE_EVERY ]; then
     SPOKEN=$(date +%s)
-    say "alive $(took); $(echo "$LEFT" | wc -w) still go:$LEFT"
+    say "alive $(took); $(echo "$WAITING" | wc -w) wait for a place, $(echo "$LEFT" | wc -w) go:$LEFT"
   fi
 done
 trap '' INT
@@ -236,7 +257,7 @@ for log in "$RUN"/stack-*.log; do
 done
 VERDICT="ALL PASS"
 [ -z "$FAILED" ] || VERDICT="SOME FAILED:$FAILED"
-[ -z "$BY_HAND" ] || VERDICT="STOPPED BY HAND, not ended:$LEFT"
+[ -z "$BY_HAND" ] || VERDICT="STOPPED BY HAND, not ended:$LEFT$WAITING"
 echo "===== RESULT $WHAT | commit $SHORT | $VERDICT | took $TOOK"
 # The logs stay; the files of the commit and what was built in them go.
 cd "$CLONE" && git worktree remove --force "$FILES" 2> /dev/null

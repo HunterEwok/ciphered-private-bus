@@ -6,17 +6,19 @@
 //! A transfer is a setup packet and up to `max_transfer_length` data packets from one session to
 //! another. Every transfer the core holds, sent or received, takes a place of its table of
 //! transfers, `max_open_transfers` places (`api.md` 6.1). An outgoing transfer holds its place
-//! until its packet marked last is sent, the application cancels it, or it ends; an incoming one
-//! until it ends or the application forgets it, and once taken whole until its place is needed.
+//! until the application cancels it or it ends, and an incoming one until it ends or the application
+//! forgets it; once its packet marked last is sent, or once it is taken whole, it holds the place
+//! only until another transfer needs it.
 //!
 //! The sender queues the data packets the application gives, at most `max_queued_packets`, and
 //! sends them in the order given after the setup packet of their transfer. The receiver remembers
 //! the packet numbers it took in a window of `receive_window` numbers above a threshold, and for
 //! each sender a threshold of transfer numbers (goal 4). A transfer taken whole stays remembered,
 //! so that its setup packet is not taken again, while a transfer of the same sender with a lower
-//! number is still taken (goal 3). When a new transfer needs a place and none is free, the core
-//! forgets the transfer taken whole with the lowest transfer number and raises the threshold of
-//! its sender to that number.
+//! number is still taken (goal 3). A transfer sent whole stays remembered, so that a further packet of
+//! it is refused as one after the last. When a new transfer needs a place and none is free, the core
+//! forgets the transfer sent whole with the lowest transfer number, or, if there is none, the one
+//! taken whole with the lowest, and raises the threshold of its sender to that number.
 //!
 //! A transfer that ends before its last packet, because the own session ends, the other side
 //! begins a new session, the group state certificate revokes the other side's key or the receiver
@@ -153,6 +155,8 @@ pub(super) enum Side {
         end_given: Option<u32>,
         /// The highest packet number the application gave.
         highest_given: u32,
+        /// The packet marked last is sent: the transfer has ended for the sender (`api.md` 6.1).
+        whole: bool,
     },
     /// The core receives it.
     Incoming {
@@ -186,9 +190,9 @@ pub(super) struct Transfer {
 }
 
 impl Transfer {
-    /// It is incoming and taken whole.
+    /// It is sent or taken whole.
     pub(super) const fn is_whole(&self) -> bool {
-        matches!(self.side, Side::Incoming { whole: true, .. })
+        matches!(self.side, Side::Incoming { whole: true, .. } | Side::Outgoing { whole: true, .. })
     }
 }
 
@@ -374,7 +378,13 @@ impl Core<'_> {
                 id,
                 max_transfer_length,
                 application_protocol,
-                side: Side::Outgoing { setup_sent: false, blocked: false, end_given: None, highest_given: 0 },
+                side: Side::Outgoing {
+                    setup_sent: false,
+                    blocked: false,
+                    end_given: None,
+                    highest_given: 0,
+                    whole: false,
+                },
                 window: Window::default(),
                 ending: None,
             },
@@ -513,6 +523,11 @@ impl Core<'_> {
             let device = self.reference_given(receiver).ok_or_else(|| refuse(Status::InvalidArgument, here!()))?;
             let slot = self
                 .find_transfer(&device, Direction::Outgoing, transfer_number)
+                .filter(|slot| {
+                    // One whose packet marked last is sent has ended: there is nothing to cancel.
+                    let transfer = self.transfer_table.get(*slot).and_then(|entry| entry.transfer.as_ref());
+                    transfer.is_some_and(|transfer| !transfer.is_whole())
+                })
                 .ok_or_else(|| refuse(Status::UnknownTransfer, here!()))?;
             self.free_transfer(slot);
             self.step(SECTION_SENDING, here!());
@@ -882,9 +897,16 @@ impl Core<'_> {
             if let Some(entry) = self.queue_table.get_mut(index) {
                 entry.entry = None;
             }
-            // The packet marked last is sent: the transfer ends for the sender (`api.md` 6.1).
-            if queued.end_of_transfer {
-                self.free_transfer(queued.transfer_slot);
+            // The packet marked last is sent: the transfer ends for the sender (`api.md` 6.1). It
+            // stays remembered, so that a further packet of it is refused as one after the last.
+            if queued.end_of_transfer
+                && let Some(Side::Outgoing { whole, .. }) = self
+                    .transfer_table
+                    .get_mut(queued.transfer_slot)
+                    .and_then(|entry| entry.transfer.as_mut())
+                    .map(|transfer| &mut transfer.side)
+            {
+                *whole = true;
             }
         }
         self.sent_or_renewed(sealed, device, address, SECTION_TRANSFERS)
@@ -942,7 +964,7 @@ impl Core<'_> {
     // The table of transfers.
 
     /// Ends every transfer with `device`, or every transfer, for `reason`: its queued packets are
-    /// dropped and `CPB_EVENT_TRANSFER_ENDED` waits for room (goal 3). A transfer taken whole is
+    /// dropped and `CPB_EVENT_TRANSFER_ENDED` waits for room (goal 3). A transfer sent or taken whole is
     /// forgotten without an event when its transfer number can come again (a new session or
     /// group state), and kept otherwise.
     pub(super) fn end_transfers(&mut self, device: Option<KeyReference>, reason: EndReason) {
@@ -1057,15 +1079,18 @@ impl Core<'_> {
         }
     }
 
-    /// A place for a new transfer: a free one, or else the place of the transfer taken whole
-    /// with the lowest transfer number, which [`Self::make_place`] forgets (format 9.5; goal 4).
+    /// A place for a new transfer: a free one, or else that of the transfer sent whole with the lowest
+    /// transfer number, or else that of the transfer taken whole with the lowest, which
+    /// [`Self::make_place`] forgets (format 9.5; goal 4).
     fn find_place(&self) -> Option<usize> {
         let free = self.transfer_table.iter().position(|entry| entry.transfer.is_none());
         free.or_else(|| {
             let whole = self.transfer_table.iter().enumerate().filter_map(|(slot, entry)| {
                 entry.transfer.as_ref().filter(|transfer| transfer.is_whole()).map(|transfer| (slot, transfer))
             });
-            whole.min_by_key(|(_, transfer)| transfer.id.transfer_number).map(|(slot, _)| slot)
+            whole
+                .min_by_key(|(_, transfer)| (transfer.id.direction == Direction::Incoming, transfer.id.transfer_number))
+                .map(|(slot, _)| slot)
         })
     }
 
@@ -1076,10 +1101,11 @@ impl Core<'_> {
     fn make_place(&mut self, slot: usize) {
         let Some(transfer) = self.transfer_table.get(slot).and_then(|entry| entry.transfer.as_ref()) else { return };
         let id = transfer.id;
-        if let Some(peer) = self
-            .peer_slot(id.device.as_bytes())
-            .and_then(|peer| self.peer_table.get_mut(peer))
-            .and_then(|entry| entry.peer.as_mut())
+        if id.direction == Direction::Incoming
+            && let Some(peer) = self
+                .peer_slot(id.device.as_bytes())
+                .and_then(|peer| self.peer_table.get_mut(peer))
+                .and_then(|entry| entry.peer.as_mut())
         {
             peer.pipe.transfer_threshold = peer.pipe.transfer_threshold.max(id.transfer_number);
         }

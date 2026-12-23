@@ -137,7 +137,8 @@ and 6.7 of the message format require.
 - **Messages that only ask for another one**: `KeyNotInGroup` and `AnnouncementWithState`. What they
   ask for may be delivered at any time without them.
 - **What a session stands for.** One step begins a new session both after a restart and within
-  one startup.
+  one startup. Each time the device forgets the sessions of the others, which allows more: by the
+  message format it keeps them when its own session ends without a restart.
 
 The model is written by hand from the specification. That it says what the specification says is a
 matter of reading it, which the comments with the sections of the message format make easier; no

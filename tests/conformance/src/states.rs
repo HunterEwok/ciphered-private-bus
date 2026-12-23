@@ -563,6 +563,17 @@ pub fn discards_and_sends_again(
     discards_and_answers(world, claim, device, message, allowed, Some(again))
 }
 
+/// The kind of a message a device sent and the kind of its destination, for a result line.
+fn kind_and_destination(sent: &Envelope) -> String {
+    let destination = match &sent.destination {
+        Destination::Device { .. } => "one device",
+        Destination::Reply { .. } => "the address it answers",
+        Destination::AllDevices => "all devices",
+        Destination::Application => "the application",
+    };
+    format!("{:?} to {destination}", message_kind(&sent.bytes))
+}
+
 /// Gives the device the bytes of `message` from its address and records whether it discarded them, changed
 /// nothing and sent nothing but the packet `again` tells of.
 fn discards_and_answers(
@@ -581,6 +592,7 @@ fn discards_and_answers(
     let after = snapshot(world, device)?;
     let answers = world.sent_since(participant, mark);
     let sent = answers.len();
+    let named_messages: Vec<String> = answers.iter().map(|answer| kind_and_destination(answer)).collect();
     let sent_as_told = again.map_or(sent == 0, |packet| {
         packet.count.contains(&sent) && answers.iter().all(|answer| packet.is(answer, from_address))
     });
@@ -592,8 +604,8 @@ fn discards_and_answers(
     let quiet = sent_as_told && signatures == 0 && world.events_since(participant, mark).is_empty();
     let held = call.status == cpb_status::CPB_STATUS_DISCARDED && quiet && before == after && named;
     let observed = format!(
-        "{} returned {:?}; checks {checks:?}; sent {sent}; signature requests {signatures}; events: {events}; \
-         snapshot and records unchanged: {}",
+        "{} returned {:?}; checks {checks:?}; sent {sent} {named_messages:?}; signature requests {signatures}; \
+         events: {events}; snapshot and records unchanged: {}",
         call.function,
         call.status,
         before == after

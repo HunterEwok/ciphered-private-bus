@@ -248,7 +248,7 @@ jobs:
   mldsa-native:
     name: ML-DSA for little memory
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     env:
       # The implementation of ML-DSA in C (crates/cpb/README.md).
       RUSTFLAGS: --cfg cpb_mldsa_backend="mldsa_native"

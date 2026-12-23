@@ -266,10 +266,17 @@ fn unlawful_calls(world: &World, mark: usize) -> Vec<String> {
 /// The `HostLine`s sent since `mark` that bring a group state of an epoch before that of the session their
 /// sender holds of the device they go to: that device has left the Group to check them with (format 7.4). A
 /// host holds the session of the last announcement it took from a device; one it discarded changes nothing,
-/// and it forgets them all when it restarts and when it moves to another epoch (format 7.5).
+/// and it forgets them all when it restarts and when it moves to another epoch (format 7.5). A copy that the
+/// network made of an announcement counts as the announcement.
 fn host_lines_too_early(world: &World, suite: cpb_cipher_suite, mark: usize) -> Vec<String> {
     let Some(lengths) = suite_lengths(suite) else { return Vec::new() };
-    let messages: HashMap<u64, &Envelope> = world.seen.iter().map(|envelope| (envelope.id, envelope)).collect();
+    let mut messages: HashMap<u64, &Envelope> = world.seen.iter().map(|envelope| (envelope.id, envelope)).collect();
+    for entry in &world.history {
+        let Happening::Repeated { id, copied } = &entry.happening else { continue };
+        if let Some(message) = messages.get(copied).copied() {
+            messages.insert(*id, message);
+        }
+    }
     let mut announced: HashMap<(Participant, Vec<u8>), u16> = HashMap::new();
     let mut found = Vec::new();
     for entry in world.history.get(mark..).unwrap_or_default() {

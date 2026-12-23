@@ -76,6 +76,13 @@ pub enum Happening {
         /// Its number.
         id: u64,
     },
+    /// A second copy of a message put in flight by the network; it is not among the messages seen.
+    Repeated {
+        /// The number of the copy.
+        id: u64,
+        /// The number of the message copied.
+        copied: u64,
+    },
     /// A store request answered: written or failed.
     Stored {
         /// The request.
@@ -1213,7 +1220,9 @@ impl World {
             return Ok(true);
         }
         if self.faults.duplicate_one_in > 0 && self.random.chance(1, self.faults.duplicate_one_in) {
-            self.network.duplicate(id);
+            if let Some(copy) = self.network.duplicate(id) {
+                self.log(Participant::Attacker, Happening::Repeated { id: copy, copied: id });
+            }
         }
         self.deliver(id)?;
         Ok(true)
@@ -1478,7 +1487,7 @@ impl ShownPeer {
 mod tests {
     use cpb_sys::{cpb_cipher_suite, cpb_status};
 
-    use super::{DEFAULT_STORAGE_FAILURE_CODE, Heard, ShownPeer, World, is_evidence};
+    use super::{DEFAULT_STORAGE_FAILURE_CODE, Happening, Heard, ShownPeer, World, is_evidence};
     use crate::device::{DeviceConfig, StoreRequest};
     use crate::interface::Destination;
     use crate::network::{Envelope, Participant};
@@ -1507,6 +1516,24 @@ mod tests {
             assert_eq!(broken.len(), 1, "{broken:?}");
             assert!(broken.iter().all(|violation| violation.ends_with(&format!("code {code}"))), "{broken:?}");
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_copy_that_the_network_makes_names_the_message_it_copies() -> Result<(), String> {
+        let (mut world, _) = world_with_a_device()?;
+        world.faults.duplicate_one_in = 1;
+        world.put_in_flight(Participant::Attacker, OTHER_ADDRESS, Destination::AllDevices, ANNOUNCEMENT.to_vec());
+        world.step()?;
+        let copies = world.history.iter().filter_map(|entry| match entry.happening {
+            Happening::Repeated { id, copied } => Some((id, copied)),
+            _ => None,
+        });
+        let sent: Vec<u64> = world.seen.iter().map(|envelope| envelope.id).collect();
+        let waiting = world.network.in_flight().map(|envelope| envelope.id);
+        assert_eq!(copies.collect::<Vec<_>>(), waiting.zip(sent).collect::<Vec<_>>());
+        assert_eq!(world.seen.len(), 1);
+        assert_eq!(world.network.len(), 1);
         Ok(())
     }
 

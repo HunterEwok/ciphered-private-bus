@@ -189,6 +189,14 @@ class CompiledModule:
         """Whether the module holds functions that the compiler calls by itself."""
         return self.name.startswith(RUNTIME_MODULE_PREFIX)
 
+    def frame_of(self, name: str) -> int | None:
+        """The frame of a function, None if the object file has none. A private function has no name
+        in the object file: where the compiler made one body of several functions, it stands there
+        only under their names, which are its aliases."""
+        aliases = (alias for alias in self.code.aliases if self.code.meaning(alias) == name)
+        frames = (self.frames.get(known) for known in (name, *aliases))
+        return next((frame for frame in frames if frame is not None), None)
+
 
 @dataclass
 class Depth:
@@ -274,9 +282,7 @@ class CallGraph:
 
     def constants(self, module: str, name: str) -> list[Node]:
         """The constants that `name` means in `module`: its own one, or those of other modules."""
-        aliases = self.modules[module].code.aliases
-        while name in aliases:
-            name = aliases[name]
+        name = self.modules[module].code.meaning(name)
         if name in self.modules[module].code.taken:
             return [(module, name)]
         return [(other.name, name) for other in self.modules.values() if name in other.code.taken]
@@ -288,9 +294,7 @@ class CallGraph:
 
     def named(self, module: str, name: str) -> list[Node]:
         """The functions that `name` means in `module`: its own one, or one of another module."""
-        aliases = self.modules[module].code.aliases
-        while name in aliases:
-            name = aliases[name]
+        name = self.modules[module].code.meaning(name)
         if name in self.modules[module].code.functions:
             return [(module, name)]
         if name in self.by_name:
@@ -338,7 +342,7 @@ class CallGraph:
     def frame(self, node: Node) -> int:
         """The stack that one activation of a function takes, without a frame of no known size."""
         module, name = node
-        size = self.modules[module].frames.get(name)
+        size = self.modules[module].frame_of(name)
         if size is None:
             self.gaps[f"the frame of {name} in {module} is not known: its size changes at run time"] = node
             size = 0
@@ -455,14 +459,16 @@ def measure_depths(graph: CallGraph, roots: Iterable[Node], runtime_bytes: int, 
 
 def runtime_functions(graph: CallGraph) -> list[Node]:
     """The functions of the compiler's runtime that a call may be inserted to."""
-    return [
-        (module.name, name)
+    found = {
+        node: None
         for module in graph.modules.values()
         if module.is_runtime()
-        for name in module.code.functions
+        for name in [*module.code.functions, *module.code.aliases]
         if name.startswith(RUNTIME_NAME_PREFIX) or name in RUNTIME_MEMORY_FUNCTIONS
-        if name not in graph.never_return
-    ]
+        for node in graph.named(module.name, name)
+        if node[1] not in graph.never_return
+    }
+    return list(found)
 
 
 def read_modules(folder: Path, target: Target) -> dict[str, CompiledModule]:

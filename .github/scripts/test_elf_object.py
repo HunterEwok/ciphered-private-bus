@@ -112,10 +112,6 @@ class StackFrames(unittest.TestCase):
         data = object_file(True, [("name", 0), ("alias", 0)], [(1, 0, b"\x08")], X86_64)
         self.assertEqual(elf.ElfObject(data, "x").stack_frames(), {"name": 8, "alias": 8})
 
-    def test_a_private_function_has_the_name_the_code_gives_it(self):
-        data = object_file(True, [(".Lanon.0123.24", 0)], [(1, 0, b"\x08")], X86_64)
-        self.assertEqual(elf.ElfObject(data, "x").stack_frames(), {"anon.0123.24": 8})
-
     def test_a_frame_of_no_function_is_refused(self):
         data = object_file(True, [("first", 0)], [(1, 4, b"\x08")], X86_64)
         with self.assertRaisesRegex(elf.ElfError, "belongs to no function"):

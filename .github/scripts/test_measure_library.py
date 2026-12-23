@@ -74,6 +74,18 @@ class Stack(unittest.TestCase):
         text = function("cpb_f", call("other")) + function("a") + "@other = alias void (ptr, ptr), ptr @a\n"
         self.assertEqual(self.depth({"m": (text, {"cpb_f": 1, "a": 2})}), 3)
 
+    def test_a_private_function_has_the_frame_of_its_alias(self):
+        text = function("cpb_f", call("memcmp"))
+        body = function("anon.1") + "@memcmp = alias void (ptr, ptr), ptr @anon.1\n"
+        modules = {"m": (text, {"cpb_f": 1}), "n": (body, {"memcmp": 6})}
+        result = self.measure(modules)
+        self.assertEqual((result.depth_by_function["cpb_f"], result.not_counted), (7, []))
+
+    def test_the_runtime_holds_what_its_aliases_name(self):
+        body = function("anon.1") + "@__compare = alias void (ptr, ptr), ptr @anon.1\n"
+        modules = {"m": (function("cpb_f"), {"cpb_f": 1}), RUNTIME: (body, {"__compare": 6})}
+        self.assertEqual(self.depth(modules), 7)
+
     def test_the_runtime_is_below_every_function(self):
         modules = {
             "m": (function("cpb_f"), {"cpb_f": 1}),

@@ -101,6 +101,12 @@ class Module:
     # a place that is not known, and for an address the code itself takes.
     taken: dict[str, set[tuple[str, int | None]]] = field(default_factory=dict)
 
+    def meaning(self, name: str) -> str:
+        """The name that `name` stands for in this module: that behind its aliases, or itself."""
+        while name in self.aliases:
+            name = self.aliases[name]
+        return name
+
     def never_returns(self, attributes: frozenset[str]) -> bool:
         """Whether the attributes, or the groups they name, say that a call does not return."""
         groups = (self.attribute_groups.get(name, frozenset()) for name in attributes)

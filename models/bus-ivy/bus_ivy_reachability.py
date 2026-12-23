@@ -45,8 +45,8 @@ from bus_ivy_model import (
 )
 
 RUN_END = "run_ends"
-GUARD = re.compile(r"^    require (?:[^;]|\n)*?;\n", re.MULTILINE)
-ASSERTION = re.compile(r"^    assert (?:[^;]|\n)*?;\n", re.MULTILINE)
+GUARD = re.compile(r"^    require [^;]*;\n", re.MULTILINE)
+ASSERTION = re.compile(r"^    assert [^;]*;\n", re.MULTILINE)
 PARAMETERS = re.compile(r"^action (\w+)\(([^)]*)\)", re.MULTILINE)
 CALL = re.compile(r"(\w+)\(([^)]*)\)")
 # Two names of one of these types name two different things in a run.

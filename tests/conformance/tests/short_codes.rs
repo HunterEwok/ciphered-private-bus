@@ -17,18 +17,19 @@
 
 use cpb_conformance::captured::{Captured, bytes_of, device_with_held_key, flip};
 use cpb_conformance::catalog::{
-    SHORT_CODE_WINDOW_SECONDS, bootstrap_with_short_code, restart, short_code_digits, short_code_suites,
-    skip_without_short_code,
+    SHORT_CODE_WINDOW_SECONDS, short_code_digits, short_code_suites, skip_without_short_code,
 };
 use cpb_conformance::core_commands::{Arguments, Command, PROPOSED_NAME, Refusal, refuses};
 use cpb_conformance::group::{
-    CODE_VALID_SECONDS, Group, approve_held_devices, bootstrap_with_host_code, event_kinds, hosted_group, new_device,
-    settle_network, state_of, step, step_ok,
+    CODE_VALID_SECONDS, Group, event_kinds, hosted_group, new_device, settle_network, step, step_ok,
 };
 use cpb_conformance::json;
 use cpb_conformance::observe::{
-    asks_to_store, code_close_reasons, first_of_kind, holds_record, relay, reported_kind, required, sent_by_device,
-    sent_kinds, supported_suites,
+    asks_to_store, code_close_reasons, first_of_kind, relay, reported_kind, required, sent_by_device, sent_kinds,
+    supported_suites,
+};
+use cpb_conformance::short_codes::{
+    SESPAKE_SUITE, SHORT_CODE_RECORDS, failed_attempts_in_a_window, short_code_records, with_last_bit_changed,
 };
 use cpb_conformance::states::{discard_claim, discards, message_kind};
 use cpb_conformance::{Failure, check, fail_if_any, record, skip};
@@ -37,14 +38,12 @@ use cpb_simulator::results::Outcome;
 use cpb_simulator::{Envelope, Participant, Start, World};
 use cpb_sys::{
     CPB_MAX_SHORT_CODE_FAILURES, CPB_MAX_SHORT_CODE_FAILURES_IN_A_ROW, CPB_MIN_PBKDF_ITERATIONS, cpb_check,
-    cpb_cipher_suite, cpb_code_close_reason, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role,
+    cpb_cipher_suite, cpb_code_close_reason, cpb_event_kind, cpb_message_kind, cpb_record_kind,
     cpb_short_code_close_reason, cpb_status,
 };
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x5348_4F52_5443_4F44;
-/// The suite whose short code exchange is SESPAKE, with a device confirmation (format 8.6).
-const SESPAKE_SUITE: cpb_cipher_suite = cpb_cipher_suite::CPB_CIPHER_SUITE_GOST256_GOST512_KUZNYECHIKMGM;
 /// The failed attempts of a device whose attempt succeeded.
 const NO_FAILURES: u32 = 0;
 /// The attempt at whose `ShortCodeDeviceAnnouncement` the count of the host already stands at its limit
@@ -476,15 +475,6 @@ fn window_failure_limit(suite: cpb_cipher_suite) -> u32 {
     if suite == SESPAKE_SUITE { CPB_MAX_SHORT_CODE_FAILURES_IN_A_ROW } else { CPB_MAX_SHORT_CODE_FAILURES }
 }
 
-/// A copy of `envelope` whose last byte has one bit changed: the last field of a
-/// `ShortCodeConfirmation` is `confirm_p`, of a `ShortCodeDeviceConfirmation` its signature.
-fn with_last_bit_changed(mut envelope: Envelope) -> Envelope {
-    if let Some(last) = envelope.bytes.last_mut() {
-        *last ^= 1;
-    }
-    envelope
-}
-
 /// Whether `host` closed a bootstrapping code for failed checks since `mark`.
 fn closed_by_failed_checks(world: &World, host: usize, mark: usize) -> bool {
     world.events_since(Participant::Device(host), mark).iter().any(|event| {
@@ -502,9 +492,10 @@ fn reported_count(world: &World, device: usize, mark: usize, kind: cpb_event_kin
 /// One window of a new device: the host's answer is given to it again and again, each time followed
 /// by a `ShortCodeConfirmation` whose `confirmP` is changed. The device takes one attempt for each
 /// answer until the window closes after the last failed attempt the window allows, with
-/// `CPB_SHORT_CODE_SPENT`, or `CPB_SHORT_CODE_FAILURES_IN_A_ROW` in suite 0x0005; it then takes no attempt, until a person opens a new window.
+/// `CPB_SHORT_CODE_SPENT`, or `CPB_SHORT_CODE_FAILURES_IN_A_ROW` in suite 0x0005; it then takes no attempt, until a person opens a new window. The records of the code stay as they are.
 ///
 /// Requirement: F-021
+/// Requirement: F-043
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_window_takes_no_attempt_after_its_last_failed_one() -> Result<(), Failure> {
@@ -579,6 +570,7 @@ fn a_window_takes_no_attempt_after_its_last_failed_one() -> Result<(), Failure> 
         if !discards(&mut world, claim, device, &answer.from_address, answer.bytes.clone())? {
             return Err(Failure::from(format!("{TEST}: F-021 an attempt was taken after the window closed")));
         }
+        keeps_the_records(&world, TEST, device)?;
         let call = world.open_short_code_window(device, SHORT_CODE_WINDOW_SECONDS, PROPOSED_NAME)?;
         step_ok(&world, TEST, "api.md 7.3", call)?;
         // The new window begins with a new announcement, which the host answers anew.
@@ -602,6 +594,23 @@ fn a_window_takes_no_attempt_after_its_last_failed_one() -> Result<(), Failure> 
     Ok(())
 }
 
+/// A window that closed while the code can still be used leaves both records of the code on the device.
+fn keeps_the_records(world: &World, test: &str, device: usize) -> Result<(), Failure> {
+    let held = short_code_records(world, device);
+    check(
+        world,
+        required(
+            test,
+            &["F-043"],
+            "format 8.6; api.md A.3",
+            "a window that closes while its code can still be used leaves CPB_RECORD_SHORT_CODE_REGISTRATION and \
+             CPB_RECORD_SHORT_CODE_FAILURES as they are",
+        ),
+        &format!("records of the code {held:?}"),
+        held == SHORT_CODE_RECORDS,
+    )
+}
+
 /// The last counts a new device reported since `mark` with an event of `kind`: the failed attempts,
 /// those in a row and the reason its window closed for.
 fn last_counts(world: &World, device: usize, mark: usize, kind: cpb_event_kind) -> Option<(u32, u32, u32)> {
@@ -613,41 +622,6 @@ fn last_counts(world: &World, device: usize, mark: usize, kind: cpb_event_kind) 
     })
 }
 
-/// Opens a window on `device`, whose code a person types anew on `host`, and lets `attempts` attempts
-/// fail on a changed `confirmP`; gives the host's answer, which begins one attempt more when the
-/// device is given it again.
-fn failed_attempts_in_a_window(
-    world: &mut World,
-    test: &str,
-    (host, device): (usize, usize),
-    digits: &str,
-    attempts: u32,
-) -> Result<Envelope, Failure> {
-    let (call, typed) = world.enter_short_code(host, CODE_VALID_SECONDS, digits)?;
-    step_ok(world, test, "api.md 7.3", call)?;
-    let call = world.open_short_code_window(device, SHORT_CODE_WINDOW_SECONDS, PROPOSED_NAME)?;
-    step_ok(world, test, "api.md 7.3", call)?;
-    let _ = relay(world, device, host)?;
-    let answer = first_of_kind(relay(world, host, device)?, HOST_ANNOUNCEMENT)
-        .ok_or("the host did not answer the device's ShortCodeAnnouncement")?;
-    let _ = relay(world, device, host)?;
-    let forged = first_of_kind(world.take_in_flight(), CONFIRMATION)
-        .map(with_last_bit_changed)
-        .ok_or("the host sent no ShortCodeConfirmation")?;
-    let participant = Participant::Device(device);
-    for attempt in 1..=attempts {
-        if attempt > 1 {
-            let _ = world.inject(participant, &answer.from_address, answer.bytes.clone())?;
-            let _ = world.take_in_flight();
-        }
-        let _ = world.inject(participant, &forged.from_address, forged.bytes.clone())?;
-        let _ = world.take_in_flight();
-    }
-    let call = world.revoke_bootstrapping_code(host, typed.code_id)?;
-    step_ok(world, test, "api.md 7.2", call)?;
-    Ok(answer)
-}
-
 /// In suite 0x0005 a new window sets back only the count of failed attempts in a row: a code whose
 /// every window ends with fewer than those is spent at its `max_short_code_failures`-th failed
 /// attempt in all, closes its window with `CPB_SHORT_CODE_SPENT` and is not taken again; a restart in
@@ -655,6 +629,8 @@ fn failed_attempts_in_a_window(
 /// issues after that opens a window again (format 8.6; api.md 7.3).
 ///
 /// Requirement: F-021
+/// Requirement: F-043
+/// Requirement: F-044
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_short_code_is_spent_after_its_failed_attempts_in_all() -> Result<(), Failure> {
@@ -712,21 +688,23 @@ fn a_short_code_is_spent_after_its_failed_attempts_in_all() -> Result<(), Failur
         } else if !spent {
             let call = world.close_short_code_window(device)?;
             step_ok(&world, TEST, "api.md 7.3", call)?;
+            keeps_the_records(&world, TEST, device)?;
         }
         last_answer = Some(answer);
     }
     let answer = last_answer.ok_or("no window was opened")?;
-    let kept = holds_record(&world, device, cpb_record_kind::CPB_RECORD_SHORT_CODE_REGISTRATION);
+    let kept = short_code_records(&world, device);
     check(
         &world,
         required(
             TEST,
-            &["F-021"],
+            &["F-044"],
             "format 8.6, 15; api.md A.3",
-            "a device whose code is spent keeps CPB_RECORD_SHORT_CODE_REGISTRATION no more: nothing takes the code again",
+            "a device whose code is spent keeps CPB_RECORD_SHORT_CODE_REGISTRATION no more, since nothing takes the \
+             code again, and keeps CPB_RECORD_SHORT_CODE_FAILURES",
         ),
-        &format!("the registration of the spent code kept: {kept}"),
-        !kept,
+        &format!("records of the spent code {kept:?}"),
+        kept == [cpb_record_kind::CPB_RECORD_SHORT_CODE_FAILURES],
     )?;
     let claim =
         discard_claim(TEST, &["F-021"], "format 8.6", "a device whose code is spent discards the host's answer");
@@ -756,79 +734,6 @@ fn a_short_code_is_spent_after_its_failed_attempts_in_all() -> Result<(), Failur
             && issued.is_ok()
             && opened.is_ok(),
     )
-}
-
-/// What ends a short code for good, so that the device keeps nothing of it.
-#[derive(Clone, Copy, Debug)]
-enum EndOfCode {
-    /// The device is bootstrapped with it.
-    Used,
-    /// The device is bootstrapped with a code of the host while it holds the short one.
-    AnotherCode,
-}
-
-/// The records of a short code: what the device checks digits against, and its count of failed attempts.
-const SHORT_CODE_RECORDS: [cpb_record_kind; 2] =
-    [cpb_record_kind::CPB_RECORD_SHORT_CODE_REGISTRATION, cpb_record_kind::CPB_RECORD_SHORT_CODE_FAILURES];
-
-/// Which of the records of a short code a device holds.
-fn short_code_records(world: &World, device: usize) -> Vec<cpb_record_kind> {
-    SHORT_CODE_RECORDS.into_iter().filter(|kind| holds_record(world, device, *kind)).collect()
-}
-
-/// A new device holds the registration of its short code as long as the code can be used. Once the device
-/// is bootstrapped, with that code or with another, it keeps neither the registration nor the count of
-/// failed attempts, as a bootstrapped device, as a group member and after a restart: whoever reads its
-/// memory later has nothing to try the digits against (format 8.6, 15, C.1; api.md A.3).
-#[test]
-#[ignore = "needs an implementation of include/cpb.h"]
-fn a_bootstrapped_device_keeps_no_record_of_its_short_code() -> Result<(), Failure> {
-    const TEST: &str =
-        "tests/conformance/tests/short_codes.rs::a_bootstrapped_device_keeps_no_record_of_its_short_code";
-    let mut failed = Vec::new();
-    for suite in short_code_suites() {
-        for end in [EndOfCode::Used, EndOfCode::AnotherCode] {
-            let mut world = World::new(SEED);
-            let mut group = hosted_group(&mut world, TEST, suite)?;
-            let device = new_device(&mut world, TEST, "new device", suite)?;
-            match end {
-                EndOfCode::Used => bootstrap_with_short_code(&mut world, TEST, &group, device, PROPOSED_NAME)?,
-                EndOfCode::AnotherCode => {
-                    let (call, _) = world.issue_short_code(device, CPB_MIN_PBKDF_ITERATIONS)?;
-                    step_ok(&world, TEST, "api.md 7.3", call)?;
-                    let held = short_code_records(&world, device);
-                    step(
-                        &world,
-                        TEST,
-                        "format 8.6; api.md A.3",
-                        "a new device that made a short code holds CPB_RECORD_SHORT_CODE_REGISTRATION",
-                        &format!("records of the code {held:?}"),
-                        held.contains(&cpb_record_kind::CPB_RECORD_SHORT_CODE_REGISTRATION),
-                    )?;
-                    bootstrap_with_host_code(&mut world, TEST, &group, device, PROPOSED_NAME)?;
-                }
-            }
-            let bootstrapped = short_code_records(&world, device);
-            approve_held_devices(&mut world, TEST, &mut group)?;
-            let admitted = short_code_records(&world, device);
-            restart(&mut world, TEST, device)?;
-            let restarted = short_code_records(&world, device);
-            let is_member = state_of(&mut world, device)?.role == cpb_role::CPB_ROLE_MEMBER;
-            let observed = format!(
-                "{suite:?}, {end:?}: records of the code once bootstrapped {bootstrapped:?}, once admitted {admitted:?}, \
-                 after a restart {restarted:?}; group member {is_member}"
-            );
-            let is_gone = [&bootstrapped, &admitted, &restarted].iter().all(|records| records.is_empty());
-            let expected = "a device bootstrapped with its short code, or with another code while it holds one, keeps \
-                            neither CPB_RECORD_SHORT_CODE_REGISTRATION nor CPB_RECORD_SHORT_CODE_FAILURES: they \
-                            belong to a new device";
-            let claim = required(TEST, &[], "format 8.6, 15, C.1; api.md A.3", expected);
-            if record(&world, claim, &observed, is_gone && is_member)? == Outcome::Failed {
-                failed.push(observed);
-            }
-        }
-    }
-    fail_if_any(TEST, SEED, &failed)
 }
 
 /// The device takes the host's answer, which begins an attempt, loses its power and starts again: it

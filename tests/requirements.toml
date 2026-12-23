@@ -353,6 +353,22 @@ party = "core"
 tests = ["tests/conformance/tests/former_hosts.rs::a_host_holds_no_admission_request_of_a_key_its_group_state_names"]
 
 [[keyword]]
+id = "F-043"
+document = "format"
+section = "8.6"
+phrase = "**End of the registration.** When the new device takes the bootstrap packet (Section 9.9), with whichever bootstrapping code, creates a group (Section 11.2) or takes a group copy (Section 11.5), it MUST delete the registration and the count of failed attempts from nonvolatile memory and erase the registration from volatile memory."
+party = "core"
+tests = ["tests/conformance/tests/short_code_records.rs::a_device_that_is_new_no_more_keeps_no_record_of_its_short_code", "tests/conformance/tests/short_code_records.rs::an_undone_deletion_of_a_short_code_is_asked_for_again", "tests/conformance/tests/short_code_records.rs::records_of_a_short_code_given_at_a_start_are_not_used", "tests/conformance/tests/short_codes.rs::a_short_code_is_spent_after_its_failed_attempts_in_all", "tests/conformance/tests/short_codes.rs::a_window_takes_no_attempt_after_its_last_failed_one"]
+
+[[keyword]]
+id = "F-044"
+document = "format"
+section = "8.6"
+phrase = "The new device MUST delete the registration of a spent code, which serves no further attempt, again after its next startup if that fails, and keeps the count until it issues a new code."
+party = "core"
+tests = ["tests/conformance/tests/short_code_records.rs::a_spent_code_stays_spent_when_its_deletion_is_undone", "tests/conformance/tests/short_codes.rs::a_short_code_is_spent_after_its_failed_attempts_in_all"]
+
+[[keyword]]
 id = "A-001"
 document = "api"
 section = "2.3"
@@ -1051,6 +1067,12 @@ id = "R-092"
 section = "7.5"
 phrase = "While it holds no session of that device, it discards an announcement with a lower `boot_count` than the one it remembers and sends nothing back, since it holds no announcement to send; one with the same or a higher `boot_count` it takes by the checks of this section, as for a new pipe."
 tests = ["tests/conformance/tests/remembered_boot_counts.rs::a_host_discards_a_lower_boot_count_of_a_device_that_came_back", "tests/conformance/tests/remembered_boot_counts.rs::a_host_does_not_answer_a_removed_device_with_a_lower_boot_count", "tests/conformance/tests/remembered_boot_counts.rs::a_lower_boot_count_is_discarded_after_the_two_are_linked_again"]
+
+[[receiver_check]]
+id = "R-093"
+section = "7.5"
+phrase = "When there is no room to remember one more device key, the device discards the announcement and begins a new session, in which it remembers none yet."
+tests = ["tests/conformance/tests/peer_capacity.rs::no_room_for_one_more_boot_count_begins_a_new_session"]
 
 [[transition]]
 id = "T-001"

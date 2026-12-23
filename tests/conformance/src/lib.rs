@@ -31,6 +31,7 @@ pub mod manage;
 pub mod observe;
 pub mod oracle;
 pub mod runs;
+pub mod short_codes;
 pub mod states;
 pub mod vectors;
 

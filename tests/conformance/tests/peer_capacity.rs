@@ -3,7 +3,8 @@
 
 //! The stated limit of the sessions a core holds at once (`cpb_core_limits.max_peers`; format 7.5,
 //! 9.5): a core whose table of sessions is full takes no new announcement, and it keeps the
-//! sessions it holds until they end. The test checks that a stated limit holds; the measurements
+//! sessions it holds until they end. The memory of boot counts has a limit too, which the implementation
+//! chooses: a core without room for one more begins a new session. The tests check that a stated limit holds; the measurements
 //! on which the limits of memory and time are stated are made on the devices and are outside these
 //! tests.
 
@@ -15,15 +16,17 @@
 )]
 
 use cpb_conformance::captured::{Captured, Content, join, sealed, supported_suites};
+use cpb_conformance::catalog::remove_member;
 use cpb_conformance::group::{
     admit_held_devices, bootstrap_with_host_code, event_kinds, hosted_group, new_device_with, reported, settle_network,
+    state_of,
 };
 use cpb_conformance::json::{self, Value};
-use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
+use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record, skip};
 use cpb_simulator::interface::EventDetail;
 use cpb_simulator::results::Outcome;
 use cpb_simulator::{DeviceConfig, Participant, World};
-use cpb_sys::{cpb_check, cpb_event_kind};
+use cpb_sys::{cpb_check, cpb_event_kind, cpb_status};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x5045_4552_5331;
@@ -31,6 +34,8 @@ const SEED: u64 = 0x5045_4552_5331;
 const HOST_AND_ONE_OTHER: u32 = 2;
 /// The display name the group member with little room proposes.
 const MEMBER_NAME: &[u8] = b"member with room for one other";
+/// The sessions a member begins when it has no room to remember one more boot count.
+const ONE_NEW_SESSION: u32 = 1;
 /// The number of the transfer the first other member opens.
 const FIRST_TRANSFER: i128 = 1;
 
@@ -108,6 +113,87 @@ fn a_full_table_of_sessions_takes_no_new_one_and_keeps_those_it_holds() -> Resul
         let observed = format!("events: {}", event_kinds(&world, Participant::Device(member), mark));
         if record(&world, claim, &observed, opened)? == Outcome::Failed {
             failed.push(format!("{suite:?}: {observed}"));
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// A group member with room for the sessions of the host and of one other device meets one other member
+/// after another: the group owner leaves each out before the next one joins, so the member holds at most
+/// two sessions but remembers the boot count of each key it met. It has room for two keys at least. When
+/// it has none for one more, it discards the announcement and begins a new session, in which it takes
+/// that member's session; it never holds the session without a trace of what it forgot (format 7.5).
+///
+/// Requirement: R-093
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn no_room_for_one_more_boot_count_begins_a_new_session() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/peer_capacity.rs::no_room_for_one_more_boot_count_begins_a_new_session";
+    /// The other members the member meets; how many keys a device remembers is the implementation's choice.
+    const KEYS_TRIED: usize = 16;
+    let mut failed = Vec::new();
+    for suite in supported_suites(TEST, &mut failed) {
+        let mut world = World::new(SEED);
+        let captured = Captured::attach(&mut world)?;
+        let mut group = hosted_group(&mut world, TEST, suite)?;
+        let mut config = DeviceConfig::new(suite);
+        config.limits.max_peers = HOST_AND_ONE_OTHER;
+        let member = new_device_with(&mut world, TEST, "member", config)?;
+        bootstrap_with_host_code(&mut world, TEST, &group, member, MEMBER_NAME)?;
+        admit_held_devices(&mut world, TEST, &mut group)?;
+        let participant = Participant::Device(member);
+        let mut lacked_room = false;
+        for met in 1..=KEYS_TRIED {
+            let before = state_of(&mut world, member)?.boot_count;
+            let mark = world.mark();
+            let other = join(&mut world, TEST, &captured, &mut group, "other member")?;
+            let sessions_begun = state_of(&mut world, member)?.boot_count.saturating_sub(before);
+            let took = holds_session_of(&world, member, mark, &other.reference);
+            let discarded: Vec<cpb_check> = world
+                .logs_since(participant, mark)
+                .iter()
+                .filter(|log| log.status == cpb_status::CPB_STATUS_DISCARDED)
+                .map(|log| log.check)
+                .collect();
+            lacked_room = sessions_begun > 0;
+            let claim = Claim {
+                test: TEST,
+                requirements: &["R-093"],
+                section: "format 7.1, 7.5; api.md cpb_core_limits.max_peers",
+                expected: "a group member with room for the sessions of the host and of one other device takes the \
+                           session of one other member after another, each left out before the next one joins: in the \
+                           session it is in, or, if it has no room to remember one more device key, by discarding the \
+                           announcement and beginning one new session; there is room for the first",
+                strength: Strength::Required,
+            };
+            let observed = format!(
+                "{suite:?}: other member {met}: session taken {took}; sessions the member began {sessions_begun}; \
+                 checks of what it discarded {discarded:?}; events: {}",
+                event_kinds(&world, participant, mark)
+            );
+            let held = took
+                && match sessions_begun {
+                    0 => true,
+                    ONE_NEW_SESSION => met > 1 && !discarded.is_empty(),
+                    _ => false,
+                };
+            if record(&world, claim, &observed, held)? == Outcome::Failed {
+                failed.push(observed);
+            }
+            if lacked_room {
+                break;
+            }
+            let left_out = group.captured.first().cloned().ok_or("the group has no captured member")?;
+            remove_member(&mut world, TEST, &mut group, &left_out)?;
+        }
+        if !lacked_room {
+            skip(
+                SEED,
+                TEST,
+                "format 7.5",
+                "a group member that has no room to remember one more device key",
+                &format!("{suite:?}: it remembers the boot counts of more than {KEYS_TRIED} other members"),
+            )?;
         }
     }
     fail_if_any(TEST, SEED, &failed)

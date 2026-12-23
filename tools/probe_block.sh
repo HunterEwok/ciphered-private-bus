@@ -1,0 +1,260 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+#
+# The stack of one check and one making of an ML-DSA signature with every implementation of probe/signature-stack
+# on one commit, for every target of .github/measurements.toml.
+#
+#   probe_block.sh COMMIT
+#
+# COMMIT is a whole commit number. CPB_CLONE names the clone that the commit is taken with. No limit of the stack
+# is compared. A measurement passes when it gives a number for every function. The implementations are only built
+# and read; nothing of them runs.
+#
+# Everything goes to the standard output; the logs of the measurements, with the number of every call, stay in the
+# folder that the first line names. SIGINT stops the measurements and prints the answers so far.
+
+set -u
+export LC_ALL=C
+
+readonly USAGE="usage: probe_block.sh COMMIT"
+readonly COMMIT=${1:-}
+[[ $COMMIT =~ ^[0-9a-f]{40}$ ]] || { echo "$USAGE; COMMIT has 40 digits" >&2; exit 2; }
+readonly SHORT=${COMMIT:0:8}
+readonly WHAT="stack of ML-DSA implementations"
+
+RUN=$HOME/cpb-runs/signature-stack-$SHORT-$(date +%Y%m%d-%H%M%S)
+readonly RUN
+readonly CLONE=${CPB_CLONE:-$HOME/cbb-work/runs/cpb-core-model}
+readonly TOOLS=$HOME/cpb-runs/cpb-tools
+readonly FILES=$RUN/files
+readonly ANSWERS=$RUN/answers.txt
+
+readonly STABLE=1.97.0
+readonly RUSTUP=1.29.4 RUSTUP_SHA=dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13
+readonly HOST=x86_64-unknown-linux-gnu
+readonly MICROCONTROLLERS="thumbv7em-none-eabihf riscv32imac-unknown-none-elf"
+readonly MEASURE=.github/scripts/measure_signature_stack.py
+readonly PROBE=probe/signature-stack/Cargo.toml
+readonly TABLE="Deepest stack in bytes:"
+
+readonly STEPS=5 LINE=240
+# Seconds.
+readonly FETCH_LIMIT=300 FETCH_LINE_EVERY=10 ALIVE_EVERY=60
+readonly PROCESSORS_LEFT_FREE=10
+# Measurements that build at once; the others wait for a place.
+readonly AT_A_TIME=12
+# GiB.
+readonly LEAST_MEMORY=16
+readonly KIB_OF_A_GIB=1048576
+
+STEP=0
+say() { local text; text="$(date +%H:%M:%S) $*"; echo "${text:0:$LINE}"; }
+step() { STEP=$((STEP + 1)); say "step $STEP of $STEPS: $*"; }
+stopped() {
+  # shellcheck disable=SC2046
+  kill $(jobs -p) 2> /dev/null
+  say "STOPPED, nothing started: $*"
+  echo "===== RESULT $WHAT | commit $SHORT | STOPPED at step $STEP of $STEPS, no check started"
+  exit 1
+}
+free_memory() { awk -v gib=$KIB_OF_A_GIB '/^MemAvailable:/ {print int($2 / gib)}' /proc/meminfo; }
+
+# take NAME COMMAND...: a command that needs the network, with a line while it goes, and a limit.
+take() {
+  local name=$1 begun pid status
+  shift
+  begun=$(date +%s)
+  say "  $name; gives up after $FETCH_LIMIT s"
+  GIT_TERMINAL_PROMPT=0 timeout "$FETCH_LIMIT" "$@" > "$RUN/take.txt" 2>&1 < /dev/null &
+  pid=$!
+  while kill -0 "$pid" 2> /dev/null; do
+    for _ in $(seq "$FETCH_LINE_EVERY"); do kill -0 "$pid" 2> /dev/null && sleep 1; done
+    kill -0 "$pid" 2> /dev/null && say "  still $name: $(($(date +%s) - begun)) s"
+  done
+  wait "$pid"
+  status=$?
+  [ "$status" -eq 0 ] && return
+  tail -n 3 "$RUN/take.txt" | cut -c1-"$LINE"
+  stopped "$name ended with status $status after $(($(date +%s) - begun)) s"
+}
+
+mkdir -p "$RUN" "$TOOLS" || exit 1
+: > "$ANSWERS"
+trap 'stopped "by hand"' INT
+echo "===== BLOCK $WHAT | commit $SHORT | logs are kept in $RUN"
+
+# ---------------------------------------------------------------------------------------------------------
+step "what runs beside, processors and memory"
+BESIDE=$(pgrep -fa '[c]heck_bus.sh (one|put|seek)|[c]heck_keys.sh one|[m]ypyvy.py|[t]amarin-prover|[p]roverif |[c]argo-mutants' |
+  grep -v '^[0-9]* [^ ]*bash -c ' | cut -c1-160)
+[ -z "$BESIDE" ] || { say "  these checks run beside; the block starts all the same:"; echo "$BESIDE"; }
+USED=$(($(nproc) - PROCESSORS_LEFT_FREE))
+[ "$USED" -ge 1 ] || stopped "$(nproc) processors are too few to leave $PROCESSORS_LEFT_FREE free"
+FREE=$(free_memory)
+[ "$FREE" -ge "$LEAST_MEMORY" ] || stopped "$FREE GiB of memory are free, the measurements need $LEAST_MEMORY"
+readonly USED
+export CARGO_BUILD_JOBS=$USED
+say "  ok: $(nproc) processors, $PROCESSORS_LEFT_FREE left free; $FREE GiB of memory are free"
+
+# ---------------------------------------------------------------------------------------------------------
+step "tools; what is missing goes to $TOOLS only"
+for program in git curl cc sha256sum setsid taskset awk python3; do
+  command -v "$program" > /dev/null || stopped "$program is not here"
+done
+python3 -c "import tomllib" 2> /dev/null || stopped "python3 is older than 3.11"
+export RUSTUP_HOME=$TOOLS/rust/rustup CARGO_HOME=$TOOLS/rust/cargo PATH=$TOOLS/rust/cargo/bin:$PATH
+unset RUSTUP_TOOLCHAIN CARGO_TARGET_DIR RUSTFLAGS
+if [ ! -x "$CARGO_HOME/bin/rustup" ]; then
+  take "taking rustup $RUSTUP" curl -fsSL -o "$RUN/rustup-init" \
+    "https://static.rust-lang.org/rustup/archive/$RUSTUP/$HOST/rustup-init"
+  echo "$RUSTUP_SHA  $RUN/rustup-init" | sha256sum -c --quiet > /dev/null 2>&1 ||
+    stopped "the file of rustup $RUSTUP is not the one named"
+  chmod +x "$RUN/rustup-init"
+  take "installing rustup" "$RUN/rustup-init" -y -q --no-modify-path --default-toolchain none --profile minimal
+fi
+toolchain() { echo "$RUSTUP_HOME/toolchains/$1-$HOST"; }
+install_rust() { take "taking Rust $1" rustup -q toolchain install "$1" --profile minimal --no-self-update "${@:2}"; }
+[ -x "$(toolchain $STABLE)/bin/cargo" ] || install_rust $STABLE
+readonly LIBRARY_SOURCE=$RUSTUP_HOME/toolchains/$STABLE-$HOST/lib/rustlib/src/rust/library
+[ -d "$LIBRARY_SOURCE" ] ||
+  take "taking the source of the standard library" rustup -q component add --toolchain $STABLE rust-src
+for triple in $MICROCONTROLLERS; do
+  [ -d "$(toolchain $STABLE)/lib/rustlib/$triple" ] ||
+    take "taking the target $triple" rustup -q target add --toolchain $STABLE "$triple"
+done
+# The measurements call cargo without naming a toolchain.
+export RUSTUP_TOOLCHAIN=$STABLE-$HOST
+say "  ok: $(cargo --version); $(python3 --version)"
+
+# ---------------------------------------------------------------------------------------------------------
+step "taking commit $SHORT from GitHub; a line every $FETCH_LINE_EVERY s while it goes"
+cd "$CLONE" || stopped "no clone $CLONE"
+BEGUN=$(date +%s)
+take "taking the commit" git fetch -q origin "$COMMIT"
+say "  ok: taken in $(($(date +%s) - BEGUN)) s"
+
+# ---------------------------------------------------------------------------------------------------------
+step "files of commit $SHORT, and the crates it names"
+git worktree prune
+{
+  git worktree add -q --detach "$FILES" "$COMMIT" > /dev/null 2>&1 && cd "$FILES" &&
+    [ "$(git rev-parse HEAD)" = "$COMMIT" ] && [ -z "$(git status --porcelain)" ]
+} || stopped "the files are not those of commit $SHORT"
+{ [ -f $MEASURE ] && [ -f $PROBE ]; } || stopped "commit $SHORT has no $MEASURE or no $PROBE"
+take "taking the crates" cargo fetch -q --locked --manifest-path $PROBE
+take "taking the crates of the standard library" env RUSTC_BOOTSTRAP=1 \
+  cargo fetch -q --locked --manifest-path "$LIBRARY_SOURCE/Cargo.toml"
+# One line for each target and implementation.
+python3 -I - > "$RUN/list.txt" 2> "$RUN/list.log" << "LIST" || stopped "$(tail -n 1 "$RUN/list.log")"
+import sys
+sys.path.insert(0, ".github/scripts")
+import measure_library as method
+import measure_signature_stack as probe
+config = method.read_config(method.CONFIG.read_text(encoding="utf-8"))
+for target in config.targets:
+    for implementation in probe.IMPLEMENTATIONS:
+        print(target, implementation)
+LIST
+[ -s "$RUN/list.txt" ] || stopped "the commit names no target or no implementation"
+say "  ok: the files are those of the commit, the crates are here"
+
+# ---------------------------------------------------------------------------------------------------------
+# The measurements. Each runs in a session of its own; its lines go to a log, its status to a file beside it.
+
+LEFT='' SESSIONS=''
+start() {
+  local name=$1
+  shift
+  # shellcheck disable=SC2016
+  setsid taskset -c "0-$((USED - 1))" bash -c '"${@:2}" > "$1.log" 2>&1; echo $? > "$1.rc"' _ "$RUN/$name" "$@" \
+    < /dev/null &
+  SESSIONS="$SESSIONS $!"
+  LEFT="$LEFT $name"
+}
+
+stop_all() {
+  local session
+  for session in $SESSIONS; do kill -- "-$session" 2> /dev/null; done
+}
+BY_HAND=''
+BEGUN=$(date +%s)
+trap 'BY_HAND=1' INT
+trap stop_all EXIT
+trap 'exit 1' HUP TERM
+step "the stack of $(wc -l < "$RUN/list.txt") builds, $AT_A_TIME at a time; SIGINT stops them and prints the answers so far"
+# The measurements that wait for a place, each as target:implementation.
+WAITING=''
+while read -r target implementation; do
+  WAITING="$WAITING $target:$implementation"
+done < "$RUN/list.txt"
+
+start_waiting() {
+  local measurement target implementation rest='' running
+  running=$(echo "$LEFT" | wc -w)
+  for measurement in $WAITING; do
+    if [ "$running" -lt $AT_A_TIME ]; then
+      IFS=: read -r target implementation <<< "$measurement"
+      start "stack-$target-$implementation" python3 $MEASURE --target "$target" --implementation "$implementation"
+      running=$((running + 1))
+    else
+      rest="$rest $measurement"
+    fi
+  done
+  WAITING=$rest
+}
+start_waiting
+
+# ---------------------------------------------------------------------------------------------------------
+# The answers.
+
+took() { local seconds=$(($(date +%s) - BEGUN)); echo "$((seconds / 60)) min $((seconds % 60)) s"; }
+answer() { say "$@" | tee -a "$ANSWERS"; }
+
+FAILED=''
+result() {
+  local name=$1 log=$RUN/$1.log status
+  status=$(cat "$RUN/$name.rc")
+  if [ "$status" -eq 0 ] && grep -q "^$TABLE" "$log"; then
+    answer "PASS $name, $(took)"
+    return
+  fi
+  FAILED="$FAILED $name"
+  answer "FAIL $name, status $status, $(took); all its lines are in $log"
+  { grep -a '^measure_library: \|^error\|^FAIL:\|^ERROR:' "$log" | head -n 12; tail -n 3 "$log"; } |
+    cut -c1-"$LINE" | tee -a "$ANSWERS"
+}
+
+SPOKEN=$BEGUN
+while [ -n "$LEFT$WAITING" ] && [ -z "$BY_HAND" ]; do
+  sleep 2
+  REST=''
+  for check in $LEFT; do
+    if [ -s "$RUN/$check.rc" ]; then result "$check"; else REST="$REST $check"; fi
+  done
+  LEFT=$REST
+  start_waiting
+  if [ -n "$LEFT" ] && [ $(($(date +%s) - SPOKEN)) -ge $ALIVE_EVERY ]; then
+    SPOKEN=$(date +%s)
+    say "alive $(took); $(echo "$WAITING" | wc -w) wait for a place, $(echo "$LEFT" | wc -w) go:$LEFT"
+  fi
+done
+trap '' INT
+TOOK=$(took)
+stop_all
+echo "===== SUMMARY $WHAT | commit $SHORT | took $TOOK"
+cat "$ANSWERS"
+echo "$TABLE target, implementation, function, bytes; \"or more\": the graph does not know something, named below"
+for log in "$RUN"/stack-*.log; do
+  [ -f "$log" ] || continue
+  sed -n "/^$TABLE/,\$p" "$log" | tail -n +2 | cut -c1-"$LINE"
+done
+echo "What the graph does not know, each line once with the number of builds that have it:"
+cat "$RUN"/stack-*.log 2> /dev/null | grep '^Not counted: ' | sort | uniq -c | sort -rn | cut -c1-"$LINE"
+VERDICT="ALL PASS"
+[ -z "$FAILED" ] || VERDICT="SOME FAILED:$FAILED"
+[ -z "$BY_HAND" ] || VERDICT="STOPPED BY HAND, not ended:$LEFT$WAITING"
+echo "===== RESULT $WHAT | commit $SHORT | $VERDICT | took $TOOK"
+# The logs stay; the files of the commit and what was built in them go.
+cd "$CLONE" && git worktree remove --force "$FILES" 2> /dev/null
+[ "$VERDICT" = "ALL PASS" ]

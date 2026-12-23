@@ -51,7 +51,7 @@ use crate::status::Status;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Limits {
     /// Devices whose sessions the core holds at once: those a permission links it with, and the
-    /// host.
+    /// host. A group member without room for one more may begin a new session (format 7.5).
     pub max_peers: u32,
     /// Transfers open at once, sent and received together.
     pub max_open_transfers: u32,

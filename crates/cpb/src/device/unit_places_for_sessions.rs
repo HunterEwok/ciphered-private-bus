@@ -217,6 +217,29 @@ fn one_group_state_brings_one_new_session_at_most() {
 }
 
 #[test]
+fn the_host_finds_room_in_the_same_way() {
+    let mut memories = four_memories();
+    let (mut nodes, _) = every_place_taken(&mut memories, &[FIRST, SECOND, HOST, THIRD]);
+    // The third member has the place the host had.
+    let slot = slot_of(&nodes[FIRST].core, &nodes[HOST].device());
+    nodes[FIRST].core.forget_peer(slot);
+    let message = announcement_of_third(&mut nodes);
+    give_to(&mut nodes, FIRST, THIRD, &message).unwrap();
+    let boot_count = nodes[FIRST].core.state().boot_count;
+    nodes[HOST].core.start_session(MESSAGE_TIME).unwrap();
+    confirm_records(&mut nodes[HOST].core);
+    let of_host = poll_message(&mut nodes[HOST].core).unwrap().bytes;
+    assert_eq!(give_to(&mut nodes, FIRST, HOST, &of_host), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[FIRST].core), Rule::Capacity);
+    assert_eq!(nodes[FIRST].core.state().boot_count, boot_count.checked_add(1).unwrap());
+    assert!(peer(&nodes, FIRST, SECOND).is_none());
+    assert!(peer(&nodes, FIRST, THIRD).is_some(), "the session of a device whose line is held stays");
+    confirm_records(&mut nodes[FIRST].core);
+    give_to(&mut nodes, FIRST, HOST, &of_host).unwrap();
+    assert!(peer(&nodes, FIRST, HOST).is_some());
+}
+
+#[test]
 fn an_announcement_that_fails_a_check_brings_no_new_session() {
     let mut memories = four_memories();
     let (mut nodes, _) = every_place_taken(&mut memories, &[FIRST, SECOND, HOST, THIRD]);

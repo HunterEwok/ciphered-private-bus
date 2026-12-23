@@ -749,7 +749,7 @@ impl Core<'_> {
         // Every check has passed, but every place for a session is taken.
         let Some(slot) = place else {
             self.begin_session_for_room()?;
-            return Err(discard(Rule::Capacity, c"api 10", here!()));
+            return Err(discard(Rule::Capacity, SECTION_ANNOUNCEMENT, here!()));
         };
         // Without room to remember this session, the device begins a new session of its own, in which
         // nothing is remembered yet; the other device announces its session again to that one.

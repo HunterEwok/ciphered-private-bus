@@ -2991,8 +2991,9 @@ cpb_status cpb_core_create_group(
  * check. A copy whose later group state has no line of a group member is not taken: the group owner
  * has removed it. The host, a host without a group state, and a core that holds something approved
  * and not yet taken take no copy: CPB_STATUS_WRONG_STATE. A core whose limits cannot hold the full
- * group state of the copy gives CPB_STATUS_CAPACITY. Not thread-safe: call it for one object from
- * one thread at a time.
+ * group state of the copy, or that cannot hold a tail of a later minor version in a message of the
+ * copy (format 3.3), gives CPB_STATUS_CAPACITY and takes nothing; the copy itself is not at fault.
+ * Not thread-safe: call it for one object from one thread at a time.
  *
  * @param core The core.
  * @param now The monotonic time in milliseconds.

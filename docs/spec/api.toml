@@ -380,7 +380,7 @@ values = [
   { name = "CPB_CHECK_ABSENCE_PROOF", value = 33, description = "A proof of absence in a HostLine or a group state update packet does not verify (format 6.8, 7.4, 9.7)." },
   { name = "CPB_CHECK_NEXT_OWNER_KEY", value = 34, description = "The next owner key that an owner key update or a group closure reveals, or that the application gives, does not have the next owner key hash of the Group (format 6.5, 6.6, 6.9, 11.1)." },
   { name = "CPB_CHECK_OTHER_HOST_IN_EPOCH", value = 35, description = "A group state names another host than the group state of the same epoch that the device holds (format 6.1, 7.4, 9.7)." },
-  { name = "CPB_CHECK_CAPACITY", value = 30, description = "A table of the core is full (outside the bus: goals, Outside the Bus)." },
+  { name = "CPB_CHECK_CAPACITY", value = 30, description = "A table of the core is full (outside the bus: goals, Outside the Bus). For a session announcement: no room for the session or the boot count of one more device, after which the core may begin a new session (format 7.5)." },
 ]
 
 [[enum]]
@@ -741,7 +741,7 @@ name = "cpb_core_limits"
 group = "core"
 description = "How much the core can hold. cpb_core_memory_size computes the memory from these numbers and the cipher suites, so that the core never allocates."
 fields = [
-  { name = "max_peers", type = "uint32_t", description = "Devices whose sessions the core holds at once: those a permission links it with, and the host." },
+  { name = "max_peers", type = "uint32_t", description = "Devices whose sessions the core holds at once: those a permission links it with, and the host. A group member without room for one more discards the announcement with CPB_CHECK_CAPACITY; if it holds sessions of devices that have not shown their line in the group state it holds, it forgets them and begins a new session (format 7.5)." },
   { name = "max_open_transfers", type = "uint32_t", description = "Transfers open at once, sent and received together." },
   { name = "max_queued_packets", type = "uint32_t", description = "Outgoing data packets the core holds before the application polls them; past it cpb_core_send_data returns CPB_STATUS_BLOCKED." },
   { name = "receive_window", type = "uint32_t", description = "Packet numbers per received transfer the core remembers above its threshold; past them it raises the threshold (goal 4)." },

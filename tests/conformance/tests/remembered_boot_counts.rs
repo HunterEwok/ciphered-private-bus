@@ -25,7 +25,7 @@ use cpb_conformance::group::{
 };
 use cpb_conformance::json::{self, Value};
 use cpb_conformance::manage::{Change, approve, approve_in_flight};
-use cpb_conformance::observe::{deliver_holding, devices_named, holds_record, required, sent_kinds};
+use cpb_conformance::observe::{deliver_holding, holds_record, required, sent_kinds};
 use cpb_conformance::states::{discard_claim, discards, message_kind};
 use cpb_conformance::{Failure, fail_if_any, record};
 use cpb_simulator::interface::EventDetail;
@@ -47,6 +47,17 @@ const ANNOUNCEMENTS: [cpb_message_kind; 3] = [
     cpb_message_kind::CPB_MESSAGE_ADDRESSED_SESSION_ANNOUNCEMENT,
     cpb_message_kind::CPB_MESSAGE_ANNOUNCEMENT_WITH_LINE,
 ];
+
+/// The boot count a peer without a session is shown with.
+const NO_SESSION: u32 = 0;
+
+/// What a receiver did with an announcement it was given.
+struct Given {
+    /// Whether it took it.
+    taken: bool,
+    /// What it returned, logged, sent, held and reported.
+    observed: String,
+}
 
 /// How the group state ends the pipe of the two devices before a later one links them again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -202,14 +213,68 @@ impl Pair {
         Ok(held)
     }
 
-    /// Whether the receiver took a session of the captured device since `mark`: it reported it and
-    /// answered.
-    fn took_a_session(&self, mark: usize) -> bool {
-        let device = self.receiver.device;
-        devices_named(&self.world, device, mark, cpb_event_kind::CPB_EVENT_PEER_SESSION_STARTED)
+    /// Gives the receiver an announcement of the captured device. It takes it if it answers with an
+    /// addressed session announcement to that device; it reports the session only once each of the two
+    /// has encapsulated a secret to the other, since no transfer can begin before (format 7.2, 10.2;
+    /// api.md A.2).
+    fn give(&mut self, announcement: Vec<u8>) -> Result<Given, Failure> {
+        let participant = Participant::Device(self.receiver.device);
+        let held = self.held_boot_count()?;
+        let mark = self.world.mark();
+        let call = self.world.inject(participant, &self.sender.address, announcement)?;
+        let sent = self.sent_by_the_receiver(mark)?;
+        let now_held = self.held_boot_count()?;
+        let addressed = format!("AddressedSessionAnnouncement of the receiver to {CAPTURED_NAME}");
+        let observed = format!(
+            "{} returned {:?}; checks {:?}; sent {sent:?}; boot count of the session held before {held:?}, after \
+             {now_held:?}; events: {}",
+            call.function,
+            call.status,
+            checks_since(&self.world, self.receiver.device, mark),
+            event_kinds(&self.world, participant, mark)
+        );
+        Ok(Given { taken: call.is_ok() && sent.contains(&addressed), observed })
+    }
+
+    /// The boot count of the session of the captured device the receiver shows, if it holds one.
+    fn held_boot_count(&mut self) -> Result<Option<u32>, Failure> {
+        let receiver = self.world.devices.get_mut(self.receiver.device).ok_or("no receiver")?;
+        let peer = receiver.peer_named(&self.sender.reference)?;
+        Ok(peer.map(|peer| peer.boot_count).filter(|boot_count| *boot_count != NO_SESSION))
+    }
+
+    /// What the receiver sent since `mark`: of each message its type, whose announcement it is and to
+    /// whom an addressed one is addressed, as the second reader of the format reads them.
+    fn sent_by_the_receiver(&mut self, mark: usize) -> Result<Vec<String>, Failure> {
+        let Self { world, captured, receiver, sender, .. } = self;
+        let sent: Vec<Vec<u8>> = world
+            .sent_since(Participant::Device(receiver.device), mark)
             .iter()
-            .any(|(peer, _)| *peer == self.sender.reference)
-            && sent_kinds(&self.world, device, mark).iter().any(|kind| ANNOUNCEMENTS.contains(kind))
+            .map(|envelope| envelope.bytes.clone())
+            .collect();
+        let name_of = |reference: Vec<u8>| {
+            if reference == sender.reference {
+                CAPTURED_NAME
+            } else if reference == receiver.reference {
+                "the receiver"
+            } else {
+                "another device"
+            }
+        };
+        let mut told = Vec::new();
+        for bytes in sent {
+            let inner = alone(world, captured, sender, bytes)?;
+            let message = captured.read(world, sender, &inner)?;
+            let mut text = message.type_name;
+            if text.ends_with("SessionAnnouncement") {
+                text = format!("{text} of {}", name_of(bytes_of(&message.value, "device")?));
+            }
+            if message.value.get("addressee").is_some() {
+                text = format!("{text} to {}", name_of(bytes_of(&message.value, "addressee")?));
+            }
+            told.push(text);
+        }
+        Ok(told)
     }
 
     /// Whether the two hold a pipe under whose keys the receiver takes a setup packet.
@@ -241,11 +306,23 @@ impl Pair {
                         count once a later group state links the two again: CPB_STATUS_DISCARDED, nothing sent, \
                         stored or reported";
         let claim = discard_claim(test, &["R-092"], "format 7.2, 7.5", expected);
+        let held = self.held_boot_count()?;
         let mark = self.world.mark();
         if !discards(&mut self.world, claim, self.receiver.device, &self.sender.address, lower)? {
             failed.push("the earlier session was not discarded".to_owned());
         }
         let named = checks_since(&self.world, self.receiver.device, mark);
+        let sent = self.sent_by_the_receiver(mark)?;
+        let claim = required(
+            test,
+            &["R-092"],
+            "format 7.5",
+            "a device that holds no session of the other has no announcement of it to send back: it sends nothing",
+        );
+        let observed = format!("boot count of the session held before {held:?}; sent {sent:?}");
+        if record(&self.world, claim, &observed, sent.is_empty())? == Outcome::Failed {
+            failed.push(observed);
+        }
         let claim = required(
             test,
             &[],
@@ -280,7 +357,8 @@ fn a_lower_boot_count_is_discarded_after_the_two_are_linked_again() -> Result<()
                 let held = two.part_and_link_again(TEST, parted)?;
                 let wrong = two.discards_the_earlier_session(TEST)?;
                 failed.extend(wrong.into_iter().map(|what| format!("{suite:?}, {parted:?}: {what}")));
-                let taken = then == Then::Higher || takes_the_same_session(TEST, &mut two)?;
+                let given = if then == Then::Higher { None } else { Some(give_the_same_session(TEST, &mut two)?) };
+                let taken = given.as_ref().is_none_or(|given| given.taken);
                 if then == Then::Higher && parted == Parted::Unlinked {
                     two.captured.command(&mut two.world, &two.sender, "start_session", [])?;
                     settle_network(&mut two.world, TEST)?;
@@ -295,7 +373,10 @@ fn a_lower_boot_count_is_discarded_after_the_two_are_linked_again() -> Result<()
                     "a device linked again takes an announcement of the other with the boot count it remembers, or \
                      with a higher one, as that of a new pipe, and takes a setup packet under its keys",
                 );
-                let observed = format!("{parted:?}, {then:?}: taken {taken}, setup packet taken {exchanges}");
+                let observed = format!(
+                    "{parted:?}, {then:?}: taken {taken}, setup packet taken {exchanges}; {}",
+                    given.map_or_else(String::new, |given| given.observed)
+                );
                 if record(&two.world, claim, &observed, taken && exchanges)? == Outcome::Failed {
                     failed.push(format!("{suite:?}: {observed}"));
                 }
@@ -305,14 +386,12 @@ fn a_lower_boot_count_is_discarded_after_the_two_are_linked_again() -> Result<()
     fail_if_any(TEST, SEED, &failed)
 }
 
-/// Gives the receiver the later session again; whether it took it.
-fn takes_the_same_session(test: &str, two: &mut Pair) -> Result<bool, Failure> {
+/// Gives the receiver the later session again.
+fn give_the_same_session(test: &str, two: &mut Pair) -> Result<Given, Failure> {
     let equal = announced_again(&mut two.world, &two.captured, &two.sender, &two.later)?;
-    let mark = two.world.mark();
-    let _ = two.world.inject(Participant::Device(two.receiver.device), &two.sender.address, equal)?;
-    let taken = two.took_a_session(mark);
+    let given = two.give(equal)?;
     settle_network(&mut two.world, test)?;
-    Ok(taken)
+    Ok(given)
 }
 
 /// A group member linked again with a captured one, whose session it no longer holds, is given an
@@ -335,8 +414,7 @@ fn a_remembered_boot_count_alone_is_no_evidence() -> Result<(), Failure> {
         let device = two.receiver.device;
         let participant = Participant::Device(device);
         let mark = two.world.mark();
-        let _ = two.world.inject(participant, &two.sender.address, bytes_of(&answer, "bytes")?)?;
-        let taken = two.took_a_session(mark);
+        let Given { taken, observed } = two.give(bytes_of(&answer, "bytes")?)?;
         let evidence = reported(&two.world, participant, mark, cpb_event_kind::CPB_EVENT_COPIED_KEY_EVIDENCE);
         let kept = EVIDENCE_RECORDS.into_iter().any(|kind| holds_record(&two.world, device, kind));
         let claim = required(
@@ -344,11 +422,11 @@ fn a_remembered_boot_count_alone_is_no_evidence() -> Result<(), Failure> {
             &[],
             "format 7.3, 7.5",
             "a device that remembers the boot count of a session it no longer holds takes an announcement with that \
-             boot count and another session public key; it reports no CPB_EVENT_COPIED_KEY_EVIDENCE and keeps \
+             boot count and another session public key: it answers with an addressed session announcement, reports no \
+             CPB_EVENT_COPIED_KEY_EVIDENCE and keeps \
              neither evidence nor the reference of the key",
         );
-        let observed =
-            format!("taken {taken}, evidence kept {kept}; events: {}", event_kinds(&two.world, participant, mark));
+        let observed = format!("taken {taken}, evidence kept {kept}; {observed}");
         if record(&two.world, claim, &observed, taken && !evidence && !kept)? == Outcome::Failed {
             failed.push(format!("{suite:?}: {observed}"));
         }
@@ -358,7 +436,7 @@ fn a_remembered_boot_count_alone_is_no_evidence() -> Result<(), Failure> {
 
 /// A group member and a host took two sessions of a captured group member. Each then ends its own
 /// session, by a restart or by beginning a new one, while the captured device is silent; given the
-/// earlier session again, it takes it: what it remembered went with its session (format 7.1, 7.5).
+/// earlier session again, it takes it and answers: what it remembered went with its session (format 7.1, 7.5).
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_new_session_of_the_receiver_takes_any_boot_count() -> Result<(), Failure> {
@@ -377,21 +455,15 @@ fn a_new_session_of_the_receiver_takes_any_boot_count() -> Result<(), Failure> {
                 settle_network(&mut two.world, TEST)?;
             }
             let lower = announced_again(&mut two.world, &two.captured, &two.sender, &two.earlier)?;
-            let participant = Participant::Device(two.receiver.device);
-            let mark = two.world.mark();
-            let _ = two.world.inject(participant, &two.sender.address, lower)?;
-            let taken = two.took_a_session(mark);
+            let Given { taken, observed } = two.give(lower)?;
             let claim = required(
                 TEST,
                 &[],
                 "format 7.1, 7.5",
                 "a device in a new session of its own takes an announcement of another with a boot count below one it \
-                 took in its session before: CPB_EVENT_PEER_SESSION_STARTED, and it answers",
+                 took in its session before: it answers with an addressed session announcement to that device",
             );
-            let observed = format!(
-                "host {is_host}, restarted {restarts}: taken {taken}; events: {}",
-                event_kinds(&two.world, participant, mark)
-            );
+            let observed = format!("host {is_host}, restarted {restarts}: taken {taken}; {observed}");
             if record(&two.world, claim, &observed, taken)? == Outcome::Failed {
                 failed.push(format!("{suite:?}: {observed}"));
             }

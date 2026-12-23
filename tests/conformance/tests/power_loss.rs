@@ -204,15 +204,37 @@ fn wrongly_repeated(world: &World) -> (Vec<String>, usize) {
     (wrong, repeated)
 }
 
-/// The packets `from` sent the device of `to` since `mark`.
-fn packets_sent_to(world: &World, from: usize, to: &[u8], mark: usize) -> usize {
+/// A device as a destination names it: its key reference and its address, to which a packet of a
+/// bootstrapping exchange may go as a reply (api.md 5.1).
+struct Addressee {
+    key_reference: Vec<u8>,
+    address: Vec<u8>,
+}
+
+impl Addressee {
+    fn of(world: &mut World, device: usize) -> Result<Self, Failure> {
+        let key_reference = world.key_reference_of(device)?;
+        let address = world.devices.get(device).ok_or("no such device")?.address.clone();
+        Ok(Self { key_reference, address })
+    }
+
+    /// Whether `envelope` is a packet to this device.
+    fn is_sent_a_packet_in(&self, envelope: &Envelope) -> bool {
+        let to_it = match &envelope.destination {
+            Destination::Device { key_reference, .. } => *key_reference == self.key_reference,
+            Destination::Reply { address } => *address == self.address,
+            Destination::AllDevices | Destination::Application => false,
+        };
+        to_it && message_kind(&envelope.bytes) == Some(PACKET)
+    }
+}
+
+/// The packets `from` sent the device `to` since `mark`.
+fn packets_sent_to(world: &World, from: usize, to: &Addressee, mark: usize) -> usize {
     world
         .sent_since(Participant::Device(from), mark)
-        .iter()
-        .filter(|envelope| message_kind(&envelope.bytes) == Some(PACKET))
-        .filter(
-            |envelope| matches!(&envelope.destination, Destination::Device { key_reference, .. } if key_reference == to),
-        )
+        .into_iter()
+        .filter(|envelope| to.is_sent_a_packet_in(envelope))
         .count()
 }
 
@@ -229,12 +251,13 @@ fn a_packet_sent_again_is_the_same_or_has_the_next_number() -> Result<(), Failur
     const TEST: &str = "tests/conformance/tests/power_loss.rs::a_packet_sent_again_is_the_same_or_has_the_next_number";
     let suites = supported_suites();
     require_suites(TEST, &suites)?;
+    let mut failed = Vec::new();
     for suite in suites {
         let mut world = World::new(SEED);
         let mut group = hosted_group(&mut world, TEST, suite)?;
         let host = group.host.device;
         let device = new_device(&mut world, TEST, "new device", suite)?;
-        let reference = world.key_reference_of(device)?;
+        let (the_host, the_device) = (Addressee::of(&mut world, host)?, Addressee::of(&mut world, device)?);
         let (call, issued) = world.issue_bootstrapping_code(host, CODE_VALID_SECONDS, None)?;
         step_ok(&world, TEST, "api.md 7.2", call)?;
         let mark = world.mark();
@@ -252,22 +275,19 @@ fn a_packet_sent_again_is_the_same_or_has_the_next_number() -> Result<(), Failur
             .ok_or("the new device sent no bootstrap device announcement")?;
         let _ = world.inject(Participant::Device(host), &announcement.from_address, announcement.bytes)?;
         settle_network(&mut world, TEST)?;
-        let bootstrap_packets = packets_sent_to(&world, host, &reference, mark);
-        let acknowledgements = packets_sent_to(&world, device, &group.host.reference, mark);
+        let bootstrap_packets = packets_sent_to(&world, host, &the_device, mark);
+        let acknowledgements = packets_sent_to(&world, device, &the_host, mark);
         let admission = world.mark();
         approve_held_devices_in_flight(&mut world, TEST, &mut group)?;
         for _ in 0..LOST_CERTIFICATES {
             let to_the_device = |envelope: &Envelope| {
-                envelope.from == Participant::Device(host)
-                    && message_kind(&envelope.bytes) == Some(PACKET)
-                    && matches!(&envelope.destination, Destination::Device { key_reference, .. }
-                        if *key_reference == reference)
+                envelope.from == Participant::Device(host) && the_device.is_sent_a_packet_in(envelope)
             };
             let _ = deliver_holding(&mut world, to_the_device)?;
             let call = world.certify_group_state(host)?;
             step_ok(&world, TEST, "api.md 7.1, format 6.7", call)?;
         }
-        let updates_and_certificates = packets_sent_to(&world, host, &reference, admission);
+        let updates_and_certificates = packets_sent_to(&world, host, &the_device, admission);
         settle_network(&mut world, TEST)?;
         let is_ready = state_of(&mut world, device)?.ready;
         let (wrong, repeated) = wrongly_repeated(&world);
@@ -275,26 +295,26 @@ fn a_packet_sent_again_is_the_same_or_has_the_next_number() -> Result<(), Failur
             && bootstrap_packets > 1
             && acknowledgements > 1
             && updates_and_certificates > LOST_CERTIFICATES + 1;
-        check(
-            &world,
-            required(
-                TEST,
-                &["F-022"],
-                "format 9.2, 9.9",
-                "the host and the new device send their packets again after the first ones were lost, and the device \
-                 becomes ready; under each key every packet has the next of the sequence numbers 0, 1, 2 and so on, \
-                 or is byte for byte a packet sent before",
-            ),
-            &format!(
-                "{suite:?}: bootstrap packets {bootstrap_packets}, acknowledgements {acknowledgements}, packets of the \
-                 host after the admission {updates_and_certificates}; ready {is_ready}; {} packets, {repeated} of them \
-                 the same as one before; wrong: {wrong:?}",
-                packets(&world).len()
-            ),
-            sent_again && is_ready && wrong.is_empty(),
-        )?;
+        let claim = required(
+            TEST,
+            &["F-022"],
+            "format 9.2, 9.9",
+            "the host and the new device send their packets again after the first ones were lost, and the device \
+             becomes ready; under each key every packet has the next of the sequence numbers 0, 1, 2 and so on, \
+             or is byte for byte a packet sent before",
+        );
+        let observed = format!(
+            "{suite:?}: bootstrap packets {bootstrap_packets}, acknowledgements {acknowledgements}, of them held back \
+             {}, packets of the host after the admission {updates_and_certificates}; ready {is_ready}; {} packets, \
+             {repeated} of them the same as one before; wrong: {wrong:?}",
+            lost_acknowledgements.len(),
+            packets(&world).len()
+        );
+        if record(&world, claim, &observed, sent_again && is_ready && wrong.is_empty())? == Outcome::Failed {
+            failed.push(observed);
+        }
     }
-    Ok(())
+    fail_if_any(TEST, SEED, &failed)
 }
 
 /// One round of work: a transfer each way, a new session of a group member, a certificate of the

@@ -8,10 +8,11 @@ A direct call names its function. A call through a pointer names only the types 
 arguments; when the pointer was read from a table of methods (vtable), also the place in the table.
 The functions such a call may reach are those whose address the program takes, with the same types
 and, where it is known, at the same place of a table. That set holds every function the call can
-really reach, and may hold others.
+really reach, and may hold others. So this module notes which function or constant holds which
+address: one that only unused code holds never gets into a pointer.
 
-A call of a function that never returns is left out: in this library that is the way into the
-panic handler, which stops the process or the device.
+A call of a function that never returns is left out, with the addresses it is given: in this library
+that is the way into the panic handler, which stops the process or the device.
 """
 
 from __future__ import annotations
@@ -42,6 +43,8 @@ ESCAPE_RE = re.compile(r"\\([0-9A-Fa-f]{2})")
 NEVER_RETURNS = "noreturn"
 # A copy of a function of another module, for inlining only; the module holds no code of it.
 COPY_FOR_INLINING = "available_externally"
+# A constant or variable that only another module holds the value of.
+DEFINED_ELSEWHERE = {"external", "extern_weak"}
 # A table of methods is constant, so a pointer to a method is read with this mark.
 READ_FROM_CONSTANT = "!invariant.load"
 # A name that begins so is kept as written, without a prefix of the platform.
@@ -69,6 +72,8 @@ class Call:
     # The offset in a table of methods the pointer was read from, None where it is not known.
     slot: int | None
     attributes: frozenset[str]
+    # The functions and constants whose addresses the call passes on.
+    given: frozenset[str] = frozenset()
 
 
 @dataclass
@@ -91,18 +96,19 @@ class Module:
     declarations: dict[str, Function] = field(default_factory=dict)
     aliases: dict[str, str] = field(default_factory=dict)
     attribute_groups: dict[str, frozenset[str]] = field(default_factory=dict)
-    # The offsets at which the address of a function stands in the constants of the module; None
-    # stands for a place that is not known, and for an address the code itself takes.
-    places: dict[str, set[int | None]] = field(default_factory=dict)
+    # The addresses that every constant of the module holds, and those that every function takes
+    # outside of its calls: each a name and the offset it stands at in the constant. None stands for
+    # a place that is not known, and for an address the code itself takes.
+    taken: dict[str, set[tuple[str, int | None]]] = field(default_factory=dict)
 
     def never_returns(self, attributes: frozenset[str]) -> bool:
         """Whether the attributes, or the groups they name, say that a call does not return."""
         groups = (self.attribute_groups.get(name, frozenset()) for name in attributes)
         return NEVER_RETURNS in attributes or any(NEVER_RETURNS in group for group in groups)
 
-    def take_address(self, name: str, place: int | None) -> None:
-        """Records that the address of `name` stands at `place`."""
-        self.places.setdefault(name, set()).add(place)
+    def take_address(self, holder: str, name: str, place: int | None) -> None:
+        """Records that `holder`, a function or a constant, has the address of `name` at `place`."""
+        self.taken.setdefault(holder, set()).add((name, place))
 
 
 def plain_name(token: str) -> str:
@@ -234,29 +240,32 @@ class ModuleReader:
         operation = assignment["operation"] if assignment else line
         if operation.startswith("callbr "):
             raise IrError(f"a call this program does not read: {line}")
-        callee = None
         if match := CALL_RE.match(operation):
-            callee = self.read_call(function, match["rest"])
-        elif assignment and (match := LOAD_RE.match(operation)):
+            self.read_call(function, match["rest"])
+            return
+        if assignment and (match := LOAD_RE.match(operation)):
             self.loads[assignment["name"]] = (match["address"], READ_FROM_CONSTANT in match["rest"])
         elif assignment and (match := FIELD_RE.match(operation.split(", !")[0])):
             self.fields[assignment["name"]] = (match["base"], int(match["offset"]))
-        used = GLOBAL_NAME_RE.findall(operation)
-        if callee in used:
-            used.remove(callee)
-        for name in used:
-            self.module.take_address(plain_name(name), None)
+        for name in GLOBAL_NAME_RE.findall(operation):
+            self.module.take_address(function.name, plain_name(name), None)
 
-    def read_call(self, function: Function, rest: str) -> str | None:
-        """Adds the call to `function` and returns the name it is made by, or None for assembly."""
+    def read_call(self, function: Function, rest: str) -> None:
+        """Adds the call to `function`, or notes that it is assembly."""
         text = read_call_text(rest)
+        used = GLOBAL_NAME_RE.findall(rest)
         if text.callee is None:
             function.has_assembly = True
-        elif text.callee.startswith("@"):
-            function.calls.append(Call(text.signature, plain_name(text.callee), None, text.attributes))
-        else:
-            function.calls.append(Call(text.signature, None, self.slot_of(text.callee), text.attributes))
-        return text.callee
+            for name in used:
+                self.module.take_address(function.name, plain_name(name), None)
+            return
+        if text.callee in used:
+            used.remove(text.callee)
+        is_direct = text.callee.startswith("@")
+        callee = plain_name(text.callee) if is_direct else None
+        slot = None if is_direct else self.slot_of(text.callee)
+        given = frozenset(plain_name(name) for name in used)
+        function.calls.append(Call(text.signature, callee, slot, text.attributes, given))
 
     def slot_of(self, pointer: str) -> int | None:
         """The offset in a table of methods that `pointer` was read from, None if not known."""
@@ -278,22 +287,25 @@ class ModuleReader:
                 raise IrError(f"the alias {name} names no function")
             self.module.aliases[name] = plain_name(target[0])
             return
+        if DEFINED_ELSEWHERE & set(words):
+            return
         for index, word in enumerate(words):
             if word in {"constant", "global"} and index + 2 < len(words):
-                self.read_value(words[index + 2].removesuffix(","))
+                self.module.taken.setdefault(name, set())
+                self.read_value(name, words[index + 2].removesuffix(","))
                 return
 
-    def read_value(self, value: str) -> None:
-        """Records the functions named in a constant value, with their offsets where known."""
+    def read_value(self, holder: str, value: str) -> None:
+        """Records the names in the value of the constant `holder`, with their offsets where known."""
         if not value.startswith("<{"):
             for name in GLOBAL_NAME_RE.findall(value):
-                self.module.take_address(plain_name(name), None)
+                self.module.take_address(holder, plain_name(name), None)
             return
         offset: int | None = 0
         for element in split_outside(value.removeprefix("<{").removesuffix("}>"), ","):
             element_type, *element_value = split_outside(element, " ")
             for name in GLOBAL_NAME_RE.findall(" ".join(element_value)):
-                self.module.take_address(plain_name(name), offset)
+                self.module.take_address(holder, plain_name(name), offset)
             size = self.size_of(element_type)
             offset = None if offset is None or size is None else offset + size
 

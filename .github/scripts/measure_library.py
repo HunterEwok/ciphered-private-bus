@@ -16,11 +16,12 @@ Stack. The method is static analysis of the call graph with the frame sizes that
 itself reports (-Z emit-stack-sizes), as in the tool cargo-call-stack; that tool reads only whole
 programs, and this is a library. The stack of a call is the largest sum of frames along a path of
 the graph from the function of the interface. The graph comes from the optimized intermediate
-representation of every crate (llvm_call_graph.py), so it holds paths that no test takes. The
+representation of every crate (llvm_call_graph.py), so it holds paths that no test takes. A call
+through a pointer may reach the functions of its types whose address is taken by a function or a
+constant that the interface leads to; what only unused code holds is no such function. The
 standard library's `core` is built with the library, because the precompiled one carries no frame
 sizes; the compiler is the one of rust-toolchain.toml, with its unstable options allowed. The library
-allocates nothing: with `alloc`, of which it uses nothing, the graph would hold functions that are
-not part of it, and calls through a pointer would seem to reach them.
+allocates nothing, so `alloc` is not built.
 
 The result is a bound from above, with these exceptions:
 
@@ -80,6 +81,8 @@ RUNTIME_NAME_PREFIX = "__"
 RUNTIME_MEMORY_FUNCTIONS = {"bcmp", "memcmp", "memcpy", "memmove", "memset", "strlen"}
 # Calls of these names are instructions or calls of the runtime, never functions of a module.
 INTRINSIC_PREFIX = "llvm."
+# Between the parts of the path of a function.
+PATH_SEPARATOR = "::"
 # Tables for unwinding the stack: the library never unwinds, and a firmware drops them.
 UNWINDING_SECTIONS = (".ARM.exidx", ".ARM.extab", ".eh_frame")
 
@@ -202,14 +205,15 @@ class CallGraph:
     modules: dict[str, CompiledModule]
     target: Target
     by_name: dict[str, list[Node]] = field(default_factory=dict)
-    # The functions a pointer may lead to, by their types.
+    # The functions a pointer may lead to, by their types, and the places their addresses stand at:
+    # empty until `follow_addresses` finds them.
     by_signature: dict[ir.Signature, list[Node]] = field(default_factory=dict)
+    places: dict[Node, set[int | None]] = field(default_factory=dict)
     never_return: set[str] = field(default_factory=set)
     edges: dict[Node, set[Node]] = field(default_factory=dict)
     outside: set[str] = field(default_factory=set)
     # What the graph does not know: each with the function it is about.
     gaps: dict[str, Node] = field(default_factory=dict)
-    places: dict[str, set[int | None]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         for module_name, module in self.modules.items():
@@ -218,13 +222,64 @@ class CallGraph:
             for function in [*module.code.functions.values(), *module.code.declarations.values()]:
                 if module.code.never_returns(function.attributes):
                     self.never_return.add(function.name)
-        for module_name, module in self.modules.items():
-            for name, places in module.code.places.items():
-                for node in self.named(module_name, name):
-                    self.places.setdefault(node[1], set()).update(places)
-        for name in self.places:
-            for node in self.by_name.get(name, []):
-                self.by_signature.setdefault(self.function(node).signature, []).append(node)
+
+    def follow_addresses(self, roots: Iterable[Node]) -> None:
+        """Finds the functions that a pointer may lead to: those whose address is taken by a function
+        or a constant that `roots` lead to, through calls and through other addresses."""
+        waiting = list(roots)
+        met = set(waiting)
+        while waiting:
+            holder = waiting.pop()
+            for name, place in self.addresses(holder):
+                nodes = self.named(holder[0], name)
+                for node in nodes:
+                    if node not in self.places:
+                        self.places[node] = set()
+                        self.by_signature.setdefault(self.function(node).signature, []).append(node)
+                    self.places[node].add(place)
+                found = nodes or self.constants(holder[0], name)
+                waiting.extend(node for node in found if node not in met and node[1] not in self.never_return)
+                met.update(found)
+            for node in self.direct_callees(holder):
+                if node not in met:
+                    met.add(node)
+                    waiting.append(node)
+
+    def addresses(self, holder: Node) -> set[tuple[str, int | None]]:
+        """The addresses that a function or constant holds, without those it gives to a call that
+        never returns."""
+        module, name = holder
+        code = self.modules[module].code
+        taken = set(code.taken.get(name, set()))
+        for call in self.counted_calls(holder):
+            taken.update((given, None) for given in call.given)
+        return taken
+
+    def counted_calls(self, holder: Node) -> list[ir.Call]:
+        """The calls of a function without those that never return; a constant has none."""
+        module, name = holder
+        code = self.modules[module].code
+        if name not in code.functions:
+            return []
+        return [
+            call
+            for call in code.functions[name].calls
+            if not code.never_returns(call.attributes) and call.callee not in self.never_return
+        ]
+
+    def direct_callees(self, holder: Node) -> list[Node]:
+        """The functions that a function calls by their names."""
+        names = [call.callee for call in self.counted_calls(holder) if call.callee is not None]
+        return [node for name in names for node in self.named(holder[0], name) if node[1] not in self.never_return]
+
+    def constants(self, module: str, name: str) -> list[Node]:
+        """The constants that `name` means in `module`: its own one, or those of other modules."""
+        aliases = self.modules[module].code.aliases
+        while name in aliases:
+            name = aliases[name]
+        if name in self.modules[module].code.taken:
+            return [(module, name)]
+        return [(other.name, name) for other in self.modules.values() if name in other.code.taken]
 
     def function(self, node: Node) -> ir.Function:
         """The function of a node."""
@@ -249,7 +304,7 @@ class CallGraph:
         """The functions that a call through a pointer may reach."""
         candidates = self.by_signature.get(call.signature, [])
         if call.slot is not None:
-            at_this_place = [node for node in candidates if self.places[node[1]] & {call.slot, None}]
+            at_this_place = [node for node in candidates if self.places[node] & {call.slot, None}]
             candidates = at_this_place or candidates
         return candidates
 
@@ -258,11 +313,9 @@ class CallGraph:
         known = self.edges.get(node)
         if known is not None:
             return known
-        module = self.modules[node[0]]
         found: set[Node] = set()
-        for call in self.function(node).calls:
-            if not module.code.never_returns(call.attributes):
-                found.update(self.reached(node, call))
+        for call in self.counted_calls(node):
+            found.update(self.reached(node, call))
         self.edges[node] = found
         return found
 
@@ -272,7 +325,7 @@ class CallGraph:
             reached = self.pointed(call)
             if not reached:
                 self.gaps[f"{node[1]} calls through a pointer that leads to no known function"] = node
-        elif call.callee.startswith(INTRINSIC_PREFIX) or call.callee in self.never_return:
+        elif call.callee.startswith(INTRINSIC_PREFIX):
             return []
         else:
             reached = self.named(node[0], call.callee)
@@ -346,9 +399,12 @@ def circles_first(graph: CallGraph, roots: Iterable[Node]) -> Iterator[list[Node
 
 
 def has_name(symbol: str, function: str) -> bool:
-    """Whether `symbol` is the function named `function`, whatever its path. Both manglings of Rust
-    write a name after its length; what follows a whole name is no lower-case letter and no `_`."""
-    return re.search(f"{len(function)}{re.escape(function)}(?![a-z_])", symbol) is not None
+    """Whether `symbol` is the function named `function`, or a method of the type of that name. The
+    name stands with as much of its path as tells it from others, and for all types the function is
+    made for. Both manglings of Rust write every part of a path after its length, so a name is whole
+    if the number before it is."""
+    parts = "".join(f"{len(part)}{part}" for part in function.split(PATH_SEPARATOR))
+    return re.search(rf"(?<!\d){re.escape(parts)}", symbol) is not None
 
 
 @dataclass(frozen=True)
@@ -464,6 +520,7 @@ def measure_stack(graph: CallGraph, functions: list[str], activations: dict[str,
             raise MeasureError(f"the library has no function {name}")
         roots[name] = nodes[0]
     runtime = runtime_functions(graph)
+    graph.follow_addresses([*roots.values(), *runtime])
     runtime_depths = measure_depths(graph, runtime, 0, activations)
     runtime_bytes = max((runtime_depths.by_node[node].total for node in runtime), default=0)
     depths = measure_depths(graph, roots.values(), runtime_bytes, activations)

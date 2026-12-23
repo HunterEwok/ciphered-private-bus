@@ -41,6 +41,9 @@ SYMBOL_FUNCTION = 2
 INSTRUCTION_SET_BIT = 1
 
 STACK_SIZES = ".stack_sizes"
+# The assembler puts this before a name that no other module may use; the intermediate representation
+# has the name without it.
+PRIVATE_NAME_PREFIX = ".L"
 LEB128_VALUE_BITS = 7
 LEB128_VALUE_MASK = 0x7F
 LEB128_MORE = 0x80
@@ -208,13 +211,14 @@ class ElfObject:
         return value & ~INSTRUCTION_SET_BIT if self.machine == MACHINE_ARM else value
 
     def stack_frames(self) -> dict[str, int]:
-        """The size of the stack frame of each function of an object file, in bytes, by name."""
+        """The size of the stack frame of each function of an object file, in bytes, by the name that
+        the intermediate representation gives it."""
         symbols = self.symbols()
         names: dict[tuple[int, int], list[str]] = {}
         for symbol in symbols:
             if symbol.is_function:
                 place = (symbol.section, self.function_address(symbol.value))
-                names.setdefault(place, []).append(symbol.name)
+                names.setdefault(place, []).append(symbol.name.removeprefix(PRIVATE_NAME_PREFIX))
         frames: dict[str, int] = {}
         for index, section in enumerate(self.sections):
             if section.name != STACK_SIZES:

@@ -47,11 +47,20 @@ cargo_arguments = [
 cargo_arguments = ["--no-default-features", "--features", "key-in-library,suite-0x0001"]
 
 # Functions that call themselves, directly or through others: at most how many activations of the
-# function are on the stack at once. The names stand without their path. A circle of calls that
-# holds none of these functions does not pass the check.
+# function are on the stack at once. A name stands with the parts of its path that tell it from
+# other functions; the name of a type stands for all its methods. A circle of calls that holds none
+# of these functions does not pass the check.
 [activations_in_a_circle]
-# The writers of messages: a message, a part of it with its own length, and a part of that part.
+# The writer of a message is handed a function that writes its fields, and a field may be a message.
+# The deepest are a GroupCopy, the FullGroupState in it, and the GroupState or the DisplayNames in
+# that. A hash of what is written, taken on the way, is of fields that hold no hash of that kind.
+write_message = 3
+# The writers that each of these messages passes its bytes through.
 put = 3
+# Formatting in `core`: the descriptions of log records hold numbers and texts only, and writing one
+# of these formats no other value. The writer that indents what `{:#?}` prints is never made.
+"core::fmt::write" = 1
+PadAdapter = 1
 # The signature SLH-DSA-SHA2-192s, crate slh-dsa: nodes of a FORS tree of height a = 14 are computed
 # up to height 13, one activation for every height from 0 (FIPS 205, Algorithm 15 and Table 2).
 fors_node = 14

@@ -20,6 +20,7 @@ target triple = "thumbv7em-none-unknown-eabihf"
 
 @vtable.0 = private constant <{ [12 x i8], ptr, ptr }> <{ [12 x i8] c",}\22\00", ptr @first_method, ptr @"odd$LT$" }>
 @table = internal constant [2 x ptr] [ptr @by_table, ptr null], align 4
+@elsewhere = external global [4 x i8], align 4
 @same = unnamed_addr alias void (ptr), ptr @first_method
 
 ; Function Attrs: nounwind
@@ -28,6 +29,7 @@ start:
   %5 = getelementptr inbounds nuw i8, ptr %table, i32 16
   %1 = load ptr, ptr %5, align 4, !invariant.load !3, !nonnull !3
   %2 = tail call noundef range(i32 0, 3) i32 %1(ptr noundef nonnull %self, i32 noundef 7) #2, !dbg !9
+  store ptr @stored, ptr %self, align 4
   %3 = load ptr, ptr %self, align 4
   call void %3(ptr sret([8 x i8]) align 4 %self)
   call void @direct(ptr nonnull @callback, i32 3)
@@ -80,12 +82,19 @@ class Reading(unittest.TestCase):
         self.assertFalse(self.module.functions["first_method"].has_assembly)
         self.assertEqual(len(self.calls), 5)
 
-    def test_places_of_addresses(self):
-        self.assertEqual(self.module.places["first_method"], {12})
-        self.assertEqual(self.module.places["odd$LT$"], {16})
-        self.assertEqual(self.module.places["by_table"], {None})
-        self.assertEqual(self.module.places["callback"], {None})
-        self.assertNotIn("direct", self.module.places)
+    def test_addresses_by_what_holds_them(self):
+        taken = {
+            "vtable.0": {("first_method", 12), ("odd$LT$", 16)},
+            "table": {("by_table", None)},
+            "caller": {("stored", None)},
+        }
+        self.assertEqual(self.module.taken, taken)
+
+    def test_a_call_names_the_addresses_it_is_given(self):
+        given = {call.callee: call.given for call in self.calls if call.callee}
+        self.assertEqual(given["direct"], {"callback"})
+        self.assertEqual(given["stop"], {"message"})
+        self.assertEqual(given["llvm.memcpy.p0.p0.i32"], frozenset())
 
     def test_aliases(self):
         self.assertEqual(self.module.aliases, {"same": "first_method"})

@@ -122,14 +122,55 @@ class Stack(unittest.TestCase):
 
     def test_a_name_is_whole(self):
         self.assertTrue(m.has_name(WRITER, "put"))
-        for symbol in ("_RNvCs1234_3cpb7put_u16", "_RNvCs1234_3cpb6output", "put"):
+        for symbol in ("_RNvCs1234_3cpb7put_u16", "_RNvCs1234_3cpb6output", "_RNvCs1234_3cpb13put_all_bytes", "put"):
             with self.subTest(symbol=symbol):
                 self.assertFalse(m.has_name(symbol, "put"))
+
+    def test_a_name_stands_for_every_type_the_function_is_made_for(self):
+        symbol = "_RINvNtNtCs1234_4core4sort5pivot11median3_recjNCINvCs1234_3cpb4sort0EB2_"
+        self.assertTrue(m.has_name(symbol, "median3_rec"))
+
+    def test_a_name_with_its_path(self):
+        self.assertTrue(m.has_name("_RNvNtCs1234_4core3fmt5write", "core::fmt::write"))
+        self.assertFalse(m.has_name("_RNvNtCs1234_4core3ptr5write", "core::fmt::write"))
+        self.assertFalse(m.has_name("_RNvNtCs1234_4core3fmt9write_fmt", "core::fmt::write"))
+
+    def test_a_type_stands_for_its_methods(self):
+        self.assertTrue(m.has_name(WRITER, "Forward"))
+
+    def test_an_address_that_only_unused_code_holds_leads_nowhere(self):
+        text = function(
+            "cpb_f", "call void @a(ptr @b, ptr @table)", "%1 = load ptr, ptr %t", "call void %1(ptr %a, ptr %t)"
+        )
+        text += function("a") + function("b") + function("c") + function("d")
+        text += "@table = constant [1 x ptr] [ptr @c]\n"
+        text += function("unused", "store ptr @d, ptr %a")
+        frames = {"cpb_f": 1, "a": 2, "b": 10, "c": 20, "d": 900}
+        self.assertEqual(self.depth({"m": (text, frames)}), 21)
+
+    def test_an_address_given_to_a_call_that_never_returns_leads_nowhere(self):
+        text = function("cpb_f", "call void @stop(ptr @b, ptr %t)", "call void %t(ptr %a, ptr %t)")
+        text += "declare void @stop(ptr, ptr) #1\nattributes #1 = { noreturn }\n" + function("b")
+        result = self.measure({"m": (text, {"cpb_f": 1, "b": 10})})
+        self.assertEqual(result.depth_by_function["cpb_f"], 1)
+        self.assertIn("leads to no known function", result.not_counted[0])
+
+    def test_a_constant_of_another_module_is_followed(self):
+        modules = {
+            "m": (
+                function("cpb_f", "store ptr @table, ptr %a", "call void %t(ptr %a, ptr %t)")
+                + "@table = external constant [1 x ptr]\n",
+                {"cpb_f": 1},
+            ),
+            "n": ("@table = constant [1 x ptr] [ptr @b]\n" + function("b"), {"b": 10}),
+        }
+        self.assertEqual(self.depth(modules), 11)
 
     def test_a_method_is_found_by_its_types_and_place(self):
         table = "@vtable.0 = constant <{ [12 x i8], ptr, ptr }> <{ [12 x i8] zeroinitializer, ptr @a, ptr @b }>\n"
         text = function(
             "cpb_f",
+            "store ptr @vtable.0, ptr %a",
             "%1 = getelementptr inbounds i8, ptr %t, i32 12",
             "%2 = load ptr, ptr %1, align 4, !invariant.load !1",
             "call void %2(ptr %a, ptr %t)",

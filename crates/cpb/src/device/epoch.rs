@@ -59,6 +59,8 @@ pub(super) struct PendingEpoch {
     stored: bool,
     /// Whether a group copy taken leads to it, which the device then goes on holding.
     by_copy: bool,
+    /// The latest epoch the core reported or held: a group copy may lead through several.
+    reported: u16,
 }
 
 /// Whether `owner_key` of the suite of `crypto` is the one `group` names for the epoch after its own
@@ -144,7 +146,9 @@ impl Core<'_> {
         // An update made on the device does not come this way: a host that takes one from others is
         // the host no longer (format 6.5, 11.6).
         let member_records = if held.is_host() { self.write_member_records()? } else { 0 };
-        self.pending_epoch = Some(PendingEpoch { epoch, member_records, queued: false, stored: false, by_copy: false });
+        let reported = epoch.saturating_sub(1);
+        self.pending_epoch =
+            Some(PendingEpoch { epoch, member_records, queued: false, stored: false, by_copy: false, reported });
         self.advance_epoch_records()?;
         self.step(SECTION_EPOCH, here!());
         Ok(())
@@ -213,8 +217,12 @@ impl Core<'_> {
 
     /// A group member moves into `epoch`, the last one of a group copy taken, whose Group is written
     /// (format 11.5).
-    pub(super) const fn move_by_copy(&mut self, epoch: u16) {
-        self.pending_epoch = Some(PendingEpoch { epoch, member_records: 0, queued: true, stored: true, by_copy: true });
+    pub(super) fn move_by_copy(&mut self, epoch: u16) {
+        // A bootstrapped device moves through all of them at once (C.3).
+        let through_each = self.group.filter(|_| !self.is_bootstrapped()).map(|held| held.epoch);
+        let reported = through_each.unwrap_or_else(|| epoch.saturating_sub(1));
+        self.pending_epoch =
+            Some(PendingEpoch { epoch, member_records: 0, queued: true, stored: true, by_copy: true, reported });
     }
 
     /// Whether a change of the group held is being written: a group state, an end of the part
@@ -266,12 +274,43 @@ impl Core<'_> {
         zeroize::Zeroize::zeroize(&mut *self.areas.next_group);
     }
 
+    /// Reports the move into `epoch`, with the group state of `group_state_number` still held.
+    fn report_epoch(&mut self, epoch: u16, group_state_number: u32) -> Result<(), Failure> {
+        let [own_name, group_name] = self.lay_held_names()?;
+        // A group state may have to name the device yet (goal 2).
+        let role = if self.is_bootstrapped() { Role::NewDevice } else { Role::Member };
+        self.report(Event::EpochChanged { epoch, group_state_number, role, own_name, group_name })
+    }
+
+    /// Reports each epoch a group copy leads through before the last one, as the table of events has room:
+    /// a group member takes every owner key update of the copy as one that came alone (C.3, group member,
+    /// `cpb_core_take_group_copy`). Whether all are reported.
+    fn report_epochs_before(&mut self) -> Result<bool, Failure> {
+        let Some(pending) = self.pending_epoch.filter(|pending| pending.stored && pending.by_copy) else {
+            return Ok(true);
+        };
+        let number = self.group.map_or(0, |held| held.group_state_number);
+        for epoch in pending.reported.saturating_add(1)..pending.epoch {
+            if !self.events.has_room(self.event_table) {
+                return Ok(false);
+            }
+            self.report_epoch(epoch, number)?;
+            if let Some(pending) = self.pending_epoch.as_mut() {
+                pending.reported = epoch;
+            }
+        }
+        Ok(true)
+    }
+
     /// Moves into the next epoch once its Group is written and the tables have room for what the
     /// move reports and writes: the core reports `CPB_EVENT_EPOCH_CHANGED`, forgets the sessions
     /// of the other devices, which are of the epoch before, and begins a new session (format 6.5,
     /// 7.1).
     pub(super) fn advance_epoch(&mut self) -> Result<(), Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_EPOCH, location);
+        if !self.report_epochs_before()? {
+            return Ok(());
+        }
         let Some(pending) = self.pending_epoch.filter(|pending| pending.stored) else { return Ok(()) };
         // The largest boot count has no session after it: the core stops (format 13.2).
         let last_session = self.boot_count.checked_add(1).is_none();
@@ -294,15 +333,7 @@ impl Core<'_> {
         self.missing_updates = MissingUpdates::None;
         // A table of one event holds only that the core stopped.
         if room >= events {
-            let [own_name, group_name] = self.lay_held_names()?;
-            self.report(Event::EpochChanged {
-                epoch: held.epoch,
-                group_state_number: held.group_state_number,
-                // A group state may have to name the device yet (goal 2).
-                role: if self.is_bootstrapped() { Role::NewDevice } else { Role::Member },
-                own_name,
-                group_name,
-            })?;
+            self.report_epoch(held.epoch, held.group_state_number)?;
         }
         self.forget_peers();
         self.go_on_as_member(held);

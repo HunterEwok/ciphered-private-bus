@@ -16,7 +16,7 @@
 
 use super::Core;
 use super::config::{Config, Limits};
-use super::events::{EVENT_KIND_EPOCH_CHANGED, EVENT_KIND_SESSION_STARTED};
+use super::events::{EVENT_KIND_EPOCH_CHANGED, Event};
 use super::names::{KeyLocation, RecordKind, Role, Rule, StopReason};
 use super::transmit::Destination;
 use super::unit_group_support::{TEST_EPOCH, TestGroup, owner_key_pair};
@@ -288,7 +288,15 @@ fn a_copy_whose_updates_lead_on_moves_a_member_and_is_kept() {
     let state = late.core.state();
     // The later group state of the copy names it, but it holds that only for its draft.
     assert_eq!((state.role, state.epoch, state.group_state_number), (Role::Member, THIRD_EPOCH, EARLIER));
-    assert_eq!(late.event_kinds(), [EVENT_KIND_EPOCH_CHANGED, EVENT_KIND_SESSION_STARTED]);
+    // It took each of the two updates, and began one session, in the last epoch.
+    late.take_events();
+    let epochs = late.events.drain(..).filter_map(|event| match event {
+        Event::EpochChanged { epoch, group_state_number, role, .. } => Some((epoch, group_state_number, role)),
+        Event::SessionStarted => None,
+        other => panic!("{other:?}"),
+    });
+    let taken = [NEXT_EPOCH, THIRD_EPOCH].map(|epoch| (epoch, EARLIER, Role::Member));
+    assert_eq!(epochs.collect::<Vec<_>>(), taken);
     assert_eq!(kept(late_storage), kept(&storage));
     // It still becomes the host from it, also after a restart.
     let mut restarted = Memory::new(&config, 0);

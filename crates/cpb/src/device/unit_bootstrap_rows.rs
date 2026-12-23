@@ -26,6 +26,8 @@ use super::unit_packets_support::{device_private, sealed_by};
 use super::unit_pipes_support::{Node, assert_sent_back, memories, session_in, signed_with};
 use super::unit_session_support::{START, poll_message};
 use super::unit_support::{Memory, first_suite};
+use crate::codec::unit_samples::{Samples, encode};
+use crate::codec::unit_vectors::withdrawn;
 use crate::codec::{
     Element, LinePacketContent, MessageKind, NamedLine, PACKET_HEADER_LENGTH, PacketContent, PacketKind, Reader,
 };
@@ -48,20 +50,27 @@ const LIFETIME: u32 = 60;
 const LIFETIME_MILLISECONDS: u64 = 60_000;
 /// The directory of the vectors of messages, a file for each cipher suite.
 const VECTORS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/vectors-c227b25/format");
+/// Hashes in the inclusion path of a sample.
+const NO_PATH_HASHES: usize = 0;
 /// Hexadecimal digits of a byte, and the base.
 const DIGITS: usize = 2;
 const RADIX: u32 = 16;
 /// The kinds of packets of a pair exchange and of an exchange of bootstrapping.
 const PACKET_KINDS: usize = 10;
 
-/// The well-formed vectors read as `read_as` in the suite of the tests: the type and the bytes.
+/// The well-formed vectors read as `read_as` in the suite of the tests, without those withdrawn: the type
+/// and the bytes.
 fn well_formed(read_as: &str) -> Vec<(String, Vec<u8>)> {
-    let path = format!("{VECTORS}/{:#06x}.json", first_suite().value());
+    let name = format!("{:#06x}", first_suite().value());
+    let path = format!("{VECTORS}/{name}.json");
     let file: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let vectors = file["vectors"].as_array().unwrap();
     vectors
         .iter()
-        .filter(|vector| vector["read_as"] == read_as && vector["id"].as_str().unwrap().ends_with("/well-formed"))
+        .filter(|vector| {
+            let id = vector["id"].as_str().unwrap();
+            vector["read_as"] == read_as && id.ends_with("/well-formed") && !withdrawn(&name, id)
+        })
         .map(|vector| {
             let text = vector["bytes"].as_str().unwrap();
             let bytes = (0..text.len()).step_by(DIGITS).map(|at| {
@@ -77,7 +86,10 @@ fn well_formed(read_as: &str) -> Vec<(String, Vec<u8>)> {
 /// those whose type is in `checked` by a check of their own, every other as of no kind it takes.
 fn assert_discards_every_message(nodes: &mut [Node<'_>], to: usize, checked: &[&str]) {
     let before = nodes[to].core.state();
-    let messages = well_formed("message");
+    let mut messages = well_formed("message");
+    // The vector of this kind is withdrawn; a sample stands in its place.
+    let sample = Samples::new(first_suite()).announcement_with_line(NO_PATH_HASHES);
+    messages.push(("AnnouncementWithLine".to_owned(), encode(first_suite(), &sample)));
     assert!(checked.iter().all(|name| messages.iter().any(|(given, _)| given == name)));
     for (name, bytes) in messages {
         let discarded = deliver(nodes, to, HOST, &bytes);

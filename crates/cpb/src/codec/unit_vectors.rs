@@ -65,7 +65,7 @@ const WITHDRAWN: &[(&str, &str, &str)] = &[
 ];
 
 /// Whether the vector `id` of `file` is withdrawn from [`RELEASE`].
-fn withdrawn(file: &str, id: &str) -> bool {
+pub(crate) fn withdrawn(file: &str, id: &str) -> bool {
     WITHDRAWN.iter().any(|&(release, name, withdrawn_id)| release == RELEASE && name == file && withdrawn_id == id)
 }
 

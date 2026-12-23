@@ -281,7 +281,10 @@ the command sets another number for a long run, and `CPB_CONFORMANCE_FILTER=fuzz
 alone. An input whose calls have not returned within the limit, five seconds unless
 `CPB_FUZZ_INPUT_SECONDS` sets another, ends the run with the result line of that input, which names
 the limit, as a fuzzer does with a hang. With `CPB_FUZZ_PROGRESS` naming a file, each fuzzer appends
-to it how many of its inputs it has given, every thousand.
+to it how many of its inputs it has given, every thousand. With `CPB_FUZZ_SCHEDULE_SEED` set to the seed
+of a result line of the schedules, only that schedule is played again, and if it fails, a further result
+line gives the account of its run: what every device was asked, sent, took, reported and logged, in order,
+and what it holds at the end.
 
 The build fetches the commit into a temporary folder, builds the package `cpb-ffi` there with
 `cargo rustc --release --locked`, keeps only the static library and deletes the folder. It shows

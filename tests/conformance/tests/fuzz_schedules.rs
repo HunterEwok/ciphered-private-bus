@@ -16,6 +16,8 @@
 //! passes between two of them.
 //!
 //! A run gives `CPB_FUZZ_INPUTS` steps in all, 200 unless set, in schedules of `SCHEDULE_STEPS`.
+//! With `CPB_FUZZ_SCHEDULE_SEED` set to the seed of a result line it plays that schedule alone, and a schedule
+//! that fails then adds the account of its run (`cpb_conformance::account`).
 
 #![deny(
     clippy::unwrap_used,
@@ -24,6 +26,7 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
+use cpb_conformance::account::account;
 use cpb_conformance::fuzz::{self, Watchdog, too_long};
 use cpb_conformance::group::{
     Group, begin_member_sessions, event_kinds, group_with_members, reported, settle_network, state_of, step, step_ok,
@@ -322,6 +325,20 @@ fn works_again(world: &mut World, test: &str, group: &Group) -> Result<(), Failu
     )
 }
 
+/// Records the account of a schedule that failed and is played again.
+fn tell_the_run(world: &mut World, test: &str, group: &Group, steps: &[(usize, String)]) -> Result<(), Failure> {
+    let told = account(world, &devices(group), steps)?;
+    let claim = Claim {
+        test,
+        requirements: &[],
+        section: "api.md 5.3, 9.1, 9.2",
+        expected: "no finding in this schedule; what follows is the account of its run",
+        strength: Strength::Required,
+    };
+    record(world, claim, &told, false)?;
+    Ok(())
+}
+
 /// Random schedules of a group: the oracle of the bus model holds after every step, every call
 /// returns a status the text gives it, and the group works again once the network does.
 #[test]
@@ -331,27 +348,30 @@ fn fuzz_schedules_of_a_group() -> Result<(), Failure> {
     const SECTION: &str = "models/bus/bus.pyv; api.md 9.1";
     let suite = run_suite(TEST)?;
     let watchdog = Watchdog::start();
-    let schedules = fuzz::inputs().div_ceil(SCHEDULE_STEPS).max(1);
+    let asked = fuzz::schedule_seed_asked();
+    let first = asked.map_or(0, |seed| SEED ^ seed);
+    let schedules = asked.map_or_else(|| fuzz::inputs().div_ceil(SCHEDULE_STEPS).max(1), |_| 1);
     let all_steps = schedules.saturating_mul(SCHEDULE_STEPS);
     let mut failed = Vec::new();
-    for schedule in 0..schedules {
+    for schedule in (first..).zip(0..schedules).map(|(schedule, _)| schedule) {
         let mut world = World::new(SEED ^ schedule);
         let mut group = group_with_members(&mut world, TEST, suite, MEMBERS)?;
         world.faults = Faults { drop_one_in: DROP_ONE_IN, duplicate_one_in: DUPLICATE_ONE_IN, reorder: true };
         let mut random = Random::new(world.seed);
         let mark = world.mark();
-        let mut taken = Vec::new();
+        let mut steps = Vec::new();
+        let failed_before = failed.len();
         let mut is_broken = false;
         for round in 0..SCHEDULE_STEPS {
             let action = ACTIONS.get(pick(&mut random, ACTIONS.len())).copied().unwrap_or(Action::Deliver);
-            taken.push(action);
             let label = format!("schedule {schedule}, step {round} ({action:?})");
+            steps.push((world.mark(), label.clone()));
             watchdog.begin(too_long(TEST, SECTION, world.seed, &label));
             let outcome = take(&mut world, &mut random, (TEST, &mut group), action, round);
             watchdog.end();
             fuzz::progress(
                 TEST,
-                schedule.saturating_mul(SCHEDULE_STEPS).saturating_add(round).saturating_add(1),
+                schedule.saturating_sub(first).saturating_mul(SCHEDULE_STEPS).saturating_add(round).saturating_add(1),
                 all_steps,
             );
             if let Err(error) = outcome {
@@ -383,17 +403,21 @@ fn fuzz_schedules_of_a_group() -> Result<(), Failure> {
         let observed = format!(
             "schedule {schedule}: {} steps, each within a limit of {} seconds; calls that returned \
              another status: {found:?}",
-            taken.len(),
+            steps.len(),
             watchdog.limit().as_secs()
         );
         if !found.is_empty() {
             failed.push(observed.clone());
         }
         record(&world, claim, &observed, found.is_empty())?;
+        steps.push((world.mark(), format!("schedule {schedule}, after its steps")));
         if world.violations().is_empty() && !is_broken {
             if let Err(failure) = works_again(&mut world, TEST, &group) {
                 failed.push(format!("schedule {schedule}, after its steps: {failure:?}"));
             }
+        }
+        if asked.is_some() && failed.len() > failed_before {
+            tell_the_run(&mut world, TEST, &group, &steps)?;
         }
     }
     fail_if_any(TEST, SEED, &failed)

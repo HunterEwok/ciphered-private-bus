@@ -1,0 +1,214 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+"""Tests for measure_library.py: the depth of small call graphs whose answer is plain, the
+judgment against a limit, the size of an image, and measurements.toml itself.
+
+Run: python3 -m unittest discover -s .github/scripts -p 'test_measure_library.py'
+"""
+
+import sys
+import types
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import elf_object
+import llvm_call_graph as ir
+import measure_library as m
+
+# A function that calls itself, as both manglings of Rust write its name, and its activations.
+LEGACY_NAME = "_ZN4core4sort9quicksort17h0123456789abcdefE"
+NAME = "_RNvNtCs1234_4core4sort9quicksort"
+WRITER = "_RNvXs_Cs1234_3cpbNtB4_7ForwardNtB4_4Sink3put"
+ACTIVATIONS = {"quicksort": 7, "put": 3}
+
+RUNTIME = m.RUNTIME_MODULE_PREFIX + "0"
+
+
+def target(return_address=0, outside=()):
+    return m.Target("small", "triple", 4, return_address, frozenset(outside), None)
+
+
+def graph(modules, on=None):
+    """A graph from a text and the frames of each module."""
+    compiled = {
+        name: m.CompiledModule(name, ir.read_module(text, 4), frames) for name, (text, frames) in modules.items()
+    }
+    return m.CallGraph(compiled, on or target())
+
+
+def function(name, *lines, head="void"):
+    body = "\n".join(f"  {line}" for line in lines)
+    return f"define {head} @{name}(ptr %a, ptr %t) {{\n{body}\n}}\n"
+
+
+def call(name):
+    return f"call void @{name}(ptr %a, ptr %t)"
+
+
+class Stack(unittest.TestCase):
+    def depth(self, modules, on=None):
+        return self.measure(modules, on).depth_by_function["cpb_f"]
+
+    def measure(self, modules, on=None):
+        return m.measure_stack(graph(modules, on), ["cpb_f"], ACTIVATIONS)
+
+    def test_the_deepest_branch_counts(self):
+        text = function("cpb_f", call("a"), call("b")) + function("a", call("b")) + function("b") + function("c")
+        self.assertEqual(self.depth({"m": (text, {"cpb_f": 10, "a": 5, "b": 7, "c": 900})}), 22)
+
+    def test_return_addresses_count_where_the_target_has_them(self):
+        text = function("cpb_f", call("a")) + function("a")
+        self.assertEqual(self.depth({"m": (text, {"cpb_f": 10, "a": 5})}, target(return_address=8)), 31)
+
+    def test_a_function_of_another_module(self):
+        modules = {
+            "m": (function("cpb_f", call("a")) + "declare void @a(ptr, ptr)\n", {"cpb_f": 1}),
+            "n": (function("a"), {"a": 2}),
+        }
+        self.assertEqual(self.depth(modules), 3)
+
+    def test_an_alias_is_followed(self):
+        text = function("cpb_f", call("other")) + function("a") + "@other = alias void (ptr, ptr), ptr @a\n"
+        self.assertEqual(self.depth({"m": (text, {"cpb_f": 1, "a": 2})}), 3)
+
+    def test_the_runtime_is_below_every_function(self):
+        modules = {
+            "m": (function("cpb_f"), {"cpb_f": 1}),
+            RUNTIME: (
+                function("__divide", call("helper")) + function("helper") + function("sine"),
+                {"__divide": 4, "helper": 8, "sine": 500},
+            ),
+        }
+        self.assertEqual(self.depth(modules), 13)
+
+    def test_a_call_that_never_returns_does_not_count(self):
+        text = function("cpb_f", call("stop") + " #1") + function("stop") + "attributes #1 = { noreturn }\n"
+        self.assertEqual(self.depth({"m": (text, {"cpb_f": 1, "stop": 100})}), 1)
+
+    def circle(self, first, second):
+        """A function of the interface, a circle of two functions, and one function below them."""
+        text = function("cpb_f", call(first)) + function(first, call(second)) + function("c")
+        text += function(second, call(first), call("c"))
+        return self.measure({"m": (text, {"cpb_f": 1, first: 10, second: 20, "c": 5})})
+
+    def test_a_circle_counts_by_the_function_it_is_named_by(self):
+        for name in (LEGACY_NAME, NAME):
+            with self.subTest(name=name):
+                result = self.circle("a", name)
+                self.assertEqual(result.depth_by_function["cpb_f"], 1 + ACTIVATIONS["quicksort"] * 30 + 5)
+                self.assertEqual(result.not_counted, [])
+
+    def test_the_largest_number_of_a_circle_counts(self):
+        result = self.circle(WRITER, NAME)
+        self.assertEqual(result.depth_by_function["cpb_f"], 1 + ACTIVATIONS["quicksort"] * 30 + 5)
+
+    def test_a_function_that_calls_itself_is_a_circle(self):
+        text = function("cpb_f", call(NAME)) + function(NAME, call(NAME))
+        modules = {"m": (text, {"cpb_f": 1, NAME: 10})}
+        self.assertEqual(self.depth(modules), 1 + ACTIVATIONS["quicksort"] * 10)
+
+    def test_a_circle_without_a_number_does_not_pass(self):
+        result = self.circle("a", "_RNvNtCs1234_4core4sort14quicksort_more")
+        self.assertEqual(result.not_counted, ["_RNvNtCs1234_4core4sort14quicksort_more", "a"])
+        passed, lines = m.judge(result, "t", "b", 1000)
+        self.assertFalse(passed)
+        self.assertIn("names no function of a circle", lines[0])
+        self.assertEqual([line.strip() for line in lines[1:]], result.not_counted)
+
+    def test_a_name_is_whole(self):
+        self.assertTrue(m.has_name(WRITER, "put"))
+        for symbol in ("_RNvCs1234_3cpb7put_u16", "_RNvCs1234_3cpb6output", "put"):
+            with self.subTest(symbol=symbol):
+                self.assertFalse(m.has_name(symbol, "put"))
+
+    def test_a_method_is_found_by_its_types_and_place(self):
+        table = "@vtable.0 = constant <{ [12 x i8], ptr, ptr }> <{ [12 x i8] zeroinitializer, ptr @a, ptr @b }>\n"
+        text = function(
+            "cpb_f",
+            "%1 = getelementptr inbounds i8, ptr %t, i32 12",
+            "%2 = load ptr, ptr %1, align 4, !invariant.load !1",
+            "call void %2(ptr %a, ptr %t)",
+        )
+        frames = {"cpb_f": 1, "a": 10, "b": 100}
+        self.assertEqual(self.depth({"m": (table + text + function("a") + function("b"), frames)}), 11)
+        # A pointer from another place may lead to any function with these types.
+        unknown = text.replace(", !invariant.load !1", "")
+        self.assertEqual(self.depth({"m": (table + unknown + function("a") + function("b"), frames)}), 101)
+
+    def test_what_is_not_known_is_refused(self):
+        pointer = function("cpb_f", "call void %t(ptr %a)")
+        for text, frames, message in (
+            (pointer, {"cpb_f": 1}, "leads to no known function"),
+            (function("cpb_f", call("gone")), {"cpb_f": 1}, "no module holds"),
+            (function("cpb_f"), {}, "changes at run time"),
+            (function("other"), {"other": 1}, "has no function cpb_f"),
+        ):
+            with self.subTest(message=message), self.assertRaisesRegex(m.MeasureError, message):
+                self.depth({"m": (text, frames)})
+
+    def test_functions_of_the_platform_are_named_and_not_counted(self):
+        measured = graph({"m": (function("cpb_f", call("memcpy")), {"cpb_f": 1})}, target(outside=["memcpy"]))
+        result = m.measure_stack(measured, ["cpb_f"], ACTIVATIONS)
+        self.assertEqual(result.depth_by_function, {"cpb_f": 1})
+        self.assertIn("Functions of the C library, not counted: memcpy", result.lines)
+
+
+class Limit(unittest.TestCase):
+    RESULT = m.StackResult({"cpb_a": 100, "cpb_b": 50}, "cpb_a", [])
+
+    def test_within_the_limit(self):
+        self.assertTrue(m.judge(self.RESULT, "t", "b", 100)[0])
+
+    def test_over_the_limit_names_each_function(self):
+        passed, lines = m.judge(self.RESULT, "t", "b", 49)
+        self.assertFalse(passed)
+        self.assertIn("takes 100 bytes (cpb_a), over deepest_stack_limit_bytes.t.b = 49", lines[0])
+        self.assertEqual([line.split() for line in lines[1:]], [["100", "cpb_a"], ["50", "cpb_b"]])
+
+    def test_no_limit_does_not_pass(self):
+        passed, lines = m.judge(self.RESULT, "t", "b", None)
+        self.assertFalse(passed)
+        self.assertIn("is not set", lines[0])
+
+
+class Image(unittest.TestCase):
+    def test_sections_by_their_use(self):
+        loaded, writable = elf_object.FLAG_LOADED, elf_object.FLAG_WRITABLE
+        rows = (
+            (".text", 1, loaded | elf_object.FLAG_EXECUTABLE, 1000),
+            (".rodata", 1, loaded, 200),
+            (".data", 1, loaded | writable, 30),
+            (".bss", elf_object.SECTION_WITHOUT_BYTES, loaded | writable, 4),
+            (".ARM.exidx", 1, loaded, 7),
+            (".debug_info", 1, 0, 9999),
+        )
+        sections = [elf_object.Section(name, kind, flags, 0, size, 0, 0) for name, kind, flags, size in rows]
+        size = m.size_of_image(types.SimpleNamespace(sections=sections))
+        self.assertEqual((size.flash(), size.static_memory(), size.unwinding_tables), (1230, 34, 7))
+
+
+class Configuration(unittest.TestCase):
+    def test_the_file_of_the_repository(self):
+        config = m.read_config(m.CONFIG.read_text(encoding="utf-8"))
+        self.assertGreaterEqual(sum(target.board is not None for target in config.targets.values()), 2)
+        self.assertTrue({"full", "without-host"} <= set(config.builds))
+
+    def test_a_limit_of_no_build_is_refused(self):
+        text = m.CONFIG.read_text(encoding="utf-8") + "\n[deepest_stack_limit_bytes.missing]\nfull = 1\n"
+        with self.assertRaisesRegex(m.MeasureError, "names no target or no build"):
+            m.read_config(text)
+
+    def test_activations_below_one_are_refused(self):
+        text = m.CONFIG.read_text(encoding="utf-8").replace("quicksort = 31", "quicksort = 0")
+        with self.assertRaisesRegex(m.MeasureError, "activations of quicksort"):
+            m.read_config(text)
+
+    def test_the_interface_has_functions(self):
+        self.assertIn("cpb_core_receive", m.interface_functions())
+
+
+if __name__ == "__main__":
+    unittest.main()

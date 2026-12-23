@@ -1,0 +1,71 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# What .github/scripts/measure_library.py measures, and the deepest stack that a call of the
+# library may use on every build target (docs/spec/api.md, Section 2.7).
+
+# A computer: 64-bit x86 with an operating system. The library calls the listed functions of the
+# platform's C library; their stack belongs to the platform and is not counted.
+[target.x86_64]
+triple = "x86_64-unknown-linux-gnu"
+pointer_bytes = 8
+# The call instruction stores the return address on the stack, outside the frames that the
+# compiler reports; the other targets keep it in a register, and the frame holds it when saved.
+return_address_bytes = 8
+outside_functions = ["bcmp", "memcmp", "memcpy", "memmove", "memset", "strlen"]
+
+# A microcontroller with an Arm Cortex-M4F core. The board of the example is the Nordic nRF52840.
+[target.cortex-m4f]
+triple = "thumbv7em-none-eabihf"
+board = "nRF52840: 1 MB of flash, 256 KB of RAM"
+pointer_bytes = 4
+return_address_bytes = 0
+outside_functions = []
+
+# A microcontroller with a 32-bit RISC-V core. The board of the example is the Espressif ESP32-C6.
+[target.riscv32imac]
+triple = "riscv32imac-unknown-none-elf"
+board = "ESP32-C6: 512 KB of SRAM, flash outside the chip or in its package"
+pointer_bytes = 4
+return_address_bytes = 0
+outside_functions = []
+
+# Every part of the interface and the cipher suites of the default build.
+[build.full]
+cargo_arguments = []
+
+# A group member that never hosts the group, with the same cipher suites.
+[build.without-host]
+cargo_arguments = [
+  "--no-default-features",
+  "--features",
+  "key-in-library,suite-0x0001,suite-0x0002,suite-0x0003,suite-0x0004",
+]
+
+# The least build of a small device: no host, one cipher suite without post-quantum algorithms.
+[build.without-host-suite-0x0001]
+cargo_arguments = ["--no-default-features", "--features", "key-in-library,suite-0x0001"]
+
+# Functions that call themselves, directly or through others: at most how many activations of the
+# function are on the stack at once. The names stand without their path. A circle of calls that
+# holds none of these functions does not pass the check.
+[activations_in_a_circle]
+# The writers of messages: a message, a part of it with its own length, and a part of that part.
+put = 3
+# The signature SLH-DSA-SHA2-192s, crate slh-dsa: nodes of a FORS tree of height a = 14 are computed
+# up to height 13, one activation for every height from 0 (FIPS 205, Algorithm 15 and Table 2).
+fors_node = 14
+# The same signature: nodes of an XMSS tree up to its height h' = 9 (FIPS 205, Algorithm 9).
+xmss_node = 10
+# Sorting in `core`: n elements take at most 2 * floor(log2(n)) + 1 activations. The longest list
+# that is sorted is the member keys of a group state, 65535 elements.
+quicksort = 31
+# The choice of a pivot for that sorting, `core`: every activation takes an eighth of the elements,
+# 8191, 1023, 127, 15 and 1.
+median3_rec = 5
+
+# The limits in bytes, by the names of the target and the build. A build without a limit is
+# measured but does not pass the check. The form is
+#   [deepest_stack_limit_bytes.cortex-m4f]
+#   without-host = BYTES
+[deepest_stack_limit_bytes]

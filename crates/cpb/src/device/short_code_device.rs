@@ -120,18 +120,6 @@ pub(super) struct CodeRecords {
     pub(super) failures: RecordPlace,
 }
 
-impl CodeRecords {
-    /// Takes the confirmation of the deletion `content` of one of the two. One that failed is asked for again
-    /// after the next start, when the record is given back.
-    pub(super) fn deleted(&mut self, content: &StoreContent, written: bool) {
-        if matches!(content, StoreContent::DeleteShortCodeRegistration) {
-            self.registration.deleted(written);
-        } else {
-            self.failures.deleted(written);
-        }
-    }
-}
-
 /// What a new device holds of its short bootstrapping code beside the exchange.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct OwnShortCode {

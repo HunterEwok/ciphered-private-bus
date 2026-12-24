@@ -109,6 +109,10 @@ The rest of this file records the conventions the maintainer follows.
   parser"`), followed by a blank line and details if needed.
 - **Changelog.** User-visible or protocol-visible changes go into
   [CHANGELOG.md](CHANGELOG.md) under *Unreleased*.
+- **Speed.** An operation of the library may take only a little more instructions after a change than
+  before it. When more is meant, add an entry of `[[speed.accepted_growth]]` with the reason to
+  `.github/measurements.toml` in the same change. `python3 .github/scripts/measure_speed.py main`
+  compares as CI does (requires Valgrind).
 - **Rust code.** `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and
   `cargo test` must pass. New protocol or cryptographic code must include unit tests and,
   where applicable, deterministic test vectors.

@@ -1,0 +1,61 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# Compares how many instructions the operations of the library take in this commit and in the one
+# before it on the main branch, and fails when one grows beyond its limit in
+# .github/measurements.toml. Both are counted in one job, so the processor of the machine plays no
+# part. The table is in the summary of the job.
+
+name: speed
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: speed-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  speed:
+    name: speed
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      # The commit of a pull request merges it into the main branch, which is its first parent.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Test the comparison
+        run: python3 -m unittest discover -s .github/scripts -p 'test_measure_speed.py'
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Check the form of the program that is counted
+        working-directory: tools/speed
+        run: cargo fmt --check
+      - name: Install Valgrind
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends valgrind
+      - name: Count the instructions before and after
+        run: >-
+          python3 .github/scripts/measure_speed.py 'HEAD^1'
+          --folder "$RUNNER_TEMP/speed" --summary "$GITHUB_STEP_SUMMARY"
+      - name: Lint the program that is counted
+        working-directory: tools/speed
+        env:
+          CPB_LIBRARY_DIR: ${{ runner.temp }}/speed/head-library
+        run: cargo clippy --locked -- -D warnings

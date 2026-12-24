@@ -77,10 +77,10 @@ jobs:
         run: rustup target add thumbv7em-none-eabihf
       - name: Build the crates for the bare-metal target
         run: |
-          cargo build -p cpb --target thumbv7em-none-eabihf --release --locked
-          cargo build -p cpb --target thumbv7em-none-eabihf --release --locked --no-default-features
+          cargo build -p ciphered-private-bus --target thumbv7em-none-eabihf --release --locked
+          cargo build -p ciphered-private-bus --target thumbv7em-none-eabihf --release --locked --no-default-features
           for feature in suite-0x0001 suite-0x0002 suite-0x0003 suite-0x0004 suite-0x0005 suite-0x0006; do
-            cargo build -p cpb --target thumbv7em-none-eabihf --release --locked --no-default-features --features "$feature"
+            cargo build -p ciphered-private-bus --target thumbv7em-none-eabihf --release --locked --no-default-features --features "$feature"
           done
           cargo build -p cpb-ffi --target thumbv7em-none-eabihf --release --locked
           cargo build -p cpb-ffi --target thumbv7em-none-eabihf --release --locked --no-default-features
@@ -197,9 +197,9 @@ jobs:
         env:
           CARGO_PROFILE_DEV_OPT_LEVEL: 2
         run: |
-          cargo test -p cpb --locked --no-default-features
+          cargo test -p ciphered-private-bus --locked --no-default-features
           for feature in suite-0x0001 suite-0x0002 suite-0x0003 suite-0x0004 suite-0x0005 suite-0x0006; do
-            cargo test -p cpb --locked --no-default-features --features "$feature"
+            cargo test -p ciphered-private-bus --locked --no-default-features --features "$feature"
           done
 
   c-link:
@@ -271,9 +271,9 @@ jobs:
       - name: Fetch the published vectors
         run: sh crates/cpb/testdata/fetch-sources.sh
       - name: Clippy with the tests of the published vectors
-        run: cargo clippy -p cpb --all-targets --all-features --locked -- -D warnings
+        run: cargo clippy -p ciphered-private-bus --all-targets --all-features --locked -- -D warnings
       - name: Test against the published vectors
-        run: cargo test -p cpb --all-features --locked
+        run: cargo test -p ciphered-private-bus --all-features --locked
 
   mldsa-native:
     name: ML-DSA for little memory
@@ -316,19 +316,19 @@ jobs:
           CARGO_PROFILE_DEV_OPT_LEVEL: 2
         run: |
           for feature in suite-0x0002 suite-0x0003 suite-0x0004; do
-            cargo test -p cpb --locked --no-default-features --features "$feature"
+            cargo test -p ciphered-private-bus --locked --no-default-features --features "$feature"
           done
       - name: Test ML-DSA against the published vectors
         env:
           RUSTFLAGS: --cfg cpb_mldsa_backend="mldsa_native" --cfg cpb_published_vectors
         run: |
           sh crates/cpb/testdata/fetch-sources.sh
-          cargo test -p cpb --locked mldsa
+          cargo test -p ciphered-private-bus --locked mldsa
       - name: Refuse a build with an unknown implementation
         env:
           RUSTFLAGS: --cfg cpb_mldsa_backend="unknown"
         run: |
-          if cargo check -p cpb --locked 2> "$RUNNER_TEMP/refusal"; then
+          if cargo check -p ciphered-private-bus --locked 2> "$RUNNER_TEMP/refusal"; then
             echo "::error::a build with an unknown value of cpb_mldsa_backend passes"
             exit 1
           fi

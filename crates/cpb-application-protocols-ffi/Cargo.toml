@@ -34,7 +34,7 @@ suite-0x0005 = ["cpb-ffi/suite-0x0005"]
 suite-0x0006 = ["cpb-ffi/suite-0x0006"]
 
 [dependencies]
-cpb = { path = "../cpb", default-features = false }
+cpb = { workspace = true }
 cpb-application-protocols = { path = "../cpb-application-protocols" }
 cpb-ffi = { path = "../cpb-ffi", default-features = false }
 

@@ -1,0 +1,53 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# Packs the crates that are published on crates.io and builds them from the packages, as a publication
+# does, without sending anything.
+
+name: packages
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: packages-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  packages:
+    name: publish dry run
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Check that each package holds its README and license and no test data
+        run: |
+          for package in ciphered-private-bus-mldsa-native ciphered-private-bus; do
+            cargo package --locked --list -p "$package" > "$RUNNER_TEMP/files"
+            for file in README.md LICENSE; do
+              grep -Fxq "$file" "$RUNNER_TEMP/files" || { echo "$package: no $file"; exit 1; }
+            done
+            if grep '^testdata/' "$RUNNER_TEMP/files"; then
+              echo "$package: holds test data"
+              exit 1
+            fi
+          done
+      - name: Pack both packages and build them from the packages
+        run: cargo publish --dry-run --locked -p ciphered-private-bus-mldsa-native -p ciphered-private-bus

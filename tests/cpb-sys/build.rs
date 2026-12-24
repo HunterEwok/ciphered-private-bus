@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (C) 2026 HunterEwok
 
-//! Links the library of include/cpb.h named by `CPB_LIBRARY_DIR`, and checks that the Rust
-//! declarations lay out every structure as the C compiler does: it builds and runs layout.c, whose
-//! output is a list of compile-time assertions that src/lib.rs includes.
+//! The build script of each crate of declarations. It links the library named by `CPB_LIBRARY_DIR`,
+//! and checks that the Rust declarations lay out every structure as the C compiler does: it builds and
+//! runs the layout.c of the crate, whose output is a list of compile-time assertions that its
+//! src/lib.rs includes.
 
 #![allow(clippy::print_stdout, reason = "a build script speaks to Cargo on its standard output")]
 
@@ -20,7 +21,7 @@ fn main() {
     println!("cargo::rerun-if-env-changed={LIBRARY_DIRECTORY}");
     println!("cargo::rerun-if-env-changed={C_COMPILER}");
     println!("cargo::rerun-if-changed=layout.c");
-    println!("cargo::rerun-if-changed=../../include/cpb.h");
+    println!("cargo::rerun-if-changed=../../include");
     if let Err(message) = run() {
         // A build script reports a failure by panicking; the message names the cause.
         panic!("{message}");

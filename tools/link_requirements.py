@@ -1,6 +1,9 @@
 # SPDX-License-Identifier: MPL-2.0
 # Copyright (C) 2026 HunterEwok
-"""Writes into tests/requirements.toml the tests that cite each row.
+"""Writes into the requirement tables the tests that cite each row.
+
+tests/requirements.toml holds the rows of the tests of tests/conformance/, and
+tests/application-protocols.toml those of tests/application-protocols/.
 
 A test of the bus names the rows it checks in its documentation, one `Requirement: <identifier>`
 line each, in the doc comment of its function; a citation in the doc comment of a file would name
@@ -21,8 +24,11 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-TABLE = ROOT / "tests" / "requirements.toml"
-TEST_FOLDER = ROOT / "tests" / "conformance" / "tests"
+# Each table with the folder of the tests that cite its rows.
+TABLES = {
+    ROOT / "tests" / "requirements.toml": ROOT / "tests" / "conformance" / "tests",
+    ROOT / "tests" / "application-protocols.toml": ROOT / "tests" / "application-protocols" / "tests",
+}
 
 CITATION = re.compile(r"^\s*/// Requirement: ([A-Z]+-\d+)\s*$")
 FILE_CITATION = re.compile(r"^\s*//! Requirement: ([A-Z]+-\d+)\s*$")
@@ -56,18 +62,18 @@ def citations_of_file(path: Path) -> dict[str, set[str]]:
     return cited
 
 
-def all_citations() -> dict[str, set[str]]:
+def all_citations(folder: Path) -> dict[str, set[str]]:
     cited: dict[str, set[str]] = {}
-    for path in sorted(TEST_FOLDER.glob("*.rs")):
+    for path in sorted(folder.glob("*.rs")):
         for row, tests in citations_of_file(path).items():
             cited.setdefault(row, set()).update(tests)
     return cited
 
 
-def file_citations() -> list[str]:
+def file_citations(folder: Path) -> list[str]:
     """Each citation that stands in the doc comment of a file, which says of no test what it checks."""
     found = []
-    for path in sorted(TEST_FOLDER.glob("*.rs")):
+    for path in sorted(folder.glob("*.rs")):
         for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             if match := FILE_CITATION.match(line):
                 found.append(f"{path.relative_to(ROOT).as_posix()}:{number}: {match.group(1)}")
@@ -99,23 +105,27 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--check", action="store_true", help="fail if a row lacks a test that cites it")
     arguments = parser.parse_args(argv)
-    misplaced = file_citations()
+    misplaced = [place for folder in TABLES.values() for place in file_citations(folder)]
     if misplaced:
         print("citations in the doc comment of a file, not of a test: " + ", ".join(misplaced))
         return 1
-    text = TABLE.read_text(encoding="utf-8")
-    result, changed = linked(text, all_citations())
-    if arguments.check:
-        if changed:
-            print(f"rows that lack a test citing them: {', '.join(changed)}")
-            print("run python3 tools/link_requirements.py")
-            return 1
-        print("every citing test is in its row")
-        return 0
-    if result != text:
-        TABLE.write_text(result, encoding="utf-8")
-    print(f"rows changed: {len(changed)}")
-    return 0
+    unlinked = False
+    for table, folder in TABLES.items():
+        text = table.read_text(encoding="utf-8")
+        result, changed = linked(text, all_citations(folder))
+        name = table.relative_to(ROOT).as_posix()
+        if arguments.check and changed:
+            print(f"{name}: rows that lack a test citing them: {', '.join(changed)}")
+            unlinked = True
+        elif arguments.check:
+            print(f"{name}: every citing test is in its row")
+        else:
+            if result != text:
+                table.write_text(result, encoding="utf-8")
+            print(f"{name}: rows changed: {len(changed)}")
+    if unlinked:
+        print("run python3 tools/link_requirements.py")
+    return 1 if unlinked else 0
 
 
 if __name__ == "__main__":

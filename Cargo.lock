@@ -162,6 +162,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "cpb-application-protocols"
+version = "0.0.0"
+dependencies = [
+ "cpb",
+]
+
+[[package]]
+name = "cpb-application-protocols-ffi"
+version = "0.0.0"
+dependencies = [
+ "cpb",
+ "cpb-application-protocols",
+ "cpb-ffi",
+]
+
+[[package]]
 name = "cpb-ffi"
 version = "0.0.0"
 dependencies = [
@@ -173,6 +189,14 @@ name = "cpb-mldsa-native"
 version = "0.0.0"
 dependencies = [
  "cc",
+]
+
+[[package]]
+name = "cpb-tcp-example"
+version = "0.0.0"
+dependencies = [
+ "cpb",
+ "cpb-application-protocols",
 ]
 
 [[package]]

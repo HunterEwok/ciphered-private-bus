@@ -30,15 +30,17 @@ use cpb_conformance::group::{
 use cpb_conformance::json::{self, Value};
 use cpb_conformance::manage::{Change, approve, approve_in_flight};
 use cpb_conformance::observe::{deliver_holding, required};
-use cpb_conformance::states::{discard_claim, discards_naming};
+use cpb_conformance::states::{discard_claim, discards_naming, message_kind};
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record, skip};
 use cpb_simulator::interface::{Destination, EventDetail};
 use cpb_simulator::results::Outcome;
 use cpb_simulator::{DeviceConfig, Envelope, Participant, World};
-use cpb_sys::{cpb_check, cpb_cipher_suite, cpb_event_kind, cpb_status};
+use cpb_sys::{cpb_check, cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_status};
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x5045_4552_5331;
+const SESSION_ANNOUNCEMENT: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_SESSION_ANNOUNCEMENT;
+const ADDRESSED_ANNOUNCEMENT: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_ADDRESSED_SESSION_ANNOUNCEMENT;
 /// Room for the sessions of the host and of one other device.
 const HOST_AND_ONE_OTHER: u32 = 2;
 /// Room for the sessions of two devices.
@@ -567,13 +569,14 @@ fn an_announcement_that_fails_a_check_begins_no_session() -> Result<(), Failure>
 
 /// A group member with room for two sessions starts again while its host is out of reach and takes those
 /// of two other members. The host, back with a later group state, shows it to the member in a `HostLine`:
-/// neither of the two has shown its line in it. The host's own announcement then finds no room: the
-/// member discards it, forgets the two and begins a new session, in which it holds the session of the
-/// host (format 7.4, 7.5).
+/// neither of the two has shown its line in it. The host's own announcement, that of a new session or its
+/// answer addressed to the member's session, then finds no room: the member discards it, forgets the two and
+/// begins a new session, in which it holds the session of the host (format 7.4, 7.5).
 ///
 /// Requirement: R-094
 /// Requirement: F-045
 /// Requirement: T-013
+/// Requirement: T-014
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_member_without_room_for_its_host_begins_a_new_session() -> Result<(), Failure> {
@@ -581,32 +584,37 @@ fn a_member_without_room_for_its_host_begins_a_new_session() -> Result<(), Failu
         "tests/conformance/tests/peer_capacity.rs::a_member_without_room_for_its_host_begins_a_new_session";
     let mut failed = Vec::new();
     for suite in supported_suites(TEST, &mut failed) {
-        let mut room = room_for(TEST, suite, TWO_DEVICES)?;
-        let others = [
-            join(&mut room.world, TEST, &room.captured, &mut room.group, "first other member")?,
-            join(&mut room.world, TEST, &room.captured, &mut room.group, "second other member")?,
-        ];
-        let announcement = room.meet_the_host_without_room(TEST, &others)?;
-        let given = room.give(&announcement.from_address, announcement.bytes)?;
-        let forgotten = room.held(&others[0].reference)?.is_none() && room.held(&others[1].reference)?.is_none();
-        settle_network(&mut room.world, TEST)?;
-        let host = room.group.host.reference.clone();
-        let held = room.held(&host)?;
-        let claim = required(
-            TEST,
-            &["R-094", "F-045", "T-013"],
-            "format 7.4, 7.5",
-            "a group member without room for the session of its host discards the host's announcement naming \
-             CPB_CHECK_CAPACITY, forgets the sessions of the devices that have not shown their line in the group state \
-             it holds and begins one new session, in which it holds the session of the host",
-        );
-        let observed = format!(
-            "{}; the sessions of the two others forgotten {forgotten}; boot count of the host's session held then \
-             {held:?}",
-            given.observed
-        );
-        if record(&room.world, claim, &observed, given.began_anew && forgotten && held.is_some())? == Outcome::Failed {
-            failed.push(format!("{suite:?}: {observed}"));
+        for (kind, row) in [(SESSION_ANNOUNCEMENT, "T-013"), (ADDRESSED_ANNOUNCEMENT, "T-014")] {
+            let mut room = room_for(TEST, suite, TWO_DEVICES)?;
+            let others = [
+                join(&mut room.world, TEST, &room.captured, &mut room.group, "first other member")?,
+                join(&mut room.world, TEST, &room.captured, &mut room.group, "second other member")?,
+            ];
+            let announcement = room.meet_the_host_without_room(TEST, &others, kind)?;
+            let given = room.give(&announcement.from_address, announcement.bytes)?;
+            let forgotten = room.held(&others[0].reference)?.is_none() && room.held(&others[1].reference)?.is_none();
+            settle_network(&mut room.world, TEST)?;
+            let host = room.group.host.reference.clone();
+            let held = room.held(&host)?;
+            let rows = ["R-094", "F-045", row];
+            let claim = required(
+                TEST,
+                &rows,
+                "format 7.4, 7.5, C.3",
+                "a group member without room for the session of its host discards the host's announcement, addressed \
+                 to its session or not, naming CPB_CHECK_CAPACITY, forgets the sessions of the devices that have not \
+                 shown their line in the group state it holds and begins one new session, in which it holds the \
+                 session of the host",
+            );
+            let observed = format!(
+                "{kind:?}: {}; the sessions of the two others forgotten {forgotten}; boot count of the host's session \
+                 held then {held:?}",
+                given.observed
+            );
+            let right = given.began_anew && forgotten && held.is_some();
+            if record(&room.world, claim, &observed, right)? == Outcome::Failed {
+                failed.push(format!("{suite:?}: {observed}"));
+            }
         }
     }
     fail_if_any(TEST, SEED, &failed)
@@ -614,9 +622,14 @@ fn a_member_without_room_for_its_host_begins_a_new_session() -> Result<(), Failu
 
 impl Room {
     /// The core member starts again without its host and takes the sessions of `others`; the host then
-    /// shows it a later group state, and its next session announcement, which this gives, has not
-    /// arrived. The two others are out of reach from then on.
-    fn meet_the_host_without_room(&mut self, test: &str, others: &[CapturedDevice; 2]) -> Result<Envelope, Failure> {
+    /// shows it a later group state, and its announcement of `kind`, which this gives, has not arrived: its
+    /// answer to the member's session, or that of its next session. The two others are out of reach from then on.
+    fn meet_the_host_without_room(
+        &mut self,
+        test: &str,
+        others: &[CapturedDevice; 2],
+        kind: cpb_message_kind,
+    ) -> Result<Envelope, Failure> {
         let host = Participant::Device(self.group.host.device);
         self.world.isolated.push(host);
         restart(&mut self.world, test, self.member.device)?;
@@ -627,7 +640,7 @@ impl Room {
         let before = state_of(&mut self.world, self.member.device)?.group_state_number;
         let call = self.world.start_session(self.member.device)?;
         step_ok(&self.world, test, "api.md 3.1", call)?;
-        let _ = deliver_holding(&mut self.world, |envelope| envelope.from == host && is_announcement(envelope))?;
+        let answers = deliver_holding(&mut self.world, |envelope| envelope.from == host && is_announcement(envelope))?;
         let after = state_of(&mut self.world, self.member.device)?.group_state_number;
         let host_reference = self.group.host.reference.clone();
         let of_the_host = self.held(&host_reference)?;
@@ -644,6 +657,10 @@ impl Room {
             ),
             after > before && of_the_host.is_none() && of_the_others.iter().all(Option::is_some),
         )?;
+        if kind == ADDRESSED_ANNOUNCEMENT {
+            let answer = answers.into_iter().find(|envelope| message_kind(&envelope.bytes) == Some(kind));
+            return Ok(answer.ok_or("the host did not answer the session of the group member")?);
+        }
         let mark = self.world.mark();
         let call = self.world.start_session(self.group.host.device)?;
         step_ok(&self.world, test, "api.md 3.1", call)?;

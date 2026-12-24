@@ -2,10 +2,10 @@
 /* Copyright (C) 2026 HunterEwok */
 
 /*
- * Compilation test of include/cpb.h, built from docs/spec/api.toml by
- * .github/scripts/check_api.py; do not edit by hand. CI compiles it with every C
- * compiler it has (.github/scripts/compile_header.sh). The values it expects of the
- * constants are those of docs/spec/format-schema.json.
+ * Compilation test of include/cpb.h, built from docs/spec/api.toml by .github/scripts/check_api.py;
+ * do not edit by hand. CI compiles it with every C compiler it has
+ * (.github/scripts/compile_header.sh). The values it expects of the constants are those of
+ * docs/spec/format-schema.json.
  */
 
 #include "cpb.h"

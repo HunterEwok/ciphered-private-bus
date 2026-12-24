@@ -5,6 +5,7 @@
 
 from __future__ import annotations
 
+import argparse
 import contextlib
 import io
 import signal
@@ -12,6 +13,7 @@ import stat
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import run_tests
 import write_results
@@ -19,6 +21,8 @@ import write_results
 PACKAGE = Path("/work/tests/conformance")
 JOBS = 3
 TESTS_IN_THE_PROGRAM = 12
+# As many parts as divide the tests of the program unevenly.
+PARTS = 5
 # A program that answers as a Rust test program does, for the one test it is asked to run.
 PROGRAM = """#!/bin/sh
 case $2 in
@@ -77,6 +81,45 @@ class ChoiceTest(unittest.TestCase):
         self.assertFalse(run_tests.is_chosen("start", long_too=False, text="fuzz_"))
 
 
+class PartTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tests = [
+            (run_tests.Program(f"/target/{program}", PACKAGE, f"tests/{program}.rs"), f"test_{number}")
+            for program in ("start", "events")
+            for number in range(TESTS_IN_THE_PROGRAM)
+        ]
+        self.parts = [run_tests.tests_of_part(self.tests, run_tests.part(f"{n}/{PARTS}")) for n in range(1, PARTS + 1)]
+
+    def test_every_test_is_in_exactly_one_part(self) -> None:
+        dealt = [test for tests in self.parts for test in tests]
+        self.assertEqual(len(dealt), len(self.tests))
+        self.assertEqual(set(dealt), set(self.tests))
+
+    def test_the_parts_differ_by_at_most_one_test(self) -> None:
+        sizes = [len(tests) for tests in self.parts]
+        self.assertLessEqual(max(sizes) - min(sizes), 1)
+
+    def test_the_parts_do_not_depend_on_the_order_of_the_build(self) -> None:
+        backwards = self.tests[::-1]
+        for number, tests in enumerate(self.parts, start=1):
+            self.assertEqual(run_tests.tests_of_part(backwards, run_tests.Part(number, PARTS)), tests)
+
+    def test_one_part_of_one_is_every_test(self) -> None:
+        self.assertEqual(set(run_tests.tests_of_part(self.tests, run_tests.part("1/1"))), set(self.tests))
+
+    def test_what_names_no_part_is_refused(self) -> None:
+        for text in ("", "1", "0/3", "4/3", "1/0", "a/3", "1/", "-1/3", "1/3/3"):
+            with self.subTest(text), self.assertRaises(argparse.ArgumentTypeError):
+                run_tests.part(text)
+
+    def test_a_part_without_a_test_fails(self) -> None:
+        output = io.StringIO()
+        with mock.patch.object(run_tests, "build", return_value=[]), contextlib.redirect_stdout(output):
+            status = run_tests.main(["--part", "1/3"])
+        self.assertEqual(status, run_tests.SOME_FAILED)
+        self.assertIn("part 1 of 3 has no test", output.getvalue())
+
+
 class RunTest(unittest.TestCase):
     def test_every_test_is_reported_whole_when_several_run_at_once(self) -> None:
         tests = [f"passes_{number}" for number in range(TESTS_IN_THE_PROGRAM)]
@@ -89,6 +132,17 @@ class RunTest(unittest.TestCase):
         status, run = printed(["fails", "passes"], JOBS)
         self.assertEqual(status, run_tests.SOME_FAILED)
         self.assertEqual(run.statuses, {"tests/start.rs::fails": "FAILED", "tests/start.rs::passes": "ok"})
+
+    def test_the_tests_that_failed_are_named_at_the_end(self) -> None:
+        output = io.StringIO()
+        with tempfile.TemporaryDirectory() as folder, contextlib.redirect_stdout(output):
+            path = Path(folder) / "program"
+            path.write_text(PROGRAM, encoding="utf-8")
+            path.chmod(stat.S_IRWXU)
+            program = run_tests.Program(str(path), Path(folder), "tests/start.rs")
+            run_tests.run_all([(program, test) for test in ("fails", "passes", "crashes")], JOBS)
+        ends = ["failed: tests/start.rs::crashes", "failed: tests/start.rs::fails"]
+        self.assertEqual(output.getvalue().splitlines()[-len(ends) :], ends)
 
     def test_a_program_that_crashes_fails_its_test_alone(self) -> None:
         status, run = printed(["crashes", "passes"], 1)

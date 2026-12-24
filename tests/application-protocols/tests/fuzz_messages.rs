@@ -3,6 +3,9 @@
 
 //! Changed messages for a device with the library, from a device of another maker: requests, notifications
 //! and answers of every protocol, each judged by the second reader of the messages.
+//!
+//! `CPB_FUZZ_INPUTS` sets the number of messages of each fuzzer and `CPB_FUZZ_SEED` which they are; a finding
+//! begins with the two that repeat it.
 
 use std::slice::from_ref;
 
@@ -16,10 +19,10 @@ use cpb_application_protocols_tests::scenes::{ANSWERER, ASKER, lamp_body, told, 
 use cpb_application_protocols_tests::stand::{FILES, LAMP, LAMP_NAME, SENSOR, Stand, everything};
 use cpb_application_protocols_tests::test_name;
 use cpb_conformance::Failure;
-use cpb_conformance::fuzz::{Watchdog, inputs, mutate, progress, too_long};
+use cpb_conformance::fuzz::{Watchdog, inputs, mutate, progress, run_seed, to_repeat};
 use cpb_simulator::Random;
 
-/// The seed the seeds of the runs come from.
+/// The seed the seeds of the runs come from, unless `CPB_FUZZ_SEED` gives another.
 const SEED: u64 = 0x4655_5A5A;
 /// The inputs one group takes, so that the history a run reads stays short.
 const INPUTS_PER_GROUP: u64 = 40;
@@ -109,7 +112,8 @@ fn is_what_was_sent(event: &ProtocolsEvent, protocol: u16, read: &Message) -> bo
 fn fuzz_messages_to_a_device() -> Result<(), Failure> {
     const PROTOCOLS: [u16; 6] = [LAMP, LAMP, SENSOR, ECHO, DEVICE_DESCRIPTION, TRANSFER_RECEIPT];
     let test = test_name!("fuzz_messages_to_a_device");
-    let mut random = Random::new(SEED);
+    let seed = run_seed(SEED)?;
+    let mut random = Random::new(seed);
     let watchdog = Watchdog::start();
     let total = inputs();
     let mut given = 0;
@@ -120,8 +124,8 @@ fn fuzz_messages_to_a_device() -> Result<(), Failure> {
             let seeds = unasked(asker, responder, u32::try_from(input).unwrap_or(u32::MAX));
             let bytes = changed(&mut random, &seeds);
             let protocol = one_of(&mut random, &PROTOCOLS).copied().unwrap_or(LAMP);
-            let label = format!("input {input}, protocol {protocol:#06x}, {}", hex(&bytes));
-            let (events, answers) = watchdog.watch(too_long(test, "3", stand.world.seed, &label), || {
+            let label = format!("{}: input {input}, protocol {protocol:#06x}, {}", to_repeat(seed, input), hex(&bytes));
+            let (events, answers) = watchdog.watch(watchdog.too_long(test, "3", stand.world.seed, &label), || {
                 stand.plain_payloads((ASKER, ANSWERER), protocol, 1, from_ref(&bytes))?;
                 stand.settle()?;
                 let events = stand.events(ANSWERER)?;
@@ -256,7 +260,8 @@ fn has_its_outcome(question: Question, exchange: ExchangeId, bytes: &[u8], ended
 #[ignore = "needs an implementation of include/cpb_application_protocols.h"]
 fn fuzz_answers_to_a_requester() -> Result<(), Failure> {
     let test = test_name!("fuzz_answers_to_a_requester");
-    let mut random = Random::new(SEED);
+    let seed = run_seed(SEED)?;
+    let mut random = Random::new(seed);
     let watchdog = Watchdog::start();
     let total = inputs();
     let mut given = 0;
@@ -270,8 +275,8 @@ fn fuzz_answers_to_a_requester() -> Result<(), Failure> {
             let answer = Message::response(exchange, &question.answer()).write();
             let error = Message::Error { exchange, code: code::BUSY, diagnostic: b"later".to_vec() }.write();
             let bytes = changed(&mut random, &[answer.clone(), answer, error]);
-            let label = format!("input {input}, {question:?}, {}", hex(&bytes));
-            let events = watchdog.watch(too_long(test, "3.5", stand.world.seed, &label), || {
+            let label = format!("{}: input {input}, {question:?}, {}", to_repeat(seed, input), hex(&bytes));
+            let events = watchdog.watch(watchdog.too_long(test, "3.5", stand.world.seed, &label), || {
                 stand.plain_payloads((ANSWERER, ASKER), question.protocol(), 1, from_ref(&bytes))?;
                 stand.settle()?;
                 stand.events(ASKER)

@@ -1252,8 +1252,8 @@ typedef enum cpb_event_kind {
      */
     CPB_EVENT_READY = 1,
     /**
-     * The core accepted a newer group state: number, epoch, role, own display name and the group's
-     * display name.
+     * The core accepted a newer group state: number, epoch, role, own display name, the group's
+     * display name and the application data hash.
      */
     CPB_EVENT_GROUP_STATE_ACCEPTED = 2,
     /**
@@ -1442,6 +1442,20 @@ typedef struct cpb_key_reference {
      */
     uint8_t bytes[CPB_MAX_HASH_LENGTH];
 } cpb_key_reference;
+
+/**
+ * An application data hash (format 5), copied into the structure that holds it.
+ */
+typedef struct cpb_application_data_hash {
+    /**
+     * Nh of the cipher suite, at most CPB_MAX_HASH_LENGTH; 0 for none.
+     */
+    uint8_t length;
+    /**
+     * The hash.
+     */
+    uint8_t bytes[CPB_MAX_HASH_LENGTH];
+} cpb_application_data_hash;
 
 /**
  * An address of the transport, as the application gives it with a message. The core keeps it as
@@ -1787,6 +1801,11 @@ typedef struct cpb_core_state {
      * The devices whose sessions the core holds now; cpb_core_get_peer gives each.
      */
     uint32_t peer_count;
+    /**
+     * The application data hash of the group state the core holds, also after a restart; length 0
+     * if it holds none (format 5, 6.1).
+     */
+    cpb_application_data_hash application_data_hash;
 } cpb_core_state;
 
 /**
@@ -1963,6 +1982,11 @@ typedef struct cpb_event_group_state {
      * The group's display name, UTF-8.
      */
     cpb_bytes group_display_name;
+    /**
+     * The application data hash of the group state the core holds, Nh bytes; empty if it holds none
+     * (format 5, 6.1).
+     */
+    cpb_bytes application_data_hash;
 } cpb_event_group_state;
 
 /**
@@ -3046,13 +3070,13 @@ cpb_status cpb_core_drop_admission_request(
 
 /**
  * Host: begins a draft of the next group state from the one the core hosts, or, on a host without a
- * group state, from the one of the group copy it took: the same lines, permissions, display names
- * and session lifetime. The host of the draft is this device (format 11.3). A draft begun before is
- * dropped. On a device that created the group the draft begins empty: the application adds this
- * device and sets the maximum session lifetime and the display name of the group.
- * CPB_STATUS_WRONG_STATE while something the group owner approved is not yet taken, and after a
- * group copy until the owner key is updated (format 11.6). Not thread-safe: call it for one object
- * from one thread at a time.
+ * group state, from the one of the group copy it took: the same lines, permissions, display names,
+ * session lifetime and application data hash. The host of the draft is this device (format 11.3). A
+ * draft begun before is dropped. On a device that created the group the draft begins empty: the
+ * application adds this device and sets the maximum session lifetime and the display name of the
+ * group; the application data hash is Nh zero bytes until it sets one. CPB_STATUS_WRONG_STATE while
+ * something the group owner approved is not yet taken, and after a group copy until the owner key
+ * is updated (format 11.6). Not thread-safe: call it for one object from one thread at a time.
  *
  * @param core The core.
  */
@@ -3144,6 +3168,21 @@ cpb_status cpb_core_draft_set_group_name(
     cpb_core *core,
     const uint8_t *display_name,
     size_t name_length);
+
+/**
+ * Sets the application data hash of the group state (format 5, 6.1). The core takes any value; Nh
+ * zero bytes mean that there is no such data. CPB_STATUS_INVALID_ARGUMENT for a length other than
+ * Nh of the cipher suite of the group. Not thread-safe: call it for one object from one thread at a
+ * time.
+ *
+ * @param core The core.
+ * @param hash The hash.
+ * @param hash_length Its length: hash of cpb_get_suite_lengths.
+ */
+cpb_status cpb_core_draft_set_application_data_hash(
+    cpb_core *core,
+    const uint8_t *hash,
+    size_t hash_length);
 
 /**
  * The group owner approves the draft (format 11.3). The core gives the group state its number

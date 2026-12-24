@@ -73,6 +73,8 @@ The rest of this file records the conventions the maintainer follows.
   python3 .github/scripts/check_format.py
   python3 .github/scripts/check_front_page.py
   python3 .github/scripts/check_api.py
+  python3 .github/scripts/check_versions.py
+  python3 .github/scripts/build_platforms.py table --check
   python3 .github/scripts/check_test_layout.py
   sh .github/scripts/compile_header.sh
   sh .github/scripts/lint.sh local
@@ -114,10 +116,19 @@ The rest of this file records the conventions the maintainer follows.
 - **Rust code.** `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and
   `cargo test` must pass. New protocol or cryptographic code must include unit tests and,
   where applicable, deterministic test vectors.
+- **Coverage.** The tests of each crate keep the share of its lines that `.github/coverage-floors.toml`
+  names; `sh .github/scripts/measure_coverage.sh FOLDER` measures it as CI does. To see which lines
+  of a crate no test reaches, run `cargo llvm-cov --package CRATE --all-features --html` (requires
+  `cargo install cargo-llvm-cov`).
 - **Specification sync.** Any change to how the bus handles the group state, sessions,
   bootstrapping, packets and their keys, or the encoding of messages must update the
   specification in `docs/spec/` and, where they cover it, the models in `models/` in the same
   pull request.
+- **Proof records.** `models/proofs.toml` records the last whole check of each model: the hash of its
+  code, the tools and what they proved. When the code of a model changes, run its checks again and
+  write the record from their output with
+  `python3 .github/scripts/check_proof_records.py --record MODEL OUTPUT`. A change of a comment needs
+  no new record.
 - <a id="code-style"></a>**Code style.** Code is written for people to read, in every
   language of the repository and in the structures of the specification:
   - **No bare numbers.** A number that means something has a name: a constant, an enumeration

@@ -132,11 +132,11 @@ fn each_function_refuses_a_null_core_a_null_argument_and_a_device_that_does_not_
 }
 
 #[cfg(all(feature = "host", feature = "key-in-library"))]
-mod life {
+pub(crate) mod life {
     use core::ffi::CStr;
     use core::slice;
 
-    use cpb::codec::{MESSAGE_HEADER_LENGTH, MessageKind};
+    use cpb::codec::{CipherSuite, MESSAGE_HEADER_LENGTH, MessageKind};
     use cpb::crypto::{Signer, SuiteCrypto, suite_crypto};
     use cpb::device::names::{RecordKind, Role};
     use cpb::device::transmit::DESTINATION_APPLICATION;
@@ -166,7 +166,7 @@ mod life {
     const ENTROPY: [u8; 2] = [0x11, 0x22];
 
     /// The key pair whose candidate is of the bytes from `first` on.
-    fn owner_key(crypto: &dyn SuiteCrypto, first: u8) -> (Vec<u8>, Vec<u8>) {
+    pub(crate) fn owner_key(crypto: &dyn SuiteCrypto, first: u8) -> (Vec<u8>, Vec<u8>) {
         let lengths = crypto.private_lengths().signature(Signer::Owner);
         let mut private = vec![0; lengths.private_key];
         let mut public = vec![0; crypto.suite().lengths().owner_key];
@@ -206,8 +206,7 @@ mod life {
     }
 
     /// Answers every owner signature request of `core` with the key of `keys` it names; their purposes.
-    fn sign(core: *mut CoreHandle, keys: &[(Vec<u8>, Vec<u8>)]) -> Vec<String> {
-        let crypto = suite_crypto(first_suite()).unwrap();
+    pub(crate) fn sign(core: *mut CoreHandle, keys: &[(Vec<u8>, Vec<u8>)]) -> Vec<String> {
         let mut purposes = Vec::new();
         loop {
             // SAFETY: integers and pointers, for which zeros are values.
@@ -224,9 +223,11 @@ mod life {
                 .map(|lent| unsafe { slice::from_raw_parts(lent.bytes, lent.length) }.to_vec());
             // SAFETY: a text of the library that ends with a zero.
             purposes.push(unsafe { CStr::from_ptr(request.purpose) }.to_str().unwrap().to_owned());
+            let suite = u16::try_from(request.cipher_suite).ok().and_then(CipherSuite::from_value).unwrap();
+            let crypto = suite_crypto(suite).unwrap();
             let (private, _) = keys.iter().find(|(_, key)| *key == public).unwrap();
             let lengths = crypto.private_lengths().signature(Signer::Owner);
-            let mut signature = vec![0; first_suite().lengths().owner_signature];
+            let mut signature = vec![0; suite.lengths().owner_signature];
             crypto
                 .sign(Signer::Owner, private, &[&content], &vec![SIGNING_BYTE; lengths.randomness], &mut signature)
                 .unwrap();

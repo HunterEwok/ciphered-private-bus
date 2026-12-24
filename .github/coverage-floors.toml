@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# The least share of the lines of each crate that the tests of the crates have to reach, in percent;
+# .github/scripts/check_coverage.py compares it with a measurement. Files of tests are not counted.
+#
+# A floor is the whole part of the first measurement less one: the rest is room for a change that
+# removes well covered code. A floor goes up with the coverage, and is never below the 80 percent that
+# the silver level of the OpenSSF Best Practices badge asks for.
+
+[least_lines_percent]
+cpb = 92
+cpb-ffi = 93
+cpb-application-protocols = 96
+cpb-application-protocols-ffi = 97
+
+# Crates without a floor, with the reason.
+[without_floor]
+cpb-mldsa-native = "the other implementation of ML-DSA, taken as it is published; the usual build has none of it"
+cpb-tcp-example = "the number of lines its tests reach differs between runs of one commit: from 1301 to 1317 of 1623 in six runs"

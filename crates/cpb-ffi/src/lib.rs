@@ -252,6 +252,8 @@ mod core_tests;
 #[cfg(test)]
 mod device_tests;
 #[cfg(test)]
+mod group_copy_tests;
+#[cfg(test)]
 mod group_tests;
 #[cfg(test)]
 mod layout_tests;

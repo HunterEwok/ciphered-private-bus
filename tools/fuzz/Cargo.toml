@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# Fuzz targets for cargo-fuzz: they give the crate `cpb` bytes as they come from the network, from an
+# opened packet and from the store of a device. README.md says how to run them. It is a workspace of its
+# own, since it builds only with a nightly compiler.
+
+[workspace]
+
+[package]
+name = "cpb-fuzz"
+description = "Fuzz targets for the readers of the messages and records of the bus"
+version = "0.0.0"
+edition = "2024"
+license = "MPL-2.0"
+authors = ["HunterEwok"]
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+cpb = { path = "../../crates/cpb", features = ["suite-0x0005", "suite-0x0006"] }
+libfuzzer-sys = "=0.4.13"
+
+[[bin]]
+name = "messages"
+path = "fuzz_targets/messages.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "packet_contents"
+path = "fuzz_targets/packet_contents.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "records"
+path = "fuzz_targets/records.rs"
+test = false
+doc = false
+bench = false
+
+[lints.rust]
+rust_2018_idioms = { level = "warn", priority = -1 }
+
+[lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }

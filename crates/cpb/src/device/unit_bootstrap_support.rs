@@ -460,7 +460,7 @@ pub(super) fn sign_with(private: &[u8], content: &[u8], signature: &mut [u8]) {
 }
 
 /// The same with a device key of `suite`.
-fn sign_in(suite: CipherSuite, private: &[u8], content: &[u8], signature: &mut [u8]) {
+pub(super) fn sign_in(suite: CipherSuite, private: &[u8], content: &[u8], signature: &mut [u8]) {
     let crypto = suite_crypto(suite).unwrap();
     let randomness = vec![RANDOMNESS_BYTE; crypto.private_lengths().signature(Signer::Device).randomness];
     crypto.sign(Signer::Device, private, &[content], &randomness, signature).unwrap();

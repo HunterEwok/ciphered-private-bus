@@ -4,7 +4,8 @@
 //! Bootstrapping codes and their messages (format 8.1 to 8.4, 8.6): the digits of a short code
 //! are of the values the text allows; the host answers a new device announcement only for an open
 //! code of its own, with the right binder, from the device the code names; a host's answer reaches
-//! only its addressee, and a device announcement of a closed code is not taken again.
+//! only its addressee, and a device announcement of a closed code is not taken again; and a new device
+//! announcement given again to the host that has answered it, as it was made and changed.
 
 #![deny(
     clippy::unwrap_used,
@@ -21,7 +22,11 @@ use cpb_conformance::group::{
     hosted_group_with, new_device, reported, settle_network, state_of, step_ok,
 };
 use cpb_conformance::observe::{
-    deliver_holding, reported_kind, require_suites, required, sent_kinds, suite_lengths, supported_suites,
+    deliver_holding, first_of_kind, relay, reported_kind, require_suites, required, sent_kinds, suite_lengths,
+    supported_suites,
+};
+use cpb_conformance::repeats::{
+    FOUR_BYTES, Pair, answers_an_exact_repeat, changed_places, discards_changed_repeats, ends_bootstrapped,
 };
 use cpb_conformance::states::{PacketAgain, discard_claim, discards, discards_and_sends_again, message_kind};
 use cpb_conformance::{Failure, check, fail_if_any, record};
@@ -651,4 +656,126 @@ fn full_host_waits_for_the_owner(test: &str, suite: cpb_cipher_suite, code: Seco
     );
     record(&world, claim, &observed, held)?;
     Ok(held)
+}
+
+/// Which side issued a bootstrapping code: the announcement made with it names the group under its signature, or
+/// does not (format 8.2).
+#[derive(Clone, Copy, Debug)]
+enum IssuedBy {
+    /// The host.
+    TheHost,
+    /// The new device, whose code the host accepts.
+    TheNewDevice,
+}
+
+const BOTH_SIDES: [IssuedBy; 2] = [IssuedBy::TheHost, IssuedBy::TheNewDevice];
+
+/// A host that has answered the announcement of a new device.
+struct Answered {
+    world: World,
+    pair: Pair,
+    /// The `NewDeviceAnnouncement`.
+    announcement: Envelope,
+    /// The `BootstrapHostAnnouncement`, which nobody was given yet.
+    answer: Envelope,
+}
+
+fn answered_announcement(test: &str, suite: cpb_cipher_suite, issued_by: IssuedBy) -> Result<Answered, Failure> {
+    let mut world = World::new(SEED);
+    let host = hosted_group(&mut world, test, suite)?.host.device;
+    let device = new_device(&mut world, test, "new device", suite)?;
+    let code = match issued_by {
+        IssuedBy::TheHost => {
+            let (call, issued) = world.issue_bootstrapping_code(host, CODE_VALID_SECONDS, None)?;
+            step_ok(&world, test, "api.md 7.2", call)?;
+            issued.code
+        }
+        IssuedBy::TheNewDevice => {
+            let (call, code) = world.issue_device_bootstrapping_code(device)?;
+            step_ok(&world, test, "api.md 7.2", call)?;
+            let (call, _) = world.accept_bootstrapping_code(host, CODE_VALID_SECONDS, &code)?;
+            step_ok(&world, test, "api.md 7.2", call)?;
+            code
+        }
+    };
+    let call = world.start_bootstrapping(device, &code, b"new device")?;
+    step_ok(&world, test, "api.md 7.2", call)?;
+    let announcement = first_of_kind(relay(&mut world, device, host)?, NEW_DEVICE_ANNOUNCEMENT)
+        .ok_or("the new device sent no NewDeviceAnnouncement")?;
+    let answer = first_of_kind(world.take_in_flight(), BOOTSTRAP_HOST_ANNOUNCEMENT)
+        .ok_or("the host did not answer the NewDeviceAnnouncement")?;
+    Ok(Answered { world, pair: Pair { host, device }, announcement, answer })
+}
+
+/// The host has answered the `NewDeviceAnnouncement` of a new device, whose answer is lost on the way, and is given
+/// the same announcement again, byte for byte. The code is still open and the binder right, so the host answers
+/// it: the row of C.3 asks for no more, and the code closes only at its time or once the bootstrapping succeeds
+/// (format 8.1, 8.2). With that answer the exchange ends with the new device bootstrapped.
+///
+/// Requirement: T-034
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_host_answers_a_repeated_new_device_announcement() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/codes.rs::a_host_answers_a_repeated_new_device_announcement";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    let mut failed = Vec::new();
+    for (suite, issued_by) in suites.into_iter().flat_map(|suite| BOTH_SIDES.map(|side| (suite, side))) {
+        let Answered { mut world, pair, announcement, answer } = answered_announcement(TEST, suite, issued_by)?;
+        let claim = required(
+            TEST,
+            &["T-034"],
+            "format C.3, 8.1, 8.2; api.md 4.1",
+            "a host that is given again a NewDeviceAnnouncement it has answered, while its code is open, answers it \
+             with one BootstrapHostAnnouncement, with which the new device is bootstrapped",
+        );
+        let run = format!("{suite:?}, code issued by {issued_by:?}");
+        failed.extend(answers_an_exact_repeat(&mut world, claim, &run, pair, announcement, &answer)?);
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// The host has answered the `NewDeviceAnnouncement` of a new device and awaits its next message. It is given the
+/// announcement again with one bit changed, in the signature, in `minor_version` or in a field, from the address of
+/// the device and from one it has not heard: it discards each, though it took the announcement before, since the
+/// signature does not verify (format 3.5, 8.2). It sends nothing and shows the same state, and the exchange then
+/// goes on to its end.
+///
+/// Requirement: T-034
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_host_discards_a_changed_repeat_of_a_new_device_announcement() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/codes.rs::a_host_discards_a_changed_repeat_of_a_new_device_announcement";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    let mut failed = Vec::new();
+    for (suite, issued_by) in suites.into_iter().flat_map(|suite| BOTH_SIDES.map(|side| (suite, side))) {
+        let Answered { mut world, pair, announcement, answer } = answered_announcement(TEST, suite, issued_by)?;
+        let run = format!("{suite:?}, code issued by {issued_by:?}");
+        let _ = world.inject(Participant::Device(pair.device), &answer.from_address, answer.bytes)?;
+        let awaited = first_of_kind(world.take_in_flight(), BOOTSTRAP_DEVICE_ANNOUNCEMENT)
+            .ok_or("the new device sent no BootstrapDeviceAnnouncement")?;
+        let hash = suite_lengths(suite).and_then(|lengths| usize::try_from(lengths.hash).ok()).unwrap_or(0);
+        let behind = [("boot_count", FOUR_BYTES), ("code_number", hash), ("binder", hash)];
+        let places = changed_places(suite, announcement.bytes.len(), &behind)
+            .ok_or("the announcement is shorter than its fields")?;
+        let claim = required(
+            TEST,
+            &["T-034"],
+            "format C.3, 3.5, 8.2; api.md 4.1",
+            "a host discards a NewDeviceAnnouncement whose signature does not verify, also one of a device it has \
+             answered: CPB_STATUS_DISCARDED, no message, no write, no event and the same state snapshot",
+        );
+        failed.extend(discards_changed_repeats(&mut world, claim, &run, pair.host, &announcement, &places)?);
+        let claim = required(
+            TEST,
+            &["T-034"],
+            "format C.3, 3.5, 8.2, 8.4",
+            "after the changed announcements the host discarded, it takes the BootstrapDeviceAnnouncement it awaits, \
+             and the new device is bootstrapped",
+        );
+        failed.extend(ends_bootstrapped(&mut world, claim, &run, pair, awaited)?);
+    }
+    fail_if_any(TEST, SEED, &failed)
 }

@@ -13,6 +13,8 @@
     feature = "suite-0x0006"
 ))]
 
+use super::bootstrap_checks::unnamed_content_start;
+use super::bootstrap_codes::CodeForm;
 use super::bootstrap_device::{FIRST_REPEAT_INTERVAL, LONGEST_REPEAT_INTERVAL};
 use super::events::Event;
 use super::names::{RecordKind, Role, Rule, StoreOperation};
@@ -20,9 +22,12 @@ use super::unit_bootstrap_support::*;
 use super::unit_pipes_support::{Node, Passed, collect, memories};
 use super::unit_session_support::START;
 use super::unit_support::poll_record;
-use crate::codec::MessageKind;
+use crate::codec::{MessageKind, REGISTERED_SUITES};
+use crate::crypto::{Signer, suite_crypto};
 use crate::status::Status;
 
+/// The first slot of the table of exchanges.
+const FIRST_EXCHANGE: usize = 0;
 /// A host and one new device.
 const PAIR: usize = 2;
 /// How much longer each interval is than the one before.
@@ -91,6 +96,36 @@ fn a_lost_message_of_the_exchange_is_made_up_for() {
         // Nothing is left to send again.
         assert!(nodes[NEW].core.exchange(0).is_none());
         assert_eq!(nodes[NEW].core.own_repeat_time(), None);
+    }
+}
+
+#[test]
+fn a_host_answers_the_announcement_again_only_with_the_signature_it_checked() {
+    for suite in REGISTERED_SUITES.into_iter().filter(|suite| suite_crypto(*suite).is_some()) {
+        let mut memories = memories(&bootstrap_config(), PAIR);
+        let (mut nodes, _) = host_and_new_of(suite, &mut memories);
+        let code = issue_own(&mut nodes[NEW]);
+        nodes[HOST].core.accept_bootstrapping_code(START, VALID_SECONDS, &code).unwrap();
+        start(&mut nodes[NEW], &code);
+        let first = message_of_bootstrapping(&mut nodes, NEW, MessageKind::NewDeviceAnnouncement);
+        // The same announcement with another signature of the same device, which verifies as well.
+        let mut second = first.bytes.clone();
+        let end = second.len() - suite.lengths().device_signature;
+        let (to_be_signed, signature) = second.split_at_mut(end);
+        let content = [&unnamed_content_start(CodeForm::ByDevice.message_kind())[..], to_be_signed].concat();
+        let private_length = suite_crypto(suite).unwrap().private_lengths().signature(Signer::Device).private_key;
+        sign_in(suite, &nodes[NEW].core.areas.device_private[..private_length], &content, signature);
+        assert_ne!(first.bytes, second);
+
+        for (answered, other) in [(&first.bytes, &second), (&second, &first.bytes)] {
+            nodes[HOST].core.end_exchange(FIRST_EXCHANGE);
+            assert_eq!(deliver(&mut nodes, HOST, NEW, answered), Ok(()));
+            let answer = message_of_bootstrapping(&mut nodes, HOST, MessageKind::BootstrapHostAnnouncement);
+            assert_eq!(deliver(&mut nodes, HOST, NEW, other), Err(Rule::Once));
+            assert!(sent(&mut nodes).is_empty(), "{suite:?}");
+            assert_eq!(deliver(&mut nodes, HOST, NEW, answered), Ok(()));
+            assert_eq!(sent(&mut nodes).iter().map(|again| &again.bytes).collect::<Vec<_>>(), [&answer.bytes]);
+        }
     }
 }
 

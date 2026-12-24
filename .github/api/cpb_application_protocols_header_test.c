@@ -1,0 +1,194 @@
+/* SPDX-License-Identifier: MPL-2.0 */
+/* Copyright (C) 2026 HunterEwok */
+
+/*
+ * Compilation test of include/cpb_application_protocols.h, built from
+ * include/cpb_application_protocols.toml by .github/scripts/check_api.py; do not edit by hand. CI
+ * compiles it with every C compiler it has (.github/scripts/compile_header.sh). The values it
+ * expects of the constants are those of docs/spec/application-protocols.md.
+ */
+
+#include "cpb_application_protocols.h"
+#include "cpb_application_protocols.h" /* the include guard holds */
+
+_Static_assert(CPB_EXCHANGE_HEADER_LENGTH == 9u, "CPB_EXCHANGE_HEADER_LENGTH of the specification");
+_Static_assert(CPB_REQUEST_HEADER_LENGTH == 17u, "CPB_REQUEST_HEADER_LENGTH of the specification");
+_Static_assert(CPB_MAX_DIAGNOSTIC_LENGTH == 255u, "CPB_MAX_DIAGNOSTIC_LENGTH of the specification");
+_Static_assert(CPB_MAX_ECHO_DATA_LENGTH == 1007u, "CPB_MAX_ECHO_DATA_LENGTH of the specification");
+_Static_assert(CPB_MAX_DESCRIPTION_TEXT_LENGTH == 128u, "CPB_MAX_DESCRIPTION_TEXT_LENGTH of the specification");
+_Static_assert(CPB_MAX_ASKED_PROTOCOLS == 127u, "CPB_MAX_ASKED_PROTOCOLS of the specification");
+_Static_assert(CPB_TRANSFER_LENGTH_NOT_STATED == 0u, "CPB_TRANSFER_LENGTH_NOT_STATED of the specification");
+
+_Static_assert(sizeof(cpb_protocols_status) == sizeof(uint32_t), "cpb_protocols_status is 32 bits");
+_Static_assert(sizeof(cpb_application_protocol) == sizeof(uint32_t), "cpb_application_protocol is 32 bits");
+_Static_assert(sizeof(cpb_protocol_form) == sizeof(uint32_t), "cpb_protocol_form is 32 bits");
+_Static_assert(sizeof(cpb_request_mode) == sizeof(uint32_t), "cpb_request_mode is 32 bits");
+_Static_assert(sizeof(cpb_notifications_taken) == sizeof(uint32_t), "cpb_notifications_taken is 32 bits");
+_Static_assert(sizeof(cpb_exchange_outcome) == sizeof(uint32_t), "cpb_exchange_outcome is 32 bits");
+_Static_assert(sizeof(cpb_exchange_error_code) == sizeof(uint32_t), "cpb_exchange_error_code is 32 bits");
+_Static_assert(sizeof(cpb_request_execution) == sizeof(uint32_t), "cpb_request_execution is 32 bits");
+_Static_assert(sizeof(cpb_transfer_receipt) == sizeof(uint32_t), "cpb_transfer_receipt is 32 bits");
+_Static_assert(sizeof(cpb_exchange_cause_kind) == sizeof(uint32_t), "cpb_exchange_cause_kind is 32 bits");
+_Static_assert(sizeof(cpb_protocols_event_kind) == sizeof(uint32_t), "cpb_protocols_event_kind is 32 bits");
+_Static_assert(sizeof(cpb_protocols_log_cause) == sizeof(uint32_t), "cpb_protocols_log_cause is 32 bits");
+
+/* Every function is declared with the parameters of cpb_application_protocols.toml. */
+int cpb_application_protocols_header_test(void);
+int cpb_application_protocols_header_test(void)
+{
+    uint32_t (*cpb_protocols_api_version_pointer)(void) = cpb_protocols_api_version;
+    (void)cpb_protocols_api_version_pointer;
+    const char *(*cpb_protocols_status_text_pointer)(
+        cpb_protocols_status) =
+        cpb_protocols_status_text;
+    (void)cpb_protocols_status_text_pointer;
+    bool (*cpb_protocols_status_may_pass_pointer)(
+        cpb_protocols_status) =
+        cpb_protocols_status_may_pass;
+    (void)cpb_protocols_status_may_pass_pointer;
+    const char *(*cpb_exchange_error_name_pointer)(uint16_t) = cpb_exchange_error_name;
+    (void)cpb_exchange_error_name_pointer;
+    cpb_protocols_status (*cpb_protocols_memory_size_pointer)(
+        const cpb_protocols_config *, size_t *) =
+        cpb_protocols_memory_size;
+    (void)cpb_protocols_memory_size_pointer;
+    cpb_protocols_status (*cpb_protocols_init_pointer)(
+        cpb_protocols **, void *, size_t, const cpb_protocols_config *, cpb_core *) =
+        cpb_protocols_init;
+    (void)cpb_protocols_init_pointer;
+    cpb_protocols_status (*cpb_protocols_wipe_pointer)(cpb_protocols *) = cpb_protocols_wipe;
+    (void)cpb_protocols_wipe_pointer;
+    cpb_protocols_status (*cpb_protocols_last_core_status_pointer)(
+        const cpb_protocols *, cpb_status *) =
+        cpb_protocols_last_core_status;
+    (void)cpb_protocols_last_core_status_pointer;
+    cpb_protocols_status (*cpb_protocols_define_protocol_pointer)(
+        cpb_protocols *, cpb_core *, const cpb_protocol_definition *) =
+        cpb_protocols_define_protocol;
+    (void)cpb_protocols_define_protocol_pointer;
+    cpb_protocols_status (*cpb_protocols_set_taken_from_pointer)(
+        cpb_protocols *, uint16_t, const cpb_key_reference *, bool) =
+        cpb_protocols_set_taken_from;
+    (void)cpb_protocols_set_taken_from_pointer;
+    cpb_protocols_status (*cpb_protocols_set_diagnostics_mode_pointer)(
+        cpb_protocols *, cpb_diagnostics_mode) =
+        cpb_protocols_set_diagnostics_mode;
+    (void)cpb_protocols_set_diagnostics_mode_pointer;
+    cpb_protocols_status (*cpb_protocols_forget_device_pointer)(
+        cpb_protocols *, cpb_core *, const cpb_key_reference *) =
+        cpb_protocols_forget_device;
+    (void)cpb_protocols_forget_device_pointer;
+    cpb_protocols_status (*cpb_protocols_handle_event_pointer)(
+        cpb_protocols *, cpb_core *, uint64_t, const cpb_event *, bool *) =
+        cpb_protocols_handle_event;
+    (void)cpb_protocols_handle_event_pointer;
+    cpb_protocols_status (*cpb_protocols_advance_pointer)(
+        cpb_protocols *, cpb_core *, uint64_t) =
+        cpb_protocols_advance;
+    (void)cpb_protocols_advance_pointer;
+    cpb_protocols_status (*cpb_protocols_poll_event_pointer)(
+        cpb_protocols *, cpb_protocols_event *) =
+        cpb_protocols_poll_event;
+    (void)cpb_protocols_poll_event_pointer;
+    cpb_protocols_status (*cpb_protocols_poll_log_pointer)(
+        cpb_protocols *, cpb_protocols_log_record *) =
+        cpb_protocols_poll_log;
+    (void)cpb_protocols_poll_log_pointer;
+    cpb_protocols_status (*cpb_describe_protocols_log_record_pointer)(
+        const cpb_protocols_log_record *, char *, size_t, size_t *) =
+        cpb_describe_protocols_log_record;
+    (void)cpb_describe_protocols_log_record_pointer;
+    cpb_protocols_status (*cpb_protocols_send_request_pointer)(
+        cpb_protocols *, cpb_core *, uint64_t, const cpb_key_reference *, uint16_t, uint32_t, const uint8_t *, size_t, cpb_exchange_id *) =
+        cpb_protocols_send_request;
+    (void)cpb_protocols_send_request_pointer;
+    cpb_protocols_status (*cpb_protocols_repeat_request_pointer)(
+        cpb_protocols *, cpb_core *, uint64_t, const cpb_exchange_id *, uint32_t *) =
+        cpb_protocols_repeat_request;
+    (void)cpb_protocols_repeat_request_pointer;
+    cpb_protocols_status (*cpb_protocols_stop_waiting_pointer)(
+        cpb_protocols *, cpb_core *, uint64_t, const cpb_exchange_id *, cpb_unknown_outcome *) =
+        cpb_protocols_stop_waiting;
+    (void)cpb_protocols_stop_waiting_pointer;
+    cpb_protocols_status (*cpb_protocols_get_request_message_pointer)(
+        const cpb_protocols *, const cpb_exchange_id *, cpb_bytes *) =
+        cpb_protocols_get_request_message;
+    (void)cpb_protocols_get_request_message_pointer;
+    cpb_protocols_status (*cpb_protocols_resume_request_pointer)(
+        cpb_protocols *, cpb_core *, uint64_t, const cpb_key_reference *, uint16_t, const uint8_t *, size_t, cpb_exchange_id *) =
+        cpb_protocols_resume_request;
+    (void)cpb_protocols_resume_request_pointer;
+    cpb_protocols_status (*cpb_protocols_get_longest_request_body_pointer)(
+        const cpb_protocols *, size_t *) =
+        cpb_protocols_get_longest_request_body;
+    (void)cpb_protocols_get_longest_request_body_pointer;
+    cpb_protocols_status (*cpb_protocols_get_request_body_pointer)(
+        const cpb_protocols *, uint64_t, cpb_bytes *) =
+        cpb_protocols_get_request_body;
+    (void)cpb_protocols_get_request_body_pointer;
+    cpb_protocols_status (*cpb_protocols_send_response_pointer)(
+        cpb_protocols *, cpb_core *, uint64_t, uint64_t, const uint8_t *, size_t, bool *) =
+        cpb_protocols_send_response;
+    (void)cpb_protocols_send_response_pointer;
+    cpb_protocols_status (*cpb_protocols_send_error_pointer)(
+        cpb_protocols *, cpb_core *, uint64_t, uint64_t, uint16_t, const char *) =
+        cpb_protocols_send_error;
+    (void)cpb_protocols_send_error_pointer;
+    cpb_protocols_status (*cpb_protocols_send_notification_pointer)(
+        cpb_protocols *, cpb_core *, uint64_t, const cpb_key_reference *, uint16_t, const uint8_t *, size_t, cpb_exchange_id *) =
+        cpb_protocols_send_notification;
+    (void)cpb_protocols_send_notification_pointer;
+    cpb_protocols_status (*cpb_protocols_repeat_notification_pointer)(
+        cpb_protocols *, cpb_core *, uint64_t, const cpb_exchange_id *) =
+        cpb_protocols_repeat_notification;
+    (void)cpb_protocols_repeat_notification_pointer;
+    cpb_protocols_status (*cpb_protocols_define_echo_pointer)(
+        cpb_protocols *, cpb_core *, bool) =
+        cpb_protocols_define_echo;
+    (void)cpb_protocols_define_echo_pointer;
+    cpb_protocols_status (*cpb_protocols_send_echo_pointer)(
+        cpb_protocols *, cpb_core *, uint64_t, const cpb_key_reference *, const uint8_t *, size_t, cpb_exchange_id *) =
+        cpb_protocols_send_echo;
+    (void)cpb_protocols_send_echo_pointer;
+    cpb_protocols_status (*cpb_protocols_define_device_description_pointer)(
+        cpb_protocols *, cpb_core *, bool, uint32_t, cpb_notifications_taken, uint32_t) =
+        cpb_protocols_define_device_description;
+    (void)cpb_protocols_define_device_description_pointer;
+    cpb_protocols_status (*cpb_protocols_set_description_texts_pointer)(
+        cpb_protocols *, const char *, const char *, const char *) =
+        cpb_protocols_set_description_texts;
+    (void)cpb_protocols_set_description_texts_pointer;
+    cpb_protocols_status (*cpb_protocols_request_description_pointer)(
+        cpb_protocols *, cpb_core *, uint64_t, const cpb_key_reference *, uint32_t, const uint16_t *, size_t, cpb_exchange_id *) =
+        cpb_protocols_request_description;
+    (void)cpb_protocols_request_description_pointer;
+    cpb_protocols_status (*cpb_protocols_send_description_pointer)(
+        cpb_protocols *, cpb_core *, uint64_t, const cpb_key_reference *, cpb_exchange_id *) =
+        cpb_protocols_send_description;
+    (void)cpb_protocols_send_description_pointer;
+    cpb_protocols_status (*cpb_get_protocol_entry_pointer)(
+        const cpb_device_description *, uint32_t, cpb_protocol_entry *) =
+        cpb_get_protocol_entry;
+    (void)cpb_get_protocol_entry_pointer;
+    cpb_protocols_status (*cpb_protocols_define_transfer_receipt_pointer)(
+        cpb_protocols *, cpb_core *, bool) =
+        cpb_protocols_define_transfer_receipt;
+    (void)cpb_protocols_define_transfer_receipt_pointer;
+    cpb_protocols_status (*cpb_protocols_open_transfer_pointer)(
+        cpb_protocols *, cpb_core *, uint64_t, const cpb_key_reference *, uint32_t, uint16_t, cpb_transfer_name *) =
+        cpb_protocols_open_transfer;
+    (void)cpb_protocols_open_transfer_pointer;
+    cpb_protocols_status (*cpb_protocols_get_notification_transfer_pointer)(
+        const cpb_protocols *, const cpb_exchange_id *, cpb_transfer_name *) =
+        cpb_protocols_get_notification_transfer;
+    (void)cpb_protocols_get_notification_transfer_pointer;
+    cpb_protocols_status (*cpb_protocols_request_receipt_pointer)(
+        cpb_protocols *, cpb_core *, uint64_t, const cpb_key_reference *, const cpb_transfer_name *, cpb_exchange_id *) =
+        cpb_protocols_request_receipt;
+    (void)cpb_protocols_request_receipt_pointer;
+    cpb_protocols_status (*cpb_protocols_discard_transfer_pointer)(
+        cpb_protocols *, cpb_core *, uint64_t, const cpb_key_reference *, uint32_t) =
+        cpb_protocols_discard_transfer;
+    (void)cpb_protocols_discard_transfer_pointer;
+    return 0;
+}

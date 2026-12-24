@@ -27,6 +27,11 @@ docs/spec/api.toml is the only source of the interface. The program checks that:
 It then builds include/cpb.h, its compilation test .github/api/cpb_header_test.c and the
 reference appendix of docs/spec/api.md, and compares each with the file byte for byte.
 
+The C interface of the application protocols, include/cpb_application_protocols.toml, is described
+in the same form over the types of docs/spec/api.toml. The program makes the same checks of it but
+those of the traceability table, checks its named numbers and its registries against
+docs/spec/application-protocols.md, and builds its header and its compilation test.
+
   check_api.py           check the description and the files built from it
   check_api.py --write   check the description and write the files built from it
 """
@@ -54,13 +59,21 @@ BUS_MODEL = ROOT / "models" / "bus" / "bus.pyv"
 KEYS_MODEL = ROOT / "models" / "keys" / "keys.spthy"
 HEADER = ROOT / "include" / "cpb.h"
 HEADER_TEST = ROOT / ".github" / "api" / "cpb_header_test.c"
+PROTOCOLS_API = ROOT / "include" / "cpb_application_protocols.toml"
+PROTOCOLS_GUIDE = ROOT / "docs" / "spec" / "application-protocols.md"
+PROTOCOLS_HEADER = ROOT / "include" / "cpb_application_protocols.h"
+PROTOCOLS_HEADER_TEST = ROOT / ".github" / "api" / "cpb_application_protocols_header_test.c"
 
 # The longest name the interface may have (CONTRIBUTING.md, Code style).
 MAX_NAME_LENGTH = 64
 # The widest line of the files this program writes, the same as the other sources.
 LINE_WIDTH = 100
+# The base of the numbers a registry of the specifications assigns.
+HEXADECIMAL = 16
 LOWER_PREFIX = "cpb_"
 UPPER_PREFIX = "CPB_"
+# What the names of the parts of the interface version begin with.
+VERSION_PREFIX = "CPB_API_VERSION"
 C_TYPES = frozenset(
     {"void", "bool", "char", "size_t", "uint8_t", "uint16_t", "uint32_t", "uint64_t", "int32_t"},
 )
@@ -68,7 +81,7 @@ C_TYPES = frozenset(
 MESSAGE_KIND_ENUM = "MessageKind"
 PACKET_KIND_ENUM = "PacketKind"
 # The kinds of entries that name a type.
-TYPE_ENTRIES = ("enum", "opaque", "struct", "union")
+TYPE_ENTRIES = ("enum", "opaque", "callback", "struct", "union")
 # A sentence of the goals that is about the interface: it names the application (not the
 # application protocol) or a report.
 INTERFACE_SENTENCE = re.compile(
@@ -77,6 +90,8 @@ INTERFACE_SENTENCE = re.compile(
 )
 REFERENCE_BEGIN = "<!-- BEGIN REFERENCE: built from api.toml by .github/scripts/check_api.py -->"
 REFERENCE_END = "<!-- END REFERENCE -->"
+# The rows of a registry that assign no name.
+UNASSIGNED = ("reserved", "unassigned")
 LICENSE_LINES = ("SPDX-License-Identifier: MPL-2.0", "Copyright (C) 2026 HunterEwok")
 
 
@@ -100,21 +115,39 @@ def base_type(type_text: str) -> str:
 
 @dataclass
 class Interface:
-    """The entries of api.toml, by name."""
+    """The entries of a description, by name."""
 
     raw: dict[str, Any]
     source_text: str = ""
+    # The file of the description, and the interface whose types and constants it uses.
+    source: Path = API
+    base: Interface | None = None
     kinds: dict[str, str] = field(default_factory=dict)
     entries: dict[str, dict[str, Any]] = field(default_factory=dict)
     enum_of_value: dict[str, str] = field(default_factory=dict)
 
+    @property
+    def file(self) -> str:
+        """The name of the file, for a message."""
+        return self.source.name
+
     def entries_of(self, kind: str) -> list[dict[str, Any]]:
         return list(self.raw.get(kind, []))
 
+    def kind_of(self, name: str) -> str | None:
+        """What the name is, here or in the interface below."""
+        return self.kinds.get(name) or (self.base.kind_of(name) if self.base else None)
 
-def load_interface(raw: dict[str, Any], errors: list[str], source_text: str = "") -> Interface:
-    """The entries of api.toml; source_text is the file, whose order of entries TOML does not keep."""
-    interface = Interface(raw, source_text)
+
+def load_interface(
+    raw: dict[str, Any],
+    errors: list[str],
+    source_text: str = "",
+    source: Path = API,
+    base: Interface | None = None,
+) -> Interface:
+    """The entries of a description; source_text is the file, whose order of entries TOML does not keep."""
+    interface = Interface(raw, source_text, source, base)
     for kind in ("constant", "function", *TYPE_ENTRIES):
         for entry in raw.get(kind, []):
             register(interface, entry["name"], kind, entry, errors)
@@ -130,8 +163,8 @@ def load_interface(raw: dict[str, Any], errors: list[str], source_text: str = ""
 
 
 def register(interface: Interface, name: str, kind: str, entry: dict[str, Any], errors: list[str]) -> None:
-    if name in interface.kinds:
-        errors.append(f"api.toml: {name} is defined twice")
+    if interface.kind_of(name) is not None:
+        errors.append(f"{interface.file}: {name} is defined twice")
         return
     interface.kinds[name] = kind
     interface.entries[name] = entry
@@ -148,24 +181,30 @@ def check_names(interface: Interface, errors: list[str]) -> None:
         upper = kind in {"constant", "enum value"}
         prefix = UPPER_PREFIX if upper else LOWER_PREFIX
         if not name.startswith(prefix):
-            errors.append(f"api.toml: {name} does not begin with {prefix}")
+            errors.append(f"{interface.file}: {name} does not begin with {prefix}")
         if len(name) > MAX_NAME_LENGTH:
-            errors.append(f"api.toml: {name} is longer than {MAX_NAME_LENGTH} characters")
+            errors.append(f"{interface.file}: {name} is longer than {MAX_NAME_LENGTH} characters")
         pattern = r"[A-Z][A-Z0-9_]*" if upper else r"[a-z][a-z0-9_]*"
         if not re.fullmatch(pattern, name):
-            errors.append(f"api.toml: {name} is not written in the case of a {kind}")
+            errors.append(f"{interface.file}: {name} is not written in the case of a {kind}")
         entry = interface.entries[name]
         if not entry.get("description"):
-            errors.append(f"api.toml: {name} has no description")
+            errors.append(f"{interface.file}: {name} has no description")
         if kind == "function" and not isinstance(entry.get("thread_safe", False), bool):
-            errors.append(f"api.toml: {name} has a thread_safe that is not true or false")
+            errors.append(f"{interface.file}: {name} has a thread_safe that is not true or false")
         if kind != "enum value" and entry.get("group") not in group_names:
-            errors.append(f"api.toml: {name} names no group of the interface")
+            errors.append(f"{interface.file}: {name} names no group of the interface")
 
 
 def check_types(interface: Interface, errors: list[str]) -> None:
     defined = set(C_TYPES)
+    if interface.base:
+        defined |= {name for name, kind in interface.base.kinds.items() if kind in TYPE_ENTRIES}
     order = [entry for kind in ("enum", "opaque") for entry in interface.entries_of(kind)]
+    for callback in interface.entries_of("callback"):
+        defined |= {entry["name"] for entry in order}
+        check_signature(callback, defined, interface, errors)
+        order.append(callback)
     order += sorted(
         interface.entries_of("struct") + interface.entries_of("union"),
         key=lambda entry: declaration_position(interface, entry["name"]),
@@ -175,10 +214,14 @@ def check_types(interface: Interface, errors: list[str]) -> None:
             check_declared_type(entry["name"], member, defined, interface, errors)
         defined.add(entry["name"])
     for function in interface.entries_of("function"):
-        if base_type(function["returns"]) not in defined:
-            errors.append(f"api.toml: {function['name']} returns an unknown type {function['returns']}")
-        for parameter in function["parameters"]:
-            check_declared_type(function["name"], parameter, defined, interface, errors)
+        check_signature(function, defined, interface, errors)
+
+
+def check_signature(function: dict[str, Any], defined: set[str], interface: Interface, errors: list[str]) -> None:
+    if base_type(function["returns"]) not in defined:
+        errors.append(f"{interface.file}: {function['name']} returns an unknown type {function['returns']}")
+    for parameter in function["parameters"]:
+        check_declared_type(function["name"], parameter, defined, interface, errors)
 
 
 def declaration_position(interface: Interface, name: str) -> int:
@@ -197,12 +240,12 @@ def check_declared_type(
 ) -> None:
     label = f"{owner}.{member['name']}"
     if base_type(member["type"]) not in defined:
-        errors.append(f"api.toml: {label} has a type not defined before it: {member['type']}")
+        errors.append(f"{interface.file}: {label} has a type not defined before it: {member['type']}")
     length = member.get("length")
-    if length is not None and interface.kinds.get(length) != "constant":
-        errors.append(f"api.toml: {label} has a length that is not a named constant: {length}")
+    if length is not None and interface.kind_of(length) != "constant":
+        errors.append(f"{interface.file}: {label} has a length that is not a named constant: {length}")
     if not member.get("description"):
-        errors.append(f"api.toml: {label} has no description")
+        errors.append(f"{interface.file}: {label} has no description")
 
 
 def check_constants(interface: Interface, schema: dict[str, Any], errors: list[str]) -> None:
@@ -223,9 +266,9 @@ def check_constants(interface: Interface, schema: dict[str, Any], errors: list[s
         else:
             continue
         if expected is None:
-            errors.append(f"api.toml: {name} names a value the format does not have")
+            errors.append(f"{interface.file}: {name} names a value the format does not have")
         elif expected != value:
-            errors.append(f"api.toml: {name} is {value}, the format says {expected}")
+            errors.append(f"{interface.file}: {name} is {value}, the format says {expected}")
 
 
 def check_ceiling(constant: dict[str, Any], suites: dict[str, Any], errors: list[str]) -> None:
@@ -249,11 +292,11 @@ def check_classes(interface: Interface, errors: list[str]) -> None:
         if class_enum is None:
             continue
         if interface.kinds.get(class_enum) != "enum":
-            errors.append(f"api.toml: {enum['name']} names the class enumeration {class_enum}, which is not one")
+            errors.append(f"{interface.file}: {enum['name']} names {class_enum}, which is no enumeration of classes")
             continue
         for value in enum["values"]:
             if interface.enum_of_value.get(value.get("class", "")) != class_enum:
-                errors.append(f"api.toml: {value['name']} has no class of {class_enum}")
+                errors.append(f"{interface.file}: {value['name']} has no class of {class_enum}")
 
 
 def check_enums(interface: Interface, schema: dict[str, Any], errors: list[str]) -> None:
@@ -261,18 +304,19 @@ def check_enums(interface: Interface, schema: dict[str, Any], errors: list[str])
     for enum in interface.entries_of("enum"):
         values = [value["value"] for value in enum["values"]]
         if len(set(values)) != len(values):
-            errors.append(f"api.toml: {enum['name']} gives one value to two names")
+            errors.append(f"{interface.file}: {enum['name']} gives one value to two names")
         format_name = enum.get("format_enum")
         if format_name is None:
             continue
         format_enum = format_enums.get(format_name)
         if format_enum is None:
-            errors.append(f"api.toml: {enum['name']} names {format_name}, which the format does not have")
+            errors.append(f"{interface.file}: {enum['name']} names {format_name}, which the format does not have")
             continue
         expected = {value["name"]: value["value"] for value in format_enum["values"]}
         listed = {value.get("format_value"): value["value"] for value in enum["values"]}
         if listed != expected:
-            errors.append(f"api.toml: {enum['name']} does not list the values of {format_name}: {listed} != {expected}")
+            fault = f"{enum['name']} does not list the values of {format_name}: {listed} != {expected}"
+            errors.append(f"{interface.file}: {fault}")
 
 
 # ------------------------------------------------------------------------------- the header
@@ -338,16 +382,25 @@ def thread_text(function: dict[str, Any]) -> str:
 
 
 def function_lines(function: dict[str, Any]) -> list[str]:
-    text = f"{function['description']} {thread_text(function)}"
+    description = f"{function['description']} {thread_text(function)}"
+    return [*signature_comment(function, description), *prototype(function), ""]
+
+
+def callback_lines(callback: dict[str, Any]) -> list[str]:
+    declared = {**callback, "name": f"(*{callback['name']})", "returns": f"typedef {callback['returns']}"}
+    return [*signature_comment(callback, callback["description"]), *prototype(declared), ""]
+
+
+def signature_comment(function: dict[str, Any], text: str) -> list[str]:
     lines = comment_lines(text)[:-1]
     if function["parameters"]:
         lines.append(" *")
     for parameter in function["parameters"]:
         width = LINE_WIDTH - len(" * ")
-        wrapped = textwrap.wrap(f"@param {parameter['name']} {normalize_space(parameter['description'])}", width)
-        lines += [f" * {line}" for line in wrapped[:1]] + [f" *     {line}" for line in wrapped[1:]]
+        text = f"@param {parameter['name']} {normalize_space(parameter['description'])}"
+        lines += [f" * {line}" for line in textwrap.wrap(text, width, subsequent_indent="    ")]
     lines.append(" */")
-    return [*lines, *prototype(function), ""]
+    return lines
 
 
 def file_head(comment_open: str, comment_close: str, about: list[str]) -> list[str]:
@@ -358,29 +411,48 @@ def file_head(comment_open: str, comment_close: str, about: list[str]) -> list[s
     return lines
 
 
+def repository_path(path: Path) -> str:
+    return path.relative_to(ROOT).as_posix()
+
+
+def header_name(interface: Interface) -> str:
+    return Path(interface.raw.get("api", {}).get("header", HEADER)).name
+
+
+def guide_of(interface: Interface) -> Path:
+    """The document that describes what the header is for."""
+    return PROTOCOLS_GUIDE if interface.base else GUIDE
+
+
 def build_header(interface: Interface) -> str:
     raw = interface.raw
+    built = f"Built from {repository_path(interface.source)} by .github/scripts/check_api.py; do not edit by hand."
     lines = file_head(
         "/* ",
         " */",
         [
             f"{raw['api']['name']}, for specification version {raw['api']['specification_version']}.",
             "",
-            "Built from docs/spec/api.toml by .github/scripts/check_api.py; do not edit by hand.",
-            "docs/spec/api.md describes the interface.",
+            *textwrap.wrap(built, LINE_WIDTH - len(" * ")),
+            f"{repository_path(guide_of(interface))} describes the {'protocols' if interface.base else 'interface'}.",
         ],
     )
-    lines += ["#ifndef CPB_H", "#define CPB_H", ""]
+    guard = re.sub(r"[^A-Z]", "_", header_name(interface).upper())
+    lines += [f"#ifndef {guard}", f"#define {guard}", ""]
     lines += ["#include <stdbool.h>", "#include <stddef.h>", "#include <stdint.h>", ""]
+    if interface.base:
+        lines += [f'#include "{header_name(interface.base)}"', ""]
     lines += ["#ifdef __cplusplus", 'extern "C" {', "#endif", ""]
     lines.append("/* ----------------------------------------------------------------- constants */")
     lines.append("")
     for constant in raw.get("constant", []):
         lines += constant_lines(constant)
-    lines += comment_lines("The interface version as cpb_api_version returns it.")
-    lines.append("#define CPB_API_VERSION \\")
-    lines.append("    ((CPB_API_VERSION_MAJOR << CPB_API_VERSION_MAJOR_SHIFT) | \\")
-    lines.append("     (CPB_API_VERSION_MINOR << CPB_API_VERSION_MINOR_SHIFT) | CPB_API_VERSION_PATCH)")
+    version = raw["api"].get("version_prefix", VERSION_PREFIX)
+    lines += comment_lines(f"The interface version as {version.lower()} returns it.")
+    lines.append(f"#define {version} \\")
+    lines.append(f"    (({version}_MAJOR << {VERSION_PREFIX}_MAJOR_SHIFT) | \\")
+    last = f"     ({version}_MINOR << {VERSION_PREFIX}_MINOR_SHIFT) | {version}_PATCH)"
+    lines += [last] if len(last) <= LINE_WIDTH else [last.replace("| ", "| \\\n     ")]
     lines.append("")
     lines.append("/* -------------------------------------------------------------- enumerations */")
     lines.append("")
@@ -390,6 +462,8 @@ def build_header(interface: Interface) -> str:
     lines.append("")
     for opaque in raw.get("opaque", []):
         lines += [*comment_lines(opaque["description"]), f"typedef struct {opaque['name']} {opaque['name']};", ""]
+    for callback in raw.get("callback", []):
+        lines += callback_lines(callback)
     lines.append("/* ---------------------------------------------------------------- structures */")
     lines.append("")
     records = [("struct", entry) for entry in raw.get("struct", [])] + [
@@ -404,23 +478,26 @@ def build_header(interface: Interface) -> str:
         for function in raw.get("function", []):
             if function["group"] == group["name"]:
                 lines += function_lines(function)
-    lines += ["#ifdef __cplusplus", "}", "#endif", "", "#endif /* CPB_H */", ""]
+    lines += ["#ifdef __cplusplus", "}", "#endif", "", f"#endif /* {guard} */", ""]
     return "\n".join(lines)
 
 
-def build_header_test(interface: Interface, schema: dict[str, Any]) -> str:
+def build_header_test(
+    interface: Interface,
+    schema: dict[str, Any],
+    specification: dict[str, int] | None = None,
+) -> str:
+    specification = specification or {}
     raw = interface.raw
-    lines = file_head(
-        "/* ",
-        " */",
-        [
-            "Compilation test of include/cpb.h, built from docs/spec/api.toml by",
-            ".github/scripts/check_api.py; do not edit by hand. CI compiles it with every C",
-            "compiler it has (.github/scripts/compile_header.sh). The values it expects of the",
-            "constants are those of docs/spec/format-schema.json.",
-        ],
+    header = header_name(interface)
+    values = repository_path(PROTOCOLS_GUIDE if interface.base else SCHEMA)
+    about = (
+        f"Compilation test of include/{header}, built from {repository_path(interface.source)} by"
+        " .github/scripts/check_api.py; do not edit by hand. CI compiles it with every C compiler it has"
+        f" (.github/scripts/compile_header.sh). The values it expects of the constants are those of {values}."
     )
-    lines += ['#include "cpb.h"', '#include "cpb.h" /* the include guard holds */', ""]
+    lines = file_head("/* ", " */", textwrap.wrap(about, LINE_WIDTH - len(" * ")))
+    lines += [f'#include "{header}"', f'#include "{header}" /* the include guard holds */', ""]
     numbers = schema["named_numbers"]
     suites = schema["cipher_suites"]
     for constant in raw.get("constant", []):
@@ -428,6 +505,9 @@ def build_header_test(interface: Interface, schema: dict[str, Any]) -> str:
         if "format_number" in constant:
             expected = numbers[constant["format_number"]]
             lines.append(f'_Static_assert({name} == {expected}u, "{name} of the format");')
+        elif "specification_number" in constant:
+            expected = specification[constant["specification_number"]]
+            lines.append(f'_Static_assert({name} == {expected}u, "{name} of the specification");')
         elif "suite_length_ceiling" in constant:
             longest = max(lengths[constant["suite_length_ceiling"]] for lengths in suites.values())
             lines.append(f'_Static_assert({name} >= {longest}u, "{name} holds every cipher suite");')
@@ -435,9 +515,10 @@ def build_header_test(interface: Interface, schema: dict[str, Any]) -> str:
     for enum in raw.get("enum", []):
         lines.append(f'_Static_assert(sizeof({enum["name"]}) == sizeof(uint32_t), "{enum["name"]} is 32 bits");')
     lines.append("")
-    lines.append("/* Every function is declared with the parameters of api.toml. */")
-    lines.append("int cpb_header_test(void);")
-    lines.append("int cpb_header_test(void)")
+    test = f"{Path(header).stem}_header_test"
+    lines.append(f"/* Every function is declared with the parameters of {interface.file}. */")
+    lines.append(f"int {test}(void);")
+    lines.append(f"int {test}(void)")
     lines.append("{")
     for function in raw.get("function", []):
         types = [parameter["type"] for parameter in function["parameters"]] or ["void"]
@@ -712,7 +793,7 @@ def check_elements(interface: Interface, trace: dict[str, Any], errors: list[str
 # --------------------------------------------------------------------------------- the files
 
 
-def compare_or_write(path: Path, text: str, *, write: bool, errors: list[str]) -> None:
+def compare_or_write(path: Path, text: str, *, write: bool, errors: list[str], source: Path = API) -> None:
     current = path.read_text(encoding="utf-8") if path.exists() else None
     if current == text:
         return
@@ -721,7 +802,68 @@ def compare_or_write(path: Path, text: str, *, write: bool, errors: list[str]) -
         path.write_text(text, encoding="utf-8")
         print(f"check_api: wrote {path.relative_to(ROOT)}")
     else:
-        errors.append(f"{path.relative_to(ROOT)} is not the file built from api.toml; run check_api.py --write")
+        errors.append(
+            f"{path.relative_to(ROOT)} is not the file built from {source.name}; run check_api.py --write",
+        )
+
+
+# ------------------------------------------------------------------ the application protocols
+
+
+def specification_numbers(text: str) -> dict[str, int]:
+    """The named numbers of application-protocols.md 2.2."""
+    numbers = {}
+    for row in table_cells(section_text(text, "### 2.2. Named Numbers")):
+        power = re.fullmatch(r"2\^(\d+) - 1", row[1])
+        numbers[row[0].strip("`")] = 2 ** int(power[1]) - 1 if power else int(row[1])
+    return numbers
+
+
+def registry_values(text: str, section: str) -> dict[str, int]:
+    """The names a registry of application-protocols.md assigns, with the first value of each."""
+    heading = next(line for line in text.splitlines() if line.startswith(f"### {section}. "))
+    values = {}
+    for value, name, *_rest in table_cells(section_text(text, heading)):
+        if name not in UNASSIGNED:
+            values[name.strip("`")] = int(value.split("-")[0], HEXADECIMAL)
+    return values
+
+
+def check_specification(interface: Interface, text: str, errors: list[str]) -> None:
+    """The named numbers and the registries of the document have the values the description gives them."""
+    numbers = specification_numbers(text)
+    for constant in interface.entries_of("constant"):
+        number = constant.get("specification_number")
+        if number is not None and numbers.get(number) != constant["value"]:
+            errors.append(
+                f"{interface.file}: {constant['name']} is {constant['value']}, "
+                f"{PROTOCOLS_GUIDE.name} says {numbers.get(number)}",
+            )
+    for enum in interface.entries_of("enum"):
+        if "registry" not in enum:
+            continue
+        registered = registry_values(text, enum["registry"])
+        listed = {value.get("registered"): value["value"] for value in enum["values"]}
+        if listed != registered:
+            errors.append(f"{interface.file}: {enum['name']} does not list the registry: {listed} != {registered}")
+
+
+def run_protocols(base: Interface, schema: dict[str, Any], *, write: bool) -> list[str]:
+    errors: list[str] = []
+    source_text = PROTOCOLS_API.read_text(encoding="utf-8")
+    specification = PROTOCOLS_GUIDE.read_text(encoding="utf-8")
+    interface = load_interface(tomllib.loads(source_text), errors, source_text, PROTOCOLS_API, base)
+    check_names(interface, errors)
+    check_types(interface, errors)
+    check_constants(interface, schema, errors)
+    check_enums(interface, schema, errors)
+    check_specification(interface, specification, errors)
+    if errors:
+        return errors
+    header_test = build_header_test(interface, schema, specification_numbers(specification))
+    compare_or_write(PROTOCOLS_HEADER, build_header(interface), write=write, errors=errors, source=PROTOCOLS_API)
+    compare_or_write(PROTOCOLS_HEADER_TEST, header_test, write=write, errors=errors, source=PROTOCOLS_API)
+    return errors
 
 
 def run(*, write: bool) -> list[str]:
@@ -747,12 +889,12 @@ def run(*, write: bool) -> list[str]:
     except ValueError as error:
         return [*errors, f"api.md: {error}"]
     compare_or_write(GUIDE, built, write=write, errors=errors)
-    return errors
+    return [*errors, *run_protocols(interface, schema, write=write)]
 
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--write", action="store_true", help="write the files built from api.toml")
+    parser.add_argument("--write", action="store_true", help="write the files built from the descriptions")
     arguments = parser.parse_args(argv)
     errors = run(write=arguments.write)
     for error in errors:

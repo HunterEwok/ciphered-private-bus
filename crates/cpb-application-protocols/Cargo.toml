@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+[package]
+name = "cpb-application-protocols"
+description = "The standard application protocols of Ciphered Private Bus: Request and Response, Echo, Device Description, Transfer Receipt."
+readme = "README.md"
+keywords = ["protocol", "bus", "rpc", "embedded"]
+categories = ["network-programming", "no-std"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+# The logical device the protocols run over; the program chooses its cipher suites.
+cpb = { path = "../cpb", default-features = false }
+
+[dev-dependencies]
+# The tests run two devices of one group, whose records are in crates/cpb-ffi/testdata.
+cpb = { path = "../cpb", default-features = false, features = ["key-in-library", "suite-0x0001"] }

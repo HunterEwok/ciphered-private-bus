@@ -1,0 +1,1014 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# The C interface of the application protocols, in machine-readable form. This file is the source:
+# .github/scripts/check_api.py builds include/cpb_application_protocols.h and its compilation test
+# from it, and checks it against docs/spec/application-protocols.md. Its form is that of
+# docs/spec/api.toml, whose types it uses, with these additions:
+#
+#   [[callback]]          the type of a function of the application that the library calls
+#   specification_number  the named number of application-protocols.md 2.2 a constant must equal
+#   registry              the registry of application-protocols.md 10 an enumeration must list
+#
+# Every name is at most 64 characters and begins with "cpb_" (types and functions) or "CPB_"
+# (constants and enumeration values), and none is a name of include/cpb.h.
+
+[api]
+name = "C interface of the Ciphered Private Bus application protocols"
+header = "include/cpb_application_protocols.h"
+specification_version = "1.0.0"
+version_prefix = "CPB_PROTOCOLS_API_VERSION"
+
+[[group]]
+name = "common"
+title = "Common definitions"
+description = "Version, statuses, and the functions that take no object."
+
+[[group]]
+name = "setup"
+title = "Protocols of a device"
+description = "One cpb_protocols serves one core. The application makes it before cpb_core_start_session and defines the protocols the device takes part in. After every call that gives the core input it passes each event it polls from the core to cpb_protocols_handle_event, then polls cpb_protocols_poll_event and cpb_protocols_poll_log until they are empty, and then what the core has to send. The library sets no time to wait and sends no copy of a message by itself. A length of a message is in data packets of CPB_MAX_PAYLOAD_LENGTH bytes. Texts that the application gives are UTF-8 and end in a NUL; texts of other devices are lent as cpb_bytes, without a NUL. Bytes that a function or an event lends stay valid until the next call with the same cpb_protocols."
+
+[[group]]
+name = "requester"
+title = "Requests"
+description = "What a device does that sends requests (application-protocols.md 3.5). An exchange ends with CPB_PROTOCOLS_EVENT_EXCHANGE_ENDED or with cpb_protocols_stop_waiting."
+
+[[group]]
+name = "responder"
+title = "Answers"
+description = "What a device does that executes requests (application-protocols.md 3.6). Each CPB_PROTOCOLS_EVENT_REQUEST is answered once, with a response or an error."
+
+[[group]]
+name = "notifications"
+title = "Notifications"
+description = "Messages to which there is no answer (application-protocols.md 3.8)."
+
+[[group]]
+name = "standard"
+title = "Echo, Device Description and Transfer Receipt"
+description = "The protocols of application-protocols.md 4, 5 and 6. The library answers them itself."
+
+# ------------------------------------------------------------------------------- constants
+
+[[constant]]
+name = "CPB_PROTOCOLS_API_VERSION_MAJOR"
+group = "common"
+value = 0
+description = "Major version of this interface. A change of the major version may break source and binary compatibility."
+
+[[constant]]
+name = "CPB_PROTOCOLS_API_VERSION_MINOR"
+group = "common"
+value = 1
+description = "Minor version of this interface. A later minor version only adds functions, enumeration values and structure fields at the end."
+
+[[constant]]
+name = "CPB_PROTOCOLS_API_VERSION_PATCH"
+group = "common"
+value = 0
+description = "Patch number of this interface. It changes no declaration."
+
+[[constant]]
+name = "CPB_EXCHANGE_HEADER_LENGTH"
+group = "common"
+value = 9
+specification_number = "exchange_header_length"
+description = "Bytes of a response or a notification before its body (application-protocols.md 2.2)."
+
+[[constant]]
+name = "CPB_REQUEST_HEADER_LENGTH"
+group = "common"
+value = 17
+specification_number = "request_header_length"
+description = "Bytes of a request before its body (application-protocols.md 2.2)."
+
+[[constant]]
+name = "CPB_MAX_DIAGNOSTIC_LENGTH"
+group = "common"
+value = 255
+specification_number = "max_diagnostic_length"
+description = "The longest diagnostic of an error, in bytes (application-protocols.md 2.2)."
+
+[[constant]]
+name = "CPB_MAX_ECHO_DATA_LENGTH"
+group = "common"
+value = 1007
+specification_number = "max_echo_data_length"
+description = "The longest data of an echo, in bytes (application-protocols.md 2.2)."
+
+[[constant]]
+name = "CPB_MAX_DESCRIPTION_TEXT_LENGTH"
+group = "common"
+value = 128
+specification_number = "max_description_text_length"
+description = "The longest manufacturer, model and software version, in bytes (application-protocols.md 2.2)."
+
+[[constant]]
+name = "CPB_MAX_ASKED_PROTOCOLS"
+group = "common"
+value = 127
+specification_number = "max_asked_protocols"
+description = "The most application protocol numbers a request for a description names (application-protocols.md 2.2)."
+
+[[constant]]
+name = "CPB_TRANSFER_LENGTH_NOT_STATED"
+group = "common"
+value = 0
+specification_number = "transfer_length_not_stated"
+description = "The max_transfer_length of a protocol whose limit the device does not state (application-protocols.md 2.2)."
+
+[[constant]]
+name = "CPB_MAX_PRIVATE_NAME_LENGTH"
+group = "common"
+value = 255
+description = "The longest name of a protocol for private use, in bytes (application-protocols.md 5.1)."
+
+# ---------------------------------------------------------------------------- enumerations
+
+[[enum]]
+name = "cpb_protocols_status"
+group = "common"
+description = "The result of a call. A call that is refused changes nothing and sends nothing."
+values = [
+  { name = "CPB_PROTOCOLS_STATUS_OK", value = 0, description = "The call did what it says." },
+  { name = "CPB_PROTOCOLS_STATUS_EMPTY", value = 1, description = "There is nothing to give now." },
+  { name = "CPB_PROTOCOLS_STATUS_INVALID_ARGUMENT", value = 2, description = "An argument has a value that the call does not take, a pointer that must not be NULL is NULL, or a struct_size is smaller than the structure of this interface version." },
+  { name = "CPB_PROTOCOLS_STATUS_MEMORY_TOO_SMALL", value = 3, description = "The memory given to init is smaller than cpb_protocols_memory_size says, or the limits need more than the address space has." },
+  { name = "CPB_PROTOCOLS_STATUS_MISALIGNED_MEMORY", value = 4, description = "The memory given to init is not aligned to CPB_MEMORY_ALIGNMENT." },
+  { name = "CPB_PROTOCOLS_STATUS_WRONG_STATE", value = 5, description = "The protocols were wiped." },
+  { name = "CPB_PROTOCOLS_STATUS_BUFFER_TOO_SMALL", value = 6, description = "The buffer for a text is too small; the length needed is given." },
+  { name = "CPB_PROTOCOLS_STATUS_UNKNOWN_PROTOCOL", value = 7, description = "The application protocol is not defined, or is not one the call is for." },
+  { name = "CPB_PROTOCOLS_STATUS_INVALID_DEFINITION", value = 8, description = "The definition of the protocol breaks the specification or does not fit in the memory." },
+  { name = "CPB_PROTOCOLS_STATUS_TOO_LONG", value = 9, description = "The message is longer than the memory given for it, or than the protocol allows." },
+  { name = "CPB_PROTOCOLS_STATUS_NO_ROOM", value = 10, description = "Every place for it is taken; a place becomes free when an exchange or a message ends." },
+  { name = "CPB_PROTOCOLS_STATUS_NOT_HELD", value = 11, description = "The library holds no exchange, request, notification or transfer of this name." },
+  { name = "CPB_PROTOCOLS_STATUS_STILL_SENDING", value = 12, description = "The last copy of the message is still being sent." },
+  { name = "CPB_PROTOCOLS_STATUS_ALREADY_DECIDED", value = 13, description = "The exchange has its outcome already; cpb_protocols_poll_event gives it." },
+  { name = "CPB_PROTOCOLS_STATUS_SESSION_BEGAN_BEFORE", value = 14, description = "The protocols were made in a session of the core that was already running, whose exchange numbers they do not know; start a new session of the core." },
+  { name = "CPB_PROTOCOLS_STATUS_EXCHANGE_NUMBERS_USED", value = 15, description = "Every exchange number of the session is used; start a new session of the core (application-protocols.md 3.3)." },
+  { name = "CPB_PROTOCOLS_STATUS_NOT_READY", value = 16, description = "The core has no group state certificate of this session yet." },
+  { name = "CPB_PROTOCOLS_STATUS_NO_PEER_SESSION", value = 17, description = "There is no pipe to a session of the other device." },
+  { name = "CPB_PROTOCOLS_STATUS_SUSPENDED", value = 18, description = "This device is suspended." },
+  { name = "CPB_PROTOCOLS_STATUS_PEER_SUSPENDED", value = 19, description = "The other device is suspended, and so cannot answer." },
+  { name = "CPB_PROTOCOLS_STATUS_PEER_KEY_REVOKED", value = 20, description = "The key of the other device is revoked." },
+  { name = "CPB_PROTOCOLS_STATUS_PEER_KEY_COPIED", value = 21, description = "The key of the other device is known to be copied." },
+  { name = "CPB_PROTOCOLS_STATUS_NOT_PERMITTED", value = 22, description = "The group state does not permit transfers to the other device." },
+  { name = "CPB_PROTOCOLS_STATUS_RESPONSE_NOT_PERMITTED", value = 23, description = "The group state does not permit transfers from the other device, which therefore cannot answer." },
+  { name = "CPB_PROTOCOLS_STATUS_CORE_BUSY", value = 24, description = "The core has no room now for one more transfer." },
+  { name = "CPB_PROTOCOLS_STATUS_CORE_REFUSED", value = 25, description = "The core refused with the status that cpb_protocols_last_core_status gives." },
+]
+
+[[enum]]
+name = "cpb_application_protocol"
+group = "common"
+format_enum = "ApplicationProtocol"
+description = "The application protocol numbers that the message format assigns (format 16.4). Every other number below CPB_APPLICATION_PROTOCOL_PRIVATE_USE_FIRST is unassigned."
+values = [
+  { name = "CPB_APPLICATION_PROTOCOL_ECHO", value = 1, format_value = "echo", description = "Echo." },
+  { name = "CPB_APPLICATION_PROTOCOL_DEVICE_DESCRIPTION", value = 2, format_value = "device_description", description = "Device Description." },
+  { name = "CPB_APPLICATION_PROTOCOL_TRANSFER_RECEIPT", value = 3, format_value = "transfer_receipt", description = "Transfer Receipt." },
+  { name = "CPB_APPLICATION_PROTOCOL_PRIVATE_USE_FIRST", value = 61440, format_value = "private_use_first", description = "The first number for private use." },
+  { name = "CPB_APPLICATION_PROTOCOL_PRIVATE_USE_LAST", value = 65535, format_value = "private_use_last", description = "The last number for private use." },
+]
+
+[[enum]]
+name = "cpb_protocol_form"
+group = "setup"
+description = "What the transfers of a protocol carry."
+values = [
+  { name = "CPB_PROTOCOL_FORM_REQUEST_RESPONSE", value = 1, description = "Messages of Request and Response, version 1." },
+  { name = "CPB_PROTOCOL_FORM_OTHER", value = 2, description = "Anything else: the application sends the transfers and reads their events itself." },
+]
+
+[[enum]]
+name = "cpb_request_mode"
+group = "setup"
+description = "The mode of a request (application-protocols.md 3.4)."
+values = [
+  { name = "CPB_REQUEST_MODE_NOT_TOLD", value = 0, description = "In a definition: the body of each request tells its mode. From a cpb_mode_of_request: this body does not tell it." },
+  { name = "CPB_REQUEST_MODE_IDEMPOTENT", value = 1, description = "Executing the request again changes nothing." },
+  { name = "CPB_REQUEST_MODE_AT_MOST_ONCE", value = 2, description = "The request has an effect that must not be repeated." },
+]
+
+[[enum]]
+name = "cpb_notifications_taken"
+group = "setup"
+description = "Which notifications of a protocol the device takes (application-protocols.md 3.8)."
+values = [
+  { name = "CPB_NOTIFICATIONS_TAKEN_NONE", value = 0, description = "None: the protocol defines none, or the device takes none." },
+  { name = "CPB_NOTIFICATIONS_TAKEN_EVERY", value = 1, description = "Every one, also one that has been taken before." },
+  { name = "CPB_NOTIFICATIONS_TAKEN_ONCE_EACH", value = 2, description = "Each one once: a copy of one already taken is discarded." },
+]
+
+[[enum]]
+name = "cpb_exchange_outcome"
+group = "requester"
+description = "How an exchange ended (application-protocols.md 3.5)."
+values = [
+  { name = "CPB_EXCHANGE_OUTCOME_RESPONSE", value = 1, description = "The responder executed the request and sent a response. The application checks that its body follows the specification of its protocol." },
+  { name = "CPB_EXCHANGE_OUTCOME_ECHO", value = 2, description = "Echo: the other device returned the data." },
+  { name = "CPB_EXCHANGE_OUTCOME_DESCRIPTION", value = 3, description = "Device Description: the other device described itself." },
+  { name = "CPB_EXCHANGE_OUTCOME_RECEIPT", value = 4, description = "Transfer Receipt: the receiver told what it knows of the transfer." },
+  { name = "CPB_EXCHANGE_OUTCOME_ERROR", value = 5, description = "The responder answered with an error." },
+  { name = "CPB_EXCHANGE_OUTCOME_NOT_UNDERSTOOD", value = 6, description = "The answer breaks the specification; the request may have been executed." },
+]
+
+[[enum]]
+name = "cpb_exchange_error_code"
+group = "common"
+registry = "10.2"
+description = "The code of an error (application-protocols.md 3.9 and 10.2). Any other value can arrive too; it then means that the request was possibly executed."
+values = [
+  { name = "CPB_EXCHANGE_ERROR_MALFORMED_REQUEST", value = 1, registered = "malformed_request", description = "The message or its body does not follow the specification of the protocol." },
+  { name = "CPB_EXCHANGE_ERROR_NOT_SUPPORTED", value = 2, registered = "not_supported", description = "The responder implements the protocol but not this request." },
+  { name = "CPB_EXCHANGE_ERROR_NOT_ALLOWED", value = 3, registered = "not_allowed", description = "The application of the responder does not allow this request to this requester." },
+  { name = "CPB_EXCHANGE_ERROR_REQUEST_TOO_LONG", value = 4, registered = "request_too_long", description = "The request is longer than the responder takes." },
+  { name = "CPB_EXCHANGE_ERROR_BUSY", value = 5, registered = "busy", description = "The responder has no room to execute the request now." },
+  { name = "CPB_EXCHANGE_ERROR_RESPONSE_TOO_LONG", value = 6, registered = "response_too_long", description = "The response does not fit in max_response_length." },
+  { name = "CPB_EXCHANGE_ERROR_EXECUTION_FAILED", value = 7, registered = "execution_failed", description = "The responder began to execute the request and could not finish." },
+  { name = "CPB_EXCHANGE_ERROR_RESPONSE_NOT_KEPT", value = 8, registered = "response_not_kept", description = "The request was executed earlier and its response is no longer kept." },
+  { name = "CPB_EXCHANGE_ERROR_OUTCOME_UNKNOWN", value = 9, registered = "outcome_unknown", description = "The responder does not know whether it executed the request." },
+  { name = "CPB_EXCHANGE_ERROR_PROTOCOL_SPECIFIC_FIRST", value = 32768, registered = "protocol-specific", description = "The first code that the specification of a protocol may assign." },
+]
+
+[[enum]]
+name = "cpb_request_execution"
+group = "requester"
+description = "Whether the request that an error answers was executed (application-protocols.md 3.9)."
+values = [
+  { name = "CPB_REQUEST_EXECUTION_NOT_EXECUTED", value = 1, description = "It was not executed." },
+  { name = "CPB_REQUEST_EXECUTION_POSSIBLY_EXECUTED", value = 2, description = "It may have been executed." },
+  { name = "CPB_REQUEST_EXECUTION_EXECUTED", value = 3, description = "It was executed." },
+]
+
+[[enum]]
+name = "cpb_transfer_receipt"
+group = "standard"
+description = "What the receiver of a transfer knows of it (application-protocols.md 6.1)."
+values = [
+  { name = "CPB_TRANSFER_RECEIPT_COMPLETE", value = 1, description = "Every packet of the transfer was taken. It does not mean that the data are stored, processed or correct." },
+  { name = "CPB_TRANSFER_RECEIPT_INCOMPLETE", value = 2, description = "The transfer is open, and packets of it are missing. They may be on their way." },
+  { name = "CPB_TRANSFER_RECEIPT_UNKNOWN", value = 3, description = "The receiver knows nothing of the transfer. That is no proof that the transfer did not arrive." },
+]
+
+[[enum]]
+name = "cpb_exchange_cause_kind"
+group = "requester"
+description = "What the core reported while an exchange waited for its response."
+values = [
+  { name = "CPB_EXCHANGE_CAUSE_NONE", value = 0, description = "Nothing." },
+  { name = "CPB_EXCHANGE_CAUSE_REQUEST_CUT", value = 1, description = "The transfer of a copy of the request ended before its last packet; end_reason says why." },
+  { name = "CPB_EXCHANGE_CAUSE_RESPONSE_CUT", value = 2, description = "The transfer of the response ended before its last packet; end_reason says why." },
+  { name = "CPB_EXCHANGE_CAUSE_REQUEST_REFUSED", value = 3, description = "The core refused a packet of the request with core_status." },
+  { name = "CPB_EXCHANGE_CAUSE_TRANSFERS_RESTARTED", value = 4, description = "A new session of this device, or a new group state, ended the transfers that were open." },
+  { name = "CPB_EXCHANGE_CAUSE_PEER_RESTARTED", value = 5, description = "The other device began a new session." },
+  { name = "CPB_EXCHANGE_CAUSE_PEER_KEY_REVOKED", value = 6, description = "The key of the other device was revoked." },
+  { name = "CPB_EXCHANGE_CAUSE_PEER_KEY_COPIED", value = 7, description = "The key of the other device was found to be copied." },
+  { name = "CPB_EXCHANGE_CAUSE_PEER_SUSPENDED", value = 8, description = "The other device was suspended." },
+  { name = "CPB_EXCHANGE_CAUSE_SUSPENDED", value = 9, description = "This device was suspended." },
+  { name = "CPB_EXCHANGE_CAUSE_STOPPED", value = 10, description = "The core stopped." },
+]
+
+[[enum]]
+name = "cpb_protocols_event_kind"
+group = "setup"
+description = "What happened. The kind names the member of cpb_protocols_event_detail that is set."
+values = [
+  { name = "CPB_PROTOCOLS_EVENT_EXCHANGE_ENDED", value = 1, description = "An exchange of this device ended: exchange_ended." },
+  { name = "CPB_PROTOCOLS_EVENT_REQUEST", value = 2, description = "Another device sent a request: request. The application executes it and answers with cpb_protocols_send_response or cpb_protocols_send_error; until then the request keeps its places." },
+  { name = "CPB_PROTOCOLS_EVENT_NOTIFICATION", value = 3, description = "Another device sent a notification: notification." },
+  { name = "CPB_PROTOCOLS_EVENT_DESCRIPTION", value = 4, description = "Another device sent its description without being asked: description." },
+]
+
+[[enum]]
+name = "cpb_protocols_log_cause"
+group = "setup"
+description = "What a log record tells."
+values = [
+  { name = "CPB_PROTOCOLS_LOG_UNREADABLE_MESSAGE", value = 1, description = "A message shorter than its header, or of a kind that is not assigned, was discarded." },
+  { name = "CPB_PROTOCOLS_LOG_UNREADABLE_REQUEST", value = 2, description = "A request shorter than its header, or that takes no response, was discarded." },
+  { name = "CPB_PROTOCOLS_LOG_PROTOCOL_NOT_TAKEN", value = 3, description = "A request or notification was discarded: this device does not take the protocol from the sender." },
+  { name = "CPB_PROTOCOLS_LOG_CANNOT_ANSWER", value = 4, description = "A request was discarded: this device cannot send to the requester." },
+  { name = "CPB_PROTOCOLS_LOG_ALREADY_EXECUTING", value = 5, description = "A copy of a request that is being executed was discarded." },
+  { name = "CPB_PROTOCOLS_LOG_RESPONSE_STILL_SENDING", value = 6, description = "A copy of a request was discarded: its response is still being sent." },
+  { name = "CPB_PROTOCOLS_LOG_NO_ROOM_FOR_SOURCE", value = 7, description = "A request was discarded: there is no room to remember its device and protocol." },
+  { name = "CPB_PROTOCOLS_LOG_SESSION_BEGAN_BEFORE", value = 8, description = "A request was discarded: the protocols were made during the session of the core, and do not know what was executed before." },
+  { name = "CPB_PROTOCOLS_LOG_NO_ROOM_FOR_ANSWER", value = 9, description = "There was no room to send the answer." },
+  { name = "CPB_PROTOCOLS_LOG_MODE_NOT_TOLD", value = 10, description = "The mode of the request cannot be told from its body." },
+  { name = "CPB_PROTOCOLS_LOG_REQUEST_TOO_LONG", value = 11, description = "The request is longer than this device takes." },
+  { name = "CPB_PROTOCOLS_LOG_NO_ROOM_FOR_REQUEST", value = 12, description = "There is no room to execute the request." },
+  { name = "CPB_PROTOCOLS_LOG_PACKET_NOT_FULL", value = 13, description = "A data packet other than the last is not full." },
+  { name = "CPB_PROTOCOLS_LOG_MALFORMED_BODY", value = 14, description = "The body does not follow the specification of the protocol." },
+  { name = "CPB_PROTOCOLS_LOG_DESCRIPTION_TOO_LONG", value = 15, description = "The description of this device is longer than longest_message_sent." },
+  { name = "CPB_PROTOCOLS_LOG_RESPONSE_TOO_LONG", value = 16, description = "The response is longer than the requester takes." },
+  { name = "CPB_PROTOCOLS_LOG_RESPONSE_NOT_KEPT", value = 17, description = "The response of a request that was executed is no longer kept." },
+  { name = "CPB_PROTOCOLS_LOG_OLD_REQUEST", value = 18, description = "The exchange identifier is old, or the request belongs to an earlier session." },
+  { name = "CPB_PROTOCOLS_LOG_ANSWERED_WITH_ERROR", value = 19, description = "The application answered a request with an error." },
+  { name = "CPB_PROTOCOLS_LOG_NO_SUCH_EXCHANGE", value = 20, description = "A response or an error was discarded: no exchange waits for it." },
+  { name = "CPB_PROTOCOLS_LOG_RESPONSE_NOT_UNDERSTOOD", value = 21, description = "The answer to a request was not understood." },
+  { name = "CPB_PROTOCOLS_LOG_NOTIFICATION_NOT_TAKEN", value = 22, description = "A notification was discarded: this device takes none in this protocol." },
+  { name = "CPB_PROTOCOLS_LOG_NOTIFICATION_TOO_LONG", value = 23, description = "A notification was discarded: it is longer than this device takes." },
+  { name = "CPB_PROTOCOLS_LOG_NOTIFICATION_TAKEN_BEFORE", value = 24, description = "A notification was discarded: it has been taken before, or is older than those remembered." },
+  { name = "CPB_PROTOCOLS_LOG_MESSAGE_GIVEN_UP", value = 25, description = "A message was given up unfinished to make room for another." },
+  { name = "CPB_PROTOCOLS_LOG_NO_ROOM_FOR_MESSAGE", value = 26, description = "A message was discarded: there was no room to put it together." },
+  { name = "CPB_PROTOCOLS_LOG_NOT_SENT", value = 27, description = "An answer or a notification was not sent whole." },
+  { name = "CPB_PROTOCOLS_LOG_TRANSFER_NOT_FORGOTTEN", value = 28, description = "The core did not forget a transfer." },
+]
+
+# --------------------------------------------------------------- opaque objects and callbacks
+
+[[opaque]]
+name = "cpb_protocols"
+group = "setup"
+description = "The application protocols of one device. The object lies in memory the application gives and is used from one thread at a time, together with its core."
+
+[[callback]]
+name = "cpb_mode_of_request"
+group = "setup"
+returns = "cpb_request_mode"
+description = "Tells the mode of a request from its body, as the specification of the protocol says (application-protocols.md 3.10). CPB_REQUEST_MODE_NOT_TOLD has the request answered with CPB_EXCHANGE_ERROR_MALFORMED_REQUEST. The function calls no function of the library and does not keep the pointer."
+parameters = [
+  { name = "context", type = "void *", description = "The mode_context of the definition." },
+  { name = "first_part", type = "const uint8_t *", description = "The part of the body in the first data packet, or NULL when length is 0." },
+  { name = "length", type = "size_t", description = "Its length in bytes." },
+]
+
+# ------------------------------------------------------------------------------ structures
+
+[[struct]]
+name = "cpb_exchange_id"
+group = "common"
+description = "The identifier of an exchange or of a notification, unique for the device that made it (application-protocols.md 3.3)."
+fields = [
+  { name = "boot_count", type = "uint32_t", description = "The boot count of the device that made it, at the first copy." },
+  { name = "exchange_number", type = "uint32_t", description = "The number of the exchange in that session." },
+]
+
+[[struct]]
+name = "cpb_transfer_name"
+group = "standard"
+description = "A transfer as both its sender and its receiver name it (application-protocols.md 6.1)."
+fields = [
+  { name = "boot_count", type = "uint32_t", description = "The boot count of the sender when it opened the transfer." },
+  { name = "group_state_number", type = "uint32_t", description = "The number of the group state in which it opened it." },
+  { name = "transfer_number", type = "uint32_t", description = "The transfer number." },
+]
+
+[[struct]]
+name = "cpb_protocols_limits"
+group = "setup"
+description = "How much the protocols hold."
+fields = [
+  { name = "max_exchanges", type = "uint32_t", description = "Exchanges of this device that wait for their outcome or whose outcome has not been polled yet." },
+  { name = "longest_request_sent", type = "uint32_t", description = "The longest request the device sends, in data packets." },
+  { name = "max_outgoing_messages", type = "uint32_t", description = "Responses, errors and notifications that are being sent or are kept for another copy. Each request the application executes has one of these places from the start." },
+  { name = "longest_message_sent", type = "uint32_t", description = "The longest response or notification the device sends, in data packets." },
+  { name = "max_incoming_messages", type = "uint32_t", description = "Messages that are being put together, that wait to be polled, and requests the application executes." },
+  { name = "longest_message_taken", type = "uint32_t", description = "The longest message of Request and Response the device takes, in data packets." },
+  { name = "max_messages_per_sender", type = "uint32_t", description = "The most of max_incoming_messages that come from one device, so that no device can take the places of all (application-protocols.md 9.4)." },
+  { name = "max_request_records", type = "uint32_t", description = "Exchange identifiers remembered as executed or refused, and as taken in notifications." },
+  { name = "max_request_sources", type = "uint32_t", description = "Pairs of a device and a protocol for which such identifiers are remembered. A request of the mode at most once is discarded without a place for its pair (application-protocols.md 3.7)." },
+  { name = "max_remembered_transfers", type = "uint32_t", description = "Whole transfers remembered for Transfer Receipt beside those the core has open." },
+  { name = "max_protocols", type = "uint32_t", description = "Application protocols defined." },
+  { name = "max_exceptions", type = "uint32_t", description = "Pairs of a device and a protocol that this device does not take from that device (cpb_protocols_set_taken_from)." },
+  { name = "max_log_records", type = "uint32_t", description = "Log records waiting to be polled; the oldest are dropped first." },
+]
+
+[[struct]]
+name = "cpb_protocols_config"
+group = "setup"
+description = "The configuration of the protocols of a device."
+fields = [
+  { name = "struct_size", type = "uint32_t", description = "sizeof(cpb_protocols_config), set by the caller." },
+  { name = "limits", type = "cpb_protocols_limits", description = "How much the protocols hold." },
+  { name = "max_open_transfers", type = "uint32_t", description = "The max_open_transfers of the limits of the core." },
+]
+
+[[struct]]
+name = "cpb_protocol_definition"
+group = "setup"
+description = "One application protocol of the device. The library keeps a pointer to the definition: the application keeps it, its private_name and what mode_context points to, unchanged until it defines the protocol anew or wipes the protocols."
+fields = [
+  { name = "struct_size", type = "uint32_t", description = "sizeof(cpb_protocol_definition), set by the caller." },
+  { name = "number", type = "uint16_t", description = "The application protocol number." },
+  { name = "form", type = "cpb_protocol_form", description = "What its transfers carry." },
+  { name = "private_name", type = "const char *", description = "For a number for private use, the name that begins with the reversed domain name of the designer of the protocol, such as com.example.lamp; NULL or empty for any other number." },
+  { name = "longest_request", type = "uint32_t", description = "Request and Response: the longest request the device takes, in data packets; 0 if it answers none." },
+  { name = "longest_response", type = "uint32_t", description = "Request and Response: the largest max_response_length the device sends in a request; 0 if it sends none." },
+  { name = "mode", type = "cpb_request_mode", description = "Request and Response: the mode of every request, or CPB_REQUEST_MODE_NOT_TOLD if mode_of_request tells it." },
+  { name = "mode_of_request", type = "cpb_mode_of_request", description = "Tells the mode of each request; read only if mode is CPB_REQUEST_MODE_NOT_TOLD, and then not NULL." },
+  { name = "mode_context", type = "void *", description = "Given to mode_of_request." },
+  { name = "notifications", type = "cpb_notifications_taken", description = "Request and Response: the notifications the device takes." },
+  { name = "longest_notification", type = "uint32_t", description = "The longest notification the device takes, in data packets; read unless notifications is CPB_NOTIFICATIONS_TAKEN_NONE." },
+  { name = "longest_transfer", type = "uint32_t", description = "Another form: the longest transfer the device takes, in data packets." },
+]
+
+[[struct]]
+name = "cpb_exchange_cause"
+group = "requester"
+description = "What the core reported last while an exchange waited for its response (application-protocols.md 3.5)."
+fields = [
+  { name = "kind", type = "cpb_exchange_cause_kind", description = "What it reported." },
+  { name = "end_reason", type = "cpb_transfer_end_reason", description = "Why the transfer ended, for CPB_EXCHANGE_CAUSE_REQUEST_CUT and CPB_EXCHANGE_CAUSE_RESPONSE_CUT." },
+  { name = "core_status", type = "cpb_status", description = "The status of the core, for CPB_EXCHANGE_CAUSE_REQUEST_REFUSED." },
+]
+
+[[struct]]
+name = "cpb_unknown_outcome"
+group = "requester"
+description = "What is known of an exchange that the application stopped waiting for: its outcome is unknown, and the request may have been executed."
+fields = [
+  { name = "struct_size", type = "uint32_t", description = "sizeof(cpb_unknown_outcome), set by the caller." },
+  { name = "copies", type = "uint32_t", description = "Copies sent, those before a restart not counted." },
+  { name = "cause", type = "cpb_exchange_cause", description = "What the core reported last." },
+]
+
+[[struct]]
+name = "cpb_device_description"
+group = "standard"
+description = "The description of another device, checked. It is what that device says of itself: an application that shows it to a person says so, and grants nothing on the strength of it (application-protocols.md 5.2)."
+fields = [
+  { name = "manufacturer", type = "cpb_bytes", description = "The manufacturer, UTF-8; empty if the device does not state it." },
+  { name = "model", type = "cpb_bytes", description = "The model, UTF-8; empty if the device does not state it." },
+  { name = "software_version", type = "cpb_bytes", description = "The software version, UTF-8; empty if the device does not state it." },
+  { name = "entries", type = "cpb_bytes", description = "The entries of the protocols, for cpb_get_protocol_entry." },
+  { name = "entry_count", type = "uint32_t", description = "The number of entries. If the request named protocols, one without an entry is one the device does not take." },
+]
+
+[[struct]]
+name = "cpb_protocol_entry"
+group = "standard"
+description = "One application protocol that another device takes from this one."
+fields = [
+  { name = "struct_size", type = "uint32_t", description = "sizeof(cpb_protocol_entry), set by the caller." },
+  { name = "number", type = "uint16_t", description = "The application protocol number." },
+  { name = "max_transfer_length", type = "uint32_t", description = "The most data packets the device takes in one transfer of it, or CPB_TRANSFER_LENGTH_NOT_STATED." },
+  { name = "private_name", type = "cpb_bytes", description = "The name of a protocol for private use, ASCII; empty for any other." },
+]
+
+[[struct]]
+name = "cpb_protocols_exchange_ended"
+group = "requester"
+description = "The outcome of an exchange. The fields of other outcomes are zero."
+fields = [
+  { name = "outcome", type = "cpb_exchange_outcome", description = "How the exchange ended." },
+  { name = "cause", type = "cpb_exchange_cause", description = "What the core reported last while it was open." },
+  { name = "response", type = "cpb_bytes", description = "CPB_EXCHANGE_OUTCOME_RESPONSE: the body of the response." },
+  { name = "round_trip_time_known", type = "bool", description = "CPB_EXCHANGE_OUTCOME_ECHO: whether round_trip_time is set. It is not if there was more than one copy, since the response does not tell which one it answers." },
+  { name = "round_trip_time", type = "uint64_t", description = "The time from the request to the response, by the clock of the application." },
+  { name = "description", type = "cpb_device_description", description = "CPB_EXCHANGE_OUTCOME_DESCRIPTION: the description." },
+  { name = "receipt", type = "cpb_transfer_receipt", description = "CPB_EXCHANGE_OUTCOME_RECEIPT: the receipt." },
+  { name = "error_code", type = "uint16_t", description = "CPB_EXCHANGE_OUTCOME_ERROR: the code, a cpb_exchange_error_code or any other value." },
+  { name = "execution", type = "cpb_request_execution", description = "CPB_EXCHANGE_OUTCOME_ERROR: whether the request was executed. For a code that the specification of the protocol assigns, that specification says it." },
+  { name = "diagnostic", type = "cpb_bytes", description = "CPB_EXCHANGE_OUTCOME_ERROR: text of the other device, UTF-8, for a log only; nothing may be decided by it. Empty if there is none, or it is too long or not UTF-8." },
+]
+
+[[struct]]
+name = "cpb_protocols_request"
+group = "responder"
+description = "A request that the application executes."
+fields = [
+  { name = "request", type = "uint64_t", description = "The name of the request for the answer." },
+  { name = "mode", type = "cpb_request_mode", description = "The mode of the request. Of the mode at most once this is the only event for all copies." },
+  { name = "max_response_length", type = "uint32_t", description = "The most data packets the requester takes in the response." },
+  { name = "body", type = "cpb_bytes", description = "The body, which cpb_protocols_get_request_body gives later on too." },
+]
+
+[[struct]]
+name = "cpb_protocols_notification"
+group = "notifications"
+description = "A notification of another device."
+fields = [
+  { name = "body", type = "cpb_bytes", description = "The body." },
+]
+
+[[union]]
+name = "cpb_protocols_event_detail"
+group = "setup"
+description = "The detail of an event; the kind of the event names the member."
+fields = [
+  { name = "exchange_ended", type = "cpb_protocols_exchange_ended", description = "CPB_PROTOCOLS_EVENT_EXCHANGE_ENDED." },
+  { name = "request", type = "cpb_protocols_request", description = "CPB_PROTOCOLS_EVENT_REQUEST." },
+  { name = "notification", type = "cpb_protocols_notification", description = "CPB_PROTOCOLS_EVENT_NOTIFICATION." },
+  { name = "description", type = "cpb_device_description", description = "CPB_PROTOCOLS_EVENT_DESCRIPTION." },
+]
+
+[[struct]]
+name = "cpb_protocols_event"
+group = "setup"
+description = "One event of the protocols."
+fields = [
+  { name = "struct_size", type = "uint32_t", description = "sizeof(cpb_protocols_event), set by the caller." },
+  { name = "kind", type = "cpb_protocols_event_kind", description = "What happened." },
+  { name = "device", type = "cpb_key_reference", description = "The other device." },
+  { name = "protocol", type = "uint16_t", description = "The application protocol." },
+  { name = "exchange", type = "cpb_exchange_id", description = "The exchange or notification." },
+  { name = "detail", type = "cpb_protocols_event_detail", description = "The detail of that kind." },
+]
+
+[[struct]]
+name = "cpb_protocols_log_record"
+group = "setup"
+description = "One log record: what was discarded or refused, and why."
+fields = [
+  { name = "struct_size", type = "uint32_t", description = "sizeof(cpb_protocols_log_record), set by the caller." },
+  { name = "cause", type = "cpb_protocols_log_cause", description = "What happened." },
+  { name = "device", type = "cpb_key_reference", description = "The other device." },
+  { name = "protocol", type = "uint16_t", description = "The application protocol." },
+  { name = "exchange_known", type = "bool", description = "Whether exchange is set." },
+  { name = "exchange", type = "cpb_exchange_id", description = "The exchange or notification." },
+  { name = "error_code", type = "uint16_t", description = "The code of the error sent, or 0 if none was." },
+  { name = "core_status", type = "cpb_status", description = "The status of the core behind it, or CPB_STATUS_OK if there is none." },
+  { name = "time", type = "uint64_t", description = "The time of the call." },
+  { name = "dropped_before", type = "uint32_t", description = "Records dropped since the one polled before, because the table was full." },
+]
+
+# ------------------------------------------------------------------------------- functions
+
+[[function]]
+name = "cpb_protocols_api_version"
+group = "common"
+returns = "uint32_t"
+thread_safe = true
+description = "Returns the version of the interface the library was built with, in the form of CPB_PROTOCOLS_API_VERSION."
+parameters = []
+
+[[function]]
+name = "cpb_protocols_status_text"
+group = "common"
+returns = "const char *"
+thread_safe = true
+description = "Returns a short English message for a status, as static text."
+parameters = [
+  { name = "status", type = "cpb_protocols_status", description = "The status." },
+]
+
+[[function]]
+name = "cpb_protocols_status_may_pass"
+group = "common"
+returns = "bool"
+thread_safe = true
+description = "Says whether the same call can succeed later without a change by a person or in the program. For CPB_PROTOCOLS_STATUS_CORE_REFUSED it says false; cpb_status_class of the status of the core says more."
+parameters = [
+  { name = "status", type = "cpb_protocols_status", description = "The status." },
+]
+
+[[function]]
+name = "cpb_exchange_error_name"
+group = "common"
+returns = "const char *"
+thread_safe = true
+description = "Returns the name of an error code in the specification, as static text; the codes it does not assign have a common one."
+parameters = [
+  { name = "error_code", type = "uint16_t", description = "The code." },
+]
+
+[[function]]
+name = "cpb_protocols_memory_size"
+group = "setup"
+returns = "cpb_protocols_status"
+thread_safe = true
+description = "Computes the memory the protocols need with this configuration. The application allocates it, aligned to CPB_MEMORY_ALIGNMENT, and keeps it until it wipes the protocols."
+parameters = [
+  { name = "config", type = "const cpb_protocols_config *", description = "The configuration." },
+  { name = "size", type = "size_t *", description = "Receives the size in bytes." },
+]
+
+[[function]]
+name = "cpb_protocols_init"
+group = "setup"
+returns = "cpb_protocols_status"
+description = "Makes the protocols of a core in the given memory. No protocol is defined yet. If the core is in a session already, exchanges and requests of the mode at most once wait until it begins another one (CPB_PROTOCOLS_STATUS_SESSION_BEGAN_BEFORE)."
+parameters = [
+  { name = "protocols", type = "cpb_protocols **", description = "Receives the protocols, which live in memory." },
+  { name = "memory", type = "void *", description = "The memory, at least the size cpb_protocols_memory_size returned." },
+  { name = "memory_size", type = "size_t", description = "The size of memory in bytes." },
+  { name = "config", type = "const cpb_protocols_config *", description = "The same configuration as given to cpb_protocols_memory_size." },
+  { name = "core", type = "cpb_core *", description = "The core the protocols serve. Every later call that takes a core is given the same one." },
+]
+
+[[function]]
+name = "cpb_protocols_wipe"
+group = "setup"
+returns = "cpb_protocols_status"
+description = "Overwrites with zeros everything the protocols hold in the memory given to cpb_protocols_init, with writes the compiler may not remove. It leaves only a mark, by which every later call returns CPB_PROTOCOLS_STATUS_WRONG_STATE; the application may then free or reuse the memory. It does not use the core."
+parameters = [
+  { name = "protocols", type = "cpb_protocols *", description = "The protocols." },
+]
+
+[[function]]
+name = "cpb_protocols_last_core_status"
+group = "setup"
+returns = "cpb_protocols_status"
+description = "Gives the status of the core behind the last CPB_PROTOCOLS_STATUS_CORE_REFUSED; CPB_PROTOCOLS_STATUS_EMPTY if there was none."
+parameters = [
+  { name = "protocols", type = "const cpb_protocols *", description = "The protocols." },
+  { name = "core_status", type = "cpb_status *", description = "Receives the status." },
+]
+
+[[function]]
+name = "cpb_protocols_define_protocol"
+group = "setup"
+returns = "cpb_protocols_status"
+description = "Defines a protocol, or defines it anew, and sets its receive limit in the core (cpb_core_set_receive_limit). Messages of a protocol that is not defined are not answered."
+parameters = [
+  { name = "protocols", type = "cpb_protocols *", description = "The protocols." },
+  { name = "core", type = "cpb_core *", description = "The core." },
+  { name = "definition", type = "const cpb_protocol_definition *", description = "The definition, which the application keeps unchanged." },
+]
+
+[[function]]
+name = "cpb_protocols_set_taken_from"
+group = "setup"
+returns = "cpb_protocols_status"
+description = "Says whether this device takes a protocol from another device; it takes every defined protocol from every device at first. A request or notification it does not take is discarded without an answer, as one of a protocol the device does not implement."
+parameters = [
+  { name = "protocols", type = "cpb_protocols *", description = "The protocols." },
+  { name = "protocol", type = "uint16_t", description = "The application protocol number of a defined protocol." },
+  { name = "device", type = "const cpb_key_reference *", description = "The other device." },
+  { name = "taken", type = "bool", description = "Whether this device takes the protocol from it." },
+]
+
+[[function]]
+name = "cpb_protocols_set_diagnostics_mode"
+group = "setup"
+returns = "cpb_protocols_status"
+description = "Chooses whether the errors this device sends carry the cause as their diagnostic: in debug mode they do, in release mode the diagnostic is empty (application-protocols.md 3.9). The default follows the build of the library; this call is the one way to override it, at any time. The log has the cause in both modes."
+parameters = [
+  { name = "protocols", type = "cpb_protocols *", description = "The protocols." },
+  { name = "mode", type = "cpb_diagnostics_mode", description = "The mode." },
+]
+
+[[function]]
+name = "cpb_protocols_forget_device"
+group = "setup"
+returns = "cpb_protocols_status"
+description = "Forgets which notifications were taken from a device and what cpb_protocols_set_taken_from said about it. Only for a device that has left the group for good: its key does not come back. CPB_PROTOCOLS_STATUS_INVALID_ARGUMENT while the core holds a session of the device."
+parameters = [
+  { name = "protocols", type = "cpb_protocols *", description = "The protocols." },
+  { name = "core", type = "cpb_core *", description = "The core." },
+  { name = "device", type = "const cpb_key_reference *", description = "The device." },
+]
+
+[[function]]
+name = "cpb_protocols_handle_event"
+group = "setup"
+returns = "cpb_protocols_status"
+description = "Takes one event that cpb_core_poll_event gave, before the core is given any further input and before the next call into it, because the event lends bytes of the core. The application passes every event of the core."
+parameters = [
+  { name = "protocols", type = "cpb_protocols *", description = "The protocols." },
+  { name = "core", type = "cpb_core *", description = "The core." },
+  { name = "now", type = "uint64_t", description = "The monotonic time in milliseconds." },
+  { name = "event", type = "const cpb_event *", description = "The event." },
+  { name = "taken", type = "bool *", description = "Receives whether the event was one of a message of the protocols and needs nothing more. Any other is for the application, which can ignore one of an outgoing transfer that it did not open." },
+]
+
+[[function]]
+name = "cpb_protocols_advance"
+group = "setup"
+returns = "cpb_protocols_status"
+description = "Goes on with everything that waits for the core: messages that are not sent yet and transfers to forget. cpb_protocols_handle_event and every call that sends do this too; a call on its own is needed only after the core had no room and then sent packets without reporting an event."
+parameters = [
+  { name = "protocols", type = "cpb_protocols *", description = "The protocols." },
+  { name = "core", type = "cpb_core *", description = "The core." },
+  { name = "now", type = "uint64_t", description = "The monotonic time in milliseconds." },
+]
+
+[[function]]
+name = "cpb_protocols_poll_event"
+group = "setup"
+returns = "cpb_protocols_status"
+description = "Gives the next event in the order they happened, or CPB_PROTOCOLS_STATUS_EMPTY."
+parameters = [
+  { name = "protocols", type = "cpb_protocols *", description = "The protocols." },
+  { name = "event", type = "cpb_protocols_event *", description = "Receives the event." },
+]
+
+[[function]]
+name = "cpb_protocols_poll_log"
+group = "setup"
+returns = "cpb_protocols_status"
+description = "Gives the next log record, the oldest first, or CPB_PROTOCOLS_STATUS_EMPTY."
+parameters = [
+  { name = "protocols", type = "cpb_protocols *", description = "The protocols." },
+  { name = "record", type = "cpb_protocols_log_record *", description = "Receives the record." },
+]
+
+[[function]]
+name = "cpb_describe_protocols_log_record"
+group = "setup"
+returns = "cpb_protocols_status"
+thread_safe = true
+description = "Writes a log record as one line of text for a log, NUL-terminated: the cause, the protocol, the device, the exchange, the error code and the status of the core."
+parameters = [
+  { name = "record", type = "const cpb_protocols_log_record *", description = "The record." },
+  { name = "text", type = "char *", description = "The buffer for the text." },
+  { name = "capacity", type = "size_t", description = "The size of the buffer in bytes." },
+  { name = "length", type = "size_t *", description = "Receives the length of the text without the NUL, or the size needed if the buffer is too small." },
+]
+
+[[function]]
+name = "cpb_protocols_send_request"
+group = "requester"
+returns = "cpb_protocols_status"
+description = "Sends a request of a protocol of the application."
+parameters = [
+  { name = "protocols", type = "cpb_protocols *", description = "The protocols." },
+  { name = "core", type = "cpb_core *", description = "The core." },
+  { name = "now", type = "uint64_t", description = "The monotonic time in milliseconds." },
+  { name = "responder", type = "const cpb_key_reference *", description = "The device that executes the request." },
+  { name = "protocol", type = "uint16_t", description = "The application protocol number." },
+  { name = "max_response_length", type = "uint32_t", description = "The most data packets of the response, at least 1 and at most the longest_response of the definition." },
+  { name = "body", type = "const uint8_t *", description = "The body, or NULL when length is 0." },
+  { name = "length", type = "size_t", description = "The length of the body in bytes, at most cpb_protocols_get_longest_request_body." },
+  { name = "exchange", type = "cpb_exchange_id *", description = "Receives the identifier of the exchange." },
+]
+
+[[function]]
+name = "cpb_protocols_repeat_request"
+group = "requester"
+returns = "cpb_protocols_status"
+description = "Sends another copy of the request of an exchange: the same bytes in a new transfer. An application that repeats requests takes the lack of a response for congestion and lengthens the time between copies. The exchange goes on whatever this call returns."
+parameters = [
+  { name = "protocols", type = "cpb_protocols *", description = "The protocols." },
+  { name = "core", type = "cpb_core *", description = "The core." },
+  { name = "now", type = "uint64_t", description = "The monotonic time in milliseconds." },
+  { name = "exchange", type = "const cpb_exchange_id *", description = "The exchange." },
+  { name = "copies", type = "uint32_t *", description = "Receives the number of copies sent." },
+]
+
+[[function]]
+name = "cpb_protocols_stop_waiting"
+group = "requester"
+returns = "cpb_protocols_status"
+description = "Ends an exchange without a response. Its outcome is unknown: the request may have been executed. A response that still comes is discarded."
+parameters = [
+  { name = "protocols", type = "cpb_protocols *", description = "The protocols." },
+  { name = "core", type = "cpb_core *", description = "The core." },
+  { name = "now", type = "uint64_t", description = "The monotonic time in milliseconds." },
+  { name = "exchange", type = "const cpb_exchange_id *", description = "The exchange." },
+  { name = "unknown", type = "cpb_unknown_outcome *", description = "Receives what is known of the exchange." },
+]
+
+[[function]]
+name = "cpb_protocols_get_request_message"
+group = "requester"
+returns = "cpb_protocols_status"
+description = "Lends the whole request of an exchange that has no outcome yet. An application stores it in nonvolatile memory to go on with the exchange after a restart (cpb_protocols_resume_request)."
+parameters = [
+  { name = "protocols", type = "const cpb_protocols *", description = "The protocols." },
+  { name = "exchange", type = "const cpb_exchange_id *", description = "The exchange." },
+  { name = "message", type = "cpb_bytes *", description = "Receives the request." },
+]
+
+[[function]]
+name = "cpb_protocols_resume_request"
+group = "requester"
+returns = "cpb_protocols_status"
+description = "Goes on with an exchange of an earlier session from its request, as cpb_protocols_get_request_message gave it, and sends another copy. A request of the mode at most once is not executed again: the copy brings the response that is kept, or an error that says what the responder knows."
+parameters = [
+  { name = "protocols", type = "cpb_protocols *", description = "The protocols." },
+  { name = "core", type = "cpb_core *", description = "The core." },
+  { name = "now", type = "uint64_t", description = "The monotonic time in milliseconds." },
+  { name = "responder", type = "const cpb_key_reference *", description = "The device the request was sent to." },
+  { name = "protocol", type = "uint16_t", description = "The application protocol number." },
+  { name = "message", type = "const uint8_t *", description = "The request." },
+  { name = "length", type = "size_t", description = "The length of the request in bytes." },
+  { name = "exchange", type = "cpb_exchange_id *", description = "Receives the identifier of the exchange, which is that of the request." },
+]
+
+[[function]]
+name = "cpb_protocols_get_longest_request_body"
+group = "requester"
+returns = "cpb_protocols_status"
+description = "Gives the most bytes a request body of this device can have."
+parameters = [
+  { name = "protocols", type = "const cpb_protocols *", description = "The protocols." },
+  { name = "length", type = "size_t *", description = "Receives the length." },
+]
+
+[[function]]
+name = "cpb_protocols_get_request_body"
+group = "responder"
+returns = "cpb_protocols_status"
+description = "Lends the body of a request that has not been answered yet."
+parameters = [
+  { name = "protocols", type = "const cpb_protocols *", description = "The protocols." },
+  { name = "request", type = "uint64_t", description = "The request." },
+  { name = "body", type = "cpb_bytes *", description = "Receives the body." },
+]
+
+[[function]]
+name = "cpb_protocols_send_response"
+group = "responder"
+returns = "cpb_protocols_status"
+description = "Answers a request with a response. CPB_PROTOCOLS_STATUS_TOO_LONG for a response that the requester would take but longest_message_sent does not allow; the request then still waits for its answer."
+parameters = [
+  { name = "protocols", type = "cpb_protocols *", description = "The protocols." },
+  { name = "core", type = "cpb_core *", description = "The core." },
+  { name = "now", type = "uint64_t", description = "The monotonic time in milliseconds." },
+  { name = "request", type = "uint64_t", description = "The request." },
+  { name = "body", type = "const uint8_t *", description = "The body, or NULL when length is 0." },
+  { name = "length", type = "size_t", description = "The length of the body in bytes." },
+  { name = "taken", type = "bool *", description = "Receives false if the body is longer than the requester takes: it then gets the error CPB_EXCHANGE_ERROR_RESPONSE_TOO_LONG in place of the response (application-protocols.md 3.6)." },
+]
+
+[[function]]
+name = "cpb_protocols_send_error"
+group = "responder"
+returns = "cpb_protocols_status"
+description = "Answers a request with an error. The cause goes to the requester in debug mode only (cpb_protocols_set_diagnostics_mode), cut to CPB_MAX_DIAGNOSTIC_LENGTH bytes; the application writes it to a log of its own in either mode."
+parameters = [
+  { name = "protocols", type = "cpb_protocols *", description = "The protocols." },
+  { name = "core", type = "cpb_core *", description = "The core." },
+  { name = "now", type = "uint64_t", description = "The monotonic time in milliseconds." },
+  { name = "request", type = "uint64_t", description = "The request." },
+  { name = "error_code", type = "uint16_t", description = "The code: a cpb_exchange_error_code, or one that the specification of the protocol assigns." },
+  { name = "cause", type = "const char *", description = "The cause in words, or NULL." },
+]
+
+[[function]]
+name = "cpb_protocols_send_notification"
+group = "notifications"
+returns = "cpb_protocols_status"
+description = "Sends a notification. The sender does not learn whether it arrives."
+parameters = [
+  { name = "protocols", type = "cpb_protocols *", description = "The protocols." },
+  { name = "core", type = "cpb_core *", description = "The core." },
+  { name = "now", type = "uint64_t", description = "The monotonic time in milliseconds." },
+  { name = "receiver", type = "const cpb_key_reference *", description = "The receiver." },
+  { name = "protocol", type = "uint16_t", description = "The application protocol number." },
+  { name = "body", type = "const uint8_t *", description = "The body, or NULL when length is 0." },
+  { name = "length", type = "size_t", description = "The length of the body in bytes." },
+  { name = "notification", type = "cpb_exchange_id *", description = "Receives the identifier of the notification." },
+]
+
+[[function]]
+name = "cpb_protocols_repeat_notification"
+group = "notifications"
+returns = "cpb_protocols_status"
+description = "Sends a notification again: the same bytes in a new transfer. CPB_PROTOCOLS_STATUS_NOT_HELD once another message has taken its place."
+parameters = [
+  { name = "protocols", type = "cpb_protocols *", description = "The protocols." },
+  { name = "core", type = "cpb_core *", description = "The core." },
+  { name = "now", type = "uint64_t", description = "The monotonic time in milliseconds." },
+  { name = "notification", type = "const cpb_exchange_id *", description = "The notification." },
+]
+
+[[function]]
+name = "cpb_protocols_define_echo"
+group = "standard"
+returns = "cpb_protocols_status"
+description = "Defines Echo (application-protocols.md 4). The device can send echo requests whether it answers them or not."
+parameters = [
+  { name = "protocols", type = "cpb_protocols *", description = "The protocols." },
+  { name = "core", type = "cpb_core *", description = "The core." },
+  { name = "answers", type = "bool", description = "Whether the device answers echo requests." },
+]
+
+[[function]]
+name = "cpb_protocols_send_echo"
+group = "standard"
+returns = "cpb_protocols_status"
+description = "Asks another device to return data. The exchange ends with CPB_EXCHANGE_OUTCOME_ECHO if the same data come back. Before a probe, an application looks at the time of the last message from the device, which cpb_core_get_peer gives."
+parameters = [
+  { name = "protocols", type = "cpb_protocols *", description = "The protocols." },
+  { name = "core", type = "cpb_core *", description = "The core." },
+  { name = "now", type = "uint64_t", description = "The monotonic time in milliseconds." },
+  { name = "responder", type = "const cpb_key_reference *", description = "The device that returns the data." },
+  { name = "data", type = "const uint8_t *", description = "The data, or NULL when length is 0." },
+  { name = "length", type = "size_t", description = "The length of the data in bytes, at most CPB_MAX_ECHO_DATA_LENGTH." },
+  { name = "exchange", type = "cpb_exchange_id *", description = "Receives the identifier of the exchange." },
+]
+
+[[function]]
+name = "cpb_protocols_define_device_description"
+group = "standard"
+returns = "cpb_protocols_status"
+description = "Defines Device Description (application-protocols.md 5)."
+parameters = [
+  { name = "protocols", type = "cpb_protocols *", description = "The protocols." },
+  { name = "core", type = "cpb_core *", description = "The core." },
+  { name = "answers", type = "bool", description = "Whether the device answers requests for its description." },
+  { name = "longest_response", type = "uint32_t", description = "The most data packets of a description the device asks for; 0 if it asks for none." },
+  { name = "notifications", type = "cpb_notifications_taken", description = "Which descriptions the device takes unasked." },
+  { name = "longest_notification", type = "uint32_t", description = "The most data packets of a description it takes unasked; read unless notifications is CPB_NOTIFICATIONS_TAKEN_NONE." },
+]
+
+[[function]]
+name = "cpb_protocols_set_description_texts"
+group = "standard"
+returns = "cpb_protocols_status"
+description = "Sets the texts of the description of this device, each at most CPB_MAX_DESCRIPTION_TEXT_LENGTH bytes. They are empty at first, and an empty one means that the device does not state it. The library keeps the pointers: the application keeps the texts unchanged until it sets others or wipes the protocols."
+parameters = [
+  { name = "protocols", type = "cpb_protocols *", description = "The protocols." },
+  { name = "manufacturer", type = "const char *", description = "The manufacturer, or NULL." },
+  { name = "model", type = "const char *", description = "The model, or NULL." },
+  { name = "software_version", type = "const char *", description = "The software version, or NULL." },
+]
+
+[[function]]
+name = "cpb_protocols_request_description"
+group = "standard"
+returns = "cpb_protocols_status"
+description = "Asks another device for its description and for those of the named protocols that it takes from this device. The exchange ends with CPB_EXCHANGE_OUTCOME_DESCRIPTION. A description with one protocol always fits in one data packet; after CPB_EXCHANGE_ERROR_RESPONSE_TOO_LONG the application asks about fewer protocols. A description becomes out of date: an application asks again when the other device begins a new session."
+parameters = [
+  { name = "protocols", type = "cpb_protocols *", description = "The protocols." },
+  { name = "core", type = "cpb_core *", description = "The core." },
+  { name = "now", type = "uint64_t", description = "The monotonic time in milliseconds." },
+  { name = "responder", type = "const cpb_key_reference *", description = "The device that describes itself." },
+  { name = "max_response_length", type = "uint32_t", description = "The most data packets of the description, at least 1." },
+  { name = "asked", type = "const uint16_t *", description = "The application protocol numbers to ask about, or NULL when asked_count is 0." },
+  { name = "asked_count", type = "size_t", description = "How many numbers, at most CPB_MAX_ASKED_PROTOCOLS; 0 asks about every protocol." },
+  { name = "exchange", type = "cpb_exchange_id *", description = "Receives the identifier of the exchange." },
+]
+
+[[function]]
+name = "cpb_protocols_send_description"
+group = "standard"
+returns = "cpb_protocols_status"
+description = "Sends the description of this device, with every protocol it takes from the receiver, as a notification: to a device that may not send to this one, or when the protocols have changed."
+parameters = [
+  { name = "protocols", type = "cpb_protocols *", description = "The protocols." },
+  { name = "core", type = "cpb_core *", description = "The core." },
+  { name = "now", type = "uint64_t", description = "The monotonic time in milliseconds." },
+  { name = "receiver", type = "const cpb_key_reference *", description = "The receiver." },
+  { name = "notification", type = "cpb_exchange_id *", description = "Receives the identifier of the notification." },
+]
+
+[[function]]
+name = "cpb_get_protocol_entry"
+group = "standard"
+returns = "cpb_protocols_status"
+thread_safe = true
+description = "Reads one entry of a description, while the bytes the description lends are valid. The entries are in increasing order of number. CPB_PROTOCOLS_STATUS_EMPTY past the last."
+parameters = [
+  { name = "description", type = "const cpb_device_description *", description = "The description, as an event gave it." },
+  { name = "position", type = "uint32_t", description = "The position of the entry, from 0 to entry_count - 1." },
+  { name = "entry", type = "cpb_protocol_entry *", description = "Receives the entry." },
+]
+
+[[function]]
+name = "cpb_protocols_define_transfer_receipt"
+group = "standard"
+returns = "cpb_protocols_status"
+description = "Defines Transfer Receipt (application-protocols.md 6). The device can ask for receipts whether it gives them or not."
+parameters = [
+  { name = "protocols", type = "cpb_protocols *", description = "The protocols." },
+  { name = "core", type = "cpb_core *", description = "The core." },
+  { name = "answers", type = "bool", description = "Whether the device gives receipts." },
+]
+
+[[function]]
+name = "cpb_protocols_open_transfer"
+group = "standard"
+returns = "cpb_protocols_status"
+description = "Begins a transfer of a protocol that is not of Request and Response, as cpb_core_open_transfer does, and gives the name by which cpb_protocols_request_receipt asks about it. The application sends its packets with cpb_core_send_data."
+parameters = [
+  { name = "protocols", type = "cpb_protocols *", description = "The protocols." },
+  { name = "core", type = "cpb_core *", description = "The core." },
+  { name = "now", type = "uint64_t", description = "The monotonic time in milliseconds." },
+  { name = "receiver", type = "const cpb_key_reference *", description = "The receiver." },
+  { name = "max_transfer_length", type = "uint32_t", description = "The most data packets, at least 1." },
+  { name = "protocol", type = "uint16_t", description = "The application protocol number." },
+  { name = "transfer", type = "cpb_transfer_name *", description = "Receives the name of the transfer." },
+]
+
+[[function]]
+name = "cpb_protocols_get_notification_transfer"
+group = "standard"
+returns = "cpb_protocols_status"
+description = "Gives the transfer in which a notification was sent last, for cpb_protocols_request_receipt. CPB_PROTOCOLS_STATUS_NOT_HELD before its first packet is sent and once another message has taken its place."
+parameters = [
+  { name = "protocols", type = "const cpb_protocols *", description = "The protocols." },
+  { name = "notification", type = "const cpb_exchange_id *", description = "The notification." },
+  { name = "transfer", type = "cpb_transfer_name *", description = "Receives the name of the transfer." },
+]
+
+[[function]]
+name = "cpb_protocols_request_receipt"
+group = "standard"
+returns = "cpb_protocols_status"
+description = "Asks the receiver of a transfer of this device whether it has arrived whole. The exchange ends with CPB_EXCHANGE_OUTCOME_RECEIPT. The answer changes with time: an application that wants to know again asks anew, and does not repeat a request that has been answered."
+parameters = [
+  { name = "protocols", type = "cpb_protocols *", description = "The protocols." },
+  { name = "core", type = "cpb_core *", description = "The core." },
+  { name = "now", type = "uint64_t", description = "The monotonic time in milliseconds." },
+  { name = "receiver", type = "const cpb_key_reference *", description = "The receiver of the transfer." },
+  { name = "transfer", type = "const cpb_transfer_name *", description = "The transfer." },
+  { name = "exchange", type = "cpb_exchange_id *", description = "Receives the identifier of the exchange." },
+]
+
+[[function]]
+name = "cpb_protocols_discard_transfer"
+group = "standard"
+returns = "cpb_protocols_status"
+description = "Says that the application does not want an open incoming transfer that it reads itself. The core forgets it as soon as no earlier transfer of the same sender is wanted, and a question about it is answered with CPB_TRANSFER_RECEIPT_UNKNOWN."
+parameters = [
+  { name = "protocols", type = "cpb_protocols *", description = "The protocols." },
+  { name = "core", type = "cpb_core *", description = "The core." },
+  { name = "now", type = "uint64_t", description = "The monotonic time in milliseconds." },
+  { name = "sender", type = "const cpb_key_reference *", description = "The sender of the transfer." },
+  { name = "transfer_number", type = "uint32_t", description = "The transfer." },
+]

@@ -56,7 +56,7 @@ the group state and bootstrapping are being written.
 | Path | Contents | License |
 | --- | --- | --- |
 | `docs/spec/` | Goals, glossary, message format and C interface of the bus, and application protocols above it | [CC BY 4.0](LICENSES/CC-BY-4.0.txt) |
-| `include/` | C header of the interface, built from `docs/spec/api.toml` | [MPL-2.0](LICENSE) |
+| `include/` | C headers: the interface of the bus, built from `docs/spec/api.toml`, and that of the application protocols with its description | [MPL-2.0](LICENSE) |
 | `models/` | Formal models of the bus and of its keys and messages, and their checks | [MPL-2.0](LICENSE) |
 | `crates/` | Rust reference implementation (Cargo workspace), in development | [MPL-2.0](LICENSE) |
 | `crates/cpb-mldsa-native/mldsa-native/` | The C library mldsa-native, unchanged, for builds with little memory | [Apache-2.0](LICENSES/Apache-2.0.txt), [ISC](LICENSES/ISC.txt) or [MIT](LICENSES/MIT.txt) |

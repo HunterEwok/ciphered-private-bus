@@ -224,6 +224,8 @@ pub struct Outputs {
     pub signature_requests: Vec<SignatureRequest>,
     /// Log records.
     pub logs: Vec<LogRecord>,
+    /// What the layer above the core did (`Layer::poll`).
+    pub layer: Vec<String>,
     /// The next time the core needs to be told the time, if any.
     pub deadline: Option<u64>,
 }
@@ -235,6 +237,7 @@ impl Outputs {
         self.events.append(&mut other.events);
         self.signature_requests.append(&mut other.signature_requests);
         self.logs.append(&mut other.logs);
+        self.layer.append(&mut other.layer);
         self.deadline = other.deadline;
     }
 
@@ -246,6 +249,7 @@ impl Outputs {
             && self.events.is_empty()
             && self.signature_requests.is_empty()
             && self.logs.is_empty()
+            && self.layer.is_empty()
     }
 }
 
@@ -259,6 +263,25 @@ struct Powered {
     /// The `state_version` of the last event polled in this power cycle, or, before the first one,
     /// of the snapshot the device gave before its first session.
     event_version: Option<u64>,
+}
+
+/// What a device runs above its core, such as the application protocols: it takes each event of the
+/// core at once, while the bytes the event lends are valid (api.md 2.6).
+pub trait Layer: std::fmt::Debug {
+    /// Takes an event that `cpb_core_poll_event` just gave, before any other call into the core.
+    ///
+    /// # Errors
+    ///
+    /// The layer broke a rule of its interface.
+    fn take_event(&mut self, core: *mut cpb_core, now: u64, event: &cpb_event) -> Result<(), Violation>;
+
+    /// Polls the layer once the core has no more events, and gives what it did, a line for each entry
+    /// of the history.
+    ///
+    /// # Errors
+    ///
+    /// The layer broke a rule of its interface.
+    fn poll(&mut self) -> Result<Vec<String>, Violation>;
 }
 
 /// One device of the simulation.
@@ -278,6 +301,10 @@ pub struct Device {
     pub heard_from: BTreeSet<Vec<u8>>,
     /// Every key reference its snapshots showed: known also while it has no power.
     pub key_references: BTreeSet<Vec<u8>>,
+    /// What it runs above its core, while it has power.
+    pub layer: Option<Box<dyn Layer>>,
+    /// The time its layer is told: that of the world when its outputs are polled.
+    pub now: u64,
     powered: Option<Powered>,
 }
 
@@ -314,6 +341,8 @@ impl Device {
             violations: Vec::new(),
             heard_from: BTreeSet::new(),
             key_references: BTreeSet::new(),
+            layer: None,
+            now: 0,
             powered: None,
         }
     }
@@ -673,13 +702,11 @@ impl Device {
         while let Some(transmit) = self.poll_transmit()? {
             outputs.transmits.push(transmit);
         }
-        while let Some(event) =
-            self.poll_one("cpb_core_poll_event", cpb_sys::cpb_core_poll_event, |event: &cpb_event| {
-                // SAFETY: filled by the call that just returned.
-                unsafe { Event::from_interface("cpb_core_poll_event", event) }
-            })?
-        {
+        while let Some(event) = self.poll_event()? {
             outputs.events.push(event);
+        }
+        if let Some(polled) = self.layer.as_mut().map(|layer| layer.poll()) {
+            outputs.layer = polled.map_err(|violation| self.record(violation))?;
         }
         while let Some(request) = self.poll_one(
             "cpb_core_poll_signature_request",
@@ -711,7 +738,7 @@ impl Device {
         &mut self,
         function: &'static str,
         poll: unsafe extern "C" fn(*mut cpb_core, *mut T) -> cpb_status,
-        copy: impl Fn(&T) -> Result<U, Violation>,
+        mut copy: impl FnMut(&T) -> Result<U, Violation>,
     ) -> Result<Option<U>, String> {
         let core = self.core()?;
         let mut value = T::default();
@@ -730,6 +757,21 @@ impl Device {
             },
             other => Err(self.unexpected(function, other)),
         }
+    }
+
+    /// The next event, copied, and given to the layer above the core before the next call.
+    fn poll_event(&mut self) -> Result<Option<Event>, String> {
+        const FUNCTION: &str = "cpb_core_poll_event";
+        let (core, now) = (self.core()?, self.now);
+        let mut layer = self.layer.take();
+        let polled = self.poll_one(FUNCTION, cpb_sys::cpb_core_poll_event, |event: &cpb_event| {
+            // SAFETY: filled by the call that just returned.
+            let copied = unsafe { Event::from_interface(FUNCTION, event) }?;
+            layer.as_mut().map_or(Ok(()), |layer| layer.take_event(core, now, event))?;
+            Ok(copied)
+        });
+        self.layer = layer;
+        polled
     }
 
     fn poll_store(&mut self) -> Result<Option<StoreRequest>, String> {
@@ -1119,12 +1161,13 @@ impl Device {
     /// Takes the power away at this point: the core is gone without a wipe, and each store
     /// request not confirmed is lost or written whole, as `choose` says (api.md 5.2).
     pub fn lose_power(&mut self, choose: impl FnMut(&Pending) -> AfterPowerLoss) {
-        self.powered = None;
+        self.power_off();
         self.store.lose_power(choose);
     }
 
     /// Frees the core after a wipe, keeping the records.
     pub fn power_off(&mut self) {
+        self.layer = None;
         self.powered = None;
     }
 }

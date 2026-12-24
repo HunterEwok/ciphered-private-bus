@@ -10,9 +10,10 @@ seed that repeats the run. It never shows the source of a test: whoever reads it
 library did, not how the test looks.
 
     python3 tools/write_results.py --commit COMMIT --output FILE.md
-        [--build-info build-info.txt] [--build-failure TEXT] [--missing-functions FILE]
+        [--suite core] [--build-info build-info.txt] [--build-failure TEXT] [--missing-functions FILE]
         [--build-features NUMBER] [--results-log results.jsonl] [--test-output test-output.txt]
 
+  --suite              core, or application-protocols for the tests of that header
   --build-info         the file tools/build_core_library.sh wrote beside the library
   --build-failure      what tools/build_core_library.sh said when the build failed
   --missing-functions  the functions of include/cpb.h the library does not export, one a line
@@ -33,7 +34,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-REQUIREMENTS = ROOT / "tests" / "requirements.toml"
+# The table of the requirements of each suite, and the document a row is of unless it names one.
+CORE_SUITE = "core"
+REQUIREMENTS = {
+    CORE_SUITE: (ROOT / "tests" / "requirements.toml", "format"),
+    "application-protocols": (ROOT / "tests" / "application-protocols.toml", "application-protocols.md"),
+}
 INTERFACE = ROOT / "docs" / "spec" / "api.toml"
 COMMIT_NAME_DIGITS = 40
 
@@ -218,17 +224,19 @@ def passed_counts(results: list[dict[str, object]]) -> list[list[object]]:
     return [[test, count] for test, count in sorted(counts.items())]
 
 
-def rows_that_say(field: str) -> list[list[object]]:
-    """Requirements on the library whose row says something in `field`, and what: `outside` of those
-    no test can check through the interface, `not_reached` of the part their tests do not reach."""
+def rows_that_say(suite: str, field: str) -> list[list[object]]:
+    """Requirements on the library whose row in the table of the suite says something in `field`, and
+    what: `outside` of those no test can check through the interface, `not_reached` of the part their
+    tests do not reach."""
     rows = []
-    with REQUIREMENTS.open("rb") as handle:
+    path, document = REQUIREMENTS[suite]
+    with path.open("rb") as handle:
         requirements = tomllib.load(handle)
     for kind_rows in requirements.values():
         for row in kind_rows:
             party = row.get("party", "core")
             if row.get(field) and party in LIBRARY_PARTIES:
-                place = f"{row.get('document', 'format')} {row.get('section', row.get('state', ''))}"
+                place = f"{row.get('document', document)} {row.get('section', row.get('state', ''))}"
                 rows.append([row["id"], place, row[field]])
     return rows
 
@@ -381,9 +389,10 @@ def write(arguments: argparse.Namespace) -> str:
     lines += ["## Passed Checks", ""]
     lines += table(["Test", "Checks passed"], passed_counts(results))
     lines += ["## Not Checked through the Interface", ""]
-    lines += table(["Requirement", "Place", "Why"], rows_that_say("outside"))
+    lines += table(["Requirement", "Place", "Why"], rows_that_say(arguments.suite, "outside"))
     lines += ["## Checked Only in Part", ""]
-    lines += table(["Requirement", "Place", "What the tests do not reach"], rows_that_say("not_reached"))
+    not_reached = rows_that_say(arguments.suite, "not_reached")
+    lines += table(["Requirement", "Place", "What the tests do not reach"], not_reached)
     return "\n".join(lines).rstrip() + "\n"
 
 
@@ -411,6 +420,7 @@ def run_status(exit_status: int | None, unended: list[str]) -> list[str]:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--suite", choices=sorted(REQUIREMENTS), default=CORE_SUITE)
     parser.add_argument("--commit", required=True)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--build-info", type=Path)

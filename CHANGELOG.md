@@ -47,6 +47,12 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   a C program that walks the life of a core, and runs Miri on the C boundary. The crate README
   states the known timing limitation of the table-based Kuznyechik, SM4 and
   GOST R 34.11-2012.
+- Implementation of the application protocols in development: `crates/cpb-application-protocols`
+  has the form Request and Response, with requests executed at most once, notifications and errors,
+  and the protocols Echo, Device Description and Transfer Receipt, over the core and without the
+  standard library. `crates/cpb-application-protocols-ffi` is its C interface, the functions of
+  `include/cpb_application_protocols.h`, in one static library with those of `include/cpb.h`. CI
+  links it into a C program in which two devices use each protocol.
 - Second implementation of ML-DSA for devices with little memory, chosen when the library is built:
   the C library mldsa-native v2.0.0, unchanged, in `crates/cpb-mldsa-native`. The default stays the
   crate `ml-dsa`. `crates/cpb/README.md` says how to build with it, and CI tests and measures it.
@@ -167,6 +173,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Fixed
 
+- A new device being bootstrapped takes the bootstrap packet of its host after a discarded message
+  longer than its area for messages received; the core gave `CPB_STATUS_INTERNAL` for it.
 - A group member that takes a group copy between the parts of a message longer than its area for
   messages received keeps the group of the copy: an owner key update of that message no longer
   replaces it.

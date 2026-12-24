@@ -76,6 +76,9 @@ pub(super) struct LongMessage {
     list_left: Option<usize>,
     /// The links read.
     links: usize,
+    /// The Group beside the one held is the one its links reached. Otherwise that Group is not of this
+    /// message, such as the one a host showed the new device, and stays when the message goes.
+    reached: bool,
     /// The first check a link failed.
     failed: Option<Rule>,
     /// Nothing more of the message is held: it is discarded by this rule.
@@ -87,7 +90,17 @@ pub(super) struct LongMessage {
 impl LongMessage {
     /// A message of which nothing is held, discarded by `rule`.
     const fn dropped_by(rule: Rule) -> Self {
-        Self { left: 0, list: 0, held: 0, list_left: None, links: 0, failed: None, dropped: Some(rule), packet: None }
+        Self {
+            left: 0,
+            list: 0,
+            held: 0,
+            list_left: None,
+            links: 0,
+            reached: false,
+            failed: None,
+            dropped: Some(rule),
+            packet: None,
+        }
     }
 
     /// The length of the list of owner key updates, which `area` holds after what comes before the
@@ -145,6 +158,7 @@ impl Core<'_> {
             held: 0,
             list_left: None,
             links: 0,
+            reached: false,
             failed: None,
             dropped: None,
             packet,
@@ -298,7 +312,10 @@ impl Core<'_> {
                 if self.changes_group() {
                     return Err(Rule::Capacity);
                 }
-                message.failed = self.follow(&link, encoded).err();
+                match self.follow(&link, encoded) {
+                    Ok(_) => message.reached = true,
+                    Err(rule) => message.failed = Some(rule),
+                }
             }
             area.copy_within(first.saturating_add(length)..message.held, first);
             message.held = message.held.saturating_sub(length);
@@ -312,15 +329,13 @@ impl Core<'_> {
     pub(super) fn take_long_message(&mut self, receiving: &Receiving) -> Result<(), Refusal> {
         let internal = |location| Failure::new(Status::Internal, SECTION_PARTS, location);
         let message = self.long_message.take().ok_or_else(|| internal(here!()))?;
+        let reached = message.reached;
         let area = core::mem::take(&mut self.areas.message_in);
         let taken = self.take_read_message(receiving, message, area);
         area.zeroize();
         self.areas.message_in = area;
         self.failed_link = None;
-        // The Group reached stays only for a group state being written.
-        if !self.changes_group() {
-            self.drop_next_group();
-        }
+        self.drop_group_reached(reached);
         taken
     }
 
@@ -390,11 +405,17 @@ impl Core<'_> {
     /// Drops the message longer than the area being received, and with it the Group its owner key
     /// updates reached.
     pub(super) fn drop_long_message(&mut self) {
-        if self.long_message.take().is_some() {
+        if let Some(message) = self.long_message.take() {
             self.areas.message_in.zeroize();
-            if !self.changes_group() {
-                self.drop_next_group();
-            }
+            self.drop_group_reached(message.reached);
+        }
+    }
+
+    /// Drops the Group beside the one held if the owner key updates of a message longer than the area
+    /// `reached` it: it stays only for a group state being written.
+    fn drop_group_reached(&mut self, reached: bool) {
+        if reached && !self.changes_group() {
+            self.drop_next_group();
         }
     }
 
@@ -402,6 +423,7 @@ impl Core<'_> {
     pub(super) fn abandon_long_message(&mut self) {
         if let Some(message) = self.long_message.as_mut() {
             message.packet = None;
+            message.reached = false;
             message.drop_by(Rule::Stopped, self.areas.message_in);
         }
     }
@@ -415,9 +437,8 @@ impl Core<'_> {
         {
             message.packet = None;
             message.drop_by(Rule::PacketKey, self.areas.message_in);
-            if !self.changes_group() {
-                self.drop_next_group();
-            }
+            let reached = core::mem::take(&mut message.reached);
+            self.drop_group_reached(reached);
         }
     }
 }

@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+[package]
+name = "cpb-tcp-example"
+description = "Example application of Ciphered Private Bus: a command-line program for macOS and Linux that connects devices over TCP."
+readme = "README.md"
+keywords = ["protocol", "bus", "example", "cli"]
+categories = ["command-line-utilities", "network-programming"]
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+homepage.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+# On a system that is not Unix the program only says that it does not run there (README.md).
+[target.'cfg(unix)'.dependencies]
+cpb = { path = "../cpb", default-features = false, features = ["key-in-library", "suite-0x0001"] }
+cpb-application-protocols = { path = "../cpb-application-protocols" }

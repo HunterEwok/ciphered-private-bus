@@ -192,6 +192,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "cpb-tcp-example"
+version = "0.0.0"
+dependencies = [
+ "cpb",
+ "cpb-application-protocols",
+]
+
+[[package]]
 name = "cpubits"
 version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"

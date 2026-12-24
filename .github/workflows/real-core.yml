@@ -4,9 +4,9 @@
 # Runs the conformance suite on the library this commit builds, so that a change by which the core or
 # the application protocols leave the specification does not pass. The workflow `conformance` builds
 # the same tests on the stub library and needs no core; here every test runs, those that wait for an
-# implementation included, and the fuzzers with their usual number of inputs. Only the tests whose names
-# begin with long_ are left out. The tests of the core are dealt out to several jobs, each test to
-# one of them (tools/run_tests.py).
+# implementation included, the long tests, whose names begin with long_, and the fuzzers with their usual
+# number of inputs. The tests of the core are dealt out to several jobs, each test to one of them
+# (tools/run_tests.py).
 
 name: real-core
 
@@ -60,7 +60,7 @@ jobs:
         env:
           CPB_LIBRARY_DIR: ${{ runner.temp }}/library
           CPB_PYTHON: ${{ runner.temp }}/crypto/bin/python
-        run: python3 tools/run_tests.py --part "$PART"
+        run: python3 tools/run_tests.py --long --part "$PART"
 
   application-protocols:
     name: real application protocols

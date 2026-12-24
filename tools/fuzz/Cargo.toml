@@ -20,7 +20,7 @@ publish = false
 cargo-fuzz = true
 
 [dependencies]
-cpb = { path = "../../crates/cpb", features = ["suite-0x0005", "suite-0x0006"] }
+cpb = { package = "ciphered-private-bus", path = "../../crates/cpb", features = ["suite-0x0005", "suite-0x0006"] }
 libfuzzer-sys = "=0.4.13"
 
 [[bin]]

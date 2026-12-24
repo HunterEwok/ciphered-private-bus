@@ -123,26 +123,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "cmov"
-version = "0.5.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
-
-[[package]]
-name = "const-oid"
-version = "0.10.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
-
-[[package]]
-name = "cpb"
+name = "ciphered-private-bus"
 version = "0.0.0"
 dependencies = [
  "aes-gcm",
  "chacha20",
  "chacha20poly1305",
  "cipher",
- "cpb-mldsa-native",
+ "ciphered-private-bus-mldsa-native",
  "crypto-bigint",
  "ctr",
  "ecdsa",
@@ -169,18 +157,30 @@ dependencies = [
 ]
 
 [[package]]
-name = "cpb-fuzz"
-version = "0.0.0"
-dependencies = [
- "cpb",
- "libfuzzer-sys",
-]
-
-[[package]]
-name = "cpb-mldsa-native"
+name = "ciphered-private-bus-mldsa-native"
 version = "0.0.0"
 dependencies = [
  "cc",
+]
+
+[[package]]
+name = "cmov"
+version = "0.5.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0c9ea0ac24bc397ab3c98583a3c9ba74fa56b09a4449bbe172b9b1ddb016027a"
+
+[[package]]
+name = "const-oid"
+version = "0.10.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
+
+[[package]]
+name = "cpb-fuzz"
+version = "0.0.0"
+dependencies = [
+ "ciphered-private-bus",
+ "libfuzzer-sys",
 ]
 
 [[package]]

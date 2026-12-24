@@ -9,12 +9,15 @@ The crate has something in it only in a build with the cfg below, and only such 
 compiler:
 
 ```sh
-RUSTFLAGS='--cfg cpb_mldsa_backend="mldsa_native"' cargo test -p cpb-mldsa-native
+RUSTFLAGS='--cfg cpb_mldsa_backend="mldsa_native"' cargo test -p ciphered-private-bus-mldsa-native
 ```
 
 The section "ML-DSA for little memory" of
 [`crates/cpb/README.md`](https://github.com/HunterEwok/ciphered-private-bus/blob/main/crates/cpb/README.md)
 says how to build the bus with it.
+
+On crates.io the package is `ciphered-private-bus-mldsa-native`. A program does not name it: the package
+`ciphered-private-bus` depends on it.
 
 ## What is in it
 

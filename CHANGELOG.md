@@ -202,3 +202,6 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 - A group member that takes a group copy between the parts of a message longer than its area for
   messages received keeps the group of the copy: an owner key update of that message no longer
   replaces it.
+- A host answers the announcement of a new device again only when the same bytes come again, with a
+  bootstrapping code and with a short code: it no longer answers one whose signature or minor
+  version was changed.

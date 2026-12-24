@@ -61,6 +61,8 @@ jobs:
           python3 -m venv "$RUNNER_TEMP/crypto"
           "$RUNNER_TEMP/crypto/bin/pip" install --require-hashes --no-deps --only-binary :all: \
             -r tools/requirements.txt
+      - name: Install toolchain from rust-toolchain.toml, for the test of the build of the library
+        run: rustup toolchain install
       - name: Test the tools of the suite, the second reader of the message format among them
         run: '"$RUNNER_TEMP/crypto/bin/python" -m unittest discover -s tools -p "test_*.py"'
       - name: Check that the vectors are what the generator writes, byte for byte

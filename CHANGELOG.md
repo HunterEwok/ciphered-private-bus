@@ -149,8 +149,15 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   names the properties that bear on it, and a sentence that says that a device or the group owner
   does something also names a run of a model in which it does it; `check_goals_trace.py` checks
   that every run named is reachable.
+- Record of the last whole check of each model in `models/proofs.toml`: the hash of the code of the
+  model, the tools and what they proved. `check_proof_records.py` fails in CI when the code of a
+  model changed and its record did not, and writes a record only from an output that ends with
+  `ALL PASS`.
 - Symbolic model of the keys and messages of the bus in `models/keys/`: the origin of every
   message, and bootstrapping of a new device with a bootstrapping code.
+- The conformance suite runs in CI on the library that each change builds, all but its long tests: the
+  tests of the core dealt out to four jobs with `tools/run_tests.py --part`, and the tests of the
+  application protocols.
 - Terminology check with [Vale](https://vale.sh) in the hygiene check (CI and Git hooks);
   rules in `.github/vale/`.
 - Linters in CI and the pre-commit hook: ShellCheck, Ruff, wemake-python-styleguide (bare

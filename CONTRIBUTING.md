@@ -114,6 +114,11 @@ The rest of this file records the conventions the maintainer follows.
   bootstrapping, packets and their keys, or the encoding of messages must update the
   specification in `docs/spec/` and, where they cover it, the models in `models/` in the same
   pull request.
+- **Proof records.** `models/proofs.toml` records the last whole check of each model: the hash of its
+  code, the tools and what they proved. When the code of a model changes, run its checks again and
+  write the record from their output with
+  `python3 .github/scripts/check_proof_records.py --record MODEL OUTPUT`. A change of a comment needs
+  no new record.
 - <a id="code-style"></a>**Code style.** Code is written for people to read, in every
   language of the repository and in the structures of the specification:
   - **No bare numbers.** A number that means something has a name: a constant, an enumeration

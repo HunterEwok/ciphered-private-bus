@@ -69,7 +69,8 @@ if [ "$fetched" != "$commit" ]; then
 fi
 
 # The build runs in the checkout, so that its toolchain file and Cargo configuration apply; its
-# output goes to the log, of which only the line that lists the system libraries is read.
+# output goes to the log, of which only the line that lists the system libraries is read. Cargo writes the
+# log without colours, whatever CARGO_TERM_COLOR says: the codes of a colour would end up in that line.
 status=0
 if [ -z "$part_left_out" ]; then
     built_with=all
@@ -85,7 +86,7 @@ else
     built_with="all but $part_left_out"
     set -- --no-default-features --features "$features"
 fi
-(cd "$checkout" && cargo rustc --quiet --release --locked --package "$package" --lib "$@" \
+(cd "$checkout" && cargo rustc --color never --quiet --release --locked --package "$package" --lib "$@" \
     --target-dir "$work/target" -- --print native-static-libs) >"$build_log" 2>&1 || status=$?
 if [ "$status" -ne 0 ]; then
     echo "the build of $package at $commit failed with exit status $status; its output is not shown" >&2

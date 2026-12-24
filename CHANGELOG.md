@@ -151,6 +151,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   that every run named is reachable.
 - Symbolic model of the keys and messages of the bus in `models/keys/`: the origin of every
   message, and bootstrapping of a new device with a bootstrapping code.
+- The conformance suite runs in CI on the library that each change builds: the
+  tests of the core dealt out to four jobs with `tools/run_tests.py --part`, and the tests of the
+  application protocols.
 - Terminology check with [Vale](https://vale.sh) in the hygiene check (CI and Git hooks);
   rules in `.github/vale/`.
 - Linters in CI and the pre-commit hook: ShellCheck, Ruff, wemake-python-styleguide (bare

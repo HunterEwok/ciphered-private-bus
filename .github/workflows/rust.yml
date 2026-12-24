@@ -38,6 +38,12 @@ jobs:
         run: cargo fmt --all --check
       - name: Clippy
         run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      # They run at night (nightly.yml); a change that breaks them shows here.
+      - name: Formatting and Clippy of the fuzz targets
+        working-directory: tools/fuzz
+        run: |
+          cargo fmt --check
+          cargo clippy --locked -- -D warnings
       - name: Documentation
         env:
           RUSTDOCFLAGS: -D warnings

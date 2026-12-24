@@ -104,6 +104,10 @@ The rest of this file records the conventions the maintainer follows.
   checks this in files, file names, commit messages, branch names, and pull request text;
   the rules and how to add a term are in [`.github/vale/`](.github/vale/README.md). Run
   `vale <file>` to check one file.
+- **Fuzz targets.** `tools/fuzz/` gives the crate `cpb` any bytes as messages, packet contents and stored
+  records. CI runs them every night; `python3 tools/run_fuzzers.py SECONDS FOLDER` runs them here
+  ([tools/fuzz/README.md](tools/fuzz/README.md)). An input at which a target failed becomes a test in the
+  change that corrects the fault.
 - **Pull requests & branch protection.** Changes go into `main` through pull requests.
 - **Commit messages.** Short summary line in the imperative mood (e.g., `"Add packet header
   parser"`), followed by a blank line and details if needed.

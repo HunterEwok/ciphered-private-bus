@@ -1,0 +1,59 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# Measures which lines of the crates their own tests reach, and fails when a crate falls below its
+# floor in .github/coverage-floors.toml. The tables are in the summary of the job. The conformance suite in
+# tests/ is not part of this number.
+
+name: code-coverage
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: code-coverage-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  coverage:
+    name: coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      LLVM_COV_URL: https://github.com/taiki-e/cargo-llvm-cov/releases/download/v0.9.4/cargo-llvm-cov-x86_64-unknown-linux-gnu.tar.gz
+      LLVM_COV_SHA256: d01fe75620737e7319bedcee93cd3a44d312ed0c0702cff6d4ea3e1a1f98b482
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test the checker of the coverage
+        run: python3 -m unittest discover -s .github/scripts -p 'test_check_coverage.py'
+      - name: Install toolchain from rust-toolchain.toml and the coverage tools of its compiler
+        run: |
+          rustup toolchain install
+          rustup component add llvm-tools
+      - name: Install cargo-llvm-cov, pinned by hash
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/cargo-llvm-cov.tar.gz" "$LLVM_COV_URL"
+          echo "$LLVM_COV_SHA256  $RUNNER_TEMP/cargo-llvm-cov.tar.gz" | sha256sum --check
+          mkdir "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/cargo-llvm-cov.tar.gz" -C "$RUNNER_TEMP/bin" cargo-llvm-cov
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Run the tests of the crates and count the lines they reach
+        run: sh .github/scripts/measure_coverage.sh "$RUNNER_TEMP/coverage"
+      - name: Check that every crate keeps its floor
+        run: >-
+          python3 .github/scripts/check_coverage.py "$RUNNER_TEMP"/coverage/*.json --summary "$GITHUB_STEP_SUMMARY"

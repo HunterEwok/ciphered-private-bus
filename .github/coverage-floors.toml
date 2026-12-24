@@ -17,3 +17,4 @@ cpb-application-protocols-ffi = 97
 # Crates without a floor, with the reason.
 [without_floor]
 cpb-mldsa-native = "the other implementation of ML-DSA, taken as it is published; the usual build has none of it"
+cpb-tcp-example = "the number of lines its tests reach differs between runs of one commit: from 1301 to 1317 of 1623 in six runs"

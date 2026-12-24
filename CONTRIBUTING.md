@@ -102,6 +102,10 @@ The rest of this file records the conventions the maintainer follows.
   checks this in files, file names, commit messages, branch names, and pull request text;
   the rules and how to add a term are in [`.github/vale/`](.github/vale/README.md). Run
   `vale <file>` to check one file.
+- **Fuzz targets.** `tools/fuzz/` gives the crate `cpb` any bytes as messages, packet contents and stored
+  records. CI runs them every night; `python3 tools/run_fuzzers.py SECONDS FOLDER` runs them here
+  ([tools/fuzz/README.md](tools/fuzz/README.md)). An input at which a target failed becomes a test in the
+  change that corrects the fault.
 - **Pull requests & branch protection.** Changes go into `main` through pull requests.
 - **Commit messages.** Short summary line in the imperative mood (e.g., `"Add packet header
   parser"`), followed by a blank line and details if needed.
@@ -114,10 +118,6 @@ The rest of this file records the conventions the maintainer follows.
   bootstrapping, packets and their keys, or the encoding of messages must update the
   specification in `docs/spec/` and, where they cover it, the models in `models/` in the same
   pull request.
-- **Fuzz targets.** `tools/fuzz/` gives the crate `cpb` any bytes as messages, packet contents and stored
-  records. CI runs them every night; `python3 tools/run_fuzzers.py SECONDS FOLDER` runs them here
-  ([tools/fuzz/README.md](tools/fuzz/README.md)). An input at which a target failed becomes a test in the
-  change that corrects the fault.
 - <a id="code-style"></a>**Code style.** Code is written for people to read, in every
   language of the repository and in the structures of the specification:
   - **No bare numbers.** A number that means something has a name: a constant, an enumeration

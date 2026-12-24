@@ -143,6 +143,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   builds `include/cpb.h` and the reference tables from it, checks it against the message
   format and the traceability table `docs/spec/api-trace.toml`, and CI compiles the header
   with GCC and Clang.
+- Fuzz targets for cargo-fuzz in `tools/fuzz/`: any bytes as a message, as the content of a packet and as
+  a stored record. CI runs them every night, and measures which lines of the core the conformance suite
+  reaches.
 - Model of the bus in first-order logic, proved for any number of devices, sessions and
   transfers, in `models/bus/`, with checks that the proof is not empty.
 - Traceability of the goals to the models in `models/goals-trace.toml`: each sentence of the goals
@@ -151,9 +154,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   that every run named is reachable.
 - Symbolic model of the keys and messages of the bus in `models/keys/`: the origin of every
   message, and bootstrapping of a new device with a bootstrapping code.
-- The conformance suite runs in CI on the library that each change builds: the
-  tests of the core dealt out to four jobs with `tools/run_tests.py --part`, and the tests of the
-  application protocols.
+- The conformance suite runs in CI on the library that each change builds: the tests of
+  the core dealt out to four jobs with `tools/run_tests.py --part`, and the tests of the application
+  protocols.
 - Terminology check with [Vale](https://vale.sh) in the hygiene check (CI and Git hooks);
   rules in `.github/vale/`.
 - Linters in CI and the pre-commit hook: ShellCheck, Ruff, wemake-python-styleguide (bare
@@ -166,9 +169,6 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 - CI for Rust (formatting, Clippy, tests on Linux, macOS, and Windows, MSRV check) and
   dependency policy checks with `cargo-deny`.
 - OpenSSF Scorecard and GitHub Actions workflow auditing.
-- Fuzz targets for cargo-fuzz in `tools/fuzz/`: any bytes as a message, as the content of a packet and as
-  a stored record. CI runs them every night, and measures which lines of the core the conformance suite
-  reaches.
 
 ### Changed
 

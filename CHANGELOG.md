@@ -187,6 +187,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 - CI for Rust (formatting, Clippy, tests on Linux, macOS, and Windows, MSRV check) and
   dependency policy checks with `cargo-deny`.
 - OpenSSF Scorecard and GitHub Actions workflow auditing.
+- Speed check in CI: `measure_speed.py` counts the instructions of a packet, a session, a group state
+  and a request before and after each change, and fails when one grows beyond its limit in
+  `.github/measurements.toml`.
 
 ### Changed
 

@@ -112,6 +112,10 @@ The rest of this file records the conventions the maintainer follows.
 - **Rust code.** `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and
   `cargo test` must pass. New protocol or cryptographic code must include unit tests and,
   where applicable, deterministic test vectors.
+- **Coverage.** The tests of each crate keep the share of its lines that `.github/coverage-floors.toml`
+  names; `sh .github/scripts/measure_coverage.sh FOLDER` measures it as CI does. To see which lines
+  of a crate no test reaches, run `cargo llvm-cov --package CRATE --all-features --html` (requires
+  `cargo install cargo-llvm-cov`).
 - **Specification sync.** Any change to how the bus handles the group state, sessions,
   bootstrapping, packets and their keys, or the encoding of messages must update the
   specification in `docs/spec/` and, where they cover it, the models in `models/` in the same

@@ -176,3 +176,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   tool configuration files, bot identities, and tool-named branches), and limits commit identities to the
   maintainer's only on the maintainer's own pull requests. A pre-push hook checks the
   branch name and the commits before they leave the machine. It has unit tests.
+
+### Fixed
+
+- A new device being bootstrapped takes the bootstrap packet of its host after a discarded message
+  longer than its area for messages received; the core gave `CPB_STATUS_INTERNAL` for it.

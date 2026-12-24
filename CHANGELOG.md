@@ -8,6 +8,12 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Added
 
+- Rules of versions and compatibility in `docs/versioning.md`; CI compares both C interfaces with those
+  of the last release and fails if a change lacks the version it needs.
+- List of the platforms the static libraries build for in `docs/platforms.md`; CI builds every one of
+  them and runs the tests on an emulated big-endian and an emulated 32-bit Arm processor.
+- Reproducible build of the static libraries (`.github/scripts/reproducible_build.py`): two builds of the same
+  source in different folders give the same bytes, which CI checks for five targets.
 - Reference implementation of the core in development: `crates/cpb` reads and writes every
   message and packet of the format, counts toward its limits, and provides the six cipher suites
   (0x0001 to 0x0004 by default, 0x0005 and 0x0006 by Cargo feature) with the key derivation of the

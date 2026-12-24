@@ -2,8 +2,9 @@
 
 ## Supported versions
 
-CPB is in early development and has no stable release yet. Until 1.0, security fixes are
-made only on the `main` branch and in the latest published release.
+Security fixes are made for the latest release of the current major version. CPB is in early
+development and has no release yet: until 1.0.0 they are made on the branch `main` and for the
+latest release candidate. [Versions and Compatibility](docs/versioning.md) says what a release keeps.
 
 ## Reporting a vulnerability
 

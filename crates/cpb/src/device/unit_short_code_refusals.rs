@@ -238,6 +238,12 @@ fn a_host_discards_an_announcement_whose_values_or_signature_are_not_right() {
         assert!(nodes[HOST].core.exchange_slots().all(|slot| nodes[HOST].core.exchange(slot).is_none()));
         let other_signature = signed_again(&nodes[NEW], suite, None, &good);
         assert_eq!(pass(&mut nodes, &other_signature), Ok(()));
+        // Once answered, the same bytes alone are answered again, whether another signature verifies or not.
+        assert!(!messages_now(&mut nodes, &mut disk).is_empty());
+        assert_ne!(good.bytes, other_signature.bytes);
+        assert_discards(&mut nodes, &mut disk, &[(good, Rule::Once)]);
+        assert_eq!(pass(&mut nodes, &other_signature), Ok(()));
+        assert!(!messages_now(&mut nodes, &mut disk).is_empty());
     }
 }
 

@@ -26,7 +26,7 @@ use super::bootstrap_codes::{
     code_number, read_code, write_code,
 };
 use super::bootstrap_exchange::{
-    ExchangeSlot, OtherSide, OwnAnswer, OwnPacket, SECTION_BOOTSTRAPPING, exchange_view, internal,
+    AnnouncementHash, ExchangeSlot, OtherSide, OwnAnswer, OwnPacket, SECTION_BOOTSTRAPPING, exchange_view, internal,
 };
 use super::events::Event;
 use super::failure::{Failure, SECTION_ARGUMENTS, SECTION_RANDOMNESS, here};
@@ -339,9 +339,11 @@ impl Core<'_> {
         // 3. A bootstrapping begun with the code: the same announcement again, or one of a later session
         // of the same device.
         let session = self.reference(label::SESSION_REFERENCE, announcement.session_key)?;
+        let hash = AnnouncementHash::of(crypto, message)?;
         match self.repeated(slot, device, session, announcement.boot_count) {
             Err(rule) => return Err(discard(rule, SECTION_NEW_DEVICE, here!())),
-            Ok(Some(Repeated::Same)) => return self.answer_again(slot, from, device),
+            Ok(Some(Repeated::Same)) if self.is_answered(slot, &hash) => return self.answer_again(slot, from, device),
+            Ok(Some(Repeated::Same)) => return Err(discard(Rule::Once, SECTION_NEW_DEVICE, here!())),
             Ok(Some(Repeated::Later) | None) => {}
         }
         // 4. The signature.
@@ -364,6 +366,7 @@ impl Core<'_> {
         if !self.begin_exchange(slot, &other)? {
             return Err(Self::session_key_refused(device));
         }
+        self.exchange_mut(slot).ok_or_else(|| internal(here!()))?.announcement = Some(hash);
         self.step(SECTION_NEW_DEVICE, here!());
         Ok(())
     }
@@ -435,6 +438,12 @@ impl Core<'_> {
             core::cmp::Ordering::Greater => Ok(Some(Repeated::Later)),
             core::cmp::Ordering::Equal | core::cmp::Ordering::Less => Err(Rule::Session),
         }
+    }
+
+    /// Whether the exchange of slot `slot` answers the announcement whose hash is `hash`. The signature of
+    /// that one was checked, and is not checked again: one with another signature is not the same.
+    pub(super) fn is_answered(&self, slot: usize, hash: &AnnouncementHash) -> bool {
+        self.exchange(slot).and_then(|exchange| exchange.announcement.as_ref()) == Some(hash)
     }
 
     /// Answers the announcement of slot `slot` that came again with the same bytes, as long as the new

@@ -31,6 +31,7 @@ pub mod judge;
 pub mod manage;
 pub mod observe;
 pub mod oracle;
+pub mod repeats;
 pub mod runs;
 pub mod short_codes;
 pub mod states;

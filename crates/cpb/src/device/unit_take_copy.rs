@@ -20,13 +20,17 @@ use super::events::{EVENT_KIND_EPOCH_CHANGED, Event};
 use super::names::{KeyLocation, RecordKind, Role, Rule, StopReason};
 use super::records::ONLY_INDEX;
 use super::transmit::Destination;
+use super::unit_chain::LIST_LENGTH;
 use super::unit_group_support::{TEST_EPOCH, TestGroup, owner_key_pair};
 use super::unit_manage_support::*;
 use super::unit_pipes_support::*;
 use super::unit_session_support::{START, poll_message};
-use super::unit_state::{EARLIER, LATER};
+use super::unit_state::{EARLIER, LATER, anyone};
 use super::unit_support::*;
-use crate::codec::{Element, FIRST_GROUP_STATE_NUMBER, GroupCopy, MESSAGE_HEADER_LENGTH, Reader};
+use crate::codec::{
+    Element, FIRST_GROUP_STATE_NUMBER, GroupCopy, MESSAGE_HEADER_LENGTH, MessageKind, OWN_MAJOR_VERSION,
+    OWN_MINOR_VERSION, PACKET_HEADER_LENGTH, Reader,
+};
 use crate::crypto::suite_crypto;
 use crate::status::Status;
 
@@ -631,7 +635,7 @@ fn a_group_closure_is_made_with_a_copy_too_and_by_a_host_without_a_group_state()
     }
     // Both are the closure of the epoch, which any device of the group takes.
     for (member, closure) in [SECOND, HOST].into_iter().zip(&closures) {
-        give(&mut nodes[member].core, &super::unit_state::anyone(), closure).unwrap();
+        give(&mut nodes[member].core, &anyone(), closure).unwrap();
         storages[member].store_all(&mut nodes[member]);
     }
     assert_eq!(nodes[SECOND].core.state().stop_reason, StopReason::GroupClosed);
@@ -896,4 +900,48 @@ fn a_device_that_keeps_one_update_takes_a_copy_with_one_after_its_group_state() 
     give_copy(&mut node.core, &copy, keys.next(1), copy.len()).unwrap();
     storage.store_all(&mut node);
     assert_eq!((node.core.state().role, node.core.state().epoch), (Role::HostWithoutGroupState, NEXT_EPOCH));
+}
+
+#[test]
+fn a_copy_taken_between_the_parts_of_a_long_message_keeps_its_group() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, mut storages, _) = devices_with_copy(&mut memories, config, &keys, [0, 0]);
+    let (host, storage) = (&mut nodes[HOST], &mut storages[HOST]);
+    update(host, &keys, 0);
+    storage.store_all(host);
+    let one = copy_of(storage);
+    update(host, &keys, 1);
+    storage.store_all(host);
+    let two = copy_of(storage);
+    // A `HostLine` longer than the area for messages, whose owner key updates begin with the second.
+    let first_end = after_message(&two, PREFIX_LENGTH);
+    let second = &two[first_end..after_message(&two, first_end)];
+    let member = &mut nodes[FIRST];
+    let length = member.core.areas.message_in.len().checked_add(1).unwrap();
+    let content = length.checked_sub(MESSAGE_HEADER_LENGTH).unwrap();
+    let list = u32::try_from(content.checked_sub(LIST_LENGTH).unwrap()).unwrap().to_be_bytes();
+    let header = [OWN_MAJOR_VERSION, OWN_MINOR_VERSION, MessageKind::HostLine.value(), 0, 0, 0, 0];
+    // The core begins to read it once it has a whole packet header of it.
+    let (begun, rest) = second.split_at(PACKET_HEADER_LENGTH);
+    let start = [&with_length(header.to_vec(), content)[..], &list, begun].concat();
+    let length = u64::try_from(length).unwrap();
+    member.core.receive(MESSAGE_TIME, &anyone(), length, 0, &start).unwrap();
+    assert!(member.core.long_message.is_some());
+    // The member takes a copy with the first, and has no room to report the epoch.
+    fill_events(&mut member.core);
+    give_copy(&mut member.core, &one, keys.next(1), one.len()).unwrap();
+    store_alone(&mut member.core, &mut storages[FIRST]);
+    assert_eq!(member.core.state().epoch, TEST_EPOCH);
+    let group = |core: &Core<'_>| core.areas.next_group[..core.group_records.next_group.unwrap()].to_vec();
+    let taken = group(&member.core);
+    let offset = u64::try_from(start.len()).unwrap();
+    member.core.receive(MESSAGE_TIME, &anyone(), length, offset, rest).unwrap();
+    assert_eq!(group(&member.core), taken, "the Group of the copy stays until the member moves to it");
+    storages[FIRST].store_all(member);
+    while member.core.poll_event().unwrap().is_some() {}
+    storages[FIRST].store_all(member);
+    let held = member.core.managed_group().map(|group| group.epoch);
+    assert_eq!((held.ok(), member.core.state().epoch), (Some(NEXT_EPOCH), NEXT_EPOCH));
 }

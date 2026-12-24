@@ -908,6 +908,24 @@ impl World {
         Err(self.broken(participant, Violation { function: call.function, detail }))
     }
 
+    /// Writes the records a device asks to store, until it asks for none, and polls nothing else of it:
+    /// its messages and events stay in the core, also while it is in `unpolled`.
+    ///
+    /// # Errors
+    ///
+    /// The device does not exist or has no power, or a store request broke a rule of the interface.
+    pub fn answer_stores_alone(&mut self, position: usize) -> Result<(), String> {
+        loop {
+            let stores = self.device(position)?.poll_stores()?;
+            if stores.is_empty() {
+                return Ok(());
+            }
+            for store in &stores {
+                self.answer_store(Participant::Device(position), store)?;
+            }
+        }
+    }
+
     /// Answers every store request a device holds unconfirmed, as `store_policy` says but without
     /// holding, then answers what follows.
     ///

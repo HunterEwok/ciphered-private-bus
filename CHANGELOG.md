@@ -187,3 +187,6 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 - A new device being bootstrapped takes the bootstrap packet of its host after a discarded message
   longer than its area for messages received; the core gave `CPB_STATUS_INTERNAL` for it.
+- A group member that takes a group copy between the parts of a message longer than its area for
+  messages received keeps the group of the copy: an owner key update of that message no longer
+  replaces it.

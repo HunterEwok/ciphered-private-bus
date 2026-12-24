@@ -34,6 +34,10 @@ int main(void) {
     ALIGN(cpb_key_reference);
     OFFSET(cpb_key_reference, length);
     OFFSET(cpb_key_reference, bytes);
+    SIZE(cpb_application_data_hash);
+    ALIGN(cpb_application_data_hash);
+    OFFSET(cpb_application_data_hash, length);
+    OFFSET(cpb_application_data_hash, bytes);
     SIZE(cpb_transport_address);
     ALIGN(cpb_transport_address);
     OFFSET(cpb_transport_address, length);
@@ -119,6 +123,7 @@ int main(void) {
     OFFSET(cpb_core_state, device);
     OFFSET(cpb_core_state, state_version);
     OFFSET(cpb_core_state, peer_count);
+    OFFSET(cpb_core_state, application_data_hash);
     SIZE(cpb_peer_state);
     ALIGN(cpb_peer_state);
     OFFSET(cpb_peer_state, struct_size);
@@ -166,6 +171,7 @@ int main(void) {
     OFFSET(cpb_event_group_state, role);
     OFFSET(cpb_event_group_state, own_display_name);
     OFFSET(cpb_event_group_state, group_display_name);
+    OFFSET(cpb_event_group_state, application_data_hash);
     SIZE(cpb_event_device);
     ALIGN(cpb_event_device);
     OFFSET(cpb_event_device, device);

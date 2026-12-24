@@ -67,7 +67,7 @@ const FOR_A_NEW_DEVICE: [cpb_message_kind; 3] = [
 ];
 
 /// The message kinds whose every byte a signature or an authentication tag covers.
-const WHOLLY_AUTHENTICATED: [cpb_message_kind; 11] = [
+const WHOLLY_AUTHENTICATED: [cpb_message_kind; 14] = [
     cpb_message_kind::CPB_MESSAGE_GROUP_STATE,
     cpb_message_kind::CPB_MESSAGE_GROUP_CLOSURE,
     cpb_message_kind::CPB_MESSAGE_OWNER_KEY_UPDATE,
@@ -79,7 +79,23 @@ const WHOLLY_AUTHENTICATED: [cpb_message_kind; 11] = [
     cpb_message_kind::CPB_MESSAGE_BOOTSTRAP_DEVICE_ANNOUNCEMENT,
     cpb_message_kind::CPB_MESSAGE_PACKET,
     cpb_message_kind::CPB_MESSAGE_SHORT_CODE_ANNOUNCEMENT,
+    cpb_message_kind::CPB_MESSAGE_SHORT_CODE_HOST_ANNOUNCEMENT,
+    cpb_message_kind::CPB_MESSAGE_SHORT_CODE_DEVICE_ANNOUNCEMENT,
+    cpb_message_kind::CPB_MESSAGE_SHORT_CODE_DEVICE_CONFIRMATION,
 ];
+
+/// What a `ShortCodeConfirmation` is to the new device whose attempt it is to end. Its tag vouches for the
+/// keys of the exchange and not for the bytes of the message (format 8.6), so a changed one is judged by its
+/// fields.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Confirmation {
+    /// It is malformed or names another device or session: discarded, and the attempt goes on.
+    OfNoAttempt,
+    /// It names the device and its session, and its `confirmP` is not that of the host: the attempt fails.
+    Wrong,
+    /// It has the `confirmP` of the host.
+    Right,
+}
 
 /// The lengths of a suite that these judgements use, in bytes (format 4.2).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -251,6 +267,31 @@ impl Genuine {
         self.whole.contains(bytes)
     }
 
+    /// What `bytes` are as a `ShortCodeConfirmation`, by those a host made.
+    #[must_use]
+    pub fn confirmation(&self, bytes: &[u8]) -> Confirmation {
+        const KIND: cpb_message_kind = cpb_message_kind::CPB_MESSAGE_SHORT_CODE_CONFIRMATION;
+        if header_fault(bytes).is_some() || message_kind(bytes) != Some(KIND) {
+            return Confirmation::OfNoAttempt;
+        }
+        // Behind the header stand `addressee` and `addressee_session`, a hash each, and `confirm_p`; a later
+        // minor version may add a tail, which nothing vouches for (format 3.3).
+        let tag_start = MESSAGE_HEADER_LENGTH.saturating_add(self.lengths.hash).saturating_add(self.lengths.hash);
+        let has_the_length = |whole: usize| bytes.len() == whole || (is_of_a_later_minor(bytes) && bytes.len() > whole);
+        let mut given = Confirmation::OfNoAttempt;
+        for made in self.whole.iter().filter(|made| message_kind(made) == Some(KIND) && has_the_length(made.len())) {
+            let same =
+                |from: usize, to: usize| made.get(from..to).is_some_and(|part| bytes.get(from..to) == Some(part));
+            if same(MESSAGE_HEADER_LENGTH, made.len()) {
+                return Confirmation::Right;
+            }
+            if same(MESSAGE_HEADER_LENGTH, tag_start) {
+                given = Confirmation::Wrong;
+            }
+        }
+        given
+    }
+
     /// The announcement of a device that `bytes` are or carry unchanged.
     #[must_use]
     pub fn announcement_in(&self, bytes: &[u8]) -> Option<&Announcement> {
@@ -299,6 +340,12 @@ fn group_states_in(bytes: &[u8], lengths: Lengths) -> Vec<Vec<u8>> {
         .collect()
 }
 
+/// Whether a message is of a later minor version than that of these judgements, so that it can have a tail
+/// (format 3.3).
+fn is_of_a_later_minor(bytes: &[u8]) -> bool {
+    bytes.get(MINOR_VERSION_OFFSET).is_some_and(|minor| u32::from(*minor) > CPB_SPECIFICATION_MINOR_VERSION)
+}
+
 /// Why the text has a device in `state` discard `bytes`; none if these judgements give no reason.
 /// `own` is its key reference.
 #[must_use]
@@ -340,6 +387,9 @@ fn unauthentic(bytes: &[u8], own: &[u8], genuine: &Genuine) -> Option<&'static s
         }
         cpb_message_kind::CPB_MESSAGE_KEY_NOT_IN_GROUP if named_key(bytes, own.len()) != Some(own) => {
             Some("it names the key of another device")
+        }
+        cpb_message_kind::CPB_MESSAGE_SHORT_CODE_CONFIRMATION if genuine.confirmation(bytes) != Confirmation::Right => {
+            Some("no host made its confirmP for the session it names, or its length is not that of its fields")
         }
         _ => None,
     }
@@ -588,9 +638,7 @@ pub fn code_fault(
         }
         _ => return Some("it is no bootstrapping code for this side"),
     };
-    let later_minor =
-        code.get(MINOR_VERSION_OFFSET).is_some_and(|minor| u32::from(*minor) > CPB_SPECIFICATION_MINOR_VERSION);
-    if code.len() < whole || (!later_minor && code.len() != whole) {
+    if code.len() < whole || (!is_of_a_later_minor(code) && code.len() != whole) {
         return Some("its length is not that of its fields");
     }
     if !from_device && two_bytes_at(code, suite_start).map(u32::from) != Some(suite.0) {
@@ -609,7 +657,7 @@ pub fn code_fault(
 #[cfg(test)]
 mod tests {
     use super::{
-        Announcement, CodeReader, Genuine, Given, Lengths, MESSAGE_HEADER_LENGTH, MINOR_VERSION_OFFSET,
+        Announcement, CodeReader, Confirmation, Genuine, Given, Lengths, MESSAGE_HEADER_LENGTH, MINOR_VERSION_OFFSET,
         a_running_group_admits, code_fault, group_state_brought, header_fault, lawful_answer, must_discard,
         names_a_check, owes_a_check,
     };
@@ -747,6 +795,58 @@ mod tests {
                 assert!(must_discard(&flipped(whole, at), DeviceState::Member, MEMBER, &known).is_some(), "byte {at}");
             }
         }
+    }
+
+    #[test]
+    fn a_signed_message_of_a_short_code_is_taken_as_it_was_made() {
+        for kind in [
+            cpb_message_kind::CPB_MESSAGE_SHORT_CODE_ANNOUNCEMENT,
+            cpb_message_kind::CPB_MESSAGE_SHORT_CODE_HOST_ANNOUNCEMENT,
+            cpb_message_kind::CPB_MESSAGE_SHORT_CODE_DEVICE_ANNOUNCEMENT,
+            cpb_message_kind::CPB_MESSAGE_SHORT_CODE_DEVICE_CONFIRMATION,
+        ] {
+            let whole = message(kind, b"fields, signed!");
+            let known = genuine(std::slice::from_ref(&whole));
+            assert_eq!(must_discard(&whole, DeviceState::NewDevice, MEMBER, &known), None, "{kind:?}");
+            for at in 0..whole.len() {
+                let changed = flipped(&whole, at);
+                assert!(
+                    must_discard(&changed, DeviceState::NewDevice, MEMBER, &known).is_some(),
+                    "{kind:?}, byte {at}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_short_code_confirmation_is_judged_by_its_fields() {
+        let confirming = |body: &[u8]| message(cpb_message_kind::CPB_MESSAGE_SHORT_CODE_CONFIRMATION, body);
+        let whole = confirming(b"selfsessconfirm!");
+        let tag_start = MESSAGE_HEADER_LENGTH + 2 * LENGTHS.hash;
+        let known = genuine(&[whole.clone(), confirming(b"nearsessanother!")]);
+        let judged = |bytes: &[u8]| known.confirmation(bytes);
+        assert_eq!(judged(&whole), Confirmation::Right);
+        for at in 0..tag_start {
+            // The minor version alone says nothing of the fields that follow.
+            let expected = if at == MINOR_VERSION_OFFSET { Confirmation::Right } else { Confirmation::OfNoAttempt };
+            assert_eq!(judged(&flipped(&whole, at)), expected, "byte {at}");
+        }
+        for at in tag_start..whole.len() {
+            assert_eq!(judged(&flipped(&whole, at)), Confirmation::Wrong, "byte {at}");
+        }
+        // The tag of the exchange of another device.
+        assert_eq!(judged(&confirming(b"selfsessanother!")), Confirmation::Wrong);
+        // Bytes beyond the fields: a tail of a later minor version, else malformed.
+        let longer = confirming(b"selfsessconfirm!tail");
+        assert_eq!(judged(&longer), Confirmation::OfNoAttempt);
+        assert_eq!(judged(&flipped(&longer, MINOR_VERSION_OFFSET)), Confirmation::Right);
+        assert_eq!(judged(&confirming(b"selfsessconfirm")), Confirmation::OfNoAttempt);
+        assert_eq!(
+            judged(&message(cpb_message_kind::CPB_MESSAGE_PACKET, b"selfsessconfirm!")),
+            Confirmation::OfNoAttempt
+        );
+        assert_eq!(must_discard(&whole, DeviceState::NewDevice, MEMBER, &known), None);
+        assert!(must_discard(&longer, DeviceState::NewDevice, MEMBER, &known).is_some());
     }
 
     #[test]

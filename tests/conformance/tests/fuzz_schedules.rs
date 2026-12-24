@@ -19,7 +19,8 @@
 //! device the message goes to.
 //!
 //! A run gives `CPB_FUZZ_INPUTS` steps, 200 unless set, in schedules of `SCHEDULE_STEPS`, and those of
-//! `KEPT_SCHEDULES` besides.
+//! `KEPT_SCHEDULES` besides. The schedules go to the cipher suites of the library in turns; a short run without
+//! `CPB_FUZZ_SEED`, which gives other schedules, stays in the first. The seed of a schedule says its suite.
 //! With `CPB_FUZZ_SCHEDULE_SEED` set to the seed of a result line it plays that schedule alone, and a schedule
 //! that fails then adds the account of its run (`cpb_conformance::account`).
 
@@ -33,7 +34,7 @@
 use std::collections::HashMap;
 
 use cpb_conformance::account::account;
-use cpb_conformance::fuzz::{self, Watchdog, too_long};
+use cpb_conformance::fuzz::{self, Watchdog};
 use cpb_conformance::group::{
     Group, begin_member_sessions, event_kinds, group_with_members, reported, settle_network, state_of, step, step_ok,
 };
@@ -50,11 +51,17 @@ use cpb_simulator::world::Happening;
 use cpb_simulator::{Envelope, Faults, Participant, Random, Start, World};
 use cpb_sys::{cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_role, cpb_status};
 
-/// The seed of every run in this file; each schedule mixes in its number.
+/// The seed of every run in this file, unless `CPB_FUZZ_SEED` gives another; each schedule mixes in its number.
 const SEED: u64 = 0x5343_4845_4455_4C45;
 /// Steps of one schedule.
 const SCHEDULE_STEPS: u64 = 100;
-/// The schedules that every run plays, however few steps it is asked for. In schedule 7 a group member comes
+/// This many schedules in a row are of one cipher suite.
+const SCHEDULES_OF_A_SUITE: u64 = 2;
+/// The signatures of the group owner that one step takes, at most: two for an owner key update, that of the update
+/// and that of the next owner key proof, and one for the group state after it (format 6.5, 6.9, 11.6). Each may
+/// take the time limit of a call.
+const OWNER_SIGNATURES_OF_A_STEP: u32 = 3;
+/// The schedules of `SEED` that every run plays, in the first cipher suite, however few steps it is asked for. In schedule 7 a group member comes
 /// into the epoch of the host with a group state of an earlier epoch, whose number is that of the host's.
 const KEPT_SCHEDULES: [u64; 1] = [7];
 /// Group members besides the host.
@@ -126,12 +133,13 @@ const ACTIONS: [Action; 18] = [
     Action::NewHost,
 ];
 
-/// The cipher suite of these runs: the first the library supports.
-fn run_suite(test: &str) -> Result<cpb_cipher_suite, Failure> {
-    supported_suites()
-        .first()
-        .copied()
-        .ok_or_else(|| Failure::from(format!("{test}: the library supports no cipher suite (format 4.11)")))
+/// The cipher suite of the schedule with the seed `seed`: the seed alone says it, so that it repeats the
+/// schedule. The first schedules of `SEED` and those kept are of the first suite the library supports.
+fn suite_of(seed: u64, suites: &[cpb_cipher_suite]) -> Option<cpb_cipher_suite> {
+    let schedule = SEED ^ seed;
+    let is_kept = KEPT_SCHEDULES.contains(&schedule);
+    let place = if is_kept { 0 } else { fuzz::turn_of(0, schedule, SCHEDULES_OF_A_SUITE, suites.len()) };
+    suites.get(place).copied()
 }
 
 /// One of `count` things, at random.
@@ -315,13 +323,20 @@ fn host_lines_too_early(world: &World, suite: cpb_cipher_suite, mark: usize) -> 
     found
 }
 
-/// The schedules of a run: the one asked for alone, or the first ones and those of `KEPT_SCHEDULES`.
-fn schedules_of_the_run(asked: Option<u64>) -> Vec<u64> {
-    if let Some(seed) = asked {
-        return vec![SEED ^ seed];
+/// The seeds of the schedules of a run with the seed `seed`: the one asked for alone, or the first ones and
+/// those of `KEPT_SCHEDULES`.
+fn schedules_of_the_run(seed: u64, asked: Option<u64>) -> Vec<u64> {
+    if let Some(asked) = asked {
+        return vec![asked];
     }
     let first_ones = fuzz::inputs().div_ceil(SCHEDULE_STEPS).max(1);
-    (0..first_ones).chain(KEPT_SCHEDULES.into_iter().filter(|kept| *kept >= first_ones)).collect()
+    let mut schedules: Vec<u64> = (0..first_ones).map(|schedule| seed ^ schedule).collect();
+    for kept in KEPT_SCHEDULES.map(|kept| SEED ^ kept) {
+        if !schedules.contains(&kept) {
+            schedules.push(kept);
+        }
+    }
+    schedules
 }
 
 /// Whether the host moved to its epoch by an owner key update and the group owner has approved no group
@@ -418,14 +433,20 @@ fn tell_the_run(world: &mut World, test: &str, group: &Group, steps: &[(usize, S
 fn fuzz_schedules_of_a_group() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/fuzz_schedules.rs::fuzz_schedules_of_a_group";
     const SECTION: &str = "models/bus/bus.pyv; api.md 9.1";
-    let suite = run_suite(TEST)?;
-    let watchdog = Watchdog::start();
-    let asked = fuzz::schedule_seed_asked();
-    let schedules = schedules_of_the_run(asked);
+    let suites = supported_suites();
+    if suites.is_empty() {
+        return Err(Failure::from(format!("{TEST}: the library supports no cipher suite (format 4.11)")));
+    }
+    let watchdog = Watchdog::start_for(OWNER_SIGNATURES_OF_A_STEP);
+    let run_seed = fuzz::run_seed(SEED)?;
+    let asked = fuzz::schedule_seed_asked()?;
+    let schedules = schedules_of_the_run(run_seed, asked);
     let all_steps = u64::try_from(schedules.len()).unwrap_or(u64::MAX).saturating_mul(SCHEDULE_STEPS);
     let mut failed = Vec::new();
-    for (played, schedule) in (0_u64..).zip(schedules) {
-        let mut world = World::new(SEED ^ schedule);
+    for (played, seed) in (0_u64..).zip(schedules) {
+        let suite = suite_of(seed, &suites).ok_or("no cipher suite has the schedule")?;
+        let schedule = format!("{}={seed}: schedule in suite 0x{:04X}", fuzz::SCHEDULE_SEED_VARIABLE, suite.0);
+        let mut world = World::new(seed);
         let mut group = group_with_members(&mut world, TEST, suite, MEMBERS)?;
         world.faults = Faults { drop_one_in: DROP_ONE_IN, duplicate_one_in: DUPLICATE_ONE_IN, reorder: true };
         let mut random = Random::new(world.seed);
@@ -435,9 +456,9 @@ fn fuzz_schedules_of_a_group() -> Result<(), Failure> {
         let mut is_broken = false;
         for round in 0..SCHEDULE_STEPS {
             let action = ACTIONS.get(pick(&mut random, ACTIONS.len())).copied().unwrap_or(Action::Deliver);
-            let label = format!("schedule {schedule}, step {round} ({action:?})");
+            let label = format!("{schedule}, step {round} ({action:?})");
             steps.push((world.mark(), label.clone()));
-            watchdog.begin(too_long(TEST, SECTION, world.seed, &label));
+            watchdog.begin(watchdog.too_long(TEST, SECTION, world.seed, &label));
             let outcome = take(&mut world, &mut random, (TEST, &mut group), action, round);
             watchdog.end();
             fuzz::progress(
@@ -472,7 +493,7 @@ fn fuzz_schedules_of_a_group() -> Result<(), Failure> {
             strength: Strength::Required,
         };
         let observed = format!(
-            "schedule {schedule}: {} steps, each within a limit of {} seconds; calls that returned \
+            "{schedule}: {} steps, each within a limit of {} seconds; calls that returned \
              another status: {found:?}",
             steps.len(),
             watchdog.limit().as_secs()
@@ -481,10 +502,10 @@ fn fuzz_schedules_of_a_group() -> Result<(), Failure> {
             failed.push(observed.clone());
         }
         record(&world, claim, &observed, found.is_empty())?;
-        steps.push((world.mark(), format!("schedule {schedule}, after its steps")));
+        steps.push((world.mark(), format!("{schedule}, after its steps")));
         if world.violations().is_empty() && !is_broken {
             if let Err(failure) = works_again(&mut world, TEST, &group) {
-                failed.push(format!("schedule {schedule}, after its steps: {failure:?}"));
+                failed.push(format!("{schedule}, after its steps: {failure:?}"));
             }
         }
         let early = host_lines_too_early(&world, suite, mark);
@@ -496,7 +517,7 @@ fn fuzz_schedules_of_a_group() -> Result<(), Failure> {
                        not before that of the session",
             strength: Strength::Required,
         };
-        let observed = format!("schedule {schedule}: HostLines before such a group state: {early:?}");
+        let observed = format!("{schedule}: HostLines before such a group state: {early:?}");
         if !early.is_empty() {
             failed.push(observed.clone());
         }
@@ -505,5 +526,34 @@ fn fuzz_schedules_of_a_group() -> Result<(), Failure> {
             tell_the_run(&mut world, TEST, &group, &steps)?;
         }
     }
-    fail_if_any(TEST, SEED, &failed)
+    fail_if_any(TEST, run_seed, &failed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{KEPT_SCHEDULES, SEED, cpb_cipher_suite, schedules_of_the_run, suite_of};
+    use cpb_conformance::SUITES;
+
+    const OTHER_SEED: u64 = 20_261_224;
+
+    #[test]
+    fn the_seed_of_a_schedule_says_its_suite() {
+        let first = SUITES.first().copied();
+        for schedule in [0, 1].into_iter().chain(KEPT_SCHEDULES) {
+            assert_eq!(suite_of(SEED ^ schedule, &SUITES), first, "schedule {schedule}");
+        }
+        assert_eq!(suite_of(SEED ^ 2, &SUITES), SUITES.get(1).copied());
+        assert_eq!(suite_of(SEED, &[]), None);
+        // As many schedules in a row as twice the suites meet every suite, whatever the seed of the run.
+        for run_seed in [SEED, OTHER_SEED, 0, u64::MAX] {
+            let met: Vec<Option<cpb_cipher_suite>> =
+                (0..16).map(|schedule| suite_of(run_seed ^ schedule, &SUITES)).collect();
+            assert!(SUITES.iter().all(|suite| met.contains(&Some(*suite))), "seed {run_seed}");
+        }
+    }
+
+    #[test]
+    fn the_schedule_asked_for_is_played_alone() {
+        assert_eq!(schedules_of_the_run(SEED, Some(OTHER_SEED)), [OTHER_SEED]);
+    }
 }

@@ -28,7 +28,7 @@ use super::Core;
 use super::bootstrap_checks::{ExchangeSide, KeyShare, exchange_keys};
 use super::failure::{Failure, SECTION_RANDOMNESS, SECTION_SIGNATURES, here};
 use super::group::{group_length, group_state_length, longest_line, longest_proof};
-use super::log::{KeyReference, LogRecord};
+use super::log::{KeyReference, LogRecord, MAX_HASH_LENGTH};
 use super::messages::packet_length;
 use super::names::{KeyLocation, LogLevel, Rule};
 use super::peers::{MAX_SHARED_SECRET_LENGTH, ONCE_KINDS, PipeKeys, ReceiveKey};
@@ -42,7 +42,7 @@ use crate::codec::{
     Exchange, Group, MAX_DISPLAY_NAME_LENGTH, MESSAGE_HEADER_LENGTH, MessageKind, OWN_MINOR_VERSION,
     ShortCodeDeviceAnnouncement, ShortCodeDeviceConfirmation, ShortCodeHostAnnouncement, Sink, SliceWriter, label,
 };
-use crate::crypto::Signer;
+use crate::crypto::{Signer, SuiteCrypto};
 use crate::limits::{FailedOpenCounter, SealCounter};
 use crate::status::Status;
 
@@ -227,6 +227,21 @@ pub(super) enum OwnPacket {
     Sent,
 }
 
+/// The hash of the whole announcement of a new device, by which the host knows the same bytes again. It is
+/// neither sent nor signed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct AnnouncementHash([u8; MAX_HASH_LENGTH]);
+
+impl AnnouncementHash {
+    /// The hash of `message`, with the hash function of the suite of `crypto`.
+    pub(super) fn of(crypto: &dyn SuiteCrypto, message: &[u8]) -> Result<Self, Failure> {
+        let mut bytes = [0; MAX_HASH_LENGTH];
+        let hash = bytes.get_mut(..crypto.suite().lengths().hash).ok_or_else(|| internal(here!()))?;
+        crypto.hash(&[message], hash).map_err(|_| internal(here!()))?;
+        Ok(Self(bytes))
+    }
+}
+
 /// What a side of a bootstrapping exchange holds.
 #[derive(Debug)]
 pub(super) struct BootstrapExchange {
@@ -238,6 +253,8 @@ pub(super) struct BootstrapExchange {
     pub(super) boot_count: u32,
     /// The code number.
     pub(super) code_number: KeyReference,
+    /// Host: the hash of the whole announcement it answers, the signature included.
+    pub(super) announcement: Option<AnnouncementHash>,
     /// Where its last message came from.
     pub(super) address: TransportAddress,
     /// The own answer.
@@ -543,6 +560,7 @@ impl Core<'_> {
             session: other.session,
             boot_count: other.boot_count,
             code_number: other.code_number,
+            announcement: None,
             address: other.address,
             answer: OwnAnswer::Unsigned,
             own_encapsulation,

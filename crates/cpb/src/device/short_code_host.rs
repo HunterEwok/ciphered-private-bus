@@ -26,7 +26,7 @@
 use super::bootstrap_checks::{ExchangeSide, key_reference};
 use super::bootstrap_codes::{CodeCloseReason, CodeForm, NewCode, OpenCodes, OpenSecret, code_number};
 use super::bootstrap_device::{FIRST_REPEAT_INTERVAL, LONGEST_REPEAT_INTERVAL};
-use super::bootstrap_exchange::{OtherSide, OwnAnswer, OwnPacket, exchange_view, internal};
+use super::bootstrap_exchange::{AnnouncementHash, OtherSide, OwnAnswer, OwnPacket, exchange_view, internal};
 use super::bootstrap_host::{Repeated, code_failure, refusal};
 use super::failure::{Failure, SECTION_ARGUMENTS, SECTION_RANDOMNESS, here};
 use super::log::KeyReference;
@@ -69,7 +69,8 @@ pub(super) const SHARE_ATTEMPTS: usize = 2;
 struct FoundCode {
     /// The slot of the code, and of its exchange.
     slot: usize,
-    /// Whether it is the announcement that is answered there already, which no device answered yet.
+    /// Whether it is of the session, the salt and the iterations of the announcement that is answered there
+    /// already, which no device answered yet: only the same bytes are answered again.
     answered: bool,
     /// The slot of another code, with which an attempt of the device failed.
     failed: Option<usize>,
@@ -154,8 +155,12 @@ impl Core<'_> {
         let discard = |rule, location| Refusal::Discard(Discard::new(rule, SECTION_SHORT_CODE, location).of(device));
         self.check_takes_new_device(device, SECTION_SHORT_CODE)?;
         let session = self.reference(label::SESSION_REFERENCE, announcement.session_key)?;
+        let hash = AnnouncementHash::of(crypto, message)?;
         let found = self.find_short_code(device, session, announcement).map_err(|rule| discard(rule, here!()))?;
         if found.answered {
+            if !self.is_answered(found.slot, &hash) {
+                return Err(discard(Rule::Once, here!()));
+            }
             return self.answer_short_code_again(found.slot, from, device);
         }
         check_announcement_signature(crypto, announcement, message)
@@ -178,7 +183,9 @@ impl Core<'_> {
         if !self.begin_exchange(found.slot, &other)? {
             return Err(Self::session_key_refused(device));
         }
-        self.exchange_mut(found.slot).ok_or_else(|| internal(here!()))?.short = Some(short);
+        let exchange = self.exchange_mut(found.slot).ok_or_else(|| internal(here!()))?;
+        exchange.announcement = Some(hash);
+        exchange.short = Some(short);
         OpenCodes::set_short_number(self.code_table, found.slot, number);
         self.step(SECTION_SHORT_CODE, here!());
         Ok(())

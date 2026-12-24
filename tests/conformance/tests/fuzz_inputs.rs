@@ -4,7 +4,10 @@
 //! Fuzzers of the paths by which bytes enter a core (api.md 4.1, 5.2, 7.2, 8.5): messages
 //! from the transport, records given back at a start, bootstrapping codes, and group copies. Each
 //! input is a message, record, code or copy of a run of the bus, changed (`cpb_conformance::fuzz`); a run gives
-//! `CPB_FUZZ_INPUTS` inputs to each, 200 unless set.
+//! `CPB_FUZZ_INPUTS` inputs to each, 200 unless set, in every cipher suite the library supports: the inputs
+//! go to the suites in turns (`cpb_conformance::fuzz::turn_of`), so a short run of a part meets a few of them
+//! and a long one all. Every run has the same seed unless `CPB_FUZZ_SEED` gives another; a result line names
+//! the two variables that repeat its input.
 //!
 //! On every input the calls return within the time limit of the run (`CPB_FUZZ_INPUT_SECONDS`, 5
 //! unless set), else the run ends with the result line of that input, which names the limit; the
@@ -27,8 +30,13 @@
 //! A changed group copy is judged by the second reader of the format (`tools/cpb_device/group_copy.py`),
 //! which makes the checks of format 11.5 on it: a copy that fails one for every device is discarded.
 //!
+//! The messages of the short code exchange (format 8.6) are changed while the side that awaits them stands at
+//! that step. Signatures cover all of them but the `ShortCodeConfirmation`, whose changes are judged by its
+//! fields: one that names the attempt with another `confirmP` fails it, any other leaves it as it is.
+//!
 //! A library that answers every input alike passes none of them: each fuzzer also gives what is
-//! right, a record, a code or a copy as it was made or the next step of the bus, and expects it to be taken.
+//! right, a record, a code, a copy or a message of the exchange as it was made or the next step of the bus, and
+//! expects it to be taken.
 //! An input that was taken may have changed the device, so the next goes to a device made anew.
 
 #![deny(
@@ -41,28 +49,34 @@
 use std::collections::BTreeSet;
 
 use cpb_conformance::captured::{Captured, CapturedDevice, CheckedCopy};
-use cpb_conformance::catalog::update_owner_key;
+use cpb_conformance::catalog::{
+    SHORT_CODE_WINDOW_SECONDS, short_code_suites, skip_without_short_code, update_owner_key,
+};
 use cpb_conformance::core_commands::Refusal;
-use cpb_conformance::fuzz::{self, Watchdog, mutate, too_long};
+use cpb_conformance::fuzz::{self, Change, Watchdog, mutate};
 use cpb_conformance::group::{
-    admit_held_devices, approve_first_state, begin_member_sessions, bootstrap_with_host_code, group_with_members,
-    hosted_group, new_device, next_group_state, settle_network, step_ok,
+    admit_held_devices, approve_first_state, begin_member_sessions, bootstrap_with_host_code, event_kinds,
+    group_with_members, hosted_group, new_device, next_group_state, reported, settle_network, step_ok,
 };
 use cpb_conformance::judge::{
-    CodeReader, Genuine, Given, Lengths, code_fault, header_fault, lawful_answer, must_discard, named_key,
-    names_a_check, owes_a_check,
+    CodeReader, Confirmation, Genuine, Given, Lengths, code_fault, header_fault, lawful_answer, must_discard,
+    named_key, names_a_check, owes_a_check,
 };
 use cpb_conformance::manage::{GROUP_COPY_PART, last_group_copy, next_owner_keys};
 use cpb_conformance::observe::{epoch_of_group_state, suite_lengths, supported_suites};
+use cpb_conformance::short_codes::SESPAKE_SUITE;
 use cpb_conformance::states::{DeviceState, Snapshot, Subject, expect_state, message_kind, reach, snapshot};
 use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
 use cpb_simulator::device::Call;
 use cpb_simulator::storage::{Record, RecordName, RecordStore};
 use cpb_simulator::world::QuietDelivery;
-use cpb_simulator::{DeviceConfig, Participant, Random, Start, World};
-use cpb_sys::{cpb_cipher_suite, cpb_message_kind, cpb_record_kind, cpb_status};
+use cpb_simulator::{DeviceConfig, Envelope, Participant, Random, Start, World};
+use cpb_sys::{
+    CPB_MIN_PBKDF_ITERATIONS, cpb_check, cpb_cipher_suite, cpb_event_kind, cpb_message_kind, cpb_record_kind,
+    cpb_status,
+};
 
-/// The seed of every run in this file; each fuzzer mixes in its own number.
+/// The seed of every run in this file, unless `CPB_FUZZ_SEED` gives another.
 const SEED: u64 = 0x4655_5A5A_494E_5055;
 /// The address the inputs come from.
 const FUZZ_ADDRESS: &[u8] = b"fuzzer";
@@ -72,6 +86,11 @@ const CODE_SECONDS: u32 = 3600;
 const PROPOSED_NAME: &[u8] = b"fuzzed device";
 /// The function by which a core takes a record.
 const LOAD_RECORD: &str = "cpb_core_load_record";
+/// The inputs of a part that go to one cipher suite before the next has its turn: as many as a short run
+/// gives, since a device in its state costs more than its inputs.
+const INPUTS_OF_A_SUITE: u64 = fuzz::SHORT_RUN_INPUTS;
+/// The same of the codes, whose devices cost little: a short run meets every suite.
+const CODES_OF_A_SUITE: u64 = 20;
 /// Of every so many inputs of the codes, and of the group copies, the first are as they were made.
 const UNCHANGED_EVERY: u64 = 10;
 /// A world of the codes or of the group copies gets this many devices before the next world takes its place.
@@ -123,16 +142,82 @@ fn wipe_of(given: Result<(Call, usize), String>) -> Judged {
     judged
 }
 
-/// The cipher suite of these runs: the first the library supports, with its lengths.
-fn run_suite(test: &str) -> Result<(cpb_cipher_suite, Lengths), Failure> {
-    let suite = supported_suites()
-        .first()
-        .copied()
-        .ok_or_else(|| Failure::from(format!("{test}: the library supports no cipher suite (format 4.11)")))?;
-    let lengths = suite_lengths(suite)
-        .and_then(|lengths| Lengths::of(&lengths))
-        .ok_or("the library gives no lengths of the run's cipher suite")?;
-    Ok((suite, lengths))
+/// A cipher suite of these runs with its lengths.
+type FuzzedSuite = (cpb_cipher_suite, Lengths);
+
+/// `suites` with their lengths.
+fn with_lengths(suites: Vec<cpb_cipher_suite>) -> Result<Vec<FuzzedSuite>, Failure> {
+    let of_suite = |suite: cpb_cipher_suite| {
+        let lengths = suite_lengths(suite).and_then(|lengths| Lengths::of(&lengths));
+        lengths.map(|lengths| (suite, lengths)).ok_or_else(|| {
+            Failure::from(format!("the library gives no lengths of {}, which it supports", name_of(suite)))
+        })
+    };
+    suites.into_iter().map(of_suite).collect()
+}
+
+/// The cipher suites of these runs: every one the library supports.
+fn run_suites(test: &str) -> Result<Vec<FuzzedSuite>, Failure> {
+    let suites = supported_suites();
+    if suites.is_empty() {
+        return Err(Failure::from(format!("{test}: the library supports no cipher suite (format 4.11)")));
+    }
+    with_lengths(suites)
+}
+
+/// A cipher suite as the format writes it (4.1).
+fn name_of(suite: cpb_cipher_suite) -> String {
+    format!("suite 0x{:04X}", suite.0)
+}
+
+/// What names an input in a result line, with what repeats it.
+fn label(seed: u64, input: u64, suite: cpb_cipher_suite, what: &str) -> String {
+    format!("{}: {}, {what}", fuzz::to_repeat(seed, input), name_of(suite))
+}
+
+/// What one cipher suite has of a fuzzer: the devices it was brought to, once it had an input, and the number of
+/// its inputs.
+struct SuiteRun<Devices> {
+    suite: FuzzedSuite,
+    devices: Option<Devices>,
+    given: u64,
+}
+
+/// The cipher suites of a part of a fuzzer, whose inputs go to them in turns.
+struct Turns<Devices> {
+    part: u64,
+    turn: u64,
+    runs: Vec<SuiteRun<Devices>>,
+}
+
+impl<Devices> Turns<Devices> {
+    fn new(part: u64, turn: u64, suites: &[FuzzedSuite]) -> Self {
+        let runs = suites.iter().map(|suite| SuiteRun { suite: *suite, devices: None, given: 0 }).collect();
+        Self { part, turn, runs }
+    }
+
+    /// The suite whose turn it is at `input`, its devices, made by `reach` for its first input, and the number
+    /// of its inputs before this one.
+    fn next(
+        &mut self,
+        input: u64,
+        reach: impl FnOnce(FuzzedSuite) -> Result<Devices, Failure>,
+    ) -> Result<(FuzzedSuite, &mut Devices, u64), Failure> {
+        let at = fuzz::turn_of(self.part, input, self.turn, self.runs.len());
+        let run = self.runs.get_mut(at).ok_or("no cipher suite has a turn")?;
+        if run.devices.is_none() {
+            run.devices = Some(reach(run.suite)?);
+        }
+        let before = run.given;
+        run.given = before.saturating_add(1);
+        let devices = run.devices.as_mut().ok_or("the cipher suite has no devices")?;
+        Ok((run.suite, devices, before))
+    }
+
+    /// The suites that had an input, with their devices and the number of their inputs.
+    fn ended(self) -> impl Iterator<Item = (cpb_cipher_suite, Devices, u64)> {
+        self.runs.into_iter().filter_map(|run| run.devices.map(|devices| (run.suite.0, devices, run.given)))
+    }
 }
 
 /// Writes the result line of everything an input broke; gives the texts for the end of the test.
@@ -146,8 +231,14 @@ fn findings(world: &World, test: &str, label: &str, broken: Vec<Broken>) -> Resu
     Ok(texts)
 }
 
-/// The line that says the fuzzer ran its inputs, with the time limit of each.
-fn ran(world: &World, test: &str, section: &str, inputs: u64, watchdog: &Watchdog) -> Result<(), Failure> {
+/// The line that says the fuzzer gave a cipher suite its inputs, with the time limit of each.
+fn ran(
+    world: &World,
+    (test, section): (&str, &str),
+    suite: cpb_cipher_suite,
+    inputs: u64,
+    watchdog: &Watchdog,
+) -> Result<(), Failure> {
     let claim = Claim {
         test,
         requirements: &[],
@@ -156,7 +247,12 @@ fn ran(world: &World, test: &str, section: &str, inputs: u64, watchdog: &Watchdo
         strength: Strength::Required,
     };
     let limit = watchdog.limit().as_secs();
-    record(world, claim, &format!("{inputs} inputs given, each within a limit of {limit} seconds"), true)?;
+    record(
+        world,
+        claim,
+        &format!("{}: {inputs} inputs given, each within a limit of {limit} seconds", name_of(suite)),
+        true,
+    )?;
     Ok(())
 }
 
@@ -391,32 +487,36 @@ impl FuzzedDevice {
 fn fuzz_messages_to_a_device_in_each_state() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/fuzz_inputs.rs::fuzz_messages_to_a_device_in_each_state";
     const SECTION: &str = "api.md 4.1; format 3.5";
-    let suite = run_suite(TEST)?;
+    let suites = run_suites(TEST)?;
+    let seed = fuzz::run_seed(SEED)?;
     let watchdog = Watchdog::start();
     let mut failed = Vec::new();
-    for (number, state) in (0_u64..).zip(DeviceState::ALL) {
-        let seed = SEED ^ number;
-        let mut fuzzed = FuzzedDevice::reach(TEST, seed, state, suite)?;
-        let mut random = Random::new(seed);
-        let inputs = fuzz::inputs();
+    let inputs = fuzz::inputs();
+    for (part, state) in (0_u64..).zip(DeviceState::ALL) {
+        let mut turns = Turns::new(part, INPUTS_OF_A_SUITE, &suites);
+        let mut random = Random::new(seed ^ part);
         for input in 0..inputs {
+            let reach = |suite| FuzzedDevice::reach(TEST, seed, state, suite);
+            let (suite, fuzzed, _) = turns.next(input, reach)?;
             let (bytes, name) = changed_input(&mut random, &fuzzed.seeds, input);
-            let label = format!("{}, {name}", state.name());
-            let watched = too_long(TEST, SECTION, seed, &label);
+            let label = label(seed, input, suite.0, &format!("{}, {name}", state.name()));
+            let watched = watchdog.too_long(TEST, SECTION, seed, &label);
             let judged = watchdog.watch(watched.clone(), || fuzzed.judge(&bytes))?;
             failed.extend(findings(&fuzzed.world, TEST, &label, judged.broken)?);
             if judged.is_spent {
-                let next = FuzzedDevice::reach(TEST, seed, state, suite)?;
-                let mut spent = std::mem::replace(&mut fuzzed, next);
+                let next = reach(suite)?;
+                let mut spent = std::mem::replace(fuzzed, next);
                 let ended = watchdog.watch(watched, || spent.wipe());
                 failed.extend(findings(&spent.world, TEST, &label, ended.broken)?);
             }
             fuzz::progress(TEST, input.saturating_add(1), inputs);
         }
-        fuzzed.goes_on(TEST)?;
-        ran(&fuzzed.world, TEST, SECTION, inputs, &watchdog)?;
+        for (suite, mut fuzzed, given) in turns.ended() {
+            fuzzed.goes_on(TEST)?;
+            ran(&fuzzed.world, (TEST, SECTION), suite, given, &watchdog)?;
+        }
     }
-    fail_if_any(TEST, SEED, &failed)
+    fail_if_any(TEST, seed, &failed)
 }
 
 /// The records of a store that a core is given back at a start (api.md 5.2: every one but the group
@@ -435,16 +535,30 @@ struct FuzzedStart {
     world: World,
     copy: usize,
     store: RecordStore,
+    records: Vec<(RecordName, Record)>,
+    seeds: Vec<Vec<u8>>,
 }
 
 impl FuzzedStart {
+    /// The device with the records of one in `state`, which it was started with once as they are.
     fn reach(test: &str, seed: u64, state: DeviceState, suite: cpb_cipher_suite) -> Result<Self, Failure> {
         let mut world = World::new(seed);
         let subject = reach(&mut world, test, state, suite)?;
         let holder = world.devices.get(subject.device).ok_or("no such device")?;
         let (config, store): (DeviceConfig, RecordStore) = (holder.config.clone(), holder.store.clone());
         let copy = world.add_device("device with a changed record", config);
-        Ok(Self { world, copy, store })
+        let records = records_of(&store);
+        let seeds = records.iter().map(|(_, record)| record.bytes.clone()).collect();
+        let mut fuzzed = Self { world, copy, store, records, seeds };
+        fuzzed.takes_its_records(test)?;
+        Ok(fuzzed)
+    }
+
+    /// The device starts with the records as they are.
+    fn takes_its_records(&mut self, test: &str) -> Result<(), Failure> {
+        let unchanged = self.store.clone();
+        let (started, _) = self.start(&unchanged)?;
+        step_ok(&self.world, test, "api.md 3.1, 5.2, A.4", started)
     }
 
     /// Starts the device with `records`; gives the calls of its start, or what it broke.
@@ -524,46 +638,46 @@ impl FuzzedStart {
 fn fuzz_records_given_back_at_a_start() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/fuzz_inputs.rs::fuzz_records_given_back_at_a_start";
     const SECTION: &str = "api.md 3.1, 5.2, A.4";
-    let (suite, _) = run_suite(TEST)?;
+    let suites = run_suites(TEST)?;
+    let seed = fuzz::run_seed(SEED)?;
     let watchdog = Watchdog::start();
     let mut failed = Vec::new();
-    for (number, state) in (0_u64..).zip([DeviceState::Member, DeviceState::Host]) {
-        let seed = SEED ^ number;
-        let mut fuzzed = FuzzedStart::reach(TEST, seed, state, suite)?;
-        let unchanged = fuzzed.store.clone();
-        let records = records_of(&unchanged);
-        let seeds: Vec<Vec<u8>> = records.iter().map(|(_, record)| record.bytes.clone()).collect();
-        let (started, _) = fuzzed.start(&unchanged)?;
-        step_ok(&fuzzed.world, TEST, SECTION, started)?;
-        let mut random = Random::new(seed);
-        let inputs = fuzz::inputs();
+    let inputs = fuzz::inputs();
+    for (part, state) in (0_u64..).zip([DeviceState::Member, DeviceState::Host]) {
+        let mut turns = Turns::new(part, INPUTS_OF_A_SUITE, &suites);
+        let mut random = Random::new(seed ^ part);
         for input in 0..inputs {
-            let index = usize::try_from(random.below(u64::try_from(records.len()).unwrap_or(1))).unwrap_or(0);
-            let Some((name, original)) = records.get(index) else {
-                break;
+            let reach = |(suite, _): FuzzedSuite| FuzzedStart::reach(TEST, seed, state, suite);
+            let (suite, fuzzed, before) = turns.next(input, reach)?;
+            let index = usize::try_from(random.below(u64::try_from(fuzzed.records.len()).unwrap_or(1))).unwrap_or(0);
+            let (name, original) = fuzzed.records.get(index).cloned().ok_or("the device holds no record")?;
+            // The first input of each suite is the one changed record whose outcome the text names.
+            let (bytes, changes) = if before == 0 {
+                (Vec::new(), Vec::new())
+            } else {
+                mutate(&mut random, &original.bytes, &fuzzed.seeds)
             };
-            // The first input of each state is the one changed record whose outcome the text names.
-            let (bytes, changes) =
-                if input == 0 { (Vec::new(), Vec::new()) } else { mutate(&mut random, &original.bytes, &seeds) };
-            let label = format!(
+            let what = format!(
                 "{}, input {input} (record of kind {}, {} bytes, changed by {changes:?})",
                 state.name(),
                 name.kind,
                 bytes.len()
             );
-            let watched = too_long(TEST, SECTION, seed, &label);
-            let judged = watchdog.watch(watched, || fuzzed.judge(*name, bytes));
+            let label = label(seed, input, suite.0, &what);
+            let watched = watchdog.too_long(TEST, SECTION, seed, &label);
+            let judged = watchdog.watch(watched, || fuzzed.judge(name, bytes));
             failed.extend(findings(&fuzzed.world, TEST, &label, judged.broken)?);
             if judged.is_spent {
-                fuzzed = FuzzedStart::reach(TEST, seed, state, suite)?;
+                *fuzzed = reach(suite)?;
             }
             fuzz::progress(TEST, input.saturating_add(1), inputs);
         }
-        let (started, _) = fuzzed.start(&unchanged)?;
-        step_ok(&fuzzed.world, TEST, SECTION, started)?;
-        ran(&fuzzed.world, TEST, SECTION, inputs, &watchdog)?;
+        for (suite, mut fuzzed, given) in turns.ended() {
+            fuzzed.takes_its_records(TEST)?;
+            ran(&fuzzed.world, (TEST, SECTION), suite, given, &watchdog)?;
+        }
     }
-    fail_if_any(TEST, SEED, &failed)
+    fail_if_any(TEST, seed, &failed)
 }
 
 /// A host and a new device, each with a code it issued.
@@ -577,8 +691,8 @@ struct FuzzedCodes {
 }
 
 impl FuzzedCodes {
-    fn reach(test: &str, suite: cpb_cipher_suite) -> Result<Self, Failure> {
-        let mut world = World::new(SEED);
+    fn reach(test: &str, seed: u64, suite: cpb_cipher_suite) -> Result<Self, Failure> {
+        let mut world = World::new(seed);
         let host = hosted_group(&mut world, test, suite)?.host.device;
         let (issued, code) = world.issue_bootstrapping_code(host, CODE_SECONDS, None)?;
         step_ok(&world, test, "api.md 7.2, format 8.1", issued)?;
@@ -644,13 +758,7 @@ impl FuzzedCodes {
     }
 
     /// Gives `code` to the new device and to the host.
-    fn judge(
-        &mut self,
-        code: &[u8],
-        unchanged: [bool; 2],
-        suite: cpb_cipher_suite,
-        lengths: Lengths,
-    ) -> Result<Judged, Failure> {
+    fn judge(&mut self, code: &[u8], unchanged: [bool; 2], (suite, lengths): FuzzedSuite) -> Result<Judged, Failure> {
         let [of_host, of_device] = unchanged;
         let device_fault = code_fault(code, CodeReader::NewDevice(&self.own), suite, lengths);
         let mut judged = self.judge_start(code, of_host || of_device, device_fault)?;
@@ -698,35 +806,41 @@ const REFUSES_A_CODE: &str = "a code that is not taken is refused with a status 
 fn fuzz_bootstrapping_codes() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/fuzz_inputs.rs::fuzz_bootstrapping_codes";
     const SECTION: &str = "api.md 7.2; format 8.1";
-    let (suite, lengths) = run_suite(TEST)?;
+    let suites = run_suites(TEST)?;
+    let seed = fuzz::run_seed(SEED)?;
     let watchdog = Watchdog::start();
-    let mut fuzzed = FuzzedCodes::reach(TEST, suite)?;
-    let mut random = Random::new(SEED);
+    let mut turns = Turns::new(0, CODES_OF_A_SUITE, &suites);
+    let mut random = Random::new(seed);
     let mut failed = Vec::new();
     let inputs = fuzz::inputs();
     for input in 0..inputs {
+        let reach = |(suite, _): FuzzedSuite| FuzzedCodes::reach(TEST, seed, suite);
+        let (suite, fuzzed, before) = turns.next(input, reach)?;
         let seeds = [fuzzed.host_code.clone(), fuzzed.device_code.clone()];
-        // The inputs begin with the two codes as they were issued.
-        let turn = input % UNCHANGED_EVERY;
+        // The inputs of a suite begin with the two codes as they were issued.
+        let turn = before % UNCHANGED_EVERY;
         let (code, name) = match usize::try_from(turn).ok().and_then(|turn| seeds.get(turn)) {
             Some(unchanged) => (unchanged.clone(), format!("input {input} (code {turn} as issued)")),
             None => changed_input(&mut random, &seeds, input),
         };
+        let label = label(seed, input, suite.0, &name);
         let unchanged = seeds.each_ref().map(|seed| *seed == code);
-        let watched = too_long(TEST, SECTION, SEED, &name);
-        let judged = watchdog.watch(watched, || fuzzed.judge(&code, unchanged, suite, lengths))?;
-        failed.extend(findings(&fuzzed.world, TEST, &name, judged.broken)?);
+        let watched = watchdog.too_long(TEST, SECTION, seed, &label);
+        let judged = watchdog.watch(watched, || fuzzed.judge(&code, unchanged, suite))?;
+        failed.extend(findings(&fuzzed.world, TEST, &label, judged.broken)?);
         if judged.is_spent {
             if fuzzed.world.devices.len() < DEVICES_OF_ONE_WORLD && fuzzed.world.violations().is_empty() {
-                fuzzed.take_a_new_device(TEST, suite)?;
+                fuzzed.take_a_new_device(TEST, suite.0)?;
             } else {
-                fuzzed = FuzzedCodes::reach(TEST, suite)?;
+                *fuzzed = reach(suite)?;
             }
         }
         fuzz::progress(TEST, input.saturating_add(1), inputs);
     }
-    ran(&fuzzed.world, TEST, SECTION, inputs, &watchdog)?;
-    fail_if_any(TEST, SEED, &failed)
+    for (suite, fuzzed, given) in turns.ended() {
+        ran(&fuzzed.world, (TEST, SECTION), suite, given, &watchdog)?;
+    }
+    fail_if_any(TEST, seed, &failed)
 }
 
 /// The sizes of the parts a group copy is given in, by the input: small ones, and the whole at once.
@@ -748,8 +862,8 @@ struct FuzzedCopies {
 }
 
 impl FuzzedCopies {
-    fn reach(test: &str, suite: cpb_cipher_suite) -> Result<Self, Failure> {
-        let mut world = World::new(SEED);
+    fn reach(test: &str, seed: u64, suite: cpb_cipher_suite) -> Result<Self, Failure> {
+        let mut world = World::new(seed);
         let captured = Captured::attach(&mut world)?;
         let reader = captured.add_detached(&mut world, "reader", suite)?;
         let group = group_with_members(&mut world, test, suite, 1)?;
@@ -854,33 +968,398 @@ impl FuzzedCopies {
 fn fuzz_group_copies() -> Result<(), Failure> {
     const TEST: &str = "tests/conformance/tests/fuzz_inputs.rs::fuzz_group_copies";
     const SECTION: &str = "api.md 8.5; format 11.5";
-    let (suite, _) = run_suite(TEST)?;
+    let suites = run_suites(TEST)?;
+    let seed = fuzz::run_seed(SEED)?;
     let watchdog = Watchdog::start();
-    let mut fuzzed = FuzzedCopies::reach(TEST, suite)?;
-    let mut random = Random::new(SEED);
+    let mut turns = Turns::new(0, INPUTS_OF_A_SUITE, &suites);
+    let mut random = Random::new(seed);
     let mut failed = Vec::new();
     let inputs = fuzz::inputs();
     for input in 0..inputs {
-        // The inputs begin with the copies as they were made.
-        let turn = input % UNCHANGED_EVERY;
+        let reach = |(suite, _): FuzzedSuite| FuzzedCopies::reach(TEST, seed, suite);
+        let (suite, fuzzed, before) = turns.next(input, reach)?;
+        // The inputs of a suite begin with the copies as they were made.
+        let turn = before % UNCHANGED_EVERY;
         let (copy, name) = match usize::try_from(turn).ok().and_then(|turn| fuzzed.copies.get(turn)) {
             Some(unchanged) => (unchanged.clone(), format!("input {input} (group copy {turn} as made)")),
             None => changed_input(&mut random, &fuzzed.copies, input),
         };
+        let label = label(seed, input, suite.0, &name);
         let choice = random.below(u64::try_from(COPY_PARTS.len()).unwrap_or(1));
         let part_size = usize::try_from(choice).ok().and_then(|at| COPY_PARTS.get(at)).copied().unwrap_or(usize::MAX);
-        let watched = too_long(TEST, SECTION, SEED, &name);
+        let watched = watchdog.too_long(TEST, SECTION, seed, &label);
         let judged = watchdog.watch(watched, || fuzzed.judge(&copy, part_size))?;
-        failed.extend(findings(&fuzzed.world, TEST, &name, judged.broken)?);
+        failed.extend(findings(&fuzzed.world, TEST, &label, judged.broken)?);
         if judged.is_spent {
             if fuzzed.world.devices.len() < DEVICES_OF_ONE_WORLD && fuzzed.world.violations().is_empty() {
-                fuzzed.take_a_new_device(TEST, suite)?;
+                fuzzed.take_a_new_device(TEST, suite.0)?;
             } else {
-                fuzzed = FuzzedCopies::reach(TEST, suite)?;
+                *fuzzed = reach(suite)?;
             }
         }
         fuzz::progress(TEST, input.saturating_add(1), inputs);
     }
-    ran(&fuzzed.world, TEST, SECTION, inputs, &watchdog)?;
-    fail_if_any(TEST, SEED, &failed)
+    for (suite, fuzzed, given) in turns.ended() {
+        ran(&fuzzed.world, (TEST, SECTION), suite, given, &watchdog)?;
+    }
+    fail_if_any(TEST, seed, &failed)
+}
+
+/// The section of the short code exchange.
+const EXCHANGE_SECTION: &str = "format 8.6, C.3";
+/// The changed messages that one short code exchange gets, at one of its steps.
+const INPUTS_OF_AN_EXCHANGE: u64 = 10;
+/// One changed message in this many is any message of the exchange so far, and the others the one awaited.
+const ANY_MESSAGE_ONE_IN: u64 = 4;
+
+/// A message of the short code exchange that one side awaits (format 8.6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct AwaitedMessage {
+    kind: cpb_message_kind,
+    name: &'static str,
+    /// Whether the host awaits it, else the new device.
+    by_host: bool,
+}
+
+/// The messages of the exchange in order; only suite 0x0005 has the last.
+const EXCHANGE: [AwaitedMessage; 5] = [
+    AwaitedMessage {
+        kind: cpb_message_kind::CPB_MESSAGE_SHORT_CODE_ANNOUNCEMENT,
+        name: "ShortCodeAnnouncement",
+        by_host: true,
+    },
+    AwaitedMessage {
+        kind: cpb_message_kind::CPB_MESSAGE_SHORT_CODE_HOST_ANNOUNCEMENT,
+        name: "ShortCodeHostAnnouncement",
+        by_host: false,
+    },
+    AwaitedMessage {
+        kind: cpb_message_kind::CPB_MESSAGE_SHORT_CODE_DEVICE_ANNOUNCEMENT,
+        name: "ShortCodeDeviceAnnouncement",
+        by_host: true,
+    },
+    AwaitedMessage {
+        kind: cpb_message_kind::CPB_MESSAGE_SHORT_CODE_CONFIRMATION,
+        name: "ShortCodeConfirmation",
+        by_host: false,
+    },
+    AwaitedMessage {
+        kind: cpb_message_kind::CPB_MESSAGE_SHORT_CODE_DEVICE_CONFIRMATION,
+        name: "ShortCodeDeviceConfirmation",
+        by_host: true,
+    },
+];
+
+/// Every step of the exchange in every suite of `suites`, by the place of the suite: the first step in each
+/// suite, then the second, so that a short run meets each suite.
+fn exchange_steps(suites: &[FuzzedSuite]) -> Vec<(usize, AwaitedMessage)> {
+    let has = |suite: cpb_cipher_suite, awaited: AwaitedMessage| {
+        suite == SESPAKE_SUITE || awaited.kind != cpb_message_kind::CPB_MESSAGE_SHORT_CODE_DEVICE_CONFIRMATION
+    };
+    let in_each_suite = |awaited: AwaitedMessage| {
+        let of_suite = suites.iter().enumerate().filter(move |(_, (suite, _))| has(*suite, awaited));
+        of_suite.map(move |(place, _)| (place, awaited))
+    };
+    EXCHANGE.into_iter().flat_map(in_each_suite).collect()
+}
+
+/// The host of a group on which a person types the short codes of new devices, one after another.
+struct FuzzedHost {
+    /// The side that is given the changed messages: the host, or the new device of the exchange.
+    side: FuzzedDevice,
+    suite: FuzzedSuite,
+    host: usize,
+}
+
+/// A new device in a short code exchange with the host, up to a step.
+struct FuzzedExchange {
+    device: usize,
+    code_id: u32,
+    /// Where the history stood when the exchange began.
+    mark: usize,
+    /// The message a side awaits, as it was made, and those in flight with it.
+    awaited: Envelope,
+    with_it: Vec<Envelope>,
+}
+
+impl FuzzedHost {
+    fn reach(test: &str, seed: u64, suite: FuzzedSuite) -> Result<Self, Failure> {
+        let mut world = World::new(seed);
+        let group = hosted_group(&mut world, test, suite.0)?;
+        let _ = world.take_in_flight();
+        let host = group.host.device;
+        let own = group.host.reference.clone();
+        let subject = Subject { group, device: host, state: DeviceState::Host, held: Vec::new() };
+        let genuine = Genuine::of(&world, suite.1);
+        let side = FuzzedDevice { world, subject, own, seeds: Vec::new(), genuine, answered: BTreeSet::new() };
+        Ok(Self { side, suite, host })
+    }
+
+    /// Gives `envelope` to `device` as it was made.
+    fn deliver(&mut self, envelope: &Envelope, device: usize) -> Result<Call, Failure> {
+        Ok(self.side.world.deliver_to(envelope, Participant::Device(device))?)
+    }
+
+    /// Gives each of `envelopes` to those it is for.
+    fn deliver_all(&mut self, envelopes: &[Envelope]) -> Result<(), Failure> {
+        for envelope in envelopes {
+            for recipient in self.side.world.recipients(envelope) {
+                self.side.world.deliver_to(envelope, recipient)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// A new device whose code a person typed on the host opens its window, and the two exchange their messages
+    /// until one side awaits `until`, which is held back.
+    fn begin(&mut self, test: &str, until: AwaitedMessage) -> Result<FuzzedExchange, Failure> {
+        const SECTION: &str = "api.md 7.3, format 8.6";
+        let world = &mut self.side.world;
+        let device = new_device(world, test, "fuzzed new device", self.suite.0)?;
+        settle_network(world, test)?;
+        let (issued, digits) = world.issue_short_code(device, CPB_MIN_PBKDF_ITERATIONS)?;
+        step_ok(world, test, SECTION, issued)?;
+        let (entered, code) = world.enter_short_code(self.host, CODE_SECONDS, &digits)?;
+        step_ok(world, test, SECTION, entered)?;
+        let mark = world.mark();
+        let opened = world.open_short_code_window(device, SHORT_CODE_WINDOW_SECONDS, PROPOSED_NAME)?;
+        step_ok(world, test, SECTION, opened)?;
+        let device_own = world.key_reference_of(device)?;
+        let mut seeds = Vec::new();
+        for next in EXCHANGE {
+            let receiver = if next.by_host { self.host } else { device };
+            let mut with_it = self.side.world.take_in_flight();
+            let place = with_it.iter().position(|envelope| message_kind(&envelope.bytes) == Some(next.kind));
+            let awaited = place.map(|place| with_it.remove(place)).ok_or_else(|| {
+                Failure::from(format!(
+                    "{test}: {}: no {} in the short code exchange (format 8.6)",
+                    name_of(self.suite.0),
+                    next.name
+                ))
+            })?;
+            seeds.push(awaited.bytes.clone());
+            if next == until {
+                self.stand_at(receiver, device_own, seeds);
+                return Ok(FuzzedExchange { device, code_id: code.code_id, mark, awaited, with_it });
+            }
+            self.deliver(&awaited, receiver)?;
+            self.deliver_all(&with_it)?;
+        }
+        Err(Failure::from("the exchange has no such step"))
+    }
+
+    /// The changed messages go to `receiver`, the host or the new device whose key reference is `device_own`.
+    fn stand_at(&mut self, receiver: usize, device_own: Vec<u8>, seeds: Vec<Vec<u8>>) {
+        let is_host = receiver == self.host;
+        let side = &mut self.side;
+        side.subject.device = receiver;
+        side.subject.state = if is_host { DeviceState::Host } else { DeviceState::NewDevice };
+        side.own = if is_host { side.subject.group.host.reference.clone() } else { device_own };
+        side.genuine = Genuine::of(&side.world, self.suite.1);
+        side.seeds = seeds;
+    }
+
+    /// The message awaited, or now and then another of the exchange, changed into one that nobody made.
+    fn changed(&self, random: &mut Random, input: u64) -> (Vec<u8>, String) {
+        let seeds = &self.side.seeds;
+        let last = seeds.len().saturating_sub(1);
+        let index = if random.chance(1, ANY_MESSAGE_ONE_IN) {
+            usize::try_from(random.below(u64::try_from(seeds.len()).unwrap_or(1))).unwrap_or(last)
+        } else {
+            last
+        };
+        let original = seeds.get(index).cloned().unwrap_or_default();
+        let (mut bytes, mut changes) = mutate(random, &original, seeds);
+        // A change can leave a message as it was: a number set to the zero it is.
+        if self.side.genuine.made(&bytes) {
+            fuzz::apply(random, Change::FlipBit, &mut bytes, seeds);
+            changes.push(Change::FlipBit);
+        }
+        let name = EXCHANGE.get(index).map_or("message", |message| message.name);
+        (bytes, format!("input {input} ({name} changed by {changes:?})"))
+    }
+
+    /// Gives the side one changed message and judges what it did with it; `is_spent` says that the exchange is
+    /// over. A `ShortCodeDeviceConfirmation` that fails a check of the host ends the exchange, since each
+    /// attempt tests one guess; the text does not say which check comes first (format 8.6).
+    fn judge(&mut self, bytes: &[u8]) -> Result<Judged, Failure> {
+        if self.side.genuine.confirmation(bytes) == Confirmation::Wrong && self.side.subject.device != self.host {
+            if let [.., awaited] = self.side.seeds.as_slice() {
+                if message_kind(awaited) == Some(cpb_message_kind::CPB_MESSAGE_SHORT_CODE_CONFIRMATION) {
+                    return Ok(self.judge_failed_attempt(bytes));
+                }
+            }
+        }
+        let mut judged = self.side.judge(bytes)?;
+        judged.is_spent |= header_fault(bytes).is_none()
+            && message_kind(bytes) == Some(cpb_message_kind::CPB_MESSAGE_SHORT_CODE_DEVICE_CONFIRMATION);
+        Ok(judged)
+    }
+
+    /// Gives the new device a `ShortCodeConfirmation` of its attempt with a wrong `confirmP`, which fails the
+    /// attempt.
+    fn judge_failed_attempt(&mut self, bytes: &[u8]) -> Judged {
+        let mut judged = Judged { broken: Vec::new(), is_spent: true };
+        let device = self.side.subject.device;
+        let participant = Participant::Device(device);
+        let world = &mut self.side.world;
+        let mark = world.mark();
+        let delivery = match world.inject_quietly(device, FUZZ_ADDRESS, bytes) {
+            Ok(delivery) => delivery,
+            Err(error) => {
+                judged.breaks_a_rule(&error);
+                return judged;
+            }
+        };
+        if let Err(error) = world.observe() {
+            judged.breaks_a_rule(&error);
+        }
+        let _ = world.take_in_flight();
+        let has_failed = reported(world, participant, mark, cpb_event_kind::CPB_EVENT_SHORT_CODE_ATTEMPT_FAILED);
+        let is_bootstrapped = reported(world, participant, mark, cpb_event_kind::CPB_EVENT_BOOTSTRAPPED);
+        let is_named = delivery.checks.contains(&cpb_check::CPB_CHECK_SHORT_CODE);
+        if !has_failed || is_bootstrapped || !is_named || !delivery.transmits.is_empty() {
+            let kinds: Vec<_> = delivery.transmits.iter().map(|transmit| message_kind(&transmit.bytes)).collect();
+            judged.breaks(
+                "format 8.6, C.3; api.md 7.3, A.5",
+                "a ShortCodeConfirmation with a confirmP that is not valid fails the attempt: the new device reports \
+                 CPB_EVENT_SHORT_CODE_ATTEMPT_FAILED, its log names CPB_CHECK_SHORT_CODE, it sends nothing and is not \
+                 bootstrapped",
+                format!(
+                    "{:?}, checks {:?}, sent {kinds:?}; {}",
+                    delivery.call.status,
+                    delivery.checks,
+                    event_kinds(world, participant, mark)
+                ),
+            );
+        }
+        judged
+    }
+
+    /// After changed messages that a side discarded, the exchange goes on with the messages as they were made,
+    /// and ends with the new device bootstrapped.
+    fn goes_on(&mut self, test: &str, exchange: &FuzzedExchange) -> Judged {
+        let mut judged = Judged::default();
+        let taken = self.play_on(test, exchange);
+        let world = &self.side.world;
+        let participant = Participant::Device(exchange.device);
+        if !reported(world, participant, exchange.mark, cpb_event_kind::CPB_EVENT_BOOTSTRAPPED) {
+            judged.breaks(
+                EXCHANGE_SECTION,
+                "a side that discarded changed messages of a short code exchange takes the one it awaits as it was \
+                 made, and the exchange ends with CPB_EVENT_BOOTSTRAPPED of the new device",
+                format!(
+                    "after the inputs of this exchange up to this one: cpb_core_receive returned {:?}; the new \
+                     device: {}",
+                    taken.map(|call| call.status),
+                    event_kinds(world, participant, exchange.mark)
+                ),
+            );
+        }
+        judged
+    }
+
+    /// Gives the side the message it awaits, and lets the exchange go on by itself.
+    fn play_on(&mut self, test: &str, exchange: &FuzzedExchange) -> Result<Call, Failure> {
+        let call = self.deliver(&exchange.awaited, self.side.subject.device)?;
+        self.deliver_all(&exchange.with_it)?;
+        settle_network(&mut self.side.world, test)?;
+        Ok(call)
+    }
+
+    /// Clears the exchange away, so that the next begins with a host that holds no code, no admission request
+    /// and, in a new session, no other device: the new device is wiped, as an application ends it.
+    fn end(&mut self, test: &str, exchange: &FuzzedExchange) -> Result<Judged, Failure> {
+        let world = &mut self.side.world;
+        // The host has closed the code of an exchange that succeeded, so either answer is right.
+        let _ = world.revoke_bootstrapping_code(self.host, exchange.code_id)?;
+        for request in world.admission_requests(self.host)?.1 {
+            let dropped = world.drop_admission_request(self.host, &request.code_number)?;
+            step_ok(world, test, "api.md 8.3", dropped)?;
+        }
+        let judged = wipe_of(world.wipe_device(exchange.device));
+        if let Some(device) = world.devices.get_mut(exchange.device) {
+            device.power_off();
+        }
+        let begun = world.start_session(self.host)?;
+        step_ok(world, test, "api.md 3.1, 4.3", begun)?;
+        settle_network(world, test)?;
+        // It answers a key outside its group once in a session.
+        self.side.answered.clear();
+        Ok(judged)
+    }
+
+    /// Whether another new device can take its place in this world.
+    fn is_used_up(&self) -> bool {
+        self.side.world.devices.len() >= DEVICES_OF_ONE_WORLD || !self.side.world.violations().is_empty()
+    }
+}
+
+/// Changed messages of the short code exchange (format 8.6), each given to the side that stands at a step of
+/// it, in every cipher suite that has a short code: a message that a signature covers is discarded and changes
+/// nothing, a confirmation with another `confirmP` fails the attempt, and otherwise the exchange goes on with
+/// its messages as they were made until the new device is bootstrapped.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn fuzz_short_code_messages() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/fuzz_inputs.rs::fuzz_short_code_messages";
+    let seed = fuzz::run_seed(SEED)?;
+    // A library without any cipher suite fails here, and one whose suites have no short code is skipped.
+    let _ = run_suites(TEST)?;
+    let suites = with_lengths(short_code_suites())?;
+    if suites.is_empty() {
+        return skip_without_short_code(seed, TEST);
+    }
+    let watchdog = Watchdog::start();
+    let steps = exchange_steps(&suites);
+    let mut hosts: Vec<(u64, Option<FuzzedHost>)> = suites.iter().map(|_| (0, None)).collect();
+    let mut random = Random::new(seed);
+    let mut failed = Vec::new();
+    let inputs = fuzz::inputs();
+    let mut input = 0;
+    for (place, until) in steps.into_iter().cycle() {
+        if input >= inputs {
+            break;
+        }
+        let suite = suites.get(place).copied().ok_or("no such suite")?;
+        let (given, slot) = hosts.get_mut(place).ok_or("no such suite")?;
+        if slot.as_ref().is_none_or(FuzzedHost::is_used_up) {
+            *slot = Some(FuzzedHost::reach(TEST, seed, suite)?);
+        }
+        let host = slot.as_mut().ok_or("the suite has no host")?;
+        let exchange = host.begin(TEST, until)?;
+        let mut is_over = false;
+        let mut last = String::new();
+        for _ in 0..INPUTS_OF_AN_EXCHANGE.min(inputs.saturating_sub(input)) {
+            let (bytes, name) = host.changed(&mut random, input);
+            last = label(seed, input, suite.0, &format!("awaiting the {}, {name}", until.name));
+            let watched = watchdog.too_long(TEST, EXCHANGE_SECTION, seed, &last);
+            let judged = watchdog.watch(watched, || host.judge(&bytes))?;
+            failed.extend(findings(&host.side.world, TEST, &last, judged.broken)?);
+            input = input.saturating_add(1);
+            *given = given.saturating_add(1);
+            fuzz::progress(TEST, input, inputs);
+            is_over = judged.is_spent;
+            if is_over {
+                break;
+            }
+        }
+        let watched = watchdog.too_long(TEST, EXCHANGE_SECTION, seed, &last);
+        let mut broken = Vec::new();
+        if !host.side.world.violations().is_empty() {
+            // The next exchange of the suite begins in another world.
+            continue;
+        }
+        if !is_over {
+            broken.extend(watchdog.watch(watched.clone(), || host.goes_on(TEST, &exchange)).broken);
+        }
+        broken.extend(watchdog.watch(watched, || host.end(TEST, &exchange))?.broken);
+        failed.extend(findings(&host.side.world, TEST, &last, broken)?);
+    }
+    for ((suite, _), (given, host)) in suites.iter().zip(&hosts) {
+        if let Some(host) = host {
+            ran(&host.side.world, (TEST, EXCHANGE_SECTION), *suite, *given, &watchdog)?;
+        }
+    }
+    fail_if_any(TEST, seed, &failed)
 }

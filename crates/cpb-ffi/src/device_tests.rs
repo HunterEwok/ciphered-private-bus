@@ -4,7 +4,22 @@
 //! The devices the tests of the exported functions drive: the memory, the core and the transport address
 //! of each, made as a C program makes them, with the host part in the build or without it.
 
-#![cfg(all(feature = "suite-0x0001", feature = "key-in-library"))]
+#![cfg(all(
+    feature = "key-in-library",
+    any(
+        feature = "suite-0x0001",
+        all(
+            feature = "host",
+            any(
+                feature = "suite-0x0002",
+                feature = "suite-0x0003",
+                feature = "suite-0x0004",
+                feature = "suite-0x0005",
+                feature = "suite-0x0006"
+            )
+        )
+    )
+))]
 #![allow(unsafe_code, reason = "each device is made by the exported functions with the pointers of the test")]
 
 use core::ffi::c_void;
@@ -12,11 +27,18 @@ use core::ptr::null_mut;
 
 use cpb::codec::CipherSuite;
 use cpb::device::names::KeyLocation;
+#[cfg(feature = "host")]
+use cpb::device::transmit::{DESTINATION_ALL_DEVICES, DESTINATION_DEVICE, DESTINATION_REPLY};
 use cpb::status::Status;
 
 use crate::core_api::*;
+#[cfg(feature = "host")]
+use crate::peer_api::cpb_core_receive;
+#[cfg(feature = "host")]
+use crate::session_api::{Transmit, cpb_core_poll_transmit};
 
-/// The suite of the group.
+/// The suite of the group of four.
+#[cfg(feature = "suite-0x0001")]
 pub(crate) const SUITE: CipherSuite = CipherSuite::P256ChaCha20Poly1305Sha256;
 /// The place of a device outside the group.
 const OUTSIDE: usize = 4;
@@ -53,6 +75,9 @@ pub(crate) const GROUP_LIMITS: CoreLimits = CoreLimits {
 };
 /// The transport address of each device is one byte, its line.
 pub(crate) const ADDRESS_LENGTH: u8 = 1;
+/// The most rounds of carrying messages before the group is taken as settled.
+#[cfg(feature = "host")]
+const MOST_ROUNDS: usize = 16;
 /// The code of the storage under a store that succeeded.
 const NO_UNDERLYING_CODE: i32 = 0;
 
@@ -116,10 +141,10 @@ pub(crate) fn store_all(core: *mut CoreHandle) {
     }
 }
 
-/// A new core with `limits` and random bytes of its own, at the transport address of `device`, without a
+/// A new core of `suite` with `limits` and random bytes of its own, at the transport address of `device`, without a
 /// device key.
-pub(crate) fn fresh_device(device: usize, location: KeyLocation, limits: CoreLimits) -> Device {
-    let suites = [u32::from(SUITE.value())];
+pub(crate) fn fresh_device(suite: CipherSuite, device: usize, location: KeyLocation, limits: CoreLimits) -> Device {
+    let suites = [u32::from(suite.value())];
     let config = config(&suites, location, limits);
     let mut size = 0;
     // SAFETY: both pointers are to values of the test.
@@ -138,9 +163,15 @@ pub(crate) fn fresh_device(device: usize, location: KeyLocation, limits: CoreLim
 }
 
 /// A device outside any group, with `limits` and a device key made in the library.
+#[cfg(feature = "suite-0x0001")]
 pub(crate) fn device_outside(limits: CoreLimits) -> Device {
-    let made = fresh_device(OUTSIDE, KeyLocation::InLibrary, limits);
-    let suite = u32::from(SUITE.value());
+    device_with_key(SUITE, OUTSIDE, limits)
+}
+
+/// The new device `device` of `suite`, with `limits` and a device key made in the library.
+pub(crate) fn device_with_key(suite: CipherSuite, device: usize, limits: CoreLimits) -> Device {
+    let made = fresh_device(suite, device, KeyLocation::InLibrary, limits);
+    let suite = u32::from(suite.value());
     // SAFETY: the core is live.
     assert_eq!(status(unsafe { cpb_core_generate_device_key(made.core, suite) }), Status::SeedNotStored);
     store_all(made.core);
@@ -158,4 +189,69 @@ pub(crate) fn state_of(core: *mut CoreHandle) -> CoreStateFields {
     // SAFETY: the core is live and the structure is the test's.
     assert_eq!(status(unsafe { cpb_core_get_state(core, &raw mut state) }), Status::Ok);
     state
+}
+
+/// Whether two key references name the same device.
+#[cfg(feature = "host")]
+pub(crate) fn same_device(first: &KeyReferenceFields, second: &KeyReferenceFields) -> bool {
+    first.length == second.length
+        && first.bytes[..usize::from(first.length)] == second.bytes[..usize::from(first.length)]
+}
+
+/// Carries the messages of every device to the devices they are for until none sends more, and
+/// confirms the records each writes; the number of parts carried.
+#[cfg(feature = "host")]
+pub(crate) fn settle(devices: &[Device], now: u64) -> usize {
+    let mut carried = 0_usize;
+    for _ in 0..MOST_ROUNDS {
+        let mut moved = false;
+        for (from, sender) in devices.iter().enumerate() {
+            loop {
+                // SAFETY: plain data, filled by the call.
+                let mut transmit: Transmit = unsafe { core::mem::zeroed() };
+                transmit.struct_size = u32::try_from(size_of::<Transmit>()).unwrap();
+                // SAFETY: the core is live and the structure is the test's.
+                let polled = status(unsafe { cpb_core_poll_transmit(sender.core, &raw mut transmit) });
+                if polled == Status::Empty {
+                    break;
+                }
+                assert_eq!(polled, Status::Ok);
+                moved = true;
+                carried = carried.checked_add(1).unwrap();
+                let destination = transmit.destination;
+                for (_, receiver) in devices.iter().enumerate().filter(|(to, _)| *to != from) {
+                    let reaches = match destination.kind {
+                        DESTINATION_ALL_DEVICES => true,
+                        DESTINATION_DEVICE => same_device(&destination.device, &receiver.reference),
+                        DESTINATION_REPLY => {
+                            destination.transport_address.length == receiver.address.length
+                                && destination.transport_address.bytes == receiver.address.bytes
+                        }
+                        other => panic!("destination kind {other}"),
+                    };
+                    if reaches {
+                        // SAFETY: the core is live; the part is lent until the next call of the sender.
+                        let _ = unsafe {
+                            cpb_core_receive(
+                                receiver.core,
+                                now,
+                                &raw const sender.address,
+                                transmit.message_length,
+                                transmit.offset,
+                                transmit.part.bytes,
+                                transmit.part.length,
+                            )
+                        };
+                    }
+                }
+            }
+        }
+        for device in devices {
+            store_all(device.core);
+        }
+        if !moved {
+            return carried;
+        }
+    }
+    panic!("the group does not settle");
 }

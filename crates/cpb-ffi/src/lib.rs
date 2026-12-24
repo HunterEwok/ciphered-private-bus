@@ -256,8 +256,12 @@ mod group_tests;
 #[cfg(test)]
 mod layout_tests;
 #[cfg(test)]
+mod made_group_tests;
+#[cfg(test)]
 mod manage_tests;
 #[cfg(test)]
 mod owner_key_tests;
+#[cfg(test)]
+mod repeated_announcement_tests;
 #[cfg(test)]
 mod short_code_tests;

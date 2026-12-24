@@ -163,6 +163,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 - CI for Rust (formatting, Clippy, tests on Linux, macOS, and Windows, MSRV check) and
   dependency policy checks with `cargo-deny`.
 - OpenSSF Scorecard and GitHub Actions workflow auditing.
+- Fuzz targets for cargo-fuzz in `tools/fuzz/`: any bytes as a message, as the content of a packet and as
+  a stored record. CI runs them every night, and measures which lines of the core the conformance suite
+  reaches.
 
 ### Changed
 

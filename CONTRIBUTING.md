@@ -114,6 +114,10 @@ The rest of this file records the conventions the maintainer follows.
   bootstrapping, packets and their keys, or the encoding of messages must update the
   specification in `docs/spec/` and, where they cover it, the models in `models/` in the same
   pull request.
+- **Fuzz targets.** `tools/fuzz/` gives the crate `cpb` any bytes as messages, packet contents and stored
+  records. CI runs them every night; `python3 tools/run_fuzzers.py SECONDS FOLDER` runs them here
+  ([tools/fuzz/README.md](tools/fuzz/README.md)). An input at which a target failed becomes a test in the
+  change that corrects the fault.
 - <a id="code-style"></a>**Code style.** Code is written for people to read, in every
   language of the repository and in the structures of the specification:
   - **No bare numbers.** A number that means something has a name: a constant, an enumeration

@@ -53,6 +53,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   standard library. `crates/cpb-application-protocols-ffi` is its C interface, the functions of
   `include/cpb_application_protocols.h`, in one static library with those of `include/cpb.h`. CI
   links it into a C program in which two devices use each protocol.
+- Example application `crates/cpb-tcp-example`: a command-line program for macOS and Linux that
+  makes a group, lets a device join it with a bootstrapping code and exchanges messages over TCP
+  with the application protocols. It is not a part of the bus.
 - Second implementation of ML-DSA for devices with little memory, chosen when the library is built:
   the C library mldsa-native v2.0.0, unchanged, in `crates/cpb-mldsa-native`. The default stays the
   crate `ml-dsa`. `crates/cpb/README.md` says how to build with it, and CI tests and measures it.
@@ -148,6 +151,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   that every run named is reachable.
 - Symbolic model of the keys and messages of the bus in `models/keys/`: the origin of every
   message, and bootstrapping of a new device with a bootstrapping code.
+- The conformance suite runs in CI on the library that each change builds, all but its long tests: the
+  tests of the core dealt out to four jobs with `tools/run_tests.py --part`, and the tests of the
+  application protocols.
 - Terminology check with [Vale](https://vale.sh) in the hygiene check (CI and Git hooks);
   rules in `.github/vale/`.
 - Linters in CI and the pre-commit hook: ShellCheck, Ruff, wemake-python-styleguide (bare

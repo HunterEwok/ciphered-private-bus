@@ -8,15 +8,17 @@
 processors wait. This builds the programs once and gives each test a process of its own, as many at
 a time as there are jobs: a job takes the next test as soon as its last one has ended.
 
-    CPB_LIBRARY_DIR=DIR python3 tools/run_tests.py [--jobs NUMBER] [--long] [--filter TEXT]
+    CPB_LIBRARY_DIR=DIR python3 tools/run_tests.py [--jobs NUMBER] [--long] [--filter TEXT] [--part PART/PARTS]
 
   --jobs    how many tests run at once; without it, one for each processor this process may use
   --long    runs the long tests too, whose names begin with long_
   --filter  runs only the tests whose names contain TEXT
+  --part    runs one part of the tests chosen, such as 1/3, so that several machines share them: every
+            test is in one part, and the parts differ by at most one test
 
 It prints for each test, once it has ended, what `cargo test` prints for a program with that test
-alone, and at the end how many tests it left out. The exit status is that of `cargo test`: 0 if every
-test passed, 101 if one did not.
+alone, and at the end the tests that failed, how many it ran and how many it left out. The exit status
+is that of `cargo test`: 0 if every test passed, 101 if one did not.
 """
 
 from __future__ import annotations
@@ -92,6 +94,30 @@ def is_chosen(test: str, long_too: bool, text: str) -> bool:
     return text in test and (long_too or not is_long)
 
 
+@dataclass(frozen=True)
+class Part:
+    """One of `parts` parts of the tests; the first part has the number 1."""
+
+    number: int
+    parts: int
+
+
+def part(text: str) -> Part:
+    """Reads the part that --part names, such as 1/3."""
+    number, slash, parts = text.partition("/")
+    if not (slash and number.isdecimal() and parts.isdecimal() and 1 <= int(number) <= int(parts)):
+        message = f"{text} names no part, such as 1/3"
+        raise argparse.ArgumentTypeError(message)
+    return Part(int(number), int(parts))
+
+
+def tests_of_part(tests: list[tuple[Program, str]], chosen: Part) -> list[tuple[Program, str]]:
+    """The tests of one part. The tests of one program take about the same time, so they are dealt out in
+    turn; they are ordered by name first, since the order Cargo builds the programs in is not fixed."""
+    ordered = sorted(tests, key=lambda test: (str(test[0].folder), test[0].name, test[1]))
+    return ordered[chosen.number - 1 :: chosen.parts]
+
+
 def report(program: Program, test: str, status: int, output: str) -> str:
     """What is printed of a test that ended. A program that did not live to report its test, such as
     one that crashed, gets the lines of a failed test, and no line with a result of the program."""
@@ -118,19 +144,23 @@ def run(program: Program, test: str) -> tuple[int, str]:
 
 
 def run_all(tests: list[tuple[Program, str]], jobs: int) -> int:
-    """Runs the tests, `jobs` at once, and prints each as it ends, whole; gives the exit status."""
-    status = ALL_PASSED
+    """Runs the tests, `jobs` at once, and prints each as it ends, whole, and those that failed once more at the
+    end; gives the exit status."""
+    failed: list[str] = []
     with ThreadPoolExecutor(max_workers=jobs) as pool:
-        running = [pool.submit(run, program, test) for program, test in tests]
+        running = {pool.submit(run, program, test): f"{program.name}::{test}" for program, test in tests}
         try:
             for ended in as_completed(running):
                 test_status, text = ended.result()
                 print(text, flush=True)
-                status = SOME_FAILED if test_status else status
+                if test_status:
+                    failed.append(running[ended])
         except KeyboardInterrupt:
             pool.shutdown(cancel_futures=True)
             return STOPPED
-    return status
+    for test in sorted(failed):
+        print(f"failed: {test}")
+    return SOME_FAILED if failed else ALL_PASSED
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -139,6 +169,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--suite", choices=sorted(SUITES), default=CORE_SUITE)
     parser.add_argument("--long", action="store_true")
     parser.add_argument("--filter", default="")
+    parser.add_argument("--part", type=part)
     arguments = parser.parse_args(argv)
     if arguments.jobs < 1:
         parser.error("--jobs takes a number of at least 1")
@@ -147,7 +178,13 @@ def main(argv: list[str] | None = None) -> int:
         return SOME_FAILED
     tests = [(program, test) for program in programs for test in tests_of(program)]
     chosen = [(program, test) for program, test in tests if is_chosen(test, arguments.long, arguments.filter)]
+    if arguments.part:
+        chosen = tests_of_part(chosen, arguments.part)
+        if not chosen:
+            print(f"part {arguments.part.number} of {arguments.part.parts} has no test")
+            return SOME_FAILED
     status = run_all(chosen, arguments.jobs)
+    print(f"tests run: {len(chosen)}")
     print(f"tests left out: {len(tests) - len(chosen)}")
     return status
 

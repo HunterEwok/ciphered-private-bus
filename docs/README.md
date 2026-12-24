@@ -13,3 +13,4 @@ The formal models of the bus are in [`models/`](../models/README.md).
 - [Application Protocols](spec/application-protocols.md)
 - [Versions and Compatibility](versioning.md)
 - [Platforms](platforms.md)
+- [Releases](releases.md)

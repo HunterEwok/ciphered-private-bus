@@ -1,0 +1,101 @@
+<!-- SPDX-License-Identifier: CC-BY-4.0 -->
+# Releases
+
+A release is built by GitHub from a tag of the branch `main` (`.github/workflows/release.yml`) and published
+by the maintainer. [Versions and Compatibility](versioning.md) says what its version means.
+
+## What a release holds
+
+| File | What it is |
+| --- | --- |
+| `ciphered-private-bus-VERSION-TARGET.tar.gz`, for Windows `.zip` | The static libraries of both C interfaces, their headers, and the licenses |
+| `ciphered-private-bus-VERSION-source.tar.gz` | The files of the repository at the tag |
+| `ciphered-private-bus-VERSION.cdx.json` | The crates that a build may hold, in the format [CycloneDX](https://cyclonedx.org) |
+| `SHA256SUMS` | The SHA-256 of every file above |
+
+The targets with ready libraries are in `.github/release.toml`: Linux with glibc, macOS and Windows, each on
+x86-64 and on 64-bit Arm, and two microcontrollers, Arm Cortex-M4F and 32-bit RISC-V. Every other target of
+[Platforms](platforms.md) builds the libraries from the source.
+
+A program in Rust takes the packages from [crates.io](https://crates.io) instead:
+
+| Package | Name in the code | What it is |
+| --- | --- | --- |
+| `ciphered-private-bus` | `cpb` | The core of the bus |
+| `ciphered-private-bus-application-protocols` | `cpb_application_protocols` | The standard application protocols |
+| `ciphered-private-bus-mldsa-native` | `cpb_mldsa_native` | ML-DSA for little memory, a dependency of the core |
+
+## What was tested
+
+A release is made only after these checks have passed with the very files it holds:
+
+- the libraries of each archive are built twice, in different folders, and both builds have the same bytes;
+- each library defines every function of its header;
+- on Linux, on both processors, the whole conformance suite of the bus and that of the application protocols
+  run with the libraries of the archives;
+- on Linux, macOS and Windows, on both processors, a program in C runs with each library of the archive;
+- the packages build from what is sent to crates.io.
+
+The libraries for microcontrollers do not run in CI. Their deepest stack and their size are measured for every
+change, for the same builds (`.github/measurements.toml`).
+
+## Check a file
+
+The commands need the [command line of GitHub](https://cli.github.com), here for the version 1.0.0:
+
+```sh
+gh release verify v1.0.0 --repo HunterEwok/ciphered-private-bus
+gh attestation verify ciphered-private-bus-1.0.0-x86_64-unknown-linux-gnu.tar.gz \
+  --repo HunterEwok/ciphered-private-bus \
+  --signer-workflow HunterEwok/ciphered-private-bus/.github/workflows/release.yml \
+  --source-ref refs/tags/v1.0.0 --deny-self-hosted-runners
+sha256sum --check --ignore-missing SHA256SUMS
+```
+
+The first shows that the release has not changed since it was published, the second that GitHub built the file from
+this tag with the workflow of this repository, and the third that the file arrived whole. With
+`--predicate-type https://cyclonedx.org/bom` the second shows the attested list of dependencies of an archive.
+
+## Build the same files
+
+An archive holds the same bytes when it is built again from its tag, on Linux with
+[rustup](https://rustup.rs) and Python 3.12 or later:
+
+```sh
+git clone --branch v1.0.0 https://github.com/HunterEwok/ciphered-private-bus.git
+cd ciphered-private-bus
+rustup toolchain install && rustup component add llvm-tools
+python3 .github/scripts/release_kit.py pack x86_64-unknown-linux-gnu ../files
+```
+
+The bytes of the compressed files also depend on the version of zlib in Python. If only those differ, compare
+the unpacked files.
+
+## Make a release
+
+These are the steps of the maintainer.
+
+1. In a pull request, set the version in `Cargo.toml`, in both places of the workspace, and name the section of the
+   changes in `CHANGELOG.md` by the version and the date.
+2. Rehearse: run the workflow `release` by hand on `main` (**Actions**, **release**, **Run workflow**). It does all
+   of the above without a tag, and leaves the files as the artifact `release` of the run.
+3. Set the tag `vVERSION` on the commit of `main` and push it. The workflow makes a draft of the release.
+4. Read the draft and publish it. A published release cannot be changed; an error is corrected with a new version.
+5. Approve the run of the workflow `publish` in the environment `crates-io`. It sends the packages that crates.io does
+   not have in this version, with a key that crates.io gives it for some minutes.
+
+crates.io takes the first version of a package only from a person. While it lacks one of the packages, the workflow
+sends nothing, and the maintainer does it from the tag:
+
+```sh
+cargo login
+cargo publish --workspace --locked
+cargo logout
+```
+
+What has to be set once:
+
+- in the settings of the repository, immutable releases, a ruleset that forbids to change or delete a tag `v*`, and
+  the environment `crates-io` with the maintainer as reviewer, for tags `v*` alone;
+- on crates.io, for each package after its first version, a trusted publisher: this repository, the workflow
+  `publish.yml` and the environment `crates-io`.

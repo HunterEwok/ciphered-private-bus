@@ -2,7 +2,8 @@
 # Copyright (C) 2026 HunterEwok
 
 # Checks the version of the workspace and of both C interfaces by the rules of docs/versioning.md:
-# compares the interfaces with those of the last release tag.
+# compares the interfaces, and the public interface of the packages for crates.io, with those of the last
+# release tag.
 
 name: versions
 
@@ -33,3 +34,29 @@ jobs:
         run: python3 -m unittest discover -s .github/scripts -p 'test_check_versions.py'
       - name: Compare the interfaces with the last release
         run: python3 .github/scripts/check_versions.py
+
+  rust-interface:
+    name: public interface of the packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SEMVER_CHECKS_URL: https://github.com/obi1kenobi/cargo-semver-checks/releases/download/v0.52.0/cargo-semver-checks-x86_64-unknown-linux-gnu.tar.gz
+      SEMVER_CHECKS_SHA256: 3240d156a489369b42e17dddced9cb4bb3e976dc4a84ab1d93e46e47115e0e4b
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Test the comparison
+        run: python3 -m unittest discover -s .github/scripts -p 'test_check_rust_interface.py'
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Install cargo-semver-checks, pinned by hash
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/semver-checks.tar.gz" "$SEMVER_CHECKS_URL"
+          echo "$SEMVER_CHECKS_SHA256  $RUNNER_TEMP/semver-checks.tar.gz" | sha256sum --check
+          mkdir "$RUNNER_TEMP/bin"
+          tar -xzf "$RUNNER_TEMP/semver-checks.tar.gz" -C "$RUNNER_TEMP/bin" cargo-semver-checks
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Compare the public interface of the packages with the last release
+        run: python3 .github/scripts/check_rust_interface.py

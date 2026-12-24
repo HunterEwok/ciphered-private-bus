@@ -8,6 +8,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Added
 
+- Release from a tag (`docs/releases.md`): archives of the static libraries for eight targets, the source, a list
+  of dependencies and checksums, each with an attestation of its build. The conformance suite and a program
+  in C run with the libraries of the archives before the draft of a release is made.
+- Publication of the packages on crates.io without a stored key, and a comparison of their public interface
+  with that of the last release in CI.
 - Packages for crates.io: `ciphered-private-bus` is the core, whose library in the code stays `cpb`;
   `ciphered-private-bus-application-protocols` is the crate `cpb_application_protocols`; and
   `ciphered-private-bus-mldsa-native` is the C library for little memory. CI packs all three and builds

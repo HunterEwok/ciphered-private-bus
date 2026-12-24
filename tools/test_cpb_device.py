@@ -533,6 +533,27 @@ class OwnerKeyMessagesTest(unittest.TestCase):
         self.assertEqual(moved["lines"][moved["group_state"]["host"]]["member_key"], keys[1])
         self.assertEqual(rules.line_set_members(moved["lines"][0]["permissions"]), [])
 
+    def test_a_group_state_keeps_the_application_data_hash(self) -> None:
+        """The first group state has Nh zero bytes, the next one the hash the group owner gives, and the
+        one after it, also of the next epoch, the hash of the one before (Sections 6.1 and 11.3)."""
+        for suite in SUITES:
+            with self.subTest(suite=suite):
+                owner = Owner(suite)
+                members = [(Device(suite, FIRST_NAME, FIRST_NAME).public_key, FIRST_NAME)]
+                first = owner.wire.read("FullGroupState", owner.full_group_state(FIRST_STATE, members))
+                none = first["group_state"]["application_data_hash"]
+                self.assertEqual(none, bytes(len(first["group_state"]["root"])))
+                given = bytes([FIRST_BYTE_FLIP]) * len(none)
+                changed = self.next_full(owner, first, {"application_data_hash": given})
+                self.assertEqual(changed["group_state"]["application_data_hash"], given)
+                kept = self.next_full(owner, changed, {})
+                self.assertEqual(kept["group_state"]["application_data_hash"], given)
+                owner.key_update(advance=True)
+                moved = self.next_full(owner, kept, {"group_name": SECOND_NAME})
+                self.assertEqual(moved["group_state"]["application_data_hash"], given)
+                removed = self.next_full(owner, moved, {"application_data_hash": none})
+                self.assertEqual(removed["group_state"]["application_data_hash"], none)
+
     @staticmethod
     def next_full(owner: Owner, held: dict[str, Any], changes: dict[str, Any]) -> dict[str, Any]:
         return owner.wire.read("FullGroupState", owner.next_group_state(held, changes))
@@ -1216,6 +1237,7 @@ class NewGroupStateTest(unittest.TestCase):
         first_line = [{"display_name_hash": FLIP}, {}]
         changed = (
             {"full_changes": {"group_state": {"owner_signature": FLIP}}},
+            {"full_changes": {"group_state": {"application_data_hash": FLIP}}},
             {"full_changes": {"display_names": names}},
             {"full_changes": {"lines": first_line}},
             {"state_changes": {"root": FLIP}},
@@ -1226,8 +1248,11 @@ class NewGroupStateTest(unittest.TestCase):
                 group.give_state(host, owner.full_group_state(number, lines, **changes))
                 self.assertEqual(host.state_order, held)
                 self.assertIn("owner_message_refused", kinds(host))
-        group.give_state(host, owner.full_group_state(number, lines))
+        given = {"application_data_hash": bytes([FIRST_BYTE_FLIP]) * len(host.group_state["application_data_hash"])}
+        group.give_state(host, owner.full_group_state(number, lines, state_changes=given))
         self.assertGreater(host.state_order, held)
+        for device in group.devices:
+            self.assertEqual(Server.state(device, {})["application_data_hash"], given["application_data_hash"].hex())
 
     def test_a_second_addressed_announcement_gives_other_keys(self) -> None:
         group = JoinedGroup((FIRST_NAME, SECOND_NAME))

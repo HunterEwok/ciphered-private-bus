@@ -19,7 +19,7 @@ use super::frame::read_whole;
 use super::unit_samples::{VecSink, add, keep};
 use super::*;
 
-const VECTOR_DIRECTORY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/vectors-2641baa/format");
+const VECTOR_DIRECTORY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/vectors-e9e98b2/format");
 
 /// Characters of one byte written in hexadecimal.
 const HEX_DIGITS_PER_BYTE: usize = 2;

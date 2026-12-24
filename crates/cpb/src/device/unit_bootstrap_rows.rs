@@ -47,7 +47,7 @@ const FLIPPED_BIT: u8 = 1;
 const LIFETIME: u32 = 60;
 const LIFETIME_MILLISECONDS: u64 = 60_000;
 /// The directory of the vectors of messages, a file for each cipher suite.
-const VECTORS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/vectors-2641baa/format");
+const VECTORS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/vectors-e9e98b2/format");
 /// Hexadecimal digits of a byte, and the base.
 const DIGITS: usize = 2;
 const RADIX: u32 = 16;

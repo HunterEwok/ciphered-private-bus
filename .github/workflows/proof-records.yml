@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# Checks that the code of every model in models/ is the code its last whole check passed on, as
+# models/proofs.toml records it. The job compares hashes; it does not repeat the proofs.
+
+name: proof-records
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: proof-records-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  proof-records:
+    name: proof-records
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test the checker of the proof records
+        run: python3 -m unittest discover -s .github/scripts -p 'test_check_proof_records.py'
+      - name: Check that no model changed after its last whole check
+        run: python3 .github/scripts/check_proof_records.py

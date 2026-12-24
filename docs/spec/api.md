@@ -195,17 +195,17 @@ Every enumeration has a last value `..._MAX_ENUM` equal to `CPB_ENUM_MAX_VALUE`,
 uses. It makes every enumeration 32 bits wide in every C compiler, and the compilation test
 checks it.
 
-A new cipher suite changes no structure of the interface. The lengths of a cipher suite (Nkd,
-Nsd, Nko, Nso, Nh; [FORMAT], Section 4.2) are not part of the interface: `cpb_get_suite_lengths`
-gives them for a suite the library supports, and an application MUST NOT write them in its code.
-Keys and signatures never sit in a structure as arrays: the library lends them as `cpb_bytes`, and
-the application gives them, or a buffer for them, as a pointer and a length; a buffer that is too
-small gives `CPB_STATUS_BUFFER_TOO_SMALL` and the length needed. A hash is the one value of a suite
-that a structure holds, in a key reference, with its length: its array is `CPB_MAX_HASH_LENGTH`
-bytes, a ceiling of the interface as long as the output of SHA-512, and `check_api.py` checks that
-Nh of every registered suite is at most this ceiling. A suite that needs a longer hash needs a new
-major version of the interface. Values of a fixed length that do not depend on the suite, such as a
-salt or a code secret, keep their constants.
+A new cipher suite changes no structure of the interface. The lengths of a cipher suite (Nkd, Nsd,
+Nko, Nso, Nh; [FORMAT], Section 4.2) are not part of the interface: `cpb_get_suite_lengths` gives
+them for a suite the library supports, and an application MUST NOT write them in its code. Keys and
+signatures never sit in a structure as arrays: the library lends them as `cpb_bytes`, and the
+application gives them, or a buffer for them, as a pointer and a length; a buffer that is too small
+gives `CPB_STATUS_BUFFER_TOO_SMALL` and the length needed. A hash is the one value of a suite that a
+structure holds, in a key reference or an application data hash, with its length: its array is
+`CPB_MAX_HASH_LENGTH` bytes, a ceiling of the interface as long as the output of SHA-512, and
+`check_api.py` checks that Nh of every registered suite is at most this ceiling. A suite that needs
+a longer hash needs a new major version of the interface. Values of a fixed length that do not
+depend on the suite, such as a salt or a code secret, keep their constants.
 
 ### 2.4. Threads
 
@@ -492,12 +492,13 @@ while it holds the session of the device.
 
 `cpb_core_get_state` gives one snapshot of what the core holds: its role, the epoch, the group state
 number, the host number, the boot count, whether it is ready, whether it is suspended, whether it
-waits for owner key updates (Section 3.3), and the number of devices whose sessions it holds. The
-host number of a group member is 0 until it has taken a group state certificate in the epoch it is
-in; that of the host is the one it issued last. The snapshot shows that the core has stopped, and
-why, from `CPB_EVENT_STOPPED` on. `cpb_core_get_peer` gives each of those devices: whether it is the
-host, which way the group state permits transfers, whether it is suspended, its display name once
-checked, its boot count, and when the core last accepted a message from it.
+waits for owner key updates (Section 3.3), the number of devices whose sessions it holds, and the
+application data hash of the group state it holds. The host number of a group member is 0 until it
+has taken a group state certificate in the epoch it is in; that of the host is the one it issued
+last. The snapshot shows that the core has stopped, and why, from `CPB_EVENT_STOPPED` on.
+`cpb_core_get_peer` gives each of those devices: whether it is the host, which way the group state
+permits transfers, whether it is suspended, its display name once checked, its boot count, and when
+the core last accepted a message from it.
 
 The snapshot has a version, `state_version`, that grows by one with every event that changes it,
 and every event carries the `state_version` after it. An application that shows the state reads
@@ -755,7 +756,7 @@ return `CPB_STATUS_NOT_BUILT`, and on a core that is not the host those that nee
 | Create the group on this device | `cpb_core_create_group` | next owner key: the next owner key proof of epoch 0 |
 | Take a group copy on a device that is to become the host | `cpb_core_take_group_copy` | none |
 | See and refuse new devices | `cpb_core_get_admission_request`, `cpb_core_drop_admission_request` | none |
-| Change the group state | `cpb_core_draft_begin`, `cpb_core_draft_add_member`, `cpb_core_draft_remove_member`, `cpb_core_draft_find_member`, `cpb_core_draft_set_permissions`, `cpb_core_draft_set_session_lifetime`, `cpb_core_draft_set_group_name`, `cpb_core_approve_draft` | owner key: the group state |
+| Change the group state | `cpb_core_draft_begin`, `cpb_core_draft_add_member`, `cpb_core_draft_remove_member`, `cpb_core_draft_find_member`, `cpb_core_draft_set_permissions`, `cpb_core_draft_set_session_lifetime`, `cpb_core_draft_set_group_name`, `cpb_core_draft_set_application_data_hash`, `cpb_core_approve_draft` | owner key: the group state |
 | Change the owner key | `cpb_core_update_owner_key` | next owner key: the owner key update; new next owner key: its next owner key proof |
 | Close the group, or prepare the group closure | `cpb_core_sign_group_closure` | next owner key: the group closure |
 | Make and use an owner key kept as bytes | `cpb_make_owner_key_pair`, `cpb_sign_with_owner_key` | none |
@@ -787,8 +788,9 @@ its device key, the public owner key of epoch 0 and the public next owner key ([
 11.2). Once the next owner key proof is signed and the records are confirmed, the role of the core
 is `CPB_ROLE_HOST_WITHOUT_GROUP_STATE`: it holds no session and takes nothing from the network. The
 group owner begins a draft, which is empty, adds this device to it with NULL in place of a code
-number, sets the maximum session lifetime and the display name of the group, and
-approves it. Every other device enters the group by bootstrapping (Section 7.2).
+number, sets the maximum session lifetime and the display name of the group and, if the applications
+have data that the group owner approves, the application data hash, and approves it. Every other
+device enters the group by bootstrapping (Section 7.2).
 
 ### 8.3. Drafts and Their Approval
 
@@ -803,6 +805,12 @@ lines at once; the core writes each set of line numbers in the shortest of its f
 draft is this device, so its line cannot be removed, and a draft takes no more lines than the limits
 of the core allow: one more gives `CPB_STATUS_CAPACITY`. A draft is only in the memory of the core:
 a restart loses it.
+
+A draft also begins with the application data hash of that group state, and
+`cpb_core_draft_set_application_data_hash` gives it another. The core neither computes nor checks
+the hash ([FORMAT], Section 5). On every device the application learns the hash of the group state
+the core holds from `CPB_EVENT_GROUP_STATE_ACCEPTED` and `CPB_EVENT_EPOCH_CHANGED`, and at any time
+from `cpb_core_get_state`.
 
 `cpb_core_approve_draft` approves the draft in this order ([FORMAT], Section 11.3):
 
@@ -1150,13 +1158,14 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | `cpb_core_take_group_copy` | The CPB logical device | one | Gives a device that is to become the host one part of a group copy, parts in order (format 11.5, 11.6). The core takes the copy only if the public next owner key given with it signed the next owner key proof of the copy; the group owner then updates the owner key on this device and approves a group state on it. A new device is from the copy on a host without a group state; a group member and a bootstrapped device keep their role until the owner key is updated. A copy that fails a check gives CPB_STATUS_DISCARDED and changes nothing; the log record names the check. A copy whose later group state has no line of a group member is not taken: the group owner has removed it. The host, a host without a group state, and a core that holds something approved and not yet taken take no copy: CPB_STATUS_WRONG_STATE. A core whose limits cannot hold the full group state of the copy, or that cannot hold a tail of a later minor version in a message of the copy (format 3.3), gives CPB_STATUS_CAPACITY and takes nothing; the copy itself is not at fault. |
 | `cpb_core_get_admission_request` | The CPB logical device | one | Host: gives one of the admission requests the core holds, by its position in the order of bootstrapping, or CPB_STATUS_EMPTY past the last (format 8.5). |
 | `cpb_core_drop_admission_request` | The CPB logical device | one | Host: the group owner refuses a new device; the core deletes its admission request (format 8.5). CPB_STATUS_INVALID_ARGUMENT if the core holds no request with this code number. |
-| `cpb_core_draft_begin` | The CPB logical device | one | Host: begins a draft of the next group state from the one the core hosts, or, on a host without a group state, from the one of the group copy it took: the same lines, permissions, display names and session lifetime. The host of the draft is this device (format 11.3). A draft begun before is dropped. On a device that created the group the draft begins empty: the application adds this device and sets the maximum session lifetime and the display name of the group. CPB_STATUS_WRONG_STATE while something the group owner approved is not yet taken, and after a group copy until the owner key is updated (format 11.6). |
+| `cpb_core_draft_begin` | The CPB logical device | one | Host: begins a draft of the next group state from the one the core hosts, or, on a host without a group state, from the one of the group copy it took: the same lines, permissions, display names, session lifetime and application data hash. The host of the draft is this device (format 11.3). A draft begun before is dropped. On a device that created the group the draft begins empty: the application adds this device and sets the maximum session lifetime and the display name of the group; the application data hash is Nh zero bytes until it sets one. CPB_STATUS_WRONG_STATE while something the group owner approved is not yet taken, and after a group copy until the owner key is updated (format 11.6). |
 | `cpb_core_draft_add_member` | The CPB logical device | one | Adds a line for a device, with its display name, after the last line: a new device whose admission request the core holds, or, on a host without a group state, this device itself. Devices added one after another stand in adjacent lines, so a role is a range of lines. CPB_STATUS_INVALID_ARGUMENT if the core holds no such request or the draft has a line for the device; CPB_STATUS_CAPACITY if the draft has as many lines as the limits of the core allow, since this device hosts it. |
 | `cpb_core_draft_remove_member` | The CPB logical device | one | Removes the line of a device, with every permission to it and from it. The lines after it move up by one. CPB_STATUS_INVALID_ARGUMENT for this device itself, which is the host of the draft. |
 | `cpb_core_draft_find_member` | The CPB logical device | one | Gives the line index of a device in the draft. |
 | `cpb_core_draft_set_permissions` | The CPB logical device | one | Allows or forbids one sender to send transfers to a range of receivers, given by the first line and the number of lines (goal 7). The format writes each set in its shortest form. |
 | `cpb_core_draft_set_session_lifetime` | The CPB logical device | one | Sets the maximum session lifetime of the group (goal 8). |
 | `cpb_core_draft_set_group_name` | The CPB logical device | one | Sets the display name of the group (goal 2). |
+| `cpb_core_draft_set_application_data_hash` | The CPB logical device | one | Sets the application data hash of the group state (format 5, 6.1). The core takes any value; Nh zero bytes mean that there is no such data. CPB_STATUS_INVALID_ARGUMENT for a length other than Nh of the cipher suite of the group. |
 | `cpb_core_approve_draft` | The CPB logical device | one | The group owner approves the draft (format 11.3). The core gives the group state its number (format 6.1) and asks the owner key of the epoch for the signature; then it asks to store CPB_RECORD_APPROVED_CHANGE and, once that is confirmed, the group copy, CPB_RECORD_GROUP_COPY; and once the copy is confirmed it takes the group state as its host, with the first group state certificate at once. It sends nothing of the group state before that. CPB_STATUS_WRONG_STATE without a draft that holds a line of this device, a session lifetime and the display name of the group. |
 | `cpb_core_update_owner_key` | The CPB logical device | one | The group owner moves the group to the next owner key (goal 10, format 6.5, 11.4). The core asks for two signatures: of the next owner key, for the owner key update that reveals it, and of the new next owner key, for its next owner key proof. Then it asks to store CPB_RECORD_APPROVED_CHANGE and the group copy as cpb_core_approve_draft does, takes the update once the copy is confirmed (CPB_EVENT_EPOCH_CHANGED) and, on the host, sends it to all devices. A group member or a bootstrapped device that took a group copy then ends its session, sends nothing and becomes a host without a group state (format 11.6); without such a copy it gives CPB_STATUS_NOT_HOST. The update changes neither the group members nor the permissions. A next owner key that is not the one the Group names gives CPB_STATUS_INVALID_ARGUMENT. CPB_STATUS_WRONG_STATE on a device that created the group, before its first group state, and while something the group owner approved is not yet taken. |
 | `cpb_core_sign_group_closure` | The CPB logical device | one | Makes the group closure of the current epoch, to close the group or in advance (goal 10, format 6.6). The core asks the next owner key for the signature and gives the finished message with cpb_core_poll_transmit to CPB_DESTINATION_APPLICATION; it does not keep it and does not take it. The group closes when the application gives the message to the host or to any group member, as a message from the transport. A group member or a bootstrapped device makes it only after it took a group copy (format 11.6), and gives CPB_STATUS_NOT_HOST otherwise. A next owner key that is not the one the Group names gives CPB_STATUS_INVALID_ARGUMENT; CPB_STATUS_WRONG_STATE while something the group owner approved is not yet taken. |
@@ -1167,7 +1176,7 @@ This appendix is built from `docs/spec/api.toml` by `.github/scripts/check_api.p
 | --- | --- | --- |
 | `CPB_EVENT_SESSION_STARTED` | 0 | A new session began and was announced; transfers of the previous session ended. |
 | `CPB_EVENT_READY` | 1 | The core holds a group state certificate in this session and may open transfers (goal 9). The host holds the last one it issued, also in the new session after an owner key update made on it (format C.1); until it holds a group state of the new epoch, it opens none to a group member of that epoch (CPB_STATUS_NOT_READY, format 9.5). |
-| `CPB_EVENT_GROUP_STATE_ACCEPTED` | 2 | The core accepted a newer group state: number, epoch, role, own display name and the group's display name. |
+| `CPB_EVENT_GROUP_STATE_ACCEPTED` | 2 | The core accepted a newer group state: number, epoch, role, own display name, the group's display name and the application data hash. |
 | `CPB_EVENT_EPOCH_CHANGED` | 3 | The core moved to the next epoch by an owner key update that came on its own or in a group copy, once for each update (goal 10). A core that reaches a later epoch with a HostLine or a group state update packet reports only CPB_EVENT_GROUP_STATE_ACCEPTED, which gives the epoch. |
 | `CPB_EVENT_PEER_SESSION_STARTED` | 4 | A session of a device linked by a permission, or of the host, is now held; transfers with it can begin. |
 | `CPB_EVENT_PEER_DISPLAY_NAME` | 5 | The display name of a device the core exchanges packets with, checked against the hash in its line. |

@@ -121,8 +121,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   revokes its own host is malformed. A host issues the first group state certificate of a group
   state at once and keeps the full group state it hosts in nonvolatile memory; any device but the host stops on
   the group closure; a device that takes the first line packet of a group state from a session it
-  has already sent its own to sends its own once more. All group states of one epoch name one
-  host. The group owner approves group states, updates the owner key
+  has already sent its own to sends its own once more. All group states of one epoch name one host.
+  A group state carries, under the owner signature, an application data hash, which the application
+  gives and the bus does not interpret. The group owner approves group states, updates the owner key
   and closes the group on the host, and holds the owner keys outside the bus. A group copy, which
   the application carries to a new host, holds the group state, the display names, the owner key
   updates and a proof made with the next owner key; a device that takes it with that key becomes

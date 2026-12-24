@@ -9,6 +9,8 @@ format and counts toward the limits of the format. See the
 overview and the specification in
 [`docs/spec/`](https://github.com/HunterEwok/ciphered-private-bus/tree/main/docs/spec).
 
+On crates.io the package is `ciphered-private-bus`; in the code of a program the crate is `cpb`.
+
 The crate builds for targets whose `usize` has at least 32 bits, such as 32-bit
 microcontrollers of the Cortex-M class; the build stops on a narrower one.
 The constant-time behavior of the cryptographic primitives assumes a processor whose

@@ -37,17 +37,11 @@ jobs:
           persist-credentials: false
       - name: Install toolchain from rust-toolchain.toml
         run: rustup toolchain install
-      - name: Check that each package holds its README and license and no test data
-        run: |
-          for package in ciphered-private-bus-mldsa-native ciphered-private-bus; do
-            cargo package --locked --list -p "$package" > "$RUNNER_TEMP/files"
-            for file in README.md LICENSE; do
-              grep -Fxq "$file" "$RUNNER_TEMP/files" || { echo "$package: no $file"; exit 1; }
-            done
-            if grep '^testdata/' "$RUNNER_TEMP/files"; then
-              echo "$package: holds test data"
-              exit 1
-            fi
-          done
-      - name: Pack both packages and build them from the packages
-        run: cargo publish --dry-run --locked -p ciphered-private-bus-mldsa-native -p ciphered-private-bus
+      - name: Test the checker of the packages
+        run: python3 -m unittest discover -s .github/scripts -p 'test_check_packages.py'
+      - name: Check the names and the files of the packages
+        run: python3 .github/scripts/check_packages.py
+      # Cargo leaves out the crates whose manifest allows no publication, and orders the others by their
+      # dependencies.
+      - name: Pack every package and build it from the packages
+        run: cargo publish --workspace --dry-run --locked

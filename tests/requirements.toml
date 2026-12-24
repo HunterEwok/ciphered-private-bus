@@ -707,7 +707,7 @@ tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_host
 id = "R-027"
 section = "7.4"
 phrase = "It reads `owner_key_updates` one link at a time (Section 13.3) and takes each link as Section 6.5 says, the first from the Group and owner key it holds, each later one from the Group and owner key the link before it reached."
-tests = ["tests/conformance/tests/captured_host_lines.rs::a_host_line_that_fails_a_check_moves_the_member_nowhere", "tests/conformance/tests/closure_and_epochs.rs::member_passes_the_epochs_it_missed_before_the_closure"]
+tests = ["tests/conformance/tests/captured_host_lines.rs::a_host_line_that_fails_a_check_moves_the_member_nowhere", "tests/conformance/tests/closure_and_epochs.rs::member_passes_the_epochs_it_missed_before_the_closure", "tests/conformance/tests/limits.rs::a_change_of_epoch_that_waits_is_not_overtaken_by_a_long_message"]
 
 [[receiver_check]]
 id = "R-028"
@@ -1734,7 +1734,7 @@ tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_sta
 id = "T-122"
 state = "Bootstrapped, Group member without a group state certificate, Group member"
 input = "`cpb_core_take_group_copy`"
-tests = ["tests/conformance/tests/captured_group_states.rs::a_group_copy_whose_display_names_do_not_match_is_not_taken", "tests/conformance/tests/group_copy_checks.rs::a_group_copy_that_fails_a_check_is_not_taken", "tests/conformance/tests/new_hosts.rs::a_device_that_takes_a_group_copy_becomes_the_host"]
+tests = ["tests/conformance/tests/captured_group_states.rs::a_group_copy_whose_display_names_do_not_match_is_not_taken", "tests/conformance/tests/group_copy_checks.rs::a_group_copy_that_fails_a_check_is_not_taken", "tests/conformance/tests/limits.rs::a_change_of_epoch_that_waits_is_not_overtaken_by_a_long_message", "tests/conformance/tests/new_hosts.rs::a_device_that_takes_a_group_copy_becomes_the_host"]
 
 [[transition]]
 id = "T-123"

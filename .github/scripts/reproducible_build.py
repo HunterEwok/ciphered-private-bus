@@ -9,8 +9,16 @@
 
 A library otherwise holds the folders of its build: that of the repository, that of Cargo with the
 sources of the dependencies, and that of the compiler with the source of the standard library, if the
-component rust-src is installed. The compiler replaces each by a fixed name. `check` proves it: its two
-builds have repositories and Cargo folders of different names and lengths. The two builds share the
+component rust-src is installed. The compiler replaces each by a fixed name.
+
+A crate is compiled in several units. A function that one unit takes from another gets a longer name, by
+default with a hash of the intermediate code of its unit. LLVM does not always write that code in the same
+order, though the machine code is the same, so the hash can change from build to build. An option of LLVM
+takes the name of the unit instead of the hash. One unit for each crate (`codegen-units = 1`) needs no such
+names, but then on x86-64 the field multiplication of P-256 is not inlined, and a new session takes 9 % more
+instructions.
+
+`check` builds in repositories and Cargo folders of different names and lengths. Its two builds share the
 machine, its operating system and the installed compiler, so differences between those stay unseen.
 """
 
@@ -37,6 +45,8 @@ CARGO_NAME = "/cargo"
 # The name the compiler itself gives its standard library when its source is not installed.
 COMPILER_NAME = "/rustc"
 STANDARD_LIBRARY = Path("lib", "rustlib", "src", "rust")
+# Names a function shared between two units of a crate by its unit, not by a hash of the unit's code.
+NAMES_BY_UNIT = "-Cllvm-args=-use-source-filename-for-promoted-locals"
 FLAG_SEPARATOR = "\x1f"
 COMMIT_FIELD = "commit-hash: "
 
@@ -68,13 +78,13 @@ def run(command: list[str], folder: Path, environment: dict[str, str] | None = N
 
 
 def compiler_flags(place: Place, sysroot: Path, commit: str) -> list[str]:
-    """The flags that replace the folders of a build by fixed names."""
+    """The flags that make the names in a library independent of the folders and of the run of a build."""
     names = (
         (place.source, SOURCE_NAME),
         (place.cargo_home, CARGO_NAME),
         (sysroot / STANDARD_LIBRARY, f"{COMPILER_NAME}/{commit}"),
     )
-    return [f"--remap-path-prefix={folder}={name}" for folder, name in names]
+    return [*(f"--remap-path-prefix={folder}={name}" for folder, name in names), NAMES_BY_UNIT]
 
 
 def compiler_commit(version: str) -> str:

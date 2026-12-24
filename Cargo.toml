@@ -76,6 +76,3 @@ opt-level = 3
 [profile.release]
 overflow-checks = true
 panic = "abort"
-# One unit per crate: with several, the names of some functions differ between two builds of the same
-# source, and a library is not the same byte for byte (.github/scripts/reproducible_build.py).
-codegen-units = 1

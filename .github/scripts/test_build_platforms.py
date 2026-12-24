@@ -122,7 +122,7 @@ class Table(unittest.TestCase):
 
 
 class ReproducibleBuild(unittest.TestCase):
-    def test_every_folder_of_a_build_gets_a_fixed_name(self):
+    def test_no_name_depends_on_the_folders_or_the_run_of_a_build(self):
         place = r.Place(Path("/work/repository"), Path("/work/cargo-folder"))
         flags = r.compiler_flags(place, Path("/toolchain"), "abc")
         self.assertEqual(
@@ -131,6 +131,7 @@ class ReproducibleBuild(unittest.TestCase):
                 "--remap-path-prefix=/work/repository=/source",
                 "--remap-path-prefix=/work/cargo-folder=/cargo",
                 "--remap-path-prefix=/toolchain/lib/rustlib/src/rust=/rustc/abc",
+                "-Cllvm-args=-use-source-filename-for-promoted-locals",
             ],
         )
 

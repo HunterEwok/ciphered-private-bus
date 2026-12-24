@@ -1073,6 +1073,7 @@ mod tests {
             role: cpb_role::CPB_ROLE_MEMBER.0,
             own_display_name: Vec::new(),
             group_display_name: Vec::new(),
+            application_data_hash: Vec::new(),
         };
         event(cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED, detail)
     }

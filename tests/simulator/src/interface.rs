@@ -9,10 +9,10 @@ use std::ffi::CStr;
 use std::fmt;
 
 use cpb_sys::{
-    CPB_MAX_HASH_LENGTH, CPB_MAX_TRANSPORT_ADDRESS_LENGTH, cpb_bytes, cpb_check, cpb_cipher_suite, cpb_destination,
-    cpb_destination_kind, cpb_diagnostics_mode, cpb_event, cpb_event_kind, cpb_key_reference, cpb_log_level,
-    cpb_log_record, cpb_message_kind, cpb_packet_kind, cpb_signature_request, cpb_signing_key, cpb_status,
-    cpb_transport_address,
+    CPB_MAX_HASH_LENGTH, CPB_MAX_TRANSPORT_ADDRESS_LENGTH, cpb_application_data_hash, cpb_bytes, cpb_check,
+    cpb_cipher_suite, cpb_destination, cpb_destination_kind, cpb_diagnostics_mode, cpb_event, cpb_event_kind,
+    cpb_key_reference, cpb_log_level, cpb_log_record, cpb_message_kind, cpb_packet_kind, cpb_signature_request,
+    cpb_signing_key, cpb_status, cpb_transport_address,
 };
 
 /// A rule of the interface that the library broke, as the simulator saw it.
@@ -114,6 +114,18 @@ fn bounded(function: &'static str, what: &str, length: u8, bytes: &[u8]) -> Resu
 /// Its length is above its array.
 pub fn key_reference_bytes(function: &'static str, reference: &cpb_key_reference) -> Result<Vec<u8>, Violation> {
     bounded(function, "a key reference", reference.length, &reference.bytes)
+}
+
+/// The bytes of an application data hash.
+///
+/// # Errors
+///
+/// Its length is above its array.
+pub fn application_data_hash_bytes(
+    function: &'static str,
+    hash: &cpb_application_data_hash,
+) -> Result<Vec<u8>, Violation> {
+    bounded(function, "an application data hash", hash.length, &hash.bytes)
 }
 
 /// The bytes of a transport address.
@@ -339,6 +351,8 @@ pub enum EventDetail {
         own_display_name: Vec<u8>,
         /// The group's display name.
         group_display_name: Vec<u8>,
+        /// The application data hash of the group state the core holds.
+        application_data_hash: Vec<u8>,
     },
     /// One device.
     Device {
@@ -483,6 +497,8 @@ unsafe fn read_detail(function: &'static str, event: &cpb_event) -> Result<Event
                 own_display_name: unsafe { copy_bytes(function, &state.own_display_name) }?,
                 // SAFETY: the library lent these bytes for this event, until the next call.
                 group_display_name: unsafe { copy_bytes(function, &state.group_display_name) }?,
+                // SAFETY: the library lent these bytes for this event, until the next call.
+                application_data_hash: unsafe { copy_bytes(function, &state.application_data_hash) }?,
             }
         }
         Member::Device => {

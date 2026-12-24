@@ -94,10 +94,10 @@ fn opened(world: &World, device: usize, mark: usize, transfer_number: u32) -> bo
 fn refusal_of(state: DeviceState, command: Command) -> Option<(&'static str, Refusal, &'static str)> {
     use Command::{
         AcceptBootstrappingCode, ApproveDraft, CancelSuspension, CertifyGroupState, CreateGroup, DraftAddMember,
-        DraftBegin, DraftRemoveMember, DraftSetGroupName, DraftSetPermissions, DraftSetSessionLifetime,
-        DropAdmissionRequest, EnterShortCode, ForgetPackets, ForgetTransfers, IssueBootstrappingCode,
-        IssueDeviceBootstrappingCode, IssueShortCode, OpenShortCodeWindow, OpenTransfer, SendData, SignGroupClosure,
-        StartBootstrapping, StartSession, SuspendMember, TakeGroupCopy, UpdateOwnerKey,
+        DraftBegin, DraftRemoveMember, DraftSetApplicationDataHash, DraftSetGroupName, DraftSetPermissions,
+        DraftSetSessionLifetime, DropAdmissionRequest, EnterShortCode, ForgetPackets, ForgetTransfers,
+        IssueBootstrappingCode, IssueDeviceBootstrappingCode, IssueShortCode, OpenShortCodeWindow, OpenTransfer,
+        SendData, SignGroupClosure, StartBootstrapping, StartSession, SuspendMember, TakeGroupCopy, UpdateOwnerKey,
     };
     if state == Stopped {
         // api.md 3.3: once stopped, every command gives CPB_STATUS_STOPPED.
@@ -126,6 +126,7 @@ fn refusal_of(state: DeviceState, command: Command) -> Option<(&'static str, Ref
         | DraftSetPermissions
         | DraftSetSessionLifetime
         | DraftSetGroupName
+        | DraftSetApplicationDataHash
         | ApproveDraft
         | DropAdmissionRequest
         | UpdateOwnerKey

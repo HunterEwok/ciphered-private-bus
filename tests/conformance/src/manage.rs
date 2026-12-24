@@ -36,6 +36,8 @@ pub struct KeyStore {
 pub enum Change<'a> {
     /// The display name of the group.
     GroupName(&'a [u8]),
+    /// The application data hash.
+    ApplicationDataHash(&'a [u8]),
     /// The greatest session lifetime, in seconds.
     SessionLifetime(u32),
     /// The device leaves the group.
@@ -86,6 +88,7 @@ fn apply(world: &mut World, test: &str, host: usize, changes: &[Change<'_>]) -> 
     for change in changes {
         let call = match *change {
             Change::GroupName(name) => world.draft_set_group_name(host, name)?,
+            Change::ApplicationDataHash(hash) => world.draft_set_application_data_hash(host, hash)?,
             Change::SessionLifetime(seconds) => world.draft_set_session_lifetime(host, seconds)?,
             Change::Remove(device) => world.draft_remove_member(host, device)?,
             Change::Permission { sender, receiver, allowed } => {
@@ -113,6 +116,7 @@ fn draft_changes(changes: &[Change<'_>]) -> Vec<(&'static str, Value)> {
     for change in changes {
         match *change {
             Change::GroupName(name) => members.push(("group_name", hex_change(name))),
+            Change::ApplicationDataHash(hash) => members.push(("application_data_hash", hex_change(hash))),
             Change::SessionLifetime(seconds) => {
                 members.push(("session_lifetime", Value::Number(i128::from(seconds))));
             }

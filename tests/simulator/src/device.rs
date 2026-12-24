@@ -14,7 +14,8 @@ use cpb_sys::{
 
 use crate::interface::{
     Destination, Event, EventDetail, LogRecord, Part, Parts, SignatureRequest, Transmit, UNWRITTEN, Violation,
-    address_bytes, copy_bytes, key_reference, key_reference_bytes, transport_address, written_text,
+    address_bytes, application_data_hash_bytes, copy_bytes, key_reference, key_reference_bytes, transport_address,
+    written_text,
 };
 use crate::memory::Memory;
 use crate::storage::{AfterPowerLoss, Operation, Pending, Record, RecordName, RecordStore};
@@ -117,7 +118,8 @@ const fn follows(last: Option<u64>, version: u64, changes: bool) -> bool {
 
 /// What a snapshot cannot show together (api.md 5.3; format C.1, 6.7): a stopped device of any
 /// former role is neither ready nor suspended, and a ready device holds a group state certificate,
-/// whose host number is at least 1.
+/// whose host number is at least 1; a device shows an application data hash, Nh bytes long, when it
+/// holds a group state, and none when it holds none.
 fn state_contradiction(state: &cpb_core_state) -> Option<String> {
     if state.role == cpb_role::CPB_ROLE_STOPPED && (state.ready || state.suspended) {
         return Some(format!("a stopped device shows ready {} and suspended {}", state.ready, state.suspended));
@@ -126,6 +128,15 @@ fn state_contradiction(state: &cpb_core_state) -> Option<String> {
         return Some(
             "a ready device shows host_number 0, the number of a group state without a certificate".to_owned(),
         );
+    }
+    // A hash is as long as the key reference of the device: both are Nh bytes. What a stopped device
+    // shows of the group state it held is left open (api.md 3.3).
+    let length = if state.group_state_number == 0 { 0 } else { state.device.length };
+    if state.role != cpb_role::CPB_ROLE_STOPPED && state.application_data_hash.length != length {
+        return Some(format!(
+            "an application data hash of {} bytes with group state {}, where {length} are due",
+            state.application_data_hash.length, state.group_state_number
+        ));
     }
     None
 }
@@ -624,6 +635,7 @@ impl Device {
             if quiet {
                 if !outputs.events.is_empty() {
                     self.check_snapshot_version()?;
+                    self.check_application_data_hash(&outputs.events)?;
                 }
                 return Ok(outputs);
             }
@@ -686,6 +698,28 @@ impl Device {
                 "state_version {} once every event is polled, where the last event carried {last}",
                 state.state_version
             ),
+        }))
+    }
+
+    /// The last event of `events` that tells the application data hash of the group state the device
+    /// holds gives the one the snapshot shows once every event is polled (api.md 5.3, 8.3). A stopped
+    /// device need keep only that it has stopped (api.md 3.3).
+    fn check_application_data_hash(&mut self, events: &[Event]) -> Result<(), String> {
+        const FUNCTION: &str = "cpb_core_get_state";
+        let told = events.iter().rev().find_map(|event| match &event.detail {
+            EventDetail::GroupState { application_data_hash, .. } => Some(application_data_hash),
+            _ => None,
+        });
+        let Some(told) = told else { return Ok(()) };
+        let state = self.state()?;
+        let shown = application_data_hash_bytes(FUNCTION, &state.application_data_hash)
+            .map_err(|violation| self.record(violation))?;
+        if state.role == cpb_role::CPB_ROLE_STOPPED || shown == *told {
+            return Ok(());
+        }
+        Err(self.record(Violation {
+            function: FUNCTION,
+            detail: format!("application_data_hash {shown:02x?}, where the last event told {told:02x?}"),
         }))
     }
 

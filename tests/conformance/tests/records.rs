@@ -14,7 +14,9 @@
     reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
 )]
 
-use cpb_conformance::group::{group_with_members, hosted_group, settle_network, state_of, step_ok};
+use cpb_conformance::group::{
+    application_data_hash_of, group_with_members, hosted_group, settle_network, state_of, step_ok,
+};
 use cpb_conformance::manage::{Change, GROUP_COPY_INDEX, approve_in_flight, last_group_copy};
 use cpb_conformance::observe::{
     announced_session, asked_to_write, group_states_taken, names_kind, suite_lengths, supported_suites,
@@ -791,13 +793,19 @@ fn a_group_copy_is_no_record_to_give_back() -> Result<(), Failure> {
     check(&world, claim, &format!("{loaded:?}"), loaded == cpb_status::CPB_STATUS_INVALID_ARGUMENT)
 }
 
-/// What a state snapshot keeps across a restart: role, cipher suite, epoch, group state, host and
-/// device key reference.
+/// What a state snapshot keeps across a restart: role, cipher suite, epoch, group state with its
+/// application data hash, host and device key reference.
 fn kept_across_a_restart(state: &cpb_sys::cpb_core_state) -> String {
     let reference = state.device.bytes.get(..usize::from(state.device.length)).unwrap_or_default();
     format!(
-        "role {:?}, cipher suite {:?}, epoch {}, group state {}, host {}, device key reference {reference:02x?}",
-        state.role, state.cipher_suite, state.epoch, state.group_state_number, state.host_number
+        "role {:?}, cipher suite {:?}, epoch {}, group state {}, application data hash {:02x?}, host {}, device key \
+         reference {reference:02x?}",
+        state.role,
+        state.cipher_suite,
+        state.epoch,
+        state.group_state_number,
+        application_data_hash_of(state),
+        state.host_number
     )
 }
 

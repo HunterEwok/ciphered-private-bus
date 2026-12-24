@@ -84,7 +84,7 @@ jobs:
           done
           cargo build -p cpb-ffi --target thumbv7em-none-eabihf --release --locked
           cargo build -p cpb-ffi --target thumbv7em-none-eabihf --release --locked --no-default-features
-          cargo build -p cpb-application-protocols --target thumbv7em-none-eabihf --release --locked
+          cargo build -p ciphered-private-bus-application-protocols --target thumbv7em-none-eabihf --release --locked
           cargo build -p cpb-application-protocols-ffi --target thumbv7em-none-eabihf --release --locked
           cargo build -p cpb-application-protocols-ffi --target thumbv7em-none-eabihf --release --locked \
             --no-default-features
@@ -185,7 +185,7 @@ jobs:
           cargo test -p cpb-application-protocols-ffi --locked --no-default-features
       # Whether an error tells the other device its cause follows the build.
       - name: Test the application protocols in a release build
-        run: cargo test -p cpb-application-protocols --release --locked
+        run: cargo test -p ciphered-private-bus-application-protocols --release --locked
       # Whether an error shows its cause on the screen follows the build too.
       - name: Test the example application in a release build
         run: cargo test -p cpb-tcp-example --release --locked

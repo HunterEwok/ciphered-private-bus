@@ -150,6 +150,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "ciphered-private-bus-application-protocols"
+version = "0.0.0"
+dependencies = [
+ "ciphered-private-bus",
+]
+
+[[package]]
 name = "ciphered-private-bus-mldsa-native"
 version = "0.0.0"
 dependencies = [
@@ -169,18 +176,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "be95d4a884358a21a199689323c29e9256b4a1b315e22f183d155422041d3a9a"
 
 [[package]]
-name = "cpb-application-protocols"
-version = "0.0.0"
-dependencies = [
- "ciphered-private-bus",
-]
-
-[[package]]
 name = "cpb-application-protocols-ffi"
 version = "0.0.0"
 dependencies = [
  "ciphered-private-bus",
- "cpb-application-protocols",
+ "ciphered-private-bus-application-protocols",
  "cpb-ffi",
 ]
 
@@ -196,7 +196,7 @@ name = "cpb-tcp-example"
 version = "0.0.0"
 dependencies = [
  "ciphered-private-bus",
- "cpb-application-protocols",
+ "ciphered-private-bus-application-protocols",
 ]
 
 [[package]]

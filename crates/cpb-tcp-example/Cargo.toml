@@ -22,4 +22,4 @@ workspace = true
 # On a system that is not Unix the program only says that it does not run there (README.md).
 [target.'cfg(unix)'.dependencies]
 cpb = { workspace = true, features = ["key-in-library", "suite-0x0001"] }
-cpb-application-protocols = { path = "../cpb-application-protocols" }
+cpb-application-protocols = { workspace = true }

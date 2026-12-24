@@ -35,7 +35,7 @@ suite-0x0006 = ["cpb-ffi/suite-0x0006"]
 
 [dependencies]
 cpb = { workspace = true }
-cpb-application-protocols = { path = "../cpb-application-protocols" }
+cpb-application-protocols = { workspace = true }
 cpb-ffi = { path = "../cpb-ffi", default-features = false }
 
 # The lints of the workspace, with unsafe code denied instead of forbidden. A unit test checks

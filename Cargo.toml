@@ -18,6 +18,7 @@ publish = false
 # The packages on crates.io, by the names they have in the code. Their versions are that of the workspace.
 [workspace.dependencies]
 cpb = { package = "ciphered-private-bus", path = "crates/cpb", version = "=0.0.0", default-features = false }
+cpb-application-protocols = { package = "ciphered-private-bus-application-protocols", path = "crates/cpb-application-protocols", version = "=0.0.0" }
 cpb-mldsa-native = { package = "ciphered-private-bus-mldsa-native", path = "crates/cpb-mldsa-native", version = "=0.0.0" }
 
 [workspace.lints.rust]

@@ -1,0 +1,134 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# Builds the static libraries of both C interfaces for every platform of .github/platforms.toml, runs the
+# tests on a big-endian and on a 32-bit Arm processor (emulated), and checks that two builds of the
+# libraries are the same byte for byte.
+
+name: platforms
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: platforms-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  list:
+    name: list of platforms
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test the scripts of the platforms and of the reproducible build
+        run: python3 -m unittest discover -s .github/scripts -p 'test_build_platforms.py'
+      - name: Check that docs/platforms.md holds the list
+        run: python3 .github/scripts/build_platforms.py table --check
+
+  build:
+    name: build for every platform (${{ matrix.group }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # The groups of .github/platforms.toml.
+        group: [linux, apple, windows-and-freebsd, mobile-and-embedded, esp32-s3]
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Install the compiler that knows the processor of ESP32-S3
+        if: matrix.group == 'esp32-s3'
+        run: sh .github/scripts/install_xtensa_toolchain.sh
+      - name: Build the static libraries for every platform of the group
+        env:
+          GROUP: ${{ matrix.group }}
+        run: python3 .github/scripts/build_platforms.py build "$GROUP"
+
+  emulated-test:
+    name: test (${{ matrix.name }}, emulated)
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - triple: powerpc-unknown-linux-gnu
+            name: 32-bit big-endian
+            packages: gcc-powerpc-linux-gnu libc6-dev-powerpc-cross
+            linker: powerpc-linux-gnu-gcc
+            emulator: qemu-ppc -L /usr/powerpc-linux-gnu
+          - triple: armv7-unknown-linux-gnueabihf
+            name: 32-bit Arm
+            packages: gcc-arm-linux-gnueabihf libc6-dev-armhf-cross
+            linker: arm-linux-gnueabihf-gcc
+            emulator: qemu-arm -L /usr/arm-linux-gnueabihf
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml with the target
+        env:
+          TRIPLE: ${{ matrix.triple }}
+        run: |
+          rustup toolchain install
+          rustup target add "$TRIPLE"
+      - name: Install the emulator and the linker of the processor
+        env:
+          PACKAGES: ${{ matrix.packages }}
+        run: |
+          sudo apt-get update
+          read -r -a packages <<< "$PACKAGES"
+          sudo apt-get install --yes --no-install-recommends qemu-user "${packages[@]}"
+      # Unoptimized, the tests of the signatures take many minutes on an emulated processor. Debug assertions and
+      # overflow checks stay on.
+      - name: Test the crates on the emulated processor
+        env:
+          CARGO_PROFILE_DEV_OPT_LEVEL: 2
+          TRIPLE: ${{ matrix.triple }}
+          LINKER: ${{ matrix.linker }}
+          EMULATOR: ${{ matrix.emulator }}
+        run: |
+          variable="CARGO_TARGET_$(tr 'a-z-' 'A-Z_' <<< "$TRIPLE")"
+          export "${variable}_LINKER=$LINKER" "${variable}_RUNNER=$EMULATOR"
+          cargo test --locked --all-features --target "$TRIPLE" \
+            -p cpb -p cpb-ffi -p cpb-application-protocols -p cpb-application-protocols-ffi
+
+  reproducible:
+    name: reproducible build (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        # One target for each file format and compiler back end of the libraries.
+        target: [x86_64-unknown-linux-gnu, aarch64-apple-darwin, x86_64-pc-windows-msvc, thumbv7em-none-eabihf]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Build the static libraries twice in different folders and compare them
+        env:
+          TARGET: ${{ matrix.target }}
+        run: python3 .github/scripts/reproducible_build.py check "$TARGET"

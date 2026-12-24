@@ -48,11 +48,15 @@ pub trait LogicalDevice {
     /// What it says of `device`; `None` if it holds no session of it.
     fn peer(&self, device: &KeyReference) -> Option<PeerDevice>;
 
-    /// The payload that the event polled last lends.
+    /// The payload that the event polled last lends. The protocols read it before they call any other
+    /// function, since the core lends it until the next call (`api.md` 2.6).
     fn event_bytes(&self, place: PayloadPlace) -> &[u8];
 
     /// The most transfers open at once, sent and received together (`max_open_transfers`).
     fn max_open_transfers(&self) -> u32;
+
+    /// The packet numbers it remembers of each transfer it receives (`receive_window`).
+    fn receive_window(&self) -> u32;
 
     /// Begins a transfer and gives its number.
     ///
@@ -135,6 +139,10 @@ impl LogicalDevice for Core<'_> {
 
     fn max_open_transfers(&self) -> u32 {
         self.config().limits().max_open_transfers
+    }
+
+    fn receive_window(&self) -> u32 {
+        self.config().limits().receive_window
     }
 
     fn open_transfer(

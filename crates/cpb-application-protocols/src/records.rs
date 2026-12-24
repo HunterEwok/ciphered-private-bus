@@ -122,13 +122,14 @@ impl Records<'_> {
 
     /// Whether [`Self::insert`] would find a place for one more record.
     pub(crate) fn have_room(&self) -> bool {
-        free_place(self.records).is_some() || self.oldest_done().is_some()
+        free_place(self.records).is_some()
+            || self.records.iter().flatten().any(|record| matches!(record.progress, Progress::Done { .. }))
     }
 
     /// Remembers `exchange` of the pair at `source`. Without room for a record the threshold rises to
     /// it, which refuses its copies as well; it gives `false` then.
     pub(crate) fn insert(&mut self, source: usize, exchange: ExchangeId, progress: Progress, order: u64) -> bool {
-        let Some(place) = self.make_room() else {
+        let Some(place) = self.make_room(source) else {
             self.raise_threshold(source, exchange);
             return false;
         };
@@ -138,28 +139,35 @@ impl Records<'_> {
         true
     }
 
-    /// The place of a record that is free, or that the oldest one of a request that is over gave up.
-    fn make_room(&mut self) -> Option<usize> {
+    /// The place of a record for the pair at `source`: a free one, or one that the oldest record of a
+    /// request that is over gave up.
+    fn make_room(&mut self, source: usize) -> Option<usize> {
         if let Some(place) = free_place(self.records) {
             return Some(place);
         }
-        let place = self.oldest_done()?;
+        let place = self.oldest_done(source)?;
         let forgotten = self.records.get_mut(place)?.take()?;
         self.raise_threshold(forgotten.source, forgotten.exchange);
         Some(place)
     }
 
-    /// The oldest record that may be forgotten, of the device that has the most of them: one device
-    /// does not push out what is remembered for the others.
-    fn oldest_done(&self) -> Option<usize> {
-        let device_of = |record: &RequestRecord| self.sources.get(record.source).copied().flatten().map(|s| s.device);
+    /// The oldest record that may be forgotten, of the device that has the most of them, and of the
+    /// device of the pair at `source` if no other has more: one device does not push out what is
+    /// remembered for the others.
+    fn oldest_done(&self, source: usize) -> Option<usize> {
+        let device_at = |source: usize| self.sources.get(source).copied().flatten().map(|source| source.device);
+        let device_of = |record: &RequestRecord| device_at(record.source);
         let records_of = |device| self.records.iter().flatten().filter(|record| device_of(record) == device).count();
+        let asking = device_at(source);
         self.records
             .iter()
             .enumerate()
             .filter_map(|(place, record)| record.as_ref().map(|record| (place, record)))
             .filter(|(_, record)| matches!(record.progress, Progress::Done { .. }))
-            .max_by_key(|(_, record)| (records_of(device_of(record)), core::cmp::Reverse(record.order)))
+            .max_by_key(|(_, record)| {
+                let device = device_of(record);
+                (records_of(device), device == asking, core::cmp::Reverse(record.order))
+            })
             .map(|(place, _)| place)
     }
 

@@ -120,14 +120,8 @@ impl ApplicationProtocols<'_> {
             .open_transfer(now, &message.device, packets_of(message.length), message.protocol)
             .map_err(Hold::of_status)?;
         self.own_transfers.add(number);
-        let state = device.state();
         if let Some(Some(message)) = self.tables.outgoing.get_mut(slot) {
             message.stage = OutgoingStage::Sending(OpenTransfer { number, next_packet: MIN_PACKET_NUMBER });
-            message.transfer = Some(TransferName {
-                boot_count: state.boot_count,
-                group_state_number: state.group_state_number,
-                transfer_number: number,
-            });
         }
         self.give_message(device, now, slot);
         Ok(())
@@ -138,7 +132,15 @@ impl ApplicationProtocols<'_> {
         let Some(Some(message)) = self.tables.outgoing.get_mut(slot) else { return };
         let OutgoingStage::Sending(transfer) = &mut message.stage else { return };
         let bytes = self.tables.outgoing_messages.get(start..start.saturating_add(message.length)).unwrap_or(&[]);
-        match give_packets(device, now, &message.device, bytes, transfer) {
+        let given = give_packets(device, now, &message.device, bytes, transfer);
+        if given == Given::Whole || transfer.next_packet > MIN_PACKET_NUMBER {
+            message.transfer = Some(TransferName {
+                boot_count: self.numbering.boot_count,
+                group_state_number: self.numbering.group_state_number,
+                transfer_number: transfer.number,
+            });
+        }
+        match given {
             Given::Whole => self.sending_ended(slot),
             Given::Blocked => {}
             Given::Refused(status) => self.not_sent(now, slot, Some(status)),
@@ -173,9 +175,14 @@ impl ApplicationProtocols<'_> {
     /// device, which uses its place again as soon as another transfer needs it: to forget it at once
     /// would refuse an earlier transfer of the same sender that the network has delayed.
     fn forget_discarded<D: LogicalDevice>(&mut self, device: &mut D, now: u64) {
+        // While events wait, a transfer can be one of an earlier session or group state, and its number
+        // that of another one.
+        if device.state().state_version > self.last_event {
+            return;
+        }
         while let Some(place) = next_to_forget(self.tables.transfers) {
             let Some(Some(transfer)) = self.tables.transfers.get_mut(place) else { return };
-            transfer.forgotten = true;
+            transfer.released = true;
             let (sender, number, protocol) = (transfer.sender, transfer.number, transfer.protocol);
             if let Err(status) = device.forget_transfers(&sender, number) {
                 self.log_message(LogRecord {

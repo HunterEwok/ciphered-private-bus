@@ -758,6 +758,11 @@ typedef struct cpb_protocols_config {
      * The max_open_transfers of the limits of the core.
      */
     uint32_t max_open_transfers;
+    /**
+     * The receive_window of the limits of the core. With another value the library is wrong about
+     * which packets of a transfer can still come.
+     */
+    uint32_t receive_window;
 } cpb_protocols_config;
 
 /**

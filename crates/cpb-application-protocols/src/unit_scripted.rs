@@ -4,6 +4,7 @@
 //! A logical device that does what a test says: it gives any event and refuses with any status, also
 //! where a real core is hard to bring there.
 
+use core::cell::Cell;
 use std::collections::VecDeque;
 
 use cpb::codec::MAX_PAYLOAD_LENGTH;
@@ -44,7 +45,11 @@ pub(crate) struct Scripted {
     pub(crate) data_results: VecDeque<Status>,
     /// The next results of `open_transfer`; `Ok` once there are none.
     pub(crate) open_results: VecDeque<Status>,
+    /// The next results of `set_receive_limit`; `Ok` once there are none.
+    pub(crate) limit_results: VecDeque<Status>,
     payload: Vec<u8>,
+    /// The payload is lent until the next call of any other function (`api.md` 2.6).
+    lent: Cell<bool>,
     last_number: u32,
 }
 
@@ -62,7 +67,9 @@ impl Scripted {
             calls: Vec::new(),
             data_results: VecDeque::new(),
             open_results: VecDeque::new(),
+            limit_results: VecDeque::new(),
             payload: Vec::new(),
+            lent: Cell::new(false),
             last_number: 0,
         }
     }
@@ -70,14 +77,17 @@ impl Scripted {
 
 impl LogicalDevice for Scripted {
     fn state(&self) -> DeviceState {
+        self.lent.set(false);
         self.state
     }
 
     fn peer(&self, device: &KeyReference) -> Option<PeerDevice> {
+        self.lent.set(false);
         self.peers.iter().find(|(reference, _)| reference == device).map(|(_, peer)| *peer)
     }
 
     fn event_bytes(&self, _: PayloadPlace) -> &[u8] {
+        assert!(self.lent.get(), "the payload is read after another call");
         &self.payload
     }
 
@@ -85,7 +95,12 @@ impl LogicalDevice for Scripted {
         4
     }
 
+    fn receive_window(&self) -> u32 {
+        64
+    }
+
     fn open_transfer(&mut self, _: u64, receiver: &KeyReference, length: u32, protocol: u16) -> Result<u32, Status> {
+        self.lent.set(false);
         if let Some(status) = self.open_results.pop_front() {
             return Err(status);
         }
@@ -103,6 +118,7 @@ impl LogicalDevice for Scripted {
         last: bool,
         payload: &[u8],
     ) -> Result<(), Status> {
+        self.lent.set(false);
         if let Some(status) = self.data_results.pop_front() {
             return Err(status);
         }
@@ -111,16 +127,22 @@ impl LogicalDevice for Scripted {
     }
 
     fn cancel_transfer(&mut self, _: u64, _: &KeyReference, number: u32) -> Result<(), Status> {
+        self.lent.set(false);
         self.calls.push(Call::Cancel { number });
         Ok(())
     }
 
     fn set_receive_limit(&mut self, protocol: u16, length: u32) -> Result<(), Status> {
+        self.lent.set(false);
+        if let Some(status) = self.limit_results.pop_front() {
+            return Err(status);
+        }
         self.calls.push(Call::Limit { protocol, length });
         Ok(())
     }
 
     fn forget_transfers(&mut self, sender: &KeyReference, threshold: u32) -> Result<(), Status> {
+        self.lent.set(false);
         self.calls.push(Call::Forget { sender: *sender, threshold });
         Ok(())
     }
@@ -167,6 +189,7 @@ impl Bench {
 
     pub(crate) fn packet(&mut self, sender: u8, number: u32, packet: u32, last: bool, payload: &[u8]) -> Handled {
         self.device.payload = payload.to_vec();
+        self.device.lent.set(true);
         self.event(Event::PacketAccepted {
             transfer: incoming(sender, number),
             packet_number: packet,
@@ -202,6 +225,12 @@ impl Bench {
                 _ => None,
             })
             .collect()
+    }
+
+    /// What the logical device was told to forget since the last call.
+    pub(crate) fn forgets(&mut self) -> Vec<Call> {
+        let calls = core::mem::take(&mut self.device.calls);
+        calls.into_iter().filter(|call| matches!(call, Call::Forget { .. })).collect()
     }
 
     pub(crate) fn peer(&mut self, number: u8) -> &mut PeerDevice {

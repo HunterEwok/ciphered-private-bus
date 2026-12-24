@@ -103,7 +103,7 @@ impl Core<'_> {
         self.end_own_session();
         self.management.without_state = Some(WithoutState { suite, epoch });
         self.phase = Phase::Started;
-        self.group_taken = TakenGroup::Taken(None);
+        self.group_taken = TakenGroup::holding(None);
         Ok(())
     }
 
@@ -310,13 +310,14 @@ impl Core<'_> {
         self.host_epoch(held.suite, epoch)?;
         self.missing_updates = MissingUpdates::None;
         if self.can_report_change(true) {
-            let [own_name, group_name] = self.lay_held_names()?;
+            let [own_name, group_name, application_data_hash] = self.lay_held_state()?;
             self.report(Event::EpochChanged {
                 epoch,
                 group_state_number: held.group_state_number,
                 role: Role::Host,
                 own_name,
                 group_name,
+                application_data_hash,
             })?;
         }
         self.forget_peers();
@@ -335,6 +336,7 @@ impl Core<'_> {
             role: Role::HostWithoutGroupState,
             own_name: PayloadPlace::default(),
             group_name: PayloadPlace::default(),
+            application_data_hash: PayloadPlace::default(),
         })?;
         if self.group.is_some() {
             self.end_own_session();

@@ -150,6 +150,9 @@
  * and the addresses each of them sent from.
  */
 #define GROUP_PEERS_OF_THE_FIRST 2u
+
+/* The application data hash of the group: its first byte, and each next byte one more. */
+#define GROUP_DATA_HASH_FIRST_BYTE 0xD0u
 #define GROUP_ADDRESSES_SEEN 1u
 
 /* The random byte of each device of the group. */
@@ -226,6 +229,7 @@ static const generic_function every_function[] = {
     (generic_function)&cpb_core_draft_set_permissions,
     (generic_function)&cpb_core_draft_set_session_lifetime,
     (generic_function)&cpb_core_draft_set_group_name,
+    (generic_function)&cpb_core_draft_set_application_data_hash,
     (generic_function)&cpb_core_approve_draft,
     (generic_function)&cpb_core_update_owner_key,
     (generic_function)&cpb_core_sign_group_closure,
@@ -277,6 +281,7 @@ static part_answers host_answers(void)
     count_answer(&answers, cpb_core_draft_set_permissions(NULL, 0, 0, 0, false));
     count_answer(&answers, cpb_core_draft_set_session_lifetime(NULL, 0));
     count_answer(&answers, cpb_core_draft_set_group_name(NULL, NULL, 0));
+    count_answer(&answers, cpb_core_draft_set_application_data_hash(NULL, NULL, 0));
     count_answer(&answers, cpb_core_approve_draft(NULL, 0));
     count_answer(&answers, cpb_core_update_owner_key(NULL, 0, NULL, 0, NULL, 0));
     count_answer(&answers, cpb_core_sign_group_closure(NULL, NULL, 0));
@@ -560,7 +565,8 @@ static void check_life_with_external_key(void)
     memset(&state, 0, sizeof state);
     state.struct_size = (uint32_t)sizeof state;
     expect(cpb_core_get_state(core, &state) == CPB_STATUS_OK, "cpb_core_get_state answers");
-    expect(state.boot_count == 1u && state.device.length == lengths.hash && state.cipher_suite == 0,
+    expect(state.boot_count == 1u && state.device.length == lengths.hash && state.cipher_suite == 0 &&
+               state.application_data_hash.length == 0u,
            "the state names the first session and the key reference of the device, and no group");
 
     memset(&event, 0, sizeof event);
@@ -1030,6 +1036,11 @@ static void check_group_peers(group_device devices[GROUP_DEVICES])
     uint64_t deadline = 0u;
 
     expect(state.ready && state.peer_count == GROUP_PEERS_OF_THE_FIRST, "the first member is ready with two peers");
+    expect(state.application_data_hash.length == SUITE_0X0001_HASH, "the state has the application data hash");
+    for (unsigned position = 0u; position < state.application_data_hash.length; position++) {
+        expect(state.application_data_hash.bytes[position] == GROUP_DATA_HASH_FIRST_BYTE + position,
+               "the application data hash is that of the group state");
+    }
     expect(cpb_core_poll_deadline(first, &deadline) == CPB_STATUS_OK && deadline > CHECK_START_TIME,
            "a device in a group has a deadline");
     for (uint32_t position = 0u; position < state.peer_count; position++) {

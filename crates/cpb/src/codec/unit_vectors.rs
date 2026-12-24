@@ -242,8 +242,8 @@ macro_rules! json_message {
 
 json_message! {
     GroupState {
-        cipher_suite, group, group_state_number, host, max_session_lifetime, group_name_hash, line_count, root,
-        key_root, owner_signature
+        cipher_suite, group, group_state_number, host, max_session_lifetime, group_name_hash,
+        application_data_hash, line_count, root, key_root, owner_signature
     }
     DisplayNames { group_name, member_names }
     FullGroupState { group_state, lines, display_names }

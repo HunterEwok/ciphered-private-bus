@@ -117,6 +117,7 @@ impl Samples {
             host: 0,
             max_session_lifetime: MIN_SESSION_LIFETIME,
             group_name_hash: self.hash(),
+            application_data_hash: self.hash(),
             line_count,
             root: self.hash(),
             key_root: self.hash(),

@@ -158,6 +158,7 @@ fn buffer_structures() -> Vec<Rust> {
             }
         ),
         rust!("cpb_key_reference", KeyReferenceFields { length, bytes }),
+        rust!("cpb_application_data_hash", ApplicationDataHashFields { length, bytes }),
         rust!("cpb_transport_address", TransportAddressFields { length, bytes }),
         rust!("cpb_destination", DestinationFields { kind, device, transport_address }),
         rust!("cpb_transmit", Transmit { struct_size, destination, message_length, offset, part }),
@@ -253,6 +254,7 @@ fn state_structures() -> Vec<Rust> {
                 device,
                 state_version,
                 peer_count,
+                application_data_hash,
             }
         ),
         rust!(
@@ -288,7 +290,14 @@ fn event_structures() -> Vec<Rust> {
     vec![
         rust!(
             "cpb_event_group_state",
-            EventGroupState { epoch, group_state_number, role, own_display_name, group_display_name }
+            EventGroupState {
+                epoch,
+                group_state_number,
+                role,
+                own_display_name,
+                group_display_name,
+                application_data_hash,
+            }
         ),
         rust!("cpb_event_device", EventDevice { device, display_name, suspended }),
         rust!("cpb_event_stopped", EventStopped { reason }),

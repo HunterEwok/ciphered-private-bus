@@ -192,6 +192,7 @@ fn a_transfer_opened_before_a_change_of_state_has_no_name_after_it() {
         role: Role::Member,
         own_name: PayloadPlace::default(),
         group_name: PayloadPlace::default(),
+        application_data_hash: PayloadPlace::default(),
     };
     let nothing: Change = |_| {};
     let cases = [

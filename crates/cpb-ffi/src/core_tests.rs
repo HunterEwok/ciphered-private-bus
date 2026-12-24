@@ -203,6 +203,7 @@ pub(super) fn empty_state() -> CoreStateFields {
         device: KeyReferenceFields { length: 0, bytes: [0; cpb::device::log::MAX_HASH_LENGTH] },
         state_version: 0,
         peer_count: 0,
+        application_data_hash: ApplicationDataHashFields { length: 0, bytes: [0; cpb::device::log::MAX_HASH_LENGTH] },
     }
 }
 
@@ -935,26 +936,36 @@ fn an_event_about_a_device_gives_the_device_its_name_and_its_mark() {
 
 /// The group's display name in the tests of events.
 const EVENT_GROUP_NAME: &[u8] = b"Workshop";
+/// The application data hash in the tests of events.
+const EVENT_DATA_HASH: &[u8] = &[0xDA; 32];
 /// An epoch of the tests of events.
 const EVENT_EPOCH: u16 = 3;
 /// A group state number of the tests of events.
 const EVENT_GROUP_STATE_NUMBER: u32 = 17;
 
 #[test]
-fn an_accepted_group_state_and_a_changed_epoch_lend_the_own_name_and_the_group_name() {
+fn an_accepted_group_state_and_a_changed_epoch_lend_their_names_and_the_application_data_hash() {
     use cpb::device::events::{EVENT_KIND_EPOCH_CHANGED, EVENT_KIND_GROUP_STATE_ACCEPTED, Event, PayloadPlace};
     let (epoch, group_state_number, role) = (EVENT_EPOCH, EVENT_GROUP_STATE_NUMBER, Role::Member);
     let own_name = PayloadPlace::new(0, EVENT_NAME.len());
     let group_name = PayloadPlace::at(0, EVENT_NAME.len(), EVENT_GROUP_NAME.len());
-    let accepted = Event::GroupStateAccepted { epoch, group_state_number, role, own_name, group_name };
+    let names = EVENT_NAME.len().checked_add(EVENT_GROUP_NAME.len()).unwrap();
+    let application_data_hash = PayloadPlace::at(0, names, EVENT_DATA_HASH.len());
+    let accepted =
+        Event::GroupStateAccepted { epoch, group_state_number, role, own_name, group_name, application_data_hash };
     assert_group_state_event(accepted, EVENT_KIND_GROUP_STATE_ACCEPTED);
-    let changed = Event::EpochChanged { epoch, group_state_number, role, own_name, group_name };
+    let changed = Event::EpochChanged { epoch, group_state_number, role, own_name, group_name, application_data_hash };
     assert_group_state_event(changed, EVENT_KIND_EPOCH_CHANGED);
 }
 
 /// Checks the fields of `event`, which is of `kind` and fills the detail of a group state.
 fn assert_group_state_event(event: Event, kind: u32) {
-    let lent = EventLent { bytes: EVENT_NAME, group_name: EVENT_GROUP_NAME, code_number: &[] };
+    let lent = EventLent {
+        bytes: EVENT_NAME,
+        group_name: EVENT_GROUP_NAME,
+        application_data_hash: EVENT_DATA_HASH,
+        code_number: &[],
+    };
     let fields = event_fields(event, EVENT_VERSION, u32::MAX, lent);
     assert_eq!(fields.kind, kind);
     // SAFETY: the event of an accepted group state, or of a changed epoch, fills the `group_state` member of the union.
@@ -970,6 +981,10 @@ fn assert_group_state_event(event: Event, kind: u32) {
     assert_eq!(
         (detail.group_display_name.bytes, detail.group_display_name.length),
         (EVENT_GROUP_NAME.as_ptr(), EVENT_GROUP_NAME.len())
+    );
+    assert_eq!(
+        (detail.application_data_hash.bytes, detail.application_data_hash.length),
+        (EVENT_DATA_HASH.as_ptr(), EVENT_DATA_HASH.len())
     );
 }
 
@@ -1054,7 +1069,12 @@ fn an_event_is_written_whole_with_zeros_in_every_byte_its_member_leaves() {
     let device = KeyReference::new(&EVENT_REFERENCE).unwrap();
     let transfer = TransferId { device, direction: Direction::Outgoing, transfer_number: EVENT_TRANSFER };
     let place = PayloadPlace::new(0, EVENT_NAME.len());
-    let lent = EventLent { bytes: EVENT_NAME, group_name: EVENT_GROUP_NAME, code_number: &[] };
+    let lent = EventLent {
+        bytes: EVENT_NAME,
+        group_name: EVENT_GROUP_NAME,
+        application_data_hash: EVENT_DATA_HASH,
+        code_number: &[],
+    };
     // Each kind of event with the size of the member of the union it fills.
     let cases = [
         (Event::SessionStarted, 0),
@@ -1066,6 +1086,7 @@ fn an_event_is_written_whole_with_zeros_in_every_byte_its_member_leaves() {
                 role: Role::Host,
                 own_name: place,
                 group_name: place,
+                application_data_hash: place,
             },
             size_of::<EventGroupState>(),
         ),
@@ -1076,6 +1097,7 @@ fn an_event_is_written_whole_with_zeros_in_every_byte_its_member_leaves() {
                 role: Role::Member,
                 own_name: place,
                 group_name: place,
+                application_data_hash: place,
             },
             size_of::<EventGroupState>(),
         ),

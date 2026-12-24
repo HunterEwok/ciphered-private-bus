@@ -139,10 +139,13 @@ fn a_member_moves_into_the_next_epoch_once_its_group_is_written() {
         event,
         Event::EpochChanged { epoch: NEXT_EPOCH, group_state_number: EARLIER, role: Role::Member, .. }
     ));
-    let Event::EpochChanged { own_name, group_name, .. } = event else { panic!("not a change of the epoch") };
+    let Event::EpochChanged { own_name, group_name, application_data_hash, .. } = event else {
+        panic!("not a change of the epoch")
+    };
     let core = &nodes[FIRST].core;
     assert_eq!(core.held_names(), (core.event_bytes(own_name), core.event_bytes(group_name)));
     assert_eq!(core.event_bytes(own_name), earlier.lines[FIRST].name);
+    assert_eq!(core.event_bytes(application_data_hash), earlier.application_data_hash);
     // The transfer ends with the session, and the new session is announced over the new Group.
     assert_eq!(confirm_with(&mut nodes[FIRST].core, Status::Ok), [(RecordKind::BootCountAndSeed, ONLY_INDEX)]);
     let announced = poll_message(&mut nodes[FIRST].core).unwrap();

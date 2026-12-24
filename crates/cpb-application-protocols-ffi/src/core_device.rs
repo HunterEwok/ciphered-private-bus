@@ -107,12 +107,27 @@ impl CoreDevice {
                     let place = &raw const (*detail).group_state;
                     let (epoch, group_state_number) = ((*place).epoch, (*place).group_state_number);
                     let role = Role::from_value((*place).role).ok_or(Failure::ARGUMENT)?;
-                    // The protocols do not read the display names.
-                    let (own_name, group_name) = (PayloadPlace::default(), PayloadPlace::default());
+                    // The protocols read neither the display names nor the application data hash.
+                    let nothing = PayloadPlace::default();
+                    let (own_name, group_name, application_data_hash) = (nothing, nothing, nothing);
                     if kind == kinds::EVENT_KIND_EPOCH_CHANGED {
-                        Event::EpochChanged { epoch, group_state_number, role, own_name, group_name }
+                        Event::EpochChanged {
+                            epoch,
+                            group_state_number,
+                            role,
+                            own_name,
+                            group_name,
+                            application_data_hash,
+                        }
                     } else {
-                        Event::GroupStateAccepted { epoch, group_state_number, role, own_name, group_name }
+                        Event::GroupStateAccepted {
+                            epoch,
+                            group_state_number,
+                            role,
+                            own_name,
+                            group_name,
+                            application_data_hash,
+                        }
                     }
                 }
                 kinds::EVENT_KIND_PEER_SESSION_STARTED => {

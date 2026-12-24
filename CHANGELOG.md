@@ -38,7 +38,7 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   them and goes on, the group closure at a group member and at the host, and the one host of each
   epoch, which an owner key update made elsewhere or a group state with another host replaces;
   and the work of the group owner on the host: a group created on a new device, drafts of a group
-  state and their approval, the owner key update and the group closure, each signed through
+  state, with the application data hash the application gives, and their approval, the owner key update and the group closure, each signed through
   a signature request, the group copy the application saves with every change, and a
   device that takes a group copy and becomes the host; the bootstrapping of a new device by a
   bootstrapping code of the host or of the device, or by a short code, with SPAKE2+ or SESPAKE by

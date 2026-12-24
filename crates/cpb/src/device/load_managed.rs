@@ -26,7 +26,7 @@ use super::manage::{Change, ProofHeld, Step, Subject, WithoutState};
 use super::manage_records::Leftover;
 use super::names::{Rule, StopReason};
 use super::store::RecordPlace;
-use super::{Core, DeviceKey, Phase, TakenGroup};
+use super::{Core, DeviceKey, Phase};
 use crate::codec::{CipherSuite, Group};
 use crate::status::Status;
 
@@ -176,7 +176,7 @@ impl Core<'_> {
     pub(super) fn is_given_without_state(&self) -> bool {
         self.phase == Phase::Loading
             && self.loading.is_none()
-            && self.group_taken == TakenGroup::NotYet
+            && !self.group_taken.taken
             && self.given_role().is_ok_and(|role| role == GivenRole::WithoutState)
     }
 
@@ -186,13 +186,12 @@ impl Core<'_> {
     /// Takes the records given back if they make the device a host without a group state, which has no
     /// session to take them with, or a new device with records to delete.
     pub(super) fn take_records_without_state(&mut self) -> Result<(), Failure> {
-        let waits = self.phase == Phase::Loading && self.loading.is_none() && self.group_taken == TakenGroup::NotYet;
+        let waits = self.phase == Phase::Loading && self.loading.is_none() && !self.group_taken.taken;
         let Some(key) = self.device_key.filter(|_| waits && self.removed_by.is_none()) else { return Ok(()) };
         if !matches!(self.given_role()?, GivenRole::WithoutState | GivenRole::NewDevice) {
             return Ok(());
         }
-        let taken = self.take_group_records(key)?;
-        self.group_taken = TakenGroup::Taken(taken);
+        self.take_given_group(key)?;
         if self.shown_group_state.is_some() {
             self.shown_record = RecordPlace::Held;
         }

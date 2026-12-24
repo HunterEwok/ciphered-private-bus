@@ -139,8 +139,11 @@ pub fn group_state_length(suite: CipherSuite) -> usize {
         NUMBER_FIELD,
         LINE_INDEX_FIELD,
         NUMBER_FIELD,
+        // `group_name_hash` and `application_data_hash`.
+        lengths.hash,
         lengths.hash,
         LINE_INDEX_FIELD,
+        // `root` and `key_root`.
         lengths.hash,
         lengths.hash,
         lengths.owner_signature,
@@ -152,7 +155,9 @@ pub fn group_state_length(suite: CipherSuite) -> usize {
 /// Bytes of a `GroupState` of `suite` before its `line_count`, in any minor version (format 6.1).
 #[must_use]
 pub fn line_count_place(suite: CipherSuite) -> usize {
-    [SUITE_FIELD, group_length(suite), NUMBER_FIELD, LINE_INDEX_FIELD, NUMBER_FIELD, suite.lengths().hash]
+    let hash = suite.lengths().hash;
+    // Before it stand `group_name_hash` and `application_data_hash`.
+    [SUITE_FIELD, group_length(suite), NUMBER_FIELD, LINE_INDEX_FIELD, NUMBER_FIELD, hash, hash]
         .into_iter()
         .fold(MESSAGE_HEADER_LENGTH, usize::saturating_add)
 }
@@ -709,6 +714,51 @@ pub struct AcceptedCertificate {
     pub hash: [u8; MAX_HASH_LENGTH],
 }
 
+/// The application data hash of a group state (`cpb_application_data_hash`; format 5), which the core
+/// neither computes nor interprets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ApplicationDataHash {
+    length: u8,
+    bytes: [u8; MAX_HASH_LENGTH],
+}
+
+impl ApplicationDataHash {
+    /// None: the core holds no group state.
+    pub const NONE: Self = Self { length: 0, bytes: [0; MAX_HASH_LENGTH] };
+
+    /// The hash `hash`, or `None` if it is longer than the interface carries.
+    #[must_use]
+    pub fn new(hash: &[u8]) -> Option<Self> {
+        let mut held = Self::NONE;
+        held.bytes.get_mut(..hash.len())?.copy_from_slice(hash);
+        held.length = u8::try_from(hash.len()).ok()?;
+        Some(held)
+    }
+
+    /// The hash; empty for none.
+    #[must_use]
+    pub fn as_bytes(&self) -> &[u8] {
+        self.bytes.get(..usize::from(self.length)).unwrap_or(&[])
+    }
+
+    /// `length` of the interface.
+    #[must_use]
+    pub const fn length(&self) -> u8 {
+        self.length
+    }
+
+    /// `bytes` of the interface, zeros after the hash.
+    #[must_use]
+    pub const fn padded_bytes(&self) -> &[u8; MAX_HASH_LENGTH] {
+        &self.bytes
+    }
+}
+
+/// The application data hash of `state`, as the core keeps it.
+pub(super) fn held_data_hash(state: &GroupState<'_>) -> Result<ApplicationDataHash, Failure> {
+    ApplicationDataHash::new(state.application_data_hash).ok_or_else(|| internal(here!()))
+}
+
 /// What the core keeps in its own structure of the group it holds; the records stay in their
 /// areas.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -730,6 +780,8 @@ pub struct HeldGroup {
     pub own_index: u16,
     /// `max_session_lifetime`, in seconds.
     pub max_session_lifetime: u32,
+    /// `application_data_hash` of the group state.
+    pub application_data_hash: ApplicationDataHash,
     /// `RefHash("CPB group state", to_be_signed)` of the group state, its first Nh bytes.
     pub group_state_hash: [u8; MAX_HASH_LENGTH],
     /// The last group state certificate accepted for this group state, if any.
@@ -927,6 +979,7 @@ pub fn take_group(
         line_count: state.line_count,
         own_index,
         max_session_lifetime: state.max_session_lifetime,
+        application_data_hash: held_data_hash(&state)?,
         group_state_hash,
         certificate,
         generation: state_record.generation,

@@ -124,6 +124,8 @@ mod unit_copied;
 #[cfg(test)]
 mod unit_core;
 #[cfg(test)]
+mod unit_data_hash;
+#[cfg(test)]
 mod unit_drafts;
 #[cfg(test)]
 mod unit_ending;
@@ -233,8 +235,8 @@ use self::failure::{
     Failure, SECTION_DIAGNOSTICS, SECTION_END, SECTION_NUMBERS, SECTION_PARTS, SECTION_RANDOMNESS, SECTION_RECORDS,
     SECTION_REMOVAL, SECTION_START, SECTION_SUITES, here,
 };
-use self::group::HeldGroup;
 use self::group::NEXT_INDEX;
+use self::group::{ApplicationDataHash, HeldGroup};
 use self::log::{KeyReference, LogQueue, LogRecord};
 use self::manage_records::ManagedRecord;
 use self::names::{DiagnosticsMode, KeyLocation, LogLevel, RecordKind, Role, StopReason, StoreOperation};
@@ -763,11 +765,21 @@ enum Phase {
 
 /// What a start of a session took of the records of the group given back.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum TakenGroup {
+struct TakenGroup {
+    /// Whether a start has taken them.
+    taken: bool,
+    /// The group they hold, if any.
+    group: Option<HeldGroup>,
+}
+
+impl TakenGroup {
     /// No start has taken them yet.
-    NotYet,
-    /// Taken: the group they hold, if any.
-    Taken(Option<HeldGroup>),
+    const NOT_YET: Self = Self { taken: false, group: None };
+
+    /// Taken: they hold `group`, if any.
+    const fn holding(group: Option<HeldGroup>) -> Self {
+        Self { taken: true, group }
+    }
 }
 
 /// The device key the core holds: its suite, where its private key is, and whether its record is
@@ -842,6 +854,8 @@ pub struct CoreState {
     pub state_version: u64,
     /// The devices whose sessions the core holds.
     pub peer_count: u32,
+    /// The application data hash of the group state it holds; none without one (format 5, 6.1).
+    pub application_data_hash: ApplicationDataHash,
 }
 
 /// The core of one device (`cpb_core`).
@@ -1022,7 +1036,7 @@ impl<'m> Core<'m> {
             former_host: former_host::FormerHost::default(),
             management: manage::Management::default(),
             held_index: ONLY_INDEX,
-            group_taken: TakenGroup::NotYet,
+            group_taken: TakenGroup::NOT_YET,
             group: None,
             hosted: None,
             session: None,
@@ -1264,7 +1278,7 @@ impl<'m> Core<'m> {
     ) -> Result<(), Failure> {
         self.check_not_wiped()?;
         // A start of a session that failed took the records given back.
-        if self.phase != Phase::Loading || self.group_taken != TakenGroup::NotYet {
+        if self.phase != Phase::Loading || self.group_taken.taken {
             return Err(Failure::new(Status::WrongState, SECTION_START, here!()));
         }
         let invalid_argument = |location| Failure::new(Status::InvalidArgument, SECTION_PARTS, location);
@@ -1478,6 +1492,14 @@ impl<'m> Core<'m> {
             }
             _ => Err(Failure::new(Status::InvalidRecord, SECTION_RECORDS, here!())),
         }
+    }
+
+    /// The group in the records given back, which the first start that asks for it takes.
+    fn take_given_group(&mut self, key: DeviceKey) -> Result<Option<HeldGroup>, Failure> {
+        if !self.group_taken.taken {
+            self.group_taken = TakenGroup::holding(self.take_group_records(key)?);
+        }
+        Ok(self.group_taken.group)
     }
 
     /// Checks the records of the group given back, together, and keeps what the core holds of it
@@ -1921,7 +1943,7 @@ impl<'m> Core<'m> {
         // restart (format 7.6; `api.md` 7.4); one that was the host deletes its records first.
         if let Some(group_state_number) = self.removed_by {
             if self.take_records_of_a_removed_host() {
-                self.group_taken = TakenGroup::Taken(None);
+                self.group_taken = TakenGroup::holding(None);
                 self.phase = Phase::Started;
                 self.end_after_deletions(Ending::Removed { group_state_number });
             } else {
@@ -1938,15 +1960,7 @@ impl<'m> Core<'m> {
             return Err(Failure::new(Status::WrongState, SECTION_START, here!()));
         }
         // The records are all given back before the first session (`api.md` 3.1).
-        let group = match (self.phase, self.group_taken) {
-            (Phase::Loading, TakenGroup::Taken(taken)) => taken,
-            (Phase::Loading, TakenGroup::NotYet) => {
-                let taken = self.take_group_records(key)?;
-                self.group_taken = TakenGroup::Taken(taken);
-                taken
-            }
-            _ => self.group,
-        };
+        let group = if self.phase == Phase::Loading { self.take_given_group(key)? } else { self.group };
         // A device in a group sends what depends on its device key: not before its record is
         // confirmed (`api.md` 5.2).
         if group.is_some() && !key.stored {
@@ -2571,6 +2585,7 @@ impl<'m> Core<'m> {
             device: self.device_reference().unwrap_or(KeyReference::NONE),
             state_version: self.state_version,
             peer_count: if self.phase == Phase::Wiped { 0 } else { self.peer_count() },
+            application_data_hash: group.map_or(ApplicationDataHash::NONE, |group| group.application_data_hash),
         }
     }
 

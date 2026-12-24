@@ -25,6 +25,7 @@ use cpb::codec::CipherSuite;
 use cpb::device::config::{Config, Limits, MAX_CONFIGURED_SUITES, MAX_OBJECT_SIZE};
 use cpb::device::events::Event;
 use cpb::device::failure::{Failure, SECTION_ARGUMENTS, SECTION_STRUCTURE_SIZES};
+use cpb::device::group::ApplicationDataHash;
 use cpb::device::log::{KeyReference, LogRecord, MAX_HASH_LENGTH};
 
 use crate::fields::{given_reference, lent, write_fields};
@@ -180,6 +181,22 @@ impl From<&KeyReference> for KeyReferenceFields {
     }
 }
 
+/// `cpb_application_data_hash`.
+#[derive(Clone, Copy, Debug)]
+#[repr(C)]
+pub struct ApplicationDataHashFields {
+    /// `length`.
+    pub length: u8,
+    /// `bytes`.
+    pub bytes: [u8; MAX_HASH_LENGTH],
+}
+
+impl From<&ApplicationDataHash> for ApplicationDataHashFields {
+    fn from(hash: &ApplicationDataHash) -> Self {
+        Self { length: hash.length(), bytes: *hash.padded_bytes() }
+    }
+}
+
 /// `cpb_log_record` of the first minor version, field for field.
 #[derive(Clone, Copy, Debug)]
 #[repr(C)]
@@ -248,6 +265,8 @@ pub struct CoreStateFields {
     pub state_version: u64,
     /// `peer_count`.
     pub peer_count: u32,
+    /// `application_data_hash`.
+    pub application_data_hash: ApplicationDataHashFields,
 }
 
 /// `cpb_transport_address`.
@@ -349,6 +368,8 @@ pub struct EventGroupState {
     pub own_display_name: LentBytes,
     /// `group_display_name`.
     pub group_display_name: LentBytes,
+    /// `application_data_hash`.
+    pub application_data_hash: LentBytes,
 }
 
 /// `cpb_event_device`.
@@ -1020,7 +1041,8 @@ pub unsafe extern "C" fn cpb_core_confirm_store(
 }
 
 /// Bytes the core lends for an event: a display name or a payload in `bytes`, the group's display
-/// name in `group_name`, and the number of a bootstrapping code in `code_number`.
+/// name in `group_name`, the application data hash of a group state in `application_data_hash`, and the
+/// number of a bootstrapping code in `code_number`.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct EventLent<'a> {
     /// The display name of the device or the payload the event names; the own display name for
@@ -1029,6 +1051,8 @@ pub(crate) struct EventLent<'a> {
     /// The group's display name, for `CPB_EVENT_GROUP_STATE_ACCEPTED` and
     /// `CPB_EVENT_EPOCH_CHANGED`.
     pub(crate) group_name: &'a [u8],
+    /// The application data hash, for the same two events.
+    pub(crate) application_data_hash: &'a [u8],
     /// The code number, for the events of bootstrapping.
     pub(crate) code_number: &'a [u8],
 }
@@ -1129,6 +1153,7 @@ pub(crate) unsafe fn write_event(
                         role: role.value(),
                         own_display_name: lent(lent_bytes),
                         group_display_name: lent(lent_by_core.group_name),
+                        application_data_hash: lent(lent_by_core.application_data_hash),
                     }
                 );
             }
@@ -1212,16 +1237,17 @@ pub unsafe extern "C" fn cpb_core_poll_event(core: *mut CoreHandle, event: *mut 
                 }
                 Event::AdmissionRequestHeld { name, .. } => EventLent {
                     bytes: core.event_bytes(name),
-                    group_name: &[],
                     code_number: core.event_code_number().as_bytes(),
+                    ..EventLent::default()
                 },
                 Event::Bootstrapped { .. } | Event::BootstrappingCodeClosed { .. } => {
                     EventLent { code_number: core.event_code_number().as_bytes(), ..EventLent::default() }
                 }
-                Event::GroupStateAccepted { own_name, group_name, .. }
-                | Event::EpochChanged { own_name, group_name, .. } => EventLent {
+                Event::GroupStateAccepted { own_name, group_name, application_data_hash, .. }
+                | Event::EpochChanged { own_name, group_name, application_data_hash, .. } => EventLent {
                     bytes: core.event_bytes(own_name),
                     group_name: core.event_bytes(group_name),
+                    application_data_hash: core.event_bytes(application_data_hash),
                     code_number: &[],
                 },
                 _ => EventLent::default(),
@@ -1348,6 +1374,7 @@ pub(crate) unsafe fn write_state(out: *mut CoreStateFields, snapshot: &CoreState
                 device: KeyReferenceFields::from(&snapshot.device),
                 state_version: snapshot.state_version,
                 peer_count: snapshot.peer_count,
+                application_data_hash: ApplicationDataHashFields::from(&snapshot.application_data_hash),
             }
         );
     }

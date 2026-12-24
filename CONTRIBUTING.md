@@ -73,6 +73,8 @@ The rest of this file records the conventions the maintainer follows.
   python3 .github/scripts/check_format.py
   python3 .github/scripts/check_front_page.py
   python3 .github/scripts/check_api.py
+  python3 .github/scripts/check_versions.py
+  python3 .github/scripts/build_platforms.py table --check
   python3 .github/scripts/check_test_layout.py
   sh .github/scripts/compile_header.sh
   sh .github/scripts/lint.sh local
@@ -102,14 +104,26 @@ The rest of this file records the conventions the maintainer follows.
   checks this in files, file names, commit messages, branch names, and pull request text;
   the rules and how to add a term are in [`.github/vale/`](.github/vale/README.md). Run
   `vale <file>` to check one file.
+- **Fuzz targets.** `tools/fuzz/` gives the crate `cpb` any bytes as messages, packet contents and stored
+  records. CI runs them every night; `python3 tools/run_fuzzers.py SECONDS FOLDER` runs them here
+  ([tools/fuzz/README.md](tools/fuzz/README.md)). An input at which a target failed becomes a test in the
+  change that corrects the fault.
 - **Pull requests & branch protection.** Changes go into `main` through pull requests.
 - **Commit messages.** Short summary line in the imperative mood (e.g., `"Add packet header
   parser"`), followed by a blank line and details if needed.
 - **Changelog.** User-visible or protocol-visible changes go into
   [CHANGELOG.md](CHANGELOG.md) under *Unreleased*.
+- **Speed.** An operation of the library may take only a little more instructions after a change than
+  before it. When more is meant, add an entry of `[[speed.accepted_growth]]` with the reason to
+  `.github/measurements.toml` in the same change. `python3 .github/scripts/measure_speed.py main`
+  compares as CI does (requires Valgrind).
 - **Rust code.** `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and
   `cargo test` must pass. New protocol or cryptographic code must include unit tests and,
   where applicable, deterministic test vectors.
+- **Coverage.** The tests of each crate keep the share of its lines that `.github/coverage-floors.toml`
+  names; `sh .github/scripts/measure_coverage.sh FOLDER` measures it as CI does. To see which lines
+  of a crate no test reaches, run `cargo llvm-cov --package CRATE --all-features --html` (requires
+  `cargo install cargo-llvm-cov`).
 - **Specification sync.** Any change to how the bus handles the group state, sessions,
   bootstrapping, packets and their keys, or the encoding of messages must update the
   specification in `docs/spec/` and, where they cover it, the models in `models/` in the same

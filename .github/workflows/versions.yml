@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# Checks the version of the workspace and of both C interfaces by the rules of docs/versioning.md:
+# compares the interfaces with those of the last release tag.
+
+name: versions
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: versions-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  versions:
+    name: versions
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The tags of the releases, with their files.
+          fetch-depth: 0
+      - name: Test the checker of the versions
+        run: python3 -m unittest discover -s .github/scripts -p 'test_check_versions.py'
+      - name: Compare the interfaces with the last release
+        run: python3 .github/scripts/check_versions.py

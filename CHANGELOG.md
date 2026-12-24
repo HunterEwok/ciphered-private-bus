@@ -8,6 +8,12 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Added
 
+- Rules of versions and compatibility in `docs/versioning.md`; CI compares both C interfaces with those
+  of the last release and fails if a change lacks the version it needs.
+- List of the platforms the static libraries build for in `docs/platforms.md`; CI builds every one of
+  them and runs the tests on an emulated big-endian and an emulated 32-bit Arm processor.
+- Reproducible build of the static libraries (`.github/scripts/reproducible_build.py`): two builds of the same
+  source in different folders give the same bytes, which CI checks for five targets.
 - Reference implementation of the core in development: `crates/cpb` reads and writes every
   message and packet of the format, counts toward its limits, and provides the six cipher suites
   (0x0001 to 0x0004 by default, 0x0005 and 0x0006 by Cargo feature) with the key derivation of the
@@ -143,6 +149,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   builds `include/cpb.h` and the reference tables from it, checks it against the message
   format and the traceability table `docs/spec/api-trace.toml`, and CI compiles the header
   with GCC and Clang.
+- Fuzz targets for cargo-fuzz in `tools/fuzz/`: any bytes as a message, as the content of a packet and as
+  a stored record. CI runs them every night, and measures which lines of the core the conformance suite
+  reaches.
 - Model of the bus in first-order logic, proved for any number of devices, sessions and
   transfers, in `models/bus/`, with checks that the proof is not empty.
 - Traceability of the goals to the models in `models/goals-trace.toml`: each sentence of the goals
@@ -155,14 +164,16 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   `ALL PASS`.
 - Symbolic model of the keys and messages of the bus in `models/keys/`: the origin of every
   message, and bootstrapping of a new device with a bootstrapping code.
-- The conformance suite runs in CI on the library that each change builds, all but its long tests: the
-  tests of the core dealt out to four jobs with `tools/run_tests.py --part`, and the tests of the
-  application protocols.
+- The conformance suite runs in CI on the library that each change builds: the tests of
+  the core dealt out to four jobs with `tools/run_tests.py --part`, and the tests of the application
+  protocols.
 - Terminology check with [Vale](https://vale.sh) in the hygiene check (CI and Git hooks);
   rules in `.github/vale/`.
 - Linters in CI and the pre-commit hook: ShellCheck, Ruff, wemake-python-styleguide (bare
   numbers and long names), typos, markdownlint-cli2, actionlint, editorconfig-checker, and
   lychee for links on every pull request and weekly.
+- Coverage of the crates in CI: `check_coverage.py` counts the lines that the tests of each crate
+  reach and fails when a crate falls below its floor in `.github/coverage-floors.toml`.
 - Initial repository setup, licensing (`MPL-2.0` for code, `CC-BY-4.0` for specification),
   branding policy, and contributor documentation.
 - Rust Cargo workspace with a pinned toolchain, shared lints, and a placeholder `cpb`
@@ -170,6 +181,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 - CI for Rust (formatting, Clippy, tests on Linux, macOS, and Windows, MSRV check) and
   dependency policy checks with `cargo-deny`.
 - OpenSSF Scorecard and GitHub Actions workflow auditing.
+- Speed check in CI: `measure_speed.py` counts the instructions of a packet, a session, a group state
+  and a request before and after each change, and fails when one grows beyond its limit in
+  `.github/measurements.toml`.
 
 ### Changed
 

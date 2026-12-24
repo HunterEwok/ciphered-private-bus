@@ -2,7 +2,8 @@
 # Copyright (C) 2026 HunterEwok
 
 # What .github/scripts/measure_library.py measures, and the deepest stack that a call of the
-# library may use on every build target (docs/spec/api.md, Section 2.7).
+# library may use on every build target (docs/spec/api.md, Section 2.7); and at the end the operations
+# whose instructions .github/scripts/measure_speed.py counts, and how much each may grow in one change.
 
 # A computer: 64-bit x86 with an operating system. The library calls the listed functions of the
 # platform's C library; their stack belongs to the platform and is not counted.
@@ -154,3 +155,147 @@ without-host-suite-0x0001 = 36864
 
 [deepest_stack_limit_bytes.riscv32imac]
 without-host-suite-0x0001 = 33792
+
+# The operations of the library whose instructions are counted, each as `program` of tools/speed repeats
+# it `times` times with data of `bytes` bytes. `counts` names the functions of the library that are
+# counted, with all they call, on every device of the group. The count is the same every time, unlike
+# the time, so it is compared with that of the commit a change starts from.
+#
+# growth_limit_percent is how much the count may grow in one change. A packet, and a request with its
+# answer, cost the same whatever the random bytes are: 1 percent. A new session and a new group state
+# cost up to 0.7 percent more or less with other random bytes: 2 percent. In the post-quantum cipher
+# suites they cost up to two thirds more or less, since ML-DSA repeats its signature a random number of
+# times: they are shown without a limit. The suite 0x0002 is left out, as its owner signature alone
+# takes billions of instructions.
+
+[[speed.operation]]
+name = "packet of 16 bytes, suite 0x0001"
+program = "packet 0x0001"
+times = 10
+bytes = 16
+counts = "cpb_core_*"
+growth_limit_percent = 1
+
+[[speed.operation]]
+name = "packet of 1024 bytes, suite 0x0001"
+program = "packet 0x0001"
+times = 10
+bytes = 1024
+counts = "cpb_core_*"
+growth_limit_percent = 1
+
+[[speed.operation]]
+name = "packet of 16 bytes, suite 0x0003"
+program = "packet 0x0003"
+times = 10
+bytes = 16
+counts = "cpb_core_*"
+growth_limit_percent = 1
+
+[[speed.operation]]
+name = "packet of 1024 bytes, suite 0x0003"
+program = "packet 0x0003"
+times = 10
+bytes = 1024
+counts = "cpb_core_*"
+growth_limit_percent = 1
+
+[[speed.operation]]
+name = "packet of 16 bytes, suite 0x0004"
+program = "packet 0x0004"
+times = 10
+bytes = 16
+counts = "cpb_core_*"
+growth_limit_percent = 1
+
+[[speed.operation]]
+name = "packet of 1024 bytes, suite 0x0004"
+program = "packet 0x0004"
+times = 10
+bytes = 1024
+counts = "cpb_core_*"
+growth_limit_percent = 1
+
+[[speed.operation]]
+name = "new session, suite 0x0001"
+program = "session 0x0001"
+times = 1
+bytes = 0
+counts = "cpb_core_*"
+growth_limit_percent = 2
+
+[[speed.operation]]
+name = "new group state, suite 0x0001"
+program = "state 0x0001"
+times = 1
+bytes = 0
+counts = "cpb_core_*"
+growth_limit_percent = 2
+
+[[speed.operation]]
+name = "new session, suite 0x0003"
+program = "session 0x0003"
+times = 1
+bytes = 0
+counts = "cpb_core_*"
+
+[[speed.operation]]
+name = "new group state, suite 0x0003"
+program = "state 0x0003"
+times = 1
+bytes = 0
+counts = "cpb_core_*"
+
+[[speed.operation]]
+name = "new session, suite 0x0004"
+program = "session 0x0004"
+times = 1
+bytes = 0
+counts = "cpb_core_*"
+
+[[speed.operation]]
+name = "new group state, suite 0x0004"
+program = "state 0x0004"
+times = 1
+bytes = 0
+counts = "cpb_core_*"
+
+[[speed.operation]]
+name = "request and answer of 16 bytes, application protocols"
+program = "echo 0x0001"
+times = 10
+bytes = 16
+counts = "cpb_protocols_*"
+growth_limit_percent = 1
+
+[[speed.operation]]
+name = "request and answer of 512 bytes, application protocols"
+program = "echo 0x0001"
+times = 10
+bytes = 512
+counts = "cpb_protocols_*"
+growth_limit_percent = 1
+
+[[speed.operation]]
+name = "request and answer of 16 bytes, core"
+program = "echo 0x0001"
+times = 10
+bytes = 16
+counts = "cpb_core_*"
+growth_limit_percent = 1
+
+[[speed.operation]]
+name = "request and answer of 512 bytes, core"
+program = "echo 0x0001"
+times = 10
+bytes = 512
+counts = "cpb_core_*"
+growth_limit_percent = 1
+
+# A growth above the limit that is meant: the operations, the growth in percent that is accepted and
+# what it is for. An entry counts only in the change that adds it, and may be removed by any later one.
+#
+# [[speed.accepted_growth]]
+# operations = ["packet of 16 bytes, suite 0x0001", "packet of 1024 bytes, suite 0x0001"]
+# percent = 5
+# reason = "what the instructions are for"

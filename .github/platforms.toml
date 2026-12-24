@@ -1,0 +1,155 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# The platforms for which the static libraries of both C interfaces must build.
+# .github/scripts/build_platforms.py builds them (.github/workflows/platforms.yml) and writes the table
+# of docs/platforms.md from this file.
+#
+#   system            what the target is, for the table
+#   group             the job that builds it
+#   standard_library  "source" if the compiler of rust-toolchain.toml comes without the standard library
+#                     of the target: it is then built from its source, with the unstable option build-std
+#   compiler          "xtensa" if the compiler of rust-toolchain.toml does not know the processor;
+#                     .github/scripts/install_xtensa_toolchain.sh installs the one that does
+#   tests             where the tests of the crates run: "machine", on a machine of this platform;
+#                     "emulator", on an emulator of its processor; none if left out
+
+[platform.x86_64-unknown-linux-gnu]
+system = "Linux with glibc, x86-64"
+group = "linux"
+tests = "machine"
+
+[platform.aarch64-unknown-linux-gnu]
+system = "Linux with glibc, 64-bit Arm"
+group = "linux"
+
+[platform.armv7-unknown-linux-gnueabihf]
+system = "Linux with glibc, 32-bit Arm (ARMv7)"
+group = "linux"
+tests = "emulator"
+
+[platform.x86_64-unknown-linux-musl]
+system = "Linux with musl, x86-64"
+group = "linux"
+
+[platform.aarch64-unknown-linux-musl]
+system = "Linux with musl, 64-bit Arm"
+group = "linux"
+
+[platform.armv7-unknown-linux-musleabihf]
+system = "Linux with musl, 32-bit Arm (ARMv7)"
+group = "linux"
+
+[platform.arm-unknown-linux-musleabihf]
+system = "Linux with musl, 32-bit Arm (ARMv6)"
+group = "linux"
+
+[platform.mips-unknown-linux-musl]
+system = "Linux with musl, MIPS, big-endian"
+group = "linux"
+standard_library = "source"
+
+[platform.mipsel-unknown-linux-musl]
+system = "Linux with musl, MIPS, little-endian"
+group = "linux"
+standard_library = "source"
+
+# The processor on which the tests run in big-endian byte order: unlike MIPS, it has its standard
+# library in the compiler of rust-toolchain.toml.
+[platform.powerpc-unknown-linux-gnu]
+system = "Linux with glibc, 32-bit PowerPC, big-endian"
+group = "linux"
+tests = "emulator"
+
+[platform.x86_64-apple-darwin]
+system = "macOS, x86-64"
+group = "apple"
+
+[platform.aarch64-apple-darwin]
+system = "macOS, 64-bit Arm"
+group = "apple"
+tests = "machine"
+
+[platform.aarch64-apple-ios]
+system = "iOS and iPadOS"
+group = "apple"
+
+[platform.aarch64-apple-ios-sim]
+system = "iOS simulator, 64-bit Arm"
+group = "apple"
+
+[platform.x86_64-apple-ios]
+system = "iOS simulator, x86-64"
+group = "apple"
+
+[platform.aarch64-apple-watchos]
+system = "watchOS, 64-bit Arm"
+group = "apple"
+
+[platform.arm64_32-apple-watchos]
+system = "watchOS, 64-bit Arm with 32-bit pointers"
+group = "apple"
+standard_library = "source"
+
+[platform.aarch64-apple-watchos-sim]
+system = "watchOS simulator, 64-bit Arm"
+group = "apple"
+
+[platform.x86_64-pc-windows-msvc]
+system = "Windows with the Microsoft C library, x86-64"
+group = "windows-and-freebsd"
+tests = "machine"
+
+[platform.aarch64-pc-windows-msvc]
+system = "Windows with the Microsoft C library, 64-bit Arm"
+group = "windows-and-freebsd"
+
+[platform.x86_64-pc-windows-gnu]
+system = "Windows with MinGW-w64, x86-64"
+group = "windows-and-freebsd"
+
+[platform.aarch64-pc-windows-gnullvm]
+system = "Windows with MinGW-w64 and LLVM, 64-bit Arm"
+group = "windows-and-freebsd"
+
+[platform.x86_64-unknown-freebsd]
+system = "FreeBSD, x86-64"
+group = "windows-and-freebsd"
+
+[platform.aarch64-unknown-freebsd]
+system = "FreeBSD, 64-bit Arm"
+group = "windows-and-freebsd"
+standard_library = "source"
+
+[platform.aarch64-linux-android]
+system = "Android, 64-bit Arm"
+group = "mobile-and-embedded"
+
+[platform.armv7-linux-androideabi]
+system = "Android, 32-bit Arm (ARMv7)"
+group = "mobile-and-embedded"
+
+[platform.x86_64-linux-android]
+system = "Android, x86-64"
+group = "mobile-and-embedded"
+
+[platform.i686-linux-android]
+system = "Android, 32-bit x86"
+group = "mobile-and-embedded"
+
+[platform.aarch64-unknown-linux-ohos]
+system = "HarmonyOS and OpenHarmony, 64-bit Arm"
+group = "mobile-and-embedded"
+
+[platform.thumbv7em-none-eabihf]
+system = "No operating system, Arm Cortex-M4F and Cortex-M7F"
+group = "mobile-and-embedded"
+
+[platform.riscv32imac-unknown-none-elf]
+system = "No operating system, 32-bit RISC-V, such as ESP32-C6"
+group = "mobile-and-embedded"
+
+[platform.xtensa-esp32s3-none-elf]
+system = "No operating system, ESP32-S3 (Xtensa)"
+group = "esp32-s3"
+compiler = "xtensa"

@@ -31,7 +31,7 @@ FLOORS = """[least_lines_percent]
 core = 90
 interface = 80
 
-[not_measured]
+[without_floor]
 other = "not built"
 """
 CRATES = ("core", "interface", "other")
@@ -117,7 +117,7 @@ class LinesTest(RepositoryTest):
 class FloorsTest(RepositoryTest):
     def test_a_new_crate_needs_a_floor_or_a_reason(self) -> None:
         self.write(Path("crates/fresh/Cargo.toml"), "")
-        self.assert_refused("fresh has no floor, and no reason why it is not measured")
+        self.assert_refused("fresh has no floor, and no reason to be without one")
 
     def test_a_floor_below_the_least_one_is_refused(self) -> None:
         self.write(c.FLOORS, FLOORS.replace("interface = 80", "interface = 79"))
@@ -129,7 +129,7 @@ class FloorsTest(RepositoryTest):
 
     def test_a_crate_with_a_floor_and_a_reason_is_refused(self) -> None:
         self.write(c.FLOORS, FLOORS.replace("core = 90", "core = 90\nother = 90"))
-        self.assert_refused("other has a floor and is named as not measured")
+        self.assert_refused("other has a floor and is named as one without")
 
     def test_a_file_of_floors_of_another_form_is_refused(self) -> None:
         for text, reason in (

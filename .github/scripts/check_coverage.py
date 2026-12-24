@@ -10,7 +10,7 @@ the CodeQL configuration names, which check_test_layout.py keeps true, or one in
 such a file. It fails when
 
 - a crate is below its floor;
-- a crate of crates/ has neither a floor nor a reason why it is not measured, has both, or is not in
+- a crate of crates/ has neither a floor nor a reason to be without one, has both, or is not in
   the reports though it has a floor;
 - a floor is below LEAST_FLOOR, or names no crate;
 - a report has a file outside crates/, or two reports have one file.
@@ -39,7 +39,7 @@ import check_test_layout
 ROOT = Path(__file__).resolve().parents[2]
 FLOORS = Path(".github") / "coverage-floors.toml"
 FLOORS_TABLE = "least_lines_percent"
-NOT_MEASURED_TABLE = "not_measured"
+WITHOUT_FLOOR_TABLE = "without_floor"
 CRATES = check_test_layout.CRATES
 # The statement coverage that the silver level of the OpenSSF Best Practices badge asks for.
 LEAST_FLOOR = 80
@@ -77,10 +77,10 @@ class Lines:
 
 @dataclass
 class Floors:
-    """The file of floors: the least percent of each crate, and the crates not measured."""
+    """The file of floors: the least percent of each crate, and the crates without one."""
 
     percents: dict[str, int] = field(default_factory=dict)
-    not_measured: dict[str, str] = field(default_factory=dict)
+    without_floor: dict[str, str] = field(default_factory=dict)
 
 
 def read_floors(root: Path) -> Floors:
@@ -89,16 +89,16 @@ def read_floors(root: Path) -> Floors:
         tables = tomllib.loads(text)
     except tomllib.TOMLDecodeError as error:
         raise CoverageError(f"{FLOORS}: {error}") from error
-    unknown = set(tables) - {FLOORS_TABLE, NOT_MEASURED_TABLE}
+    unknown = set(tables) - {FLOORS_TABLE, WITHOUT_FLOOR_TABLE}
     if unknown:
         raise CoverageError(f"{FLOORS}: unknown table {', '.join(sorted(unknown))}")
-    floors = Floors(tables.get(FLOORS_TABLE, {}), tables.get(NOT_MEASURED_TABLE, {}))
+    floors = Floors(tables.get(FLOORS_TABLE, {}), tables.get(WITHOUT_FLOOR_TABLE, {}))
     for crate, percent in floors.percents.items():
         if type(percent) is not int:
             raise CoverageError(f"{FLOORS}: the floor of {crate} is not a whole number")
-    for crate, reason in floors.not_measured.items():
+    for crate, reason in floors.without_floor.items():
         if not isinstance(reason, str) or not reason.strip():
-            raise CoverageError(f"{FLOORS}: {crate} is not measured, and no reason is given")
+            raise CoverageError(f"{FLOORS}: {crate} is without a floor, and no reason is given")
     return floors
 
 
@@ -154,7 +154,7 @@ def errors_of_floors(floors: Floors, crates: set[str]) -> list[str]:
     """What is wrong in the file of floors itself, whatever the tests reach."""
     errors = [
         f"{FLOORS}: {crate} is no crate of {CRATES}/"
-        for crate in sorted({*floors.percents, *floors.not_measured} - crates)
+        for crate in sorted({*floors.percents, *floors.without_floor} - crates)
     ]
     errors += [
         f"{FLOORS}: the floor of {crate}, {percent} %, is below {LEAST_FLOOR} %"
@@ -162,10 +162,10 @@ def errors_of_floors(floors: Floors, crates: set[str]) -> list[str]:
         if percent < LEAST_FLOOR
     ]
     for crate in sorted(crates):
-        if crate in floors.percents and crate in floors.not_measured:
-            errors.append(f"{FLOORS}: {crate} has a floor and is named as not measured")
-        elif crate not in floors.percents and crate not in floors.not_measured:
-            errors.append(f"{FLOORS}: {crate} has no floor, and no reason why it is not measured")
+        if crate in floors.percents and crate in floors.without_floor:
+            errors.append(f"{FLOORS}: {crate} has a floor and is named as one without")
+        elif crate not in floors.percents and crate not in floors.without_floor:
+            errors.append(f"{FLOORS}: {crate} has no floor, and no reason to be without one")
     return errors
 
 

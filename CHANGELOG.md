@@ -163,6 +163,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 - Linters in CI and the pre-commit hook: ShellCheck, Ruff, wemake-python-styleguide (bare
   numbers and long names), typos, markdownlint-cli2, actionlint, editorconfig-checker, and
   lychee for links on every pull request and weekly.
+- Coverage of the crates in CI: `check_coverage.py` counts the lines that the tests of each crate
+  reach and fails when a crate falls below its floor in `.github/coverage-floors.toml`.
 - Initial repository setup, licensing (`MPL-2.0` for code, `CC-BY-4.0` for specification),
   branding policy, and contributor documentation.
 - Rust Cargo workspace with a pinned toolchain, shared lints, and a placeholder `cpb`

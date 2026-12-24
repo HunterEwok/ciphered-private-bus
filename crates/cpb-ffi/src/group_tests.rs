@@ -17,17 +17,13 @@ use cpb::device::events::{
 };
 use cpb::device::names::KeyLocation;
 use cpb::device::session::{PURPOSE_SESSION_ANNOUNCEMENT, SIGNING_KEY_DEVICE};
-use cpb::device::transmit::{DESTINATION_ALL_DEVICES, DESTINATION_DEVICE, DESTINATION_REPLY};
 use cpb::status::Status;
 
 use crate::core_api::*;
 use crate::device_tests::*;
 use crate::host_api::{cpb_core_cancel_suspension, cpb_core_certify_group_state, cpb_core_suspend_member};
-use crate::peer_api::{PeerStateFields, cpb_core_get_peer, cpb_core_get_peer_address, cpb_core_receive};
-use crate::session_api::{
-    SignatureRequestFields, Transmit, cpb_core_cancel_signature_request, cpb_core_poll_signature_request,
-    cpb_core_poll_transmit,
-};
+use crate::peer_api::{PeerStateFields, cpb_core_get_peer, cpb_core_get_peer_address};
+use crate::session_api::{SignatureRequestFields, cpb_core_cancel_signature_request, cpb_core_poll_signature_request};
 use crate::transfer_api::{
     cpb_core_cancel_transfer, cpb_core_forget_packets, cpb_core_forget_transfers, cpb_core_open_transfer,
     cpb_core_send_data, cpb_core_set_receive_limit,
@@ -58,8 +54,6 @@ const ADDRESSES_SEEN: u32 = 1;
 /// The time of the sessions, in milliseconds, and the time of each later call.
 pub(crate) const START_TIME: u64 = 1_000;
 pub(crate) const LATER_TIME: u64 = 2_000;
-/// The most rounds of carrying messages before the group is taken as settled.
-const MOST_ROUNDS: usize = 16;
 /// The application protocol and the length of the transfer of the test.
 const PROTOCOL: u16 = 9;
 const TRANSFER_LENGTH: u32 = 128;
@@ -111,7 +105,7 @@ fn group() -> Vec<Device> {
 /// started.
 pub(crate) fn device_of_group(device: usize, limits: CoreLimits) -> Device {
     let location = if device == EXTERNAL_MEMBER { KeyLocation::External } else { KeyLocation::InLibrary };
-    let made = fresh_device(device, location, limits);
+    let made = fresh_device(SUITE, device, location, limits);
     let core = made.core;
     for entry in entries().iter().filter(|entry| entry.device == device) {
         // SAFETY: the core is live and the bytes are the file's.
@@ -137,69 +131,6 @@ pub(crate) fn device_of_group(device: usize, limits: CoreLimits) -> Device {
     assert_eq!(status(unsafe { cpb_core_start_session(core, START_TIME) }), Status::Ok);
     store_all(core);
     made.with_current_reference()
-}
-
-/// Whether two key references name the same device.
-pub(crate) fn same_device(first: &KeyReferenceFields, second: &KeyReferenceFields) -> bool {
-    first.length == second.length
-        && first.bytes[..usize::from(first.length)] == second.bytes[..usize::from(first.length)]
-}
-
-/// Carries the messages of every device to the devices they are for until none sends more, and
-/// confirms the records each writes; the number of parts carried.
-pub(crate) fn settle(devices: &[Device], now: u64) -> usize {
-    let mut carried = 0_usize;
-    for _ in 0..MOST_ROUNDS {
-        let mut moved = false;
-        for (from, sender) in devices.iter().enumerate() {
-            loop {
-                // SAFETY: plain data, filled by the call.
-                let mut transmit: Transmit = unsafe { core::mem::zeroed() };
-                transmit.struct_size = u32::try_from(size_of::<Transmit>()).unwrap();
-                // SAFETY: the core is live and the structure is the test's.
-                let polled = status(unsafe { cpb_core_poll_transmit(sender.core, &raw mut transmit) });
-                if polled == Status::Empty {
-                    break;
-                }
-                assert_eq!(polled, Status::Ok);
-                moved = true;
-                carried = carried.checked_add(1).unwrap();
-                let destination = transmit.destination;
-                for (_, receiver) in devices.iter().enumerate().filter(|(to, _)| *to != from) {
-                    let reaches = match destination.kind {
-                        DESTINATION_ALL_DEVICES => true,
-                        DESTINATION_DEVICE => same_device(&destination.device, &receiver.reference),
-                        DESTINATION_REPLY => {
-                            destination.transport_address.length == receiver.address.length
-                                && destination.transport_address.bytes == receiver.address.bytes
-                        }
-                        other => panic!("destination kind {other}"),
-                    };
-                    if reaches {
-                        // SAFETY: the core is live; the part is lent until the next call of the sender.
-                        let _ = unsafe {
-                            cpb_core_receive(
-                                receiver.core,
-                                now,
-                                &raw const sender.address,
-                                transmit.message_length,
-                                transmit.offset,
-                                transmit.part.bytes,
-                                transmit.part.length,
-                            )
-                        };
-                    }
-                }
-            }
-        }
-        for device in devices {
-            store_all(device.core);
-        }
-        if !moved {
-            return carried;
-        }
-    }
-    panic!("the group does not settle");
 }
 
 /// The events `core` has waiting, polled, each with a copy of the payload it lends: the bytes stay

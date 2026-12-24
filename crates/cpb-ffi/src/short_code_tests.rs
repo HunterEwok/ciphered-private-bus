@@ -174,8 +174,8 @@ mod with_host {
     use super::*;
     use crate::bootstrap_api::cpb_core_revoke_bootstrapping_code;
     use crate::core_api::{CoreHandle, Store, cpb_core_confirm_store, cpb_core_poll_store};
-    use crate::device_tests::state_of;
-    use crate::group_tests::{HOST, device_of_group, settle};
+    use crate::device_tests::{settle, state_of};
+    use crate::group_tests::{HOST, device_of_group};
     use crate::peer_api::cpb_core_receive;
     use crate::session_api::{Transmit, cpb_core_poll_transmit};
 

@@ -701,7 +701,7 @@ tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vector
 id = "R-026"
 section = "7.4"
 phrase = "The receiver checks it in this order, and discards the whole message at the first check that fails:"
-tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_host_lines_whose_host_line_proof_fails", "tests/conformance/tests/captured_group_states.rs::member_takes_no_group_state_signed_for_another_group"]
+tests = ["tests/conformance/tests/application_data.rs::a_member_takes_any_signed_hash_and_no_changed_one", "tests/conformance/tests/captured_group_states.rs::member_discards_host_lines_whose_host_line_proof_fails", "tests/conformance/tests/captured_group_states.rs::member_takes_no_group_state_signed_for_another_group"]
 
 [[receiver_check]]
 id = "R-027"
@@ -869,7 +869,7 @@ tests = ["tests/conformance/tests/captured_group_states.rs::new_device_discards_
 id = "R-054"
 section = "9.7"
 phrase = "The receiver takes the packet only if `owner_key_updates`, `group_state`, `host_line`, `own_line` and `own_absence` pass the checks 1, 2, 4 and 5 of a HostLine (Section 7.4), and discards the whole packet otherwise; in place of check 3, the last item below says what it takes when `group_state` is not later than the group state it holds."
-tests = ["tests/conformance/tests/captured_group_states.rs::member_takes_no_group_state_signed_for_another_group", "tests/conformance/tests/captured_host_lines.rs::an_update_packet_that_fails_a_check_moves_the_member_nowhere", "tests/conformance/tests/failed_packets.rs::an_update_packet_in_parts_with_a_broken_tag_leaves_no_trace", "tests/conformance/tests/failed_packets.rs::an_update_packet_with_a_broken_tag_leaves_the_epoch"]
+tests = ["tests/conformance/tests/application_data.rs::a_member_takes_any_signed_hash_and_no_changed_one", "tests/conformance/tests/captured_group_states.rs::member_takes_no_group_state_signed_for_another_group", "tests/conformance/tests/captured_host_lines.rs::an_update_packet_that_fails_a_check_moves_the_member_nowhere", "tests/conformance/tests/failed_packets.rs::an_update_packet_in_parts_with_a_broken_tag_leaves_no_trace", "tests/conformance/tests/failed_packets.rs::an_update_packet_with_a_broken_tag_leaves_the_epoch"]
 
 [[receiver_check]]
 id = "R-055"
@@ -996,7 +996,7 @@ tests = ["tests/conformance/tests/group_copy_checks.rs::a_group_copy_that_fails_
 id = "R-079"
 section = "11.5"
 phrase = "The owner signature of the GroupState in `full_group_state` verifies over its Group, and the lines and the display names agree with it (Sections 6.3 and 6.4)."
-tests = ["tests/conformance/tests/captured_group_states.rs::a_group_copy_whose_display_names_do_not_match_is_not_taken", "tests/conformance/tests/group_copy_checks.rs::a_group_copy_that_fails_a_check_is_not_taken"]
+tests = ["tests/conformance/tests/application_data.rs::a_new_host_goes_on_with_the_hash_of_the_group_copy", "tests/conformance/tests/captured_group_states.rs::a_group_copy_whose_display_names_do_not_match_is_not_taken", "tests/conformance/tests/group_copy_checks.rs::a_group_copy_that_fails_a_check_is_not_taken"]
 
 [[receiver_check]]
 id = "R-080"
@@ -1740,13 +1740,13 @@ tests = ["tests/conformance/tests/captured_group_states.rs::a_group_copy_whose_d
 id = "T-123"
 state = "Host without a group state"
 input = "`cpb_core_draft_begin`, `cpb_core_draft_add_member`, `cpb_core_draft_remove_member`, `cpb_core_draft_set_permissions`, `cpb_core_draft_set_session_lifetime`, `cpb_core_draft_set_group_name`, `cpb_core_draft_set_application_data_hash`"
-tests = ["tests/conformance/tests/life_cycle.rs::the_creator_hosts_the_first_group_state_and_certifies_it"]
+tests = ["tests/conformance/tests/application_data.rs::a_new_host_goes_on_with_the_hash_of_the_group_copy", "tests/conformance/tests/application_data.rs::the_first_group_state_has_the_hash_its_draft_was_given", "tests/conformance/tests/life_cycle.rs::the_creator_hosts_the_first_group_state_and_certifies_it"]
 
 [[transition]]
 id = "T-124"
 state = "Host without a group state certificate, Host"
 input = "`cpb_core_draft_begin`, `cpb_core_draft_add_member`, `cpb_core_draft_remove_member`, `cpb_core_draft_set_permissions`, `cpb_core_draft_set_session_lifetime`, `cpb_core_draft_set_group_name`, `cpb_core_draft_set_application_data_hash`"
-tests = ["tests/conformance/tests/drafts.rs::a_draft_keeps_the_line_of_the_host_and_the_limit_of_the_core", "tests/conformance/tests/life_cycle.rs::a_draft_takes_no_second_line_of_one_key", "tests/conformance/tests/life_cycle.rs::bootstrapped_device_becomes_a_group_member"]
+tests = ["tests/conformance/tests/application_data.rs::a_draft_keeps_the_application_data_hash_until_it_is_changed", "tests/conformance/tests/drafts.rs::a_draft_keeps_the_line_of_the_host_and_the_limit_of_the_core", "tests/conformance/tests/life_cycle.rs::a_draft_takes_no_second_line_of_one_key", "tests/conformance/tests/life_cycle.rs::bootstrapped_device_becomes_a_group_member"]
 
 [[transition]]
 id = "T-125"

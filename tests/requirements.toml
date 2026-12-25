@@ -1272,7 +1272,7 @@ tests = ["tests/conformance/tests/codes.rs::a_lost_bootstrap_acknowledgement_is_
 id = "T-036"
 state = "Host without a group state certificate, Host"
 input = "`short_code_announcement`"
-tests = ["tests/conformance/tests/short_codes.rs::a_host_answers_a_repeated_short_code_announcement", "tests/conformance/tests/short_codes.rs::a_host_discards_a_changed_repeat_of_a_short_code_announcement", "tests/conformance/tests/short_codes.rs::short_code_exchange_goes_step_by_step", "tests/conformance/tests/short_codes.rs::short_code_messages_out_of_turn_are_discarded"]
+tests = ["tests/conformance/tests/codes.rs::a_full_host_discards_a_short_code_announcement_for_want_of_room", "tests/conformance/tests/short_codes.rs::a_host_answers_a_repeated_short_code_announcement", "tests/conformance/tests/short_codes.rs::a_host_discards_a_changed_repeat_of_a_short_code_announcement", "tests/conformance/tests/short_codes.rs::short_code_exchange_goes_step_by_step", "tests/conformance/tests/short_codes.rs::short_code_messages_out_of_turn_are_discarded"]
 
 [[transition]]
 id = "T-037"
@@ -1668,7 +1668,7 @@ tests = ["tests/conformance/tests/commands.rs::devices_take_the_codes_of_bootstr
 id = "T-111"
 state = "New device"
 input = "`cpb_core_start_bootstrapping`"
-tests = ["tests/conformance/tests/commands.rs::devices_take_the_codes_of_bootstrapping"]
+tests = ["tests/conformance/tests/codes.rs::a_code_of_a_later_minor_version_is_taken_or_has_no_room", "tests/conformance/tests/commands.rs::devices_take_the_codes_of_bootstrapping"]
 
 [[transition]]
 id = "T-112"
@@ -1782,7 +1782,7 @@ tests = ["tests/conformance/tests/life_cycle.rs::the_whole_life_of_a_group", "te
 id = "T-130"
 state = "Host without a group state certificate, Host"
 input = "`cpb_core_drop_admission_request`"
-tests = ["tests/conformance/tests/drafts.rs::the_host_drops_the_admission_request_of_a_refused_device"]
+tests = ["tests/conformance/tests/drafts.rs::a_refused_device_loses_its_line_in_the_draft", "tests/conformance/tests/drafts.rs::the_host_drops_the_admission_request_of_a_refused_device"]
 
 [[transition]]
 id = "T-131"

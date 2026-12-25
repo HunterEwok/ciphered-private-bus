@@ -17,8 +17,8 @@ use cpb_conformance::catalog::restart;
 use cpb_conformance::core_commands::{Arguments, Command, Refusal, refuses};
 use cpb_conformance::group::{
     GROUP_NAME, GROUP_SESSION_LIFETIME_SECONDS, Group, HOST_NAME, NEXT_SESSION_LIFETIME_SECONDS,
-    bootstrap_with_host_code, created_group, hosted_group, hosted_group_with, new_device, next_group_state,
-    settle_network, state_of, step_ok,
+    bootstrap_with_host_code, created_group, group_with_members, hosted_group, hosted_group_with, new_device,
+    next_group_state, settle_network, state_of, step_ok,
 };
 use cpb_conformance::observe::{CERTIFICATE, group_states_taken, names_kind, required};
 use cpb_conformance::states::{Snapshot, snapshot};
@@ -132,6 +132,120 @@ fn the_host_drops_the_admission_request_of_a_refused_device() -> Result<(), Fail
         }
     }
     fail_if_any(TEST, SEED, &failed)
+}
+
+/// The place of a new device in `NAMES`.
+type Place = usize;
+
+/// The line index of each of `devices` in the open draft of the host; none for a device without a line in it.
+fn lines_in_the_draft(world: &mut World, host: usize, devices: &[Vec<u8>]) -> Result<Vec<Option<u16>>, Failure> {
+    let mut lines = Vec::new();
+    for device in devices {
+        let (found, line) = world.draft_find_member(host, device)?;
+        lines.push(found.is_ok().then_some(line));
+    }
+    Ok(lines)
+}
+
+/// The group owner refuses a new device that has a line in the open draft: `cpb_core_drop_admission_request`
+/// takes that line out of the draft too, and the lines after it move up; it leaves alone a draft that has none
+/// for the device. The group state then approved names the devices left and not the refused one, which stays a
+/// bootstrapped device.
+///
+/// Requirement: T-130
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_refused_device_loses_its_line_in_the_draft() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/drafts.rs::a_refused_device_loses_its_line_in_the_draft";
+    const REFUSED: Place = 0;
+    const OTHER: Place = 1;
+    /// The line of the first device added to a draft with the host and one group member.
+    const FIRST_NEW_LINE: u16 = 2;
+    let mut failed = Vec::new();
+    let drafts: [(&str, &[Place]); 3] = [
+        ("the refused device alone", &[REFUSED]),
+        ("the refused device and another after it", &[REFUSED, OTHER]),
+        ("another device alone", &[OTHER]),
+    ];
+    for (added, places) in drafts {
+        let mut world = World::new(SEED);
+        let group = group_with_members(&mut world, TEST, life_cycle_suite(), 1)?;
+        let host = group.host.device;
+        let member = group.members.first().ok_or("the group has no member")?.reference.clone();
+        let numbers = two_requests(&mut world, TEST, &group)?;
+        let (_, requests) = world.admission_requests(host)?;
+        let device_of = |place: Place| {
+            let wanted = NAMES.get(place)?;
+            requests
+                .iter()
+                .find(|request| request.proposed_display_name == *wanted)
+                .map(|request| request.device.clone())
+        };
+        let refused = device_of(REFUSED).ok_or("no request of the refused device")?;
+        let other = device_of(OTHER).ok_or("no request of the other device")?;
+        let devices = [group.host.reference.clone(), member, refused, other];
+        let begun = world.draft_begin(host)?;
+        step_ok(&world, TEST, "api.md 8.3", begun)?;
+        for place in places {
+            let (number, name) =
+                (numbers.get(*place).ok_or("no such request")?, NAMES.get(*place).ok_or("no such name")?);
+            let (call, _) = world.draft_add_member(host, Some(number), name)?;
+            step_ok(&world, TEST, "api.md 8.3", call)?;
+        }
+        let number = numbers.get(REFUSED).ok_or("no request of the refused device")?;
+        let dropped = world.drop_admission_request(host, number)?.status;
+        let in_draft = lines_in_the_draft(&mut world, host, &devices)?;
+        let approved = world.approve_draft(host)?.status;
+        settle_network(&mut world, TEST)?;
+        let begun = world.draft_begin(host)?;
+        step_ok(&world, TEST, "api.md 8.3", begun)?;
+        let in_state = lines_in_the_draft(&mut world, host, &devices)?;
+        let names_other = places.contains(&OTHER);
+        // A device added to the next draft stands after the last line, so its line is their number.
+        let count = if names_other {
+            None
+        } else {
+            let (call, line) = world.draft_add_member(host, numbers.get(OTHER).map(Vec::as_slice), NAMES[OTHER])?;
+            step_ok(&world, TEST, "api.md 8.3", call)?;
+            Some(line)
+        };
+        let mut roles = Vec::new();
+        for reference in devices.iter().skip(usize::from(FIRST_NEW_LINE)) {
+            let position = device_with(&mut world, reference)?;
+            roles.push(state_of(&mut world, position)?.role);
+        }
+        let expected_lines = [Some(0), Some(1), None, names_other.then_some(FIRST_NEW_LINE)];
+        let other_role = if names_other { cpb_role::CPB_ROLE_MEMBER } else { cpb_role::CPB_ROLE_NEW_DEVICE };
+        let held = [dropped, approved] == [cpb_status::CPB_STATUS_OK; 2]
+            && in_draft == expected_lines
+            && in_state == expected_lines
+            && count.is_none_or(|line| line == FIRST_NEW_LINE)
+            && roles == [cpb_role::CPB_ROLE_NEW_DEVICE, other_role];
+        let observed = format!(
+            "{added} added: cpb_core_drop_admission_request {dropped:?}; lines of host, group member, refused and other \
+             device {in_draft:?}; approved {approved:?}; lines of the group state {in_state:?}, the next device added \
+             to it is line {count:?}; roles of the refused and the other device {roles:?}"
+        );
+        let expected = "cpb_core_drop_admission_request of a device returns CPB_STATUS_OK and takes its line out of the \
+                        open draft, if it has one: cpb_core_draft_find_member gives it none and the others the lines \
+                        without it; the group state approved from the draft has the same lines, and the refused device \
+                        stays a bootstrapped device";
+        let claim = required(TEST, &["T-130"], "format 8.5, 11.3, C.3; api.md 8.3", expected);
+        if record(&world, claim, &observed, held)? == Outcome::Failed {
+            failed.push(observed);
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// The position of the device with the key reference `reference`.
+fn device_with(world: &mut World, reference: &[u8]) -> Result<usize, Failure> {
+    for position in 0..world.devices.len() {
+        if world.key_reference_of(position)? == reference {
+            return Ok(position);
+        }
+    }
+    Err(Failure::from("no device of the world has this key reference"))
 }
 
 /// The host keeps the admission request of a device in a draft until it takes the group state that

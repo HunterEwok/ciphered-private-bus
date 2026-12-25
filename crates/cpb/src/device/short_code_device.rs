@@ -33,7 +33,7 @@ use super::bootstrap_device::Bootstrapping;
 use super::bootstrap_exchange::{OWN_EXCHANGE, OtherSide, OwnAnswer, internal};
 use super::bootstrap_host::refusal;
 use super::events::Event;
-use super::failure::{Failure, SECTION_ARGUMENTS, SECTION_RANDOMNESS, SECTION_START, here};
+use super::failure::{Failure, SECTION_ARGUMENTS, SECTION_START, here};
 use super::group::encode_group_record;
 use super::log::{KeyReference, LogRecord};
 use super::names::{LogLevel, RecordKind, Rule};
@@ -256,9 +256,7 @@ impl Core<'_> {
         let uneven = uneven.ok_or_else(|| internal(here!()))?;
         for _ in 0..DRAW_ATTEMPTS {
             let mut drawn = Zeroizing::new([0; NUMBER_LENGTH]);
-            self.random
-                .fill(&mut *drawn)
-                .map_err(|_| Failure::new(Status::NumberExhausted, SECTION_RANDOMNESS, here!()))?;
+            self.random.fill(&mut *drawn).map_err(|not_ready| not_ready.failure(here!()))?;
             let number = Zeroizing::new(u64::from_be_bytes(*drawn));
             if *number >= uneven {
                 continue;
@@ -274,7 +272,7 @@ impl Core<'_> {
     /// Fills `salt` with random bytes that are not all zero (format 8.6).
     fn draw_salt(&mut self, salt: &mut [u8]) -> Result<(), Failure> {
         for _ in 0..DRAW_ATTEMPTS {
-            self.random.fill(salt).map_err(|_| Failure::new(Status::NumberExhausted, SECTION_RANDOMNESS, here!()))?;
+            self.random.fill(salt).map_err(|not_ready| not_ready.failure(here!()))?;
             if salt.iter().any(|byte| *byte != 0) {
                 return Ok(());
             }
@@ -651,7 +649,7 @@ impl Core<'_> {
         for _ in 0..SHARE_ATTEMPTS {
             let mut share_secret = SecretValue::<MAX_SHARE_SECRET>::new();
             let drawn = share_secret.of_length(short_code.lengths().share_secret).ok_or_else(|| internal(here!()))?;
-            self.random.fill(drawn).map_err(|_| Failure::new(Status::NumberExhausted, SECTION_RANDOMNESS, here!()))?;
+            self.random.fill(drawn).map_err(|not_ready| not_ready.failure(here!()))?;
             let held = self.short_code.registration.ok_or_else(|| internal(here!()))?;
             let record = self.areas.own_short_code.get(..held.length).ok_or_else(|| internal(here!()))?;
             let registration = decode_short_code_registration(record, &self.config).map_err(|_| internal(here!()))?;

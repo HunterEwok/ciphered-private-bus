@@ -188,6 +188,8 @@ mod unit_reference;
 #[cfg(test)]
 mod unit_removal;
 #[cfg(test)]
+mod unit_seed_waits;
+#[cfg(test)]
 mod unit_session;
 #[cfg(test)]
 mod unit_session_support;
@@ -1190,11 +1192,9 @@ impl<'m> Core<'m> {
     /// [`Self::wipe`] or a refused record; `CPB_STATUS_NUMBER_EXHAUSTED` if a generator
     /// has served its last request.
     pub fn add_entropy(&mut self, bytes: &[u8]) -> Result<(), Status> {
-        let result = self.check_going(SECTION_RANDOMNESS).and_then(|()| {
-            self.random
-                .add_entropy(bytes)
-                .map_err(|_| Failure::new(Status::NumberExhausted, SECTION_RANDOMNESS, here!()))
-        });
+        let result = self
+            .check_going(SECTION_RANDOMNESS)
+            .and_then(|()| self.random.add_entropy(bytes).map_err(|not_ready| not_ready.failure(here!())));
         self.finish(result)?;
         self.step(SECTION_RANDOMNESS, here!());
         Ok(())
@@ -1205,14 +1205,18 @@ impl<'m> Core<'m> {
     fn ready_random(&mut self) -> Result<(), Failure> {
         match self.random.fill(&mut []) {
             Ok(()) => Ok(()),
-            Err(NotReady::SeedNotStored) => Err(Failure::new(Status::SeedNotStored, SECTION_RANDOMNESS, here!())),
             Err(NotReady::NoStartupSeed) => {
                 self.make_startup_seed(self.boot_count)?;
-                Err(Failure::new(Status::SeedNotStored, SECTION_RANDOMNESS, here!()))
+                Err(NotReady::SeedNotStored.failure(here!()))
             }
-            Err(NotReady::NeedsEntropy) => Err(Failure::new(Status::NeedsEntropy, SECTION_RANDOMNESS, here!())),
-            Err(NotReady::Exhausted) => Err(Failure::new(Status::NumberExhausted, SECTION_RANDOMNESS, here!())),
+            Err(not_ready) => Err(not_ready.failure(here!())),
         }
+    }
+
+    /// As [`Self::ready_random`] for a message taken or a step of the core that needs a random value: a
+    /// generator that gives values is asked for none.
+    fn require_stored_seed(&mut self) -> Result<(), Failure> {
+        if self.random.can_fill() { Ok(()) } else { self.ready_random() }
     }
 
     /// Makes the seed of this startup and queues the record of `boot_count` with it. Nothing
@@ -1221,10 +1225,7 @@ impl<'m> Core<'m> {
         if !StoreQueue::has_room(self.store_table, 1) {
             return Err(Failure::new(Status::Capacity, SECTION_RECORDS, here!()));
         }
-        self.random.make_startup_seed().map_err(|not_ready| match not_ready {
-            NotReady::NeedsEntropy => Failure::new(Status::NeedsEntropy, SECTION_RANDOMNESS, here!()),
-            _ => Failure::new(Status::NumberExhausted, SECTION_RANDOMNESS, here!()),
-        })?;
+        self.random.make_startup_seed().map_err(|not_ready| not_ready.failure(here!()))?;
         let store_id = self.queue_record(StoreContent::BootCountAndSeed { boot_count, seed_number: 0 })?;
         self.step(SECTION_RANDOMNESS, here!());
         Ok(store_id)
@@ -1832,8 +1833,8 @@ impl<'m> Core<'m> {
         let mut made = Err(internal(here!()));
         for _ in 0..MAX_KEY_CANDIDATES {
             // Every way out without a key erases what was made of it.
-            if self.random.fill(candidate).is_err() {
-                made = Err(Failure::new(Status::NumberExhausted, SECTION_RANDOMNESS, here!()));
+            if let Err(not_ready) = self.random.fill(candidate) {
+                made = Err(not_ready.failure(here!()));
                 break;
             }
             match signer.device_key_pair(candidate, private, public) {

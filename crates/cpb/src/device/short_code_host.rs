@@ -28,7 +28,7 @@ use super::bootstrap_codes::{CodeCloseReason, CodeForm, NewCode, OpenCodes, Open
 use super::bootstrap_device::{FIRST_REPEAT_INTERVAL, LONGEST_REPEAT_INTERVAL};
 use super::bootstrap_exchange::{AnnouncementHash, OtherSide, OwnAnswer, OwnPacket, exchange_view, internal};
 use super::bootstrap_host::{Repeated, code_failure, refusal};
-use super::failure::{Failure, SECTION_ARGUMENTS, SECTION_RANDOMNESS, here};
+use super::failure::{Failure, SECTION_ARGUMENTS, here};
 use super::log::KeyReference;
 use super::names::Rule;
 use super::receive::{Discard, Refusal};
@@ -165,6 +165,8 @@ impl Core<'_> {
         }
         check_announcement_signature(crypto, announcement, message)
             .map_err(|refused| refusal(refused, SECTION_SHORT_CODE, here!()))?;
+        // The exchange needs random values: nothing changes before one can be made (`api.md` 2.5).
+        self.require_stored_seed()?;
         if let Some(failed) = found.failed {
             self.end_exchange(failed);
         }
@@ -311,9 +313,7 @@ impl Core<'_> {
         }
         for _ in 0..SHARE_ATTEMPTS {
             let share_secret = short.share_secret.of_length(lengths.share_secret).ok_or_else(|| internal(here!()))?;
-            self.random
-                .fill(share_secret)
-                .map_err(|_| Failure::new(Status::NumberExhausted, SECTION_RANDOMNESS, here!()))?;
+            self.random.fill(share_secret).map_err(|not_ready| not_ready.failure(here!()))?;
             match short_code.host_share(short.code_keys.as_bytes(), share_secret, short.share_p.as_mut_bytes()) {
                 Ok(()) => return Ok(short),
                 Err(CryptoError::NotAKey) => {}
@@ -571,7 +571,8 @@ impl Core<'_> {
         let discard = |rule, location| Refusal::Discard(Discard::new(rule, SECTION_SHORT_CODE, location));
         let (suite, crypto) = self.group_crypto()?;
         let own = self.device_reference().ok_or_else(|| internal(here!()))?;
-        let own_session = self.session.ok_or_else(|| internal(here!()))?;
+        // A host whose session is not stored has none a confirmation could be for.
+        let own_session = self.session.ok_or_else(|| discard(Rule::Addressee, here!()))?;
         let side = ExchangeSide {
             device: own.as_bytes(),
             session: own_session.reference.as_bytes(),

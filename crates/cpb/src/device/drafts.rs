@@ -11,7 +11,7 @@
 //! the group owner sets gets a new salt from the generator when the draft is approved.
 
 use super::Core;
-use super::failure::{Failure, SECTION_LIMITS, SECTION_RANDOMNESS, here};
+use super::failure::{Failure, SECTION_LIMITS, here};
 use super::group::{encode_group_record, reference, with_header};
 use super::host::{bit_of, decode_full_group_state, hosted_members, roots_of, set_bit};
 use super::log::{KeyReference, MAX_HASH_LENGTH};
@@ -600,14 +600,14 @@ impl Core<'_> {
         let members = hosted_members(self.config.limits());
         let areas = &mut self.areas;
         let (group_name, mut entries) = Entries::split(areas.draft, suite, members).ok_or_else(|| internal(here!()))?;
-        let exhausted = |_| Failure::new(Status::NumberExhausted, SECTION_RANDOMNESS, here!());
+        let not_made = |not_ready: super::random::NotReady| not_ready.failure(here!());
         if let Some(salt) = salt_wanted(group_name) {
-            self.random.fill(salt).map_err(exhausted)?;
+            self.random.fill(salt).map_err(not_made)?;
         }
         for line in 0..draft.line_count {
             let entry = entries.entry(line).ok_or_else(|| internal(here!()))?;
             if let Some(salt) = salt_wanted(entry.name) {
-                self.random.fill(salt).map_err(exhausted)?;
+                self.random.fill(salt).map_err(not_made)?;
             }
             if line == host {
                 entry.receivers.fill(0);

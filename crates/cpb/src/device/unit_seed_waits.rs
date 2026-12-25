@@ -1,0 +1,177 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! Messages that come before the random seed of this startup is stored, and to a host whose session has no
+//! record (`api.md` 2.5, 5.2).
+
+#![cfg(any(
+    feature = "suite-0x0001",
+    feature = "suite-0x0002",
+    feature = "suite-0x0003",
+    feature = "suite-0x0004",
+    feature = "suite-0x0005",
+    feature = "suite-0x0006"
+))]
+
+use super::names::{RecordKind, Rule};
+use super::unit_bootstrap_support::*;
+use super::unit_pipes_support::{Node, collect, discarded_by, from_node, give_to, memories};
+use super::unit_session_support::START;
+use super::unit_support::{Memory, poll_record};
+use crate::codec::MessageKind;
+use crate::status::Status;
+
+/// A host and one new device.
+const PAIR: usize = 2;
+/// The group state of the host when it bootstraps the device.
+const SHOWN: u32 = 2;
+/// The code of the platform for a write that failed.
+const PLATFORM_CODE: i32 = 28;
+
+/// What became of the record of the boot count and the random seed of a session.
+#[derive(Clone, Copy, Debug)]
+enum SeedRecord {
+    /// The application has not confirmed it yet.
+    Waits,
+    /// Its write failed.
+    Failed,
+}
+
+/// Confirms the one record that waits in `node`, that of a boot count and a random seed, as not written.
+fn fail_seed_record(node: &mut Node<'_>) {
+    let polled = poll_record(&mut node.core).unwrap();
+    assert_eq!(polled.kind, RecordKind::BootCountAndSeed);
+    node.core.confirm_store(polled.store_id, Status::StorageFailed.value(), PLATFORM_CODE).unwrap();
+    assert!(poll_record(&mut node.core).is_none());
+}
+
+/// A host started again whose record of the boot count and the random seed of its session is `record`, and the
+/// device it bootstrapped before; with them the announcement of a later session of that device.
+fn host_without_stored_seed<'m>(
+    memories: &'m mut [Memory],
+    again: &'m mut Memory,
+    record: SeedRecord,
+) -> (Vec<Node<'m>>, Vec<Disk>, Vec<u8>) {
+    let (mut nodes, mut disks, _) = pair_on_disks(memories, SHOWN);
+    bootstrap_on(&mut nodes, &mut disks);
+    nodes[HOST] = disks[HOST].restart(again, &nodes[HOST]);
+    nodes[HOST].core.start_session(START).unwrap();
+    if matches!(record, SeedRecord::Failed) {
+        fail_seed_record(&mut nodes[HOST]);
+    }
+    nodes[NEW].core.start_session(START).unwrap();
+    store_on(&mut nodes[NEW], &mut disks[NEW]);
+    let announcement = from_node(&collect(&mut nodes), NEW);
+    (nodes, disks, announcement)
+}
+
+#[test]
+fn an_announcement_taken_before_the_seed_of_this_startup_is_stored_waits_for_it() {
+    for record in [SeedRecord::Waits, SeedRecord::Failed] {
+        let mut memories = memories(&bootstrap_config(), PAIR);
+        let mut again = Memory::new(&bootstrap_config(), 0);
+        let (mut nodes, mut disks, announcement) = host_without_stored_seed(&mut memories, &mut again, record);
+        let before = nodes[HOST].core.peer_count();
+        // The trial encapsulation to the session public key needs a random value.
+        assert_eq!(give_to(&mut nodes, HOST, NEW, &announcement), Err(Status::SeedNotStored), "{record:?}");
+        assert_eq!(nodes[HOST].core.peer_count(), before, "{record:?}");
+        // One record of the seed waits, and with it stored the same message is taken.
+        assert_eq!(store_on(&mut nodes[HOST], &mut disks[HOST]), [RecordKind::BootCountAndSeed], "{record:?}");
+        assert_eq!(give_to(&mut nodes, HOST, NEW, &announcement), Ok(()), "{record:?}");
+        assert_eq!(nodes[HOST].core.peer_count(), before + 1, "{record:?}");
+    }
+}
+
+#[test]
+fn a_session_whose_record_is_stored_after_the_seed_was_erased_is_announced_with_a_new_seed() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let mut again = Memory::new(&bootstrap_config(), 0);
+    let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
+    bootstrap_on(&mut nodes, &mut disks);
+    nodes[HOST] = disks[HOST].restart(&mut again, &nodes[HOST]);
+    // Two sessions begin before the record of the first is confirmed: both records hold the seed of this
+    // startup, and the write of the first fails.
+    nodes[HOST].core.start_session(START).unwrap();
+    nodes[HOST].core.start_session(START).unwrap();
+    let first = poll_record(&mut nodes[HOST].core).unwrap();
+    let second = poll_record(&mut nodes[HOST].core).unwrap();
+    assert_eq!([first.kind, second.kind], [RecordKind::BootCountAndSeed; 2]);
+    nodes[HOST].core.confirm_store(first.store_id, Status::StorageFailed.value(), PLATFORM_CODE).unwrap();
+    nodes[HOST].core.confirm_store(second.store_id, Status::Ok.value(), 0).unwrap();
+    disks[HOST].apply(second);
+    // The session is not announced with a seed that is not stored: a new one is made and written first.
+    assert_eq!(collect(&mut nodes).len(), 0);
+    assert_eq!(store_on(&mut nodes[HOST], &mut disks[HOST]), [RecordKind::BootCountAndSeed]);
+    let announced = collect(&mut nodes);
+    assert_eq!(announced.iter().map(|message| message.from).collect::<Vec<_>>(), [HOST]);
+    // The wait is no failure of the core: the log holds the write that failed alone.
+    let logged = core::iter::from_fn(|| nodes[HOST].core.poll_log().unwrap()).map(|record| record.status);
+    let failed: Vec<Status> = logged.filter(|status| *status != Status::Ok).collect();
+    assert_eq!(failed, [Status::StorageFailed]);
+}
+
+#[test]
+fn a_host_without_a_session_discards_the_answer_to_an_exchange_of_the_session_that_ended() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let (mut nodes, _, _) = pair_on_disks(&mut memories, SHOWN);
+    let (code, _) = issue(&mut nodes[HOST], None);
+    start(&mut nodes[NEW], &code);
+    let (answer, _) = round_with(&mut nodes, NEW, MessageKind::BootstrapDeviceAnnouncement);
+    // The next session of the host ends the exchange, and the write of its record fails: the host has no
+    // session the answer could be for.
+    nodes[HOST].core.start_session(START).unwrap();
+    fail_seed_record(&mut nodes[HOST]);
+    assert_eq!(give_to(&mut nodes, HOST, NEW, &answer.bytes), Err(Status::Discarded));
+    assert_eq!(discarded_by(&nodes[HOST].core), Rule::BootstrappingCode);
+}
+
+/// The same on a host that takes short bootstrapping codes, in the cipher suites that have them.
+#[cfg(any(
+    feature = "suite-0x0001",
+    feature = "suite-0x0002",
+    feature = "suite-0x0003",
+    feature = "suite-0x0004",
+    feature = "suite-0x0005"
+))]
+mod with_short_codes {
+    use super::*;
+    use crate::device::unit_short_code_support::{
+        issue_short, open_window, pass, sespake, type_code, typed_pair, until,
+    };
+
+    #[test]
+    fn a_host_without_a_session_discards_the_confirmation_of_a_short_code_exchange() {
+        let Some(suite) = sespake() else { return };
+        let mut memories = memories(&bootstrap_config(), PAIR);
+        let (mut nodes, mut disk, _, _) = typed_pair(suite, &mut memories);
+        let confirmation = until(&mut nodes, &mut disk, MessageKind::ShortCodeDeviceConfirmation);
+        nodes[HOST].core.start_session(START).unwrap();
+        fail_seed_record(&mut nodes[HOST]);
+        assert_eq!(pass(&mut nodes, &confirmation), Err(Rule::Addressee));
+    }
+
+    #[test]
+    fn a_short_code_announcement_taken_before_the_seed_of_this_startup_is_stored_waits_for_it() {
+        for record in [SeedRecord::Waits, SeedRecord::Failed] {
+            let mut memories = memories(&bootstrap_config(), PAIR);
+            let mut again = Memory::new(&bootstrap_config(), 0);
+            let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
+            let digits = issue_short(&mut nodes[NEW], &mut disks[NEW]);
+            nodes[HOST] = disks[HOST].restart(&mut again, &nodes[HOST]);
+            nodes[HOST].core.start_session(START).unwrap();
+            if matches!(record, SeedRecord::Failed) {
+                fail_seed_record(&mut nodes[HOST]);
+            }
+            type_code(&mut nodes[HOST], &digits);
+            open_window(&mut nodes[NEW]);
+            store_on(&mut nodes[NEW], &mut disks[NEW]);
+            let announcement = from_node(&collect(&mut nodes), NEW);
+            assert_eq!(kind_of(&announcement), MessageKind::ShortCodeAnnouncement, "{record:?}");
+            // The share of the host needs a random value.
+            assert_eq!(give_to(&mut nodes, HOST, NEW, &announcement), Err(Status::SeedNotStored), "{record:?}");
+            assert!(nodes[HOST].core.exchange_slots().all(|slot| nodes[HOST].core.exchange(slot).is_none()));
+            assert_eq!(store_on(&mut nodes[HOST], &mut disks[HOST]), [RecordKind::BootCountAndSeed], "{record:?}");
+            assert_eq!(give_to(&mut nodes, HOST, NEW, &announcement), Ok(()), "{record:?}");
+        }
+    }
+}

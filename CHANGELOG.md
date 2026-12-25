@@ -244,6 +244,18 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 - A host that had stored its group state certificate gave the application, after a restart, the admission
   request of a device that its group state names, if the record of that request had not been deleted. It
   now has that record deleted at its first session and does not give the request (format 8.5).
+- A call that needed a random value before the random seed of this startup was stored returned
+  `CPB_STATUS_NUMBER_EXHAUSTED`, whose class is unrecoverable, wherever the value was needed for a message
+  taken: `cpb_core_receive` of a session announcement or of a short code announcement. It now returns
+  `CPB_STATUS_SEED_NOT_STORED`, and the message is taken when it is given again after the record is
+  confirmed. Where the write of that record had failed, the core makes a new random seed and asks to store
+  it, as for a command (`api.md` 2.5, 5.2).
+- A session whose record was stored after the write of an earlier record with the same random seed had
+  failed was never announced. The core now makes a new random seed, and announces the session once that is
+  stored.
+- A host whose session has no stored record returned `CPB_STATUS_INTERNAL` for a bootstrap device
+  announcement and for a short code device confirmation. It now discards them: the exchange they answer
+  ended with the session before.
 - A device that became the host after two or more owner key updates made on it in a row was followed by no
   other device: its `HostLine` carried only the last of them, and every group member and the former host
   discarded it. It now carries every owner key update made on the device since the group copy it took, as

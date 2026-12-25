@@ -25,10 +25,14 @@
 //!   it (SP 800-90C, Section 4.3.1, item 9): until then a value asked of it gives
 //!   `CPB_STATUS_SEED_NOT_STORED`.
 
+use core::ffi::CStr;
+
 use zeroize::Zeroizing;
 
+use super::failure::{Failure, SECTION_RANDOMNESS};
 use crate::crypto::CryptoError;
 use crate::crypto::drbg::HmacDrbg;
+use crate::status::Status;
 
 /// `CPB_MIN_ENTROPY_LENGTH`: bytes of a random source from which a core without a random seed
 /// makes its first one, 3s/2 for the security strength s of 256 bits (SP 800-90C, Section 2.6,
@@ -68,6 +72,20 @@ pub(crate) enum NotReady {
     /// The persistent generator has served its last request (SP 800-90A, Section 9.3.1):
     /// `CPB_STATUS_NUMBER_EXHAUSTED`.
     Exhausted,
+}
+
+impl NotReady {
+    /// The failure of a call that needed the value, found at `source_location`: its status is that of what
+    /// keeps the value from being made (`api.md` 2.5). A call that finds no seed of this startup has made it
+    /// and queued its record before, so the value waits for that record as for one made earlier.
+    pub(crate) const fn failure(self, source_location: &'static CStr) -> Failure {
+        let status = match self {
+            Self::NeedsEntropy => Status::NeedsEntropy,
+            Self::SeedNotStored | Self::NoStartupSeed => Status::SeedNotStored,
+            Self::Exhausted => Status::NumberExhausted,
+        };
+        Failure::new(status, SECTION_RANDOMNESS, source_location)
+    }
 }
 
 /// The random seed, the pool of the application's bytes, and the generator of this startup.

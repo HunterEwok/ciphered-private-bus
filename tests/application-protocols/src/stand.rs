@@ -136,6 +136,7 @@ pub fn everything() -> Setup {
         }),
         receipt: Some(true),
         texts: [Some("Example"), Some("Lamp 2"), None],
+        kind: None,
         definitions: vec![lamp(), sensor(), files()],
         diagnostics: Some(cpb_diagnostics_mode::CPB_DIAGNOSTICS_RELEASE),
     }

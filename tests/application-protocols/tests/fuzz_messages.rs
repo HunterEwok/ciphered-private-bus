@@ -26,6 +26,8 @@ use cpb_simulator::Random;
 const SEED: u64 = 0x4655_5A5A;
 /// The inputs one group takes, so that the history a run reads stays short.
 const INPUTS_PER_GROUP: u64 = 40;
+/// A value of the registry Appearance Values: a desk light.
+const DESK_LIGHT: u16 = 0x0585;
 /// The data an echo carries here.
 const ECHO_DATA: &[u8] = b"ping";
 
@@ -72,6 +74,9 @@ fn described() -> Description {
         model: b"Switch".to_vec(),
         software_version: b"1.0".to_vec(),
         entries: vec![Entry::new(ECHO, 1, ""), Entry::new(LAMP, 2, LAMP_NAME)],
+        appearance: DESK_LIGHT,
+        os_name: b"linux".to_vec(),
+        os_version: b"6.12".to_vec(),
     }
 }
 

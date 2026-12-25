@@ -20,6 +20,12 @@ pub const MAX_ECHO_DATA_LENGTH: usize = MAX_PAYLOAD_LENGTH - REQUEST_HEADER_LENG
 
 /// The longest text of a description (application-protocols.md 2.2).
 pub const MAX_DESCRIPTION_TEXT_LENGTH: usize = 128;
+/// The appearance of a device that does not state its kind (application-protocols.md 2.2).
+pub const APPEARANCE_NOT_STATED: u16 = 0;
+/// The longest name of an operating system in a description (application-protocols.md 2.2).
+pub const MAX_OS_NAME_LENGTH: usize = 32;
+/// The longest version of an operating system in a description (application-protocols.md 2.2).
+pub const MAX_OS_VERSION_LENGTH: usize = 32;
 /// The most numbers a request for a description names (application-protocols.md 2.2).
 pub const MAX_ASKED_PROTOCOLS: usize = 127;
 /// Bytes of a `TransferName` (application-protocols.md 6.1).
@@ -339,6 +345,12 @@ pub struct Description {
     pub software_version: Vec<u8>,
     /// The protocols, in the order of the message.
     pub entries: Vec<Entry>,
+    /// The kind of device, a value of the registry Appearance Values, or 0 where the device does not state it.
+    pub appearance: u16,
+    /// The name of the operating system.
+    pub os_name: Vec<u8>,
+    /// The version of the operating system.
+    pub os_version: Vec<u8>,
 }
 
 impl Description {
@@ -353,15 +365,25 @@ impl Description {
         }
         let length = u16::try_from(entries.len()).unwrap_or(u16::MAX);
         let texts = [&self.manufacturer, &self.model, &self.software_version].map(|text| short_string(text)).concat();
-        [texts, length.to_be_bytes().to_vec(), entries].concat()
+        let system = [short_string(&self.os_name), short_string(&self.os_version)].concat();
+        [texts, length.to_be_bytes().to_vec(), entries, self.appearance.to_be_bytes().to_vec(), system].concat()
     }
 
     /// What the description breaks of Section 5.1, if anything.
     fn broken_rule(&self) -> Option<String> {
-        for text in [&self.manufacturer, &self.model, &self.software_version] {
-            if text.len() > MAX_DESCRIPTION_TEXT_LENGTH || std::str::from_utf8(text).is_err() {
+        for (text, longest) in [
+            (&self.manufacturer, MAX_DESCRIPTION_TEXT_LENGTH),
+            (&self.model, MAX_DESCRIPTION_TEXT_LENGTH),
+            (&self.software_version, MAX_DESCRIPTION_TEXT_LENGTH),
+            (&self.os_version, MAX_OS_VERSION_LENGTH),
+        ] {
+            if text.len() > longest || std::str::from_utf8(text).is_err() {
                 return Some(format!("a text of {} bytes, too long or not UTF-8", text.len()));
             }
+        }
+        let of_a_system = |byte: &u8| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'.' | b'_' | b'-');
+        if self.os_name.len() > MAX_OS_NAME_LENGTH || !self.os_name.iter().all(of_a_system) {
+            return Some(format!("the name {} of an operating system breaks its rule", hex(&self.os_name)));
         }
         let numbers: Vec<u16> = self.entries.iter().map(|entry| entry.number).collect();
         if !numbers.is_sorted_by(|one, next| one < next) {
@@ -393,7 +415,9 @@ impl Description {
             let (number, max_transfer_length) = (list.number_u16()?, list.number_u32()?);
             entries.push(Entry { number, max_transfer_length, private_name: list.short_string()? });
         }
-        let description = Self { manufacturer, model, software_version, entries };
+        let appearance = reader.number_u16()?;
+        let (os_name, os_version) = (reader.short_string()?, reader.short_string()?);
+        let description = Self { manufacturer, model, software_version, entries, appearance, os_name, os_version };
         description.broken_rule().map_or(Ok(description), Err)
     }
 }
@@ -484,6 +508,9 @@ mod tests {
             model: b"Lamp 2".to_vec(),
             software_version: Vec::new(),
             entries: vec![Entry::new(1, 1, ""), Entry::new(2, 1, ""), Entry::new(0xf001, 4, "com.example.lamp")],
+            appearance: 0x0585,
+            os_name: b"linux".to_vec(),
+            os_version: b"6.12".to_vec(),
         };
         let examples = [
             ("01 00000007 0000002a 00000003 00000001 cafe", request(42, vec![0xca, 0xfe])),
@@ -491,7 +518,7 @@ mod tests {
             ("01 00000007 0000002c 00000003 00000001 00", request(44, description_request(&[]))),
             (
                 "02 00000007 0000002c 07 4578616d706c65 06 4c616d702032 00 0025 0001 00000001 00 0002 00000001 00 \
-                 f001 00000004 10 636f6d2e6578616d706c652e6c616d70",
+                 f001 00000004 10 636f6d2e6578616d706c652e6c616d70 0585 05 6c696e7578 04 362e3132",
                 Message::response(id(44), &description.write()),
             ),
             ("03 00000007 0000002e 0005", Message::error(id(46), 5)),

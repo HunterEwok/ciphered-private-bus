@@ -242,7 +242,7 @@ outside = "The application decides when it sends a probe; an_echo_is_answered_in
 id = "P-037"
 section = "5.1"
 phrase = "Each MAY be empty, and an empty one means that the device does not state it."
-tests = ["tests/application-protocols/tests/descriptions.rs::a_description_at_the_edge_of_its_rules_is_taken", "tests/application-protocols/tests/descriptions.rs::a_description_lists_what_is_asked_about"]
+tests = ["tests/application-protocols/tests/descriptions.rs::a_description_at_the_edge_of_its_rules_is_taken", "tests/application-protocols/tests/descriptions.rs::a_description_lists_what_is_asked_about", "tests/application-protocols/tests/descriptions.rs::a_device_states_its_kind_and_its_operating_system"]
 
 [[keyword]]
 id = "P-038"
@@ -537,7 +537,6 @@ id = "S-032"
 section = "5.2"
 phrase = "A description with one entry always fits in one data packet (Section 7.2)."
 tests = ["tests/application-protocols/tests/descriptions.rs::a_description_with_one_entry_fits_in_one_packet"]
-not_reached = "the fields `appearance`, `os_name` and `os_version`, which the library does not write yet"
 
 [[statement]]
 id = "S-033"
@@ -579,15 +578,13 @@ tests = ["tests/application-protocols/tests/requester.rs::an_answer_that_breaks_
 id = "S-039"
 section = "5.1"
 phrase = "A description whose `os_name` has any other character is malformed."
-tests = []
-awaits = "the fields `appearance`, `os_name` and `os_version` in the library, its interface and the second reader of the tests"
+tests = ["tests/application-protocols/tests/descriptions.rs::a_device_cannot_describe_itself_wrongly", "tests/application-protocols/tests/descriptions.rs::a_malformed_description_is_not_understood", "tests/application-protocols/tests/vectors.rs::the_library_does_what_every_vector_says", "tests/application-protocols/tests/vectors.rs::the_second_reader_agrees_with_every_vector"]
 
 [[statement]]
 id = "S-040"
 section = "5.1"
 phrase = "A description that ends before `os_version` does is malformed: the last three fields are present also when they state nothing."
-tests = []
-awaits = "the fields `appearance`, `os_name` and `os_version` in the library, its interface and the second reader of the tests"
+tests = ["tests/application-protocols/tests/descriptions.rs::a_description_lists_what_is_asked_about", "tests/application-protocols/tests/descriptions.rs::a_device_states_its_kind_and_its_operating_system", "tests/application-protocols/tests/descriptions.rs::a_malformed_description_is_not_understood", "tests/application-protocols/tests/vectors.rs::the_library_does_what_every_vector_says", "tests/application-protocols/tests/vectors.rs::the_second_reader_agrees_with_every_vector"]
 
 [[table_row]]
 id = "L-001"
@@ -857,7 +854,6 @@ tests = ["tests/application-protocols/tests/bytes.rs::the_library_answers_as_the
 id = "E-002"
 section = "A.2"
 tests = ["tests/application-protocols/tests/bytes.rs::the_library_answers_as_the_examples_do", "tests/application-protocols/tests/bytes.rs::the_library_takes_the_answers_of_the_examples"]
-not_reached = "the fields `appearance`, `os_name` and `os_version`, which the library does not write yet"
 
 [[example]]
 id = "E-003"

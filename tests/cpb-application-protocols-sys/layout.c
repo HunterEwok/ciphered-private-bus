@@ -78,6 +78,9 @@ int main(void) {
     OFFSET(cpb_device_description, software_version);
     OFFSET(cpb_device_description, entries);
     OFFSET(cpb_device_description, entry_count);
+    OFFSET(cpb_device_description, appearance);
+    OFFSET(cpb_device_description, os_name);
+    OFFSET(cpb_device_description, os_version);
     SIZE(cpb_protocol_entry);
     ALIGN(cpb_protocol_entry);
     OFFSET(cpb_protocol_entry, struct_size);

@@ -74,6 +74,17 @@ pub struct DescriptionSetup {
     pub longest_notification: u32,
 }
 
+/// What a device states of its kind and its operating system.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct DeviceKind<'a> {
+    /// A value of the registry Appearance Values, or `CPB_APPEARANCE_NOT_STATED`.
+    pub appearance: u16,
+    /// The name of its operating system, without the version.
+    pub os_name: Option<&'a str>,
+    /// The version of its operating system.
+    pub os_version: Option<&'a str>,
+}
+
 /// What a device defines when it makes its protocols.
 #[derive(Clone, Debug)]
 pub struct Setup {
@@ -89,6 +100,8 @@ pub struct Setup {
     pub receipt: Option<bool>,
     /// The manufacturer, the model and the software version.
     pub texts: [Option<&'static str>; 3],
+    /// Its kind and its operating system; without them it is left to state neither.
+    pub kind: Option<DeviceKind<'static>>,
     /// The other protocols.
     pub definitions: Vec<Definition>,
     /// The diagnostics mode, or that of the build.
@@ -256,13 +269,31 @@ fn copy_description(lent: &cpb_device_description) -> Result<Description, Violat
         let private_name = unsafe { copy_bytes(GET_ENTRY, &entry.private_name) }?;
         entries.push(Entry { number: entry.number, max_transfer_length: entry.max_transfer_length, private_name });
     }
-    // SAFETY: lent by the call that just returned, as are the two texts below.
+    // SAFETY: lent by the call that just returned, as are the texts below.
     let manufacturer = unsafe { copy_bytes(POLL_EVENT, &lent.manufacturer) }?;
     // SAFETY: as above.
     let model = unsafe { copy_bytes(POLL_EVENT, &lent.model) }?;
     // SAFETY: as above.
     let software_version = unsafe { copy_bytes(POLL_EVENT, &lent.software_version) }?;
-    Ok(Description { manufacturer, model, software_version, entries })
+    // SAFETY: as above.
+    let os_name = unsafe { copy_bytes(POLL_EVENT, &lent.os_name) }?;
+    // SAFETY: as above.
+    let os_version = unsafe { copy_bytes(POLL_EVENT, &lent.os_version) }?;
+    let appearance = lent.appearance;
+    Ok(Description { manufacturer, model, software_version, entries, appearance, os_name, os_version })
+}
+
+/// Whether the numbers and lengths of a description are zero.
+fn states_nothing(description: &cpb_device_description) -> bool {
+    let texts = [
+        &description.manufacturer,
+        &description.model,
+        &description.software_version,
+        &description.entries,
+        &description.os_name,
+        &description.os_version,
+    ];
+    description.entry_count == 0 && description.appearance == 0 && texts.iter().all(|text| text.length == 0)
 }
 
 /// Copies an outcome, and checks that the fields of other outcomes are zero.
@@ -288,7 +319,7 @@ fn copy_ended(ended: &cpb_protocols_exchange_ended) -> Result<Ended, Violation> 
             ended.outcome == Kind::CPB_EXCHANGE_OUTCOME_ECHO
                 || (!ended.round_trip_time_known && ended.round_trip_time == 0),
         ),
-        ("description", ended.outcome == Kind::CPB_EXCHANGE_OUTCOME_DESCRIPTION || ended.description.entry_count == 0),
+        ("description", ended.outcome == Kind::CPB_EXCHANGE_OUTCOME_DESCRIPTION || states_nothing(&ended.description)),
         ("receipt", ended.outcome == Kind::CPB_EXCHANGE_OUTCOME_RECEIPT || ended.receipt.0 == 0),
         ("error_code", is_error || ended.error_code == 0),
         ("execution", is_error || ended.execution.0 == 0),
@@ -488,6 +519,9 @@ impl Protocols {
             });
             calls.push(("cpb_protocols_define_device_description", status));
             calls.push(("cpb_protocols_set_description_texts", self.set_texts(setup.texts)));
+            if let Some(kind) = setup.kind {
+                calls.push(("cpb_protocols_set_device_kind", self.set_kind(kind)));
+            }
         }
         if let Some(answers) = setup.receipt {
             let status = self.call(|object, core| {
@@ -503,8 +537,8 @@ impl Protocols {
     }
 
     /// Keeps a text as long as the object, NUL-terminated, and gives a pointer to it; NULL for none.
-    fn keep_text(&self, text: Option<&str>) -> *const core::ffi::c_char {
-        let Some(text) = text.and_then(|text| CString::new(text).ok()) else {
+    fn keep_text(&self, text: Option<impl AsRef<[u8]>>) -> *const core::ffi::c_char {
+        let Some(text) = text.and_then(|text| CString::new(text.as_ref()).ok()) else {
             return std::ptr::null();
         };
         // The bytes of a CString stay where they are when the CString itself moves.
@@ -513,13 +547,34 @@ impl Protocols {
         pointer
     }
 
-    /// `cpb_protocols_set_description_texts`.
+    /// `cpb_protocols_set_description_texts`; the texts may be no UTF-8.
     #[must_use]
-    pub fn set_texts(&self, texts: [Option<&str>; 3]) -> cpb_protocols_status {
+    pub fn set_texts<Text: AsRef<[u8]>>(&self, texts: [Option<Text>; 3]) -> cpb_protocols_status {
         let [manufacturer, model, software_version] = texts.map(|text| self.keep_text(text));
         self.call(|object, _| {
             // SAFETY: the object is live; the texts are kept as long as it.
             unsafe { sys::cpb_protocols_set_description_texts(object, manufacturer, model, software_version) }
+        })
+    }
+
+    /// `cpb_protocols_set_device_kind`.
+    #[must_use]
+    pub fn set_kind(&self, kind: DeviceKind<'_>) -> cpb_protocols_status {
+        self.set_kind_in_bytes(kind.appearance, [kind.os_name, kind.os_version])
+    }
+
+    /// `cpb_protocols_set_device_kind` with the name and the version of the operating system, which may be
+    /// no UTF-8.
+    #[must_use]
+    pub fn set_kind_in_bytes<Text: AsRef<[u8]>>(
+        &self,
+        appearance: u16,
+        system: [Option<Text>; 2],
+    ) -> cpb_protocols_status {
+        let [os_name, os_version] = system.map(|text| self.keep_text(text));
+        self.call(|object, _| {
+            // SAFETY: the object is live; the texts are kept as long as it.
+            unsafe { sys::cpb_protocols_set_device_kind(object, appearance, os_name, os_version) }
         })
     }
 

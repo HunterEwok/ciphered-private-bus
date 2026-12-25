@@ -292,6 +292,15 @@ impl Core<'_> {
         }
     }
 
+    /// Closes every open code that this host issued, at the owner key update made on it: each names the
+    /// Group of the epoch that has ended (format 8.1; C.3, host, `cpb_core_update_owner_key`).
+    pub(super) fn close_codes_of_ended_epoch(&mut self) {
+        for _ in 0..self.code_table.len() {
+            let Some(slot) = OpenCodes::issued_by_host(self.code_table) else { return };
+            self.close_code(slot, CodeCloseReason::OwnerKeyUpdated);
+        }
+    }
+
     /// Reports `CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED` of the codes that closed, as the table of events has
     /// room.
     pub(super) fn report_closed_codes(&mut self) -> Result<(), Failure> {

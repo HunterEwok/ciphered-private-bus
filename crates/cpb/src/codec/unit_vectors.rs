@@ -19,7 +19,7 @@ use super::frame::read_whole;
 use super::unit_samples::{VecSink, add, keep};
 use super::*;
 
-const VECTOR_DIRECTORY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/vectors-2641baa/format");
+const VECTOR_DIRECTORY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/vectors-e9e98b2/format");
 
 /// Characters of one byte written in hexadecimal.
 const HEX_DIGITS_PER_BYTE: usize = 2;
@@ -242,8 +242,8 @@ macro_rules! json_message {
 
 json_message! {
     GroupState {
-        cipher_suite, group, group_state_number, host, max_session_lifetime, group_name_hash, line_count, root,
-        key_root, owner_signature
+        cipher_suite, group, group_state_number, host, max_session_lifetime, group_name_hash,
+        application_data_hash, line_count, root, key_root, owner_signature
     }
     DisplayNames { group_name, member_names }
     FullGroupState { group_state, lines, display_names }

@@ -3,7 +3,7 @@
 
 //! The provider of suite 0x0004 against the vectors of its primary sources: Appendix A.3 of the
 //! HPKE-PQ draft for ML-KEM-1024 in HPKE with HKDF-SHA384 and AES-256-GCM
-//! (`crates/cpb/testdata/vectors-2641baa/sources/hpke_pq.json`), and, built with the cfg
+//! (`crates/cpb/testdata/vectors-e9e98b2/sources/hpke_pq.json`), and, built with the cfg
 //! `cpb_published_vectors`, ACVP of NIST and Project Wycheproof for ML-DSA-87 and Project
 //! Wycheproof for ML-KEM-1024, AES-256-GCM, HMAC-SHA384 and HKDF-SHA384
 //! (`crates/cpb/testdata/sources.txt`). SHA-384 and HMAC-SHA384 also against RFC 6234 and
@@ -45,7 +45,7 @@ const SHA384_OUTPUT: usize = 48;
 fn sha384_gives_the_digests_of_rfc_6234() {
     let crypto = crypto();
     let mut checked = 0_usize;
-    for case in cases(include_str!("../../testdata/vectors-2641baa/sources/rfc6234.json")) {
+    for case in cases(include_str!("../../testdata/vectors-e9e98b2/sources/rfc6234.json")) {
         if case["hash"] != "SHA-384" {
             continue;
         }
@@ -63,7 +63,7 @@ fn sha384_gives_the_digests_of_rfc_6234() {
 fn hmac_sha384_gives_the_codes_of_rfc_4231() {
     let crypto = crypto();
     let mut checked = 0_usize;
-    for case in cases(include_str!("../../testdata/vectors-2641baa/sources/rfc4231.json")) {
+    for case in cases(include_str!("../../testdata/vectors-e9e98b2/sources/rfc4231.json")) {
         // Section 4.6 gives a code cut to its first bytes: the full code begins with them.
         let expected = hex(&case["hmac_sha384"]);
         let mut code = [0; SHA384_OUTPUT];
@@ -105,7 +105,7 @@ fn both_signers_are_mldsa_87_and_hedged() {
 /// and every message with the key and the nonce of the case.
 #[test]
 fn mlkem_1024_of_the_pq_draft() {
-    let file = source(include_str!("../../testdata/vectors-2641baa/sources/hpke_pq.json"));
+    let file = source(include_str!("../../testdata/vectors-e9e98b2/sources/hpke_pq.json"));
     let cases: Vec<_> = file["cases"]
         .as_array()
         .unwrap()

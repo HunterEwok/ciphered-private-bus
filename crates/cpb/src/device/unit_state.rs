@@ -580,19 +580,20 @@ fn roomy_host_config() -> Config {
     )
 }
 
-/// The display names each `CPB_EVENT_GROUP_STATE_ACCEPTED` of `node` lends, polled now.
-fn accepted_names(node: &mut Node<'_>) -> Vec<(Vec<u8>, Vec<u8>)> {
-    let mut names = Vec::new();
+/// The display names and the application data hash each `CPB_EVENT_GROUP_STATE_ACCEPTED` of `node` lends,
+/// polled now.
+fn accepted(node: &mut Node<'_>) -> Vec<[Vec<u8>; 3]> {
+    let mut lent = Vec::new();
     while let Some((event, _)) = node.core.poll_event().unwrap() {
-        if let Event::GroupStateAccepted { own_name, group_name, .. } = event {
-            names.push((node.core.event_bytes(own_name).to_vec(), node.core.event_bytes(group_name).to_vec()));
+        if let Event::GroupStateAccepted { own_name, group_name, application_data_hash, .. } = event {
+            lent.push([own_name, group_name, application_data_hash].map(|place| node.core.event_bytes(place).to_vec()));
         }
     }
-    names
+    lent
 }
 
 #[test]
-fn the_event_of_a_group_state_lends_its_names_as_they_were_however_late_it_is_polled() {
+fn the_event_of_a_group_state_lends_what_was_held_however_late_it_is_polled() {
     let mut line_memories = memories(&roomy_host_config(), DEVICES);
     let (mut nodes, later) = members_behind_with(&mut line_memories, roomy_host_config());
     let message = host_line_message(&later, u16::try_from(FIRST).unwrap());
@@ -603,7 +604,9 @@ fn the_event_of_a_group_state_lends_its_names_as_they_were_however_late_it_is_po
     confirm_with(&mut nodes[FIRST].core, Status::Ok);
     let (own, group_name) = nodes[FIRST].core.held_names();
     assert!(!own.is_empty() && !group_name.is_empty());
-    assert_eq!(accepted_names(&mut nodes[FIRST]), [(Vec::new(), Vec::new())], "a HostLine carries no names");
+    // A HostLine carries no names, but the application data hash is in its group state.
+    let data_hash = later.application_data_hash;
+    assert_eq!(accepted(&mut nodes[FIRST]), [[Vec::new(), Vec::new(), data_hash.clone()]]);
 
     // An update that brings the names lends them with its acceptance.
     let mut update_memories = memories(&roomy_host_config(), DEVICES);
@@ -613,9 +616,9 @@ fn the_event_of_a_group_state_lends_its_names_as_they_were_however_late_it_is_po
     confirm_with(&mut nodes[FIRST].core, Status::Ok);
     settle_unpolled(&mut nodes);
     let (own, group_name) = nodes[FIRST].core.held_names();
-    let held = (own.to_vec(), group_name.to_vec());
-    assert!(!held.0.is_empty() && !held.1.is_empty());
-    assert_eq!(accepted_names(&mut nodes[FIRST]), [held]);
+    let held = [own.to_vec(), group_name.to_vec(), data_hash];
+    assert!(held.iter().all(|bytes| !bytes.is_empty()));
+    assert_eq!(accepted(&mut nodes[FIRST]), [held]);
 }
 
 #[test]

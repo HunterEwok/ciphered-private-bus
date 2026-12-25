@@ -41,7 +41,7 @@ fn check(name: &str, expected: PerSuite, measure: impl Fn(Samples) -> Option<usi
 
 #[test]
 fn group_state_messages_have_the_sizes_of_13_4() {
-    check("GroupState", all([280, 16_423, 7370, 7434, 407, 280]), |s| Some(size(s.suite, &s.group_state(1))));
+    check("GroupState", all([312, 16_455, 7402, 7482, 439, 312]), |s| Some(size(s.suite, &s.group_state(1))));
     check("OwnerKeyUpdate", all([271, 16_397, 9888, 9920, 461, 271]), |s| Some(size(s.suite, &s.owner_key_update())));
     check("GroupClosure", all([239, 16_365, 9856, 9872, 429, 239]), |s| Some(size(s.suite, &s.group_closure())));
     check("GroupStateCertificate with empty sets", all([194, 2533, 5966, 7300, 257, 194]), |s| {
@@ -74,14 +74,14 @@ fn session_messages_have_the_sizes_of_13_4() {
         check("AnnouncementWithLine", all([294, 5048, 6577, 8919, 292, 294]), |s| {
             Some(size(s.suite, &s.announcement_with_line(hashes)) - s.lengths.hash * hashes)
         });
-        check("AnnouncementWithState", all([568, 21_465, 13_941, 16_347, 693, 568]), |s| {
+        check("AnnouncementWithState", all([600, 21_497, 13_973, 16_395, 725, 600]), |s| {
             Some(size(s.suite, &s.announcement_with_state(hashes)) - s.lengths.hash * hashes)
         });
     }
     let per_update = all([271, 16_397, 9888, 9920, 461, 271]);
     for updates in 0..=TRIED_UPDATES {
         for hashes in 0..=TRIED_PATH_HASHES {
-            check("HostLine with the receiver's line", all([509, 19_146, 11_373, 12_749, 634, 509]), |s| {
+            check("HostLine with the receiver's line", all([541, 19_178, 11_405, 12_797, 666, 541]), |s| {
                 let measured = size(s.suite, &s.host_line(updates, hashes, true));
                 let update = s.owner_key_update();
                 Some(
@@ -90,7 +90,7 @@ fn session_messages_have_the_sizes_of_13_4() {
                         - PATHS_WITH_THE_RECEIVERS_LINE * s.lengths.hash * hashes,
                 )
             });
-            check("HostLine with two neighbors", all([474, 17_864, 9451, 10_203, 600, 474]), |s| {
+            check("HostLine with two neighbors", all([506, 17_896, 9483, 10_251, 632, 506]), |s| {
                 let measured = size(s.suite, &s.host_line(updates, hashes, false));
                 Some(
                     measured

@@ -129,6 +129,14 @@ pub fn state_of(world: &mut World, device: usize) -> Result<cpb_core_state, Fail
     Ok(world.devices.get_mut(device).ok_or("no such device")?.state()?)
 }
 
+/// The application data hash of the group state a device holds, as its snapshot shows it; empty while it
+/// holds none (api.md 5.3).
+#[must_use]
+pub fn application_data_hash_of(state: &cpb_core_state) -> Vec<u8> {
+    let hash = &state.application_data_hash;
+    hash.bytes.iter().copied().take(usize::from(hash.length)).collect()
+}
+
 /// Whether a participant reported an event of `kind` since `mark`.
 #[must_use]
 pub fn reported(world: &World, participant: Participant, mark: usize, kind: cpb_event_kind) -> bool {

@@ -108,7 +108,7 @@ pub(crate) const NOT_ZERO: u8 = 0xA5;
 /// A block of memory with the alignment the header asks for.
 #[derive(Clone, Copy)]
 #[repr(C, align(16))]
-struct Block([u8; MEMORY_ALIGNMENT]);
+pub(crate) struct Block([u8; MEMORY_ALIGNMENT]);
 
 /// Aligned memory of at least `size` bytes. Every byte is written at first, but the library puts values
 /// into it whose gaps between their fields are not.

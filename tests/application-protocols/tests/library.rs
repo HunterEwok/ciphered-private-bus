@@ -19,9 +19,9 @@ use cpb_application_protocols_tests::protocols::{
 use cpb_application_protocols_tests::scenes::{ANSWERER, ASKER, ended_with, lamp_body, told, told_outcome};
 use cpb_application_protocols_tests::stand::{FILES, LAMP, OK, Stand, everything, lamp, limits};
 use cpb_application_protocols_tests::test_name;
-use cpb_conformance::{Claim, Failure, Strength, check};
+use cpb_conformance::{Claim, Failure, Strength, check, life_cycle_suite};
 use cpb_simulator::World;
-use cpb_simulator::device::DEFAULT_MAX_OPEN_TRANSFERS;
+use cpb_simulator::device::DeviceConfig;
 
 /// The seed of every run in this file.
 const SEED: u64 = 0x4C49_4252;
@@ -88,12 +88,17 @@ fn every_error_code_has_its_name() -> Result<(), Failure> {
     )
 }
 
-/// What a person or a change in the program must put right does not pass by itself, and a full place does.
+/// What a person or a change in the program must put right does not pass by itself. A full place does, and so
+/// does the revocation of a key, which a later group state certificate can take back (api.md A.4).
 #[test]
 #[ignore = "needs an implementation of include/cpb_application_protocols.h"]
 fn a_status_says_whether_it_passes() -> Result<(), Failure> {
     let test = test_name!("a_status_says_whether_it_passes");
-    let passes = [Status::CPB_PROTOCOLS_STATUS_NO_ROOM, Status::CPB_PROTOCOLS_STATUS_CORE_BUSY];
+    let passes = [
+        Status::CPB_PROTOCOLS_STATUS_NO_ROOM,
+        Status::CPB_PROTOCOLS_STATUS_CORE_BUSY,
+        Status::CPB_PROTOCOLS_STATUS_PEER_KEY_REVOKED,
+    ];
     let stays = [
         Status::CPB_PROTOCOLS_STATUS_INVALID_ARGUMENT,
         Status::CPB_PROTOCOLS_STATUS_MEMORY_TOO_SMALL,
@@ -101,7 +106,6 @@ fn a_status_says_whether_it_passes() -> Result<(), Failure> {
         Status::CPB_PROTOCOLS_STATUS_WRONG_STATE,
         Status::CPB_PROTOCOLS_STATUS_INVALID_DEFINITION,
         Status::CPB_PROTOCOLS_STATUS_TOO_LONG,
-        Status::CPB_PROTOCOLS_STATUS_PEER_KEY_REVOKED,
         Status::CPB_PROTOCOLS_STATUS_CORE_REFUSED,
     ];
     for (statuses, expected) in [(&passes[..], true), (&stays[..], false)] {
@@ -118,7 +122,7 @@ fn a_status_says_whether_it_passes() -> Result<(), Failure> {
 #[ignore = "needs an implementation of include/cpb_application_protocols.h"]
 fn a_null_pointer_is_refused() -> Result<(), Failure> {
     let test = test_name!("a_null_pointer_is_refused");
-    let config = configuration(limits(), DEFAULT_MAX_OPEN_TRANSFERS);
+    let config = configuration(limits(), &DeviceConfig::new(life_cycle_suite()).limits);
     for (call, status) in calls_with_null(&config) {
         let refused = status == Status::CPB_PROTOCOLS_STATUS_INVALID_ARGUMENT;
         check_alone(test, "CPB_PROTOCOLS_STATUS_INVALID_ARGUMENT", &format!("{call}: {status:?}"), refused)?;
@@ -131,7 +135,7 @@ fn a_null_pointer_is_refused() -> Result<(), Failure> {
 #[ignore = "needs an implementation of include/cpb_application_protocols.h"]
 fn a_configuration_that_cannot_be_is_refused() -> Result<(), Failure> {
     let test = test_name!("a_configuration_that_cannot_be_is_refused");
-    let good = configuration(limits(), DEFAULT_MAX_OPEN_TRANSFERS);
+    let good = configuration(limits(), &DeviceConfig::new(life_cycle_suite()).limits);
     let (status, size) = memory_size(&good);
     check_alone(test, "a size for the limits of the tests", &format!("{status:?} {size}"), status == OK && size > 0)?;
     let mut small = good;
@@ -154,7 +158,8 @@ fn memory_that_does_not_fit_is_refused() -> Result<(), Failure> {
     let test = test_name!("memory_that_does_not_fit_is_refused");
     let mut stand = Stand::plain_asker(test, SEED, everything())?;
     let position = stand.position(ASKER)?;
-    let config = configuration(limits(), DEFAULT_MAX_OPEN_TRANSFERS);
+    let core = stand.world.devices.get(position).ok_or("no such device")?.config.limits;
+    let config = configuration(limits(), &core);
     let cases = [
         (Offered::OneByteShort, Status::CPB_PROTOCOLS_STATUS_MEMORY_TOO_SMALL),
         (Offered::OffItsAlignment, Status::CPB_PROTOCOLS_STATUS_MISALIGNED_MEMORY),

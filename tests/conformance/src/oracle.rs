@@ -36,6 +36,9 @@ const KEY_POINTER_OFFSET: usize = 3;
 const PACKET_HEADER_LENGTH: usize = 19;
 /// The function that erases a core: what the device was is gone with it (api.md 3.4).
 const WIPE: &str = "cpb_core_wipe";
+/// The functions of a startup after the records are loaded (api.md 3.1, step 4).
+const HANDLE_TIMEOUT: &str = "cpb_core_handle_timeout";
+const START_SESSION: &str = "cpb_core_start_session";
 /// The functions by which a device sends in a transfer.
 const SENDING: [&str; 2] = ["cpb_core_open_transfer", "cpb_core_send_data"];
 /// In the numbers of `CPB_EVENT_TRANSFER_OPENED`: the declared length, then the receiver's limit.
@@ -85,6 +88,18 @@ enum HostRecords {
     Settled,
     /// It reported that it is no longer the host, and deletes them.
     Deleting,
+}
+
+/// How far a device that lost its power is in its next startup (api.md 3.1).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Startup {
+    /// It lost no power, or has started a session or shown its group since.
+    #[default]
+    Done,
+    /// It loads its records.
+    Loading,
+    /// It was told the time and has started no session.
+    ToldTheTime,
 }
 
 /// The events of a step of a device: in the model each is a step of the bus the device takes.
@@ -142,8 +157,10 @@ struct View {
     host: Option<Vec<u8>>,
     /// Whether the host suspended its own outgoing transfers, as its last snapshot shows.
     sending: Sending,
-    /// The last snapshot.
+    /// The last snapshot, but for those that `shows_no_group_yet`.
     last: Option<cpb_core_state>,
+    /// How far it is in its startup.
+    startup: Startup,
     /// The records it kept as host, once it is no longer the host.
     host_records: HostRecords,
     /// It gave a snapshot since it was last powered or wiped.
@@ -237,8 +254,20 @@ impl Oracle {
                         });
                     }
                 }
+                (Participant::Device(device), Happening::Call(call)) if call.function == START_SESSION => {
+                    if call.is_ok() {
+                        self.view(device).startup = Startup::Done;
+                    }
+                }
+                (Participant::Device(device), Happening::Call(call)) if call.function == HANDLE_TIMEOUT => {
+                    let view = self.view(device);
+                    if call.is_ok() && view.startup == Startup::Loading {
+                        view.startup = Startup::ToldTheTime;
+                    }
+                }
                 (Participant::Device(device), Happening::PowerLost) => {
                     let view = self.view(device);
+                    view.startup = Startup::Loading;
                     view.snapshot_given = false;
                     view.host = None;
                     view.sending = Sending::Allowed;
@@ -516,8 +545,11 @@ impl Oracle {
                 copied_has_no_session(device, &shown_copied, &mut broken);
                 peer_boot_counts(view, device, shown_sessions, &mut broken);
             }
-            view.last = Some(state);
-            view.snapshot_state_epoch = view.state_epoch;
+            if !shows_no_group_yet(view, &state) {
+                view.last = Some(state);
+                view.snapshot_state_epoch = view.state_epoch;
+                view.startup = Startup::Done;
+            }
         }
         Ok(broken)
     }
@@ -863,6 +895,21 @@ fn waits_for_a_state_of_its_epoch(view: &View, state: &cpb_core_state) -> bool {
     state.role == cpb_role::CPB_ROLE_MEMBER && view.state_epoch < state.epoch
 }
 
+/// Whether `state` is the snapshot of a device outside a group, given between a loss of power and the first
+/// session after it. The texts leave open what a device shows there (api.md 3.1, 5.3), so it is neither compared
+/// with the snapshots before nor kept for those after. A host without a group state starts no session: told the
+/// time, it shows its role.
+fn shows_no_group_yet(view: &View, state: &cpb_core_state) -> bool {
+    let is_outside = (state.role, state.epoch, state.group_state_number) == (cpb_role::CPB_ROLE_OUTSIDE, 0, 0);
+    let was_without_state =
+        view.last.as_ref().is_some_and(|before| before.role == cpb_role::CPB_ROLE_HOST_WITHOUT_GROUP_STATE);
+    match view.startup {
+        Startup::Done => false,
+        Startup::Loading => is_outside,
+        Startup::ToldTheTime => is_outside && !was_without_state,
+    }
+}
+
 /// The checks of one snapshot against the one before and the events reported until it.
 fn snapshot(view: &View, device: usize, state: &cpb_core_state, broken: &mut Vec<Broken>) {
     let host_revoked = view.host.as_ref().is_some_and(|host| view.revoked.contains(host));
@@ -910,7 +957,8 @@ fn snapshot(view: &View, device: usize, state: &cpb_core_state, broken: &mut Vec
     }
     // A stopped device takes no further step and need keep only that it has stopped, so what it shows of
     // the group state it held is not compared (api.md 3.3).
-    let Some(before) = view.last.as_ref().filter(|_| state.role != cpb_role::CPB_ROLE_STOPPED) else {
+    let is_compared = state.role != cpb_role::CPB_ROLE_STOPPED && !shows_no_group_yet(view, state);
+    let Some(before) = view.last.as_ref().filter(|_| is_compared) else {
         return;
     };
     let same_state_epoch = view.snapshot_state_epoch == view.state_epoch;
@@ -1073,6 +1121,7 @@ mod tests {
             role: cpb_role::CPB_ROLE_MEMBER.0,
             own_display_name: Vec::new(),
             group_display_name: Vec::new(),
+            application_data_hash: Vec::new(),
         };
         event(cpb_event_kind::CPB_EVENT_GROUP_STATE_ACCEPTED, detail)
     }
@@ -1192,6 +1241,31 @@ mod tests {
         assert!(oracle.shows_nothing_yet(DEVICE, cpb_role::CPB_ROLE_OUTSIDE, false));
         assert!(!oracle.shows_nothing_yet(DEVICE, cpb_role::CPB_ROLE_STOPPED, false));
         assert!(!oracle.shows_nothing_yet(DEVICE, cpb_role::CPB_ROLE_OUTSIDE, true));
+    }
+
+    #[test]
+    fn a_device_need_not_show_its_group_between_a_loss_of_power_and_its_session() {
+        const TOLD: &str = "cpb_core_handle_timeout";
+        const STARTED: &str = "cpb_core_start_session";
+        let (member, without_state) = (cpb_role::CPB_ROLE_MEMBER, cpb_role::CPB_ROLE_HOST_WITHOUT_GROUP_STATE);
+        let (new_device, outside) = (cpb_role::CPB_ROLE_NEW_DEVICE, cpb_role::CPB_ROLE_OUTSIDE);
+        for (before, calls, role, is_seen) in [
+            (member, &[][..], outside, false),
+            (member, &[TOLD][..], outside, false),
+            (member, &[TOLD][..], new_device, true),
+            (member, &[TOLD, STARTED][..], outside, true),
+            (without_state, &[][..], outside, false),
+            (without_state, &[TOLD][..], outside, true),
+        ] {
+            let mut oracle = oracle();
+            let steps = calls.iter().map(|function| call(function));
+            assert!(broken_by(&mut oracle, [Happening::PowerLost].into_iter().chain(steps)).is_empty());
+            let view = oracle.view(DEVICE);
+            view.last = Some(cpb_core_state { role: before, epoch: 1, ..Default::default() });
+            let mut found = Vec::new();
+            snapshot(view, DEVICE, &cpb_core_state { role, ..Default::default() }, &mut found);
+            assert_eq!(!found.is_empty(), is_seen, "{before:?} {calls:?} {role:?}");
+        }
     }
 
     #[test]

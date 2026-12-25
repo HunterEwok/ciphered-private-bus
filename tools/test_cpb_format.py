@@ -37,7 +37,7 @@ EPOCH_ZERO_NUMBER_TWO = bytes([0, 0, 0, 0, 0, 2])
 # The sizes of format.md Section 13.4 for the messages of a fixed size, in suites 0x0001 to 0x0006;
 # None where the suite does not define the message.
 FIXED_SIZES = {
-    "GroupState": (280, 16423, 7370, 7434, 407, 280),
+    "GroupState": (312, 16455, 7402, 7482, 439, 312),
     "OwnerKeyUpdate": (271, 16397, 9888, 9920, 461, 271),
     "GroupClosure": (239, 16365, 9856, 9872, 429, 239),
     "GroupStateCertificate": (194, 2533, 5966, 7300, 257, 194),

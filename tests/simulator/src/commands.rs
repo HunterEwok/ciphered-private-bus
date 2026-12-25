@@ -759,6 +759,18 @@ impl World {
         })
     }
 
+    /// `cpb_core_draft_set_application_data_hash`.
+    ///
+    /// # Errors
+    ///
+    /// As `core_command`.
+    pub fn draft_set_application_data_hash(&mut self, position: usize, hash: &[u8]) -> Result<Call, String> {
+        self.core_command(position, "cpb_core_draft_set_application_data_hash", |core| {
+            // SAFETY: the core is live; the hash is valid for the call.
+            unsafe { cpb_sys::cpb_core_draft_set_application_data_hash(core, hash.as_ptr(), hash.len()) }
+        })
+    }
+
     /// `cpb_core_approve_draft`. The group owner answers the signature request and the application
     /// the store requests as `World::settle` does, so without a held answer the core has taken the
     /// group state when this returns.

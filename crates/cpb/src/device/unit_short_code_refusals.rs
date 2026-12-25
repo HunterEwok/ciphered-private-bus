@@ -22,7 +22,7 @@ use super::unit_group_support::TestGroup;
 use super::unit_pipes_support::{Node, Passed, collect, memories};
 use super::unit_session_support::{SESSION_LOAD_PART, START, join_as_host};
 use super::unit_short_code_support::*;
-use super::unit_support::{Rounds, built_suites, load_at};
+use super::unit_support::{Memory, Rounds, built_suites, load_at};
 use crate::codec::{
     AnyMessage, CipherSuite, MAX_DISPLAY_NAME_LENGTH, MAX_PBKDF_ITERATIONS, MAX_SHORT_CODE_WINDOW_SECONDS,
     MIN_PBKDF_ITERATIONS, MessageKind,
@@ -496,7 +496,7 @@ fn a_confirmation_of_a_device_whose_key_was_copied_meanwhile_is_discarded() {
     let (mut nodes, mut disk, _, _) = typed_pair(suite, &mut memories);
     let confirmation = until(&mut nodes, &mut disk, MessageKind::ShortCodeDeviceConfirmation);
     // The same host with the key of the device kept as copied.
-    let mut other = super::unit_support::Memory::new(&bootstrap_config(), 0);
+    let mut other = Memory::new(&bootstrap_config(), 0);
     let mut with_copied = super::unit_pipes_support::device_core_of(suite, &mut other, bootstrap_config(), HOST);
     let record = copied_reference(suite, &nodes[NEW]);
     let kind = RecordKind::CopiedKeyReference;
@@ -526,6 +526,28 @@ fn a_host_answers_no_announcement_it_has_no_code_or_no_room_for() {
         nodes[HOST].core.group.as_mut().unwrap().state_epoch = state_epoch;
         assert_eq!(pass_at(&mut nodes, &announcement, typed_end()), Err(Rule::BootstrappingCode));
         assert!(closed_codes(&mut nodes[HOST]).contains(&(code_id, CodeCloseReason::TimePassed)));
+    }
+}
+
+#[test]
+fn a_host_that_holds_as_many_admission_requests_as_it_can_answers_no_short_code() {
+    for suite in short_code_suites() {
+        let mut memories = memories(&bootstrap_config(), PAIR);
+        let (mut nodes, mut disk, _, _) = typed_pair(suite, &mut memories);
+        open_window(&mut nodes[NEW]);
+        let announcement = next_message(&mut nodes, &mut disk);
+        // Another core takes the requests from its records.
+        let mut other = Memory::new(&bootstrap_config(), 0);
+        let mut full = super::unit_pipes_support::device_core_of(suite, &mut other, bootstrap_config(), HOST).core;
+        for index in 0..TEST_REQUESTS {
+            let record = request_record(suite, usize::try_from(index).unwrap());
+            load_at(&mut full, RecordKind::AdmissionRequest, index, &record, SESSION_LOAD_PART).unwrap();
+        }
+        let host = &mut nodes[HOST].core;
+        host.request_table.swap_with_slice(full.request_table);
+        assert_eq!(pass(&mut nodes, &announcement), Err(Rule::Capacity), "{suite:?}");
+        nodes[HOST].core.request_table.swap_with_slice(full.request_table);
+        assert_eq!(pass(&mut nodes, &announcement), Ok(()), "{suite:?}");
     }
 }
 

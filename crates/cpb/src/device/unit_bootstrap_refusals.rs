@@ -24,7 +24,7 @@ use super::unit_group_support::{Bytes, TestGroup};
 use super::unit_pipes_support::{Node, collect, fill_events, memories};
 use super::unit_session_support::{SESSION_LOAD_PART, START, join_as_host};
 use super::unit_support::{Memory, built_suites, first_suite, load_at};
-use crate::codec::{MAX_DISPLAY_NAME_LENGTH, MessageKind};
+use crate::codec::{AnyMessage, BootstrappingCodeNamedDevice, MAX_DISPLAY_NAME_LENGTH, MessageKind, OWN_MINOR_VERSION};
 use crate::status::Status;
 
 /// A host and one new device.
@@ -321,13 +321,44 @@ fn a_new_device_begins_with_a_code_and_a_name_that_are_whole() {
 fn the_longest_code_and_name_of_every_suite_have_a_place() {
     let longest = built_suites().into_iter().map(own_code_length).max().unwrap();
     let name = vec![b'n'; MAX_DISPLAY_NAME_LENGTH];
-    for suite in built_suites().into_iter().filter(|suite| own_code_length(*suite) == longest) {
+    for suite in built_suites() {
         let mut memories = memories(&bootstrap_config(), PAIR);
         let (mut nodes, _) = host_and_new_of(suite, &mut memories);
         let device = nodes[NEW].device();
         let (code, _) = issue(&mut nodes[HOST], Some(&device));
-        assert_eq!(code.len() + name.len(), nodes[NEW].core.areas.own_code.len(), "{suite:?}");
+        assert_eq!(code.len() + name.len(), own_code_length(suite), "{suite:?}");
+        assert_eq!(nodes[NEW].core.areas.own_code.len(), longest, "{suite:?}");
         assert_eq!(nodes[NEW].core.start_bootstrapping(START, &code, &name), Ok(()), "{suite:?}");
+        assert_eq!(settle_all(&mut nodes).1, [], "{suite:?}");
+        assert_eq!(nodes[HOST].core.admission_request(0).unwrap().proposed_display_name, name, "{suite:?}");
+    }
+}
+
+#[test]
+fn a_code_of_a_later_minor_version_that_is_too_long_for_its_place_begins_nothing() {
+    let longest = built_suites().into_iter().map(own_code_length).max().unwrap();
+    let name = vec![b'n'; MAX_DISPLAY_NAME_LENGTH];
+    for suite in built_suites() {
+        let mut memories = memories(&bootstrap_config(), PAIR);
+        let (mut nodes, _) = host_and_new_of(suite, &mut memories);
+        let device = nodes[NEW].device();
+        let (code, _) = issue(&mut nodes[HOST], Some(&device));
+        // The code as a later minor version writes it, with a field after those of this one: the smallest that
+        // has no place beside the longest name, and one byte less.
+        let Ok(AnyMessage::BootstrappingCodeNamedDevice(read)) = AnyMessage::decode(&code, suite) else { panic!() };
+        let too_long = vec![0; longest - own_code_length(suite) + 1];
+        let later = |tail| {
+            let read = BootstrappingCodeNamedDevice { minor_version: OWN_MINOR_VERSION + 1, tail, ..read };
+            let mut bytes = Bytes::default();
+            AnyMessage::BootstrappingCodeNamedDevice(read).encode(suite, &mut bytes).unwrap();
+            bytes.0
+        };
+        let (refused, taken) = (later(&too_long), later(&too_long[1..]));
+        let new = &mut nodes[NEW].core;
+        assert_eq!(new.start_bootstrapping(START, &refused, &name), Err(Status::Capacity), "{suite:?}");
+        assert_eq!(new.last_error().unwrap().rule, Rule::Capacity, "{suite:?}");
+        assert!(new.bootstrapping.is_none() && new.state().boot_count == 0, "{suite:?}");
+        assert_eq!(new.start_bootstrapping(START, &taken, &name), Ok(()), "{suite:?}");
     }
 }
 

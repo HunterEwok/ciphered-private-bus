@@ -6,7 +6,7 @@
 //! each run a judge compares what the requesters learned with what the responders executed.
 //!
 //! `CPB_FUZZ_INPUTS` sets the number of runs, `CPB_FUZZ_SEED` which they are, and `CPB_FUZZ_SCHEDULE_SEED`
-//! plays one again: a finding begins with it.
+//! plays one again: a finding begins with it. `CPB_FUZZ_INPUT_SECONDS` sets how long a call may take.
 
 use std::collections::BTreeMap;
 
@@ -17,7 +17,7 @@ use cpb_application_protocols_tests::scenes::{answer_to, lamp_body, told_outcome
 use cpb_application_protocols_tests::stand::{FILES, LAMP, OK, SENSOR, Stand, everything};
 use cpb_application_protocols_tests::test_name;
 use cpb_conformance::Failure;
-use cpb_conformance::fuzz::{SCHEDULE_SEED_VARIABLE, inputs, progress, run_seed, schedule_seed_asked};
+use cpb_conformance::fuzz::{SCHEDULE_SEED_VARIABLE, Watchdog, inputs, progress, run_seed, schedule_seed_asked};
 use cpb_conformance::manage::Change;
 use cpb_simulator::{Participant, Random};
 
@@ -33,6 +33,9 @@ const LAST_COPIES: usize = 3;
 const FEW_RECORDS: u32 = 2;
 /// The runs a test plays for each input `CPB_FUZZ_INPUTS` asks for: one run in this many inputs.
 const INPUTS_PER_RUN: u64 = 4;
+/// The most signatures of the group owner in what a run does under one watch: the next owner key proof, the first
+/// group state and that of the members, before its steps. Each may take the time limit of a call.
+const OWNER_SIGNATURES_OF_A_PART: u32 = 3;
 
 type Outcome = cpb_exchange_outcome;
 
@@ -471,14 +474,18 @@ impl Run {
     }
 }
 
-/// Plays one run.
-fn play(test: &str, seed: u64) -> Result<(), Failure> {
-    let mut run = Run::new(test, seed)?;
-    for _ in 0..STEPS {
-        run.step()?;
+/// Plays one run, whose beginning, steps and end are each held to the time limit of `watchdog`.
+fn play(test: &str, seed: u64, watchdog: &Watchdog) -> Result<(), Failure> {
+    let too_long =
+        |part: &str| watchdog.too_long(test, "3", seed, &format!("{SCHEDULE_SEED_VARIABLE}={seed}: a run, {part}"));
+    let mut run = watchdog.watch(too_long("before its steps"), || Run::new(test, seed))?;
+    for number in 0..STEPS {
+        watchdog.watch(too_long(&format!("step {number}")), || run.step())?;
     }
-    run.end()?;
-    run.judge()
+    watchdog.watch(too_long("after its steps"), || {
+        run.end()?;
+        run.judge()
+    })
 }
 
 /// However the network treats the packets and whenever sessions begin, what a requester learns agrees with
@@ -491,14 +498,15 @@ fn play(test: &str, seed: u64) -> Result<(), Failure> {
 #[ignore = "needs an implementation of include/cpb_application_protocols.h"]
 fn both_sides_agree_in_every_run() -> Result<(), Failure> {
     let test = test_name!("both_sides_agree_in_every_run");
+    let watchdog = Watchdog::start_for(OWNER_SIGNATURES_OF_A_PART);
     if let Some(seed) = schedule_seed_asked()? {
-        return play(test, seed);
+        return play(test, seed, &watchdog);
     }
     let runs = inputs().div_ceil(INPUTS_PER_RUN);
     let mut seeds = Random::new(run_seed(SEED)?);
     for number in 1..=runs {
         let seed = seeds.next_u64();
-        play(test, seed)?;
+        play(test, seed, &watchdog)?;
         progress(test, number, runs);
     }
     Ok(())

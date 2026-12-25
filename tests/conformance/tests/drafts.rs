@@ -530,6 +530,14 @@ fn starts_with_its_records(
     Ok((call, names_held(world, host)?))
 }
 
+/// The host after a startup: the names of the admission requests it gives, and whether they are those of `names`
+/// in the order of bootstrapping, each with its record and no record beside them.
+fn holds_only(world: &World, host: usize, given: &[Vec<u8>], names: &[Vec<u8>]) -> (String, bool) {
+    let records = request_records(world, host);
+    let shown: Vec<_> = given.iter().map(|name| String::from_utf8_lossy(name)).collect();
+    (format!("requests given {shown:?}, records of requests {records}"), given == names && records == names.len())
+}
+
 /// One run of `a_host_starts_with_the_record_of_a_request_whose_deletion_failed`; gives what was observed if it
 /// did not hold.
 fn starts_after_a_failed_deletion(
@@ -547,52 +555,56 @@ fn starts_after_a_failed_deletion(
     decides_and_the_record_stays(&mut world, test, host, (decision, arrivals.decided))?;
     arrives(&mut world, test, &group, arrivals.later)?;
     let records = request_records(&world, host);
-    let case = format!("{decision:?}, another request beside it {}, records {order:?}", arrivals.beside.is_some());
 
     world.kept_at_deletion.clear();
     let (call, given) = starts_with_its_records(&mut world, test, host, order)?;
     let mut waiting = arrivals.waiting();
-    // Whether a refused device comes back with its record is left open; an admitted one is a group member.
-    let comes_back = given.iter().any(|name| name == arrivals.decided);
-    let others = |given: &[Vec<u8>]| -> Vec<Vec<u8>> {
-        given.iter().filter(|name| *name != arrivals.decided).cloned().collect()
-    };
-    let is_right = |given: &[Vec<u8>], waiting: &[Vec<u8>]| {
-        let is_decided_given = given.iter().any(|name| name == arrivals.decided);
-        others(given) == waiting && (decision == Decision::Refused || !is_decided_given)
-    };
-    let mut held = call.is_ok() && is_right(&given, &waiting);
     let mut observed = format!(
-        "{case}: {records} records of admission requests given back, {} returned {:?}; requests then given {}, of those \
-         that wait {}, the decided one given {comes_back}",
+        "{decision:?}, another request beside it {}, records {order:?}: {records} records of requests given back, {} \
+         returned {:?}",
+        arrivals.beside.is_some(),
         call.function,
-        call.status,
-        given.len(),
-        others(&given).len()
+        call.status
     );
+    let mut held = call.is_ok();
     if call.is_ok() {
+        // A refusal is kept nowhere, so the request of a refused device is back with its record.
+        let mut expected = waiting.clone();
+        if decision == Decision::Refused {
+            expected.insert(0, arrivals.decided.to_vec());
+        }
+        let (shown, is_right) = holds_only(&world, host, &given, &expected);
         let state = state_of(&mut world, host)?;
-        let records = request_records(&world, host);
+        held &= is_right && state.role == cpb_role::CPB_ROLE_HOST && state.ready;
+        let _ = write!(observed, "; role {:?}, ready {}, {shown}", state.role, state.ready);
+
+        let number = number_of(&mut world, host, arrivals.decided)?;
+        if let (Decision::Refused, Some(number)) = (decision, number) {
+            let dropped = world.drop_admission_request(host, &number)?;
+            settle_network(&mut world, test)?;
+            let given = names_held(&mut world, host)?;
+            let (shown, is_right) = holds_only(&world, host, &given, &waiting);
+            held &= dropped.is_ok() && is_right;
+            let _ = write!(observed, "; refused again {:?}, {shown}", dropped.status);
+        }
+
         arrives(&mut world, test, &group, arrivals.last)?;
         waiting.push(arrivals.last.to_vec());
         let (again, given) = starts_with_its_records(&mut world, test, host, order)?;
-        held &= state.role == cpb_role::CPB_ROLE_HOST && state.ready && again.is_ok() && is_right(&given, &waiting);
+        let (shown, is_right) = holds_only(&world, host, &given, &waiting);
+        held &= again.is_ok() && is_right;
         let _ = write!(
             observed,
-            "; role {:?}, ready {}, {records} records left; with one more device and another restart {} returned {:?}, \
-             requests given {}, of those that wait {}",
-            state.role,
-            state.ready,
-            again.function,
-            again.status,
-            given.len(),
-            others(&given).len()
+            "; with one more device and another restart {} returned {:?}, {shown}",
+            again.function, again.status
         );
     }
     let expected = "a host starts from the records it holds, the one of a decided admission request whose deletion \
                     failed among them: every call of the startup returns CPB_STATUS_OK, it is the host, ready, and \
-                    gives the requests that wait for the group owner in the order of bootstrapping; it gives none of a \
-                    device that its group state names. So it does after one more device and another restart";
+                    gives the requests that wait for the group owner in the order of bootstrapping. It gives none of a \
+                    device that its group state names, and its record is deleted after this startup; the request of a \
+                    refused device is among them again, and refusing it once more deletes it with its record. After \
+                    one more device and another restart it gives only those that still wait";
     let claim = required(test, &[], "api.md 3.1, 5.2, 8.3; format 8.5, 11.3, C.3", expected);
     Ok((record(&world, claim, &observed, held)? == Outcome::Failed).then_some(observed))
 }
@@ -600,7 +612,9 @@ fn starts_after_a_failed_deletion(
 /// The group owner admits or refuses a new device, and the deletion of the record of its admission request
 /// fails, so that the record stays. Another new device is bootstrapped, and the host restarts: it starts from
 /// all of its records, in whatever order the application gives them back, and holds the requests that wait for
-/// the group owner; the device it admitted is a group member and has none (format 8.5).
+/// the group owner. The device it admitted is a group member and has no request (format 8.5), and its record is
+/// deleted after the startup. The request of the device it refused is held again, since the core continues from
+/// whatever record it is given (api.md 5.2), until the group owner refuses the device once more.
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn a_host_starts_with_the_record_of_a_request_whose_deletion_failed() -> Result<(), Failure> {

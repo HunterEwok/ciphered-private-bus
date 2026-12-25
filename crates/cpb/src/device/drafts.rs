@@ -4,11 +4,11 @@
 //! The draft of the next group state, which the group owner changes on the host and then approves
 //! (format 11.3; `api.md` 8.3), and the full group state made from it.
 //!
-//! A draft is only in memory: the display name of the group, the application data hash, and an entry for each line, of one length, with the device key, the display
-//! name and the receivers as the bits of a bitmap, so that a permission changes in place whatever form
-//! the group state will write the set in (format 5). A name that comes from the group state before
-//! keeps its salt, so its hash stays; a name the group owner sets gets a new salt from the generator
-//! when the draft is approved.
+//! A draft is only in memory: the display name of the group, the application data hash, and an entry
+//! for each line, of one length, with the device key, the display name and the receivers as the bits of
+//! a bitmap, so that a permission changes in place whatever form the group state will write the set in
+//! (format 5). A name that comes from the group state before keeps its salt, so its hash stays; a name
+//! the group owner sets gets a new salt from the generator when the draft is approved.
 
 use super::Core;
 use super::failure::{Failure, SECTION_LIMITS, SECTION_RANDOMNESS, here};

@@ -64,6 +64,7 @@
     cpb_core_draft_set_permissions;
     cpb_core_draft_set_session_lifetime;
     cpb_core_draft_set_group_name;
+    cpb_core_draft_set_application_data_hash;
     cpb_core_approve_draft;
     cpb_core_update_owner_key;
     cpb_core_sign_group_closure;

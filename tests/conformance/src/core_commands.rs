@@ -45,6 +45,8 @@ pub const COMMAND_RECEIVER_LINE: u16 = 0;
 const ONE_LINE: u16 = 1;
 /// The bytes of a code number no bootstrapping code has: a code number is a hash of a random secret.
 const CODE_NUMBER_NOT_USED: u8 = 0;
+/// The byte of the application data hash a command sets: any value is one.
+const COMMAND_HASH_BYTE: u8 = 0xA5;
 /// The display name a new device proposes in a command.
 pub const PROPOSED_NAME: &[u8] = b"proposed";
 /// The digits of a short bootstrapping code nobody issued: every digit but the last, and the last.
@@ -80,6 +82,8 @@ pub enum Command {
     DraftSetSessionLifetime,
     /// `cpb_core_draft_set_group_name`.
     DraftSetGroupName,
+    /// `cpb_core_draft_set_application_data_hash`.
+    DraftSetApplicationDataHash,
     /// `cpb_core_approve_draft`.
     ApproveDraft,
     /// `cpb_core_drop_admission_request`.
@@ -140,7 +144,7 @@ pub enum Command {
 
 impl Command {
     /// Every command that is an input of C.3, in the order of its row for a stopped device.
-    pub const ALL: [Self; 29] = [
+    pub const ALL: [Self; 30] = [
         Self::CreateGroup,
         Self::TakeGroupCopy,
         Self::DraftBegin,
@@ -149,6 +153,7 @@ impl Command {
         Self::DraftSetPermissions,
         Self::DraftSetSessionLifetime,
         Self::DraftSetGroupName,
+        Self::DraftSetApplicationDataHash,
         Self::ApproveDraft,
         Self::DropAdmissionRequest,
         Self::UpdateOwnerKey,
@@ -196,6 +201,7 @@ impl Command {
             Self::DraftSetPermissions => "cpb_core_draft_set_permissions",
             Self::DraftSetSessionLifetime => "cpb_core_draft_set_session_lifetime",
             Self::DraftSetGroupName => "cpb_core_draft_set_group_name",
+            Self::DraftSetApplicationDataHash => "cpb_core_draft_set_application_data_hash",
             Self::ApproveDraft => "cpb_core_approve_draft",
             Self::DropAdmissionRequest => "cpb_core_drop_admission_request",
             Self::UpdateOwnerKey => "cpb_core_update_owner_key",
@@ -378,6 +384,10 @@ pub fn invoke(world: &mut World, device: usize, command: Command, arguments: &Ar
             world.draft_set_session_lifetime(device, SHORTER_SESSION_LIFETIME_SECONDS)?
         }
         Command::DraftSetGroupName => world.draft_set_group_name(device, PROPOSED_NAME)?,
+        Command::DraftSetApplicationDataHash => {
+            // An application data hash and a key reference are both Nh bytes.
+            world.draft_set_application_data_hash(device, &vec![COMMAND_HASH_BYTE; peer.len()])?
+        }
         Command::ApproveDraft => world.approve_draft(device)?,
         Command::DropAdmissionRequest => {
             // A code number and a key reference are both Nh bytes.

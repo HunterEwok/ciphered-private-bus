@@ -17,8 +17,8 @@ use cpb_sys::{
 
 use crate::catalog::remove_member_and_tell_it;
 use crate::group::{
-    Group, bootstrap_with_host_code, created_group, event_kinds, group_with_members, hosted_group, new_device,
-    next_group_state, reported, settle_network, state_of, step, step_ok,
+    Group, application_data_hash_of, bootstrap_with_host_code, created_group, event_kinds, group_with_members,
+    hosted_group, new_device, next_group_state, reported, settle_network, state_of, step, step_ok,
 };
 use crate::manage::{GROUP_COPY_PART, close_group, next_owner_keys};
 use crate::observe::{CERTIFICATE, asks_to_store, confirm_all_but, holds_record};
@@ -385,6 +385,8 @@ fn peers_of(world: &mut World, device: usize, count: u32) -> Result<Vec<PeerView
 pub struct Snapshot {
     /// The state snapshot, without the time of the last message from each device.
     pub state: (cpb_role, cpb_stop_reason, u16, u32, u32, u32, bool, bool, u64, u32),
+    /// The application data hash of the group state it holds.
+    pub application_data_hash: Vec<u8>,
     /// Whether it waits for owner key updates its host no longer keeps (format 9.8).
     pub waits_for_owner_key_updates: bool,
     /// The devices whose sessions it holds.
@@ -417,6 +419,7 @@ pub fn snapshot(world: &mut World, device: usize) -> Result<Snapshot, Failure> {
             state.state_version,
             state.peer_count,
         ),
+        application_data_hash: application_data_hash_of(&state),
         waits_for_owner_key_updates: state.waits_for_owner_key_updates,
         peers,
         records: holder.store.records().map(|(name, record)| (*name, record.clone())).collect(),

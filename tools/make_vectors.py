@@ -87,6 +87,7 @@ TWO_LINES = 2
 THREE_LINES = 3
 # The byte that fills the sealed part of a packet too long to write out.
 FILLER_BYTE = 0
+HIGHEST_BYTE = 0xFF
 SET_FOR_LIST = (5,)
 RUN_FIRST_LINE = 1
 RUN_LINES = 10
@@ -609,6 +610,7 @@ class Cases:
                 self.tail_cases(type_name)
         self.packet_cases()
         self.path_cases()
+        self.application_data_hash_cases()
         self.suite_cases()
         self.short_code_cases()
         self.undefined_kind_cases()
@@ -941,6 +943,26 @@ class Cases:
         self.announcement_cases()
         self.packet_content_cases()
         self.nested_beyond_cases()
+
+    def application_data_hash_cases(self) -> None:
+        """Any value of application_data_hash is read, also Nh zero bytes, which mean that there is no
+        such data (Section 6.1)."""
+        length = self.schema.suites[self.suite]["Nh"]
+        cases = (
+            ("application-data-hash-zero", FILLER_BYTE, "Nh zero bytes: a group state without application data"),
+            ("application-data-hash-all-ones", HIGHEST_BYTE, "Nh bytes 0xFF: the bus accepts any value"),
+        )
+        for name, value_byte, description in cases:
+            filler = bytes([value_byte]) * length
+            self.out.accept(
+                f"{GROUP_STATE_TYPE}/{name}",
+                READ_AS_MESSAGE,
+                GROUP_STATE_TYPE,
+                self.changed(GROUP_STATE_TYPE, lambda value, filler=filler: value.update(application_data_hash=filler)),
+                section="6.1",
+                requirements=(),
+                description=f"application_data_hash of {description}",
+            )
 
     def certificate_cases(self) -> None:
         for name, requirement in (("suspended", "R-020"), ("revoked", "R-021")):

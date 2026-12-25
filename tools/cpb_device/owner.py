@@ -52,6 +52,7 @@ class Draft:
 
     group_name: dict[str, Any]
     session_lifetime: int
+    application_data_hash: bytes
     host: int = 0
     lines: list[DraftLine] = field(default_factory=list)
 
@@ -63,7 +64,13 @@ class Draft:
             DraftLine(line["member_key"], name, set(rules.line_set_members(line["permissions"])))
             for line, name in zip(full["lines"], names["member_names"], strict=True)
         ]
-        return cls(names["group_name"], state["max_session_lifetime"], state["host"], lines)
+        return cls(
+            names["group_name"],
+            state["max_session_lifetime"],
+            state["application_data_hash"],
+            state["host"],
+            lines,
+        )
 
     def keep(self, kept: list[int]) -> None:
         """Leaves the lines `kept` alone; the numbers of the lines in the permissions follow. Without the
@@ -244,6 +251,11 @@ class Owner:
     def salted(self, name: bytes) -> dict[str, Any]:
         return {"salt": self.random.take("salt", self.wire.schema.numbers["Nsalt"]), "name": name}
 
+    def no_application_data(self) -> bytes:
+        """The application data hash of a group state without data of the applications: Nh zero bytes
+        (Section 6.1)."""
+        return bytes(self.wire.schema.suites[self.wire.suite_number]["Nh"])
+
     def full_group_state(
         self,
         number: int,
@@ -255,8 +267,8 @@ class Owner:
         full_changes: dict[str, Any] | None = None,
     ) -> bytes:
         """The line `host` is the host's; every other line may send to every line but its own, except
-        that neither of the two lines `unlinked` may send to the other."""
-        draft = Draft(self.salted(b"group"), SESSION_LIFETIME, host=host)
+        that neither of the two lines `unlinked` may send to the other. It names no application data."""
+        draft = Draft(self.salted(b"group"), SESSION_LIFETIME, self.no_application_data(), host=host)
         for index, (key, name) in enumerate(members):
             apart = unlinked if unlinked is not None and index in unlinked else (index,)
             others = {other for other in range(len(members)) if other not in apart}
@@ -266,10 +278,10 @@ class Owner:
     def next_group_state(self, held: dict[str, Any], changes: dict[str, Any]) -> bytes:
         """The full group state the group owner approves after `held` (Section 11.3), in the Group it holds
         itself: `held` without the devices of `removed`, with those of `added`, and with the group name,
-        the session lifetime and the host that `changes` name. With `link_all` every line but the host's
-        may send to every other; then each of `permissions` changes whether `sender` may send to
-        `receiver`. Devices are named by key reference; one of `added` has a `key` and a `name`. The
-        first group state of an epoch has the number 1 (Section 6.1)."""
+        the session lifetime, the application data hash and the host that `changes` name. With
+        `link_all` every line but the host's may send to every other; then each of `permissions` changes
+        whether `sender` may send to `receiver`. Devices are named by key reference; one of `added` has
+        a `key` and a `name`. The first group state of an epoch has the number 1 (Section 6.1)."""
         draft = Draft.of(held)
         removed = set(changes.get("removed", []))
         references = [self.wire.key_reference(line.key) for line in draft.lines]
@@ -286,6 +298,7 @@ class Owner:
         if "group_name" in changes:
             draft.group_name = self.salted(changes["group_name"])
         draft.session_lifetime = changes.get("session_lifetime", draft.session_lifetime)
+        draft.application_data_hash = changes.get("application_data_hash", draft.application_data_hash)
         same_epoch = held["group_state"]["group"]["epoch"] == self.group["epoch"]
         number = held["group_state"]["group_state_number"] + 1 if same_epoch else FIRST_GROUP_STATE
         return self.approved(number, draft)
@@ -319,6 +332,7 @@ class Owner:
             "host": draft.host,
             "max_session_lifetime": draft.session_lifetime,
             "group_name_hash": self.wire.ref(GROUP_NAME, self.wire.write("SaltedName", group_name)),
+            "application_data_hash": draft.application_data_hash,
             "line_count": len(lines),
             "root": tree.root(self.wire.digest, encoded),
             "key_root": tree.root(self.wire.digest, keys),

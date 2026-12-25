@@ -5,7 +5,8 @@
 //! probe, while the network loses, repeats and reorders packets and sessions and group states change. After
 //! each run a judge compares what the requesters learned with what the responders executed.
 //!
-//! `CPB_FUZZ_INPUTS` sets the number of runs and `CPB_FUZZ_SCHEDULE_SEED` plays one again.
+//! `CPB_FUZZ_INPUTS` sets the number of runs, `CPB_FUZZ_SEED` which they are, and `CPB_FUZZ_SCHEDULE_SEED`
+//! plays one again: a finding begins with it.
 
 use std::collections::BTreeMap;
 
@@ -16,11 +17,11 @@ use cpb_application_protocols_tests::scenes::{answer_to, lamp_body, told_outcome
 use cpb_application_protocols_tests::stand::{FILES, LAMP, OK, SENSOR, Stand, everything};
 use cpb_application_protocols_tests::test_name;
 use cpb_conformance::Failure;
-use cpb_conformance::fuzz::{inputs, progress, schedule_seed_asked};
+use cpb_conformance::fuzz::{SCHEDULE_SEED_VARIABLE, inputs, progress, run_seed, schedule_seed_asked};
 use cpb_conformance::manage::Change;
 use cpb_simulator::{Participant, Random};
 
-/// The seed the seeds of the runs come from.
+/// The seed the seeds of the runs come from, unless `CPB_FUZZ_SEED` gives another.
 const SEED: u64 = 0x5343_4845;
 /// The devices of a run.
 const DEVICES: usize = 3;
@@ -424,7 +425,11 @@ impl Run {
         }
         let seed = self.stand.world.seed;
         let told = |found: &[String]| {
-            if found.is_empty() { "all agree".to_owned() } else { format!("seed {seed}: {}", found.join("; ")) }
+            if found.is_empty() {
+                "all agree".to_owned()
+            } else {
+                format!("{SCHEDULE_SEED_VARIABLE}={seed}: {}", found.join("; "))
+            }
         };
         self.stand.check(
             &["S-008", "S-012", "L-001", "L-002"],
@@ -486,11 +491,11 @@ fn play(test: &str, seed: u64) -> Result<(), Failure> {
 #[ignore = "needs an implementation of include/cpb_application_protocols.h"]
 fn both_sides_agree_in_every_run() -> Result<(), Failure> {
     let test = test_name!("both_sides_agree_in_every_run");
-    if let Some(seed) = schedule_seed_asked() {
+    if let Some(seed) = schedule_seed_asked()? {
         return play(test, seed);
     }
     let runs = inputs().div_ceil(INPUTS_PER_RUN);
-    let mut seeds = Random::new(SEED);
+    let mut seeds = Random::new(run_seed(SEED)?);
     for number in 1..=runs {
         let seed = seeds.next_u64();
         play(test, seed)?;

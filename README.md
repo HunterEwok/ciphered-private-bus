@@ -1,6 +1,8 @@
 # Ciphered Private Bus
 
 [![REUSE status](https://api.reuse.software/badge/github.com/HunterEwok/ciphered-private-bus)](https://api.reuse.software/info/github.com/HunterEwok/ciphered-private-bus)
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/HunterEwok/ciphered-private-bus/badge)](https://scorecard.dev/viewer/?uri=github.com/HunterEwok/ciphered-private-bus)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/18672/badge)](https://www.bestpractices.dev/projects/18672)
 
 **Ciphered Private Bus** (**CPB**) is a specification of a secure logical bus for the devices of
 one group owner, with formal models of the bus and of its keys and messages.

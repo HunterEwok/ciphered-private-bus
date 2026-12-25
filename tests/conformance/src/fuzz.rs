@@ -8,7 +8,9 @@
 //! The fuzzers know nothing of the library's code: they change inputs a run of the bus gave, give
 //! them to a core through the interface, and judge what comes back by the text and by the oracle of
 //! the bus model. Everything comes from the seed of the run, so a finding repeats with its seed and
-//! the number of its input.
+//! the number of its input (`to_repeat`). The seed is fixed in each file of fuzzers, so that a run repeats the
+//! one before it; `CPB_FUZZ_SEED` gives a run another, and with it other inputs. The inputs go to every cipher
+//! suite of the library in turns (`turn_of`), whatever their number.
 
 use std::io::Write as _;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -19,12 +21,20 @@ use std::time::{Duration, Instant};
 use cpb_simulator::Random;
 use cpb_simulator::results::{CheckResult, Outcome};
 
+use crate::Failure;
+
 /// Inputs of one fuzzer in a run that is not long: what the run of the tests gives it.
 pub const SHORT_RUN_INPUTS: u64 = 200;
 /// The fewest inputs a fuzzer gives in a run.
 const FEWEST_INPUTS: u64 = 1;
 /// The variable that sets the number of inputs of each fuzzer, for the long runs on a server.
 pub const INPUTS_VARIABLE: &str = "CPB_FUZZ_INPUTS";
+/// The variable that sets the seed of the fuzzers, in place of the one fixed in their file.
+pub const SEED_VARIABLE: &str = "CPB_FUZZ_SEED";
+/// What a seed written in hexadecimal begins with.
+const HEXADECIMAL_PREFIX: &str = "0x";
+/// The base of such a seed.
+const HEXADECIMAL: u32 = 16;
 /// The longest a call on one input may take, in seconds, unless `CPB_FUZZ_INPUT_SECONDS` says
 /// otherwise. The inputs are messages and records of a run of the bus, changed a little: none is
 /// longer than a few times the longest message of the run, and a core takes a message in one pass
@@ -84,11 +94,62 @@ pub fn inputs() -> u64 {
         .max(FEWEST_INPUTS)
 }
 
+/// The seed that `text`, the value of `variable`, gives: a decimal number as a result line shows it, or a
+/// hexadecimal one after `0x`; none of an empty text.
+fn seed_in(variable: &str, text: &str) -> Result<Option<u64>, String> {
+    if text.is_empty() {
+        return Ok(None);
+    }
+    let number = text
+        .strip_prefix(HEXADECIMAL_PREFIX)
+        .map_or_else(|| text.parse(), |digits| u64::from_str_radix(digits, HEXADECIMAL));
+    number.map(Some).map_err(|error| format!("{variable} is {text:?}, which is no seed: {error}"))
+}
+
+/// The seed a variable of the environment gives, if it is set. A value that is no seed ends the run: one with
+/// another seed than the one asked for would pass for the run asked for.
+fn seed_asked(variable: &str) -> Result<Option<u64>, Failure> {
+    let Some(value) = std::env::var_os(variable) else {
+        return Ok(None);
+    };
+    Ok(seed_in(variable, &value.to_string_lossy())?)
+}
+
+/// The seed of this run: that of `CPB_FUZZ_SEED`, or `fixed`, the one of the file of the fuzzer.
+///
+/// # Errors
+///
+/// `CPB_FUZZ_SEED` is set to something else than a number of 64 bits.
+pub fn run_seed(fixed: u64) -> Result<u64, Failure> {
+    Ok(seed_asked(SEED_VARIABLE)?.unwrap_or(fixed))
+}
+
 /// The seed of the one schedule this run plays again, with the account of what happened: the seed of a
 /// result line, in `CPB_FUZZ_SCHEDULE_SEED`; none in a run that looks for findings.
+///
+/// # Errors
+///
+/// `CPB_FUZZ_SCHEDULE_SEED` is set to something else than a number of 64 bits.
+pub fn schedule_seed_asked() -> Result<Option<u64>, Failure> {
+    seed_asked(SCHEDULE_SEED_VARIABLE)
+}
+
+/// What repeats the input number `input` of a fuzzer with the seed `seed`: the fuzzer gives the same inputs up
+/// to it, in the same order to the same devices, whatever the number of inputs of the run that found it.
 #[must_use]
-pub fn schedule_seed_asked() -> Option<u64> {
-    std::env::var(SCHEDULE_SEED_VARIABLE).ok().and_then(|value| value.parse().ok())
+pub fn to_repeat(seed: u64, input: u64) -> String {
+    format!("{SEED_VARIABLE}={seed} {INPUTS_VARIABLE}={}", input.saturating_add(1))
+}
+
+/// The place, among `count` cipher suites, of the one that input number `input` of part number `part` of a
+/// fuzzer is for: each suite gets `turn` inputs in a row, and part number n begins with suite number n, so a
+/// short run of several parts meets several suites. The number of inputs of the run has no say in it, so that
+/// an input is the same in a shorter run.
+#[must_use]
+pub fn turn_of(part: u64, input: u64, turn: u64, count: usize) -> usize {
+    let turns = part.saturating_add(input.checked_div(turn).unwrap_or(0));
+    let count = u64::try_from(count).unwrap_or(1).max(1);
+    usize::try_from(turns % count).unwrap_or(0)
 }
 
 /// One kind of change of an input.
@@ -248,7 +309,14 @@ impl Watchdog {
     /// Starts the watchdog with the limit of this run (`input_time_limit`).
     #[must_use]
     pub fn start() -> Self {
-        let limit = input_time_limit();
+        Self::start_for(1)
+    }
+
+    /// Starts the watchdog for inputs that take `long_calls` calls, each of which may take the limit of this
+    /// run: a step of a schedule in which the group owner signs more than once.
+    #[must_use]
+    pub fn start_for(long_calls: u32) -> Self {
+        let limit = input_time_limit().saturating_mul(long_calls);
         let watched: Watched = Arc::new(Mutex::new(None));
         let stop = Arc::new(AtomicBool::new(false));
         let thread = {
@@ -275,6 +343,23 @@ impl Watchdog {
     #[must_use]
     pub const fn limit(&self) -> Duration {
         self.limit
+    }
+
+    /// The result line of an input that ran too long.
+    #[must_use]
+    pub fn too_long(&self, test: &str, section: &str, seed: u64, input: &str) -> CheckResult {
+        CheckResult {
+            test: test.to_owned(),
+            requirements: Vec::new(),
+            section: section.to_owned(),
+            expected: format!(
+                "the calls on one input return within the limit of this run, {} seconds",
+                self.limit.as_secs()
+            ),
+            observed: format!("{input}: a call had not returned when the limit passed; the run was ended"),
+            seed,
+            outcome: Outcome::Failed,
+        }
     }
 
     /// Watches the call that follows, with the result line it writes if the call runs too long.
@@ -309,26 +394,11 @@ impl Drop for Watchdog {
     }
 }
 
-/// The result line of an input that ran too long.
-#[must_use]
-pub fn too_long(test: &str, section: &str, seed: u64, input: &str) -> CheckResult {
-    CheckResult {
-        test: test.to_owned(),
-        requirements: Vec::new(),
-        section: section.to_owned(),
-        expected: format!(
-            "the calls on one input return within the limit of this run, {} seconds",
-            input_time_limit().as_secs()
-        ),
-        observed: format!("{input}: a call had not returned when the limit passed; the run was ended"),
-        seed,
-        outcome: Outcome::Failed,
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{Change, Random, apply, maximum_of_width, mutate, write_number};
+    use super::{
+        Change, Random, SEED_VARIABLE, apply, maximum_of_width, mutate, seed_in, to_repeat, turn_of, write_number,
+    };
 
     #[test]
     fn numbers_are_written_big_endian_within_the_input() {
@@ -362,5 +432,35 @@ mod tests {
         let first = mutate(&mut Random::new(7), &seed, &[]);
         let second = mutate(&mut Random::new(7), &seed, &[]);
         assert_eq!(first, second);
+    }
+
+    #[test]
+    fn a_seed_is_read_as_a_result_line_shows_it() {
+        let read = |text: &str| seed_in(SEED_VARIABLE, text);
+        assert_eq!(read("5068093459126767701"), Ok(Some(5_068_093_459_126_767_701)));
+        assert_eq!(read("0x46555A5A494E5055"), Ok(Some(0x4655_5A5A_494E_5055)));
+        assert_eq!(read(&u64::MAX.to_string()), Ok(Some(u64::MAX)));
+        assert_eq!(read(""), Ok(None));
+        for wrong in ["seven", "-1", "0x", "18446744073709551616", " 7"] {
+            assert!(read(wrong).is_err_and(|error| error.contains(SEED_VARIABLE)), "{wrong:?}");
+        }
+    }
+
+    #[test]
+    fn the_input_after_the_last_is_the_number_of_inputs_that_repeats_it() {
+        assert_eq!(to_repeat(7, 0), "CPB_FUZZ_SEED=7 CPB_FUZZ_INPUTS=1");
+        assert_eq!(to_repeat(7, 41), "CPB_FUZZ_SEED=7 CPB_FUZZ_INPUTS=42");
+    }
+
+    #[test]
+    fn every_suite_has_its_turns() {
+        let turns =
+            |part: u64, inputs: u64| -> Vec<usize> { (0..inputs).map(|input| turn_of(part, input, 2, 3)).collect() };
+        assert_eq!(turns(0, 8), [0, 0, 1, 1, 2, 2, 0, 0]);
+        assert_eq!(turns(1, 4), [1, 1, 2, 2]);
+        assert_eq!(turns(5, 2), [2, 2]);
+        // One suite takes every input; none is not a division by zero.
+        assert_eq!(turn_of(4, 9, 2, 1), 0);
+        assert_eq!(turn_of(4, 9, 2, 0), 0);
     }
 }

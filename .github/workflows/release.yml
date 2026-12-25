@@ -33,7 +33,8 @@ jobs:
     uses: ./.github/workflows/release-files.yml
 
   # Neither of the two jobs below checks out the repository or runs a program of it: each has a permission to
-  # write, and gets its files from the jobs above.
+  # write, and gets its files from the jobs above. The attestation has to stay in this file: the signer is the
+  # workflow that holds the job, and publish.yml takes only files signed by release.yml.
   attestation:
     name: attestation
     needs: files

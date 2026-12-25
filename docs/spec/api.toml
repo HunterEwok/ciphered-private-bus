@@ -46,7 +46,7 @@ description = "Major version of this interface. A change of the major version ma
 name = "CPB_API_VERSION_MINOR"
 group = "common"
 value = 1
-description = "Minor version of this interface. A later minor version only adds functions, enumeration values and structure fields at the end."
+description = "Minor version of this interface. From major version 1 on, a later minor version only adds functions, enumeration values and structure fields at the end."
 
 [[constant]]
 name = "CPB_API_VERSION_PATCH"
@@ -266,8 +266,8 @@ description = "The result of every function. A function that returns anything ot
 values = [
   { name = "CPB_STATUS_OK", class = "CPB_ERROR_CLASS_NONE", value = 0, description = "Done." },
   { name = "CPB_STATUS_EMPTY", class = "CPB_ERROR_CLASS_NONE", value = 1, description = "A poll function has nothing to give now. Not an error." },
-  { name = "CPB_STATUS_DISCARDED", class = "CPB_ERROR_CLASS_EXPECTED", value = 2, description = "The core discarded the message it was given (format 3.5) and sends nothing in answer. Not an error of the caller: the log record names the check that failed." },
-  { name = "CPB_STATUS_INVALID_ARGUMENT", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 3, description = "An argument is out of its range, a pointer that must not be NULL is NULL, or a struct_size is smaller than the structure of this interface version." },
+  { name = "CPB_STATUS_DISCARDED", class = "CPB_ERROR_CLASS_EXPECTED", value = 2, description = "The core discarded the message it was given (format 3.5) and sends nothing in answer, except as api.md 4.1 says. Not an error of the caller: the log record names the check that failed." },
+  { name = "CPB_STATUS_INVALID_ARGUMENT", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 3, description = "An argument is out of its range, a pointer that must not be NULL is NULL, or a struct_size is smaller than the structure of the first minor version (api.md 2.3)." },
   { name = "CPB_STATUS_BUFFER_TOO_SMALL", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 4, description = "An output buffer is too small; the length it needs is returned." },
   { name = "CPB_STATUS_MEMORY_TOO_SMALL", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 5, description = "The memory given to init is smaller than the size the memory_size function returned for the same configuration." },
   { name = "CPB_STATUS_MISALIGNED_MEMORY", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 6, description = "The memory given to init is not aligned to CPB_MEMORY_ALIGNMENT." },
@@ -282,7 +282,7 @@ values = [
   { name = "CPB_STATUS_UNKNOWN_TRANSFER", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 15, description = "The core holds no such transfer: it never opened it, the transfer ended (goal 3), or the application cancelled it (cpb_core_cancel_transfer)." },
   { name = "CPB_STATUS_NUMBER_EXHAUSTED", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 16, description = "A number reached its largest value and does not wrap (format 13.2)." },
   { name = "CPB_STATUS_CAPACITY", class = "CPB_ERROR_CLASS_RETRY_LATER", value = 17, description = "A table of the core is full: the limits given to memory_size are reached. Also when a bootstrapping code or a message in a group copy has a tail of a later minor version that the core cannot hold (format 3.3)." },
-  { name = "CPB_STATUS_STOPPED", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 18, description = "The device has stopped in this group: its own key is copied, the host could not bring it to the current epoch, the group owner removed it, or it took the group closure as a group member. It returns only by bootstrapping with a new device key (goals 2, 8 and 10)." },
+  { name = "CPB_STATUS_STOPPED", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 18, description = "The device has stopped in this group: its own key is copied, the group owner removed it, it took the group closure as a group member or as a device that has been bootstrapped, or its boot count can grow no more (format 13.2). It returns only by bootstrapping with a new device key (goals 2, 8 and 10)." },
   { name = "CPB_STATUS_NOT_HOST", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 19, description = "The call is for the host, and this device is not the host." },
   { name = "CPB_STATUS_STORAGE_FAILED", class = "CPB_ERROR_CLASS_RETRY_LATER", value = 20, description = "The application reported that it could not write a record; the core sends nothing that depends on it." },
   { name = "CPB_STATUS_INVALID_RECORD", class = "CPB_ERROR_CLASS_UNRECOVERABLE", value = 21, description = "A record given to load_record is malformed or does not agree with the records loaded before it." },
@@ -1228,7 +1228,7 @@ parameters = [
 name = "cpb_core_poll_deadline"
 group = "core"
 returns = "cpb_status"
-description = "Gives the time at which the application calls cpb_core_handle_timeout, or CPB_STATUS_EMPTY if there is none."
+description = "Gives the time at which the application calls cpb_core_handle_timeout, or CPB_STATUS_EMPTY if there is none. It takes nothing out of a queue: called again without another call in between, it gives the same time."
 parameters = [
   { name = "core", type = "const cpb_core *", description = "The core." },
   { name = "deadline", type = "uint64_t *", description = "Receives the time in milliseconds." },

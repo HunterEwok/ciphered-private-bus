@@ -31,8 +31,8 @@ extern "C" {
 #define CPB_PROTOCOLS_API_VERSION_MAJOR 0u
 
 /**
- * Minor version of this interface. A later minor version only adds functions, enumeration values
- * and structure fields at the end.
+ * Minor version of this interface. From major version 1 on, a later minor version only adds
+ * functions, enumeration values and structure fields at the end.
  */
 #define CPB_PROTOCOLS_API_VERSION_MINOR 1u
 

@@ -61,7 +61,7 @@ description = "Major version of this interface. A change of the major version ma
 name = "CPB_PROTOCOLS_API_VERSION_MINOR"
 group = "common"
 value = 1
-description = "Minor version of this interface. A later minor version only adds functions, enumeration values and structure fields at the end."
+description = "Minor version of this interface. From major version 1 on, a later minor version only adds functions, enumeration values and structure fields at the end."
 
 [[constant]]
 name = "CPB_PROTOCOLS_API_VERSION_PATCH"

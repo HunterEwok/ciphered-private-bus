@@ -73,3 +73,24 @@ fn a_note_goes_into_the_log() {
     errors.note(NOTE);
     assert!(std::fs::read_to_string(directory.path().join("log")).unwrap().contains(NOTE));
 }
+
+#[test]
+fn entries_that_others_cause_are_limited_and_each_kind_for_itself() {
+    const MANY: usize = 1000;
+    let directory = TestDirectory::new("frequent");
+    let mut errors = Errors::new(Details::InLogOnly);
+    errors.open_log(&directory.path().join("log")).unwrap();
+    let taken = (0..MANY).filter(|_| errors.note_frequent(Frequent::DiscardedMessage, "discarded")).count();
+    assert!(taken < MANY);
+    assert!(errors.note_frequent(Frequent::Connection, "a connection"));
+    let log = std::fs::read_to_string(directory.path().join("log")).unwrap();
+    assert_eq!(log.lines().count(), taken + 1);
+}
+
+#[test]
+fn a_refusal_that_only_a_new_session_ends_says_so() {
+    for refusal in [Refusal::ExchangeNumbersUsed, Refusal::SessionBeganBefore] {
+        assert!(Failure::refused(refusal).phrase.contains("start it again"), "{refusal:?}");
+    }
+    assert_eq!(Failure::refused(Refusal::LogicalDevice(Status::GroupClosed)).phrase, "The group is closed.");
+}

@@ -94,7 +94,8 @@ extern "C" {
 /* -------------------------------------------------------------- enumerations */
 
 /**
- * The result of a call. A call that is refused changes nothing and sends nothing.
+ * The result of a call. A call that is refused sends nothing, and changes nothing but the status
+ * that cpb_protocols_last_core_status gives.
  */
 typedef enum cpb_protocols_status {
     /**
@@ -132,7 +133,8 @@ typedef enum cpb_protocols_status {
      */
     CPB_PROTOCOLS_STATUS_UNKNOWN_PROTOCOL = 7,
     /**
-     * The definition of the protocol breaks the specification or does not fit in the memory.
+     * The definition of the protocol breaks the specification, its messages do not fit in the
+     * memory, or the limits leave no place for its messages or for its answers.
      */
     CPB_PROTOCOLS_STATUS_INVALID_DEFINITION = 8,
     /**
@@ -140,7 +142,9 @@ typedef enum cpb_protocols_status {
      */
     CPB_PROTOCOLS_STATUS_TOO_LONG = 9,
     /**
-     * Every place for it is taken; a place becomes free when an exchange or a message ends.
+     * Every place for it is taken; a place becomes free when an exchange or a message ends. The
+     * places of the definitions (cpb_protocols_define_protocol) and of the exceptions
+     * (cpb_protocols_set_taken_from) do not become free by themselves.
      */
     CPB_PROTOCOLS_STATUS_NO_ROOM = 10,
     /**
@@ -211,8 +215,8 @@ typedef enum cpb_protocols_status {
 } cpb_protocols_status;
 
 /**
- * The application protocol numbers that the message format assigns (format 16.4). Every other
- * number below CPB_APPLICATION_PROTOCOL_PRIVATE_USE_FIRST is unassigned.
+ * The application protocol numbers that the message format assigns (format 16.4). The number 0 is
+ * reserved, and every other number below CPB_APPLICATION_PROTOCOL_PRIVATE_USE_FIRST is unassigned.
  */
 typedef enum cpb_application_protocol {
     /**
@@ -727,8 +731,9 @@ typedef struct cpb_protocols_limits {
      */
     uint32_t max_request_records;
     /**
-     * Pairs of a device and a protocol for which such identifiers are remembered. A request of the
-     * mode at most once is discarded without a place for its pair (application-protocols.md 3.7).
+     * Places that remember from which device and in which protocol such identifiers came. A device
+     * that sends both requests and notifications of one protocol takes two. A request of the mode
+     * at most once is discarded if there is no place for it (application-protocols.md 3.7).
      */
     uint32_t max_request_sources;
     /**
@@ -1128,7 +1133,8 @@ const char *cpb_protocols_status_text(cpb_protocols_status status);
 /**
  * Says whether the same call can succeed later without a change by a person or in the program. For
  * CPB_PROTOCOLS_STATUS_CORE_REFUSED it says false; cpb_status_class of the status of the core says
- * more. Thread-safe: may be called from any thread at any time.
+ * more. It does not know the call: for CPB_PROTOCOLS_STATUS_NO_ROOM it says true, which does not
+ * hold for a definition or an exception. Thread-safe: may be called from any thread at any time.
  *
  * @param status The status.
  */
@@ -1149,10 +1155,11 @@ const char *cpb_exchange_error_name(uint16_t error_code);
  * defines the protocols the device takes part in. After every call that gives the core input it
  * passes each event it polls from the core to cpb_protocols_handle_event, then polls
  * cpb_protocols_poll_event and cpb_protocols_poll_log until they are empty, and then what the core
- * has to send. The library sets no time to wait and sends no copy of a message by itself. A length
- * of a message is in data packets of CPB_MAX_PAYLOAD_LENGTH bytes. Texts that the application gives
- * are UTF-8 and end in a NUL; texts of other devices are lent as cpb_bytes, without a NUL. Bytes
- * that a function or an event lends stay valid until the next call with the same cpb_protocols.
+ * has to send; after that it calls cpb_protocols_advance, and sends again if the core has more. The
+ * library sets no time to wait and sends no copy of a message by itself. A length of a message is
+ * in data packets of CPB_MAX_PAYLOAD_LENGTH bytes. Texts that the application gives are UTF-8 and
+ * end in a NUL; texts of other devices are lent as cpb_bytes, without a NUL. Bytes that a function
+ * or an event lends stay valid until the next call with the same cpb_protocols.
  */
 
 /**
@@ -1167,12 +1174,13 @@ cpb_protocols_status cpb_protocols_memory_size(const cpb_protocols_config *confi
 
 /**
  * Makes the protocols of a core in the given memory. No protocol is defined yet. If the core is in
- * a session already, exchanges and requests of the mode at most once wait until it begins another
- * one (CPB_PROTOCOLS_STATUS_SESSION_BEGAN_BEFORE). Not thread-safe: call it for one object from one
- * thread at a time.
+ * a session already, new exchanges and requests of the mode at most once wait until it begins
+ * another one (CPB_PROTOCOLS_STATUS_SESSION_BEGAN_BEFORE); cpb_protocols_resume_request does not
+ * wait. Not thread-safe: call it for one object from one thread at a time.
  *
  * @param protocols Receives the protocols, which live in memory.
- * @param memory The memory, at least the size cpb_protocols_memory_size returned.
+ * @param memory The memory, at least the size cpb_protocols_memory_size returned. Until the wipe
+ *     only the library uses it: nothing that any call is given to read or to fill lies in it.
  * @param memory_size The size of memory in bytes.
  * @param config The same configuration as given to cpb_protocols_memory_size.
  * @param core The core the protocols serve. Every later call that takes a core is given the same
@@ -1197,8 +1205,9 @@ cpb_protocols_status cpb_protocols_wipe(cpb_protocols *protocols);
 
 /**
  * Gives the status of the core behind the last CPB_PROTOCOLS_STATUS_CORE_REFUSED;
- * CPB_PROTOCOLS_STATUS_EMPTY if there was none. Not thread-safe: call it for one object from one
- * thread at a time.
+ * CPB_PROTOCOLS_STATUS_EMPTY if there was none. After cpb_protocols_init was refused there are no
+ * protocols to ask: the core it was given is not live. Not thread-safe: call it for one object from
+ * one thread at a time.
  *
  * @param protocols The protocols.
  * @param core_status Receives the status.
@@ -1209,8 +1218,11 @@ cpb_protocols_status cpb_protocols_last_core_status(
 
 /**
  * Defines a protocol, or defines it anew, and sets its receive limit in the core
- * (cpb_core_set_receive_limit). Messages of a protocol that is not defined are not answered. Not
- * thread-safe: call it for one object from one thread at a time.
+ * (cpb_core_set_receive_limit). Messages of a protocol that is not defined are not answered. While
+ * an exchange of the protocol is open, the receive limit is no smaller than the longest response
+ * its request asks for. CPB_PROTOCOLS_STATUS_CORE_REFUSED with CPB_STATUS_CAPACITY if the core has
+ * no room for one more receive limit. Not thread-safe: call it for one object from one thread at a
+ * time.
  *
  * @param protocols The protocols.
  * @param core The core.
@@ -1241,8 +1253,12 @@ cpb_protocols_status cpb_protocols_set_taken_from(
 /**
  * Chooses whether the errors this device sends carry the cause as their diagnostic: in debug mode
  * they do, in release mode the diagnostic is empty (application-protocols.md 3.9). The default
- * follows the build of the library; this call is the one way to override it, at any time. The log
- * has the cause in both modes. Not thread-safe: call it for one object from one thread at a time.
+ * follows the build of the library; this call is the one way to override it, at any time. An error
+ * that is kept for another copy of its request loses its diagnostic with the change to release
+ * mode. The cause of an error that the library sends by itself is in cpb_protocols_poll_log in both
+ * modes; the cause that the application gives to cpb_protocols_send_error is not, and the
+ * application writes it to its own log. Not thread-safe: call it for one object from one thread at
+ * a time.
  *
  * @param protocols The protocols.
  * @param mode The mode.
@@ -1267,9 +1283,11 @@ cpb_protocols_status cpb_protocols_forget_device(
     const cpb_key_reference *device);
 
 /**
- * Takes one event that cpb_core_poll_event gave, before the core is given any further input and
- * before the next call into it, because the event lends bytes of the core. The application passes
- * every event of the core. Not thread-safe: call it for one object from one thread at a time.
+ * Takes one event that cpb_core_poll_event gave, before the next call into the core, because the
+ * event lends bytes of the core. The application passes every event of the core. The function reads
+ * the event and then calls the core, so the bytes that the event lends are no longer valid when it
+ * returns: an application that wants them for itself copies them before. Not thread-safe: call it
+ * for one object from one thread at a time.
  *
  * @param protocols The protocols.
  * @param core The core.
@@ -1288,9 +1306,10 @@ cpb_protocols_status cpb_protocols_handle_event(
 
 /**
  * Goes on with everything that waits for the core: messages that are not sent yet and transfers to
- * forget. cpb_protocols_handle_event and every call that sends do this too; a call on its own is
- * needed only after the core had no room and then sent packets without reporting an event. Not
- * thread-safe: call it for one object from one thread at a time.
+ * forget. cpb_protocols_handle_event and every call that sends do this too; the application calls
+ * it once cpb_core_poll_transmit has given everything, because no event says that the core has room
+ * again for the rest of a message. Not thread-safe: call it for one object from one thread at a
+ * time.
  *
  * @param protocols The protocols.
  * @param core The core.
@@ -1421,9 +1440,10 @@ cpb_protocols_status cpb_protocols_get_request_message(
 
 /**
  * Goes on with an exchange of an earlier session from its request, as
- * cpb_protocols_get_request_message gave it, and sends another copy. A request of the mode at most
- * once is not executed again: the copy brings the response that is kept, or an error that says what
- * the responder knows. Not thread-safe: call it for one object from one thread at a time.
+ * cpb_protocols_get_request_message gave it, and sends another copy, also in a session that began
+ * before the protocols were made. A request of the mode at most once is not executed again: the
+ * copy brings the response that is kept, or an error that says what the responder knows. Not
+ * thread-safe: call it for one object from one thread at a time.
  *
  * @param protocols The protocols.
  * @param core The core.
@@ -1676,8 +1696,9 @@ cpb_protocols_status cpb_protocols_request_description(
 
 /**
  * Sends the description of this device, with every protocol it takes from the receiver, as a
- * notification: to a device that may not send to this one, or when the protocols have changed. Not
- * thread-safe: call it for one object from one thread at a time.
+ * notification: to a device that may not send to this one, or when the protocols have changed.
+ * CPB_PROTOCOLS_STATUS_TOO_LONG also if its entries take more than 65,535 bytes. Not thread-safe:
+ * call it for one object from one thread at a time.
  *
  * @param protocols The protocols.
  * @param core The core.
@@ -1720,10 +1741,10 @@ cpb_protocols_status cpb_protocols_define_transfer_receipt(
     bool answers);
 
 /**
- * Begins a transfer of a protocol that is not of Request and Response, as cpb_core_open_transfer
- * does, and gives the name by which cpb_protocols_request_receipt asks about it. The application
- * sends its packets with cpb_core_send_data. Not thread-safe: call it for one object from one
- * thread at a time.
+ * Begins a transfer of a protocol that is not of Request and Response, nor a standard one, as
+ * cpb_core_open_transfer does, and gives the name by which cpb_protocols_request_receipt asks about
+ * it. The application sends its packets with cpb_core_send_data. Not thread-safe: call it for one
+ * object from one thread at a time.
  *
  * @param protocols The protocols.
  * @param core The core.
@@ -1744,8 +1765,8 @@ cpb_protocols_status cpb_protocols_open_transfer(
 
 /**
  * Gives the transfer in which a notification was sent last, for cpb_protocols_request_receipt.
- * CPB_PROTOCOLS_STATUS_NOT_HELD before its first packet is sent and once another message has taken
- * its place. Not thread-safe: call it for one object from one thread at a time.
+ * CPB_PROTOCOLS_STATUS_NOT_HELD before the core has taken its first packet and once another message
+ * has taken its place. Not thread-safe: call it for one object from one thread at a time.
  *
  * @param protocols The protocols.
  * @param notification The notification.

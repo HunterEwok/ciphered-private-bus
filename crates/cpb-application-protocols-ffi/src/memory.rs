@@ -9,12 +9,13 @@
 use core::ffi::{CStr, c_char, c_void};
 use core::mem::MaybeUninit;
 
+use cpb::device::events::Event;
 use cpb::device::log::KeyReference;
 use cpb::status::Status;
 use cpb_application_protocols::{ApplicationProtocols, Limits, Plan, Tables};
-use cpb_ffi::core_api::{CoreHandle, KeyReferenceFields, MEMORY_ALIGNMENT};
+use cpb_ffi::core_api::{CoreHandle, EventFields, KeyReferenceFields, MEMORY_ALIGNMENT};
 
-use crate::core_device::{CoreDevice, CoreLimits};
+use crate::core_device::{CoreDevice, CoreLimits, EventPayload, read_event};
 use crate::status::{Failure, ProtocolsStatus};
 use crate::structures::{ConfigFields, NoPadding};
 
@@ -208,7 +209,7 @@ pub(crate) unsafe fn make(
     // every entry divides; the layout puts each table behind the object, apart from the others and
     // within `memory_size`. The caller keeps the rest of the contract of `# Safety`.
     unsafe {
-        let device = CoreDevice::new(core, config.core_limits)?;
+        let device = CoreDevice::new(core, config.core_limits, &[])?;
         let tables = Tables {
             exchanges: place_table(memory, layout.exchanges),
             outgoing: place_table(memory, layout.outgoing),
@@ -289,7 +290,32 @@ pub(crate) unsafe fn with_protocols_read(
     value_of(unsafe { live_object(handle).and_then(|object| work(&(*object).protocols)) })
 }
 
-/// Runs `work` on the protocols and their core, and keeps the status with which the core refused.
+/// Runs `work` on live protocols and their core, and keeps the status with which the core refused.
+///
+/// # Safety
+///
+/// `object` is one that [`live_object`] gave, and no other call uses the protocols meanwhile; `core` is
+/// null or a handle of `cpb_core_init`, and no other call uses it meanwhile.
+#[allow(unsafe_code, reason = "borrows the protocols and the core behind their handles for one call")]
+unsafe fn on_core(
+    object: *mut ProtocolsObject,
+    core: *mut CoreHandle,
+    payload: &[u8],
+    work: impl FnOnce(&mut ApplicationProtocols<'static>, &mut CoreDevice<'_>) -> Result<(), Failure>,
+) -> Result<(), Failure> {
+    // SAFETY: the caller keeps the contract of `# Safety`.
+    unsafe {
+        let object = &mut *object;
+        let result = CoreDevice::new(core, object.core_limits, payload)
+            .and_then(|mut device| work(&mut object.protocols, &mut device));
+        if let Some(status) = result.err().and_then(Failure::core_status) {
+            object.core_status = Some(status);
+        }
+        result
+    }
+}
+
+/// Runs `work` on the protocols and their core.
 ///
 /// # Safety
 ///
@@ -299,21 +325,34 @@ pub(crate) unsafe fn with_protocols_read(
 pub(crate) unsafe fn with_core(
     handle: *mut ProtocolsHandle,
     core: *mut CoreHandle,
-    work: impl FnOnce(&mut ApplicationProtocols<'static>, &mut CoreDevice) -> Result<(), Failure>,
+    work: impl FnOnce(&mut ApplicationProtocols<'static>, &mut CoreDevice<'_>) -> Result<(), Failure>,
 ) -> u32 {
     // SAFETY: the caller keeps the contract of `# Safety`.
-    let result = unsafe {
+    value_of(unsafe { live_object(handle).and_then(|object| on_core(object, core, &[], work)) })
+}
+
+/// Runs `work` on the protocols, their core and an event of the core with its number. The event is read
+/// whole before the core is called.
+///
+/// # Safety
+///
+/// As [`with_core`]; `event` is null or points to an event that `cpb_core_poll_event` of the core filled
+/// last, and the core was not called since.
+#[allow(unsafe_code, reason = "reads the event the caller passes and borrows what the handles name for one call")]
+pub(crate) unsafe fn with_event(
+    handle: *mut ProtocolsHandle,
+    core: *mut CoreHandle,
+    event: *const EventFields,
+    work: impl FnOnce(&mut ApplicationProtocols<'static>, &mut CoreDevice<'_>, &Event, u64) -> Result<(), Failure>,
+) -> u32 {
+    let mut payload = EventPayload::new();
+    // SAFETY: the caller keeps the contract of `# Safety`.
+    value_of(unsafe {
         live_object(handle).and_then(|object| {
-            let object = &mut *object;
-            let result = CoreDevice::new(core, object.core_limits)
-                .and_then(|mut device| work(&mut object.protocols, &mut device));
-            if let Some(status) = result.err().and_then(Failure::core_status) {
-                object.core_status = Some(status);
-            }
-            result
+            let (event, number) = read_event(event, &mut payload)?;
+            on_core(object, core, payload.bytes(), |protocols, core| work(protocols, core, &event, number))
         })
-    };
-    value_of(result)
+    })
 }
 
 /// The status with which the core refused last.

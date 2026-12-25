@@ -26,8 +26,8 @@ macro_rules! structures {
             #[derive(Clone, Copy, Debug)]
             #[repr(C)]
             #[allow(missing_docs, reason = "each field is the one of the same name in the header, described there")]
-            pub struct $name {
-                $(pub $field: $type,)*
+            pub(crate) struct $name {
+                $(pub(crate) $field: $type,)*
             }
         )*
     };
@@ -172,20 +172,20 @@ structures! {
 }
 
 /// `cpb_mode_of_request`.
-pub type ModeOfRequestFunction = unsafe extern "C" fn(*mut c_void, *const u8, usize) -> u32;
+pub(crate) type ModeOfRequestFunction = unsafe extern "C" fn(*mut c_void, *const u8, usize) -> u32;
 
 /// `cpb_protocols_event_detail`: the member the kind of the event names.
 #[derive(Clone, Copy)]
 #[repr(C)]
-pub union ProtocolsEventDetail {
+pub(crate) union ProtocolsEventDetail {
     /// `exchange_ended`.
-    pub exchange_ended: ExchangeEndedFields,
+    pub(crate) exchange_ended: ExchangeEndedFields,
     /// `request`.
-    pub request: RequestFields,
+    pub(crate) request: RequestFields,
     /// `notification`.
-    pub notification: NotificationFields,
+    pub(crate) notification: NotificationFields,
     /// `description`.
-    pub description: DescriptionFields,
+    pub(crate) description: DescriptionFields,
 }
 
 impl core::fmt::Debug for ProtocolsEventDetail {

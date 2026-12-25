@@ -70,7 +70,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   links it into a C program in which two devices use each protocol.
 - Example application `crates/cpb-tcp-example`: a command-line program for macOS and Linux that
   makes a group, lets a device join it with a bootstrapping code and exchanges messages over TCP
-  with the application protocols. It is not a part of the bus.
+  with the application protocols. It is not a part of the bus. It keeps the key of the next owner in a
+  directory of its own, refuses files that other users can read, and goes on with a group that it was
+  stopped while making.
 - Second implementation of ML-DSA for devices with little memory, chosen when the library is built:
   the C library mldsa-native v2.0.0, unchanged, in `crates/cpb-mldsa-native`. The default stays the
   crate `ml-dsa`. `crates/cpb/README.md` says how to build with it, and CI tests and measures it.
@@ -242,3 +244,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   state or session no longer makes the core refuse the first new transfers of a sender; an error kept
   in debug mode loses its diagnostic when the diagnostics mode changes to release. The memory plan
   of the protocols takes the receive window of the core.
+- C interface of the application protocols: `NULL` in place of the core is
+  `CPB_PROTOCOLS_STATUS_INVALID_ARGUMENT`, no longer a refusal of the core; the bytes of an event are read
+  before the core is called again; a definition is read only in the fields that its form uses; and the
+  header says which bytes an application copies, when it calls `cpb_protocols_advance` and which refusals
+  last. CI compares the functions of both static libraries with their headers.

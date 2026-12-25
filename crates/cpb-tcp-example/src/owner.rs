@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (C) 2026 HunterEwok
 
-//! What belongs to the group owner and not to a device: the owner key, the next owner key and the
-//! group copy. They lie in a directory of their own, which can be kept away from the device.
+//! What belongs to the group owner and not to a device: the owner key with the group copy in one
+//! directory, and the next owner key in another one, which only `init-host` opens (`api.md` 5.4).
 
 use std::path::Path;
 
@@ -12,7 +12,7 @@ use cpb::owner_key::{make_owner_key_pair, owner_key_pair_lengths, owner_signatur
 use cpb::status::Status;
 
 use crate::failure::{Cause, Failure};
-use crate::files::{PrivateDirectory, SecretBytes, read_secret};
+use crate::files::{Earlier, PrivateDirectory, SecretBytes, read_secret};
 use crate::random::random_bytes;
 use crate::storage::open_directory;
 
@@ -31,10 +31,20 @@ pub(crate) struct OwnerPublicKeys {
     pub(crate) next_owner: Vec<u8>,
 }
 
-/// The directory of the group owner.
+/// Where the group owner keeps what is theirs.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct OwnerPaths<'a> {
+    /// The directory of the owner key and of the group copy.
+    pub(crate) owner: &'a Path,
+    /// The directory of the next owner key, for the command that needs it.
+    pub(crate) next_owner: Option<&'a Path>,
+}
+
+/// The directories of the group owner.
 #[derive(Debug)]
 pub(crate) struct Owner {
     directory: PrivateDirectory,
+    next_directory: Option<PrivateDirectory>,
 }
 
 fn failed(action: &'static str) -> impl Fn(std::io::Error) -> Failure {
@@ -49,32 +59,46 @@ fn key_failure(status: Status, action: &str) -> Failure {
 }
 
 impl Owner {
-    /// Opens the directory; with `create` makes it if there is none.
-    pub(crate) fn open(path: &Path, create: bool) -> Result<Self, Failure> {
-        Ok(Self { directory: open_directory(path, create)? })
+    /// Opens the directories; with `create` makes each if there is none.
+    pub(crate) fn open(paths: OwnerPaths<'_>, create: bool) -> Result<Self, Failure> {
+        let next_directory = paths.next_owner.map(|path| open_directory(path, create)).transpose()?;
+        Ok(Self { directory: open_directory(paths.owner, create)?, next_directory })
+    }
+
+    /// The directory of the next owner key.
+    fn next(&self) -> Result<&PrivateDirectory, Failure> {
+        self.next_directory.as_ref().ok_or_else(|| {
+            let phrase = "This needs the next key of the group owner, which only init-host opens.";
+            Failure::program(phrase, "the directory of the next owner key is not given")
+        })
     }
 
     /// Makes both key pairs in `cipher_suite`.
     ///
     /// # Errors
     ///
-    /// Also if the directory holds a key already: it may be the owner key of another group.
+    /// Also if a directory holds anything already: it may be what the owner of another group needs.
     pub(crate) fn make_keys(&self, cipher_suite: u32) -> Result<OwnerPublicKeys, Failure> {
-        for (private, _) in [OWNER_KEY, NEXT_OWNER_KEY] {
-            if self.directory.file(private).exists() {
+        let next = self.next()?;
+        for directory in [&self.directory, next] {
+            if let Some(name) = directory.names().map_err(failed("list the files"))?.first() {
                 return Err(Failure::program(
-                    "This directory already holds the keys of a group owner. Please choose an empty one.",
-                    format!("{} exists", self.directory.file(private).display()),
+                    "The directories of a new group owner must be empty. Please choose others.",
+                    format!("{} exists", directory.file(name).display()),
                 ));
             }
         }
         Ok(OwnerPublicKeys {
-            owner: self.make_pair(cipher_suite, OWNER_KEY)?,
-            next_owner: self.make_pair(cipher_suite, NEXT_OWNER_KEY)?,
+            owner: Self::make_pair(&self.directory, cipher_suite, OWNER_KEY)?,
+            next_owner: Self::make_pair(next, cipher_suite, NEXT_OWNER_KEY)?,
         })
     }
 
-    fn make_pair(&self, cipher_suite: u32, (private_file, public_file): (&str, &str)) -> Result<Vec<u8>, Failure> {
+    fn make_pair(
+        directory: &PrivateDirectory,
+        cipher_suite: u32,
+        (private_file, public_file): (&str, &str),
+    ) -> Result<Vec<u8>, Failure> {
         let lengths = owner_key_pair_lengths(cipher_suite).map_err(|status| key_failure(status, "lengths of a key"))?;
         let random = random_bytes(MIN_ENTROPY_LENGTH)?;
         let mut private = SecretBytes::zeroed(lengths.private_key);
@@ -82,28 +106,28 @@ impl Owner {
         make_owner_key_pair(cipher_suite, random.as_slice(), private.as_mut_slice(), &mut public)
             .map_err(|status| key_failure(status, "make a key pair"))?;
         for (name, bytes) in [(private_file, private.as_slice()), (public_file, &public)] {
-            // The directory held no key, so no earlier file holds a secret.
-            self.directory.write(name, bytes).and_then(crate::files::Earlier::erase).map_err(failed("write a key"))?;
+            // The directory was empty, so no earlier file holds a secret.
+            directory.write(name, bytes).and_then(Earlier::erase).map_err(failed("write a key"))?;
         }
         Ok(public)
     }
 
     /// Signs what the logical device asks for.
     pub(crate) fn sign(&self, request: &SignatureRequest<'_>) -> Result<Vec<u8>, Failure> {
-        let (private_file, public_file) = match request.signing_key {
-            SIGNING_KEY_OWNER => OWNER_KEY,
-            SIGNING_KEY_NEXT_OWNER => NEXT_OWNER_KEY,
+        let (directory, (private_file, public_file)) = match request.signing_key {
+            SIGNING_KEY_OWNER => (&self.directory, OWNER_KEY),
+            SIGNING_KEY_NEXT_OWNER => (self.next()?, NEXT_OWNER_KEY),
             other => {
                 let cause = format!("a signature with key {other} is asked for, which is not the group owner's");
                 return Err(Failure::program("The device asked for a signature that this program cannot give.", cause));
             }
         };
-        let public = std::fs::read(self.directory.file(public_file)).map_err(failed("read a public key"))?;
-        if public != request.public_key {
+        let public = read_secret(&directory.file(public_file)).map_err(failed("read a public key"))?;
+        if public.as_slice() != request.public_key {
             let cause = format!("{public_file} is not the key that the group names");
             return Err(Failure::program("These are the keys of the owner of another group.", cause));
         }
-        let private = read_secret(&self.directory.file(private_file)).map_err(failed("read a private key"))?;
+        let private = read_secret(&directory.file(private_file)).map_err(failed("read a private key"))?;
         let suite = u32::from(request.cipher_suite.value());
         let length = owner_signature_length(suite).map_err(|status| key_failure(status, "length of a signature"))?;
         let random = random_bytes(MIN_ENTROPY_LENGTH)?;
@@ -113,8 +137,8 @@ impl Owner {
         Ok(signature)
     }
 
-    /// Keeps the group copy in place of the one before.
-    pub(crate) fn save_group_copy(&self, bytes: &[u8]) -> std::io::Result<()> {
-        self.directory.write(GROUP_COPY, bytes)?.erase()
+    /// Keeps the group copy in place of the one before, which it gives.
+    pub(crate) fn save_group_copy(&self, bytes: &[u8]) -> std::io::Result<Earlier> {
+        self.directory.write(GROUP_COPY, bytes)
     }
 }

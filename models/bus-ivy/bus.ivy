@@ -1713,15 +1713,15 @@ invariant [update_is_saved_before_it_spreads]
 invariant [waiting_device_is_a_group_member]
     waits_for_updates(D) -> role(D) = group_member
 
-# goal 10: only the group owner closes the group. "The group owner can close the group"; nobody else
-# can without the next owner key.
+# Group Life Cycle, step 9: only the group owner closes the group. "The group owner makes group closure
+# known, signed with the next owner key"; nobody else can without the next owner key.
 invariant [closure_is_approved_by_the_owner]
     took_closure(D, G) & owner_made_group(G)
     & ~attacker_knows_owner_key(group_next_owner_key(G))
     -> owner_approved_closure(G)
 
-# goal 10: the group closure ends the group. "a group member that takes it stops, and from then on
-# the host only brings group members that fell behind".
+# goal 10: the group closure ends the group. "A group member that takes the group closure stops, and
+# from then on the host only brings group members that fell behind".
 invariant [closure_ends_the_group]
     took_closure(D, G) -> role(D) = stopped | role(D) = host_after_closure
 

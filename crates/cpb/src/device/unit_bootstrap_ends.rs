@@ -13,6 +13,7 @@
     feature = "suite-0x0006"
 ))]
 
+use super::bootstrap_codes::CodeSlot;
 use super::bootstrap_exchange::{OWN_EXCHANGE, OwnPacket};
 use super::bootstrap_requests::decode_admission_request;
 use super::events::Event;
@@ -129,7 +130,7 @@ fn a_stop_leaves_nothing_of_a_bootstrapping() {
         nodes[node].core.stop(StopReason::OwnKeyCopied).unwrap();
         assert!(holds_no_exchange(&nodes[node].core));
         assert!(holds_no_code(&nodes[node].core));
-        assert!(nodes[node].core.code_table.iter().all(super::bootstrap_codes::CodeSlot::is_free));
+        assert!(nodes[node].core.code_table.iter().all(CodeSlot::is_free));
     }
 }
 
@@ -138,13 +139,13 @@ fn a_host_that_is_one_no_longer_forgets_its_codes_and_exchanges() {
     let mut memories = memories(&bootstrap_config(), PAIR);
     let (mut nodes, _, _) = pair_on_disks(&mut memories, SHOWN);
     let (code, _) = issue(&mut nodes[HOST], None);
+    issue(&mut nodes[HOST], None);
     start(&mut nodes[NEW], &code);
     message_of_bootstrapping(&mut nodes, HOST, MessageKind::Packet);
-    for node in [HOST, NEW] {
-        nodes[node].core.forget_bootstrapping();
-        assert!(holds_no_exchange(&nodes[node].core));
-        assert!(holds_no_code(&nodes[node].core));
-    }
+    let host = &mut nodes[HOST].core;
+    assert!(!holds_no_exchange(host) && !host.code_table.iter().any(CodeSlot::is_free));
+    host.stop_bootstrapping_devices();
+    assert!(holds_no_exchange(host) && host.code_table.iter().all(CodeSlot::is_free));
 }
 
 #[test]

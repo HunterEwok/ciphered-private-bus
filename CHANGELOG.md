@@ -201,6 +201,13 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Fixed
 
+- `cpb_core_drop_admission_request` for a new device that the draft adds takes its line out of the draft
+  too, so a group state approved afterwards does not name the device refused. Between the approval of a
+  group state that adds the device and its acceptance the call gives `CPB_STATUS_WRONG_STATE`.
+- `cpb_core_start_bootstrapping` with a code of a later minor version that has no place beside a long
+  display name gives `CPB_STATUS_CAPACITY`, not `CPB_STATUS_INTERNAL`.
+- `cpb_core_wipe`, `cpb_protocols_wipe`, `cpb_core_get_device_key` and `cpb_describe_log_record` make no
+  reference to memory of the caller that no one has written yet.
 - A new device being bootstrapped takes the bootstrap packet of its host after a discarded message
   longer than its area for messages received; the core gave `CPB_STATUS_INTERNAL` for it.
 - A group member that takes a group copy between the parts of a message longer than its area for

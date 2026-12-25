@@ -788,8 +788,9 @@ pub unsafe extern "C" fn cpb_core_wipe(core: *mut CoreHandle) -> u32 {
         let memory_length = core::ptr::addr_of!((*object).memory_length).read();
         // The core erases its keys, its records and its generators as it is dropped.
         core::ptr::drop_in_place(core_of(object));
-        let memory = core::slice::from_raw_parts_mut(object.cast::<u8>(), memory_length);
-        cpb::device::erase(memory);
+        // The caller may never have written the bytes between the tables and after the last one.
+        let memory = core::slice::from_raw_parts_mut(object.cast::<MaybeUninit<u8>>(), memory_length);
+        cpb::device::erase_memory(memory);
         object.cast::<u32>().write(WIPED_MARK);
     }
     Status::Ok.value()
@@ -938,7 +939,8 @@ pub unsafe extern "C" fn cpb_core_get_device_key(
             if capacity < key.len() {
                 return Err(Status::BufferTooSmall);
             }
-            core::slice::from_raw_parts_mut(buffer, key.len()).copy_from_slice(key);
+            // The caller may never have written the buffer: it is only written to.
+            buffer.copy_from_nonoverlapping(key.as_ptr(), key.len());
             Ok(())
         })
     }
@@ -1451,16 +1453,16 @@ unsafe fn describe(
         unsafe { length.write(needed) };
         return Err(Status::BufferTooSmall);
     }
-    // Only the bytes written, not the whole capacity, which may be any number.
+    // Zeros first, of which the last ends the text: the caller may never have written these bytes. Only
+    // as many as the text needs, not the whole capacity, which may be any number.
     // SAFETY: `text` is not null (capacity is at least 1) and points to `capacity` bytes, of
     // which these are the first.
-    let buffer = unsafe { core::slice::from_raw_parts_mut(text.cast::<u8>(), needed) };
-    let (body, rest) = buffer.split_at_mut(counted.0);
-    let mut writer = cpb::device::log::TextBuffer::new(body);
+    let buffer = unsafe {
+        text.write_bytes(0, needed);
+        core::slice::from_raw_parts_mut(text.cast::<u8>(), counted.0)
+    };
+    let mut writer = cpb::device::log::TextBuffer::new(buffer);
     described.describe(&mut writer).map_err(|_| Status::Internal)?;
-    if let Some(end) = rest.first_mut() {
-        *end = 0;
-    }
     // SAFETY: `length` is not null and aligned.
     unsafe { length.write(writer.written()) };
     Ok(())

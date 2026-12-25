@@ -27,7 +27,7 @@ The script also checks:
  - that every rule of the model is read: a rule written in a form it does not read would be left unchecked;
  - the bodies of the two restrictions, and of each variant of StoppedActsNothing, against the parts named here,
    and the lemmas that state them: a part left out by hand would leave a stopped device free;
- - that a device takes what the group owner signs from anybody: the rules that take a group state, a removal,
+ - that a device takes what the group owner signs from anybody: the rules that take an owner key, a group state, a removal,
    an owner key update record, the group closure or a group copy hold no session, so no sender is asked for.
 Comments, `//` and `/* */`, are read as blanks.
 
@@ -41,12 +41,12 @@ import sys
 
 # fact -> (position of the device, position of the group) among its arguments
 FACTS = {'Bound': (0, 1), 'Peer': (0, 1), 'Line': (0, 1), 'Made': (0, 7), 'CodeHost': (0, 5),
-         'Entry': (0, 1)}
+         'Entry': (0, 1), 'OwnerKeyHeld': (0, 1)}
 # rules of the group owner and of the adversary: no step of a device
-NOT_DEVICE = {'Owner', 'Device', 'Found', 'ApproveRoot', 'ApproveUpdate', 'Approve', 'ApproveAbsent', 'ApproveClosure',
-              'ProveNextKey',
-              'Capture', 'CaptureSession', 'CaptureSecret', 'CaptureAdmissions', 'RevealOwner', 'LeakCodeSecret',
-              'GuessCode', 'OfflineTest', 'OfflineNumber', 'OfflineConfirmation', 'ShortCodeKey', 'AdvTree',
+NOT_DEVICE = {'NextOwner', 'Device', 'Found', 'ApproveRoot', 'ApproveUpdate', 'Approve', 'ApproveAbsent', 'ApproveClosure',
+              'ProveNextKey', 'MakeOwnerKey', 'ConfirmOwnerKey',
+              'Capture', 'CaptureSession', 'CaptureSecret', 'CaptureAdmissions', 'RevealNextOwner', 'RevealOwnerKey',
+              'LeakCodeSecret', 'GuessCode', 'OfflineTest', 'OfflineNumber', 'OfflineConfirmation', 'ShortCodeKey', 'AdvTree',
               'AdvAbsent'}
 # steps of a device that name no group, and why
 NO_GROUP = {
@@ -72,7 +72,7 @@ EXEMPT = {'LearnClosure': (None, 'taking the group closure is not a step in the 
 EXCHANGE = ('Answer', 'AnswerBack', 'Accept')
 ACTIONS = ('Acts', 'ActsLeft', 'Exchange')
 # the rules that take what the group owner signs: from anybody, so with no session among their premises
-FROM_ANYONE = ('LearnState', 'PassEpoch', 'TakeRemoved', 'LearnClosure', 'TakeCopy')
+FROM_ANYONE = ('TakeOwnerKey', 'LearnState', 'PassEpoch', 'TakeRemoved', 'LearnClosure', 'TakeCopy')
 SESSION_FACTS = ('Sess', 'Made', 'Got')
 
 # MovedActsNothing, and the parts of StoppedActsNothing: (name, the variant that drops it, text); each part has a

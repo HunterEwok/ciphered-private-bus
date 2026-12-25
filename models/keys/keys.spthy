@@ -3059,8 +3059,7 @@ lemma member_behind_takes_a_new_state_without_any_host: exists-trace
 // host, takes no step. Every honest step of the run is named.
 // run (goal 10): with the former host lost, a new device takes the group copy, the next epoch and a state that names
 //   it host.
-//   "On that device the group owner moves the group to a new epoch with the next owner key and approves a group state
-//   that names it as host."
+//   "On that device the group owner moves the group to a new epoch with the next owner key"
 lemma new_device_becomes_the_host_from_a_group_copy: exists-trace
   "Ex D H O1 w1 N w2 N2 s e #f #q #t #u #m #r #p #l #o1 #o2 #o3.
       Founded(H, <O1, w1, h(N)>) @ f & not (D = H) & Owner(O1) @ o1 & Owner(N) @ o2 & Owner(N2) @ o3 & not (O1 = N2)
@@ -5045,7 +5044,7 @@ lemma stolen_owner_key_approves_a_group_state: exists-trace
 // on. The group owner approved no group state.
 // exception (Residual risk): with the owner key of a past epoch stolen, a group member behind takes a group state of
 //   the attacker.
-//   "gives the attacker the group members still in that epoch or in an earlier one"
+//   "gives the attacker the group members still in that epoch"
 lemma stolen_owner_key_of_a_past_epoch_approves_a_group_state: exists-trace
   "Ex A O1 w1 N G2 e H D s #f #u #r #i #o1 #o2.
       Founded(A, <O1, w1, h(N)>) @ f & Owner(O1) @ o1 & Owner(N) @ o2
@@ -5158,7 +5157,7 @@ lemma stolen_next_owner_key_closes_the_group: exists-trace
 // The group owner approved no group closure.
 // exception (Residual risk): with the owner key of a past epoch stolen, a group member of an earlier epoch takes a
 //   false closure.
-//   "if they are in an earlier one, close the group for them"
+//   "or close the group for them"
 lemma stolen_owner_key_of_a_past_epoch_closes_the_group: exists-trace
   "Ex A O1 w1 N w2 N2 G3 e s s3 #f #u1 #u2 #r #i #o1 #o2 #o3.
       Founded(A, <O1, w1, h(N)>) @ f & Owner(O1) @ o1 & Owner(N) @ o2 & Owner(N2) @ o3 & not (O1 = N2)
@@ -5316,7 +5315,7 @@ lemma stolen_next_owner_key_leads_a_member_away: exists-trace
 // stolen before it was erased), leads a device still in the epoch before it into another group of the next epoch, of
 // the thief's making, with any host there. No host is captured.
 // exception (Residual risk): with the owner key of a past epoch stolen, a group member behind is led into a branch.
-//   "it can lead them into a branch of the group of its own, naming any key as host there"
+//   "it can lead them into a branch of its own"
 lemma stolen_owner_key_of_a_past_epoch_leads_a_member_away: exists-trace
   "Ex A O1 w1 N G2 G2b G3 s s3 s2 #f #u1 #u2 #r #i.
       Founded(A, <O1, w1, h(N)>) @ f
@@ -5338,7 +5337,7 @@ lemma stolen_owner_key_of_a_past_epoch_leads_a_member_away: exists-trace
 // epoch. No host is captured.
 // exception (Residual risk): with the owner key of the current epoch stolen, a group member behind is led into a
 //   branch.
-//   "A stolen owner key of the current epoch does the same to the group members still in an earlier one."
+//   "A stolen next owner key that has made its owner key update"
 lemma stolen_owner_key_leads_a_member_behind_away: exists-trace
   "Ex A O1 w1 N G2 G2b s s2 #f #u #r #i #o1 #o2.
       Founded(A, <O1, w1, h(N)>) @ f & Owner(O1) @ o1 & Owner(N) @ o2
@@ -6706,7 +6705,7 @@ lemma no_step_into_the_next_epoch_without_its_owner_key [reuse, use_induction, h
 // left takes no part, so its being revealed is no exception.
 // The variants are searched in the default order of the prover.
 // property (goal 10): a device passes to the next epoch only by an update signed with the owner key named before.
-//   "Each epoch names, by its hash, the owner key of the next epoch"
+//   "Each epoch names, by its hash, the next owner key"
 #ifdef WITHOUT_SIGNATURE_ON_OWNER_KEY_UPDATE | WITHOUT_EPOCH_IN_OWNER_KEY_UPDATE_SIGNATURE | WITHOUT_CHECK_OF_GROUP_IN_OWNER_KEY_UPDATE | WITHOUT_NEXT_KEY_HASH_IN_UPDATE_SIGNATURE
 lemma next_epoch_is_approved_by_the_named_next_owner_key:
   "All D G1 G2 s N #i #c. Moved(D, G1, G2, s) @ i & Committed(G1, N) @ c ==>

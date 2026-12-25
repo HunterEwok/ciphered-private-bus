@@ -855,7 +855,7 @@ elements = ["CPB_EVENT_STOPPED", "CPB_STOP_GROUP_CLOSED", "CPB_EVENT_GROUP_CLOSE
 
 [[goal]]
 section = "10. Recovery, Owner Key Update and Group Closure"
-phrase = "That key signs only three things"
+phrase = "That key signs only four things"
 elements = ["cpb_core_create_group", "cpb_core_update_owner_key", "cpb_core_sign_group_closure", "CPB_SIGNING_KEY_NEXT_OWNER", "CPB_CHECK_NEXT_OWNER_KEY"]
 
 [[goal]]
@@ -865,7 +865,7 @@ elements = ["CPB_RECORD_GROUP_COPY", "cpb_core_take_group_copy"]
 
 [[goal]]
 section = "10. Recovery, Owner Key Update and Group Closure"
-phrase = "On that device the group owner moves the group to a new epoch with the next owner key and approves a group state that names it as host."
+phrase = "On that device the group owner moves the group to a new epoch with the next owner key"
 elements = ["cpb_core_take_group_copy", "cpb_core_update_owner_key", "cpb_core_draft_begin", "cpb_core_approve_draft"]
 
 [[goal]]

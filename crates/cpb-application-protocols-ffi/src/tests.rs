@@ -226,6 +226,8 @@ fn constants_are_those_of_the_header() {
     assert_eq!(protocols::MAX_ECHO_DATA_LENGTH, length("CPB_MAX_ECHO_DATA_LENGTH"));
     assert_eq!(protocols::MAX_ASKED_PROTOCOLS, length("CPB_MAX_ASKED_PROTOCOLS"));
     assert_eq!(protocols::MAX_DESCRIPTION_TEXT_LENGTH, length("CPB_MAX_DESCRIPTION_TEXT_LENGTH"));
+    assert_eq!(protocols::MAX_OS_NAME_LENGTH, length("CPB_MAX_OS_NAME_LENGTH"));
+    assert_eq!(protocols::MAX_OS_VERSION_LENGTH, length("CPB_MAX_OS_VERSION_LENGTH"));
     for (number, name) in [
         (protocols::ECHO, "ECHO"),
         (protocols::DEVICE_DESCRIPTION, "DEVICE_DESCRIPTION"),

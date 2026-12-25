@@ -67,6 +67,21 @@ extern "C" {
 #define CPB_MAX_DESCRIPTION_TEXT_LENGTH 128u
 
 /**
+ * The appearance of a device that does not state its kind (application-protocols.md 2.2).
+ */
+#define CPB_APPEARANCE_NOT_STATED 0u
+
+/**
+ * The longest name of an operating system, in bytes (application-protocols.md 2.2).
+ */
+#define CPB_MAX_OS_NAME_LENGTH 32u
+
+/**
+ * The longest version of an operating system, in bytes (application-protocols.md 2.2).
+ */
+#define CPB_MAX_OS_VERSION_LENGTH 32u
+
+/**
  * The most application protocol numbers a request for a description names (application-protocols.md
  * 2.2).
  */
@@ -906,6 +921,21 @@ typedef struct cpb_device_description {
      * does not take.
      */
     uint32_t entry_count;
+    /**
+     * The kind of device, for people: a value of the registry Appearance Values of Bluetooth, which
+     * this device may not know, or CPB_APPEARANCE_NOT_STATED. Its ten high bits are a category and
+     * its six low bits a subcategory.
+     */
+    uint16_t appearance;
+    /**
+     * The name of the operating system without its version: lowercase ASCII letters, digits,
+     * periods, underscores and hyphens; empty if the device does not state it.
+     */
+    cpb_bytes os_name;
+    /**
+     * The version of the operating system, UTF-8; empty if the device does not state it.
+     */
+    cpb_bytes os_version;
 } cpb_device_description;
 
 /**
@@ -1651,20 +1681,45 @@ cpb_protocols_status cpb_protocols_define_device_description(
 
 /**
  * Sets the texts of the description of this device, each at most CPB_MAX_DESCRIPTION_TEXT_LENGTH
- * bytes. They are empty at first, and an empty one means that the device does not state it. The
- * library keeps the pointers: the application keeps the texts unchanged until it sets others or
- * wipes the protocols. Not thread-safe: call it for one object from one thread at a time.
+ * bytes. They are empty at first, and an empty one means that the device does not state it. A
+ * longer text is CPB_PROTOCOLS_STATUS_TOO_LONG and one that is not UTF-8 is
+ * CPB_PROTOCOLS_STATUS_INVALID_ARGUMENT; what was set before then stays. The library keeps the
+ * pointers: the application keeps the texts unchanged until it sets others or wipes the protocols.
+ * Not thread-safe: call it for one object from one thread at a time.
  *
  * @param protocols The protocols.
- * @param manufacturer The manufacturer, or NULL.
- * @param model The model, or NULL.
- * @param software_version The software version, or NULL.
+ * @param manufacturer The manufacturer, UTF-8, or NULL.
+ * @param model The model, UTF-8, or NULL.
+ * @param software_version The software version, UTF-8, or NULL.
  */
 cpb_protocols_status cpb_protocols_set_description_texts(
     cpb_protocols *protocols,
     const char *manufacturer,
     const char *model,
     const char *software_version);
+
+/**
+ * Sets the kind of this device and its operating system in its description. At first the device
+ * states neither. A text longer than its limit is CPB_PROTOCOLS_STATUS_TOO_LONG, and a text that is
+ * not UTF-8 or a character that the name of an operating system cannot have is
+ * CPB_PROTOCOLS_STATUS_INVALID_ARGUMENT; what was set before then stays. The library keeps the
+ * pointers: the application keeps the texts unchanged until it sets others or wipes the protocols.
+ * Not thread-safe: call it for one object from one thread at a time.
+ *
+ * @param protocols The protocols.
+ * @param appearance A value of the registry Appearance Values of Bluetooth, such as 0x0083 for a
+ *     laptop, or CPB_APPEARANCE_NOT_STATED.
+ * @param os_name The name of the operating system without its version, as ID in the file os-
+ *     release: lowercase ASCII letters, digits, periods, underscores and hyphens, at most
+ *     CPB_MAX_OS_NAME_LENGTH bytes; or NULL.
+ * @param os_version The version of the operating system, UTF-8, at most CPB_MAX_OS_VERSION_LENGTH
+ *     bytes, or NULL.
+ */
+cpb_protocols_status cpb_protocols_set_device_kind(
+    cpb_protocols *protocols,
+    uint16_t appearance,
+    const char *os_name,
+    const char *os_version);
 
 /**
  * Asks another device for its description and for those of the named protocols that it takes from

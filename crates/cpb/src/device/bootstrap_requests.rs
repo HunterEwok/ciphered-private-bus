@@ -20,7 +20,7 @@ use crate::codec::{CipherSuite, DisplayName, Element, MAX_DISPLAY_NAME_LENGTH};
 use crate::status::Status;
 
 /// The form of `CPB_RECORD_ADMISSION_REQUEST` that this library writes.
-pub const ADMISSION_REQUEST_FORM: u16 = 1;
+pub(crate) const ADMISSION_REQUEST_FORM: u16 = 1;
 
 /// The name of the record in the places of its fields.
 const ADMISSION_REQUEST_RECORD: &str = "AdmissionRequestRecord";
@@ -32,22 +32,23 @@ const NAME_LENGTH_FIELD: usize = 1;
 
 /// An admission request as its record holds it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc(hidden)]
 pub struct AdmissionRequest<'a> {
     /// The cipher suite of the group.
-    pub suite: CipherSuite,
+    pub(crate) suite: CipherSuite,
     /// Its place in the order of bootstrapping.
-    pub order: u32,
+    pub(crate) order: u32,
     /// The code number, Nh bytes.
-    pub code_number: &'a [u8],
+    pub(crate) code_number: &'a [u8],
     /// The public key of the device, Nkd bytes.
-    pub device_key: &'a [u8],
+    pub(crate) device_key: &'a [u8],
     /// The display name it proposed.
-    pub proposed_display_name: DisplayName<'a>,
+    pub(crate) proposed_display_name: DisplayName<'a>,
 }
 
 /// Bytes of the longest record of an admission request of `suite`.
 #[must_use]
-pub fn longest_admission_request_record(suite: CipherSuite) -> usize {
+pub(crate) fn longest_admission_request_record(suite: CipherSuite) -> usize {
     let lengths = suite.lengths();
     with_header(
         [ORDER_LENGTH, lengths.hash, lengths.device_key, NAME_LENGTH_FIELD, MAX_DISPLAY_NAME_LENGTH]
@@ -63,6 +64,7 @@ pub fn longest_admission_request_record(suite: CipherSuite) -> usize {
 /// `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE` for a suite the configuration does not name;
 /// `CPB_STATUS_INVALID_RECORD` for a name out of its range or a length other than that of the
 /// fields.
+#[doc(hidden)]
 pub fn decode_admission_request<'a>(bytes: &'a [u8], config: &Config) -> Result<AdmissionRequest<'a>, RecordRefusal> {
     let record = ADMISSION_REQUEST_RECORD;
     let (mut reader, suite) = open(bytes, record, config)?;
@@ -85,7 +87,7 @@ pub fn decode_admission_request<'a>(bytes: &'a [u8], config: &Config) -> Result<
 ///
 /// `CPB_STATUS_INTERNAL` if `out` is too short or a field has a wrong length, which the core never
 /// gives.
-pub fn encode_admission_request(request: &AdmissionRequest<'_>, out: &mut [u8]) -> Result<usize, Status> {
+pub(crate) fn encode_admission_request(request: &AdmissionRequest<'_>, out: &mut [u8]) -> Result<usize, Status> {
     let record = ADMISSION_REQUEST_RECORD;
     let (suite, lengths) = (request.suite, request.suite.lengths());
     if request.code_number.len() != lengths.hash || request.device_key.len() != lengths.device_key {

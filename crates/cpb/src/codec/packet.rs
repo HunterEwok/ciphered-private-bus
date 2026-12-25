@@ -28,7 +28,7 @@ use super::writer::{Sink, put_state_number, put_u8, put_u16, put_u32};
 const SEQUENCE_NUMBER_LENGTH: usize = 8;
 
 /// Bytes of a block in the counts of packets (format 9.2, 9.10).
-pub const PACKET_BLOCK_LENGTH: usize = 16;
+pub(crate) const PACKET_BLOCK_LENGTH: usize = 16;
 
 /// L of a packet: the 16-byte blocks of its associated data, the 19-byte header, and of its
 /// plaintext, each rounded up: 2 + ceil((length of `sealed` - Nt) / 16) (format 9.10).
@@ -36,7 +36,7 @@ pub const PACKET_BLOCK_LENGTH: usize = 16;
 /// `sealed_length` is the length of `sealed`: plaintext and tag. A length shorter than the tag
 /// counts as an empty plaintext; such a packet is not read (format 9.1).
 #[must_use]
-pub fn packet_blocks(sealed_length: usize, tag_length: usize) -> u64 {
+pub(crate) fn packet_blocks(sealed_length: usize, tag_length: usize) -> u64 {
     let plaintext_length = sealed_length.saturating_sub(tag_length);
     let blocks = PACKET_HEADER_LENGTH
         .div_ceil(PACKET_BLOCK_LENGTH)
@@ -47,14 +47,14 @@ pub fn packet_blocks(sealed_length: usize, tag_length: usize) -> u64 {
 /// Whether a packet with `sealed_length` bytes of `sealed` is longer than the longest packet of
 /// `suite`, where the suite sets one (format 9.2, 9.10).
 #[must_use]
-pub fn longer_than_any_packet(sealed_length: usize, suite: CipherSuite) -> bool {
+pub(crate) fn longer_than_any_packet(sealed_length: usize, suite: CipherSuite) -> bool {
     let lengths = suite.lengths();
     lengths.packet_blocks_limit.is_some_and(|limit| packet_blocks(sealed_length, lengths.aead_tag) > limit)
 }
 
 /// Bytes of `PacketHeader`: the two versions, the kind, the key pointer and the sequence number
 /// (format 9.1). The whole header is the associated data of the sealing.
-pub const PACKET_HEADER_LENGTH: usize = INVARIANT_HEADER_LENGTH + KEY_POINTER_LENGTH + SEQUENCE_NUMBER_LENGTH;
+pub(crate) const PACKET_HEADER_LENGTH: usize = INVARIANT_HEADER_LENGTH + KEY_POINTER_LENGTH + SEQUENCE_NUMBER_LENGTH;
 
 const PACKET_HEADER: Place = Place::new("PacketHeader", "header", "9.1");
 const PACKET_KEY_POINTER: Place = Place::new("PacketHeader", "key_pointer", "9.1");
@@ -64,13 +64,13 @@ const PACKET_SEALED: Place = Place::new("Packet", "sealed", "9.1");
 /// `PacketHeader` (format 9.1), in the clear. The major version and the kind are those of every
 /// packet of this major version, so only the fields that vary are kept.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PacketHeader {
+pub(crate) struct PacketHeader {
     /// `minor_version`.
-    pub minor_version: u8,
+    pub(crate) minor_version: u8,
     /// `key_pointer`, derived from the key of the direction (format 9.3, 10.2).
-    pub key_pointer: [u8; KEY_POINTER_LENGTH],
+    pub(crate) key_pointer: [u8; KEY_POINTER_LENGTH],
     /// `sequence_number` (format 9.2).
-    pub sequence_number: u64,
+    pub(crate) sequence_number: u64,
 }
 
 impl PacketHeader {
@@ -79,7 +79,7 @@ impl PacketHeader {
     /// # Errors
     ///
     /// Another major version, a kind other than `packet`, or a header cut short.
-    pub fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
+    pub(crate) fn decode(bytes: &[u8]) -> Result<Self, DecodeError> {
         let header = read_message_header(bytes)?;
         if header.kind != MessageKind::Packet {
             return Err(DecodeError::malformed(PACKET_HEADER));
@@ -93,7 +93,7 @@ impl PacketHeader {
 
     /// The 19 bytes of the header: the associated data of the sealing (format 9.1).
     #[must_use]
-    pub fn to_bytes(&self) -> [u8; PACKET_HEADER_LENGTH] {
+    pub(crate) fn to_bytes(self) -> [u8; PACKET_HEADER_LENGTH] {
         let mut bytes = [0_u8; PACKET_HEADER_LENGTH];
         let fields = [OWN_MAJOR_VERSION, self.minor_version, MessageKind::Packet.value()]
             .into_iter()
@@ -110,9 +110,9 @@ impl PacketHeader {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Packet<'a> {
     /// `header`.
-    pub header: PacketHeader,
+    pub(crate) header: PacketHeader,
     /// `sealed`: the ciphertext of the content followed by the tag of Nt bytes.
-    pub sealed: &'a [u8],
+    pub(crate) sealed: &'a [u8],
 }
 
 impl<'a> Packet<'a> {
@@ -125,7 +125,7 @@ impl<'a> Packet<'a> {
     /// longer than the tag of the suite, or, in a suite that sets the most blocks of a packet,
     /// a packet longer than that: it is not opened and does not count as a failed packet, which
     /// is a check of form made before the key is looked for (format 9.2, 9.10).
-    pub fn decode(bytes: &'a [u8], suite: CipherSuite) -> Result<Self, DecodeError> {
+    pub(crate) fn decode(bytes: &'a [u8], suite: CipherSuite) -> Result<Self, DecodeError> {
         let header = PacketHeader::decode(bytes)?;
         let sealed = bytes.get(PACKET_HEADER_LENGTH..).unwrap_or(&[]);
         // The plaintext of a packet holds at least its kind (format 9.1, 9.4): sealed bytes no
@@ -145,7 +145,7 @@ impl<'a> Packet<'a> {
     ///
     /// The sealed bytes are no longer than the tag of `suite` or longer than the longest packet
     /// of `suite`, which no reader takes, or the sink is full.
-    pub fn encode<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    pub(crate) fn encode<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
         if self.sealed.len() <= suite.lengths().aead_tag {
             return Err(EncodeError::new(EncodeProblem::FieldLength, PACKET_SEALED));
         }
@@ -244,7 +244,7 @@ impl<'a> PacketContent<'a> {
 
     /// The kind of the content.
     #[must_use]
-    pub const fn kind(&self) -> PacketKind {
+    pub(crate) const fn kind(&self) -> PacketKind {
         match self {
             Self::Setup(_) => PacketKind::Setup,
             Self::Data(_) => PacketKind::Data,
@@ -305,13 +305,13 @@ const SETUP_PROTOCOL: Place = Place::new("SetupPacketContent", "application_prot
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SetupPacketContent {
     /// `group_state_number` under which the sender made the packet.
-    pub group_state_number: u32,
+    pub(crate) group_state_number: u32,
     /// `transfer_number`, at least 1.
-    pub transfer_number: u32,
+    pub(crate) transfer_number: u32,
     /// `max_transfer_length`: the most data packets of the transfer, at least 1.
-    pub max_transfer_length: u32,
+    pub(crate) max_transfer_length: u32,
     /// `application_protocol`: every value is allowed (format 3.5, 5).
-    pub application_protocol: u16,
+    pub(crate) application_protocol: u16,
 }
 
 impl SetupPacketContent {
@@ -355,15 +355,15 @@ const DATA_PAYLOAD: Place = Place::new("DataPacketContent", "payload", "9.5");
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DataPacketContent<'a> {
     /// `group_state_number` under which the sender made the packet.
-    pub group_state_number: u32,
+    pub(crate) group_state_number: u32,
     /// `transfer_number`, at least 1.
-    pub transfer_number: u32,
+    pub(crate) transfer_number: u32,
     /// `packet_number`, at least 1; the receiver checks it against the setup packet.
-    pub packet_number: u32,
+    pub(crate) packet_number: u32,
     /// `end_of_transfer`: whether this is the last packet of the transfer.
-    pub end_of_transfer: bool,
+    pub(crate) end_of_transfer: bool,
     /// `payload`: the rest of the plaintext, at most `max_payload_length` bytes.
-    pub payload: &'a [u8],
+    pub(crate) payload: &'a [u8],
 }
 
 impl<'a> DataPacketContent<'a> {
@@ -409,7 +409,7 @@ impl<'a> DataPacketContent<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CertificatePacketContent<'a> {
     /// `group_state_certificate`: the host's latest.
-    pub group_state_certificate: GroupStateCertificate<'a>,
+    pub(crate) group_state_certificate: GroupStateCertificate<'a>,
 }
 
 const UPDATE_NUMBER: Place = Place::new("GroupStateUpdatePacketContent", "group_state_number", "9.7");
@@ -420,21 +420,21 @@ const UPDATE_OWN_LINE: Place = Place::new("GroupStateUpdatePacketContent", "own_
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GroupStateUpdatePacketContent<'a> {
     /// `group_state_number` of the group state the receiver holds.
-    pub group_state_number: u32,
+    pub(crate) group_state_number: u32,
     /// `owner_key_updates` from the receiver's epoch on.
-    pub owner_key_updates: List<'a, OwnerKeyUpdate<'a>>,
+    pub(crate) owner_key_updates: List<'a, OwnerKeyUpdate<'a>>,
     /// `group_state`.
-    pub group_state: GroupState<'a>,
+    pub(crate) group_state: GroupState<'a>,
     /// `group_name`.
-    pub group_name: SaltedName<'a>,
+    pub(crate) group_name: SaltedName<'a>,
     /// `host_line`.
-    pub host_line: ProvenLine<'a>,
+    pub(crate) host_line: ProvenLine<'a>,
     /// `own_line`: the receiver's, or none.
-    pub own_line: List<'a, NamedLine<'a>>,
+    pub(crate) own_line: List<'a, NamedLine<'a>>,
     /// `own_absence`: no neighbors beside `own_line`, a proof of absence without it.
-    pub own_absence: KeyAbsenceProof<'a>,
+    pub(crate) own_absence: KeyAbsenceProof<'a>,
     /// `group_state_certificate` for `group_state`.
-    pub group_state_certificate: GroupStateCertificate<'a>,
+    pub(crate) group_state_certificate: GroupStateCertificate<'a>,
 }
 
 const UPDATE_REPEATED_KEY: Place = Place::new("GroupStateUpdatePacketContent", "own_line", "6.2");
@@ -495,7 +495,7 @@ impl<'a> GroupStateUpdatePacketContent<'a> {
     /// # Errors
     ///
     /// `self.own_line` is not empty, a field has no encoding, or the sink is full.
-    pub fn encode_with_own_line<S: Sink + ?Sized>(
+    pub(crate) fn encode_with_own_line<S: Sink + ?Sized>(
         &self,
         own_line: Option<&NamedLine<'_>>,
         suite: CipherSuite,
@@ -535,11 +535,11 @@ impl<'a> GroupStateUpdatePacketContent<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BootstrapPacketContent<'a> {
     /// `group_state` the host holds.
-    pub group_state: GroupState<'a>,
+    pub(crate) group_state: GroupState<'a>,
     /// `host_line`.
-    pub host_line: GroupStateLine<'a>,
+    pub(crate) host_line: GroupStateLine<'a>,
     /// `host_line_proof`.
-    pub host_line_proof: InclusionProof<'a>,
+    pub(crate) host_line_proof: InclusionProof<'a>,
 }
 
 impl BootstrapPacketContent<'_> {
@@ -554,7 +554,7 @@ impl BootstrapPacketContent<'_> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BootstrapAckPacketContent<'a> {
     /// `proposed_display_name`.
-    pub proposed_display_name: DisplayName<'a>,
+    pub(crate) proposed_display_name: DisplayName<'a>,
 }
 
 /// `UpdateUnavailablePacketContent` (format 9.8): the kind alone.
@@ -567,7 +567,7 @@ const STATE_REQUEST_NUMBER: Place = Place::new("StateRequestPacketContent", "gro
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StateRequestPacketContent {
     /// `group_state_number` of the group state the sender holds.
-    pub group_state_number: u32,
+    pub(crate) group_state_number: u32,
 }
 
 const LINE_NUMBER: Place = Place::new("LinePacketContent", "group_state_number", "9.13");
@@ -576,14 +576,14 @@ const LINE_NUMBER: Place = Place::new("LinePacketContent", "group_state_number",
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LinePacketContent<'a> {
     /// `group_state_number` of the group state of the line.
-    pub group_state_number: u32,
+    pub(crate) group_state_number: u32,
     /// `named_line`: the sender's.
-    pub named_line: NamedLine<'a>,
+    pub(crate) named_line: NamedLine<'a>,
 }
 
 /// `EvidencePacketContent` (format 9.14), without its kind.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EvidencePacketContent<'a> {
     /// `evidence`.
-    pub evidence: CopiedKeyEvidence<'a>,
+    pub(crate) evidence: CopiedKeyEvidence<'a>,
 }

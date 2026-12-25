@@ -13,7 +13,7 @@ use super::writer::{Counter, CountingSink, Sink, put_u8, put_u16, put_u32};
 
 /// The width of the length of a list, just wide enough for its ceiling (format 2.2, item 3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LengthWidth {
+pub(crate) enum LengthWidth {
     /// `<..2^8-1>`: one byte.
     One,
     /// `<..2^16-1>`: two bytes.
@@ -84,7 +84,7 @@ pub(crate) fn write_opaque_list<S: Sink + ?Sized>(
 }
 
 /// A value that stands as an element of a list or a field of a structure.
-pub trait Element<'a>: Sized {
+pub(crate) trait Element<'a>: Sized {
     /// Reads one value of the cipher suite `suite`.
     ///
     /// # Errors
@@ -103,7 +103,7 @@ pub trait Element<'a>: Sized {
 /// A list of elements, read and checked whole, whose elements are read again on demand. Every
 /// element was read once when the list was read, so each later read gives the same value.
 #[derive(Debug)]
-pub struct List<'a, T> {
+pub(crate) struct List<'a, T> {
     bytes: &'a [u8],
     count: usize,
     suite: CipherSuite,
@@ -146,7 +146,7 @@ impl<'a, T: Element<'a>> List<'a, T> {
     /// # Errors
     ///
     /// An element breaks a rule, the bytes end inside an element, or there are too many.
-    pub fn from_encoded(
+    pub(crate) fn from_encoded(
         bytes: &'a [u8],
         suite: CipherSuite,
         max_elements: usize,
@@ -171,31 +171,31 @@ impl<'a, T: Element<'a>> List<'a, T> {
 
     /// A list without elements.
     #[must_use]
-    pub const fn empty(suite: CipherSuite) -> Self {
+    pub(crate) const fn empty(suite: CipherSuite) -> Self {
         Self { bytes: &[], count: 0, suite, element: PhantomData }
     }
 
     /// The number of elements.
     #[must_use]
-    pub const fn len(&self) -> usize {
+    pub(crate) const fn len(&self) -> usize {
         self.count
     }
 
     /// Whether the list has no element.
     #[must_use]
-    pub const fn is_empty(&self) -> bool {
+    pub(crate) const fn is_empty(&self) -> bool {
         self.count == 0
     }
 
     /// The encoded elements, without the length.
     #[must_use]
-    pub const fn encoded(&self) -> &'a [u8] {
+    pub(crate) const fn encoded(&self) -> &'a [u8] {
         self.bytes
     }
 
     /// The elements, in order.
     #[must_use]
-    pub const fn iter(&self) -> ListIter<'a, T> {
+    pub(crate) const fn iter(&self) -> ListIter<'a, T> {
         ListIter { reader: Reader::new(self.bytes), suite: self.suite, element: PhantomData }
     }
 
@@ -225,7 +225,7 @@ impl<'a, T: Element<'a>> List<'a, T> {
 /// # Errors
 ///
 /// There are more than `max_elements`, an element has no encoding, or the sink is full.
-pub fn write_elements<'a, T: Element<'a>, S: Sink + ?Sized>(
+pub(crate) fn write_elements<'a, T: Element<'a>, S: Sink + ?Sized>(
     sink: &mut S,
     suite: CipherSuite,
     elements: &[T],
@@ -261,7 +261,7 @@ impl<'a, T: Element<'a>> IntoIterator for &List<'a, T> {
 
 /// The elements of a [`List`], each read on demand.
 #[derive(Debug)]
-pub struct ListIter<'a, T> {
+pub(crate) struct ListIter<'a, T> {
     reader: Reader<'a>,
     suite: CipherSuite,
     element: PhantomData<T>,
@@ -269,7 +269,7 @@ pub struct ListIter<'a, T> {
 
 impl<'a, T: Element<'a>> ListIter<'a, T> {
     /// The next element beside its encoding, for an element that is a message of its own.
-    pub fn next_with_encoding(&mut self) -> Option<Result<(T, &'a [u8]), DecodeError>> {
+    pub(crate) fn next_with_encoding(&mut self) -> Option<Result<(T, &'a [u8]), DecodeError>> {
         let rest = self.reader.peek_rest();
         let item = self.next()?;
         let length = rest.len().saturating_sub(self.reader.remaining());

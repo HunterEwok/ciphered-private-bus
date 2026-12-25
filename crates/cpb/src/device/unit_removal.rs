@@ -17,7 +17,7 @@
 
 use super::events::Event;
 use super::names::{RecordKind, Role, Rule, StopReason};
-use super::records::{ONLY_INDEX, REMOVED_FORM, REMOVED_LENGTH};
+use super::records::{ONLY_INDEX, REMOVED_FORM};
 use super::transmit::Destination;
 use super::unit_group_support::*;
 use super::unit_packets_support::{certificate, device_private};
@@ -38,6 +38,8 @@ use crate::status::Status;
 pub(super) const REMOVING: u32 = LATER + 1;
 /// The number of a group state later than the one the host serves.
 const AFTER_REMOVING: u32 = REMOVING + 1;
+/// Bytes of `CPB_RECORD_REMOVED`: its header and a number.
+const REMOVED_LENGTH: usize = 8;
 /// The line of the host in a group state of the second group member and the host.
 const HOST_LINE_WITHOUT_FIRST: u16 = 1;
 

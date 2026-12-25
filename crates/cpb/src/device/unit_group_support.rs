@@ -26,7 +26,7 @@ use crate::codec::{
 };
 use crate::crypto::schedule::ref_hash;
 use crate::crypto::{Signer, SuiteCrypto, suite_crypto};
-use crate::signed::sign_signed;
+use crate::signed::tests::sign_signed;
 use crate::tree::{TreeHash, leaf_hash, node_hash};
 
 /// The epoch of the test group.

@@ -33,7 +33,7 @@ use super::names::Rule;
 use super::peers::PeerLink;
 use super::receive::{Discard, LineFacts, MemberKey, Refusal};
 use super::records::RecordRefusal;
-use super::store::StoreContent;
+use super::store::{StoreContent, StoreQueue};
 use super::transmit::TransportAddress;
 use crate::codec::{Announcement, CipherSuite, DisplayName, OWN_MINOR_VERSION, SessionAnnouncement};
 use crate::status::Status;
@@ -239,7 +239,7 @@ impl Core<'_> {
     pub(super) fn advance_admission_requests(&mut self) -> Result<(), Failure> {
         for slot in self.request_slots() {
             let Some(entry) = self.request_table.get(slot).copied() else { continue };
-            if !self.store.has_room(self.store_table, 1) {
+            if !StoreQueue::has_room(self.store_table, 1) {
                 break;
             }
             if entry.deletion == Deletion::Owed && !self.store_has_request(slot) {
@@ -271,7 +271,7 @@ impl Core<'_> {
 
     /// Whether a record of slot `slot` waits to be written or confirmed.
     fn store_has_request(&self, slot: usize) -> bool {
-        self.store.holds(self.store_table, |content| *content == StoreContent::AdmissionRequest { slot })
+        StoreQueue::holds(self.store_table, |content| *content == StoreContent::AdmissionRequest { slot })
     }
 
     /// Sets where the deletion of the record of slot `slot` stands.
@@ -518,7 +518,7 @@ impl Core<'_> {
         {
             area.zeroize();
         }
-        self.store.unqueue(self.store_table, |content| *content == StoreContent::AdmissionRequest { slot });
+        StoreQueue::unqueue(self.store_table, |content| *content == StoreContent::AdmissionRequest { slot });
         if let Some(code_slot) = request.code_slot {
             OpenCodes::request_reported(self.code_table, code_slot);
             self.end_exchange(code_slot);

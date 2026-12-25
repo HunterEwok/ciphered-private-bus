@@ -7,7 +7,7 @@ use super::*;
 use cpb::codec::REGISTERED_SUITES;
 use cpb::device::bootstrap_codes::CodeCloseReason;
 
-const HEADER: &str = include_str!("../../../include/cpb.h");
+pub(crate) const HEADER: &str = include_str!("../../../include/cpb.h");
 const DESCRIPTION: &str = include_str!("../../../docs/spec/api.toml");
 const WORKSPACE_MANIFEST: &str = include_str!("../../../Cargo.toml");
 const OWN_MANIFEST: &str = include_str!("../Cargo.toml");

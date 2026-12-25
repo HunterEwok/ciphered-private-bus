@@ -16,7 +16,7 @@ const BITS_PER_BYTE: u32 = 8;
 
 /// What marking a number found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Mark {
+pub(crate) enum Mark {
     /// At or below the threshold: forgotten, taken or not (`CPB_CHECK_THRESHOLD`).
     Forgotten,
     /// Marked before (`CPB_CHECK_ONCE`).
@@ -27,14 +27,14 @@ pub enum Mark {
 
 /// The threshold and prefix of a window; its bits lie in an area of the core.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Window {
+pub(crate) struct Window {
     threshold: u32,
     prefix: u32,
 }
 
 /// Bytes of the bits of a window of `width` numbers.
 #[must_use]
-pub fn bits_length(width: u32) -> usize {
+pub(crate) fn bits_length(width: u32) -> usize {
     usize::try_from(width.div_ceil(BITS_PER_BYTE)).unwrap_or(usize::MAX)
 }
 
@@ -62,24 +62,25 @@ fn set_bit(bits: &mut [u8], index: u32, value: bool) {
 impl Window {
     /// The threshold: the highest number forgotten.
     #[must_use]
-    pub const fn threshold(&self) -> u32 {
+    #[cfg(test)]
+    pub(crate) const fn threshold(self) -> u32 {
         self.threshold
     }
 
     /// The highest number up to which every number above the threshold is marked.
     #[must_use]
-    pub const fn prefix(&self) -> u32 {
+    pub(crate) const fn prefix(self) -> u32 {
         self.prefix
     }
 
     /// The lowest number neither marked nor forgotten, as far as the window remembers.
     #[must_use]
-    pub const fn lowest_unmarked(&self) -> u32 {
+    pub(crate) const fn lowest_unmarked(self) -> u32 {
         self.prefix.saturating_add(1)
     }
 
     /// Marks `number` in a window of `width` numbers whose bits are `bits`.
-    pub fn mark(&mut self, bits: &mut [u8], width: u32, number: u32) -> Mark {
+    pub(crate) fn mark(&mut self, bits: &mut [u8], width: u32, number: u32) -> Mark {
         if number <= self.threshold {
             return Mark::Forgotten;
         }
@@ -106,7 +107,7 @@ impl Window {
     }
 
     /// Raises the threshold to `threshold` and drops what the window remembers at or below it.
-    pub fn forget(&mut self, bits: &mut [u8], width: u32, threshold: u32) {
+    pub(crate) fn forget(&mut self, bits: &mut [u8], width: u32, threshold: u32) {
         if threshold <= self.threshold {
             return;
         }

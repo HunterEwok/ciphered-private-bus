@@ -38,22 +38,22 @@ pub(crate) const MIXED: u16 = 0xF002;
 pub(crate) const FILES: u16 = 0xF003;
 
 pub(crate) fn core_limits() -> CoreLimits {
-    CoreLimits {
-        max_peers: 4,
-        max_open_transfers: 4,
-        max_queued_packets: 2,
-        receive_window: 64,
-        max_hosted_members: 4,
-        kept_owner_key_updates: 2,
-        max_hosted_epochs: 2,
-        max_admission_requests: 1,
-        max_bootstrapping_codes: 1,
-        max_copied_keys: 4,
-        max_message_part: 4096,
-        max_queued_outputs: 32,
-        max_log_records: 64,
-        max_addresses_per_peer: 2,
-    }
+    let mut limits = CoreLimits::default();
+    limits.max_peers = 4;
+    limits.max_open_transfers = 4;
+    limits.max_queued_packets = 2;
+    limits.receive_window = 64;
+    limits.max_hosted_members = 4;
+    limits.kept_owner_key_updates = 2;
+    limits.max_hosted_epochs = 2;
+    limits.max_admission_requests = 1;
+    limits.max_bootstrapping_codes = 1;
+    limits.max_copied_keys = 4;
+    limits.max_message_part = 4096;
+    limits.max_queued_outputs = 32;
+    limits.max_log_records = 64;
+    limits.max_addresses_per_peer = 2;
+    limits
 }
 
 pub(crate) fn limits() -> Limits {

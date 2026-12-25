@@ -15,14 +15,14 @@ const LEAF_PREFIX: u8 = 0x00;
 const NODE_PREFIX: u8 = 0x01;
 
 /// The longest hash of a cipher suite in bytes, `CPB_MAX_HASH_LENGTH`.
-pub const MAX_TREE_HASH: usize = 64;
+pub(crate) const MAX_TREE_HASH: usize = 64;
 
 /// Levels of a tree whose number of leaves is a `u64`: one complete subtree per bit.
 const LEVELS: usize = 64;
 
 /// A hash of the tree, as long as the hash of the suite.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TreeHash {
+pub(crate) struct TreeHash {
     bytes: [u8; MAX_TREE_HASH],
     length: usize,
 }
@@ -30,13 +30,13 @@ pub struct TreeHash {
 impl TreeHash {
     /// The hash, `Nh` bytes.
     #[must_use]
-    pub fn as_bytes(&self) -> &[u8] {
+    pub(crate) fn as_bytes(&self) -> &[u8] {
         self.bytes.get(..self.length).unwrap_or(&[])
     }
 
     /// A hash given as bytes, or `None` if it is longer than any suite's.
     #[must_use]
-    pub fn from_bytes(bytes: &[u8]) -> Option<Self> {
+    pub(crate) fn from_bytes(bytes: &[u8]) -> Option<Self> {
         let mut hash = Self { bytes: [0; MAX_TREE_HASH], length: bytes.len() };
         hash.bytes.get_mut(..bytes.len())?.copy_from_slice(bytes);
         Some(hash)
@@ -55,7 +55,7 @@ impl TreeHash {
 /// # Errors
 ///
 /// [`CryptoError`] if the suite's hash fails.
-pub fn leaf_hash(crypto: &dyn SuiteCrypto, line: &[u8]) -> Result<TreeHash, CryptoError> {
+pub(crate) fn leaf_hash(crypto: &dyn SuiteCrypto, line: &[u8]) -> Result<TreeHash, CryptoError> {
     TreeHash::of(crypto, &[&[LEAF_PREFIX], line])
 }
 
@@ -78,7 +78,7 @@ impl Sink for FeedSink<'_> {
 ///
 /// [`CryptoError`] if the suite's hash fails; [`CryptoError::Length`] if the line cannot be
 /// written, which a line read by the codec always can.
-pub fn written_leaf_hash(
+pub(crate) fn written_leaf_hash(
     crypto: &dyn SuiteCrypto,
     write: &dyn Fn(&mut dyn Sink) -> Result<(), EncodeError>,
 ) -> Result<TreeHash, CryptoError> {
@@ -101,7 +101,7 @@ pub fn written_leaf_hash(
 /// # Errors
 ///
 /// [`CryptoError::Length`] if a child is not `Nh` bytes; [`CryptoError`] if the suite's hash fails.
-pub fn node_hash(crypto: &dyn SuiteCrypto, left: &TreeHash, right: &TreeHash) -> Result<TreeHash, CryptoError> {
+pub(crate) fn node_hash(crypto: &dyn SuiteCrypto, left: &TreeHash, right: &TreeHash) -> Result<TreeHash, CryptoError> {
     let hash_length = crypto.suite().lengths().hash;
     if left.length != hash_length || right.length != hash_length {
         return Err(CryptoError::Length);
@@ -117,7 +117,7 @@ pub fn node_hash(crypto: &dyn SuiteCrypto, left: &TreeHash, right: &TreeHash) ->
 ///
 /// [`CryptoError`] if the suite's hash fails; a proof that does not lead to the root is `Ok(false)`,
 /// and so is a leaf that is not `Nh` bytes, or a root that is not (no hash of `Nh` bytes equals it).
-pub fn proves_inclusion(
+pub(crate) fn proves_inclusion(
     crypto: &dyn SuiteCrypto,
     leaf: &TreeHash,
     leaf_index: u64,
@@ -170,7 +170,7 @@ pub fn proves_inclusion(
 /// # Errors
 ///
 /// [`CryptoError`] if the suite's hash or `leaf` fails.
-pub fn root_of(
+pub(crate) fn root_of(
     crypto: &dyn SuiteCrypto,
     count: u64,
     mut leaf: impl FnMut(u64) -> Result<TreeHash, CryptoError>,
@@ -208,7 +208,7 @@ pub fn root_of(
 /// D[n])` takes the root of the other side of the split at the largest power of two below `n`).
 /// Returns how many there are; none for a leaf out of the tree.
 #[must_use]
-pub fn path_ranges(index: u64, count: u64, ranges: &mut [(u64, u64); LEVELS]) -> usize {
+pub(crate) fn path_ranges(index: u64, count: u64, ranges: &mut [(u64, u64); LEVELS]) -> usize {
     if index >= count {
         return 0;
     }
@@ -248,7 +248,7 @@ pub fn path_ranges(index: u64, count: u64, ranges: &mut [(u64, u64); LEVELS]) ->
 ///
 /// [`CryptoError::Length`] for a leaf out of the tree or an `out` too short; [`CryptoError`] if
 /// the suite's hash or `leaf` fails.
-pub fn inclusion_path(
+pub(crate) fn inclusion_path(
     crypto: &dyn SuiteCrypto,
     index: u64,
     count: u64,

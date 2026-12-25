@@ -296,7 +296,8 @@ pub(crate) fn stopped(reason: StopReason) -> Failure {
         StopReason::Removed => "The group owner removed this device from the group.",
         StopReason::OwnKeyCopied => "Another device uses the key of this one. This device stops for good.",
         StopReason::GroupClosed => "The group is closed.",
-        StopReason::None | StopReason::BootCountExhausted => "This device can go on no more.",
+        // The exhausted boot count, and any reason a later version of the library gives.
+        _ => "This device can go on no more.",
     };
     Failure::program(phrase, format!("the logical device stopped: {}", reason.name()))
 }

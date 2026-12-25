@@ -25,17 +25,17 @@ const CODE_NEW_DEVICE: Place = Place::new("BootstrappingCode", "new_device", "8.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BootstrappingCode<'a> {
     /// `minor_version` of the message.
-    pub minor_version: u8,
+    pub(crate) minor_version: u8,
     /// `code_secret`, Ncode bytes.
-    pub code_secret: &'a [u8],
+    pub(crate) code_secret: &'a [u8],
     /// `cipher_suite`.
-    pub cipher_suite: CipherSuite,
+    pub(crate) cipher_suite: CipherSuite,
     /// `group`.
-    pub group: Group<'a>,
+    pub(crate) group: Group<'a>,
     /// `host`: the key reference of the host, Nh bytes.
-    pub host: &'a [u8],
+    pub(crate) host: &'a [u8],
     /// Fields of a later minor version.
-    pub tail: &'a [u8],
+    pub(crate) tail: &'a [u8],
 }
 
 impl<'a> Element<'a> for BootstrappingCode<'a> {
@@ -76,19 +76,19 @@ impl<'a> Element<'a> for BootstrappingCode<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BootstrappingCodeNamedDevice<'a> {
     /// `minor_version` of the message.
-    pub minor_version: u8,
+    pub(crate) minor_version: u8,
     /// `code_secret`, Ncode bytes.
-    pub code_secret: &'a [u8],
+    pub(crate) code_secret: &'a [u8],
     /// `cipher_suite`.
-    pub cipher_suite: CipherSuite,
+    pub(crate) cipher_suite: CipherSuite,
     /// `group`.
-    pub group: Group<'a>,
+    pub(crate) group: Group<'a>,
     /// `host`, Nh bytes.
-    pub host: &'a [u8],
+    pub(crate) host: &'a [u8],
     /// `new_device`, Nh bytes.
-    pub new_device: &'a [u8],
+    pub(crate) new_device: &'a [u8],
     /// Fields of a later minor version.
-    pub tail: &'a [u8],
+    pub(crate) tail: &'a [u8],
 }
 
 impl<'a> Element<'a> for BootstrappingCodeNamedDevice<'a> {
@@ -132,13 +132,13 @@ impl<'a> Element<'a> for BootstrappingCodeNamedDevice<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BootstrappingCodeFromDevice<'a> {
     /// `minor_version` of the message.
-    pub minor_version: u8,
+    pub(crate) minor_version: u8,
     /// `code_secret`, Ncode bytes.
-    pub code_secret: &'a [u8],
+    pub(crate) code_secret: &'a [u8],
     /// `new_device`, Nh bytes.
-    pub new_device: &'a [u8],
+    pub(crate) new_device: &'a [u8],
     /// Fields of a later minor version.
-    pub tail: &'a [u8],
+    pub(crate) tail: &'a [u8],
 }
 
 impl<'a> Element<'a> for BootstrappingCodeFromDevice<'a> {
@@ -182,21 +182,21 @@ const NEW_DEVICE_SIGNATURE: Place = Place::new("NewDeviceAnnouncement", "device_
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NewDeviceAnnouncement<'a> {
     /// `minor_version` of the message.
-    pub minor_version: u8,
+    pub(crate) minor_version: u8,
     /// `device_key`: the whole public key, Nkd bytes.
-    pub device_key: &'a [u8],
+    pub(crate) device_key: &'a [u8],
     /// `session_key`, Nks bytes.
-    pub session_key: &'a [u8],
+    pub(crate) session_key: &'a [u8],
     /// `boot_count`.
-    pub boot_count: u32,
+    pub(crate) boot_count: u32,
     /// `code_number`, Nh bytes.
-    pub code_number: &'a [u8],
+    pub(crate) code_number: &'a [u8],
     /// `binder`, Nh bytes.
-    pub binder: &'a [u8],
+    pub(crate) binder: &'a [u8],
     /// Fields of a later minor version.
-    pub tail: &'a [u8],
+    pub(crate) tail: &'a [u8],
     /// `device_signature`, Nsd bytes.
-    pub device_signature: &'a [u8],
+    pub(crate) device_signature: &'a [u8],
 }
 
 impl NewDeviceAnnouncement<'_> {
@@ -205,7 +205,11 @@ impl NewDeviceAnnouncement<'_> {
     /// # Errors
     ///
     /// The message has no encoding, or the sink is full.
-    pub fn write_to_be_signed<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    pub(crate) fn write_to_be_signed<S: Sink + ?Sized>(
+        &self,
+        suite: CipherSuite,
+        sink: &mut S,
+    ) -> Result<(), EncodeError> {
         self.write_extent(suite, sink, Extent::ToBeSigned)
     }
 
@@ -276,29 +280,29 @@ const BOOTSTRAP_HOST_SIGNATURE: Place = Place::new("BootstrapHostAnnouncement", 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BootstrapHostAnnouncement<'a> {
     /// `minor_version` of the message.
-    pub minor_version: u8,
+    pub(crate) minor_version: u8,
     /// `cipher_suite`.
-    pub cipher_suite: CipherSuite,
+    pub(crate) cipher_suite: CipherSuite,
     /// `group`.
-    pub group: Group<'a>,
+    pub(crate) group: Group<'a>,
     /// `device_key`: the host's whole key, Nkd bytes.
-    pub device_key: &'a [u8],
+    pub(crate) device_key: &'a [u8],
     /// `session_key`, Nks bytes.
-    pub session_key: &'a [u8],
+    pub(crate) session_key: &'a [u8],
     /// `boot_count`.
-    pub boot_count: u32,
+    pub(crate) boot_count: u32,
     /// `code_number`, Nh bytes.
-    pub code_number: &'a [u8],
+    pub(crate) code_number: &'a [u8],
     /// `addressee`: the new device, Nh bytes.
-    pub addressee: &'a [u8],
+    pub(crate) addressee: &'a [u8],
     /// `addressee_session`, Nh bytes.
-    pub addressee_session: &'a [u8],
+    pub(crate) addressee_session: &'a [u8],
     /// `encapsulation`, Nenc bytes.
-    pub encapsulation: &'a [u8],
+    pub(crate) encapsulation: &'a [u8],
     /// Fields of a later minor version.
-    pub tail: &'a [u8],
+    pub(crate) tail: &'a [u8],
     /// `device_signature`, Nsd bytes.
-    pub device_signature: &'a [u8],
+    pub(crate) device_signature: &'a [u8],
 }
 
 impl BootstrapHostAnnouncement<'_> {
@@ -307,7 +311,7 @@ impl BootstrapHostAnnouncement<'_> {
     /// # Errors
     ///
     /// The message has no encoding, or the sink is full.
-    pub fn write_to_be_signed<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
+    pub(crate) fn write_to_be_signed<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
         self.write_extent(sink, Extent::ToBeSigned)
     }
 
@@ -383,25 +387,25 @@ const BOOTSTRAP_DEVICE_SIGNATURE: Place = Place::new("BootstrapDeviceAnnouncemen
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BootstrapDeviceAnnouncement<'a> {
     /// `minor_version` of the message.
-    pub minor_version: u8,
+    pub(crate) minor_version: u8,
     /// `device`: the new device, Nh bytes.
-    pub device: &'a [u8],
+    pub(crate) device: &'a [u8],
     /// `session_key`, Nks bytes.
-    pub session_key: &'a [u8],
+    pub(crate) session_key: &'a [u8],
     /// `boot_count`.
-    pub boot_count: u32,
+    pub(crate) boot_count: u32,
     /// `code_number`, Nh bytes.
-    pub code_number: &'a [u8],
+    pub(crate) code_number: &'a [u8],
     /// `addressee`: the host, Nh bytes.
-    pub addressee: &'a [u8],
+    pub(crate) addressee: &'a [u8],
     /// `addressee_session`, Nh bytes.
-    pub addressee_session: &'a [u8],
+    pub(crate) addressee_session: &'a [u8],
     /// `encapsulation`, Nenc bytes.
-    pub encapsulation: &'a [u8],
+    pub(crate) encapsulation: &'a [u8],
     /// Fields of a later minor version.
-    pub tail: &'a [u8],
+    pub(crate) tail: &'a [u8],
     /// `device_signature`, Nsd bytes.
-    pub device_signature: &'a [u8],
+    pub(crate) device_signature: &'a [u8],
 }
 
 impl BootstrapDeviceAnnouncement<'_> {
@@ -410,7 +414,11 @@ impl BootstrapDeviceAnnouncement<'_> {
     /// # Errors
     ///
     /// The message has no encoding, or the sink is full.
-    pub fn write_to_be_signed<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    pub(crate) fn write_to_be_signed<S: Sink + ?Sized>(
+        &self,
+        suite: CipherSuite,
+        sink: &mut S,
+    ) -> Result<(), EncodeError> {
         self.write_extent(suite, sink, Extent::ToBeSigned)
     }
 
@@ -497,21 +505,21 @@ const SHORT_ANNOUNCEMENT_SIGNATURE: Place = Place::new("ShortCodeAnnouncement", 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ShortCodeAnnouncement<'a> {
     /// `minor_version` of the message.
-    pub minor_version: u8,
+    pub(crate) minor_version: u8,
     /// `device_key`, Nkd bytes.
-    pub device_key: &'a [u8],
+    pub(crate) device_key: &'a [u8],
     /// `session_key`, Nks bytes.
-    pub session_key: &'a [u8],
+    pub(crate) session_key: &'a [u8],
     /// `boot_count`.
-    pub boot_count: u32,
+    pub(crate) boot_count: u32,
     /// `pbkdf_salt`, Ncs bytes.
-    pub pbkdf_salt: &'a [u8],
+    pub(crate) pbkdf_salt: &'a [u8],
     /// `pbkdf_iterations`.
-    pub pbkdf_iterations: u32,
+    pub(crate) pbkdf_iterations: u32,
     /// Fields of a later minor version.
-    pub tail: &'a [u8],
+    pub(crate) tail: &'a [u8],
     /// `device_signature`, Nsd bytes.
-    pub device_signature: &'a [u8],
+    pub(crate) device_signature: &'a [u8],
 }
 
 impl ShortCodeAnnouncement<'_> {
@@ -537,7 +545,11 @@ impl ShortCodeAnnouncement<'_> {
     /// # Errors
     ///
     /// The message has no encoding, or the sink is full.
-    pub fn write_to_be_signed<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    pub(crate) fn write_to_be_signed<S: Sink + ?Sized>(
+        &self,
+        suite: CipherSuite,
+        sink: &mut S,
+    ) -> Result<(), EncodeError> {
         self.write_extent(suite, sink, Extent::ToBeSigned)
     }
 
@@ -614,29 +626,29 @@ const SHORT_HOST_SIGNATURE: Place = Place::new("ShortCodeHostAnnouncement", "dev
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ShortCodeHostAnnouncement<'a> {
     /// `minor_version` of the message.
-    pub minor_version: u8,
+    pub(crate) minor_version: u8,
     /// `cipher_suite`.
-    pub cipher_suite: CipherSuite,
+    pub(crate) cipher_suite: CipherSuite,
     /// `group`.
-    pub group: Group<'a>,
+    pub(crate) group: Group<'a>,
     /// `device_key`: the host's key, Nkd bytes.
-    pub device_key: &'a [u8],
+    pub(crate) device_key: &'a [u8],
     /// `session_key`, Nks bytes.
-    pub session_key: &'a [u8],
+    pub(crate) session_key: &'a [u8],
     /// `boot_count`.
-    pub boot_count: u32,
+    pub(crate) boot_count: u32,
     /// `addressee`: the new device, Nh bytes.
-    pub addressee: &'a [u8],
+    pub(crate) addressee: &'a [u8],
     /// `addressee_session`, Nh bytes.
-    pub addressee_session: &'a [u8],
+    pub(crate) addressee_session: &'a [u8],
     /// `encapsulation`, Nenc bytes.
-    pub encapsulation: &'a [u8],
+    pub(crate) encapsulation: &'a [u8],
     /// `share_p`, Npe bytes.
-    pub share_p: &'a [u8],
+    pub(crate) share_p: &'a [u8],
     /// Fields of a later minor version.
-    pub tail: &'a [u8],
+    pub(crate) tail: &'a [u8],
     /// `device_signature`, Nsd bytes.
-    pub device_signature: &'a [u8],
+    pub(crate) device_signature: &'a [u8],
 }
 
 impl ShortCodeHostAnnouncement<'_> {
@@ -645,7 +657,7 @@ impl ShortCodeHostAnnouncement<'_> {
     /// # Errors
     ///
     /// The message has no encoding, or the sink is full.
-    pub fn write_to_be_signed<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
+    pub(crate) fn write_to_be_signed<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
         self.write_extent(sink, Extent::ToBeSigned)
     }
 
@@ -725,27 +737,27 @@ const SHORT_DEVICE_SIGNATURE: Place = Place::new("ShortCodeDeviceAnnouncement", 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ShortCodeDeviceAnnouncement<'a> {
     /// `minor_version` of the message.
-    pub minor_version: u8,
+    pub(crate) minor_version: u8,
     /// `device`: the new device, Nh bytes.
-    pub device: &'a [u8],
+    pub(crate) device: &'a [u8],
     /// `session_key`, Nks bytes.
-    pub session_key: &'a [u8],
+    pub(crate) session_key: &'a [u8],
     /// `boot_count`.
-    pub boot_count: u32,
+    pub(crate) boot_count: u32,
     /// `addressee`: the host, Nh bytes.
-    pub addressee: &'a [u8],
+    pub(crate) addressee: &'a [u8],
     /// `addressee_session`, Nh bytes.
-    pub addressee_session: &'a [u8],
+    pub(crate) addressee_session: &'a [u8],
     /// `encapsulation`, Nenc bytes.
-    pub encapsulation: &'a [u8],
+    pub(crate) encapsulation: &'a [u8],
     /// `share_v`, Npe bytes.
-    pub share_v: &'a [u8],
+    pub(crate) share_v: &'a [u8],
     /// `confirm_v`, Nvc bytes.
-    pub confirm_v: &'a [u8],
+    pub(crate) confirm_v: &'a [u8],
     /// Fields of a later minor version.
-    pub tail: &'a [u8],
+    pub(crate) tail: &'a [u8],
     /// `device_signature`, Nsd bytes.
-    pub device_signature: &'a [u8],
+    pub(crate) device_signature: &'a [u8],
 }
 
 impl ShortCodeDeviceAnnouncement<'_> {
@@ -754,7 +766,11 @@ impl ShortCodeDeviceAnnouncement<'_> {
     /// # Errors
     ///
     /// The message has no encoding, or the sink is full.
-    pub fn write_to_be_signed<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    pub(crate) fn write_to_be_signed<S: Sink + ?Sized>(
+        &self,
+        suite: CipherSuite,
+        sink: &mut S,
+    ) -> Result<(), EncodeError> {
         self.write_extent(suite, sink, Extent::ToBeSigned)
     }
 
@@ -830,15 +846,15 @@ const SHORT_CONFIRMATION_CONFIRM: Place = Place::new("ShortCodeConfirmation", "c
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ShortCodeConfirmation<'a> {
     /// `minor_version` of the message.
-    pub minor_version: u8,
+    pub(crate) minor_version: u8,
     /// `addressee`: the new device, Nh bytes.
-    pub addressee: &'a [u8],
+    pub(crate) addressee: &'a [u8],
     /// `addressee_session`, Nh bytes.
-    pub addressee_session: &'a [u8],
+    pub(crate) addressee_session: &'a [u8],
     /// `confirm_p`, Npc bytes.
-    pub confirm_p: &'a [u8],
+    pub(crate) confirm_p: &'a [u8],
     /// Fields of a later minor version.
-    pub tail: &'a [u8],
+    pub(crate) tail: &'a [u8],
 }
 
 impl<'a> Element<'a> for ShortCodeConfirmation<'a> {
@@ -887,17 +903,17 @@ const SHORT_DEVICE_CONFIRMATION_SIGNATURE: Place = Place::new("ShortCodeDeviceCo
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ShortCodeDeviceConfirmation<'a> {
     /// `minor_version` of the message.
-    pub minor_version: u8,
+    pub(crate) minor_version: u8,
     /// `addressee`: the host, Nh bytes.
-    pub addressee: &'a [u8],
+    pub(crate) addressee: &'a [u8],
     /// `addressee_session`, Nh bytes.
-    pub addressee_session: &'a [u8],
+    pub(crate) addressee_session: &'a [u8],
     /// `confirm_b`, Ndc bytes.
-    pub confirm_b: &'a [u8],
+    pub(crate) confirm_b: &'a [u8],
     /// Fields of a later minor version.
-    pub tail: &'a [u8],
+    pub(crate) tail: &'a [u8],
     /// `device_signature`, Nsd bytes.
-    pub device_signature: &'a [u8],
+    pub(crate) device_signature: &'a [u8],
 }
 
 impl ShortCodeDeviceConfirmation<'_> {
@@ -906,7 +922,11 @@ impl ShortCodeDeviceConfirmation<'_> {
     /// # Errors
     ///
     /// The message has no encoding, or the sink is full.
-    pub fn write_to_be_signed<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    pub(crate) fn write_to_be_signed<S: Sink + ?Sized>(
+        &self,
+        suite: CipherSuite,
+        sink: &mut S,
+    ) -> Result<(), EncodeError> {
         self.write_extent(suite, sink, Extent::ToBeSigned)
     }
 

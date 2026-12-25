@@ -15,7 +15,7 @@ use super::names::{RecordKind, Rule, StopReason};
 use super::receive::{Discard, Refusal};
 use super::records::RecordRefusal;
 use super::session::held_group;
-use super::store::StoreContent;
+use super::store::{StoreContent, StoreQueue};
 use crate::codec::{CipherSuite, Element, Group, GroupClosure, MESSAGE_HEADER_LENGTH, Reader, Sink, split_signature};
 use crate::crypto::{Signer, SuiteCrypto};
 use crate::signed::verify_signed;
@@ -30,14 +30,14 @@ const SECTION_STORE: &core::ffi::CStr = c"api 5.2";
 const ENDING_RECORDS: usize = 1;
 
 /// The form of `CPB_RECORD_GROUP_CLOSURE` that this library writes.
-pub const GROUP_CLOSURE_FORM: u16 = 1;
+pub(crate) const GROUP_CLOSURE_FORM: u16 = 1;
 
 /// The name of the record of the group closure in the places of its fields.
 const GROUP_CLOSURE_RECORD: &str = "GroupClosureRecord";
 
 /// What ended the part of a group member in its group.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Ending {
+pub(crate) enum Ending {
     /// The group owner removed the device by the group state of this number: `CPB_RECORD_REMOVED`.
     Removed {
         /// The number of that group state.
@@ -78,7 +78,7 @@ pub(super) struct PendingEnding {
 
 /// Bytes of a `GroupClosure` of `suite` in this minor version, without a tail (format 6.6, 13.4).
 #[must_use]
-pub fn group_closure_length(suite: CipherSuite) -> usize {
+pub(crate) fn group_closure_length(suite: CipherSuite) -> usize {
     let lengths = suite.lengths();
     // `cipher_suite`, and that of `closing_key`.
     let suites = size_of::<u16>().saturating_add(size_of::<u16>());
@@ -95,7 +95,7 @@ pub(super) fn longest_group_closure(suite: CipherSuite) -> usize {
 
 /// Bytes of the longest record of the group closure of `suite`.
 #[must_use]
-pub fn longest_group_closure_record(suite: CipherSuite) -> usize {
+pub(crate) fn longest_group_closure_record(suite: CipherSuite) -> usize {
     with_header(longest_group_closure(suite))
 }
 
@@ -170,7 +170,7 @@ impl Core<'_> {
 
     /// One change of the group held is written at a time, and an end needs room for its record.
     pub(super) fn check_room_for_ending(&self) -> Result<(), Rule> {
-        if self.changes_group() || !self.store.has_room(self.store_table, ENDING_RECORDS) {
+        if self.changes_group() || !StoreQueue::has_room(self.store_table, ENDING_RECORDS) {
             return Err(Rule::Capacity);
         }
         Ok(())

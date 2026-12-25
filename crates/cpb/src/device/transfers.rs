@@ -94,6 +94,7 @@ impl Direction {
 
 /// Why a transfer ended before its last packet (`cpb_transfer_end_reason`; goal 3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum EndReason {
     /// The device took a new group state.
     GroupStateChanged,

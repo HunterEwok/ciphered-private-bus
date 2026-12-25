@@ -73,6 +73,7 @@ impl KeyReference {
 
 /// One log record (`cpb_log_record`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct LogRecord {
     /// The weight of the record.
     pub level: LogLevel,
@@ -224,7 +225,7 @@ impl core::fmt::Write for TextBuffer<'_> {
 
 /// The queue of log records over its table: the oldest first, the oldest dropped when full.
 #[derive(Debug, Default)]
-pub struct LogQueue {
+pub(crate) struct LogQueue {
     first: usize,
     length: usize,
     dropped: u32,
@@ -232,7 +233,7 @@ pub struct LogQueue {
 
 impl LogQueue {
     /// Queues `record` in `table`, dropping the oldest if the table is full.
-    pub fn push(&mut self, table: &mut [LogRecord], record: LogRecord) {
+    pub(crate) fn push(&mut self, table: &mut [LogRecord], record: LogRecord) {
         let capacity = table.len();
         if capacity == 0 {
             self.dropped = self.dropped.saturating_add(1);
@@ -251,7 +252,7 @@ impl LogQueue {
     }
 
     /// The oldest record, with the number dropped before it.
-    pub fn pop(&mut self, table: &mut [LogRecord]) -> Option<LogRecord> {
+    pub(crate) fn pop(&mut self, table: &mut [LogRecord]) -> Option<LogRecord> {
         if self.length == 0 {
             return None;
         }
@@ -261,18 +262,6 @@ impl LogQueue {
         self.first = next_index(self.first, table.len());
         self.length = self.length.saturating_sub(1);
         Some(record)
-    }
-
-    /// The records waiting.
-    #[must_use]
-    pub const fn len(&self) -> usize {
-        self.length
-    }
-
-    /// Whether no record waits.
-    #[must_use]
-    pub const fn is_empty(&self) -> bool {
-        self.length == 0
     }
 }
 

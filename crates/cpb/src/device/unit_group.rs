@@ -160,8 +160,8 @@ fn load_all_at(core: &mut Core<'_>, index: u32, records: &[(RecordKind, Vec<u8>)
 
 #[test]
 fn the_generations_held_are_the_record_indexes_written() {
-    assert_eq!(usize::try_from(group::GENERATION_INDEXES), Ok(group::GENERATIONS));
-    assert_eq!(group::NEXT_INDEX.checked_add(1), Some(group::GENERATION_INDEXES));
+    let indexes = group::NEXT_INDEX.checked_add(1).unwrap();
+    assert_eq!(usize::try_from(indexes), Ok(group::GENERATIONS));
 }
 
 #[test]
@@ -287,7 +287,7 @@ fn only_the_records_of_a_group_state_and_its_lines_take_a_second_index() {
     let mut memory = Memory::new(&test_config(), FILL_BYTE);
     let (mut core, public) = device_with_key(&mut memory);
     let group = group_of(&public);
-    let third_index = group::GENERATION_INDEXES;
+    let third_index = group::NEXT_INDEX.checked_add(1).unwrap();
     assert_eq!(
         load_at(&mut core, RecordKind::GroupState, third_index, &group.group_state_record(), LOAD_PART),
         Err(Status::InvalidRecord)

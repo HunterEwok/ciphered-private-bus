@@ -20,8 +20,8 @@ use super::config::{Config, Limits};
 use super::events::{EVENT_KIND_COPIED_KEY_EVIDENCE, EVENT_KIND_HOST_LOST, EVENT_KIND_STOPPED, Event};
 use super::group::{NEXT_INDEX, decode_own_line};
 use super::names::{KeyLocation, RecordKind, Role, Rule, StopReason, StoreOperation};
-use super::records::{ONLY_INDEX, REMOVED_LENGTH, encode_removed};
-use super::store::StoreContent;
+use super::records::{ONLY_INDEX, encode_removed};
+use super::store::{StoreContent, StoreQueue};
 use super::transmit::{Destination, TransportAddress};
 use super::unit_behind::{KEPT, load_kept, sent_by};
 use super::unit_bootstrap_support::TEST_REQUESTS;
@@ -40,6 +40,8 @@ use super::unit_support::*;
 use crate::codec::AnyMessage;
 use crate::status::Status;
 
+/// Bytes of `CPB_RECORD_REMOVED`: its header and a number.
+const REMOVED_LENGTH: usize = 8;
 /// The line of the second member, which becomes the host.
 const NEW_HOST_LINE: u16 = 1;
 /// The owner key updates between the first epoch of the tests and the last.
@@ -274,10 +276,10 @@ fn a_host_takes_no_update_that_ends_its_part_without_room_for_every_record_befor
     let update = group.owner_key_update(&later_group(&nodes));
     let host = &mut nodes[HOST];
     let state = host.core.state();
-    while host.core.store.has_room(host.core.store_table, GENERATION.len()) {
+    while StoreQueue::has_room(host.core.store_table, GENERATION.len()) {
         host.core.store.queue(host.core.store_table, StoreContent::CertificateNumber).unwrap();
     }
-    assert!(host.core.store.has_room(host.core.store_table, 1), "room for one of them");
+    assert!(StoreQueue::has_room(host.core.store_table, 1), "room for one of them");
     assert_eq!(give(&mut host.core, &anyone(), &update), Err(Status::Discarded));
     assert_eq!(discarded_by(&host.core), Rule::Capacity);
     assert_eq!(host.core.state(), state);

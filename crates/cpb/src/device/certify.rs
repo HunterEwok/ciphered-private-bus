@@ -37,7 +37,7 @@ use super::host::{Draft, FIRST_HOST_NUMBER, Hosted, IssuedCertificate, Signing, 
 use super::log::{KeyReference, LogRecord};
 use super::names::{KeyLocation, LogLevel, RecordKind};
 use super::session::{sign_in_library, write_signature_content};
-use super::store::StoreContent;
+use super::store::{StoreContent, StoreQueue};
 use super::transmit::Destination;
 use crate::codec::{
     AnyMessage, CertificatePacketContent, GroupStateCertificate, LineSet, OWN_MINOR_VERSION, PacketContent, Sink,
@@ -316,7 +316,7 @@ impl Core<'_> {
             self.report(Event::Ready)?;
             self.certificate.in_session = true;
         }
-        if hosted.record_owed && self.store.has_room(self.store_table, 1) {
+        if hosted.record_owed && StoreQueue::has_room(self.store_table, 1) {
             self.queue_issued_record()?;
         }
         let Some(draft) = hosted.draft.filter(|draft| draft.signing == Signing::Needed) else {
@@ -438,7 +438,7 @@ impl Core<'_> {
             suspended.fill(0);
         }
         self.step(SECTION_CERTIFICATE, here!());
-        if self.store.has_room(self.store_table, 1) {
+        if StoreQueue::has_room(self.store_table, 1) {
             self.queue_issued_record()?;
         }
         Ok(())
@@ -450,7 +450,7 @@ impl Core<'_> {
             hosted.record_owed = false;
         }
         let queued =
-            self.store.queued(self.store_table, |content| matches!(content, StoreContent::IssuedCertificate { .. }));
+            StoreQueue::queued(self.store_table, |content| matches!(content, StoreContent::IssuedCertificate { .. }));
         if !queued {
             self.queue_record(StoreContent::IssuedCertificate { host_number: 0 })?;
         }

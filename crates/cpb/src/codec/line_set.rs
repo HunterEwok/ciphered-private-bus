@@ -5,9 +5,12 @@
 //! (format 5, "Line set").
 
 use super::error::{DecodeError, EncodeError, EncodeProblem, Place};
-use super::list::{Element, LengthWidth, read_opaque_list, write_opaque_list};
+#[cfg(test)]
+use super::list::Element;
+use super::list::{LengthWidth, read_opaque_list, write_opaque_list};
 use super::numbers::{MAX_LINE_LIST_ENTRIES, MAX_LINE_RUNS, MAX_MEMBERS};
 use super::reader::Reader;
+#[cfg(test)]
 use super::suite::CipherSuite;
 use super::writer::{CountingSink, Sink, put_u16};
 
@@ -37,16 +40,20 @@ const RUNS_BYTES_PER_RUN: usize = 4;
 
 /// `LineRun` (format 5): a run of consecutive line indexes in the `runs` form of a line set.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct LineRun {
+#[cfg(test)]
+pub(crate) struct LineRun {
     /// `first`: the first index of the run.
-    pub first: u16,
+    pub(crate) first: u16,
     /// `count`: the number of indexes; a line set holds no run of zero.
-    pub count: u16,
+    pub(crate) count: u16,
 }
 
+#[cfg(test)]
 const RUN_FIRST_PLACE: Place = Place::new("LineRun", "first", "5");
+#[cfg(test)]
 const RUN_COUNT_PLACE: Place = Place::new("LineRun", "count", "5");
 
+#[cfg(test)]
 impl<'a> Element<'a> for LineRun {
     fn read(reader: &mut Reader<'a>, _suite: CipherSuite) -> Result<Self, DecodeError> {
         Ok(Self { first: reader.u16(RUN_FIRST_PLACE)?, count: reader.u16(RUN_COUNT_PLACE)? })
@@ -60,7 +67,7 @@ impl<'a> Element<'a> for LineRun {
 
 /// The form in which a line set is written (format 5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LineSetForm {
+pub(crate) enum LineSetForm {
     /// `list`: the indexes in increasing order. Also the form of the empty set.
     List,
     /// `runs`: each run as its first index and its number of indexes.
@@ -71,17 +78,17 @@ pub enum LineSetForm {
 
 /// The size of a line set: how many indexes and how many runs it has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct LineSetShape {
+pub(crate) struct LineSetShape {
     /// `k`: the number of indexes.
-    pub indexes: usize,
+    pub(crate) indexes: usize,
     /// `r`: the number of runs, the longest sequences of consecutive indexes.
-    pub runs: usize,
+    pub(crate) runs: usize,
 }
 
 impl LineSetShape {
     /// The form the set takes in a group state of `line_count` lines (format 5).
     #[must_use]
-    pub fn form(self, line_count: u16) -> LineSetForm {
+    pub(crate) fn form(self, line_count: u16) -> LineSetForm {
         let bitmap_bytes = bitmap_length(line_count);
         let list_cost = self.indexes.saturating_mul(LIST_BYTES_PER_INDEX);
         let runs_cost = self.runs.saturating_mul(RUNS_BYTES_PER_RUN);
@@ -115,7 +122,7 @@ fn runs_of(indexes: impl Iterator<Item = u16>) -> LineSetShape {
 
 /// `b = ceil(line_count / 8)`: the length of the bitmap of a group state.
 #[must_use]
-pub fn bitmap_length(line_count: u16) -> usize {
+pub(crate) fn bitmap_length(line_count: u16) -> usize {
     usize::from(line_count).div_ceil(BITS_PER_BYTE)
 }
 
@@ -126,7 +133,7 @@ pub fn bitmap_length(line_count: u16) -> usize {
 /// increasing order, not empty and not adjacent. [`LineSet::shape`] checks the rest against
 /// the `line_count` of the group state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct LineSet<'a> {
+pub(crate) struct LineSet<'a> {
     /// The field that holds the set; `list` for the empty set.
     form: LineSetForm,
     /// The bytes of that field.
@@ -135,14 +142,14 @@ pub struct LineSet<'a> {
 
 impl<'a> LineSet<'a> {
     /// The empty set: all three fields empty.
-    pub const EMPTY: LineSet<'static> = LineSet { form: LineSetForm::List, bytes: &[] };
+    pub(crate) const EMPTY: LineSet<'static> = LineSet { form: LineSetForm::List, bytes: &[] };
 
     /// Reads a line set.
     ///
     /// # Errors
     ///
     /// The set breaks a rule of format 5 that does not depend on the group state.
-    pub fn read(reader: &mut Reader<'a>) -> Result<Self, DecodeError> {
+    pub(crate) fn read(reader: &mut Reader<'a>) -> Result<Self, DecodeError> {
         let list = read_opaque_list(
             reader,
             LengthWidth::Two,
@@ -267,30 +274,33 @@ impl<'a> LineSet<'a> {
     }
 
     /// The indexes of `list`, as written.
-    pub fn written_list(&self) -> impl Iterator<Item = u16> + 'a {
+    #[cfg(test)]
+    pub(crate) fn written_list(&self) -> impl Iterator<Item = u16> + 'a {
         self.list_indexes()
     }
 
     /// The runs of `runs`, as written.
-    pub fn written_runs(&self) -> impl Iterator<Item = LineRun> + 'a {
+    #[cfg(test)]
+    pub(crate) fn written_runs(&self) -> impl Iterator<Item = LineRun> + 'a {
         self.run_pairs().map(|(first, count)| LineRun { first, count })
     }
 
     /// The bytes of `bitmap`, as written.
     #[must_use]
-    pub const fn written_bitmap(&self) -> &'a [u8] {
+    #[cfg(test)]
+    pub(crate) const fn written_bitmap(&self) -> &'a [u8] {
         self.bitmap()
     }
 
     /// Whether the set is empty, all three fields empty.
     #[must_use]
-    pub const fn is_empty(&self) -> bool {
+    pub(crate) const fn is_empty(&self) -> bool {
         self.bytes.is_empty()
     }
 
     /// Whether the set holds `index`.
     #[must_use]
-    pub fn contains(&self, index: u16) -> bool {
+    pub(crate) fn contains(&self, index: u16) -> bool {
         if !self.list().is_empty() {
             return self.list_indexes().any(|held| held == index);
         }
@@ -308,7 +318,7 @@ impl<'a> LineSet<'a> {
     /// # Errors
     ///
     /// The set is malformed in that group state.
-    pub fn shape(&self, line_count: u16) -> Result<LineSetShape, DecodeError> {
+    pub(crate) fn shape(&self, line_count: u16) -> Result<LineSetShape, DecodeError> {
         let lines = usize::from(line_count);
         let (shape, form) = if !self.runs().is_empty() {
             let mut indexes: usize = 0;
@@ -367,7 +377,7 @@ impl<'a> LineSet<'a> {
     }
 
     /// The indexes of the set, in increasing order.
-    pub fn indexes(&self) -> impl Iterator<Item = u16> + 'a {
+    pub(crate) fn indexes(&self) -> impl Iterator<Item = u16> + 'a {
         let list = self.list_indexes();
         let runs =
             self.run_pairs().flat_map(|(first, count)| (0..count).filter_map(move |offset| first.checked_add(offset)));
@@ -379,7 +389,7 @@ impl<'a> LineSet<'a> {
     /// # Errors
     ///
     /// The sink is full.
-    pub fn write<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
+    pub(crate) fn write<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
         write_opaque_list(sink, self.list(), LengthWidth::Two, 0, usize::MAX, LIST_PLACE)?;
         write_opaque_list(sink, self.runs(), LengthWidth::Two, 0, usize::MAX, RUNS_PLACE)?;
         write_opaque_list(sink, self.bitmap(), LengthWidth::Two, 0, usize::MAX, BITMAP_PLACE)
@@ -398,7 +408,12 @@ fn bitmap_bit(bitmap: &[u8], bit: usize) -> bool {
 /// # Errors
 ///
 /// The indexes are not increasing, one is not below `line_count`, or the sink is full.
-pub fn encode_line_set<S: Sink + ?Sized>(sink: &mut S, indexes: &[u16], line_count: u16) -> Result<(), EncodeError> {
+#[cfg(test)]
+pub(crate) fn encode_line_set<S: Sink + ?Sized>(
+    sink: &mut S,
+    indexes: &[u16],
+    line_count: u16,
+) -> Result<(), EncodeError> {
     encode_line_set_of(sink, || indexes.iter().copied(), line_count)
 }
 
@@ -412,7 +427,7 @@ pub(super) fn bitmap_within(bitmap: &[u8], line_count: u16) -> bool {
 /// The indexes whose bits are set in `bitmap`, in increasing order (format 5: bit 0 is the
 /// highest bit of the first byte). Only the bits below 65536 name line indexes: a caller that may
 /// hold more checks the rest with `bitmap_within` first.
-pub fn bitmap_indexes(bitmap: &[u8]) -> impl Iterator<Item = u16> + '_ {
+pub(crate) fn bitmap_indexes(bitmap: &[u8]) -> impl Iterator<Item = u16> + '_ {
     (0..bitmap.len().saturating_mul(BITS_PER_BYTE))
         .filter(move |bit| bitmap_bit(bitmap, *bit))
         .filter_map(|bit| u16::try_from(bit).ok())
@@ -425,7 +440,11 @@ pub fn bitmap_indexes(bitmap: &[u8]) -> impl Iterator<Item = u16> + '_ {
 /// # Errors
 ///
 /// As [`encode_line_set`].
-pub fn encode_line_set_of<S, I>(sink: &mut S, indexes: impl Fn() -> I, line_count: u16) -> Result<(), EncodeError>
+pub(crate) fn encode_line_set_of<S, I>(
+    sink: &mut S,
+    indexes: impl Fn() -> I,
+    line_count: u16,
+) -> Result<(), EncodeError>
 where
     S: Sink + ?Sized,
     I: Iterator<Item = u16>,

@@ -24,7 +24,7 @@ use crate::codec::{
 };
 use crate::crypto::schedule::{PacketKeys, binder};
 use crate::crypto::{Signer, SuiteCrypto, suite_crypto};
-use crate::signed::sign_signed;
+use crate::signed::tests::sign_signed;
 
 /// The first candidate of the device key of the new device: another than the host's.
 const DEVICE_CANDIDATE: u8 = 0x20;

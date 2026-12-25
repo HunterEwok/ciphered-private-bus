@@ -278,19 +278,20 @@ fn change_host(
     (group, new): (&mut Group, &mut NewDevices),
     device: usize,
 ) -> Result<(), Failure> {
+    let policy = storage_works(world)?;
+    // What waited may be a later group copy, and the host then takes the update that made it: the copy saved
+    // last and its epoch are read only now.
     let copy = last_group_copy(world, group)?;
     let epoch = epoch_of_copy(&copy, group.suite).ok_or("the group copy is shorter than its next owner key proof")?;
-    if epoch >= LAST_EPOCH {
-        return Ok(());
+    if epoch < LAST_EPOCH {
+        owner_goes_back_to(world, group, epoch)?;
+        world.start_session(device)?;
+        make_host(world, test, group, device)?;
+        if group.host.device == device {
+            new.host_since = world.mark();
+        }
     }
-    owner_goes_back_to(world, group, epoch)?;
-    let policy = storage_works(world)?;
-    world.start_session(device)?;
-    make_host(world, test, group, device)?;
     world.store_policy = policy;
-    if group.host.device == device {
-        new.host_since = world.mark();
-    }
     Ok(())
 }
 

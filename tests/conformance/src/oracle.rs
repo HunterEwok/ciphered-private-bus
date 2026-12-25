@@ -278,6 +278,14 @@ impl Oracle {
                     view.suspended.clear();
                     view.revoked.clear();
                 }
+                // The device ended its session before it asks for the next boot count, and the new session is
+                // announced only once that is stored: what it remembers of others ended with the old one
+                // (format 7.1, 7.5). The snapshot shows the sessions it still holds.
+                (Participant::Device(device), Happening::StoreAsked { name, record: Some(_), .. })
+                    if name.kind == cpb_record_kind::CPB_RECORD_BOOT_COUNT_AND_SEED.0 =>
+                {
+                    self.view(device).boot_counts.clear();
+                }
                 (Participant::Device(device), Happening::Sent { id, .. }) => {
                     if self.honest(device) {
                         self.sent(world, device, id, &mut broken);
@@ -395,6 +403,9 @@ impl Oracle {
                 view.suspended.clear();
                 view.revoked.clear();
             }
+            // An owner key update ends the session, and the device forgets the sessions and boot counts of
+            // others, before it announces a session in the new epoch (format 7.1, 7.5).
+            cpb_event_kind::CPB_EVENT_EPOCH_CHANGED => view.boot_counts.clear(),
             cpb_event_kind::CPB_EVENT_READY => view.ready = true,
             cpb_event_kind::CPB_EVENT_STOPPED => {
                 view.standing = Standing::Stopped;
@@ -1031,9 +1042,12 @@ pub fn ensure_oracle(world: &mut World, test: &str) {
 mod tests {
     use cpb_simulator::device::Call;
     use cpb_simulator::interface::{Destination, Event, EventDetail};
-    use cpb_simulator::world::{Entry, Happening};
+    use cpb_simulator::storage::RecordName;
+    use cpb_simulator::world::{Entry, Happening, RecordMark};
     use cpb_simulator::{Envelope, Participant, World};
-    use cpb_sys::{cpb_core_state, cpb_event_kind, cpb_message_kind, cpb_role, cpb_status, cpb_transfer_direction};
+    use cpb_sys::{
+        cpb_core_state, cpb_event_kind, cpb_message_kind, cpb_record_kind, cpb_role, cpb_status, cpb_transfer_direction,
+    };
 
     use super::{
         AnnouncedSession, Broken, GroupStateOrder, KEY_POINTER_OFFSET, KIND_OFFSET, Oracle, PACKET_HEADER_LENGTH,
@@ -1460,18 +1474,28 @@ mod tests {
     fn an_earlier_session_of_another_device_is_seen_until_its_own_ends() {
         const EARLIER: u32 = 1;
         const LATER: u32 = 2;
-        let started = || event(cpb_event_kind::CPB_EVENT_SESSION_STARTED, EventDetail::None);
+        let started = || Some(event(cpb_event_kind::CPB_EVENT_SESSION_STARTED, EventDetail::None));
+        let moved = || Some(event(cpb_event_kind::CPB_EVENT_EPOCH_CHANGED, EventDetail::None));
+        let asks_to_write = |kind: cpb_record_kind| {
+            let name = RecordName { kind: kind.0, index: 0 };
+            Some(Happening::StoreAsked { store_id: 1, name, record: Some(RecordMark { length: 1, hash: 1 }) })
+        };
+        let broken = &["no_packet_from_an_older_session_of_the_sender"][..];
         let mut oracle = oracle();
-        for (boot_count, ends_first, properties) in [
-            (LATER, false, &[][..]),
-            (0, false, &[][..]),
-            (EARLIER, false, &["no_packet_from_an_older_session_of_the_sender"][..]),
-            (LATER, false, &[][..]),
-            (EARLIER, true, &[][..]),
+        for (boot_count, before, properties) in [
+            (LATER, None, &[][..]),
+            (0, None, &[][..]),
+            (EARLIER, None, broken),
+            (LATER, None, &[][..]),
+            (EARLIER, started(), &[][..]),
+            (LATER, None, &[][..]),
+            (EARLIER, moved(), &[][..]),
+            (LATER, None, &[][..]),
+            (EARLIER, asks_to_write(cpb_record_kind::CPB_RECORD_BOOT_COUNT_AND_SEED), &[][..]),
+            (LATER, None, &[][..]),
+            (EARLIER, asks_to_write(cpb_record_kind::CPB_RECORD_GROUP), broken),
         ] {
-            if ends_first {
-                assert!(broken_by(&mut oracle, [started()]).is_empty());
-            }
+            assert!(broken_by(&mut oracle, before).is_empty());
             let mut found = Vec::new();
             peer_boot_counts(oracle.view(DEVICE), DEVICE, vec![(OTHER_MEMBER.to_vec(), boot_count)], &mut found);
             assert_eq!(named(&found), properties);

@@ -1579,8 +1579,7 @@ struct {
 `code_secret` is 32 random bytes. The bootstrapping code carries no expiry time: the host keeps the
 code and its time limit in volatile memory only and closes it when the limit passes or when
 bootstrapping succeeds. After a restart the host holds no open code. A code issued by the host names
-the Group of one epoch, so after an owner key update no new device is bootstrapped with it, and a
-host that takes an owner key update made on it closes the open codes that it has issued; a code
+the Group of one epoch, so the host closes such codes when it takes an owner key update. A code
 issued by the new device names no Group and serves in any epoch.
 
 ### 8.2. New Device Announcement

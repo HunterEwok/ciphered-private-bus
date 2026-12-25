@@ -72,6 +72,9 @@ pub(super) fn draft_length(suite: CipherSuite, members: u16) -> usize {
 pub(super) struct Draft {
     /// The number of lines.
     line_count: u16,
+    /// How many of them, from the first one on, the draft began with: each line after them is that of a
+    /// new device, or of this device itself.
+    begun_with: u16,
     /// The maximum session lifetime, once set.
     lifetime: Option<u32>,
 }
@@ -243,7 +246,7 @@ impl Core<'_> {
                     set_bit(entry.receivers, receiver, true).ok_or_else(|| internal(here!()))?;
                 }
             }
-            draft = Draft { line_count, lifetime: Some(full.group_state.max_session_lifetime) };
+            draft = Draft { line_count, begun_with: line_count, lifetime: Some(full.group_state.max_session_lifetime) };
         }
         self.management.draft = Some(draft);
         self.step(SECTION_DRAFT, here!());
@@ -325,16 +328,47 @@ impl Core<'_> {
     }
 
     fn remove_draft_line(&mut self, device: &[u8]) -> Result<(), Failure> {
-        let internal = |location| Failure::new(Status::Internal, SECTION_DRAFT, location);
-        let (suite, mut draft) = self.open_draft()?;
+        let (suite, draft) = self.open_draft()?;
         let line = self.draft_line_of(device)?;
         if self.device_reference() == KeyReference::new(device) {
             return Err(Failure::new(Status::InvalidArgument, SECTION_DRAFT, here!()));
         }
+        self.take_line_out(suite, draft, line)
+    }
+
+    /// Removes from the draft, if there is one, the line of the new device `device`, whom the group owner
+    /// refuses: such a line stands in a draft only while the core holds the admission request of its device
+    /// (`cpb_core_drop_admission_request`). It does so also while an owner key update is being approved.
+    pub(super) fn remove_refused_device(&mut self, device: &KeyReference) -> Result<(), Failure> {
+        match self.line_added_for(device)? {
+            Some((suite, draft, line)) => self.take_line_out(suite, draft, line),
+            None => Ok(()),
+        }
+    }
+
+    /// Whether the draft, open or being approved, adds a line for the new device `device`.
+    pub(super) fn draft_adds(&self, device: &KeyReference) -> Result<bool, Failure> {
+        Ok(self.line_added_for(device)?.is_some())
+    }
+
+    /// The draft and the line it adds for the new device `device`, if there is one.
+    fn line_added_for(&self, device: &KeyReference) -> Result<Option<(CipherSuite, Draft, u16)>, Failure> {
+        let Some(draft) = self.management.draft else { return Ok(None) };
+        let suite = self.managed_suite().ok_or_else(|| Failure::new(Status::Internal, SECTION_DRAFT, here!()))?;
+        let line = self.line_in_draft(suite, draft, device.as_bytes())?;
+        Ok(line.filter(|line| *line >= draft.begun_with).map(|line| (suite, draft, line)))
+    }
+
+    /// Takes `line` out of `draft`, with every permission to it and from it.
+    fn take_line_out(&mut self, suite: CipherSuite, mut draft: Draft, line: u16) -> Result<(), Failure> {
+        let internal = |location| Failure::new(Status::Internal, SECTION_DRAFT, location);
         let members = hosted_members(self.config.limits());
         let (_, mut entries) = Entries::split(self.areas.draft, suite, members).ok_or_else(|| internal(here!()))?;
         entries.remove(line, draft.line_count).ok_or_else(|| internal(here!()))?;
         draft.line_count = draft.line_count.saturating_sub(1);
+        if line < draft.begun_with {
+            draft.begun_with = draft.begun_with.saturating_sub(1);
+        }
         self.management.draft = Some(draft);
         self.step(SECTION_DRAFT, here!());
         Ok(())
@@ -457,8 +491,14 @@ impl Core<'_> {
 
     /// The line of `device` in the draft.
     fn draft_line_of(&self, device: &[u8]) -> Result<u16, Failure> {
-        let internal = |location| Failure::new(Status::Internal, SECTION_DRAFT, location);
         let (suite, draft) = self.open_draft()?;
+        let line = self.line_in_draft(suite, draft, device)?;
+        line.ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_DRAFT, here!()))
+    }
+
+    /// The line of `device` in `draft`, if it has one.
+    fn line_in_draft(&self, suite: CipherSuite, draft: Draft, device: &[u8]) -> Result<Option<u16>, Failure> {
+        let internal = |location| Failure::new(Status::Internal, SECTION_DRAFT, location);
         let crypto = suite_crypto(suite).ok_or_else(|| internal(here!()))?;
         let members = hosted_members(self.config.limits());
         let lines = Lines::split(self.areas.draft, suite, members).ok_or_else(|| internal(here!()))?;
@@ -467,10 +507,10 @@ impl Core<'_> {
             let mut hash = [0; MAX_HASH_LENGTH];
             reference(crypto, label::KEY_REFERENCE, RefHashValue::Bytes(key), &mut hash)?;
             if hash.get(..suite.lengths().hash) == Some(device) {
-                return Ok(line);
+                return Ok(Some(line));
             }
         }
-        Err(Failure::new(Status::InvalidArgument, SECTION_DRAFT, here!()))
+        Ok(None)
     }
 
     /// Checks that the draft can be approved (`cpb_core_approve_draft`): it has a line of this device, a

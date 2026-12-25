@@ -198,6 +198,158 @@ fn a_draft_takes_only_a_device_whose_request_the_host_holds_and_only_once() {
 }
 
 #[test]
+fn a_device_refused_is_in_no_group_state_made_of_the_draft_that_added_it() {
+    let keys = OwnerKeys::new();
+    let mut memories = memories(&config(), DEVICES);
+    let (mut nodes, mut storages) = created_group(&mut memories, &keys);
+    bootstrap(&mut nodes, &mut storages, NEW);
+    bootstrap(&mut nodes, &mut storages, OTHER);
+    let (refused, admitted) = (nodes[NEW].device(), nodes[OTHER].device());
+    let numbers = [NEW, OTHER].map(|node| request_number(&nodes, node));
+    let core = &mut nodes[HOST].core;
+    core.draft_begin().unwrap();
+    for (number, line) in numbers.iter().zip([NEW_LINE, OTHER_LINE]) {
+        assert_eq!(core.draft_add_member(Some(number), GIVEN_NAME), Ok(line));
+    }
+    core.draft_set_permissions(NEW_LINE, HOST_LINE, OTHER_LINE + 1, true).unwrap();
+    core.draft_set_permissions(OTHER_LINE, HOST_LINE, OTHER_LINE + 1, true).unwrap();
+    core.drop_admission_request(&numbers[0]).unwrap();
+    assert_eq!(core.draft_find_member(refused.as_bytes()), Err(Status::InvalidArgument));
+    assert_eq!(core.draft_find_member(admitted.as_bytes()), Ok(NEW_LINE));
+    approve_drafted(&mut nodes[HOST], &mut storages[HOST], &keys);
+    let full = nodes[HOST].core.hosted_full_group_state().unwrap().unwrap();
+    let lines: Vec<_> = full.lines.iter().map(Result::unwrap).collect();
+    let keys_named: Vec<&[u8]> = lines.iter().map(|line| line.member_key).collect();
+    assert_eq!(keys_named, [&nodes[HOST].public[..], &nodes[OTHER].public]);
+    // The permission to the device refused went with its line.
+    let receivers: Vec<u16> = lines[usize::from(NEW_LINE)].permissions.indexes().collect();
+    assert_eq!(receivers, [HOST_LINE]);
+    settle(&mut nodes, &mut storages);
+    assert_eq!([NEW, OTHER].map(|node| nodes[node].core.state().role), [Role::NewDevice, Role::Member]);
+}
+
+/// A host with one device bootstrapped, whose approval of the group state that adds it waits for the
+/// signature; the code number of the request.
+fn approval_that_adds<'m>(memories: &'m mut [Memory], keys: &OwnerKeys) -> (Vec<Node<'m>>, Vec<Storage>, Vec<u8>) {
+    let (mut nodes, mut storages) = created_group(memories, keys);
+    bootstrap(&mut nodes, &mut storages, NEW);
+    let number = request_number(&nodes, NEW);
+    let core = &mut nodes[HOST].core;
+    core.draft_begin().unwrap();
+    core.draft_add_member(Some(&number), GIVEN_NAME).unwrap();
+    core.approve_draft(START).unwrap();
+    (nodes, storages, number)
+}
+
+/// The refusal of the device with the request `number` gives `CPB_STATUS_WRONG_STATE` and changes nothing.
+fn assert_not_refused(host: &mut Node<'_>, number: &[u8]) {
+    let device = host.core.admission_request(0).unwrap().device;
+    let has_session = host.core.peer_slot(device.as_bytes()).is_some();
+    assert_eq!(host.core.drop_admission_request(number), Err(Status::WrongState));
+    assert_eq!(host.core.admission_request(0).unwrap().code_number, number);
+    assert_eq!(host.core.peer_slot(device.as_bytes()).is_some(), has_session);
+}
+
+#[test]
+fn a_device_is_not_refused_between_the_approval_that_adds_it_and_its_group_state() {
+    let keys = OwnerKeys::new();
+    let mut memories = memories(&config(), PAIR);
+    let mut again = Memory::new(&config(), 0);
+    let (mut nodes, mut storages, number) = approval_that_adds(&mut memories, &keys);
+    // The approval waits for the signature, for the record of what was approved and for the group copy.
+    assert_not_refused(&mut nodes[HOST], &number);
+    assert_eq!(keys.answer(&mut nodes[HOST].core).len(), 1);
+    assert_not_refused(&mut nodes[HOST], &number);
+    assert!(storages[HOST].store_next(&mut nodes[HOST].core).is_some());
+    assert_not_refused(&mut nodes[HOST], &number);
+    // The same after a restart, where the draft is lost.
+    let mut restarted = storages[HOST].start(&mut again, config());
+    assert_not_refused(&mut restarted, &number);
+    settle(&mut nodes, &mut storages);
+    assert_eq!(nodes[NEW].core.state().role, Role::Member);
+}
+
+#[test]
+fn a_device_is_not_refused_while_the_approval_that_adds_it_waits_for_random_bytes() {
+    let keys = OwnerKeys::new();
+    let mut memories = memories(&config(), PAIR);
+    let mut again = Memory::new(&config(), 0);
+    let (mut nodes, mut storages) = created_group(&mut memories, &keys);
+    bootstrap(&mut nodes, &mut storages, NEW);
+    let number = request_number(&nodes, NEW);
+    // The seed of the next startup is not stored yet, so the names have no salts.
+    let mut host = storages[HOST].start(&mut again, config());
+    host.core.draft_begin().unwrap();
+    host.core.draft_add_member(Some(&number), GIVEN_NAME).unwrap();
+    host.core.approve_draft(START).unwrap();
+    assert!(host.core.poll_signature_request().unwrap().is_none());
+    assert_not_refused(&mut host, &number);
+    storages[HOST].store_all(&mut host);
+    assert_eq!(keys.answer(&mut host.core).len(), 1);
+    storages[HOST].store_all(&mut host);
+    assert_eq!(host.core.group.unwrap().line_count, NEW_LINE + 1);
+}
+
+#[test]
+fn a_device_is_refused_after_the_signature_of_the_approval_that_adds_it_is_cancelled() {
+    let keys = OwnerKeys::new();
+    let mut memories = memories(&config(), PAIR);
+    let (mut nodes, mut storages, number) = approval_that_adds(&mut memories, &keys);
+    let (device, own) = (nodes[NEW].device(), nodes[HOST].device());
+    let core = &mut nodes[HOST].core;
+    let asked = core.poll_signature_request().unwrap().unwrap().request_id;
+    core.cancel_signature_request(asked).unwrap();
+    core.drop_admission_request(&number).unwrap();
+    assert_eq!(core.draft_find_member(device.as_bytes()), Err(Status::InvalidArgument));
+    assert_eq!(core.draft_find_member(own.as_bytes()), Ok(HOST_LINE));
+    approve_drafted(&mut nodes[HOST], &mut storages[HOST], &keys);
+    assert_eq!(nodes[HOST].core.group.unwrap().line_count, NEW_LINE);
+}
+
+#[test]
+fn a_device_refused_while_the_owner_key_is_updated_leaves_the_draft() {
+    let keys = OwnerKeys::new();
+    let mut memories = memories(&config(), PAIR);
+    let (mut nodes, mut storages) = created_group(&mut memories, &keys);
+    bootstrap(&mut nodes, &mut storages, NEW);
+    let (device, number) = (nodes[NEW].device(), request_number(&nodes, NEW));
+    let core = &mut nodes[HOST].core;
+    core.draft_begin().unwrap();
+    core.draft_add_member(Some(&number), GIVEN_NAME).unwrap();
+    core.update_owner_key(START, keys.next(0), keys.next(1)).unwrap();
+    core.drop_admission_request(&number).unwrap();
+    let asked = core.poll_signature_request().unwrap().unwrap().request_id;
+    core.cancel_signature_request(asked).unwrap();
+    assert_eq!(core.draft_find_member(device.as_bytes()), Err(Status::InvalidArgument));
+}
+
+#[test]
+fn a_new_device_in_the_place_of_a_member_removed_has_none_of_its_permissions() {
+    let keys = OwnerKeys::new();
+    let mut memories = memories(&config(), DEVICES + 1);
+    let (mut nodes, mut storages) = created_group(&mut memories, &keys);
+    for new in [NEW, OTHER] {
+        bootstrap(&mut nodes, &mut storages, new);
+        admit(&mut nodes, &mut storages, &keys, new);
+        settle(&mut nodes, &mut storages);
+    }
+    bootstrap(&mut nodes, &mut storages, DEVICES);
+    let (removed, number) = (nodes[OTHER].device(), request_number(&nodes, DEVICES));
+    let core = &mut nodes[HOST].core;
+    core.draft_begin().unwrap();
+    // The last line may send to every other, and every other to it.
+    core.draft_set_permissions(OTHER_LINE, HOST_LINE, OTHER_LINE, true).unwrap();
+    core.draft_set_permissions(NEW_LINE, OTHER_LINE, 1, true).unwrap();
+    core.draft_remove_member(removed.as_bytes()).unwrap();
+    assert_eq!(core.draft_add_member(Some(&number), GIVEN_NAME), Ok(OTHER_LINE));
+    approve_drafted(&mut nodes[HOST], &mut storages[HOST], &keys);
+    let full = nodes[HOST].core.hosted_full_group_state().unwrap().unwrap();
+    let receivers: Vec<Vec<u16>> =
+        full.lines.iter().map(|line| line.unwrap().permissions.indexes().collect()).collect();
+    assert_eq!(receivers, [vec![], vec![HOST_LINE], vec![]]);
+}
+
+#[test]
 fn a_device_not_admitted_yet_keeps_its_request_and_its_session() {
     let keys = OwnerKeys::new();
     let mut memories = memories(&config(), DEVICES);

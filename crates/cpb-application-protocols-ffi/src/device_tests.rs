@@ -103,7 +103,7 @@ pub(crate) const LIMITS: LimitsFields = LimitsFields {
 /// A block of memory with the alignment the header asks for.
 #[derive(Clone, Copy)]
 #[repr(C, align(16))]
-struct Block([u8; MEMORY_ALIGNMENT]);
+pub(crate) struct Block([u8; MEMORY_ALIGNMENT]);
 
 /// Aligned memory of at least `size` bytes.
 #[derive(Clone)]

@@ -734,6 +734,7 @@ enum : uint16 {
     echo(0x0001),
     device_description(0x0002),
     transfer_receipt(0x0003),
+    object_transfer(0x0004),
     private_use_first(0xF000),
     private_use_last(0xFFFF)
 } ApplicationProtocol;             /* Section 16.4 */
@@ -781,7 +782,7 @@ opaque TreeHash[Nh];               /* a node of the tree of lines, Section 6.2 *
   transfer. The bus does not interpret it ([GOALS], goal 3) and takes every value. Values
   0xF000-0xFFFF are for private use within a group; other values are assigned as Section 16.4 says;
   0x0000 is reserved. [Application Protocols](application-protocols.md)
-  defines 0x0001 to 0x0003.
+  defines 0x0001 to 0x0003, and [Object Transfer](object-transfer.md) defines 0x0004.
 
 ## 6. Group State Messages
 
@@ -3546,7 +3547,8 @@ suite 0x0004, and with SESPAKE on id-tc26-gost-3410-2012-256-paramSetA in suite 
 | 0x0001 | echo | [Application Protocols](application-protocols.md), Section 4 |
 | 0x0002 | device_description | [Application Protocols](application-protocols.md), Section 5 |
 | 0x0003 | transfer_receipt | [Application Protocols](application-protocols.md), Section 6 |
-| 0x0004-0xEFFF | unassigned | |
+| 0x0004 | object_transfer | [Object Transfer](object-transfer.md) |
+| 0x0005-0xEFFF | unassigned | |
 | 0xF000-0xFFFF | private use | |
 
 ### A.5. Labels

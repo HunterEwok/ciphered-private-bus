@@ -149,14 +149,16 @@ impl cpb_application_protocol {
     pub const CPB_APPLICATION_PROTOCOL_ECHO: Self = Self(1);
     pub const CPB_APPLICATION_PROTOCOL_DEVICE_DESCRIPTION: Self = Self(2);
     pub const CPB_APPLICATION_PROTOCOL_TRANSFER_RECEIPT: Self = Self(3);
+    pub const CPB_APPLICATION_PROTOCOL_OBJECT_TRANSFER: Self = Self(4);
     pub const CPB_APPLICATION_PROTOCOL_PRIVATE_USE_FIRST: Self = Self(61440);
     pub const CPB_APPLICATION_PROTOCOL_PRIVATE_USE_LAST: Self = Self(65535);
 
     /// Every value of the header, in its order.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 6] = [
         Self::CPB_APPLICATION_PROTOCOL_ECHO,
         Self::CPB_APPLICATION_PROTOCOL_DEVICE_DESCRIPTION,
         Self::CPB_APPLICATION_PROTOCOL_TRANSFER_RECEIPT,
+        Self::CPB_APPLICATION_PROTOCOL_OBJECT_TRANSFER,
         Self::CPB_APPLICATION_PROTOCOL_PRIVATE_USE_FIRST,
         Self::CPB_APPLICATION_PROTOCOL_PRIVATE_USE_LAST,
     ];
@@ -168,6 +170,7 @@ impl cpb_application_protocol {
             1 => Some("CPB_APPLICATION_PROTOCOL_ECHO"),
             2 => Some("CPB_APPLICATION_PROTOCOL_DEVICE_DESCRIPTION"),
             3 => Some("CPB_APPLICATION_PROTOCOL_TRANSFER_RECEIPT"),
+            4 => Some("CPB_APPLICATION_PROTOCOL_OBJECT_TRANSFER"),
             61440 => Some("CPB_APPLICATION_PROTOCOL_PRIVATE_USE_FIRST"),
             65535 => Some("CPB_APPLICATION_PROTOCOL_PRIVATE_USE_LAST"),
             _ => None,

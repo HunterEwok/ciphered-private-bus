@@ -537,6 +537,7 @@ id = "S-032"
 section = "5.2"
 phrase = "A description with one entry always fits in one data packet (Section 7.2)."
 tests = ["tests/application-protocols/tests/descriptions.rs::a_description_with_one_entry_fits_in_one_packet"]
+not_reached = "the fields `appearance`, `os_name` and `os_version`, which the library does not write yet"
 
 [[statement]]
 id = "S-033"
@@ -573,6 +574,20 @@ id = "S-038"
 section = "7.3"
 phrase = "It then applies the smaller of the two itself: a request that is too long gets the error `request_too_long` (Section 3.6), and a response that is longer than the `max_response_length` of its request has the outcome \"response not understood\"."
 tests = ["tests/application-protocols/tests/requester.rs::an_answer_that_breaks_the_form_is_not_understood", "tests/application-protocols/tests/responder.rs::a_request_that_is_too_long_is_refused_for_good"]
+
+[[statement]]
+id = "S-039"
+section = "5.1"
+phrase = "A description whose `os_name` has any other character is malformed."
+tests = []
+awaits = "the fields `appearance`, `os_name` and `os_version` in the library, its interface and the second reader of the tests"
+
+[[statement]]
+id = "S-040"
+section = "5.1"
+phrase = "A description that ends before `os_version` does is malformed: the last three fields are present also when they state nothing."
+tests = []
+awaits = "the fields `appearance`, `os_name` and `os_version` in the library, its interface and the second reader of the tests"
 
 [[table_row]]
 id = "L-001"
@@ -842,6 +857,7 @@ tests = ["tests/application-protocols/tests/bytes.rs::the_library_answers_as_the
 id = "E-002"
 section = "A.2"
 tests = ["tests/application-protocols/tests/bytes.rs::the_library_answers_as_the_examples_do", "tests/application-protocols/tests/bytes.rs::the_library_takes_the_answers_of_the_examples"]
+not_reached = "the fields `appearance`, `os_name` and `os_version`, which the library does not write yet"
 
 [[example]]
 id = "E-003"

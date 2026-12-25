@@ -637,6 +637,10 @@ with nothing held whole in memory. The boundary is this:
   numbers received, sends the missing ones again on request of the receiver, and starts the
   transfer again after `CPB_EVENT_TRANSFER_ENDED`.
 
+The application protocol [Object Transfer](object-transfer.md) carries a file in another way: the
+receiver asks for it in ranges, asks again for a range that did not arrive whole, also in a new
+session, and checks the whole by its hash.
+
 The layer is a Rust library over the core, with the same form in C; it is not part of this version
 of the interface.
 

@@ -1,0 +1,96 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# A trial, not for main: which options of Clang link a program in C with the libraries of the archive for
+# Windows. It builds the archives as release.yml does and tries each set of options on both machines.
+name: try-windows-link
+
+on:
+  push:
+    branches: ["chore/try-windows-link"]
+
+permissions:
+  contents: read
+
+jobs:
+  archives:
+    name: archive (${{ matrix.target }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [x86_64-pc-windows-msvc, aarch64-pc-windows-msvc]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml and the tool that lists the functions of a library
+        run: |
+          rustup toolchain install
+          rustup component add llvm-tools
+      - name: Build the libraries twice, compare them and pack the archive
+        env:
+          TARGET: ${{ matrix.target }}
+        run: python3 .github/scripts/release_kit.py pack "$TARGET" "$RUNNER_TEMP/files"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: file-${{ matrix.target }}
+          path: ${{ runner.temp }}/files/*
+          if-no-files-found: error
+
+  options:
+    name: options of Clang (${{ matrix.target }})
+    needs: archives
+    runs-on: ${{ matrix.machine }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-pc-windows-msvc
+            machine: windows-2025
+          - target: aarch64-pc-windows-msvc
+            machine: windows-11-arm
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: file-${{ matrix.target }}
+          path: files
+      - name: Try each set of options with both programs
+        run: |
+          set +e
+          work=$(mktemp -d)
+          powershell.exe -NoProfile -NonInteractive -Command \
+            "Expand-Archive -LiteralPath '$(cygpath -w files/*.zip)' -DestinationPath '$(cygpath -w "$work")'"
+          kit=$(echo "$work"/*)
+          clang --version
+          try() {
+            name=$1
+            shift
+            for crate in cpb-ffi cpb-application-protocols-ffi; do
+              library=$kit/lib/$(printf '%s' "$crate" | tr - _).lib
+              program=$work/$name-$crate.exe
+              echo "=== $name, $crate: $*"
+              clang -std=c11 -Wall -Wextra -Werror -pedantic -D_CRT_SECURE_NO_WARNINGS "$@" -I "$kit/include" \
+                "crates/$crate/c/link_check.c" "$library" -o "$program" > "$work/output.txt" 2>&1
+              echo "RESULT $name, $crate: the compiler ends with $?"
+              tail -n 12 "$work/output.txt"
+              if [ -f "$program" ]; then
+                "$program" crates/cpb-ffi/testdata/group-of-four.bin > "$work/output.txt" 2>&1
+                echo "RESULT $name, $crate: the program ends with $?"
+                tail -n 2 "$work/output.txt"
+              fi
+            done
+          }
+          try dynamic -fms-runtime-lib=dll
+          try dynamic-without-default-libraries -fms-runtime-lib=dll -nostdlib
+          try static
+          try static-named -fms-runtime-lib=static
+          exit 0

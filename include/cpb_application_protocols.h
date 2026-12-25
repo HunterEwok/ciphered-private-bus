@@ -228,6 +228,10 @@ typedef enum cpb_application_protocol {
      */
     CPB_APPLICATION_PROTOCOL_TRANSFER_RECEIPT = 3,
     /**
+     * Object Transfer (object-transfer.md). The library does not implement it.
+     */
+    CPB_APPLICATION_PROTOCOL_OBJECT_TRANSFER = 4,
+    /**
      * The first number for private use.
      */
     CPB_APPLICATION_PROTOCOL_PRIVATE_USE_FIRST = 61440,

@@ -8,8 +8,8 @@ they share. The form, Request and Response, ties a response to its request and l
 to execute one request twice. The protocols are Echo, which shows that the application of another
 device answers; Device Description, which says what a device is and which application protocols it
 takes; and Transfer Receipt, which tells the sender of a transfer whether it arrived whole. A
-protocol of another designer can use the same form. All of it is carried in the payload of ordinary
-transfers.
+protocol of another designer can use the same form, and Object Transfer, defined in a document of its
+own, uses it. All of it is carried in the payload of ordinary transfers.
 
 ## Status of This Document
 
@@ -120,7 +120,9 @@ implementation of the protocol on that device, above the CPB logical device.
 
 Request and Response (Section 3) is a form and has no number of its own. A number tells the
 application how to read a payload, and a request whose body is not defined cannot be read, so each
-protocol that uses the form has its own number.
+protocol that uses the form has its own number. One more protocol that uses it, Object Transfer
+(0x0004), which carries files and other large data, is defined in a document of its own
+([OBJECT-TRANSFER]).
 
 ```text
 requester                                              responder
@@ -589,8 +591,8 @@ of the notification.
 
 Transfer Receipt has the application protocol number 0x0003 and uses version 1 of Request and
 Response. The sender of a transfer asks its receiver whether the transfer has arrived whole. It
-serves protocols that have no response, such as those that carry files or streams, and
-notifications.
+serves protocols that have no response, such as those that carry streams or a file in one long
+transfer, and notifications. Object Transfer has no need of it ([OBJECT-TRANSFER], Section 1.4).
 
 ### 6.1. Messages
 
@@ -718,8 +720,7 @@ A private protocol uses the form by taking a number for private use ([FORMAT], S
 stating "Request and Response, version 1" in its specification and giving what Section 3.10 asks
 for. It needs no registration. Its devices give its `private_name` in their descriptions.
 
-A protocol that carries large objects and asks again for the packets that were lost can use the form
-for its requests and TransferName (Section 6.1) for the transfer they are about.
+Files and other large data are carried by Object Transfer [OBJECT-TRANSFER], which uses the form.
 
 ## 9. Security Considerations
 
@@ -887,6 +888,8 @@ protocol.
   Advisory, 7 April 2014, <https://openssl-library.org/news/secadv/20140407.txt>.
 - [DBUS] "D-Bus Specification", version 0.43, section Message Protocol: Valid Names,
   <https://dbus.freedesktop.org/doc/dbus-specification.html>.
+- [OBJECT-TRANSFER] "Ciphered Private Bus: Object Transfer",
+  [object-transfer.md](object-transfer.md).
 - [USB2] USB Implementers Forum, "Universal Serial Bus Specification", Revision 2.0,
   27 April 2000.
 - [RFC792] Postel, J., "Internet Control Message Protocol", STD 5, RFC 792,

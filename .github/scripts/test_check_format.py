@@ -350,7 +350,7 @@ class Document(unittest.TestCase):
         lines = self.text.splitlines()
         cases = {
             "A.3": ("| 0x0001 | cpb_p256_chacha20poly1305_sha256 |", "| 0x0001 | cpb_p256_x |"),
-            "A.4": ("| 0x0004-0xEFFF | unassigned | |", "| 0x0004-0xEFFE | unassigned | |"),
+            "A.4": ("| 0x0005-0xEFFF | unassigned | |", "| 0x0005-0xEFFE | unassigned | |"),
             "A.6": ("| 0x01 | pair |", "| 0x01 | pairs |"),
             "A.7": ("| 1 | 0 | 1.0.0 |", "| 1 | 1 | 1.0.0 |"),
             "16.6": (

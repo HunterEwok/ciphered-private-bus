@@ -857,6 +857,10 @@
           "value": 3
         },
         {
+          "name": "object_transfer",
+          "value": 4
+        },
+        {
           "name": "private_use_first",
           "value": 61440
         },

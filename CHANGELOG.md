@@ -136,6 +136,10 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   Response, with which a device answers a request and recognizes repeated copies of it, and the protocols
   Echo (0x0001), Device Description (0x0002) and Transfer Receipt (0x0003), the first numbers in the
   registry of application protocols of the message format.
+- Application protocol Object Transfer (0x0004) in `docs/spec/object-transfer.md`: the recipient of
+  a file or other large object reads it in ranges, goes on after a new session or a new group state,
+  and checks the whole by its hash. The same protocol carries the application data whose hash the
+  group owner approves with the group state. It is not implemented yet.
 - C interface of the bus in `docs/spec/api.md`, part of the specification with the goals, the
   glossary and the message format: a core without input or output that the
   application drives with messages, time, random bytes and commands, and that answers with

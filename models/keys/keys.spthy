@@ -1184,7 +1184,7 @@ restriction NoBootstrapping:
 restriction OnePacket:
   "All O1 k1 h1 m1 O2 k2 h2 m2 #x #y. Sent(O1, k1, h1, m1) @ x & Sent(O2, k2, h2, m2) @ y ==> #x = #y"
 #endif
-#ifdef WITHOUT_CHECK_THAT_THE_HOST_SIGNED | WITHOUT_HOST_SIGNATURE_ON_CERTIFICATE | WITHOUT_HOST_NUMBER_IN_CERTIFICATE_SIGNATURE | WITHOUT_ONE_CERTIFICATE_UNDER_ONE_NUMBER | WITHOUT_SEALING_OF_CERTIFICATE_PACKET | WITHOUT_CHECK_OF_CERTIFICATE_SENDER | WITHOUT_BOOT_COUNT_IN_ANNOUNCEMENT_SIGNATURE | WITHOUT_INCREASE_OF_BOOT_COUNT | WITHOUT_ADDRESSEE_IN_ANNOUNCEMENT_SIGNATURE | WITHOUT_BOTH_SECRETS_IN_PACKET_KEY | WITHOUT_AUTHENTICATION_OF_PACKET_HEADER | WITHOUT_PACKET_KIND_IN_AUTHENTICATION | WITHOUT_ENCRYPTION_OF_PACKET_CONTENT | WITHOUT_CLOSING_OF_A_USED_CODE | WITHOUT_SIGNATURE_ON_NEW_DEVICE_ANNOUNCEMENT | WITHOUT_CHECK_OF_DEVICE_NAMED_IN_CODE | WITHOUT_PROPOSER_AS_DEVICE_OF_THE_REQUEST | WITHOUT_GROUP_STATE_IN_BOOTSTRAPPING | WITHOUT_CHECK_OF_HOST_NAMED_IN_CODE | WITHOUT_CHECK_OF_GROUP_NAMED_IN_CODE | WITHOUT_REFUSAL_OF_OWN_ANNOUNCEMENT | WITHOUT_SEPARATE_KEY_FOR_BOOTSTRAPPING | WITHOUT_STOP_AFTER_GROUP_CLOSURE | WITHOUT_LEAVING_THE_EARLIER_EPOCH | WITHOUT_CHECK_OF_GROUP_IN_GROUP_CLOSURE | WITHOUT_SIGNATURE_CHECK_BEFORE_RAISE | WITHOUT_UNUSED_BOOT_COUNT_FOR_RAISE | WITHOUT_BOTH_SIGNATURES_OF_EVIDENCE | WITHOUT_EQUAL_BOOT_COUNTS_OF_EVIDENCE | WITHOUT_DIFFERENT_SESSION_KEYS_OF_EVIDENCE | WITHOUT_SEALING_OF_PROPOSED_NAME | WITHOUT_SEALING_OF_UPDATE_UNAVAILABLE | WITHOUT_CHECK_OF_UPDATE_UNAVAILABLE_SENDER | WITHOUT_ONE_DEVICE_KEY_OF_EVIDENCE | WITHOUT_CHECK_FOR_OWN_SESSION_BEFORE_RAISE | WITHOUT_STOP_AFTER_REMOVAL | WITHOUT_CHECK_OF_DISPLAY_NAMES | WITHOUT_CHECK_OF_GROUP_NAME | WITHOUT_ONE_LINE_PER_GROUP_MEMBER | WITHOUT_ONE_GROUP_STATE_PER_NUMBER | WITHOUT_ONE_GROUP_OF_A_DEVICE | WITHOUT_LINES_KEPT_APART_FROM_GROUP_NAME | WITHOUT_CHECK_THAT_THE_SENDER_IS_A_MEMBER | WITHOUT_ERASURE_OF_ENDED_PIPE_KEYS | WITHOUT_END_OF_EXCHANGE_IN_EARLIER_EPOCH | WITHOUT_STOP_AFTER_OWN_KEY_EVIDENCE | WITHOUT_END_OF_SESSION_AFTER_RAISE | WITHOUT_ERASURE_OF_ENDED_SESSION | WITHOUT_END_OF_SESSION_AT_OWNER_KEY_UPDATE
+#ifdef WITHOUT_CHECK_THAT_THE_HOST_SIGNED | WITHOUT_HOST_SIGNATURE_ON_CERTIFICATE | WITHOUT_HOST_NUMBER_IN_CERTIFICATE_SIGNATURE | WITHOUT_ONE_CERTIFICATE_UNDER_ONE_NUMBER | WITHOUT_SEALING_OF_CERTIFICATE_PACKET | WITHOUT_CHECK_OF_CERTIFICATE_SENDER | WITHOUT_BOOT_COUNT_IN_ANNOUNCEMENT_SIGNATURE | WITHOUT_INCREASE_OF_BOOT_COUNT | WITHOUT_ADDRESSEE_IN_ANNOUNCEMENT_SIGNATURE | WITHOUT_BOTH_SECRETS_IN_PACKET_KEY | WITHOUT_AUTHENTICATION_OF_PACKET_HEADER | WITHOUT_PACKET_KIND_IN_AUTHENTICATION | WITHOUT_ENCRYPTION_OF_PACKET_CONTENT | WITHOUT_CLOSING_OF_A_USED_CODE | WITHOUT_SIGNATURE_ON_NEW_DEVICE_ANNOUNCEMENT | WITHOUT_CHECK_OF_DEVICE_NAMED_IN_CODE | WITHOUT_PROPOSER_AS_DEVICE_OF_THE_REQUEST | WITHOUT_GROUP_STATE_IN_BOOTSTRAPPING | WITHOUT_CHECK_OF_HOST_NAMED_IN_CODE | WITHOUT_CHECK_OF_GROUP_NAMED_IN_CODE | WITHOUT_REFUSAL_OF_OWN_ANNOUNCEMENT | WITHOUT_SEPARATE_KEY_FOR_BOOTSTRAPPING | WITHOUT_STOP_AFTER_GROUP_CLOSURE | WITHOUT_LEAVING_THE_EARLIER_EPOCH | WITHOUT_CHECK_OF_GROUP_IN_GROUP_CLOSURE | WITHOUT_SIGNATURE_CHECK_BEFORE_RAISE | WITHOUT_UNUSED_BOOT_COUNT_FOR_RAISE | WITHOUT_BOTH_SIGNATURES_OF_EVIDENCE | WITHOUT_EQUAL_BOOT_COUNTS_OF_EVIDENCE | WITHOUT_DIFFERENT_SESSION_KEYS_OF_EVIDENCE | WITHOUT_SEALING_OF_PROPOSED_NAME | WITHOUT_SEALING_OF_UPDATE_UNAVAILABLE | WITHOUT_CHECK_OF_UPDATE_UNAVAILABLE_SENDER | WITHOUT_ONE_DEVICE_KEY_OF_EVIDENCE | WITHOUT_CHECK_FOR_OWN_SESSION_BEFORE_RAISE | WITHOUT_STOP_AFTER_REMOVAL | WITHOUT_CHECK_OF_DISPLAY_NAMES | WITHOUT_CHECK_OF_GROUP_NAME | WITHOUT_ONE_LINE_PER_GROUP_MEMBER | WITHOUT_ONE_GROUP_STATE_PER_NUMBER | WITHOUT_LINES_KEPT_APART_FROM_GROUP_NAME | WITHOUT_CHECK_THAT_THE_SENDER_IS_A_MEMBER | WITHOUT_ERASURE_OF_ENDED_PIPE_KEYS | WITHOUT_END_OF_EXCHANGE_IN_EARLIER_EPOCH | WITHOUT_STOP_AFTER_OWN_KEY_EVIDENCE | WITHOUT_END_OF_SESSION_AFTER_RAISE | WITHOUT_ERASURE_OF_ENDED_SESSION | WITHOUT_END_OF_SESSION_AT_OWNER_KEY_UPDATE
 restriction TwoNextOwnerKeys:
   "All O1 O2 O3 #x #y #z. NextOwner(O1) @ x & NextOwner(O2) @ y & NextOwner(O3) @ z ==> #x = #y | #x = #z | #y = #z"
 #endif
@@ -2600,6 +2600,38 @@ deprio:
 deprio:
   regex "!Bound\("
 
+// For a lemma about the owner key that a device holds: first who confirmed that key and who signed the group state,
+// for each device the lemma names; where a bootstrapping packet came from is asked last. The other order follows the
+// host that sent the packet, and the host that admitted that host, without end.
+tactic: owner_keys
+presort: S
+prio:
+  regex "NextOwner\("
+prio:
+  regex "ConfirmedOwnerKey\("
+prio:
+  regex "Learned\("
+prio:
+  regex "!OwnerKeyHeld\("
+prio:
+  regex "!KU\( ~(ok|owk)"
+prio:
+  regex "!KU\( sign\(<'(state|ownerkey)'"
+prio:
+  regex "InTree\("
+prio:
+  regex "!Tree\("
+prio:
+  regex "TookOwnerKey\("
+deprio:
+  regex "!KU\( senc\("
+deprio:
+  regex "!KU\( sign\(<'(announcement|newdevice|bootstrapannouncement)'"
+deprio:
+  regex "!KU\( ~(ss|sk|ltk|code_secret)"
+deprio:
+  regex "!(Sess|Made|Got|Peer|Bound|CodeHost|CodeNew|Line)\("
+
 // For a lemma about an owner key update: first who signed the owner key update record. The other signatures
 // (of announcements and of group states) and the keys of sessions are asked last.
 tactic: moves
@@ -2724,9 +2756,13 @@ deprio:
 deprio:
   regex "!Bound\("
 
-// For the group of a device: first how the device came into each group it holds.
+// For the group of a device: first how the device came into each group it holds, by the owner key it holds there.
 tactic: group_first
 presort: S
+prio:
+  regex "Learned\("
+prio:
+  regex "!OwnerKeyHeld\("
 prio:
   regex "!Bound\("
 
@@ -3513,7 +3549,7 @@ lemma owner_key_of_an_epoch_is_the_same_for_all_group_members:
       K1 = K2
     | (Ex #r. RevealNextOwner(O) @ r & (#r < #i | #r < #j))"
 #else
-lemma owner_key_of_an_epoch_is_the_same_for_all_group_members [heuristic={signatures}]:
+lemma owner_key_of_an_epoch_is_the_same_for_all_group_members [heuristic={owner_keys}]:
   "All A B O w K1 K2 #i #j #o. TookOwnerKey(A, <O, w>, K1) @ i & TookOwnerKey(B, <O, w>, K2) @ j & NextOwner(O) @ o ==>
       K1 = K2
     | (Ex #r. RevealNextOwner(O) @ r & (#r < #i | #r < #j))"
@@ -3532,7 +3568,7 @@ lemma confirming_key_does_not_mislead_a_holder_of_the_owner_key:
       (Ex #j. Approved(<O, w>, e, H, D) @ j & #j < #i)
     | (Ex #r. RevealOwnerKey(<O, w>, K) @ r & #r < #i)"
 #else
-lemma confirming_key_does_not_mislead_a_holder_of_the_owner_key [heuristic={signatures}]:
+lemma confirming_key_does_not_mislead_a_holder_of_the_owner_key [heuristic={owner_keys}]:
   "All A O w e H D K #i #t #c.
       Learned(A, <O, w>, e, H, D) @ i & TookOwnerKey(A, <O, w>, K) @ t & ConfirmedOwnerKey(<O, w>, K) @ c ==>
       (Ex #j. Approved(<O, w>, e, H, D) @ j & #j < #i)
@@ -4349,12 +4385,16 @@ lemma accepted_packet_is_made_by_its_sender [heuristic={packets}]:
 //   an owner key update.
 #ifdef WITHOUT_ONE_GROUP_OF_A_DEVICE
 lemma device_learns_states_of_one_group:
-  "All D G1 G2 e1 H1 X1 e2 H2 X2 #i #j #f1 #f2 #r1 #r2 #p1 #p2.
+  "All D G1 G2 e1 H1 X1 e2 H2 X2 #i #j #f1 #f2 #r1 #r2 #p1 #p2 Oa Ob #oa #ob K1 K2 #c1 #c2 #t1 #t2.
       Learned(D, G1, e1, H1, X1) @ i & Learned(D, G2, e2, H2, X2) @ j
     & Founded(D, G1) @ f1 & Founded(D, G2) @ f2
     & ApprovedRoot(G1, e1, H1) @ r1 & ApprovedRoot(G2, e2, H2) @ r2
     & Approved(G1, e1, H1, X1) @ p1 & Approved(G2, e2, H2, X2) @ p2
-    & (All v0 v1 v2 #x #y #z. NextOwner(v0) @ x & NextOwner(v1) @ y & NextOwner(v2) @ z ==> #x = #y | #x = #z | #y = #z)
+    & NextOwner(Oa) @ oa & NextOwner(Ob) @ ob & (All v0 #x. NextOwner(v0) @ x ==> #x = #oa | #x = #ob)
+    & ConfirmedOwnerKey(G1, K1) @ c1 & ConfirmedOwnerKey(G2, K2) @ c2
+    & TookOwnerKey(D, G1, K1) @ t1 & TookOwnerKey(D, G2, K2) @ t2
+    & (All v0 v1 #x. ConfirmedOwnerKey(v0, v1) @ x ==> #x = #c1 | #x = #c2)
+    & (All v0 v1 v2 #x. TookOwnerKey(v0, v1, v2) @ x ==> #x = #t1 | #x = #t2)
     & (All v0 v1 v2 v3 v4 #x. Learned(v0, v1, v2, v3, v4) @ x ==> #x = #i | #x = #j)
     & (All v0 v1 #x. Founded(v0, v1) @ x ==> #x = #f1 | #x = #f2)
     & (All v0 v1 v2 #x. ApprovedRoot(v0, v1, v2) @ x ==> #x = #r1 | #x = #r2)
@@ -4865,7 +4905,7 @@ prio:
 prio:
   regex "!KU\( ~code_secret"
 deprio:
-  regex "!Sess\(|!Ltk\(|!Bound\("
+  regex "!Sess\(|!Ltk\(|!Bound\(|!OwnerKeyHeld\("
 
 // The lemma sees three values that would be made from a short code itself, the tag, the code number and a key
 // confirmation made from the code secret (`OfflineTest`, `OfflineNumber`, `OfflineConfirmation`), and shows that

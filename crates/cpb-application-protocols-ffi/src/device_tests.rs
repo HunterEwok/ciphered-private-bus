@@ -8,6 +8,7 @@
 #![allow(unsafe_code, reason = "each call of an exported function passes the pointers of the test")]
 
 use core::ffi::c_void;
+use core::mem::MaybeUninit;
 use core::ptr::null_mut;
 
 use cpb::codec::CipherSuite;
@@ -109,13 +110,14 @@ pub(crate) const NOT_ZERO: u8 = 0xA5;
 #[repr(C, align(16))]
 struct Block([u8; MEMORY_ALIGNMENT]);
 
-/// Aligned memory of at least `size` bytes.
+/// Aligned memory of at least `size` bytes. Every byte is written at first, but the library puts values
+/// into it whose gaps between their fields are not.
 #[derive(Clone)]
-pub(crate) struct Memory(Vec<Block>);
+pub(crate) struct Memory(Vec<MaybeUninit<Block>>);
 
 impl Memory {
     pub(crate) fn new(size: usize) -> Self {
-        Self(vec![Block([NOT_ZERO; MEMORY_ALIGNMENT]); size.div_ceil(MEMORY_ALIGNMENT)])
+        Self(vec![MaybeUninit::new(Block([NOT_ZERO; MEMORY_ALIGNMENT])); size.div_ceil(MEMORY_ALIGNMENT)])
     }
 
     pub(crate) fn start(&mut self) -> *mut c_void {
@@ -133,7 +135,7 @@ impl Memory {
 
 /// A structure of zeros with its `struct_size`, as a C program prepares it.
 pub(crate) fn empty<T>() -> T {
-    let mut structure = core::mem::MaybeUninit::<T>::zeroed();
+    let mut structure = MaybeUninit::<T>::zeroed();
     // SAFETY: each structure of the header the tests make begins with `struct_size` and is plain data,
     // of which zeros are a value.
     unsafe {
@@ -145,7 +147,7 @@ pub(crate) fn empty<T>() -> T {
 /// What `fill` writes into a structure with its `struct_size` and no zeros in any other byte: the library
 /// writes every field itself. `None` when there is nothing to give.
 pub(crate) fn polled<T>(fill: impl FnOnce(*mut T) -> u32) -> Option<T> {
-    let mut structure = core::mem::MaybeUninit::<T>::uninit();
+    let mut structure = MaybeUninit::<T>::uninit();
     // SAFETY: as in `empty`; the library has written the whole structure when it says so.
     unsafe {
         structure.as_mut_ptr().write_bytes(NOT_ZERO, 1);

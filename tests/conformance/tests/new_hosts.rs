@@ -3,7 +3,8 @@
 
 //! What a device does with a group copy it took (format 11.5, 11.6; api.md 8.5): it keeps its role until
 //! the owner key is updated on it, sends nothing until it is the host, brings the group to its group
-//! state, and drops the copy when an owner key update made elsewhere moves it.
+//! state, also after several owner key updates and from a copy that another host was made from before, and
+//! drops the copy when an owner key update made elsewhere moves it.
 
 #![deny(
     clippy::unwrap_used,
@@ -13,12 +14,16 @@
 )]
 
 use cpb_conformance::catalog::{rename_group, restart, update_owner_key};
-use cpb_conformance::group::{Group, Member, epochs_changed_to, event_kinds, settle_network, state_of, step, step_ok};
+use cpb_conformance::group::{
+    Group, Member, epochs_changed_to, event_kinds, group_with_members, new_device, settle_network, state_of, step,
+    step_ok,
+};
 use cpb_conformance::manage::{
-    FormerHost, GROUP_COPY_PART, approve_on_new_host, give_group_copy, last_group_copy, next_owner_keys, owner_moved,
-    update_owner_key_on,
+    FormerHost, GROUP_COPY_PART, approve_on_new_host, epoch_of_owner, give_group_copy, last_group_copy,
+    next_owner_keys, owner_goes_back_to, owner_moved, update_owner_key_on,
 };
 use cpb_conformance::observe::{asked_to_write, holds_record, reported_kind, required, sent_kinds};
+use cpb_conformance::runs::member_at;
 use cpb_conformance::states::{DeviceState, Subject, discards, expect_state, message_kind, reach};
 use cpb_conformance::{Failure, fail_if_any, life_cycle_suite, record};
 use cpb_simulator::results::Outcome;
@@ -44,6 +49,15 @@ const FAR_EPOCH: u16 = 9;
 const NEXT_EPOCH: u16 = 1;
 /// More writes than any device asks for in one owner key update: a run that gets here does not end.
 const MOST_WRITES: usize = 64;
+/// How many owner key updates are made one after the other on a device that is to become the host.
+const UPDATES_IN_A_ROW: [u16; 2] = [2, 3];
+/// How many hosts are lost after the first one.
+const HOSTS_LOST_LATER: [usize; 2] = [1, 2];
+/// The group member that is the first to become the host after the first one is lost: those before it are the
+/// one that follows it and the one left behind.
+const FIRST_LATER_HOST: usize = 2;
+/// The states of the device that becomes the host after the lost ones.
+const NEXT_HOSTS: [DeviceState; 2] = [DeviceState::NewDevice, DeviceState::Member];
 
 const APPROVED_CHANGE: cpb_record_kind = cpb_record_kind::CPB_RECORD_APPROVED_CHANGE;
 const GROUP_COPY: cpb_record_kind = cpb_record_kind::CPB_RECORD_GROUP_COPY;
@@ -228,6 +242,289 @@ fn a_device_that_takes_a_group_copy_becomes_the_host() -> Result<(), Failure> {
         if record(&world, claim, &observed, held)? == Outcome::Failed {
             failed.push(observed);
         }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// The group owner makes several owner key updates one after the other on a device that took a group copy,
+/// with an owner key update in it or none, and only then approves a group state on it. The device keeps the
+/// updates and brings every group member and the former host, each still in the epoch of the copy, over all of
+/// them to the first group state of its epoch: the list of its `HostLine` begins at the latest Group of the
+/// copy (format 7.4, 11.4, 11.6).
+///
+/// Requirement: T-119
+/// Requirement: T-122
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_host_made_with_several_updates_in_a_row_brings_every_device() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/new_hosts.rs::a_host_made_with_several_updates_in_a_row_brings_every_device";
+    let mut failed = Vec::new();
+    let cases = TAKERS.into_iter().flat_map(|state| [false, true].map(|linked| (state, linked)));
+    for ((state, linked), updates) in cases.flat_map(|case| UPDATES_IN_A_ROW.map(|updates| (case, updates))) {
+        let mut world = World::new(SEED);
+        let (mut subject, copy) = taker_and_copy(&mut world, TEST, state, linked)?;
+        let of_the_copy = epoch_of_owner(&world, &subject.group)?;
+        give_group_copy(&mut world, TEST, &subject.group, subject.device, &copy)?;
+        settle_network(&mut world, TEST)?;
+        for _ in 0..updates {
+            failed.extend(takes_the_update(&mut world, TEST, &subject)?);
+        }
+        let new_host = as_member(&mut world, &subject)?;
+        approve_on_new_host(&mut world, TEST, &mut subject.group, &new_host, FormerHost::Stays)?;
+        settle_network(&mut world, TEST)?;
+        let (all, seen) = all_follow(&mut world, &subject.group)?;
+        let epoch = state_of(&mut world, subject.device)?.epoch;
+        let expected = "a device on which the owner key was updated several times before a group state was approved on \
+                        it is the host, ready, with the first group state of its epoch, as many epochs after that of \
+                        the group copy as there were updates; every other group member and the former host are ready \
+                        in that group state";
+        let observed = format!(
+            "{}, owner key update in the copy {linked}, epoch of the copy {of_the_copy}, {updates} updates: {seen}",
+            state.name()
+        );
+        let held = all && epoch == of_the_copy.saturating_add(updates);
+        let claim = required(TEST, &["T-119", "T-122"], "format 7.4, 11.4, 11.6, C.3; api.md 8.5", expected);
+        if record(&world, claim, &observed, held)? == Outcome::Failed {
+            failed.push(observed);
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// A group whose host is lost, and that the group owner continued on one device after the other, each made
+/// the host from the group copy of the first and out of reach soon after.
+struct LostHosts {
+    /// The group as the copy of its first host names it.
+    group: Group,
+    /// The group copy the first host gave last, and its epoch.
+    copy: Vec<u8>,
+    epoch: u16,
+    /// The hosts after the first one, in order, each in an epoch of its own, one after the epoch of the one
+    /// before. A group member followed the first of them; the others were never heard.
+    later: Vec<Member>,
+    /// The group as the first of `later` names it.
+    continued: Group,
+    /// The group member that followed the first of `later`.
+    follower: Member,
+    /// A group member that heard none of them.
+    left_behind: Member,
+    /// The device that is to be the next host. It heard none of them either.
+    taker: Subject,
+}
+
+/// Leaves only `devices` in reach of the network.
+fn leave_in_reach(world: &mut World, devices: &[usize]) {
+    world.isolated =
+        (0..world.devices.len()).filter(|device| !devices.contains(device)).map(Participant::Device).collect();
+}
+
+/// The first host of a group is lost, then `count` hosts made one after the other from its last group copy: on
+/// each the group owner makes the updates of those before it again and one more. The device that is to be the
+/// next host is a new device or a group member, as `state` says.
+fn lose_hosts(world: &mut World, test: &str, state: DeviceState, count: usize) -> Result<LostHosts, Failure> {
+    let suite = life_cycle_suite();
+    let is_new = state == DeviceState::NewDevice;
+    let named = FIRST_LATER_HOST.saturating_add(count);
+    let group = group_with_members(world, test, suite, if is_new { named } else { named.saturating_add(1) })?;
+    let device = if is_new { new_device(world, test, "next host", suite)? } else { member_at(&group, named)?.device };
+    settle_network(world, test)?;
+    let (follower, left_behind) = (member_at(&group, 0)?, member_at(&group, 1)?);
+    let (copy, epoch) = (last_group_copy(world, &group)?, epoch_of_owner(world, &group)?);
+    world.lose_power(group.host.device)?;
+
+    let mut later: Vec<Member> = Vec::new();
+    let mut continued = None;
+    for place in FIRST_LATER_HOST..named {
+        let host = member_at(&group, place)?;
+        let in_reach = if later.is_empty() { vec![host.device, follower.device] } else { vec![host.device] };
+        leave_in_reach(world, &in_reach);
+        owner_goes_back_to(world, &group, epoch)?;
+        give_group_copy(world, test, &group, host.device, &copy)?;
+        for _ in 0..=later.len() {
+            update_owner_key_on(world, test, &group, host.device)?;
+            settle_network(world, test)?;
+        }
+        let mut its_group = group.clone();
+        approve_on_new_host(world, test, &mut its_group, &host, FormerHost::Stays)?;
+        settle_network(world, test)?;
+        expect_state(world, test, host.device, DeviceState::Host)?;
+        continued.get_or_insert(its_group);
+        later.push(host);
+    }
+    let first = state_of(world, later.first().ok_or("no host after the first one")?.device)?;
+    let (follows, seen) = is_ready_with(world, follower.device, &first)?;
+    step(
+        world,
+        test,
+        "format 7.4, 11.6",
+        "a group member in reach of a device that became the host with a group copy is ready in its group state",
+        &seen,
+        follows,
+    )?;
+    let taker = Subject { group: group.clone(), device, state, held: Vec::new() };
+    let continued = continued.ok_or("no host after the first one")?;
+    Ok(LostHosts { group, copy, epoch, later, continued, follower, left_behind, taker })
+}
+
+/// Whether the device at `device` is a group member, ready, in the group state that `host` holds.
+fn is_ready_with(world: &mut World, device: usize, host: &cpb_core_state) -> Result<(bool, String), Failure> {
+    let state = state_of(world, device)?;
+    let follows = state.role == cpb_role::CPB_ROLE_MEMBER
+        && state.ready
+        && (state.epoch, state.group_state_number) == (host.epoch, host.group_state_number);
+    let seen = format!(
+        "role {:?}, ready {}, epoch {}, group state {}",
+        state.role, state.ready, state.epoch, state.group_state_number
+    );
+    Ok((follows, seen))
+}
+
+/// A device begins a session, and the network settles: it announces itself to the host.
+fn announces_itself(world: &mut World, test: &str, device: usize) -> Result<(), Failure> {
+    let call = world.start_session(device)?;
+    step_ok(world, test, "api.md 3.1, 4.3", call)?;
+    settle_network(world, test)
+}
+
+/// Makes the taker of `lost` the host of `group` with `copy`, `updates` owner key updates and a group state,
+/// out of reach of every lost host; gives what was observed if an update did not go as it should.
+fn takes_over(
+    world: &mut World,
+    test: &str,
+    lost: &LostHosts,
+    (mut group, copy): (Group, &[u8]),
+    updates: usize,
+) -> Result<Vec<String>, Failure> {
+    let mut failed = Vec::new();
+    leave_in_reach(world, &[lost.taker.device, lost.follower.device, lost.left_behind.device]);
+    give_group_copy(world, test, &group, lost.taker.device, copy)?;
+    settle_network(world, test)?;
+    for _ in 0..updates {
+        failed.extend(takes_the_update(world, test, &lost.taker)?);
+    }
+    let new_host = as_member(world, &lost.taker)?;
+    approve_on_new_host(world, test, &mut group, &new_host, FormerHost::Stays)?;
+    settle_network(world, test)?;
+    Ok(failed)
+}
+
+/// Which group members of `LostHosts` hold the Group at which the owner key updates made on the next host
+/// begin, and which announces itself before the host can bring it.
+struct Brought<'a> {
+    at_once: &'a Member,
+    once_announced: &'a Member,
+}
+
+/// The taker of `lost` is the host in the epoch the group owner moved the group to last: it brings one group member with the `HostLine` it sends as
+/// it becomes the host, and another one, whose Group is not the one that message begins at, once that one
+/// announces a session. Each lost host but the first, in reach again, follows it too once it announces a session.
+/// Gives what was observed where it did not hold.
+fn brings_every_device(
+    world: &mut World,
+    test: &str,
+    (lost, brought): (&LostHosts, &Brought<'_>),
+) -> Result<Vec<String>, Failure> {
+    let mut failed = Vec::new();
+    let (name, hosts_lost) = (lost.taker.state.name(), lost.later.len());
+    let epoch = epoch_of_owner(world, &lost.group)?;
+    let host = state_of(world, lost.taker.device)?;
+    let hosts = host.role == cpb_role::CPB_ROLE_HOST
+        && host.ready
+        && (host.epoch, host.group_state_number) == (epoch, CPB_FIRST_GROUP_STATE_NUMBER);
+    let (is_at_once, at_once) = is_ready_with(world, brought.at_once.device, &host)?;
+    let (_, before) = is_ready_with(world, brought.once_announced.device, &host)?;
+    announces_itself(world, test, brought.once_announced.device)?;
+    let (is_after, after) = is_ready_with(world, brought.once_announced.device, &host)?;
+    let expected = "the device is the host, ready, with the first group state of the epoch that its owner key updates \
+                    lead to; a group member that holds the latest Group of the group copy is ready in that group state \
+                    at once; one of another epoch is once it has announced a new session";
+    let observed = format!(
+        "{name}, {hosts_lost} hosts lost after the first one, epoch {epoch} due: host role {:?}, ready {}, epoch {}, \
+         group state {}; group member with the latest Group of the copy: {at_once}; the other one: {before}, after a \
+         new session: {after}",
+        host.role, host.ready, host.epoch, host.group_state_number
+    );
+    let claim = required(test, &["T-119", "T-122"], "format 6.5, 7.4, 11.4, 11.6; api.md 8.5", expected);
+    if record(world, claim, &observed, hosts && is_at_once && is_after)? == Outcome::Failed {
+        failed.push(observed);
+    }
+    let mut in_reach = vec![lost.taker.device, lost.follower.device, lost.left_behind.device];
+    for former in &lost.later {
+        in_reach.push(former.device);
+        leave_in_reach(world, &in_reach);
+        let held = state_of(world, former.device)?.epoch;
+        let mark = world.mark();
+        announces_itself(world, test, former.device)?;
+        let (follows, seen) = is_ready_with(world, former.device, &host)?;
+        let events = world.events_since(Participant::Device(former.device), mark);
+        let times = events.iter().filter(|event| event.kind == cpb_event_kind::CPB_EVENT_HOST_LOST).count();
+        let expected = "a lost host in reach again announces a session, and the HostLine that answers it names another \
+                        host: it reports CPB_EVENT_HOST_LOST once and is a group member, ready, in the group state of \
+                        that host, which names it";
+        let observed = format!(
+            "{name}, {hosts_lost} hosts lost after the first one, the one of epoch {held}: {seen}; CPB_EVENT_HOST_LOST \
+             {times} times"
+        );
+        let claim = required(test, &[], "format 7.4, 11.6, C.3; api.md 7.1, A.2", expected);
+        if record(world, claim, &observed, follows && times == 1)? == Outcome::Failed {
+            failed.push(observed);
+        }
+    }
+    Ok(failed)
+}
+
+/// The host is lost, and so is the one made after it, which a group member followed, or two made after it, the
+/// second of which no one heard. The group owner makes a new device or a group member the host from the group
+/// copy of the first: makes every owner key update of the lost hosts again, in order and with the same keys, so
+/// that each is the same owner key update, then a new one, and approves a group state. A group member still in the
+/// epoch of the copy follows the `HostLine` that the device sends as it becomes the host. One that followed a lost
+/// host is an epoch further than that message begins, and gets its own once it announces a session, as each
+/// lost host does (format 7.4, both cases, 11.6).
+///
+/// Requirement: T-119
+/// Requirement: T-122
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_host_made_again_from_an_old_copy_brings_every_device() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/new_hosts.rs::a_host_made_again_from_an_old_copy_brings_every_device";
+    let mut failed = Vec::new();
+    for (state, count) in NEXT_HOSTS.into_iter().flat_map(|state| HOSTS_LOST_LATER.map(|count| (state, count))) {
+        let mut world = World::new(SEED);
+        let lost = lose_hosts(&mut world, TEST, state, count)?;
+        let updates = count.saturating_add(1);
+        owner_goes_back_to(&mut world, &lost.group, lost.epoch)?;
+        failed.extend(takes_over(&mut world, TEST, &lost, (lost.group.clone(), &lost.copy), updates)?);
+        let brought = Brought { at_once: &lost.left_behind, once_announced: &lost.follower };
+        failed.extend(brings_every_device(&mut world, TEST, (&lost, &brought))?);
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// The host is lost, and so is the one made after it, whose last group copy is saved elsewhere. The group owner
+/// makes a new device or a group member the host from that later copy, with one owner key update to the key that
+/// the update on the lost host named, and approves a group state. The group member that followed the lost host
+/// follows the `HostLine` that the device sends as it becomes the host. One still in the epoch before gets its own
+/// once it announces a session, over the update in the copy too, and the lost host does as well (format 7.4, both
+/// cases, 11.5, 11.6).
+///
+/// Requirement: T-119
+/// Requirement: T-122
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_host_made_from_the_copy_of_a_lost_host_brings_every_device() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/new_hosts.rs::a_host_made_from_the_copy_of_a_lost_host_brings_every_device";
+    /// The one host lost after the first, and the one owner key update made on the device after it.
+    const ONE: usize = 1;
+    let mut failed = Vec::new();
+    for state in NEXT_HOSTS {
+        let mut world = World::new(SEED);
+        let lost = lose_hosts(&mut world, TEST, state, ONE)?;
+        let copy = last_group_copy(&world, &lost.continued)?;
+        failed.extend(takes_over(&mut world, TEST, &lost, (lost.continued.clone(), &copy), ONE)?);
+        let brought = Brought { at_once: &lost.follower, once_announced: &lost.left_behind };
+        failed.extend(brings_every_device(&mut world, TEST, (&lost, &brought))?);
     }
     fail_if_any(TEST, SEED, &failed)
 }

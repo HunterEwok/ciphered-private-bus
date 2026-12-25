@@ -209,6 +209,21 @@ pub fn owner_moved(world: &mut World, group: &Group, after: &[u8]) -> Result<(),
     Ok(())
 }
 
+/// The group owner goes on from the epoch `epoch` again, that of an older group copy: `next_owner_keys` then
+/// gives the public next owner key of that epoch and the same new next owner key as before, so the update made
+/// with them is the same owner key update (format 11.6, step 2).
+///
+/// # Errors
+///
+/// The owner keys of `group` stand in a key store, which does not go back, or the group owner does not exist.
+pub fn owner_goes_back_to(world: &mut World, group: &Group, epoch: u16) -> Result<(), Failure> {
+    if group.store.is_some() {
+        return Err(Failure::from("a key store does not go back to an earlier epoch"));
+    }
+    world.owners.get_mut(group.owner).ok_or("the group has no owner")?.epoch = epoch;
+    Ok(())
+}
+
 /// The group owner updates the owner key on the host of `group` (api.md 8.4, format 11.4); what the
 /// host sends stays in flight.
 ///

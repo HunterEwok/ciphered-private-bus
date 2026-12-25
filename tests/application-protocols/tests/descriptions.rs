@@ -6,7 +6,8 @@
 use cpb_application_protocols_sys::{cpb_exchange_outcome, cpb_notifications_taken, cpb_protocols_status};
 use cpb_application_protocols_tests::messages::{
     DEVICE_DESCRIPTION, Description, ECHO, Entry, ExchangeId, MAX_ASKED_PROTOCOLS, MAX_DESCRIPTION_TEXT_LENGTH,
-    MAX_PAYLOAD_LENGTH, Message, PRIVATE_USE_FIRST, TRANSFER_RECEIPT, code, description_request, hex, short_string,
+    MAX_OS_NAME_LENGTH, MAX_OS_VERSION_LENGTH, MAX_PAYLOAD_LENGTH, Message, PRIVATE_USE_FIRST, TRANSFER_RECEIPT, code,
+    description_request, hex, short_string,
 };
 use cpb_application_protocols_tests::protocols::{Definition, DescriptionSetup, Detail, Setup};
 use cpb_application_protocols_tests::scenes::{ANSWERER, ASKER, THIRD, ended_with, told, told_outcome};
@@ -21,6 +22,13 @@ use cpb_conformance::Failure;
 const SEED: u64 = 0x4445_5343;
 /// A number that no device of the tests defines.
 const UNDEFINED: u16 = 0xF0FF;
+/// Values of the registry Appearance Values: a desk light, a watch with a subcategory that is not assigned, and a
+/// category that is not.
+const DESK_LIGHT: u16 = 0x0585;
+const UNKNOWN_WATCH: u16 = 0x00FF;
+const UNKNOWN_CATEGORY: u16 = 0xFFFF;
+/// The last three fields of a description that states none of them.
+const NOTHING_STATED: [u8; 4] = [0; 4];
 
 type Outcome = cpb_exchange_outcome;
 
@@ -64,11 +72,13 @@ fn description_in(answers: &[Message]) -> Option<Description> {
 }
 
 /// The device lists what it is asked about: everything for an empty list, each number once in whatever
-/// order it is asked, and nothing for a number it does not take.
+/// order it is asked, and nothing for a number it does not take. It states neither its kind nor its operating
+/// system, and the fields of both are there all the same.
 ///
 /// Requirement: S-027
 /// Requirement: S-028
 /// Requirement: S-031
+/// Requirement: S-040
 /// Requirement: P-037
 /// Requirement: P-002
 #[test]
@@ -93,11 +103,11 @@ fn a_description_lists_what_is_asked_about() -> Result<(), Failure> {
         let expected = Description {
             manufacturer: b"Example".to_vec(),
             model: b"Lamp 2".to_vec(),
-            software_version: Vec::new(),
             entries: entries_of(asked),
+            ..Description::default()
         };
         stand.check(
-            &["S-027", "S-028", "S-031", "P-037", "P-002"],
+            &["S-027", "S-028", "S-031", "S-040", "P-037", "P-002"],
             "5.1, 5.2",
             &format!("the description has the entries asked about by {} numbers", asked.len()),
             &told(&answers),
@@ -351,10 +361,15 @@ fn a_description_nobody_wants_is_discarded() -> Result<(), Failure> {
     stand.finish()
 }
 
-/// The bytes of a description with one entry list written by hand.
-fn described(entries: &[u8]) -> Vec<u8> {
+/// The bytes of a description with one entry list and the bytes after it written by hand.
+fn described_with(entries: &[u8], after: &[u8]) -> Vec<u8> {
     let length = u16::try_from(entries.len()).unwrap_or(u16::MAX);
-    [vec![0, 0, 0], length.to_be_bytes().to_vec(), entries.to_vec()].concat()
+    [vec![0, 0, 0], length.to_be_bytes().to_vec(), entries.to_vec(), after.to_vec()].concat()
+}
+
+/// The bytes of a description with one entry list written by hand, which states nothing else.
+fn described(entries: &[u8]) -> Vec<u8> {
+    described_with(entries, &NOTHING_STATED)
 }
 
 /// One entry written by hand.
@@ -362,16 +377,46 @@ fn entry(number: u16, name: &[u8]) -> Vec<u8> {
     [number.to_be_bytes().to_vec(), 1_u32.to_be_bytes().to_vec(), short_string(name)].concat()
 }
 
-/// Descriptions that break Section 5.1, and what is wrong with each.
+/// Descriptions whose kind of device or operating system breaks Section 5.1, and what is wrong with each.
+fn malformed_system() -> Vec<(String, Vec<u8>)> {
+    /// Characters beside those a name of an operating system can have, and others it cannot.
+    const OTHER_CHARACTERS: &[u8] = b"\0 ,/:@AZ[^`{\x7f\xff";
+    let system = |name: &[u8], version: &[u8]| {
+        [DESK_LIGHT.to_be_bytes().to_vec(), short_string(name), short_string(version)].concat()
+    };
+    let whole = system(b"linux", b"6.12");
+    let cut = |what: &str, length: usize| (what.to_owned(), whole.iter().take(length).copied().collect::<Vec<u8>>());
+    let mut wrong = vec![
+        cut("no appearance", 0),
+        cut("half an appearance", 1),
+        cut("no name of the operating system", 2),
+        cut("a name of the operating system longer than the message", 7),
+        cut("no version of the operating system", 8),
+        cut("a version of the operating system longer than the message", 12),
+        ("a name of the operating system of 33 bytes".to_owned(), system(&[b'x'; MAX_OS_NAME_LENGTH + 1], b"")),
+        ("a version of the operating system of 33 bytes".to_owned(), system(b"", &[b'x'; MAX_OS_VERSION_LENGTH + 1])),
+        ("a name of the operating system that is not ASCII".to_owned(), system("l\u{ef}nux".as_bytes(), b"")),
+        ("a version of the operating system that is not UTF-8".to_owned(), system(b"", &[0xFF])),
+    ];
+    wrong.extend(OTHER_CHARACTERS.iter().map(|byte| {
+        (format!("the byte {byte:#04x} in the name of the operating system"), system(&[b'a', *byte, b'b'], b""))
+    }));
+    let one = entry(ECHO, b"");
+    wrong.into_iter().map(|(what, after)| (what, described_with(&one, &after))).collect()
+}
+
+/// Descriptions whose texts or list break Section 5.1, and what is wrong with each.
 fn malformed() -> Vec<(&'static str, Vec<u8>)> {
     let (last, name): (u16, &[u8]) = (u16::MAX, b"com.example.x");
-    let long_text = [short_string(&[b'x'; MAX_DESCRIPTION_TEXT_LENGTH + 1]), vec![0, 0, 0, 0]].concat();
-    let whole = described(&entry(LAMP, name));
+    let long_text =
+        [short_string(&[b'x'; MAX_DESCRIPTION_TEXT_LENGTH + 1]), vec![0, 0, 0, 0], NOTHING_STATED.to_vec()].concat();
+    let whole = described_with(&entry(LAMP, name), &[]);
     let cut = |length: usize| whole.iter().take(length).copied().collect::<Vec<u8>>();
     let mut list_too_short = whole.clone();
     if let Some(byte) = list_too_short.get_mut(4) {
         *byte = byte.saturating_sub(1);
     }
+    list_too_short.extend(NOTHING_STATED);
     vec![
         ("no byte", Vec::new()),
         ("a text longer than the message", vec![9, b'x']),
@@ -388,7 +433,7 @@ fn malformed() -> Vec<(&'static str, Vec<u8>)> {
         ("a name with a space", described(&entry(LAMP, b"com.example lamp"))),
         ("a name that is not ASCII", described(&entry(LAMP, "com.example.l\u{e4}mp".as_bytes()))),
         ("a name with an underscore", described(&entry(LAMP, b"com.example.the_lamp"))),
-        ("a text that is not UTF-8", [vec![1, 0xFF], vec![0, 0, 0, 0]].concat()),
+        ("a text that is not UTF-8", [vec![1, 0xFF], vec![0, 0, 0, 0], NOTHING_STATED.to_vec()].concat()),
         ("a text of 129 bytes", long_text),
     ]
 }
@@ -396,6 +441,8 @@ fn malformed() -> Vec<(&'static str, Vec<u8>)> {
 /// A description that breaks its rules is not understood in a response and not given as a notification.
 ///
 /// Requirement: S-029
+/// Requirement: S-039
+/// Requirement: S-040
 /// Requirement: P-038
 /// Requirement: P-052
 /// Requirement: L-003
@@ -404,7 +451,8 @@ fn malformed() -> Vec<(&'static str, Vec<u8>)> {
 fn a_malformed_description_is_not_understood() -> Result<(), Failure> {
     let test = test_name!("a_malformed_description_is_not_understood");
     let mut stand = Stand::plain_answerer(test, SEED, everything())?;
-    for (number, (what, body)) in (1..).zip(malformed()) {
+    let malformed = malformed().into_iter().map(|(what, body)| (what.to_owned(), body)).chain(malformed_system());
+    for (number, (what, body)) in (1..).zip(malformed) {
         let (status, exchange) = stand.ask_description(ASKER, ANSWERER, 1, &[])?;
         stand.sent("cpb_protocols_request_description", status)?;
         stand.settle()?;
@@ -412,7 +460,7 @@ fn a_malformed_description_is_not_understood() -> Result<(), Failure> {
         stand.answers_plainly(DEVICE_DESCRIPTION, &Message::response(exchange, &body))?;
         let ended = stand.outcome(ASKER, exchange)?;
         stand.check(
-            &["S-029", "P-038", "P-052", "L-003"],
+            &["S-029", "S-039", "S-040", "P-038", "P-052", "L-003"],
             "3.5, 5.1, 9.5",
             &format!("a description with {what} is not understood"),
             &format!("{}: {}", hex(&body), told_outcome(ended.as_ref())),
@@ -422,7 +470,7 @@ fn a_malformed_description_is_not_understood() -> Result<(), Failure> {
         stand.answers_plainly(DEVICE_DESCRIPTION, &Message::Notification { exchange: id, body: body.clone() })?;
         let events = stand.events(ASKER)?;
         stand.check(
-            &["S-029", "P-038", "P-052"],
+            &["S-029", "S-039", "S-040", "P-038", "P-052"],
             "5.1",
             &format!("a notification with {what} is not given"),
             &format!("{events:?}"),
@@ -432,7 +480,7 @@ fn a_malformed_description_is_not_understood() -> Result<(), Failure> {
     stand.finish()
 }
 
-/// Descriptions at the edges of their rules are taken as they are.
+/// Descriptions at the edges of their rules are taken as they are, whatever kind of device they state.
 ///
 /// Requirement: P-001
 /// Requirement: P-037
@@ -443,8 +491,19 @@ fn a_description_at_the_edge_of_its_rules_is_taken() -> Result<(), Failure> {
     let test = test_name!("a_description_at_the_edge_of_its_rules_is_taken");
     let mut stand = Stand::plain_answerer(test, SEED, everything())?;
     let longest_text = vec![b't'; MAX_DESCRIPTION_TEXT_LENGTH];
+    let system = |appearance, os_name: &[u8], os_version: &str| Description {
+        appearance,
+        os_name: os_name.to_vec(),
+        os_version: os_version.as_bytes().to_vec(),
+        ..Description::default()
+    };
     let descriptions = [
         Description::default(),
+        system(DESK_LIGHT, b"", ""),
+        system(UNKNOWN_WATCH, b"linux", ""),
+        system(UNKNOWN_CATEGORY, b"", "24.04 LTS"),
+        system(0, b"abcdefghijklmnopqrstuvwxyz012345", &"\u{43b}".repeat(MAX_OS_VERSION_LENGTH / 2)),
+        system(0, b"6789._-", "6.12"),
         Description {
             manufacturer: longest_text.clone(),
             model: "\u{43b}\u{430}\u{43c}\u{43f}\u{430}".as_bytes().to_vec(),
@@ -455,6 +514,9 @@ fn a_description_at_the_edge_of_its_rules_is_taken() -> Result<(), Failure> {
                 Entry::new(PRIVATE_USE_FIRST, 0, "x"),
                 Entry::new(u16::MAX, 1, &"a-Z.09".repeat(42)),
             ],
+            appearance: DESK_LIGHT,
+            os_name: vec![b'o'; MAX_OS_NAME_LENGTH],
+            os_version: vec![b'v'; MAX_OS_VERSION_LENGTH],
         },
     ];
     for description in descriptions {

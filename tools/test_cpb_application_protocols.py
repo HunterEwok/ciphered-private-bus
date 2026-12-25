@@ -119,6 +119,17 @@ class ReaderTest(unittest.TestCase):
         if not ignored and not receipt:
             self.assertTrue(data.startswith(protocols.write(message)), data.hex())
 
+    def test_a_name_of_an_operating_system_has_its_characters_alone(self) -> None:
+        allowed = vectors.OS_NAME_CHARACTERS.encode()
+        plain = protocols.write_body(protocols.DeviceDescription(os_name="x"))
+        for value in range(BYTE_VALUES):
+            data = plain.replace(b"x", bytes([value]))
+            with self.subTest(value=value):
+                if value in allowed:
+                    self.assertEqual(protocols.read_description(data).os_name, chr(value))
+                else:
+                    self.assertRaises(protocols.BodyError, protocols.read_description, data)
+
     def test_packets_are_full_but_the_last(self) -> None:
         full = protocols.MAX_PAYLOAD_LENGTH
         for length, expected in ((0, [0]), (1, [1]), (full, [full]), (full + 1, [full, 1])):

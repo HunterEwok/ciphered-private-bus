@@ -262,7 +262,7 @@ fn copy_description(lent: &cpb_device_description) -> Result<Description, Violat
     let model = unsafe { copy_bytes(POLL_EVENT, &lent.model) }?;
     // SAFETY: as above.
     let software_version = unsafe { copy_bytes(POLL_EVENT, &lent.software_version) }?;
-    Ok(Description { manufacturer, model, software_version, entries })
+    Ok(Description { manufacturer, model, software_version, entries, ..Description::default() })
 }
 
 /// Copies an outcome, and checks that the fields of other outcomes are zero.

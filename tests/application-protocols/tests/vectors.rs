@@ -99,6 +99,9 @@ fn body_of(protocol: u16, body: &Value) -> Result<Vec<u8>, Failure> {
         model: text(body, "model")?.into_bytes(),
         software_version: text(body, "software_version")?.into_bytes(),
         entries,
+        appearance: number(body, "appearance")?,
+        os_name: text(body, "os_name")?.into_bytes(),
+        os_version: text(body, "os_version")?.into_bytes(),
     };
     Ok(description.write())
 }
@@ -198,6 +201,8 @@ fn agrees(vector: &Vector, read: &Fate) -> bool {
 /// Requirement: P-006
 /// Requirement: P-038
 /// Requirement: P-052
+/// Requirement: S-039
+/// Requirement: S-040
 #[test]
 fn the_second_reader_agrees_with_every_vector() -> Result<(), Failure> {
     let test = test_name!("the_second_reader_agrees_with_every_vector");
@@ -206,7 +211,7 @@ fn the_second_reader_agrees_with_every_vector() -> Result<(), Failure> {
         let read = read_again(vector.protocol, &vector.bytes);
         let claim = Claim {
             test,
-            requirements: &["P-001", "P-006", "P-038", "P-052"],
+            requirements: &["P-001", "P-006", "P-038", "P-052", "S-039", "S-040"],
             section: &format!("application-protocols.md {}", vector.section),
             expected: &format!("{}: {:?}", vector.id, vector.fate),
             strength: Strength::Required,
@@ -277,7 +282,7 @@ fn is_taken_unasked(stand: &mut Stand, vector: &Vector) -> Result<(), Failure> {
         },
     };
     stand.check(
-        &["P-001", "P-006", "P-038", "P-052", "L-013"],
+        &["P-001", "P-006", "P-038", "P-052", "L-013", "S-039", "S-040"],
         &vector.section,
         &format!("{}, {}: {:?}", vector.id, hex(&vector.bytes), vector.fate),
         &format!("{events:?}; {}", told(&answers)),
@@ -334,7 +339,7 @@ fn is_the_outcome(stand: &mut Stand, vector: &Vector) -> Result<(), Failure> {
         _ => false,
     });
     stand.check(
-        &["P-001", "P-038", "P-052", "L-001", "L-002", "L-003", "S-021", "S-033"],
+        &["P-001", "P-038", "P-052", "L-001", "L-002", "L-003", "S-021", "S-033", "S-039", "S-040"],
         &vector.section,
         &format!("{}, {}: {:?}", vector.id, hex(&vector.bytes), vector.fate),
         &told_outcome(ended.as_ref()),
@@ -352,6 +357,8 @@ fn is_the_outcome(stand: &mut Stand, vector: &Vector) -> Result<(), Failure> {
 /// Requirement: L-013
 /// Requirement: S-021
 /// Requirement: S-033
+/// Requirement: S-039
+/// Requirement: S-040
 #[test]
 #[ignore = "needs an implementation of include/cpb_application_protocols.h"]
 fn the_library_does_what_every_vector_says() -> Result<(), Failure> {

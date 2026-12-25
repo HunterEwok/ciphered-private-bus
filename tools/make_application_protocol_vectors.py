@@ -32,6 +32,8 @@ from cpb_application_protocols import (
     MAX_ASKED_PROTOCOLS,
     MAX_DESCRIPTION_TEXT_LENGTH,
     MAX_DIAGNOSTIC_LENGTH,
+    MAX_OS_NAME_LENGTH,
+    MAX_OS_VERSION_LENGTH,
     MAX_PAYLOAD_LENGTH,
     PRIVATE_USE_FIRST,
     REQUEST_HEADER_LENGTH,
@@ -79,6 +81,15 @@ PROTOCOL_SPECIFIC_FIRST = 0x8000
 UNASSIGNED_KINDS = (0x00, 0x05, 0xFF)
 UNDEFINED_RECEIPTS = (0x00, 0x04, 0xFF)
 NAME = TransferName(REQUESTER_BOOT_COUNT, GROUP_STATE_NUMBER, TRANSFER_NUMBER)
+# Values of the registry Appearance Values: the desk light of A.2, a value with no subcategory assigned and one
+# of a category that is not assigned either.
+DESK_LIGHT = 0x0585
+UNASSIGNED_APPEARANCES = (0x00BF, 0xFFFF)
+# The appearance, the name and the version of an operating system, none of them stated.
+NOTHING_STATED = "0000 00 00"
+# Every character a name of an operating system can have, and those beside them in ASCII among others it cannot.
+OS_NAME_CHARACTERS = "abcdefghijklmnopqrstuvwxyz0123456789._-"
+OTHER_CHARACTERS = "\0 ,/:@AZ[^`{\x7f"
 ONE_ENTRY = DeviceDescription(protocols=(ProtocolEntry(ECHO, ONE_PACKET),))
 
 # The sections of Appendix A, each with the protocol of its messages.
@@ -127,6 +138,9 @@ def example_values() -> dict[tuple[str, str], protocols.Message]:
             ProtocolEntry(DEVICE_DESCRIPTION, ONE_PACKET),
             ProtocolEntry(PRIVATE_PROTOCOL, lamp_length, PRIVATE_NAME),
         ),
+        appearance=DESK_LIGHT,
+        os_name="linux",
+        os_version="6.12",
     )
     return {
         ("A.1", "request"): request(echo, ECHO_DATA),
@@ -206,6 +220,18 @@ def discarded_vectors() -> Iterator[Vector]:
     yield Vector("notification-of-transfer-receipt", "3.8", TRANSFER_RECEIPT, news, Fate.DISCARD)
 
 
+def descriptions_of_the_system() -> dict[str, DeviceDescription]:
+    """Descriptions that state some of the last three fields and take any appearance (Section 5.1)."""
+    stated = {
+        "with-the-other-characters-of-an-os-name": DeviceDescription(os_name=OS_NAME_CHARACTERS[MAX_OS_NAME_LENGTH:]),
+        "with-an-os-version-alone": DeviceDescription(os_version="24.04 LTS"),
+        "with-an-appearance-alone": DeviceDescription(appearance=DESK_LIGHT),
+    }
+    for value in UNASSIGNED_APPEARANCES:
+        stated[f"with-the-appearance-{value:#06x}"] = DeviceDescription(appearance=value)
+    return stated
+
+
 def body_vectors() -> Iterator[Vector]:
     """Bodies of Echo, Device Description and Transfer Receipt that a receiver takes (Sections 4 to 6)."""
     longest_data = bytes(index % (LONGEST_NAME + 1) for index in range(MAX_PAYLOAD_LENGTH - REQUEST_HEADER_LENGTH))
@@ -234,9 +260,14 @@ def body_vectors() -> Iterator[Vector]:
             ProtocolEntry(PRIVATE_USE_FIRST, 0, "x"),
             ProtocolEntry(MAX_UINT16, 1, "n" * LONGEST_NAME),
         ),
+        DESK_LIGHT,
+        OS_NAME_CHARACTERS[:MAX_OS_NAME_LENGTH],
+        "\u043b" * (MAX_OS_VERSION_LENGTH // len("\u043b".encode())),
     )
     yield written("description-of-nothing", "5.1", description, Response(EXCHANGE, DeviceDescription()))
     yield written("description-at-the-edges-of-its-rules", "5.1", description, Response(EXCHANGE, edge))
+    for name, stated in descriptions_of_the_system().items():
+        yield written(f"description-{name}", "5.1", description, Response(EXCHANGE, stated))
     yield written("description-as-a-notification", "5.2", description, Notification(EXCHANGE, ONE_ENTRY))
     yield written("description-with-an-added-field", "2.3", description, Response(EXCHANGE, ONE_ENTRY), ADDED_FIELD)
 
@@ -271,24 +302,25 @@ def malformed_request_vectors() -> Iterator[Vector]:
 def malformed_descriptions() -> dict[str, bytes]:
     """Descriptions that break Section 5.1, each in one way."""
 
-    def described(*entries: str) -> bytes:
+    def described(*entries: str, after: str = NOTHING_STATED) -> bytes:
         data = bytes.fromhex("".join(entries))
-        return bytes(3) + protocols.UINT16.pack(len(data)) + data
+        return bytes(3) + protocols.UINT16.pack(len(data)) + data + bytes.fromhex(after)
 
     echo, receipt = "0001 00000001 00", "0003 00000001 00"
     lamp = "f001 00000004 10 636f6d2e6578616d706c652e6c616d70"
+    too_long = (b"x" * (MAX_OS_NAME_LENGTH + 1)).hex()
     long_text = bytes([MAX_DESCRIPTION_TEXT_LENGTH + 1]) + b"x" * (MAX_DESCRIPTION_TEXT_LENGTH + 1)
     return {
         "without-a-byte": b"",
         "with-a-text-cut-short": bytes.fromhex("07 4578"),
-        "with-a-text-too-long": long_text + bytes(4),
-        "with-a-text-not-utf-8": bytes.fromhex("01 ff 00 00 0000"),
+        "with-a-text-too-long": long_text + bytes(4) + bytes.fromhex(NOTHING_STATED),
+        "with-a-text-not-utf-8": bytes.fromhex("01 ff 00 00 0000" + NOTHING_STATED),
         "without-a-list": bytes(3),
         "with-half-the-length-of-its-list": bytes(4),
-        "with-a-list-cut-short": described(lamp)[:-1],
+        "with-a-list-cut-short": described(lamp, after="")[:-1],
         "with-a-list-that-ends-inside-an-entry": described("0001 000000"),
         "with-an-entry-without-a-name-field": described("0001 00000001"),
-        "with-a-name-beyond-its-list": described("f001 00000004 11 636f6d2e6578616d706c652e6c616d70") + b"x",
+        "with-a-name-beyond-its-list": described(lamp.replace(" 10 ", " 11 "), after="78" + NOTHING_STATED),
         "with-a-repeated-number": described(echo, echo),
         "with-decreasing-numbers": described(receipt, echo),
         "with-a-private-number-without-a-name": described("f000 00000001 00"),
@@ -297,6 +329,23 @@ def malformed_descriptions() -> dict[str, bytes]:
         "with-a-space-in-a-name": described("f001 00000001 03 612062"),
         "with-an-underscore-in-a-name": described("f001 00000001 03 615f62"),
         "with-a-name-not-ascii": described("f001 00000001 02 c3a4"),
+        "without-an-appearance": described(echo, after=""),
+        "with-half-an-appearance": described(echo, after="05"),
+        "without-an-os-name": described(echo, after="0585"),
+        "with-an-os-name-cut-short": described(echo, after="0585 05 6c696e75"),
+        "without-an-os-version": described(echo, after="0585 05 6c696e7578"),
+        "with-an-os-version-cut-short": described(echo, after="0585 05 6c696e7578 04 362e31"),
+        "with-an-os-name-too-long": described(echo, after=f"0585 21 {too_long} 00"),
+        "with-an-os-version-too-long": described(echo, after=f"0585 00 21 {too_long}"),
+        "with-an-os-name-not-ascii": described(echo, after="0585 02 c3a4 00"),
+        "with-an-os-name-not-utf-8": described(echo, after="0585 01 ff 00"),
+        "with-an-os-version-not-utf-8": described(echo, after="0585 00 01 ff"),
+        **{
+            f"with-the-character-{ord(character):#04x}-in-an-os-name": described(
+                echo, after=f"0585 03 61{ord(character):02x}62 00"
+            )
+            for character in OTHER_CHARACTERS
+        },
     }
 
 

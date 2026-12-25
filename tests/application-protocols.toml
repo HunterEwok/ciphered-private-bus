@@ -579,15 +579,13 @@ tests = ["tests/application-protocols/tests/requester.rs::an_answer_that_breaks_
 id = "S-039"
 section = "5.1"
 phrase = "A description whose `os_name` has any other character is malformed."
-tests = []
-awaits = "the fields `appearance`, `os_name` and `os_version` in the library, its interface and the second reader of the tests"
+tests = ["tests/application-protocols/tests/descriptions.rs::a_malformed_description_is_not_understood", "tests/application-protocols/tests/vectors.rs::the_library_does_what_every_vector_says", "tests/application-protocols/tests/vectors.rs::the_second_reader_agrees_with_every_vector"]
 
 [[statement]]
 id = "S-040"
 section = "5.1"
 phrase = "A description that ends before `os_version` does is malformed: the last three fields are present also when they state nothing."
-tests = []
-awaits = "the fields `appearance`, `os_name` and `os_version` in the library, its interface and the second reader of the tests"
+tests = ["tests/application-protocols/tests/descriptions.rs::a_description_lists_what_is_asked_about", "tests/application-protocols/tests/descriptions.rs::a_malformed_description_is_not_understood", "tests/application-protocols/tests/vectors.rs::the_library_does_what_every_vector_says", "tests/application-protocols/tests/vectors.rs::the_second_reader_agrees_with_every_vector"]
 
 [[table_row]]
 id = "L-001"

@@ -32,7 +32,9 @@ case $1 in
         fi
         prefix=
         suffix=.lib
-        set -- -fms-runtime-lib=dll -D_CRT_SECURE_NO_WARNINGS
+        # Clang 20 names the static C runtime to the linker whatever the option says; -nostdlib stops that,
+        # and the libraries and the program themselves name the dynamic one.
+        set -- -fms-runtime-lib=dll -nostdlib -D_CRT_SECURE_NO_WARNINGS
         ;;
     *)
         tar -xzf "$1" -C "$work"

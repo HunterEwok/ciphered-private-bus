@@ -16,6 +16,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef _WIN32
+#include <malloc.h>
+#endif
+
 #include "cpb.h"
 
 /* A value that names no status (api.md 9.1). */
@@ -432,11 +436,26 @@ static void add_entropy(cpb_core *core)
     expect(cpb_core_add_entropy(core, entropy, sizeof entropy) == CPB_STATUS_OK, "cpb_core_add_entropy takes bytes");
 }
 
-/* Memory of at least size bytes, aligned to CPB_MEMORY_ALIGNMENT, or NULL. */
+/* Memory of at least size bytes, aligned to CPB_MEMORY_ALIGNMENT, or NULL.
+   The C library of Windows has no aligned_alloc; there its own pair of functions is used. */
 static void *aligned_memory(size_t size)
 {
     size_t rounded = (size + CPB_MEMORY_ALIGNMENT - 1u) / CPB_MEMORY_ALIGNMENT * CPB_MEMORY_ALIGNMENT;
+#ifdef _WIN32
+    return _aligned_malloc(rounded, CPB_MEMORY_ALIGNMENT);
+#else
     return aligned_alloc(CPB_MEMORY_ALIGNMENT, rounded);
+#endif
+}
+
+/* Frees memory that aligned_memory gave; NULL is allowed. */
+static void free_aligned_memory(void *memory)
+{
+#ifdef _WIN32
+    _aligned_free(memory);
+#else
+    free(memory);
+#endif
 }
 
 /*
@@ -543,7 +562,7 @@ static void check_life_with_external_key(void)
     expect(cpb_core_init(&core, memory, size, &config) == CPB_STATUS_OK && core != NULL,
            "cpb_core_init makes a core");
     if (core == NULL) {
-        free(memory);
+        free_aligned_memory(memory);
         return;
     }
 
@@ -643,7 +662,7 @@ static void check_life_with_external_key(void)
            "every call after the wipe gives CPB_STATUS_WRONG_STATE");
     expect(cpb_core_get_device_key(core, copied, sizeof copied, &length) == CPB_STATUS_WRONG_STATE,
            "cpb_core_get_device_key after the wipe gives CPB_STATUS_WRONG_STATE");
-    free(memory);
+    free_aligned_memory(memory);
 }
 
 /* A core of the check in memory of its own, or a NULL core when the check has no memory for it. */
@@ -674,7 +693,7 @@ static void end_core(check_core *made)
     if (made->core != NULL) {
         expect(cpb_core_wipe(made->core) == CPB_STATUS_OK, "cpb_core_wipe wipes");
     }
-    free(made->memory);
+    free_aligned_memory(made->memory);
     made->memory = NULL;
     made->core = NULL;
 }

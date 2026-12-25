@@ -2,8 +2,8 @@
 # Copyright (C) 2026 HunterEwok
 
 # The checks of the keys model in ProVerif (models/keys-proverif/README.md): every property, run and
-# breakage, with ProVerif 2.05 built from its pinned source. It runs when the model or this workflow
-# changes. A runner has 4 processors and 16 GiB of memory, and the largest check needs about 380 MiB, so
+# breakage, with ProVerif 2.05 built from its pinned source. ci.yml calls it when a file of its part in
+# .github/changes.toml changes. A runner has 4 processors and 16 GiB of memory, and the largest check needs about 380 MiB, so
 # four checks run at once. The job keeps the longest time GitHub allows, so that the workflow adds no
 # limit of its own to the checks. The runner is Ubuntu 24.04, because ProVerif 2.05 is built with the
 # OCaml 4.14 of its package ocaml-nox.
@@ -11,22 +11,10 @@
 name: keys-proverif
 
 on:
-  push:
-    branches: ["main"]
-    paths:
-      - "models/keys-proverif/**"
-      - ".github/workflows/keys-proverif.yml"
-  pull_request:
-    paths:
-      - "models/keys-proverif/**"
-      - ".github/workflows/keys-proverif.yml"
+  workflow_call:
 
 permissions:
   contents: read
-
-concurrency:
-  group: keys-proverif-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
 
 env:
   PROVERIF_URL: https://bblanche.gitlabpages.inria.fr/proverif/proverif2.05.tar.gz

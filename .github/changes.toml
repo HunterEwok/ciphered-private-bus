@@ -1,0 +1,28 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# The parts of .github/workflows/ci.yml that run only when one of their files changes; every other part always
+# runs. .github/scripts/ci_parts.py reads it. The name of a part is that of its job. A path that ends with "/"
+# stands for everything below it.
+
+[part.keys-proverif]
+paths = [".github/workflows/keys-proverif.yml", "models/keys-proverif/"]
+
+# A rehearsal of a release, so that a change to how one is made, or to the programs in C that try its libraries, is
+# tried before it is merged: only here do they run on macOS and Windows. On the main branch the maintainer starts one
+# by hand (docs/releases.md).
+[part.release-rehearsal]
+only_in_a_pull_request = true
+paths = [
+  ".github/release-readme.txt",
+  ".github/release.toml",
+  ".github/scripts/release_kit.py",
+  ".github/scripts/release_notes.py",
+  ".github/scripts/reproducible_build.py",
+  ".github/scripts/try_archive.sh",
+  ".github/workflows/release-files.yml",
+  ".github/workflows/release.yml",
+  "crates/cpb-application-protocols-ffi/c/",
+  "crates/cpb-ffi/c/",
+  "crates/cpb-ffi/testdata/group-of-four.bin",
+]

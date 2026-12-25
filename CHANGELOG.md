@@ -193,6 +193,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   protocols.
 - Terminology check with [Vale](https://vale.sh) in the hygiene check (CI and Git hooks);
   rules in `.github/vale/`.
+- One required check for pull requests: `ci-ok`, the last job of `ci.yml`, which calls the other workflows, is
+  green only when every job passed. `check_required_jobs.py` fails when it does not wait for a job.
 - Linters in CI and the pre-commit hook: ShellCheck, Ruff, wemake-python-styleguide (bare
   numbers and long names), typos, markdownlint-cli2, actionlint, editorconfig-checker, and
   lychee for links on every pull request and weekly.

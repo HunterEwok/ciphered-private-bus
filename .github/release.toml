@@ -2,8 +2,8 @@
 # Copyright (C) 2026 HunterEwok
 
 # The archives of a release: the targets of .github/platforms.toml for which it holds ready libraries.
-# .github/scripts/release_kit.py builds them (.github/workflows/release.yml). Every other platform builds
-# the libraries from the source.
+# .github/scripts/release_kit.py builds them (.github/workflows/release-files.yml). Every other platform
+# builds the libraries from the source.
 #
 #   builds   the builds of .github/measurements.toml that the archive holds
 #   machine  the runner of GitHub on which a program in C runs with the libraries of the archive; none for

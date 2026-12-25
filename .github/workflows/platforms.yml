@@ -8,16 +8,10 @@
 name: platforms
 
 on:
-  push:
-    branches: ["main"]
-  pull_request:
+  workflow_call:
 
 permissions:
   contents: read
-
-concurrency:
-  group: platforms-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always

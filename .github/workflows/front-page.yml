@@ -7,16 +7,10 @@
 name: front-page
 
 on:
-  push:
-    branches: ["main"]
-  pull_request:
+  workflow_call:
 
 permissions:
   contents: read
-
-concurrency:
-  group: front-page-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
 
 jobs:
   front-page:

@@ -4,7 +4,7 @@
 
 """Builds the files of a release: an archive for each target of .github/release.toml and the source.
 
-  release_kit.py targets                  writes the lists of targets for the jobs of release.yml
+  release_kit.py targets                  writes the lists of targets for the jobs of release-files.yml
   release_kit.py pack TARGET FOLDER       builds the libraries twice, compares them and packs an archive
   release_kit.py source FOLDER            packs the files of the commit
   release_kit.py dependencies FOLDER      writes the list of dependencies in the format CycloneDX

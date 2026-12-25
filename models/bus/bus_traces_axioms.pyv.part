@@ -7,7 +7,7 @@
 # as it does on the bus; the proof and the forbidden runs do without it and so hold in more worlds.
 
 # the group has three epochs, one right after another, and no run needs more. So every two adjacent epochs are linked
-# by next_e (format 6.5: the owner key of an epoch is the next owner key of the one before), on the way through a new
+# by next_e (the next owner key of an epoch confirms the owner key of the one after it), on the way through a new
 # group state (`chained`) as on the way by the record alone (`pass_epoch`). Naming the epochs says this without
 # "there exists": the solver makes no new epoch out of two it has
 immutable constant first_epoch: epoch
@@ -34,3 +34,4 @@ immutable constant second_transfer: key
 immutable constant third_transfer: key
 immutable constant packet_number: seqn
 immutable constant forged_session: sess
+immutable constant key_of_the_attacker: okey

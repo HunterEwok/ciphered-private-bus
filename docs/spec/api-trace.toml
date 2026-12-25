@@ -192,6 +192,18 @@ step = "adv_steal"
 reason = "The attacker steals an owner key or a next owner key; the interface offers no function that exports a private key."
 
 [[bus_step_outside]]
+step = "adv_decide"
+reason = "A step of the attacker holding the owner key of an epoch: a group state it approves reaches the core through cpb_core_receive."
+
+[[bus_step_outside]]
+step = "adv_confirm"
+reason = "A step of the attacker holding the key that confirms the owner key of an epoch: the interface has no function that takes such a confirmation."
+
+[[bus_step_outside]]
+step = "confirm_key"
+reason = "The group owner confirms the owner key of the epoch on the host: the interface has no function for it."
+
+[[bus_step_outside]]
 step = "adv_update"
 reason = "A step of the attacker holding a next owner key: an owner key update it makes reaches the core through cpb_core_receive."
 

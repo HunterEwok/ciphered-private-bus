@@ -16,10 +16,10 @@ and every step of a device that is not in the table BRINGING of bus_axioms.py ra
 
   (new(close_used(D)) <-> close_used(D) | D = x & closing(x))
 
-A host without a group state (`stateless`) has to start a session and cannot: it takes no step but the two of the
-table SESSIONLESS, which the group owner makes on it, the taking of its first group state and an owner key update. In
-these two the flag `acted` leaves such a host out, and the script checks that they hold the guard
-`(pending(x) -> stateless(x))` in the place of `!pending(x)`.
+A host without a group state (`stateless`) has to start a session and cannot: it takes no step but the three of the
+table SESSIONLESS, which the group owner makes on it, the taking of its first group state, an owner key update and the
+confirmation of the owner key of its epoch. In these three the flag `acted` leaves such a host out, and the script
+checks that they hold the guard `(pending(x) -> stateless(x))` in the place of `!pending(x)`.
 
 A fourth property, `only_the_current_host_acts_as_the_host` (`host_used`), speaks of the steps of the table HOST, which
 only the host takes: each raises the flag where the group state the device holds does not name it the host, or the group
@@ -55,7 +55,7 @@ GUARD = '!stopped({x})'
 # every other step of a device holds this guard and raises close_used; those steps hold neither
 CLOSE_GUARD = '!closing({x})'
 # the steps the group owner makes on a device, which a host without a group state takes though it has no session
-SESSIONLESS = ('take_state', 'host_update')
+SESSIONLESS = ('take_state', 'host_update', 'confirm_key')
 SESSIONLESS_GUARD = '(pending({x}) -> stateless({x}))'
 SESSIONLESS_ACTED = 'pending({x}) & !stateless({x})'
 # the steps of the host: the device that takes the step, the guard, and the condition of the flag
@@ -67,7 +67,7 @@ AS_HOST_OR_CLOSING = ('(hosting({x}) | closing({x}))', '(%s | %s & !closing({x})
 HOST = {'bootstrap': ('h', AS_HOST), 'host_evidence': ('h', AS_HOST), 'host_send_evidence': ('h', AS_HOST),
         'host_suspend': ('h', AS_HOST), 'host_cancel': ('h', AS_HOST), 'host_certify': ('h', AS_HOST),
         'host_send_state': ('h', AS_HOST), 'host_unavailable': ('h', AS_HOST_OR_CLOSING)}
-ACTORS = {'bind': ['d'], 'create_group': ['d'], 'continue_group': ['d'], 'host_update': ['d'], 'bootstrap': ['h', 'd'], 'take_state': ['d'],
+ACTORS = {'bind': ['d'], 'create_group': ['d'], 'continue_group': ['d'], 'host_update': ['d'], 'confirm_key': ['d'], 'bootstrap': ['h', 'd'], 'take_state': ['d'],
           'announce': ['d'], 'take_announce': ['d'], 'answer': ['m'], 'take_own': ['d'], 'take_evidence': ['d'],
           'host_evidence': ['h'], 'host_send_evidence': ['h'], 'host_suspend': ['h'], 'host_cancel': ['h'],
           'host_certify': ['h'], 'host_send_state': ['h'], 'take_cstate': ['d'], 'host_trim': ['h'],
@@ -78,7 +78,7 @@ ACTORS = {'bind': ['d'], 'create_group': ['d'], 'continue_group': ['d'], 'host_u
 PASSIVE = {'take_announce': ['f'], 'answer': ['f'], 'take_evidence': ['f'], 'host_evidence': ['f'],
            'host_send_evidence': ['d', 'f'], 'host_suspend': ['r'], 'host_cancel': ['r'], 'host_send_state': ['d'],
            'host_unavailable': ['d'], 'take_unavailable': ['h'], 'forget_t': ['f']}
-NO_ACTOR = ['owner_decide', 'owner_close', 'owner_update', 'adv_steal', 'adv_update', 'adv_close',
+NO_ACTOR = ['owner_decide', 'owner_close', 'owner_update', 'adv_steal', 'adv_decide', 'adv_confirm', 'adv_update', 'adv_close',
             'adv_update_current', 'adv_close_current', 'restart', 'expire', 'adv_announce', 'adv_evidence',
             'adv_certify', 'adv_send_state', 'adv_unavailable', 'adv_send_setup', 'adv_send_d', 'adv_send_dl',
             'compromise']

@@ -51,13 +51,16 @@ GUARD = {
     # the one held, and nothing about a sender. The host of an epoch is one: a state of the epoch of a state the device
     # holds, or was shown, names the same host. A state that names the device itself the host is taken only by an
     # approval on it, so only by the host or by a host without a group state, in the epoch begun on it, and a host
-    # without a group state takes no other
+    # without a group state takes no other. Current = signed with an owner key confirmed for the epoch of the state, the
+    # one the device keeps if it keeps one of that epoch
     'take_state': ['issued(e)', 'chained(oepoch(d), g_epoch(e))', 'bound(d)', '!le_g(e, shown(d))',
                    '(closed_at(e) | member(e, d) | member(known(d), d))',
                    '!le_g(e, known(d))', '(stateless(d) -> host(e, d))', '(host(e, d) -> hosting(d) | stateless(d))',
                    '(host(e, d) -> g_epoch(e) = oepoch(d))',
                    '(forall H. host(known(d), H) & g_epoch(known(d)) = g_epoch(e) & !closed_at(e) -> host(e, H))',
-                   '(forall H. host(shown(d), H) & g_epoch(shown(d)) = g_epoch(e) & !closed_at(e) -> host(e, H))']
+                   '(forall H. host(shown(d), H) & g_epoch(shown(d)) = g_epoch(e) & !closed_at(e) -> host(e, H))',
+                   '(closed_at(e) | confirmed(g_epoch(e), s_key(e)))',
+                   '(forall Y. holds_key(d, Y) & g_epoch(e) = oepoch(d) & !closed_at(e) -> s_key(e) = Y)']
                   + OWN_SESSIONLESS,
     # the owner key update record of the device's epoch: signed with the next owner key of that epoch; nothing about a
     # sender
@@ -67,6 +70,9 @@ GUARD = {
     'continue_group': ['bound(d)', '!hosting(d)', 'chained(low, oepoch(d))'] + UPDATE_ON_DEVICE + OWN,
     # ... and on the host, or once more on a host without a group state
     'host_update': ['(hosting(d) | stateless(d))'] + UPDATE_ON_DEVICE + OWN_SESSIONLESS,
+    # the group owner confirms the owner key of the epoch on the host: once in an epoch, and never beside a key it keeps
+    'confirm_key': ['(hosting(d) | stateless(d))', '(forall Y. !holds_key(d, Y))', '(forall D. !key_on(D, oepoch(d)))']
+                   + OWN_SESSIONLESS,
     # a group state certificate: current = made by the host of the group state the device holds, for that state and in
     # the session of the host the device holds, of the device's epoch, neither revoking nor suspending that host (a
     # malformed certificate);
@@ -88,6 +94,8 @@ GUARD = {
 }
 # what a device takes from its superior, by the cell that keeps it, and the only steps that write that cell
 TAKES = {'known': {'take_state'}, 'oepoch': {'take_state', 'pass_epoch', 'continue_group', 'host_update'},
+         # the owner key of the epoch: taken with a group state, shown or confirmed, and dropped with the epoch
+         'holds_key': {'take_state', 'bootstrap', 'confirm_key', 'pass_epoch', 'continue_group', 'host_update'},
          'the_l': {'take_cstate'}, 'unav_taken': {'take_unavailable'},
          # the role of the host: one way to it, a step the group owner makes on the device and then the group state
          # that names it, and the ways out of it

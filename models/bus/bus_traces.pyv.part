@@ -665,8 +665,8 @@ sat trace {
   assert exists D, B1, X1, M1. hstate_packet(D, X1, M1, B1) & l_gstate(B1) != known(D) & has_l(D) & !le_l(l_num(B1), held_l(D)) & !bad(D) & hstate_packet(D, boot(D), M1, the_l(D))
 }
 # member_becomes_the_host_after_an_owner_key_update
-#   goal 10: "On that device the group owner moves the group to a new epoch with the next owner key and approves a
-#   group state that names it as host."
+#   goal 10: "On that device the group owner moves the group to a new epoch with the next owner key, confirms the new
+#   owner key with it and approves a group state that names it as host."
 #   a member becomes the host by an owner key update on it and certifies its first group state; the former host takes
 #   that state as a member, and its certificate
 sat trace {
@@ -1568,11 +1568,12 @@ sat trace {
   take_state
   assert exists D. ended(D) & !own_closed(known(D)) & !bad(D)
 }
-# stolen_current_owner_key_closes_the_group_for_a_late_member
-#   Residual risk: "A stolen owner key of the current epoch does the same to the group members still in an earlier
-#   one."
-#   the group owner moves the group to the next epoch; the owner key of that epoch is stolen, which is the next owner
-#   key of the epoch before, and the adversary closes the group with it for a device still in that earlier epoch
+# used_next_owner_key_stolen_closes_the_group_for_a_late_member
+#   Residual risk: "A stolen next owner key that has made its owner key update, including one taken from a copy kept
+#   outside the bus, gives the attacker the group members still in the epoch before that update: it can lead them into
+#   a branch of its own or close the group for them."
+#   the group owner moves the group to the next epoch; the next owner key that made that owner key update is stolen
+#   after it, and the adversary closes the group with it for a device still in the epoch before
 sat trace {
   owner_decide
   bind
@@ -1581,12 +1582,12 @@ sat trace {
   adv_steal
   adv_close
   take_state
-  assert exists D, W1, W2. next_e(W1, W2) & own_upd(W1) & stolen(ekey(W2)) & ended(D) & g_epoch(known(D)) = W1 & !own_closed(known(D))
+  assert exists D, W1, W2. next_e(W1, W2) & own_upd(W1) & stolen(ckey(W2)) & ended(D) & g_epoch(known(D)) = W1 & !own_closed(known(D))
 }
 # stolen_current_owner_key_gives_no_update_and_no_closure
-#   goal 10: "That key signs only three things: once, when it is made, the confirmation that it is the next owner key
-#   of this group; the owner key update into the next epoch; and group closure, which the group owner may sign with it
-#   in advance."
+#   goal 10: "That key signs only four things: once, when it is made, the confirmation that it is the next owner key
+#   of this group; the owner key update into the next epoch; once, the confirmation of the owner key of that next
+#   epoch; and group closure, which the group owner may sign with it in advance."
 #   the owner key of the epoch a device holds is stolen; the adversary signs with it an owner key update record and a
 #   group closure of that epoch, and the device takes neither: it holds that epoch and has not ended
 sat trace {
@@ -2002,7 +2003,8 @@ sat trace {
 }
 # group_owner_creates_a_group_and_its_first_host
 #   life cycle, step 1: "On the device that will be the first host, the group owner creates the group: makes the owner
-#   key and the next owner key, takes them away and approves the first group state with this host."
+#   key and the next owner key, confirms the owner key with a key made for that alone, takes them away and approves
+#   the first group state with this host."
 #   the group owner creates a group on a device and approves on it the first group state, which names it the host; the
 #   device starts a session and certifies that state
 sat trace {
@@ -2217,4 +2219,101 @@ sat trace {
   take_own
   restart
   assert exists D, S. own_raised(D, S) & forged(D, S) & own_ann(D, S) & !le_s(boot(D), S) & copied(D, D)
+}
+# thief_of_the_owner_key_approves_a_group_state
+#   Residual risk: "A stolen owner key of the current epoch gives the attacker control of the group states of that
+#   epoch until the group owner makes an owner key update; a stolen next owner key gives the attacker control of the
+#   entire group."
+#   the owner key of an epoch is stolen and no other key; the adversary approves a group state of that epoch with it,
+#   and a member takes it
+sat trace {
+  owner_decide(approved_state, the_host)
+  bind(the_member)
+  take_state(the_member, approved_state)
+  adv_steal(ekey(g_epoch(approved_state)))
+  adv_decide(next_state, the_host)
+  take_state(the_member, next_state)
+  assert exists D, W. g_epoch(known(D)) = W & !own_issued(known(D)) & s_key(known(D)) = ekey(W) & !stolen(ckey(W)) & !stolen(nkey(W)) & !bad(D)
+}
+# owner_key_update_cures_a_stolen_owner_key
+#   Attacker and Assumptions: "If one of them is stolen, the bus meets its goals again from the next owner key update
+#   on for the group members that have taken it."
+#   a member takes a group state of a thief of the owner key; the group owner updates the owner key and approves a
+#   group state of the next epoch, and the member takes that one
+sat trace {
+  bind(the_member)
+  adv_steal(ekey(oepoch(the_member)))
+  adv_decide(approved_state, the_host)
+  take_state(the_member, approved_state)
+  assert known(the_member) = approved_state & !own_issued(approved_state) & !bad(the_member)
+  owner_update(g_epoch(approved_state), g_suite)
+  owner_decide(next_state, the_host)
+  take_state(the_member, next_state)
+  assert exists D, W1, W2. moved(D, W1, W2) & stolen(ekey(W1)) & ekey(W1) != ekey(W2) & own_issued(known(D)) & g_epoch(known(D)) = W2 & !bad(D)
+}
+# thief_of_the_confirming_key_gives_a_device_its_own_owner_key
+#   Outside the Bus: "Protection against group states approved with a stolen owner key, or with a key that a stolen
+#   next owner key confirmed, in its own epoch, before the owner key update."
+#   the key that confirmed the owner key of an epoch is stolen; the adversary confirms a key of its own with it and
+#   approves a group state with that key, and a device that keeps no owner key of the epoch yet takes the group state
+sat trace {
+  bind(the_member)
+  adv_steal(ckey(oepoch(the_member)))
+  adv_confirm(oepoch(the_member), key_of_the_attacker)
+  adv_steal(key_of_the_attacker)
+  adv_decide(approved_state, the_host)
+  take_state(the_member, approved_state)
+  assert exists D, W. g_epoch(known(D)) = W & !own_issued(known(D)) & s_key(known(D)) != ekey(W) & !stolen(ekey(W)) & !stolen(nkey(W)) & !bad(D)
+}
+# owner_key_update_cures_a_stolen_confirming_key
+#   Attacker and Assumptions: "If one of them is stolen, the bus meets its goals again from the next owner key update
+#   on for the group members that have taken it."
+#   a device takes a group state under an owner key that a thief confirmed; the group owner updates the owner key and
+#   approves a group state of the next epoch, and the device takes that one
+sat trace {
+  bind(the_member)
+  adv_steal(ckey(oepoch(the_member)))
+  adv_confirm(oepoch(the_member), key_of_the_attacker)
+  adv_steal(key_of_the_attacker)
+  adv_decide(approved_state, the_host)
+  take_state(the_member, approved_state)
+  assert known(the_member) = approved_state & !own_issued(approved_state) & !bad(the_member)
+  owner_update(g_epoch(approved_state), g_suite)
+  owner_decide(next_state, the_host)
+  take_state(the_member, next_state)
+  assert exists D, W1, W2. moved(D, W1, W2) & stolen(ckey(W1)) & own_issued(known(D)) & g_epoch(known(D)) = W2 & (exists Y. took_key(D, W1, Y) & Y != ekey(W1)) & !bad(D)
+}
+# owner_key_is_confirmed_on_the_second_device_of_the_same_update
+#   goal 10: "On that device the group owner moves the group to a new epoch with the next owner key, confirms the new
+#   owner key with it and approves a group state that names it as host."
+#   the group owner updates the owner key on the host and, before it confirms the new owner key there, makes the same
+#   owner key update on another device, confirms the new owner key and approves the first group state of the epoch on
+#   that one; the former host takes that group state and is the host no more
+sat trace {
+  owner_decide(approved_state, the_host)
+  create_group(the_host, oepoch(the_host))
+  bind(the_member)
+  take_state(the_host, approved_state)
+  restart(the_host, *)
+  owner_update(oepoch(the_host), g_suite)
+  host_update(the_host, g_epoch(next_state))
+  restart(the_host, *)
+  continue_group(the_member, g_epoch(next_state), oepoch(the_member))
+  confirm_key(the_member)
+  owner_decide(next_state, the_member)
+  take_state(the_member, next_state)
+  take_state(the_host, next_state)
+  assert exists A, B, W, W1. A != B & updated_on(A, W) & updated_on(B, W) & begun_on(A, W1) & key_on(B, W1) & oepoch(A) = W1 & hosting(B) & known(A) = known(B) & !hosting(A) & !removed(A) & !bad(A) & !bad(B)
+}
+# owner_key_used_again_is_not_cured_by_an_update
+#   goal 10: "The owner key of an epoch approves only the group states of that epoch, and each epoch has a new one."
+#   the group owner confirms for the next epoch the owner key of the epoch before, which is stolen: the adversary
+#   approves a group state of the next epoch with it, and a device takes it
+sat trace {
+  bind(the_member)
+  adv_steal(ekey(oepoch(the_member)))
+  owner_update(oepoch(the_member), g_suite)
+  adv_decide(approved_state, the_host)
+  take_state(the_member, approved_state)
+  assert exists D, W1, W2. moved(D, W1, W2) & ekey(W1) = ekey(W2) & stolen(ekey(W1)) & !stolen(ckey(W2)) & !own_issued(known(D)) & g_epoch(known(D)) = W2 & !bad(D)
 }

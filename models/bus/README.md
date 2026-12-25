@@ -16,8 +16,15 @@
   under, nor one that revokes the key of its own host or suspends its own host, which is malformed; the
   first group state certificate the host signs for a group state suspends no member; the host keeps its
   suspensions in persistent memory;
-- the owner key update, which opens the next epoch and which only the next owner key, whose hash the
-  epoch holds, approves, as it alone closes the group (pre-rotation); every two adjacent epochs are so
+- the owner key of an epoch, which alone approves the group states of that epoch, and the next owner key,
+  whose hash the epoch holds and which confirms the owner key of the epoch it begins (the one of the first
+  epoch is confirmed with a key made for that alone); a device takes a group state, one that removes it
+  included, only under an owner key confirmed for the epoch of that state, keeps that key while it holds the
+  epoch, and takes no group state of the epoch under another one, confirmed or not; a new device keeps the
+  owner key of the group state it is shown; the group owner confirms the owner key of an epoch on one device,
+  the host, also before it holds a group state of that epoch;
+- the owner key update, which opens the next epoch and which only the next owner key approves, as it alone
+  closes the group (pre-rotation); every two adjacent epochs are so
   linked, a fact the reachable runs are asked with and the proof does without (check 2); the move
   of a device to it, epoch by epoch through the record of each, by the device's own comparison of
   the epochs, in one step; a
@@ -94,9 +101,11 @@
   explicit forgetting drops every transfer up to its threshold, while a receiver that frees the record
   of a finished transfer to make room for a new one raises its threshold and keeps its open transfers;
 - an adversary that owns the network and may compromise any device at any time, and may steal any
-  owner key; the owner key of an epoch is the next owner key of the epoch before, so a stolen past
-  owner key gives the record and the closure of that earlier epoch to the devices still in it (the
-  second record a thief of such a key may sign after the group owner's is in the model of the keys).
+  owner key or next owner key: a stolen owner key approves group states of its own epoch and gives nothing
+  in the next one; a stolen next owner key, also after its owner key update, gives the record and the
+  closure of the epoch before to the devices still in it, and confirms an owner key of the thief for the
+  devices that keep none of the epoch it began (the second record a thief of such a key may sign after the
+  group owner's is in the model of the keys).
 
 It is the only record of the model.
 
@@ -307,6 +316,20 @@ property (`--check-invariant`) or one step (`--check-transition`) at a time wher
 - The properties are those written in `bus.pyv`. Secrecy of the packet body, wire formats, the
   cryptographic algorithms and liveness are not in the model.
 - The assumptions on the environment are listed at the top of `bus.pyv`.
+- That an owner key is confirmed is a fact of the model (`confirmed`): that the confirmation is a signature
+  of the next owner key over the group and the owner key is not in it, and neither is the message that
+  carries it. A host takes its first group state of an epoch in the model also without the step
+  `confirm_key`; in the bus the owner key is confirmed first.
+- Two group states of one epoch never have one number in the model, also where they are signed under two
+  owner keys, one of them confirmed by a thief. In the bus the thief counts by itself, so a device it led
+  away and one it did not may hold two group states under one number; what the two then do with each other
+  is not shown.
+- A device that took an owner key confirmed by a thief refuses the group states of the group owner until the
+  end of the epoch: the next owner key update brings it back, and nothing before it does. A device that such
+  a group state removed has stopped, and comes back only by bootstrapping, as another device.
+- That the owner key is new in every epoch is a duty of the group owner (Attacker and Assumptions, 1). The
+  model does not take it as a fact: it has a run in which a stolen owner key confirmed again in the next
+  epoch approves a group state there.
 - The key of a direction is given by the two devices and their sessions in the model (`key_of`). The model
   does not say that two directions have two keys: what is proved holds in every world, those included in
   which they have, as on the bus. In the format a pipe that two sessions open

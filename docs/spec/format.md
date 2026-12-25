@@ -3645,6 +3645,8 @@ The state model of the bus ([`models/bus/bus.pyv`](../../models/bus/bus.pyv)) ta
 | `owner_close` | none | a step of the group owner, which approves the group closure |
 | `owner_update` | none | a step of the group owner, which makes an owner key update |
 | `adv_steal` | none | a step of the adversary |
+| `adv_decide` | none | a step of the adversary |
+| `adv_confirm` | none | a step of the adversary |
 | `adv_update` | none | a step of the adversary |
 | `adv_close` | none | a step of the adversary |
 | `adv_update_current` | none | a step of the adversary |
@@ -3653,6 +3655,7 @@ The state model of the bus ([`models/bus/bus.pyv`](../../models/bus/bus.pyv)) ta
 | `create_group` | New device: `cpb_core_create_group`, `cpb_core_take_group_copy` | the device then holds the Group and is a host without a group state; a group copy brings also the full group state and the owner key updates, and the owner key update on the device is in this step or in `host_update` |
 | `continue_group` | Bootstrapped, Group member without a group state certificate, Group member: `cpb_core_take_group_copy`, `cpb_core_update_owner_key` | a bootstrapped device or a group member on which the group owner updates the owner key is then a host without a group state and has no session until the group owner approves a group state on it |
 | `host_update` | Host without a group state, Host without a group state certificate, Host: `cpb_core_update_owner_key` | the host stays the host in the epoch the group owner begins on it |
+| `confirm_key` | none | a step of the group owner on the host, which confirms the owner key of the epoch with the key that confirms it; this version of the format has no message for it |
 | `bootstrap` | New device: `bootstrap`; Host without a group state certificate, Host: `bootstrap_device_announcement` | the whole bootstrapping in one step: the host sends the bootstrap packet and the new device takes it; the announcements and short code messages before it are not in the model |
 | `take_state` | Bootstrapped, Group member without a group state certificate: `host_line`; Bootstrapped, Group member without a group state certificate, Group member: `group_state_update`; Group member without a group state certificate, Group member: `group_closure`; Host without a group state certificate, Host: `group_closure`, `host_line`; Group member: `host_line`; Host without a group state, Host without a group state certificate, Host: `cpb_core_approve_draft` | covers taking a later group state, a removal and the group closure; for the host, the group state that the group owner approves on it, and the group state that names another host, with which it is the host no more |
 | `pass_epoch` | Bootstrapped, Group member without a group state certificate, Group member, Host without a group state certificate, Host: `owner_key_update`; Bootstrapped, Group member without a group state certificate, Group member: `cpb_core_take_group_copy` | a host that takes an owner key update from the network is the host no more |

@@ -25,6 +25,8 @@ RECV = "  net_setup(k, len) & k_gstate(k) = known(k_to(k)) & k_rs(k) = boot(k_to
 ADV = "  (bad(k_from(k)) & !gone(k_from(k), k_ss(k)) | bad(k_to(k))) & "
 ADV_OLD = "  (bad(k_from(k)) | bad(k_to(k))) & "
 SENDEV = "  hosting(h) & held_ev(h, f) & d != h &\n  (allowed(known(h), d, f) | allowed(known(h), f, d)) &\n"
+CONFIRMED = "  (closed_at(e) | confirmed(g_epoch(e), s_key(e))) &\n"
+SAME_KEY = " &\n  (forall Y. holds_key(d, Y) & g_epoch(e) = oepoch(d) & !closed_at(e) -> s_key(e) = Y)\n"
 # the step that takes a group state of the group owner, and the step that takes a group state certificate of the host
 TS = re.search(r'^transition take_state\(.*?\n\n', src, re.M | re.S).group(0)
 TC = re.search(r'^transition take_cstate\(.*?\n\n', src, re.M | re.S).group(0)
@@ -52,7 +54,19 @@ def mod(cell):   # the cell taken out of the list of cells the step changes
 MUTS = {
   # the group owner and the group state
   'group_closure_takes_any_number': ('group_closure_is_the_last_group_state_of_its_epoch closed_group_has_no_host_no_members_and_no_permissions', [("  is_top(e) &\n  (new(issued(E)) <-> issued(E) | E = e) &\n  (new(closed_at(E))", "  (new(issued(E)) <-> issued(E) | E = e) &\n  (new(closed_at(E))", 1)]),
-  'the_group_owner_gives_a_group_state_the_number_of_group_closure': ('last_number_of_an_epoch_belongs_to_group_closure', [("  e != zero & !is_top(e) & (forall E.", "  e != zero & (forall E.", 1)]),
+  'the_group_owner_gives_a_group_state_the_number_of_group_closure': ('last_number_of_an_epoch_belongs_to_group_closure', step('owner_decide', ("  e != zero & !is_top(e) & (forall E.", "  e != zero & (forall E."))),
+  # the owner key of an epoch: a group state taken under a key nobody confirmed for the epoch, under the key that
+  # confirms, or under one confirmed for another epoch; a device that takes a group state under another owner key than
+  # the one it keeps, or does not keep the one it takes or is shown; the group owner that confirms the owner key of an
+  # epoch twice, or approves with another key
+  'a_group_state_is_taken_under_a_key_not_confirmed': ('group_state_is_taken_only_under_a_confirmed_owner_key group_state_is_of_the_group_owner_or_a_thief_of_its_epoch', ts((CONFIRMED, ""))),
+  'a_group_state_is_taken_under_the_key_that_confirms': ('group_state_is_taken_only_under_a_confirmed_owner_key', ts((CONFIRMED, CONFIRMED.replace("closed_at(e) | ", "closed_at(e) | s_key(e) = ckey(g_epoch(e)) | ")))),
+  'an_owner_key_confirmed_for_one_epoch_serves_every_epoch': ('group_state_is_taken_only_under_a_confirmed_owner_key group_state_is_of_the_group_owner_or_a_thief_of_its_epoch', ts((CONFIRMED, CONFIRMED.replace("confirmed(g_epoch(e), s_key(e))", "(exists W. confirmed(W, s_key(e)))")))),
+  'a_device_takes_a_group_state_under_another_owner_key': ('device_takes_one_owner_key_in_an_epoch', ts((SAME_KEY, "\n"))),
+  'a_device_does_not_keep_the_owner_key_it_takes': ('device_takes_one_owner_key_in_an_epoch', ts((" | D = d & !closed_at(e) & member(e, d) & Y = s_key(e)) &\n", ") &\n"))),
+  'a_new_device_does_not_keep_the_owner_key_it_is_shown': ('device_takes_one_owner_key_in_an_epoch', step('bootstrap', (", holds_key,", ","), ("  (new(holds_key(D, Y)) <-> holds_key(D, Y) | D = d & Y = s_key(known(h)) & g_epoch(known(h)) = oepoch(h)) &\n", ""))),
+  'the_group_owner_confirms_an_owner_key_on_a_second_device': ('owner_key_of_an_epoch_is_confirmed_on_one_device', step('confirm_key', ("  (forall D. !key_on(D, oepoch(d))) &\n", ""))),
+  'the_group_owner_approves_with_another_key': ('group_owner_approves_only_with_the_owner_key_of_the_epoch', step('owner_decide', (" &\n  s_key(e) = ekey(g_epoch(e))\n", "\n"))),
   # the group state of the group owner: taken unapproved, older, by a device not bound, without writing the epoch, after
   # the group closure, of a later epoch without the records, not later than the one shown at the bootstrapping, by a
   # stopped device; it leaves the device its session, its old group state or its group state certificate; a member keeps
@@ -118,8 +132,8 @@ MUTS = {
   'a_device_checks_only_the_first_owner_key_update': ('missed_epochs_are_passed_one_by_one_in_order', [(CHAINED, "  le_e(a, b) & (a != b -> updated(a) & upd_suite(a) = g_suite)\n", 1)]),
   'a_device_opens_a_transfer_before_it_begins_a_session': ('device_without_a_session_takes_no_step packet_is_sent_in_a_session_of_the_epoch_of_its_group_state', step('setup', ("  !pending(k_from(k)) &\n", ""))),
   'a_device_accepts_a_transfer_before_it_begins_a_session': ('device_without_a_session_takes_no_step packet_is_accepted_in_a_session_of_the_epoch_of_its_state', step('recv_setup', ("  !pending(k_to(k)) &\n", ""))),
-  'a_group_state_gives_the_host_no_permissions': ('host_may_send_to_every_group_member', [("  (new(member(e, D)) & D != h -> new(perm(e, h, D))) &\n", "", 1)]),
-  'a_group_state_names_a_host_outside_the_group': ('host_is_a_group_member', [("  new(member(e, h)) &\n", "", 1)]),
+  'a_group_state_gives_the_host_no_permissions': ('host_may_send_to_every_group_member', step('owner_decide', ("  (new(member(e, D)) & D != h -> new(perm(e, h, D))) &\n", ""))),
+  'a_group_state_names_a_host_outside_the_group': ('host_is_a_group_member', step('owner_decide', ("  new(member(e, h)) &\n", ""))),
   # the bootstrapping of a new device
   'any_group_member_bootstraps_a_device': ('only_the_host_bootstraps_a_new_device', [("  hosting(h) & !bound(d) &", "  !bound(d) &", 1)]),
   'a_device_of_another_epoch_is_bootstrapped': ('group_state_is_shown_only_to_a_bootstrapped_device', [(" & !bound(d) & oepoch(d) = oepoch(h) &", " & !bound(d) &", 1)]),
@@ -290,7 +304,7 @@ MUTS = {
   # owner has not begun on it; the host stays the host after an owner key update made elsewhere, and after a group
   # closure of a later epoch
   'a_device_takes_another_host_in_the_epoch_of_the_state_it_holds': ('member_never_changes_the_host_within_an_epoch', ts(("  (forall H. host(known(d), H) & g_epoch(known(d)) = g_epoch(e) & !closed_at(e) -> host(e, H)) &\n", ""))),
-  'a_new_device_takes_another_host_than_the_one_it_was_shown': ('member_never_changes_the_host_within_an_epoch', ts((" &\n  (forall H. host(shown(d), H) & g_epoch(shown(d)) = g_epoch(e) & !closed_at(e) -> host(e, H))\n", "\n"))),
+  'a_new_device_takes_another_host_than_the_one_it_was_shown': ('member_never_changes_the_host_within_an_epoch', ts(("  (forall H. host(shown(d), H) & g_epoch(shown(d)) = g_epoch(e) & !closed_at(e) -> host(e, H)) &\n", ""))),
   'a_device_takes_a_state_that_names_it_the_host_from_the_network': ('host_holds_only_an_epoch_begun_on_it', ts(("  (host(e, d) -> hosting(d) | stateless(d)) &\n", ""))),
   'a_new_host_takes_its_first_group_state_of_a_later_epoch': ('host_holds_only_an_epoch_begun_on_it', ts(("  (host(e, d) -> g_epoch(e) = oepoch(d)) &\n", ""))),
   'the_host_stays_the_host_after_an_update_made_elsewhere': ('host_holds_only_an_epoch_begun_on_it', step('pass_epoch', ("  modifies oepoch, hosting, ", "  modifies oepoch, "), ("  (new(hosting(D)) <-> hosting(D) & D != d) &\n", ""))),

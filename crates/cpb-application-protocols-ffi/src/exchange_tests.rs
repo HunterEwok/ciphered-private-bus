@@ -389,7 +389,24 @@ fn request_description(network: &Network, asked: &[u16]) -> ExchangeIdFields {
     exchange
 }
 
+/// Gives the device texts for its description that are not UTF-8, each of which it refuses.
+fn refuse_texts_that_are_not_utf_8(network: &mut Network) {
+    let (lamp, ..) = network.at(LAMP);
+    let (wrong, other) = (c"\xC3".as_ptr(), c"other".as_ptr());
+    let invalid = |status| assert_eq!(status, ProtocolsStatus::InvalidArgument.value());
+    // SAFETY: the handle is live and the texts are static.
+    unsafe {
+        invalid(cpb_protocols_set_description_texts(lamp, wrong, other, other));
+        invalid(cpb_protocols_set_description_texts(lamp, other, wrong, other));
+        invalid(cpb_protocols_set_description_texts(lamp, other, other, wrong));
+        invalid(cpb_protocols_set_device_kind(lamp, 1, wrong, other));
+        invalid(cpb_protocols_set_device_kind(lamp, 1, other, wrong));
+    }
+}
+
 fn a_device_describes_itself_when_asked(network: &mut Network) {
+    // The description below is the one set before.
+    refuse_texts_that_are_not_utf_8(network);
     let exchange = request_description(network, &[]);
     network.run();
     let description = outcome(network, DEVICE_DESCRIPTION, exchange, "DESCRIPTION").description;

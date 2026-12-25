@@ -8,6 +8,10 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Added
 
+- Packages for crates.io: `ciphered-private-bus` is the core, whose library in the code stays `cpb`;
+  `ciphered-private-bus-application-protocols` is the crate `cpb_application_protocols`; and
+  `ciphered-private-bus-mldsa-native` is the C library for little memory. CI packs all three and builds
+  them from the packages; nothing is published yet.
 - Rules of versions and compatibility in `docs/versioning.md`; CI compares both C interfaces with those
   of the last release and fails if a change lacks the version it needs.
 - List of the platforms the static libraries build for in `docs/platforms.md`; CI builds every one of

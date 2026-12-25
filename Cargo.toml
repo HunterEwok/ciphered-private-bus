@@ -15,6 +15,12 @@ repository = "https://github.com/HunterEwok/ciphered-private-bus"
 homepage = "https://github.com/HunterEwok/ciphered-private-bus"
 publish = false
 
+# The packages on crates.io, by the names they have in the code. Their versions are that of the workspace.
+[workspace.dependencies]
+cpb = { package = "ciphered-private-bus", path = "crates/cpb", version = "=0.0.0", default-features = false }
+cpb-application-protocols = { package = "ciphered-private-bus-application-protocols", path = "crates/cpb-application-protocols", version = "=0.0.0" }
+cpb-mldsa-native = { package = "ciphered-private-bus-mldsa-native", path = "crates/cpb-mldsa-native", version = "=0.0.0" }
+
 [workspace.lints.rust]
 # Every lint below is an error, so that no `allow` in a crate and no missing flag of a build
 # can turn one off silently; an `allow` must carry its reason (see `allow_attributes_without_reason`).
@@ -70,7 +76,7 @@ panic = "abort"
 opt-level = 3
 
 # This crate of the workspace is a dependency in all but its place: the C library mldsa-native.
-[profile.dev.package.cpb-mldsa-native]
+[profile.dev.package.ciphered-private-bus-mldsa-native]
 opt-level = 3
 
 [profile.release]

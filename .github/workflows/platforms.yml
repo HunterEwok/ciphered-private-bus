@@ -111,7 +111,8 @@ jobs:
           variable="CARGO_TARGET_$(tr 'a-z-' 'A-Z_' <<< "$TRIPLE")"
           export "${variable}_LINKER=$LINKER" "${variable}_RUNNER=$EMULATOR"
           cargo test --locked --all-features --target "$TRIPLE" \
-            -p cpb -p cpb-ffi -p cpb-application-protocols -p cpb-application-protocols-ffi
+            -p ciphered-private-bus -p cpb-ffi \
+            -p ciphered-private-bus-application-protocols -p cpb-application-protocols-ffi
 
   reproducible:
     name: reproducible build (${{ matrix.target }})

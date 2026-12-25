@@ -35,7 +35,7 @@ suite-0x0005 = ["cpb/suite-0x0005"]
 suite-0x0006 = ["cpb/suite-0x0006"]
 
 [dependencies]
-cpb = { path = "../cpb", default-features = false }
+cpb = { workspace = true }
 
 # The lints of the workspace, with unsafe code denied instead of forbidden. A unit test checks
 # that every other entry equals the workspace's.

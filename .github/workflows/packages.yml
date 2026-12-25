@@ -1,0 +1,47 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# Packs the crates that are published on crates.io and builds them from the packages, as a publication
+# does, without sending anything.
+
+name: packages
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: packages-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  packages:
+    name: publish dry run
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install toolchain from rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Test the checker of the packages
+        run: python3 -m unittest discover -s .github/scripts -p 'test_check_packages.py'
+      - name: Check the names and the files of the packages
+        run: python3 .github/scripts/check_packages.py
+      # Cargo leaves out the crates whose manifest allows no publication, and orders the others by their
+      # dependencies.
+      - name: Pack every package and build it from the packages
+        run: cargo publish --workspace --dry-run --locked

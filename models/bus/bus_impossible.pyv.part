@@ -470,8 +470,8 @@ unsat trace {
   assert dup
 }
 # no_other_group_state_takes_the_number_of_group_closure
-#   goal 10: "Group closure ends the group: a group member that takes it stops, and from then on the host only brings
-#   group members that fell behind to the epoch of the group closure and gives them the group closure."
+#   life cycle, step 9: "The group owner makes group closure known, signed with the next owner key, and it ends the
+#   group (goal 10)."
 #   a group state other than the group closure takes the greatest number
 #   guard: owner_decide__g2
 unsat trace {
@@ -686,8 +686,8 @@ unsat trace {
   assert exists D, W. left(D, W) & closed_at(known(D)) & g_epoch(known(D)) = W
 }
 # no_group_state_is_taken_after_group_closure
-#   goal 10: "Group closure ends the group: a group member that takes it stops, and from then on the host only brings
-#   group members that fell behind to the epoch of the group closure and gives them the group closure."
+#   goal 10: "A group member that takes the group closure stops, and from then on the host only brings group members
+#   that fell behind to the epoch of the group closure and gives them the group closure."
 #   a host that took the group closure of its epoch takes a group state of a later epoch, also after a restart
 #   guard: take_state__g8
 unsat trace {
@@ -855,8 +855,8 @@ unsat trace {
   assert exists D, H. has_l(D) & host(known(D), H) & pending(H) & peer(D, H, boot(H)) & !hstate_packet(D, boot(D), boot(H), the_l(D))
 }
 # device_stopped_by_group_closure_announces_no_session
-#   goal 10: "Group closure ends the group: a group member that takes it stops, and from then on the host only brings
-#   group members that fell behind to the epoch of the group closure and gives them the group closure."
+#   goal 10: "A group member that takes the group closure stops, and from then on the host only brings group members
+#   that fell behind to the epoch of the group closure and gives them the group closure."
 #   a device that took the group closure of its group, other than the host of the state it held, announces its
 #   session, also after a restart
 #   guard: announce__g1
@@ -871,8 +871,8 @@ unsat trace {
   assert exists D. closed_at(known(D)) & !closing(D) & !bad(D) & announced(D, boot(D))
 }
 # device_stopped_by_group_closure_takes_no_announcement
-#   goal 10: "Group closure ends the group: a group member that takes it stops, and from then on the host only brings
-#   group members that fell behind to the epoch of the group closure and gives them the group closure."
+#   goal 10: "A group member that takes the group closure stops, and from then on the host only brings group members
+#   that fell behind to the epoch of the group closure and gives them the group closure."
 #   a host that took the group closure of its group takes the announcement of a session of another device, also after
 #   a restart
 #   guard: take_announce__g6
@@ -912,8 +912,8 @@ unsat trace {
   assert exists D, H, E. bootstrapped(D, H, E) & !host(E, H)
 }
 # host_after_group_closure_bootstraps_nobody
-#   goal 10: "Group closure ends the group: a group member that takes it stops, and from then on the host only brings
-#   group members that fell behind to the epoch of the group closure and gives them the group closure."
+#   goal 10: "A group member that takes the group closure stops, and from then on the host only brings group members
+#   that fell behind to the epoch of the group closure and gives them the group closure."
 #   a host that took the group closure of its group bootstraps a new device, also after a restart
 #   guard: bootstrap__g1
 #   guard: bootstrap__g6
@@ -1151,8 +1151,8 @@ unsat trace {
   assert exists D. copied(D, D) & known(D) != zero
 }
 # device_stopped_by_group_closure_takes_no_evidence
-#   goal 10: "Group closure ends the group: a group member that takes it stops, and from then on the host only brings
-#   group members that fell behind to the epoch of the group closure and gives them the group closure."
+#   goal 10: "A group member that takes the group closure stops, and from then on the host only brings group members
+#   that fell behind to the epoch of the group closure and gives them the group closure."
 #   a device that took the group closure of its group, other than the host of the state it held, takes evidence that a
 #   key is copied, also after a restart
 #   guard: take_evidence__g4
@@ -1169,8 +1169,8 @@ unsat trace {
   assert exists D, F. copied(D, F) & closed_at(known(D)) & !closing(D)
 }
 # no_other_group_closure_is_taken_after_the_first
-#   goal 10: "Group closure ends the group: a group member that takes it stops, and from then on the host only brings
-#   group members that fell behind to the epoch of the group closure and gives them the group closure."
+#   goal 10: "A group member that takes the group closure stops, and from then on the host only brings group members
+#   that fell behind to the epoch of the group closure and gives them the group closure."
 #   a host that took the group closure of its epoch takes the group closure of a later epoch, also after a restart
 #   guard: take_state__g8
 unsat trace {
@@ -1377,8 +1377,8 @@ unsat trace {
   assert exists D, E. rm_by(D, E) & closed_at(E)
 }
 # no_removal_after_group_closure
-#   goal 10: "Group closure ends the group: a group member that takes it stops, and from then on the host only brings
-#   group members that fell behind to the epoch of the group closure and gives them the group closure."
+#   goal 10: "A group member that takes the group closure stops, and from then on the host only brings group members
+#   that fell behind to the epoch of the group closure and gives them the group closure."
 #   a device that took the group closure of its epoch, other than the host of the state it held, takes, after a
 #   restart, a removal notice of a later epoch
 #   guard: take_state__g6
@@ -1513,7 +1513,7 @@ unsat trace {
   assert exists D, F, S. has_l(D) & l_copied(the_l(D), F) & peer(D, F, S) & !copied(D, F)
 }
 # former_host_certifies_its_old_group_state_no_more
-#   goal 10: "The former host takes no part in this: it learns from the new host that it is no longer the host."
+#   goal 10: "The former host, once it learns of the new one, is no longer the host."
 #   the former host certifies its old group state after it took a group state of the next epoch that names another
 #   host
 #   guard: host_certify__g1
@@ -1530,7 +1530,7 @@ unsat trace {
   assert exists H, B. l_honest(B) & host(l_gstate(B), H) & !host(known(H), H)
 }
 # removed_former_host_bootstraps_nobody
-#   goal 10: "The former host takes no part in this: it learns from the new host that it is no longer the host."
+#   goal 10: "The former host, once it learns of the new one, is no longer the host."
 #   the former host, removed by a group state of the next epoch, bootstraps a new device after a restart
 #   guard: bootstrap__g1
 #   guard: bootstrap__g5
@@ -1610,8 +1610,8 @@ unsat trace {
   assert exists D, H. has_l(D) & host(known(D), H) & copied(D, H)
 }
 # host_after_group_closure_takes_no_evidence_about_others
-#   goal 10: "Group closure ends the group: a group member that takes it stops, and from then on the host only brings
-#   group members that fell behind to the epoch of the group closure and gives them the group closure."
+#   goal 10: "A group member that takes the group closure stops, and from then on the host only brings group members
+#   that fell behind to the epoch of the group closure and gives them the group closure."
 #   the host that took the group closure of its group takes evidence that the key of another device is copied, also
 #   after a restart
 #   guard: take_announce__g6
@@ -1900,7 +1900,7 @@ unsat trace {
   assert exists D, W1, W2. hosting(D) & moved(D, W1, W2)
 }
 # working_host_begins_no_new_epoch_as_a_new_host
-#   goal 10: "The former host takes no part in this: it learns from the new host that it is no longer the host."
+#   goal 10: "The former host, once it learns of the new one, is no longer the host."
 #   the host begins the next epoch from a group copy, as a device that is not the host does
 #   guard: continue_group__g2
 unsat trace {
@@ -1923,7 +1923,7 @@ unsat trace {
   assert exists D, W. updated_on(D, W)
 }
 # former_host_certifies_nothing_after_an_owner_key_update
-#   goal 10: "The former host takes no part in this: it learns from the new host that it is no longer the host."
+#   goal 10: "The former host, once it learns of the new one, is no longer the host."
 #   the host takes an owner key update made elsewhere and still certifies the group state it holds
 #   guard: host_certify__g1
 unsat trace {
@@ -1938,7 +1938,7 @@ unsat trace {
   assert exists D, W1, W2, B. moved(D, W1, W2) & l_honest(B) & host(l_gstate(B), D)
 }
 # host_is_not_kept_by_an_update_made_elsewhere
-#   goal 10: "The former host takes no part in this: it learns from the new host that it is no longer the host."
+#   goal 10: "The former host, once it learns of the new one, is no longer the host."
 #   the host takes an owner key update made elsewhere and is still the host
 #   free: pass_epoch hosting
 unsat trace {

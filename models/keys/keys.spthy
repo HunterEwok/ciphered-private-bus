@@ -2991,8 +2991,8 @@ lemma host_and_group_member_pass_to_the_next_epoch: exists-trace
     & not (Ex D c #x. Raised(D, c) @ x)"
 
 // The group owner closes the group and a member takes the group closure.
-// run (goal 10): the group owner closes the group and a group member takes the closure.
-//   "The group owner can close the group and may approve group closure in advance."
+// run (Group Life Cycle, 9): the group owner closes the group and a group member takes the closure.
+//   "The group owner makes group closure known, signed with the next owner key"
 lemma group_member_takes_the_group_closure: exists-trace
   "Ex A G e #i #j. ApprovedClosure(G, e) @ j & LearnedClosure(A, G, e) @ i & #j < #i
     & not (Ex z1 z2 z3 z4 #x. Moved(z1, z2, z3, z4) @ x)
@@ -3008,8 +3008,8 @@ lemma group_member_takes_the_group_closure: exists-trace
 // A device of a group that missed an owner key update takes the group closure of the
 // next epoch: it passes that epoch by the record and takes the group closure signed by the owner key
 // that group commits to.
-// run (goal 10): a group member one epoch behind passes it and takes the closure.
-//   "The group owner can close the group and may approve group closure in advance."
+// run (Group Life Cycle, 9): a group member one epoch behind passes it and takes the closure.
+//   "The group owner makes group closure known, signed with the next owner key"
 lemma member_behind_passes_an_epoch_and_takes_the_closure: exists-trace
   "Ex A O1 w1 O2 w2 s e #f #o1 #o2 #c #z #p #l.
       Founded(A, <O1, w1>) @ f & Owner(O1) @ o1 & Owner(O2) @ o2 & not (O1 = O2)
@@ -3030,7 +3030,7 @@ lemma member_behind_passes_an_epoch_and_takes_the_closure: exists-trace
 // A device of an earlier epoch whose host is gone takes a group state of the next epoch with the owner key
 // update record, brought by anybody, and its own line in that state. One device, no capture.
 // run (goal 10): with the former host lost, a group member passes the epoch and takes a new group state.
-//   "The former host takes no part in this"
+//   "The group owner can move the group to a new owner key through an owner key update."
 lemma member_behind_takes_a_new_state_without_any_host: exists-trace
   "Ex A O1 w1 O2 w2 s e H #f #p #l.
       Founded(A, <O1, w1>) @ f & Moved(A, <O1, w1>, <O2, w2>, s) @ p & Learned(A, <O2, w2>, e, H, A) @ l
@@ -3092,7 +3092,7 @@ lemma new_device_becomes_the_host_from_a_group_copy: exists-trace
 // epoch by the owner key update made on it and takes its line of a group state that names it as host. The former
 // host takes no step. Every honest step of the run is named.
 // run (goal 10): a group member takes the owner key update made on it and a group state that names it host.
-//   "The group owner makes any device the host, a group member or a new device."
+//   "The group owner makes any device the host, a new device included."
 lemma group_member_becomes_the_host_in_a_new_epoch: exists-trace
   "Ex A H O1 w1 N w2 N2 s e0 e #f #d #r0 #p0 #l0 #u #m #r #p #l #o1 #o2 #o3.
       Founded(A, <O1, w1, h(N)>) @ f & Device(H) @ d & not (A = H) & Owner(O1) @ o1 & Owner(N) @ o2 & Owner(N2) @ o3 & not (O1 = N2)
@@ -3208,7 +3208,7 @@ lemma group_state_is_approved_by_the_group_owner [heuristic={signatures}]:
 // This form is weaker than the lemma: it assumes no less and has no fewer cases that make it hold.
 // property (goal 10): a new device takes from a group copy only a group that the group owner made with the next owner
 //   key given.
-//   "The device receives the full group state as a copy that the group owner signed, saved outside the host."
+//   "The device receives the full group state as a copy that the group owner signed."
 #ifdef WITHOUT_SIGNATURE_ON_NEXT_OWNER_KEY_PROOF | WITHOUT_CHECK_OF_NEXT_OWNER_KEY_IN_GROUP_COPY
 lemma group_copy_gives_only_a_group_of_the_owner_key_named:
   "All D G N #i #o. TookCopy(D, G, N) @ i & Owner(N) @ o
@@ -3247,7 +3247,7 @@ lemma group_copy_gives_only_a_group_of_the_owner_key_named:
 // The variants WITHOUT_SIGNATURE_ON_GROUP_CLOSURE, WITHOUT_EPOCH_IN_GROUP_CLOSURE_SIGNATURE and
 // WITHOUT_NEXT_OWNER_KEY_ON_GROUP_CLOSURE are searched in the default order of the prover.
 // property (goal 10): a device takes a group closure only if the next owner key signed it.
-//   "The group owner can close the group and may approve group closure in advance."
+//   "group closure, which the group owner may sign with it in advance"
 #ifdef WITHOUT_SIGNATURE_ON_GROUP_CLOSURE | WITHOUT_EPOCH_IN_GROUP_CLOSURE_SIGNATURE | WITHOUT_NEXT_OWNER_KEY_ON_GROUP_CLOSURE | WITHOUT_CHECK_OF_NEXT_OWNER_KEY_ON_CLOSURE
 lemma group_closure_is_signed_with_the_next_owner_key:
   "All A G N e #i #c. LearnedClosure(A, G, e) @ i & Committed(G, N) @ c ==>
@@ -3265,7 +3265,7 @@ lemma group_closure_is_signed_with_the_next_owner_key [heuristic={signatures}]:
 // next_epoch_is_approved_by_the_named_next_owner_key and owner_key_update_keeps_the_cipher_suite. That it takes the
 // closure only of the epoch it holds now is a guard of the state model (`pass_epoch` in `../bus/bus.pyv`).
 // property (goal 10): a device takes the closure only of a group it was in.
-//   "Group closure ends the group: a group member that takes it stops"
+//   "A group member that takes the group closure stops"
 lemma group_closure_is_taken_only_in_its_own_group:
   "All A G e #i. LearnedClosure(A, G, e) @ i ==>
       (Ex #b. Binds(A, G) @ b & #b < #i)
@@ -3330,7 +3330,7 @@ lemma nothing_is_done_in_an_epoch_already_left:
 // the restriction `StoppedActsNothing`: the group closure and a removal stop it in that group, evidence that its
 // own key is copied and a boot count raised on an announcement of its own key stop it in every group.
 // property (goal 10): a device that took the group closure does nothing more in the group.
-//   "Group closure ends the group: a group member that takes it stops"
+//   "A group member that takes the group closure stops"
 lemma nothing_is_done_after_group_closure:
   "(All X G e #i #j. LearnedClosure(X, G, e) @ i & Acts(X, G) @ j ==> #j < #i)
  & (All X G e #i #j. LearnedClosure(X, G, e) @ i & ActsLeft(X, G) @ j ==> #j < #i)"

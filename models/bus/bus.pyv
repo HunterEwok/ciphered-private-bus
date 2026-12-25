@@ -1740,11 +1740,11 @@ safety [device_never_returns_to_an_earlier_group_state] known(D) = max_known(D)
 safety [device_holds_a_group_state_only_after_it_entered_the_group] known(D) != zero -> bound(D)
 # Group closure is the last group state, and it has no host, no members and no permissions. No other group state
 # takes its number.
-# goal 10: "Group closure ends the group: a group member that takes it stops, and from then on the host only brings
-#   group members that fell behind to the epoch of the group closure and gives them the group closure."
+# life cycle, step 9: "The group owner makes group closure known, signed with the next owner key, and it ends the group
+#   (goal 10)."
 safety [group_closure_is_the_last_group_state_of_its_epoch] closed_at(E) & issued(E2) & g_epoch(E2) = g_epoch(E) -> le_g(E2, E)
-# goal 10: "Group closure ends the group: a group member that takes it stops, and from then on the host only brings
-#   group members that fell behind to the epoch of the group closure and gives them the group closure."
+# life cycle, step 9: "The group owner makes group closure known, signed with the next owner key, and it ends the group
+#   (goal 10)."
 safety [last_number_of_an_epoch_belongs_to_group_closure] is_top(E) & issued(E) -> closed_at(E)
 # A device holds a group state of the epoch it holds, or of the epoch it left by the owner key update record alone
 # (`pass_epoch`), until it takes a group state of its epoch.
@@ -1755,8 +1755,8 @@ safety [held_group_state_is_never_of_a_later_epoch_than_the_device] known(D) != 
 # goal 10: "The group owner can move the group to a new owner key through an owner key update."
 safety [device_enters_an_epoch_only_with_its_owner_key_update] moved(D, W1, W2) -> le_e(W1, W2) & W1 != W2 & updated(W1) & upd_suite(W1) = g_suite
 # The group closure is final: a device that took it holds it, and moves to no later epoch.
-# goal 10: "Group closure ends the group: a group member that takes it stops, and from then on the host only brings
-#   group members that fell behind to the epoch of the group closure and gives them the group closure."
+# goal 10: "A group member that takes the group closure stops, and from then on the host only brings group members that
+#   fell behind to the epoch of the group closure and gives them the group closure."
 safety [device_that_took_group_closure_keeps_it] ended(D) -> closed_at(known(D))
 # A device that has stopped (`stopped`) takes no step of the bus again. One that holds evidence that its own key is
 # copied may only restart, and its session may run out; one that was removed takes
@@ -1764,8 +1764,8 @@ safety [device_that_took_group_closure_keeps_it] ended(D) -> closed_at(known(D))
 # packet, state packet or list passes in it, and the device announces no session of its own and takes no announcement,
 # no evidence and no other group closure (a port that is disabled propagates no signaling in either direction: USB 2.0,
 # 11.5.1.4). The host that took the group closure of its group is the exception (`closing`): it has not stopped.
-# goal 10: "Group closure ends the group: a group member that takes it stops, and from then on the host only brings
-#   group members that fell behind to the epoch of the group closure and gives them the group closure."
+# goal 10: "A group member that takes the group closure stops, and from then on the host only brings group members that
+#   fell behind to the epoch of the group closure and gives them the group closure."
 safety [stopped_device_takes_no_step_in_the_group] !stop_used(D)
 # The host that took the group closure of its group does one thing only: it brings the members that fell behind. It
 # starts sessions and announces them, tells a member of an epoch older than every owner key update record it keeps
@@ -1773,14 +1773,14 @@ safety [stopped_device_takes_no_step_in_the_group] !stop_used(D)
 # which stops it. It takes no other step: the steps it takes are a table of `bus_axioms.py` (the exception of the host
 # in the axiom of membership), and `bus_flags.py` writes the flag and the guard into every other step of a device.
 # The records themselves are taken from anybody (`take_state`), so bringing a member needs no step of the host here.
-# goal 10: "Group closure ends the group: a group member that takes it stops, and from then on the host only brings
-#   group members that fell behind to the epoch of the group closure and gives them the group closure."
+# goal 10: "A group member that takes the group closure stops, and from then on the host only brings group members that
+#   fell behind to the epoch of the group closure and gives them the group closure."
 safety [host_after_group_closure_only_brings_members_that_fell_behind] !close_used(D)
 # Only the host goes on after the group closure: a device the group state it held named as the host, in an epoch the
 # group owner began on it. Every other device that takes the group closure stops, a host too that reached the epoch of
 # the closure by an owner key update made elsewhere.
-# goal 10: "Group closure ends the group: a group member that takes it stops, and from then on the host only brings
-#   group members that fell behind to the epoch of the group closure and gives them the group closure."
+# goal 10: "A group member that takes the group closure stops, and from then on the host only brings group members that
+#   fell behind to the epoch of the group closure and gives them the group closure."
 safety [only_the_host_goes_on_after_group_closure] closing(D) & closed_from(D, E) -> host(E, D) & begun_on(D, oepoch(D))
 # A device never returns to an epoch it moved away from, also when the key of that epoch is the owner key again in a
 # later epoch. A device holds a group state of the epoch it holds
@@ -1808,13 +1808,13 @@ safety [missed_epochs_are_passed_one_by_one_in_order] moved(D, W1, W2) & le_e(W1
 # passes an epoch only by the record the group owner approved, and takes only the group closure the group owner
 # approved, unless the next owner key of that epoch is stolen. The owner key of an epoch, stolen, gives neither: it
 # signs group states of its epoch only (KERI, pre-rotation).
-# goal 10: "Each epoch names, by its hash, the owner key of the next epoch, which the group owner keeps apart; that
-#   key signs only three things: once, when it is made, the confirmation that it is the next owner key of this group;
-#   the owner key update into the next epoch; and group closure, which the group owner may sign with it in advance."
+# goal 10: "That key signs only three things: once, when it is made, the confirmation that it is the next owner key of
+#   this group; the owner key update into the next epoch; and group closure, which the group owner may sign with it in
+#   advance."
 safety [epoch_begins_only_by_the_group_owner_or_a_stolen_next_key] moved(D, W1, W2) & le_e(W1, W) & W != W2 & le_e(W, W2) -> own_upd(W) | stolen(nkey(W))
-# goal 10: "Each epoch names, by its hash, the owner key of the next epoch, which the group owner keeps apart; that
-#   key signs only three things: once, when it is made, the confirmation that it is the next owner key of this group;
-#   the owner key update into the next epoch; and group closure, which the group owner may sign with it in advance."
+# goal 10: "That key signs only three things: once, when it is made, the confirmation that it is the next owner key of
+#   this group; the owner key update into the next epoch; and group closure, which the group owner may sign with it in
+#   advance."
 safety [group_is_closed_only_by_the_group_owner_or_a_stolen_next_key] ended(D) -> own_closed(known(D)) | stolen(nkey(g_epoch(known(D))))
 # An uncaptured host bootstrapped a new device only as the host of an approved group state it held, which was
 # no group closure (D-Bus: only the present owner of a name receives what is sent to the name; the earlier owner is told
@@ -1854,8 +1854,8 @@ safety [session_ends_with_its_epoch_its_lifetime_or_a_stop] pending(D) & !bad(D)
 # goal 8: "Compromising a device does not expose sessions it ended before the compromise, and the attacker cannot
 #   create or read packets for those sessions."
 safety [device_never_goes_on_in_a_session_it_ended] gone(D, boot(D)) -> pending(D)
-# goal 10: "Group closure ends the group: a group member that takes it stops, and from then on the host only brings
-#   group members that fell behind to the epoch of the group closure and gives them the group closure."
+# life cycle, step 9: "The group owner makes group closure known, signed with the next owner key, and it ends the group
+#   (goal 10)."
 safety [closed_group_has_no_host_no_members_and_no_permissions] closed_at(E) -> !host(E, D) & !member(E, D) & !perm(E, D1, D2)
 # The host of a group state is one of its members.
 # System Components, host: "The group owner designates a group member as the host."
@@ -1885,7 +1885,7 @@ safety [held_certificate_is_signed_by_the_host_of_the_held_group_state] has_l(D)
   l_legit(the_l(D)) & l_gstate(the_l(D)) = known(D) & l_num(the_l(D)) = held_l(D) & !host(known(D), D)
 # A host that a later group state replaced is current no more: the certified group state a device holds is signed by
 # the key of the host of the group state the device holds now, never by the host of a state it held before.
-# goal 10: "The former host takes no part in this: it learns from the new host that it is no longer the host."
+# goal 10: "The former host, once it learns of the new one, is no longer the host."
 safety [replaced_host_certifies_nothing_a_member_holds] has_l(D) & host(l_gstate(the_l(D)), H) -> host(known(D), H)
 # A certified group state signed with the key of an uncaptured host was signed by the host itself.
 # goal 2: "The host issues a group state certificate for it with the suspensions and key revocations, signs it with
@@ -2061,7 +2061,7 @@ safety [host_without_a_group_state_has_no_session] stateless(D) -> pending(D)
 safety [new_host_takes_only_a_group_state_that_names_it] !other_host_taken
 # Every step of the host is taken by the device the group state it holds names as the host, in an epoch the group owner
 # began on it (after the group closure, by the host that took it).
-# goal 10: "The former host takes no part in this: it learns from the new host that it is no longer the host."
+# goal 10: "The former host, once it learns of the new one, is no longer the host."
 safety [only_the_current_host_acts_as_the_host] !host_used(D)
 # Every owner key update record the host keeps leads on to the next one, up to the epoch it holds: it can bring a member
 # of any epoch from the earliest one it keeps.

@@ -749,6 +749,11 @@ phrase = "They manage the group on the host and approve each change with a signa
 elements = ["cpb_core_approve_draft", "cpb_core_update_owner_key", "cpb_core_sign_group_closure", "cpb_core_poll_signature_request", "CPB_SIGNING_KEY_OWNER"]
 
 [[goal]]
+section = "System Components"
+phrase = "The bus does not store these keys."
+elements = ["cpb_core_poll_signature_request", "cpb_core_supply_signature", "cpb_sign_with_owner_key"]
+
+[[goal]]
 section = "2. Group Integrity"
 phrase = "The group owner approves a group state, which is given a unique number."
 elements = ["cpb_core_receive", "cpb_core_poll_log", "CPB_CHECK_CONFLICTING_GROUP_STATE"]
@@ -845,23 +850,13 @@ elements = ["cpb_core_update_owner_key"]
 
 [[goal]]
 section = "10. Recovery, Owner Key Update and Group Closure"
-phrase = "Group closure ends the group: a group member that takes it stops, and from then on the host only brings group members that fell behind to the epoch of the group closure and gives them the group closure."
+phrase = "A group member that takes the group closure stops, and from then on the host only brings group members that fell behind to the epoch of the group closure and gives them the group closure."
 elements = ["CPB_EVENT_STOPPED", "CPB_STOP_GROUP_CLOSED", "CPB_EVENT_GROUP_CLOSED", "CPB_ROLE_HOST_AFTER_CLOSURE", "CPB_CHECK_GROUP_CLOSED", "CPB_STATUS_GROUP_CLOSED"]
 
 [[goal]]
 section = "10. Recovery, Owner Key Update and Group Closure"
-phrase = "The group owner can close the group and may approve group closure in advance."
-elements = ["cpb_core_sign_group_closure", "CPB_DESTINATION_APPLICATION"]
-
-[[goal]]
-section = "10. Recovery, Owner Key Update and Group Closure"
-phrase = "that key signs only three things"
+phrase = "That key signs only three things"
 elements = ["cpb_core_create_group", "cpb_core_update_owner_key", "cpb_core_sign_group_closure", "CPB_SIGNING_KEY_NEXT_OWNER", "CPB_CHECK_NEXT_OWNER_KEY"]
-
-[[goal]]
-section = "10. Recovery, Owner Key Update and Group Closure"
-phrase = "The bus holds no copies of the owner keys."
-elements = ["cpb_core_poll_signature_request", "cpb_core_supply_signature", "cpb_sign_with_owner_key"]
 
 [[goal]]
 section = "10. Recovery, Owner Key Update and Group Closure"
@@ -927,6 +922,11 @@ elements = ["CPB_RECORD_BOOT_COUNT_AND_SEED", "cpb_core_start_session"]
 section = "Attacker and Assumptions"
 phrase = "The session key pair is kept only in volatile memory and is erased on restart."
 elements = ["cpb_core_init", "cpb_core_start_session"]
+
+[[goal]]
+section = "Group Life Cycle"
+phrase = "At the same time, the group owner may approve group closure in advance."
+elements = ["cpb_core_sign_group_closure", "CPB_DESTINATION_APPLICATION"]
 
 # ------------------------------------------------------- rules of docs/spec/format.md
 

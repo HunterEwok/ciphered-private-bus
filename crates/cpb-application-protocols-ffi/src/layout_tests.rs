@@ -170,7 +170,7 @@ fn setup_structures() -> Vec<Rust> {
                 max_log_records
             }
         ),
-        rust!("cpb_protocols_config", ConfigFields { struct_size, limits, max_open_transfers }),
+        rust!("cpb_protocols_config", ConfigFields { struct_size, limits, max_open_transfers, receive_window }),
         rust!(
             "cpb_protocol_definition",
             DefinitionFields {

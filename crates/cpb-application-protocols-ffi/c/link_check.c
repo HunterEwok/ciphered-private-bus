@@ -256,6 +256,7 @@ static int make_protocols(device *made)
     memset(&config, 0, sizeof config);
     config.struct_size = (uint32_t)sizeof config;
     config.max_open_transfers = OPEN_TRANSFERS;
+    config.receive_window = RECEIVE_WINDOW;
     config.limits.max_exchanges = MESSAGES;
     config.limits.longest_request_sent = LONGEST_MESSAGE;
     config.limits.max_outgoing_messages = MESSAGES;

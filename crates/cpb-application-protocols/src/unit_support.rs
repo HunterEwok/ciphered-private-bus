@@ -95,12 +95,13 @@ pub(crate) fn tables_of<'m>(plan: &Plan) -> Tables<'m> {
         requests: entries(plan.request_bytes),
         outgoing_messages: entries(plan.outgoing_bytes),
         incoming_messages: entries(plan.incoming_bytes),
+        windows: entries(plan.window_bytes),
     }
 }
 
 /// Protocols as an application makes them.
 pub(crate) fn new_protocols<D: LogicalDevice>(limits: Limits, device: &D) -> ApplicationProtocols<'static> {
-    let plan = limits.plan(device.max_open_transfers()).unwrap();
+    let plan = limits.plan(device.max_open_transfers(), device.receive_window()).unwrap();
     ApplicationProtocols::new(limits, tables_of(&plan), device).unwrap()
 }
 

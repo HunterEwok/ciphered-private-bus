@@ -69,6 +69,7 @@ structures! {
         struct_size: u32,
         limits: LimitsFields,
         max_open_transfers: u32,
+        receive_window: u32,
     }
 
     /// `cpb_protocol_definition`.

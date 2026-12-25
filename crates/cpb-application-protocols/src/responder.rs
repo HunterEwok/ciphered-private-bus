@@ -4,8 +4,6 @@
 //! The responder (`application-protocols.md` 3.6 to 3.8): the table of 3.6 is
 //! [`ApplicationProtocols::judge`], line by line and in its order.
 
-use cpb::codec::MAX_PAYLOAD_LENGTH;
-
 use crate::description::DeviceDescription;
 use crate::log::{LogCause, LogRecord};
 use crate::logical_device::LogicalDevice;
@@ -61,7 +59,7 @@ impl ApplicationProtocols<'_> {
         let verdict = self.judge(device, transfer, header, mode);
         let Verdict::Execute(_) = verdict else {
             self.carry_out(device, now, transfer, header, verdict);
-            return if whole { Next::Done } else { Next::Discard };
+            return Next::Discard;
         };
         // The requests of the standard protocols have one packet and are answered at once.
         if !whole {
@@ -70,15 +68,15 @@ impl ApplicationProtocols<'_> {
         let exchange = header.exchange;
         match transfer.protocol {
             ECHO => {
-                self.answer(device, now, transfer, exchange, |place| write_response(place, exchange, body));
+                let write = |place: &mut [u8]| write_response(place, exchange, body);
+                Next::of_answer(self.answer(device, now, transfer, exchange, write))
             }
             DEVICE_DESCRIPTION => {
-                self.answer_description(device, now, transfer, exchange, header.max_response_length, body);
+                self.answer_description(device, now, transfer, exchange, header.max_response_length, body)
             }
             TRANSFER_RECEIPT => self.answer_receipt(device, now, transfer, exchange, body),
-            _ => return Next::Store,
+            _ => Next::Store,
         }
-        Next::Done
     }
 
     /// The mode of a request, by the part of its body in packet 1.
@@ -302,9 +300,10 @@ impl ApplicationProtocols<'_> {
         slot: usize,
         has_short_packet: bool,
     ) -> bool {
-        // What packet 1 was judged by may have changed since.
-        let length = self.tables.incoming.get(slot).and_then(Option::as_ref).map_or(0, |message| message.length);
-        let first_packet = self.incoming_bytes(slot).get(..length.min(MAX_PAYLOAD_LENGTH)).unwrap_or(&[]);
+        // What packet 1 was judged by may have changed since. Behind a packet 1 that is not full lies
+        // nothing that the requester sent.
+        let length = self.tables.incoming.get(slot).and_then(Option::as_ref).map_or(0, |message| message.first_length);
+        let first_packet = self.incoming_bytes(slot).get(..length).unwrap_or(&[]);
         let mode = self.mode_of(transfer.protocol, first_packet.get(REQUEST_HEADER_LENGTH..).unwrap_or(&[]));
         let verdict = self.judge(device, transfer, header, mode);
         let Verdict::Execute(mode) = verdict else {

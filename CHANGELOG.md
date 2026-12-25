@@ -220,3 +220,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   version was changed.
 - A new device that has taken a group copy starts again after a loss of power in the middle of an owner
   key update made on it, and goes on with the update. Its records were refused at every start.
+- Application protocols: a message that is not used gets the receipt `unknown` whatever its length;
+  a transfer is counted whole as the core counts it, by the width of its receive window; a new group
+  state or session no longer makes the core refuse the first new transfers of a sender; an error kept
+  in debug mode loses its diagnostic when the diagnostics mode changes to release. The memory plan
+  of the protocols takes the receive window of the core.

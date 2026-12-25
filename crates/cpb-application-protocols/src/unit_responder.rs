@@ -339,6 +339,27 @@ fn one_device_does_not_push_out_what_is_remembered_for_another() {
 }
 
 #[test]
+fn of_as_many_records_the_one_of_the_asking_device_goes_first() {
+    let mut bench = bench();
+    // One record of each of three devices fills the table.
+    for sender in [FIRST, SECOND, THIRD] {
+        bench.message(sender, 1, LOCK, &request(1, BOOT, 1, b"open"));
+        let asked = requests(&mut bench)[0];
+        respond(&mut bench, asked, b"done");
+    }
+    bench.message(SECOND, 2, LOCK, &request(2, BOOT, 1, b"open"));
+    let asked = requests(&mut bench)[0];
+    respond(&mut bench, asked, b"done");
+    bench.sent();
+    let known = error(1, ErrorCode::RESPONSE_NOT_KEPT, Some(LogCause::ResponseNotKept));
+    let forgotten = error(1, ErrorCode::OUTCOME_UNKNOWN, Some(LogCause::OldRequest));
+    for (sender, answer) in [(FIRST, known), (SECOND, forgotten)] {
+        bench.message(sender, 3, LOCK, &request(1, BOOT, 1, b"open"));
+        assert_eq!(bench.sent(), [answer]);
+    }
+}
+
+#[test]
 fn one_device_does_not_take_the_places_of_the_others() {
     let mut bench = bench();
     // The second packets never come.
@@ -375,6 +396,66 @@ fn an_error_carries_its_cause_in_debug_mode_only() {
     bench.message(FIRST, 2, MIXED, &request(1, BOOT, 1, b"?"));
     assert_eq!(bench.sent(), [error(1, ErrorCode::MALFORMED_REQUEST, Some(LogCause::ModeNotTold))]);
     assert_eq!(bench.causes(), [LogCause::ModeNotTold; 2]);
+}
+
+/// An error that is kept, or that waits, leaves its cause behind with the debug mode
+/// (`application-protocols.md` 9.6).
+#[test]
+fn a_kept_error_loses_its_cause_in_release_mode() {
+    let mut bench = bench();
+    let too_long = request(1, BOOT, 1, b"open");
+    assert_eq!(bench.open(FIRST, 1, 3, LOCK), Handled::Taken);
+    let _ = bench.packet(FIRST, 1, 1, false, &too_long);
+    assert_eq!(bench.sent(), [error(1, ErrorCode::REQUEST_TOO_LONG, Some(LogCause::RequestTooLong))]);
+    bench.peer(FIRST).ready = false;
+    bench.message(FIRST, 2, MIXED, &request(2, BOOT, 1, b"?"));
+    assert_eq!(bench.sent(), Vec::<Vec<u8>>::new());
+    bench.peer(FIRST).ready = true;
+
+    bench.protocols.set_diagnostics_mode(DiagnosticsMode::Release);
+    assert!(!bench.protocols.tables.outgoing_messages.windows(4).any(|bytes| bytes == b"long"));
+    assert_eq!(bench.open(FIRST, 3, 3, LOCK), Handled::Taken);
+    let _ = bench.packet(FIRST, 3, 1, false, &too_long);
+    let mut sent = bench.sent();
+    sent.sort();
+    let errors = [(1, ErrorCode::REQUEST_TOO_LONG), (2, ErrorCode::MALFORMED_REQUEST)];
+    assert_eq!(sent, errors.map(|(number, code)| error(number, code, None)));
+}
+
+#[test]
+fn a_kept_response_stays_whole_in_release_mode() {
+    let mut bench = bench();
+    bench.message(FIRST, 1, LOCK, &request(1, BOOT, 1, b"open"));
+    let asked = requests(&mut bench)[0];
+    respond(&mut bench, asked, b"done");
+    let response = bench.sent();
+    bench.protocols.set_diagnostics_mode(DiagnosticsMode::Release);
+    bench.message(FIRST, 2, LOCK, &request(1, BOOT, 1, b"open"));
+    assert_eq!(bench.sent(), response);
+}
+
+/// The function that tells the mode of a request gets what the sender sent in packet 1 and nothing
+/// else, also when the packet was not full.
+#[test]
+fn the_mode_is_told_from_the_bytes_that_were_sent() {
+    let mut bench = bench();
+    let tell = |body: &[u8]| {
+        assert_eq!(body, b"short");
+        Some(RequestMode::AtMostOnce)
+    };
+    let form = RequestResponse {
+        longest_request: 2,
+        longest_response: 1,
+        modes: RequestModes::ByBody(Box::leak(Box::new(tell))),
+        notifications: Notifications::NotTaken,
+    };
+    let definition =
+        ProtocolDefinition { number: MIXED, private_name: "com.example.mixed", form: Form::RequestResponse(form) };
+    bench.protocols.define_protocol(&mut bench.device, definition).unwrap();
+    assert_eq!(bench.open(FIRST, 1, 2, MIXED), Handled::Taken);
+    let _ = bench.packet(FIRST, 1, 1, false, &request(1, BOOT, 1, b"short"));
+    let _ = bench.packet(FIRST, 1, 2, true, b"rest");
+    assert_eq!(bench.sent(), [error(1, ErrorCode::MALFORMED_REQUEST, Some(LogCause::PacketNotFull))]);
 }
 
 #[test]
@@ -587,21 +668,17 @@ fn a_discarded_message_is_forgotten_unless_an_earlier_transfer_is_wanted() {
     assert_eq!(bench.open(FIRST, 1, 8, FILES), Handled::ForApplication);
     assert_eq!(bench.open(FIRST, 2, 3, LOCK), Handled::Taken);
     let _ = bench.packet(FIRST, 2, 1, false, &request(1, BOOT, 1, &[0; 1007]));
-    let forgets = |bench: &mut Bench| {
-        let calls = core::mem::take(&mut bench.device.calls);
-        calls.into_iter().filter(|call| matches!(call, Call::Forget { .. })).collect::<Vec<_>>()
-    };
-    assert_eq!(forgets(&mut bench), []);
+    assert_eq!(bench.forgets(), []);
     // A transfer of another device does not matter.
     assert_eq!(bench.open(SECOND, 1, 3, LOCK), Handled::Taken);
     let _ = bench.packet(SECOND, 1, 1, false, &request(1, BOOT, 1, &[0; 1007]));
-    assert_eq!(forgets(&mut bench), [Call::Forget { sender: device(SECOND), threshold: 1 }]);
+    assert_eq!(bench.forgets(), [Call::Forget { sender: device(SECOND), threshold: 1 }]);
     assert_eq!(bench.packet(FIRST, 1, 1, true, b"file"), Handled::ForApplication);
-    assert_eq!(forgets(&mut bench), [Call::Forget { sender: device(FIRST), threshold: 2 }]);
+    assert_eq!(bench.forgets(), [Call::Forget { sender: device(FIRST), threshold: 2 }]);
     // The logical device is told once.
     assert_eq!(bench.ended(incoming(FIRST, 2), EndReason::Forgotten), Handled::Taken);
     bench.protocols.advance(&mut bench.device, NOW);
-    assert_eq!(forgets(&mut bench), []);
+    assert_eq!(bench.forgets(), []);
 }
 
 #[test]

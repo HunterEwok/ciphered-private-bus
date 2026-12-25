@@ -205,6 +205,8 @@ impl ApplicationProtocols<'_> {
     /// Goes on with an exchange of an earlier session from its request, as [`Self::request_message`]
     /// gave it, and sends another copy. A request of the mode at most once is not executed again:
     /// the copy brings the response that is kept, or an error that says what the responder knows.
+    /// Unlike a new request, it can be sent in the session in which the protocols were made: no
+    /// identifier of that session is needed.
     ///
     /// # Errors
     ///
@@ -301,7 +303,7 @@ impl ApplicationProtocols<'_> {
             _ => Decision::NotUnderstood,
         };
         self.decide(now, transfer, slot, decision);
-        if whole { Next::Done } else { Next::Discard }
+        if decision == Decision::NotUnderstood { Next::Discard } else { Next::Done }
     }
 
     /// The decision of a response that came whole in one packet.

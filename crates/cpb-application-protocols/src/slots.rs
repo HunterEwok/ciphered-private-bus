@@ -156,6 +156,10 @@ pub struct Incoming {
     pub(crate) protocol: u16,
     /// The exchange, once packet 1 was taken.
     pub(crate) exchange: Option<ExchangeId>,
+    /// Packet 1 is that of a response or an error.
+    pub(crate) is_answer: bool,
+    /// Bytes of packet 1, once it was taken.
+    pub(crate) first_length: usize,
     /// Increases with every packet taken: the message with the lowest has waited longest.
     pub(crate) last_step: u64,
     /// Bytes of the message, once its last packet was taken.

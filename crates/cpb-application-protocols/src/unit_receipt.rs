@@ -32,9 +32,24 @@ fn receipt(bench: &mut Bench, requester: u8, name: TransferName) -> TransferRece
     let body =
         [name.boot_count.to_be_bytes(), name.group_state_number.to_be_bytes(), name.transfer_number.to_be_bytes()];
     bench.message(requester, number, TRANSFER_RECEIPT, &request(number, BOOT, 1, &body.concat()));
-    let sent = bench.sent();
-    let [message] = sent.as_slice() else { panic!("{sent:?}") };
-    TransferReceipt::read(&message[EXCHANGE_HEADER_LENGTH..]).unwrap()
+    let calls = core::mem::take(&mut bench.device.calls);
+    let answers: Vec<_> = calls
+        .iter()
+        .filter(|call| {
+            matches!(call, Call::Open { receiver, protocol: TRANSFER_RECEIPT, .. } if *receiver == device(requester))
+        })
+        .collect();
+    assert_eq!(answers.len(), 1, "{calls:?}");
+    let mut payloads = calls.iter().filter_map(|call| match call {
+        Call::Data { payload, .. } => Some(payload),
+        _ => None,
+    });
+    let (Some(message), None) = (payloads.next(), payloads.next()) else { panic!("{calls:?}") };
+    let Some(message::FirstPacket::Response { exchange, body }) = message::read_first_packet(message) else {
+        panic!("{message:?}");
+    };
+    assert_eq!(exchange, exchange_of_peer(number));
+    TransferReceipt::read(body).unwrap()
 }
 
 fn open(bench: &mut Bench, sender: u8, number: u32) {
@@ -118,6 +133,23 @@ fn each_notification_has_the_transfer_it_was_sent_in() {
 }
 
 #[test]
+fn a_notification_has_a_transfer_once_a_packet_of_it_was_taken() {
+    let mut bench = bench();
+    bench.device.data_results.push_back(Status::Blocked);
+    let sent = bench.protocols.send_notification(&mut bench.device, NOW, &device(FIRST), LOCK, b"opened").unwrap();
+    assert_eq!(bench.protocols.notification_transfer(sent), None);
+    bench.protocols.advance(&mut bench.device, NOW);
+    let first = bench.protocols.notification_transfer(sent).unwrap();
+    assert_eq!(first.transfer_number, 1);
+    // A copy of which nothing was sent yet leaves the transfer that has carried the notification.
+    bench.device.data_results.extend([Status::Blocked, Status::NotPermitted]);
+    bench.protocols.repeat_notification(&mut bench.device, NOW, sent).unwrap();
+    assert_eq!(bench.protocols.notification_transfer(sent), Some(first));
+    bench.protocols.advance(&mut bench.device, NOW);
+    assert_eq!(bench.protocols.notification_transfer(sent), Some(first));
+}
+
+#[test]
 fn a_transfer_is_known_by_its_sender_and_its_whole_name() {
     let mut bench = bench();
     open(&mut bench, FIRST, 5);
@@ -149,16 +181,16 @@ fn a_transfer_that_was_cut_short_or_is_not_wanted_is_unknown() {
     assert_eq!(receipt(&mut bench, FIRST, name(5)), TransferReceipt::Unknown);
 
     let first = device(FIRST);
+    bench.forgets();
     let discarded = bench.protocols.discard_transfer(&mut bench.device, NOW, &first, 7);
     assert_eq!(discarded, Ok(()));
+    // It is forgotten once the earlier one is whole.
+    assert_eq!(bench.forgets(), []);
     assert_eq!(receipt(&mut bench, FIRST, name(7)), TransferReceipt::Unknown);
     assert_eq!(receipt(&mut bench, FIRST, name(6)), TransferReceipt::Incomplete);
-    // It is forgotten once the earlier one is whole.
-    let forget = Call::Forget { sender: first, threshold: 7 };
-    assert!(!bench.device.calls.contains(&forget));
-    bench.device.calls.clear();
+    assert_eq!(bench.forgets(), []);
     packet(&mut bench, FIRST, 6, 2, true);
-    assert_eq!(bench.device.calls, [forget]);
+    assert_eq!(bench.forgets(), [Call::Forget { sender: first, threshold: 7 }]);
     for (sender, number) in [(first, 6), (first, 9), (device(SECOND), 7)] {
         let refused = bench.protocols.discard_transfer(&mut bench.device, NOW, &sender, number);
         assert_eq!(refused, Err(Refusal::NotHeld));
@@ -166,6 +198,44 @@ fn a_transfer_that_was_cut_short_or_is_not_wanted_is_unknown() {
     assert_eq!(bench.open(FIRST, 8, 2, LOCK), Handled::Taken);
     let refused = bench.protocols.discard_transfer(&mut bench.device, NOW, &first, 8);
     assert_eq!(refused, Err(Refusal::NotHeld));
+}
+
+/// However many packets it has: every packet was taken, but the message was not.
+#[test]
+fn a_discarded_message_is_unknown() {
+    let mut bench = bench();
+    let mut asked = |sent: &mut dyn FnMut(&mut Bench), number, receipt_of: TransferReceipt| {
+        sent(&mut bench);
+        assert_eq!(receipt(&mut bench, FIRST, name(number)), receipt_of, "transfer {number}");
+        bench.seen();
+    };
+    let mut give = |number, protocol, message: Vec<u8>, receipt_of| {
+        asked(&mut |bench| bench.message(FIRST, number, protocol, &message), number, receipt_of);
+    };
+    let (complete, unknown) = (TransferReceipt::Complete, TransferReceipt::Unknown);
+    give(1, LOCK, notification(1, b"on"), complete);
+    give(2, LOCK, notification(1, b"on"), unknown);
+    give(3, DEVICE_DESCRIPTION, notification(3, b"?"), unknown);
+    give(4, MIXED, request(4, BOOT, 1, &[READ]), complete);
+    // Refused with an error, not understood, without a length for its response.
+    give(5, MIXED, request(5, BOOT, 1, b"?"), unknown);
+    give(6, DEVICE_DESCRIPTION, request(6, BOOT, 1, b""), unknown);
+    give(7, TRANSFER_RECEIPT, request(7, BOOT, 1, b""), unknown);
+    give(8, LOCK, request(8, BOOT, 0, b""), unknown);
+    give(9, ECHO, request(9, BOOT, 1, b"data"), complete);
+    // An answer to no exchange, and a message of an unknown kind.
+    give(10, LOCK, written(|buffer| message::write_response(buffer, exchange_of_peer(10), b"")), unknown);
+    give(11, LOCK, vec![0; EXCHANGE_HEADER_LENGTH], unknown);
+}
+
+#[test]
+fn an_answer_is_known_unless_it_is_not_understood() {
+    for (body, told) in [(b"data", TransferReceipt::Complete), (b"date", TransferReceipt::Unknown)] {
+        let mut bench = bench();
+        let exchange = bench.protocols.send_echo(&mut bench.device, NOW, &device(FIRST), b"data").unwrap();
+        bench.message(FIRST, 1, ECHO, &written(|buffer| message::write_response(buffer, exchange, body)));
+        assert_eq!(receipt(&mut bench, FIRST, name(1)), told);
+    }
 }
 
 #[test]
@@ -291,4 +361,16 @@ fn the_refusals_of_the_logical_device_are_told() {
     bench.device.open_results.push_back(Status::NotPermitted);
     let refused = bench.protocols.open_transfer(&mut bench.device, NOW, &device(FIRST), 1, FILES);
     assert_eq!(refused, Err(Refusal::NotPermitted));
+}
+
+/// Their numbers name protocols of the form, whether this device takes part in them or not.
+#[test]
+fn a_transfer_of_a_standard_protocol_is_never_opened() {
+    let mut bench = bench();
+    bench.protocols.tables.protocols.fill(None);
+    for protocol in [ECHO, DEVICE_DESCRIPTION, TRANSFER_RECEIPT] {
+        let refused = bench.protocols.open_transfer(&mut bench.device, NOW, &device(FIRST), 1, protocol);
+        assert_eq!(refused, Err(Refusal::UnknownProtocol));
+    }
+    assert!(bench.protocols.open_transfer(&mut bench.device, NOW, &device(FIRST), 1, FILES).is_ok());
 }

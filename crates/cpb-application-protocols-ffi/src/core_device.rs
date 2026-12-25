@@ -22,11 +22,18 @@ use cpb_ffi::transfer_api as transfers;
 use crate::memory::{reference, struct_size_of, values};
 use crate::status::{Failure, direction_of, end_reason_of};
 
+/// What the configuration of the protocols says of the limits of the core.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct CoreLimits {
+    pub(crate) max_open_transfers: u32,
+    pub(crate) receive_window: u32,
+}
+
 /// A live core for the time of one call, and the bytes that the event of the call lends.
 #[derive(Debug)]
 pub(crate) struct CoreDevice {
     core: *mut CoreHandle,
-    max_open_transfers: u32,
+    limits: CoreLimits,
     lent: LentBytes,
 }
 
@@ -65,8 +72,8 @@ impl CoreDevice {
     ///
     /// `core` is null or a handle of `cpb_core_init`, and nothing else uses it as long as this value.
     #[allow(unsafe_code, reason = "borrows the core behind a handle for one call")]
-    pub(crate) unsafe fn new(core: *mut CoreHandle, max_open_transfers: u32) -> Result<Self, Failure> {
-        let device = Self { core, max_open_transfers, lent: LentBytes { bytes: core::ptr::null(), length: 0 } };
+    pub(crate) unsafe fn new(core: *mut CoreHandle, limits: CoreLimits) -> Result<Self, Failure> {
+        let device = Self { core, limits, lent: LentBytes { bytes: core::ptr::null(), length: 0 } };
         device.read_state().map_err(Refusal::LogicalDevice)?;
         Ok(device)
     }
@@ -249,7 +256,11 @@ impl LogicalDevice for CoreDevice {
     }
 
     fn max_open_transfers(&self) -> u32 {
-        self.max_open_transfers
+        self.limits.max_open_transfers
+    }
+
+    fn receive_window(&self) -> u32 {
+        self.limits.receive_window
     }
 
     #[allow(unsafe_code, reason = "calls a function of the core")]

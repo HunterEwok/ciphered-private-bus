@@ -29,6 +29,13 @@ paths = ["models/keys/", "check.yml"]
 only_in_a_pull_request = true
 paths = ["release.toml"]
 """
+# The script that tries an archive of a release, the programs in C it builds, and the file they read.
+RUN_IN_A_REHEARSAL = (
+    ".github/scripts/try_archive.sh",
+    "crates/cpb-application-protocols-ffi/c/link_check.c",
+    "crates/cpb-ffi/c/link_check.c",
+    "crates/cpb-ffi/testdata/group-of-four.bin",
+)
 NO_COMMIT = "0" * 40
 NAMELESS = ("-c", "user.name=Test", "-c", "user.email=test@example.org", "-c", "core.hooksPath=/dev/null")
 
@@ -151,6 +158,12 @@ class RepositoryTest(unittest.TestCase):
                 with self.subTest(part=name, path=path):
                     self.assertEqual((c.ROOT / path).is_dir(), path.endswith("/"))
                     self.assertTrue((c.ROOT / path).exists())
+
+    def test_what_a_rehearsal_runs_starts_one(self) -> None:
+        for path in RUN_IN_A_REHEARSAL:
+            with self.subTest(path):
+                self.assertTrue((c.ROOT / path).is_file())
+                self.assertTrue(c.has_changed(c.parts()["release-rehearsal"], [path], c.PULL_REQUEST))
 
 
 if __name__ == "__main__":

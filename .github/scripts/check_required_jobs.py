@@ -38,7 +38,6 @@ ALWAYS = "always()"
 # The workflows a pull request starts beside ci.yml, with the reason.
 STANDALONE = {
     "hygiene.yml": "runs again when the title or the description of the pull request changes, and is required itself",
-    "codeql.yml": "has a rule of its own, which requires code scanning results",
 }
 PULL_REQUEST_EVENTS = {"pull_request", "pull_request_target"}
 CALL_EVENT = "workflow_call"

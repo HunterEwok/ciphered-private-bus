@@ -6,9 +6,8 @@
 # needs no change of the settings. A new workflow is called here and named in `needs` of `ci-ok`;
 # .github/scripts/check_required_jobs.py fails if one is forgotten.
 #
-# Two workflows stay on their own, both required too. `hygiene` reads the title and the description of the pull
-# request and runs again when they change, which here would start everything again. `codeql` has a rule of its own,
-# "Require code scanning results".
+# `hygiene` stays on its own and is required too: it reads the title and the description of the pull request and runs
+# again when they change, which here would start everything again.
 #
 # The parts in .github/changes.toml run only when their files change. That is a condition of a job and not a filter
 # `paths` of a workflow, since a required check that never starts would block the merge.
@@ -60,6 +59,14 @@ jobs:
 
   code-coverage:
     uses: ./.github/workflows/code-coverage.yml
+
+  # What the analysis finds is the matter of the rule "Require code scanning results"; that it ran at all is that of
+  # `ci-ok`.
+  codeql:
+    permissions:
+      contents: read # to check out the code
+      security-events: write # to upload the results to code scanning
+    uses: ./.github/workflows/codeql.yml
 
   conformance:
     uses: ./.github/workflows/conformance.yml
@@ -126,6 +133,7 @@ jobs:
       - bus-ivy
       - citation
       - code-coverage
+      - codeql
       - conformance
       - format
       - front-page

@@ -8,8 +8,9 @@
 [part.keys-proverif]
 paths = [".github/workflows/keys-proverif.yml", "models/keys-proverif/"]
 
-# A rehearsal of a release, so that a change to how one is made is tried before it is merged. On the main branch the
-# maintainer starts one by hand (docs/releases.md).
+# A rehearsal of a release, so that a change to how one is made, or to the programs in C that try its libraries, is
+# tried before it is merged: only here do they run on macOS and Windows. On the main branch the maintainer starts one
+# by hand (docs/releases.md).
 [part.release-rehearsal]
 only_in_a_pull_request = true
 paths = [
@@ -21,4 +22,7 @@ paths = [
   ".github/scripts/try_archive.sh",
   ".github/workflows/release-files.yml",
   ".github/workflows/release.yml",
+  "crates/cpb-application-protocols-ffi/c/",
+  "crates/cpb-ffi/c/",
+  "crates/cpb-ffi/testdata/group-of-four.bin",
 ]

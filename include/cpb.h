@@ -2925,11 +2925,12 @@ cpb_status cpb_core_open_short_code_window(
 cpb_status cpb_core_close_short_code_window(cpb_core *core, uint64_t now);
 
 /**
- * Host: takes the digits of a short bootstrapping code that a person typed, for one bootstrapping
- * and a limited time, and answers the next ShortCodeAnnouncement with them. It closes the code
- * after CPB_MAX_SHORT_CODE_FAILURES failed checks, and in suite 0x0005 also after
- * CPB_MAX_SHORT_CODE_FAILURES_IN_A_ROW in a row, until a person types it again (format 8.6). Not
- * thread-safe: call it for one object from one thread at a time.
+ * Host: takes the digits of a short bootstrapping code that a person entered, directly or through a
+ * group member that conveys it, for one bootstrapping and a limited time, and answers the next
+ * ShortCodeAnnouncement with them. It closes the code after CPB_MAX_SHORT_CODE_FAILURES failed
+ * checks, and in suite 0x0005 also after CPB_MAX_SHORT_CODE_FAILURES_IN_A_ROW in a row, until a
+ * person types it again (format 8.6). Not thread-safe: call it for one object from one thread at a
+ * time.
  *
  * @param core The core.
  * @param now The monotonic time in milliseconds.

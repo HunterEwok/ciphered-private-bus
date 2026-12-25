@@ -195,8 +195,8 @@ document adds the following terms for parts of messages.
   names the code on the wire, and the value with which a new device shows that it knows the
   secret.
 - **Short bootstrapping code.** A number of eight decimal digits, eleven in suite 0x0005,
-  that a person types on the host, issued by the new device and checked with SPAKE2+, or with
-  SESPAKE in suite 0x0005 (Section 8.6).
+  that a person enters on the host, directly or through a group member that conveys it, issued by
+  the new device and checked with SPAKE2+, or with SESPAKE in suite 0x0005 (Section 8.6).
 - **Admission request.** What the host holds about a new device it has bootstrapped until the group
   owner decides on it: its code number, its key and the display name it proposes (Section 8.5).
 - **Key pointer.** The value in the clear at the start of a packet by which the receiver finds the
@@ -734,6 +734,7 @@ enum : uint16 {
     echo(0x0001),
     device_description(0x0002),
     transfer_receipt(0x0003),
+    membership_request(0x0005),
     private_use_first(0xF000),
     private_use_last(0xFFFF)
 } ApplicationProtocol;             /* Section 16.4 */
@@ -777,7 +778,7 @@ opaque TreeHash[Nh];               /* a node of the tree of lines, Section 6.2 *
   transfer. The bus does not interpret it ([GOALS], goal 3) and takes every value. Values
   0xF000-0xFFFF are for private use within a group; other values are assigned as Section 16.4 says;
   0x0000 is reserved. [Application Protocols](application-protocols.md)
-  defines 0x0001 to 0x0003.
+  defines 0x0001 to 0x0003, and [Membership Request](membership-request.md) defines 0x0005.
 
 ## 6. Group State Messages
 
@@ -1712,14 +1713,14 @@ approves with the group state (Section 6.3).
 
 ### 8.6. Short Bootstrapping Code
 
-A short bootstrapping code is a number that a person reads off a new device and types on the host,
-as the setup passcode of Matter: eight decimal digits, from 00000001 to 99999998, other than
-11111111, 22222222, 33333333, 44444444, 55555555, 66666666, 77777777, 88888888, 12345678 and
-87654321, which Matter also excludes ([MATTER-SDK], `IsValidSetupPIN`: "SHALL be restricted to the
-values 0x0000001 to 0x5F5E0FE (00000001 to 99999998 in decimal), excluding the invalid Passcode
-values"). That leaves 99 999 988 codes; suite 0x0005 has codes of eleven digits (below). The new
-device issues the code, chosen at random from them,
-and shows it or has it printed on it; the code names neither the group nor the new device. It stands
+A short bootstrapping code is a number that a person reads off a new device and enters on the host,
+directly or through a group member that conveys it, as the setup passcode of Matter: eight decimal
+digits, from 00000001 to 99999998, other than 11111111, 22222222, 33333333, 44444444, 55555555,
+66666666, 77777777, 88888888, 12345678 and 87654321, which Matter also excludes ([MATTER-SDK],
+`IsValidSetupPIN`: "SHALL be restricted to the values 0x0000001 to 0x5F5E0FE (00000001 to 99999998
+in decimal), excluding the invalid Passcode values"). That leaves 99 999 988 codes; suite 0x0005 has
+codes of eleven digits (below). The new device issues the code, chosen at random from them, and
+shows it or has it printed on it; the code names neither the group nor the new device. It stands
 beside the bootstrapping codes of Section 8.1, which it does not replace.
 
 The code is checked with SPAKE2+ ([RFC9383]), and in suite 0x0005 with SESPAKE ([RFC8133], below).
@@ -1858,8 +1859,9 @@ the group:
   bootstrapping code (Section 8.1), and closes it after `max_short_code_failures` failed checks of
   confirmV: an attacker who poses as a new device also makes one guess for each attempt. The host
   keeps a short bootstrapping code and its counts only in volatile memory: a restart of the host
-  closes the code, and a person types it on the host again, as a person opens a new window on the
-  device, so that no restart gives an attacker further attempts.
+  closes the code, and a person enters it on the host again, directly or through a group member that
+  conveys it, as a person opens a new window on the device, so that no restart gives an attacker
+  further attempts.
 - **End of the registration.** When the new device takes the bootstrap packet (Section 9.9), with
   whichever bootstrapping code, creates a group (Section 11.2) or takes a group copy (Section 11.5),
   it MUST delete the registration and the count of failed attempts from nonvolatile memory and erase
@@ -3530,7 +3532,9 @@ suite 0x0004, and with SESPAKE on id-tc26-gost-3410-2012-256-paramSetA in suite 
 | 0x0001 | echo | [Application Protocols](application-protocols.md), Section 4 |
 | 0x0002 | device_description | [Application Protocols](application-protocols.md), Section 5 |
 | 0x0003 | transfer_receipt | [Application Protocols](application-protocols.md), Section 6 |
-| 0x0004-0xEFFF | unassigned | |
+| 0x0004 | unassigned | |
+| 0x0005 | membership_request | [Membership Request](membership-request.md) |
+| 0x0006-0xEFFF | unassigned | |
 | 0xF000-0xFFFF | private use | |
 
 ### A.5. Labels

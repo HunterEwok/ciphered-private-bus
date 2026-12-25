@@ -857,6 +857,10 @@
           "value": 3
         },
         {
+          "name": "membership_request",
+          "value": 5
+        },
+        {
           "name": "private_use_first",
           "value": 61440
         },

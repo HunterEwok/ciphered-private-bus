@@ -136,6 +136,12 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   Response, with which a device answers a request and recognizes repeated copies of it, and the protocols
   Echo (0x0001), Device Description (0x0002) and Transfer Receipt (0x0003), the first numbers in the
   registry of application protocols of the message format.
+- Application protocol Membership Request (0x0005) in `docs/spec/membership-request.md`: a group
+  member conveys the bootstrapping code of a new device to the host, obtains a code that the host
+  issues, asks what has become of a code, and tells the host that it is leaving the group. The group
+  owner decides on the host as before. A short bootstrapping code can thus be entered on the host
+  through a group member, which the goals and the message format now say. The protocol is not
+  implemented yet.
 - C interface of the bus in `docs/spec/api.md`, part of the specification with the goals, the
   glossary and the message format: a core without input or output that the
   application drives with messages, time, random bytes and commands, and that answers with

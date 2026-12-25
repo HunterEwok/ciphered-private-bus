@@ -966,7 +966,8 @@ against real devices without change, and a failed run is repeated from its seed.
 The bus gives transfers between devices that the group state permits. Applications build on them,
 outside the core: roles such as administrators, named channels and their publications, stored copies
 of data and their lifetimes, secrets that are delivered only to devices online and never stored,
-recovery of the group owner's keys, and a device leaving the group by its own choice.
+recovery of the group owner's keys, and a device leaving the group by its own choice. For the last,
+the application protocol [Membership Request](membership-request.md) defines a request to the host.
 
 An application can keep the group copy in more than one place, for example in storage of the group
 owner outside the devices and on other devices of the group owner in the group, sending it there in

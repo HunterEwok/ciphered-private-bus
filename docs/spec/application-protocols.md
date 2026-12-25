@@ -120,7 +120,9 @@ implementation of the protocol on that device, above the CPB logical device.
 
 Request and Response (Section 3) is a form and has no number of its own. A number tells the
 application how to read a payload, and a request whose body is not defined cannot be read, so each
-protocol that uses the form has its own number.
+protocol that uses the form has its own number. Membership Request (0x0005), with which a group
+member asks the host for what only the group owner decides, also uses the form and is defined in a
+document of its own ([MEMBERSHIP-REQUEST]).
 
 ```text
 requester                                              responder
@@ -887,6 +889,8 @@ protocol.
   Advisory, 7 April 2014, <https://openssl-library.org/news/secadv/20140407.txt>.
 - [DBUS] "D-Bus Specification", version 0.43, section Message Protocol: Valid Names,
   <https://dbus.freedesktop.org/doc/dbus-specification.html>.
+- [MEMBERSHIP-REQUEST] "Ciphered Private Bus: Membership Request",
+  [membership-request.md](membership-request.md).
 - [USB2] USB Implementers Forum, "Universal Serial Bus Specification", Revision 2.0,
   27 April 2000.
 - [RFC792] Postel, J., "Internet Control Message Protocol", STD 5, RFC 792,

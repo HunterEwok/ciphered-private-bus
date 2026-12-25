@@ -168,6 +168,7 @@ values = [
   { name = "CPB_APPLICATION_PROTOCOL_ECHO", value = 1, format_value = "echo", description = "Echo." },
   { name = "CPB_APPLICATION_PROTOCOL_DEVICE_DESCRIPTION", value = 2, format_value = "device_description", description = "Device Description." },
   { name = "CPB_APPLICATION_PROTOCOL_TRANSFER_RECEIPT", value = 3, format_value = "transfer_receipt", description = "Transfer Receipt." },
+  { name = "CPB_APPLICATION_PROTOCOL_MEMBERSHIP_REQUEST", value = 5, format_value = "membership_request", description = "Membership Request (membership-request.md). The library does not implement it." },
   { name = "CPB_APPLICATION_PROTOCOL_PRIVATE_USE_FIRST", value = 61440, format_value = "private_use_first", description = "The first number for private use." },
   { name = "CPB_APPLICATION_PROTOCOL_PRIVATE_USE_LAST", value = 65535, format_value = "private_use_last", description = "The last number for private use." },
 ]

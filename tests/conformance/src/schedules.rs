@@ -4,9 +4,12 @@
 //! What the fuzzers of schedules share: the steps that the devices of a group and its owner take in them,
 //! the calls judged from the history, and the group after its schedule, which works again.
 
+use std::collections::BTreeMap;
+
+use cpb_simulator::storage::RecordName;
 use cpb_simulator::world::Happening;
 use cpb_simulator::{Faults, Participant, Random, World};
-use cpb_sys::{cpb_cipher_suite, cpb_event_kind, cpb_role, cpb_status};
+use cpb_sys::{cpb_cipher_suite, cpb_event_kind, cpb_record_kind, cpb_role, cpb_status};
 
 use crate::account::{NamedDevice, account};
 use crate::group::{Group, begin_member_sessions, event_kinds, reported, settle_network, state_of, step, step_ok};
@@ -244,6 +247,56 @@ pub fn works_again(world: &mut World, test: &str, group: &Group) -> Result<(), F
     )
 }
 
+/// How often since `since` a device started from a record of `kind` that its core had asked to delete, since the
+/// deletion was not carried out, and from another of that kind that it asked to write later.
+#[must_use]
+pub fn starts_beside_a_kept_record(world: &World, since: usize, kind: cpb_record_kind) -> usize {
+    let entries = world.history.get(since..).unwrap_or_default();
+    (0..world.devices.len())
+        .map(|device| {
+            let mut asked: BTreeMap<RecordName, LastRequest> = BTreeMap::new();
+            let mut starts = 0_usize;
+            let of_the_device =
+                entries.iter().enumerate().filter(|(_, entry)| entry.participant == Participant::Device(device));
+            for (place, entry) in of_the_device {
+                match &entry.happening {
+                    Happening::StoreAsked { name, record, .. } if name.kind == kind.0 => {
+                        let last =
+                            if record.is_some() { LastRequest::Write(place) } else { LastRequest::Delete(place) };
+                        asked.insert(*name, last);
+                    }
+                    Happening::RecordsHeld(records) => {
+                        let held: Vec<LastRequest> =
+                            records.iter().filter_map(|(name, _)| asked.get(name).copied()).collect();
+                        starts = starts.saturating_add(usize::from(has_a_write_after_a_deletion(&held)));
+                    }
+                    _ => {}
+                }
+            }
+            starts
+        })
+        .fold(0, usize::saturating_add)
+}
+
+/// The last request of a core for one record, with its place in the history.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LastRequest {
+    /// To write it.
+    Write(usize),
+    /// To delete it.
+    Delete(usize),
+}
+
+/// Whether one of the records was last to be written after another was last to be deleted.
+fn has_a_write_after_a_deletion(held: &[LastRequest]) -> bool {
+    held.iter().any(|deleted| {
+        let LastRequest::Delete(deletion) = deleted else {
+            return false;
+        };
+        held.iter().any(|written| matches!(written, LastRequest::Write(write) if write > deletion))
+    })
+}
+
 /// Records the account of a schedule that failed and is played again, and gives it, so that the test can say it
 /// too.
 ///
@@ -266,4 +319,46 @@ pub fn tell_the_run(
     };
     record(world, claim, &told, false)?;
     Ok(told)
+}
+
+#[cfg(test)]
+mod tests {
+    use cpb_simulator::storage::RecordName;
+    use cpb_simulator::world::{Entry, Happening, RecordMark};
+    use cpb_simulator::{DeviceConfig, Participant, World};
+    use cpb_sys::{cpb_cipher_suite, cpb_record_kind};
+
+    use super::starts_beside_a_kept_record;
+
+    const SEED: u64 = 1;
+    const KIND: cpb_record_kind = cpb_record_kind::CPB_RECORD_ADMISSION_REQUEST;
+    const DECIDED: RecordName = RecordName { kind: KIND.0, index: 0 };
+    const LATER: RecordName = RecordName { kind: KIND.0, index: 1 };
+    const MARK: RecordMark = RecordMark { length: 1, hash: 1 };
+
+    fn write(name: RecordName) -> Happening {
+        Happening::StoreAsked { store_id: 0, name, record: Some(MARK) }
+    }
+
+    fn starts(happenings: Vec<Happening>) -> usize {
+        let mut world = World::new(SEED);
+        let suite = cpb_cipher_suite::CPB_CIPHER_SUITE_P256_CHACHA20POLY1305_SHA256;
+        world.add_device("host", DeviceConfig::new(suite));
+        let entries =
+            happenings.into_iter().map(|happening| Entry { time: 0, participant: Participant::Device(0), happening });
+        world.history.extend(entries);
+        starts_beside_a_kept_record(&world, 0, KIND)
+    }
+
+    /// Only a start from both records counts, and only if the later one was asked for after the deletion.
+    #[test]
+    fn a_start_from_a_kept_record_and_a_later_one_is_counted() {
+        let delete = Happening::StoreAsked { store_id: 0, name: DECIDED, record: None };
+        let held = |names: &[RecordName]| Happening::RecordsHeld(names.iter().map(|name| (*name, MARK)).collect());
+        let both = held(&[DECIDED, LATER]);
+        assert_eq!(starts(vec![write(DECIDED), delete.clone(), write(LATER), both.clone()]), 1);
+        assert_eq!(starts(vec![write(DECIDED), write(LATER), delete.clone(), both.clone()]), 0);
+        assert_eq!(starts(vec![write(DECIDED), delete.clone(), write(LATER), held(&[LATER])]), 0);
+        assert_eq!(starts(vec![write(DECIDED), delete, write(DECIDED), write(LATER), both]), 0);
+    }
 }

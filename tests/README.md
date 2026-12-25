@@ -324,8 +324,10 @@ copies and changes of the host, with the oracle of the bus model after every ste
 `fuzz_failing_storage.rs` plays such schedules while the applications carry out, fail or delay each write
 and deletion that a core asks for and the power fails at any moment, also between a request and its
 answer: every device has to start again from the records it holds. Requests for one record are carried out in
-the order in which the core made them, those for different records in any order. One of its two fuzzers also bootstraps
-new devices, which the group owner admits or refuses. Every run of the schedules of `fuzz_schedules.rs`
+the order in which the core made them, those for different records in any order. One of its two fuzzers also
+bootstraps new devices, which the group owner admits or refuses; one of its steps lets the deletion of the
+record of a decided request fail, brings another new device and restarts the host, and the run says in how
+many of its schedules a host started from both records. Every run of the schedules of `fuzz_schedules.rs`
 also plays the ones named in `KEPT_SCHEDULES`, whatever its number of inputs. A message or a code that is
 taken is judged as well as one that is refused: what a signature or an authentication tag covers has to
 be what a participant made, and a refusal has to name its check and to change nothing. The messages of

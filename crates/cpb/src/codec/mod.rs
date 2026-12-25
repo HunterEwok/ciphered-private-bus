@@ -30,52 +30,75 @@ mod session;
 mod suite;
 mod writer;
 
-pub use bootstrap::{
+pub(crate) use bootstrap::{
     BootstrapDeviceAnnouncement, BootstrapHostAnnouncement, BootstrappingCode, BootstrappingCodeFromDevice,
     BootstrappingCodeNamedDevice, NewDeviceAnnouncement, ShortCodeAnnouncement, ShortCodeConfirmation,
     ShortCodeDeviceAnnouncement, ShortCodeDeviceConfirmation, ShortCodeHostAnnouncement,
 };
-pub use common::{
+pub(crate) use common::{
     DisplayName, Group, GroupStateLine, InclusionProof, KeyAbsenceProof, NamedLine, NextOwnerKey, ProvenKey,
     ProvenLine, SaltedName,
 };
-pub use derived::{
+pub(crate) use derived::{
     BinderInput, KdfContext, KdfLabel, KeyContext, Label, NewDeviceContentNamed, NewDeviceContentUnnamed, RefHashInput,
-    RefHashValue, ShortCodeContext, SignatureContentPrefix, label,
+    RefHashValue, ShortCodeContext, label,
 };
-pub use error::{Check, DecodeError, EncodeError, EncodeProblem, Place};
-pub use frame::{
-    AnyMessage, MESSAGE_HEADER_LENGTH, MessageHeader, message_header_bytes, named_cipher_suite, read_message_header,
-    split_signature,
-};
+#[doc(hidden)]
+pub use error::EncodeError;
+pub(crate) use error::{Check, DecodeError, EncodeProblem, Place};
+#[doc(hidden)]
+pub use frame::{AnyMessage, MESSAGE_HEADER_LENGTH};
 pub(crate) use frame::{is_later_minor_version, read_whole};
-pub use group_copy::{GroupCopy, NextOwnerKeyProof};
-pub use group_state::{
-    DisplayNames, FullGroupState, GroupClosure, GroupState, GroupStateCertificate, NewLine, OwnerKeyUpdate,
-    write_new_full_group_state,
+pub(crate) use frame::{message_header_bytes, named_cipher_suite, read_message_header, split_signature};
+pub(crate) use group_copy::NextOwnerKeyProof;
+pub(crate) use group_state::{
+    FullGroupState, GroupClosure, GroupStateCertificate, NewLine, OwnerKeyUpdate, write_new_full_group_state,
 };
-pub use kinds::{Exchange, MessageKind, PacketKind};
-pub use line_set::{
-    LineRun, LineSet, LineSetForm, LineSetShape, bitmap_indexes, bitmap_length, encode_line_set, encode_line_set_of,
+pub use kinds::MessageKind;
+pub(crate) use kinds::{Exchange, PacketKind};
+pub(crate) use line_set::{LineSet, bitmap_length};
+pub(crate) use list::{Element, List};
+pub(crate) use numbers::*;
+pub use numbers::{
+    MAX_DISPLAY_NAME_LENGTH, MAX_PAYLOAD_LENGTH, MAX_PBKDF_ITERATIONS, MIN_PACKET_NUMBER, MIN_PBKDF_ITERATIONS,
 };
-pub use list::{Element, LengthWidth, List, ListIter, write_elements};
-pub use numbers::*;
-pub use packet::{
+#[doc(hidden)]
+pub use numbers::{OWN_MAJOR_VERSION, OWN_MINOR_VERSION};
+#[doc(hidden)]
+pub use packet::PacketContent;
+pub(crate) use packet::{
     BootstrapAckPacketContent, BootstrapPacketContent, CertificatePacketContent, DataPacketContent,
-    EvidencePacketContent, GroupStateUpdatePacketContent, LinePacketContent, PACKET_BLOCK_LENGTH, PACKET_HEADER_LENGTH,
-    Packet, PacketContent, PacketHeader, SetupPacketContent, StateRequestPacketContent, UpdateUnavailablePacketContent,
+    EvidencePacketContent, GroupStateUpdatePacketContent, LinePacketContent, PACKET_HEADER_LENGTH, Packet,
+    PacketHeader, SetupPacketContent, StateRequestPacketContent, UpdateUnavailablePacketContent,
     longer_than_any_packet, packet_blocks,
 };
-pub use reader::Reader;
-pub use session::{
+pub(crate) use reader::Reader;
+pub(crate) use session::{
     AddressedSessionAnnouncement, AnnouncedSession, Announcement, AnnouncementWithLine, AnnouncementWithState,
-    CopiedKeyEvidence, HostLine, KeyNotInGroup, SessionAnnouncement,
+    CopiedKeyEvidence, KeyNotInGroup, SessionAnnouncement,
 };
-pub use suite::{
-    CipherSuite, FailureUnit, MGM_LONGEST_PACKET_BLOCKS, REGISTERED_SUITES, SESPAKE_CODE_DIGITS,
-    SPAKE2_PLUS_CODE_DIGITS, SuiteLengths,
+pub use suite::{CipherSuite, FailureUnit, REGISTERED_SUITES, SuiteLengths};
+#[doc(hidden)]
+pub use writer::SliceWriter;
+pub(crate) use writer::{Counter, Sink};
+
+// The format names one field of each of these two messages after the message itself
+// (`group_state_number`, `host_line`). Clippy takes such a name for a repetition unless the type and
+// the field are open, so these two are, and the fields keep the names of the format.
+#[doc(hidden)]
+pub use {group_state::GroupState, session::HostLine};
+
+// What only the tests of the crate take from here.
+#[cfg(test)]
+pub(crate) use {
+    derived::SignatureContentPrefix,
+    group_copy::GroupCopy,
+    group_state::DisplayNames,
+    line_set::{LineRun, LineSetForm, encode_line_set},
+    list::{LengthWidth, write_elements},
+    packet::PACKET_BLOCK_LENGTH,
+    suite::MGM_LONGEST_PACKET_BLOCKS,
 };
-pub use writer::{Counter, Sink, SliceWriter};
 
 #[cfg(test)]
 mod unit_limits;

@@ -7,7 +7,7 @@
 //!
 //! A host has one exchange for each open bootstrapping code, at the slot of the code; a new device
 //! has one, at slot 0. An exchange belongs to the own session and ends with it. The secret of the
-//! code comes into the keys as a value ([`KeyShare`] and the code secret), whatever kind of code it
+//! code comes into the keys as a value (`KeyShare` and the code secret), whatever kind of code it
 //! is of; with a short code it is the shared key of SPAKE2+ or SESPAKE, once the other side is checked
 //! (see [`super::short_code_exchange`]).
 //!
@@ -54,7 +54,7 @@ const SECTION_KEYS: &CStr = c"format 10.2";
 const SECTION_ENCAPSULATION: &CStr = c"format 4.9";
 
 /// The exchanges of a new device.
-pub const NEW_DEVICE_EXCHANGES: usize = 1;
+pub(crate) const NEW_DEVICE_EXCHANGES: usize = 1;
 /// The slot of the exchange of a new device.
 pub(super) const OWN_EXCHANGE: usize = 0;
 
@@ -87,7 +87,7 @@ fn sum<const N: usize>(fields: [usize; N]) -> usize {
 
 /// Bytes of a `NewDeviceAnnouncement` of `suite` (format 8.2).
 #[must_use]
-pub fn new_device_announcement_length(suite: CipherSuite) -> usize {
+pub(crate) fn new_device_announcement_length(suite: CipherSuite) -> usize {
     let lengths = suite.lengths();
     sum([
         MESSAGE_HEADER_LENGTH,
@@ -102,7 +102,7 @@ pub fn new_device_announcement_length(suite: CipherSuite) -> usize {
 
 /// Bytes of a `BootstrapHostAnnouncement` of `suite` (format 8.3).
 #[must_use]
-pub fn host_answer_length(suite: CipherSuite) -> usize {
+pub(crate) fn host_answer_length(suite: CipherSuite) -> usize {
     let lengths = suite.lengths();
     sum([
         MESSAGE_HEADER_LENGTH,
@@ -119,7 +119,7 @@ pub fn host_answer_length(suite: CipherSuite) -> usize {
 
 /// Bytes of a `BootstrapDeviceAnnouncement` of `suite` (format 8.4).
 #[must_use]
-pub fn device_answer_length(suite: CipherSuite) -> usize {
+pub(crate) fn device_answer_length(suite: CipherSuite) -> usize {
     let lengths = suite.lengths();
     sum([
         MESSAGE_HEADER_LENGTH,
@@ -134,19 +134,19 @@ pub fn device_answer_length(suite: CipherSuite) -> usize {
 
 /// Bytes of the longest bootstrap packet of `suite` (format 9.9).
 #[must_use]
-pub fn longest_bootstrap_packet(suite: CipherSuite) -> usize {
+pub(crate) fn longest_bootstrap_packet(suite: CipherSuite) -> usize {
     packet_length(suite, sum([PACKET_KIND_FIELD, group_state_length(suite), longest_line(suite), longest_proof(suite)]))
 }
 
 /// Bytes of the longest bootstrap acknowledgement of `suite` (format 9.9).
 #[must_use]
-pub fn longest_bootstrap_ack(suite: CipherSuite) -> usize {
+pub(crate) fn longest_bootstrap_ack(suite: CipherSuite) -> usize {
     packet_length(suite, sum([PACKET_KIND_FIELD, NAME_LENGTH_FIELD, MAX_DISPLAY_NAME_LENGTH]))
 }
 
 /// Bytes of the longest message of bootstrapping of `suite`, of either side.
 #[must_use]
-pub fn longest_bootstrapping_message(suite: CipherSuite) -> usize {
+pub(crate) fn longest_bootstrapping_message(suite: CipherSuite) -> usize {
     new_device_announcement_length(suite)
         .max(host_answer_length(suite))
         .max(device_answer_length(suite))
@@ -161,7 +161,7 @@ pub fn longest_bootstrapping_message(suite: CipherSuite) -> usize {
 /// Bytes of the longest content a side of the exchange signs with its device key in `suite` (format 3.4,
 /// 8.2).
 #[must_use]
-pub fn longest_exchange_signature_content(suite: CipherSuite) -> usize {
+pub(crate) fn longest_exchange_signature_content(suite: CipherSuite) -> usize {
     let group = group_length(suite);
     let announcement = new_device_announcement_length(suite).max(short_code_exchange::announcement_length(suite));
     let new_device = sum([NEW_DEVICE_CONTENT_START, group, announcement]);
@@ -174,7 +174,7 @@ pub fn longest_exchange_signature_content(suite: CipherSuite) -> usize {
 
 /// Bytes the core keeps for one exchange in `suite`, apart from its slot.
 #[must_use]
-pub fn exchange_bytes_length(suite: CipherSuite) -> usize {
+pub(crate) fn exchange_bytes_length(suite: CipherSuite) -> usize {
     let lengths = suite.lengths();
     sum([
         lengths.device_key,
@@ -189,7 +189,7 @@ pub fn exchange_bytes_length(suite: CipherSuite) -> usize {
 /// Bytes a new device keeps of the bootstrapping code it began with, at its longest, and of the display
 /// name it proposes, in `suite` (format 8.1).
 #[must_use]
-pub fn own_code_length(suite: CipherSuite) -> usize {
+pub(crate) fn own_code_length(suite: CipherSuite) -> usize {
     let hash = suite.lengths().hash;
     let named_by_host = sum([MESSAGE_HEADER_LENGTH, CODE_SECRET_LENGTH, SUITE_FIELD, group_length(suite), hash, hash]);
     named_by_host.saturating_add(MAX_DISPLAY_NAME_LENGTH)

@@ -8,8 +8,8 @@ they share. The form, Request and Response, ties a response to its request and l
 to execute one request twice. The protocols are Echo, which shows that the application of another
 device answers; Device Description, which says what a device is and which application protocols it
 takes; and Transfer Receipt, which tells the sender of a transfer whether it arrived whole. A
-protocol of another designer can use the same form. All of it is carried in the payload of ordinary
-transfers.
+protocol of another designer can use the same form, and Object Transfer, defined in a document of its
+own, uses it. All of it is carried in the payload of ordinary transfers.
 
 ## Status of This Document
 
@@ -120,7 +120,10 @@ implementation of the protocol on that device, above the CPB logical device.
 
 Request and Response (Section 3) is a form and has no number of its own. A number tells the
 application how to read a payload, and a request whose body is not defined cannot be read, so each
-protocol that uses the form has its own number.
+protocol that uses the form has its own number. Two more protocols that use it are defined in
+documents of their own: Object Transfer (0x0004), which carries files and other large data
+([OBJECT-TRANSFER]), and Membership Request (0x0005), with which a group member asks the host for
+what only the group owner decides ([MEMBERSHIP-REQUEST]).
 
 ```text
 requester                                              responder
@@ -181,6 +184,9 @@ Text is UTF-8 [RFC3629] and is not terminated.
 | `max_description_text_length` | 128 | the longest `manufacturer`, `model` and `software_version`, in bytes (Section 5.1) |
 | `max_asked_protocols` | 127 | the most numbers in a DescriptionRequestBody (Section 5.1) |
 | `transfer_length_not_stated` | 0 | the `max_transfer_length` of a ProtocolEntry that states no limit (Section 5.1) |
+| `appearance_not_stated` | 0 | the `appearance` of a device that does not state its kind (Section 5.1) |
+| `max_os_name_length` | 32 | the longest `os_name`, in bytes (Section 5.1) |
+| `max_os_version_length` | 32 | the longest `os_version`, in bytes (Section 5.1) |
 
 ### 2.3. Added Fields
 
@@ -540,6 +546,9 @@ struct {
     opaque model<0..2^8-1>;                    /* UTF-8, at most max_description_text_length */
     opaque software_version<0..2^8-1>;         /* UTF-8, at most max_description_text_length */
     ProtocolEntry protocols<0..2^16-1>;        /* in increasing order of number */
+    uint16 appearance;                         /* the kind of device, or appearance_not_stated */
+    opaque os_name<0..2^8-1>;                  /* at most max_os_name_length */
+    opaque os_version<0..2^8-1>;               /* UTF-8, at most max_os_version_length */
 } DeviceDescription;
 ```
 
@@ -562,6 +571,20 @@ of the notification.
   letters, digits, hyphens and periods, begins with the reversed domain name of the designer of the
   protocol, as an interface name of D-Bus does ([DBUS], Valid Names: Interface names), and is
   compared byte for byte. An example is `com.example.lamp`.
+- `appearance` is the kind of device, for people: a value of the registry Appearance Values of
+  Bluetooth ([BLUETOOTH], Section 2.6). Its ten high bits are a category and its six low bits a
+  subcategory. For example, 0x0040 is a phone, 0x0080 a computer, 0x0083 a laptop, 0x00C0 a watch and
+  0x0540 a sensor. A device whose kind is not in the registry, or that does not state it, writes
+  `appearance_not_stated`, which the registry calls Unknown. An application that does not know the
+  subcategory shows the category, and one that does not know the category takes the kind as not
+  stated; a value it does not know does not make the description malformed.
+- `os_name` is the name of the operating system without its version, written as `ID` in the file
+  os-release [OS-RELEASE]: lowercase ASCII letters, digits, periods, underscores and hyphens. A
+  description whose `os_name` has any other character is malformed. `os_version` is the version of
+  the operating system, for people. An empty `os_name` or `os_version` means that the device does not
+  state it.
+- A description that ends before `os_version` does is malformed: the last three fields are present
+  also when they state nothing.
 
 ### 5.2. Rules
 
@@ -589,8 +612,8 @@ of the notification.
 
 Transfer Receipt has the application protocol number 0x0003 and uses version 1 of Request and
 Response. The sender of a transfer asks its receiver whether the transfer has arrived whole. It
-serves protocols that have no response, such as those that carry files or streams, and
-notifications.
+serves protocols that have no response, such as those that carry streams or a file in one long
+transfer, and notifications. Object Transfer has no need of it ([OBJECT-TRANSFER], Section 1.4).
 
 ### 6.1. Messages
 
@@ -663,7 +686,10 @@ The value 0x00 is reserved. A requester that takes any value other than those de
 | `code` | uint16 | Section 10.2 | half of the values are left to the protocols that use the form |
 | `diagnostic` | 0..255 bytes | | as the longest display name ([FORMAT], Section 13.1); an error then always fits in one data packet |
 | `data` of an EchoBody | 0..1007 bytes | | the request fits in one data packet |
-| `manufacturer`, `model`, `software_version` | 0..128 bytes each | | with three such texts, a description with one entry for a private protocol is at most 660 bytes and fits in one data packet; with 255 bytes each it could be 1041 |
+| `manufacturer`, `model`, `software_version` | 0..128 bytes each | | with three such texts, a description with one entry for a private protocol is at most 728 bytes and fits in one data packet; with 255 bytes each it could be 1109 |
+| `appearance` | uint16 | 0 is `appearance_not_stated` | the width of the registry it is from [BLUETOOTH] |
+| `os_name` | 0..32 bytes | | room for a name of several words joined by hyphens, and a description with one entry still fits in one data packet |
+| `os_version` | 0..32 bytes | | the version of a system, not of a program, which is in `software_version` |
 | `private_name` | 0..255 bytes | | as the names of D-Bus, which have at most 255 bytes [DBUS] |
 | `asked` | 0..127 numbers | | the 2-byte numbers that fit in a list of at most 255 bytes |
 | `protocols` | up to 65 535 bytes | | the width of the list; the entries for all protocols of a device are expected to be far fewer |
@@ -677,13 +703,13 @@ Section 9.5).
 | --- | --- |
 | Echo request, response | 17 + data, 9 + data |
 | Device Description request | 18 + 2 per number asked about, at most 272 |
-| Device Description response or notification with one entry | at most 660 |
-| Device Description response or notification, the largest | 65 933, in 65 data packets |
+| Device Description response or notification with one entry | at most 728 |
+| Device Description response or notification, the largest | 66 001, in 65 data packets |
 | Transfer Receipt request, response | 29, 10 |
 | Error | 11 + diagnostic, at most 266 |
 
-An entry for a number that is not for private use is 7 bytes. Beside the three longest texts, 89
-such entries fit in one data packet.
+An entry for a number that is not for private use is 7 bytes. Beside the longest texts, 79 such
+entries fit in one data packet.
 
 ### 7.3. Receive Limits and Open Transfers
 
@@ -718,8 +744,7 @@ A private protocol uses the form by taking a number for private use ([FORMAT], S
 stating "Request and Response, version 1" in its specification and giving what Section 3.10 asks
 for. It needs no registration. Its devices give its `private_name` in their descriptions.
 
-A protocol that carries large objects and asks again for the packets that were lost can use the form
-for its requests and TransferName (Section 6.1) for the transfer they are about.
+Files and other large data are carried by Object Transfer [OBJECT-TRANSFER], which uses the form.
 
 ## 9. Security Considerations
 
@@ -755,7 +780,7 @@ guess the identifier. A response shows what the responder says and not what it h
 
 A response can be longer than its request ([RFC7252], Section 11.3). A request for a description of
 all protocols is 117 bytes with its setup packet. The response is at most 1123 bytes in one data
-packet, about 10 times as much, and at most 69 168 bytes in 65 data packets, about 591 times as
+packet, about 10 times as much, and at most 69 236 bytes in 65 data packets, about 592 times as
 much. Only a device to which the group state gives a permission can ask, each copy is taken once,
 and `max_response_length` limits the response. A responder MAY set a lower limit of its own and send
 the error `response_too_long`.
@@ -785,10 +810,11 @@ field for this reason (Section 4).
 
 ### 9.6. What Another Device Learns
 
-- **Device Description** gives the manufacturer, the model, the software version and the protocols
-  that the device takes. A software version helps to choose a known vulnerability, as [RFC9110],
-  Section 10.2.4, warns about the product information of a server. Each of the three texts may be
-  left empty.
+- **Device Description** gives the manufacturer, the model, the software version, the kind of
+  device, the operating system with its version, and the protocols that the device takes. The version
+  of the software or of the operating system helps to choose a known vulnerability, as [RFC9110],
+  Section 10.2.4, warns about the product information of a server. A device may leave each of these
+  not stated, and may state to one device what it does not state to another.
 - **Echo and Transfer Receipt** show that the application works, and when. A receipt tells a device
   only about transfers of its own.
 - **Errors** give a code. The cause is in `diagnostic` only while the diagnostics of the responder
@@ -805,7 +831,7 @@ packet ([FORMAT], Section 15). The data packets of the short exchanges have fixe
 | --- | --- | --- |
 | Echo without data | 66 | 58 |
 | Transfer Receipt | 78 | 59 |
-| Device Description, all protocols | 67 | 63 or more |
+| Device Description, all protocols | 67 | 67 or more |
 
 From these an observer can guess the protocol, from the delay of a response how busy a device is or
 whether it sleeps, and from regular intervals that a device is being polled. Neither the bus nor
@@ -869,6 +895,8 @@ protocol.
 ### 11.1. Normative References
 
 - [API] "Ciphered Private Bus: C Interface", [api.md](api.md).
+- [BLUETOOTH] Bluetooth SIG, "Assigned Numbers", 9 December 2026,
+  <https://www.bluetooth.com/specifications/assigned-numbers/>.
 - [FORMAT] "Ciphered Private Bus: Message Format", [format.md](format.md).
 - [GLOSSARY] "Ciphered Private Bus: Glossary", [glossary.md](glossary.md).
 - [GOALS] "Ciphered Private Bus: Goals", [goals.md](goals.md).
@@ -887,6 +915,12 @@ protocol.
   Advisory, 7 April 2014, <https://openssl-library.org/news/secadv/20140407.txt>.
 - [DBUS] "D-Bus Specification", version 0.43, section Message Protocol: Valid Names,
   <https://dbus.freedesktop.org/doc/dbus-specification.html>.
+- [MEMBERSHIP-REQUEST] "Ciphered Private Bus: Membership Request",
+  [membership-request.md](membership-request.md).
+- [OBJECT-TRANSFER] "Ciphered Private Bus: Object Transfer",
+  [object-transfer.md](object-transfer.md).
+- [OS-RELEASE] systemd, "os-release: Operating system identification",
+  <https://www.freedesktop.org/software/systemd/man/latest/os-release.html>.
 - [USB2] USB Implementers Forum, "Universal Serial Bus Specification", Revision 2.0,
   27 April 2000.
 - [RFC792] Postel, J., "Internet Control Message Protocol", STD 5, RFC 792,
@@ -921,9 +955,10 @@ response:  02 00000007 0000002a cafe
 ### A.2. Device Description
 
 Exchange number 44. The requester asks about all protocols; the request is 18 bytes. The response is
-64 bytes: the manufacturer is "Example", the model is "Lamp 2", the software version is not stated,
+77 bytes: the manufacturer is "Example", the model is "Lamp 2", the software version is not stated,
 and the list of 37 bytes has Echo, Device Description and the private protocol 0xF001 named
-`com.example.lamp`, which takes four data packets in one transfer.
+`com.example.lamp`, which takes four data packets in one transfer. The device is a desk light, 0x0585,
+and its operating system is "linux" of version "6.12".
 
 ```text
 request:   01 00000007 0000002c 00000003 00000001 00
@@ -935,6 +970,9 @@ response:  02 00000007 0000002c
            0001 00000001 00
            0002 00000001 00
            f001 00000004 10 636f6d2e6578616d706c652e6c616d70
+           0585
+           05 6c696e7578
+           04 362e3132
 ```
 
 ### A.3. Transfer Receipt

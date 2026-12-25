@@ -9,16 +9,10 @@
 name: speed
 
 on:
-  push:
-    branches: ["main"]
-  pull_request:
+  workflow_call:
 
 permissions:
   contents: read
-
-concurrency:
-  group: speed-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always

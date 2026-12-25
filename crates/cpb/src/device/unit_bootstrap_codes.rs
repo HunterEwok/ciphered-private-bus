@@ -129,10 +129,10 @@ fn the_table_holds_as_many_codes_as_it_has_entries() {
     assert!(OpenCodes::close(&mut table, slot, CodeCloseReason::Revoked, KeyReference::default()));
     assert!(!OpenCodes::close(&mut table, slot, CodeCloseReason::Revoked, KeyReference::default()));
     assert!(OpenCodes::by_id(&table, first).is_none());
-    // Its place is free once it is reported.
-    assert!(!OpenCodes::has_room(&table));
-    assert!(OpenCodes::take_closed(&mut table).is_some());
+    // Its place is free at once, before it is reported.
+    assert!(OpenCodes::has_room(&table));
     codes.open(&mut table, new_code(3), OPENED, VALID_SECONDS).unwrap();
+    assert_eq!(OpenCodes::take_closed(&mut table).map(|code| code.code_id), Some(first));
     OpenCodes::erase(&mut table);
     assert!((0..ENTRIES).all(|slot| OpenCodes::get(&table, slot).is_none()));
 }
@@ -171,30 +171,71 @@ fn only_an_open_code_of_the_two_forms_of_a_host_is_one_it_issued() {
     }
 }
 
+/// The reasons for which a code closes with no bootstrapping made with it.
+const REASONS_WITHOUT_A_REQUEST: [CodeCloseReason; 4] = [
+    CodeCloseReason::TimePassed,
+    CodeCloseReason::FailedChecks,
+    CodeCloseReason::Revoked,
+    CodeCloseReason::OwnerKeyUpdated,
+];
+
 #[test]
-fn a_code_closed_by_an_owner_key_update_frees_its_place_before_it_is_told() {
+fn a_code_that_closed_frees_its_place_before_it_is_told_whatever_closed_it() {
+    for reason in REASONS_WITHOUT_A_REQUEST {
+        let mut table: Vec<CodeSlot> = vec![CodeSlot::default()];
+        let mut codes = OpenCodes { last_code_id: u32::MAX - 1 };
+        let closed_as = |table: &mut [CodeSlot]| {
+            assert!(OpenCodes::close(table, 0, reason, KeyReference::NONE));
+        };
+        let first = codes.open(&mut table, new_code(1), OPENED, VALID_SECONDS).unwrap();
+        closed_as(&mut table);
+        assert!(OpenCodes::has_room(&table), "{reason:?}");
+        // The number of a code still to be told is given to no other.
+        let mut codes = OpenCodes { last_code_id: first - 1 };
+        let second = codes.open(&mut table, new_code(2), OPENED, VALID_SECONDS).unwrap();
+        assert_eq!((first, second), (u32::MAX, 1));
+        // A second one keeps the place while the first is not told, and none is lost.
+        closed_as(&mut table);
+        assert!(!OpenCodes::has_room(&table), "{reason:?}");
+        let told = OpenCodes::take_closed(&mut table).unwrap();
+        assert_eq!((told.code_id, told.reason), (first, reason));
+        // The place of the second is free once the first is told, before the second is.
+        assert!(OpenCodes::has_room(&table), "{reason:?}");
+        let third = codes.open(&mut table, new_code(3), OPENED, VALID_SECONDS).unwrap();
+        assert_eq!(OpenCodes::take_closed(&mut table).map(|code| code.code_id), Some(second));
+        assert!(OpenCodes::take_closed(&mut table).is_none());
+        assert_eq!(OpenCodes::by_id(&table, third), Some(0));
+        closed_as(&mut table);
+        OpenCodes::erase(&mut table);
+        assert!(OpenCodes::take_closed(&mut table).is_none());
+    }
+}
+
+#[test]
+fn a_code_that_was_used_keeps_its_place_until_its_request_is_reported() {
+    let device = KeyReference::new(&[DEVICE_BYTE; CODE_SECRET_LENGTH]).unwrap();
     let mut table: Vec<CodeSlot> = vec![CodeSlot::default()];
-    let mut codes = OpenCodes { last_code_id: u32::MAX - 1 };
-    let closed_as = |table: &mut [CodeSlot]| {
-        assert!(OpenCodes::close(table, 0, CodeCloseReason::OwnerKeyUpdated, KeyReference::NONE));
-    };
-    let first = codes.open(&mut table, new_code(1), OPENED, VALID_SECONDS).unwrap();
-    closed_as(&mut table);
+    let mut codes = OpenCodes::default();
+    let used = codes.open(&mut table, new_code(1), OPENED, VALID_SECONDS).unwrap();
+    assert!(OpenCodes::close(&mut table, 0, CodeCloseReason::Used, device));
+    assert!(!OpenCodes::has_room(&table));
+    assert!(OpenCodes::take_closed(&mut table).is_none());
+    OpenCodes::request_reported(&mut table, 0);
+    // Its place is free from then on, before the application is told of the code.
     assert!(OpenCodes::has_room(&table));
-    // The number of a code still to be told is given to no other.
-    let mut codes = OpenCodes { last_code_id: first - 1 };
-    let second = codes.open(&mut table, new_code(2), OPENED, VALID_SECONDS).unwrap();
-    assert_eq!((first, second), (u32::MAX, 1));
-    // A second one keeps the place, and none is lost.
-    closed_as(&mut table);
+    let next = codes.open(&mut table, new_code(2), OPENED, VALID_SECONDS).unwrap();
+    let told = OpenCodes::take_closed(&mut table).unwrap();
+    assert_eq!((told.code_id, told.device, told.reason), (used, device, CodeCloseReason::Used));
+    assert_eq!(OpenCodes::by_id(&table, next), Some(0));
+    // One that is used while an earlier code of the place is not told keeps the place until that one is.
+    assert!(OpenCodes::close(&mut table, 0, CodeCloseReason::Revoked, KeyReference::NONE));
+    let later = codes.open(&mut table, new_code(3), OPENED, VALID_SECONDS).unwrap();
+    assert!(OpenCodes::close(&mut table, 0, CodeCloseReason::Used, device));
+    OpenCodes::request_reported(&mut table, 0);
     assert!(!OpenCodes::has_room(&table));
     let told: Vec<u32> = core::iter::from_fn(|| OpenCodes::take_closed(&mut table)).map(|code| code.code_id).collect();
-    assert_eq!(told, [first, second]);
+    assert_eq!(told, [next, later]);
     assert!(OpenCodes::has_room(&table));
-    codes.open(&mut table, new_code(3), OPENED, VALID_SECONDS).unwrap();
-    closed_as(&mut table);
-    OpenCodes::erase(&mut table);
-    assert!(OpenCodes::take_closed(&mut table).is_none());
 }
 
 #[test]

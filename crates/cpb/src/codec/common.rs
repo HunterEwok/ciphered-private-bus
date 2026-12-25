@@ -18,11 +18,11 @@ use super::writer::{Sink, put_fixed, put_u16};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Group<'a> {
     /// `owner_key`, Nko bytes.
-    pub owner_key: &'a [u8],
+    pub(crate) owner_key: &'a [u8],
     /// `epoch`.
-    pub epoch: u16,
+    pub(crate) epoch: u16,
     /// `next_owner_key_hash`, Nh bytes (format 6.5).
-    pub next_owner_key_hash: &'a [u8],
+    pub(crate) next_owner_key_hash: &'a [u8],
 }
 
 const GROUP_OWNER_KEY: Place = Place::new("Group", "owner_key", "5");
@@ -49,11 +49,11 @@ impl<'a> Element<'a> for Group<'a> {
 
 /// `NextOwnerKey` (format 6.5): an owner key with the suite that sets its length.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NextOwnerKey<'a> {
+pub(crate) struct NextOwnerKey<'a> {
     /// `cipher_suite`.
-    pub cipher_suite: CipherSuite,
+    pub(crate) cipher_suite: CipherSuite,
     /// `owner_key`, Nko bytes of that suite.
-    pub owner_key: &'a [u8],
+    pub(crate) owner_key: &'a [u8],
 }
 
 const NEXT_OWNER_KEY: Place = Place::new("NextOwnerKey", "owner_key", "6.5");
@@ -74,7 +74,7 @@ impl<'a> Element<'a> for NextOwnerKey<'a> {
 /// `DisplayName` (format 5): 1 to `max_display_name_length` bytes of UTF-8, which the bus
 /// neither checks nor interprets.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct DisplayName<'a>(pub &'a [u8]);
+pub(crate) struct DisplayName<'a>(pub &'a [u8]);
 
 const DISPLAY_NAME: Place = Place::new("DisplayName", "DisplayName", "5");
 
@@ -98,11 +98,11 @@ impl<'a> Element<'a> for DisplayName<'a> {
 
 /// `SaltedName` (format 5): a display name with the random salt the group owner chose for it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SaltedName<'a> {
+pub(crate) struct SaltedName<'a> {
     /// `salt`, Nsalt bytes.
-    pub salt: &'a [u8],
+    pub(crate) salt: &'a [u8],
     /// `name`.
-    pub name: DisplayName<'a>,
+    pub(crate) name: DisplayName<'a>,
 }
 
 const SALTED_NAME_SALT: Place = Place::new("SaltedName", "salt", "5");
@@ -120,13 +120,13 @@ impl<'a> Element<'a> for SaltedName<'a> {
 
 /// `GroupStateLine` (format 6.2).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct GroupStateLine<'a> {
+pub(crate) struct GroupStateLine<'a> {
     /// `member_key`, Nkd bytes.
-    pub member_key: &'a [u8],
+    pub(crate) member_key: &'a [u8],
     /// `permissions`: the receivers this group member may send to.
-    pub permissions: LineSet<'a>,
+    pub(crate) permissions: LineSet<'a>,
     /// `display_name_hash`, Nh bytes.
-    pub display_name_hash: &'a [u8],
+    pub(crate) display_name_hash: &'a [u8],
 }
 
 const LINE_MEMBER_KEY: Place = Place::new("GroupStateLine", "member_key", "6.2");
@@ -140,7 +140,7 @@ impl GroupStateLine<'_> {
     /// # Errors
     ///
     /// `permissions` is not empty.
-    pub fn check_host_line(&self) -> Result<(), DecodeError> {
+    pub(crate) fn check_host_line(&self) -> Result<(), DecodeError> {
         if self.permissions.is_empty() { Ok(()) } else { Err(DecodeError::malformed(HOST_LINE_PERMISSIONS)) }
     }
 }
@@ -155,7 +155,7 @@ impl GroupStateLine<'_> {
     /// # Errors
     ///
     /// `permissions` is not a line set of `line_count`, or holds `own_index`.
-    pub fn check_permissions(&self, own_index: u16, line_count: Option<u16>) -> Result<(), DecodeError> {
+    pub(crate) fn check_permissions(&self, own_index: u16, line_count: Option<u16>) -> Result<(), DecodeError> {
         if let Some(line_count) = line_count {
             self.permissions.shape(line_count)?;
         }
@@ -184,11 +184,11 @@ impl<'a> Element<'a> for GroupStateLine<'a> {
 /// `InclusionProof` (format 6.2): a leaf index and the hashes of its path, at most
 /// `max_path_hashes` of Nh bytes each.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct InclusionProof<'a> {
+pub(crate) struct InclusionProof<'a> {
     /// `line_index`: the leaf index.
-    pub line_index: u16,
+    pub(crate) line_index: u16,
     /// `path`: the encoded hashes, without the length.
-    pub path: &'a [u8],
+    pub(crate) path: &'a [u8],
 }
 
 const PROOF_INDEX: Place = Place::new("InclusionProof", "line_index", "6.2");
@@ -196,7 +196,8 @@ const PROOF_PATH: Place = Place::new("InclusionProof", "path", "6.2");
 
 impl InclusionProof<'_> {
     /// The hashes of the path, from the leaf up (format 6.2; RFC 9162, Section 2.1.3.2).
-    pub fn path_hashes(&self, suite: CipherSuite) -> impl Iterator<Item = &[u8]> {
+    #[cfg(test)]
+    pub(crate) fn path_hashes(&self, suite: CipherSuite) -> impl Iterator<Item = &[u8]> {
         self.path.chunks_exact(suite.lengths().hash)
     }
 }
@@ -226,9 +227,9 @@ impl<'a> Element<'a> for InclusionProof<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ProvenLine<'a> {
     /// `line`.
-    pub line: GroupStateLine<'a>,
+    pub(crate) line: GroupStateLine<'a>,
     /// `proof`.
-    pub proof: InclusionProof<'a>,
+    pub(crate) proof: InclusionProof<'a>,
 }
 
 impl ProvenLine<'_> {
@@ -237,7 +238,7 @@ impl ProvenLine<'_> {
     /// # Errors
     ///
     /// As [`GroupStateLine::check_permissions`].
-    pub fn check_permissions(&self, line_count: Option<u16>) -> Result<(), DecodeError> {
+    pub(crate) fn check_permissions(&self, line_count: Option<u16>) -> Result<(), DecodeError> {
         self.line.check_permissions(self.proof.line_index, line_count)
     }
 }
@@ -255,11 +256,11 @@ impl<'a> Element<'a> for ProvenLine<'a> {
 
 /// `NamedLine` (format 9.7): a proven line with the display name it hashes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NamedLine<'a> {
+pub(crate) struct NamedLine<'a> {
     /// `line`.
-    pub line: ProvenLine<'a>,
+    pub(crate) line: ProvenLine<'a>,
     /// `name`.
-    pub name: SaltedName<'a>,
+    pub(crate) name: SaltedName<'a>,
 }
 
 impl<'a> Element<'a> for NamedLine<'a> {
@@ -275,11 +276,11 @@ impl<'a> Element<'a> for NamedLine<'a> {
 
 /// `ProvenKey` (format 6.8): a key reference with its inclusion proof in the key tree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ProvenKey<'a> {
+pub(crate) struct ProvenKey<'a> {
     /// `key`, Nh bytes.
-    pub key: &'a [u8],
+    pub(crate) key: &'a [u8],
     /// `proof`; its `line_index` is the position in the key tree.
-    pub proof: InclusionProof<'a>,
+    pub(crate) proof: InclusionProof<'a>,
 }
 
 const PROVEN_KEY: Place = Place::new("ProvenKey", "key", "6.8");
@@ -297,9 +298,9 @@ impl<'a> Element<'a> for ProvenKey<'a> {
 
 /// `KeyAbsenceProof` (format 6.8): none, one or two neighboring leaves of the key tree.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct KeyAbsenceProof<'a> {
+pub(crate) struct KeyAbsenceProof<'a> {
     /// `neighbors`.
-    pub neighbors: List<'a, ProvenKey<'a>>,
+    pub(crate) neighbors: List<'a, ProvenKey<'a>>,
 }
 
 /// A proof of absence at either end of the key tree has one neighbor (format 6.8).
@@ -315,7 +316,7 @@ impl KeyAbsenceProof<'_> {
     /// # Errors
     ///
     /// The proof has another shape.
-    pub fn check_absence_shape(&self, line_count: u16) -> Result<(), DecodeError> {
+    pub(crate) fn check_absence_shape(&self, line_count: u16) -> Result<(), DecodeError> {
         let mut positions = [0_u16; MAX_ABSENCE_NEIGHBORS];
         let mut count: usize = 0;
         for neighbor in &self.neighbors {
@@ -333,7 +334,7 @@ impl KeyAbsenceProof<'_> {
     /// # Errors
     ///
     /// The proof has neighbors.
-    pub const fn check_beside_line(&self) -> Result<(), DecodeError> {
+    pub(crate) const fn check_beside_line(&self) -> Result<(), DecodeError> {
         if self.neighbors.is_empty() { Ok(()) } else { Err(DecodeError::malformed(NEIGHBORS)) }
     }
 
@@ -343,7 +344,7 @@ impl KeyAbsenceProof<'_> {
     /// # Errors
     ///
     /// The neighbors have another shape, or the sink is full.
-    pub fn write_neighbors<S: Sink + ?Sized>(
+    pub(crate) fn write_neighbors<S: Sink + ?Sized>(
         neighbors: &[ProvenKey<'_>],
         line_count: u16,
         suite: CipherSuite,

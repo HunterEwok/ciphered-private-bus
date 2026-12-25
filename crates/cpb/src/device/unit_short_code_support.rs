@@ -26,7 +26,7 @@ use super::unit_session_support::START;
 use super::unit_support::{Memory, Polled, built_suites, poll_record};
 use crate::codec::{AnyMessage, CipherSuite, MIN_PBKDF_ITERATIONS, MessageKind};
 use crate::crypto::{Signer, suite_crypto};
-use crate::signed::sign_signed;
+use crate::signed::tests::sign_signed;
 use crate::status::Status;
 
 /// How long a code typed on the host of a test is open, in seconds.

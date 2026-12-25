@@ -75,6 +75,7 @@ fn calls() -> Vec<(&'static str, Call)> {
         cpb_protocols_send_echo(protocols, core, core, 0, given(DEVICE), null(), 0, out(NAME));
         cpb_protocols_define_device_description(protocols, core, core, true, 1, 0, 0);
         cpb_protocols_set_description_texts(protocols, core, null(), null(), null());
+        cpb_protocols_set_device_kind(protocols, core, 0, null(), null());
         cpb_protocols_request_description(protocols, core, core, 0, given(DEVICE), 1, null(), 0, out(NAME));
         cpb_protocols_send_description(protocols, core, core, 0, given(DEVICE), out(NAME));
         cpb_protocols_define_transfer_receipt(protocols, core, core, true);
@@ -143,7 +144,7 @@ fn a_handle_that_is_null_misaligned_unmade_or_wiped_is_refused_by_every_function
     // The functions of the header that take no protocols, or make them.
     let others =
         ["memory_size", "init", "api_version", "status_text", "status_may_pass", "error_name", "entry", "log_record"];
-    assert_eq!(calls().len() + others.len(), 40, "every function of the header");
+    assert_eq!(calls().len() + others.len(), 41, "every function of the header");
     for (name, call) in calls() {
         for (handle, expected) in cases {
             assert_eq!(ProtocolsStatus::from_value(call(handle, core)), Some(expected), "{name}");
@@ -173,9 +174,8 @@ fn the_memory_of_the_protocols_needs_no_byte_written_before() {
 fn a_core_that_is_null_or_wiped_is_refused_by_every_function_that_uses_it() {
     let (_core_memory, core) = new_core(LAMP);
     let (_memory, protocols) = new_protocols(core);
-    let (_other_memory, wiped) = new_core(PHONE);
     // SAFETY: the core is live.
-    unsafe { cpb_core_wipe(wiped) };
+    unsafe { cpb_core_wipe(core) };
     let without_core = [
         "wipe",
         "last_core_status",
@@ -187,14 +187,15 @@ fn a_core_that_is_null_or_wiped_is_refused_by_every_function_that_uses_it() {
         "get_longest_request_body",
         "get_request_body",
         "set_description_texts",
+        "set_device_kind",
         "get_notification_transfer",
     ];
     for (name, call) in calls() {
         if without_core.contains(&name.trim_start_matches("cpb_protocols_")) {
             continue;
         }
-        for core in [null_mut(), wiped] {
-            assert_eq!(call(protocols, core), ProtocolsStatus::CoreRefused.value(), "{name}");
+        for (core, expected) in [(null_mut(), ProtocolsStatus::InvalidArgument), (core, ProtocolsStatus::CoreRefused)] {
+            assert_eq!(ProtocolsStatus::from_value(call(protocols, core)), Some(expected), "{name}");
         }
     }
 }
@@ -225,16 +226,16 @@ fn the_memory_is_checked_before_it_is_used() {
     check(init(start, size - 1, &raw const good, core), ProtocolsStatus::MemoryTooSmall);
     check(init(start, usize::MAX, &raw const good, core), ProtocolsStatus::InvalidArgument);
     check(init(start, size, null(), core), ProtocolsStatus::InvalidArgument);
-    check(init(start, size, &raw const good, null_mut()), ProtocolsStatus::CoreRefused);
+    check(init(start, size, &raw const good, null_mut()), ProtocolsStatus::InvalidArgument);
     let small = ConfigFields { struct_size: good.struct_size - 1, ..good };
     check(init(start, size, &raw const small, core), ProtocolsStatus::InvalidArgument);
     // SAFETY: a null output is refused before anything is written.
     let refused = unsafe { cpb_protocols_init(null_mut(), start, size, &raw const good, core) };
     check(refused, ProtocolsStatus::InvalidArgument);
-    assert!(memory.bytes_from(0).iter().all(|byte| *byte == 0xA5), "nothing is written before the checks");
+    assert!(memory.bytes_from(0).iter().all(|byte| *byte == NOT_ZERO), "nothing is written before the checks");
     ok(init(start, size, &raw const good, core));
     assert_eq!(protocols.cast(), start);
-    assert!(memory.bytes_from(size).iter().all(|byte| *byte == 0xA5), "nothing is written past the size");
+    assert!(memory.bytes_from(size).iter().all(|byte| *byte == NOT_ZERO), "nothing is written past the size");
 }
 
 #[test]
@@ -391,6 +392,53 @@ fn a_definition_whose_values_name_nothing_is_refused() {
     }
 }
 
+/// The fields that the header says are not read stay unwritten, which Miri finds if one is read.
+#[test]
+fn only_the_fields_that_a_definition_uses_are_read() {
+    let (_core_memory, core) = new_core(LAMP);
+    let (_memory, protocols) = new_protocols(core);
+    let place = out(MaybeUninit::<DefinitionFields>::uninit()).cast::<DefinitionFields>();
+    let files = out(MaybeUninit::<DefinitionFields>::uninit()).cast::<DefinitionFields>();
+    let size = u32::try_from(size_of::<DefinitionFields>()).unwrap();
+    // SAFETY: the handles are live; each field is written by itself in memory of the test, which
+    // outlives the protocols.
+    unsafe {
+        (&raw mut (*place).struct_size).write(size);
+        (&raw mut (*place).number).write(LOCK);
+        (&raw mut (*place).form).write(enumerated("CPB_PROTOCOL_FORM_REQUEST_RESPONSE"));
+        (&raw mut (*place).private_name).write(c"com.example.lock".as_ptr());
+        (&raw mut (*place).longest_request).write(1);
+        (&raw mut (*place).longest_response).write(1);
+        (&raw mut (*place).mode).write(enumerated("CPB_REQUEST_MODE_IDEMPOTENT"));
+        (&raw mut (*place).notifications).write(enumerated("CPB_NOTIFICATIONS_TAKEN_NONE"));
+        ok(cpb_protocols_define_protocol(protocols, core, place));
+        (&raw mut (*files).struct_size).write(size);
+        (&raw mut (*files).number).write(FILES);
+        (&raw mut (*files).form).write(enumerated("CPB_PROTOCOL_FORM_OTHER"));
+        (&raw mut (*files).private_name).write(c"com.example.files".as_ptr());
+        (&raw mut (*files).longest_transfer).write(1);
+        ok(cpb_protocols_define_protocol(protocols, core, files));
+    }
+}
+
+#[test]
+fn a_kind_of_device_that_cannot_be_stated_is_refused() {
+    let (_core_memory, core) = new_core(LAMP);
+    let (_memory, protocols) = new_protocols(core);
+    // SAFETY: the handle is live and the texts end in a NUL.
+    let set = |os_name: &CStr, os_version: &CStr| unsafe {
+        cpb_protocols_set_device_kind(protocols, 0x0083, os_name.as_ptr(), os_version.as_ptr())
+    };
+    let longest = c"0123456789abcdef0123456789abcdef";
+    let too_long = c"0123456789abcdef0123456789abcdef0";
+    ok(set(longest, longest));
+    check(set(too_long, c""), ProtocolsStatus::TooLong);
+    check(set(c"", too_long), ProtocolsStatus::TooLong);
+    check(set(c"Linux", c""), ProtocolsStatus::InvalidArgument);
+    check(set(c"\xFF", c""), ProtocolsStatus::InvalidArgument);
+    check(set(c"", c"\xFF"), ProtocolsStatus::InvalidArgument);
+}
+
 /// Describes a record into `capacity` characters: the status, the length told and the text.
 fn describe(record: *const ProtocolsLogRecordFields, capacity: usize) -> (u32, usize, String) {
     let mut text = vec![b'#'; capacity.checked_add(1).unwrap()];
@@ -469,6 +517,9 @@ fn an_entry_is_read_only_from_a_description() {
         software_version: nothing(),
         entries: nothing(),
         entry_count: 1,
+        appearance: 0,
+        os_name: nothing(),
+        os_version: nothing(),
     };
     // SAFETY: each pointer is null or to a value of the test.
     unsafe {

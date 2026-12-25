@@ -5,10 +5,11 @@
 
 use cpb_application_protocols_sys::{cpb_exchange_outcome, cpb_notifications_taken, cpb_protocols_status};
 use cpb_application_protocols_tests::messages::{
-    DEVICE_DESCRIPTION, Description, ECHO, Entry, ExchangeId, MAX_ASKED_PROTOCOLS, MAX_DESCRIPTION_TEXT_LENGTH,
-    MAX_PAYLOAD_LENGTH, Message, PRIVATE_USE_FIRST, TRANSFER_RECEIPT, code, description_request, hex, short_string,
+    APPEARANCE_NOT_STATED, DEVICE_DESCRIPTION, Description, ECHO, Entry, ExchangeId, MAX_ASKED_PROTOCOLS,
+    MAX_DESCRIPTION_TEXT_LENGTH, MAX_OS_NAME_LENGTH, MAX_OS_VERSION_LENGTH, MAX_PAYLOAD_LENGTH, Message,
+    PRIVATE_USE_FIRST, TRANSFER_RECEIPT, code, description_request, hex, short_string,
 };
-use cpb_application_protocols_tests::protocols::{Definition, DescriptionSetup, Detail, Setup};
+use cpb_application_protocols_tests::protocols::{Definition, DescriptionSetup, Detail, DeviceKind, Setup};
 use cpb_application_protocols_tests::scenes::{ANSWERER, ASKER, THIRD, ended_with, told, told_outcome};
 use cpb_application_protocols_tests::stand::{
     FILES, FILES_NAME, LAMP, LAMP_NAME, LONGEST_FILE, LONGEST_NOTIFICATION, LONGEST_REQUEST, LONGEST_RESPONSE, OK,
@@ -21,6 +22,18 @@ use cpb_conformance::Failure;
 const SEED: u64 = 0x4445_5343;
 /// A number that no device of the tests defines.
 const UNDEFINED: u16 = 0xF0FF;
+/// Values of the registry Appearance Values: a desk light, a watch with a subcategory that is not assigned, and a
+/// category that is not.
+const DESK_LIGHT: u16 = 0x0585;
+const UNKNOWN_WATCH: u16 = 0x00FF;
+const UNKNOWN_CATEGORY: u16 = 0xFFFF;
+/// What the devices of these tests state of their kind and their operating system.
+const LINUX_LAMP: DeviceKind<'static> =
+    DeviceKind { appearance: DESK_LIGHT, os_name: Some("linux"), os_version: Some("6.12") };
+/// Characters beside those a name of an operating system can have, and others it cannot.
+const NOT_IN_AN_OS_NAME: &str = " ,/:@AZ[^`{\x7f\u{ef}";
+/// The last three fields of a description that states none of them.
+const NOTHING_STATED: [u8; 4] = [0; 4];
 
 type Outcome = cpb_exchange_outcome;
 
@@ -64,11 +77,13 @@ fn description_in(answers: &[Message]) -> Option<Description> {
 }
 
 /// The device lists what it is asked about: everything for an empty list, each number once in whatever
-/// order it is asked, and nothing for a number it does not take.
+/// order it is asked, and nothing for a number it does not take. It states neither its kind nor its operating
+/// system, and the fields of both are there all the same.
 ///
 /// Requirement: S-027
 /// Requirement: S-028
 /// Requirement: S-031
+/// Requirement: S-040
 /// Requirement: P-037
 /// Requirement: P-002
 #[test]
@@ -93,11 +108,11 @@ fn a_description_lists_what_is_asked_about() -> Result<(), Failure> {
         let expected = Description {
             manufacturer: b"Example".to_vec(),
             model: b"Lamp 2".to_vec(),
-            software_version: Vec::new(),
             entries: entries_of(asked),
+            ..Description::default()
         };
         stand.check(
-            &["S-027", "S-028", "S-031", "P-037", "P-002"],
+            &["S-027", "S-028", "S-031", "S-040", "P-037", "P-002"],
             "5.1, 5.2",
             &format!("the description has the entries asked about by {} numbers", asked.len()),
             &told(&answers),
@@ -160,12 +175,71 @@ fn a_description_depends_on_who_asks() -> Result<(), Failure> {
     stand.finish()
 }
 
+/// What a device that states `kind` writes of it at the end of its description.
+fn with_kind(kind: DeviceKind<'_>) -> Description {
+    let text = |stated: Option<&str>| stated.unwrap_or_default().as_bytes().to_vec();
+    Description {
+        appearance: kind.appearance,
+        os_name: text(kind.os_name),
+        os_version: text(kind.os_version),
+        ..Description::default()
+    }
+}
+
+/// A device states its kind and its operating system, each on its own or both, and states others or neither
+/// later: each description it gives has what it stated last.
+///
+/// Requirement: S-040
+/// Requirement: P-037
+#[test]
+#[ignore = "needs an implementation of include/cpb_application_protocols.h"]
+fn a_device_states_its_kind_and_its_operating_system() -> Result<(), Failure> {
+    let test = test_name!("a_device_states_its_kind_and_its_operating_system");
+    let mut stand = Stand::plain_asker(test, SEED, everything())?;
+    let boot_count = stand_boot(&mut stand)?;
+    let longest_version = "\u{43b}".repeat(MAX_OS_VERSION_LENGTH / 2);
+    let system = |appearance, os_name, os_version| DeviceKind { appearance, os_name, os_version };
+    let kinds = [
+        LINUX_LAMP,
+        system(UNKNOWN_WATCH, None, None),
+        system(APPEARANCE_NOT_STATED, Some("abcdefghijklmnopqrstuvwxyz012345"), None),
+        system(APPEARANCE_NOT_STATED, Some("6789._-"), Some(longest_version.as_str())),
+        system(UNKNOWN_CATEGORY, None, Some("24.04 LTS")),
+        system(DESK_LIGHT, Some(""), Some("")),
+        DeviceKind::default(),
+    ];
+    for (number, kind) in (1..).zip(kinds) {
+        let status = stand.protocols(ANSWERER)?.set_kind(kind);
+        stand.sent("cpb_protocols_set_device_kind", status)?;
+        let answers = describes(&mut stand, ASKER, number, 1, &description_request(&[ECHO]))?;
+        let expected = Description {
+            manufacturer: b"Example".to_vec(),
+            model: b"Lamp 2".to_vec(),
+            entries: entries_of(&[ECHO]),
+            ..with_kind(kind)
+        };
+        stand.check(
+            &["S-040", "P-037"],
+            "5.1",
+            &format!("the description ends with {kind:?}"),
+            &told(&answers),
+            answers == [Message::response(ExchangeId::new(boot_count, number), &expected.write())],
+        )?;
+    }
+    stand.finish()
+}
+
 /// A device with long texts and names, whose description takes more than one data packet.
 fn wordy() -> Setup {
     let text = "m".repeat(MAX_DESCRIPTION_TEXT_LENGTH);
     let text: &'static str = Box::leak(text.into_boxed_str());
     let mut setup = everything();
     setup.texts = [Some(text); 3];
+    setup.kind = Some(DeviceKind {
+        appearance: DESK_LIGHT,
+        os_name: text.get(..MAX_OS_NAME_LENGTH),
+        os_version: text.get(..MAX_OS_VERSION_LENGTH),
+    });
     for (number, definition) in (0..).zip(&mut setup.definitions) {
         let name = format!("com.example.{number}{}", "n".repeat(242));
         definition.private_name = Some(Box::leak(name.into_boxed_str()));
@@ -203,6 +277,8 @@ fn a_description_with_one_entry_fits_in_one_packet() -> Result<(), Failure> {
             &told(&answers),
             description.is_some_and(|description| {
                 description.model.len() == MAX_DESCRIPTION_TEXT_LENGTH
+                    && description.os_name.len() == MAX_OS_NAME_LENGTH
+                    && description.os_version.len() == MAX_OS_VERSION_LENGTH
                     && description.entries.iter().map(|entry| entry.number).collect::<Vec<_>>() == [protocol]
             }),
         )?;
@@ -293,7 +369,7 @@ fn two_devices_describe_themselves() -> Result<(), Failure> {
 }
 
 /// A description sent as a notification needs no permission back, and lists what the sender takes from the
-/// receiver at that time.
+/// receiver at that time, with the kind and the operating system of the sender.
 ///
 /// Requirement: P-039
 /// Requirement: L-041
@@ -304,20 +380,26 @@ fn a_description_can_be_sent_unasked() -> Result<(), Failure> {
     let test = test_name!("a_description_can_be_sent_unasked");
     let mut stand = Stand::both(test, SEED)?;
     stand.permit(ANSWERER, ASKER, false)?;
-    let mut expected = every_entry();
+    let status = stand.protocols(ASKER)?.set_kind(LINUX_LAMP);
+    stand.sent("cpb_protocols_set_device_kind", status)?;
+    let mut expected = Description {
+        manufacturer: b"Example".to_vec(),
+        model: b"Lamp 2".to_vec(),
+        entries: every_entry(),
+        ..with_kind(LINUX_LAMP)
+    };
     for step in 0..2 {
         if step == 1 {
             let status = stand.set_taken_from(ASKER, LAMP, ANSWERER, false)?;
             stand.sent("cpb_protocols_set_taken_from", status)?;
-            expected.retain(|entry| entry.number != LAMP);
+            expected.entries.retain(|entry| entry.number != LAMP);
         }
         let (status, id) = stand.send_description(ASKER, ANSWERER)?;
         stand.sent("cpb_protocols_send_description", status)?;
         stand.settle()?;
         let events = stand.events(ANSWERER)?;
         let held = matches!(events.as_slice(), [event] if event.exchange == id
-            && matches!(&event.detail, Detail::Description(description)
-                if description.entries == expected && description.model == b"Lamp 2"));
+            && matches!(&event.detail, Detail::Description(description) if *description == expected));
         stand.check(
             &["P-039", "L-041", "S-031"],
             "5.2",
@@ -351,10 +433,15 @@ fn a_description_nobody_wants_is_discarded() -> Result<(), Failure> {
     stand.finish()
 }
 
-/// The bytes of a description with one entry list written by hand.
-fn described(entries: &[u8]) -> Vec<u8> {
+/// The bytes of a description with one entry list and the bytes after it written by hand.
+fn described_with(entries: &[u8], after: &[u8]) -> Vec<u8> {
     let length = u16::try_from(entries.len()).unwrap_or(u16::MAX);
-    [vec![0, 0, 0], length.to_be_bytes().to_vec(), entries.to_vec()].concat()
+    [vec![0, 0, 0], length.to_be_bytes().to_vec(), entries.to_vec(), after.to_vec()].concat()
+}
+
+/// The bytes of a description with one entry list written by hand, which states nothing else.
+fn described(entries: &[u8]) -> Vec<u8> {
+    described_with(entries, &NOTHING_STATED)
 }
 
 /// One entry written by hand.
@@ -362,16 +449,46 @@ fn entry(number: u16, name: &[u8]) -> Vec<u8> {
     [number.to_be_bytes().to_vec(), 1_u32.to_be_bytes().to_vec(), short_string(name)].concat()
 }
 
-/// Descriptions that break Section 5.1, and what is wrong with each.
+/// Descriptions whose kind of device or operating system breaks Section 5.1, and what is wrong with each.
+fn malformed_system() -> Vec<(String, Vec<u8>)> {
+    /// The byte that ends a text of C, and one that no UTF-8 text has.
+    const OTHER_BYTES: [u8; 2] = [0, 0xFF];
+    let system = |name: &[u8], version: &[u8]| {
+        [DESK_LIGHT.to_be_bytes().to_vec(), short_string(name), short_string(version)].concat()
+    };
+    let whole = system(b"linux", b"6.12");
+    let cut = |what: &str, length: usize| (what.to_owned(), whole.iter().take(length).copied().collect::<Vec<u8>>());
+    let mut wrong = vec![
+        cut("no appearance", 0),
+        cut("half an appearance", 1),
+        cut("no name of the operating system", 2),
+        cut("a name of the operating system longer than the message", 7),
+        cut("no version of the operating system", 8),
+        cut("a version of the operating system longer than the message", 12),
+        ("a name of the operating system of 33 bytes".to_owned(), system(&[b'x'; MAX_OS_NAME_LENGTH + 1], b"")),
+        ("a version of the operating system of 33 bytes".to_owned(), system(b"", &[b'x'; MAX_OS_VERSION_LENGTH + 1])),
+        ("a name of the operating system that is not ASCII".to_owned(), system("l\u{ef}nux".as_bytes(), b"")),
+        ("a version of the operating system that is not UTF-8".to_owned(), system(b"", &[0xFF])),
+    ];
+    wrong.extend(NOT_IN_AN_OS_NAME.bytes().chain(OTHER_BYTES).map(|byte| {
+        (format!("the byte {byte:#04x} in the name of the operating system"), system(&[b'a', byte, b'b'], b""))
+    }));
+    let one = entry(ECHO, b"");
+    wrong.into_iter().map(|(what, after)| (what, described_with(&one, &after))).collect()
+}
+
+/// Descriptions whose texts or list break Section 5.1, and what is wrong with each.
 fn malformed() -> Vec<(&'static str, Vec<u8>)> {
     let (last, name): (u16, &[u8]) = (u16::MAX, b"com.example.x");
-    let long_text = [short_string(&[b'x'; MAX_DESCRIPTION_TEXT_LENGTH + 1]), vec![0, 0, 0, 0]].concat();
-    let whole = described(&entry(LAMP, name));
+    let long_text =
+        [short_string(&[b'x'; MAX_DESCRIPTION_TEXT_LENGTH + 1]), vec![0, 0, 0, 0], NOTHING_STATED.to_vec()].concat();
+    let whole = described_with(&entry(LAMP, name), &[]);
     let cut = |length: usize| whole.iter().take(length).copied().collect::<Vec<u8>>();
     let mut list_too_short = whole.clone();
     if let Some(byte) = list_too_short.get_mut(4) {
         *byte = byte.saturating_sub(1);
     }
+    list_too_short.extend(NOTHING_STATED);
     vec![
         ("no byte", Vec::new()),
         ("a text longer than the message", vec![9, b'x']),
@@ -388,7 +505,7 @@ fn malformed() -> Vec<(&'static str, Vec<u8>)> {
         ("a name with a space", described(&entry(LAMP, b"com.example lamp"))),
         ("a name that is not ASCII", described(&entry(LAMP, "com.example.l\u{e4}mp".as_bytes()))),
         ("a name with an underscore", described(&entry(LAMP, b"com.example.the_lamp"))),
-        ("a text that is not UTF-8", [vec![1, 0xFF], vec![0, 0, 0, 0]].concat()),
+        ("a text that is not UTF-8", [vec![1, 0xFF], vec![0, 0, 0, 0], NOTHING_STATED.to_vec()].concat()),
         ("a text of 129 bytes", long_text),
     ]
 }
@@ -396,6 +513,8 @@ fn malformed() -> Vec<(&'static str, Vec<u8>)> {
 /// A description that breaks its rules is not understood in a response and not given as a notification.
 ///
 /// Requirement: S-029
+/// Requirement: S-039
+/// Requirement: S-040
 /// Requirement: P-038
 /// Requirement: P-052
 /// Requirement: L-003
@@ -404,7 +523,8 @@ fn malformed() -> Vec<(&'static str, Vec<u8>)> {
 fn a_malformed_description_is_not_understood() -> Result<(), Failure> {
     let test = test_name!("a_malformed_description_is_not_understood");
     let mut stand = Stand::plain_answerer(test, SEED, everything())?;
-    for (number, (what, body)) in (1..).zip(malformed()) {
+    let malformed = malformed().into_iter().map(|(what, body)| (what.to_owned(), body)).chain(malformed_system());
+    for (number, (what, body)) in (1..).zip(malformed) {
         let (status, exchange) = stand.ask_description(ASKER, ANSWERER, 1, &[])?;
         stand.sent("cpb_protocols_request_description", status)?;
         stand.settle()?;
@@ -412,7 +532,7 @@ fn a_malformed_description_is_not_understood() -> Result<(), Failure> {
         stand.answers_plainly(DEVICE_DESCRIPTION, &Message::response(exchange, &body))?;
         let ended = stand.outcome(ASKER, exchange)?;
         stand.check(
-            &["S-029", "P-038", "P-052", "L-003"],
+            &["S-029", "S-039", "S-040", "P-038", "P-052", "L-003"],
             "3.5, 5.1, 9.5",
             &format!("a description with {what} is not understood"),
             &format!("{}: {}", hex(&body), told_outcome(ended.as_ref())),
@@ -422,7 +542,7 @@ fn a_malformed_description_is_not_understood() -> Result<(), Failure> {
         stand.answers_plainly(DEVICE_DESCRIPTION, &Message::Notification { exchange: id, body: body.clone() })?;
         let events = stand.events(ASKER)?;
         stand.check(
-            &["S-029", "P-038", "P-052"],
+            &["S-029", "S-039", "S-040", "P-038", "P-052"],
             "5.1",
             &format!("a notification with {what} is not given"),
             &format!("{events:?}"),
@@ -432,7 +552,7 @@ fn a_malformed_description_is_not_understood() -> Result<(), Failure> {
     stand.finish()
 }
 
-/// Descriptions at the edges of their rules are taken as they are.
+/// Descriptions at the edges of their rules are taken as they are, whatever kind of device they state.
 ///
 /// Requirement: P-001
 /// Requirement: P-037
@@ -443,8 +563,23 @@ fn a_description_at_the_edge_of_its_rules_is_taken() -> Result<(), Failure> {
     let test = test_name!("a_description_at_the_edge_of_its_rules_is_taken");
     let mut stand = Stand::plain_answerer(test, SEED, everything())?;
     let longest_text = vec![b't'; MAX_DESCRIPTION_TEXT_LENGTH];
+    let system = |appearance, os_name: &[u8], os_version: &str| Description {
+        appearance,
+        os_name: os_name.to_vec(),
+        os_version: os_version.as_bytes().to_vec(),
+        ..Description::default()
+    };
     let descriptions = [
         Description::default(),
+        system(DESK_LIGHT, b"", ""),
+        system(UNKNOWN_WATCH, b"linux", ""),
+        system(UNKNOWN_CATEGORY, b"", "24.04 LTS"),
+        system(
+            APPEARANCE_NOT_STATED,
+            b"abcdefghijklmnopqrstuvwxyz012345",
+            &"\u{43b}".repeat(MAX_OS_VERSION_LENGTH / 2),
+        ),
+        system(APPEARANCE_NOT_STATED, b"6789._-", "6.12"),
         Description {
             manufacturer: longest_text.clone(),
             model: "\u{43b}\u{430}\u{43c}\u{43f}\u{430}".as_bytes().to_vec(),
@@ -455,6 +590,9 @@ fn a_description_at_the_edge_of_its_rules_is_taken() -> Result<(), Failure> {
                 Entry::new(PRIVATE_USE_FIRST, 0, "x"),
                 Entry::new(u16::MAX, 1, &"a-Z.09".repeat(42)),
             ],
+            appearance: DESK_LIGHT,
+            os_name: vec![b'o'; MAX_OS_NAME_LENGTH],
+            os_version: vec![b'v'; MAX_OS_VERSION_LENGTH],
         },
     ];
     for description in descriptions {
@@ -480,9 +618,81 @@ fn a_description_at_the_edge_of_its_rules_is_taken() -> Result<(), Failure> {
     stand.finish()
 }
 
-/// Texts and definitions that would make a description break its rules are refused.
+/// The calls that would make a device state a name or a version of its operating system that breaks the rules,
+/// the status each gives, and what is wrong with it.
+fn wrong_systems() -> Vec<(String, String, cpb_protocols_status, String)> {
+    let too_long = cpb_protocols_status::CPB_PROTOCOLS_STATUS_TOO_LONG;
+    let version_of_two_byte_letters = "\u{43b}".repeat(MAX_OS_VERSION_LENGTH / 2 + 1);
+    let mut wrong = vec![
+        ("o".repeat(MAX_OS_NAME_LENGTH + 1), String::new(), too_long, "a name of 33 bytes".to_owned()),
+        ("linux".to_owned(), "v".repeat(MAX_OS_VERSION_LENGTH + 1), too_long, "a version of 33 bytes".to_owned()),
+        ("linux".to_owned(), version_of_two_byte_letters, too_long, "a version of 17 letters, 34 bytes".to_owned()),
+    ];
+    wrong.extend(NOT_IN_AN_OS_NAME.chars().map(|character| {
+        let status = cpb_protocols_status::CPB_PROTOCOLS_STATUS_INVALID_ARGUMENT;
+        (format!("a{character}b"), "1".to_owned(), status, format!("{character:?} in the name"))
+    }));
+    wrong
+}
+
+/// Texts that are not UTF-8, short enough for every field of a description: a byte that UTF-8 never has, a letter
+/// without its second byte, a second byte alone, a longer form of a slash, half a surrogate pair, and a character
+/// beyond the last.
+const NOT_UTF_8: [&[u8]; 6] = [b"a\xffb", b"a\xd0", b"\x80b", b"\xc0\xaf", b"\xed\xa0\x80", b"\xf4\x90\x80\x80"];
+
+/// A device cannot state a text that is not UTF-8: each of the texts of its description and the name and the
+/// version of its operating system is refused with `CPB_PROTOCOLS_STATUS_INVALID_ARGUMENT`, and everything it
+/// stated before stays, the fields given beside the refused one too.
+#[test]
+#[ignore = "needs an implementation of include/cpb_application_protocols.h"]
+fn a_text_that_is_not_utf_8_is_refused() -> Result<(), Failure> {
+    /// A text that is right, given beside the one that is not.
+    const OTHER_TEXT: &[u8] = b"other";
+    let test = test_name!("a_text_that_is_not_utf_8_is_refused");
+    let refusal = cpb_protocols_status::CPB_PROTOCOLS_STATUS_INVALID_ARGUMENT;
+    let mut stand = Stand::plain_asker(test, SEED, Setup { kind: Some(LINUX_LAMP), ..everything() })?;
+    let protocols = stand.protocols(ANSWERER)?;
+    let boot_count = stand_boot(&mut stand)?;
+    let before = Description {
+        manufacturer: b"Example".to_vec(),
+        model: b"Lamp 2".to_vec(),
+        entries: entries_of(&[ECHO]),
+        ..with_kind(LINUX_LAMP)
+    };
+    for (number, wrong) in (1..).zip(NOT_UTF_8) {
+        let of_the_texts =
+            [[wrong, OTHER_TEXT, OTHER_TEXT], [OTHER_TEXT, wrong, OTHER_TEXT], [OTHER_TEXT, OTHER_TEXT, wrong]]
+                .map(|texts| protocols.set_texts(texts.map(Some)));
+        let of_the_system = [[wrong, OTHER_TEXT], [OTHER_TEXT, wrong]]
+            .map(|system| protocols.set_kind_in_bytes(UNKNOWN_WATCH, system.map(Some)));
+        stand.check(
+            &[],
+            "5.1",
+            &format!(
+                "the bytes {} as the manufacturer, the model, the software version, or the name or the version of the \
+                 operating system are refused with {refusal:?}",
+                hex(wrong)
+            ),
+            &format!("{of_the_texts:?}, {of_the_system:?}"),
+            of_the_texts.iter().chain(&of_the_system).all(|status| *status == refusal),
+        )?;
+        let answers = describes(&mut stand, ASKER, number, 1, &description_request(&[ECHO]))?;
+        stand.check(
+            &[],
+            "5.1",
+            "the description is the one from before",
+            &told(&answers),
+            answers == [Message::response(ExchangeId::new(boot_count, number), &before.write())],
+        )?;
+    }
+    stand.finish()
+}
+
+/// Texts and definitions that would make a description break its rules are refused, and what the device stated
+/// before stays.
 ///
 /// Requirement: P-038
+/// Requirement: S-039
 #[test]
 #[ignore = "needs an implementation of include/cpb_application_protocols.h"]
 fn a_device_cannot_describe_itself_wrongly() -> Result<(), Failure> {
@@ -497,6 +707,19 @@ fn a_device_cannot_describe_itself_wrongly() -> Result<(), Failure> {
         }
         let status = protocols.set_texts(texts);
         stand.check(&[], "5.1", "a text of 129 bytes is refused", &format!("{status:?}"), status != OK)?;
+    }
+    let status = protocols.set_kind(LINUX_LAMP);
+    stand.sent("cpb_protocols_set_device_kind", status)?;
+    for (os_name, os_version, refusal, what) in wrong_systems() {
+        let kind = DeviceKind { appearance: UNKNOWN_WATCH, os_name: Some(&os_name), os_version: Some(&os_version) };
+        let status = protocols.set_kind(kind);
+        stand.check(
+            &["S-039"],
+            "5.1",
+            &format!("an operating system with {what} is refused with {refusal:?}"),
+            &format!("{status:?}"),
+            status == refusal,
+        )?;
     }
     let long_name: &'static str = Box::leak("n".repeat(256).into_boxed_str());
     let wrong = [
@@ -518,14 +741,18 @@ fn a_device_cannot_describe_itself_wrongly() -> Result<(), Failure> {
         )?;
     }
     let answers = describes(&mut stand, ASKER, 1, LONGEST_RESPONSE, &description_request(&[]))?;
-    let description = description_in(&answers);
+    let before = Description {
+        manufacturer: b"Example".to_vec(),
+        model: b"Lamp 2".to_vec(),
+        entries: every_entry(),
+        ..with_kind(LINUX_LAMP)
+    };
     stand.check(
-        &["P-038"],
+        &["P-038", "S-039"],
         "5.1",
         "the description is the one from before",
         &told(&answers),
-        description
-            .is_some_and(|description| description.manufacturer == b"Example" && description.entries == every_entry()),
+        description_in(&answers) == Some(before),
     )?;
     stand.finish()
 }

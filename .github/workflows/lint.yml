@@ -4,22 +4,15 @@
 # The linters of the repository, one job per tool, each with the tests of its configuration
 # (.github/scripts/test_lint.py). .github/scripts/install_lint_tools.sh installs the pinned
 # versions and .github/scripts/lint.sh runs them, as the pre-commit hook does. Links are checked
-# by links.yml. The jobs run on every pull request, without path filters, so that each of them
-# can be a required check.
+# by links.yml.
 
 name: lint
 
 on:
-  push:
-    branches: ["main"]
-  pull_request:
+  workflow_call:
 
 permissions:
   contents: read
-
-concurrency:
-  group: lint-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
 
 jobs:
   shellcheck:

@@ -23,6 +23,7 @@ use cpb_conformance::group::{
 };
 use cpb_conformance::manage::{next_owner_keys, update_owner_key_in_flight};
 use cpb_conformance::observe::{asks_to_store, first_of_kind, names_kind, relay, required, run_for};
+use cpb_conformance::open_codes::{MOST_CODES, closed_codes, fill_with_issued_codes};
 use cpb_conformance::runs::run_suite;
 use cpb_conformance::states::{DeviceState, discard_claim, discards_naming_one_of, message_kind, reach};
 use cpb_conformance::{Failure, check, fail_if_any, record};
@@ -43,28 +44,12 @@ const NO_ATTEMPTS: u32 = 0;
 const CONFIRMATION_BIT: u8 = 1;
 /// How many times the length of a window is watched for its end.
 const WATCHED_LENGTHS: u32 = 2;
-/// The open codes that the hosts of these tests have room for, at the most.
-const MOST_CODES: u32 = 40;
 /// The outputs a host with little room holds between two polls: fewer than its open codes.
 const FEW_OUTPUTS: u32 = 32;
 /// The owner key updates made one after the other on a host full of codes.
 const OWNER_KEY_UPDATES: u32 = 2;
 /// The display name the new device proposes when it opens its window.
 const PROPOSED_NAME: &[u8] = b"new device";
-
-/// The codes that `host` reported closed since `mark`, in the order it reported them: the number it gave
-/// each, and why it closed.
-fn closed_codes(world: &World, host: usize, mark: usize) -> Vec<(u32, u32)> {
-    world
-        .events_since(Participant::Device(host), mark)
-        .iter()
-        .filter(|event| event.kind == cpb_event_kind::CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED)
-        .filter_map(|event| match &event.detail {
-            EventDetail::Bootstrapping { code_id, close_reason, .. } => Some((*code_id, *close_reason)),
-            _ => None,
-        })
-        .collect()
-}
 
 /// The host revokes a bootstrapping code it issued: `cpb_core_revoke_bootstrapping_code` returns
 /// `CPB_STATUS_OK` and the host reports `CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED` once, naming the code
@@ -468,20 +453,6 @@ fn is_open_to_revoke(
     let claim = required(test, &[], "format 8.1, 9.9; api.md 7.2", expected);
     let held = revoked == cpb_status::CPB_STATUS_OK;
     Ok(if record(world, claim, &observed, held)? == Outcome::Failed { Err(observed) } else { Ok(()) })
-}
-
-/// Issues codes on `host` until it has no place for another; gives their numbers.
-fn fill_with_issued_codes(world: &mut World, test: &str, host: usize) -> Result<Vec<u32>, Failure> {
-    let mut issued = Vec::new();
-    for _ in 0..=MOST_CODES {
-        let (call, code) = world.issue_bootstrapping_code(host, CODE_VALID_SECONDS, None)?;
-        if call.status == cpb_status::CPB_STATUS_CAPACITY {
-            return Ok(issued);
-        }
-        step_ok(world, test, "api.md 7.2", call)?;
-        issued.push(code.code_id);
-    }
-    Err(Failure::from(format!("the host opened more than {MOST_CODES} codes")))
 }
 
 /// The numbers of the codes in `closed`, in ascending order, if each closed with

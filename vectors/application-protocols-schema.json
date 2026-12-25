@@ -108,7 +108,10 @@
     "manufacturer",
     "model",
     "software_version",
-    "protocols"
+    "protocols",
+    "appearance",
+    "os_name",
+    "os_version"
    ],
    "additionalProperties": false,
    "properties": {
@@ -151,6 +154,19 @@
        }
       }
      }
+    },
+    "appearance": {
+     "type": "integer",
+     "minimum": 0,
+     "maximum": 65535
+    },
+    "os_name": {
+     "type": "string",
+     "pattern": "^[a-z0-9._-]{0,32}$"
+    },
+    "os_version": {
+     "type": "string",
+     "maxLength": 32
     }
    }
   },

@@ -20,7 +20,7 @@ use super::manage_records::Leftover;
 use super::names::{RecordKind, Role};
 use super::packets::CertificateHeld;
 use super::peers::PeerLink;
-use super::store::StoreContent;
+use super::store::{StoreContent, StoreQueue};
 use super::transfers::EndReason;
 use super::waiting::MissingUpdates;
 use super::{GroupRecordLengths, Phase};
@@ -76,7 +76,7 @@ impl Core<'_> {
         let last_session = begins_session && self.boot_count.checked_add(1).is_none();
         let events = if last_session { LAST_SESSION_EVENTS } else { CHANGE_EVENTS };
         self.events.room(self.event_table) >= events.min(self.event_table.len())
-            && (!begins_session || self.store.has_room(self.store_table, SESSION_RECORDS))
+            && (!begins_session || StoreQueue::has_room(self.store_table, SESSION_RECORDS))
     }
 
     /// Whether an event beside `CPB_EVENT_STOPPED` fits: a table of one event holds only that the core
@@ -145,7 +145,7 @@ impl Core<'_> {
         let first = self.management.without_state.is_some();
         let issued = |content: &StoreContent| matches!(content, StoreContent::IssuedCertificate { .. });
         // The number of a certificate of the group state before says nothing of the next one.
-        if !self.has_room_for_change(first) || self.store.holds(self.store_table, issued) {
+        if !self.has_room_for_change(first) || StoreQueue::holds(self.store_table, issued) {
             return Ok(());
         }
         let before = self.group.map_or(NO_GROUP_STATE, |group| group.group_state_number);
@@ -364,7 +364,7 @@ impl Core<'_> {
         self.transmit = None;
         self.clear_reply = None;
         self.abandon_long_message();
-        self.store.unqueue(self.store_table, |content| {
+        StoreQueue::unqueue(self.store_table, |content| {
             matches!(content, StoreContent::CertificateNumber | StoreContent::Group)
         });
         self.areas.erase_member();

@@ -7,10 +7,14 @@ judgment against a limit, the size of an image, and measurements.toml itself.
 Run: python3 -m unittest discover -s .github/scripts -p 'test_measure_library.py'
 """
 
+import contextlib
+import io
 import sys
+import tempfile
 import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -326,6 +330,54 @@ class Limit(unittest.TestCase):
     def test_a_build_that_needs_no_limit_does_not_pass_with_a_gap(self):
         result = m.StackResult({"cpb_a": 100}, "cpb_a", [], ["the frame of a is not known"])
         self.assertFalse(m.judge(result, "t", "b", None, needs_limit=False)[0])
+
+
+class EveryBuild(unittest.TestCase):
+    """One job measures every build of a target, whatever the builds before gave."""
+
+    BUILDS = ("small", "broken", "large", "last")
+
+    def run_builds(self, *ended):
+        """The status and the table of a run in which the builds end as `ended` says."""
+        builds = {name: m.Build([], []) for name in self.BUILDS}
+        config = m.Config({}, builds, {}, {"small": {"small": 100, "large": 100}}, frozenset({"broken", "last"}))
+        result = m.StackResult({"cpb_a": 60}, "cpb_a", [])
+        ends = [m.MeasureError("no frame") if passed is None else (result, passed) for passed in ended]
+        with (
+            tempfile.TemporaryDirectory() as folder,
+            mock.patch.object(m, "stack_of", side_effect=ends),
+            contextlib.redirect_stdout(io.StringIO()),
+            contextlib.redirect_stderr(io.StringIO()),
+        ):
+            summary = Path(folder) / "summary.md"
+            status = m.stacks_command(config, target(), summary)
+            return status, summary.read_text(encoding="utf-8").splitlines()
+
+    def test_each_build_has_a_line_with_its_number_and_limit(self):
+        status, table = self.run_builds(True, True, True, True)
+        self.assertEqual(status, m.EXIT_PASSED)
+        self.assertEqual(
+            table[-len(self.BUILDS) :],
+            [
+                "| small | 60 | 100 | passed |",
+                "| broken | 60 | none | passed |",
+                "| large | 60 | 100 | passed |",
+                "| last | 60 | none | passed |",
+            ],
+        )
+
+    def test_a_build_that_fails_does_not_keep_the_others_back(self):
+        status, table = self.run_builds(True, None, False, True)
+        self.assertEqual(status, m.EXIT_FAILED)
+        self.assertEqual(
+            table[-len(self.BUILDS) :],
+            [
+                "| small | 60 | 100 | passed |",
+                "| broken | not measured | none | **failed** |",
+                "| large | 60 | 100 | **failed** |",
+                "| last | 60 | none | passed |",
+            ],
+        )
 
 
 class Image(unittest.TestCase):

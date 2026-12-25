@@ -4,22 +4,17 @@
 # Code scanning with CodeQL, published to the repository's code scanning alerts. The settings,
 # including the files it leaves out, are in .github/codeql/codeql-config.yml. Every language is
 # analysed without a build: GitHub's default for C/C++ and Rust, and the only mode for the
-# languages that are not compiled.
+# languages that are not compiled. `ci.yml` calls this workflow; once a week it runs by itself, because the
+# queries of CodeQL change without any change here.
 
 name: codeql
 
 on:
-  push:
-    branches: ["main"]
-  pull_request:
+  workflow_call:
   schedule:
     - cron: "37 3 * * 2"
 
 permissions: {}
-
-concurrency:
-  group: codeql-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
 
 jobs:
   analyze:
@@ -29,6 +24,11 @@ jobs:
     permissions:
       contents: read # to check out the code
       security-events: write # to upload the results to code scanning
+    env:
+      # Code scanning compares a pull request with main only within one key, by default the name of the workflow that
+      # GitHub started: `ci.yml` for a change, this file for the weekly run. Then no pull request would have the
+      # results of the weekly run, and its comparison would stay incomplete.
+      CODEQL_ACTION_ANALYSIS_KEY: .github/workflows/codeql.yml:analyze
     strategy:
       fail-fast: false
       matrix:

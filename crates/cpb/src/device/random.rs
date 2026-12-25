@@ -57,7 +57,7 @@ enum Startup {
 
 /// What keeps a value from being made.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum NotReady {
+pub(crate) enum NotReady {
     /// No random seed and fewer than [`MIN_ENTROPY_LENGTH`] bytes of the application:
     /// `CPB_STATUS_NEEDS_ENTROPY`.
     NeedsEntropy,
@@ -71,7 +71,7 @@ pub enum NotReady {
 }
 
 /// The random seed, the pool of the application's bytes, and the generator of this startup.
-pub struct RandomSource {
+pub(crate) struct RandomSource {
     persistent: Option<HmacDrbg>,
     gathered: Zeroizing<[u8; MIN_ENTROPY_LENGTH]>,
     gathered_length: usize,
@@ -99,7 +99,7 @@ impl Default for RandomSource {
 impl RandomSource {
     /// No random seed, no bytes of the application.
     #[must_use]
-    pub fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self {
             persistent: None,
             gathered: Zeroizing::new([0; MIN_ENTROPY_LENGTH]),
@@ -110,33 +110,27 @@ impl RandomSource {
         }
     }
 
-    /// Whether the persistent generator is held, from a record or from the application's bytes.
-    #[must_use]
-    pub const fn holds_seed(&self) -> bool {
-        self.persistent.is_some()
-    }
-
     /// Whether the seed of this startup is made, stored or not.
     #[must_use]
-    pub const fn startup_seed_made(&self) -> bool {
+    pub(crate) const fn startup_seed_made(&self) -> bool {
         !matches!(self.startup, Startup::None)
     }
 
     /// The number of the latest seed of this startup made, 0 before the first: a record written
     /// now holds the working state after it.
     #[must_use]
-    pub const fn latest_seed(&self) -> u32 {
+    pub(crate) const fn latest_seed(&self) -> u32 {
         self.made_seeds
     }
 
     /// Takes the persistent generator of a loaded record.
-    pub fn load(&mut self, persistent: HmacDrbg) {
+    pub(crate) fn load(&mut self, persistent: HmacDrbg) {
         self.persistent = Some(persistent);
     }
 
     /// The persistent generator, to write its working state into a record.
     #[must_use]
-    pub const fn persistent(&self) -> Option<&HmacDrbg> {
+    pub(crate) const fn persistent(&self) -> Option<&HmacDrbg> {
         self.persistent.as_ref()
     }
 
@@ -145,7 +139,7 @@ impl RandomSource {
     /// # Errors
     ///
     /// [`NotReady::Exhausted`] if a generator has served its last request.
-    pub fn add_entropy(&mut self, bytes: &[u8]) -> Result<(), NotReady> {
+    pub(crate) fn add_entropy(&mut self, bytes: &[u8]) -> Result<(), NotReady> {
         if let Startup::Made { generator, .. } | Startup::Stored(generator) = &mut self.startup {
             return take_in(generator, bytes);
         }
@@ -177,7 +171,7 @@ impl RandomSource {
     /// [`NotReady::NeedsEntropy`] without a random seed and with fewer than
     /// [`MIN_ENTROPY_LENGTH`] bytes; [`NotReady::Exhausted`] if the persistent generator has
     /// served its last request. Nothing changes then.
-    pub fn make_startup_seed(&mut self) -> Result<u32, NotReady> {
+    pub(crate) fn make_startup_seed(&mut self) -> Result<u32, NotReady> {
         let seed_number = self.made_seeds.checked_add(1).ok_or(NotReady::Exhausted)?;
         let mut additional = Zeroizing::new([0; MIN_ENTROPY_LENGTH]);
         let additional_length = match (&mut self.persistent, &mut self.pool) {
@@ -213,7 +207,7 @@ impl RandomSource {
 
     /// The record that holds the working state after the seed numbered `seed_number` is stored:
     /// that generator of this startup gives values from now on.
-    pub fn seed_stored(&mut self, seed_number: u32) {
+    pub(crate) fn seed_stored(&mut self, seed_number: u32) {
         if matches!(&self.startup, Startup::Made { seed_number: made, .. } if *made == seed_number)
             && let Startup::Made { generator, .. } = core::mem::replace(&mut self.startup, Startup::None)
         {
@@ -224,7 +218,7 @@ impl RandomSource {
     /// The record of the seed numbered `seed_number` could not be written: if that seed is not yet
     /// stored, the generator made from it is erased and gives nothing, and the next need makes a
     /// new seed (`api.md` 5.2).
-    pub fn seed_not_stored(&mut self, seed_number: u32) {
+    pub(crate) fn seed_not_stored(&mut self, seed_number: u32) {
         if matches!(&self.startup, Startup::Made { seed_number: made, .. } if *made == seed_number) {
             self.startup = Startup::None;
         }
@@ -232,7 +226,7 @@ impl RandomSource {
 
     /// Whether the generator of this startup gives bytes: its seed is stored.
     #[must_use]
-    pub const fn can_fill(&self) -> bool {
+    pub(crate) const fn can_fill(&self) -> bool {
         matches!(self.startup, Startup::Stored(_))
     }
 
@@ -243,7 +237,7 @@ impl RandomSource {
     /// [`NotReady::NoStartupSeed`] before the seed of this startup is made,
     /// [`NotReady::SeedNotStored`] before its record is confirmed, [`NotReady::Exhausted`] if the
     /// generator has served its last request.
-    pub fn fill(&mut self, out: &mut [u8]) -> Result<(), NotReady> {
+    pub(crate) fn fill(&mut self, out: &mut [u8]) -> Result<(), NotReady> {
         match &mut self.startup {
             Startup::None => Err(NotReady::NoStartupSeed),
             Startup::Made { .. } => Err(NotReady::SeedNotStored),
@@ -252,7 +246,7 @@ impl RandomSource {
     }
 
     /// Erases every generator and every byte that waits (`api.md` 3.4).
-    pub fn erase(&mut self) {
+    pub(crate) fn erase(&mut self) {
         *self = Self::new();
     }
 

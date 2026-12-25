@@ -7,6 +7,7 @@
 //! comes from the stack of the library.
 
 use core::ffi::{c_char, c_void};
+use core::num::NonZeroU16;
 
 use cpb::status::Status;
 use cpb_application_protocols::{
@@ -26,8 +27,8 @@ macro_rules! structures {
             #[derive(Clone, Copy, Debug)]
             #[repr(C)]
             #[allow(missing_docs, reason = "each field is the one of the same name in the header, described there")]
-            pub struct $name {
-                $(pub $field: $type,)*
+            pub(crate) struct $name {
+                $(pub(crate) $field: $type,)*
             }
         )*
     };
@@ -109,6 +110,9 @@ structures! {
         software_version: LentBytes,
         entries: LentBytes,
         entry_count: u32,
+        appearance: u16,
+        os_name: LentBytes,
+        os_version: LentBytes,
     }
 
     /// `cpb_protocol_entry`.
@@ -172,20 +176,20 @@ structures! {
 }
 
 /// `cpb_mode_of_request`.
-pub type ModeOfRequestFunction = unsafe extern "C" fn(*mut c_void, *const u8, usize) -> u32;
+pub(crate) type ModeOfRequestFunction = unsafe extern "C" fn(*mut c_void, *const u8, usize) -> u32;
 
 /// `cpb_protocols_event_detail`: the member the kind of the event names.
 #[derive(Clone, Copy)]
 #[repr(C)]
-pub union ProtocolsEventDetail {
+pub(crate) union ProtocolsEventDetail {
     /// `exchange_ended`.
-    pub exchange_ended: ExchangeEndedFields,
+    pub(crate) exchange_ended: ExchangeEndedFields,
     /// `request`.
-    pub request: RequestFields,
+    pub(crate) request: RequestFields,
     /// `notification`.
-    pub notification: NotificationFields,
+    pub(crate) notification: NotificationFields,
     /// `description`.
-    pub description: DescriptionFields,
+    pub(crate) description: DescriptionFields,
 }
 
 impl core::fmt::Debug for ProtocolsEventDetail {
@@ -306,6 +310,9 @@ macro_rules! put_fields {
     }};
 }
 
+/// `CPB_APPEARANCE_NOT_STATED`.
+const APPEARANCE_NOT_STATED: u16 = 0;
+
 /// Writes a description into `place`, which holds zeros.
 ///
 /// # Safety
@@ -322,6 +329,9 @@ unsafe fn write_description(place: *mut DescriptionFields, description: &DeviceD
             software_version: lent(description.texts.software_version.as_bytes()),
             entries: lent(entries.as_bytes()),
             entry_count: u32::try_from(entries.count()).unwrap_or(u32::MAX),
+            appearance: description.kind.appearance.map_or(APPEARANCE_NOT_STATED, NonZeroU16::get),
+            os_name: lent(description.kind.os_name.as_bytes()),
+            os_version: lent(description.kind.os_version.as_bytes()),
         });
     }
 }

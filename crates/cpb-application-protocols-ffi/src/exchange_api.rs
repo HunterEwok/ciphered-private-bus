@@ -21,7 +21,7 @@ use crate::structures::{ExchangeIdFields, UnknownFields, lent, write_unknown};
 #[allow(unsafe_code, reason = "the name is the one the header declares, and it uses caller memory")]
 #[allow(clippy::too_many_arguments, reason = "the parameters are those the header declares")]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cpb_protocols_send_request(
+pub(crate) unsafe extern "C" fn cpb_protocols_send_request(
     protocols: *mut ProtocolsHandle,
     core: *mut CoreHandle,
     now: u64,
@@ -51,7 +51,7 @@ pub unsafe extern "C" fn cpb_protocols_send_request(
 /// The caller keeps the contract of the crate.
 #[allow(unsafe_code, reason = "the name is the one the header declares, and it uses caller memory")]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cpb_protocols_repeat_request(
+pub(crate) unsafe extern "C" fn cpb_protocols_repeat_request(
     protocols: *mut ProtocolsHandle,
     core: *mut CoreHandle,
     now: u64,
@@ -75,7 +75,7 @@ pub unsafe extern "C" fn cpb_protocols_repeat_request(
 /// The caller keeps the contract of the crate.
 #[allow(unsafe_code, reason = "the name is the one the header declares, and it uses caller memory")]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cpb_protocols_stop_waiting(
+pub(crate) unsafe extern "C" fn cpb_protocols_stop_waiting(
     protocols: *mut ProtocolsHandle,
     core: *mut CoreHandle,
     now: u64,
@@ -99,7 +99,7 @@ pub unsafe extern "C" fn cpb_protocols_stop_waiting(
 /// The caller keeps the contract of the crate.
 #[allow(unsafe_code, reason = "the name is the one the header declares, and it uses caller memory")]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cpb_protocols_get_request_message(
+pub(crate) unsafe extern "C" fn cpb_protocols_get_request_message(
     protocols: *const ProtocolsHandle,
     exchange: *const ExchangeIdFields,
     message: *mut LentBytes,
@@ -122,7 +122,7 @@ pub unsafe extern "C" fn cpb_protocols_get_request_message(
 #[allow(unsafe_code, reason = "the name is the one the header declares, and it uses caller memory")]
 #[allow(clippy::too_many_arguments, reason = "the parameters are those the header declares")]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cpb_protocols_resume_request(
+pub(crate) unsafe extern "C" fn cpb_protocols_resume_request(
     protocols: *mut ProtocolsHandle,
     core: *mut CoreHandle,
     now: u64,
@@ -150,7 +150,7 @@ pub unsafe extern "C" fn cpb_protocols_resume_request(
 /// The caller keeps the contract of the crate.
 #[allow(unsafe_code, reason = "the name is the one the header declares, and it uses caller memory")]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cpb_protocols_get_longest_request_body(
+pub(crate) unsafe extern "C" fn cpb_protocols_get_longest_request_body(
     protocols: *const ProtocolsHandle,
     length: *mut usize,
 ) -> u32 {
@@ -170,7 +170,7 @@ pub unsafe extern "C" fn cpb_protocols_get_longest_request_body(
 /// The caller keeps the contract of the crate.
 #[allow(unsafe_code, reason = "the name is the one the header declares, and it uses caller memory")]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cpb_protocols_get_request_body(
+pub(crate) unsafe extern "C" fn cpb_protocols_get_request_body(
     protocols: *const ProtocolsHandle,
     request: u64,
     body: *mut LentBytes,
@@ -192,7 +192,7 @@ pub unsafe extern "C" fn cpb_protocols_get_request_body(
 /// The caller keeps the contract of the crate.
 #[allow(unsafe_code, reason = "the name is the one the header declares, and it uses caller memory")]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cpb_protocols_send_response(
+pub(crate) unsafe extern "C" fn cpb_protocols_send_response(
     protocols: *mut ProtocolsHandle,
     core: *mut CoreHandle,
     now: u64,
@@ -219,7 +219,7 @@ pub unsafe extern "C" fn cpb_protocols_send_response(
 /// The caller keeps the contract of the crate.
 #[allow(unsafe_code, reason = "the name is the one the header declares, and it uses caller memory")]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cpb_protocols_send_error(
+pub(crate) unsafe extern "C" fn cpb_protocols_send_error(
     protocols: *mut ProtocolsHandle,
     core: *mut CoreHandle,
     now: u64,
@@ -244,7 +244,7 @@ pub unsafe extern "C" fn cpb_protocols_send_error(
 #[allow(unsafe_code, reason = "the name is the one the header declares, and it uses caller memory")]
 #[allow(clippy::too_many_arguments, reason = "the parameters are those the header declares")]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cpb_protocols_send_notification(
+pub(crate) unsafe extern "C" fn cpb_protocols_send_notification(
     protocols: *mut ProtocolsHandle,
     core: *mut CoreHandle,
     now: u64,
@@ -272,7 +272,7 @@ pub unsafe extern "C" fn cpb_protocols_send_notification(
 /// The caller keeps the contract of the crate.
 #[allow(unsafe_code, reason = "the name is the one the header declares, and it uses caller memory")]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cpb_protocols_repeat_notification(
+pub(crate) unsafe extern "C" fn cpb_protocols_repeat_notification(
     protocols: *mut ProtocolsHandle,
     core: *mut CoreHandle,
     now: u64,

@@ -452,7 +452,7 @@ fn a_code_whose_time_passed_makes_room_in_every_function_of_the_codes() {
     let mut memories = memories(&bootstrap_config(), PAIR);
     let (mut nodes, _) = host_and_new(&mut memories);
     let own = issue_own(&mut nodes[NEW]);
-    let (end, after) = (end_of_codes(), end_of_codes() + 1);
+    let end = end_of_codes();
     let passed =
         |nodes: &mut [Node<'_>]| closed_codes(&mut nodes[HOST]).iter().map(|closed| closed.1).collect::<Vec<_>>();
     let mut code = vec![0; nodes[HOST].core.issued_code_length(false).unwrap()];
@@ -468,11 +468,49 @@ fn a_code_whose_time_passed_makes_room_in_every_function_of_the_codes() {
     let refused = nodes[HOST].core.issue_bootstrapping_code(of_both - 1, VALID_SECONDS, None, &mut code);
     assert_eq!(refused, Err(Status::Capacity));
     assert_eq!(passed(&mut nodes), []);
-    // A code that closed keeps its place until the application is told of it.
-    let refused = nodes[HOST].core.issue_bootstrapping_code(of_both, VALID_SECONDS, None, &mut code);
-    assert_eq!(refused, Err(Status::Capacity));
+    // The place of a code that closed is free at once, before the application is told of it.
+    nodes[HOST].core.issue_bootstrapping_code(of_both, VALID_SECONDS, None, &mut code).unwrap();
+    assert!(nodes[HOST].core.accept_bootstrapping_code(of_both, VALID_SECONDS, &own).is_ok());
     assert_eq!(passed(&mut nodes), [CodeCloseReason::TimePassed; 2]);
-    assert!(nodes[HOST].core.accept_bootstrapping_code(of_both + after, VALID_SECONDS, &own).is_ok());
+}
+
+#[test]
+fn a_code_closed_while_the_events_are_full_frees_its_place_and_is_told_later() {
+    let mut memories = memories(&bootstrap_config(), PAIR);
+    let (mut nodes, _) = host_and_new(&mut memories);
+    let host = &mut nodes[HOST];
+    let mut code = vec![0; host.core.issued_code_length(false).unwrap()];
+    let mut issue_at = |host: &mut Node<'_>, now| {
+        host.core.issue_bootstrapping_code(now, VALID_SECONDS, None, &mut code).map(|(_, code_id)| code_id)
+    };
+    let end = end_of_codes();
+    let revoked = issue_at(host, START).unwrap();
+    let passed = issue_at(host, START).unwrap();
+    assert_eq!(issue_at(host, START), Err(Status::Capacity));
+    host.take_events();
+    host.events.clear();
+    fill_events(&mut host.core);
+    // The place of a revoked code, and of one whose time passed, serves the next code at once.
+    host.core.revoke_bootstrapping_code(START, revoked).unwrap();
+    let second_revoked = issue_at(host, end - 1).unwrap();
+    assert_eq!(issue_at(host, end - 1), Err(Status::Capacity));
+    let open = issue_at(host, end).unwrap();
+    // A code that closes in a place whose code before it is not told yet keeps the place.
+    host.core.revoke_bootstrapping_code(end, second_revoked).unwrap();
+    assert_eq!(issue_at(host, end), Err(Status::Capacity));
+    assert!(!host.core.events.has_room(host.core.event_table));
+    // The application takes its events: it is told of every code, and the place is free.
+    let mut closed = closed_codes(host);
+    closed.sort_by_key(|(code_id, _)| *code_id);
+    let expected = [
+        (revoked, CodeCloseReason::Revoked),
+        (passed, CodeCloseReason::TimePassed),
+        (second_revoked, CodeCloseReason::Revoked),
+    ];
+    assert_eq!(closed, expected);
+    issue_at(host, end).unwrap();
+    host.core.revoke_bootstrapping_code(end, open).unwrap();
+    assert_eq!(closed_codes(host), [(open, CodeCloseReason::Revoked)]);
 }
 
 #[test]

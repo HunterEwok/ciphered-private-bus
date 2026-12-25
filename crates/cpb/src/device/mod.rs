@@ -828,6 +828,7 @@ pub struct StorePart<'a> {
 
 /// The snapshot of what the core holds (`cpb_core_state`), as far as this core keeps it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct CoreState {
     /// What the core is in its group.
     pub role: Role,
@@ -1213,7 +1214,7 @@ impl<'m> Core<'m> {
     /// Makes the seed of this startup and queues the record of `boot_count` with it. Nothing
     /// changes when it fails.
     fn make_startup_seed(&mut self, boot_count: u32) -> Result<u32, Failure> {
-        if !self.store.has_room(self.store_table, 1) {
+        if !StoreQueue::has_room(self.store_table, 1) {
             return Err(Failure::new(Status::Capacity, SECTION_RECORDS, here!()));
         }
         self.random.make_startup_seed().map_err(|not_ready| match not_ready {
@@ -1814,7 +1815,7 @@ impl<'m> Core<'m> {
         self.check_new_device_key(KeyLocation::InLibrary)?;
         let suite = self.configured_suite(cipher_suite)?;
         self.ready_random()?;
-        if !self.store.has_room(self.store_table, 1) {
+        if !StoreQueue::has_room(self.store_table, 1) {
             return Err(Failure::new(Status::Capacity, SECTION_RECORDS, here!()));
         }
         let crypto = suite_crypto(suite).ok_or_else(|| Failure::new(Status::Internal, SECTION_SUITES, here!()))?;
@@ -1872,7 +1873,7 @@ impl<'m> Core<'m> {
         if public_key.len() != suite.lengths().device_key {
             return Err(Failure::new(Status::InvalidArgument, SECTION_START, here!()));
         }
-        if !self.store.has_room(self.store_table, 1) {
+        if !StoreQueue::has_room(self.store_table, 1) {
             return Err(Failure::new(Status::Capacity, SECTION_RECORDS, here!()));
         }
         let target = self
@@ -2055,7 +2056,7 @@ impl<'m> Core<'m> {
             hosted.draft = None;
         }
         let own_slot = self.own_copied_slot();
-        self.store.unqueue(self.store_table, |content| match content {
+        StoreQueue::unqueue(self.store_table, |content| match content {
             StoreContent::DeviceKey | StoreContent::BootCountAndSeed { .. } => false,
             StoreContent::CopiedEvidence { slot } => *slot != own_slot,
             _ => true,
@@ -2088,7 +2089,7 @@ impl<'m> Core<'m> {
         match self.finish(result)? {
             None => Ok(None),
             Some((slot, start, end)) => {
-                let (store_id, content) = self.store.entry(self.store_table, slot).ok_or(Status::Internal)?;
+                let (store_id, content) = StoreQueue::entry(self.store_table, slot).ok_or(Status::Internal)?;
                 let length = self.store.lending().map_or(end, |lending| lending.length);
                 // The record of copied key evidence is lent from its place.
                 let part = match content {
@@ -2213,7 +2214,7 @@ impl<'m> Core<'m> {
         self.check_not_wiped()?;
         let internal = |location| Failure::new(Status::Internal, SECTION_RECORDS, location);
         if self.store.lending().is_none() {
-            let Some((slot, content)) = self.store.next_queued(self.store_table) else {
+            let Some((slot, content)) = StoreQueue::next_queued(self.store_table) else {
                 return Ok(None);
             };
             // Nothing of a record lent before stays beside the next one.
@@ -2223,9 +2224,7 @@ impl<'m> Core<'m> {
         }
         let lending = self.store.lending().ok_or_else(|| internal(here!()))?;
         let mut most = usize::try_from(self.config.limits().max_message_part).map_err(|_| internal(here!()))?;
-        let copies = self
-            .store
-            .entry(self.store_table, lending.slot)
+        let copies = StoreQueue::entry(self.store_table, lending.slot)
             .is_some_and(|(_, content)| content == StoreContent::Managed(ManagedRecord::GroupCopy));
         if copies {
             most = most.min(self.areas.record_out.len());
@@ -2381,9 +2380,7 @@ impl<'m> Core<'m> {
             Some(Status::StorageFailed) => false,
             _ => return Err(Failure::new(Status::InvalidArgument, SECTION_RECORDS, here!())),
         };
-        let content = self
-            .store
-            .confirm(self.store_table, store_id)
+        let content = StoreQueue::confirm(self.store_table, store_id)
             .map_err(|status| Failure::new(status, SECTION_RECORDS, here!()))?;
         // The bytes of the record lent go once it is confirmed, unless the next record is being
         // lent from the same area.
@@ -2543,7 +2540,7 @@ impl<'m> Core<'m> {
 
     /// Whether the core has been wiped.
     #[must_use]
-    pub const fn is_wiped(&self) -> bool {
+    pub(crate) const fn is_wiped(&self) -> bool {
         matches!(self.phase, Phase::Wiped)
     }
 

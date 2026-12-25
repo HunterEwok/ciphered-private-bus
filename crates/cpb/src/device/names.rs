@@ -77,6 +77,7 @@ impl Role {
 
 /// Why a core stopped (`cpb_stop_reason`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum StopReason {
     /// Not stopped.
     None,
@@ -259,6 +260,7 @@ impl LogLevel {
 
 /// The rule of the specification a log record names, its check (`cpb_check`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Rule {
     /// No rule of the specification; see the status.
     None,
@@ -510,6 +512,7 @@ impl StoreOperation {
 
 /// What a record is (`cpb_record_kind`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum RecordKind {
     /// The private and public key of the device (assumption 3).
     DeviceKey,

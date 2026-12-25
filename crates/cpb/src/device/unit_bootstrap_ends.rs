@@ -18,7 +18,7 @@ use super::bootstrap_exchange::{OWN_EXCHANGE, OwnPacket};
 use super::bootstrap_requests::decode_admission_request;
 use super::events::Event;
 use super::names::{LogLevel, RecordKind, Role, Rule, StopReason, StoreOperation};
-use super::store::StoreContent;
+use super::store::{StoreContent, StoreQueue};
 use super::transmit::Destination;
 use super::unit_bootstrap_support::*;
 use super::unit_pipes_support::{Node, Passed, collect, fill_events, memories};
@@ -289,7 +289,7 @@ fn a_request_waits_for_a_place_among_the_records_and_the_events() {
     let acknowledgement = acknowledged(&mut nodes);
     nodes[HOST].take_events();
     while nodes[HOST].core.poll_log().unwrap().is_some() {}
-    while nodes[HOST].core.store.has_room(nodes[HOST].core.store_table, 1) {
+    while StoreQueue::has_room(nodes[HOST].core.store_table, 1) {
         nodes[HOST].core.queue_record(StoreContent::Group).unwrap();
     }
     assert_eq!(deliver(&mut nodes, HOST, NEW, &acknowledgement), Ok(()));

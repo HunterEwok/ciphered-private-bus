@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# The settings of zizmor (.github/workflows/workflow-audit.yml).
+
+rules:
+  # A workflow of this repository is called by a path that begins with `./`. zizmor prefers `$/`, which actionlint
+  # 1.7.12 does not know yet. The two differ for an action, which a step before it could replace on the disk;
+  # GitHub reads a called workflow from the commit of the run, and no action here is called that way.
+  self-repository:
+    disable: true

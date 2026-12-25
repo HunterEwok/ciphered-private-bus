@@ -17,7 +17,7 @@ use super::names::Rule;
 use super::short_code_device::WindowCloseReason;
 use super::short_code_exchange::SecretValue;
 use super::short_code_records::{ShortCodeFailures, counts_in_a_row};
-use super::store::StoreContent;
+use super::store::{StoreContent, StoreQueue};
 use super::unit_bootstrap_support::*;
 use super::unit_group_support::Bytes;
 use super::unit_pipes_support::{device_core_of, fill_events, memories};
@@ -69,7 +69,7 @@ fn a_short_code_is_issued_only_with_a_place_for_its_record() {
         let digits = issue_short(&mut nodes[NEW], &mut Disk::default());
         let new = &mut nodes[NEW].core;
         let before = new.areas.own_short_code.to_vec();
-        while new.store.has_room(new.store_table, 1) {
+        while StoreQueue::has_room(new.store_table, 1) {
             new.queue_record(StoreContent::DeviceKey).unwrap();
         }
         let mut out = vec![0; digits.len()];

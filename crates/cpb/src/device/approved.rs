@@ -30,9 +30,9 @@ use crate::codec::{
 use crate::status::Status;
 
 /// The form of `CPB_RECORD_NEXT_OWNER_KEY_PROOF` that this library writes.
-pub const NEXT_OWNER_KEY_PROOF_FORM: u16 = 1;
+pub(crate) const NEXT_OWNER_KEY_PROOF_FORM: u16 = 1;
 /// The form of `CPB_RECORD_APPROVED_CHANGE` that this library writes.
-pub const APPROVED_CHANGE_FORM: u16 = 1;
+pub(crate) const APPROVED_CHANGE_FORM: u16 = 1;
 
 /// The names of the records in the places of their fields.
 const NEXT_OWNER_KEY_PROOF_RECORD: &str = "NextOwnerKeyProofRecord";
@@ -47,7 +47,7 @@ const MADE_HERE: u8 = 1;
 
 /// Bytes of a `NextOwnerKeyProof` of `suite` in this minor version (format 6.9).
 #[must_use]
-pub fn next_owner_key_proof_length(suite: CipherSuite) -> usize {
+pub(crate) fn next_owner_key_proof_length(suite: CipherSuite) -> usize {
     [size_of::<u16>(), group_length(suite), suite.lengths().owner_signature]
         .into_iter()
         .fold(MESSAGE_HEADER_LENGTH, usize::saturating_add)
@@ -56,14 +56,14 @@ pub fn next_owner_key_proof_length(suite: CipherSuite) -> usize {
 /// Bytes of the record of a next owner key proof that a host of `members` lines keeps; 0 for a
 /// device that never hosts.
 #[must_use]
-pub fn next_owner_key_proof_record_length(suite: CipherSuite, members: u16) -> usize {
+pub(crate) fn next_owner_key_proof_record_length(suite: CipherSuite, members: u16) -> usize {
     if members == 0 { 0 } else { with_header(next_owner_key_proof_length(suite)).saturating_add(MADE_HERE_LENGTH) }
 }
 
 /// Bytes of the longest record of an approved change that a host of `members` lines keeps; 0 for a
 /// device that never hosts.
 #[must_use]
-pub fn longest_approved_change_record(suite: CipherSuite, members: u16) -> usize {
+pub(crate) fn longest_approved_change_record(suite: CipherSuite, members: u16) -> usize {
     if members == 0 {
         return 0;
     }
@@ -74,7 +74,7 @@ pub fn longest_approved_change_record(suite: CipherSuite, members: u16) -> usize
 /// Bytes of the area of what was approved on a host of `members` lines: the longest record of it, or the
 /// record of the full group state of a group copy and after it that of its next owner key proof.
 #[must_use]
-pub fn approved_length(suite: CipherSuite, members: u16) -> usize {
+pub(crate) fn approved_length(suite: CipherSuite, members: u16) -> usize {
     longest_full_group_state_record(suite, members)
         .saturating_add(next_owner_key_proof_record_length(suite, members))
         .max(longest_approved_change_record(suite, members))

@@ -242,7 +242,7 @@ outside = "The application decides when it sends a probe; an_echo_is_answered_in
 id = "P-037"
 section = "5.1"
 phrase = "Each MAY be empty, and an empty one means that the device does not state it."
-tests = ["tests/application-protocols/tests/descriptions.rs::a_description_at_the_edge_of_its_rules_is_taken", "tests/application-protocols/tests/descriptions.rs::a_description_lists_what_is_asked_about"]
+tests = ["tests/application-protocols/tests/descriptions.rs::a_description_at_the_edge_of_its_rules_is_taken", "tests/application-protocols/tests/descriptions.rs::a_description_lists_what_is_asked_about", "tests/application-protocols/tests/descriptions.rs::a_device_states_its_kind_and_its_operating_system"]
 
 [[keyword]]
 id = "P-038"
@@ -573,6 +573,18 @@ id = "S-038"
 section = "7.3"
 phrase = "It then applies the smaller of the two itself: a request that is too long gets the error `request_too_long` (Section 3.6), and a response that is longer than the `max_response_length` of its request has the outcome \"response not understood\"."
 tests = ["tests/application-protocols/tests/requester.rs::an_answer_that_breaks_the_form_is_not_understood", "tests/application-protocols/tests/responder.rs::a_request_that_is_too_long_is_refused_for_good"]
+
+[[statement]]
+id = "S-039"
+section = "5.1"
+phrase = "A description whose `os_name` has any other character is malformed."
+tests = ["tests/application-protocols/tests/descriptions.rs::a_device_cannot_describe_itself_wrongly", "tests/application-protocols/tests/descriptions.rs::a_malformed_description_is_not_understood", "tests/application-protocols/tests/vectors.rs::the_library_does_what_every_vector_says", "tests/application-protocols/tests/vectors.rs::the_second_reader_agrees_with_every_vector"]
+
+[[statement]]
+id = "S-040"
+section = "5.1"
+phrase = "A description that ends before `os_version` does is malformed: the last three fields are present also when they state nothing."
+tests = ["tests/application-protocols/tests/descriptions.rs::a_description_lists_what_is_asked_about", "tests/application-protocols/tests/descriptions.rs::a_device_states_its_kind_and_its_operating_system", "tests/application-protocols/tests/descriptions.rs::a_malformed_description_is_not_understood", "tests/application-protocols/tests/vectors.rs::the_library_does_what_every_vector_says", "tests/application-protocols/tests/vectors.rs::the_second_reader_agrees_with_every_vector"]
 
 [[table_row]]
 id = "L-001"

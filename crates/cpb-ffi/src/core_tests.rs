@@ -1061,24 +1061,36 @@ fn an_event_about_a_transfer_gives_the_transfer_and_the_payload_lent() {
     assert_eq!(detail.reason, EndReason::PeerKeyRevoked.value());
 }
 
-#[test]
-fn an_event_is_written_whole_with_zeros_in_every_byte_its_member_leaves() {
+/// A number the host gave a bootstrapping code, and failed attempts with a short code.
+const EVENT_CODE_ID: u32 = 6;
+const EVENT_FAILURES: u32 = 2;
+
+/// What the core lends with the events of the tests below.
+const EVENT_LENT: EventLent<'static> = EventLent {
+    bytes: EVENT_NAME,
+    group_name: EVENT_GROUP_NAME,
+    application_data_hash: EVENT_DATA_HASH,
+    code_number: &EVENT_REFERENCE,
+};
+
+/// One event of each kind, with the size of the member of the union it fills.
+fn an_event_of_each_kind() -> Vec<(Event, usize)> {
+    use cpb::device::bootstrap_codes::CodeCloseReason;
     use cpb::device::events::PayloadPlace;
     use cpb::device::log::KeyReference;
+    use cpb::device::short_code_device::WindowCloseReason;
+    use cpb::device::short_code_records::ShortCodeFailures;
     use cpb::device::transfers::{Direction, EndReason, TransferId};
     let device = KeyReference::new(&EVENT_REFERENCE).unwrap();
     let transfer = TransferId { device, direction: Direction::Outgoing, transfer_number: EVENT_TRANSFER };
     let place = PayloadPlace::new(0, EVENT_NAME.len());
-    let lent = EventLent {
-        bytes: EVENT_NAME,
-        group_name: EVENT_GROUP_NAME,
-        application_data_hash: EVENT_DATA_HASH,
-        code_number: &[],
-    };
-    // Each kind of event with the size of the member of the union it fills.
-    let cases = [
+    let counts = ShortCodeFailures { failures: EVENT_FAILURES, in_a_row: EVENT_FAILURES };
+    vec![
         (Event::SessionStarted, 0),
         (Event::Ready, 0),
+        (Event::HostLost, 0),
+        (Event::GroupClosed, 0),
+        (Event::UpdateUnavailable, 0),
         (
             Event::GroupStateAccepted {
                 epoch: EVENT_EPOCH,
@@ -1125,14 +1137,56 @@ fn an_event_is_written_whole_with_zeros_in_every_byte_its_member_leaves() {
             size_of::<EventTransferWritable>(),
         ),
         (Event::TransferEnded { transfer, reason: EndReason::PeerKeyRevoked }, size_of::<EventTransferEnded>()),
+        (Event::Bootstrapped { device, code_number: device }, size_of::<EventBootstrapping>()),
+        (Event::AdmissionRequestHeld { device, code_number: device, name: place }, size_of::<EventBootstrapping>()),
+        (
+            Event::BootstrappingCodeClosed {
+                device,
+                code_number: device,
+                code_id: EVENT_CODE_ID,
+                reason: CodeCloseReason::Revoked,
+            },
+            size_of::<EventBootstrapping>(),
+        ),
+        (Event::ShortCodeAttemptFailed { counts }, size_of::<EventShortCode>()),
+        (Event::ShortCodeWindowClosed { counts, reason: WindowCloseReason::TimePassed }, size_of::<EventShortCode>()),
         (Event::Stopped { reason: StopReason::BootCountExhausted }, size_of::<EventStopped>()),
-    ];
+    ]
+}
+
+#[test]
+fn an_event_is_written_whole_with_zeros_in_every_byte_its_member_leaves() {
     let detail_start = core::mem::offset_of!(EventFields, detail);
-    for (event, member_size) in cases {
-        let (_, bytes) = event_written(event, EVENT_VERSION, u32::MAX, lent);
+    for (event, member_size) in an_event_of_each_kind() {
+        let (_, bytes) = event_written(event, EVENT_VERSION, u32::MAX, EVENT_LENT);
         let beyond = detail_start.checked_add(member_size).unwrap();
         assert!(bytes[beyond..].iter().all(|byte| *byte == 0), "the detail of {event:?} is zero past its member");
     }
+}
+
+/// The library takes a kind of event it does not know for one without detail. So every kind the header
+/// names has its event here, and each event that has a detail is written with it.
+#[test]
+fn an_event_of_every_kind_the_header_names_is_written_with_its_detail() {
+    use std::collections::BTreeSet;
+    // `CPB_EVENT_NAME = value,`; the line that ends the enumeration gives no number.
+    let named: BTreeSet<u32> = crate::tests::HEADER
+        .lines()
+        .filter_map(|line| {
+            let (_, value) = line.trim().strip_prefix("CPB_EVENT_")?.split_once(" = ")?;
+            value.trim_end_matches(',').parse().ok()
+        })
+        .collect();
+    let detail_start = core::mem::offset_of!(EventFields, detail);
+    let mut written = BTreeSet::new();
+    for (event, member_size) in an_event_of_each_kind() {
+        let (fields, bytes) = event_written(event, EVENT_VERSION, u32::MAX, EVENT_LENT);
+        assert_eq!(fields.kind, event.kind());
+        assert!(written.insert(fields.kind), "{event:?} is the one event of its kind here");
+        let member = &bytes[detail_start..detail_start.checked_add(member_size).unwrap()];
+        assert_eq!(member.iter().any(|byte| *byte != 0), member_size != 0, "the detail of {event:?}");
+    }
+    assert_eq!(written, named);
 }
 
 /// A store number, a record index and a request number of the test.

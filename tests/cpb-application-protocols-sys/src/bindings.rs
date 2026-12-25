@@ -24,6 +24,9 @@ pub const CPB_REQUEST_HEADER_LENGTH: u32 = 17;
 pub const CPB_MAX_DIAGNOSTIC_LENGTH: u32 = 255;
 pub const CPB_MAX_ECHO_DATA_LENGTH: u32 = 1007;
 pub const CPB_MAX_DESCRIPTION_TEXT_LENGTH: u32 = 128;
+pub const CPB_APPEARANCE_NOT_STATED: u32 = 0;
+pub const CPB_MAX_OS_NAME_LENGTH: u32 = 32;
+pub const CPB_MAX_OS_VERSION_LENGTH: u32 = 32;
 pub const CPB_MAX_ASKED_PROTOCOLS: u32 = 127;
 pub const CPB_TRANSFER_LENGTH_NOT_STATED: u32 = 0;
 pub const CPB_MAX_PRIVATE_NAME_LENGTH: u32 = 255;
@@ -149,14 +152,18 @@ impl cpb_application_protocol {
     pub const CPB_APPLICATION_PROTOCOL_ECHO: Self = Self(1);
     pub const CPB_APPLICATION_PROTOCOL_DEVICE_DESCRIPTION: Self = Self(2);
     pub const CPB_APPLICATION_PROTOCOL_TRANSFER_RECEIPT: Self = Self(3);
+    pub const CPB_APPLICATION_PROTOCOL_OBJECT_TRANSFER: Self = Self(4);
+    pub const CPB_APPLICATION_PROTOCOL_MEMBERSHIP_REQUEST: Self = Self(5);
     pub const CPB_APPLICATION_PROTOCOL_PRIVATE_USE_FIRST: Self = Self(61440);
     pub const CPB_APPLICATION_PROTOCOL_PRIVATE_USE_LAST: Self = Self(65535);
 
     /// Every value of the header, in its order.
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 7] = [
         Self::CPB_APPLICATION_PROTOCOL_ECHO,
         Self::CPB_APPLICATION_PROTOCOL_DEVICE_DESCRIPTION,
         Self::CPB_APPLICATION_PROTOCOL_TRANSFER_RECEIPT,
+        Self::CPB_APPLICATION_PROTOCOL_OBJECT_TRANSFER,
+        Self::CPB_APPLICATION_PROTOCOL_MEMBERSHIP_REQUEST,
         Self::CPB_APPLICATION_PROTOCOL_PRIVATE_USE_FIRST,
         Self::CPB_APPLICATION_PROTOCOL_PRIVATE_USE_LAST,
     ];
@@ -168,6 +175,8 @@ impl cpb_application_protocol {
             1 => Some("CPB_APPLICATION_PROTOCOL_ECHO"),
             2 => Some("CPB_APPLICATION_PROTOCOL_DEVICE_DESCRIPTION"),
             3 => Some("CPB_APPLICATION_PROTOCOL_TRANSFER_RECEIPT"),
+            4 => Some("CPB_APPLICATION_PROTOCOL_OBJECT_TRANSFER"),
+            5 => Some("CPB_APPLICATION_PROTOCOL_MEMBERSHIP_REQUEST"),
             61440 => Some("CPB_APPLICATION_PROTOCOL_PRIVATE_USE_FIRST"),
             65535 => Some("CPB_APPLICATION_PROTOCOL_PRIVATE_USE_LAST"),
             _ => None,
@@ -850,6 +859,9 @@ pub struct cpb_device_description {
     pub software_version: cpb_bytes,
     pub entries: cpb_bytes,
     pub entry_count: u32,
+    pub appearance: u16,
+    pub os_name: cpb_bytes,
+    pub os_version: cpb_bytes,
 }
 
 impl Default for cpb_device_description {
@@ -1168,6 +1180,12 @@ unsafe extern "C" {
         manufacturer: *const core::ffi::c_char,
         model: *const core::ffi::c_char,
         software_version: *const core::ffi::c_char,
+    ) -> cpb_protocols_status;
+    pub fn cpb_protocols_set_device_kind(
+        protocols: *mut cpb_protocols,
+        appearance: u16,
+        os_name: *const core::ffi::c_char,
+        os_version: *const core::ffi::c_char,
     ) -> cpb_protocols_status;
     pub fn cpb_protocols_request_description(
         protocols: *mut cpb_protocols,

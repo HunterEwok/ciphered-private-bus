@@ -8,6 +8,9 @@ include/cpb.h, and the size of its code and static memory on a microcontroller.
   measure_library.py stack TARGET BUILD            measure and print
   measure_library.py stack TARGET BUILD --check    also fail if a call exceeds the limit, or if there is
                                                    none and the build is not listed as one without
+  measure_library.py stacks TARGET [--summary FILE]
+                                                   the same check of every build, one after the other; a line
+                                                   for each at the end, added to FILE as well
   measure_library.py size TARGET BUILD             size of the code and of the static memory
   measure_library.py list                          the targets and builds, one pair on a line
 
@@ -677,8 +680,9 @@ def judge(
     return False, lines
 
 
-def stack_command(config: Config, target: Target, build: str, check: bool) -> int:
-    """Builds the library with the frame sizes, measures it and prints the result."""
+def stack_of(config: Config, target: Target, build: str) -> tuple[StackResult, bool]:
+    """Builds the library with the frame sizes, measures it and prints the result; gives it, and whether the
+    limits allow it."""
     environment = {
         # Allows the unstable options below in the compiler of rust-toolchain.toml.
         "RUSTC_BOOTSTRAP": "1",
@@ -701,7 +705,41 @@ def stack_command(config: Config, target: Target, build: str, check: bool) -> in
         raise MeasureError(
             f"the deepest stack is not known, gaps: {len(result.not_counted)}, the first: {result.not_counted[0]}"
         )
+    return result, passed
+
+
+def stack_command(config: Config, target: Target, build: str, check: bool) -> int:
+    """Measures the stack of one build."""
+    _, passed = stack_of(config, target, build)
     return EXIT_PASSED if passed or not check else EXIT_FAILED
+
+
+def stacks_command(config: Config, target: Target, summary: Path | None) -> int:
+    """Checks the stack of every build. One that fails does not keep the others from being measured."""
+    rows, failed = [], []
+    for build in config.builds:
+        limit = config.limit(target.name, build) or "none"
+        try:
+            result, passed = stack_of(config, target, build)
+        except (MeasureError, ir.IrError, elf_object.ElfError) as error:
+            print(f"measure_library: {build}: {error}", file=sys.stderr)
+            rows.append(f"| {build} | not measured | {limit} | **failed** |")
+            failed.append(build)
+            continue
+        deepest = result.depth_by_function[result.deepest]
+        rows.append(f"| {build} | {deepest} | {limit} | {'passed' if passed else '**failed**'} |")
+        if not passed:
+            failed.append(build)
+        sys.stdout.flush()
+    head = ["| Build | Deepest stack in bytes | Limit | Result |", "| --- | ---: | ---: | --- |"]
+    table = "\n".join([f"Target {target.name} ({target.triple}):", "", *head, *rows, ""])
+    print(table)
+    if summary:
+        with summary.open("a", encoding="utf-8") as file:
+            file.write(table)
+    if failed:
+        print(f"measure_library: failed: {', '.join(failed)}", file=sys.stderr)
+    return EXIT_FAILED if failed else EXIT_PASSED
 
 
 @dataclass
@@ -793,11 +831,16 @@ def main(arguments: list[str]) -> int:
                 action="store_true",
                 help="fail if a call exceeds the limit, or a build that needs one has none",
             )
+    stacks = commands.add_parser("stacks")
+    stacks.add_argument("target", choices=config.targets)
+    stacks.add_argument("--summary", type=Path)
     commands.add_parser("list")
     options = parser.parse_args(arguments)
     if options.command == "list":
         return list_command(config)
     target = config.targets[options.target]
+    if options.command == "stacks":
+        return stacks_command(config, target, options.summary)
     if options.command == "size":
         return size_command(config, target, options.build)
     return stack_command(config, target, options.build, options.check)

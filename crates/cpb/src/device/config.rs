@@ -49,6 +49,7 @@ use crate::status::Status;
 
 /// `cpb_core_limits`: how much a core holds (`api.md` 10).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Limits {
     /// Devices whose sessions the core holds at once: those a permission links it with, and the
     /// host. A group member without room for one more may begin a new session (format 7.5).
@@ -83,10 +84,12 @@ pub struct Limits {
 
 /// The fewest transport addresses per device a configuration may give (`cpb_core_limits`:
 /// "at least 1").
+#[doc(hidden)]
 pub const MIN_ADDRESSES_PER_PEER: u32 = 1;
 
 /// The shortest part of a record the core lends: a part of no bytes carries nothing, so a record
 /// would never be lent whole.
+#[doc(hidden)]
 pub const MIN_MESSAGE_PART: u32 = 1;
 
 /// The most cipher suites a configuration names: each registered suite once.
@@ -297,21 +300,21 @@ fn record_out_length(suite: CipherSuite, hosted: u16) -> usize {
 /// Bytes of the candidate from which the core makes a device key of `suite`; 0 for a suite this
 /// build does not carry, which no configuration names.
 #[must_use]
-pub fn device_candidate_length(suite: CipherSuite) -> usize {
+pub(crate) fn device_candidate_length(suite: CipherSuite) -> usize {
     suite_crypto(suite).map_or(0, |crypto| crypto.private_lengths().signature(Signer::Device).candidate)
 }
 
 /// Bytes of the private device key of `suite` as the provider keeps it; 0 for a suite this build
 /// does not carry.
 #[must_use]
-pub fn device_private_length(suite: CipherSuite) -> usize {
+pub(crate) fn device_private_length(suite: CipherSuite) -> usize {
     suite_crypto(suite).map_or(0, |crypto| crypto.private_lengths().signature(Signer::Device).private_key)
 }
 
 /// Bytes of the private key of a session key pair of `suite`; 0 for a suite this build does not
 /// carry.
 #[must_use]
-pub fn session_private_length(suite: CipherSuite) -> usize {
+pub(crate) fn session_private_length(suite: CipherSuite) -> usize {
     suite_crypto(suite).map_or(0, |crypto| crypto.private_lengths().kem_private_key)
 }
 
@@ -345,15 +348,15 @@ pub struct ByteAreas {
     /// device that never hosts.
     pub full_group_state: usize,
     /// Host: the owner key updates it keeps, `kept_owner_key_updates` + 1 times the longest
-    /// [`kept::longest_update_record`] and its length.
+    /// `kept::longest_update_record` and its length.
     pub kept_updates: usize,
     /// Host: the Groups of the epoch it is the host in and of the earlier ones it serves,
-    /// `max_hosted_epochs` + 1 times the longest [`kept::hosted_group_record_length`] and its length.
+    /// `max_hosted_epochs` + 1 times the longest `kept::hosted_group_record_length` and its length.
     pub hosted_groups: usize,
     /// Host: the key reference of each line it hosts and the lines in the order of their keys.
     pub hosted_keys: usize,
     /// Host: what the group owner approved, or the full group state and the next owner key proof of a group
-    /// copy being taken, the longest [`approved::approved_length`].
+    /// copy being taken, the longest `approved::approved_length`.
     pub approved: usize,
     /// Host: the record of the next owner key proof of the Group it holds.
     pub next_owner_key_proof: usize,
@@ -388,20 +391,20 @@ pub struct ByteAreas {
     /// The message the core lends in parts.
     pub message_out: usize,
     /// Host: a part of a message with owner key updates, put together as it is lent, at most
-    /// [`kept::message_part_length`].
+    /// `kept::message_part_length`.
     pub message_part: usize,
     /// A message the application gives in parts, held whole until its last part.
     pub message_in: usize,
     /// The signature of the addressed session announcement being made.
     pub answer_signature: usize,
     /// Host: the signature of the addressed session announcement sent to each device that showed
-    /// the line of an earlier group state, `max_peers` times [`host::kept_signature_length`].
+    /// the line of an earlier group state, `max_peers` times `host::kept_signature_length`.
     pub kept_signatures: usize,
     /// The copied key evidence the core holds, `max_copied_keys` + 1 times the longest
-    /// [`copied::held_evidence_room`].
+    /// `copied::held_evidence_room`.
     pub evidence: usize,
     /// The bytes of each device whose session the core holds, `max_peers` times the longest
-    /// [`peers::peer_bytes_length`].
+    /// `peers::peer_bytes_length`.
     pub peer_bytes: usize,
     /// The group state certificate taken for the group state held (format 6.7), its tail
     /// included, until it is in force, and the one that came with a group state being taken.
@@ -409,7 +412,7 @@ pub struct ByteAreas {
     /// The bitmaps of the group state certificate in force.
     pub marks_in_force: usize,
     /// The bits of the window of each transfer, `max_open_transfers` times
-    /// [`window::bits_length`] of `receive_window`.
+    /// `window::bits_length` of `receive_window`.
     pub windows: usize,
     /// The payload of each queued data packet, `max_queued_packets` times
     /// `CPB_MAX_PAYLOAD_LENGTH`.
@@ -418,14 +421,14 @@ pub struct ByteAreas {
     /// times `CPB_MAX_PAYLOAD_LENGTH`.
     pub event_payloads: usize,
     /// The bytes of each bootstrapping exchange, `max_bootstrapping_codes`, at least 1, times the
-    /// longest [`bootstrap_exchange::exchange_bytes_length`].
+    /// longest `bootstrap_exchange::exchange_bytes_length`.
     pub exchange_bytes: usize,
     /// New device: the bootstrapping code it began with and the display name it proposes.
     pub own_code: usize,
     /// New device: the record of the registration of its short bootstrapping code.
     pub own_short_code: usize,
     /// Host: the record of each admission request, `max_admission_requests` times the longest
-    /// [`bootstrap_requests::longest_admission_request_record`].
+    /// `bootstrap_requests::longest_admission_request_record`.
     pub admission_requests: usize,
 }
 

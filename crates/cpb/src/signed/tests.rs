@@ -17,6 +17,26 @@ use super::*;
 use crate::codec::{CipherSuite, REGISTERED_SUITES, SignatureContentPrefix, Sink};
 use crate::crypto::suite_crypto;
 
+/// Signs, by `signer` with `private_key`, the `SignatureContent` of `group` and `to_be_signed`
+/// (format 3.4, 4.9), with `randomness` from the generator of the core.
+///
+/// # Errors
+///
+/// [`CryptoError::Length`] if a field of `group` has the wrong length for the suite, and every
+/// error of [`SuiteCrypto::sign`].
+pub(crate) fn sign_signed(
+    crypto: &dyn SuiteCrypto,
+    signer: Signer,
+    private_key: &[u8],
+    group: &Group<'_>,
+    to_be_signed: &[u8],
+    randomness: &[u8],
+    signature: &mut [u8],
+) -> Result<(), CryptoError> {
+    let prefix = prefix(crypto, group)?;
+    crypto.sign(signer, private_key, &content(&prefix, group, to_be_signed), randomness, signature)
+}
+
 /// The bytes of every key the tests make, and of the hash in their Group.
 const FILL: u8 = 0x42;
 /// A to-be-signed input.

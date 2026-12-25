@@ -194,8 +194,8 @@ This document adds the following terms for parts of messages.
   names the code on the wire, and the value with which a new device shows that it knows the
   secret.
 - **Short bootstrapping code.** A number of eight decimal digits, eleven in suite 0x0005,
-  that a person types on the host, issued by the new device and checked with SPAKE2+, or with
-  SESPAKE in suite 0x0005 (Section 8.6).
+  that a person enters on the host, directly or through a group member that conveys it, issued by
+  the new device and checked with SPAKE2+, or with SESPAKE in suite 0x0005 (Section 8.6).
 - **Admission request.** What the host holds about a new device it has bootstrapped until the group
   owner decides on it: its code number, its key and the display name it proposes (Section 8.5).
 - **Key pointer.** The value in the clear at the start of a packet by which the receiver finds the
@@ -734,6 +734,8 @@ enum : uint16 {
     echo(0x0001),
     device_description(0x0002),
     transfer_receipt(0x0003),
+    object_transfer(0x0004),
+    membership_request(0x0005),
     private_use_first(0xF000),
     private_use_last(0xFFFF)
 } ApplicationProtocol;             /* Section 16.4 */
@@ -781,7 +783,8 @@ opaque TreeHash[Nh];               /* a node of the tree of lines, Section 6.2 *
   transfer. The bus does not interpret it ([GOALS], goal 3) and takes every value. Values
   0xF000-0xFFFF are for private use within a group; other values are assigned as Section 16.4 says;
   0x0000 is reserved. [Application Protocols](application-protocols.md)
-  defines 0x0001 to 0x0003.
+  defines 0x0001 to 0x0003, [Object Transfer](object-transfer.md) defines 0x0004, and [Membership
+  Request](membership-request.md) defines 0x0005.
 
 ## 6. Group State Messages
 
@@ -1719,14 +1722,14 @@ approves with the group state (Section 6.3).
 
 ### 8.6. Short Bootstrapping Code
 
-A short bootstrapping code is a number that a person reads off a new device and types on the host,
-as the setup passcode of Matter: eight decimal digits, from 00000001 to 99999998, other than
-11111111, 22222222, 33333333, 44444444, 55555555, 66666666, 77777777, 88888888, 12345678 and
-87654321, which Matter also excludes ([MATTER-SDK], `IsValidSetupPIN`: "SHALL be restricted to the
-values 0x0000001 to 0x5F5E0FE (00000001 to 99999998 in decimal), excluding the invalid Passcode
-values"). That leaves 99 999 988 codes; suite 0x0005 has codes of eleven digits (below). The new
-device issues the code, chosen at random from them,
-and shows it or has it printed on it; the code names neither the group nor the new device. It stands
+A short bootstrapping code is a number that a person reads off a new device and enters on the host,
+directly or through a group member that conveys it, as the setup passcode of Matter: eight decimal
+digits, from 00000001 to 99999998, other than 11111111, 22222222, 33333333, 44444444, 55555555,
+66666666, 77777777, 88888888, 12345678 and 87654321, which Matter also excludes ([MATTER-SDK],
+`IsValidSetupPIN`: "SHALL be restricted to the values 0x0000001 to 0x5F5E0FE (00000001 to 99999998
+in decimal), excluding the invalid Passcode values"). That leaves 99 999 988 codes; suite 0x0005 has
+codes of eleven digits (below). The new device issues the code, chosen at random from them, and
+shows it or has it printed on it; the code names neither the group nor the new device. It stands
 beside the bootstrapping codes of Section 8.1, which it does not replace.
 
 The code is checked with SPAKE2+ ([RFC9383]), and in suite 0x0005 with SESPAKE ([RFC8133], below).
@@ -1865,8 +1868,9 @@ the group:
   bootstrapping code (Section 8.1), and closes it after `max_short_code_failures` failed checks of
   confirmV: an attacker who poses as a new device also makes one guess for each attempt. The host
   keeps a short bootstrapping code and its counts only in volatile memory: a restart of the host
-  closes the code, and a person types it on the host again, as a person opens a new window on the
-  device, so that no restart gives an attacker further attempts.
+  closes the code, and a person enters it on the host again, directly or through a group member that
+  conveys it, as a person opens a new window on the device, so that no restart gives an attacker
+  further attempts.
 - **End of the registration.** When the new device takes the bootstrap packet (Section 9.9), with
   whichever bootstrapping code, creates a group (Section 11.2) or takes a group copy (Section 11.5),
   it MUST delete the registration and the count of failed attempts from nonvolatile memory and erase
@@ -3546,7 +3550,9 @@ suite 0x0004, and with SESPAKE on id-tc26-gost-3410-2012-256-paramSetA in suite 
 | 0x0001 | echo | [Application Protocols](application-protocols.md), Section 4 |
 | 0x0002 | device_description | [Application Protocols](application-protocols.md), Section 5 |
 | 0x0003 | transfer_receipt | [Application Protocols](application-protocols.md), Section 6 |
-| 0x0004-0xEFFF | unassigned | |
+| 0x0004 | object_transfer | [Object Transfer](object-transfer.md) |
+| 0x0005 | membership_request | [Membership Request](membership-request.md) |
+| 0x0006-0xEFFF | unassigned | |
 | 0xF000-0xFFFF | private use | |
 
 ### A.5. Labels
@@ -3775,7 +3781,7 @@ An input of kind `carried` reaches a device only inside another message or outsi
 | `cpb_core_certify_group_state` | event | command: issue a group state certificate (Section 6.7) |
 | `cpb_core_issue_bootstrapping_code` | event | command: the host issues a bootstrapping code (Section 8.1) |
 | `cpb_core_accept_bootstrapping_code` | event | command: the host takes a code a new device issued (Section 8.1) |
-| `cpb_core_enter_short_code` | event | command: the host takes a short bootstrapping code a person typed (Section 8.6) |
+| `cpb_core_enter_short_code` | event | command: the host takes a short bootstrapping code a person entered, directly or through a group member that conveys it (Section 8.6) |
 | `cpb_core_issue_device_bootstrapping_code` | event | command: a new device issues a bootstrapping code (Section 8.1) |
 | `cpb_core_start_bootstrapping` | event | command: a new device begins bootstrapping with a code (Section 8.2) |
 | `cpb_core_issue_short_code` | event | command: a new device makes a short bootstrapping code (Section 8.6) |
@@ -3816,7 +3822,7 @@ An input of kind `carried` reaches a device only inside another message or outsi
 | Host without a group state certificate, Host | `announcement_with_state` | if it passes the checks of step 3 of Section 7.6, it answers with a HostLine that holds the owner key updates from the epoch of the announcement on and whose own_absence proves the device's key absent from its latest group state, once for each key in each of its sessions; a device of an epoch older than the oldest owner key update it holds gets nothing; any other it discards | the same | 7.4, 7.6, 13.3 |
 | Host without a group state certificate, Host | `new_device_announcement` | if `code_number` is that of an open bootstrapping code of its own, `binder` is right and, for a code that names the new device, the key is the one it names, it answers with a BootstrapHostAnnouncement (Sections 8.2 and 8.3), unless its group state names the key or is not of its epoch (Section 8.2), it holds as many admission requests as its build allows (Section 8.5) or it keeps the key of the new device as copied (Section 7.3); otherwise it discards it | the same | 7.3, 8.2, 8.3, 8.5, 10.3 |
 | Host without a group state certificate, Host | `bootstrap_device_announcement` | if it passes the checks of Section 8.4, it takes it, holds the keys of the bootstrapping exchange (Section 10.2) and sends the bootstrap packet with the group state it holds and its line (Section 9.9); one that comes again in the same exchange it discards, and sends the bootstrap packet again (Section 9.9); otherwise it discards it | the same | 7.3, 8.4, 9.9, 10.2 |
-| Host without a group state certificate, Host | `short_code_announcement` | if a person has typed a short bootstrapping code on it that is still open, it answers with a ShortCodeHostAnnouncement carrying shareP, unless its group state names the key or is not of its epoch (Section 8.2), it holds as many admission requests as its build allows (Section 8.5) or it keeps the key of the new device as copied (Section 7.3); otherwise it discards it | the same | 7.3, 8.2, 8.5, 8.6 |
+| Host without a group state certificate, Host | `short_code_announcement` | if a person has entered a short bootstrapping code on it, directly or through a group member that conveys it, and the code is still open, it answers with a ShortCodeHostAnnouncement carrying shareP, unless its group state names the key or is not of its epoch (Section 8.2), it holds as many admission requests as its build allows (Section 8.5) or it keeps the key of the new device as copied (Section 7.3); otherwise it discards it | the same | 7.3, 8.2, 8.5, 8.6 |
 | Host without a group state certificate, Host | `short_code_device_announcement` | if it answers its ShortCodeHostAnnouncement, it checks confirmV and, if it verifies, answers with a ShortCodeConfirmation carrying confirmP; in suite 0x0005 it raises its counts first and answers with MAC_A, or, if a count is at its limit already, closes the code and discards it; a failed check counts against the code, which it closes after `max_short_code_failures` failed checks, and in suite 0x0005 also after `max_short_code_failures_in_a_row` in a row; otherwise it discards it | the same | 8.6 |
 | Host without a group state certificate, Host | `short_code_device_confirmation` | in suite 0x0005, if its device signature and MAC_B verify, it lowers its counts and sends the bootstrap packet (Section 9.9); a failed check, of the signature or of MAC_B, stays counted; in other suites, and if it awaits none, it discards it | the same | 8.6, 9.9 |
 | New device | `copied_key_evidence` | discards it without checking it: only a group member and the host take copied key evidence | the same | 7.3 |

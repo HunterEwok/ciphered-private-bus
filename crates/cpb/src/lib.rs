@@ -10,14 +10,16 @@
 //! the goals and the glossary. Every rule this crate applies names the place of the text it
 //! comes from.
 //!
-//! - [`codec`] reads and writes the bytes of every message and packet of the message format.
-//! - [`crypto`] holds the cryptography of each cipher suite behind one interface, and the
-//!   generator of every key and random value.
-//! - [`status`] holds the status codes of the interface and their classes.
-//! - [`owner_key`] makes owner keys kept as bytes and signs with them (`api.md` 8.1).
-//! - [`limits`] counts toward the limits of the format and says what follows when one is reached.
 //! - [`device`] is the core of a device: its life from start to end, its records, its random
 //!   seed and its log (`api.md` 3, 5.2, 2.5 and 9).
+//! - [`owner_key`] makes owner keys kept as bytes and signs with them (`api.md` 8.1).
+//! - [`status`] holds the status codes of the interface and their classes.
+//! - [`codec`] names the cipher suites, their lengths and the kinds of message of the message
+//!   format.
+//!
+//! The crate keeps the rest to itself: the reading and writing of every message and packet, the
+//! cryptography of each cipher suite, and the counting toward the limits of the format. What this
+//! documentation does not show may change in any release.
 
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
@@ -30,10 +32,11 @@
 const _: () = assert!(usize::BITS >= 32, "the crate needs a usize of at least 32 bits");
 
 pub mod codec;
+#[doc(hidden)]
 pub mod crypto;
 pub mod device;
-pub mod limits;
+pub(crate) mod limits;
 pub mod owner_key;
-pub mod signed;
+pub(crate) mod signed;
 pub mod status;
-pub mod tree;
+pub(crate) mod tree;

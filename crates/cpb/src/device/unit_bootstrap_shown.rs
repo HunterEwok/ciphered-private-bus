@@ -18,7 +18,7 @@ use super::bootstrap_device::FIRST_REPEAT_INTERVAL;
 use super::bootstrap_exchange::{OWN_EXCHANGE, exchange_bytes_length};
 use super::names::{LogLevel, RecordKind, Role, Rule};
 use super::records::encode_removed;
-use super::store::StoreContent;
+use super::store::{StoreContent, StoreQueue};
 use super::unit_bootstrap_support::*;
 use super::unit_pipes_support::{Node, Passed, collect, memories};
 use super::unit_session_support::{START, poll_message};
@@ -250,7 +250,7 @@ fn the_records_of_the_group_shown_wait_for_a_place() {
     let packet = message_of_bootstrapping(&mut nodes, HOST, MessageKind::Packet);
     let new = &mut nodes[NEW].core;
     while new.poll_log().unwrap().is_some() {}
-    while new.store.has_room(new.store_table, 1) {
+    while StoreQueue::has_room(new.store_table, 1) {
         new.queue_record(StoreContent::DeviceKey).unwrap();
     }
     assert_eq!(deliver(&mut nodes, NEW, HOST, &packet.bytes), Ok(()));

@@ -6,23 +6,26 @@
 macro_rules! wire_enum {
     (
         $(#[$doc:meta])*
-        $name:ident : $repr:ty {
+        $visibility:vis $name:ident : $repr:ty {
             $( $(#[$vdoc:meta])* $variant:ident = $value:literal ),+ $(,)?
         }
+        $(all $(#[$all:meta])+)?
+        $(read $(#[$read:meta])+)?
     ) => {
         $(#[$doc])*
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-        pub enum $name {
+        $visibility enum $name {
             $( $(#[$vdoc])* $variant ),+
         }
 
         impl $name {
             /// Every value, in order.
-            pub const ALL: &'static [Self] = &[$(Self::$variant),+];
+            $($(#[$all])+)?
+            $visibility const ALL: &'static [Self] = &[$(Self::$variant),+];
 
             /// The value on the wire.
             #[must_use]
-            pub const fn value(self) -> $repr {
+            $visibility const fn value(self) -> $repr {
                 match self {
                     $(Self::$variant => $value),+
                 }
@@ -30,7 +33,8 @@ macro_rules! wire_enum {
 
             /// The kind of a value on the wire, or `None` for a reserved or unassigned value.
             #[must_use]
-            pub const fn from_value(value: $repr) -> Option<Self> {
+            $($(#[$read])+)?
+            $visibility const fn from_value(value: $repr) -> Option<Self> {
                 match value {
                     $($value => Some(Self::$variant),)+
                     _ => None,
@@ -43,7 +47,8 @@ macro_rules! wire_enum {
 wire_enum! {
     /// `MessageKind` (format 3.1, A.1). The values 0x00, 0x06, 0x11 and 0x13 to 0x16
     /// are reserved.
-    MessageKind: u8 {
+    #[non_exhaustive]
+    pub MessageKind: u8 {
         /// `group_state` (format 6.1).
         GroupState = 0x01,
         /// `full_group_state` (format 6.4).
@@ -103,7 +108,7 @@ wire_enum! {
 
 wire_enum! {
     /// `PacketKind` (format 9.4, A.2). The value 0 is reserved.
-    PacketKind: u8 {
+    pub(crate) PacketKind: u8 {
         /// `setup` (format 9.5).
         Setup = 0x01,
         /// `data` (format 9.5).
@@ -125,11 +130,13 @@ wire_enum! {
         /// `evidence` (format 9.14).
         Evidence = 0x0A,
     }
+    // The library never goes through the kinds.
+    all #[cfg(test)]
 }
 
 wire_enum! {
     /// `Exchange`: the exchange whose keys a `KeyContext` derives (format 10.2, A.6).
-    Exchange: u8 {
+    pub(crate) Exchange: u8 {
         /// `pair`: two sessions of the group.
         Pair = 1,
         /// `bootstrapping`: a bootstrapping code.
@@ -137,6 +144,9 @@ wire_enum! {
         /// `short_code`: a short bootstrapping code.
         ShortCode = 3,
     }
+    // The library only writes an exchange.
+    all #[cfg(test)]
+    read #[cfg(test)]
 }
 
 #[cfg(test)]

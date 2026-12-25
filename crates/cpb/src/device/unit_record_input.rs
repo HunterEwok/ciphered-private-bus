@@ -25,7 +25,7 @@ use crate::codec::{
     AnnouncedSession, Announcement, CopiedKeyEvidence, Element, OWN_MINOR_VERSION, Reader, SessionAnnouncement,
 };
 use crate::crypto::{Signer, suite_crypto};
-use crate::signed::sign_signed;
+use crate::signed::tests::sign_signed;
 use crate::status::Status;
 
 /// The copied keys the core of the test keeps, so that their records have places.

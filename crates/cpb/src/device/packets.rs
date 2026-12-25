@@ -28,7 +28,7 @@ use super::names::{RecordKind, Rule};
 use super::peers::{ONCE_KINDS, Peer, PeerLink, PeerMarks, PipeKeys, peer_bytes};
 use super::receive::{Discard, Refusal, SECTION_READING, rule_of};
 use super::session::held_group;
-use super::store::StoreContent;
+use super::store::{StoreContent, StoreQueue};
 use super::transfers::EndReason;
 use super::transmit::{Destination, Lending, TransportAddress};
 use super::{Core, ONLY_INDEX};
@@ -474,8 +474,8 @@ impl Core<'_> {
         };
         let events = self.certificate_events(certificate, held.own_index);
         let has_room = recorded.is_some()
-            || self.store.queued(self.store_table, number)
-            || self.store.has_room(self.store_table, 1);
+            || StoreQueue::queued(self.store_table, number)
+            || StoreQueue::has_room(self.store_table, 1);
         if self.events.room(self.event_table) < events || !has_room {
             return Err(discard(Rule::Capacity, SECTION_TABLES, here!()));
         }
@@ -486,7 +486,7 @@ impl Core<'_> {
             store_id
         } else {
             // The record of the number of an earlier one, not lent yet, is of no use any more.
-            self.store.unqueue(self.store_table, number);
+            StoreQueue::unqueue(self.store_table, number);
             Some(self.queue_record(StoreContent::CertificateNumber)?)
         };
         self.certificate.taken = Some(CertificateTaken { accepted, length: Some(message.len()), store_id });

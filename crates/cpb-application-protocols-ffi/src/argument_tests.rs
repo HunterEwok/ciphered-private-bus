@@ -173,9 +173,8 @@ fn the_memory_of_the_protocols_needs_no_byte_written_before() {
 fn a_core_that_is_null_or_wiped_is_refused_by_every_function_that_uses_it() {
     let (_core_memory, core) = new_core(LAMP);
     let (_memory, protocols) = new_protocols(core);
-    let (_other_memory, wiped) = new_core(PHONE);
     // SAFETY: the core is live.
-    unsafe { cpb_core_wipe(wiped) };
+    unsafe { cpb_core_wipe(core) };
     let without_core = [
         "wipe",
         "last_core_status",
@@ -193,8 +192,8 @@ fn a_core_that_is_null_or_wiped_is_refused_by_every_function_that_uses_it() {
         if without_core.contains(&name.trim_start_matches("cpb_protocols_")) {
             continue;
         }
-        for core in [null_mut(), wiped] {
-            assert_eq!(call(protocols, core), ProtocolsStatus::CoreRefused.value(), "{name}");
+        for (core, expected) in [(null_mut(), ProtocolsStatus::InvalidArgument), (core, ProtocolsStatus::CoreRefused)] {
+            assert_eq!(ProtocolsStatus::from_value(call(protocols, core)), Some(expected), "{name}");
         }
     }
 }
@@ -225,16 +224,16 @@ fn the_memory_is_checked_before_it_is_used() {
     check(init(start, size - 1, &raw const good, core), ProtocolsStatus::MemoryTooSmall);
     check(init(start, usize::MAX, &raw const good, core), ProtocolsStatus::InvalidArgument);
     check(init(start, size, null(), core), ProtocolsStatus::InvalidArgument);
-    check(init(start, size, &raw const good, null_mut()), ProtocolsStatus::CoreRefused);
+    check(init(start, size, &raw const good, null_mut()), ProtocolsStatus::InvalidArgument);
     let small = ConfigFields { struct_size: good.struct_size - 1, ..good };
     check(init(start, size, &raw const small, core), ProtocolsStatus::InvalidArgument);
     // SAFETY: a null output is refused before anything is written.
     let refused = unsafe { cpb_protocols_init(null_mut(), start, size, &raw const good, core) };
     check(refused, ProtocolsStatus::InvalidArgument);
-    assert!(memory.bytes_from(0).iter().all(|byte| *byte == 0xA5), "nothing is written before the checks");
+    assert!(memory.bytes_from(0).iter().all(|byte| *byte == NOT_ZERO), "nothing is written before the checks");
     ok(init(start, size, &raw const good, core));
     assert_eq!(protocols.cast(), start);
-    assert!(memory.bytes_from(size).iter().all(|byte| *byte == 0xA5), "nothing is written past the size");
+    assert!(memory.bytes_from(size).iter().all(|byte| *byte == NOT_ZERO), "nothing is written past the size");
 }
 
 #[test]
@@ -388,6 +387,35 @@ fn a_definition_whose_values_name_nothing_is_refused() {
         let text = text.map(i8::cast_unsigned);
         let refused = cpb_protocols_set_description_texts(protocols, text.as_ptr().cast(), null(), null());
         check(refused, ProtocolsStatus::TooLong);
+    }
+}
+
+/// The fields that the header says are not read stay unwritten, which Miri finds if one is read.
+#[test]
+fn only_the_fields_that_a_definition_uses_are_read() {
+    let (_core_memory, core) = new_core(LAMP);
+    let (_memory, protocols) = new_protocols(core);
+    let place = out(MaybeUninit::<DefinitionFields>::uninit()).cast::<DefinitionFields>();
+    let files = out(MaybeUninit::<DefinitionFields>::uninit()).cast::<DefinitionFields>();
+    let size = u32::try_from(size_of::<DefinitionFields>()).unwrap();
+    // SAFETY: the handles are live; each field is written by itself in memory of the test, which
+    // outlives the protocols.
+    unsafe {
+        (&raw mut (*place).struct_size).write(size);
+        (&raw mut (*place).number).write(LOCK);
+        (&raw mut (*place).form).write(enumerated("CPB_PROTOCOL_FORM_REQUEST_RESPONSE"));
+        (&raw mut (*place).private_name).write(c"com.example.lock".as_ptr());
+        (&raw mut (*place).longest_request).write(1);
+        (&raw mut (*place).longest_response).write(1);
+        (&raw mut (*place).mode).write(enumerated("CPB_REQUEST_MODE_IDEMPOTENT"));
+        (&raw mut (*place).notifications).write(enumerated("CPB_NOTIFICATIONS_TAKEN_NONE"));
+        ok(cpb_protocols_define_protocol(protocols, core, place));
+        (&raw mut (*files).struct_size).write(size);
+        (&raw mut (*files).number).write(FILES);
+        (&raw mut (*files).form).write(enumerated("CPB_PROTOCOL_FORM_OTHER"));
+        (&raw mut (*files).private_name).write(c"com.example.files".as_ptr());
+        (&raw mut (*files).longest_transfer).write(1);
+        ok(cpb_protocols_define_protocol(protocols, core, files));
     }
 }
 

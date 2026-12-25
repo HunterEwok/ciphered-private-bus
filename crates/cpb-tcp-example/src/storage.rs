@@ -6,10 +6,8 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
-use cpb::device::names::RecordKind;
-
 use crate::failure::Failure;
-use crate::files::{Earlier, PrivateDirectory, SecretBytes, read_secret};
+use crate::files::{Earlier, PrivateDirectory, SecretBytes, Unsuitable, UnsuitablePath, read_secret};
 
 /// The directory of the records in that of the device.
 const RECORDS_DIRECTORY: &str = "records";
@@ -32,10 +30,11 @@ impl RecordName {
         format!("{}{NAME_SEPARATOR}{}{RECORD_ENDING}", self.kind, self.index)
     }
 
+    /// The record of a file. Its kind may be one that this version of the logical device does not know:
+    /// the logical device says so when it is given the record (`api.md` 5.2).
     fn of_file(name: &str) -> Option<Self> {
         let (kind, index) = name.strip_suffix(RECORD_ENDING)?.split_once(NAME_SEPARATOR)?;
-        let name = Self { kind: kind.parse().ok()?, index: index.parse().ok()? };
-        RecordKind::from_value(name.kind).map(|_| name)
+        Some(Self { kind: kind.parse().ok()?, index: index.parse().ok()? })
     }
 }
 
@@ -52,15 +51,31 @@ pub(crate) struct Storage {
 pub(crate) fn open_directory(path: &Path, create: bool) -> Result<PrivateDirectory, Failure> {
     PrivateDirectory::open(path, create).map_err(|error| {
         let shown = path.display();
-        let phrase = match error.kind() {
+        let phrase = unsuitable_phrase(&error).unwrap_or_else(|| match error.kind() {
             io::ErrorKind::ResourceBusy => format!("Another program uses the directory {shown} now."),
             io::ErrorKind::PermissionDenied => {
-                format!("The directory {shown} must be open to you alone. This command does it: chmod 700 '{shown}'")
+                format!("This computer does not let you use the directory {shown}. It may belong to another user.")
             }
             io::ErrorKind::NotFound => format!("There is no directory {shown}."),
             _ => format!("The directory {shown} cannot be used."),
-        };
+        });
         Failure::system(phrase, format!("open {shown}"), error)
+    })
+}
+
+/// What the person can do about a file or a directory that the program does not use, if that is the
+/// error.
+fn unsuitable_phrase(error: &io::Error) -> Option<String> {
+    let UnsuitablePath { path, why } = UnsuitablePath::of(error)?;
+    let path = path.display();
+    Some(match why {
+        Unsuitable::DirectoryOpenToOthers => {
+            format!("The directory {path} must be open to you alone. This command does it: chmod 700 '{path}'")
+        }
+        Unsuitable::FileOpenToOthers => {
+            format!("The file {path} must be open to you alone. This command does it: chmod 600 '{path}'")
+        }
+        Unsuitable::NoFile => format!("{path} must be a file of its own, and it is a link or a directory."),
     })
 }
 
@@ -104,3 +119,7 @@ impl Storage {
         self.records.remove(&name.file())
     }
 }
+
+#[cfg(test)]
+#[path = "unit_storage.rs"]
+mod unit_storage;

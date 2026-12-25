@@ -13,11 +13,11 @@ use cpb_application_protocols::{
     RequestHandle, TRANSFER_RECEIPT, TransferName, TransferReceipt,
 };
 
-use crate::device::{Device, NOTE, News, TEXT};
+use crate::device::{Device, FIRST_PACKET, LONGEST_TEXT_IN_PACKETS, NOTE, News, TEXT};
 use crate::exchanges::{Exchanges, GivenUp, Question, Waiting};
 use crate::failure::Failure;
 use crate::screen::{quoted, say, short_reference};
-use crate::session::{Addresses, Heard};
+use crate::session::{Addresses, CLOSED_ON_HOST, Heard};
 
 /// What `help` prints within the session.
 const HELP: &str = "\
@@ -36,10 +36,9 @@ const ECHO_DATA: &[u8] = b"cpb-tcp-example";
 const LONGEST_DESCRIPTION: u32 = 2;
 /// The most data packets of the answer to a note.
 const LONGEST_NOTE_ANSWER: u32 = 1;
-/// The number of the only packet of a text.
-const FIRST_PACKET: u32 = 1;
-/// The most data packets of a text.
-const TEXT_PACKETS: u32 = 1;
+
+/// What the person reads if a text stays here.
+const NOT_SENT: &str = "The text could not be sent.";
 
 /// What the session knows beside the device.
 #[derive(Debug, Default)]
@@ -47,8 +46,8 @@ struct Session {
     exchanges: Exchanges,
     /// The device that the person chose.
     chosen: Option<KeyReference>,
-    /// The last text sent to each device.
-    last_text: BTreeMap<Vec<u8>, TransferName>,
+    /// The last text sent to each device, with its transfer.
+    last_text: BTreeMap<Vec<u8>, (TransferName, String)>,
     /// Connected devices whose name in the group is not known yet, so that nobody was told of them.
     nameless: BTreeSet<Vec<u8>>,
     /// Notes shown since the program started.
@@ -65,16 +64,19 @@ enum After {
 /// What a response tells, copied out of the memory of the protocols.
 #[derive(Debug)]
 enum Told {
-    Ended { exchange: ExchangeId, lines: Result<Vec<String>, Failure> },
+    Ended { device: KeyReference, lines: Result<Vec<String>, Failure> },
     Note { request: RequestHandle, device: KeyReference, text: Vec<u8> },
 }
 
 /// Connects the devices and does what the person types.
 pub(super) fn run(device: &mut Device, addresses: Addresses) -> Result<(), Failure> {
-    let role = device.begin_session()?;
-    if !matches!(role, Role::Host | Role::Member) {
-        let phrase = "The group owner has not added this device yet. Please go on with join.";
-        return Err(Failure::program(phrase, format!("the role of the device is {role:?}")));
+    match device.begin_session()? {
+        Role::Host | Role::Member => {}
+        Role::HostAfterClosure => say(CLOSED_ON_HOST)?,
+        role => {
+            let phrase = "The group owner has not added this device yet. Please go on with join.";
+            return Err(Failure::program(phrase, format!("the role of the device is {role:?}")));
+        }
     }
     device.read_lines()?;
     device.connect(addresses)?;
@@ -83,7 +85,7 @@ pub(super) fn run(device: &mut Device, addresses: Addresses) -> Result<(), Failu
     loop {
         for heard in device.hear(session.exchanges.deadline())? {
             let after = match heard {
-                Heard::Line(line) => match session.command(device, line.trim()) {
+                Heard::Line { text, .. } => match session.command(device, text.trim()) {
                     Ok(after) => after,
                     Err(failure) => {
                         device.errors.show(&failure);
@@ -101,9 +103,14 @@ pub(super) fn run(device: &mut Device, addresses: Addresses) -> Result<(), Failu
                 return Ok(());
             }
         }
-        for given_up in session.exchanges.repeat(device)? {
-            device.errors.show(&unknown_outcome(device, &given_up));
-            device.close_connections_of(&given_up.waiting.device)?;
+        let now = device.now();
+        for given_up in session.exchanges.repeat(now, device)? {
+            let name = device.name_of(&given_up.waiting.device);
+            device.errors.show(&unknown_outcome(&name, &given_up));
+            // A device that this one may not ask any more did not fail to answer.
+            if given_up.refusal.is_none() {
+                device.close_silent_connections_of(&given_up.waiting.device, given_up.waiting.asked)?;
+            }
         }
         session.take_told(device)?;
     }
@@ -140,11 +147,11 @@ impl Session {
             "send" => self.send_text(device, now, rest)?,
             "receipt" => {
                 let to = self.receiver(device)?;
-                let transfer = *self.last_text.get(to.as_bytes()).ok_or_else(|| {
+                let (transfer, text) = self.last_text.get(to.as_bytes()).cloned().ok_or_else(|| {
                     Failure::program("No text was sent to this device yet.", "no transfer to ask about in this session")
                 })?;
                 let sent = device.protocols.request_receipt(&mut device.core, now, &to, transfer);
-                self.wait(now, to, Question::Receipt(transfer), sent)?;
+                self.wait(now, to, Question::Receipt { transfer, text }, sent)?;
             }
             _ => {
                 let cause = format!("the first word is {}", quoted(word.as_bytes()));
@@ -172,12 +179,18 @@ impl Session {
             let cause = format!("{} bytes, and one data packet carries {MAX_PAYLOAD_LENGTH}", text.len());
             return Err(Failure::program("This text is too long.", cause));
         }
-        let transfer =
-            device.protocols.open_transfer(&mut device.core, now, &to, TEXT_PACKETS, TEXT).map_err(Failure::refused)?;
-        device.call("The text could not be sent.", |core, now| {
-            core.send_data(now, to.as_bytes(), transfer.transfer_number, FIRST_PACKET, true, text.as_bytes())
-        })?;
-        self.last_text.insert(to.as_bytes().to_vec(), transfer);
+        let opened = device.protocols.open_transfer(&mut device.core, now, &to, LONGEST_TEXT_IN_PACKETS, TEXT);
+        let transfer = opened.map_err(Failure::refused)?;
+        let number = transfer.transfer_number;
+        let sent = device.call(NOT_SENT, |core, now| {
+            core.send_data(now, to.as_bytes(), number, FIRST_PACKET, true, text.as_bytes())
+        });
+        if let Err(failure) = sent {
+            // The transfer would keep its place; the error of the packet is the one to tell.
+            let _ = device.call(NOT_SENT, |core, now| core.cancel_transfer(now, to.as_bytes(), number));
+            return Err(failure);
+        }
+        self.last_text.insert(to.as_bytes().to_vec(), (transfer, text.to_owned()));
         say("The text is on its way. Type receipt to ask whether it arrived.")
     }
 
@@ -240,17 +253,13 @@ impl Session {
     /// Takes what the protocols tell: the outcomes, and the notes of the other devices.
     fn take_told(&mut self, device: &mut Device) -> Result<(), Failure> {
         loop {
-            let Some(told) = device.protocols.poll_event().and_then(|event| told_by(&event)) else { return Ok(()) };
+            let Some(event) = device.protocols.poll_event() else { return Ok(()) };
+            let Some(told) = told_by(&event, &mut self.exchanges) else { continue };
             match told {
-                Told::Ended { exchange, lines } => {
-                    let Some(Waiting { device: peer, .. }) = self.exchanges.take(exchange) else { continue };
-                    match lines {
-                        Ok(lines) => {
-                            say(format!("{}: {}", device.name_of(&peer), lines.join("\n  ")))?;
-                        }
-                        Err(failure) => device.errors.show(&failure),
-                    }
-                }
+                Told::Ended { device: peer, lines } => match lines {
+                    Ok(lines) => say(format!("{}: {}", device.name_of(&peer), lines.join("\n  ")))?,
+                    Err(failure) => device.errors.show(&failure),
+                },
                 Told::Note { request, device: peer, text } => {
                     self.notes = self.notes.saturating_add(1);
                     say(format!("Note {} of {}: {}", self.notes, device.name_of(&peer), quoted(&text)))?;
@@ -281,10 +290,11 @@ fn connected(device: &Device) -> Vec<KeyReference> {
     references
 }
 
-fn told_by(event: &ProtocolEvent<'_>) -> Option<Told> {
+fn told_by(event: &ProtocolEvent<'_>, exchanges: &mut Exchanges) -> Option<Told> {
     match *event {
         ProtocolEvent::ExchangeEnded { exchange, protocol, outcome, .. } => {
-            Some(Told::Ended { exchange, lines: lines_of(protocol, &outcome) })
+            let Waiting { device, question, .. } = exchanges.take(exchange)?;
+            Some(Told::Ended { device, lines: lines_of(protocol, &question, &outcome) })
         }
         ProtocolEvent::Request { request, device, body, .. } => {
             Some(Told::Note { request, device, text: body.to_vec() })
@@ -295,16 +305,18 @@ fn told_by(event: &ProtocolEvent<'_>) -> Option<Told> {
 }
 
 /// What the person reads about the outcome of an exchange.
-fn lines_of(protocol: u16, outcome: &Outcome<'_>) -> Result<Vec<String>, Failure> {
+fn lines_of(protocol: u16, question: &Question, outcome: &Outcome<'_>) -> Result<Vec<String>, Failure> {
     let line = match outcome {
         Outcome::Echo { round_trip_time: Some(time) } => format!("the bytes came back after {time} ms"),
         Outcome::Echo { round_trip_time: None } => "the bytes came back; it was asked more than once".to_owned(),
         Outcome::Description(description) => return Ok(description_lines(description)),
-        Outcome::Receipt(TransferReceipt::Complete) => "the last text arrived whole".to_owned(),
-        Outcome::Receipt(TransferReceipt::Incomplete) => "the last text has not arrived whole yet".to_owned(),
-        Outcome::Receipt(TransferReceipt::Unknown) => {
-            "it knows nothing of the last text, which may have arrived or not".to_owned()
-        }
+        Outcome::Receipt(receipt) => match receipt {
+            TransferReceipt::Complete => format!("{} arrived whole", text_asked_about(question)),
+            TransferReceipt::Incomplete => format!("{} has not arrived whole yet", text_asked_about(question)),
+            TransferReceipt::Unknown => {
+                format!("it knows nothing of {}, which may have arrived or not", text_asked_about(question))
+            }
+        },
         Outcome::Response(body) => match (protocol, <[u8; size_of::<u32>()]>::try_from(*body)) {
             (NOTE, Ok(number)) => format!("the note is shown; it is number {} there", u32::from_be_bytes(number)),
             _ => return Err(not_understood(protocol, &format!("a response of {} bytes", body.len()))),
@@ -356,17 +368,41 @@ fn answered_error(code: ErrorCode, execution: Execution, diagnostic: &str) -> Fa
     Failure::program(phrase, cause)
 }
 
-/// The error for an exchange without a response.
-fn unknown_outcome(device: &Device, given_up: &GivenUp) -> Failure {
+/// The text that a question was about, which need not be the last one that was sent.
+fn text_asked_about(question: &Question) -> String {
+    match question {
+        Question::Receipt { text, .. } => format!("the text {}", quoted(text.as_bytes())),
+        _ => "the text".to_owned(),
+    }
+}
+
+/// The error for an exchange without a response with the device `name`.
+fn unknown_outcome(name: &str, given_up: &GivenUp) -> Failure {
     let GivenUp { waiting, unknown, refusal } = given_up;
-    let name = device.name_of(&waiting.device);
-    let phrase = match waiting.question {
-        Question::Note => format!("{name} did not answer. It may have shown the note or not."),
-        Question::Receipt(_) => format!("{name} did not answer. The text may have arrived or not."),
-        Question::Echo | Question::Description => format!("{name} did not answer."),
+    let earlier = match &waiting.question {
+        Question::Note => " It may have shown the note or not.".to_owned(),
+        Question::Receipt { .. } => {
+            format!(" {} may have arrived or not.", capitalized(&text_asked_about(&waiting.question)))
+        }
+        Question::Echo | Question::Description => String::new(),
     };
     let last = unknown.cause.map(|cause| format!("; {cause}")).unwrap_or_default();
-    let refused = refusal.map(|refusal| format!("; the next copy was refused: {refusal}")).unwrap_or_default();
-    let cause = format!("no response after {} copies of the request{last}{refused}", unknown.copies);
-    Failure::program(phrase, cause)
+    let cause = format!("no response after {} copies of the request{last}", unknown.copies);
+    match refusal {
+        None => Failure::program(format!("{name} did not answer.{earlier}"), cause),
+        // It was this device that did not ask again.
+        Some(refusal) => {
+            let refused = Failure::refused(*refusal);
+            Failure::program(format!("{}{earlier}", refused.phrase), format!("{}; {cause}", refused.cause))
+        }
+    }
 }
+
+fn capitalized(text: &str) -> String {
+    let mut characters = text.chars();
+    characters.next().map(|first| first.to_uppercase().chain(characters).collect()).unwrap_or_default()
+}
+
+#[cfg(test)]
+#[path = "unit_run.rs"]
+mod unit_run;

@@ -5,7 +5,7 @@
 //! its connections: everything that the logical device asks for is done here, in the order that
 //! its interface gives (`api.md` 5).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -18,7 +18,7 @@ use cpb::device::events::Event;
 use cpb::device::log::{KeyReference, LogRecord};
 use cpb::device::names::{DiagnosticsMode, KeyLocation, LogLevel, RecordKind, StopReason, StoreOperation};
 use cpb::device::random::MIN_ENTROPY_LENGTH;
-use cpb::device::transfers::Direction;
+use cpb::device::transfers::{Direction, TransferId};
 use cpb::device::transmit::{Destination, TransportAddress};
 use cpb::device::{Core, StorePart, Tables as DeviceTables};
 use cpb::status::Status;
@@ -27,9 +27,9 @@ use cpb_application_protocols::{
     RequestModes, RequestResponse, Tables,
 };
 
-use crate::errors::{Details, Errors};
+use crate::errors::{Details, Errors, Frequent};
 use crate::failure::{Cause, Failure};
-use crate::files::SecretBytes;
+use crate::files::{Earlier, SecretBytes};
 use crate::frame::LONGEST_MESSAGE;
 use crate::links::{LinkId, Links};
 use crate::owner::{Owner, OwnerPublicKeys};
@@ -101,7 +101,20 @@ const NOTE_NAME: &str = "com.example.cpb-tcp.note";
 pub(crate) const TEXT: u16 = 0xF002;
 const TEXT_NAME: &str = "com.example.cpb-tcp.text";
 /// The longest text, in data packets.
-const LONGEST_TEXT_IN_PACKETS: u32 = 1;
+pub(crate) const LONGEST_TEXT_IN_PACKETS: u32 = 1;
+/// The number of the first data packet of a transfer, and the only one of a text.
+pub(crate) const FIRST_PACKET: u32 = 1;
+/// The most texts of which the program remembers that they began; an earlier one is not shown.
+const MOST_BEGUN_TEXTS: usize = 16;
+
+/// Which protocols of its own the program takes part in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum OwnProtocols {
+    /// [`NOTE`] and [`TEXT`]: there is somebody who reads them.
+    Served,
+    /// None: the command does something else, and the device must not say that it takes them.
+    None,
+}
 
 /// What the program says of itself in a device description.
 const DESCRIPTION: DescriptionTexts<'static> = DescriptionTexts {
@@ -134,6 +147,18 @@ pub(crate) enum News {
     Stopped(StopReason),
     /// A text came in a transfer of its own.
     Text { from: KeyReference, bytes: Vec<u8> },
+    /// Another device uses the key of this device of the group too.
+    KeyCopied(KeyReference),
+    /// The host no longer keeps the changes of the group owner that this device missed.
+    UpdateUnavailable,
+    /// This device is the host no more.
+    HostLost,
+    /// The group owner closed the group, and this device is its host.
+    GroupClosed,
+    /// The host suspended a device, this one included, or ended its suspension.
+    SuspensionChanged { device: KeyReference, suspended: bool },
+    /// The host revoked the key of a device, or ended the revocation.
+    KeyRevocationChanged { device: KeyReference, revoked: bool },
 }
 
 /// The logical device and all that belongs to it.
@@ -150,6 +175,10 @@ pub(crate) struct Device {
     /// The last announcement to all devices in this session: a device that connects later has not
     /// got it.
     announcement: Option<Arc<[u8]>>,
+    /// The devices with a pipe in this session.
+    piped: Vec<KeyReference>,
+    /// The transfers of texts that began and have not come whole, the latest last.
+    begun_texts: VecDeque<TransferId>,
     started: Instant,
     /// Whether the records that were given back name a group.
     pub(crate) holds_group: bool,
@@ -183,7 +212,10 @@ fn new_core() -> Result<Core<'static>, cpb::device::failure::Failure> {
     Core::new(config, tables)
 }
 
-fn new_protocols(core: &mut Core<'static>) -> Result<ApplicationProtocols<'static>, Failure> {
+fn new_protocols(
+    core: &mut Core<'static>,
+    own_protocols: OwnProtocols,
+) -> Result<ApplicationProtocols<'static>, Failure> {
     let plan = PROTOCOL_LIMITS
         .plan(OPEN_TRANSFERS, RECEIVE_WINDOW)
         .ok_or_else(|| Failure::program(START_PHRASE, "the limits of the application protocols have no plan"))?;
@@ -210,13 +242,19 @@ fn new_protocols(core: &mut Core<'static>) -> Result<ApplicationProtocols<'stati
         notifications: Notifications::NotTaken,
     };
     let own = |number, private_name, form| ProtocolDefinition { number, private_name, form };
-    for definition in [
+    let standard = [
         ProtocolDefinition::echo(true),
         ProtocolDefinition::device_description(true, Notifications::NotTaken, LONGEST_MESSAGE_IN_PACKETS),
         ProtocolDefinition::transfer_receipt(true),
-        own(NOTE, NOTE_NAME, Form::RequestResponse(note)),
-        own(TEXT, TEXT_NAME, Form::Other { longest_transfer: LONGEST_TEXT_IN_PACKETS }),
-    ] {
+    ];
+    let own = match own_protocols {
+        OwnProtocols::Served => Some([
+            own(NOTE, NOTE_NAME, Form::RequestResponse(note)),
+            own(TEXT, TEXT_NAME, Form::Other { longest_transfer: LONGEST_TEXT_IN_PACKETS }),
+        ]),
+        OwnProtocols::None => None,
+    };
+    for definition in standard.into_iter().chain(own.into_iter().flatten()) {
         protocols.define_protocol(core, definition).map_err(Failure::refused)?;
     }
     protocols.set_description_texts(DESCRIPTION).map_err(Failure::refused)?;
@@ -225,6 +263,8 @@ fn new_protocols(core: &mut Core<'static>) -> Result<ApplicationProtocols<'stati
 
 /// What the person reads if the device does not start.
 const START_PHRASE: &str = "The device could not start.";
+/// The code that goes with a write of the program that failed without a code of the system.
+const UNKNOWN_ERROR_CODE: i32 = -1;
 /// The cause if something needs the group owner in a command that was started without it.
 const NO_OWNER_CAUSE: &str = "the directory of the group owner is not given";
 
@@ -240,7 +280,12 @@ fn describe(record: &LogRecord) -> String {
 
 impl Device {
     /// Starts a logical device with the records in `storage`. It is in no session yet.
-    pub(crate) fn open(storage: Storage, owner: Option<Owner>, errors: Errors) -> Result<Self, (Failure, Errors)> {
+    pub(crate) fn open(
+        storage: Storage,
+        owner: Option<Owner>,
+        own_protocols: OwnProtocols,
+        errors: Errors,
+    ) -> Result<Self, (Failure, Errors)> {
         let mut core = match new_core() {
             Ok(core) => core,
             Err(failure) => {
@@ -249,7 +294,7 @@ impl Device {
                 return Err((Failure { phrase: START_PHRASE.to_owned(), cause }, errors));
             }
         };
-        let protocols = match new_protocols(&mut core) {
+        let protocols = match new_protocols(&mut core, own_protocols) {
             Ok(protocols) => protocols,
             Err(failure) => return Err((failure, errors)),
         };
@@ -262,6 +307,8 @@ impl Device {
             owner,
             parts: SecretBytes::zeroed(0),
             announcement: None,
+            piped: Vec::new(),
+            begun_texts: VecDeque::new(),
             started: Instant::now(),
             holds_group: false,
             last_not_reached: BTreeMap::new(),
@@ -284,8 +331,16 @@ impl Device {
         for (name, bytes) in self.storage.load()? {
             self.holds_group |= name.kind == RecordKind::Group.value();
             let length = u64::try_from(bytes.as_slice().len()).unwrap_or(u64::MAX);
-            self.call("The files of this device are damaged.", |core, _| {
+            let loaded = self.call("The files of this device are damaged.", |core, _| {
                 core.load_record(name.kind, name.index, length, 0, bytes.as_slice())
+            });
+            loaded.map_err(|failure| match failure.cause {
+                Cause::LogicalDevice { status: Status::RecordTooNew, .. } => Failure {
+                    phrase: "A later version of this program wrote the files of this device. Please use that one."
+                        .to_owned(),
+                    ..failure
+                },
+                _ => failure,
             })?;
         }
         Ok(())
@@ -343,7 +398,35 @@ impl Device {
         let length = u64::try_from(bytes.len()).unwrap_or(u64::MAX);
         let now = self.now();
         // Whoever reaches the port can send anything: what the logical device refuses is in the log.
-        let _ = self.core.receive(now, &from, length, 0, bytes);
+        if self.core.receive(now, &from, length, 0, bytes).is_err() {
+            return;
+        }
+        let is_packet = MessageKind::of_message(bytes) == Some(MessageKind::Packet);
+        let device = if is_packet { self.device_heard(&from, now) } else { None };
+        self.links.heard(link, device);
+    }
+
+    /// The device whose message the logical device took from `address` at `now`, if there is just one.
+    fn device_heard(&self, address: &TransportAddress, now: u64) -> Option<KeyReference> {
+        let devices =
+            (0..self.core.peer_count()).filter_map(|place| self.core.peer(place).ok()).map(|peer| peer.device);
+        let mut heard = devices.filter(|device| {
+            self.core.peer_address(device.as_bytes(), 0).is_ok_and(|(last, time)| (&last, time) == (address, now))
+        });
+        heard.next().filter(|_| heard.next().is_none())
+    }
+
+    /// Whether there is a pipe to the session of `device`, over which a new group state goes to it, and a
+    /// connection to it is open.
+    pub(crate) fn is_connected(&self, device: &KeyReference) -> bool {
+        self.piped.contains(device) && self.links_of(device).any(|link| self.links.is_open(link))
+    }
+
+    /// The connections over which the messages of `device` came last, the latest first.
+    fn links_of(&self, device: &KeyReference) -> impl Iterator<Item = LinkId> {
+        (0..ADDRESSES_PER_PEER)
+            .map_while(|position| self.core.peer_address(device.as_bytes(), position).ok())
+            .filter_map(|(address, _)| link_of(&address))
     }
 
     /// Tells a device that has just connected of the current session.
@@ -353,13 +436,17 @@ impl Device {
         }
     }
 
-    /// Closes the connections of a device that answers no more. TCP may notice only after a long time
-    /// that nobody is at the other end, and the program dials again only once a connection has ended.
-    pub(crate) fn close_connections_of(&mut self, device: &KeyReference) -> Result<(), Failure> {
-        for position in 0..ADDRESSES_PER_PEER {
-            let Ok((address, _)) = self.core.peer_address(device.as_bytes(), position) else { break };
-            if let Some(peer) = link_of(&address).and_then(|link| self.links.close(link)) {
-                say(format!("TCP connection with {peer} closed: the device did not answer."))?;
+    /// Closes the connections of a device that did not answer what it was asked at the time `asked`, except
+    /// one over which it was heard since. TCP may notice only after a long time that nobody is at the other
+    /// end, and the program dials again only once a connection has ended.
+    pub(crate) fn close_silent_connections_of(&mut self, device: &KeyReference, asked: u64) -> Result<(), Failure> {
+        let Some(asked) = self.moment(asked) else { return Ok(()) };
+        let links: Vec<_> = self.links_of(device).chain(self.links.link_of_device(device)).collect();
+        for link in links {
+            if self.links.is_silent_since(link, asked)
+                && let Some(closed) = self.links.close(link)
+            {
+                say(format!("TCP connection with {} closed: the device did not answer.", closed.peer))?;
             }
         }
         Ok(())
@@ -372,10 +459,18 @@ impl Device {
         loop {
             let stored = self.store()?;
             let sent = self.transmit()?;
+            if sent {
+                // The logical device has room again, which no event tells: a long answer goes on.
+                let now = self.now();
+                self.protocols.advance(&mut self.core, now);
+            }
             let told = self.take_events(&mut news)?;
             let signed = self.sign()?;
             self.take_log(true);
             if !(stored || sent || told || signed) {
+                for change in &news {
+                    self.tell_change(change)?;
+                }
                 return Ok(news);
             }
         }
@@ -388,31 +483,44 @@ impl Device {
         while let Some(record) = self.next_record()? {
             any = true;
             let bytes = core::mem::replace(&mut self.parts, SecretBytes::zeroed(0));
-            let name = record.name;
-            let shown = format!("store record {} {}", name.kind, name.index);
-            let failed = |error| Failure::system(PHRASE, shown.clone(), error);
-            let earlier = match record.operation {
-                StoreOperation::Write if name.kind == RecordKind::GroupCopy.value() => {
-                    let owner = self.owner.as_ref().ok_or_else(|| {
-                        Failure::program(
-                            "A change of the group is not finished. Please start this command with --owner and the \
-                             directory of the group owner.",
-                            NO_OWNER_CAUSE,
-                        )
-                    })?;
-                    owner.save_group_copy(bytes.as_slice()).map_err(failed)?;
-                    None
+            let earlier = match self.put_away(&record, &bytes) {
+                Ok(earlier) => earlier,
+                Err((failure, code)) => {
+                    // The logical device then sends nothing that depends on the record (`api.md` 5.2), and
+                    // the error of the write is the one to tell.
+                    let failed = Status::StorageFailed.value();
+                    let _ = self.call(PHRASE, |core, _| core.confirm_store(record.store_id, failed, code));
+                    return Err(failure);
                 }
-                StoreOperation::Write => Some(self.storage.write(name, bytes.as_slice()).map_err(failed)?),
-                StoreOperation::Delete => Some(self.storage.delete(name).map_err(failed)?),
             };
             self.call(PHRASE, |core, _| core.confirm_store(record.store_id, STORED, NO_ERROR_CODE))?;
-            // Only now is the earlier copy needed no more (`api.md` 5.2).
-            if let Some(earlier) = earlier.filter(|_| record.secret) {
-                earlier.erase().map_err(|error| Failure::system(PHRASE, "erase an earlier record", error))?;
-            }
+            // Only now is the earlier copy needed no more (`api.md` 5.2). It may hold a secret.
+            earlier.erase().map_err(|error| Failure::system(PHRASE, "erase an earlier record", error))?;
         }
         Ok(any)
+    }
+
+    /// Writes or deletes the file of `record`. Gives the file before, or the failure with the code of the
+    /// system.
+    fn put_away(&self, record: &RecordToStore, bytes: &SecretBytes) -> Result<Earlier, (Failure, i32)> {
+        let name = record.name;
+        let done = match record.operation {
+            StoreOperation::Write if name.kind == RecordKind::GroupCopy.value() => {
+                let Some(owner) = &self.owner else {
+                    let phrase = "A change of the group is not finished. Please start this command with --owner and \
+                                  the directory of the group owner.";
+                    return Err((Failure::program(phrase, NO_OWNER_CAUSE), UNKNOWN_ERROR_CODE));
+                };
+                owner.save_group_copy(bytes.as_slice())
+            }
+            StoreOperation::Write => self.storage.write(name, bytes.as_slice()),
+            StoreOperation::Delete => self.storage.delete(name),
+        };
+        done.map_err(|error| {
+            let code = error.raw_os_error().unwrap_or(UNKNOWN_ERROR_CODE);
+            let action = format!("store record {} {}", name.kind, name.index);
+            (Failure::system("This device could not save its state and stops.", action, error), code)
+        })
     }
 
     /// Takes the next record whole, its bytes in `parts`.
@@ -469,17 +577,14 @@ impl Device {
         let taken = match destination {
             Destination::AllDevices => {
                 let taken = self.links.send_to_all(&message);
-                if is_announcement(&message) {
+                if is_kind(&message, &ANNOUNCEMENTS) {
                     self.announcement = Some(message);
                     // Whoever connects later gets it then.
                     return;
                 }
                 taken
             }
-            // The device may have come back over another connection since its last message.
-            Destination::Device { address, .. } => {
-                link_of(address).is_some_and(|link| self.links.send(link, &message)) || self.links.send_to_all(&message)
-            }
+            Destination::Device { device, address } => self.send_to(device, link_of(address), &message),
             Destination::Reply { address } => link_of(address).is_some_and(|link| self.links.send(link, &message)),
             // Only a group closure goes to the application, and this program closes no group.
             Destination::Application => false,
@@ -489,34 +594,86 @@ impl Device {
         }
     }
 
+    /// Sends a message to one device over `last`, the connection of its last message. Anybody can repeat the
+    /// announcement of a device over a connection of their own, which is the last one then. So the message
+    /// also goes over the connection that only the device can have used, if that is another one; a message
+    /// that comes twice does no harm.
+    fn send_to(&self, device: &KeyReference, last: Option<LinkId>, message: &Arc<[u8]>) -> bool {
+        let own = self.links.link_of_device(device).filter(|own| Some(*own) != last);
+        let taken = last.into_iter().chain(own).filter(|link| self.links.send(*link, message)).count() > 0;
+        // Both may have ended. The device may still be at the address before.
+        taken || self.links_of(device).any(|link| self.links.send(link, message))
+    }
+
     /// Takes the events, first for the application protocols.
     fn take_events(&mut self, news: &mut Vec<News>) -> Result<bool, Failure> {
         let mut any = false;
         while let Some((event, version)) = self.call("The device could not go on.", |core, _| core.poll_event())? {
             any = true;
             let now = self.now();
+            // The logical device lends these bytes until its next call, which the application protocols
+            // make (`api.md` 2.6).
+            let payload = match event {
+                Event::PacketAccepted { payload, .. } => self.core.event_bytes(payload).to_vec(),
+                _ => Vec::new(),
+            };
             if self.protocols.handle_event(&mut self.core, now, &event, version) == Handled::ForApplication {
-                news.extend(self.news_of(&event));
+                news.extend(self.news_of(&event, payload));
             }
         }
         Ok(any)
     }
 
-    fn news_of(&self, event: &Event) -> Option<News> {
+    fn news_of(&mut self, event: &Event, payload: Vec<u8>) -> Option<News> {
         match *event {
-            Event::PeerSessionStarted { device } => Some(News::PeerConnected(device)),
+            Event::SessionStarted => {
+                self.piped.clear();
+                None
+            }
+            Event::PeerSessionStarted { device } => {
+                self.piped.retain(|piped| *piped != device);
+                self.piped.push(device);
+                Some(News::PeerConnected(device))
+            }
             Event::PeerDisplayName { device, .. } => Some(News::PeerNamed(device)),
             Event::GroupStateAccepted { .. } => Some(News::GroupStateAccepted),
-            Event::Bootstrapped { .. } => Some(News::Bootstrapped),
+            Event::Bootstrapped { .. } => {
+                // The host knows this device now, and nobody else is to learn that it asked.
+                self.announcement.take_if(|message| is_kind(message, &[MessageKind::NewDeviceAnnouncement]));
+                Some(News::Bootstrapped)
+            }
             Event::AdmissionRequestHeld { .. } => Some(News::AdmissionRequest),
             Event::BootstrappingCodeClosed { reason, .. } => Some(News::CodeClosed(reason)),
             Event::Stopped { reason } => Some(News::Stopped(reason)),
-            // The longest text has one data packet, so each packet is a whole text.
-            Event::PacketAccepted { transfer, payload, .. } if transfer.direction == Direction::Incoming => {
-                Some(News::Text { from: transfer.device, bytes: self.core.event_bytes(payload).to_vec() })
+            Event::TransferOpened { transfer, application_protocol: TEXT, .. } => {
+                if self.begun_texts.len() >= MOST_BEGUN_TEXTS {
+                    self.begun_texts.pop_front();
+                }
+                self.begun_texts.push_back(transfer);
+                None
             }
+            // A text is one data packet: the first one, and the last.
+            Event::PacketAccepted { transfer, packet_number: FIRST_PACKET, end_of_transfer: true, .. } => {
+                self.forget_text(&transfer).then_some(News::Text { from: transfer.device, bytes: payload })
+            }
+            Event::TransferEnded { transfer, .. } => {
+                self.forget_text(&transfer);
+                None
+            }
+            Event::CopiedKeyEvidence { device } => Some(News::KeyCopied(device)),
+            Event::UpdateUnavailable => Some(News::UpdateUnavailable),
+            Event::HostLost => Some(News::HostLost),
+            Event::GroupClosed => Some(News::GroupClosed),
+            Event::SuspensionChanged { device, suspended } => Some(News::SuspensionChanged { device, suspended }),
+            Event::KeyRevocationChanged { device, revoked } => Some(News::KeyRevocationChanged { device, revoked }),
             _ => None,
         }
+    }
+
+    /// Whether `transfer` is that of a text that began; the program forgets it.
+    fn forget_text(&mut self, transfer: &TransferId) -> bool {
+        let place = self.begun_texts.iter().position(|begun| begun == transfer);
+        transfer.direction == Direction::Incoming && place.and_then(|place| self.begun_texts.remove(place)).is_some()
     }
 
     /// Gives every signature of the group owner that is asked for.
@@ -527,18 +684,20 @@ impl Device {
             let owner = self.owner.as_ref();
             let signed = self.core.poll_signature_request().map(|request| {
                 request.map(|request| {
-                    let owner = owner.ok_or_else(|| {
-                        Failure::program(
-                            "This needs the keys of the group owner. Please add --owner and their directory.",
-                            NO_OWNER_CAUSE,
-                        )
-                    })?;
-                    Ok((request.request_id, owner.sign(&request)?))
+                    let phrase = "This needs the keys of the group owner. Please add --owner and their directory.";
+                    let owner = owner.ok_or_else(|| Failure::program(phrase, NO_OWNER_CAUSE));
+                    (request.request_id, owner.and_then(|owner| owner.sign(&request)))
                 })
             });
-            let Some(signed) = self.call(PHRASE, |_, _| signed)? else { return Ok(any) };
-            let (request_id, signature) = signed?;
-            self.call(PHRASE, |core, _| core.supply_signature(request_id, &signature))?;
+            let Some((request_id, signature)) = self.call(PHRASE, |_, _| signed)? else { return Ok(any) };
+            match signature {
+                Ok(signature) => self.call(PHRASE, |core, _| core.supply_signature(request_id, &signature))?,
+                Err(failure) => {
+                    // What waited for the signature is not made; the reason is the error to tell.
+                    let _ = self.call(PHRASE, |core, _| core.cancel_signature_request(request_id));
+                    return Err(failure);
+                }
+            }
             any = true;
         }
     }
@@ -551,6 +710,8 @@ impl Device {
             if show && matches!(record.level, LogLevel::Error | LogLevel::Warning) {
                 let cause = Cause::LogicalDevice { status: record.status, record: describe(&record) };
                 self.errors.show(&Failure { phrase: "The device reported a problem.".to_owned(), cause });
+            } else if record.status == Status::Discarded {
+                self.errors.note_frequent(Frequent::DiscardedMessage, &entry);
             } else {
                 self.errors.note(&entry);
             }
@@ -560,23 +721,33 @@ impl Device {
         }
     }
 
-    /// Writes what waits, closes the connections and erases the keys in memory.
+    /// Erases the keys in memory, and then writes what waits and closes the connections: how long that
+    /// takes is up to the other devices.
     pub(crate) fn finish(mut self) -> Errors {
-        self.links.finish();
+        // What the last calls left, which ended the command and showed their error.
+        self.take_log(false);
         self.protocols.wipe();
         if let Err(failure) = self.call("The device could not erase its memory.", |core, _| core.wipe()) {
             self.errors.show(&failure);
         }
+        self.parts = SecretBytes::zeroed(0);
+        self.errors.note(KEYS_ERASED);
+        self.links.finish();
+        self.errors.note(CONNECTIONS_CLOSED);
         self.errors
     }
 }
+
+/// What the log says when no key is in memory any more.
+const KEYS_ERASED: &str = "the keys in memory are erased";
+/// What it says when every connection is closed.
+const CONNECTIONS_CLOSED: &str = "every connection is closed";
 
 /// A record that the logical device gave whole.
 #[derive(Clone, Copy, Debug)]
 struct RecordToStore {
     store_id: u32,
     operation: StoreOperation,
-    secret: bool,
     name: RecordName,
 }
 
@@ -585,7 +756,6 @@ impl RecordToStore {
         Self {
             store_id: part.store_id,
             operation: part.operation,
-            secret: part.secret,
             name: RecordName { kind: part.record_kind.value(), index: part.record_index },
         }
     }
@@ -612,15 +782,18 @@ fn link_of(address: &TransportAddress) -> Option<LinkId> {
     address.as_bytes().try_into().ok().map(u64::from_be_bytes).map(LinkId)
 }
 
-/// Whether `message` announces a session, or a new device, to all devices.
-fn is_announcement(message: &[u8]) -> bool {
-    matches!(
-        MessageKind::of_message(message),
-        Some(
-            MessageKind::SessionAnnouncement
-                | MessageKind::AnnouncementWithLine
-                | MessageKind::AnnouncementWithState
-                | MessageKind::NewDeviceAnnouncement
-        )
-    )
+/// The kinds of the messages that announce a session, or a new device, to all devices.
+const ANNOUNCEMENTS: [MessageKind; 4] = [
+    MessageKind::SessionAnnouncement,
+    MessageKind::AnnouncementWithLine,
+    MessageKind::AnnouncementWithState,
+    MessageKind::NewDeviceAnnouncement,
+];
+
+fn is_kind(message: &[u8], kinds: &[MessageKind]) -> bool {
+    MessageKind::of_message(message).is_some_and(|kind| kinds.contains(&kind))
 }
+
+#[cfg(test)]
+#[path = "unit_device.rs"]
+mod unit_device;

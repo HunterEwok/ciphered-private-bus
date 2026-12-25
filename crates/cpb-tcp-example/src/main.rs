@@ -36,31 +36,17 @@ mod screen;
 mod session;
 #[cfg(unix)]
 mod storage;
-#[cfg(all(test, unix))]
+#[cfg(test)]
+#[cfg(unix)]
 mod unit_support;
 
 use std::process::ExitCode;
 
-/// The option that shows the cause of errors in every build.
-#[cfg(unix)]
-const ERROR_DETAILS: &str = "--error-details";
-
 #[cfg(unix)]
 fn main() -> ExitCode {
-    let mut arguments = Vec::new();
-    let mut asked = false;
-    for argument in std::env::args_os().skip(1) {
-        if argument == ERROR_DETAILS {
-            asked = true;
-        } else {
-            arguments.push(
-                argument.into_string().map_err(|argument| format!("{} is not text in UTF-8.", argument.display())),
-            );
-        }
-    }
-    let mut errors = errors::Errors::new(errors::Details::of_build(cfg!(debug_assertions), asked));
-    let read = arguments.into_iter().collect::<Result<Vec<_>, _>>().and_then(arguments::read_arguments);
-    let done = match read {
+    let arguments::CommandLine { error_details, command } = arguments::read_command_line(std::env::args_os().skip(1));
+    let mut errors = errors::Errors::new(errors::Details::of_build(cfg!(debug_assertions), error_details));
+    let done = match command {
         Ok(command) => commands::run_command(command, errors),
         Err(phrase) => {
             errors.show(&failure::Failure::program(phrase, "the command line is not complete; help shows it"));

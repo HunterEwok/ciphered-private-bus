@@ -605,7 +605,7 @@ impl Core<'_> {
     /// The display names of the group state the core holds: its own and the group's, each empty
     /// while the core holds none (format 7.4); lent for `CPB_EVENT_GROUP_STATE_ACCEPTED`.
     #[must_use]
-    pub(crate) fn held_names(&self) -> (&[u8], &[u8]) {
+    pub fn held_names(&self) -> (&[u8], &[u8]) {
         // Of a group state from a `HostLine` they come together, from the host (format 7.4, 9.11).
         if self.group.is_none_or(|held| !held.names) {
             return (&[], &[]);

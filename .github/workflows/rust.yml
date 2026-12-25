@@ -220,6 +220,12 @@ jobs:
         run: rustup toolchain install
       - name: Build the static libraries
         run: cargo build -p cpb-ffi -p cpb-application-protocols-ffi --release --locked
+      - name: Test the comparison of the libraries with their headers
+        run: python3 -m unittest discover -s .github/scripts -p 'test_check_exports.py'
+      - name: Check that each library defines the functions of its headers
+        run: |
+          python3 .github/scripts/check_exports.py core target/release/libcpb_ffi.a
+          python3 .github/scripts/check_exports.py protocols target/release/libcpb_application_protocols_ffi.a
       - name: Link a C11 program through include/cpb.h and run it
         run: |
           cc -std=c11 -Wall -Wextra -Werror -pedantic -I include crates/cpb-ffi/c/link_check.c \

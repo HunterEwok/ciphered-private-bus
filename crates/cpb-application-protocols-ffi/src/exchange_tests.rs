@@ -6,26 +6,30 @@
 #![cfg(all(feature = "suite-0x0001", feature = "key-in-library", feature = "host"))]
 #![allow(unsafe_code, reason = "each call of an exported function passes the pointers of the test")]
 
-use core::ptr::null;
+use core::ptr::{null, null_mut};
 
-use cpb::device::events::{EVENT_KIND_PACKET_ACCEPTED, EVENT_KIND_TRANSFER_OPENED};
+use cpb::codec::MAX_PAYLOAD_LENGTH;
+use cpb::device::events::{EVENT_KIND_PACKET_ACCEPTED, EVENT_KIND_TRANSFER_OPENED, Event};
 use cpb::device::log::KeyReference;
 use cpb::device::names::DiagnosticsMode;
 use cpb::device::transfers::RECEIVE_LIMIT_ENTRIES;
 use cpb::status::Status;
 use cpb_application_protocols::{DEVICE_DESCRIPTION, ECHO, ErrorCode, LogicalDevice, TRANSFER_RECEIPT};
-use cpb_ffi::core_api::{EventFields, KeyReferenceFields, LentBytes, cpb_core_get_state};
+use cpb_ffi::core_api::{
+    EventFields, EventPacketAccepted, KeyReferenceFields, LentBytes, TransferFields, cpb_core_wipe,
+};
 use cpb_ffi::transfer_api::cpb_core_send_data;
 
 use crate::ProtocolsStatus;
 use crate::argument_tests::{
     a_structure_of_a_later_version_keeps_the_bytes_that_are_not_known, the_pointers_of_a_request_are_checked,
 };
-use crate::core_device::{CoreDevice, CoreLimits};
+use crate::core_device::{CoreDevice, CoreLimits, EventPayload, read_event};
 use crate::device_tests::*;
 use crate::exchange_api::*;
 use crate::setup_api::*;
 use crate::standard_api::*;
+use crate::status::Failure;
 use crate::structures::*;
 use crate::tests::enumerated;
 
@@ -128,6 +132,7 @@ macro_rules! exchanges {
 
 exchanges! {
     a_request_is_executed_once_and_its_response_comes_back,
+    a_request_repeated_while_it_is_executed_is_not_executed_again,
     a_repeated_request_brings_the_kept_response,
     an_error_brings_its_cause_in_debug_mode_only,
     the_function_of_the_application_tells_the_mode,
@@ -175,15 +180,20 @@ fn a_request_is_executed_once_and_its_response_comes_back(network: &mut Network)
     }
 }
 
-fn a_repeated_request_brings_the_kept_response(network: &mut Network) {
-    let exchange = ask(network, LOCK, b"open");
-    network.run();
-    let (request, _) = request_at_lamp(network);
+/// The phone sends another copy of its request, the one of the number `copy`.
+fn repeat(network: &Network, exchange: ExchangeIdFields, copy: u32) {
     let mut copies = 0;
     let (protocols, core, _, now) = network.at(PHONE);
     // SAFETY: the handles are live and the pointers are to values of the test.
     ok(unsafe { cpb_protocols_repeat_request(protocols, core, now, &raw const exchange, &raw mut copies) });
-    assert_eq!(copies, 2);
+    assert_eq!(copies, copy);
+}
+
+fn a_request_repeated_while_it_is_executed_is_not_executed_again(network: &mut Network) {
+    let exchange = ask(network, LOCK, b"open");
+    network.run();
+    let (request, _) = request_at_lamp(network);
+    repeat(network, exchange, 2);
     network.run();
     network.devices[LAMP].has_no_event();
     let logged = network.devices[LAMP].log();
@@ -194,6 +204,20 @@ fn a_repeated_request_brings_the_kept_response(network: &mut Network) {
     assert_eq!((record.error_code, record.core_status, record.dropped_before), (0, 0, 0));
     respond(network, request.request, b"opened");
     network.run();
+    assert_eq!(bytes_of(outcome(network, LOCK, exchange, "RESPONSE").response), b"opened");
+}
+
+fn a_repeated_request_brings_the_kept_response(network: &mut Network) {
+    let exchange = ask(network, LOCK, b"open");
+    network.run();
+    let (request, _) = request_at_lamp(network);
+    assert!(respond(network, request.request, b"opened"));
+    assert!(network.lose_messages_of(LAMP) > 0, "the response is on its way");
+    network.run();
+    network.devices[PHONE].has_no_event();
+    repeat(network, exchange, 2);
+    network.run();
+    network.devices[LAMP].has_no_event();
     assert_eq!(bytes_of(outcome(network, LOCK, exchange, "RESPONSE").response), b"opened");
 }
 
@@ -231,8 +255,6 @@ fn the_function_of_the_application_tells_the_mode(network: &mut Network) {
         network.run();
         outcome(network, MIXED, exchange, "RESPONSE");
     }
-    // SAFETY: the counter lives as long as the device.
-    assert!(unsafe { network.devices[LAMP].mode_calls.read() } > 0);
     let exchange = ask(network, MIXED, &[]);
     network.run();
     outcome(network, MIXED, exchange, "ERROR");
@@ -351,15 +373,19 @@ fn echo_measures_the_round_trip(network: &mut Network) {
     network.run();
     let ended = outcome(network, ECHO, exchange, "ECHO");
     assert_eq!((ended.round_trip_time_known, ended.round_trip_time), (true, ROUND_TRIP));
+    // The fields of the other outcomes are zero, whatever the structure held.
+    assert_eq!((ended.receipt, ended.error_code, ended.execution, ended.description.entry_count), (0, 0, 0, 0));
+    assert!(bytes_of(ended.response).is_empty() && bytes_of(ended.diagnostic).is_empty());
+    assert_eq!((ended.cause.kind, ended.cause.end_reason, ended.cause.core_status), (0, 0, 0));
 }
 
 /// The entries of a description: the number, the longest transfer and the name of each.
 fn entries(description: &DescriptionFields) -> Vec<(u16, u32, String)> {
     let mut entries = Vec::new();
     for position in 0..description.entry_count {
-        let mut entry: EntryFields = empty();
         // SAFETY: the event that lends the description is the last call on the protocols.
-        ok(unsafe { cpb_get_protocol_entry(&raw const *description, position, &raw mut entry) });
+        let entry: EntryFields =
+            polled(|entry| unsafe { cpb_get_protocol_entry(&raw const *description, position, entry) }).unwrap();
         entries.push((entry.number, entry.max_transfer_length, text_of(entry.private_name)));
     }
     let mut entry: EntryFields = empty();
@@ -526,7 +552,8 @@ fn a_refusal_of_the_core_is_passed_on(network: &mut Network) {
     let lamp = KeyReference::new(&lamp.bytes[..usize::from(lamp.length)]).unwrap();
     // SAFETY: the handle is live, and nothing else uses the core until the end of the test.
     let mut device = unsafe {
-        CoreDevice::new(core, CoreLimits { max_open_transfers: MAX_OPEN_TRANSFERS, receive_window: RECEIVE_WINDOW })
+        let limits = CoreLimits { max_open_transfers: MAX_OPEN_TRANSFERS, receive_window: RECEIVE_WINDOW };
+        CoreDevice::new(core, limits, &[])
     }
     .unwrap();
     assert_eq!((device.max_open_transfers(), device.receive_window()), (MAX_OPEN_TRANSFERS, RECEIVE_WINDOW));
@@ -559,31 +586,51 @@ fn protocols_made_during_a_session_wait_for_the_next(network: &mut Network) {
 }
 
 #[test]
-#[cfg_attr(
-    miri,
-    ignore = "devices of its own or a new session take many minutes under Miri; the exchanges run there on one \
-              pair of devices, and c/link_check.c under ASan and UBSan"
-)]
 fn the_status_of_the_core_is_told() {
-    let network = Network::new();
-    let (protocols, core, _, now) = network.at(PHONE);
-    let (_memory, bare) = new_core(LAMP);
+    let (_core_memory, core) = new_core(LAMP);
+    let (_memory, protocols) = new_protocols(core);
     let mut status = u32::MAX;
-    let event: EventFields = empty();
-    let mut taken = false;
     // SAFETY: the handles are live and the pointers are to values of the test.
     unsafe {
         let told = cpb_protocols_last_core_status(protocols, &raw mut status);
         check(told, ProtocolsStatus::Empty);
-        // A null pointer where the core belongs: the core itself refuses it.
-        let refused =
-            cpb_protocols_handle_event(protocols, core::ptr::null_mut(), now, &raw const event, &raw mut taken);
-        check(refused, ProtocolsStatus::CoreRefused);
+        // A null pointer never reaches the core.
+        check(cpb_protocols_advance(protocols, null_mut(), 0), ProtocolsStatus::InvalidArgument);
+        let told = cpb_protocols_last_core_status(protocols, &raw mut status);
+        check(told, ProtocolsStatus::Empty);
+        // A core without a session makes an exchange impossible, not the call.
+        ok(cpb_protocols_advance(protocols, core, 0));
+        assert_eq!(cpb_core_wipe(core), Status::Ok.value());
+        check(cpb_protocols_advance(protocols, core, 0), ProtocolsStatus::CoreRefused);
         ok(cpb_protocols_last_core_status(protocols, &raw mut status));
-        assert_eq!(status, Status::InvalidArgument.value());
-        // A core without a session makes the exchange impossible, not the call.
-        ok(cpb_protocols_advance(protocols, bare, now));
-        let mut state = empty();
-        assert_eq!(cpb_core_get_state(core, &raw mut state), Status::Ok.value());
     }
+    assert_eq!(status, Status::WrongState.value());
+}
+
+#[test]
+fn the_payload_of_an_event_is_copied_before_the_core_is_called() {
+    let mut payload = *b"payload";
+    let mut event: EventFields = empty();
+    event.kind = EVENT_KIND_PACKET_ACCEPTED;
+    let transfer = TransferFields { peer: STRANGER, direction: 1, transfer_number: 1 };
+    let accepted = EventPacketAccepted {
+        transfer,
+        packet_number: 1,
+        end_of_transfer: true,
+        payload: LentBytes { bytes: payload.as_ptr(), length: payload.len() },
+    };
+    event.detail.packet_accepted = accepted;
+    let mut copy = EventPayload::new();
+    // SAFETY: the event is one of the test and lends bytes of the test.
+    let (read, _) = unsafe { read_event(&raw const event, &mut copy) }.unwrap();
+    payload.fill(0);
+    assert!(matches!(read, Event::PacketAccepted { packet_number: 1, end_of_transfer: true, .. }));
+    assert_eq!(copy.bytes(), b"payload");
+    // No packet carries more.
+    let long = [0; MAX_PAYLOAD_LENGTH + 1];
+    event.detail.packet_accepted =
+        EventPacketAccepted { payload: LentBytes { bytes: long.as_ptr(), length: long.len() }, ..accepted };
+    // SAFETY: as above.
+    let refused = unsafe { read_event(&raw const event, &mut copy) };
+    assert_eq!(refused.err().map(Failure::status), Some(ProtocolsStatus::InvalidArgument));
 }

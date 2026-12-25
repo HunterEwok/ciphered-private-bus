@@ -42,7 +42,7 @@ pub(crate) const MAX_LINE_RUNS: usize = 2047;
 /// `max_path_hashes`: the most hashes in the path of an inclusion proof (format 2.4).
 pub(crate) const MAX_PATH_HASHES: usize = 16;
 /// `max_display_name_length`: the longest display name, in bytes (format 2.4).
-pub(crate) const MAX_DISPLAY_NAME_LENGTH: usize = 255;
+pub const MAX_DISPLAY_NAME_LENGTH: usize = 255;
 /// `max_payload_length`: the longest payload of a data packet, in bytes (format 2.4).
 pub const MAX_PAYLOAD_LENGTH: usize = 1024;
 /// `min_pbkdf_iterations`: the fewest PBKDF2 iterations for a short bootstrapping code (format 2.4).

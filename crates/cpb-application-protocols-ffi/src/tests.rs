@@ -143,11 +143,11 @@ fn modes_executions_and_receipts_are_those_of_the_header() {
     assert_eq!(request_mode_of(idempotent), Some(RequestMode::Idempotent));
     assert_eq!(request_mode_of(at_most_once), Some(RequestMode::AtMostOnce));
     assert_eq!((request_mode_of(REQUEST_MODE_NOT_TOLD), request_mode_of(at_most_once + 1)), (None, None));
-    let of = |name| notifications_of(enumerated(name), LONGEST);
+    let of = |name| notifications_of(enumerated(name), || LONGEST);
     assert_eq!(of("CPB_NOTIFICATIONS_TAKEN_NONE"), Some(Notifications::NotTaken));
     assert_eq!(of("CPB_NOTIFICATIONS_TAKEN_EVERY"), Some(Notifications::Every { longest: LONGEST }));
     assert_eq!(of("CPB_NOTIFICATIONS_TAKEN_ONCE_EACH"), Some(Notifications::OnceEach { longest: LONGEST }));
-    assert_eq!(notifications_of(enumerated("CPB_NOTIFICATIONS_TAKEN_ONCE_EACH") + 1, LONGEST), None);
+    assert_eq!(notifications_of(enumerated("CPB_NOTIFICATIONS_TAKEN_ONCE_EACH") + 1, || LONGEST), None);
     for value in [Execution::NotExecuted, Execution::PossiblyExecuted, Execution::Executed] {
         assert_eq!(execution(value), enumerated(&header_name("CPB_REQUEST_EXECUTION", &format!("{value:?}"))));
     }

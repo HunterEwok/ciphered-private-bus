@@ -21,7 +21,7 @@ use crate::ProtocolsStatus;
 use crate::argument_tests::{
     a_structure_of_a_later_version_keeps_the_bytes_that_are_not_known, the_pointers_of_a_request_are_checked,
 };
-use crate::core_device::CoreDevice;
+use crate::core_device::{CoreDevice, CoreLimits};
 use crate::device_tests::*;
 use crate::exchange_api::*;
 use crate::setup_api::*;
@@ -544,8 +544,11 @@ fn a_refusal_of_the_core_is_passed_on(network: &mut Network) {
     let stranger = KeyReference::new(&STRANGER.bytes[..usize::from(STRANGER.length)]).unwrap();
     let lamp = KeyReference::new(&lamp.bytes[..usize::from(lamp.length)]).unwrap();
     // SAFETY: the handle is live, and nothing else uses the core until the end of the test.
-    let mut device = unsafe { CoreDevice::new(core, MAX_OPEN_TRANSFERS) }.unwrap();
-    assert_eq!(device.max_open_transfers(), MAX_OPEN_TRANSFERS);
+    let mut device = unsafe {
+        CoreDevice::new(core, CoreLimits { max_open_transfers: MAX_OPEN_TRANSFERS, receive_window: RECEIVE_WINDOW })
+    }
+    .unwrap();
+    assert_eq!((device.max_open_transfers(), device.receive_window()), (MAX_OPEN_TRANSFERS, RECEIVE_WINDOW));
     assert!(device.peer(&lamp).is_some() && device.peer(&stranger).is_none());
     let transfer = device.open_transfer(now, &lamp, 2, FILES).unwrap();
     assert_eq!(device.cancel_transfer(now, &lamp, transfer), Ok(()));

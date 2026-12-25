@@ -32,8 +32,8 @@ use super::ending::Ending;
 use super::events::{Event, PayloadPlace, lay_in_event_place};
 use super::failure::{Failure, SECTION_LIMITS, here};
 use super::group::{
-    self, AcceptedCertificate, GroupRecords, HeldGroup, NO_HOST_NUMBER, encode_group_state_record_with,
-    encode_host_line_record, encode_own_line_record, with_header,
+    self, AcceptedCertificate, ApplicationDataHash, GroupRecords, HeldGroup, NO_HOST_NUMBER,
+    encode_group_state_record_with, encode_host_line_record, encode_own_line_record, with_header,
 };
 use super::host::{KeyIndex, LONGEST_PATH, LinePath, decode_full_group_state, named_line_at, proven_line_at};
 use super::log::{KeyReference, MAX_HASH_LENGTH};
@@ -81,6 +81,8 @@ pub(super) const EPOCH_RECORDS: usize = 3;
 
 /// The display names a group state gives: the own one and the group's (format 7.4).
 const HELD_NAMES: usize = 2;
+/// What an event of a group state lends of it: the display names and the application data hash.
+const LENT_OF_STATE: usize = HELD_NAMES + 1;
 
 /// A proof of absence at either end of the key tree has one neighbor (format 6.8).
 const ONE_NEIGHBOR: usize = 1;
@@ -625,9 +627,11 @@ impl Core<'_> {
         (own, group_name)
     }
 
-    /// Lays the display names of the group state the core holds in the place of the next event,
-    /// which lends them as they are now (`CPB_EVENT_GROUP_STATE_ACCEPTED`).
-    pub(super) fn lay_held_names(&mut self) -> Result<[PayloadPlace; HELD_NAMES], Failure> {
+    /// Lays the display names of the group state the core holds, its own and the group's, and the
+    /// application data hash in the place of the next event, which lends them as they are now
+    /// (`CPB_EVENT_GROUP_STATE_ACCEPTED`, `CPB_EVENT_EPOCH_CHANGED`). The names may be missing, the
+    /// hash is in every group state.
+    pub(super) fn lay_held_state(&mut self) -> Result<[PayloadPlace; LENT_OF_STATE], Failure> {
         let internal = |location| Failure::new(Status::Internal, SECTION_STORE, location);
         let mut names = [[0_u8; MAX_DISPLAY_NAME_LENGTH]; HELD_NAMES];
         let mut lengths = [0_usize; HELD_NAMES];
@@ -636,6 +640,7 @@ impl Core<'_> {
             copy.get_mut(..name.len()).ok_or_else(|| internal(here!()))?.copy_from_slice(name);
             *length = name.len();
         }
+        let application_data_hash = self.group.map_or(ApplicationDataHash::NONE, |held| held.application_data_hash);
         let event_slot = self
             .events
             .next_slot(self.event_table)
@@ -645,7 +650,11 @@ impl Core<'_> {
         lay_in_event_place(
             self.areas.event_payloads,
             event_slot,
-            [own.get(..own_length).unwrap_or(&[]), group_name.get(..group_length).unwrap_or(&[])],
+            [
+                own.get(..own_length).unwrap_or(&[]),
+                group_name.get(..group_length).unwrap_or(&[]),
+                application_data_hash.as_bytes(),
+            ],
         )
         .ok_or_else(|| internal(here!()))
     }
@@ -842,13 +851,14 @@ impl Core<'_> {
     /// Reports `CPB_EVENT_GROUP_STATE_ACCEPTED` of `held`.
     pub(super) fn report_acceptance(&mut self, held: HeldGroup) -> Result<(), Failure> {
         let role = if held.is_host() { Role::Host } else { Role::Member };
-        let [own_name, group_name] = self.lay_held_names()?;
+        let [own_name, group_name, application_data_hash] = self.lay_held_state()?;
         self.report(Event::GroupStateAccepted {
             epoch: held.epoch,
             group_state_number: held.group_state_number,
             role,
             own_name,
             group_name,
+            application_data_hash,
         })
     }
 

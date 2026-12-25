@@ -442,3 +442,50 @@ fn the_application_does_not_write_these_messages_itself() {
     let notified = bench.protocols.send_notification(&mut bench.device, NOW, &device(FIRST), DEVICE_DESCRIPTION, b"");
     assert_eq!(notified, Err(Refusal::UnknownProtocol));
 }
+
+/// The length of the list of entries is stated in two bytes (`application-protocols.md` 5.1).
+#[test]
+fn a_description_whose_list_is_too_long_to_state_is_an_error() {
+    const ENOUGH_ENTRIES: usize = 251;
+    const PACKETS_FOR_ALL: u32 = 80;
+    let memory =
+        Limits { max_protocols: 300, longest_message_sent: PACKETS_FOR_ALL, max_outgoing_messages: 1, ..limits() };
+    let mut bench = Bench::new(memory);
+    let name: &str = Box::leak(format!("com.{}", "a".repeat(MAX_PRIVATE_NAME_LENGTH - 4)).into_boxed_str());
+    let form = Form::Other { longest_transfer: 1 };
+    for number in (PRIVATE_USE_FIRST..).skip(100).take(ENOUGH_ENTRIES) {
+        let definition = ProtocolDefinition { number, private_name: name, form };
+        bench.protocols.define_protocol(&mut bench.device, definition).unwrap();
+    }
+    let kept = bench.protocols.send_notification(&mut bench.device, NOW, &device(FIRST), LOCK, b"on").unwrap();
+    let unasked = bench.protocols.send_description(&mut bench.device, NOW, &device(FIRST));
+    assert_eq!(unasked, Err(Refusal::TooLong));
+    // The call that was refused has changed nothing.
+    assert_eq!(bench.protocols.repeat_notification(&mut bench.device, NOW, kept), Ok(()));
+    bench.sent();
+    bench.message(FIRST, 1, DEVICE_DESCRIPTION, &request(1, BOOT, PACKETS_FOR_ALL, &[0]));
+    assert_eq!(bench.sent(), [error(1, ErrorCode::EXECUTION_FAILED, Some(LogCause::DescriptionTooLong))]);
+}
+
+#[test]
+fn the_first_malformed_entry_ends_the_entries() {
+    let echo = "0001 00000001 00";
+    let malformed = [
+        // A protocol for private use without a name, and any other with one.
+        "f001 00000001 00",
+        "0002 00000001 01 61",
+        // A name with a character that no name has, or that is not UTF-8.
+        "f001 00000001 03 612062",
+        "f001 00000001 01 ff",
+        // A name longer than what is left.
+        "f001 00000001 ff 61",
+    ];
+    for entry in malformed {
+        let bytes = hex(&[echo, entry, echo].concat());
+        let numbers: Vec<_> = ProtocolEntries::new(&bytes).map(|entry| entry.number).collect();
+        assert_eq!(numbers, [ECHO], "{entry}");
+        let mut entries = ProtocolEntries::new(&bytes);
+        assert_eq!(entries.by_ref().count(), 1);
+        assert_eq!(entries.as_bytes(), b"", "{entry}");
+    }
+}

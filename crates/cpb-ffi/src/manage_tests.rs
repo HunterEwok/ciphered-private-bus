@@ -73,6 +73,7 @@ fn answers(core: *mut CoreHandle) -> [Vec<Status>; 2] {
                 cpb_core_draft_find_member(core, null(), index),
                 cpb_core_draft_find_member(core, &raw const device, null_mut()),
                 cpb_core_draft_set_group_name(core, null(), few),
+                cpb_core_draft_set_application_data_hash(core, null(), few),
                 cpb_core_update_owner_key(core, START_TIME, null(), few, at, few),
                 cpb_core_update_owner_key(core, START_TIME, at, few, null(), few),
                 cpb_core_sign_group_closure(core, null(), few),
@@ -87,6 +88,7 @@ fn answers(core: *mut CoreHandle) -> [Vec<Status>; 2] {
                 cpb_core_draft_set_permissions(core, 0, 0, 1, true),
                 cpb_core_draft_set_session_lifetime(core, 1),
                 cpb_core_draft_set_group_name(core, name.as_ptr(), name.len()),
+                cpb_core_draft_set_application_data_hash(core, at, few),
                 cpb_core_approve_draft(core, START_TIME),
                 cpb_core_update_owner_key(core, START_TIME, at, few, at, few),
                 cpb_core_sign_group_closure(core, at, few),
@@ -138,6 +140,7 @@ pub(crate) mod life {
 
     use cpb::codec::{CipherSuite, MESSAGE_HEADER_LENGTH, MessageKind};
     use cpb::crypto::{Signer, SuiteCrypto, suite_crypto};
+    use cpb::device::events::EVENT_KIND_GROUP_STATE_ACCEPTED;
     use cpb::device::names::{RecordKind, Role};
     use cpb::device::transmit::DESTINATION_APPLICATION;
 
@@ -160,6 +163,8 @@ pub(crate) mod life {
     const OWNER_KEYS: [u8; 3] = [0x20, 0x28, 0x30];
     /// The session lifetime of the group, in seconds.
     const LIFETIME: u32 = 600;
+    /// The bytes of the application data hash of the group.
+    const DATA_HASH_BYTE: u8 = 0xDA;
     /// A line no group of these tests has.
     const NO_LINE: u16 = 9;
     /// The random bytes of the two devices: another device key for each.
@@ -244,6 +249,34 @@ pub(crate) mod life {
         (Role::from_value(state.role).unwrap(), state.epoch, state.group_state_number)
     }
 
+    /// The application data hash the state snapshot of `core` shows.
+    fn data_hash_of(core: *mut CoreHandle) -> Vec<u8> {
+        let mut state = empty_state();
+        // SAFETY: a live core and a structure of the test of the size it states.
+        ok(unsafe { cpb_core_get_state(core, &raw mut state) });
+        let (hash, rest) = state.application_data_hash.bytes.split_at(state.application_data_hash.length.into());
+        assert!(rest.iter().all(|byte| *byte == 0));
+        hash.to_vec()
+    }
+
+    /// The application data hash that `CPB_EVENT_GROUP_STATE_ACCEPTED`, the next of its kind, lends.
+    fn accepted_data_hash(core: *mut CoreHandle) -> Vec<u8> {
+        loop {
+            // SAFETY: a structure of integers and pointers, for which zeros are values.
+            let mut event: EventFields = unsafe { core::mem::zeroed() };
+            event.struct_size = u32::try_from(size_of::<EventFields>()).unwrap();
+            // SAFETY: a live core and a structure of the test of the size it states.
+            ok(unsafe { cpb_core_poll_event(core, &raw mut event) });
+            if event.kind == EVENT_KIND_GROUP_STATE_ACCEPTED {
+                // SAFETY: the kind names the member, and the core lends the bytes until the next call into it.
+                return unsafe {
+                    let hash = event.detail.group_state.application_data_hash;
+                    slice::from_raw_parts(hash.bytes, hash.length).to_vec()
+                };
+            }
+        }
+    }
+
     /// Adds a line for the device of `core` itself to its draft, approves the draft and writes its records;
     /// the group copy among them.
     fn approve_with_own_line(core: *mut CoreHandle, keys: &[(Vec<u8>, Vec<u8>)], name: &[u8], line: u16) -> Vec<u8> {
@@ -294,9 +327,21 @@ pub(crate) mod life {
         store_all(first);
         assert_eq!(state_of(first), (Role::HostWithoutGroupState, 0, 0));
         // SAFETY: as above.
-        ok(unsafe { cpb_core_draft_begin(first) });
+        let data_hash = vec![DATA_HASH_BYTE; first_suite().lengths().hash];
+        assert_eq!(data_hash_of(first), []);
+        // SAFETY: as above.
+        unsafe {
+            ok(cpb_core_draft_begin(first));
+            let short = data_hash.len().checked_sub(1).unwrap();
+            assert_eq!(
+                cpb_core_draft_set_application_data_hash(first, data_hash.as_ptr(), short),
+                Status::InvalidArgument.value()
+            );
+            ok(cpb_core_draft_set_application_data_hash(first, data_hash.as_ptr(), data_hash.len()));
+        }
         let copy = approve_with_own_line(first, &keys, b"first", 0);
         assert_eq!(state_of(first), (Role::Host, 0, 1));
+        assert_eq!([data_hash_of(first), accepted_data_hash(first)], [data_hash.clone(), data_hash.clone()]);
 
         // The other device takes the copy in parts.
         let (other_memory, second) = device(ENTROPY[1]);
@@ -322,6 +367,8 @@ pub(crate) mod life {
         ok(unsafe { cpb_core_draft_begin(second) });
         approve_with_own_line(second, &keys, b"second", 1);
         assert_eq!(state_of(second), (Role::Host, 1, 1));
+        // The copy carried the application data hash to the draft of the new host.
+        assert_eq!([data_hash_of(second), accepted_data_hash(second)], [data_hash.clone(), data_hash]);
 
         close(first, &keys, next);
         drop((memory, other_memory));

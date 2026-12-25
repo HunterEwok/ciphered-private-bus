@@ -8,6 +8,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Added
 
+- Release from a tag (`docs/releases.md`): archives of the static libraries for eight targets, the source, a list
+  of dependencies and checksums, each with an attestation of its build. The conformance suite and a program
+  in C run with the libraries of the archives before the draft of a release is made.
+- Publication of the packages on crates.io without a stored key, and a comparison of their public interface
+  with that of the last release in CI.
 - Packages for crates.io: `ciphered-private-bus` is the core, whose library in the code stays `cpb`;
   `ciphered-private-bus-application-protocols` is the crate `cpb_application_protocols`; and
   `ciphered-private-bus-mldsa-native` is the C library for little memory. CI packs all three and builds
@@ -42,7 +47,7 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   them and goes on, the group closure at a group member and at the host, and the one host of each
   epoch, which an owner key update made elsewhere or a group state with another host replaces;
   and the work of the group owner on the host: a group created on a new device, drafts of a group
-  state and their approval, the owner key update and the group closure, each signed through
+  state, with the application data hash the application gives, and their approval, the owner key update and the group closure, each signed through
   a signature request, the group copy the application saves with every change, and a
   device that takes a group copy and becomes the host; the bootstrapping of a new device by a
   bootstrapping code of the host or of the device, or by a short code, with SPAKE2+ or SESPAKE by
@@ -125,8 +130,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   revokes its own host is malformed. A host issues the first group state certificate of a group
   state at once and keeps the full group state it hosts in nonvolatile memory; any device but the host stops on
   the group closure; a device that takes the first line packet of a group state from a session it
-  has already sent its own to sends its own once more. All group states of one epoch name one
-  host. The group owner approves group states, updates the owner key
+  has already sent its own to sends its own once more. All group states of one epoch name one host.
+  A group state carries, under the owner signature, an application data hash, which the application
+  gives and the bus does not interpret. The group owner approves group states, updates the owner key
   and closes the group on the host, and holds the owner keys outside the bus. A group copy, which
   the application carries to a new host, holds the group state, the display names, the owner key
   updates and a proof made with the next owner key; a device that takes it with that key becomes
@@ -150,7 +156,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   signature of an owner key is a signature request, so the core never holds a private owner key.
   Each approval gives the application a group copy to keep outside the host. Records stay on the device and carry the version of their form.
   The sender can cancel a transfer it opened, the host can revoke a bootstrapping code and a new
-  device can close the window of its short code before their time, and the application wipes a
+  device can close the window of its short code before their time, an owner key update on the host
+  closes the bootstrapping codes that the host issued, and the application wipes a
   core before it frees its memory. The core keeps a random seed in one record with the
   boot count, writes a new one at each startup before it makes any key or random value, and needs
   bytes from a random source only for its first one.
@@ -159,8 +166,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   format and the traceability table `docs/spec/api-trace.toml`, and CI compiles the header
   with GCC and Clang.
 - Fuzz targets for cargo-fuzz in `tools/fuzz/`: any bytes as a message, as the content of a packet and as
-  a stored record. CI runs them every night, and measures which lines of the core the conformance suite
-  reaches.
+  a stored record. CI runs them every night, gives the fuzzers of the conformance suite inputs that no run
+  before had, and measures which lines of the core the suite reaches.
 - Model of the bus in first-order logic, proved for any number of devices, sessions and
   transfers, in `models/bus/`, with checks that the proof is not empty.
 - Traceability of the goals to the models in `models/goals-trace.toml`: each sentence of the goals
@@ -206,6 +213,13 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Fixed
 
+- `cpb_core_drop_admission_request` for a new device that the draft adds takes its line out of the draft
+  too, so a group state approved afterwards does not name the device refused. Between the approval of a
+  group state that adds the device and its acceptance the call gives `CPB_STATUS_WRONG_STATE`.
+- `cpb_core_start_bootstrapping` with a code of a later minor version that has no place beside a long
+  display name gives `CPB_STATUS_CAPACITY`, not `CPB_STATUS_INTERNAL`.
+- `cpb_core_wipe`, `cpb_protocols_wipe`, `cpb_core_get_device_key` and `cpb_describe_log_record` make no
+  reference to memory of the caller that no one has written yet.
 - A new device being bootstrapped takes the bootstrap packet of its host after a discarded message
   longer than its area for messages received; the core gave `CPB_STATUS_INTERNAL` for it.
 - A group member that takes a group copy between the parts of a message longer than its area for
@@ -214,3 +228,10 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 - A host answers the announcement of a new device again only when the same bytes come again, with a
   bootstrapping code and with a short code: it no longer answers one whose signature or minor
   version was changed.
+- A new device that has taken a group copy starts again after a loss of power in the middle of an owner
+  key update made on it, and goes on with the update. Its records were refused at every start.
+- Application protocols: a message that is not used gets the receipt `unknown` whatever its length;
+  a transfer is counted whole as the core counts it, by the width of its receive window; a new group
+  state or session no longer makes the core refuse the first new transfers of a sender; an error kept
+  in debug mode loses its diagnostic when the diagnostics mode changes to release. The memory plan
+  of the protocols takes the receive window of the core.

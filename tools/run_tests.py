@@ -29,6 +29,7 @@ import os
 import signal
 import subprocess
 import sys
+from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
@@ -129,11 +130,13 @@ def report(program: Program, test: str, status: int, output: str) -> str:
     return "\n".join([*lines, ""])
 
 
-def run(program: Program, test: str) -> tuple[int, str]:
-    """Runs one test in a process of its own; gives the exit status and what is printed of it."""
+def run(program: Program, test: str, variables: Mapping[str, str] | None = None) -> tuple[int, str]:
+    """Runs one test in a process of its own, with `variables` added to those of this process; gives the exit
+    status and what is printed of it."""
     ended = subprocess.run(
         [program.path, "--exact", test, "--include-ignored", "--test-threads=1"],
         cwd=program.folder,
+        env={**os.environ, **(variables or {})},
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,

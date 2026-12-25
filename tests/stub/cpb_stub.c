@@ -386,6 +386,10 @@ cpb_status cpb_core_draft_set_group_name(cpb_core * core, const uint8_t * displa
     (void)core; (void)display_name; (void)name_length; return CPB_STATUS_NOT_BUILT;
 }
 
+cpb_status cpb_core_draft_set_application_data_hash(cpb_core * core, const uint8_t * hash, size_t hash_length) {
+    (void)core; (void)hash; (void)hash_length; return CPB_STATUS_NOT_BUILT;
+}
+
 cpb_status cpb_core_approve_draft(cpb_core * core, uint64_t now) {
     (void)core; (void)now; return CPB_STATUS_NOT_BUILT;
 }

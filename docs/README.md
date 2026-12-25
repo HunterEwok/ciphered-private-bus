@@ -14,3 +14,4 @@ The formal models of the bus are in [`models/`](../models/README.md).
 - [Object Transfer](spec/object-transfer.md)
 - [Versions and Compatibility](versioning.md)
 - [Platforms](platforms.md)
+- [Releases](releases.md)

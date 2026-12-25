@@ -53,6 +53,7 @@ const ADDRESS_LENGTH: u8 = 1;
 pub(crate) const DEFAULT_RECEIVE_LIMIT: u32 = 4;
 /// Transfers each core holds open.
 pub(crate) const MAX_OPEN_TRANSFERS: u32 = 4;
+pub(crate) const RECEIVE_WINDOW: u32 = 64;
 
 /// A protocol for private use whose requests are executed at most once.
 pub(crate) const LOCK: u16 = 0xF001;
@@ -73,7 +74,7 @@ const CORE_LIMITS: CoreLimits = CoreLimits {
     max_peers: 4,
     max_open_transfers: MAX_OPEN_TRANSFERS,
     max_queued_packets: 2,
-    receive_window: 64,
+    receive_window: RECEIVE_WINDOW,
     max_hosted_members: 4,
     kept_owner_key_updates: 2,
     max_hosted_epochs: 2,
@@ -105,7 +106,7 @@ pub(crate) const LIMITS: LimitsFields = LimitsFields {
 /// A block of memory with the alignment the header asks for.
 #[derive(Clone, Copy)]
 #[repr(C, align(16))]
-struct Block([u8; MEMORY_ALIGNMENT]);
+pub(crate) struct Block([u8; MEMORY_ALIGNMENT]);
 
 /// Aligned memory of at least `size` bytes.
 #[derive(Clone)]
@@ -176,7 +177,7 @@ pub(crate) fn same_device(first: &KeyReferenceFields, second: &KeyReferenceField
 }
 
 pub(crate) fn config() -> ConfigFields {
-    ConfigFields { limits: LIMITS, max_open_transfers: MAX_OPEN_TRANSFERS, ..empty() }
+    ConfigFields { limits: LIMITS, max_open_transfers: MAX_OPEN_TRANSFERS, receive_window: RECEIVE_WINDOW, ..empty() }
 }
 
 /// The mode of a request of [`MIXED`]; the context counts the calls.

@@ -37,6 +37,8 @@ const U16_BYTES: usize = size_of::<u16>();
 const U32_BYTES: usize = size_of::<u32>();
 /// Hashes that follow `line_count` in a `GroupState` before the owner signature (format 6.1).
 const HASHES_AFTER_LINE_COUNT: usize = 2;
+/// The bytes of a `group_name_hash`, then of two values of an `application_data_hash`.
+const NAME_AND_DATA_HASH_BYTES: [u8; 3] = [0x4E, 0x00, 0xFF];
 /// Line counts in which line 1 is in the middle, or the last (format 6.8).
 const LINE_ONE_IN_THE_MIDDLE: u16 = 3;
 const LINE_ONE_LAST: u16 = 2;
@@ -351,6 +353,34 @@ fn line_count_and_host_at_their_bounds() {
     let mut zero = one_bytes;
     zero[line_count_at..line_count_at + U16_BYTES].copy_from_slice(&0_u16.to_be_bytes());
     assert_refused(&zero, CHACHA, Check::Malformed, "line_count");
+}
+
+#[test]
+fn application_data_hash_is_any_nh_bytes_after_the_hash_of_the_group_name() {
+    for suite in REGISTERED_SUITES {
+        let samples = Samples::new(suite);
+        let hash = suite.lengths().hash;
+        let [name_hash, zeros, any] = NAME_AND_DATA_HASH_BYTES.map(|byte| keep(vec![byte; hash]));
+        for application_data_hash in [zeros, any] {
+            let state = GroupState { group_name_hash: name_hash, application_data_hash, ..samples.group_state(1) };
+            let bytes = message_bytes(suite, &AnyMessage::GroupState(state));
+            let line_count_at =
+                bytes.len() - suite.lengths().owner_signature - HASHES_AFTER_LINE_COUNT * hash - U16_BYTES;
+            let (before, after) = bytes[..line_count_at].split_at(line_count_at - hash);
+            assert_eq!((after, before.ends_with(name_hash)), (application_data_hash, true));
+            let AnyMessage::GroupState(read) = AnyMessage::decode(&bytes, suite).unwrap() else {
+                panic!("not a group state")
+            };
+            assert_eq!(read, state);
+        }
+        // Of another length it has no encoding.
+        for length in [hash - 1, hash + 1] {
+            let application_data_hash = keep(vec![0; length]);
+            let state = GroupState { application_data_hash, ..samples.group_state(1) };
+            let refused = encode_any(suite, &AnyMessage::GroupState(state)).unwrap_err();
+            assert_eq!(refused.place.field, "application_data_hash");
+        }
+    }
 }
 
 #[test]
@@ -1151,9 +1181,9 @@ fn a_packet_is_not_written_with_sealed_bytes_no_longer_than_the_tag() {
 const PACKET_HEADER_BLOCKS: usize = 2;
 
 /// P of format 9.2, written here apart from the constant of the code, so that a change of that
-/// constant fails this test: "P = 1 889 921", the blocks of associated data and plaintext of the
+/// constant fails this test: "P = 1 889 923", the blocks of associated data and plaintext of the
 /// longest packet of suite 0x0005.
-const LONGEST_MGM_PACKET_BLOCKS_OF_FORMAT: u64 = 1_889_921;
+const LONGEST_MGM_PACKET_BLOCKS_OF_FORMAT: u64 = 1_889_923;
 
 /// Suite 0x0005: a packet of exactly P blocks of associated data and plaintext is read and
 /// written; one of P + 1 blocks is refused as malformed before its key is looked for, and is not

@@ -194,6 +194,15 @@ impl ProtocolDefinition<'_> {
         }
     }
 
+    /// The longest message that needs a place for incoming messages; 0 if none does. Requests of the
+    /// standard protocols are answered at once, and an answer of one packet lies in the place of its
+    /// request.
+    fn longest_put_together(&self, form: &RequestResponse<'_>) -> u32 {
+        let request = if is_standard(self.number) { 0 } else { form.longest_request };
+        let response = if form.longest_response > ONE_PACKET { form.longest_response } else { 0 };
+        request.max(response).max(form.notifications.longest())
+    }
+
     /// Whether the definition agrees with the specification and with the memory of `limits`.
     pub(crate) fn is_valid(&self, limits: &Limits) -> bool {
         let name_is_valid = if self.number >= PRIVATE_USE_FIRST {
@@ -216,8 +225,17 @@ impl ProtocolDefinition<'_> {
             {
                 false
             }
-            // Every message of the form has to fit in the memory where it is put together.
-            (_, Form::RequestResponse(_)) => self.receive_limit() <= limits.longest_message_taken,
+            (_, Form::RequestResponse(form)) => {
+                // Every message of the form has to fit in the memory where it is put together.
+                let puts_together = self.longest_put_together(&form) > 0;
+                let has_place = limits.max_incoming_messages > 0 && limits.max_messages_per_sender > 0;
+                // Every request has to have at least an error for an answer, which has one packet.
+                let answers = form.longest_request > 0;
+                let has_answer = limits.max_outgoing_messages > 0 && limits.longest_message_sent >= ONE_PACKET;
+                self.receive_limit() <= limits.longest_message_taken
+                    && (!puts_together || has_place)
+                    && (!answers || has_answer)
+            }
             (_, Form::Other { .. }) => true,
         };
         name_is_valid && form_is_valid

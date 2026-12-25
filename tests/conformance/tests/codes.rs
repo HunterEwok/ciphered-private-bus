@@ -28,7 +28,9 @@ use cpb_conformance::observe::{
 use cpb_conformance::repeats::{
     FOUR_BYTES, Pair, answers_an_exact_repeat, changed_places, discards_changed_repeats, ends_bootstrapped,
 };
-use cpb_conformance::states::{PacketAgain, discard_claim, discards, discards_and_sends_again, message_kind};
+use cpb_conformance::states::{
+    PacketAgain, discard_claim, discards, discards_and_sends_again, discards_naming, message_kind, snapshot,
+};
 use cpb_conformance::{Failure, check, fail_if_any, record};
 use cpb_simulator::results::Outcome;
 use cpb_simulator::{DeviceConfig, Envelope, Participant, World};
@@ -84,6 +86,18 @@ const EXCLUDED_ELEVEN_DIGIT_CODES: [u64; 10] = [
 const CODE_SECRET_OFFSET: usize = 7;
 /// The bit flipped to change a byte.
 const FLIPPED_BIT: u8 = 1;
+/// Where `minor_version` is in a message header (format 3.6).
+const MINOR_VERSION_OFFSET: usize = 1;
+/// Where `length` is in a message header, the bytes after it (format 3.5).
+const LENGTH_FIELD: std::ops::Range<usize> = 3..7;
+/// The tail of a later minor version, which no receiver reads (format 3.3).
+const TAIL_BYTE: u8 = 0;
+/// The shortest display name, in bytes (format 5).
+const SHORTEST_DISPLAY_NAME: usize = 1;
+/// The longest display name, in bytes: `CPB_MAX_DISPLAY_NAME_LENGTH` (format 5).
+const LONGEST_DISPLAY_NAME: usize = 255;
+/// The byte that fills a display name.
+const NAME_BYTE: u8 = b'n';
 
 /// Whether `digits` is a short code the text allows for a suite of `length` digits.
 fn allowed_short_code(digits: &str, length: usize) -> bool {
@@ -656,6 +670,137 @@ fn full_host_waits_for_the_owner(test: &str, suite: cpb_cipher_suite, code: Seco
     );
     record(&world, claim, &observed, held)?;
     Ok(held)
+}
+
+/// A host that holds as many admission requests as it can, and on which a person typed the short code of another
+/// new device, is given the first `ShortCodeAnnouncement` of that device: it discards the message naming
+/// `CPB_CHECK_CAPACITY` and sends nothing (format 8.5, 8.6).
+///
+/// Requirement: T-036
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_full_host_discards_a_short_code_announcement_for_want_of_room() -> Result<(), Failure> {
+    const TEST: &str =
+        "tests/conformance/tests/codes.rs::a_full_host_discards_a_short_code_announcement_for_want_of_room";
+    let suites = short_code_suites();
+    if suites.is_empty() {
+        return skip_without_short_code(SEED, TEST);
+    }
+    let mut failed = Vec::new();
+    for suite in suites {
+        let mut world = World::new(SEED);
+        let mut config = DeviceConfig::new(suite);
+        config.limits.max_admission_requests = ONE_ADMISSION_REQUEST;
+        let group = hosted_group_with(&mut world, TEST, config)?;
+        let host = group.host.device;
+        let first = new_device(&mut world, TEST, "first", suite)?;
+        bootstrap_with_host_code(&mut world, TEST, &group, first, b"first")?;
+        let second = new_device(&mut world, TEST, "second", suite)?;
+        let (issued, digits) = world.issue_short_code(second, CPB_MIN_PBKDF_ITERATIONS)?;
+        step_ok(&world, TEST, "api.md 7.3, format 8.6", issued)?;
+        let (entered, _) = world.enter_short_code(host, CODE_VALID_SECONDS, &digits)?;
+        step_ok(&world, TEST, "api.md 7.3, format 8.6", entered)?;
+        let opened = world.open_short_code_window(second, SHORT_CODE_WINDOW_SECONDS, b"second")?;
+        step_ok(&world, TEST, "api.md 7.3, format 8.6", opened)?;
+        let announcement = first_of_kind(world.take_in_flight(), SHORT_CODE_ANNOUNCEMENT)
+            .ok_or("the second new device sent no ShortCodeAnnouncement")?;
+        let claim = discard_claim(
+            TEST,
+            &["T-036"],
+            "format 8.5, 8.6, C.3; api.md 9.2, A.6",
+            "a host that holds as many admission requests as cpb_core_limits.max_admission_requests says discards a \
+             ShortCodeAnnouncement made with a short code typed on it: CPB_STATUS_DISCARDED, the log names \
+             CPB_CHECK_CAPACITY, nothing sent, stored or reported",
+        );
+        let check = cpb_check::CPB_CHECK_CAPACITY;
+        if !discards_naming(&mut world, claim, host, &announcement.from_address, announcement.bytes, check)? {
+            failed.push(format!("{suite:?}: the announcement was not discarded for want of room"));
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
+}
+
+/// Which kind of bootstrapping code a new device begins with (format 8.1).
+#[derive(Clone, Copy, Debug)]
+enum CodeKind {
+    /// `BootstrappingCode`, issued by the host.
+    Unnamed,
+    /// `BootstrappingCodeNamedDevice`, issued by the host.
+    NamedDevice,
+    /// `BootstrappingCodeFromDevice`, issued by the new device itself.
+    FromDevice,
+}
+
+const CODE_KINDS: [CodeKind; 3] = [CodeKind::Unnamed, CodeKind::NamedDevice, CodeKind::FromDevice];
+
+/// `code` as the next minor version could make it: with a tail of one byte, which the receiver skips
+/// (format 3.3).
+fn code_of_a_later_minor_version(code: &[u8]) -> Result<Vec<u8>, Failure> {
+    let mut later = code.to_vec();
+    later.push(TAIL_BYTE);
+    let after_header = later.len().checked_sub(LENGTH_FIELD.end).ok_or("the code has no header")?;
+    let length = u32::try_from(after_header).map_err(|_| "the code is longer than a header can say")?;
+    later.get_mut(LENGTH_FIELD).ok_or("the code has no header")?.copy_from_slice(&length.to_be_bytes());
+    let minor_version = later.get_mut(MINOR_VERSION_OFFSET).ok_or("the code has no header")?;
+    *minor_version = minor_version.checked_add(1).ok_or("there is no later minor version")?;
+    Ok(later)
+}
+
+/// A new device is given a bootstrapping code of a later minor version, one byte longer than its own version
+/// makes it. With a display name of one byte `cpb_core_start_bootstrapping` returns `CPB_STATUS_OK`: the tail is
+/// no fault (format 3.3). With the longest display name it may have no room for both: it then returns
+/// `CPB_STATUS_CAPACITY` and changes nothing.
+///
+/// Requirement: T-111
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn a_code_of_a_later_minor_version_is_taken_or_has_no_room() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/codes.rs::a_code_of_a_later_minor_version_is_taken_or_has_no_room";
+    let suites = supported_suites();
+    require_suites(TEST, &suites)?;
+    let mut failed = Vec::new();
+    for (suite, kind) in suites.into_iter().flat_map(|suite| CODE_KINDS.map(|kind| (suite, kind))) {
+        for name_length in [SHORTEST_DISPLAY_NAME, LONGEST_DISPLAY_NAME] {
+            let mut world = World::new(SEED);
+            let host = hosted_group(&mut world, TEST, suite)?.host.device;
+            let device = new_device(&mut world, TEST, "new device", suite)?;
+            let (call, code) = match kind {
+                CodeKind::Unnamed => {
+                    let (call, issued) = world.issue_bootstrapping_code(host, CODE_VALID_SECONDS, None)?;
+                    (call, issued.code)
+                }
+                CodeKind::NamedDevice => {
+                    let named = world.key_reference_of(device)?;
+                    let (call, issued) = world.issue_bootstrapping_code(host, CODE_VALID_SECONDS, Some(&named))?;
+                    (call, issued.code)
+                }
+                CodeKind::FromDevice => world.issue_device_bootstrapping_code(device)?,
+            };
+            step_ok(&world, TEST, "api.md 7.2", call)?;
+            let later = code_of_a_later_minor_version(&code)?;
+            let before = snapshot(&mut world, device)?;
+            let mark = world.mark();
+            let status = world.start_bootstrapping(device, &later, &vec![NAME_BYTE; name_length])?.status;
+            let announced = sent_kinds(&world, device, mark).contains(&NEW_DEVICE_ANNOUNCEMENT);
+            let same = snapshot(&mut world, device)? == before
+                && world.sent_since(Participant::Device(device), mark).is_empty();
+            let taken = status == cpb_status::CPB_STATUS_OK && announced;
+            let no_room = status == cpb_status::CPB_STATUS_CAPACITY && same && name_length != SHORTEST_DISPLAY_NAME;
+            let expected = "cpb_core_start_bootstrapping with a bootstrapping code of a later minor version, one byte \
+                            longer, returns CPB_STATUS_OK and the new device sends a NewDeviceAnnouncement; only with a \
+                            longer display name than one byte it may return CPB_STATUS_CAPACITY instead and change and \
+                            send nothing";
+            let observed = format!(
+                "{suite:?}, {kind:?}, a display name of {name_length} bytes: {status:?}, announced {announced}, \
+                 unchanged {same}"
+            );
+            let claim = required(TEST, &["T-111"], "format 3.3, 8.1, 8.2; api.md 7.2, A.4", expected);
+            if record(&world, claim, &observed, taken || no_room)? == Outcome::Failed {
+                failed.push(observed);
+            }
+        }
+    }
+    fail_if_any(TEST, SEED, &failed)
 }
 
 /// Which side issued a bootstrapping code: the announcement made with it names the group under its signature, or

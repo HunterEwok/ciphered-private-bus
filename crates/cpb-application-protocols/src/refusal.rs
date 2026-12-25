@@ -71,7 +71,8 @@ impl Refusal {
         }
     }
 
-    /// Whether the same call can succeed later without a change by a person or in the program.
+    /// Whether the same call can succeed later without a change by a person or in the program. A table
+    /// of definitions or exceptions gets no room by itself: there, [`Self::NoRoom`] lasts.
     #[must_use]
     pub const fn may_pass(self) -> bool {
         matches!(
@@ -82,6 +83,8 @@ impl Refusal {
                 | Self::NoPeerSession
                 | Self::Suspended
                 | Self::PeerSuspended
+                // Until a later group state no longer revokes the key.
+                | Self::PeerKeyRevoked
                 | Self::LogicalDeviceBusy
                 // The logical device has begun a new session, whose transfer numbers begin again.
                 | Self::LogicalDevice(Status::NumberExhausted)

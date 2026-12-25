@@ -93,11 +93,11 @@ fn the_statuses_that_may_pass_need_no_person_and_no_change_of_the_program() {
     use ProtocolsStatus as S;
     let passing: Vec<_> =
         ProtocolsStatus::ALL.iter().filter(|status| cpb_protocols_status_may_pass(status.value())).collect();
-    for status in [S::Empty, S::NoRoom, S::StillSending, S::NotReady, S::NoPeerSession, S::CoreBusy] {
+    for status in [S::Empty, S::NoRoom, S::StillSending, S::NotReady, S::NoPeerSession, S::PeerKeyRevoked, S::CoreBusy]
+    {
         assert!(passing.contains(&&status), "{status:?}");
     }
-    for status in [S::Ok, S::InvalidArgument, S::WrongState, S::TooLong, S::NotHeld, S::PeerKeyRevoked, S::CoreRefused]
-    {
+    for status in [S::Ok, S::InvalidArgument, S::WrongState, S::TooLong, S::NotHeld, S::CoreRefused] {
         assert!(!passing.contains(&&status), "{status:?}");
     }
 }

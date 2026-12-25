@@ -24,6 +24,7 @@
 
 use core::ffi::c_void;
 use core::ptr::null_mut;
+use core::slice;
 
 use cpb::codec::CipherSuite;
 use cpb::device::names::KeyLocation;
@@ -121,6 +122,12 @@ fn config(suites: &[u32], location: KeyLocation, limits: CoreLimits) -> CoreConf
 
 /// Polls and confirms every record `core` has waiting.
 pub(crate) fn store_all(core: *mut CoreHandle) {
+    written_records(core);
+}
+
+/// Polls and confirms every record `core` has waiting; the kind and the bytes of each, none for a deleted one.
+pub(crate) fn written_records(core: *mut CoreHandle) -> Vec<(u32, Vec<u8>)> {
+    let (mut records, mut record) = (Vec::new(), Vec::new());
     loop {
         // SAFETY: `Store` is plain data; the size is set as the caller sets it.
         let mut store: Store = unsafe { core::mem::zeroed() };
@@ -128,11 +135,15 @@ pub(crate) fn store_all(core: *mut CoreHandle) {
         // SAFETY: the core is live and the structure is the test's.
         let polled = status(unsafe { cpb_core_poll_store(core, &raw mut store) });
         if polled == Status::Empty {
-            return;
+            return records;
         }
         assert_eq!(polled, Status::Ok);
-        let end = store.offset.checked_add(u64::try_from(store.part.length).unwrap()).unwrap();
-        if end == store.record_length {
+        if store.part.length > 0 {
+            // SAFETY: the core lends the part until the next call into it.
+            record.extend_from_slice(unsafe { slice::from_raw_parts(store.part.bytes, store.part.length) });
+        }
+        if u64::try_from(record.len()).unwrap() == store.record_length {
+            records.push((store.record_kind, core::mem::take(&mut record)));
             // SAFETY: the core is live.
             let confirmed =
                 unsafe { cpb_core_confirm_store(core, store.store_id, Status::Ok.value(), NO_UNDERLYING_CODE) };

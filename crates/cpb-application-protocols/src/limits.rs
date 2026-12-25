@@ -11,6 +11,7 @@ use crate::protocols::ProtocolDefinition;
 use crate::records::{RequestRecord, Source};
 use crate::slots::{Exchange, Incoming, Outgoing};
 use crate::transfers::IncomingTransfer;
+use crate::window::window_length;
 
 /// How much the protocols hold. Lengths of messages are in data packets of 1024 bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,6 +76,8 @@ pub struct Plan {
     pub outgoing_bytes: usize,
     /// Bytes of [`Tables::incoming_messages`].
     pub incoming_bytes: usize,
+    /// Bytes of [`Tables::windows`].
+    pub window_bytes: usize,
 }
 
 /// A pair of a device and a protocol that this device does not take from it.
@@ -101,6 +104,7 @@ pub struct Tables<'m> {
     pub requests: &'m mut [u8],
     pub outgoing_messages: &'m mut [u8],
     pub incoming_messages: &'m mut [u8],
+    pub windows: &'m mut [u8],
 }
 
 /// Bytes of `slots` messages of `packets` data packets each.
@@ -114,23 +118,25 @@ pub(crate) fn slot_length(packets: u32) -> Option<usize> {
 }
 
 impl Limits {
-    /// The sizes these limits need over a logical device with `max_open_transfers`; `None` if the
-    /// memory would exceed the address space.
+    /// The sizes these limits need over a logical device with `max_open_transfers` and
+    /// `receive_window`; `None` if the memory would exceed the address space.
     #[must_use]
-    pub fn plan(&self, max_open_transfers: u32) -> Option<Plan> {
+    pub fn plan(&self, max_open_transfers: u32, receive_window: u32) -> Option<Plan> {
+        let transfers = usize::try_from(max_open_transfers).ok()?.checked_add(self.max_remembered_transfers)?;
         Some(Plan {
             exchanges: self.max_exchanges,
             outgoing: self.max_outgoing_messages,
             incoming: self.max_incoming_messages,
             records: self.max_request_records,
             sources: self.max_request_sources,
-            transfers: usize::try_from(max_open_transfers).ok()?.checked_add(self.max_remembered_transfers)?,
+            transfers,
             protocols: self.max_protocols,
             exceptions: self.max_exceptions,
             log: self.max_log_records,
             request_bytes: message_bytes(self.max_exchanges, self.longest_request_sent)?,
             outgoing_bytes: message_bytes(self.max_outgoing_messages, self.longest_message_sent)?,
             incoming_bytes: message_bytes(self.max_incoming_messages, self.longest_message_taken)?,
+            window_bytes: transfers.checked_mul(window_length(receive_window)?)?,
         })
     }
 }
@@ -150,6 +156,7 @@ impl Tables<'_> {
             && self.requests.len() >= plan.request_bytes
             && self.outgoing_messages.len() >= plan.outgoing_bytes
             && self.incoming_messages.len() >= plan.incoming_bytes
+            && self.windows.len() >= plan.window_bytes
     }
 
     /// Empties every table but the definitions and exceptions of the application, and erases the
@@ -162,6 +169,7 @@ impl Tables<'_> {
         self.sources.fill(None);
         self.transfers.fill(None);
         self.log.fill(None);
+        self.windows.fill(0);
         cpb::device::erase(self.requests);
         cpb::device::erase(self.outgoing_messages);
         cpb::device::erase(self.incoming_messages);

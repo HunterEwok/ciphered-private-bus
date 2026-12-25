@@ -13,6 +13,7 @@ use crate::log::LogCause;
 use crate::logical_device::LogicalDevice;
 use crate::message::{EXCHANGE_HEADER_LENGTH, ErrorCode, ExchangeId, MessageHeader, Reader, Writer, packets_of};
 use crate::protocols::{PRIVATE_USE_FIRST, ProtocolDefinition, has_name_characters};
+use crate::receiving::Next;
 use crate::refusal::Refusal;
 use crate::transfers::IncomingTransfer;
 use crate::{ApplicationProtocols, DEVICE_DESCRIPTION};
@@ -150,11 +151,7 @@ impl<'a> DeviceDescription<'a> {
         let mut last = None;
         while !rest.rest().is_empty() {
             let entry = read_entry(&mut rest)?;
-            let has_name = !entry.private_name.is_empty();
-            if last.is_some_and(|last| last >= entry.number)
-                || has_name != (entry.number >= PRIVATE_USE_FIRST)
-                || !has_name_characters(entry.private_name.as_bytes())
-            {
+            if last.is_some_and(|last| last >= entry.number) {
                 return None;
             }
             last = Some(entry.number);
@@ -204,7 +201,7 @@ impl<'a> Iterator for ProtocolEntries<'a> {
     fn next(&mut self) -> Option<Self::Item> {
         let mut reader = Reader::new(self.rest);
         let entry = read_entry(&mut reader);
-        self.rest = reader.rest();
+        self.rest = if entry.is_some() { reader.rest() } else { &[] };
         entry
     }
 }
@@ -215,13 +212,18 @@ fn read_text<'a>(reader: &mut Reader<'a>) -> Option<&'a str> {
     core::str::from_utf8(reader.bytes(length)?).ok()
 }
 
+/// Reads one entry; `None` if it is malformed. A protocol for private use has a name, and no other has
+/// one (`application-protocols.md` 5.1).
 fn read_entry<'a>(reader: &mut Reader<'a>) -> Option<ProtocolEntry<'a>> {
     let number = reader.u16()?;
     let length = reader.u32()?;
-    Some(ProtocolEntry {
+    let private_name = read_text(reader)?;
+    let name_is_valid =
+        private_name.is_empty() == (number < PRIVATE_USE_FIRST) && has_name_characters(private_name.as_bytes());
+    name_is_valid.then_some(ProtocolEntry {
         number,
         max_transfer_length: (length != TRANSFER_LENGTH_NOT_STATED).then_some(length),
-        private_name: read_text(reader)?,
+        private_name,
     })
 }
 
@@ -277,11 +279,12 @@ impl OwnDescription<'_> {
         })
     }
 
-    /// Bytes of the whole message.
-    fn length(&self, reader: &KeyReference, asked: Asked<'_>) -> usize {
+    /// Bytes of the whole message; `None` if the list of entries is longer than the message can state.
+    fn length(&self, reader: &KeyReference, asked: Asked<'_>) -> Option<usize> {
         let texts = self.texts.texts().into_iter().chain([self.kind.os_name, self.kind.os_version]);
         let texts = texts.fold(0_usize, |length, text| length.saturating_add(text.len()));
-        LENGTH_WITHOUT_CONTENTS.saturating_add(texts).saturating_add(self.entries_length(reader, asked))
+        let entries = usize::from(u16::try_from(self.entries_length(reader, asked)).ok()?);
+        LENGTH_WITHOUT_CONTENTS.checked_add(texts)?.checked_add(entries)
     }
 
     /// Writes the message; gives its length, or `None` if it does not fit.
@@ -385,14 +388,14 @@ impl<'m> ApplicationProtocols<'m> {
     /// # Errors
     ///
     /// Why it was not sent; [`Refusal::TooLong`] if [`crate::Limits::longest_message_sent`] has no
-    /// room for it.
+    /// room for it, or if its entries take more than 65,535 bytes.
     pub fn send_description<D: LogicalDevice>(
         &mut self,
         device: &mut D,
         now: u64,
         receiver: &KeyReference,
     ) -> Result<ExchangeId, Refusal> {
-        let length = self.own_description().length(receiver, Asked::ALL);
+        let length = self.own_description().length(receiver, Asked::ALL).ok_or(Refusal::TooLong)?;
         self.begin_notification(device, now, receiver, DEVICE_DESCRIPTION, length, |protocols, slot, exchange| {
             protocols.write_description(slot, MessageHeader::notification(exchange), receiver, Asked::ALL)
         })
@@ -434,25 +437,28 @@ impl<'m> ApplicationProtocols<'m> {
         exchange: ExchangeId,
         max_response_length: u32,
         body: &[u8],
-    ) {
+    ) -> Next {
         let refused = match Asked::read(body) {
             None => (ErrorCode::MALFORMED_REQUEST, LogCause::MalformedBody),
-            Some(asked) => {
-                let length = self.own_description().length(&transfer.sender, asked);
-                if packets_of(length) > max_response_length {
+            Some(asked) => match self.own_description().length(&transfer.sender, asked) {
+                Some(length) if packets_of(length) > max_response_length => {
                     (ErrorCode::RESPONSE_TOO_LONG, LogCause::ResponseTooLong)
-                } else if length > self.lengths.outgoing {
-                    // The memory given for messages is too small for what this device has to say.
-                    (ErrorCode::EXECUTION_FAILED, LogCause::DescriptionTooLong)
-                } else {
-                    let Some(slot) = self.answer(device, now, transfer, exchange, |_| Some(0)) else { return };
-                    let header = MessageHeader::response(exchange);
-                    let written = self.write_description(slot, header, &transfer.sender, asked).unwrap_or(0);
-                    self.set_outgoing_length(slot, written);
-                    return;
                 }
-            }
+                Some(length) if length <= self.lengths.outgoing => {
+                    let Some(slot) = self.answer(device, now, transfer, exchange, |_| Some(length)) else {
+                        return Next::Discard;
+                    };
+                    // Its length was found to fit.
+                    let header = MessageHeader::response(exchange);
+                    let _ = self.write_description(slot, header, &transfer.sender, asked);
+                    return Next::Done;
+                }
+                // The memory given for messages, or the list of the message itself, is too small for what
+                // this device has to say.
+                _ => (ErrorCode::EXECUTION_FAILED, LogCause::DescriptionTooLong),
+            },
         };
         self.refuse_with(device, now, transfer, exchange, refused.0, refused.1);
+        Next::Discard
     }
 }

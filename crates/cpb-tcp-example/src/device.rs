@@ -175,7 +175,7 @@ fn new_core() -> Result<Core<'static>, cpb::device::failure::Failure> {
 
 fn new_protocols(core: &mut Core<'static>) -> Result<ApplicationProtocols<'static>, Failure> {
     let plan = PROTOCOL_LIMITS
-        .plan(DEVICE_LIMITS.max_open_transfers)
+        .plan(DEVICE_LIMITS.max_open_transfers, DEVICE_LIMITS.receive_window)
         .ok_or_else(|| Failure::program(START_PHRASE, "the limits of the application protocols have no plan"))?;
     let tables = Tables {
         exchanges: entries(plan.exchanges),
@@ -190,6 +190,7 @@ fn new_protocols(core: &mut Core<'static>) -> Result<ApplicationProtocols<'stati
         requests: entries(plan.request_bytes),
         outgoing_messages: entries(plan.outgoing_bytes),
         incoming_messages: entries(plan.incoming_bytes),
+        windows: entries(plan.window_bytes),
     };
     let mut protocols = ApplicationProtocols::new(PROTOCOL_LIMITS, tables, core).map_err(Failure::refused)?;
     let note = RequestResponse {

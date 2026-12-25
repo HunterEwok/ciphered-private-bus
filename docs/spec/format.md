@@ -973,16 +973,16 @@ of the group, and a new next owner key at each owner key update, and keeps each 
 from the current owner key ([GOALS], System Components). A next owner key signs at most three
 things: once, when it is made, the proof that it is the next owner key of its Group (Section 6.9);
 the group closure of its epoch, if the group owner closes the group or signs a closure in advance
-(Section 6.6); and the owner key update that reveals it. The bus holds neither key; once the update
-is made, the group owner destroys the owner key of the epoch that has ended. In KERI each key ends
-the same way: "Finally on the following rotation that keypair is discarded" ([KERI], Section 4.2).
-This is the pre-rotation of KERI: each establishment event "cryptographically commits to a new set
-of rotation keys but without exposing them", and a rotation event "MUST include a list of the set of
-pre-rotated public keys (not their digests) thereby exposing them and MUST be signed by a set of
-private keys from these newly exposed newly controlling but pre-rotated keypairs" ([KERI], Sections
-1.3 and 1.5.2). A party that holds the owner key of an epoch but not the next owner key can approve
-group states of that epoch only, until the update, and can neither move the group to a key of its
-own nor close it (Section 15).
+(Section 6.6); and the owner key update that reveals it. The bus holds neither key. The group owner
+destroys the owner key of an epoch that has ended once a group copy made after that update is saved
+outside the host ([GOALS], goal 10). In KERI each key ends the same way: "Finally on the following
+rotation that keypair is discarded" ([KERI], Section 4.2). This is the pre-rotation of KERI: each
+establishment event "cryptographically commits to a new set of rotation keys but without exposing
+them", and a rotation event "MUST include a list of the set of pre-rotated public keys (not their
+digests) thereby exposing them and MUST be signed by a set of private keys from these newly exposed
+newly controlling but pre-rotated keypairs" ([KERI], Sections 1.3 and 1.5.2). A party that holds the
+owner key of an epoch but not the next owner key can approve group states of that epoch only, until
+the update, and can neither move the group to a key of its own nor close it (Section 15).
 
 ### 6.6. Group Closure
 
@@ -3159,7 +3159,7 @@ The values each place assigns are kept in the registries of Section 16.
   current epoch yet takes the first one like any other device, so that party can end its role, and
   stop it as removed with a group state that does not name it (Section 11.6); the next owner key
   update, on the device that the group owner then makes the host, moves the group out of the reach
-  of that key. The group owner destroys that key once the update is made (Section 6.5), but a copy
+  of that key. The group owner destroys that key after the update (Section 6.5), but a copy
   of it obtained before still approves group states of that epoch and, for a device of an earlier
   epoch, signs the owner key update that leads into that epoch and the group closure of the epoch
   before it: whoever holds it can lead a group member still in that epoch or in an earlier one into

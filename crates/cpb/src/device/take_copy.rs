@@ -18,7 +18,7 @@ use super::failure::{Failure, SECTION_LIMITS, SECTION_PARTS, here};
 use super::group::{encode_group_record, line_count_place, with_header};
 use super::group_copy::COPY_PREFIX_LENGTH;
 use super::host::{check_lines, decode_full_group_state, hosted_keys_length, hosted_members, longest_full_group_state};
-use super::kept::{Epochs, longest_kept_update, put_update, update_message};
+use super::kept::{Epochs, Origin, longest_kept_update, put_update, update_message};
 use super::manage::{Change, Step, Subject};
 use super::manage_records::Leftover;
 use super::names::{RecordKind, Rule};
@@ -442,7 +442,7 @@ impl Core<'_> {
         }
         copy.links.end = epoch.saturating_add(1);
         copy.leads_from_held |= self.group.is_some_and(|held| held.epoch == link.group.epoch);
-        put_update(self.areas.copy_updates, epoch, (suite, false, message), &self.config)?;
+        put_update(self.areas.copy_updates, epoch, (suite, Origin::Copy, message), &self.config)?;
         Ok(Ok(()))
     }
 

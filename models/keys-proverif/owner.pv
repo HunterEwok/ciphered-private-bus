@@ -134,7 +134,7 @@ query device: verification_key, owner_key: verification_key, epoch: nat, next_ha
    owner key of the epoch does not suffice. The Group is any Group a device may hold, a branch made
    with a stolen key included (format, Section 15, "Owner key pre-rotation"). *)
 (* property only_the_next_owner_key_moves_to_the_next_epoch
-   goal 10: "Each epoch names, by its hash, the owner key of the next epoch, which the group owner keeps apart; that key signs only three things" *)
+   goal 10: "Each epoch names, by its hash, the owner key of the next epoch. That key signs only three things" *)
 query device: verification_key, owner_key: verification_key, epoch: nat, next_hash: bitstring,
     new_owner_key: verification_key, stolen_key: verification_key;
   event(TookOwnerKeyUpdate(device, group_of(owner_key, epoch, next_hash), new_owner_key))
@@ -143,7 +143,7 @@ query device: verification_key, owner_key: verification_key, epoch: nat, next_ha
     || event(OwnerKeyStolen(stolen_key, next_hash)).
 
 (* property only_the_group_owner_closes_the_group
-   goal 10: "The group owner can close the group and may approve group closure in advance" *)
+   Group Life Cycle step 9: "The group owner makes group closure known, signed with the next owner key" *)
 query device: verification_key, owner_key: verification_key, epoch: nat, next_hash: bitstring,
     closing_key: verification_key, stolen_key: verification_key;
   event(TookGroupClosure(device, group_of(owner_key, epoch, next_hash), closing_key))
@@ -234,13 +234,13 @@ query device: verification_key, held: group, state: bitstring, host_key: verific
     && event(OwnerApprovedGroupState(held, state, lines, keys)).
 
 (* run a_device_moves_to_the_next_epoch
-   goal 10: "Each epoch names, by its hash, the owner key of the next epoch, which the group owner keeps apart; that key signs only three things" *)
+   goal 10: "Each epoch names, by its hash, the owner key of the next epoch. That key signs only three things" *)
 query device: verification_key, held: group, new_owner_key: verification_key;
   event(TookOwnerKeyUpdate(device, held, new_owner_key))
     && event(OwnerMadeOwnerKeyUpdate(held, new_owner_key)).
 
 (* run a_device_takes_the_group_closure
-   goal 10: "The group owner can close the group and may approve group closure in advance" *)
+   Group Life Cycle step 9: "The group owner makes group closure known, signed with the next owner key" *)
 query device: verification_key, held: group, closing_key: verification_key;
   event(TookGroupClosure(device, held, closing_key))
     && event(OwnerSignedGroupClosure(held, closing_key)).

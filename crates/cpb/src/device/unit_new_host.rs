@@ -27,7 +27,7 @@ use super::peers::{GroupStateShown, kept_signature};
 use super::transmit::Destination;
 use super::unit_copied::{copied_host_config, reference_record, second_session};
 use super::unit_group_support::{Bytes, TestGroup, key_pair_from};
-use super::unit_kept::{MEMBER_MARK, oldest_record, update_record};
+use super::unit_kept::{BEFORE_HOSTING_MARK, oldest_record, update_record};
 use super::unit_packets_support::{CertificateFields, device_private, issued_record};
 use super::unit_pipes_support::*;
 use super::unit_session_support::{SESSION_LOAD_PART, START, Sent, join, poll_message};
@@ -96,7 +96,7 @@ pub(super) fn load_all(core: &mut Core<'_>, records: &[(RecordKind, Vec<u8>)]) {
 /// The records of the host of `group` that was a group member in the epoch of `earlier`, the one before,
 /// and keeps the update between them.
 fn host_from(earlier: &TestGroup, group: &TestGroup) -> Vec<(RecordKind, Vec<u8>)> {
-    let update = update_record(earlier, MEMBER_MARK, &earlier.owner_key_update(group));
+    let update = update_record(earlier, BEFORE_HOSTING_MARK, &earlier.owner_key_update(group));
     let mut records = group.host_records();
     records.push((RecordKind::OwnerKeyUpdate, update));
     records.push((RecordKind::OldestKeptEpoch, oldest_record(earlier.epoch.into())));

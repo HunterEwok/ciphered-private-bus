@@ -36,6 +36,7 @@ use crate::owner::{Owner, OwnerPublicKeys};
 use crate::random::random_bytes;
 use crate::screen::say;
 use crate::storage::{RecordName, Storage};
+use crate::system::{self, OperatingSystem};
 
 /// The cipher suite of the groups this program makes.
 pub(crate) const SUITE: CipherSuite = CipherSuite::P256ChaCha20Poly1305Sha256;
@@ -116,7 +117,7 @@ pub(crate) enum OwnProtocols {
     None,
 }
 
-/// What the program says of itself in a device description.
+/// What the program says of itself in a device description. The rest is in [`crate::system`].
 const DESCRIPTION: DescriptionTexts<'static> = DescriptionTexts {
     manufacturer: "Ciphered Private Bus",
     model: "TCP example",
@@ -261,6 +262,18 @@ fn new_protocols(
     Ok(protocols)
 }
 
+/// States what kind of device this is and its operating system. A system with a name or a version that
+/// the protocol does not take is not stated; the log then says why, and the device starts all the same.
+fn state_kind(protocols: &mut ApplicationProtocols<'static>, system: OperatingSystem, errors: &mut Errors) {
+    let kind = system.kind();
+    if let Err(refusal) = protocols.set_device_kind(kind) {
+        errors.note(&format!("the operating system is not stated, {refusal:?}: {kind:?}"));
+        if let Err(refusal) = protocols.set_device_kind(system::computer()) {
+            errors.note(&format!("the kind of device is not stated: {refusal:?}"));
+        }
+    }
+}
+
 /// What the person reads if the device does not start.
 const START_PHRASE: &str = "The device could not start.";
 /// The code that goes with a write of the program that failed without a code of the system.
@@ -284,7 +297,7 @@ impl Device {
         storage: Storage,
         owner: Option<Owner>,
         own_protocols: OwnProtocols,
-        errors: Errors,
+        mut errors: Errors,
     ) -> Result<Self, (Failure, Errors)> {
         let mut core = match new_core() {
             Ok(core) => core,
@@ -294,10 +307,15 @@ impl Device {
                 return Err((Failure { phrase: START_PHRASE.to_owned(), cause }, errors));
             }
         };
-        let protocols = match new_protocols(&mut core, own_protocols) {
+        let mut protocols = match new_protocols(&mut core, own_protocols) {
             Ok(protocols) => protocols,
             Err(failure) => return Err((failure, errors)),
         };
+        let (system, unknown) = OperatingSystem::of_this_computer();
+        if let Some(failure) = unknown {
+            errors.note(&format!("{} {}", failure.phrase, failure.cause));
+        }
+        state_kind(&mut protocols, system, &mut errors);
         let mut device = Self {
             core,
             protocols,

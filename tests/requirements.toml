@@ -1716,7 +1716,7 @@ tests = ["tests/conformance/tests/commands.rs::new_device_creates_a_group"]
 id = "T-119"
 state = "New device"
 input = "`cpb_core_take_group_copy`"
-tests = ["tests/conformance/tests/group_copy_checks.rs::a_group_copy_that_fails_a_check_is_not_taken", "tests/conformance/tests/new_hosts.rs::a_device_that_takes_a_group_copy_becomes_the_host"]
+tests = ["tests/conformance/tests/group_copy_checks.rs::a_group_copy_that_fails_a_check_is_not_taken", "tests/conformance/tests/new_hosts.rs::a_device_that_takes_a_group_copy_becomes_the_host", "tests/conformance/tests/new_hosts.rs::a_host_made_again_from_an_old_copy_brings_every_device", "tests/conformance/tests/new_hosts.rs::a_host_made_from_the_copy_of_a_lost_host_brings_every_device", "tests/conformance/tests/new_hosts.rs::a_host_made_with_several_updates_in_a_row_brings_every_device"]
 
 [[transition]]
 id = "T-120"
@@ -1734,7 +1734,7 @@ tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_sta
 id = "T-122"
 state = "Bootstrapped, Group member without a group state certificate, Group member"
 input = "`cpb_core_take_group_copy`"
-tests = ["tests/conformance/tests/captured_group_states.rs::a_group_copy_whose_display_names_do_not_match_is_not_taken", "tests/conformance/tests/group_copy_checks.rs::a_group_copy_that_fails_a_check_is_not_taken", "tests/conformance/tests/limits.rs::a_change_of_epoch_that_waits_is_not_overtaken_by_a_long_message", "tests/conformance/tests/new_hosts.rs::a_device_that_takes_a_group_copy_becomes_the_host"]
+tests = ["tests/conformance/tests/captured_group_states.rs::a_group_copy_whose_display_names_do_not_match_is_not_taken", "tests/conformance/tests/group_copy_checks.rs::a_group_copy_that_fails_a_check_is_not_taken", "tests/conformance/tests/limits.rs::a_change_of_epoch_that_waits_is_not_overtaken_by_a_long_message", "tests/conformance/tests/new_hosts.rs::a_device_that_takes_a_group_copy_becomes_the_host", "tests/conformance/tests/new_hosts.rs::a_host_made_again_from_an_old_copy_brings_every_device", "tests/conformance/tests/new_hosts.rs::a_host_made_from_the_copy_of_a_lost_host_brings_every_device", "tests/conformance/tests/new_hosts.rs::a_host_made_with_several_updates_in_a_row_brings_every_device"]
 
 [[transition]]
 id = "T-123"

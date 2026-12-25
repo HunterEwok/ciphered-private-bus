@@ -72,7 +72,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   makes a group, lets a device join it with a bootstrapping code and exchanges messages over TCP
   with the application protocols. It is not a part of the bus. It keeps the key of the next owner in a
   directory of its own, refuses files that other users can read, and goes on with a group that it was
-  stopped while making.
+  stopped while making. It states the kind of device and the operating system in its description, and
+  shows what another device states.
 - Second implementation of ML-DSA for devices with little memory, chosen when the library is built:
   the C library mldsa-native v2.0.0, unchanged, in `crates/cpb-mldsa-native`. The default stays the
   crate `ml-dsa`. `crates/cpb/README.md` says how to build with it, and CI tests and measures it.
@@ -213,6 +214,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Changed
 
+- Goal 10 is shorter, and the group owner destroys the owner key of an epoch that has ended once a group copy
+  made after that owner key update is saved outside the host, no longer at the update itself: until then that
+  key repeats the update on another device if the new host is lost. The format and the interface say the same.
 - Contribution policy: code from outside is not accepted; the repository is written by its
   maintainer alone. Issues and private security reports stay open.
 - The repository hygiene check now also scans dot-files and directories (previously
@@ -232,6 +236,11 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Fixed
 
+- A device that became the host after two or more owner key updates made on it in a row was followed by no
+  other device: its `HostLine` carried only the last of them, and every group member and the former host
+  discarded it. It now carries every owner key update made on the device since the group copy it took, as
+  format 7.4 says, also after a loss of power between them and when the copy itself came with updates. The
+  record `CPB_RECORD_OWNER_KEY_UPDATE` says for that whether its update came in a group copy.
 - The place of a bootstrapping code that closed is free for the next code at once, whatever closed it: its
   time, the checks of a short code, the application, or a bootstrapping, from when its admission request
   is reported. It was held until the application had taken `CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED`, so a

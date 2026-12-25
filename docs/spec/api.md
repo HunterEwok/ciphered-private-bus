@@ -563,7 +563,7 @@ owner keeps the next owner key apart from the owner key ([GOALS], System Compone
 it for at most three things: the next owner key proof, once, when the key is made; the group closure
 of its epoch; and the owner key update that reveals it ([FORMAT], Sections 6.5, 6.6 and 6.9). From
 that update on it is the owner key of the new epoch, and the group owner destroys the owner key of
-the epoch that has ended.
+the epoch that has ended as Section 8.4 says.
 
 ### 5.5. Log Records
 
@@ -871,8 +871,9 @@ key, which the update reveals, and the public key of a new next owner key. The c
 two for one signature and then goes on in the order of Section 8.3; once the group copy is
 confirmed, it takes the update and reports `CPB_EVENT_EPOCH_CHANGED`. The host then sends the update
 to all devices; a device that took a group copy sends nothing and is from then on a host without a
-group state (Section 8.5). The group owner then destroys the owner key of the epoch that has ended
-([GOALS], goal 10). Two updates may follow one another with no group state between them.
+group state (Section 8.5). The group owner destroys the owner key of the epoch that has ended once a
+group copy made after the update is saved outside the host ([GOALS], goal 10). Two updates may
+follow one another with no group state between them.
 
 `cpb_core_sign_group_closure` makes the group closure of the current epoch and gives it to the
 application (`CPB_DESTINATION_APPLICATION`). The core neither keeps it nor takes it. The group owner
@@ -1058,8 +1059,8 @@ for and does what the core says; this section lists where an application can bre
   not, for example in another key store.
 - **Owner keys of ended epochs.** A stolen owner key of an epoch the group has left gives the
   attacker the group members still in that epoch or in an earlier one ([GOALS], Attacker and
-  Assumptions). The bus holds no copy of it; the group owner destroys every copy once the owner key
-  update is made.
+  Assumptions). The bus holds no copy of it; the group owner destroys every copy as Section
+  8.4 says.
 - **Group copy.** A group copy shows every device of the group and its display name to whoever reads
   it. An application that confirms a copy it has not saved outside the device leaves the group owner
   without one when the host is lost. A copy can lag behind the last change of the group; the draft

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MPL-2.0
 // Copyright (C) 2026 HunterEwok
 
+use core::num::NonZeroU16;
+
 use cpb_application_protocols::{Refusal, Unknown};
 
 use super::*;
@@ -42,4 +44,15 @@ fn a_refusal_of_this_device_is_not_told_as_silence_of_the_other() {
     let failure = given_up(Question::Note, Some(Refusal::PeerKeyCopied));
     assert!(failure.phrase.ends_with("It may have shown the note or not."), "{}", failure.phrase);
     assert_eq!(given_up(Question::Echo, None).phrase, "Lamp did not answer.");
+}
+
+#[test]
+fn only_what_a_device_states_of_its_kind_is_shown() {
+    const LAPTOP: u16 = 0x0083;
+    let laptop = DeviceKind { appearance: NonZeroU16::new(LAPTOP), os_name: "macos", os_version: "26.2\n" };
+    let shown = ["kind of device laptop", "operating system \"macos\"", "operating system version \"26.2\\n\""];
+    assert_eq!(kind_lines(&laptop), shown);
+    assert!(kind_lines(&DeviceKind::default()).is_empty());
+    let unknown = DeviceKind { appearance: NonZeroU16::new(u16::MAX), ..DeviceKind::default() };
+    assert!(kind_lines(&unknown).is_empty());
 }

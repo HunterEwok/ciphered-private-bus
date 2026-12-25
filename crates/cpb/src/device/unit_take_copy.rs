@@ -19,6 +19,7 @@ use super::config::{Config, Limits};
 use super::events::{EVENT_KIND_EPOCH_CHANGED, Event};
 use super::names::{KeyLocation, RecordKind, Role, Rule, StopReason};
 use super::records::ONLY_INDEX;
+use super::session::SIGNING_KEY_OWNER;
 use super::transmit::Destination;
 use super::unit_chain::LIST_LENGTH;
 use super::unit_group_support::{TEST_EPOCH, TestGroup, owner_key_pair};
@@ -975,4 +976,127 @@ fn a_copy_taken_between_the_parts_of_a_long_message_keeps_its_group() {
     storages[FIRST].store_all(member);
     let held = member.core.managed_group().map(|group| group.epoch);
     assert_eq!((held.ok(), member.core.state().epoch), (Some(NEXT_EPOCH), NEXT_EPOCH));
+}
+
+/// The owner key updates made in a row on the device that becomes the host, each number of them that it
+/// keeps.
+const UPDATES_ON_NEW_HOST: [usize; 3] = [1, 2, 3];
+
+/// The device that took the copy of a group whose host approved a group state after `copied` owner key
+/// updates, with `made` more updates made on it and the first group state after them approved: a group
+/// member if `is_member`, else a new device. With `restarts` it is started again from its records after
+/// each update. The devices of the group with it as the last, their messages passed.
+fn devices_with_new_host<'m>(
+    memories: &'m mut [Memory],
+    keys: &OwnerKeys,
+    [copied, made]: [usize; 2],
+    (is_member, restarts): (bool, bool),
+) -> Vec<Node<'m>> {
+    let config = managing_config();
+    let (group, rest) = memories.split_at_mut(DEVICES);
+    let (first, restarted) = rest.split_first_mut().unwrap();
+    let (mut nodes, mut storages, _) = devices_with_copy(group, config, keys, [copied, 0]);
+    let copy = copy_of(&storages[HOST]);
+    let (mut new_host, mut storage) =
+        if is_member { (nodes.remove(FIRST), storages.remove(FIRST)) } else { new_device(first, config, NEW_DEVICE) };
+    give_copy(&mut new_host.core, &copy, keys.next(copied), copy.len()).unwrap();
+    storage.store_all(&mut new_host);
+    for (after, memory) in (copied..copied.checked_add(made).unwrap()).zip(restarted) {
+        update(&mut new_host, keys, after);
+        storage.store_all(&mut new_host);
+        if restarts {
+            new_host = storage.start(memory, config);
+        }
+    }
+    new_host.core.draft_begin().unwrap();
+    if !is_member {
+        new_host.core.draft_add_member(None, NEW_NAME).unwrap();
+    }
+    // A device started again stores its boot count before it asks for the signature.
+    new_host.core.approve_draft(START).unwrap();
+    storage.store_all(&mut new_host);
+    assert_eq!(keys.answer(&mut new_host.core), [(MessageKind::GroupState, SIGNING_KEY_OWNER)]);
+    nodes.push(new_host);
+    storages.push(storage);
+    settle_stored(&mut nodes, &mut storages);
+    nodes
+}
+
+/// The epoch reached by `updates` owner key updates from the first one.
+fn epoch_after(updates: usize) -> u16 {
+    TEST_EPOCH.checked_add(u16::try_from(updates).unwrap()).unwrap()
+}
+
+#[test]
+fn every_device_follows_a_host_that_made_several_owner_key_updates_after_its_copy() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    // The updates of the copy itself, the updates made on the device, whether it is a group member, and
+    // whether it loses power after each update.
+    for copied in [0, 1] {
+        for made in UPDATES_ON_NEW_HOST {
+            for kind in [(false, false), (true, false), (false, true), (true, true)] {
+                let mut memories = memories(&config, DEVICES + 1 + made);
+                let nodes = devices_with_new_host(&mut memories, &keys, [copied, made], kind);
+                for (position, node) in nodes.iter().enumerate() {
+                    let state = node.core.state();
+                    let case = format!("{copied} copied, {made} made, {kind:?}, device {position}");
+                    assert_eq!((state.epoch, state.ready), (epoch_after(copied + made), true), "{case}");
+                    assert_eq!(state.group_state_number, FIRST_GROUP_STATE_NUMBER, "{case}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_host_that_made_more_updates_than_it_keeps_brings_no_device_of_the_copy_to_itself() {
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let made = usize::try_from(KEPT_UPDATES).unwrap() + 1;
+    let mut memories = memories(&config, DEVICES + 1 + made);
+    let nodes = devices_with_new_host(&mut memories, &keys, [0, made], (false, false));
+    let (new_host, others) = nodes.split_last().unwrap();
+    let state = new_host.core.state();
+    assert_eq!((state.role, state.epoch), (Role::Host, epoch_after(made)));
+    // The first link is gone, so no device can check what the later ones lead to (format 7.4, 13.3).
+    for node in others {
+        assert_eq!(node.core.state().epoch, TEST_EPOCH);
+    }
+}
+
+#[test]
+fn a_host_whose_updates_were_made_again_on_another_device_follows_it_past_them() {
+    /// The updates the host made of which nothing was heard.
+    const LOST: usize = 2;
+    let keys = OwnerKeys::new();
+    let config = managing_config();
+    let mut memory = Memory::new(&config, 0);
+    let mut memories = memories(&config, DEVICES);
+    let (mut nodes, mut storages, _) = devices_with_copy(&mut memories, config, &keys, [0, 0]);
+    let copy = copy_of(&storages[HOST]);
+    for after in 0..LOST {
+        update(&mut nodes[HOST], &keys, after);
+        storages[HOST].store_all(&mut nodes[HOST]);
+    }
+    // The group owner makes the same updates and one more on a new device, from the copy before them.
+    let (mut new_host, mut storage) = new_device(&mut memory, config, NEW_DEVICE);
+    give_copy(&mut new_host.core, &copy, keys.next(0), copy.len()).unwrap();
+    storage.store_all(&mut new_host);
+    for after in 0..=LOST {
+        update(&mut new_host, &keys, after);
+        storage.store_all(&mut new_host);
+    }
+    new_host.core.draft_begin().unwrap();
+    new_host.core.draft_add_member(None, NEW_NAME).unwrap();
+    approve_drafted(&mut new_host, &mut storage, &keys);
+    nodes.push(new_host);
+    storages.push(storage);
+    settle_stored(&mut nodes, &mut storages);
+    for (node, role) in [(FIRST, Role::Member), (SECOND, Role::Member), (HOST, Role::Member), (NEW_DEVICE, Role::Host)]
+    {
+        let state = nodes[node].core.state();
+        assert_eq!((state.role, state.epoch), (role, epoch_after(LOST + 1)), "{node}");
+        assert_eq!((state.group_state_number, state.ready), (FIRST_GROUP_STATE_NUMBER, true), "{node}");
+    }
 }

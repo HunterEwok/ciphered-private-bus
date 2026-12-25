@@ -383,6 +383,7 @@ fields = [
   { name = "struct_size", type = "uint32_t", description = "sizeof(cpb_protocols_config), set by the caller." },
   { name = "limits", type = "cpb_protocols_limits", description = "How much the protocols hold." },
   { name = "max_open_transfers", type = "uint32_t", description = "The max_open_transfers of the limits of the core." },
+  { name = "receive_window", type = "uint32_t", description = "The receive_window of the limits of the core. With another value the library is wrong about which packets of a transfer can still come." },
 ]
 
 [[struct]]

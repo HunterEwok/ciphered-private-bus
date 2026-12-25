@@ -6,8 +6,9 @@
 //!
 //! The code secret is a secret of its own type, [`CodeSecret`], erased when dropped. A code carries no
 //! expiry time: the host keeps the time at which it closes. A code is closed at that time itself, as
-//! a session ends at the end of its lifetime. A code that closed keeps its entry, without its
-//! secret, until the application is told of it.
+//! a session ends at the end of its lifetime. A code that closed is kept, without its secret, until
+//! the application is told of it; its entry is free for another code meanwhile, whatever closed it,
+//! once no bootstrapping made with it goes on.
 //!
 //! | Entry of the table | Meaning | Secret |
 //! | --- | --- | --- |
@@ -366,16 +367,15 @@ enum CodeEntry {
     Closed(ClosedCode),
 }
 
-/// The codes one entry of the table holds at most: one open or closed, and one that an owner key update
-/// closed before it.
+/// The codes one entry of the table holds at most: one open or closed, and one that closed before it.
 const CODES_OF_A_SLOT: usize = 2;
 
 /// One entry of the table of codes.
 #[derive(Debug, Default)]
 pub struct CodeSlot {
     entry: CodeEntry,
-    /// A code that an owner key update closed here, until the application is told: the entry itself is
-    /// free for another code meanwhile.
+    /// A code that closed here, until the application is told: the entry itself is free for another
+    /// code meanwhile.
     ended: Option<ClosedCode>,
 }
 
@@ -402,6 +402,19 @@ impl CodeSlot {
     pub(super) const fn is_free(&self) -> bool {
         matches!(self.entry, CodeEntry::Free)
     }
+
+    /// Makes room for another code, if the code of the entry closed and waits for no admission request:
+    /// it is kept beside the entry until the application is told. A code that closed here before it
+    /// and is not told yet has that place, and then the entry stays taken.
+    fn make_room(&mut self) {
+        if let CodeEntry::Closed(code) = self.entry
+            && !code.waits_for_request
+            && self.ended.is_none()
+        {
+            self.ended = Some(code);
+            self.entry = CodeEntry::Free;
+        }
+    }
 }
 
 /// A code to open.
@@ -420,8 +433,9 @@ pub struct NewCode {
 /// Why a code is not opened.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CodeRefusal {
-    /// The table holds as many codes as `max_bootstrapping_codes` allows, those included that closed
-    /// and are not told yet.
+    /// The table holds as many codes as `max_bootstrapping_codes` allows. A code that closed counts
+    /// while the admission request made with it is not reported, or while a code that closed in the same
+    /// entry before it is not told.
     Full,
     /// The same code is open: one code serves one bootstrapping.
     Repeated,
@@ -558,41 +572,36 @@ impl OpenCodes {
 
     /// Closes the open code of slot `slot` for `reason` and erases its secret; the application is still
     /// to be told. `device` is the new device that was answered with it, or none. `false` if that code
-    /// is not open. The place of a code that an owner key update closes is free at once; that of any other
-    /// once the application is told.
+    /// is not open. Its place is free at once, whatever the reason, unless the code was used, which keeps
+    /// its place until the admission request made with it is reported, or a code that closed in the same
+    /// entry before it is not told yet.
     pub fn close(table: &mut [CodeSlot], slot: usize, reason: CodeCloseReason, device: KeyReference) -> bool {
         let Some(entry) = table.get_mut(slot) else { return false };
         let Some((code_id, code_number)) = entry.open().map(|code| (code.code_id, code.number)) else { return false };
         // A code that was used is told after the admission request it brought (format 8.5).
         let waits_for_request = reason == CodeCloseReason::Used;
-        let closed = ClosedCode { code_id, code_number, device, reason, waits_for_request };
-        if reason == CodeCloseReason::OwnerKeyUpdated && entry.ended.is_none() {
-            entry.ended = Some(closed);
-            entry.entry = CodeEntry::Free;
-        } else {
-            entry.entry = CodeEntry::Closed(closed);
-        }
+        entry.entry = CodeEntry::Closed(ClosedCode { code_id, code_number, device, reason, waits_for_request });
+        entry.make_room();
         true
     }
 
     /// The admission request made with the closed code of slot `slot` is reported: the code is told
-    /// next.
+    /// next, and its place is free.
     pub fn request_reported(table: &mut [CodeSlot], slot: usize) {
-        if let Some(CodeEntry::Closed(code)) = table.get_mut(slot).map(|slot| &mut slot.entry) {
+        let Some(slot) = table.get_mut(slot) else { return };
+        if let CodeEntry::Closed(code) = &mut slot.entry {
             code.waits_for_request = false;
         }
+        slot.make_room();
     }
 
-    /// Takes a closed code to tell the application of, if one is to be told now; its place is free then.
-    /// Of one entry the code that an owner key update closed is the earlier one.
+    /// Takes a closed code to tell the application of, if one is to be told now. Of one entry the code
+    /// that closed first is told first, and the place of the later one is free then.
     pub fn take_closed(table: &mut [CodeSlot]) -> Option<ClosedCode> {
-        table.iter_mut().find_map(|slot| match slot.entry {
-            _ if slot.ended.is_some() => slot.ended.take(),
-            CodeEntry::Closed(code) if !code.waits_for_request => {
-                slot.entry = CodeEntry::Free;
-                Some(code)
-            }
-            _ => None,
+        table.iter_mut().find_map(|slot| {
+            let told = slot.ended.take()?;
+            slot.make_room();
+            Some(told)
         })
     }
 

@@ -6,9 +6,11 @@
 //! a draft or refuses it.
 
 use super::Core;
+use super::approved::ApprovedChange;
 use super::failure::{Failure, here};
 use super::log::KeyReference;
-use super::manage::Manager;
+use super::manage::{Manager, Step, Subject};
+use crate::codec::label;
 use crate::status::Status;
 
 /// The section of the admission requests.
@@ -49,24 +51,45 @@ impl Core<'_> {
 
     /// Refuses a new device: takes its line out of the draft, if the draft adds it, deletes the admission
     /// request with `code_number` and forgets the session of the device
-    /// (`cpb_core_drop_admission_request`). A group state approved before and not yet taken stays as it was
-    /// approved.
+    /// (`cpb_core_drop_admission_request`).
     ///
     /// # Errors
     ///
     /// As [`Self::admission_request`]; `CPB_STATUS_INVALID_ARGUMENT` for a code number of no request the
-    /// core holds.
+    /// core holds; `CPB_STATUS_WRONG_STATE` for a device that a group state approved and not yet taken adds.
     pub fn drop_admission_request(&mut self, code_number: &[u8]) -> Result<(), Status> {
         let result = self.check_admitting().and_then(|()| {
             let unknown = || Failure::new(Status::InvalidArgument, SECTION_REQUESTS, here!());
             let slot = self.request_by_number(code_number).ok_or_else(unknown)?;
             let device = self.request_state(slot).map(|request| request.device).ok_or_else(unknown)?;
+            if self.approval_adds(&device)? {
+                return Err(Failure::new(Status::WrongState, SECTION_REQUESTS, here!()));
+            }
             self.remove_refused_device(&device)?;
             self.delete_request(slot, true);
             self.step(SECTION_REQUESTS, here!());
             Ok(())
         });
         self.finish_management(result)
+    }
+
+    /// Whether a group state that is being approved, or was approved and is not taken yet, has a line of the
+    /// new device `device`.
+    fn approval_adds(&self, device: &KeyReference) -> Result<bool, Failure> {
+        let Some(change) = self.management.change.filter(|change| change.subject == Subject::GroupState) else {
+            return Ok(false);
+        };
+        if change.step == Step::Salting {
+            return self.draft_adds(device);
+        }
+        let ApprovedChange::GroupState { full, .. } = self.approved_change()? else { return Ok(false) };
+        for line in full.lines.iter() {
+            let line = line.map_err(|_| Failure::new(Status::Internal, SECTION_REQUESTS, here!()))?;
+            if self.reference(label::KEY_REFERENCE, line.member_key)? == *device {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Whether this device is one whose group owner decides on new devices: the host, or a device that

@@ -338,16 +338,25 @@ impl Core<'_> {
 
     /// Removes from the draft, if there is one, the line of the new device `device`, whom the group owner
     /// refuses: such a line stands in a draft only while the core holds the admission request of its device
-    /// (`cpb_core_drop_admission_request`). A draft that is being approved loses it too, for the group
-    /// owner may cancel the signature and go on with the draft.
+    /// (`cpb_core_drop_admission_request`). It does so also while an owner key update is being approved.
     pub(super) fn remove_refused_device(&mut self, device: &KeyReference) -> Result<(), Failure> {
-        let internal = |location| Failure::new(Status::Internal, SECTION_DRAFT, location);
-        let Some(draft) = self.management.draft else { return Ok(()) };
-        let suite = self.managed_suite().ok_or_else(|| internal(here!()))?;
-        match self.line_in_draft(suite, draft, device.as_bytes())? {
-            Some(line) if line >= draft.begun_with => self.take_line_out(suite, draft, line),
-            _ => Ok(()),
+        match self.line_added_for(device)? {
+            Some((suite, draft, line)) => self.take_line_out(suite, draft, line),
+            None => Ok(()),
         }
+    }
+
+    /// Whether the draft, open or being approved, adds a line for the new device `device`.
+    pub(super) fn draft_adds(&self, device: &KeyReference) -> Result<bool, Failure> {
+        Ok(self.line_added_for(device)?.is_some())
+    }
+
+    /// The draft and the line it adds for the new device `device`, if there is one.
+    fn line_added_for(&self, device: &KeyReference) -> Result<Option<(CipherSuite, Draft, u16)>, Failure> {
+        let Some(draft) = self.management.draft else { return Ok(None) };
+        let suite = self.managed_suite().ok_or_else(|| Failure::new(Status::Internal, SECTION_DRAFT, here!()))?;
+        let line = self.line_in_draft(suite, draft, device.as_bytes())?;
+        Ok(line.filter(|line| *line >= draft.begun_with).map(|line| (suite, draft, line)))
     }
 
     /// Takes `line` out of `draft`, with every permission to it and from it.

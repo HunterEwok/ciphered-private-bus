@@ -208,6 +208,12 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 
 ### Fixed
 
+- The place of a bootstrapping code that closed is free for the next code at once, whatever closed it: its
+  time, the checks of a short code, the application, or a bootstrapping, from when its admission request
+  is reported. It was held until the application had taken `CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED`, so a
+  host whose events were not taken refused new codes with `CPB_STATUS_CAPACITY`. A place keeps one closed
+  code that the application is not told of yet; a second one that closes there keeps the place until
+  the first is told. No event is lost.
 - `cpb_core_drop_admission_request` for a new device that the draft adds takes its line out of the draft
   too, so a group state approved afterwards does not name the device refused. Between the approval of a
   group state that adds the device and its acceptance the call gives `CPB_STATUS_WRONG_STATE`.

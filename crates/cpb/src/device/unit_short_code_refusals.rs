@@ -85,15 +85,15 @@ fn a_host_takes_only_digits_that_are_a_code_of_the_suite() {
         host.revoke_bootstrapping_code(START, first).unwrap();
         assert_eq!(closed_codes(&mut nodes[HOST]), [(first, CodeCloseReason::Revoked)]);
         let third = type_code(&mut nodes[HOST], codes[2]);
-        // The time of the others passes; they keep their places until the application is told of it.
+        // The time of the others passes; their places are free at once, before the application is told of it.
         let host = &mut nodes[HOST].core;
         assert_eq!(host.enter_short_code(typed_end() - 1, TYPED_SECONDS, codes[1]), Err(Status::InvalidArgument));
-        assert_eq!(host.enter_short_code(typed_end(), TYPED_SECONDS, codes[1]), Err(Status::Capacity));
+        host.enter_short_code(typed_end(), TYPED_SECONDS, codes[1]).unwrap();
+        host.enter_short_code(typed_end(), TYPED_SECONDS, codes[2]).unwrap();
         let passed = [(second, CodeCloseReason::TimePassed), (third, CodeCloseReason::TimePassed)];
         let mut closed = closed_codes(&mut nodes[HOST]);
         closed.sort_by_key(|(code_id, _)| *code_id);
         assert_eq!(closed, passed);
-        nodes[HOST].core.enter_short_code(typed_end(), TYPED_SECONDS, codes[1]).unwrap();
     }
 }
 

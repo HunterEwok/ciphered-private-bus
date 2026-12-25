@@ -4,10 +4,11 @@
 //! Bootstrapping codes (format 8.1, 8.6; `api.md` 7.2, 7.3): the forms a code can take, and the table of
 //! the codes a host keeps open, the short ones that a person typed included.
 //!
-//! The code secret is a secret of its own type, [`CodeSecret`], erased when dropped. A code carries no
+//! The code secret is a secret of its own type, `CodeSecret`, erased when dropped. A code carries no
 //! expiry time: the host keeps the time at which it closes. A code is closed at that time itself, as
-//! a session ends at the end of its lifetime. A code that closed keeps its entry, without its
-//! secret, until the application is told of it.
+//! a session ends at the end of its lifetime. A code that closed is kept, without its secret, until
+//! the application is told of it; its entry is free for another code meanwhile, whatever closed it,
+//! once no bootstrapping made with it goes on.
 //!
 //! | Entry of the table | Meaning | Secret |
 //! | --- | --- | --- |
@@ -35,12 +36,12 @@ use crate::crypto::schedule::{ScheduleError, ref_hash};
 use crate::crypto::{SuiteCrypto, equal_in_constant_time};
 
 /// The secret of a bootstrapping code. No `Copy` and no `Clone`; its `Debug` shows only its name.
-pub struct CodeSecret(Zeroizing<[u8; CODE_SECRET_LENGTH]>);
+pub(crate) struct CodeSecret(Zeroizing<[u8; CODE_SECRET_LENGTH]>);
 
 impl CodeSecret {
     /// The secret `bytes`, or `None` if they are not Ncode bytes.
     #[must_use]
-    pub fn new(bytes: &[u8]) -> Option<Self> {
+    pub(crate) fn new(bytes: &[u8]) -> Option<Self> {
         let mut secret = Self(Zeroizing::new([0; CODE_SECRET_LENGTH]));
         if bytes.len() != CODE_SECRET_LENGTH {
             return None;
@@ -51,7 +52,7 @@ impl CodeSecret {
 
     /// Its bytes.
     #[must_use]
-    pub fn as_bytes(&self) -> &[u8] {
+    pub(crate) fn as_bytes(&self) -> &[u8] {
         &*self.0
     }
 }
@@ -67,7 +68,7 @@ impl ZeroizeOnDrop for CodeSecret {}
 
 /// The form of a bootstrapping code (format 8.1, 8.6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CodeForm {
+pub(crate) enum CodeForm {
     /// `BootstrappingCode`: issued by the host, for any new device.
     ByHost,
     /// `BootstrappingCodeNamedDevice`: issued by the host, for the new device it names.
@@ -81,7 +82,7 @@ pub enum CodeForm {
 impl CodeForm {
     /// The kind of its message, which the signature of the new device covers (format 8.2, 8.6).
     #[must_use]
-    pub const fn message_kind(self) -> MessageKind {
+    pub(crate) const fn message_kind(self) -> MessageKind {
         match self {
             Self::ByHost => MessageKind::BootstrappingCode,
             Self::ByHostNamed => MessageKind::BootstrappingCodeNamedDevice,
@@ -93,7 +94,7 @@ impl CodeForm {
 
 /// What a bootstrapping code names, without its secret.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CodeNames<'a> {
+pub(crate) enum CodeNames<'a> {
     /// A code issued by the host: its group and itself, and the new device if the code names one.
     ByHost {
         /// `group`, in the cipher suite the code was read in.
@@ -113,7 +114,7 @@ pub enum CodeNames<'a> {
 impl<'a> CodeNames<'a> {
     /// The form of the code.
     #[must_use]
-    pub const fn form(&self) -> CodeForm {
+    pub(crate) const fn form(&self) -> CodeForm {
         match self {
             Self::ByHost { new_device: None, .. } => CodeForm::ByHost,
             Self::ByHost { new_device: Some(_), .. } => CodeForm::ByHostNamed,
@@ -123,7 +124,7 @@ impl<'a> CodeNames<'a> {
 
     /// The key reference of the new device the code names, if it names one.
     #[must_use]
-    pub const fn new_device(&self) -> Option<&'a [u8]> {
+    pub(crate) const fn new_device(&self) -> Option<&'a [u8]> {
         match self {
             Self::ByHost { new_device, .. } => *new_device,
             Self::ByDevice { new_device } => Some(new_device),
@@ -134,11 +135,11 @@ impl<'a> CodeNames<'a> {
 /// A bootstrapping code as read. It borrows the secret from the bytes read; its `Debug` does not show
 /// it.
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub struct ReadCode<'a> {
+pub(crate) struct ReadCode<'a> {
     /// `code_secret`, Ncode bytes.
-    pub secret: &'a [u8],
+    pub(crate) secret: &'a [u8],
     /// What the code names.
-    pub names: CodeNames<'a>,
+    pub(crate) names: CodeNames<'a>,
 }
 
 impl fmt::Debug for ReadCode<'_> {
@@ -154,7 +155,7 @@ impl fmt::Debug for ReadCode<'_> {
 ///
 /// The rule of format 3.5 the message breaks; `CPB_CHECK_UNKNOWN_KIND` for a message that is no
 /// bootstrapping code.
-pub fn read_code(bytes: &[u8], suite: CipherSuite) -> Result<ReadCode<'_>, Rule> {
+pub(crate) fn read_code(bytes: &[u8], suite: CipherSuite) -> Result<ReadCode<'_>, Rule> {
     match AnyMessage::decode(bytes, suite).map_err(|error| rule_of(&error))? {
         AnyMessage::BootstrappingCode(code) => Ok(ReadCode {
             secret: code.code_secret,
@@ -176,7 +177,7 @@ pub fn read_code(bytes: &[u8], suite: CipherSuite) -> Result<ReadCode<'_>, Rule>
 /// # Errors
 ///
 /// A name has the wrong length for `suite`, or the sink is full.
-pub fn write_code<S: Sink + ?Sized>(
+pub(crate) fn write_code<S: Sink + ?Sized>(
     suite: CipherSuite,
     secret: &CodeSecret,
     names: &CodeNames<'_>,
@@ -212,7 +213,7 @@ pub fn write_code<S: Sink + ?Sized>(
 /// # Errors
 ///
 /// The provider fails, a defect.
-pub fn code_number(crypto: &dyn SuiteCrypto, secret: &[u8]) -> Result<KeyReference, ScheduleError> {
+pub(crate) fn code_number(crypto: &dyn SuiteCrypto, secret: &[u8]) -> Result<KeyReference, ScheduleError> {
     let mut hash = [0; MAX_HASH_LENGTH];
     let length = crypto.suite().lengths().hash;
     let number = hash.get_mut(..length).ok_or(crate::crypto::CryptoError::Length)?;
@@ -222,7 +223,7 @@ pub fn code_number(crypto: &dyn SuiteCrypto, secret: &[u8]) -> Result<KeyReferen
 
 /// The secret of a code the host keeps open.
 #[derive(Debug)]
-pub enum OpenSecret {
+pub(crate) enum OpenSecret {
     /// `code_secret` (format 8.1).
     Long(CodeSecret),
     /// The digits a person typed, and the failed attempts with them (format 8.6).
@@ -236,7 +237,7 @@ pub enum OpenSecret {
 
 /// A bootstrapping code the host keeps open.
 #[derive(Debug)]
-pub struct OpenCode {
+pub(crate) struct OpenCode {
     /// The number the host gave it.
     code_id: u32,
     /// The time at which it closes, in milliseconds.
@@ -254,31 +255,25 @@ pub struct OpenCode {
 impl OpenCode {
     /// The number the host gave it.
     #[must_use]
-    pub const fn code_id(&self) -> u32 {
+    pub(crate) const fn code_id(&self) -> u32 {
         self.code_id
     }
 
     /// Its form.
     #[must_use]
-    pub const fn form(&self) -> CodeForm {
+    pub(crate) const fn form(&self) -> CodeForm {
         self.form
     }
 
     /// The key reference of the new device it names, if it names one.
     #[must_use]
-    pub fn new_device(&self) -> Option<&[u8]> {
+    pub(crate) fn new_device(&self) -> Option<&[u8]> {
         (self.new_device != KeyReference::NONE).then(|| self.new_device.as_bytes())
-    }
-
-    /// Its code number.
-    #[must_use]
-    pub const fn number(&self) -> &KeyReference {
-        &self.number
     }
 
     /// Its code secret; `None` for a short code.
     #[must_use]
-    pub const fn secret(&self) -> Option<&CodeSecret> {
+    pub(crate) const fn secret(&self) -> Option<&CodeSecret> {
         match &self.secret {
             OpenSecret::Long(secret) => Some(secret),
             OpenSecret::Short { .. } => None,
@@ -287,7 +282,7 @@ impl OpenCode {
 
     /// The digits of a short code, and the failed attempts with it; `None` for another code.
     #[must_use]
-    pub const fn short(&self) -> Option<(&ShortCodeDigits, ShortCodeFailures)> {
+    pub(crate) const fn short(&self) -> Option<(&ShortCodeDigits, ShortCodeFailures)> {
         match &self.secret {
             OpenSecret::Long(_) => None,
             OpenSecret::Short { digits, failures } => Some((digits, *failures)),
@@ -341,15 +336,15 @@ impl CodeCloseReason {
 
 /// A code that closed, until the application is told.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ClosedCode {
+pub(crate) struct ClosedCode {
     /// The number the host gave it.
-    pub code_id: u32,
+    pub(crate) code_id: u32,
     /// Its code number.
-    pub code_number: KeyReference,
+    pub(crate) code_number: KeyReference,
     /// The new device that was answered with it; none if none was.
-    pub device: KeyReference,
+    pub(crate) device: KeyReference,
     /// Why it closed.
-    pub reason: CodeCloseReason,
+    pub(crate) reason: CodeCloseReason,
     /// Whether the admission request made with it is reported first: it is told after that.
     waits_for_request: bool,
 }
@@ -366,16 +361,15 @@ enum CodeEntry {
     Closed(ClosedCode),
 }
 
-/// The codes one entry of the table holds at most: one open or closed, and one that an owner key update
-/// closed before it.
+/// The codes one entry of the table holds at most: one open or closed, and one that closed before it.
 const CODES_OF_A_SLOT: usize = 2;
 
 /// One entry of the table of codes.
 #[derive(Debug, Default)]
 pub struct CodeSlot {
     entry: CodeEntry,
-    /// A code that an owner key update closed here, until the application is told: the entry itself is
-    /// free for another code meanwhile.
+    /// A code that closed here, until the application is told: the entry itself is free for another
+    /// code meanwhile.
     ended: Option<ClosedCode>,
 }
 
@@ -402,26 +396,40 @@ impl CodeSlot {
     pub(super) const fn is_free(&self) -> bool {
         matches!(self.entry, CodeEntry::Free)
     }
+
+    /// Makes room for another code, if the code of the entry closed and waits for no admission request:
+    /// it is kept beside the entry until the application is told. A code that closed here before it
+    /// and is not told yet has that place, and then the entry stays taken.
+    fn make_room(&mut self) {
+        if let CodeEntry::Closed(code) = self.entry
+            && !code.waits_for_request
+            && self.ended.is_none()
+        {
+            self.ended = Some(code);
+            self.entry = CodeEntry::Free;
+        }
+    }
 }
 
 /// A code to open.
 #[derive(Debug)]
-pub struct NewCode {
+pub(crate) struct NewCode {
     /// Its form.
-    pub form: CodeForm,
+    pub(crate) form: CodeForm,
     /// The new device it names, or none.
-    pub new_device: KeyReference,
+    pub(crate) new_device: KeyReference,
     /// Its code number; none for a short code, whose salt is not known yet.
-    pub number: KeyReference,
+    pub(crate) number: KeyReference,
     /// Its secret.
-    pub secret: OpenSecret,
+    pub(crate) secret: OpenSecret,
 }
 
 /// Why a code is not opened.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum CodeRefusal {
-    /// The table holds as many codes as `max_bootstrapping_codes` allows, those included that closed
-    /// and are not told yet.
+pub(crate) enum CodeRefusal {
+    /// The table holds as many codes as `max_bootstrapping_codes` allows. A code that closed counts
+    /// while the admission request made with it is not reported, or while a code that closed in the same
+    /// entry before it is not told.
     Full,
     /// The same code is open: one code serves one bootstrapping.
     Repeated,
@@ -429,14 +437,14 @@ pub enum CodeRefusal {
 
 /// The open codes over their table, `max_bootstrapping_codes` entries.
 #[derive(Debug, Default)]
-pub struct OpenCodes {
+pub(crate) struct OpenCodes {
     pub(super) last_code_id: u32,
 }
 
 impl OpenCodes {
     /// Whether the table has room for one more code.
     #[must_use]
-    pub fn has_room(table: &[CodeSlot]) -> bool {
+    pub(crate) fn has_room(table: &[CodeSlot]) -> bool {
         table.iter().any(CodeSlot::is_free)
     }
 
@@ -445,7 +453,7 @@ impl OpenCodes {
     /// # Errors
     ///
     /// The table is full, or the same code is open.
-    pub fn open(
+    pub(crate) fn open(
         &mut self,
         table: &mut [CodeSlot],
         code: NewCode,
@@ -485,14 +493,14 @@ impl OpenCodes {
 
     /// The slot of the open code of `number`, a code number of format 8.2; no message names a short code.
     #[must_use]
-    pub fn by_number(table: &[CodeSlot], number: &[u8]) -> Option<usize> {
+    pub(crate) fn by_number(table: &[CodeSlot], number: &[u8]) -> Option<usize> {
         table.iter().position(|slot| {
             slot.open().is_some_and(|code| code.form != CodeForm::Short && code.number.as_bytes() == number)
         })
     }
 
     /// The slot of each open short code with its failed attempts, in the order of the table.
-    pub fn short_codes(table: &[CodeSlot]) -> impl Iterator<Item = (usize, &OpenCode, ShortCodeFailures)> {
+    pub(crate) fn short_codes(table: &[CodeSlot]) -> impl Iterator<Item = (usize, &OpenCode, ShortCodeFailures)> {
         table.iter().enumerate().filter_map(|(slot, entry)| {
             let code = entry.open()?;
             Some((slot, code, code.short()?.1))
@@ -500,7 +508,7 @@ impl OpenCodes {
     }
 
     /// Sets the failed attempts with the open short code of slot `slot`.
-    pub fn set_failures(table: &mut [CodeSlot], slot: usize, counts: ShortCodeFailures) {
+    pub(crate) fn set_failures(table: &mut [CodeSlot], slot: usize, counts: ShortCodeFailures) {
         if let Some(CodeEntry::Open(OpenCode { secret: OpenSecret::Short { failures, .. }, .. })) =
             table.get_mut(slot).map(|slot| &mut slot.entry)
         {
@@ -509,7 +517,7 @@ impl OpenCodes {
     }
 
     /// Sets the code number of the open short code of slot `slot`: that of the salt a new device announced.
-    pub fn set_short_number(table: &mut [CodeSlot], slot: usize, number: KeyReference) {
+    pub(crate) fn set_short_number(table: &mut [CodeSlot], slot: usize, number: KeyReference) {
         if let Some(CodeEntry::Open(code)) = table.get_mut(slot).map(|slot| &mut slot.entry)
             && code.form == CodeForm::Short
         {
@@ -519,25 +527,25 @@ impl OpenCodes {
 
     /// The slot of the open code the host numbered `code_id`.
     #[must_use]
-    pub fn by_id(table: &[CodeSlot], code_id: u32) -> Option<usize> {
+    pub(crate) fn by_id(table: &[CodeSlot], code_id: u32) -> Option<usize> {
         table.iter().position(|slot| slot.open().is_some_and(|code| code.code_id == code_id))
     }
 
     /// The code of slot `slot`, if it is open.
     #[must_use]
-    pub fn get(table: &[CodeSlot], slot: usize) -> Option<&OpenCode> {
+    pub(crate) fn get(table: &[CodeSlot], slot: usize) -> Option<&OpenCode> {
         table.get(slot)?.open()
     }
 
     /// The time at which the first open code closes.
     #[must_use]
-    pub fn deadline(table: &[CodeSlot]) -> Option<u64> {
+    pub(crate) fn deadline(table: &[CodeSlot]) -> Option<u64> {
         table.iter().filter_map(CodeSlot::open).map(|code| code.closes_at).min()
     }
 
     /// The slot of the code whose time passed by `now` first, if any did.
     #[must_use]
-    pub fn passed(table: &[CodeSlot], now: u64) -> Option<usize> {
+    pub(crate) fn passed(table: &[CodeSlot], now: u64) -> Option<usize> {
         table
             .iter()
             .enumerate()
@@ -550,7 +558,7 @@ impl OpenCodes {
     /// The slot of an open code that the host itself issued, if any is open: it names the Group of the
     /// epoch it was issued in (format 8.1).
     #[must_use]
-    pub fn issued_by_host(table: &[CodeSlot]) -> Option<usize> {
+    pub(crate) fn issued_by_host(table: &[CodeSlot]) -> Option<usize> {
         table.iter().position(|slot| {
             slot.open().is_some_and(|code| matches!(code.form, CodeForm::ByHost | CodeForm::ByHostNamed))
         })
@@ -558,46 +566,41 @@ impl OpenCodes {
 
     /// Closes the open code of slot `slot` for `reason` and erases its secret; the application is still
     /// to be told. `device` is the new device that was answered with it, or none. `false` if that code
-    /// is not open. The place of a code that an owner key update closes is free at once; that of any other
-    /// once the application is told.
-    pub fn close(table: &mut [CodeSlot], slot: usize, reason: CodeCloseReason, device: KeyReference) -> bool {
+    /// is not open. Its place is free at once, whatever the reason, unless the code was used, which keeps
+    /// its place until the admission request made with it is reported, or a code that closed in the same
+    /// entry before it is not told yet.
+    pub(crate) fn close(table: &mut [CodeSlot], slot: usize, reason: CodeCloseReason, device: KeyReference) -> bool {
         let Some(entry) = table.get_mut(slot) else { return false };
         let Some((code_id, code_number)) = entry.open().map(|code| (code.code_id, code.number)) else { return false };
         // A code that was used is told after the admission request it brought (format 8.5).
         let waits_for_request = reason == CodeCloseReason::Used;
-        let closed = ClosedCode { code_id, code_number, device, reason, waits_for_request };
-        if reason == CodeCloseReason::OwnerKeyUpdated && entry.ended.is_none() {
-            entry.ended = Some(closed);
-            entry.entry = CodeEntry::Free;
-        } else {
-            entry.entry = CodeEntry::Closed(closed);
-        }
+        entry.entry = CodeEntry::Closed(ClosedCode { code_id, code_number, device, reason, waits_for_request });
+        entry.make_room();
         true
     }
 
     /// The admission request made with the closed code of slot `slot` is reported: the code is told
-    /// next.
-    pub fn request_reported(table: &mut [CodeSlot], slot: usize) {
-        if let Some(CodeEntry::Closed(code)) = table.get_mut(slot).map(|slot| &mut slot.entry) {
+    /// next, and its place is free.
+    pub(crate) fn request_reported(table: &mut [CodeSlot], slot: usize) {
+        let Some(slot) = table.get_mut(slot) else { return };
+        if let CodeEntry::Closed(code) = &mut slot.entry {
             code.waits_for_request = false;
         }
+        slot.make_room();
     }
 
-    /// Takes a closed code to tell the application of, if one is to be told now; its place is free then.
-    /// Of one entry the code that an owner key update closed is the earlier one.
-    pub fn take_closed(table: &mut [CodeSlot]) -> Option<ClosedCode> {
-        table.iter_mut().find_map(|slot| match slot.entry {
-            _ if slot.ended.is_some() => slot.ended.take(),
-            CodeEntry::Closed(code) if !code.waits_for_request => {
-                slot.entry = CodeEntry::Free;
-                Some(code)
-            }
-            _ => None,
+    /// Takes a closed code to tell the application of, if one is to be told now. Of one entry the code
+    /// that closed first is told first, and the place of the later one is free then.
+    pub(crate) fn take_closed(table: &mut [CodeSlot]) -> Option<ClosedCode> {
+        table.iter_mut().find_map(|slot| {
+            let told = slot.ended.take()?;
+            slot.make_room();
+            Some(told)
         })
     }
 
     /// Forgets every code and erases its secret, without a word to the application.
-    pub fn erase(table: &mut [CodeSlot]) {
+    pub(crate) fn erase(table: &mut [CodeSlot]) {
         for slot in table {
             *slot = CodeSlot::default();
         }

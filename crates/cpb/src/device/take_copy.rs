@@ -23,7 +23,7 @@ use super::manage::{Change, Step, Subject};
 use super::manage_records::Leftover;
 use super::names::{RecordKind, Rule};
 use super::receive::{check_header, rule_of};
-use super::store::StoreContent;
+use super::store::{StoreContent, StoreQueue};
 use super::{Core, Phase};
 use crate::codec::{
     CipherSuite, DecodeError, Element, FullGroupState, Group, MAX_OWNER_KEY_UPDATE_ELEMENTS, MESSAGE_HEADER_LENGTH,
@@ -204,7 +204,7 @@ impl Core<'_> {
             || self.deletes_leftovers()
             || self.former_host.deletes()
             || self.writes_group_change()
-            || self.store.holds(self.store_table, StoreContent::is_managed);
+            || StoreQueue::holds(self.store_table, StoreContent::is_managed);
         if given || is_host || is_busy {
             return Err(refuse(Status::WrongState, here!()));
         }

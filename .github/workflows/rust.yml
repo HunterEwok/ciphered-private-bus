@@ -4,16 +4,10 @@
 name: rust
 
 on:
-  push:
-    branches: ["main"]
-  pull_request:
+  workflow_call:
 
 permissions:
   contents: read
-
-concurrency:
-  group: rust-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
@@ -96,28 +90,12 @@ jobs:
             --no-default-features
 
   stack:
-    name: deepest stack (${{ matrix.target }}, ${{ matrix.build }})
+    name: deepest stack (${{ matrix.target }})
     strategy:
       fail-fast: false
       matrix:
-        # The targets and builds of .github/measurements.toml.
+        # The targets of .github/measurements.toml.
         target: [x86_64, cortex-m4f, riscv32imac]
-        build:
-          - full
-          - without-host
-          - without-host-suite-0x0001
-          - without-host-suite-0x0002
-          - without-host-suite-0x0003
-          - without-host-suite-0x0004
-          - without-host-external-key-suite-0x0002
-          - without-host-external-key-suite-0x0003
-          - without-host-external-key-suite-0x0004
-          - without-host-suite-0x0002-mldsa-native
-          - without-host-suite-0x0003-mldsa-native
-          - without-host-suite-0x0004-mldsa-native
-          - without-host-external-key-suite-0x0002-mldsa-native
-          - without-host-external-key-suite-0x0003-mldsa-native
-          - without-host-external-key-suite-0x0004-mldsa-native
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -135,11 +113,10 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends clang llvm
-      - name: Measure the stack of every call and compare it with the limit, if the build has one
+      - name: Measure the stack of every build and compare it with the limit, if the build has one
         env:
           TARGET: ${{ matrix.target }}
-          BUILD: ${{ matrix.build }}
-        run: python3 .github/scripts/measure_library.py stack "$TARGET" "$BUILD" --check
+        run: python3 .github/scripts/measure_library.py stacks "$TARGET" --summary "$GITHUB_STEP_SUMMARY"
 
   size:
     name: size on two microcontrollers
@@ -220,6 +197,12 @@ jobs:
         run: rustup toolchain install
       - name: Build the static libraries
         run: cargo build -p cpb-ffi -p cpb-application-protocols-ffi --release --locked
+      - name: Test the comparison of the libraries with their headers
+        run: python3 -m unittest discover -s .github/scripts -p 'test_check_exports.py'
+      - name: Check that each library defines the functions of its headers
+        run: |
+          python3 .github/scripts/check_exports.py core target/release/libcpb_ffi.a
+          python3 .github/scripts/check_exports.py protocols target/release/libcpb_application_protocols_ffi.a
       - name: Link a C11 program through include/cpb.h and run it
         run: |
           cc -std=c11 -Wall -Wextra -Werror -pedantic -I include crates/cpb-ffi/c/link_check.c \

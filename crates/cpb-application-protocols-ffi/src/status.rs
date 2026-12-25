@@ -185,11 +185,11 @@ pub(crate) fn request_mode_of(value: u32) -> Option<RequestMode> {
 }
 
 /// The notifications a `cpb_notifications_taken` names, `longest` packets long.
-pub(crate) const fn notifications_of(value: u32, longest: u32) -> Option<Notifications> {
+pub(crate) fn notifications_of(value: u32, longest: impl FnOnce() -> u32) -> Option<Notifications> {
     match value {
         0 => Some(Notifications::NotTaken),
-        1 => Some(Notifications::Every { longest }),
-        2 => Some(Notifications::OnceEach { longest }),
+        1 => Some(Notifications::Every { longest: longest() }),
+        2 => Some(Notifications::OnceEach { longest: longest() }),
         _ => None,
     }
 }

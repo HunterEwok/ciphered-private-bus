@@ -20,10 +20,14 @@ in memory of its own of the size that `cpb_protocols_memory_size` gives. It defi
 device takes part in and then starts the first session of the core. From then on it
 
 1. passes each event of `cpb_core_poll_event` to `cpb_protocols_handle_event` before it calls the
-   core again; the function tells whether the event is for the application itself;
+   core again; the function tells whether the event is for the application itself. It reads the bytes
+   that the event lends and then calls the core, so an application that wants them for itself copies
+   them before;
 2. polls what happened with `cpb_protocols_poll_event`;
 3. polls what was discarded or refused, with the reason, with `cpb_protocols_poll_log`;
-4. polls what the core has to send, as after every call of the core.
+4. polls what the core has to send, as after every call of the core;
+5. calls `cpb_protocols_advance` once the core has given everything, and goes on with step 4 if that
+   gave it more: no event says that the core has room again for the rest of a message.
 
 Every function that needs the core takes it as an argument, and it is the same one each time. The
 library calls it only through the functions of `include/cpb.h`. When the core refuses, the function

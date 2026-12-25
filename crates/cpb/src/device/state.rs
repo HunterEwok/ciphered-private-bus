@@ -42,7 +42,7 @@ use super::packets::{CertificateHeld, CertificateTaken, begin_sealing, seal_writ
 use super::peers::PeerLink;
 use super::receive::{Discard, Refusal};
 use super::session::Announcing;
-use super::store::StoreContent;
+use super::store::{StoreContent, StoreQueue};
 use super::transfers::EndReason;
 use super::transmit::Lending;
 use super::waiting::MissingUpdates;
@@ -566,7 +566,7 @@ impl Core<'_> {
             }
             (own_name, _) => own_name.copied(),
         };
-        if !self.store.has_room(self.store_table, usize::from(GENERATION_RECORDS)) {
+        if !StoreQueue::has_room(self.store_table, usize::from(GENERATION_RECORDS)) {
             self.drop_next_generation();
             return Err(Rule::Capacity);
         }
@@ -688,7 +688,7 @@ impl Core<'_> {
     /// Erases the records of the next generation, the certificate that came with them and the Group
     /// that the owner key updates before them reached.
     pub(super) fn drop_next_generation(&mut self) {
-        self.store.unqueue(self.store_table, |content| matches!(content, StoreContent::Generation { .. }));
+        StoreQueue::unqueue(self.store_table, |content| matches!(content, StoreContent::Generation { .. }));
         self.areas.erase_next_generation();
         self.areas.next_certificate.zeroize();
         self.next_certificate_length = None;
@@ -710,7 +710,7 @@ impl Core<'_> {
         }
         let later_epoch = self.group.is_some_and(|held| held.epoch != pending.epoch);
         if self.events.room(self.event_table) < self.commit_events(pending)?
-            || (later_epoch && !self.store.has_room(self.store_table, EPOCH_RECORDS))
+            || (later_epoch && !StoreQueue::has_room(self.store_table, EPOCH_RECORDS))
         {
             return Ok(());
         }
@@ -803,7 +803,7 @@ impl Core<'_> {
             self.areas.certificate.zeroize();
             // The number of a certificate taken while the records were written is of the group state
             // before: none is held to write any more.
-            self.store.unqueue(self.store_table, |content| *content == StoreContent::CertificateNumber);
+            StoreQueue::unqueue(self.store_table, |content| *content == StoreContent::CertificateNumber);
             self.end_transfers(None, EndReason::GroupStateChanged);
             self.restart_transfer_numbers();
             self.go_on_as_member(held);

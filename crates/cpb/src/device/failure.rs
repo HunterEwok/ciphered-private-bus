@@ -26,41 +26,39 @@ macro_rules! here {
 pub(crate) use here;
 
 /// `api.md` 2.2: the memory of an object.
-pub const SECTION_MEMORY: &CStr = c"api 2.2";
+pub(crate) const SECTION_MEMORY: &CStr = c"api 2.2";
 /// `api.md` 2.3: structure sizes.
 pub const SECTION_STRUCTURE_SIZES: &CStr = c"api 2.3";
 /// `api.md` A.5: the status of an argument out of its range or a pointer that must not be NULL.
 pub const SECTION_ARGUMENTS: &CStr = c"api A.5";
 /// `api.md` 2.5: randomness.
-pub const SECTION_RANDOMNESS: &CStr = c"api 2.5";
+pub(crate) const SECTION_RANDOMNESS: &CStr = c"api 2.5";
 /// `api.md` 2.6: bytes given and lent in parts.
-pub const SECTION_PARTS: &CStr = c"api 2.6";
+pub(crate) const SECTION_PARTS: &CStr = c"api 2.6";
 /// `api.md` 3.1: the start of a core.
 pub const SECTION_START: &CStr = c"api 3.1";
 /// `api.md` 3.4: the end of a core.
-pub const SECTION_END: &CStr = c"api 3.4";
+pub(crate) const SECTION_END: &CStr = c"api 3.4";
 /// `api.md` 4.2: time.
-pub const SECTION_TIME: &CStr = c"api 4.2";
+pub(crate) const SECTION_TIME: &CStr = c"api 4.2";
 /// `api.md` 5.1: messages to send.
-pub const SECTION_TRANSMIT: &CStr = c"api 5.1";
+pub(crate) const SECTION_TRANSMIT: &CStr = c"api 5.1";
 /// `api.md` 5.4: signature requests.
-pub const SECTION_SIGNATURES: &CStr = c"api 5.4";
+pub(crate) const SECTION_SIGNATURES: &CStr = c"api 5.4";
 /// Format 7.1: the session announcement and the session.
-pub const SECTION_SESSION: &CStr = c"format 7.1";
+pub(crate) const SECTION_SESSION: &CStr = c"format 7.1";
 /// `api.md` 5.2: records and their confirmation.
-pub const SECTION_RECORDS: &CStr = c"api 5.2";
+pub(crate) const SECTION_RECORDS: &CStr = c"api 5.2";
 /// `api.md` 9.3: debug and release.
-pub const SECTION_DIAGNOSTICS: &CStr = c"api 9.3";
+pub(crate) const SECTION_DIAGNOSTICS: &CStr = c"api 9.3";
 /// `api.md` 10: the limits of an object.
-pub const SECTION_LIMITS: &CStr = c"api 10";
+pub(crate) const SECTION_LIMITS: &CStr = c"api 10";
 /// Format 4.11: the cipher suites a device supports.
 pub const SECTION_SUITES: &CStr = c"format 4.11";
 /// Format 13.2: numbers that do not wrap.
-pub const SECTION_NUMBERS: &CStr = c"format 13.2";
-/// Format 15: the random seed.
-pub const SECTION_SEED: &CStr = c"format 15";
+pub(crate) const SECTION_NUMBERS: &CStr = c"format 13.2";
 /// `api.md` 7.4: the removal of a device from the group.
-pub const SECTION_REMOVAL: &CStr = c"api 7.4";
+pub(crate) const SECTION_REMOVAL: &CStr = c"api 7.4";
 
 /// Why a call of the core did not do what it was asked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

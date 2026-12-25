@@ -2822,7 +2822,9 @@ cpb_status cpb_core_certify_group_state(cpb_core *core, uint64_t now);
 /**
  * Host: makes a bootstrapping code for one new device, optionally naming its key, valid for a
  * limited time, and writes it for the application to carry to the new device outside the bus
- * (format 8.1). Not thread-safe: call it for one object from one thread at a time.
+ * (format 8.1). CPB_STATUS_CAPACITY if max_bootstrapping_codes places are taken; a closed code may
+ * hold its place until the application takes events. Not thread-safe: call it for one object from
+ * one thread at a time.
  *
  * @param core The core.
  * @param now The monotonic time in milliseconds.
@@ -2960,11 +2962,12 @@ cpb_status cpb_core_open_short_code_window(
 cpb_status cpb_core_close_short_code_window(cpb_core *core, uint64_t now);
 
 /**
- * Host: takes the digits of a short bootstrapping code that a person typed, for one bootstrapping
- * and a limited time, and answers the next ShortCodeAnnouncement with them. It closes the code
- * after CPB_MAX_SHORT_CODE_FAILURES failed checks, and in suite 0x0005 also after
- * CPB_MAX_SHORT_CODE_FAILURES_IN_A_ROW in a row, until a person types it again (format 8.6). Not
- * thread-safe: call it for one object from one thread at a time.
+ * Host: takes the digits of a short bootstrapping code that a person entered, directly or through a
+ * group member that conveys it, for one bootstrapping and a limited time, and answers the next
+ * ShortCodeAnnouncement with them. It closes the code after CPB_MAX_SHORT_CODE_FAILURES failed
+ * checks, and in suite 0x0005 also after CPB_MAX_SHORT_CODE_FAILURES_IN_A_ROW in a row, until a
+ * person types it again (format 8.6). Not thread-safe: call it for one object from one thread at a
+ * time.
  *
  * @param core The core.
  * @param now The monotonic time in milliseconds.
@@ -2985,9 +2988,10 @@ cpb_status cpb_core_enter_short_code(
 /**
  * Host: closes an open bootstrapping code at once, as when its time passes; a bootstrapping begun
  * with it and not yet ended ends as failed. The core reports CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED
- * with CPB_CODE_REVOKED (format 8.1, 8.6). CPB_STATUS_INVALID_ARGUMENT for a number of no open
- * code, also of one that has closed already. Not thread-safe: call it for one object from one
- * thread at a time.
+ * with CPB_CODE_REVOKED (format 8.1, 8.6). The place of the code is then free for a new one, unless
+ * a code that closed earlier in it is still to be reported. CPB_STATUS_INVALID_ARGUMENT for a
+ * number of no open code, also of one that has closed already. Not thread-safe: call it for one
+ * object from one thread at a time.
  *
  * @param core The core.
  * @param now The monotonic time in milliseconds.

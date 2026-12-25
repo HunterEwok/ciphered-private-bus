@@ -218,6 +218,10 @@ cpb_protocols_status cpb_protocols_set_description_texts(cpb_protocols * protoco
     (void)protocols; (void)manufacturer; (void)model; (void)software_version; return CPB_PROTOCOLS_STATUS_CORE_REFUSED;
 }
 
+cpb_protocols_status cpb_protocols_set_device_kind(cpb_protocols * protocols, uint16_t appearance, const char * os_name, const char * os_version) {
+    (void)protocols; (void)appearance; (void)os_name; (void)os_version; return CPB_PROTOCOLS_STATUS_CORE_REFUSED;
+}
+
 cpb_protocols_status cpb_protocols_request_description(cpb_protocols * protocols, cpb_core * core, uint64_t now, const cpb_key_reference * responder, uint32_t max_response_length, const uint16_t * asked, size_t asked_count, cpb_exchange_id * exchange) {
     (void)protocols; (void)core; (void)now; (void)responder; (void)max_response_length; (void)asked; (void)asked_count; (void)exchange; return CPB_PROTOCOLS_STATUS_CORE_REFUSED;
 }

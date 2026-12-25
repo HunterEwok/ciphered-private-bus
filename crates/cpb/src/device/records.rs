@@ -48,35 +48,29 @@ use super::host;
 use super::names::{KeyLocation, RecordKind};
 
 /// Bytes of `kind` and `form`, which every record begins with.
+#[doc(hidden)]
 pub const RECORD_HEADER_LENGTH: usize = 4;
 
 /// The form of `CPB_RECORD_DEVICE_KEY` that this library writes.
-pub const DEVICE_KEY_FORM: u16 = 1;
+pub(crate) const DEVICE_KEY_FORM: u16 = 1;
 
 /// The form of `CPB_RECORD_BOOT_COUNT_AND_SEED` that this library writes.
-pub const BOOT_COUNT_AND_SEED_FORM: u16 = 1;
+pub(crate) const BOOT_COUNT_AND_SEED_FORM: u16 = 1;
 
 /// The form of `CPB_RECORD_REMOVED` that this library writes.
-pub const REMOVED_FORM: u16 = 1;
+pub(crate) const REMOVED_FORM: u16 = 1;
 
-/// Bytes of the record of the removal in its form 1: the header and `group_state_number`.
-pub const REMOVED_LENGTH: usize = RECORD_HEADER_LENGTH + GROUP_STATE_NUMBER_LENGTH;
 /// The form of `CPB_RECORD_SHOWN_GROUP_STATE` that this library writes.
-pub const SHOWN_GROUP_STATE_FORM: u16 = 1;
-/// Bytes of the record of the group state a new device was shown.
-pub const SHOWN_GROUP_STATE_LENGTH: usize = RECORD_HEADER_LENGTH + GROUP_STATE_NUMBER_LENGTH;
-
-/// Bytes of a group state number.
-const GROUP_STATE_NUMBER_LENGTH: usize = 4;
+pub(crate) const SHOWN_GROUP_STATE_FORM: u16 = 1;
 
 /// The index of a record of which the core keeps one.
-pub const ONLY_INDEX: u32 = 0;
+pub(crate) const ONLY_INDEX: u32 = 0;
 
 /// `location` of a device key whose private key the core holds.
-pub const LOCATION_IN_LIBRARY: u8 = 0;
+pub(crate) const LOCATION_IN_LIBRARY: u8 = 0;
 
 /// `location` of a device key held by a key store outside the library.
-pub const LOCATION_EXTERNAL: u8 = 1;
+pub(crate) const LOCATION_EXTERNAL: u8 = 1;
 
 /// Bytes of `cipher_suite` and `location` of the device key record.
 const DEVICE_KEY_FIXED_FIELDS: usize = 3;
@@ -88,7 +82,7 @@ const BOOT_COUNT_LENGTH: usize = 4;
 const RESEED_COUNTER_LENGTH: usize = 8;
 
 /// Bytes of the record of the boot count and the random seed in its form 1.
-pub const BOOT_COUNT_AND_SEED_LENGTH: usize =
+pub(crate) const BOOT_COUNT_AND_SEED_LENGTH: usize =
     RECORD_HEADER_LENGTH + BOOT_COUNT_LENGTH + OUTPUT_LENGTH + OUTPUT_LENGTH + RESEED_COUNTER_LENGTH;
 
 /// The least `reseed_counter` of a working state of `HMAC_DRBG` (SP 800-90A, Section 10.1.2.3).
@@ -114,25 +108,26 @@ const RECORDS_SECTION: &str = "api 5.2";
 
 /// Why a record is not read: the status, and the field of the form that is wrong.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc(hidden)]
 pub struct RecordRefusal {
     /// `CPB_STATUS_INVALID_RECORD`, `CPB_STATUS_RECORD_TOO_NEW` or
     /// `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE`.
-    pub status: Status,
+    pub(crate) status: Status,
     /// The field.
-    pub field: &'static str,
+    pub(crate) field: &'static str,
 }
 
 impl RecordRefusal {
     /// `CPB_STATUS_INVALID_RECORD` at `field`.
     #[must_use]
-    pub const fn invalid(field: &'static str) -> Self {
+    pub(crate) const fn invalid(field: &'static str) -> Self {
         Self { status: Status::InvalidRecord, field }
     }
 }
 
 /// The form of `kind` this library writes, or `None` for a kind it writes no record of yet.
 #[must_use]
-pub const fn current_form(kind: RecordKind) -> Option<u16> {
+pub(crate) const fn current_form(kind: RecordKind) -> Option<u16> {
     match kind {
         RecordKind::DeviceKey => Some(DEVICE_KEY_FORM),
         RecordKind::BootCountAndSeed => Some(BOOT_COUNT_AND_SEED_FORM),
@@ -163,13 +158,13 @@ pub const fn current_form(kind: RecordKind) -> Option<u16> {
 
 /// Whether the record of `kind` holds a private key or a random seed (`cpb_store.secret`).
 #[must_use]
-pub const fn device_key_is_secret(location: KeyLocation) -> bool {
+pub(crate) const fn device_key_is_secret(location: KeyLocation) -> bool {
     matches!(location, KeyLocation::InLibrary)
 }
 
 /// Bytes of the device key record of `suite` held at `location`, in its current form.
 #[must_use]
-pub fn device_key_length(suite: CipherSuite, location: KeyLocation) -> usize {
+pub(crate) fn device_key_length(suite: CipherSuite, location: KeyLocation) -> usize {
     let candidate = match location {
         KeyLocation::InLibrary => device_candidate_length(suite),
         KeyLocation::External => 0,
@@ -182,7 +177,7 @@ pub fn device_key_length(suite: CipherSuite, location: KeyLocation) -> usize {
 
 /// The longest record of the current forms with `suite`.
 #[must_use]
-pub fn largest_record(suite: CipherSuite) -> usize {
+pub(crate) fn largest_record(suite: CipherSuite) -> usize {
     device_key_length(suite, KeyLocation::InLibrary)
         .max(BOOT_COUNT_AND_SEED_LENGTH)
         .max(group::longest_group_record(suite))
@@ -193,11 +188,12 @@ pub fn largest_record(suite: CipherSuite) -> usize {
 
 /// The kind and the form a record begins with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[doc(hidden)]
 pub struct RecordHeader {
     /// `kind`.
     pub kind: u16,
     /// `form`.
-    pub form: u16,
+    pub(crate) form: u16,
 }
 
 impl RecordHeader {
@@ -234,15 +230,16 @@ impl RecordHeader {
 /// The device key record: its suite, where the private key is, the candidate the key pair is made
 /// from when the core holds it, and the public key.
 #[derive(Clone, Copy, PartialEq, Eq)]
+#[doc(hidden)]
 pub struct DeviceKeyRecord<'a> {
     /// `cipher_suite`.
-    pub suite: CipherSuite,
+    pub(crate) suite: CipherSuite,
     /// `location`.
-    pub location: KeyLocation,
+    pub(crate) location: KeyLocation,
     /// `candidate`; empty for a key held outside.
-    pub candidate: &'a [u8],
+    pub(crate) candidate: &'a [u8],
     /// `public_key`.
-    pub public_key: &'a [u8],
+    pub(crate) public_key: &'a [u8],
 }
 
 impl core::fmt::Debug for DeviceKeyRecord<'_> {
@@ -271,6 +268,7 @@ const fn seed_place(field: &'static str) -> Place {
 /// # Errors
 ///
 /// `CPB_STATUS_INVALID_RECORD` for a length other than that of the form.
+#[doc(hidden)]
 pub fn decode_removed(bytes: &[u8]) -> Result<u32, RecordRefusal> {
     read_group_state_number(bytes, REMOVED_RECORD)
 }
@@ -280,6 +278,7 @@ pub fn decode_removed(bytes: &[u8]) -> Result<u32, RecordRefusal> {
 /// # Errors
 ///
 /// `CPB_STATUS_INVALID_RECORD` for a length other than that of the form.
+#[doc(hidden)]
 pub fn decode_shown_group_state(bytes: &[u8]) -> Result<u32, RecordRefusal> {
     read_group_state_number(bytes, SHOWN_GROUP_STATE_RECORD)
 }
@@ -303,7 +302,7 @@ fn read_group_state_number(bytes: &[u8], record: &'static str) -> Result<u32, Re
 /// # Errors
 ///
 /// `CPB_STATUS_INTERNAL` if `out` is too short, which the core never gives.
-pub fn encode_removed(group_state_number: u32, out: &mut [u8]) -> Result<usize, Status> {
+pub(crate) fn encode_removed(group_state_number: u32, out: &mut [u8]) -> Result<usize, Status> {
     write_group_state_number(RecordKind::Removed, REMOVED_FORM, REMOVED_RECORD, group_state_number, out)
 }
 
@@ -313,7 +312,7 @@ pub fn encode_removed(group_state_number: u32, out: &mut [u8]) -> Result<usize, 
 /// # Errors
 ///
 /// `CPB_STATUS_INTERNAL` if `out` is too short, which the core never gives.
-pub fn encode_shown_group_state(group_state_number: u32, out: &mut [u8]) -> Result<usize, Status> {
+pub(crate) fn encode_shown_group_state(group_state_number: u32, out: &mut [u8]) -> Result<usize, Status> {
     let (kind, form) = (RecordKind::ShownGroupState, SHOWN_GROUP_STATE_FORM);
     write_group_state_number(kind, form, SHOWN_GROUP_STATE_RECORD, group_state_number, out)
 }
@@ -346,6 +345,7 @@ fn write_group_state_number(
 /// `CPB_STATUS_UNSUPPORTED_CIPHER_SUITE` for a suite the configuration does not name;
 /// `CPB_STATUS_INVALID_RECORD` for any other field out of its range, a `location` other than that
 /// of the configuration, or a length other than that of the fields.
+#[doc(hidden)]
 pub fn decode_device_key<'a>(bytes: &'a [u8], config: &Config) -> Result<DeviceKeyRecord<'a>, RecordRefusal> {
     let refused = |error: crate::codec::DecodeError| RecordRefusal::invalid(error.place.field);
     let mut reader = Reader::new(bytes);
@@ -382,7 +382,7 @@ pub fn decode_device_key<'a>(bytes: &'a [u8], config: &Config) -> Result<DeviceK
 ///
 /// `CPB_STATUS_INTERNAL` if `out` is too short or a field has a length other than its suite's,
 /// which the core never gives.
-pub fn encode_device_key(record: &DeviceKeyRecord<'_>, out: &mut [u8]) -> Result<usize, Status> {
+pub(crate) fn encode_device_key(record: &DeviceKeyRecord<'_>, out: &mut [u8]) -> Result<usize, Status> {
     let location = match record.location {
         KeyLocation::InLibrary => LOCATION_IN_LIBRARY,
         KeyLocation::External => LOCATION_EXTERNAL,
@@ -417,6 +417,7 @@ pub fn encode_device_key(record: &DeviceKeyRecord<'_>, out: &mut [u8]) -> Result
 ///
 /// `CPB_STATUS_INVALID_RECORD` for a length other than that of the form, or a reseed counter that
 /// no working state has.
+#[doc(hidden)]
 pub fn decode_boot_count_and_seed(bytes: &[u8]) -> Result<(u32, HmacDrbg), RecordRefusal> {
     let refused = |error: crate::codec::DecodeError| RecordRefusal::invalid(error.place.field);
     let mut reader = Reader::new(bytes);
@@ -441,7 +442,7 @@ pub fn decode_boot_count_and_seed(bytes: &[u8]) -> Result<(u32, HmacDrbg), Recor
 /// # Errors
 ///
 /// `CPB_STATUS_INTERNAL` if `out` is too short, which the core never gives.
-pub fn encode_boot_count_and_seed(boot_count: u32, drbg: &HmacDrbg, out: &mut [u8]) -> Result<usize, Status> {
+pub(crate) fn encode_boot_count_and_seed(boot_count: u32, drbg: &HmacDrbg, out: &mut [u8]) -> Result<usize, Status> {
     let kind = u16::try_from(RecordKind::BootCountAndSeed.value()).map_err(|_| Status::Internal)?;
     let (value, key, reseed_counter) = drbg.state();
     let mut writer = SliceWriter::new(out);

@@ -8,7 +8,7 @@ use cpb_application_protocols_sys::{cpb_exchange_outcome, cpb_request_execution,
 use cpb_application_protocols_tests::messages::{
     DEVICE_DESCRIPTION, ECHO, Entry, TRANSFER_RECEIPT, code, from_hex, hex,
 };
-use cpb_application_protocols_tests::protocols::{Definition, DescriptionSetup, Ended, Setup};
+use cpb_application_protocols_tests::protocols::{Definition, DescriptionSetup, DeviceKind, Ended, Setup};
 use cpb_application_protocols_tests::scenes::{ANSWERER, ASKER, told_outcome};
 use cpb_application_protocols_tests::stand::{FILES, LAMP, LAMP_NAME, OK, Stand, everything, files, lamp};
 use cpb_application_protocols_tests::test_name;
@@ -25,13 +25,18 @@ const GROUP_STATE_NUMBER: u32 = 12;
 const TRANSFER_NUMBER: u32 = 5;
 /// The longest request of the lamp of A.2, in data packets.
 const LAMP_LENGTH: u32 = 4;
+/// The kind of the lamp of A.2 and its operating system.
+const DESK_LIGHT: u16 = 0x0585;
+const OS_NAME: &str = "linux";
+const OS_VERSION: &str = "6.12";
 
 const ECHO_REQUEST: &str = "01 00000007 0000002a 00000003 00000001 cafe";
 const ECHO_RESPONSE: &str = "02 00000007 0000002a cafe";
 const DESCRIPTION_REQUEST: &str = "01 00000007 0000002c 00000003 00000001 00";
 const DESCRIPTION_RESPONSE: &str = "02 00000007 0000002c 07 4578616d706c65 06 4c616d702032 00 0025 \
                                     0001 00000001 00 0002 00000001 00 \
-                                    f001 00000004 10 636f6d2e6578616d706c652e6c616d70";
+                                    f001 00000004 10 636f6d2e6578616d706c652e6c616d70 \
+                                    0585 05 6c696e7578 04 362e3132";
 const RECEIPT_REQUEST: &str = "01 00000007 0000002b 00000003 00000001 00000007 0000000c 00000005";
 const RECEIPT_RESPONSE: &str = "02 00000007 0000002b 01";
 const ERROR: &str = "03 00000007 0000002e 0005";
@@ -54,6 +59,7 @@ fn device_of_the_examples(with_receipts: bool) -> Setup {
     Setup {
         description: Some(description),
         receipt: with_receipts.then_some(true),
+        kind: Some(DeviceKind { appearance: DESK_LIGHT, os_name: Some(OS_NAME), os_version: Some(OS_VERSION) }),
         definitions: if with_receipts { vec![lamp, files()] } else { vec![lamp] },
         ..everything()
     }
@@ -181,6 +187,9 @@ fn the_library_takes_the_answers_of_the_examples() -> Result<(), Failure> {
                     Entry::new(DEVICE_DESCRIPTION, 1, ""),
                     Entry::new(LAMP, LAMP_LENGTH, LAMP_NAME),
                 ]
+            && description.appearance == DESK_LIGHT
+            && description.os_name == OS_NAME.as_bytes()
+            && description.os_version == OS_VERSION.as_bytes()
     });
     stand.check(&["E-002"], "A.2", "the description of the example", &told_outcome(ended.as_ref()), held)?;
 

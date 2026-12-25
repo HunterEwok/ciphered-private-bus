@@ -21,6 +21,7 @@ use super::events::{EVENT_KIND_PACKET_ACCEPTED, EVENT_KIND_TRANSFER_OPENED, Even
 use super::host::{self, FIRST_HOST_NUMBER};
 use super::log::KeyReference;
 use super::names::{KeyLocation, RecordKind, Role, Rule, StopReason};
+use super::store::StoreQueue;
 use super::unit_group_support::*;
 use super::unit_packets_support::{CertificateFields, device_private, issued_record, sealed_by};
 use super::unit_pipes_support::*;
@@ -701,7 +702,7 @@ fn a_certificate_signed_while_the_table_of_records_is_full_is_written_once_it_ha
     let core = &mut nodes[HOST].core;
     // New sessions fill the table with records of their boot counts.
     let mut rounds = Rounds::default();
-    while core.store.has_room(core.store_table, 1) {
+    while StoreQueue::has_room(core.store_table, 1) {
         rounds.begin();
         core.start_session(LATER).unwrap();
     }

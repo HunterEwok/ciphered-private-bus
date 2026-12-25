@@ -14,7 +14,7 @@ use super::events::Event;
 use super::failure::{Failure, here};
 use super::kept::longest_kept_update;
 use super::peers::Peer;
-use super::store::StoreContent;
+use super::store::{StoreContent, StoreQueue};
 use super::transmit::{Destination, Lending};
 use crate::codec::CipherSuite;
 use crate::status::Status;
@@ -61,14 +61,14 @@ impl Core<'_> {
         // The largest boot count has no session after it: the core stops (format 13.2).
         let events = if self.boot_count.checked_add(1).is_none() { LAST_SESSION_EVENTS } else { CLOSURE_EVENTS };
         let room = self.events.room(self.event_table);
-        if room < events.min(self.event_table.len()) || !self.store.has_room(self.store_table, SESSION_RECORDS) {
+        if room < events.min(self.event_table.len()) || !StoreQueue::has_room(self.store_table, SESSION_RECORDS) {
             return Ok(false);
         }
         self.closure = Closure::Taken;
         if let Some(hosted) = self.hosted.as_mut() {
             hosted.draft = None;
         }
-        self.store.unqueue(self.store_table, |content| matches!(content, StoreContent::IssuedCertificate { .. }));
+        StoreQueue::unqueue(self.store_table, |content| matches!(content, StoreContent::IssuedCertificate { .. }));
         self.drop_approved();
         // A table of one event holds only that the core stopped.
         if room >= events {

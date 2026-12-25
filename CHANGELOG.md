@@ -70,7 +70,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   links it into a C program in which two devices use each protocol.
 - Example application `crates/cpb-tcp-example`: a command-line program for macOS and Linux that
   makes a group, lets a device join it with a bootstrapping code and exchanges messages over TCP
-  with the application protocols. It is not a part of the bus.
+  with the application protocols. It is not a part of the bus. It keeps the key of the next owner in a
+  directory of its own, refuses files that other users can read, and goes on with a group that it was
+  stopped while making.
 - Second implementation of ML-DSA for devices with little memory, chosen when the library is built:
   the C library mldsa-native v2.0.0, unchanged, in `crates/cpb-mldsa-native`. The default stays the
   crate `ml-dsa`. `crates/cpb/README.md` says how to build with it, and CI tests and measures it.
@@ -141,7 +143,18 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 - Application protocols above the bus in `docs/spec/application-protocols.md`: the form Request and
   Response, with which a device answers a request and recognizes repeated copies of it, and the protocols
   Echo (0x0001), Device Description (0x0002) and Transfer Receipt (0x0003), the first numbers in the
-  registry of application protocols of the message format.
+  registry of application protocols of the message format. A description can state the kind of
+  device, as a Bluetooth appearance value, and the name and version of its operating system.
+- Application protocol Object Transfer (0x0004) in `docs/spec/object-transfer.md`: the recipient of
+  a file or other large object reads it in ranges, goes on after a new session or a new group state,
+  and checks the whole by its hash. The same protocol carries the application data whose hash the
+  group owner approves with the group state. It is not implemented yet.
+- Application protocol Membership Request (0x0005) in `docs/spec/membership-request.md`: a group
+  member conveys the bootstrapping code of a new device to the host, obtains a code that the host
+  issues, asks what has become of a code, and tells the host that it is leaving the group. The group
+  owner decides on the host as before. A short bootstrapping code can thus be entered on the host
+  through a group member, which the goals and the message format now say. The protocol is not
+  implemented yet.
 - C interface of the bus in `docs/spec/api.md`, part of the specification with the goals, the
   glossary and the message format: a core without input or output that the
   application drives with messages, time, random bytes and commands, and that answers with
@@ -180,6 +193,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   protocols.
 - Terminology check with [Vale](https://vale.sh) in the hygiene check (CI and Git hooks);
   rules in `.github/vale/`.
+- One required check for pull requests: `ci-ok`, the last job of `ci.yml`, which calls the other workflows, is
+  green only when every job passed. `check_required_jobs.py` fails when it does not wait for a job.
 - Linters in CI and the pre-commit hook: ShellCheck, Ruff, wemake-python-styleguide (bare
   numbers and long names), typos, markdownlint-cli2, actionlint, editorconfig-checker, and
   lychee for links on every pull request and weekly.
@@ -205,9 +220,24 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   tool configuration files, bot identities, and tool-named branches), and limits commit identities to the
   maintainer's only on the maintainer's own pull requests. A pre-push hook checks the
   branch name and the commits before they leave the machine. It has unit tests.
+- The crate `cpb` shows a program in Rust only what `docs/versioning.md` promises: the modules `device`,
+  `owner_key` and `status`, and of `codec` the cipher suites, their lengths and the kinds of message. The
+  reading and writing of messages and records, the cryptography of the suites and the counting toward
+  the limits are no longer part of its interface. The enumerations and structures that may grow
+  (`Status`, `Event`, `Rule`, `RecordKind`, `StopReason`, `EndReason`, `MessageKind`, `CipherSuite`,
+  `LogRecord`, `CoreState`, `Limits`) are marked `#[non_exhaustive]`: a program handles a value it does
+  not know, and fills `Limits` and `LogRecord` starting from their defaults. New are
+  `CipherSuite::is_built`, which says whether the build holds a suite, and `MessageKind::of_message`,
+  which gives the kind of a message from its first bytes. The interface in C does not change.
 
 ### Fixed
 
+- The place of a bootstrapping code that closed is free for the next code at once, whatever closed it: its
+  time, the checks of a short code, the application, or a bootstrapping, from when its admission request
+  is reported. It was held until the application had taken `CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED`, so a
+  host whose events were not taken refused new codes with `CPB_STATUS_CAPACITY`. A place keeps one closed
+  code that the application is not told of yet; a second one that closes there keeps the place until
+  the first is told. No event is lost.
 - `cpb_core_drop_admission_request` for a new device that the draft adds takes its line out of the draft
   too, so a group state approved afterwards does not name the device refused. Between the approval of a
   group state that adds the device and its acceptance the call gives `CPB_STATUS_WRONG_STATE`.
@@ -230,3 +260,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   state or session no longer makes the core refuse the first new transfers of a sender; an error kept
   in debug mode loses its diagnostic when the diagnostics mode changes to release. The memory plan
   of the protocols takes the receive window of the core.
+- C interface of the application protocols: `NULL` in place of the core is
+  `CPB_PROTOCOLS_STATUS_INVALID_ARGUMENT`, no longer a refusal of the core; the bytes of an event are read
+  before the core is called again; a definition is read only in the fields that its form uses; and the
+  header says which bytes an application copies, when it calls `cpb_protocols_advance` and which refusals
+  last. CI compares the functions of both static libraries with their headers.

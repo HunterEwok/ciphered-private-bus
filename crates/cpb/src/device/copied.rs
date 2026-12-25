@@ -12,7 +12,7 @@
 //!
 //! The core keeps a slot for each copied key, `max_copied_keys` of them and one more for its own
 //! key, which evidence about any other key never takes, and a place of
-//! [`held_evidence_room`] bytes for each slot in its area of evidence, which holds the record of
+//! `held_evidence_room` bytes for each slot in its area of evidence, which holds the record of
 //! the evidence whole, its header included, so that it is written and given back in its place.
 //! The life of a slot at a group member:
 //!
@@ -60,7 +60,7 @@ use super::peers::{PeerPart, peer_part};
 use super::receive::{Discard, MemberKey, Refusal};
 use super::records::{RECORD_HEADER_LENGTH, RecordRefusal};
 use super::session::{Announcing, held_group};
-use super::store::StoreContent;
+use super::store::{StoreContent, StoreQueue};
 use super::transfers::EndReason;
 use super::transmit::Destination;
 use crate::codec::{
@@ -76,17 +76,17 @@ use crate::status::Status;
 const SECTION_EVIDENCE: &core::ffi::CStr = c"format 7.3";
 
 /// The form of `CPB_RECORD_COPIED_KEY_EVIDENCE` that this library writes.
-pub const EVIDENCE_FORM: u16 = 1;
+pub(crate) const EVIDENCE_FORM: u16 = 1;
 
 /// The form of `CPB_RECORD_COPIED_KEY_REFERENCE` that this library writes.
-pub const REFERENCE_FORM: u16 = 1;
+pub(crate) const REFERENCE_FORM: u16 = 1;
 
 /// Bytes of a cipher suite.
 const SUITE_LENGTH: usize = 2;
 
 /// Slots beside `max_copied_keys` for evidence about the own key, the last of the table: such
 /// evidence always has its place, so that the device stops (format 7.3; goal 8).
-pub const OWN_EVIDENCE_SLOTS: usize = 1;
+pub(crate) const OWN_EVIDENCE_SLOTS: usize = 1;
 
 /// Bytes of the fields of the two records before the evidence or the key reference: the header
 /// and the cipher suite.
@@ -102,16 +102,16 @@ const REFERENCE_RECORD: &str = "CopiedKeyReferenceRecord";
 /// evidence of this minor version and [`TAIL_ALLOWANCE`] more (format 3.3, 13.4). Longer evidence
 /// is not taken, and its log record names `CPB_CHECK_CAPACITY`.
 #[must_use]
-pub fn held_evidence_room(suite: CipherSuite) -> usize {
+pub(crate) fn held_evidence_room(suite: CipherSuite) -> usize {
     FIXED_FIELDS.saturating_add(longest_copied_key_evidence(suite)).saturating_add(TAIL_ALLOWANCE)
 }
 
 /// Bytes of the longest record of a key reference.
-pub const LONGEST_REFERENCE_RECORD: usize = FIXED_FIELDS + super::log::MAX_HASH_LENGTH;
+pub(crate) const LONGEST_REFERENCE_RECORD: usize = FIXED_FIELDS + super::log::MAX_HASH_LENGTH;
 
 /// Bytes of the record of a key reference of `suite`.
 #[must_use]
-pub fn reference_record_length(suite: CipherSuite) -> usize {
+pub(crate) fn reference_record_length(suite: CipherSuite) -> usize {
     FIXED_FIELDS.saturating_add(suite.lengths().hash)
 }
 
@@ -879,7 +879,7 @@ impl Core<'_> {
             }
             return Ok(());
         }
-        if !self.own_announcement_is_signed() || !self.store.has_room(self.store_table, 1) {
+        if !self.own_announcement_is_signed() || !StoreQueue::has_room(self.store_table, 1) {
             return Ok(());
         }
         let length = self.finish_own_evidence(slot, written)?;
@@ -914,7 +914,7 @@ impl Core<'_> {
         });
         let Some((slot, length)) = owed else { return Ok(None) };
         // A host is to be a group member of another before it hands evidence on.
-        if self.group.is_some_and(|held| held.is_host()) || !self.store.has_room(self.store_table, 1) {
+        if self.group.is_some_and(|held| held.is_host()) || !StoreQueue::has_room(self.store_table, 1) {
             return Ok(None);
         }
         let host = self.held_host_reference()?;

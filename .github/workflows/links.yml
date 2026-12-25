@@ -9,19 +9,13 @@
 name: links
 
 on:
-  push:
-    branches: ["main"]
-  pull_request:
+  workflow_call:
   schedule:
     - cron: "17 6 * * 1"
   workflow_dispatch:
 
 permissions:
   contents: read
-
-concurrency:
-  group: links-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
 
 jobs:
   links:

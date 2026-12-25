@@ -44,12 +44,12 @@ use cpb_application_protocols::ErrorCode;
 use cpb_ffi::{API_VERSION_MAJOR_SHIFT, API_VERSION_MINOR_SHIFT};
 
 mod core_device;
-pub mod exchange_api;
+mod exchange_api;
 mod memory;
-pub mod setup_api;
-pub mod standard_api;
+mod setup_api;
+mod standard_api;
 mod status;
-pub mod structures;
+mod structures;
 
 #[cfg(test)]
 mod argument_tests;

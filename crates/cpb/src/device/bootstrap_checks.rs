@@ -36,7 +36,7 @@ const UNNAMED_START: usize = 3;
 
 /// Why a message of bootstrapping is not taken.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Refused {
+pub(crate) enum Refused {
     /// It breaks this rule, and is discarded.
     Rule(Rule),
     /// The provider fails, a defect.
@@ -70,7 +70,7 @@ const fn require(holds: bool, rule: Rule) -> Result<(), Refused> {
 /// # Errors
 ///
 /// The provider fails, a defect.
-pub fn key_reference(crypto: &dyn SuiteCrypto, device_key: &[u8]) -> Result<KeyReference, Failure> {
+pub(crate) fn key_reference(crypto: &dyn SuiteCrypto, device_key: &[u8]) -> Result<KeyReference, Failure> {
     let mut hash = [0; MAX_HASH_LENGTH];
     let reference = hash.get_mut(..crypto.suite().lengths().hash).ok_or_else(|| internal(here!()))?;
     let input = RefHashInput { label: label::KEY_REFERENCE, value: RefHashValue::Bytes(device_key) };
@@ -84,7 +84,7 @@ pub fn key_reference(crypto: &dyn SuiteCrypto, device_key: &[u8]) -> Result<KeyR
 /// # Errors
 ///
 /// A field of the Group has the wrong length for `suite`, or the sink is full.
-pub fn write_new_device_content(
+pub(crate) fn write_new_device_content(
     suite: CipherSuite,
     names: &CodeNames<'_>,
     to_be_signed: &dyn Fn(&mut dyn Sink) -> Result<(), EncodeError>,
@@ -144,7 +144,7 @@ fn new_device_signature_verifies(
 ///
 /// `CPB_CHECK_BOOTSTRAPPING_CODE` for another code number, a wrong binder or a key the code does not
 /// name.
-pub fn check_new_device(
+pub(crate) fn check_new_device(
     crypto: &dyn SuiteCrypto,
     code: &ReadCode<'_>,
     announcement: &NewDeviceAnnouncement<'_>,
@@ -172,7 +172,7 @@ pub fn check_new_device(
 /// # Errors
 ///
 /// `CPB_CHECK_SIGNATURE` for a signature that does not verify.
-pub fn check_new_device_signature(
+pub(crate) fn check_new_device_signature(
     crypto: &dyn SuiteCrypto,
     names: &CodeNames<'_>,
     announcement: &NewDeviceAnnouncement<'_>,
@@ -186,13 +186,13 @@ pub fn check_new_device_signature(
 
 /// One side of a bootstrapping exchange as its messages name it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ExchangeSide<'a> {
+pub(crate) struct ExchangeSide<'a> {
     /// The key reference, Nh bytes.
-    pub device: &'a [u8],
+    pub(crate) device: &'a [u8],
     /// The session reference, Nh bytes.
-    pub session: &'a [u8],
+    pub(crate) session: &'a [u8],
     /// The boot count.
-    pub boot_count: u32,
+    pub(crate) boot_count: u32,
 }
 
 /// Checks the bootstrap host announcement, whose whole message is `message`, at the new device `own`
@@ -205,7 +205,7 @@ pub struct ExchangeSide<'a> {
 /// # Errors
 ///
 /// `CPB_CHECK_BOOTSTRAPPING_CODE`, `CPB_CHECK_ADDRESSEE` or `CPB_CHECK_SIGNATURE`.
-pub fn check_host_answer(
+pub(crate) fn check_host_answer(
     crypto: &dyn SuiteCrypto,
     code: &ReadCode<'_>,
     own: &ExchangeSide<'_>,
@@ -231,17 +231,17 @@ pub fn check_host_answer(
 
 /// The new device announcement a host answered, as the answer to it must repeat it (format 8.4).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct AnsweredDevice<'a> {
+pub(crate) struct AnsweredDevice<'a> {
     /// The code number, Nh bytes.
-    pub code_number: &'a [u8],
+    pub(crate) code_number: &'a [u8],
     /// The key reference of the new device, Nh bytes.
-    pub device: &'a [u8],
+    pub(crate) device: &'a [u8],
     /// Its public key.
-    pub device_key: &'a [u8],
+    pub(crate) device_key: &'a [u8],
     /// Its session public key.
-    pub session_key: &'a [u8],
+    pub(crate) session_key: &'a [u8],
     /// Its boot count.
-    pub boot_count: u32,
+    pub(crate) boot_count: u32,
 }
 
 /// Checks the bootstrap device announcement, whose whole message is `message`, at the host `own`
@@ -253,7 +253,7 @@ pub struct AnsweredDevice<'a> {
 ///
 /// `CPB_CHECK_BOOTSTRAPPING_CODE`, `CPB_CHECK_SESSION`, `CPB_CHECK_ADDRESSEE` or
 /// `CPB_CHECK_SIGNATURE`.
-pub fn check_device_answer(
+pub(crate) fn check_device_answer(
     crypto: &dyn SuiteCrypto,
     group: &Group<'_>,
     answered: &AnsweredDevice<'_>,
@@ -276,11 +276,11 @@ pub fn check_device_answer(
 
 /// What a new device checks a bootstrap packet against: the bootstrap host announcement it took.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct AnsweringHost<'a> {
+pub(crate) struct AnsweringHost<'a> {
     /// The Group of the announcement.
-    pub group: Group<'a>,
+    pub(crate) group: Group<'a>,
     /// The public key of the host.
-    pub device_key: &'a [u8],
+    pub(crate) device_key: &'a [u8],
 }
 
 /// Checks the content of a bootstrap packet, whose `GroupState` is `state_message` as it came
@@ -291,7 +291,7 @@ pub struct AnsweringHost<'a> {
 ///
 /// `CPB_CHECK_EPOCH` for a group state of another Group, `CPB_CHECK_SIGNATURE`, `CPB_CHECK_HOST` for a
 /// line at another index or of another key, `CPB_CHECK_INCLUSION_PROOF`.
-pub fn check_bootstrap_packet(
+pub(crate) fn check_bootstrap_packet(
     crypto: &dyn SuiteCrypto,
     host: &AnsweringHost<'_>,
     content: &BootstrapPacketContent<'_>,
@@ -315,13 +315,13 @@ pub fn check_bootstrap_packet(
 /// What one side adds to the keys of a bootstrapping exchange (format 10.2). It borrows a secret: its
 /// `Debug` does not show it.
 #[derive(Clone, Copy)]
-pub struct KeyShare<'a> {
+pub(crate) struct KeyShare<'a> {
     /// The side.
-    pub side: ExchangeSide<'a>,
+    pub(crate) side: ExchangeSide<'a>,
     /// The reference of the encapsulation it made, Nh bytes.
-    pub encapsulation: &'a [u8],
+    pub(crate) encapsulation: &'a [u8],
     /// The secret it encapsulated, Nss bytes.
-    pub secret: &'a [u8],
+    pub(crate) secret: &'a [u8],
 }
 
 impl core::fmt::Debug for KeyShare<'_> {
@@ -341,7 +341,7 @@ impl core::fmt::Debug for KeyShare<'_> {
 /// # Errors
 ///
 /// A length is not that of the suite, a defect.
-pub fn exchange_keys(
+pub(crate) fn exchange_keys(
     crypto: &dyn SuiteCrypto,
     exchange: Exchange,
     group: Group<'_>,

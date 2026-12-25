@@ -24,7 +24,11 @@ pub(crate) enum Question {
     Echo,
     Description,
     Note,
-    Receipt(TransferName),
+    /// Whether a text arrived: its transfer, and the text itself to name it in the answer.
+    Receipt {
+        transfer: TransferName,
+        text: String,
+    },
 }
 
 /// One exchange that waits.
@@ -33,6 +37,8 @@ pub(crate) struct Waiting {
     pub(crate) exchange: ExchangeId,
     pub(crate) device: KeyReference,
     pub(crate) question: Question,
+    /// When it was asked first, in the time of the logical device.
+    pub(crate) asked: u64,
     /// The wait that runs now, in milliseconds.
     wait: u64,
     /// When it ends, in the time of the logical device.
@@ -50,6 +56,24 @@ pub(crate) struct GivenUp {
     pub(crate) refusal: Option<Refusal>,
 }
 
+/// What repeats the requests: the application protocols of the device.
+pub(crate) trait Requester {
+    /// Sends one more copy of the request of `exchange`.
+    fn repeat_request(&mut self, now: u64, exchange: ExchangeId) -> Result<(), Refusal>;
+    /// Waits for `exchange` no longer.
+    fn stop_waiting(&mut self, now: u64, exchange: ExchangeId) -> Result<Unknown, Refusal>;
+}
+
+impl Requester for Device {
+    fn repeat_request(&mut self, now: u64, exchange: ExchangeId) -> Result<(), Refusal> {
+        self.protocols.repeat_request(&mut self.core, now, exchange).map(|_| ())
+    }
+
+    fn stop_waiting(&mut self, now: u64, exchange: ExchangeId) -> Result<Unknown, Refusal> {
+        self.protocols.stop_waiting(&mut self.core, now, exchange)
+    }
+}
+
 /// Every exchange that waits.
 #[derive(Debug, Default)]
 pub(crate) struct Exchanges {
@@ -64,7 +88,8 @@ impl Exchanges {
     /// Waits for the response of `exchange`, begun at `now`.
     pub(crate) fn add(&mut self, now: u64, exchange: ExchangeId, device: KeyReference, question: Question) {
         let wait = first_wait();
-        self.waiting.push(Waiting { exchange, device, question, wait, until: now.saturating_add(wait), tries: 1 });
+        let until = now.saturating_add(wait);
+        self.waiting.push(Waiting { exchange, device, question, asked: now, wait, until, tries: 1 });
     }
 
     /// The exchange has its outcome.
@@ -79,8 +104,7 @@ impl Exchanges {
     }
 
     /// Repeats every request whose wait has ended. Gives those that were repeated often enough.
-    pub(crate) fn repeat(&mut self, device: &mut Device) -> Result<Vec<GivenUp>, Failure> {
-        let now = device.now();
+    pub(crate) fn repeat(&mut self, now: u64, requester: &mut impl Requester) -> Result<Vec<GivenUp>, Failure> {
         let mut given_up = Vec::new();
         for mut waiting in core::mem::take(&mut self.waiting) {
             if waiting.until > now {
@@ -90,7 +114,7 @@ impl Exchanges {
             let refusal = if waiting.tries >= MOST_TRIES {
                 None
             } else {
-                match device.protocols.repeat_request(&mut device.core, now, waiting.exchange) {
+                match requester.repeat_request(now, waiting.exchange) {
                     Err(refusal) if !refusal.may_pass() => Some(refusal),
                     // A try that the device could not make now counts too: the wait has an end.
                     _ => {
@@ -102,7 +126,7 @@ impl Exchanges {
                     }
                 }
             };
-            match device.protocols.stop_waiting(&mut device.core, now, waiting.exchange) {
+            match requester.stop_waiting(now, waiting.exchange) {
                 Ok(unknown) => given_up.push(GivenUp { waiting, unknown, refusal }),
                 // Its outcome is there and comes with the next events.
                 Err(Refusal::AlreadyDecided) => self.waiting.push(waiting),
@@ -112,3 +136,7 @@ impl Exchanges {
         Ok(given_up)
     }
 }
+
+#[cfg(test)]
+#[path = "unit_exchanges.rs"]
+mod unit_exchanges;

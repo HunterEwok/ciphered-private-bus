@@ -179,7 +179,7 @@ tests = ["tests/conformance/tests/captured_bootstrapping.rs::host_answers_the_co
 id = "F-020"
 document = "format"
 section = "8.6"
-phrase = "A short bootstrapping code is a number that a person reads off a new device and types on the host, as the setup passcode of Matter: eight decimal digits, from 00000001 to 99999998, other than 11111111, 22222222, 33333333, 44444444, 55555555, 66666666, 77777777, 88888888, 12345678 and 87654321, which Matter also excludes ([MATTER-SDK], `IsValidSetupPIN`: \"SHALL be restricted to the values 0x0000001 to 0x5F5E0FE (00000001 to 99999998 in decimal), excluding the invalid Passcode values\")."
+phrase = "A short bootstrapping code is a number that a person reads off a new device and enters on the host, directly or through a group member that conveys it, as the setup passcode of Matter: eight decimal digits, from 00000001 to 99999998, other than 11111111, 22222222, 33333333, 44444444, 55555555, 66666666, 77777777, 88888888, 12345678 and 87654321, which Matter also excludes ([MATTER-SDK], `IsValidSetupPIN`: \"SHALL be restricted to the values 0x0000001 to 0x5F5E0FE (00000001 to 99999998 in decimal), excluding the invalid Passcode values\")."
 party = "core"
 tests = ["tests/conformance/tests/codes.rs::short_codes_have_the_values_the_text_allows"]
 

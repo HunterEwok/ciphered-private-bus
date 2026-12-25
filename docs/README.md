@@ -11,6 +11,8 @@ The formal models of the bus are in [`models/`](../models/README.md).
 - [Message Format](spec/format.md)
 - [C Interface](spec/api.md)
 - [Application Protocols](spec/application-protocols.md)
+- [Object Transfer](spec/object-transfer.md)
+- [Membership Request](spec/membership-request.md)
 - [Versions and Compatibility](versioning.md)
 - [Platforms](platforms.md)
 - [Releases](releases.md)

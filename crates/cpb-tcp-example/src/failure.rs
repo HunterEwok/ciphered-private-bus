@@ -84,6 +84,10 @@ impl Failure {
             Refusal::NotPermitted | Refusal::ResponseNotPermitted => {
                 "The group does not permit these two devices to exchange this."
             }
+            Refusal::ExchangeNumbersUsed | Refusal::SessionBeganBefore => {
+                "This session can ask nothing more. Please stop the program and start it again."
+            }
+            Refusal::LogicalDevice(Status::GroupClosed) => "The group is closed.",
             _ => "The device could not do this.",
         };
         Self { phrase: phrase.to_owned(), cause: Cause::Protocols(refusal) }

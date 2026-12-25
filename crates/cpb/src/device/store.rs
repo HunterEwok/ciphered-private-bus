@@ -12,7 +12,7 @@ use crate::status::Status;
 
 /// What a queued record holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StoreContent {
+pub(crate) enum StoreContent {
     /// `CPB_RECORD_DEVICE_KEY`, from the device key the core holds.
     DeviceKey,
     /// `CPB_RECORD_BOOT_COUNT_AND_SEED` with this boot count and the working state of the
@@ -128,7 +128,7 @@ pub enum StoreContent {
 
 /// Where a record that the core deletes once it is of no use any more stands in nonvolatile memory.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum RecordPlace {
+pub(crate) enum RecordPlace {
     /// There is none.
     #[default]
     None,
@@ -142,14 +142,14 @@ pub enum RecordPlace {
 
 impl RecordPlace {
     /// Takes the confirmation of a deletion. One written since the deletion was queued stands.
-    pub fn deleted(&mut self, written: bool) {
+    pub(crate) fn deleted(&mut self, written: bool) {
         if *self != Self::Held {
             *self = if written { Self::None } else { Self::DeletionFailed };
         }
     }
 
     /// Has a deletion that failed tried again, when a session begins.
-    pub fn retry(&mut self) {
+    pub(crate) fn retry(&mut self) {
         if *self == Self::DeletionFailed {
             *self = Self::Held;
         }
@@ -181,18 +181,18 @@ pub struct StoreSlot {
 
 /// The record being lent: its slot, its length, and the offset of its next part.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Lending {
+pub(crate) struct Lending {
     /// The slot.
-    pub slot: usize,
+    pub(crate) slot: usize,
     /// The length of the whole record.
-    pub length: usize,
+    pub(crate) length: usize,
     /// The offset of the next part.
-    pub offset: usize,
+    pub(crate) offset: usize,
 }
 
 /// The queue of records over its table.
 #[derive(Debug, Default)]
-pub struct StoreQueue {
+pub(crate) struct StoreQueue {
     last_store_id: u32,
     next_order: u64,
     lending: Option<Lending>,
@@ -201,7 +201,7 @@ pub struct StoreQueue {
 impl StoreQueue {
     /// Whether the table has room for `count` more records.
     #[must_use]
-    pub fn has_room(&self, table: &[StoreSlot], count: usize) -> bool {
+    pub(crate) fn has_room(table: &[StoreSlot], count: usize) -> bool {
         table.iter().filter(|slot| slot.state == SlotState::Free).count() >= count
     }
 
@@ -211,7 +211,7 @@ impl StoreQueue {
     ///
     /// `CPB_STATUS_CAPACITY` if the table is full; `CPB_STATUS_NUMBER_EXHAUSTED` once every
     /// `store_id` has been given.
-    pub fn queue(&mut self, table: &mut [StoreSlot], content: StoreContent) -> Result<u32, Status> {
+    pub(crate) fn queue(&mut self, table: &mut [StoreSlot], content: StoreContent) -> Result<u32, Status> {
         let slot = table.iter_mut().find(|slot| slot.state == SlotState::Free).ok_or(Status::Capacity)?;
         let store_id = self.last_store_id.checked_add(1).ok_or(Status::NumberExhausted)?;
         let order = self.next_order;
@@ -223,13 +223,13 @@ impl StoreQueue {
 
     /// The record being lent, if its parts are being polled.
     #[must_use]
-    pub const fn lending(&self) -> Option<Lending> {
+    pub(crate) const fn lending(&self) -> Option<Lending> {
         self.lending
     }
 
     /// The queued record to lend next, the oldest: its slot and what it holds.
     #[must_use]
-    pub fn next_queued(&self, table: &[StoreSlot]) -> Option<(usize, StoreContent)> {
+    pub(crate) fn next_queued(table: &[StoreSlot]) -> Option<(usize, StoreContent)> {
         table
             .iter()
             .enumerate()
@@ -239,7 +239,7 @@ impl StoreQueue {
     }
 
     /// Begins lending the record of `slot`, of `length` bytes, which now holds `content`.
-    pub fn begin(&mut self, table: &mut [StoreSlot], slot: usize, length: usize, content: StoreContent) {
+    pub(crate) fn begin(&mut self, table: &mut [StoreSlot], slot: usize, length: usize, content: StoreContent) {
         if let Some(entry) = table.get_mut(slot) {
             entry.state = SlotState::Lending;
             entry.content = Some(content);
@@ -249,14 +249,14 @@ impl StoreQueue {
 
     /// The `store_id` and content of the record of `slot`.
     #[must_use]
-    pub fn entry(&self, table: &[StoreSlot], slot: usize) -> Option<(u32, StoreContent)> {
+    pub(crate) fn entry(table: &[StoreSlot], slot: usize) -> Option<(u32, StoreContent)> {
         let entry = table.get(slot)?;
         Some((entry.store_id, entry.content?))
     }
 
     /// Moves the offset of the record being lent past a part of `length` bytes; after its last
     /// part, the record waits for its confirmation.
-    pub fn advance(&mut self, table: &mut [StoreSlot], length: usize) {
+    pub(crate) fn advance(&mut self, table: &mut [StoreSlot], length: usize) {
         let Some(mut lending) = self.lending else {
             return;
         };
@@ -277,7 +277,7 @@ impl StoreQueue {
     /// # Errors
     ///
     /// `CPB_STATUS_INVALID_ARGUMENT` if no record with that `store_id` waits for a confirmation.
-    pub fn confirm(&mut self, table: &mut [StoreSlot], store_id: u32) -> Result<StoreContent, Status> {
+    pub(crate) fn confirm(table: &mut [StoreSlot], store_id: u32) -> Result<StoreContent, Status> {
         let slot = table
             .iter_mut()
             .find(|slot| slot.state == SlotState::Written && slot.store_id == store_id)
@@ -290,13 +290,13 @@ impl StoreQueue {
     /// Whether a record that `wanted` picks is queued and none of its parts polled yet: written
     /// later, it will hold what the core holds then.
     #[must_use]
-    pub fn queued(&self, table: &[StoreSlot], wanted: fn(&StoreContent) -> bool) -> bool {
+    pub(crate) fn queued(table: &[StoreSlot], wanted: fn(&StoreContent) -> bool) -> bool {
         table.iter().any(|slot| slot.state == SlotState::Queued && slot.content.as_ref().is_some_and(wanted))
     }
 
     /// Frees the slots of the queued records that `wanted` picks, none of whose parts was polled:
     /// what they would hold is no longer to be written.
-    pub fn unqueue(&self, table: &mut [StoreSlot], wanted: impl Fn(&StoreContent) -> bool) {
+    pub(crate) fn unqueue(table: &mut [StoreSlot], wanted: impl Fn(&StoreContent) -> bool) {
         for slot in table.iter_mut() {
             if slot.state == SlotState::Queued && slot.content.as_ref().is_some_and(&wanted) {
                 *slot = StoreSlot::default();
@@ -306,8 +306,8 @@ impl StoreQueue {
 
     /// Frees the slots of the records that `wanted` picks and that are not polled whole yet: the parts of
     /// one that were polled are of no use, and no confirmation of it comes.
-    pub fn abandon(&mut self, table: &mut [StoreSlot], wanted: fn(&StoreContent) -> bool) {
-        self.unqueue(table, wanted);
+    pub(crate) fn abandon(&mut self, table: &mut [StoreSlot], wanted: fn(&StoreContent) -> bool) {
+        StoreQueue::unqueue(table, wanted);
         let Some(slot) = self.lending.and_then(|lending| table.get_mut(lending.slot)) else { return };
         if slot.content.as_ref().is_some_and(wanted) {
             *slot = StoreSlot::default();
@@ -317,7 +317,7 @@ impl StoreQueue {
 
     /// Whether a record that `wanted` picks waits to be written or confirmed.
     #[must_use]
-    pub fn holds(&self, table: &[StoreSlot], wanted: impl Fn(&StoreContent) -> bool) -> bool {
+    pub(crate) fn holds(table: &[StoreSlot], wanted: impl Fn(&StoreContent) -> bool) -> bool {
         table.iter().any(|slot| slot.state != SlotState::Free && slot.content.as_ref().is_some_and(&wanted))
     }
 }

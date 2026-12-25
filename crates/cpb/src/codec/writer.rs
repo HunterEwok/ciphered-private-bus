@@ -32,7 +32,7 @@ impl<'b> SliceWriter<'b> {
 
     /// The number of bytes written.
     #[must_use]
-    pub const fn written(&self) -> usize {
+    pub(crate) const fn written(&self) -> usize {
         self.used
     }
 
@@ -56,20 +56,20 @@ impl Sink for SliceWriter<'_> {
 
 /// Counts the bytes written without keeping them, to learn a length before writing.
 #[derive(Clone, Copy, Debug, Default)]
-pub struct Counter {
+pub(crate) struct Counter {
     total: usize,
 }
 
 impl Counter {
     /// A counter at zero.
     #[must_use]
-    pub const fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         Self { total: 0 }
     }
 
     /// The number of bytes counted.
     #[must_use]
-    pub const fn total(&self) -> usize {
+    pub(crate) const fn total(self) -> usize {
         self.total
     }
 }

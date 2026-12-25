@@ -84,8 +84,8 @@ use cpb::device::names::DiagnosticsMode;
 use cpb::status::Status;
 
 pub use description::{
-    DescriptionTexts, DeviceDescription, MAX_ASKED_PROTOCOLS, MAX_DESCRIPTION_TEXT_LENGTH, ProtocolEntries,
-    ProtocolEntry,
+    DescriptionTexts, DeviceDescription, DeviceKind, MAX_ASKED_PROTOCOLS, MAX_DESCRIPTION_TEXT_LENGTH,
+    MAX_OS_NAME_LENGTH, MAX_OS_VERSION_LENGTH, ProtocolEntries, ProtocolEntry,
 };
 pub use echo::MAX_ECHO_DATA_LENGTH;
 pub use event::{Handled, Outcome, ProtocolEvent, RequestHandle, Unknown};
@@ -153,6 +153,7 @@ pub struct ApplicationProtocols<'m> {
     diagnostics: DiagnosticsMode,
     /// What the description of this device says to people.
     texts: DescriptionTexts<'m>,
+    kind: DeviceKind<'m>,
     /// The next number of what is ordered by time: events, messages, transfers.
     order: u64,
     /// The boot count the logical device had when the protocols were made. What was sent and
@@ -198,6 +199,7 @@ impl<'m> ApplicationProtocols<'m> {
             log: LogQueue::default(),
             diagnostics: DiagnosticsMode::FollowBuild,
             texts: DescriptionTexts::default(),
+            kind: DeviceKind::default(),
             order: 0,
             made_in: state.boot_count,
             numbering: Numbering::of(&state),

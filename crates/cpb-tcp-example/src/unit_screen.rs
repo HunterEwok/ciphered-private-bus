@@ -3,13 +3,17 @@
 
 use super::*;
 
+fn read(text: &str) -> Option<Vec<u8>> {
+    from_hexadecimal(text).map(|bytes| bytes.as_slice().to_vec())
+}
+
 #[test]
 fn hexadecimal_digits_are_read_back() {
     let bytes = [0x00, 0x7f, 0xff, 0x10];
     assert_eq!(hexadecimal(&bytes), "007fff10");
-    assert_eq!(from_hexadecimal(" 007F ff10\n"), Some(bytes.to_vec()));
-    for wrong in ["0", "0g", "+1"] {
-        assert_eq!(from_hexadecimal(wrong), None, "{wrong}");
+    assert_eq!(read(" 007F ff10\n"), Some(bytes.to_vec()));
+    for wrong in ["0", "0g", "+1", "\u{e9}0"] {
+        assert_eq!(read(wrong), None, "{wrong}");
     }
 }
 

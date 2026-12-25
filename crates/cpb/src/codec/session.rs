@@ -29,19 +29,19 @@ const ANNOUNCEMENT_SIGNATURE: Place = Place::new("SessionAnnouncement", "device_
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SessionAnnouncement<'a> {
     /// `minor_version` of the message.
-    pub minor_version: u8,
+    pub(crate) minor_version: u8,
     /// `epoch` of the Group it is signed over.
-    pub epoch: u16,
+    pub(crate) epoch: u16,
     /// `device`: the key reference of the device, Nh bytes.
-    pub device: &'a [u8],
+    pub(crate) device: &'a [u8],
     /// `session_key`, Nks bytes.
-    pub session_key: &'a [u8],
+    pub(crate) session_key: &'a [u8],
     /// `boot_count`.
-    pub boot_count: u32,
+    pub(crate) boot_count: u32,
     /// Fields of a later minor version.
-    pub tail: &'a [u8],
+    pub(crate) tail: &'a [u8],
     /// `device_signature`, Nsd bytes.
-    pub device_signature: &'a [u8],
+    pub(crate) device_signature: &'a [u8],
 }
 
 impl SessionAnnouncement<'_> {
@@ -50,7 +50,11 @@ impl SessionAnnouncement<'_> {
     /// # Errors
     ///
     /// The message has no encoding, or the sink is full.
-    pub fn write_to_be_signed<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    pub(crate) fn write_to_be_signed<S: Sink + ?Sized>(
+        &self,
+        suite: CipherSuite,
+        sink: &mut S,
+    ) -> Result<(), EncodeError> {
         self.write_extent(suite, sink, Extent::ToBeSigned)
     }
 
@@ -120,25 +124,25 @@ const ADDRESSED_SIGNATURE: Place = Place::new("AddressedSessionAnnouncement", "d
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AddressedSessionAnnouncement<'a> {
     /// `minor_version` of the message.
-    pub minor_version: u8,
+    pub(crate) minor_version: u8,
     /// `epoch` of the Group it is signed over.
-    pub epoch: u16,
+    pub(crate) epoch: u16,
     /// `device`, Nh bytes.
-    pub device: &'a [u8],
+    pub(crate) device: &'a [u8],
     /// `session_key`, Nks bytes.
-    pub session_key: &'a [u8],
+    pub(crate) session_key: &'a [u8],
     /// `boot_count`.
-    pub boot_count: u32,
+    pub(crate) boot_count: u32,
     /// `addressee`: the key reference of the device addressed, Nh bytes.
-    pub addressee: &'a [u8],
+    pub(crate) addressee: &'a [u8],
     /// `addressee_session`: the session reference addressed, Nh bytes.
-    pub addressee_session: &'a [u8],
+    pub(crate) addressee_session: &'a [u8],
     /// `encapsulation`, Nenc bytes.
-    pub encapsulation: &'a [u8],
+    pub(crate) encapsulation: &'a [u8],
     /// Fields of a later minor version.
-    pub tail: &'a [u8],
+    pub(crate) tail: &'a [u8],
     /// `device_signature`, Nsd bytes.
-    pub device_signature: &'a [u8],
+    pub(crate) device_signature: &'a [u8],
 }
 
 impl AddressedSessionAnnouncement<'_> {
@@ -147,7 +151,11 @@ impl AddressedSessionAnnouncement<'_> {
     /// # Errors
     ///
     /// The message has no encoding, or the sink is full.
-    pub fn write_to_be_signed<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    pub(crate) fn write_to_be_signed<S: Sink + ?Sized>(
+        &self,
+        suite: CipherSuite,
+        sink: &mut S,
+    ) -> Result<(), EncodeError> {
         self.write_extent(suite, sink, Extent::ToBeSigned)
     }
 
@@ -211,7 +219,7 @@ impl<'a> Element<'a> for AddressedSessionAnnouncement<'a> {
 /// A field that holds a whole `SessionAnnouncement` or `AddressedSessionAnnouncement`, typed by the
 /// kind in its header (format 2.2, 7.3, 7.5).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Announcement<'a> {
+pub(crate) enum Announcement<'a> {
     /// A `SessionAnnouncement`.
     Session(SessionAnnouncement<'a>),
     /// An `AddressedSessionAnnouncement`.
@@ -221,7 +229,7 @@ pub enum Announcement<'a> {
 impl Announcement<'_> {
     /// `device` of the announcement.
     #[must_use]
-    pub const fn device(&self) -> &[u8] {
+    pub(crate) const fn device(&self) -> &[u8] {
         match self {
             Self::Session(announcement) => announcement.device,
             Self::Addressed(announcement) => announcement.device,
@@ -230,7 +238,7 @@ impl Announcement<'_> {
 
     /// `epoch` of the announcement.
     #[must_use]
-    pub const fn epoch(&self) -> u16 {
+    pub(crate) const fn epoch(&self) -> u16 {
         match self {
             Self::Session(announcement) => announcement.epoch,
             Self::Addressed(announcement) => announcement.epoch,
@@ -239,7 +247,7 @@ impl Announcement<'_> {
 
     /// `boot_count` of the announcement.
     #[must_use]
-    pub const fn boot_count(&self) -> u32 {
+    pub(crate) const fn boot_count(&self) -> u32 {
         match self {
             Self::Session(announcement) => announcement.boot_count,
             Self::Addressed(announcement) => announcement.boot_count,
@@ -248,7 +256,7 @@ impl Announcement<'_> {
 
     /// `session_key` of the announcement.
     #[must_use]
-    pub const fn session_key(&self) -> &[u8] {
+    pub(crate) const fn session_key(&self) -> &[u8] {
         match self {
             Self::Session(announcement) => announcement.session_key,
             Self::Addressed(announcement) => announcement.session_key,
@@ -280,11 +288,11 @@ impl<'a> Element<'a> for Announcement<'a> {
 
 /// `AnnouncedSession` (format 7.3): an announcement with the Group in which it was signed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct AnnouncedSession<'a> {
+pub(crate) struct AnnouncedSession<'a> {
     /// `group`.
-    pub group: Group<'a>,
+    pub(crate) group: Group<'a>,
     /// `announcement`, read by its own header and length.
-    pub announcement: Announcement<'a>,
+    pub(crate) announcement: Announcement<'a>,
 }
 
 const ANNOUNCED_SESSION_EPOCH: Place = Place::new("AnnouncedSession", "group", "7.3");
@@ -306,7 +314,7 @@ impl AnnouncedSession<'_> {
     /// # Errors
     ///
     /// It carries another epoch.
-    pub const fn check_epoch(&self) -> Result<(), DecodeError> {
+    pub(crate) const fn check_epoch(&self) -> Result<(), DecodeError> {
         if self.announcement.epoch() == self.group.epoch {
             Ok(())
         } else {
@@ -323,17 +331,17 @@ const EVIDENCE_DEVICE_KEY: Place = Place::new("CopiedKeyEvidence", "device_key",
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CopiedKeyEvidence<'a> {
     /// `minor_version` of the message.
-    pub minor_version: u8,
+    pub(crate) minor_version: u8,
     /// `cipher_suite`: the suite of `device_key`.
-    pub cipher_suite: CipherSuite,
+    pub(crate) cipher_suite: CipherSuite,
     /// `device_key`, Nkd bytes.
-    pub device_key: &'a [u8],
+    pub(crate) device_key: &'a [u8],
     /// `first`.
-    pub first: AnnouncedSession<'a>,
+    pub(crate) first: AnnouncedSession<'a>,
     /// `second`.
-    pub second: AnnouncedSession<'a>,
+    pub(crate) second: AnnouncedSession<'a>,
     /// Fields of a later minor version.
-    pub tail: &'a [u8],
+    pub(crate) tail: &'a [u8],
 }
 
 impl<'a> Element<'a> for CopiedKeyEvidence<'a> {
@@ -378,19 +386,19 @@ const HOST_LINE_OWN_LINE: Place = Place::new("HostLine", "own_line", "7.4");
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HostLine<'a> {
     /// `minor_version` of the message.
-    pub minor_version: u8,
+    pub(crate) minor_version: u8,
     /// `owner_key_updates` from the receiver's epoch on.
-    pub owner_key_updates: List<'a, OwnerKeyUpdate<'a>>,
+    pub(crate) owner_key_updates: List<'a, OwnerKeyUpdate<'a>>,
     /// `group_state`.
-    pub group_state: GroupState<'a>,
+    pub(crate) group_state: GroupState<'a>,
     /// `host_line`.
     pub host_line: ProvenLine<'a>,
     /// `own_line`: none or one.
-    pub own_line: List<'a, ProvenLine<'a>>,
+    pub(crate) own_line: List<'a, ProvenLine<'a>>,
     /// `own_absence`: no neighbors beside `own_line`, a proof of absence without it.
-    pub own_absence: KeyAbsenceProof<'a>,
+    pub(crate) own_absence: KeyAbsenceProof<'a>,
     /// Fields of a later minor version.
-    pub tail: &'a [u8],
+    pub(crate) tail: &'a [u8],
 }
 
 /// `own_absence` has no neighbors when `own_line` holds the receiver's line, and is otherwise a
@@ -428,7 +436,7 @@ impl HostLine<'_> {
     ///
     /// `self.own_line` or `self.own_absence` is not empty, the neighbors do not have the shape of
     /// a proof of absence, a field has no encoding, or the sink is full.
-    pub fn encode_with_absence<S: Sink + ?Sized>(
+    pub(crate) fn encode_with_absence<S: Sink + ?Sized>(
         &self,
         neighbors: &[ProvenKey<'_>],
         suite: CipherSuite,
@@ -466,7 +474,7 @@ impl HostLine<'_> {
     ///
     /// `self.own_line` or `self.own_absence` is not empty, a line has permissions the group state
     /// does not allow, a field has no encoding, or the sink is full.
-    pub fn encode_with_own_line<S: Sink + ?Sized>(
+    pub(crate) fn encode_with_own_line<S: Sink + ?Sized>(
         &self,
         own_line: &ProvenLine<'_>,
         suite: CipherSuite,
@@ -546,17 +554,17 @@ const WITH_LINE_NUMBER: Place = Place::new("AnnouncementWithLine", "group_state_
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AnnouncementWithLine<'a> {
     /// `minor_version` of the message.
-    pub minor_version: u8,
+    pub(crate) minor_version: u8,
     /// `group_state_epoch`: the epoch of the group state of `line`, no later than that of `announcement`.
-    pub group_state_epoch: u16,
+    pub(crate) group_state_epoch: u16,
     /// `group_state_number` of the group state of `line`.
-    pub group_state_number: u32,
+    pub(crate) group_state_number: u32,
     /// `line`: the sender's.
-    pub line: ProvenLine<'a>,
+    pub(crate) line: ProvenLine<'a>,
     /// `announcement`.
-    pub announcement: Announcement<'a>,
+    pub(crate) announcement: Announcement<'a>,
     /// Fields of a later minor version.
-    pub tail: &'a [u8],
+    pub(crate) tail: &'a [u8],
 }
 
 impl AnnouncementWithLine<'_> {
@@ -614,13 +622,13 @@ const NOT_IN_GROUP_SESSION: Place = Place::new("KeyNotInGroup", "session", "7.6"
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct KeyNotInGroup<'a> {
     /// `minor_version` of the message.
-    pub minor_version: u8,
+    pub(crate) minor_version: u8,
     /// `device`, Nh bytes.
-    pub device: &'a [u8],
+    pub(crate) device: &'a [u8],
     /// `session`, Nh bytes.
-    pub session: &'a [u8],
+    pub(crate) session: &'a [u8],
     /// Fields of a later minor version.
-    pub tail: &'a [u8],
+    pub(crate) tail: &'a [u8],
 }
 
 impl<'a> Element<'a> for KeyNotInGroup<'a> {
@@ -651,15 +659,15 @@ const WITH_STATE: Place = Place::new("AnnouncementWithState", "header", "7.6");
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AnnouncementWithState<'a> {
     /// `minor_version` of the message.
-    pub minor_version: u8,
+    pub(crate) minor_version: u8,
     /// `group_state`: the latest the sender holds.
-    pub group_state: GroupState<'a>,
+    pub(crate) group_state: GroupState<'a>,
     /// `line`: the sender's, in `group_state`.
-    pub line: ProvenLine<'a>,
+    pub(crate) line: ProvenLine<'a>,
     /// `announcement`: a whole `SessionAnnouncement`.
-    pub announcement: SessionAnnouncement<'a>,
+    pub(crate) announcement: SessionAnnouncement<'a>,
     /// Fields of a later minor version.
-    pub tail: &'a [u8],
+    pub(crate) tail: &'a [u8],
 }
 
 impl<'a> Element<'a> for AnnouncementWithState<'a> {

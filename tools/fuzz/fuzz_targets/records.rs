@@ -19,11 +19,9 @@ use libfuzzer_sys::fuzz_target;
 fn config() -> &'static Config {
     static CONFIG: OnceLock<Config> = OnceLock::new();
     CONFIG.get_or_init(|| {
-        let limits = Limits {
-            max_message_part: MIN_MESSAGE_PART,
-            max_addresses_per_peer: MIN_ADDRESSES_PER_PEER,
-            ..Limits::default()
-        };
+        let mut limits = Limits::default();
+        limits.max_message_part = MIN_MESSAGE_PART;
+        limits.max_addresses_per_peer = MIN_ADDRESSES_PER_PEER;
         Config::new(&REGISTERED_SUITES, limits, KeyLocation::InLibrary, 0).expect("the configuration is valid")
     })
 }
@@ -49,16 +47,9 @@ fn read(record: &[u8]) -> Option<()> {
         RecordKind::AdmissionRequest => drop(bootstrap_requests::decode_admission_request(record, config)),
         RecordKind::ShortCodeRegistration => drop(short_code_records::decode_short_code_registration(record, config)),
         RecordKind::ShortCodeFailures => drop(short_code_records::decode_short_code_failures(record)),
-        // The readers of these kinds are not public; the conformance suite gives a core such records.
-        RecordKind::CopiedKeyEvidence
-        | RecordKind::CopiedKeyReference
-        | RecordKind::GroupClosure
-        | RecordKind::OwnerKeyUpdate
-        | RecordKind::OldestKeptEpoch
-        | RecordKind::HostedGroup
-        | RecordKind::NextOwnerKeyProof
-        | RecordKind::ApprovedChange
-        | RecordKind::GroupCopy => {}
+        // The readers of the other kinds are not public; the conformance suite gives a core such records. A
+        // kind that a later version of the core adds is among them until it is listed above.
+        _ => {}
     }
     Some(())
 }

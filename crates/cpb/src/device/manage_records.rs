@@ -21,7 +21,7 @@ use super::kept::{encode_kept_update, update_record};
 use super::manage::{Change, Step, Subject};
 use super::names::RecordKind;
 use super::records::ONLY_INDEX;
-use super::store::StoreContent;
+use super::store::{StoreContent, StoreQueue};
 use crate::codec::Element;
 use crate::status::Status;
 
@@ -45,7 +45,7 @@ const MEMBER_RECORDS: [(RecordKind, u32); MEMBER_RECORD_COUNT] = [
 
 /// A record of the management of the group.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ManagedRecord {
+pub(crate) enum ManagedRecord {
     /// `CPB_RECORD_APPROVED_CHANGE`, lent from its area.
     ApprovedChange,
     /// `CPB_RECORD_GROUP_COPY`, put together part by part.
@@ -74,13 +74,13 @@ pub enum ManagedRecord {
 impl ManagedRecord {
     /// Whether it is the deletion of a record.
     #[must_use]
-    pub const fn deletes(self) -> bool {
+    pub(crate) const fn deletes(self) -> bool {
         matches!(self, Self::Delete { .. })
     }
 
     /// The kind of the record.
     #[must_use]
-    pub const fn kind(self) -> RecordKind {
+    pub(crate) const fn kind(self) -> RecordKind {
         match self {
             Self::ApprovedChange => RecordKind::ApprovedChange,
             Self::GroupCopy => RecordKind::GroupCopy,
@@ -196,8 +196,8 @@ impl Core<'_> {
             self.step(SECTION_ORDER, here!());
         }
         if self.management.waits
-            || self.store.holds(self.store_table, StoreContent::is_managed_record)
-            || !self.store.has_room(self.store_table, 1)
+            || StoreQueue::holds(self.store_table, StoreContent::is_managed_record)
+            || !StoreQueue::has_room(self.store_table, 1)
         {
             return Ok(());
         }
@@ -210,7 +210,7 @@ impl Core<'_> {
         let Some(change) = self.management.change else { return Ok(()) };
         // A group copy still to be confirmed is of this change, or of one dropped, whose confirmation must
         // not count for this one.
-        if self.store.holds(self.store_table, StoreContent::is_managed) {
+        if StoreQueue::holds(self.store_table, StoreContent::is_managed) {
             return Ok(());
         }
         let record = match change.step {
@@ -421,7 +421,7 @@ impl Core<'_> {
 
     /// Whether the record of what was approved is still being written, from its area.
     pub(super) fn lends_approved(&self) -> bool {
-        self.store.holds(
+        StoreQueue::holds(
             self.store_table,
             |content| matches!(content, StoreContent::Managed(record) if record.is_in_approved()),
         )

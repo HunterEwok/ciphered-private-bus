@@ -30,11 +30,11 @@ use crate::status::Status;
 
 /// The most bytes the core draws from its generator at once: the input of a session key pair or
 /// the random input of one signature, in every suite (a test checks each).
-pub const MAX_DRAWN_BYTES: usize = 64;
+pub(crate) const MAX_DRAWN_BYTES: usize = 64;
 
 /// Milliseconds in a second: the session lifetime is in seconds (format 6.1), the time of the
 /// application in milliseconds (`api.md` 4.2).
-pub const MILLISECONDS_PER_SECOND: u64 = 1000;
+pub(crate) const MILLISECONDS_PER_SECOND: u64 = 1000;
 
 /// The value of `cpb_signing_key` for the device key (`api.md` 5.4).
 pub const SIGNING_KEY_DEVICE: u32 = 0;
@@ -147,14 +147,14 @@ pub struct SignatureRequest<'a> {
 /// Bytes of the longest `SignatureContent` the core signs with the device key in `suite`: that of
 /// an addressed session announcement (format 3.4, 7.2).
 #[must_use]
-pub fn longest_signature_content(suite: CipherSuite) -> usize {
+pub(crate) fn longest_signature_content(suite: CipherSuite) -> usize {
     signature_content_length(suite, super::messages::addressed_announcement_length(suite))
 }
 
 /// Bytes of the `SignatureContent` in `suite` whose `to_be_signed` is `to_be_signed` bytes long
 /// (format 3.4).
 #[must_use]
-pub fn signature_content_length(suite: CipherSuite, to_be_signed: usize) -> usize {
+pub(crate) fn signature_content_length(suite: CipherSuite, to_be_signed: usize) -> usize {
     let lengths = suite.lengths();
     [NUMBER_FIELD, lengths.owner_key, NUMBER_FIELD, lengths.hash, to_be_signed]
         .into_iter()

@@ -5,6 +5,7 @@
 
 use core::mem::MaybeUninit;
 
+use cpb::codec::MAX_PAYLOAD_LENGTH;
 use cpb::device::events as kinds;
 use cpb::device::events::{Event, PayloadPlace};
 use cpb::device::log::KeyReference;
@@ -14,7 +15,7 @@ use cpb::device::transfers::TransferId;
 use cpb::status::Status;
 use cpb_application_protocols::{DeviceState, LogicalDevice, PeerDevice, Refusal};
 use cpb_ffi::core_api::{
-    CoreHandle, CoreStateFields, EventFields, KeyReferenceFields, LentBytes, TransferFields, cpb_core_get_state,
+    CoreHandle, CoreStateFields, EventFields, KeyReferenceFields, TransferFields, cpb_core_get_state,
 };
 use cpb_ffi::peer_api::{PeerStateFields, cpb_core_get_peer};
 use cpb_ffi::transfer_api as transfers;
@@ -29,12 +30,41 @@ pub(crate) struct CoreLimits {
     pub(crate) receive_window: u32,
 }
 
-/// A live core for the time of one call, and the bytes that the event of the call lends.
+/// The payload of the event of one call. The core lends it until its next call (`cpb_core_poll_event`),
+/// so it is copied before the first one.
+pub(crate) struct EventPayload {
+    bytes: [u8; MAX_PAYLOAD_LENGTH],
+    length: usize,
+}
+
+impl EventPayload {
+    pub(crate) const fn new() -> Self {
+        Self { bytes: [0; MAX_PAYLOAD_LENGTH], length: 0 }
+    }
+
+    fn copy(&mut self, payload: &[u8]) -> Result<(), Failure> {
+        self.bytes.get_mut(..payload.len()).ok_or(Failure::ARGUMENT)?.copy_from_slice(payload);
+        self.length = payload.len();
+        Ok(())
+    }
+
+    pub(crate) fn bytes(&self) -> &[u8] {
+        self.bytes.get(..self.length).unwrap_or(&[])
+    }
+}
+
+impl Drop for EventPayload {
+    fn drop(&mut self) {
+        cpb::device::erase(&mut self.bytes);
+    }
+}
+
+/// A live core for the time of one call, and the payload of the event of the call.
 #[derive(Debug)]
-pub(crate) struct CoreDevice {
+pub(crate) struct CoreDevice<'c> {
     core: *mut CoreHandle,
     limits: CoreLimits,
-    lent: LentBytes,
+    payload: &'c [u8],
 }
 
 /// The status a function of the core gave.
@@ -65,15 +95,115 @@ unsafe fn filled<T>(fill: impl FnOnce(*mut T) -> u32) -> Result<T, Status> {
     }
 }
 
-impl CoreDevice {
-    /// The core behind `core`, if it is live.
+/// The event of the core that the caller passes, with its number; its payload is copied to `copy`.
+/// Nothing calls the core here.
+///
+/// # Safety
+///
+/// `event` is null or points to an event that `cpb_core_poll_event` filled, and no core was called since.
+#[allow(unsafe_code, reason = "reads the event the caller passes")]
+pub(crate) unsafe fn read_event(event: *const EventFields, copy: &mut EventPayload) -> Result<(Event, u64), Failure> {
+    // SAFETY: the caller keeps the contract of `# Safety`: the member of the detail that the kind
+    // names is the one the core wrote.
+    unsafe {
+        struct_size_of(event)?;
+        let detail = &raw const (*event).detail;
+        let device = |place: *const cpb_ffi::core_api::EventDevice| {
+            Ok::<_, Failure>((reference(&raw const (*place).device)?, (*place).suspended))
+        };
+        let taken = match (*event).kind {
+            kinds::EVENT_KIND_SESSION_STARTED => Event::SessionStarted,
+            kinds::EVENT_KIND_STOPPED => {
+                Event::Stopped { reason: StopReason::from_value((*detail).stopped.reason).ok_or(Failure::ARGUMENT)? }
+            }
+            kind @ (kinds::EVENT_KIND_GROUP_STATE_ACCEPTED | kinds::EVENT_KIND_EPOCH_CHANGED) => {
+                let place = &raw const (*detail).group_state;
+                let (epoch, group_state_number) = ((*place).epoch, (*place).group_state_number);
+                let role = Role::from_value((*place).role).ok_or(Failure::ARGUMENT)?;
+                // The protocols read neither the display names nor the application data hash.
+                let nothing = PayloadPlace::default();
+                let (own_name, group_name, application_data_hash) = (nothing, nothing, nothing);
+                if kind == kinds::EVENT_KIND_EPOCH_CHANGED {
+                    Event::EpochChanged { epoch, group_state_number, role, own_name, group_name, application_data_hash }
+                } else {
+                    Event::GroupStateAccepted {
+                        epoch,
+                        group_state_number,
+                        role,
+                        own_name,
+                        group_name,
+                        application_data_hash,
+                    }
+                }
+            }
+            kinds::EVENT_KIND_PEER_SESSION_STARTED => {
+                Event::PeerSessionStarted { device: device(&raw const (*detail).device)?.0 }
+            }
+            kinds::EVENT_KIND_COPIED_KEY_EVIDENCE => {
+                Event::CopiedKeyEvidence { device: device(&raw const (*detail).device)?.0 }
+            }
+            kinds::EVENT_KIND_SUSPENSION_CHANGED => {
+                let (device, suspended) = device(&raw const (*detail).device)?;
+                Event::SuspensionChanged { device, suspended }
+            }
+            kinds::EVENT_KIND_KEY_REVOCATION_CHANGED => {
+                let (device, revoked) = device(&raw const (*detail).device)?;
+                Event::KeyRevocationChanged { device, revoked }
+            }
+            kinds::EVENT_KIND_TRANSFER_OPENED => {
+                let place = &raw const (*detail).transfer_opened;
+                Event::TransferOpened {
+                    transfer: transfer(&raw const (*place).transfer)?,
+                    max_transfer_length: (*place).max_transfer_length,
+                    receive_limit: (*place).receive_limit,
+                    application_protocol: (*place).application_protocol,
+                }
+            }
+            kinds::EVENT_KIND_PACKET_ACCEPTED => {
+                let place = &raw const (*detail).packet_accepted;
+                let payload = (&raw const (*place).payload).read();
+                copy.copy(values(payload.bytes, payload.length)?)?;
+                Event::PacketAccepted {
+                    transfer: transfer(&raw const (*place).transfer)?,
+                    packet_number: (*place).packet_number,
+                    end_of_transfer: (*place).end_of_transfer,
+                    payload: PayloadPlace::new(0, payload.length),
+                }
+            }
+            kinds::EVENT_KIND_TRANSFER_WRITABLE => {
+                let place = &raw const (*detail).transfer_writable;
+                Event::TransferWritable {
+                    transfer: transfer(&raw const (*place).transfer)?,
+                    writable_packets: (*place).writable_packets,
+                    next_packet_number: (*place).next_packet_number,
+                }
+            }
+            kinds::EVENT_KIND_TRANSFER_ENDED => {
+                let place = &raw const (*detail).transfer_ended;
+                Event::TransferEnded {
+                    transfer: transfer(&raw const (*place).transfer)?,
+                    reason: end_reason_of((*place).reason).ok_or(Failure::ARGUMENT)?,
+                }
+            }
+            // Any other says nothing to the protocols but that the core has gone on.
+            _ => Event::Ready,
+        };
+        Ok((taken, (*event).state_version))
+    }
+}
+
+impl<'c> CoreDevice<'c> {
+    /// The core behind `core`, if it is live, with the payload of the event of the call.
     ///
     /// # Safety
     ///
     /// `core` is null or a handle of `cpb_core_init`, and nothing else uses it as long as this value.
     #[allow(unsafe_code, reason = "borrows the core behind a handle for one call")]
-    pub(crate) unsafe fn new(core: *mut CoreHandle, limits: CoreLimits) -> Result<Self, Failure> {
-        let device = Self { core, limits, lent: LentBytes { bytes: core::ptr::null(), length: 0 } };
+    pub(crate) unsafe fn new(core: *mut CoreHandle, limits: CoreLimits, payload: &'c [u8]) -> Result<Self, Failure> {
+        if core.is_null() {
+            return Err(Failure::ARGUMENT);
+        }
+        let device = Self { core, limits, payload };
         device.read_state().map_err(Refusal::LogicalDevice)?;
         Ok(device)
     }
@@ -88,110 +218,6 @@ impl CoreDevice {
     fn read_peer(&self, position: u32) -> Result<PeerStateFields, Status> {
         // SAFETY: as in `read_state`.
         unsafe { filled(|peer| cpb_core_get_peer(self.core, position, peer)) }
-    }
-
-    /// The event of the core that the caller passes, with its number; its payload is lent from now on.
-    ///
-    /// # Safety
-    ///
-    /// `event` is null or points to an event that `cpb_core_poll_event` of this core filled last.
-    #[allow(unsafe_code, reason = "reads the event the caller passes")]
-    pub(crate) unsafe fn take_event(&mut self, event: *const EventFields) -> Result<(Event, u64), Failure> {
-        // SAFETY: the caller keeps the contract of `# Safety`: the member of the detail that the kind
-        // names is the one the core wrote.
-        unsafe {
-            struct_size_of(event)?;
-            let detail = &raw const (*event).detail;
-            let device = |place: *const cpb_ffi::core_api::EventDevice| {
-                Ok::<_, Failure>((reference(&raw const (*place).device)?, (*place).suspended))
-            };
-            let taken = match (*event).kind {
-                kinds::EVENT_KIND_SESSION_STARTED => Event::SessionStarted,
-                kinds::EVENT_KIND_STOPPED => Event::Stopped {
-                    reason: StopReason::from_value((*detail).stopped.reason).ok_or(Failure::ARGUMENT)?,
-                },
-                kind @ (kinds::EVENT_KIND_GROUP_STATE_ACCEPTED | kinds::EVENT_KIND_EPOCH_CHANGED) => {
-                    let place = &raw const (*detail).group_state;
-                    let (epoch, group_state_number) = ((*place).epoch, (*place).group_state_number);
-                    let role = Role::from_value((*place).role).ok_or(Failure::ARGUMENT)?;
-                    // The protocols read neither the display names nor the application data hash.
-                    let nothing = PayloadPlace::default();
-                    let (own_name, group_name, application_data_hash) = (nothing, nothing, nothing);
-                    if kind == kinds::EVENT_KIND_EPOCH_CHANGED {
-                        Event::EpochChanged {
-                            epoch,
-                            group_state_number,
-                            role,
-                            own_name,
-                            group_name,
-                            application_data_hash,
-                        }
-                    } else {
-                        Event::GroupStateAccepted {
-                            epoch,
-                            group_state_number,
-                            role,
-                            own_name,
-                            group_name,
-                            application_data_hash,
-                        }
-                    }
-                }
-                kinds::EVENT_KIND_PEER_SESSION_STARTED => {
-                    Event::PeerSessionStarted { device: device(&raw const (*detail).device)?.0 }
-                }
-                kinds::EVENT_KIND_COPIED_KEY_EVIDENCE => {
-                    Event::CopiedKeyEvidence { device: device(&raw const (*detail).device)?.0 }
-                }
-                kinds::EVENT_KIND_SUSPENSION_CHANGED => {
-                    let (device, suspended) = device(&raw const (*detail).device)?;
-                    Event::SuspensionChanged { device, suspended }
-                }
-                kinds::EVENT_KIND_KEY_REVOCATION_CHANGED => {
-                    let (device, revoked) = device(&raw const (*detail).device)?;
-                    Event::KeyRevocationChanged { device, revoked }
-                }
-                kinds::EVENT_KIND_TRANSFER_OPENED => {
-                    let place = &raw const (*detail).transfer_opened;
-                    Event::TransferOpened {
-                        transfer: transfer(&raw const (*place).transfer)?,
-                        max_transfer_length: (*place).max_transfer_length,
-                        receive_limit: (*place).receive_limit,
-                        application_protocol: (*place).application_protocol,
-                    }
-                }
-                kinds::EVENT_KIND_PACKET_ACCEPTED => {
-                    let place = &raw const (*detail).packet_accepted;
-                    let payload = (&raw const (*place).payload).read();
-                    values(payload.bytes, payload.length)?;
-                    self.lent = payload;
-                    Event::PacketAccepted {
-                        transfer: transfer(&raw const (*place).transfer)?,
-                        packet_number: (*place).packet_number,
-                        end_of_transfer: (*place).end_of_transfer,
-                        payload: PayloadPlace::new(0, payload.length),
-                    }
-                }
-                kinds::EVENT_KIND_TRANSFER_WRITABLE => {
-                    let place = &raw const (*detail).transfer_writable;
-                    Event::TransferWritable {
-                        transfer: transfer(&raw const (*place).transfer)?,
-                        writable_packets: (*place).writable_packets,
-                        next_packet_number: (*place).next_packet_number,
-                    }
-                }
-                kinds::EVENT_KIND_TRANSFER_ENDED => {
-                    let place = &raw const (*detail).transfer_ended;
-                    Event::TransferEnded {
-                        transfer: transfer(&raw const (*place).transfer)?,
-                        reason: end_reason_of((*place).reason).ok_or(Failure::ARGUMENT)?,
-                    }
-                }
-                // Any other says nothing to the protocols but that the core has gone on.
-                _ => Event::Ready,
-            };
-            Ok((taken, (*event).state_version))
-        }
     }
 }
 
@@ -212,7 +238,7 @@ unsafe fn transfer(place: *const TransferFields) -> Result<TransferId, Failure> 
     }
 }
 
-impl LogicalDevice for CoreDevice {
+impl LogicalDevice for CoreDevice<'_> {
     fn state(&self) -> DeviceState {
         self.read_state().map_or_else(
             |_| DeviceState::default(),
@@ -248,11 +274,8 @@ impl LogicalDevice for CoreDevice {
         })
     }
 
-    #[allow(unsafe_code, reason = "reads the payload the core lends")]
     fn event_bytes(&self, _place: PayloadPlace) -> &[u8] {
-        // SAFETY: `take_event` checked the pointer; the core lends the bytes until its next input,
-        // for which the protocols need this value for themselves.
-        unsafe { values(self.lent.bytes, self.lent.length) }.unwrap_or(&[])
+        self.payload
     }
 
     fn max_open_transfers(&self) -> u32 {

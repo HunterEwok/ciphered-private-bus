@@ -32,31 +32,31 @@ const GROUP_STATE_SIGNATURE: Place = Place::new("GroupState", "owner_signature",
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GroupState<'a> {
     /// `minor_version` of the message.
-    pub minor_version: u8,
+    pub(crate) minor_version: u8,
     /// `cipher_suite`.
-    pub cipher_suite: CipherSuite,
+    pub(crate) cipher_suite: CipherSuite,
     /// `group`.
-    pub group: Group<'a>,
+    pub(crate) group: Group<'a>,
     /// `group_state_number`, from `first_group_state_number`, below `closure_state_number`.
     pub group_state_number: u32,
     /// `host`: the line index of the host, below `line_count`.
-    pub host: u16,
+    pub(crate) host: u16,
     /// `max_session_lifetime`, in seconds, at least `min_session_lifetime`.
-    pub max_session_lifetime: u32,
+    pub(crate) max_session_lifetime: u32,
     /// `group_name_hash`, Nh bytes.
-    pub group_name_hash: &'a [u8],
+    pub(crate) group_name_hash: &'a [u8],
     /// `application_data_hash`, Nh bytes, which the application gives; any value is valid.
-    pub application_data_hash: &'a [u8],
+    pub(crate) application_data_hash: &'a [u8],
     /// `line_count`, 1 to `max_members`.
-    pub line_count: u16,
+    pub(crate) line_count: u16,
     /// `root` of the tree of lines, Nh bytes.
-    pub root: &'a [u8],
+    pub(crate) root: &'a [u8],
     /// `key_root` of the key tree, Nh bytes.
-    pub key_root: &'a [u8],
+    pub(crate) key_root: &'a [u8],
     /// Fields of a later minor version, kept so that the message is passed on unchanged.
-    pub tail: &'a [u8],
+    pub(crate) tail: &'a [u8],
     /// `owner_signature`, Nso bytes.
-    pub owner_signature: &'a [u8],
+    pub(crate) owner_signature: &'a [u8],
 }
 
 impl GroupState<'_> {
@@ -76,15 +76,6 @@ impl GroupState<'_> {
             return Err(GROUP_STATE_LIFETIME);
         }
         Ok(())
-    }
-
-    /// Writes `to_be_signed`: the message from `major_version` up to the signature (format 3.4).
-    ///
-    /// # Errors
-    ///
-    /// The message has no encoding, or the sink is full.
-    pub fn write_to_be_signed<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
-        self.write_extent(sink, Extent::ToBeSigned)
     }
 
     fn write_extent<S: Sink + ?Sized>(&self, sink: &mut S, extent: Extent) -> Result<(), EncodeError> {
@@ -148,13 +139,13 @@ const DISPLAY_NAMES_MEMBERS: Place = Place::new("DisplayNames", "member_names", 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DisplayNames<'a> {
     /// `minor_version` of the message.
-    pub minor_version: u8,
+    pub(crate) minor_version: u8,
     /// `group_name`.
-    pub group_name: SaltedName<'a>,
+    pub(crate) group_name: SaltedName<'a>,
     /// `member_names`, one per line in order of line index.
-    pub member_names: List<'a, SaltedName<'a>>,
+    pub(crate) member_names: List<'a, SaltedName<'a>>,
     /// Fields of a later minor version.
-    pub tail: &'a [u8],
+    pub(crate) tail: &'a [u8],
 }
 
 impl DisplayNames<'_> {
@@ -203,15 +194,15 @@ const FULL_GROUP_STATE_NAMES: Place = Place::new("FullGroupState", "display_name
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FullGroupState<'a> {
     /// `minor_version` of the message.
-    pub minor_version: u8,
+    pub(crate) minor_version: u8,
     /// `group_state`.
-    pub group_state: GroupState<'a>,
+    pub(crate) group_state: GroupState<'a>,
     /// `lines`, in order of line index.
-    pub lines: List<'a, GroupStateLine<'a>>,
+    pub(crate) lines: List<'a, GroupStateLine<'a>>,
     /// `display_names`.
-    pub display_names: DisplayNames<'a>,
+    pub(crate) display_names: DisplayNames<'a>,
     /// Fields of a later minor version.
-    pub tail: &'a [u8],
+    pub(crate) tail: &'a [u8],
 }
 
 impl FullGroupState<'_> {
@@ -238,7 +229,9 @@ impl FullGroupState<'_> {
 }
 
 /// Sorted keys are compared two at a time, each with the next.
+#[cfg(test)]
 const NEIGHBORING_ENTRIES: usize = 2;
+#[cfg(test)]
 const FULL_GROUP_STATE_REPEATED_KEY: Place = Place::new("FullGroupState", "lines", "6.2");
 
 impl FullGroupState<'_> {
@@ -247,7 +240,12 @@ impl FullGroupState<'_> {
     /// are sorted through it. Returns `None` when `order` has fewer entries than there are lines.
     ///
     /// The check takes O(n log n) comparisons of keys for n lines and no other memory.
-    pub fn check_distinct_member_keys(&self, suite: CipherSuite, order: &mut [u32]) -> Option<Result<(), DecodeError>> {
+    #[cfg(test)]
+    pub(crate) fn check_distinct_member_keys(
+        &self,
+        suite: CipherSuite,
+        order: &mut [u32],
+    ) -> Option<Result<(), DecodeError>> {
         let encoded = self.lines.encoded();
         let key_length = suite.lengths().device_key;
         let order = order.get_mut(..self.lines.len())?;
@@ -302,13 +300,13 @@ impl<'a> Element<'a> for FullGroupState<'a> {
 
 /// A line of a full group state that is being made, with the display name of its group member.
 #[derive(Clone, Copy, Debug)]
-pub struct NewLine<'a> {
+pub(crate) struct NewLine<'a> {
     /// `member_key`, Nkd bytes.
-    pub member_key: &'a [u8],
+    pub(crate) member_key: &'a [u8],
     /// The receivers of `permissions` as the bits of a bitmap (format 5).
-    pub permissions: &'a [u8],
+    pub(crate) permissions: &'a [u8],
     /// The display name, whose hash the line gives.
-    pub name: SaltedName<'a>,
+    pub(crate) name: SaltedName<'a>,
 }
 
 /// Writes a `FullGroupState` of this minor version whose lines are not encoded yet: `line` gives each of
@@ -318,7 +316,7 @@ pub struct NewLine<'a> {
 /// # Errors
 ///
 /// `line` has no line of an index, a field has no encoding, or the sink is full.
-pub fn write_new_full_group_state<'a, S: Sink + ?Sized>(
+pub(crate) fn write_new_full_group_state<'a, S: Sink + ?Sized>(
     sink: &mut S,
     group_state: &GroupState<'_>,
     group_name: &SaltedName<'_>,
@@ -370,31 +368,22 @@ const OWNER_KEY_UPDATE_SIGNATURE: Place = Place::new("OwnerKeyUpdate", "owner_si
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct OwnerKeyUpdate<'a> {
     /// `minor_version` of the message.
-    pub minor_version: u8,
+    pub(crate) minor_version: u8,
     /// `cipher_suite`.
-    pub cipher_suite: CipherSuite,
+    pub(crate) cipher_suite: CipherSuite,
     /// `group`: the Group of epoch w.
-    pub group: Group<'a>,
+    pub(crate) group: Group<'a>,
     /// `new_owner_key`, named by `group.next_owner_key_hash`.
-    pub new_owner_key: NextOwnerKey<'a>,
+    pub(crate) new_owner_key: NextOwnerKey<'a>,
     /// `next_owner_key_hash`: names the owner key of epoch w + 2.
-    pub next_owner_key_hash: &'a [u8],
+    pub(crate) next_owner_key_hash: &'a [u8],
     /// Fields of a later minor version.
-    pub tail: &'a [u8],
+    pub(crate) tail: &'a [u8],
     /// `owner_signature`, made with `new_owner_key`.
-    pub owner_signature: &'a [u8],
+    pub(crate) owner_signature: &'a [u8],
 }
 
 impl OwnerKeyUpdate<'_> {
-    /// Writes `to_be_signed` (format 3.4).
-    ///
-    /// # Errors
-    ///
-    /// The message has no encoding, or the sink is full.
-    pub fn write_to_be_signed<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
-        self.write_extent(sink, Extent::ToBeSigned)
-    }
-
     fn write_extent<S: Sink + ?Sized>(&self, sink: &mut S, extent: Extent) -> Result<(), EncodeError> {
         let suite = self.cipher_suite;
         let lengths = suite.lengths();
@@ -451,29 +440,20 @@ const GROUP_CLOSURE_SIGNATURE: Place = Place::new("GroupClosure", "owner_signatu
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GroupClosure<'a> {
     /// `minor_version` of the message.
-    pub minor_version: u8,
+    pub(crate) minor_version: u8,
     /// `cipher_suite`.
-    pub cipher_suite: CipherSuite,
+    pub(crate) cipher_suite: CipherSuite,
     /// `group`: the last epoch.
-    pub group: Group<'a>,
+    pub(crate) group: Group<'a>,
     /// `closing_key`, named by `group.next_owner_key_hash`.
-    pub closing_key: NextOwnerKey<'a>,
+    pub(crate) closing_key: NextOwnerKey<'a>,
     /// Fields of a later minor version.
-    pub tail: &'a [u8],
+    pub(crate) tail: &'a [u8],
     /// `owner_signature`, made with `closing_key`.
-    pub owner_signature: &'a [u8],
+    pub(crate) owner_signature: &'a [u8],
 }
 
 impl GroupClosure<'_> {
-    /// Writes `to_be_signed` (format 3.4).
-    ///
-    /// # Errors
-    ///
-    /// The message has no encoding, or the sink is full.
-    pub fn write_to_be_signed<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
-        self.write_extent(sink, Extent::ToBeSigned)
-    }
-
     fn write_extent<S: Sink + ?Sized>(&self, sink: &mut S, extent: Extent) -> Result<(), EncodeError> {
         let suite = self.cipher_suite;
         let signature = SignatureField {
@@ -530,25 +510,25 @@ const CERTIFICATE_SIGNATURE: Place = Place::new("GroupStateCertificate", "host_s
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GroupStateCertificate<'a> {
     /// `minor_version` of the message.
-    pub minor_version: u8,
+    pub(crate) minor_version: u8,
     /// `cipher_suite`.
-    pub cipher_suite: CipherSuite,
+    pub(crate) cipher_suite: CipherSuite,
     /// `group`.
-    pub group: Group<'a>,
+    pub(crate) group: Group<'a>,
     /// `group_state_number` of the group state certified.
-    pub group_state_number: u32,
+    pub(crate) group_state_number: u32,
     /// `host`: the host's line index in that group state.
-    pub host: u16,
+    pub(crate) host: u16,
     /// `host_number`.
-    pub host_number: u32,
+    pub(crate) host_number: u32,
     /// `suspended`: never holds `host`.
-    pub suspended: LineSet<'a>,
+    pub(crate) suspended: LineSet<'a>,
     /// `revoked`: never holds `host`.
-    pub revoked: LineSet<'a>,
+    pub(crate) revoked: LineSet<'a>,
     /// Fields of a later minor version.
-    pub tail: &'a [u8],
+    pub(crate) tail: &'a [u8],
     /// `host_signature`, Nsd bytes.
-    pub host_signature: &'a [u8],
+    pub(crate) host_signature: &'a [u8],
 }
 
 impl GroupStateCertificate<'_> {
@@ -569,22 +549,13 @@ impl GroupStateCertificate<'_> {
     /// # Errors
     ///
     /// `host` is not a line of the group state, or a set is malformed there.
-    pub fn check_against(&self, line_count: u16) -> Result<(), DecodeError> {
+    pub(crate) fn check_against(&self, line_count: u16) -> Result<(), DecodeError> {
         if self.host >= line_count {
             return Err(DecodeError::malformed(CERTIFICATE_HOST));
         }
         self.suspended.shape(line_count)?;
         self.revoked.shape(line_count)?;
         Ok(())
-    }
-
-    /// Writes `to_be_signed` (format 3.4).
-    ///
-    /// # Errors
-    ///
-    /// The message has no encoding, or the sink is full.
-    pub fn write_to_be_signed<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
-        self.write_extent(sink, Extent::ToBeSigned)
     }
 
     /// Writes `to_be_signed` (format 3.4) with the sets whose indexes are the bits set in the
@@ -596,7 +567,7 @@ impl GroupStateCertificate<'_> {
     ///
     /// `host` is not below `line_count`, a set holds `host` or an index not below `line_count`,
     /// the message has no encoding, or the sink is full.
-    pub fn write_to_be_signed_with_bitmaps<S: Sink + ?Sized>(
+    pub(crate) fn write_to_be_signed_with_bitmaps<S: Sink + ?Sized>(
         &self,
         sink: &mut S,
         suspended: &[u8],
@@ -697,3 +668,6 @@ impl<'a> Element<'a> for GroupStateCertificate<'a> {
         self.write_extent(sink, Extent::Whole)
     }
 }
+
+#[cfg(test)]
+mod unit_support;

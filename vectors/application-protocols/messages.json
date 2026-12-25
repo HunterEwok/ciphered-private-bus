@@ -56,7 +56,7 @@
    "id": "example-a.2-response",
    "section": "A.2",
    "application_protocol": 2,
-   "bytes": "02000000070000002c074578616d706c65064c616d7020320000250001000000010000020000000100f0010000000410636f6d2e6578616d706c652e6c616d70",
+   "bytes": "02000000070000002c074578616d706c65064c616d7020320000250001000000010000020000000100f0010000000410636f6d2e6578616d706c652e6c616d700585056c696e757804362e3132",
    "outcome": "accept",
    "value": {
     "kind": "response",
@@ -84,7 +84,10 @@
        "max_transfer_length": 4,
        "private_name": "com.example.lamp"
       }
-     ]
+     ],
+     "appearance": 1413,
+     "os_name": "linux",
+     "os_version": "6.12"
     }
    }
   },
@@ -609,7 +612,7 @@
    "id": "description-of-nothing",
    "section": "5.1",
    "application_protocol": 2,
-   "bytes": "02000000070000002a0000000000",
+   "bytes": "02000000070000002a000000000000000000",
    "outcome": "accept",
    "value": {
     "kind": "response",
@@ -621,7 +624,10 @@
      "manufacturer": "",
      "model": "",
      "software_version": "",
-     "protocols": []
+     "protocols": [],
+     "appearance": 0,
+     "os_name": "",
+     "os_version": ""
     }
    }
   },
@@ -629,7 +635,7 @@
    "id": "description-at-the-edges-of-its-rules",
    "section": "5.1",
    "application_protocol": 2,
-   "bytes": "02000000070000002a8078787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878780ad0bbd0b0d0bcd0bfd0b0807878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878011c00000000000000efffffffffff00f000000000000178ffff00000001ff6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e",
+   "bytes": "02000000070000002a8078787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878780ad0bbd0b0d0bcd0bfd0b0807878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878011c00000000000000efffffffffff00f000000000000178ffff00000001ff6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e6e0585206162636465666768696a6b6c6d6e6f707172737475767778797a30313233343520d0bbd0bbd0bbd0bbd0bbd0bbd0bbd0bbd0bbd0bbd0bbd0bbd0bbd0bbd0bbd0bb",
    "outcome": "accept",
    "value": {
     "kind": "response",
@@ -662,7 +668,125 @@
        "max_transfer_length": 1,
        "private_name": "nnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnnn"
       }
-     ]
+     ],
+     "appearance": 1413,
+     "os_name": "abcdefghijklmnopqrstuvwxyz012345",
+     "os_version": "\u043b\u043b\u043b\u043b\u043b\u043b\u043b\u043b\u043b\u043b\u043b\u043b\u043b\u043b\u043b\u043b"
+    }
+   }
+  },
+  {
+   "id": "description-with-the-other-characters-of-an-os-name",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "02000000070000002a0000000000000007363738392e5f2d00",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 42
+    },
+    "body": {
+     "manufacturer": "",
+     "model": "",
+     "software_version": "",
+     "protocols": [],
+     "appearance": 0,
+     "os_name": "6789._-",
+     "os_version": ""
+    }
+   }
+  },
+  {
+   "id": "description-with-an-os-version-alone",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "02000000070000002a00000000000000000932342e3034204c5453",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 42
+    },
+    "body": {
+     "manufacturer": "",
+     "model": "",
+     "software_version": "",
+     "protocols": [],
+     "appearance": 0,
+     "os_name": "",
+     "os_version": "24.04 LTS"
+    }
+   }
+  },
+  {
+   "id": "description-with-an-appearance-alone",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "02000000070000002a000000000005850000",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 42
+    },
+    "body": {
+     "manufacturer": "",
+     "model": "",
+     "software_version": "",
+     "protocols": [],
+     "appearance": 1413,
+     "os_name": "",
+     "os_version": ""
+    }
+   }
+  },
+  {
+   "id": "description-with-the-appearance-0x00bf",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "02000000070000002a000000000000bf0000",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 42
+    },
+    "body": {
+     "manufacturer": "",
+     "model": "",
+     "software_version": "",
+     "protocols": [],
+     "appearance": 191,
+     "os_name": "",
+     "os_version": ""
+    }
+   }
+  },
+  {
+   "id": "description-with-the-appearance-0xffff",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "02000000070000002a0000000000ffff0000",
+   "outcome": "accept",
+   "value": {
+    "kind": "response",
+    "exchange": {
+     "boot_count": 7,
+     "exchange_number": 42
+    },
+    "body": {
+     "manufacturer": "",
+     "model": "",
+     "software_version": "",
+     "protocols": [],
+     "appearance": 65535,
+     "os_name": "",
+     "os_version": ""
     }
    }
   },
@@ -670,7 +794,7 @@
    "id": "description-as-a-notification",
    "section": "5.2",
    "application_protocol": 2,
-   "bytes": "04000000070000002a000000000700010000000100",
+   "bytes": "04000000070000002a00000000070001000000010000000000",
    "outcome": "accept",
    "value": {
     "kind": "notification",
@@ -688,7 +812,10 @@
        "max_transfer_length": 1,
        "private_name": ""
       }
-     ]
+     ],
+     "appearance": 0,
+     "os_name": "",
+     "os_version": ""
     }
    }
   },
@@ -696,7 +823,7 @@
    "id": "description-with-an-added-field",
    "section": "2.3",
    "application_protocol": 2,
-   "bytes": "02000000070000002a000000000700010000000100000102",
+   "bytes": "02000000070000002a00000000070001000000010000000000000102",
    "outcome": "accept",
    "value": {
     "kind": "response",
@@ -714,7 +841,10 @@
        "max_transfer_length": 1,
        "private_name": ""
       }
-     ]
+     ],
+     "appearance": 0,
+     "os_name": "",
+     "os_version": ""
     }
    }
   },
@@ -1030,28 +1160,28 @@
    "id": "description-with-a-text-too-long",
    "section": "5.1",
    "application_protocol": 2,
-   "bytes": "02000000070000002a8178787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787800000000",
+   "bytes": "02000000070000002a817878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878780000000000000000",
    "outcome": "response_not_understood"
   },
   {
    "id": "unasked-description-with-a-text-too-long",
    "section": "5.1",
    "application_protocol": 2,
-   "bytes": "04000000070000002a8178787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787800000000",
+   "bytes": "04000000070000002a817878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878787878780000000000000000",
    "outcome": "discard"
   },
   {
    "id": "description-with-a-text-not-utf-8",
    "section": "5.1",
    "application_protocol": 2,
-   "bytes": "02000000070000002a01ff00000000",
+   "bytes": "02000000070000002a01ff0000000000000000",
    "outcome": "response_not_understood"
   },
   {
    "id": "unasked-description-with-a-text-not-utf-8",
    "section": "5.1",
    "application_protocol": 2,
-   "bytes": "04000000070000002a01ff00000000",
+   "bytes": "04000000070000002a01ff0000000000000000",
    "outcome": "discard"
   },
   {
@@ -1100,154 +1230,490 @@
    "id": "description-with-a-list-that-ends-inside-an-entry",
    "section": "5.1",
    "application_protocol": 2,
-   "bytes": "02000000070000002a00000000050001000000",
+   "bytes": "02000000070000002a0000000005000100000000000000",
    "outcome": "response_not_understood"
   },
   {
    "id": "unasked-description-with-a-list-that-ends-inside-an-entry",
    "section": "5.1",
    "application_protocol": 2,
-   "bytes": "04000000070000002a00000000050001000000",
+   "bytes": "04000000070000002a0000000005000100000000000000",
    "outcome": "discard"
   },
   {
    "id": "description-with-an-entry-without-a-name-field",
    "section": "5.1",
    "application_protocol": 2,
-   "bytes": "02000000070000002a0000000006000100000001",
+   "bytes": "02000000070000002a000000000600010000000100000000",
    "outcome": "response_not_understood"
   },
   {
    "id": "unasked-description-with-an-entry-without-a-name-field",
    "section": "5.1",
    "application_protocol": 2,
-   "bytes": "04000000070000002a0000000006000100000001",
+   "bytes": "04000000070000002a000000000600010000000100000000",
    "outcome": "discard"
   },
   {
    "id": "description-with-a-name-beyond-its-list",
    "section": "5.1",
    "application_protocol": 2,
-   "bytes": "02000000070000002a0000000017f0010000000411636f6d2e6578616d706c652e6c616d7078",
+   "bytes": "02000000070000002a0000000017f0010000000411636f6d2e6578616d706c652e6c616d707800000000",
    "outcome": "response_not_understood"
   },
   {
    "id": "unasked-description-with-a-name-beyond-its-list",
    "section": "5.1",
    "application_protocol": 2,
-   "bytes": "04000000070000002a0000000017f0010000000411636f6d2e6578616d706c652e6c616d7078",
+   "bytes": "04000000070000002a0000000017f0010000000411636f6d2e6578616d706c652e6c616d707800000000",
    "outcome": "discard"
   },
   {
    "id": "description-with-a-repeated-number",
    "section": "5.1",
    "application_protocol": 2,
-   "bytes": "02000000070000002a000000000e0001000000010000010000000100",
+   "bytes": "02000000070000002a000000000e000100000001000001000000010000000000",
    "outcome": "response_not_understood"
   },
   {
    "id": "unasked-description-with-a-repeated-number",
    "section": "5.1",
    "application_protocol": 2,
-   "bytes": "04000000070000002a000000000e0001000000010000010000000100",
+   "bytes": "04000000070000002a000000000e000100000001000001000000010000000000",
    "outcome": "discard"
   },
   {
    "id": "description-with-decreasing-numbers",
    "section": "5.1",
    "application_protocol": 2,
-   "bytes": "02000000070000002a000000000e0003000000010000010000000100",
+   "bytes": "02000000070000002a000000000e000300000001000001000000010000000000",
    "outcome": "response_not_understood"
   },
   {
    "id": "unasked-description-with-decreasing-numbers",
    "section": "5.1",
    "application_protocol": 2,
-   "bytes": "04000000070000002a000000000e0003000000010000010000000100",
+   "bytes": "04000000070000002a000000000e000300000001000001000000010000000000",
    "outcome": "discard"
   },
   {
    "id": "description-with-a-private-number-without-a-name",
    "section": "5.1",
    "application_protocol": 2,
-   "bytes": "02000000070000002a0000000007f0000000000100",
+   "bytes": "02000000070000002a0000000007f000000000010000000000",
    "outcome": "response_not_understood"
   },
   {
    "id": "unasked-description-with-a-private-number-without-a-name",
    "section": "5.1",
    "application_protocol": 2,
-   "bytes": "04000000070000002a0000000007f0000000000100",
+   "bytes": "04000000070000002a0000000007f000000000010000000000",
    "outcome": "discard"
   },
   {
    "id": "description-with-the-last-private-number-without-a-name",
    "section": "5.1",
    "application_protocol": 2,
-   "bytes": "02000000070000002a0000000007ffff0000000100",
+   "bytes": "02000000070000002a0000000007ffff000000010000000000",
    "outcome": "response_not_understood"
   },
   {
    "id": "unasked-description-with-the-last-private-number-without-a-name",
    "section": "5.1",
    "application_protocol": 2,
-   "bytes": "04000000070000002a0000000007ffff0000000100",
+   "bytes": "04000000070000002a0000000007ffff000000010000000000",
    "outcome": "discard"
   },
   {
    "id": "description-with-a-name-for-a-public-number",
    "section": "5.1",
    "application_protocol": 2,
-   "bytes": "02000000070000002a0000000008efff000000010178",
+   "bytes": "02000000070000002a0000000008efff00000001017800000000",
    "outcome": "response_not_understood"
   },
   {
    "id": "unasked-description-with-a-name-for-a-public-number",
    "section": "5.1",
    "application_protocol": 2,
-   "bytes": "04000000070000002a0000000008efff000000010178",
+   "bytes": "04000000070000002a0000000008efff00000001017800000000",
    "outcome": "discard"
   },
   {
    "id": "description-with-a-space-in-a-name",
    "section": "5.1",
    "application_protocol": 2,
-   "bytes": "02000000070000002a000000000af0010000000103612062",
+   "bytes": "02000000070000002a000000000af001000000010361206200000000",
    "outcome": "response_not_understood"
   },
   {
    "id": "unasked-description-with-a-space-in-a-name",
    "section": "5.1",
    "application_protocol": 2,
-   "bytes": "04000000070000002a000000000af0010000000103612062",
+   "bytes": "04000000070000002a000000000af001000000010361206200000000",
    "outcome": "discard"
   },
   {
    "id": "description-with-an-underscore-in-a-name",
    "section": "5.1",
    "application_protocol": 2,
-   "bytes": "02000000070000002a000000000af0010000000103615f62",
+   "bytes": "02000000070000002a000000000af0010000000103615f6200000000",
    "outcome": "response_not_understood"
   },
   {
    "id": "unasked-description-with-an-underscore-in-a-name",
    "section": "5.1",
    "application_protocol": 2,
-   "bytes": "04000000070000002a000000000af0010000000103615f62",
+   "bytes": "04000000070000002a000000000af0010000000103615f6200000000",
    "outcome": "discard"
   },
   {
    "id": "description-with-a-name-not-ascii",
    "section": "5.1",
    "application_protocol": 2,
-   "bytes": "02000000070000002a0000000009f0010000000102c3a4",
+   "bytes": "02000000070000002a0000000009f0010000000102c3a400000000",
    "outcome": "response_not_understood"
   },
   {
    "id": "unasked-description-with-a-name-not-ascii",
    "section": "5.1",
    "application_protocol": 2,
-   "bytes": "04000000070000002a0000000009f0010000000102c3a4",
+   "bytes": "04000000070000002a0000000009f0010000000102c3a400000000",
+   "outcome": "discard"
+  },
+  {
+   "id": "description-without-an-appearance",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "02000000070000002a000000000700010000000100",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "unasked-description-without-an-appearance",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "04000000070000002a000000000700010000000100",
+   "outcome": "discard"
+  },
+  {
+   "id": "description-with-half-an-appearance",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "02000000070000002a00000000070001000000010005",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "unasked-description-with-half-an-appearance",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "04000000070000002a00000000070001000000010005",
+   "outcome": "discard"
+  },
+  {
+   "id": "description-without-an-os-name",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "02000000070000002a0000000007000100000001000585",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "unasked-description-without-an-os-name",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "04000000070000002a0000000007000100000001000585",
+   "outcome": "discard"
+  },
+  {
+   "id": "description-with-an-os-name-cut-short",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "02000000070000002a0000000007000100000001000585056c696e75",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "unasked-description-with-an-os-name-cut-short",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "04000000070000002a0000000007000100000001000585056c696e75",
+   "outcome": "discard"
+  },
+  {
+   "id": "description-without-an-os-version",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "02000000070000002a0000000007000100000001000585056c696e7578",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "unasked-description-without-an-os-version",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "04000000070000002a0000000007000100000001000585056c696e7578",
+   "outcome": "discard"
+  },
+  {
+   "id": "description-with-an-os-version-cut-short",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "02000000070000002a0000000007000100000001000585056c696e757804362e31",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "unasked-description-with-an-os-version-cut-short",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "04000000070000002a0000000007000100000001000585056c696e757804362e31",
+   "outcome": "discard"
+  },
+  {
+   "id": "description-with-an-os-name-too-long",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "02000000070000002a00000000070001000000010005852178787878787878787878787878787878787878787878787878787878787878787800",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "unasked-description-with-an-os-name-too-long",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "04000000070000002a00000000070001000000010005852178787878787878787878787878787878787878787878787878787878787878787800",
+   "outcome": "discard"
+  },
+  {
+   "id": "description-with-an-os-version-too-long",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "02000000070000002a00000000070001000000010005850021787878787878787878787878787878787878787878787878787878787878787878",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "unasked-description-with-an-os-version-too-long",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "04000000070000002a00000000070001000000010005850021787878787878787878787878787878787878787878787878787878787878787878",
+   "outcome": "discard"
+  },
+  {
+   "id": "description-with-an-os-name-not-ascii",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "02000000070000002a000000000700010000000100058502c3a400",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "unasked-description-with-an-os-name-not-ascii",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "04000000070000002a000000000700010000000100058502c3a400",
+   "outcome": "discard"
+  },
+  {
+   "id": "description-with-an-os-name-not-utf-8",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "02000000070000002a000000000700010000000100058501ff00",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "unasked-description-with-an-os-name-not-utf-8",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "04000000070000002a000000000700010000000100058501ff00",
+   "outcome": "discard"
+  },
+  {
+   "id": "description-with-an-os-version-not-utf-8",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "02000000070000002a00000000070001000000010005850001ff",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "unasked-description-with-an-os-version-not-utf-8",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "04000000070000002a00000000070001000000010005850001ff",
+   "outcome": "discard"
+  },
+  {
+   "id": "description-with-the-character-0x00-in-an-os-name",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "02000000070000002a00000000070001000000010005850361006200",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "unasked-description-with-the-character-0x00-in-an-os-name",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "04000000070000002a00000000070001000000010005850361006200",
+   "outcome": "discard"
+  },
+  {
+   "id": "description-with-the-character-0x20-in-an-os-name",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "02000000070000002a00000000070001000000010005850361206200",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "unasked-description-with-the-character-0x20-in-an-os-name",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "04000000070000002a00000000070001000000010005850361206200",
+   "outcome": "discard"
+  },
+  {
+   "id": "description-with-the-character-0x2c-in-an-os-name",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "02000000070000002a000000000700010000000100058503612c6200",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "unasked-description-with-the-character-0x2c-in-an-os-name",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "04000000070000002a000000000700010000000100058503612c6200",
+   "outcome": "discard"
+  },
+  {
+   "id": "description-with-the-character-0x2f-in-an-os-name",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "02000000070000002a000000000700010000000100058503612f6200",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "unasked-description-with-the-character-0x2f-in-an-os-name",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "04000000070000002a000000000700010000000100058503612f6200",
+   "outcome": "discard"
+  },
+  {
+   "id": "description-with-the-character-0x3a-in-an-os-name",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "02000000070000002a000000000700010000000100058503613a6200",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "unasked-description-with-the-character-0x3a-in-an-os-name",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "04000000070000002a000000000700010000000100058503613a6200",
+   "outcome": "discard"
+  },
+  {
+   "id": "description-with-the-character-0x40-in-an-os-name",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "02000000070000002a00000000070001000000010005850361406200",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "unasked-description-with-the-character-0x40-in-an-os-name",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "04000000070000002a00000000070001000000010005850361406200",
+   "outcome": "discard"
+  },
+  {
+   "id": "description-with-the-character-0x41-in-an-os-name",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "02000000070000002a00000000070001000000010005850361416200",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "unasked-description-with-the-character-0x41-in-an-os-name",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "04000000070000002a00000000070001000000010005850361416200",
+   "outcome": "discard"
+  },
+  {
+   "id": "description-with-the-character-0x5a-in-an-os-name",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "02000000070000002a000000000700010000000100058503615a6200",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "unasked-description-with-the-character-0x5a-in-an-os-name",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "04000000070000002a000000000700010000000100058503615a6200",
+   "outcome": "discard"
+  },
+  {
+   "id": "description-with-the-character-0x5b-in-an-os-name",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "02000000070000002a000000000700010000000100058503615b6200",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "unasked-description-with-the-character-0x5b-in-an-os-name",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "04000000070000002a000000000700010000000100058503615b6200",
+   "outcome": "discard"
+  },
+  {
+   "id": "description-with-the-character-0x5e-in-an-os-name",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "02000000070000002a000000000700010000000100058503615e6200",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "unasked-description-with-the-character-0x5e-in-an-os-name",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "04000000070000002a000000000700010000000100058503615e6200",
+   "outcome": "discard"
+  },
+  {
+   "id": "description-with-the-character-0x60-in-an-os-name",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "02000000070000002a00000000070001000000010005850361606200",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "unasked-description-with-the-character-0x60-in-an-os-name",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "04000000070000002a00000000070001000000010005850361606200",
+   "outcome": "discard"
+  },
+  {
+   "id": "description-with-the-character-0x7b-in-an-os-name",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "02000000070000002a000000000700010000000100058503617b6200",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "unasked-description-with-the-character-0x7b-in-an-os-name",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "04000000070000002a000000000700010000000100058503617b6200",
+   "outcome": "discard"
+  },
+  {
+   "id": "description-with-the-character-0x7f-in-an-os-name",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "02000000070000002a000000000700010000000100058503617f6200",
+   "outcome": "response_not_understood"
+  },
+  {
+   "id": "unasked-description-with-the-character-0x7f-in-an-os-name",
+   "section": "5.1",
+   "application_protocol": 2,
+   "bytes": "04000000070000002a000000000700010000000100058503617f6200",
    "outcome": "discard"
   },
   {

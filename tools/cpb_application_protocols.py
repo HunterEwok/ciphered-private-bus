@@ -22,6 +22,9 @@ REQUEST_HEADER_LENGTH = 17
 MAX_DIAGNOSTIC_LENGTH = 255
 MAX_DESCRIPTION_TEXT_LENGTH = 128
 MAX_ASKED_PROTOCOLS = 127
+APPEARANCE_NOT_STATED = 0
+MAX_OS_NAME_LENGTH = 32
+MAX_OS_VERSION_LENGTH = 32
 # The payload of a data packet ([FORMAT], Section 2.4).
 MAX_PAYLOAD_LENGTH = 1024
 # Numbers of application protocols ([FORMAT], Section 16.3).
@@ -30,6 +33,7 @@ DEVICE_DESCRIPTION = 0x0002
 TRANSFER_RECEIPT = 0x0003
 PRIVATE_USE_FIRST = 0xF000
 PRIVATE_NAME = re.compile(rb"[A-Za-z0-9.-]+")
+OS_NAME = re.compile(rb"[a-z0-9._-]*")
 
 UINT16 = struct.Struct(">H")
 UINT32 = struct.Struct(">I")
@@ -110,6 +114,9 @@ class DeviceDescription:
     model: str = ""
     software_version: str = ""
     protocols: tuple[ProtocolEntry, ...] = ()
+    appearance: int = APPEARANCE_NOT_STATED
+    os_name: str = ""
+    os_version: str = ""
 
 
 @dataclass(frozen=True)
@@ -185,10 +192,10 @@ class Reader:
         """`opaque name<0..2^8-1>`."""
         return self.take(self.take(1)[0])
 
-    def text(self) -> str:
-        """A text of a description: UTF-8 of at most max_description_text_length bytes."""
+    def text(self, longest: int) -> str:
+        """A text of a description: UTF-8 of at most `longest` bytes."""
         data = self.short_string()
-        if len(data) > MAX_DESCRIPTION_TEXT_LENGTH:
+        if len(data) > longest:
             raise BodyError(self.section, f"a text of {len(data)} bytes")
         try:
             return data.decode()
@@ -223,7 +230,9 @@ def write_body(body: Body) -> bytes:
                 + write_short_string(entry.private_name.encode())
                 for entry in body.protocols
             )
-            return b"".join(write_short_string(text.encode()) for text in texts) + UINT16.pack(len(entries)) + entries
+            described = b"".join(write_short_string(text.encode()) for text in texts)
+            system = write_short_string(body.os_name.encode()) + write_short_string(body.os_version.encode())
+            return described + UINT16.pack(len(entries)) + entries + UINT16.pack(body.appearance) + system
 
 
 def write(message: Message) -> bytes:
@@ -265,18 +274,38 @@ def read_entry(entries: Reader) -> ProtocolEntry:
     return ProtocolEntry(number, longest, name.decode())
 
 
-def read_description(data: bytes) -> DeviceDescription:
-    """DeviceDescription; the bytes after it are skipped (Section 2.3)."""
-    reader = Reader(data, "5.1")
-    texts = (reader.text(), reader.text(), reader.text())
-    entries = Reader(reader.take(reader.uint16()), "5.1")
+def read_entries(data: bytes) -> tuple[ProtocolEntry, ...]:
+    """The list of ProtocolEntry, in increasing order of number."""
+    entries = Reader(data, "5.1")
     protocols: list[ProtocolEntry] = []
     while entries.left:
         entry = read_entry(entries)
         if protocols and protocols[-1].number >= entry.number:
             raise BodyError("5.1", f"{entry.number:#06x} after {protocols[-1].number:#06x}")
         protocols.append(entry)
-    return DeviceDescription(*texts, tuple(protocols))
+    return tuple(protocols)
+
+
+def read_os_name(reader: Reader) -> str:
+    """The name of an operating system, with the rule of its characters."""
+    name = reader.text(MAX_OS_NAME_LENGTH)
+    if not OS_NAME.fullmatch(name.encode()):
+        raise BodyError("5.1", f"the name {name!r} of an operating system")
+    return name
+
+
+def read_description(data: bytes) -> DeviceDescription:
+    """DeviceDescription; the bytes after it are skipped (Section 2.3). Any `appearance` is taken."""
+    reader = Reader(data, "5.1")
+    return DeviceDescription(
+        manufacturer=reader.text(MAX_DESCRIPTION_TEXT_LENGTH),
+        model=reader.text(MAX_DESCRIPTION_TEXT_LENGTH),
+        software_version=reader.text(MAX_DESCRIPTION_TEXT_LENGTH),
+        protocols=read_entries(reader.take(reader.uint16())),
+        appearance=reader.uint16(),
+        os_name=read_os_name(reader),
+        os_version=reader.text(MAX_OS_VERSION_LENGTH),
+    )
 
 
 def read_transfer_name(data: bytes) -> TransferName:

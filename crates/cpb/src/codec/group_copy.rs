@@ -24,27 +24,18 @@ const PROOF_SIGNATURE: Place = Place::new("NextOwnerKeyProof", "owner_signature"
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NextOwnerKeyProof<'a> {
     /// `minor_version` of the message.
-    pub minor_version: u8,
+    pub(crate) minor_version: u8,
     /// `cipher_suite`.
-    pub cipher_suite: CipherSuite,
+    pub(crate) cipher_suite: CipherSuite,
     /// `group`: the Group whose `next_owner_key_hash` names the signing key.
-    pub group: Group<'a>,
+    pub(crate) group: Group<'a>,
     /// Fields of a later minor version.
-    pub tail: &'a [u8],
+    pub(crate) tail: &'a [u8],
     /// `owner_signature`, made with the next owner key of `group`, Nso bytes.
-    pub owner_signature: &'a [u8],
+    pub(crate) owner_signature: &'a [u8],
 }
 
 impl NextOwnerKeyProof<'_> {
-    /// Writes `to_be_signed` (format 3.4).
-    ///
-    /// # Errors
-    ///
-    /// The message has no encoding, or the sink is full.
-    pub fn write_to_be_signed<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
-        self.write_extent(sink, Extent::ToBeSigned)
-    }
-
     fn write_extent<S: Sink + ?Sized>(&self, sink: &mut S, extent: Extent) -> Result<(), EncodeError> {
         let suite = self.cipher_suite;
         let signature = SignatureField {
@@ -95,17 +86,17 @@ const COPY_UPDATES: Place = Place::new("GroupCopy", "owner_key_updates", "11.5")
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct GroupCopy<'a> {
     /// `minor_version` of the message.
-    pub minor_version: u8,
+    pub(crate) minor_version: u8,
     /// `cipher_suite`.
-    pub cipher_suite: CipherSuite,
+    pub(crate) cipher_suite: CipherSuite,
     /// `owner_key_updates`, in order of epoch.
-    pub owner_key_updates: List<'a, OwnerKeyUpdate<'a>>,
+    pub(crate) owner_key_updates: List<'a, OwnerKeyUpdate<'a>>,
     /// `full_group_state`.
-    pub full_group_state: FullGroupState<'a>,
+    pub(crate) full_group_state: FullGroupState<'a>,
     /// `next_owner_key_proof`, of the latest Group of the copy.
-    pub next_owner_key_proof: NextOwnerKeyProof<'a>,
+    pub(crate) next_owner_key_proof: NextOwnerKeyProof<'a>,
     /// Fields of a later minor version.
-    pub tail: &'a [u8],
+    pub(crate) tail: &'a [u8],
 }
 
 impl<'a> Element<'a> for GroupCopy<'a> {

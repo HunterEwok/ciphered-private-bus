@@ -857,6 +857,14 @@
           "value": 3
         },
         {
+          "name": "object_transfer",
+          "value": 4
+        },
+        {
+          "name": "membership_request",
+          "value": 5
+        },
+        {
           "name": "private_use_first",
           "value": 61440
         },

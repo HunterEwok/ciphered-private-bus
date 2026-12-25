@@ -38,7 +38,7 @@ fn content<'p>(prefix: &'p Prefix, group: &Group<'p>, to_be_signed: &'p [u8]) ->
 ///
 /// [`CryptoError::Length`] if a field of `group` has the wrong length for the suite, and every
 /// error of [`SuiteCrypto::verify`]: each is a signature that does not verify.
-pub fn verify_signed(
+pub(crate) fn verify_signed(
     crypto: &dyn SuiteCrypto,
     signer: Signer,
     public_key: &[u8],
@@ -50,26 +50,5 @@ pub fn verify_signed(
     crypto.verify(signer, public_key, &content(&prefix, group, to_be_signed), signature)
 }
 
-/// Signs, by `signer` with `private_key`, the `SignatureContent` of `group` and `to_be_signed`
-/// (format 3.4, 4.9), with `randomness` from the generator of the core.
-///
-/// # Errors
-///
-/// [`CryptoError::Length`] if a field of `group` has the wrong length for the suite, and every
-/// error of [`SuiteCrypto::sign`].
-#[cfg(any(test, feature = "key-in-library"))]
-pub fn sign_signed(
-    crypto: &dyn SuiteCrypto,
-    signer: Signer,
-    private_key: &[u8],
-    group: &Group<'_>,
-    to_be_signed: &[u8],
-    randomness: &[u8],
-    signature: &mut [u8],
-) -> Result<(), CryptoError> {
-    let prefix = prefix(crypto, group)?;
-    crypto.sign(signer, private_key, &content(&prefix, group, to_be_signed), randomness, signature)
-}
-
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

@@ -5,8 +5,9 @@
 //! (`application-protocols.md` 4 to 6).
 
 use core::ffi::c_char;
+use core::num::NonZeroU16;
 
-use cpb_application_protocols::{DescriptionTexts, ProtocolDefinition, ProtocolEntries, Refusal};
+use cpb_application_protocols::{DescriptionTexts, DeviceKind, ProtocolDefinition, ProtocolEntries, Refusal};
 use cpb_ffi::core_api::{CoreHandle, KeyReferenceFields};
 
 use crate::memory::{
@@ -45,7 +46,7 @@ unsafe fn read_entry(
 /// The caller keeps the contract of the crate.
 #[allow(unsafe_code, reason = "the name is the one the header declares, and it uses caller memory")]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cpb_protocols_define_echo(
+pub(crate) unsafe extern "C" fn cpb_protocols_define_echo(
     protocols: *mut ProtocolsHandle,
     core: *mut CoreHandle,
     answers: bool,
@@ -65,7 +66,7 @@ pub unsafe extern "C" fn cpb_protocols_define_echo(
 /// The caller keeps the contract of the crate.
 #[allow(unsafe_code, reason = "the name is the one the header declares, and it uses caller memory")]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cpb_protocols_send_echo(
+pub(crate) unsafe extern "C" fn cpb_protocols_send_echo(
     protocols: *mut ProtocolsHandle,
     core: *mut CoreHandle,
     now: u64,
@@ -92,7 +93,7 @@ pub unsafe extern "C" fn cpb_protocols_send_echo(
 /// The caller keeps the contract of the crate.
 #[allow(unsafe_code, reason = "the name is the one the header declares, and it uses caller memory")]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cpb_protocols_define_device_description(
+pub(crate) unsafe extern "C" fn cpb_protocols_define_device_description(
     protocols: *mut ProtocolsHandle,
     core: *mut CoreHandle,
     answers: bool,
@@ -103,7 +104,7 @@ pub unsafe extern "C" fn cpb_protocols_define_device_description(
     // SAFETY: the caller keeps the contract of the crate.
     unsafe {
         with_core(protocols, core, |protocols, core| {
-            let notifications = notifications_of(notifications, longest_notification).ok_or(Failure::ARGUMENT)?;
+            let notifications = notifications_of(notifications, || longest_notification).ok_or(Failure::ARGUMENT)?;
             let definition = ProtocolDefinition::device_description(answers, notifications, longest_response);
             Ok(protocols.define_protocol(core, definition)?)
         })
@@ -117,7 +118,7 @@ pub unsafe extern "C" fn cpb_protocols_define_device_description(
 /// The caller keeps the contract of the crate.
 #[allow(unsafe_code, reason = "the name is the one the header declares, and it uses caller memory")]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cpb_protocols_set_description_texts(
+pub(crate) unsafe extern "C" fn cpb_protocols_set_description_texts(
     protocols: *mut ProtocolsHandle,
     manufacturer: *const c_char,
     model: *const c_char,
@@ -136,6 +137,32 @@ pub unsafe extern "C" fn cpb_protocols_set_description_texts(
     }
 }
 
+/// `cpb_protocols_set_device_kind`.
+///
+/// # Safety
+///
+/// The caller keeps the contract of the crate.
+#[allow(unsafe_code, reason = "the name is the one the header declares, and it uses caller memory")]
+#[unsafe(no_mangle)]
+pub(crate) unsafe extern "C" fn cpb_protocols_set_device_kind(
+    protocols: *mut ProtocolsHandle,
+    appearance: u16,
+    os_name: *const c_char,
+    os_version: *const c_char,
+) -> u32 {
+    // SAFETY: the caller keeps the contract of the crate.
+    unsafe {
+        with_protocols(protocols, |protocols| {
+            let kind = DeviceKind {
+                appearance: NonZeroU16::new(appearance),
+                os_name: text(os_name)?,
+                os_version: text(os_version)?,
+            };
+            Ok(protocols.set_device_kind(kind)?)
+        })
+    }
+}
+
 /// `cpb_protocols_request_description`.
 ///
 /// # Safety
@@ -144,7 +171,7 @@ pub unsafe extern "C" fn cpb_protocols_set_description_texts(
 #[allow(unsafe_code, reason = "the name is the one the header declares, and it uses caller memory")]
 #[allow(clippy::too_many_arguments, reason = "the parameters are those the header declares")]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cpb_protocols_request_description(
+pub(crate) unsafe extern "C" fn cpb_protocols_request_description(
     protocols: *mut ProtocolsHandle,
     core: *mut CoreHandle,
     now: u64,
@@ -172,7 +199,7 @@ pub unsafe extern "C" fn cpb_protocols_request_description(
 /// The caller keeps the contract of the crate.
 #[allow(unsafe_code, reason = "the name is the one the header declares, and it uses caller memory")]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cpb_protocols_send_description(
+pub(crate) unsafe extern "C" fn cpb_protocols_send_description(
     protocols: *mut ProtocolsHandle,
     core: *mut CoreHandle,
     now: u64,
@@ -196,7 +223,7 @@ pub unsafe extern "C" fn cpb_protocols_send_description(
 /// The caller keeps the contract of the crate.
 #[allow(unsafe_code, reason = "the name is the one the header declares, and it uses caller memory")]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cpb_get_protocol_entry(
+pub(crate) unsafe extern "C" fn cpb_get_protocol_entry(
     description: *const DescriptionFields,
     position: u32,
     entry: *mut EntryFields,
@@ -212,7 +239,7 @@ pub unsafe extern "C" fn cpb_get_protocol_entry(
 /// The caller keeps the contract of the crate.
 #[allow(unsafe_code, reason = "the name is the one the header declares, and it uses caller memory")]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cpb_protocols_define_transfer_receipt(
+pub(crate) unsafe extern "C" fn cpb_protocols_define_transfer_receipt(
     protocols: *mut ProtocolsHandle,
     core: *mut CoreHandle,
     answers: bool,
@@ -232,7 +259,7 @@ pub unsafe extern "C" fn cpb_protocols_define_transfer_receipt(
 /// The caller keeps the contract of the crate.
 #[allow(unsafe_code, reason = "the name is the one the header declares, and it uses caller memory")]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cpb_protocols_open_transfer(
+pub(crate) unsafe extern "C" fn cpb_protocols_open_transfer(
     protocols: *mut ProtocolsHandle,
     core: *mut CoreHandle,
     now: u64,
@@ -259,7 +286,7 @@ pub unsafe extern "C" fn cpb_protocols_open_transfer(
 /// The caller keeps the contract of the crate.
 #[allow(unsafe_code, reason = "the name is the one the header declares, and it uses caller memory")]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cpb_protocols_get_notification_transfer(
+pub(crate) unsafe extern "C" fn cpb_protocols_get_notification_transfer(
     protocols: *const ProtocolsHandle,
     notification: *const ExchangeIdFields,
     transfer: *mut TransferNameFields,
@@ -281,7 +308,7 @@ pub unsafe extern "C" fn cpb_protocols_get_notification_transfer(
 /// The caller keeps the contract of the crate.
 #[allow(unsafe_code, reason = "the name is the one the header declares, and it uses caller memory")]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cpb_protocols_request_receipt(
+pub(crate) unsafe extern "C" fn cpb_protocols_request_receipt(
     protocols: *mut ProtocolsHandle,
     core: *mut CoreHandle,
     now: u64,
@@ -307,7 +334,7 @@ pub unsafe extern "C" fn cpb_protocols_request_receipt(
 /// The caller keeps the contract of the crate.
 #[allow(unsafe_code, reason = "the name is the one the header declares, and it uses caller memory")]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn cpb_protocols_discard_transfer(
+pub(crate) unsafe extern "C" fn cpb_protocols_discard_transfer(
     protocols: *mut ProtocolsHandle,
     core: *mut CoreHandle,
     now: u64,

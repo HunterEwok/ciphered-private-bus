@@ -20,7 +20,7 @@ use super::manage_records::Leftover;
 use super::names::{RecordKind, Role, Rule};
 use super::receive::{Discard, Refusal};
 use super::session::held_group;
-use super::store::StoreContent;
+use super::store::{StoreContent, StoreQueue};
 use super::waiting::MissingUpdates;
 use crate::codec::{Element, Group, List, NextOwnerKey, OwnerKeyUpdate, RefHashValue, label, split_signature};
 use crate::crypto::{Signer, SuiteCrypto};
@@ -131,7 +131,7 @@ impl Core<'_> {
         let has_room = if held.is_host() {
             self.has_room_for_member_records()
         } else {
-            self.store.has_room(self.store_table, GROUP_RECORDS)
+            StoreQueue::has_room(self.store_table, GROUP_RECORDS)
         };
         if self.changes_group() || !has_room || self.is_approved_update(link) {
             return Err(discard(Rule::Capacity, SECTION_STORE, here!()));
@@ -189,7 +189,7 @@ impl Core<'_> {
     pub(super) fn advance_epoch_records(&mut self) -> Result<(), Failure> {
         self.advance_kept()?;
         if self.pending_epoch.is_some_and(|pending| !pending.queued && pending.member_records == 0)
-            && self.store.has_room(self.store_table, GROUP_RECORDS)
+            && StoreQueue::has_room(self.store_table, GROUP_RECORDS)
         {
             self.queue_record(StoreContent::NextGroup)?;
             if let Some(pending) = self.pending_epoch.as_mut() {
@@ -238,7 +238,7 @@ impl Core<'_> {
         self.pending_state.is_some()
             || self.pending_ending.is_some()
             || self.pending_epoch.is_some()
-            || self.store.holds(self.store_table, |content| {
+            || StoreQueue::holds(self.store_table, |content| {
                 matches!(content, StoreContent::Generation { .. } | StoreContent::NextGroup)
             })
     }
@@ -326,7 +326,7 @@ impl Core<'_> {
             return Ok(());
         }
         let room = self.events.room(self.event_table);
-        if room < events.min(self.event_table.len()) || !self.store.has_room(self.store_table, SESSION_RECORDS) {
+        if room < events.min(self.event_table.len()) || !StoreQueue::has_room(self.store_table, SESSION_RECORDS) {
             return Ok(());
         }
         let held = self.group.as_mut().ok_or_else(|| internal(here!()))?;

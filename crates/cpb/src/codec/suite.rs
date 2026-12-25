@@ -6,6 +6,7 @@
 /// A registered cipher suite (format 4.1, A.3). The private range 0xF000-0xFFFF (format 4.10)
 /// has no suite this implementation knows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum CipherSuite {
     /// `cpb_p256_chacha20poly1305_sha256` (format 4.3).
     P256ChaCha20Poly1305Sha256,
@@ -39,6 +40,12 @@ const SUITE_0005: u16 = 0x0005;
 const SUITE_0006: u16 = 0x0006;
 
 impl CipherSuite {
+    /// Whether this build of the library has the suite.
+    #[must_use]
+    pub fn is_built(self) -> bool {
+        crate::crypto::suite_crypto(self).is_some()
+    }
+
     /// The value on the wire (format 4.1).
     #[must_use]
     pub const fn value(self) -> u16 {
@@ -144,9 +151,9 @@ pub struct SuiteLengths {
 }
 
 /// The digits of a short bootstrapping code in the suites with SPAKE2+ (format 8.6).
-pub const SPAKE2_PLUS_CODE_DIGITS: usize = 8;
+pub(crate) const SPAKE2_PLUS_CODE_DIGITS: usize = 8;
 /// The digits of a short bootstrapping code in the suite with SESPAKE (format 8.6).
-pub const SESPAKE_CODE_DIGITS: usize = 11;
+pub(crate) const SESPAKE_CODE_DIGITS: usize = 11;
 
 /// `2^46`, Nfail of the suites with ChaCha20-Poly1305 (format 9.10).
 const CHACHA20_POLY1305_FAILED_BLOCKS: u64 = 1 << 46;
@@ -160,7 +167,7 @@ const GCM_SEALED_BLOCKS: u64 = (1 << 36) - 1;
 const MGM_SEALED_BLOCKS: u64 = 1 << 42;
 /// P = 1 889 923: the blocks of associated data and plaintext of the longest packet of the suite
 /// with Kuznyechik-MGM, a group state update packet (format 9.2, 9.10).
-pub const MGM_LONGEST_PACKET_BLOCKS: u64 = 1_889_923;
+pub(crate) const MGM_LONGEST_PACKET_BLOCKS: u64 = 1_889_923;
 
 const LENGTHS_0001: SuiteLengths = SuiteLengths {
     suite: CipherSuite::P256ChaCha20Poly1305Sha256,

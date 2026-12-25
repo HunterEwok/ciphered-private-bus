@@ -18,14 +18,21 @@ const READY_CHECK_LENGTH: usize = 1;
 
 /// `length` random bytes suited for keys.
 pub(crate) fn random_bytes(length: usize) -> Result<SecretBytes, Failure> {
-    read_random(length).map_err(|error| {
-        Failure::system("This computer gave no random numbers, which every key needs.", format!("read {SOURCE}"), error)
+    read_source(WAITING_SOURCE, READY_CHECK_LENGTH)?;
+    read_source(SOURCE, length)
+}
+
+fn read_source(source: &str, length: usize) -> Result<SecretBytes, Failure> {
+    let read = || -> io::Result<SecretBytes> {
+        let mut bytes = SecretBytes::zeroed(length);
+        File::open(source)?.read_exact(bytes.as_mut_slice())?;
+        Ok(bytes)
+    };
+    read().map_err(|error| {
+        Failure::system("This computer gave no random numbers, which every key needs.", format!("read {source}"), error)
     })
 }
 
-fn read_random(length: usize) -> io::Result<SecretBytes> {
-    File::open(WAITING_SOURCE)?.read_exact(&mut [0; READY_CHECK_LENGTH])?;
-    let mut bytes = SecretBytes::zeroed(length);
-    File::open(SOURCE)?.read_exact(bytes.as_mut_slice())?;
-    Ok(bytes)
-}
+#[cfg(test)]
+#[path = "unit_random.rs"]
+mod unit_random;

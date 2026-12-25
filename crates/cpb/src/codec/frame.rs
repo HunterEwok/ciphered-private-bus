@@ -40,15 +40,15 @@ const SUITE_PLACE: Place = Place::new("CipherSuite", "cipher_suite", "3.5");
 
 /// `MessageHeader` (format 3.1).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct MessageHeader {
+pub(crate) struct MessageHeader {
     /// `major_version`.
-    pub major_version: u8,
+    pub(crate) major_version: u8,
     /// `minor_version`.
-    pub minor_version: u8,
+    pub(crate) minor_version: u8,
     /// `kind`.
-    pub kind: MessageKind,
+    pub(crate) kind: MessageKind,
     /// `length`: the bytes after the `length` field; `None` for a packet, which has none.
-    pub length: Option<u32>,
+    pub(crate) length: Option<u32>,
 }
 
 /// Reads the header at the start of `bytes`: the three bytes every major version keeps first,
@@ -58,7 +58,7 @@ pub struct MessageHeader {
 ///
 /// Another major version (checked after the first three bytes, format 3.6), an unknown kind,
 /// or bytes that end inside the header.
-pub fn read_message_header(bytes: &[u8]) -> Result<MessageHeader, DecodeError> {
+pub(crate) fn read_message_header(bytes: &[u8]) -> Result<MessageHeader, DecodeError> {
     let mut reader = Reader::new(bytes);
     let major_version = reader.u8(MAJOR_PLACE).map_err(as_length)?;
     let minor_version = reader.u8(MAJOR_PLACE).map_err(as_length)?;
@@ -69,6 +69,15 @@ pub fn read_message_header(bytes: &[u8]) -> Result<MessageHeader, DecodeError> {
     let kind = MessageKind::from_value(kind_value).ok_or(DecodeError::new(Check::UnknownKind, KIND_PLACE))?;
     let length = if kind == MessageKind::Packet { None } else { Some(reader.u32(LENGTH_PLACE).map_err(as_length)?) };
     Ok(MessageHeader { major_version, minor_version, kind, length })
+}
+
+impl MessageKind {
+    /// The kind of the message or packet that `bytes` begin with (format 3.1, 9.1). `None` if the bytes end
+    /// inside the header, or the header names another major version or a kind this library does not know.
+    #[must_use]
+    pub fn of_message(bytes: &[u8]) -> Option<Self> {
+        read_message_header(bytes).ok().map(|header| header.kind)
+    }
 }
 
 const fn as_length(error: DecodeError) -> DecodeError {
@@ -122,7 +131,7 @@ const fn suite_field_offset(kind: MessageKind) -> Option<usize> {
 /// has one before any field whose length depends on the suite (format 7.1, 7.3, 8.1, 8.4,
 /// 8.6); `None` for another kind, a value that names no suite, or bytes that end before it.
 #[must_use]
-pub fn named_cipher_suite(bytes: &[u8]) -> Option<CipherSuite> {
+pub(crate) fn named_cipher_suite(bytes: &[u8]) -> Option<CipherSuite> {
     let header = read_message_header(bytes).ok()?;
     let from = MESSAGE_HEADER_LENGTH.checked_add(suite_field_offset(header.kind)?)?;
     let mut field = Reader::new(own_bytes(bytes, header.length).get(from..)?);
@@ -230,7 +239,7 @@ const SIGNATURE_PLACE: Place = Place::new("signed message", "signature", "3.4");
 /// # Errors
 ///
 /// The message is shorter than its header and a signature.
-pub fn split_signature(message: &[u8], signature_length: usize) -> Result<(&[u8], &[u8]), DecodeError> {
+pub(crate) fn split_signature(message: &[u8], signature_length: usize) -> Result<(&[u8], &[u8]), DecodeError> {
     let shortest =
         MESSAGE_HEADER_LENGTH.checked_add(signature_length).ok_or(DecodeError::new(Check::Length, SIGNATURE_PLACE))?;
     if message.len() < shortest {
@@ -335,7 +344,7 @@ pub(crate) fn write_message<S: Sink + ?Sized>(
 /// The header of a message of `kind` in the core's own version whose content has `length` bytes: that of
 /// a message put together part by part (format 3.1).
 #[must_use]
-pub fn message_header_bytes(kind: MessageKind, length: u32) -> [u8; MESSAGE_HEADER_LENGTH] {
+pub(crate) fn message_header_bytes(kind: MessageKind, length: u32) -> [u8; MESSAGE_HEADER_LENGTH] {
     let [first, second, third, fourth] = length.to_be_bytes();
     [OWN_MAJOR_VERSION, OWN_MINOR_VERSION, kind.value(), first, second, third, fourth]
 }

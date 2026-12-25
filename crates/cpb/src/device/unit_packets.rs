@@ -22,7 +22,7 @@ use super::events::{
 };
 use super::group::{NO_HOST_NUMBER, decode_certificate_number};
 use super::names::{KeyLocation, RecordKind, Rule};
-use super::store::StoreContent;
+use super::store::{StoreContent, StoreQueue};
 use super::unit_group_support::{TEST_GROUP_STATE_NUMBER, TestGroup};
 use super::unit_packets_support::*;
 use super::unit_pipes_support::*;
@@ -674,7 +674,7 @@ fn a_certificate_whose_number_is_written_goes_on_as_the_table_of_events_has_room
 
 /// Fills the table of records of `core` with records of another kind than the number of a certificate.
 fn fill_with_other_records(core: &mut Core<'_>) {
-    while core.store.has_room(core.store_table, 1) {
+    while StoreQueue::has_room(core.store_table, 1) {
         core.store.queue(core.store_table, StoreContent::DeviceKey).unwrap();
     }
 }

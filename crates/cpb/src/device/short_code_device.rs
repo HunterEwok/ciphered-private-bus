@@ -48,7 +48,7 @@ use super::short_code_records::{
     ShortCodeDigits, ShortCodeFailures, ShortCodeRegistration, counts_in_a_row, decode_short_code_failures,
     decode_short_code_registration, encode_short_code_failures, encode_short_code_registration, iterations_of,
 };
-use super::store::{RecordPlace, StoreContent};
+use super::store::{RecordPlace, StoreContent, StoreQueue};
 use super::transmit::TransportAddress;
 use super::{Core, Phase};
 use crate::codec::{
@@ -207,7 +207,7 @@ impl Core<'_> {
         let count = short_code_digits(suite)?;
         let iterations = iterations_of(suite, iterations).ok_or_else(|| refuse(Status::InvalidArgument, here!()))?;
         let place = out.get_mut(..count).ok_or_else(|| refuse(Status::BufferTooSmall, here!()))?;
-        if !self.store.has_room(self.store_table, 1) {
+        if !StoreQueue::has_room(self.store_table, 1) {
             return Err(refuse(Status::Capacity, here!()));
         }
         self.ready_random()?;
@@ -230,7 +230,7 @@ impl Core<'_> {
         let record = ShortCodeRegistration { suite, salt, iterations, registration: registration.as_bytes() };
         let length =
             encode_short_code_registration(&record, self.areas.own_short_code).map_err(|_| internal(here!()))?;
-        self.store.unqueue(self.store_table, |content| matches!(content, StoreContent::ShortCodeRegistration { .. }));
+        StoreQueue::unqueue(self.store_table, |content| matches!(content, StoreContent::ShortCodeRegistration { .. }));
         self.short_code.registration = Some(HeldRegistration { length, stored: false });
         // The new record takes the place of one still to be deleted.
         self.short_code.records.registration_over = false;
@@ -435,7 +435,7 @@ impl Core<'_> {
         self.short_code.registration = None;
         self.short_code.records.registration_over = true;
         self.areas.own_short_code.zeroize();
-        self.store.unqueue(self.store_table, |content| matches!(content, StoreContent::ShortCodeRegistration { .. }));
+        StoreQueue::unqueue(self.store_table, |content| matches!(content, StoreContent::ShortCodeRegistration { .. }));
     }
 
     /// Has the records of a code that nothing takes any more deleted: both of a device that holds a group,
@@ -460,7 +460,7 @@ impl Core<'_> {
         if holds_group {
             let is_written = |content: &StoreContent| matches!(content, StoreContent::ShortCodeFailures { .. });
             self.short_code.record_owed = false;
-            self.store.unqueue(self.store_table, is_written);
+            StoreQueue::unqueue(self.store_table, is_written);
             if self.can_delete(self.short_code.records.failures, is_written) {
                 self.queue_record(StoreContent::DeleteShortCodeFailures)?;
                 self.short_code.records.failures = RecordPlace::Deleting;
@@ -473,8 +473,8 @@ impl Core<'_> {
     /// waits to be written, and the table of records has room.
     fn can_delete(&self, place: RecordPlace, is_written: fn(&StoreContent) -> bool) -> bool {
         place == RecordPlace::Held
-            && !self.store.holds(self.store_table, is_written)
-            && self.store.has_room(self.store_table, 1)
+            && !StoreQueue::holds(self.store_table, is_written)
+            && StoreQueue::has_room(self.store_table, 1)
     }
 
     // ---------------------------------------------------------------------------------------
@@ -612,8 +612,8 @@ impl Core<'_> {
     pub(super) fn advance_short_code(&mut self) -> Result<(), Failure> {
         self.delete_short_code_records()?;
         let queued =
-            self.store.queued(self.store_table, |content| matches!(content, StoreContent::ShortCodeFailures { .. }));
-        if self.short_code.record_owed && !queued && self.store.has_room(self.store_table, 1) {
+            StoreQueue::queued(self.store_table, |content| matches!(content, StoreContent::ShortCodeFailures { .. }));
+        if self.short_code.record_owed && !queued && StoreQueue::has_room(self.store_table, 1) {
             self.queue_record(StoreContent::ShortCodeFailures { version: self.short_code.version })?;
             self.short_code.record_owed = false;
         }

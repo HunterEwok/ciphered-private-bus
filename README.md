@@ -44,6 +44,11 @@ specification version 1.0.0:
   built from [api.toml](docs/spec/api.toml).
 - [Application protocols](docs/spec/application-protocols.md): protocols that applications use above
   the bus, with a common form of request and response: Echo, Device Description and Transfer Receipt.
+- [Object transfer](docs/spec/object-transfer.md): the application protocol that carries files and
+  other large data between group members, and the data of the applications that the group owner
+  approves.
+- [Membership request](docs/spec/membership-request.md): the application protocol with which a group
+  member conveys the bootstrapping code of a new device to the host, or asks to leave the group.
 
 The [models](models/README.md) of the bus and of its keys and messages are checked by the
 commands listed there. Second, independent models of the bus and of its keys and messages, written

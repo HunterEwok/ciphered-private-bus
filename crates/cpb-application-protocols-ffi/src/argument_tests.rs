@@ -9,7 +9,7 @@
 
 use core::any::Any;
 use core::cell::RefCell;
-use core::ffi::{CStr, c_char};
+use core::ffi::{CStr, c_char, c_void};
 use core::mem::MaybeUninit;
 use core::ptr::{null, null_mut};
 
@@ -149,6 +149,24 @@ fn a_handle_that_is_null_misaligned_unmade_or_wiped_is_refused_by_every_function
             assert_eq!(ProtocolsStatus::from_value(call(handle, core)), Some(expected), "{name}");
         }
     }
+}
+
+#[test]
+fn the_memory_of_the_protocols_needs_no_byte_written_before() {
+    let (_core_memory, core) = new_core(LAMP);
+    let size = size_of_config(given(config())).1;
+    let mut memory = vec![MaybeUninit::<Block>::uninit(); size.div_ceil(MEMORY_ALIGNMENT)];
+    let start: *mut c_void = memory.as_mut_ptr().cast();
+    let config = config();
+    let mut protocols = null_mut();
+    // SAFETY: the memory is aligned, has `size` bytes and outlives the protocols.
+    unsafe {
+        ok(cpb_protocols_init(&raw mut protocols, start, size, &raw const config, core));
+        ok(cpb_protocols_wipe(protocols));
+    }
+    // SAFETY: the wipe wrote every byte of the `size` bytes given.
+    let wiped = unsafe { core::slice::from_raw_parts(start.cast::<u8>(), size) };
+    assert!(wiped[size_of::<u32>()..].iter().all(|byte| *byte == 0));
 }
 
 #[test]

@@ -22,6 +22,7 @@ const GROUP_STATE_NUMBER: Place = Place::new("GroupState", "group_state_number",
 const GROUP_STATE_HOST: Place = Place::new("GroupState", "host", "6.1");
 const GROUP_STATE_LIFETIME: Place = Place::new("GroupState", "max_session_lifetime", "6.1");
 const GROUP_STATE_NAME_HASH: Place = Place::new("GroupState", "group_name_hash", "6.1");
+const GROUP_STATE_DATA_HASH: Place = Place::new("GroupState", "application_data_hash", "6.1");
 const GROUP_STATE_LINE_COUNT: Place = Place::new("GroupState", "line_count", "6.1");
 const GROUP_STATE_ROOT: Place = Place::new("GroupState", "root", "6.1");
 const GROUP_STATE_KEY_ROOT: Place = Place::new("GroupState", "key_root", "6.1");
@@ -44,6 +45,8 @@ pub struct GroupState<'a> {
     pub max_session_lifetime: u32,
     /// `group_name_hash`, Nh bytes.
     pub group_name_hash: &'a [u8],
+    /// `application_data_hash`, Nh bytes, which the application gives; any value is valid.
+    pub application_data_hash: &'a [u8],
     /// `line_count`, 1 to `max_members`.
     pub line_count: u16,
     /// `root` of the tree of lines, Nh bytes.
@@ -99,6 +102,7 @@ impl GroupState<'_> {
             put_u16(sink, self.host, GROUP_STATE_HOST)?;
             put_u32(sink, self.max_session_lifetime, GROUP_STATE_LIFETIME)?;
             put_fixed(sink, self.group_name_hash, lengths.hash, GROUP_STATE_NAME_HASH)?;
+            put_fixed(sink, self.application_data_hash, lengths.hash, GROUP_STATE_DATA_HASH)?;
             put_u16(sink, self.line_count, GROUP_STATE_LINE_COUNT)?;
             put_fixed(sink, self.root, lengths.hash, GROUP_STATE_ROOT)?;
             put_fixed(sink, self.key_root, lengths.hash, GROUP_STATE_KEY_ROOT)
@@ -120,6 +124,7 @@ impl<'a> Element<'a> for GroupState<'a> {
             host: fields.u16(GROUP_STATE_HOST)?,
             max_session_lifetime: fields.u32(GROUP_STATE_LIFETIME)?,
             group_name_hash: fields.bytes(lengths.hash, GROUP_STATE_NAME_HASH)?,
+            application_data_hash: fields.bytes(lengths.hash, GROUP_STATE_DATA_HASH)?,
             line_count: fields.u16(GROUP_STATE_LINE_COUNT)?,
             root: fields.bytes(lengths.hash, GROUP_STATE_ROOT)?,
             key_root: fields.bytes(lengths.hash, GROUP_STATE_KEY_ROOT)?,

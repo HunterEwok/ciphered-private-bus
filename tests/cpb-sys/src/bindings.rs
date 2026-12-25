@@ -896,10 +896,16 @@ impl cpb_code_close_reason {
     pub const CPB_CODE_TIME_PASSED: Self = Self(1);
     pub const CPB_CODE_FAILED_CHECKS: Self = Self(2);
     pub const CPB_CODE_REVOKED: Self = Self(3);
+    pub const CPB_CODE_OWNER_KEY_UPDATED: Self = Self(4);
 
     /// Every value of the header, in its order.
-    pub const ALL: [Self; 4] =
-        [Self::CPB_CODE_USED, Self::CPB_CODE_TIME_PASSED, Self::CPB_CODE_FAILED_CHECKS, Self::CPB_CODE_REVOKED];
+    pub const ALL: [Self; 5] = [
+        Self::CPB_CODE_USED,
+        Self::CPB_CODE_TIME_PASSED,
+        Self::CPB_CODE_FAILED_CHECKS,
+        Self::CPB_CODE_REVOKED,
+        Self::CPB_CODE_OWNER_KEY_UPDATED,
+    ];
 
     /// The name of the value in the header, or None for a value the header does not have.
     #[must_use]
@@ -909,6 +915,7 @@ impl cpb_code_close_reason {
             1 => Some("CPB_CODE_TIME_PASSED"),
             2 => Some("CPB_CODE_FAILED_CHECKS"),
             3 => Some("CPB_CODE_REVOKED"),
+            4 => Some("CPB_CODE_OWNER_KEY_UPDATED"),
             _ => None,
         }
     }
@@ -1338,6 +1345,22 @@ impl Default for cpb_key_reference {
     }
 }
 
+/// `cpb_application_data_hash` of the header.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct cpb_application_data_hash {
+    pub length: u8,
+    pub bytes: [u8; CPB_MAX_HASH_LENGTH as usize],
+}
+
+impl Default for cpb_application_data_hash {
+    fn default() -> Self {
+        // SAFETY: every field is a number, a bool, a pointer or a structure of them, for which
+        // all-zero bytes are a valid value: 0, false and NULL.
+        unsafe { core::mem::zeroed() }
+    }
+}
+
 /// `cpb_transport_address` of the header.
 #[repr(C)]
 #[derive(Clone, Copy, Debug)]
@@ -1509,6 +1532,7 @@ pub struct cpb_core_state {
     pub device: cpb_key_reference,
     pub state_version: u64,
     pub peer_count: u32,
+    pub application_data_hash: cpb_application_data_hash,
 }
 
 impl Default for cpb_core_state {
@@ -1640,6 +1664,7 @@ pub struct cpb_event_group_state {
     pub role: cpb_role,
     pub own_display_name: cpb_bytes,
     pub group_display_name: cpb_bytes,
+    pub application_data_hash: cpb_bytes,
 }
 
 impl Default for cpb_event_group_state {
@@ -2056,6 +2081,11 @@ unsafe extern "C" {
         core: *mut cpb_core,
         display_name: *const u8,
         name_length: usize,
+    ) -> cpb_status;
+    pub fn cpb_core_draft_set_application_data_hash(
+        core: *mut cpb_core,
+        hash: *const u8,
+        hash_length: usize,
     ) -> cpb_status;
     pub fn cpb_core_approve_draft(core: *mut cpb_core, now: u64) -> cpb_status;
     pub fn cpb_core_update_owner_key(

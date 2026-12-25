@@ -33,6 +33,8 @@ use crate::short_code_api::{cpb_core_enter_short_code, cpb_core_issue_short_code
 const SESPAKE_ITERATIONS: u32 = 2_000;
 /// The name the new device proposes.
 const NAME: &[u8] = b"kitchen lamp";
+/// The first bytes of the candidates of the owner key and of the next owner key.
+const OWNER_KEYS: [u8; 2] = [0x20, 0x28];
 /// The room of each core for what the test drives.
 const LIMITS: CoreLimits = CoreLimits { max_admission_requests: 1, max_bootstrapping_codes: 1, ..GROUP_LIMITS };
 /// Bytes of a boot count and of the iterations of PBKDF2.
@@ -92,7 +94,7 @@ fn type_short_code(suite: CipherSuite, host: &Device, new: &Device) {
 fn host_and_new_device(suite: CipherSuite, code: Code) -> [Device; 2] {
     let devices = [HOST, OTHER].map(|place| device_with_key(suite, place, LIMITS));
     let [host, new] = &devices;
-    make_group(suite, host);
+    make_group(suite, host, &owner_keys(suite, OWNER_KEYS));
     match code {
         Code::Long => begin_with_long_code(host, new, NAME),
         Code::Short => type_short_code(suite, host, new),

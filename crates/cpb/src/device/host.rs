@@ -645,6 +645,7 @@ pub fn take_hosted_group(
         line_count: state.line_count,
         own_index,
         max_session_lifetime: state.max_session_lifetime,
+        application_data_hash: super::group::held_data_hash(state)?,
         group_state_hash,
         // The host takes no group state certificate: it issues them (format 6.7).
         certificate: None,

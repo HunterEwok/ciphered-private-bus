@@ -2,7 +2,7 @@
 // Copyright (C) 2026 HunterEwok
 
 //! Unit tests of the module `short_code`: the section `short_code` of the vectors of each built
-//! cipher suite (`crates/cpb/testdata/vectors-2641baa/crypto/`), on both sides.
+//! cipher suite (`crates/cpb/testdata/vectors-e9e98b2/crypto/`), on both sides.
 
 #![cfg(any(
     feature = "suite-0x0001",
@@ -210,7 +210,7 @@ const REFUSED_CASES: usize = 8;
 fn short_code_vectors_of_suite_0x0001() {
     check_suite(
         CipherSuite::P256ChaCha20Poly1305Sha256,
-        include_str!("../../../testdata/vectors-2641baa/crypto/0x0001.json"),
+        include_str!("../../../testdata/vectors-e9e98b2/crypto/0x0001.json"),
         REFUSED_CASES,
     );
 }
@@ -220,7 +220,7 @@ fn short_code_vectors_of_suite_0x0001() {
 fn short_code_vectors_of_suite_0x0002() {
     check_suite(
         CipherSuite::MlDsa44SlhDsa192sXWingChaCha20Poly1305Sha256,
-        include_str!("../../../testdata/vectors-2641baa/crypto/0x0002.json"),
+        include_str!("../../../testdata/vectors-e9e98b2/crypto/0x0002.json"),
         REFUSED_CASES,
     );
 }
@@ -230,7 +230,7 @@ fn short_code_vectors_of_suite_0x0002() {
 fn short_code_vectors_of_suite_0x0003() {
     check_suite(
         CipherSuite::MlDsa65MlDsa87XWingChaCha20Poly1305Sha256,
-        include_str!("../../../testdata/vectors-2641baa/crypto/0x0003.json"),
+        include_str!("../../../testdata/vectors-e9e98b2/crypto/0x0003.json"),
         REFUSED_CASES,
     );
 }
@@ -240,7 +240,7 @@ fn short_code_vectors_of_suite_0x0003() {
 fn short_code_vectors_of_suite_0x0004() {
     check_suite(
         CipherSuite::MlDsa87MlKem1024Aes256GcmSha384,
-        include_str!("../../../testdata/vectors-2641baa/crypto/0x0004.json"),
+        include_str!("../../../testdata/vectors-e9e98b2/crypto/0x0004.json"),
         REFUSED_CASES,
     );
 }
@@ -250,7 +250,7 @@ fn short_code_vectors_of_suite_0x0004() {
 fn short_code_vectors_of_suite_0x0005() {
     check_suite(
         CipherSuite::Gost256Gost512KuznyechikMgmStreebog256,
-        include_str!("../../../testdata/vectors-2641baa/crypto/0x0005.json"),
+        include_str!("../../../testdata/vectors-e9e98b2/crypto/0x0005.json"),
         REFUSED_CASES,
     );
 }

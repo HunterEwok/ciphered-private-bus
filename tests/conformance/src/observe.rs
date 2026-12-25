@@ -171,6 +171,21 @@ pub fn group_states_taken(world: &World, device: usize, mark: usize) -> Vec<(u32
         .collect()
 }
 
+/// The application data hash each event of `kind` told that `device` reported since `mark`, for
+/// `CPB_EVENT_GROUP_STATE_ACCEPTED` and `CPB_EVENT_EPOCH_CHANGED` (api.md 8.3).
+#[must_use]
+pub fn application_data_hashes_told(world: &World, device: usize, mark: usize, kind: cpb_event_kind) -> Vec<Vec<u8>> {
+    world
+        .events_since(Participant::Device(device), mark)
+        .iter()
+        .filter(|event| event.kind == kind)
+        .filter_map(|event| match &event.detail {
+            EventDetail::GroupState { application_data_hash, .. } => Some(application_data_hash.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
 /// The bytes of the record of `kind` that `device` asks to write and that is not answered yet.
 #[must_use]
 pub fn asked_to_write(world: &World, device: usize, kind: cpb_record_kind) -> Option<Vec<u8>> {

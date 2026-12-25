@@ -19,41 +19,27 @@
 ))]
 #![allow(unsafe_code, reason = "each test calls the exported functions with the pointers it makes")]
 
-use core::ptr::null;
 use core::slice;
 
 use cpb::codec::{
     CipherSuite, MESSAGE_HEADER_LENGTH, MessageKind, OWN_MAJOR_VERSION, OWN_MINOR_VERSION, REGISTERED_SUITES,
 };
 use cpb::crypto::suite_crypto;
-use cpb::device::events::EVENT_KIND_EPOCH_CHANGED;
 use cpb::device::names::{RecordKind, Role, Rule};
 use cpb::status::Status;
 
-use crate::bootstrap_api::{cpb_core_issue_bootstrapping_code, cpb_core_start_bootstrapping};
 use crate::core_api::*;
 use crate::device_tests::*;
+use crate::made_group_tests::*;
 use crate::manage_api::*;
-use crate::manage_tests::life::{owner_key, sign};
-use crate::peer_api::cpb_core_receive;
+use crate::manage_tests::life::sign;
 use crate::session_api::{Transmit, cpb_core_poll_transmit};
 use crate::transfer_api::{cpb_core_open_transfer, cpb_core_send_data, cpb_core_set_receive_limit};
 
-/// The two devices, by their line.
-const HOST: usize = 0;
-const MEMBER: usize = 1;
-const HOST_LINE: u16 = 0;
+/// The place of the group member beside its host, its line and its name.
+const MEMBER: usize = OTHER;
 const MEMBER_LINE: u16 = 1;
-const HOST_NAME: &[u8] = b"host";
 const MEMBER_NAME: &[u8] = b"kitchen lamp";
-const GROUP_NAME: &[u8] = b"home";
-/// The session lifetime of the group, in seconds.
-const LIFETIME: u32 = 600;
-/// The time of the calls, in milliseconds.
-const TIME: u64 = 1_000;
-/// How long the bootstrapping code stays open, in seconds, and more bytes than it has.
-const VALID_SECONDS: u32 = 60;
-const CODE_ROOM: usize = 16_384;
 /// The first bytes of the candidates of the owner keys: another key for each epoch.
 const OWNER_KEYS: [u8; 4] = [0x20, 0x28, 0x30, 0x38];
 /// The key pairs of the group owner, each a private and a public key.
@@ -83,8 +69,6 @@ const LIMITS: CoreLimits = CoreLimits {
     max_bootstrapping_codes: 1,
     ..GROUP_LIMITS
 };
-/// The most rounds in which two devices with nothing to wait for take what they have for each other.
-const ROUNDS: usize = 4;
 /// The parts a group copy is given in.
 const COPY_PART: usize = 1_000;
 /// The length of the `HostLine`, past the memory of the core.
@@ -96,90 +80,6 @@ const CIPHER_SUITE_LENGTH: usize = 2;
 const LIST_LENGTH: usize = 4;
 /// Where the owner key updates of a group copy begin: after its header, cipher suite and their length.
 const COPY_UPDATES: usize = MESSAGE_HEADER_LENGTH + CIPHER_SUITE_LENGTH + LIST_LENGTH;
-/// The code of the storage under a store that succeeded.
-const NO_UNDERLYING_CODE: i32 = 0;
-
-/// Checks that a call answered `CPB_STATUS_OK`.
-#[track_caller]
-fn ok(value: u32) {
-    assert_eq!(status(value), Status::Ok);
-}
-
-/// Polls and confirms every record `core` has waiting; the last group copy among them.
-fn store_with_copy(core: *mut CoreHandle) -> Option<Vec<u8>> {
-    let (mut copy, mut record) = (None, Vec::new());
-    loop {
-        // SAFETY: plain data, filled by the call.
-        let mut store: Store = unsafe { core::mem::zeroed() };
-        store.struct_size = u32::try_from(size_of::<Store>()).unwrap();
-        // SAFETY: the core is live and the structure is the test's.
-        let polled = status(unsafe { cpb_core_poll_store(core, &raw mut store) });
-        if polled == Status::Empty {
-            return copy;
-        }
-        assert_eq!(polled, Status::Ok);
-        if store.part.length > 0 {
-            // SAFETY: the core lends the part until the next call into it.
-            record.extend_from_slice(unsafe { slice::from_raw_parts(store.part.bytes, store.part.length) });
-        }
-        if u64::try_from(record.len()).unwrap() == store.record_length {
-            let whole = core::mem::take(&mut record);
-            if store.record_kind == RecordKind::GroupCopy.value() {
-                copy = Some(whole);
-            }
-            // SAFETY: the core is live.
-            ok(unsafe { cpb_core_confirm_store(core, store.store_id, Status::Ok.value(), NO_UNDERLYING_CODE) });
-        }
-    }
-}
-
-/// Polls the events of `core` and writes its records until neither waits; the epochs it reports.
-fn poll_all(core: *mut CoreHandle) -> Vec<u16> {
-    let mut epochs = Vec::new();
-    loop {
-        store_all(core);
-        // SAFETY: plain data, filled by the call.
-        let mut event: EventFields = unsafe { core::mem::zeroed() };
-        event.struct_size = u32::try_from(size_of::<EventFields>()).unwrap();
-        // SAFETY: the core is live and the structure is the test's.
-        let polled = status(unsafe { cpb_core_poll_event(core, &raw mut event) });
-        if polled == Status::Empty {
-            return epochs;
-        }
-        assert_eq!(polled, Status::Ok);
-        if event.kind == EVENT_KIND_EPOCH_CHANGED {
-            epochs.push(state_of(core).epoch);
-        }
-    }
-}
-
-/// Carries what the devices have for each other and polls everything of both.
-fn settle_whole(devices: &[Device]) {
-    for _ in 0..ROUNDS {
-        settle(devices, TIME);
-        for device in devices {
-            poll_all(device.core);
-        }
-    }
-}
-
-/// The check `core` named last.
-fn last_check(core: *mut CoreHandle) -> Rule {
-    // SAFETY: plain data, filled by the call.
-    let mut record: LogRecordFields = unsafe { core::mem::zeroed() };
-    record.struct_size = u32::try_from(size_of::<LogRecordFields>()).unwrap();
-    // SAFETY: the core is live and the structure is the test's.
-    ok(unsafe { cpb_core_last_error(core, &raw mut record) });
-    Rule::from_value(record.check).unwrap()
-}
-
-/// Gives `to` the bytes `part` at `offset` of a message of `length` bytes from `from`.
-fn receive(to: &Device, from: &Device, length: u64, offset: u64, part: &[u8]) -> Status {
-    // SAFETY: the core is live and the bytes are the test's or lent by another core.
-    status(unsafe {
-        cpb_core_receive(to.core, TIME, &raw const from.address, length, offset, part.as_ptr(), part.len())
-    })
-}
 
 /// Gives `to` everything `from` sends; what the last part of each message was answered.
 fn carry(from: &Device, to: &Device) -> Vec<Status> {
@@ -204,84 +104,16 @@ fn carry(from: &Device, to: &Device) -> Vec<Status> {
     }
 }
 
-/// Adds the line of the device that `code_number` names, or of the host itself, to the draft of `host`.
-fn add_line(host: &Device, code_number: &[u8], name: &[u8], line: u16) {
-    let mut index = u16::MAX;
-    let number = if code_number.is_empty() { null() } else { code_number.as_ptr() };
-    // SAFETY: the core is live and the pointers are null or to values of the test.
-    ok(unsafe {
-        cpb_core_draft_add_member(host.core, number, code_number.len(), name.as_ptr(), name.len(), &raw mut index)
-    });
-    assert_eq!(index, line);
-}
-
-/// The group owner approves the draft of `host`, and its records are written.
-fn approve(host: &Device, keys: &Keys) {
-    // SAFETY: the core is live.
-    ok(unsafe { cpb_core_approve_draft(host.core, TIME) });
-    // The random seed of the salts is written before the group owner is asked to sign.
-    store_all(host.core);
-    assert_eq!(sign(host.core, keys).len(), 1);
-    store_all(host.core);
-}
-
-/// Begins the bootstrapping of `new` with a code of `host`.
-fn bootstrap(host: &Device, new: &Device) {
-    let (mut code, mut length, mut code_id) = (vec![0; CODE_ROOM], 0, 0);
-    // SAFETY: the core is live and the pointers are null or to values of the test.
-    ok(unsafe {
-        cpb_core_issue_bootstrapping_code(
-            host.core,
-            TIME,
-            VALID_SECONDS,
-            null(),
-            code.as_mut_ptr(),
-            code.len(),
-            &raw mut length,
-            &raw mut code_id,
-        )
-    });
-    // SAFETY: the core is live and the bytes are the test's.
-    ok(unsafe {
-        cpb_core_start_bootstrapping(new.core, TIME, code.as_ptr(), length, MEMBER_NAME.as_ptr(), MEMBER_NAME.len())
-    });
-}
-
-/// The code number of the first admission request `host` holds.
-fn code_number_of_request(host: &Device) -> Vec<u8> {
-    // SAFETY: plain data, filled by the call.
-    let mut request: AdmissionRequestFields = unsafe { core::mem::zeroed() };
-    request.struct_size = u32::try_from(size_of::<AdmissionRequestFields>()).unwrap();
-    // SAFETY: the core is live and the structure is the test's.
-    ok(unsafe { cpb_core_get_admission_request(host.core, 0, &raw mut request) });
-    // SAFETY: the core lends the bytes until the next call into it.
-    unsafe { slice::from_raw_parts(request.code_number.bytes, request.code_number.length) }.to_vec()
-}
-
 /// The host of a group of `suite` that its owner makes on it, and a device bootstrapped into it, a group member that
 /// may send to the host.
 fn host_and_member(suite: CipherSuite, keys: &Keys) -> [Device; 2] {
     let devices = [HOST, MEMBER].map(|line| device_with_key(suite, line, LIMITS));
     let [host, member] = &devices;
-    let [(_, owner), (_, next), ..] = keys;
-    let suite = u32::from(suite.value());
-    // SAFETY: the core is live and the bytes are the test's, here and below.
-    ok(unsafe { cpb_core_create_group(host.core, suite, owner.as_ptr(), owner.len(), next.as_ptr(), next.len()) });
-    assert_eq!(sign(host.core, keys).len(), 1);
-    store_all(host.core);
-    // SAFETY: as above.
-    ok(unsafe { cpb_core_draft_begin(host.core) });
-    add_line(host, &[], HOST_NAME, HOST_LINE);
-    // SAFETY: as above.
-    unsafe {
-        ok(cpb_core_draft_set_session_lifetime(host.core, LIFETIME));
-        ok(cpb_core_draft_set_group_name(host.core, GROUP_NAME.as_ptr(), GROUP_NAME.len()));
-    }
-    approve(host, keys);
-    bootstrap(host, member);
+    make_group(suite, host, keys);
+    begin_with_long_code(host, member, MEMBER_NAME);
     settle_whole(&devices);
     let code_number = code_number_of_request(host);
-    // SAFETY: as above.
+    // SAFETY: the core is live, here and below.
     ok(unsafe { cpb_core_draft_begin(host.core) });
     add_line(host, &code_number, MEMBER_NAME, MEMBER_LINE);
     // SAFETY: as above.
@@ -306,7 +138,11 @@ fn copies_of_updates(host: &Device, keys: &Keys) -> [Vec<u8>; UPDATES] {
             });
             store_all(host.core);
             sign(host.core, keys);
-            let copy = store_with_copy(host.core).unwrap();
+            let copy = written_records(host.core)
+                .into_iter()
+                .rfind(|(kind, _)| *kind == RecordKind::GroupCopy.value())
+                .map(|(_, record)| record)
+                .unwrap();
             poll_all(host.core);
             copy
         })
@@ -399,8 +235,7 @@ struct Course {
 /// room among the events, receives the rest of the message, whose next owner key update leads past the
 /// epoch of the copy, and is polled again.
 fn take_copy_between_the_parts(suite: CipherSuite, course: Course) {
-    let crypto = suite_crypto(suite).unwrap();
-    let keys: Keys = OWNER_KEYS.map(|first| owner_key(crypto, first));
+    let keys: Keys = owner_keys(suite, OWNER_KEYS);
     let [(_, _), (_, _), (_, next_of_copy), (_, _)] = &keys;
     let [host, member] = &host_and_member(suite, &keys);
     fill_events(host, member);

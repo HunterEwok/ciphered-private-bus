@@ -1008,6 +1008,7 @@ fn new_device_discards_bootstrap_packets_that_do_not_match_the_host() -> Result<
             json::object([("host_line", line), ("host_line_proof", proof_of_the_host)]),
             json::object([("host_line_proof", json::object([("path", Value::Array(Vec::new()))]))]),
             json::object([("group_state", json::object([("group", json::object([("next_owner_key_hash", flip())]))]))]),
+            json::object([("group_state", json::object([("application_data_hash", flip())]))]),
         ];
         for change in changes {
             let content = Content::under("BootstrapPacketContent", BOOTSTRAPPING, change);

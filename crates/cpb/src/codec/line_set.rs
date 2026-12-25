@@ -15,8 +15,6 @@ const LIST_PLACE: Place = Place::new("LineSet", "list", "5");
 const RUNS_PLACE: Place = Place::new("LineSet", "runs", "5");
 const BITMAP_PLACE: Place = Place::new("LineSet", "bitmap", "5");
 const FORM_PLACE: Place = Place::new("LineSet", "form", "5");
-/// The most of the three fields that hold a set: one, or none for the empty set (format 5).
-const MAX_WRITTEN_FORMS: usize = 1;
 
 /// Bytes of one `LineIndex`.
 const LINE_INDEX_BYTES: usize = 2;
@@ -121,7 +119,7 @@ pub fn bitmap_length(line_count: u16) -> usize {
     usize::from(line_count).div_ceil(BITS_PER_BYTE)
 }
 
-/// A line set as read: the three fields, at most one of them not empty.
+/// A line set as read: the bytes of the one of its three fields that is not empty.
 ///
 /// Reading checks what does not depend on the group state: whole elements, the maxima, at most
 /// one field not empty, indexes in increasing order without repetition, and runs that are in
@@ -129,14 +127,15 @@ pub fn bitmap_length(line_count: u16) -> usize {
 /// the `line_count` of the group state.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LineSet<'a> {
-    list: &'a [u8],
-    runs: &'a [u8],
-    bitmap: &'a [u8],
+    /// The field that holds the set; `list` for the empty set.
+    form: LineSetForm,
+    /// The bytes of that field.
+    bytes: &'a [u8],
 }
 
 impl<'a> LineSet<'a> {
     /// The empty set: all three fields empty.
-    pub const EMPTY: LineSet<'static> = LineSet { list: &[], runs: &[], bitmap: &[] };
+    pub const EMPTY: LineSet<'static> = LineSet { form: LineSetForm::List, bytes: &[] };
 
     /// Reads a line set.
     ///
@@ -154,18 +153,42 @@ impl<'a> LineSet<'a> {
         let runs =
             read_opaque_list(reader, LengthWidth::Two, 0, MAX_LINE_RUNS.saturating_mul(LINE_RUN_BYTES), RUNS_PLACE)?;
         let bitmap = read_opaque_list(reader, LengthWidth::Two, 0, MAX_BITMAP_BYTES, BITMAP_PLACE)?;
-        let set = Self { list, runs, bitmap };
+        // At most one of the three fields holds the set (format 5).
+        let set = match (list, runs, bitmap) {
+            (bytes, [], []) => Self { form: LineSetForm::List, bytes },
+            ([], bytes, []) => Self { form: LineSetForm::Runs, bytes },
+            ([], [], bytes) => Self { form: LineSetForm::Bitmap, bytes },
+            _ => return Err(DecodeError::malformed(FORM_PLACE)),
+        };
         set.check_structure()?;
         Ok(set)
     }
 
-    /// At most one of the three fields holds the set (format 5).
-    fn check_structure(&self) -> Result<(), DecodeError> {
-        let non_empty = [self.list, self.runs, self.bitmap].iter().filter(|f| !f.is_empty()).count();
-        if non_empty > MAX_WRITTEN_FORMS {
-            return Err(DecodeError::malformed(FORM_PLACE));
+    /// The field `form`: empty unless it holds the set.
+    const fn field(&self, form: LineSetForm) -> &'a [u8] {
+        match (self.form, form) {
+            (LineSetForm::List, LineSetForm::List)
+            | (LineSetForm::Runs, LineSetForm::Runs)
+            | (LineSetForm::Bitmap, LineSetForm::Bitmap) => self.bytes,
+            _ => &[],
         }
-        if !self.list.len().is_multiple_of(LINE_INDEX_BYTES) {
+    }
+
+    const fn list(&self) -> &'a [u8] {
+        self.field(LineSetForm::List)
+    }
+
+    const fn runs(&self) -> &'a [u8] {
+        self.field(LineSetForm::Runs)
+    }
+
+    const fn bitmap(&self) -> &'a [u8] {
+        self.field(LineSetForm::Bitmap)
+    }
+
+    /// The elements of the field that holds the set, and that it is the field for that set (format 5).
+    fn check_structure(&self) -> Result<(), DecodeError> {
+        if !self.list().len().is_multiple_of(LINE_INDEX_BYTES) {
             return Err(DecodeError::malformed(LIST_PLACE));
         }
         let mut previous: Option<u16> = None;
@@ -175,7 +198,7 @@ impl<'a> LineSet<'a> {
             }
             previous = Some(index);
         }
-        if !self.runs.len().is_multiple_of(LINE_RUN_BYTES) {
+        if !self.runs().len().is_multiple_of(LINE_RUN_BYTES) {
             return Err(DecodeError::malformed(RUNS_PLACE));
         }
         let mut end_of_previous: Option<u32> = None;
@@ -200,29 +223,29 @@ impl<'a> LineSet<'a> {
     /// `max_members`: no index 65535, which no group state has; no empty set in a non-empty form;
     /// and a form that some `line_count` chooses for the `k` indexes and `r` runs of the set.
     fn check_form_of_some_group_state(&self) -> Result<(), DecodeError> {
-        let (place, shape) = if !self.list.is_empty() {
+        let (place, shape) = if !self.list().is_empty() {
             if self.list_indexes().any(|index| index == NO_LINE_INDEX) {
                 return Err(DecodeError::malformed(LIST_PLACE));
             }
             (LIST_PLACE, runs_of(self.list_indexes()))
-        } else if !self.runs.is_empty() {
+        } else if !self.runs().is_empty() {
             let indexes = self.run_pairs().map(|(_, count)| usize::from(count)).sum();
             (RUNS_PLACE, LineSetShape { indexes, runs: self.run_pairs().count() })
-        } else if !self.bitmap.is_empty() {
-            if bitmap_bit(self.bitmap, usize::from(NO_LINE_INDEX)) {
+        } else if !self.bitmap().is_empty() {
+            if bitmap_bit(self.bitmap(), usize::from(NO_LINE_INDEX)) {
                 return Err(DecodeError::malformed(BITMAP_PLACE));
             }
-            (BITMAP_PLACE, runs_of(bitmap_indexes(self.bitmap)))
+            (BITMAP_PLACE, runs_of(bitmap_indexes(self.bitmap())))
         } else {
             return Ok(());
         };
         let list_cost = shape.indexes.saturating_mul(LIST_BYTES_PER_INDEX);
         let runs_cost = shape.runs.saturating_mul(RUNS_BYTES_PER_RUN);
-        let bitmap_bytes = self.bitmap.len();
+        let bitmap_bytes = self.bitmap().len();
         // The empty set in a bitmap is the list form: no group state writes it so.
-        let chosen_by_some = if !self.list.is_empty() {
+        let chosen_by_some = if !self.list().is_empty() {
             list_cost <= runs_cost
-        } else if !self.runs.is_empty() {
+        } else if !self.runs().is_empty() {
             list_cost > runs_cost
         } else {
             runs_cost >= bitmap_bytes && !(list_cost <= runs_cost && list_cost <= bitmap_bytes)
@@ -231,13 +254,13 @@ impl<'a> LineSet<'a> {
     }
 
     fn list_indexes(&self) -> impl Iterator<Item = u16> + 'a {
-        self.list
+        self.list()
             .chunks_exact(LINE_INDEX_BYTES)
             .filter_map(|pair| <[u8; LINE_INDEX_BYTES]>::try_from(pair).ok().map(u16::from_be_bytes))
     }
 
     fn run_pairs(&self) -> impl Iterator<Item = (u16, u16)> + 'a {
-        self.runs.chunks_exact(LINE_RUN_BYTES).filter_map(|run| {
+        self.runs().chunks_exact(LINE_RUN_BYTES).filter_map(|run| {
             let [first_high, first_low, count_high, count_low] = <[u8; LINE_RUN_BYTES]>::try_from(run).ok()?;
             Some((u16::from_be_bytes([first_high, first_low]), u16::from_be_bytes([count_high, count_low])))
         })
@@ -256,27 +279,27 @@ impl<'a> LineSet<'a> {
     /// The bytes of `bitmap`, as written.
     #[must_use]
     pub const fn written_bitmap(&self) -> &'a [u8] {
-        self.bitmap
+        self.bitmap()
     }
 
     /// Whether the set is empty, all three fields empty.
     #[must_use]
     pub const fn is_empty(&self) -> bool {
-        self.list.is_empty() && self.runs.is_empty() && self.bitmap.is_empty()
+        self.bytes.is_empty()
     }
 
     /// Whether the set holds `index`.
     #[must_use]
     pub fn contains(&self, index: u16) -> bool {
-        if !self.list.is_empty() {
+        if !self.list().is_empty() {
             return self.list_indexes().any(|held| held == index);
         }
-        if !self.runs.is_empty() {
+        if !self.runs().is_empty() {
             return self.run_pairs().any(|(first, count)| {
                 index >= first && u32::from(index) < u32::from(first).saturating_add(u32::from(count))
             });
         }
-        bitmap_bit(self.bitmap, usize::from(index))
+        bitmap_bit(self.bitmap(), usize::from(index))
     }
 
     /// Checks the set against a group state of `line_count` lines: every index below it, the
@@ -287,7 +310,7 @@ impl<'a> LineSet<'a> {
     /// The set is malformed in that group state.
     pub fn shape(&self, line_count: u16) -> Result<LineSetShape, DecodeError> {
         let lines = usize::from(line_count);
-        let (shape, form) = if !self.runs.is_empty() {
+        let (shape, form) = if !self.runs().is_empty() {
             let mut indexes: usize = 0;
             let mut runs: usize = 0;
             for (first, count) in self.run_pairs() {
@@ -299,15 +322,15 @@ impl<'a> LineSet<'a> {
                 runs = runs.saturating_add(1);
             }
             (LineSetShape { indexes, runs }, LineSetForm::Runs)
-        } else if !self.bitmap.is_empty() {
-            if self.bitmap.len() != bitmap_length(line_count) {
+        } else if !self.bitmap().is_empty() {
+            if self.bitmap().len() != bitmap_length(line_count) {
                 return Err(DecodeError::malformed(BITMAP_PLACE));
             }
             let mut indexes: usize = 0;
             let mut runs: usize = 0;
             let mut previous_set = false;
-            for bit in 0..self.bitmap.len().saturating_mul(BITS_PER_BYTE) {
-                let set = bitmap_bit(self.bitmap, bit);
+            for bit in 0..self.bitmap().len().saturating_mul(BITS_PER_BYTE) {
+                let set = bitmap_bit(self.bitmap(), bit);
                 if set && bit >= lines {
                     return Err(DecodeError::malformed(BITMAP_PLACE));
                 }
@@ -348,7 +371,7 @@ impl<'a> LineSet<'a> {
         let list = self.list_indexes();
         let runs =
             self.run_pairs().flat_map(|(first, count)| (0..count).filter_map(move |offset| first.checked_add(offset)));
-        list.chain(runs).chain(bitmap_indexes(self.bitmap))
+        list.chain(runs).chain(bitmap_indexes(self.bitmap()))
     }
 
     /// Writes the set as it was read.
@@ -357,9 +380,9 @@ impl<'a> LineSet<'a> {
     ///
     /// The sink is full.
     pub fn write<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
-        write_opaque_list(sink, self.list, LengthWidth::Two, 0, usize::MAX, LIST_PLACE)?;
-        write_opaque_list(sink, self.runs, LengthWidth::Two, 0, usize::MAX, RUNS_PLACE)?;
-        write_opaque_list(sink, self.bitmap, LengthWidth::Two, 0, usize::MAX, BITMAP_PLACE)
+        write_opaque_list(sink, self.list(), LengthWidth::Two, 0, usize::MAX, LIST_PLACE)?;
+        write_opaque_list(sink, self.runs(), LengthWidth::Two, 0, usize::MAX, RUNS_PLACE)?;
+        write_opaque_list(sink, self.bitmap(), LengthWidth::Two, 0, usize::MAX, BITMAP_PLACE)
     }
 }
 

@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# The archives of a release: the targets of .github/platforms.toml for which it holds ready libraries.
+# .github/scripts/release_kit.py builds them (.github/workflows/release.yml). Every other platform builds
+# the libraries from the source.
+#
+#   builds   the builds of .github/measurements.toml that the archive holds
+#   machine  the runner of GitHub on which a program in C runs with the libraries of the archive; none for
+#            a target without an operating system
+#   suite    true if the conformance suite runs on that machine with the libraries of the archive
+
+[target.x86_64-unknown-linux-gnu]
+builds = ["full"]
+machine = "ubuntu-24.04"
+suite = true
+
+[target.aarch64-unknown-linux-gnu]
+builds = ["full"]
+machine = "ubuntu-24.04-arm"
+suite = true
+
+[target.x86_64-apple-darwin]
+builds = ["full"]
+machine = "macos-15-intel"
+
+[target.aarch64-apple-darwin]
+builds = ["full"]
+machine = "macos-26"
+
+[target.x86_64-pc-windows-msvc]
+builds = ["full"]
+machine = "windows-2025"
+
+[target.aarch64-pc-windows-msvc]
+builds = ["full"]
+machine = "windows-11-arm"
+
+[target.thumbv7em-none-eabihf]
+builds = ["without-host", "without-host-suite-0x0001"]
+
+[target.riscv32imac-unknown-none-elf]
+builds = ["without-host", "without-host-suite-0x0001"]

@@ -50,7 +50,7 @@ use super::short_code_records::{
 };
 use super::store::{RecordPlace, StoreContent};
 use super::transmit::TransportAddress;
-use super::{Core, Phase, TakenGroup};
+use super::{Core, Phase};
 use crate::codec::{
     AnyMessage, CipherSuite, Element, MAX_DISPLAY_NAME_LENGTH, MAX_SHORT_CODE_WINDOW_SECONDS, MessageKind,
     OWN_MINOR_VERSION, ShortCodeAnnouncement, ShortCodeConfirmation, ShortCodeHostAnnouncement, SliceWriter, label,
@@ -442,7 +442,7 @@ impl Core<'_> {
     /// however it came to it, and the registration of a new device whose code is spent (format 8.6). What
     /// makes the code useless is in nonvolatile memory by then.
     fn delete_short_code_records(&mut self) -> Result<(), Failure> {
-        if self.group_taken == TakenGroup::NotYet {
+        if !self.group_taken.taken {
             return Ok(());
         }
         let holds_group = self.group.is_some() || self.management.without_state.is_some();

@@ -307,7 +307,8 @@ fn answered_with(
     let session_key = host.areas.session_public.get_mut(..lengths.session_key).unwrap();
     let kept = session_key.to_vec();
     let mut exchanges = host.areas.exchange_bytes.chunks_mut(exchange_bytes_length(first_suite()));
-    let before = [lengths.device_key, lengths.session_key, lengths.shared_secret].iter().sum::<usize>();
+    let before =
+        [lengths.device_key, lengths.session_key, lengths.shared_secret, lengths.shared_secret].iter().sum::<usize>();
     let encapsulation = exchanges.nth(slot.unwrap()).unwrap().get_mut(before..).unwrap();
     change(session_key, encapsulation.get_mut(..lengths.encapsulation).unwrap());
     // The host signs what it was made to say.

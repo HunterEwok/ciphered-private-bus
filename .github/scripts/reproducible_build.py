@@ -115,10 +115,10 @@ def library_files(folder: Path) -> list[Path]:
     return files
 
 
-def build(platform: build_platforms.Platform, place: Place) -> list[Path]:
-    """Builds both libraries in a place and returns their files."""
+def build(platform: build_platforms.Platform, place: Place, arguments: Iterable[str] = ()) -> list[Path]:
+    """Builds both libraries in a place, with more arguments for Cargo, and returns their files."""
     target_folder = place.source / "target" / "reproducible"
-    command = [*build_platforms.build_command(platform), "--target-dir", str(target_folder)]
+    command = [*build_platforms.build_command(platform), *arguments, "--target-dir", str(target_folder)]
     run(command, place.source, build_environment(platform, place))
     return library_files(target_folder / platform.triple / "release")
 
@@ -163,8 +163,8 @@ def compare(pairs: Iterable[tuple[Path, Path]]) -> bool:
     return equal
 
 
-def check(platform: build_platforms.Platform) -> int:
-    """Builds the libraries in two places and compares them."""
+def check(platform: build_platforms.Platform, arguments: Iterable[str] = (), kept: Path | None = None) -> int:
+    """Builds the libraries in two places, compares them and copies those of the first build into `kept`."""
     results = []
     with tempfile.TemporaryDirectory() as temporary:
         for name in PLACES:
@@ -172,17 +172,26 @@ def check(platform: build_platforms.Platform) -> int:
             place.source.mkdir(parents=True)
             place.cargo_home.mkdir()
             copy_source(place.source)
-            results.append(build(platform, place))
-        return 0 if compare(zip(*results, strict=True)) else 1
+            results.append(build(platform, place, arguments))
+        if not compare(zip(*results, strict=True)):
+            return 1
+        if kept is not None:
+            copy_libraries(results[0], kept)
+        return 0
+
+
+def copy_libraries(files: Iterable[Path], folder: Path) -> None:
+    """Copies the libraries of a build into a folder."""
+    folder.mkdir(parents=True, exist_ok=True)
+    for file in files:
+        shutil.copy2(file, folder / file.name)
+        print(folder / file.name)
 
 
 def deliver(platform: build_platforms.Platform, folder: Path) -> int:
     """Builds the libraries from this repository and copies them into a folder."""
     cargo_home = Path(os.environ.get("CARGO_HOME") or Path.home() / ".cargo").resolve()
-    folder.mkdir(parents=True, exist_ok=True)
-    for file in build(platform, Place(ROOT, cargo_home)):
-        shutil.copy2(file, folder / file.name)
-        print(folder / file.name)
+    copy_libraries(build(platform, Place(ROOT, cargo_home)), folder)
     return 0
 
 

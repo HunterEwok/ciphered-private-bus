@@ -94,10 +94,10 @@ fn opened(world: &World, device: usize, mark: usize, transfer_number: u32) -> bo
 fn refusal_of(state: DeviceState, command: Command) -> Option<(&'static str, Refusal, &'static str)> {
     use Command::{
         AcceptBootstrappingCode, ApproveDraft, CancelSuspension, CertifyGroupState, CreateGroup, DraftAddMember,
-        DraftBegin, DraftRemoveMember, DraftSetGroupName, DraftSetPermissions, DraftSetSessionLifetime,
-        DropAdmissionRequest, EnterShortCode, ForgetPackets, ForgetTransfers, IssueBootstrappingCode,
-        IssueDeviceBootstrappingCode, IssueShortCode, OpenShortCodeWindow, OpenTransfer, SendData, SignGroupClosure,
-        StartBootstrapping, StartSession, SuspendMember, TakeGroupCopy, UpdateOwnerKey,
+        DraftBegin, DraftRemoveMember, DraftSetApplicationDataHash, DraftSetGroupName, DraftSetPermissions,
+        DraftSetSessionLifetime, DropAdmissionRequest, EnterShortCode, ForgetPackets, ForgetTransfers,
+        IssueBootstrappingCode, IssueDeviceBootstrappingCode, IssueShortCode, OpenShortCodeWindow, OpenTransfer,
+        SendData, SignGroupClosure, StartBootstrapping, StartSession, SuspendMember, TakeGroupCopy, UpdateOwnerKey,
     };
     if state == Stopped {
         // api.md 3.3: once stopped, every command gives CPB_STATUS_STOPPED.
@@ -126,6 +126,7 @@ fn refusal_of(state: DeviceState, command: Command) -> Option<(&'static str, Ref
         | DraftSetPermissions
         | DraftSetSessionLifetime
         | DraftSetGroupName
+        | DraftSetApplicationDataHash
         | ApproveDraft
         | DropAdmissionRequest
         | UpdateOwnerKey
@@ -326,6 +327,10 @@ fn refusal_beside_the_table(state: DeviceState, command: Command) -> Option<(Ref
             Some((Refusal::Status(cpb_status::CPB_STATUS_UNKNOWN_TRANSFER), "the core opened no such transfer"))
         }
         Command::CancelTransfer => Some((Refusal::AnyRefusal, "the core opened no such transfer")),
+        Command::RevokeBootstrappingCode if matches!(state, HostWithoutCertificate | Host) => Some((
+            Refusal::Status(cpb_status::CPB_STATUS_INVALID_ARGUMENT),
+            "the host holds no open code of that number",
+        )),
         Command::RevokeBootstrappingCode => Some((Refusal::AnyRefusal, "the core holds no open code of that number")),
         // Whether a window that is not open may be closed again is not said.
         Command::CloseShortCodeWindow => {

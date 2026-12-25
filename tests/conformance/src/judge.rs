@@ -565,7 +565,7 @@ pub fn names_a_check(checks: &[cpb_check]) -> bool {
 
 /// The calls that a device takes at any time in a running group: the text gives no state
 /// of these runs in which they are refused (api.md 3.1, 3.2, 5.2, 8).
-const ALWAYS_TAKEN: [&str; 10] = [
+const ALWAYS_TAKEN: [&str; 11] = [
     "cpb_core_init",
     "cpb_core_add_entropy",
     "cpb_core_load_record",
@@ -574,6 +574,7 @@ const ALWAYS_TAKEN: [&str; 10] = [
     "cpb_core_confirm_store",
     "cpb_core_draft_begin",
     "cpb_core_draft_set_group_name",
+    "cpb_core_draft_set_application_data_hash",
     "cpb_core_approve_draft",
     "cpb_core_update_owner_key",
 ];

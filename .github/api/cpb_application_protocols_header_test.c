@@ -16,6 +16,9 @@ _Static_assert(CPB_REQUEST_HEADER_LENGTH == 17u, "CPB_REQUEST_HEADER_LENGTH of t
 _Static_assert(CPB_MAX_DIAGNOSTIC_LENGTH == 255u, "CPB_MAX_DIAGNOSTIC_LENGTH of the specification");
 _Static_assert(CPB_MAX_ECHO_DATA_LENGTH == 1007u, "CPB_MAX_ECHO_DATA_LENGTH of the specification");
 _Static_assert(CPB_MAX_DESCRIPTION_TEXT_LENGTH == 128u, "CPB_MAX_DESCRIPTION_TEXT_LENGTH of the specification");
+_Static_assert(CPB_APPEARANCE_NOT_STATED == 0u, "CPB_APPEARANCE_NOT_STATED of the specification");
+_Static_assert(CPB_MAX_OS_NAME_LENGTH == 32u, "CPB_MAX_OS_NAME_LENGTH of the specification");
+_Static_assert(CPB_MAX_OS_VERSION_LENGTH == 32u, "CPB_MAX_OS_VERSION_LENGTH of the specification");
 _Static_assert(CPB_MAX_ASKED_PROTOCOLS == 127u, "CPB_MAX_ASKED_PROTOCOLS of the specification");
 _Static_assert(CPB_TRANSFER_LENGTH_NOT_STATED == 0u, "CPB_TRANSFER_LENGTH_NOT_STATED of the specification");
 
@@ -158,6 +161,10 @@ int cpb_application_protocols_header_test(void)
         cpb_protocols *, const char *, const char *, const char *) =
         cpb_protocols_set_description_texts;
     (void)cpb_protocols_set_description_texts_pointer;
+    cpb_protocols_status (*cpb_protocols_set_device_kind_pointer)(
+        cpb_protocols *, uint16_t, const char *, const char *) =
+        cpb_protocols_set_device_kind;
+    (void)cpb_protocols_set_device_kind_pointer;
     cpb_protocols_status (*cpb_protocols_request_description_pointer)(
         cpb_protocols *, cpb_core *, uint64_t, const cpb_key_reference *, uint32_t, const uint16_t *, size_t, cpb_exchange_id *) =
         cpb_protocols_request_description;

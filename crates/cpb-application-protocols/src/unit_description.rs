@@ -3,6 +3,8 @@
 
 //! Device Description (`application-protocols.md` 5 and Appendix A.2).
 
+use core::num::NonZeroU16;
+
 use cpb::codec::MAX_PAYLOAD_LENGTH;
 
 use crate::unit_scripted::*;
@@ -12,19 +14,27 @@ use crate::*;
 const LAMP_TEXTS: DescriptionTexts<'_> =
     DescriptionTexts { manufacturer: "Example", model: "Lamp 2", software_version: "" };
 
+/// The appearance of a desk light.
+const DESK_LIGHT: Option<NonZeroU16> = NonZeroU16::new(0x0585);
+const LAMP_KIND: DeviceKind<'_> = DeviceKind { appearance: DESK_LIGHT, os_name: "linux", os_version: "6.12" };
+
+/// The last three fields of a description that states neither the kind of device nor its system.
+const NOTHING_STATED: [u8; 4] = [0; 4];
+
 /// The number of the exchange of Appendix A.2.
 const EXAMPLE: u32 = 44;
 
 fn bench() -> Bench {
     let mut bench = Bench::new(limits());
     bench.protocols.set_description_texts(LAMP_TEXTS).unwrap();
+    bench.protocols.set_device_kind(LAMP_KIND).unwrap();
     bench
 }
 
 /// The body of the response of Appendix A.2.
 fn body_of_example() -> Vec<u8> {
     hex("07 4578616d706c65 06 4c616d702032 00 0025 0001 00000001 00 0002 00000001 00
-         f001 00000004 10 636f6d2e6578616d706c652e6c616d70")
+         f001 00000004 10 636f6d2e6578616d706c652e6c616d70 0585 05 6c696e7578 04 362e3132")
 }
 
 fn ask(bench: &mut Bench, asked: &[u16]) -> Result<ExchangeId, Refusal> {
@@ -58,6 +68,7 @@ fn the_messages_of_appendix_a() {
         protocols.define_protocol(&mut device, definition).unwrap();
     }
     protocols.set_description_texts(LAMP_TEXTS).unwrap();
+    protocols.set_device_kind(LAMP_KIND).unwrap();
     device.calls.clear();
     let mut bench = Bench { device, protocols };
     bench.message(FIRST, 1, DEVICE_DESCRIPTION, &request_of_example);
@@ -69,7 +80,9 @@ fn two_devices_describe_themselves() {
     let mut network = Network::new();
     let lamp = network.reference(LAMP);
     network.at(LAMP).1.set_description_texts(LAMP_TEXTS).unwrap();
+    network.at(LAMP).1.set_device_kind(LAMP_KIND).unwrap();
     let texts = ["Example", "Lamp 2", ""].map(str::to_owned);
+    let system = ["linux", "6.12"].map(str::to_owned);
     let every = [
         (ECHO, 1, ""),
         (DEVICE_DESCRIPTION, 1, ""),
@@ -88,7 +101,13 @@ fn two_devices_describe_themselves() {
         let (core, protocols, now) = network.at(PHONE);
         let exchange = protocols.request_description(core, now, &lamp, 1, asked).unwrap();
         network.run();
-        let described = Seen::Description { exchange, texts: texts.clone(), protocols: entries(told) };
+        let described = Seen::Description {
+            exchange,
+            texts: texts.clone(),
+            appearance: DESK_LIGHT,
+            system: system.clone(),
+            protocols: entries(told),
+        };
         assert_eq!(network.devices[PHONE].seen(), [described]);
     }
     assert_eq!(network.devices[LAMP].causes(), []);
@@ -96,7 +115,7 @@ fn two_devices_describe_themselves() {
     let (core, protocols, now) = network.at(LAMP);
     let exchange = protocols.send_description(core, now, &phone).unwrap();
     network.run();
-    let described = Seen::Description { exchange, texts, protocols: entries(&all) };
+    let described = Seen::Description { exchange, texts, appearance: DESK_LIGHT, system, protocols: entries(&all) };
     assert_eq!(network.devices[PHONE].seen(), [described]);
 }
 
@@ -117,7 +136,7 @@ fn a_device_is_told_only_what_is_taken_from_it() {
         bench.message(sender, 1, DEVICE_DESCRIPTION, &request(1, BOOT, 3, &[0]));
         let sent = bench.sent();
         let description = DeviceDescription::read(&sent[0][EXCHANGE_HEADER_LENGTH..]).unwrap();
-        assert_eq!(description.texts, LAMP_TEXTS);
+        assert_eq!((description.texts, description.kind), (LAMP_TEXTS, LAMP_KIND));
         assert_eq!(description.protocols().map(|entry| entry.number).collect::<Vec<_>>(), numbers);
         assert_eq!(description.protocol(MIXED).map(|entry| entry.private_name), Some("com.example.mixed"));
         assert_eq!(description.protocol(ECHO), None);
@@ -179,9 +198,9 @@ fn a_description_longer_than_asked_or_than_the_memory_is_an_error() {
 fn a_description_that_fills_its_packet_exactly_fits() {
     /// Bytes of an entry with the longest name.
     const LONGEST_ENTRY: usize = 7 + MAX_PRIVATE_NAME_LENGTH;
-    /// Bytes of the message with no text and no entry: its header, three lengths of texts and one of
-    /// the list.
-    const EMPTY_DESCRIPTION: usize = EXCHANGE_HEADER_LENGTH + 5;
+    /// Bytes of the message with no text and no entry: its header, three lengths of texts, one of the
+    /// list, and the last three fields.
+    const EMPTY_DESCRIPTION: usize = EXCHANGE_HEADER_LENGTH + 5 + NOTHING_STATED.len();
     /// The entries with the longest names, and what is left for one more.
     const LONG_ENTRIES: usize = 3;
     const LEFT: usize = MAX_PAYLOAD_LENGTH - EMPTY_DESCRIPTION - LONG_ENTRIES * LONGEST_ENTRY;
@@ -238,6 +257,7 @@ fn a_description_is_checked_before_the_application_gets_it() {
         let mut bytes = vec![0; 3];
         bytes.extend(u16::try_from(entries.len()).unwrap().to_be_bytes());
         bytes.extend(entries);
+        bytes.extend(NOTHING_STATED);
         bytes
     };
     let stated = with_entries(&[entry(1, ""), entry(0xFFFF, "a-b.C9")]);
@@ -247,10 +267,11 @@ fn a_description_is_checked_before_the_application_gets_it() {
     let mut text_too_long = vec![129];
     text_too_long.extend([b'a'; 129]);
     text_too_long.extend([0; 4]);
+    text_too_long.extend(NOTHING_STATED);
     let mut wrong = vec![
         text_too_long,
         // Not UTF-8.
-        vec![1, 0xFF, 0, 0, 0, 0],
+        vec![1, 0xFF, 0, 0, 0, 0, 0, 0, 0, 0],
         // Not in increasing order, repeated, a name without need, no name, a character it cannot have.
         with_entries(&[entry(2, ""), entry(1, "")]),
         with_entries(&[entry(1, ""), entry(1, "")]),
@@ -326,6 +347,93 @@ fn texts_that_are_too_long_are_refused() {
     }
     let longest = DescriptionTexts { model: &text[1..], ..LAMP_TEXTS };
     assert_eq!(bench.protocols.set_description_texts(longest), Ok(()));
+}
+
+/// The body of a description that states only the kind of device and its system.
+fn body_with_kind(appearance: u16, os_name: &[u8], os_version: &[u8]) -> Vec<u8> {
+    let mut body = vec![0; 5];
+    body.extend(appearance.to_be_bytes());
+    for text in [os_name, os_version] {
+        body.push(u8::try_from(text.len()).unwrap());
+        body.extend(text);
+    }
+    body
+}
+
+#[test]
+fn the_kind_of_device_and_its_system_are_read() {
+    let longest = "a".repeat(MAX_OS_NAME_LENGTH);
+    let version = "\u{e9}".repeat(MAX_OS_VERSION_LENGTH / 2);
+    // The largest value is in no category of the registry, and does not make the description malformed.
+    for (appearance, os_name, os_version) in
+        [(0, "", ""), (0x0083, "opensuse-leap_1.0", "15.6 (x86)"), (u16::MAX, &longest, &version)]
+    {
+        let body = body_with_kind(appearance, os_name.as_bytes(), os_version.as_bytes());
+        let kind = DeviceKind { appearance: NonZeroU16::new(appearance), os_name, os_version };
+        assert_eq!(DeviceDescription::read(&body).unwrap().kind, kind);
+    }
+}
+
+#[test]
+fn a_description_with_a_system_that_no_device_may_state_is_malformed() {
+    let too_long = [b'a'; MAX_OS_NAME_LENGTH + 1];
+    for (os_name, os_version) in [
+        (&too_long[..], &b""[..]),
+        (b"", &too_long),
+        (b"Linux", b""),
+        (b"mac os", b""),
+        (b"linux/6", b""),
+        ("linu\u{445}".as_bytes(), b""),
+        (b"linux\0", b""),
+        (b"\xFF", b""),
+        (b"", b"\xFF"),
+    ] {
+        let mut bench = bench();
+        let exchange = ask(&mut bench, &[]).unwrap();
+        answer(&mut bench, exchange, &body_with_kind(0x0080, os_name, os_version));
+        assert_eq!(bench.seen(), [Seen::NotUnderstood { exchange }], "{os_name:?} {os_version:?}");
+    }
+}
+
+#[test]
+fn a_kind_that_would_make_the_description_malformed_is_refused() {
+    let mut bench = bench();
+    let text: &str = Box::leak("a".repeat(MAX_OS_NAME_LENGTH + 1).into_boxed_str());
+    for (kind, refusal) in [
+        (DeviceKind { os_name: text, ..LAMP_KIND }, Refusal::TooLong),
+        (DeviceKind { os_version: text, ..LAMP_KIND }, Refusal::TooLong),
+        (DeviceKind { os_name: "Linux", ..LAMP_KIND }, Refusal::InvalidArgument),
+    ] {
+        assert_eq!(bench.protocols.set_device_kind(kind), Err(refusal));
+    }
+    // What was set before stays.
+    bench.message(FIRST, 1, DEVICE_DESCRIPTION, &request(1, BOOT, 3, &[0]));
+    let sent = bench.sent();
+    assert_eq!(DeviceDescription::read(&sent[0][EXCHANGE_HEADER_LENGTH..]).unwrap().kind, LAMP_KIND);
+    let longest = DeviceKind { os_name: &text[1..], os_version: &text[1..], ..LAMP_KIND };
+    assert_eq!(bench.protocols.set_device_kind(longest), Ok(()));
+}
+
+/// Beside the longest texts and one entry for a private protocol with the longest name there is room in
+/// one data packet (`application-protocols.md` 7.2).
+#[test]
+fn a_description_with_the_longest_texts_and_one_entry_has_728_bytes() {
+    const LONGEST_WITH_ONE_ENTRY: usize = 728;
+    let leaked = |length: usize| -> &'static str { Box::leak("a".repeat(length).into_boxed_str()) };
+    let (text, system) = (leaked(MAX_DESCRIPTION_TEXT_LENGTH), leaked(MAX_OS_NAME_LENGTH));
+    let mut bench = Bench::new(limits());
+    let texts = DescriptionTexts { manufacturer: text, model: text, software_version: text };
+    bench.protocols.set_description_texts(texts).unwrap();
+    let kind = DeviceKind { appearance: DESK_LIGHT, os_name: system, os_version: system };
+    bench.protocols.set_device_kind(kind).unwrap();
+    let private_name = Box::leak(format!("a.{}", leaked(MAX_PRIVATE_NAME_LENGTH - 2)).into_boxed_str());
+    let form = Form::Other { longest_transfer: 1 };
+    let definition = ProtocolDefinition { number: FILES, private_name, form };
+    bench.protocols.define_protocol(&mut bench.device, definition).unwrap();
+    bench.device.calls.clear();
+    bench.message(FIRST, 1, DEVICE_DESCRIPTION, &request(1, BOOT, 1, &[2, 0xF0, 0x03]));
+    let sent = bench.sent();
+    assert_eq!(sent.iter().map(Vec::len).collect::<Vec<_>>(), [LONGEST_WITH_ONE_ENTRY]);
 }
 
 #[test]

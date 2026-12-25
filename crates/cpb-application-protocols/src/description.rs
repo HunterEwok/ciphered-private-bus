@@ -4,6 +4,8 @@
 //! Device Description (`application-protocols.md` 5): what a device says of itself and which
 //! application protocols it takes from the device that asks.
 
+use core::num::NonZeroU16;
+
 use cpb::device::log::KeyReference;
 
 use crate::limits::{Exception, slot_range};
@@ -17,8 +19,14 @@ use crate::{ApplicationProtocols, DEVICE_DESCRIPTION};
 
 /// `max_description_text_length`: the longest text of a description, in bytes.
 pub const MAX_DESCRIPTION_TEXT_LENGTH: usize = 128;
+/// `max_os_name_length`: the longest name of an operating system, in bytes.
+pub const MAX_OS_NAME_LENGTH: usize = 32;
+/// `max_os_version_length`: the longest version of an operating system, in bytes.
+pub const MAX_OS_VERSION_LENGTH: usize = 32;
 /// `max_asked_protocols`: the most application protocol numbers a request asks about.
 pub const MAX_ASKED_PROTOCOLS: usize = 127;
+/// `appearance_not_stated`.
+const APPEARANCE_NOT_STATED: u16 = 0;
 /// `transfer_length_not_stated`.
 const TRANSFER_LENGTH_NOT_STATED: u32 = 0;
 /// Bytes of an application protocol number.
@@ -27,12 +35,15 @@ const NUMBER_LENGTH: usize = size_of::<u16>();
 const SHORT_LENGTH: usize = size_of::<u8>();
 /// Bytes before the list of entries, which state its length.
 const LIST_LENGTH: usize = size_of::<u16>();
+/// Bytes of the kind of device.
+const APPEARANCE_LENGTH: usize = size_of::<u16>();
 /// Bytes of the longest request body.
 const LONGEST_REQUEST_BODY: usize = SHORT_LENGTH + MAX_ASKED_PROTOCOLS * NUMBER_LENGTH;
 /// Bytes of an entry without its name.
 const ENTRY_LENGTH_WITHOUT_NAME: usize = NUMBER_LENGTH + size_of::<u32>() + SHORT_LENGTH;
 /// Bytes of a message with a description without its texts and entries.
-const LENGTH_WITHOUT_CONTENTS: usize = EXCHANGE_HEADER_LENGTH + 3 * SHORT_LENGTH + LIST_LENGTH;
+const LENGTH_WITHOUT_CONTENTS: usize =
+    EXCHANGE_HEADER_LENGTH + 3 * SHORT_LENGTH + LIST_LENGTH + APPEARANCE_LENGTH + 2 * SHORT_LENGTH;
 
 /// What a device says of itself to people. Each text may be empty: the device then does not state it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -55,6 +66,48 @@ impl<'a> DescriptionTexts<'a> {
     }
 }
 
+/// What kind of device it is and which operating system it runs. Each may be left out: the device then
+/// does not state it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DeviceKind<'a> {
+    /// The kind of device, for people: a value of the registry Appearance Values of Bluetooth, such as
+    /// 0x0083 for a laptop. Its ten high bits are a category and its six low bits a subcategory. Another
+    /// device may state a value that this one does not know.
+    pub appearance: Option<NonZeroU16>,
+    /// The name of the operating system without its version, as `ID` in the file os-release: lowercase
+    /// ASCII letters, digits, periods, underscores and hyphens.
+    pub os_name: &'a str,
+    /// The version of the operating system, for people.
+    pub os_version: &'a str,
+}
+
+impl<'a> DeviceKind<'a> {
+    fn read(reader: &mut Reader<'a>) -> Option<Self> {
+        let kind = Self {
+            appearance: NonZeroU16::new(reader.u16()?),
+            os_name: read_text(reader)?,
+            os_version: read_text(reader)?,
+        };
+        (kind.fits() && kind.has_os_name_characters()).then_some(kind)
+    }
+
+    fn write(&self, writer: &mut Writer<'_>) -> Option<()> {
+        writer.u16(self.appearance.map_or(APPEARANCE_NOT_STATED, NonZeroU16::get))?;
+        write_text(writer, self.os_name)?;
+        write_text(writer, self.os_version)
+    }
+
+    const fn fits(&self) -> bool {
+        self.os_name.len() <= MAX_OS_NAME_LENGTH && self.os_version.len() <= MAX_OS_VERSION_LENGTH
+    }
+
+    fn has_os_name_characters(&self) -> bool {
+        self.os_name
+            .bytes()
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'.' | b'_' | b'-'))
+    }
+}
+
 /// One application protocol that a device takes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ProtocolEntry<'a> {
@@ -73,6 +126,8 @@ pub struct ProtocolEntry<'a> {
 pub struct DeviceDescription<'a> {
     /// The texts for people.
     pub texts: DescriptionTexts<'a>,
+    /// The kind of device and its operating system.
+    pub kind: DeviceKind<'a>,
     /// The bytes of the entries.
     entries: &'a [u8],
 }
@@ -104,7 +159,8 @@ impl<'a> DeviceDescription<'a> {
             }
             last = Some(entry.number);
         }
-        Some(Self { texts, entries })
+        let kind = DeviceKind::read(&mut reader)?;
+        Some(Self { texts, kind, entries })
     }
 
     /// The protocols the device takes from this one, in increasing order of number. If the request
@@ -200,6 +256,7 @@ impl<'a> Asked<'a> {
 /// What the description of this device is made from.
 struct OwnDescription<'t> {
     texts: DescriptionTexts<'t>,
+    kind: DeviceKind<'t>,
     protocols: &'t [Option<ProtocolDefinition<'t>>],
     exceptions: &'t [Option<Exception>],
 }
@@ -222,7 +279,8 @@ impl OwnDescription<'_> {
 
     /// Bytes of the whole message.
     fn length(&self, reader: &KeyReference, asked: Asked<'_>) -> usize {
-        let texts = self.texts.texts().iter().fold(0_usize, |length, text| length.saturating_add(text.len()));
+        let texts = self.texts.texts().into_iter().chain([self.kind.os_name, self.kind.os_version]);
+        let texts = texts.fold(0_usize, |length, text| length.saturating_add(text.len()));
         LENGTH_WITHOUT_CONTENTS.saturating_add(texts).saturating_add(self.entries_length(reader, asked))
     }
 
@@ -252,6 +310,7 @@ impl OwnDescription<'_> {
             writer.u32(protocol.longest_taken())?;
             write_text(&mut writer, protocol.private_name)?;
         }
+        self.kind.write(&mut writer)?;
         Some(writer.written())
     }
 }
@@ -267,6 +326,25 @@ impl<'m> ApplicationProtocols<'m> {
             return Err(Refusal::TooLong);
         }
         self.texts = texts;
+        Ok(())
+    }
+
+    /// Sets the kind of this device and its operating system in its description. At first the device
+    /// states neither.
+    ///
+    /// # Errors
+    ///
+    /// [`Refusal::TooLong`] if a text is longer than [`MAX_OS_NAME_LENGTH`] or [`MAX_OS_VERSION_LENGTH`]
+    /// bytes; [`Refusal::InvalidArgument`] if the name of the operating system has a character that it
+    /// cannot have.
+    pub fn set_device_kind(&mut self, kind: DeviceKind<'m>) -> Result<(), Refusal> {
+        if !kind.fits() {
+            return Err(Refusal::TooLong);
+        }
+        if !kind.has_os_name_characters() {
+            return Err(Refusal::InvalidArgument);
+        }
+        self.kind = kind;
         Ok(())
     }
 
@@ -321,7 +399,12 @@ impl<'m> ApplicationProtocols<'m> {
     }
 
     const fn own_description(&self) -> OwnDescription<'_> {
-        OwnDescription { texts: self.texts, protocols: self.tables.protocols, exceptions: self.tables.exceptions }
+        OwnDescription {
+            texts: self.texts,
+            kind: self.kind,
+            protocols: self.tables.protocols,
+            exceptions: self.tables.exceptions,
+        }
     }
 
     /// Writes the description of this device into the outgoing message `slot`.
@@ -333,8 +416,12 @@ impl<'m> ApplicationProtocols<'m> {
         asked: Asked<'_>,
     ) -> Option<usize> {
         let place = self.tables.outgoing_messages.get_mut(slot_range(slot, self.lengths.outgoing)?)?;
-        let own =
-            OwnDescription { texts: self.texts, protocols: self.tables.protocols, exceptions: self.tables.exceptions };
+        let own = OwnDescription {
+            texts: self.texts,
+            kind: self.kind,
+            protocols: self.tables.protocols,
+            exceptions: self.tables.exceptions,
+        };
         own.write(place, header, reader, asked)
     }
 

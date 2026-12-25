@@ -198,7 +198,16 @@ fn event_structures() -> Vec<Rust> {
     vec![
         rust!(
             "cpb_device_description",
-            DescriptionFields { manufacturer, model, software_version, entries, entry_count }
+            DescriptionFields {
+                manufacturer,
+                model,
+                software_version,
+                entries,
+                entry_count,
+                appearance,
+                os_name,
+                os_version
+            }
         ),
         rust!("cpb_protocol_entry", EntryFields { struct_size, number, max_transfer_length, private_name }),
         rust!(

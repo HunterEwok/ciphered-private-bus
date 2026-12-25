@@ -32,7 +32,8 @@ The crate sets no time to wait and sends no copy of a message by itself. The app
 
 The crate answers Echo, Device Description and Transfer Receipt itself. A description lists the
 defined protocols, without those that `set_taken_from` excepts for the device that asks, and the
-texts of `set_description_texts`. For a protocol of the form Request and Response its
+texts of `set_description_texts`. It states the kind of device and its operating system if the
+application gives them to `set_device_kind`. For a protocol of the form Request and Response its
 `max_transfer_length` is that of the longest request or notification the device takes; the
 length of a response is limited by each request.
 

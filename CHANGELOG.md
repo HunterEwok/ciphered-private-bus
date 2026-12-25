@@ -136,8 +136,7 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   Response, with which a device answers a request and recognizes repeated copies of it, and the protocols
   Echo (0x0001), Device Description (0x0002) and Transfer Receipt (0x0003), the first numbers in the
   registry of application protocols of the message format. A description can state the kind of
-  device, as a Bluetooth appearance value, and the name and version of its operating system; the
-  implementation does not have these three fields yet.
+  device, as a Bluetooth appearance value, and the name and version of its operating system.
 - Application protocol Object Transfer (0x0004) in `docs/spec/object-transfer.md`: the recipient of
   a file or other large object reads it in ranges, goes on after a new session or a new group state,
   and checks the whole by its hash. The same protocol carries the application data whose hash the

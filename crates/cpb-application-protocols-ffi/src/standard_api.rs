@@ -5,8 +5,9 @@
 //! (`application-protocols.md` 4 to 6).
 
 use core::ffi::c_char;
+use core::num::NonZeroU16;
 
-use cpb_application_protocols::{DescriptionTexts, ProtocolDefinition, ProtocolEntries, Refusal};
+use cpb_application_protocols::{DescriptionTexts, DeviceKind, ProtocolDefinition, ProtocolEntries, Refusal};
 use cpb_ffi::core_api::{CoreHandle, KeyReferenceFields};
 
 use crate::memory::{
@@ -132,6 +133,32 @@ pub unsafe extern "C" fn cpb_protocols_set_description_texts(
                 software_version: text(software_version)?,
             };
             Ok(protocols.set_description_texts(texts)?)
+        })
+    }
+}
+
+/// `cpb_protocols_set_device_kind`.
+///
+/// # Safety
+///
+/// The caller keeps the contract of the crate.
+#[allow(unsafe_code, reason = "the name is the one the header declares, and it uses caller memory")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cpb_protocols_set_device_kind(
+    protocols: *mut ProtocolsHandle,
+    appearance: u16,
+    os_name: *const c_char,
+    os_version: *const c_char,
+) -> u32 {
+    // SAFETY: the caller keeps the contract of the crate.
+    unsafe {
+        with_protocols(protocols, |protocols| {
+            let kind = DeviceKind {
+                appearance: NonZeroU16::new(appearance),
+                os_name: text(os_name)?,
+                os_version: text(os_version)?,
+            };
+            Ok(protocols.set_device_kind(kind)?)
         })
     }
 }

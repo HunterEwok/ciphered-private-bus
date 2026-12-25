@@ -4,6 +4,7 @@
 //! What the tests share: devices of one group in one process, each a real core with the protocols
 //! above it, and a network between them that loses, repeats and reorders messages as a test says.
 
+use core::num::NonZeroU16;
 use std::collections::VecDeque;
 
 use cpb::codec::CipherSuite;
@@ -166,22 +167,56 @@ pub(crate) fn hex(text: &str) -> Vec<u8> {
 /// An event of the protocols with bytes of its own.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Seen {
-    Response { exchange: ExchangeId, body: Vec<u8> },
-    Echo { exchange: ExchangeId, round_trip_time: Option<u64> },
-    Error { exchange: ExchangeId, code: ErrorCode, execution: Execution, diagnostic: String },
-    Description { exchange: ExchangeId, texts: [String; 3], protocols: Vec<(u16, Option<u32>, String)> },
-    Receipt { exchange: ExchangeId, receipt: TransferReceipt },
-    NotUnderstood { exchange: ExchangeId },
-    Request { request: RequestHandle, exchange: ExchangeId, mode: RequestMode, body: Vec<u8> },
-    Notification { protocol: u16, exchange: ExchangeId, body: Vec<u8> },
+    Response {
+        exchange: ExchangeId,
+        body: Vec<u8>,
+    },
+    Echo {
+        exchange: ExchangeId,
+        round_trip_time: Option<u64>,
+    },
+    Error {
+        exchange: ExchangeId,
+        code: ErrorCode,
+        execution: Execution,
+        diagnostic: String,
+    },
+    Description {
+        exchange: ExchangeId,
+        texts: [String; 3],
+        appearance: Option<NonZeroU16>,
+        system: [String; 2],
+        protocols: Vec<(u16, Option<u32>, String)>,
+    },
+    Receipt {
+        exchange: ExchangeId,
+        receipt: TransferReceipt,
+    },
+    NotUnderstood {
+        exchange: ExchangeId,
+    },
+    Request {
+        request: RequestHandle,
+        exchange: ExchangeId,
+        mode: RequestMode,
+        body: Vec<u8>,
+    },
+    Notification {
+        protocol: u16,
+        exchange: ExchangeId,
+        body: Vec<u8>,
+    },
 }
 
 fn described(exchange: ExchangeId, description: &DeviceDescription<'_>) -> Seen {
     let DescriptionTexts { manufacturer, model, software_version } = description.texts;
+    let DeviceKind { appearance, os_name, os_version } = description.kind;
     let entries = description.protocols();
     Seen::Description {
         exchange,
         texts: [manufacturer, model, software_version].map(str::to_owned),
+        appearance,
+        system: [os_name, os_version].map(str::to_owned),
         protocols: entries
             .map(|entry| (entry.number, entry.max_transfer_length, entry.private_name.to_owned()))
             .collect(),

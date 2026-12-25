@@ -60,6 +60,8 @@ pub(crate) const LOCK: u16 = 0xF001;
 pub(crate) const MIXED: u16 = 0xF002;
 /// A protocol for private use that does not use the form.
 pub(crate) const FILES: u16 = 0xF003;
+/// The appearance of a desk light.
+pub(crate) const DESK_LIGHT: u16 = 0x0585;
 /// The first byte of an idempotent request of [`MIXED`].
 pub(crate) const READ: u8 = 1;
 /// That of a request of the mode at most once.
@@ -359,6 +361,7 @@ impl Device {
             ok(cpb_protocols_define_transfer_receipt(protocols, core, true));
             let texts = [c"Example Ltd".as_ptr(), c"Lamp 3".as_ptr()];
             ok(cpb_protocols_set_description_texts(protocols, texts[0], texts[1], core::ptr::null()));
+            ok(cpb_protocols_set_device_kind(protocols, DESK_LIGHT, c"linux".as_ptr(), c"6.12".as_ptr()));
             core_ok(cpb_core_start_session(core, START));
         }
         store_all(core);

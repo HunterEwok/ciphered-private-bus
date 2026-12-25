@@ -32,6 +32,10 @@
 #define RESPONSE_TEXT "opened"
 #define FILE_TEXT "file"
 #define MODEL_TEXT "Lamp 3"
+/* The appearance of a desk light. */
+#define LAMP_APPEARANCE 0x0585u
+#define OS_NAME "linux"
+#define OS_VERSION "6.12"
 #define ERROR_CAUSE "the bolt is stuck"
 
 /*
@@ -122,6 +126,7 @@ static const any_function every_function[] = {
     (any_function)cpb_protocols_send_echo,
     (any_function)cpb_protocols_define_device_description,
     (any_function)cpb_protocols_set_description_texts,
+    (any_function)cpb_protocols_set_device_kind,
     (any_function)cpb_protocols_request_description,
     (any_function)cpb_protocols_send_description,
     (any_function)cpb_get_protocol_entry,
@@ -287,6 +292,8 @@ static int make_protocols(device *made)
          "cpb_protocols_define_device_description");
     done(cpb_protocols_set_description_texts(made->protocols, NULL, MODEL_TEXT, NULL),
          "cpb_protocols_set_description_texts");
+    done(cpb_protocols_set_device_kind(made->protocols, LAMP_APPEARANCE, OS_NAME, OS_VERSION),
+         "cpb_protocols_set_device_kind");
     done(cpb_protocols_set_diagnostics_mode(made->protocols, CPB_DIAGNOSTICS_DEBUG),
          "cpb_protocols_set_diagnostics_mode");
     return 1;
@@ -499,6 +506,9 @@ static void check_description(device devices[DEVICES])
     end = ended(asker, &exchange, CPB_EXCHANGE_OUTCOME_DESCRIPTION);
     expect(holds_text(end.description.model, MODEL_TEXT) && end.description.entry_count == 1u,
            "a device describes itself and the protocol asked about");
+    expect(end.description.appearance == LAMP_APPEARANCE && holds_text(end.description.os_name, OS_NAME) &&
+               holds_text(end.description.os_version, OS_VERSION),
+           "a device states its kind and its operating system");
     memset(&entry, 0, sizeof entry);
     entry.struct_size = (uint32_t)sizeof entry;
     done(cpb_get_protocol_entry(&end.description, 0u, &entry), "cpb_get_protocol_entry");

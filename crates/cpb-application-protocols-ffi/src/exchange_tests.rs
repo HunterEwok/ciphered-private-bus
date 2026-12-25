@@ -395,6 +395,8 @@ fn a_device_describes_itself_when_asked(network: &mut Network) {
     let description = outcome(network, DEVICE_DESCRIPTION, exchange, "DESCRIPTION").description;
     let texts = [description.manufacturer, description.model, description.software_version].map(text_of);
     assert_eq!(texts, ["Example Ltd", "Lamp 3", ""]);
+    assert_eq!(description.appearance, DESK_LIGHT);
+    assert_eq!([description.os_name, description.os_version].map(text_of), ["linux", "6.12"]);
     let listed = entries(&description);
     let numbers: Vec<_> = listed.iter().map(|(number, _, _)| *number).collect();
     assert_eq!(numbers, [ECHO, DEVICE_DESCRIPTION, TRANSFER_RECEIPT, LOCK, MIXED, FILES]);

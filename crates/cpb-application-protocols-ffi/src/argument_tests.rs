@@ -74,6 +74,7 @@ fn calls() -> Vec<(&'static str, Call)> {
         cpb_protocols_send_echo(protocols, core, core, 0, given(DEVICE), null(), 0, out(NAME));
         cpb_protocols_define_device_description(protocols, core, core, true, 1, 0, 0);
         cpb_protocols_set_description_texts(protocols, core, null(), null(), null());
+        cpb_protocols_set_device_kind(protocols, core, 0, null(), null());
         cpb_protocols_request_description(protocols, core, core, 0, given(DEVICE), 1, null(), 0, out(NAME));
         cpb_protocols_send_description(protocols, core, core, 0, given(DEVICE), out(NAME));
         cpb_protocols_define_transfer_receipt(protocols, core, core, true);
@@ -142,7 +143,7 @@ fn a_handle_that_is_null_misaligned_unmade_or_wiped_is_refused_by_every_function
     // The functions of the header that take no protocols, or make them.
     let others =
         ["memory_size", "init", "api_version", "status_text", "status_may_pass", "error_name", "entry", "log_record"];
-    assert_eq!(calls().len() + others.len(), 40, "every function of the header");
+    assert_eq!(calls().len() + others.len(), 41, "every function of the header");
     for (name, call) in calls() {
         for (handle, expected) in cases {
             assert_eq!(ProtocolsStatus::from_value(call(handle, core)), Some(expected), "{name}");
@@ -168,6 +169,7 @@ fn a_core_that_is_null_or_wiped_is_refused_by_every_function_that_uses_it() {
         "get_longest_request_body",
         "get_request_body",
         "set_description_texts",
+        "set_device_kind",
         "get_notification_transfer",
     ];
     for (name, call) in calls() {
@@ -372,6 +374,24 @@ fn a_definition_whose_values_name_nothing_is_refused() {
     }
 }
 
+#[test]
+fn a_kind_of_device_that_cannot_be_stated_is_refused() {
+    let (_core_memory, core) = new_core(LAMP);
+    let (_memory, protocols) = new_protocols(core);
+    // SAFETY: the handle is live and the texts end in a NUL.
+    let set = |os_name: &CStr, os_version: &CStr| unsafe {
+        cpb_protocols_set_device_kind(protocols, 0x0083, os_name.as_ptr(), os_version.as_ptr())
+    };
+    let longest = c"0123456789abcdef0123456789abcdef";
+    let too_long = c"0123456789abcdef0123456789abcdef0";
+    ok(set(longest, longest));
+    check(set(too_long, c""), ProtocolsStatus::TooLong);
+    check(set(c"", too_long), ProtocolsStatus::TooLong);
+    check(set(c"Linux", c""), ProtocolsStatus::InvalidArgument);
+    check(set(c"\xFF", c""), ProtocolsStatus::InvalidArgument);
+    check(set(c"", c"\xFF"), ProtocolsStatus::InvalidArgument);
+}
+
 /// Describes a record into `capacity` characters: the status, the length told and the text.
 fn describe(record: *const ProtocolsLogRecordFields, capacity: usize) -> (u32, usize, String) {
     let mut text = vec![b'#'; capacity.checked_add(1).unwrap()];
@@ -450,6 +470,9 @@ fn an_entry_is_read_only_from_a_description() {
         software_version: nothing(),
         entries: nothing(),
         entry_count: 1,
+        appearance: 0,
+        os_name: nothing(),
+        os_version: nothing(),
     };
     // SAFETY: each pointer is null or to a value of the test.
     unsafe {

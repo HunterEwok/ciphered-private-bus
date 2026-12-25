@@ -54,7 +54,7 @@ impl<'a> Element<'a> for LineRun {
         Ok(Self { first: reader.u16(RUN_FIRST_PLACE)?, count: reader.u16(RUN_COUNT_PLACE)? })
     }
 
-    fn write<S: Sink + ?Sized>(&self, _suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    fn write(&self, _suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         put_u16(sink, self.first, RUN_FIRST_PLACE)?;
         put_u16(sink, self.count, RUN_COUNT_PLACE)
     }
@@ -356,7 +356,7 @@ impl<'a> LineSet<'a> {
     /// # Errors
     ///
     /// The sink is full.
-    pub fn write<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
+    pub fn write(&self, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         write_opaque_list(sink, self.list, LengthWidth::Two, 0, usize::MAX, LIST_PLACE)?;
         write_opaque_list(sink, self.runs, LengthWidth::Two, 0, usize::MAX, RUNS_PLACE)?;
         write_opaque_list(sink, self.bitmap, LengthWidth::Two, 0, usize::MAX, BITMAP_PLACE)
@@ -375,7 +375,7 @@ fn bitmap_bit(bitmap: &[u8], bit: usize) -> bool {
 /// # Errors
 ///
 /// The indexes are not increasing, one is not below `line_count`, or the sink is full.
-pub fn encode_line_set<S: Sink + ?Sized>(sink: &mut S, indexes: &[u16], line_count: u16) -> Result<(), EncodeError> {
+pub fn encode_line_set(sink: &mut dyn Sink, indexes: &[u16], line_count: u16) -> Result<(), EncodeError> {
     encode_line_set_of(sink, || indexes.iter().copied(), line_count)
 }
 
@@ -402,9 +402,8 @@ pub fn bitmap_indexes(bitmap: &[u8]) -> impl Iterator<Item = u16> + '_ {
 /// # Errors
 ///
 /// As [`encode_line_set`].
-pub fn encode_line_set_of<S, I>(sink: &mut S, indexes: impl Fn() -> I, line_count: u16) -> Result<(), EncodeError>
+pub fn encode_line_set_of<I>(sink: &mut dyn Sink, indexes: impl Fn() -> I, line_count: u16) -> Result<(), EncodeError>
 where
-    S: Sink + ?Sized,
     I: Iterator<Item = u16>,
 {
     let out_of_range = EncodeError::new(EncodeProblem::ValueOutOfRange, FORM_PLACE);
@@ -475,15 +474,15 @@ impl<I: Iterator<Item = u16>> Iterator for SecondPass<I> {
 }
 
 /// Writes the set `indexes` gives in `form` (format 5).
-fn write_line_set_form<S: Sink + ?Sized>(
-    sink: &mut S,
+fn write_line_set_form(
+    sink: &mut dyn Sink,
     indexes: &mut impl Iterator<Item = u16>,
     form: LineSetForm,
     count: usize,
     runs: usize,
     line_count: u16,
 ) -> Result<(), EncodeError> {
-    let empty_field = |sink: &mut S, place| LengthWidth::Two.write(sink, 0, place);
+    let empty_field = |sink: &mut dyn Sink, place| LengthWidth::Two.write(sink, 0, place);
     match form {
         LineSetForm::List => {
             let length = count.saturating_mul(LINE_INDEX_BYTES);

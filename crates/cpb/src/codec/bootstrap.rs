@@ -52,7 +52,7 @@ impl<'a> Element<'a> for BootstrappingCode<'a> {
         })
     }
 
-    fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    fn write(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         write_message(
             sink,
             MessageKind::BootstrappingCode,
@@ -107,7 +107,7 @@ impl<'a> Element<'a> for BootstrappingCodeNamedDevice<'a> {
         })
     }
 
-    fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    fn write(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         let hash = suite.lengths().hash;
         write_message(
             sink,
@@ -153,7 +153,7 @@ impl<'a> Element<'a> for BootstrappingCodeFromDevice<'a> {
         })
     }
 
-    fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    fn write(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         write_message(
             sink,
             MessageKind::BootstrappingCodeFromDevice,
@@ -205,16 +205,11 @@ impl NewDeviceAnnouncement<'_> {
     /// # Errors
     ///
     /// The message has no encoding, or the sink is full.
-    pub fn write_to_be_signed<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    pub fn write_to_be_signed(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         self.write_extent(suite, sink, Extent::ToBeSigned)
     }
 
-    fn write_extent<S: Sink + ?Sized>(
-        &self,
-        suite: CipherSuite,
-        sink: &mut S,
-        extent: Extent,
-    ) -> Result<(), EncodeError> {
+    fn write_extent(&self, suite: CipherSuite, sink: &mut dyn Sink, extent: Extent) -> Result<(), EncodeError> {
         let lengths = suite.lengths();
         let signature = SignatureField {
             bytes: self.device_signature,
@@ -257,7 +252,7 @@ impl<'a> Element<'a> for NewDeviceAnnouncement<'a> {
         })
     }
 
-    fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    fn write(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         self.write_extent(suite, sink, Extent::Whole)
     }
 }
@@ -307,11 +302,11 @@ impl BootstrapHostAnnouncement<'_> {
     /// # Errors
     ///
     /// The message has no encoding, or the sink is full.
-    pub fn write_to_be_signed<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
+    pub fn write_to_be_signed(&self, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         self.write_extent(sink, Extent::ToBeSigned)
     }
 
-    fn write_extent<S: Sink + ?Sized>(&self, sink: &mut S, extent: Extent) -> Result<(), EncodeError> {
+    fn write_extent(&self, sink: &mut dyn Sink, extent: Extent) -> Result<(), EncodeError> {
         let suite = self.cipher_suite;
         let lengths = suite.lengths();
         let signature = SignatureField {
@@ -363,7 +358,7 @@ impl<'a> Element<'a> for BootstrapHostAnnouncement<'a> {
         })
     }
 
-    fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    fn write(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         check_suite_for(self.cipher_suite, suite)?;
         self.write_extent(sink, Extent::Whole)
     }
@@ -410,16 +405,11 @@ impl BootstrapDeviceAnnouncement<'_> {
     /// # Errors
     ///
     /// The message has no encoding, or the sink is full.
-    pub fn write_to_be_signed<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    pub fn write_to_be_signed(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         self.write_extent(suite, sink, Extent::ToBeSigned)
     }
 
-    fn write_extent<S: Sink + ?Sized>(
-        &self,
-        suite: CipherSuite,
-        sink: &mut S,
-        extent: Extent,
-    ) -> Result<(), EncodeError> {
+    fn write_extent(&self, suite: CipherSuite, sink: &mut dyn Sink, extent: Extent) -> Result<(), EncodeError> {
         let lengths = suite.lengths();
         let signature = SignatureField {
             bytes: self.device_signature,
@@ -466,7 +456,7 @@ impl<'a> Element<'a> for BootstrapDeviceAnnouncement<'a> {
         })
     }
 
-    fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    fn write(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         self.write_extent(suite, sink, Extent::Whole)
     }
 }
@@ -537,16 +527,11 @@ impl ShortCodeAnnouncement<'_> {
     /// # Errors
     ///
     /// The message has no encoding, or the sink is full.
-    pub fn write_to_be_signed<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    pub fn write_to_be_signed(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         self.write_extent(suite, sink, Extent::ToBeSigned)
     }
 
-    fn write_extent<S: Sink + ?Sized>(
-        &self,
-        suite: CipherSuite,
-        sink: &mut S,
-        extent: Extent,
-    ) -> Result<(), EncodeError> {
+    fn write_extent(&self, suite: CipherSuite, sink: &mut dyn Sink, extent: Extent) -> Result<(), EncodeError> {
         let lengths = suite.lengths();
         let salt = short_code_length_for_writing(lengths.short_code_salt)?;
         self.check_values(suite).map_err(|place| EncodeError::new(EncodeProblem::ValueOutOfRange, place))?;
@@ -594,7 +579,7 @@ impl<'a> Element<'a> for ShortCodeAnnouncement<'a> {
         Ok(message)
     }
 
-    fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    fn write(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         self.write_extent(suite, sink, Extent::Whole)
     }
 }
@@ -645,11 +630,11 @@ impl ShortCodeHostAnnouncement<'_> {
     /// # Errors
     ///
     /// The message has no encoding, or the sink is full.
-    pub fn write_to_be_signed<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
+    pub fn write_to_be_signed(&self, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         self.write_extent(sink, Extent::ToBeSigned)
     }
 
-    fn write_extent<S: Sink + ?Sized>(&self, sink: &mut S, extent: Extent) -> Result<(), EncodeError> {
+    fn write_extent(&self, sink: &mut dyn Sink, extent: Extent) -> Result<(), EncodeError> {
         let suite = self.cipher_suite;
         let lengths = suite.lengths();
         let element = short_code_length_for_writing(lengths.short_code_element)?;
@@ -703,7 +688,7 @@ impl<'a> Element<'a> for ShortCodeHostAnnouncement<'a> {
         })
     }
 
-    fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    fn write(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         check_suite_for(self.cipher_suite, suite)?;
         self.write_extent(sink, Extent::Whole)
     }
@@ -754,16 +739,11 @@ impl ShortCodeDeviceAnnouncement<'_> {
     /// # Errors
     ///
     /// The message has no encoding, or the sink is full.
-    pub fn write_to_be_signed<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    pub fn write_to_be_signed(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         self.write_extent(suite, sink, Extent::ToBeSigned)
     }
 
-    fn write_extent<S: Sink + ?Sized>(
-        &self,
-        suite: CipherSuite,
-        sink: &mut S,
-        extent: Extent,
-    ) -> Result<(), EncodeError> {
+    fn write_extent(&self, suite: CipherSuite, sink: &mut dyn Sink, extent: Extent) -> Result<(), EncodeError> {
         let lengths = suite.lengths();
         let element = short_code_length_for_writing(lengths.short_code_element)?;
         let confirmation = short_code_length_for_writing(lengths.short_code_device_announcement_confirmation)?;
@@ -816,7 +796,7 @@ impl<'a> Element<'a> for ShortCodeDeviceAnnouncement<'a> {
         })
     }
 
-    fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    fn write(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         self.write_extent(suite, sink, Extent::Whole)
     }
 }
@@ -856,7 +836,7 @@ impl<'a> Element<'a> for ShortCodeConfirmation<'a> {
         })
     }
 
-    fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    fn write(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         let lengths = suite.lengths();
         let confirmation = short_code_length_for_writing(lengths.short_code_host_confirmation)?;
         write_message(
@@ -906,16 +886,11 @@ impl ShortCodeDeviceConfirmation<'_> {
     /// # Errors
     ///
     /// The message has no encoding, or the sink is full.
-    pub fn write_to_be_signed<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    pub fn write_to_be_signed(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         self.write_extent(suite, sink, Extent::ToBeSigned)
     }
 
-    fn write_extent<S: Sink + ?Sized>(
-        &self,
-        suite: CipherSuite,
-        sink: &mut S,
-        extent: Extent,
-    ) -> Result<(), EncodeError> {
+    fn write_extent(&self, suite: CipherSuite, sink: &mut dyn Sink, extent: Extent) -> Result<(), EncodeError> {
         let lengths = suite.lengths();
         let confirmation = short_code_length_for_writing(lengths.short_code_device_confirmation)?;
         let signature = SignatureField {
@@ -956,7 +931,7 @@ impl<'a> Element<'a> for ShortCodeDeviceConfirmation<'a> {
         })
     }
 
-    fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    fn write(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         self.write_extent(suite, sink, Extent::Whole)
     }
 }

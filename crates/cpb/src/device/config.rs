@@ -186,10 +186,9 @@ impl Config {
         let product = |slots: usize, length: usize| {
             slots.checked_mul(length).ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_MEMORY, here!()))
         };
-        let largest = |length: fn(CipherSuite) -> usize| self.suites().map(length).max().unwrap_or(0);
+        let largest = |length| self.largest_length(length);
         let hosted = host::hosted_members(&self.limits);
-        let largest_hosted =
-            |length: fn(CipherSuite, u16) -> usize| self.suites().map(|suite| length(suite, hosted)).max().unwrap_or(0);
+        let largest_hosted = |length| self.largest_hosted_length(length, hosted);
         // One slot more than `max_copied_keys`: the own key's, which evidence about any other
         // key never takes (format 7.3; goal 8).
         let copied_slots = count(self.limits.max_copied_keys)?
@@ -280,6 +279,19 @@ impl Config {
             request_slots,
             areas,
         })
+    }
+
+    /// The largest length `length` gives for a suite of this configuration. A function of its own, not one copy of the
+    /// loop in each line of [`Self::plan`].
+    #[inline(never)]
+    fn largest_length(&self, length: fn(CipherSuite) -> usize) -> usize {
+        self.suites().map(length).max().unwrap_or(0)
+    }
+
+    /// As [`Self::largest_length`], for a length that depends on the `hosted` members too.
+    #[inline(never)]
+    fn largest_hosted_length(&self, length: fn(CipherSuite, u16) -> usize, hosted: u16) -> usize {
+        self.suites().map(|suite| length(suite, hosted)).max().unwrap_or(0)
     }
 }
 

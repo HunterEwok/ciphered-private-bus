@@ -1104,7 +1104,7 @@ impl Element<'_> for ReadsNothing {
         Ok(Self)
     }
 
-    fn write<S: Sink + ?Sized>(&self, _suite: CipherSuite, _sink: &mut S) -> Result<(), EncodeError> {
+    fn write(&self, _suite: CipherSuite, _sink: &mut dyn Sink) -> Result<(), EncodeError> {
         Ok(())
     }
 }
@@ -1349,7 +1349,7 @@ impl<'a> Element<'a> for Growing<'_> {
         Err(DecodeError::malformed(Place::new("Growing", "value", "2.2")))
     }
 
-    fn write<S: Sink + ?Sized>(&self, _suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    fn write(&self, _suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         let writes = self.writes.replace(add(self.writes.get(), 1));
         sink.put(&vec![0; add(writes, 1)], Place::new("Growing", "value", "2.2"))
     }

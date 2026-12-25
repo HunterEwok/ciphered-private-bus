@@ -86,7 +86,7 @@ pub mod label {
 
 const LABEL: Place = Place::new("label", "label", "10.1");
 
-fn write_label<S: Sink + ?Sized>(sink: &mut S, label: Label) -> Result<(), EncodeError> {
+fn write_label(sink: &mut dyn Sink, label: Label) -> Result<(), EncodeError> {
     write_opaque_list(sink, label.bytes(), LengthWidth::One, MIN_LABEL_LENGTH, ONE_BYTE_LIST_CEILING, LABEL)
 }
 
@@ -107,7 +107,7 @@ impl SignatureContentPrefix<'_> {
     /// # Errors
     ///
     /// A field of `group` has the wrong length, or the sink is full.
-    pub fn write<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
+    pub fn write(&self, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         write_suite(sink, self.cipher_suite)?;
         self.group.write(self.cipher_suite, sink)
     }
@@ -135,7 +135,7 @@ impl NewDeviceContentNamed<'_> {
     ///
     /// `code_kind` is not a kind of code issued by the host, a field of `group` has the wrong
     /// length, or the sink is full.
-    pub fn write<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
+    pub fn write(&self, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         if !matches!(self.code_kind, MessageKind::BootstrappingCode | MessageKind::BootstrappingCodeNamedDevice) {
             return Err(EncodeError::new(EncodeProblem::ValueOutOfRange, NEW_DEVICE_KIND));
         }
@@ -160,7 +160,7 @@ impl NewDeviceContentUnnamed {
     /// # Errors
     ///
     /// `code_kind` is not a kind of code that names no group, or the sink is full.
-    pub fn write<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
+    pub fn write(&self, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         if !matches!(self.code_kind, MessageKind::BootstrappingCodeFromDevice | MessageKind::ShortCodeAnnouncement) {
             return Err(EncodeError::new(EncodeProblem::ValueOutOfRange, NEW_DEVICE_KIND));
         }
@@ -186,7 +186,7 @@ impl ShortCodeContext<'_> {
     /// # Errors
     ///
     /// A field of `group` has the wrong length, or the sink is full.
-    pub fn write<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
+    pub fn write(&self, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         // A suite without the short bootstrapping code has no context for it (format 8.6).
         if self.cipher_suite.lengths().short_code_digits.is_none() {
             return Err(EncodeError::new(EncodeProblem::ValueOutOfRange, SHORT_CODE_SUITE));
@@ -243,7 +243,7 @@ impl KeyContext<'_> {
     ///
     /// A field has the wrong length, the exchange is by a short code in a suite without one, or
     /// the sink is full.
-    pub fn write<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
+    pub fn write(&self, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         let lengths = self.cipher_suite.lengths();
         // A suite without the short bootstrapping code has no exchange by it (format 4.2).
         if self.exchange == Exchange::ShortCode && lengths.short_code_digits.is_none() {
@@ -294,7 +294,7 @@ impl KdfLabel<'_> {
     ///
     /// The label is empty or too long, the context is longer than `2^16-1` bytes or has a field
     /// of the wrong length, or the sink is full.
-    pub fn write<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
+    pub fn write(&self, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         put_u16(sink, self.length, KDF_LENGTH)?;
         write_label(sink, self.label)?;
         match self.context {
@@ -336,7 +336,7 @@ impl BinderInput<'_> {
     /// # Errors
     ///
     /// A key has the wrong length, or the sink is full.
-    pub fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    pub fn write(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         let lengths = suite.lengths();
         write_label(sink, label::BINDER)?;
         put_fixed(sink, self.device_key, lengths.device_key, BINDER_DEVICE_KEY)?;
@@ -382,7 +382,7 @@ impl RefHashInput<'_> {
     ///
     /// The label is empty or too long, the value is longer than `2^32-1` bytes, or the sink is
     /// full.
-    pub fn write<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
+    pub fn write(&self, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         write_label(sink, self.label)?;
         match self.value {
             RefHashValue::Bytes(bytes) => write_opaque_list(sink, bytes, LengthWidth::Four, 0, usize::MAX, REF_VALUE),

@@ -39,7 +39,7 @@ impl<'a> Element<'a> for Group<'a> {
         })
     }
 
-    fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    fn write(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         let lengths = suite.lengths();
         put_fixed(sink, self.owner_key, lengths.owner_key, GROUP_OWNER_KEY)?;
         put_u16(sink, self.epoch, GROUP_EPOCH)?;
@@ -64,7 +64,7 @@ impl<'a> Element<'a> for NextOwnerKey<'a> {
         Ok(Self { cipher_suite, owner_key: reader.bytes(cipher_suite.lengths().owner_key, NEXT_OWNER_KEY)? })
     }
 
-    fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    fn write(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         check_suite_for(self.cipher_suite, suite)?;
         write_suite(sink, self.cipher_suite)?;
         put_fixed(sink, self.owner_key, self.cipher_suite.lengths().owner_key, NEXT_OWNER_KEY)
@@ -84,7 +84,7 @@ impl<'a> Element<'a> for DisplayName<'a> {
             .map(Self)
     }
 
-    fn write<S: Sink + ?Sized>(&self, _suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    fn write(&self, _suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         write_opaque_list(
             sink,
             self.0,
@@ -112,7 +112,7 @@ impl<'a> Element<'a> for SaltedName<'a> {
         Ok(Self { salt: reader.bytes(SALT_LENGTH, SALTED_NAME_SALT)?, name: DisplayName::read(reader, suite)? })
     }
 
-    fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    fn write(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         put_fixed(sink, self.salt, SALT_LENGTH, SALTED_NAME_SALT)?;
         self.name.write(suite, sink)
     }
@@ -173,7 +173,7 @@ impl<'a> Element<'a> for GroupStateLine<'a> {
         })
     }
 
-    fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    fn write(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         let lengths = suite.lengths();
         put_fixed(sink, self.member_key, lengths.device_key, LINE_MEMBER_KEY)?;
         self.permissions.write(sink)?;
@@ -212,7 +212,7 @@ impl<'a> Element<'a> for InclusionProof<'a> {
         Ok(Self { line_index, path })
     }
 
-    fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    fn write(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         let hash = suite.lengths().hash;
         if self.path.len().checked_rem(hash) != Some(0) {
             return Err(EncodeError::new(EncodeProblem::FieldLength, PROOF_PATH));
@@ -247,7 +247,7 @@ impl<'a> Element<'a> for ProvenLine<'a> {
         Ok(Self { line: GroupStateLine::read(reader, suite)?, proof: InclusionProof::read(reader, suite)? })
     }
 
-    fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    fn write(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         self.line.write(suite, sink)?;
         self.proof.write(suite, sink)
     }
@@ -267,7 +267,7 @@ impl<'a> Element<'a> for NamedLine<'a> {
         Ok(Self { line: ProvenLine::read(reader, suite)?, name: SaltedName::read(reader, suite)? })
     }
 
-    fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    fn write(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         self.line.write(suite, sink)?;
         self.name.write(suite, sink)
     }
@@ -289,7 +289,7 @@ impl<'a> Element<'a> for ProvenKey<'a> {
         Ok(Self { key: reader.bytes(suite.lengths().hash, PROVEN_KEY)?, proof: InclusionProof::read(reader, suite)? })
     }
 
-    fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    fn write(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         put_fixed(sink, self.key, suite.lengths().hash, PROVEN_KEY)?;
         self.proof.write(suite, sink)
     }
@@ -343,11 +343,11 @@ impl KeyAbsenceProof<'_> {
     /// # Errors
     ///
     /// The neighbors have another shape, or the sink is full.
-    pub fn write_neighbors<S: Sink + ?Sized>(
+    pub fn write_neighbors(
         neighbors: &[ProvenKey<'_>],
         line_count: u16,
         suite: CipherSuite,
-        sink: &mut S,
+        sink: &mut dyn Sink,
     ) -> Result<(), EncodeError> {
         let mut positions = [0_u16; MAX_ABSENCE_NEIGHBORS];
         for (slot, neighbor) in positions.iter_mut().zip(neighbors) {
@@ -381,7 +381,7 @@ impl<'a> Element<'a> for KeyAbsenceProof<'a> {
         Ok(Self { neighbors: List::read(reader, suite, LengthWidth::Two, MAX_ABSENCE_NEIGHBORS, NEIGHBORS)? })
     }
 
-    fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    fn write(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         self.neighbors.write(sink, suite, LengthWidth::Two, MAX_ABSENCE_NEIGHBORS, NEIGHBORS)
     }
 }

@@ -145,7 +145,7 @@ impl<'a> Packet<'a> {
     ///
     /// The sealed bytes are no longer than the tag of `suite` or longer than the longest packet
     /// of `suite`, which no reader takes, or the sink is full.
-    pub fn encode<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    pub fn encode(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         if self.sealed.len() <= suite.lengths().aead_tag {
             return Err(EncodeError::new(EncodeProblem::FieldLength, PACKET_SEALED));
         }
@@ -264,7 +264,7 @@ impl<'a> PacketContent<'a> {
     /// # Errors
     ///
     /// A field has no encoding, or the sink is full.
-    pub fn encode<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    pub fn encode(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         put_u8(sink, self.kind().value(), CONTENT_KIND)?;
         match self {
             Self::Setup(content) => content.write_fields(sink),
@@ -336,7 +336,7 @@ impl SetupPacketContent {
         Ok(())
     }
 
-    fn write_fields<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
+    fn write_fields(&self, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         self.check_values().map_err(|place| EncodeError::new(EncodeProblem::ValueOutOfRange, place))?;
         put_state_number(sink, self.group_state_number, SETUP_NUMBER)?;
         put_u32(sink, self.transfer_number, SETUP_TRANSFER)?;
@@ -395,7 +395,7 @@ impl<'a> DataPacketContent<'a> {
         Ok(())
     }
 
-    fn write_fields<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
+    fn write_fields(&self, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         self.check_values().map_err(|place| EncodeError::new(EncodeProblem::ValueOutOfRange, place))?;
         put_state_number(sink, self.group_state_number, DATA_NUMBER)?;
         put_u32(sink, self.transfer_number, DATA_TRANSFER)?;
@@ -495,11 +495,11 @@ impl<'a> GroupStateUpdatePacketContent<'a> {
     /// # Errors
     ///
     /// `self.own_line` is not empty, a field has no encoding, or the sink is full.
-    pub fn encode_with_own_line<S: Sink + ?Sized>(
+    pub fn encode_with_own_line(
         &self,
         own_line: Option<&NamedLine<'_>>,
         suite: CipherSuite,
-        sink: &mut S,
+        sink: &mut dyn Sink,
     ) -> Result<(), EncodeError> {
         if !self.own_line.is_empty() {
             return Err(EncodeError::new(EncodeProblem::ValueOutOfRange, UPDATE_OWN_LINE));
@@ -518,7 +518,7 @@ impl<'a> GroupStateUpdatePacketContent<'a> {
         self.group_state_certificate.write(suite, sink)
     }
 
-    fn write_fields<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    fn write_fields(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         self.check_shape().map_err(|error| EncodeError::new(EncodeProblem::ValueOutOfRange, error.place))?;
         put_state_number(sink, self.group_state_number, UPDATE_NUMBER)?;
         self.owner_key_updates.write(sink, suite, LengthWidth::Four, MAX_OWNER_KEY_UPDATE_ELEMENTS, UPDATE_UPDATES)?;

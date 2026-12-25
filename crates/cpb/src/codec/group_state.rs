@@ -80,11 +80,11 @@ impl GroupState<'_> {
     /// # Errors
     ///
     /// The message has no encoding, or the sink is full.
-    pub fn write_to_be_signed<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
+    pub fn write_to_be_signed(&self, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         self.write_extent(sink, Extent::ToBeSigned)
     }
 
-    fn write_extent<S: Sink + ?Sized>(&self, sink: &mut S, extent: Extent) -> Result<(), EncodeError> {
+    fn write_extent(&self, sink: &mut dyn Sink, extent: Extent) -> Result<(), EncodeError> {
         self.check_values().map_err(|place| EncodeError::new(EncodeProblem::ValueOutOfRange, place))?;
         let lengths = self.cipher_suite.lengths();
         let signature = SignatureField {
@@ -130,7 +130,7 @@ impl<'a> Element<'a> for GroupState<'a> {
         Ok(message)
     }
 
-    fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    fn write(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         check_suite_for(self.cipher_suite, suite)?;
         self.write_extent(sink, Extent::Whole)
     }
@@ -180,7 +180,7 @@ impl<'a> Element<'a> for DisplayNames<'a> {
         Ok(message)
     }
 
-    fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    fn write(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         self.check_values().map_err(|error| EncodeError::new(EncodeProblem::ValueOutOfRange, error.place))?;
         write_message(sink, MessageKind::DisplayNames, self.minor_version, self.tail, None, Extent::Whole, &|sink| {
             self.group_name.write(suite, sink)?;
@@ -285,7 +285,7 @@ impl<'a> Element<'a> for FullGroupState<'a> {
         Ok(message)
     }
 
-    fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    fn write(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         self.check_values().map_err(|error| EncodeError::new(EncodeProblem::ValueOutOfRange, error.place))?;
         write_message(sink, MessageKind::FullGroupState, self.minor_version, self.tail, None, Extent::Whole, &|sink| {
             self.group_state.write(suite, sink)?;
@@ -313,8 +313,8 @@ pub struct NewLine<'a> {
 /// # Errors
 ///
 /// `line` has no line of an index, a field has no encoding, or the sink is full.
-pub fn write_new_full_group_state<'a, S: Sink + ?Sized>(
-    sink: &mut S,
+pub fn write_new_full_group_state<'a>(
+    sink: &mut dyn Sink,
     group_state: &GroupState<'_>,
     group_name: &SaltedName<'_>,
     line: &dyn Fn(u16) -> Option<NewLine<'a>>,
@@ -386,11 +386,11 @@ impl OwnerKeyUpdate<'_> {
     /// # Errors
     ///
     /// The message has no encoding, or the sink is full.
-    pub fn write_to_be_signed<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
+    pub fn write_to_be_signed(&self, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         self.write_extent(sink, Extent::ToBeSigned)
     }
 
-    fn write_extent<S: Sink + ?Sized>(&self, sink: &mut S, extent: Extent) -> Result<(), EncodeError> {
+    fn write_extent(&self, sink: &mut dyn Sink, extent: Extent) -> Result<(), EncodeError> {
         let suite = self.cipher_suite;
         let lengths = suite.lengths();
         let signature = SignatureField {
@@ -432,7 +432,7 @@ impl<'a> Element<'a> for OwnerKeyUpdate<'a> {
         })
     }
 
-    fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    fn write(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         check_suite_for(self.cipher_suite, suite)?;
         self.write_extent(sink, Extent::Whole)
     }
@@ -465,11 +465,11 @@ impl GroupClosure<'_> {
     /// # Errors
     ///
     /// The message has no encoding, or the sink is full.
-    pub fn write_to_be_signed<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
+    pub fn write_to_be_signed(&self, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         self.write_extent(sink, Extent::ToBeSigned)
     }
 
-    fn write_extent<S: Sink + ?Sized>(&self, sink: &mut S, extent: Extent) -> Result<(), EncodeError> {
+    fn write_extent(&self, sink: &mut dyn Sink, extent: Extent) -> Result<(), EncodeError> {
         let suite = self.cipher_suite;
         let signature = SignatureField {
             bytes: self.owner_signature,
@@ -507,7 +507,7 @@ impl<'a> Element<'a> for GroupClosure<'a> {
         })
     }
 
-    fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    fn write(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         check_suite_for(self.cipher_suite, suite)?;
         self.write_extent(sink, Extent::Whole)
     }
@@ -578,7 +578,7 @@ impl GroupStateCertificate<'_> {
     /// # Errors
     ///
     /// The message has no encoding, or the sink is full.
-    pub fn write_to_be_signed<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
+    pub fn write_to_be_signed(&self, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         self.write_extent(sink, Extent::ToBeSigned)
     }
 
@@ -591,9 +591,9 @@ impl GroupStateCertificate<'_> {
     ///
     /// `host` is not below `line_count`, a set holds `host` or an index not below `line_count`,
     /// the message has no encoding, or the sink is full.
-    pub fn write_to_be_signed_with_bitmaps<S: Sink + ?Sized>(
+    pub fn write_to_be_signed_with_bitmaps(
         &self,
-        sink: &mut S,
+        sink: &mut dyn Sink,
         suspended: &[u8],
         revoked: &[u8],
         line_count: u16,
@@ -638,7 +638,7 @@ impl GroupStateCertificate<'_> {
         )
     }
 
-    fn write_extent<S: Sink + ?Sized>(&self, sink: &mut S, extent: Extent) -> Result<(), EncodeError> {
+    fn write_extent(&self, sink: &mut dyn Sink, extent: Extent) -> Result<(), EncodeError> {
         self.check_values().map_err(|place| EncodeError::new(EncodeProblem::ValueOutOfRange, place))?;
         let suite = self.cipher_suite;
         let signature = SignatureField {
@@ -687,7 +687,7 @@ impl<'a> Element<'a> for GroupStateCertificate<'a> {
         Ok(message)
     }
 
-    fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    fn write(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         check_suite_for(self.cipher_suite, suite)?;
         self.write_extent(sink, Extent::Whole)
     }

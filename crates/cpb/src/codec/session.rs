@@ -50,16 +50,11 @@ impl SessionAnnouncement<'_> {
     /// # Errors
     ///
     /// The message has no encoding, or the sink is full.
-    pub fn write_to_be_signed<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    pub fn write_to_be_signed(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         self.write_extent(suite, sink, Extent::ToBeSigned)
     }
 
-    fn write_extent<S: Sink + ?Sized>(
-        &self,
-        suite: CipherSuite,
-        sink: &mut S,
-        extent: Extent,
-    ) -> Result<(), EncodeError> {
+    fn write_extent(&self, suite: CipherSuite, sink: &mut dyn Sink, extent: Extent) -> Result<(), EncodeError> {
         let lengths = suite.lengths();
         let signature = SignatureField {
             bytes: self.device_signature,
@@ -100,7 +95,7 @@ impl<'a> Element<'a> for SessionAnnouncement<'a> {
         })
     }
 
-    fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    fn write(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         self.write_extent(suite, sink, Extent::Whole)
     }
 }
@@ -147,16 +142,11 @@ impl AddressedSessionAnnouncement<'_> {
     /// # Errors
     ///
     /// The message has no encoding, or the sink is full.
-    pub fn write_to_be_signed<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    pub fn write_to_be_signed(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         self.write_extent(suite, sink, Extent::ToBeSigned)
     }
 
-    fn write_extent<S: Sink + ?Sized>(
-        &self,
-        suite: CipherSuite,
-        sink: &mut S,
-        extent: Extent,
-    ) -> Result<(), EncodeError> {
+    fn write_extent(&self, suite: CipherSuite, sink: &mut dyn Sink, extent: Extent) -> Result<(), EncodeError> {
         let lengths = suite.lengths();
         let signature = SignatureField {
             bytes: self.device_signature,
@@ -203,7 +193,7 @@ impl<'a> Element<'a> for AddressedSessionAnnouncement<'a> {
         })
     }
 
-    fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    fn write(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         self.write_extent(suite, sink, Extent::Whole)
     }
 }
@@ -270,7 +260,7 @@ impl<'a> Element<'a> for Announcement<'a> {
         }
     }
 
-    fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    fn write(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         match self {
             Self::Session(announcement) => announcement.write(suite, sink),
             Self::Addressed(announcement) => announcement.write(suite, sink),
@@ -294,7 +284,7 @@ impl<'a> Element<'a> for AnnouncedSession<'a> {
         Ok(Self { group: Group::read(reader, suite)?, announcement: Announcement::read(reader, suite)? })
     }
 
-    fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    fn write(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         self.group.write(suite, sink)?;
         self.announcement.write(suite, sink)
     }
@@ -350,7 +340,7 @@ impl<'a> Element<'a> for CopiedKeyEvidence<'a> {
         })
     }
 
-    fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    fn write(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         write_message(
             sink,
             MessageKind::CopiedKeyEvidence,
@@ -428,11 +418,11 @@ impl HostLine<'_> {
     ///
     /// `self.own_line` or `self.own_absence` is not empty, the neighbors do not have the shape of
     /// a proof of absence, a field has no encoding, or the sink is full.
-    pub fn encode_with_absence<S: Sink + ?Sized>(
+    pub fn encode_with_absence(
         &self,
         neighbors: &[ProvenKey<'_>],
         suite: CipherSuite,
-        sink: &mut S,
+        sink: &mut dyn Sink,
     ) -> Result<(), EncodeError> {
         if !self.own_line.is_empty() || !self.own_absence.neighbors.is_empty() {
             return Err(EncodeError::new(EncodeProblem::ValueOutOfRange, HOST_LINE_OWN_LINE));
@@ -466,11 +456,11 @@ impl HostLine<'_> {
     ///
     /// `self.own_line` or `self.own_absence` is not empty, a line has permissions the group state
     /// does not allow, a field has no encoding, or the sink is full.
-    pub fn encode_with_own_line<S: Sink + ?Sized>(
+    pub fn encode_with_own_line(
         &self,
         own_line: &ProvenLine<'_>,
         suite: CipherSuite,
-        sink: &mut S,
+        sink: &mut dyn Sink,
     ) -> Result<(), EncodeError> {
         if !self.own_line.is_empty() || !self.own_absence.neighbors.is_empty() {
             return Err(EncodeError::new(EncodeProblem::ValueOutOfRange, HOST_LINE_OWN_LINE));
@@ -520,7 +510,7 @@ impl<'a> Element<'a> for HostLine<'a> {
         Ok(message)
     }
 
-    fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    fn write(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         self.check_values().map_err(|error| EncodeError::new(EncodeProblem::ValueOutOfRange, error.place))?;
         write_message(sink, MessageKind::HostLine, self.minor_version, self.tail, None, Extent::Whole, &|sink| {
             self.owner_key_updates.write(
@@ -587,7 +577,7 @@ impl<'a> Element<'a> for AnnouncementWithLine<'a> {
         Ok(message)
     }
 
-    fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    fn write(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         self.check().map_err(|error| EncodeError::new(EncodeProblem::ValueOutOfRange, error.place))?;
         write_message(
             sink,
@@ -636,7 +626,7 @@ impl<'a> Element<'a> for KeyNotInGroup<'a> {
         })
     }
 
-    fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    fn write(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         let hash = suite.lengths().hash;
         write_message(sink, MessageKind::KeyNotInGroup, self.minor_version, self.tail, None, Extent::Whole, &|sink| {
             put_fixed(sink, self.device, hash, NOT_IN_GROUP_DEVICE)?;
@@ -677,7 +667,7 @@ impl<'a> Element<'a> for AnnouncementWithState<'a> {
         Ok(message)
     }
 
-    fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    fn write(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         self.line
             .check_permissions(Some(self.group_state.line_count))
             .map_err(|error| EncodeError::new(EncodeProblem::ValueOutOfRange, error.place))?;

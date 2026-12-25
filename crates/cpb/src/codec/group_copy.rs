@@ -41,11 +41,11 @@ impl NextOwnerKeyProof<'_> {
     /// # Errors
     ///
     /// The message has no encoding, or the sink is full.
-    pub fn write_to_be_signed<S: Sink + ?Sized>(&self, sink: &mut S) -> Result<(), EncodeError> {
+    pub fn write_to_be_signed(&self, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         self.write_extent(sink, Extent::ToBeSigned)
     }
 
-    fn write_extent<S: Sink + ?Sized>(&self, sink: &mut S, extent: Extent) -> Result<(), EncodeError> {
+    fn write_extent(&self, sink: &mut dyn Sink, extent: Extent) -> Result<(), EncodeError> {
         let suite = self.cipher_suite;
         let signature = SignatureField {
             bytes: self.owner_signature,
@@ -81,7 +81,7 @@ impl<'a> Element<'a> for NextOwnerKeyProof<'a> {
         })
     }
 
-    fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    fn write(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         check_suite_for(self.cipher_suite, suite)?;
         self.write_extent(sink, Extent::Whole)
     }
@@ -128,7 +128,7 @@ impl<'a> Element<'a> for GroupCopy<'a> {
         })
     }
 
-    fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    fn write(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         check_suite_for(self.cipher_suite, suite)?;
         write_message(sink, MessageKind::GroupCopy, self.minor_version, self.tail, None, Extent::Whole, &|sink| {
             write_suite(sink, suite)?;

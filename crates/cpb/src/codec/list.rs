@@ -34,7 +34,7 @@ impl LengthWidth {
     }
 
     /// Writes the length of a list; a length above the ceiling has no encoding.
-    pub(crate) fn write<S: Sink + ?Sized>(self, sink: &mut S, length: usize, place: Place) -> Result<(), EncodeError> {
+    pub(crate) fn write(self, sink: &mut dyn Sink, length: usize, place: Place) -> Result<(), EncodeError> {
         let too_long = EncodeError::new(EncodeProblem::TooLong, place);
         match self {
             Self::One if length <= ONE_BYTE_LIST_CEILING => {
@@ -68,8 +68,8 @@ pub(crate) fn read_opaque_list<'a>(
 }
 
 /// Writes a list of bytes, refusing one outside its floor and maximum.
-pub(crate) fn write_opaque_list<S: Sink + ?Sized>(
-    sink: &mut S,
+pub(crate) fn write_opaque_list(
+    sink: &mut dyn Sink,
     bytes: &[u8],
     width: LengthWidth,
     min_length: usize,
@@ -97,7 +97,7 @@ pub trait Element<'a>: Sized {
     /// # Errors
     ///
     /// The value has no encoding, or the sink is full.
-    fn write<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError>;
+    fn write(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError>;
 }
 
 /// A list of elements, read and checked whole, whose elements are read again on demand. Every
@@ -204,9 +204,9 @@ impl<'a, T: Element<'a>> List<'a, T> {
     ///
     /// The elements were read in the suite of the list; written into a value of another `suite`
     /// they would be read in that suite, so the list has no encoding there.
-    pub(crate) fn write<S: Sink + ?Sized>(
+    pub(crate) fn write(
         &self,
-        sink: &mut S,
+        sink: &mut dyn Sink,
         suite: CipherSuite,
         width: LengthWidth,
         max_elements: usize,
@@ -225,8 +225,8 @@ impl<'a, T: Element<'a>> List<'a, T> {
 /// # Errors
 ///
 /// There are more than `max_elements`, an element has no encoding, or the sink is full.
-pub fn write_elements<'a, T: Element<'a>, S: Sink + ?Sized>(
-    sink: &mut S,
+pub fn write_elements<'a, T: Element<'a>>(
+    sink: &mut dyn Sink,
     suite: CipherSuite,
     elements: &[T],
     width: LengthWidth,

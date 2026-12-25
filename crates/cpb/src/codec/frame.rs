@@ -297,8 +297,8 @@ pub(crate) enum Extent {
 /// Writes a message of `kind`: its header with the length of the fields, the tail and the
 /// signature, then the fields, the tail and, for the whole message, the signature. A tail is
 /// written only in a later minor version than the core's own (format 3.3).
-pub(crate) fn write_message<S: Sink + ?Sized>(
-    sink: &mut S,
+pub(crate) fn write_message(
+    sink: &mut dyn Sink,
     kind: MessageKind,
     minor_version: u8,
     tail: &[u8],
@@ -323,11 +323,10 @@ pub(crate) fn write_message<S: Sink + ?Sized>(
     put_u8(sink, minor_version, MAJOR_PLACE)?;
     put_u8(sink, kind.value(), KIND_PLACE)?;
     put_u32(sink, length, LENGTH_PLACE)?;
-    let mut forward = Forward(sink);
-    fields(&mut forward)?;
-    forward.put(tail, TAIL_PLACE)?;
+    fields(sink)?;
+    sink.put(tail, TAIL_PLACE)?;
     match (signature, extent) {
-        (Some(field), Extent::Whole) => put_fixed(&mut forward, field.bytes, field.length, field.place),
+        (Some(field), Extent::Whole) => put_fixed(sink, field.bytes, field.length, field.place),
         _ => Ok(()),
     }
 }
@@ -338,15 +337,6 @@ pub(crate) fn write_message<S: Sink + ?Sized>(
 pub fn message_header_bytes(kind: MessageKind, length: u32) -> [u8; MESSAGE_HEADER_LENGTH] {
     let [first, second, third, fourth] = length.to_be_bytes();
     [OWN_MAJOR_VERSION, OWN_MINOR_VERSION, kind.value(), first, second, third, fourth]
-}
-
-/// Passes `dyn Sink` writes through to a sink of any type.
-struct Forward<'s, S: Sink + ?Sized>(&'s mut S);
-
-impl<S: Sink + ?Sized> Sink for Forward<'_, S> {
-    fn put(&mut self, bytes: &[u8], place: Place) -> Result<(), EncodeError> {
-        self.0.put(bytes, place)
-    }
 }
 
 /// Reads a `CipherSuite` field, which must be the suite the receiver uses: a device takes part
@@ -371,7 +361,7 @@ pub(crate) fn check_suite_for(value: CipherSuite, suite: CipherSuite) -> Result<
 }
 
 /// Writes a `CipherSuite` field.
-pub(crate) fn write_suite<S: Sink + ?Sized>(sink: &mut S, suite: CipherSuite) -> Result<(), EncodeError> {
+pub(crate) fn write_suite(sink: &mut dyn Sink, suite: CipherSuite) -> Result<(), EncodeError> {
     put_u16(sink, suite.value(), SUITE_PLACE)
 }
 
@@ -503,7 +493,7 @@ impl<'a> AnyMessage<'a> {
     /// # Errors
     ///
     /// The message has no encoding, or the sink is full.
-    pub fn encode<S: Sink + ?Sized>(&self, suite: CipherSuite, sink: &mut S) -> Result<(), EncodeError> {
+    pub fn encode(&self, suite: CipherSuite, sink: &mut dyn Sink) -> Result<(), EncodeError> {
         match self {
             Self::GroupState(message) => message.write(suite, sink),
             Self::FullGroupState(message) => message.write(suite, sink),

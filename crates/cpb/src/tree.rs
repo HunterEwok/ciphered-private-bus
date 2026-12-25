@@ -265,15 +265,12 @@ pub fn inclusion_path(
     if out.len() < length {
         return Err(CryptoError::Length);
     }
-    // The subtrees in the order of their leaves, each written at its place in the path.
-    let mut order = [0_usize; LEVELS];
-    for (position, slot) in order.iter_mut().enumerate() {
-        *slot = position;
-    }
-    let order = order.get_mut(..taken).ok_or(CryptoError::Length)?;
-    order.sort_unstable_by_key(|position| ranges.get(*position).map_or(0, |range| range.0));
-    for position in order.iter() {
-        let (start, end) = *ranges.get(*position).ok_or(CryptoError::Length)?;
+    // The subtrees in the order of their leaves, each written at its place in the path: from the leaf up, those before
+    // the leaf lie ever further left and those after it ever further right.
+    let before = |position: &usize| ranges.get(*position).is_some_and(|(start, _)| *start < index);
+    let order = (0..taken).rev().filter(before).chain((0..taken).filter(|position| !before(position)));
+    for position in order {
+        let (start, end) = *ranges.get(position).ok_or(CryptoError::Length)?;
         let size = end.checked_sub(start).ok_or(CryptoError::Length)?;
         let root = root_of(crypto, size, |offset| leaf(start.checked_add(offset).ok_or(CryptoError::Length)?))?
             .ok_or(CryptoError::Length)?;

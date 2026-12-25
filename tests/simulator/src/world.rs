@@ -18,7 +18,7 @@ use crate::interface::{Destination, Event, LogRecord, SignatureRequest, Violatio
 use crate::network::{Envelope, Network, Participant};
 use crate::owner::{GroupOwner, GroupStateOrder, OwnerAnswer, OwnerKeyPair};
 use crate::random::Random;
-use crate::storage::{AfterPowerLoss, Pending, RecordName};
+use crate::storage::{AfterPowerLoss, Operation, Pending, RecordName};
 
 /// Where the kind of a message stands in its bytes (format 3.1).
 const KIND_OFFSET: usize = 2;
@@ -30,6 +30,9 @@ const MOST_RECENT_ADDRESS: u32 = 0;
 pub const DEFAULT_STORAGE_FAILURE_CODE: i32 = -5;
 /// The code given with a write that was made (`cpb.h`, `cpb_core_confirm_store`).
 const NO_PLATFORM_CODE: i32 = 0;
+/// The most deletions of `kept_at_deletion` that fail in one run: a core that asks again each time at once
+/// would never be quiet.
+const MOST_KEPT_DELETIONS: usize = 64;
 
 /// What a device did with a message given quietly (`World::inject_quietly`).
 #[derive(Clone, Debug)]
@@ -263,6 +266,11 @@ pub struct World {
     /// The kinds of record whose writes and deletions stay unconfirmed, each with its device: the
     /// writes of everything else are answered as `store_policy` says.
     pub left_unconfirmed: Vec<(usize, cpb_record_kind)>,
+    /// The kinds of record whose deletions fail, each with its device: the record stays, and the deletion is
+    /// confirmed with `CPB_STATUS_STORAGE_FAILED`.
+    pub kept_at_deletion: Vec<(usize, cpb_record_kind)>,
+    /// How many deletions have failed because of `kept_at_deletion`.
+    pub kept_deletions: usize,
     /// What the network does in `run`.
     pub faults: Faults,
     /// The key store outside the library, for every key no group owner of the world holds.
@@ -309,6 +317,8 @@ impl World {
             history: Vec::new(),
             store_policy: StorePolicy::default(),
             left_unconfirmed: Vec::new(),
+            kept_at_deletion: Vec::new(),
+            kept_deletions: 0,
             faults: Faults::default(),
             signer: Box::new(HoldingSigner),
             given_to_application: Vec::new(),
@@ -875,15 +885,27 @@ impl World {
         self.settle(participant)
     }
 
-    /// Answers one store request: written, or failed one time in `failure_one_in`. The library takes
-    /// either answer to a request it made (api.md 5.2).
+    /// Answers one store request: written, or failed one time in `failure_one_in`, or as `kept_at_deletion`
+    /// says. The library takes either answer to a request it made (api.md 5.2).
     ///
     /// # Errors
     ///
-    /// The participant does not exist or has no power, or the library refused the answer.
+    /// The participant does not exist or has no power, the library refused the answer, or it asked for a
+    /// deletion of `kept_at_deletion` too many times.
     pub fn answer_store(&mut self, participant: Participant, store: &StoreRequest) -> Result<(), String> {
         let policy = self.store_policy;
-        let written = policy.failure_one_in == 0 || !self.random.chance(1, policy.failure_one_in);
+        let is_kept = matches!(store.operation, Operation::Delete)
+            && self
+                .kept_at_deletion
+                .iter()
+                .any(|(device, kind)| Participant::Device(*device) == participant && kind.0 == store.name.kind);
+        if is_kept {
+            self.kept_deletions = self.kept_deletions.saturating_add(1);
+            if self.kept_deletions > MOST_KEPT_DELETIONS {
+                return Err(format!("{participant:?} asked for a deletion again after {MOST_KEPT_DELETIONS} failed"));
+            }
+        }
+        let written = !is_kept && (policy.failure_one_in == 0 || !self.random.chance(1, policy.failure_one_in));
         let code = if written { NO_PLATFORM_CODE } else { policy.underlying_code };
         let call = match participant {
             Participant::Device(position) => {

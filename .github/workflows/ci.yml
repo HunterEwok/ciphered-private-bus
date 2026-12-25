@@ -1,0 +1,156 @@
+# SPDX-License-Identifier: MPL-2.0
+# Copyright (C) 2026 HunterEwok
+
+# Everything a pull request has to pass. Each job here calls the workflow of its name, and the last one, `ci-ok`,
+# is green only if all of them are: it is the check that the rules of the branch main require, so a new job
+# needs no change of the settings. A new workflow is called here and named in `needs` of `ci-ok`;
+# .github/scripts/check_required_jobs.py fails if one is forgotten.
+#
+# Two workflows stay on their own, both required too. `hygiene` reads the title and the description of the pull
+# request and runs again when they change, which here would start everything again. `codeql` has a rule of its own,
+# "Require code scanning results".
+#
+# The parts in .github/changes.toml run only when their files change. That is a condition of a job and not a filter
+# `paths` of a workflow, since a required check that never starts would block the merge.
+
+name: ci
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    name: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      keys-proverif: ${{ steps.parts.outputs.keys-proverif }}
+      release-rehearsal: ${{ steps.parts.outputs.release-rehearsal }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Test the choice of the parts
+        run: python3 -m unittest discover -s .github/scripts -p 'test_ci_parts.py'
+      - name: Say which parts have changed
+        id: parts
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: python3 .github/scripts/ci_parts.py changed "$BASE_SHA" "$HEAD_SHA" >> "$GITHUB_OUTPUT"
+
+  api:
+    uses: ./.github/workflows/api.yml
+
+  bus-ivy:
+    uses: ./.github/workflows/bus-ivy.yml
+
+  citation:
+    uses: ./.github/workflows/citation.yml
+
+  code-coverage:
+    uses: ./.github/workflows/code-coverage.yml
+
+  conformance:
+    uses: ./.github/workflows/conformance.yml
+
+  format:
+    uses: ./.github/workflows/format.yml
+
+  front-page:
+    uses: ./.github/workflows/front-page.yml
+
+  links:
+    uses: ./.github/workflows/links.yml
+
+  lint:
+    uses: ./.github/workflows/lint.yml
+
+  packages:
+    uses: ./.github/workflows/packages.yml
+
+  platforms:
+    uses: ./.github/workflows/platforms.yml
+
+  proof-records:
+    uses: ./.github/workflows/proof-records.yml
+
+  real-core:
+    uses: ./.github/workflows/real-core.yml
+
+  reuse:
+    uses: ./.github/workflows/reuse.yml
+
+  rust:
+    uses: ./.github/workflows/rust.yml
+
+  speed:
+    uses: ./.github/workflows/speed.yml
+
+  test-layout:
+    uses: ./.github/workflows/test-layout.yml
+
+  versions:
+    uses: ./.github/workflows/versions.yml
+
+  workflow-audit:
+    uses: ./.github/workflows/workflow-audit.yml
+
+  keys-proverif:
+    needs: changes
+    if: needs.changes.outputs.keys-proverif == 'true'
+    uses: ./.github/workflows/keys-proverif.yml
+
+  release-rehearsal:
+    needs: changes
+    if: needs.changes.outputs.release-rehearsal == 'true'
+    uses: ./.github/workflows/release-files.yml
+
+  # It runs whatever happened to the others: a job that is skipped counts as passed for the rules of a branch, so
+  # this one must not be skipped when a run is cancelled.
+  ci-ok:
+    name: ci-ok
+    needs:
+      - changes
+      - api
+      - bus-ivy
+      - citation
+      - code-coverage
+      - conformance
+      - format
+      - front-page
+      - links
+      - lint
+      - packages
+      - platforms
+      - proof-records
+      - real-core
+      - reuse
+      - rust
+      - speed
+      - test-layout
+      - versions
+      - workflow-audit
+      - keys-proverif
+      - release-rehearsal
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check that every job passed, or was left out because its files did not change
+        env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: python3 .github/scripts/ci_parts.py result

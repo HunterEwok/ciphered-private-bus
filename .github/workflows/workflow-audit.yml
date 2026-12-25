@@ -1,15 +1,13 @@
 # SPDX-License-Identifier: MPL-2.0
 # Copyright (C) 2026 HunterEwok
 
-# Static security analysis of the GitHub Actions workflows with zizmor. It runs on every pull
-# request, whatever it changes, because a required check that does not run blocks the merge.
+# Checks the GitHub Actions workflows: their security with zizmor, and that every job of a pull request is among
+# those the job `ci-ok` of ci.yml waits for.
 
 name: workflow-audit
 
 on:
-  push:
-    branches: ["main"]
-  pull_request:
+  workflow_call:
 
 permissions: {}
 
@@ -27,3 +25,18 @@ jobs:
       - uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
         with:
           advanced-security: false
+
+  required-jobs:
+    name: every job is required
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test the checker
+        run: python3 -m unittest discover -s .github/scripts -p 'test_check_required_jobs.py'
+      - name: Check that ci-ok waits for every job of a pull request
+        run: python3 .github/scripts/check_required_jobs.py

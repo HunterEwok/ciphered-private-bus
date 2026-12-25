@@ -537,8 +537,8 @@ impl Protocols {
     }
 
     /// Keeps a text as long as the object, NUL-terminated, and gives a pointer to it; NULL for none.
-    fn keep_text(&self, text: Option<&str>) -> *const core::ffi::c_char {
-        let Some(text) = text.and_then(|text| CString::new(text).ok()) else {
+    fn keep_text(&self, text: Option<impl AsRef<[u8]>>) -> *const core::ffi::c_char {
+        let Some(text) = text.and_then(|text| CString::new(text.as_ref()).ok()) else {
             return std::ptr::null();
         };
         // The bytes of a CString stay where they are when the CString itself moves.
@@ -547,9 +547,9 @@ impl Protocols {
         pointer
     }
 
-    /// `cpb_protocols_set_description_texts`.
+    /// `cpb_protocols_set_description_texts`; the texts may be no UTF-8.
     #[must_use]
-    pub fn set_texts(&self, texts: [Option<&str>; 3]) -> cpb_protocols_status {
+    pub fn set_texts<Text: AsRef<[u8]>>(&self, texts: [Option<Text>; 3]) -> cpb_protocols_status {
         let [manufacturer, model, software_version] = texts.map(|text| self.keep_text(text));
         self.call(|object, _| {
             // SAFETY: the object is live; the texts are kept as long as it.
@@ -560,10 +560,21 @@ impl Protocols {
     /// `cpb_protocols_set_device_kind`.
     #[must_use]
     pub fn set_kind(&self, kind: DeviceKind<'_>) -> cpb_protocols_status {
-        let [os_name, os_version] = [kind.os_name, kind.os_version].map(|text| self.keep_text(text));
+        self.set_kind_in_bytes(kind.appearance, [kind.os_name, kind.os_version])
+    }
+
+    /// `cpb_protocols_set_device_kind` with the name and the version of the operating system, which may be
+    /// no UTF-8.
+    #[must_use]
+    pub fn set_kind_in_bytes<Text: AsRef<[u8]>>(
+        &self,
+        appearance: u16,
+        system: [Option<Text>; 2],
+    ) -> cpb_protocols_status {
+        let [os_name, os_version] = system.map(|text| self.keep_text(text));
         self.call(|object, _| {
             // SAFETY: the object is live; the texts are kept as long as it.
-            unsafe { sys::cpb_protocols_set_device_kind(object, kind.appearance, os_name, os_version) }
+            unsafe { sys::cpb_protocols_set_device_kind(object, appearance, os_name, os_version) }
         })
     }
 

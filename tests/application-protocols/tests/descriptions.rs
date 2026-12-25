@@ -635,6 +635,59 @@ fn wrong_systems() -> Vec<(String, String, cpb_protocols_status, String)> {
     wrong
 }
 
+/// Texts that are not UTF-8, short enough for every field of a description: a byte that UTF-8 never has, a letter
+/// without its second byte, a second byte alone, a longer form of a slash, half a surrogate pair, and a character
+/// beyond the last.
+const NOT_UTF_8: [&[u8]; 6] = [b"a\xffb", b"a\xd0", b"\x80b", b"\xc0\xaf", b"\xed\xa0\x80", b"\xf4\x90\x80\x80"];
+
+/// A device cannot state a text that is not UTF-8: each of the texts of its description and the name and the
+/// version of its operating system is refused with `CPB_PROTOCOLS_STATUS_INVALID_ARGUMENT`, and everything it
+/// stated before stays, the fields given beside the refused one too.
+#[test]
+#[ignore = "needs an implementation of include/cpb_application_protocols.h"]
+fn a_text_that_is_not_utf_8_is_refused() -> Result<(), Failure> {
+    /// A text that is right, given beside the one that is not.
+    const OTHER_TEXT: &[u8] = b"other";
+    let test = test_name!("a_text_that_is_not_utf_8_is_refused");
+    let refusal = cpb_protocols_status::CPB_PROTOCOLS_STATUS_INVALID_ARGUMENT;
+    let mut stand = Stand::plain_asker(test, SEED, Setup { kind: Some(LINUX_LAMP), ..everything() })?;
+    let protocols = stand.protocols(ANSWERER)?;
+    let boot_count = stand_boot(&mut stand)?;
+    let before = Description {
+        manufacturer: b"Example".to_vec(),
+        model: b"Lamp 2".to_vec(),
+        entries: entries_of(&[ECHO]),
+        ..with_kind(LINUX_LAMP)
+    };
+    for (number, wrong) in (1..).zip(NOT_UTF_8) {
+        let of_the_texts =
+            [[wrong, OTHER_TEXT, OTHER_TEXT], [OTHER_TEXT, wrong, OTHER_TEXT], [OTHER_TEXT, OTHER_TEXT, wrong]]
+                .map(|texts| protocols.set_texts(texts.map(Some)));
+        let of_the_system = [[wrong, OTHER_TEXT], [OTHER_TEXT, wrong]]
+            .map(|system| protocols.set_kind_in_bytes(UNKNOWN_WATCH, system.map(Some)));
+        stand.check(
+            &[],
+            "5.1",
+            &format!(
+                "the bytes {} as the manufacturer, the model, the software version, or the name or the version of the \
+                 operating system are refused with {refusal:?}",
+                hex(wrong)
+            ),
+            &format!("{of_the_texts:?}, {of_the_system:?}"),
+            of_the_texts.iter().chain(&of_the_system).all(|status| *status == refusal),
+        )?;
+        let answers = describes(&mut stand, ASKER, number, 1, &description_request(&[ECHO]))?;
+        stand.check(
+            &[],
+            "5.1",
+            "the description is the one from before",
+            &told(&answers),
+            answers == [Message::response(ExchangeId::new(boot_count, number), &before.write())],
+        )?;
+    }
+    stand.finish()
+}
+
 /// Texts and definitions that would make a description break its rules are refused, and what the device stated
 /// before stays.
 ///

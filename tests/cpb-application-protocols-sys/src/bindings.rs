@@ -24,6 +24,9 @@ pub const CPB_REQUEST_HEADER_LENGTH: u32 = 17;
 pub const CPB_MAX_DIAGNOSTIC_LENGTH: u32 = 255;
 pub const CPB_MAX_ECHO_DATA_LENGTH: u32 = 1007;
 pub const CPB_MAX_DESCRIPTION_TEXT_LENGTH: u32 = 128;
+pub const CPB_APPEARANCE_NOT_STATED: u32 = 0;
+pub const CPB_MAX_OS_NAME_LENGTH: u32 = 32;
+pub const CPB_MAX_OS_VERSION_LENGTH: u32 = 32;
 pub const CPB_MAX_ASKED_PROTOCOLS: u32 = 127;
 pub const CPB_TRANSFER_LENGTH_NOT_STATED: u32 = 0;
 pub const CPB_MAX_PRIVATE_NAME_LENGTH: u32 = 255;
@@ -852,6 +855,9 @@ pub struct cpb_device_description {
     pub software_version: cpb_bytes,
     pub entries: cpb_bytes,
     pub entry_count: u32,
+    pub appearance: u16,
+    pub os_name: cpb_bytes,
+    pub os_version: cpb_bytes,
 }
 
 impl Default for cpb_device_description {
@@ -1170,6 +1176,12 @@ unsafe extern "C" {
         manufacturer: *const core::ffi::c_char,
         model: *const core::ffi::c_char,
         software_version: *const core::ffi::c_char,
+    ) -> cpb_protocols_status;
+    pub fn cpb_protocols_set_device_kind(
+        protocols: *mut cpb_protocols,
+        appearance: u16,
+        os_name: *const core::ffi::c_char,
+        os_version: *const core::ffi::c_char,
     ) -> cpb_protocols_status;
     pub fn cpb_protocols_request_description(
         protocols: *mut cpb_protocols,

@@ -59,7 +59,15 @@ class DocumentTest(unittest.TestCase):
             constant["name"]: constant["value"]
             for constant in tomllib.loads(HEADER_FILE.read_text(encoding="utf-8"))["constant"]
         }
-        for name in ("MAX_DIAGNOSTIC_LENGTH", "MAX_DESCRIPTION_TEXT_LENGTH", "MAX_ASKED_PROTOCOLS"):
+        names = (
+            "MAX_DIAGNOSTIC_LENGTH",
+            "MAX_DESCRIPTION_TEXT_LENGTH",
+            "MAX_ASKED_PROTOCOLS",
+            "APPEARANCE_NOT_STATED",
+            "MAX_OS_NAME_LENGTH",
+            "MAX_OS_VERSION_LENGTH",
+        )
+        for name in names:
             with self.subTest(name=name):
                 self.assertEqual(constants[f"CPB_{name}"], getattr(protocols, name))
 

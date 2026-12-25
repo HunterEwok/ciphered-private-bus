@@ -99,6 +99,7 @@
     cpb_protocols_send_echo;
     cpb_protocols_define_device_description;
     cpb_protocols_set_description_texts;
+    cpb_protocols_set_device_kind;
     cpb_protocols_request_description;
     cpb_protocols_send_description;
     cpb_get_protocol_entry;

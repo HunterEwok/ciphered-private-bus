@@ -20,6 +20,8 @@ pub const MAX_ECHO_DATA_LENGTH: usize = MAX_PAYLOAD_LENGTH - REQUEST_HEADER_LENG
 
 /// The longest text of a description (application-protocols.md 2.2).
 pub const MAX_DESCRIPTION_TEXT_LENGTH: usize = 128;
+/// The appearance of a device that does not state its kind (application-protocols.md 2.2).
+pub const APPEARANCE_NOT_STATED: u16 = 0;
 /// The longest name of an operating system in a description (application-protocols.md 2.2).
 pub const MAX_OS_NAME_LENGTH: usize = 32;
 /// The longest version of an operating system in a description (application-protocols.md 2.2).

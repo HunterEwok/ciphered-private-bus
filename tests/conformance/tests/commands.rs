@@ -326,6 +326,9 @@ fn refusal_beside_the_table(state: DeviceState, command: Command) -> Option<(Ref
             Some((Refusal::Status(cpb_status::CPB_STATUS_UNKNOWN_TRANSFER), "the core opened no such transfer"))
         }
         Command::CancelTransfer => Some((Refusal::AnyRefusal, "the core opened no such transfer")),
+        Command::RevokeBootstrappingCode if matches!(state, HostWithoutCertificate | Host | HostAfterClosure) => Some(
+            (Refusal::Status(cpb_status::CPB_STATUS_INVALID_ARGUMENT), "the host holds no open code of that number"),
+        ),
         Command::RevokeBootstrappingCode => Some((Refusal::AnyRefusal, "the core holds no open code of that number")),
         // Whether a window that is not open may be closed again is not said.
         Command::CloseShortCodeWindow => {

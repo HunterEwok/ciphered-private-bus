@@ -68,7 +68,8 @@ fn closed_codes(world: &World, host: usize, mark: usize) -> Vec<(u32, u32)> {
 
 /// The host revokes a bootstrapping code it issued: `cpb_core_revoke_bootstrapping_code` returns
 /// `CPB_STATUS_OK` and the host reports `CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED` once, naming the code
-/// by the number it gave it and `CPB_CODE_REVOKED`.
+/// by the number it gave it and `CPB_CODE_REVOKED`. The code has closed, so to revoke it again returns
+/// `CPB_STATUS_INVALID_ARGUMENT` and reports nothing.
 #[test]
 #[ignore = "needs an implementation of include/cpb.h"]
 fn the_host_revokes_a_code_and_says_which_and_why() -> Result<(), Failure> {
@@ -80,6 +81,7 @@ fn the_host_revokes_a_code_and_says_which_and_why() -> Result<(), Failure> {
     step_ok(&world, TEST, "api.md 7.2", issued)?;
     let mark = world.mark();
     let revoked = world.revoke_bootstrapping_code(host, code.code_id)?;
+    let again = world.revoke_bootstrapping_code(host, code.code_id)?.status;
     let closed = closed_codes(&world, host, mark);
     check(
         &world,
@@ -88,10 +90,16 @@ fn the_host_revokes_a_code_and_says_which_and_why() -> Result<(), Failure> {
             &[],
             "api.md 7.2, A.1, A.2",
             "cpb_core_revoke_bootstrapping_code returns CPB_STATUS_OK and the host reports \
-             CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED once, with the code_id it gave the code and CPB_CODE_REVOKED",
+             CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED once, with the code_id it gave the code and CPB_CODE_REVOKED; to \
+             revoke the closed code again returns CPB_STATUS_INVALID_ARGUMENT and reports nothing",
         ),
-        &format!("code_id {}; revoke {:?}; closed (code_id, reason) {closed:?}", code.code_id, revoked.status),
-        revoked.is_ok() && closed == [(code.code_id, cpb_code_close_reason::CPB_CODE_REVOKED.0)],
+        &format!(
+            "code_id {}; revoke {:?}, again {again:?}; closed (code_id, reason) {closed:?}",
+            code.code_id, revoked.status
+        ),
+        revoked.is_ok()
+            && again == cpb_status::CPB_STATUS_INVALID_ARGUMENT
+            && closed == [(code.code_id, cpb_code_close_reason::CPB_CODE_REVOKED.0)],
     )
 }
 
@@ -401,15 +409,15 @@ fn serves_no_more(
     let closed = closed_codes(world, host, mark);
     let expected = "after an owner key update no new device is bootstrapped with a code the host issued before it, \
                     not even one that had begun: it stays outside the group, and the host holds no admission \
-                    request; the code is closed, so cpb_core_revoke_bootstrapping_code does not return \
-                    CPB_STATUS_OK for it, and no second CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED names it";
+                    request; the code is closed, so cpb_core_revoke_bootstrapping_code returns \
+                    CPB_STATUS_INVALID_ARGUMENT for it, and no second CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED names it";
     let observed = format!(
         "role of the new device {role:?}, admission requests {requests}, revoked then {revoked:?}, closed again \
          {closed:?}"
     );
     let held = role == cpb_role::CPB_ROLE_OUTSIDE
         && requests == 0
-        && revoked != cpb_status::CPB_STATUS_OK
+        && revoked == cpb_status::CPB_STATUS_INVALID_ARGUMENT
         && closed.is_empty();
     let claim = required(test, &["T-128"], "format 8.1, 9.9; api.md 7.2", expected);
     Ok(if record(world, claim, &observed, held)? == Outcome::Failed { Err(observed) } else { Ok(()) })

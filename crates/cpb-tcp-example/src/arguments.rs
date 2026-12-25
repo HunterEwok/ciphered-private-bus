@@ -3,25 +3,30 @@
 
 //! The command line of the program.
 
+use std::ffi::OsString;
 use std::path::PathBuf;
+
+use cpb::codec::MAX_DISPLAY_NAME_LENGTH;
 
 /// What the program prints for `help`.
 pub(crate) const HELP: &str = "\
 cpb-tcp-example: devices of one group exchange messages over TCP
 
-  init-host --data DIRECTORY --owner DIRECTORY --name NAME [--group NAME]
-      makes a group whose host is this device
+  init-host --data DIRECTORY --owner DIRECTORY --next-owner DIRECTORY --name NAME [--group NAME]
+      makes a group whose host is this device; if it was stopped in the middle, the same command goes on
   issue-code --data DIRECTORY --owner DIRECTORY --listen ADDRESS
       prints a code for one new device, waits for it and asks whether to add it
   join --data DIRECTORY --name NAME --peer ADDRESS
       joins the group with the code of the host, which it asks for
-  run --data DIRECTORY [--listen ADDRESS] [--peer ADDRESS]...
-      connects the devices and takes commands; type help there
+  run --data DIRECTORY [--owner DIRECTORY] [--listen ADDRESS] [--peer ADDRESS]...
+      connects the devices and takes commands; type help there. The host needs --owner only if
+      issue-code was stopped in the middle of adding a device
 
-  DIRECTORY of --data    the state of this device; one for each device
-  DIRECTORY of --owner   the keys of the group owner; keep it apart from the devices
-  ADDRESS                a name or an IP address, a colon and a port: 192.0.2.1:47700
-  --error-details        show the cause under every error; a debug build does so always
+  DIRECTORY of --data        the state of this device; one for each device
+  DIRECTORY of --owner       the key of the group owner; keep it apart from the devices
+  DIRECTORY of --next-owner  the key that takes its place one day; keep it apart from both
+  ADDRESS                    a name or an IP address, a colon and a port: 192.0.2.1:47700
+  --error-details            show the cause under every error; a debug build does so always
 
 The log is the file log.txt in the directory of --data.
 ";
@@ -32,7 +37,7 @@ pub(crate) enum Command {
     /// Print the help.
     Help,
     /// Make a group on this device.
-    InitHost { data: PathBuf, owner: PathBuf, name: String, group: String },
+    InitHost { data: PathBuf, owner: PathBuf, next_owner: PathBuf, name: String, group: String },
     /// Add one device to the group.
     IssueCode { data: PathBuf, owner: PathBuf, listen: String },
     /// Join a group.
@@ -49,6 +54,7 @@ const DEFAULT_GROUP_NAME: &str = "Example group";
 struct Options {
     data: Option<String>,
     owner: Option<String>,
+    next_owner: Option<String>,
     name: Option<String>,
     group: Option<String>,
     listen: Option<String>,
@@ -60,6 +66,7 @@ impl Options {
         let place = match option {
             "--data" => &mut self.data,
             "--owner" => &mut self.owner,
+            "--next-owner" => &mut self.next_owner,
             "--name" => &mut self.name,
             "--group" => &mut self.group,
             "--listen" => &mut self.listen,
@@ -80,6 +87,7 @@ impl Options {
         let single = [
             ("--data", self.data),
             ("--owner", self.owner),
+            ("--next-owner", self.next_owner),
             ("--name", self.name),
             ("--group", self.group),
             ("--listen", self.listen),
@@ -96,14 +104,55 @@ fn needed(value: Option<String>, option: &str) -> Result<String, String> {
     value.filter(|value| !value.is_empty()).ok_or_else(|| format!("The option {option} is missing."))
 }
 
-/// Reads the arguments after the name of the program. An error is a phrase for the person.
-pub(crate) fn read_arguments(arguments: impl IntoIterator<Item = String>) -> Result<Command, String> {
+/// Refuses a name that the bus cannot carry, before anything is made with it.
+fn display_name(name: String, option: &str) -> Result<String, String> {
+    if name.is_empty() || name.len() > MAX_DISPLAY_NAME_LENGTH {
+        return Err(format!("The name of {option} must have 1 to {MAX_DISPLAY_NAME_LENGTH} bytes in UTF-8."));
+    }
+    Ok(name)
+}
+
+/// The option that shows the cause of errors in every build.
+const ERROR_DETAILS: &str = "--error-details";
+
+/// What stands on the command line.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct CommandLine {
+    /// Whether the cause of errors is shown in every build, also of an error in the command line.
+    pub(crate) error_details: bool,
+    /// What the person asked for, or a phrase for the person that says what is wrong.
+    pub(crate) command: Result<Command, String>,
+}
+
+/// Reads the arguments after the name of the program.
+pub(crate) fn read_command_line(arguments: impl IntoIterator<Item = OsString>) -> CommandLine {
     let mut arguments = arguments.into_iter();
-    let Some(command) = arguments.next() else { return Ok(Command::Help) };
+    let (mut error_details, mut command, mut options) = (false, None, Vec::new());
+    while let Some(word) = arguments.next() {
+        if word == ERROR_DETAILS {
+            error_details = true;
+        } else if command.is_none() {
+            command = Some(word);
+        } else {
+            // Whatever follows an option is its value, also a word that is an option elsewhere.
+            options.push((word, arguments.next()));
+        }
+    }
+    CommandLine { error_details, command: read_command(command, options) }
+}
+
+fn text(word: OsString) -> Result<String, String> {
+    word.into_string().map_err(|word| format!("{} is not text in UTF-8.", word.display()))
+}
+
+fn read_command(command: Option<OsString>, words: Vec<(OsString, Option<OsString>)>) -> Result<Command, String> {
+    let Some(command) = command else { return Ok(Command::Help) };
+    let command = text(command)?;
     let mut options = Options::default();
-    while let Some(option) = arguments.next() {
-        let value = arguments.next().ok_or_else(|| format!("The option {option} needs a value."))?;
-        options.read(&option, value)?;
+    for (option, value) in words {
+        let option = text(option)?;
+        let value = value.ok_or_else(|| format!("The option {option} needs a value."))?;
+        options.read(&option, text(value)?)?;
     }
     let mut data = || needed(options.data.take(), "--data").map(PathBuf::from);
     let read = match command.as_str() {
@@ -111,8 +160,9 @@ pub(crate) fn read_arguments(arguments: impl IntoIterator<Item = String>) -> Res
         "init-host" => Command::InitHost {
             data: data()?,
             owner: needed(options.owner.take(), "--owner")?.into(),
-            name: needed(options.name.take(), "--name")?,
-            group: options.group.take().unwrap_or_else(|| DEFAULT_GROUP_NAME.to_owned()),
+            next_owner: needed(options.next_owner.take(), "--next-owner")?.into(),
+            name: display_name(needed(options.name.take(), "--name")?, "--name")?,
+            group: display_name(options.group.take().unwrap_or_else(|| DEFAULT_GROUP_NAME.to_owned()), "--group")?,
         },
         "issue-code" => Command::IssueCode {
             data: data()?,
@@ -122,7 +172,7 @@ pub(crate) fn read_arguments(arguments: impl IntoIterator<Item = String>) -> Res
         "join" if options.peers.len() > 1 => return Err("The command join takes one --peer.".to_owned()),
         "join" => Command::Join {
             data: data()?,
-            name: needed(options.name.take(), "--name")?,
+            name: display_name(needed(options.name.take(), "--name")?, "--name")?,
             peer: needed(options.peers.pop(), "--peer")?,
         },
         "run" => {

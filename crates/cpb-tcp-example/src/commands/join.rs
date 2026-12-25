@@ -55,15 +55,14 @@ fn read_code(device: &mut Device) -> Result<SecretBytes, Failure> {
     loop {
         for heard in device.hear(None)? {
             match heard {
-                Heard::Line(line) => {
-                    let line = SecretBytes::from(line.into_bytes());
+                Heard::Line { text, .. } => {
+                    let line = SecretBytes::from(text.into_bytes());
                     let text = core::str::from_utf8(line.as_slice()).unwrap_or_default();
                     if text.trim().is_empty() {
                         continue;
                     }
                     let phrase = "This is not a code of the host. Please copy the whole code.";
                     return from_hexadecimal(text)
-                        .map(SecretBytes::from)
                         .ok_or_else(|| Failure::program(phrase, "the text is not whole bytes in hexadecimal digits"));
                 }
                 Heard::InputEnded => {

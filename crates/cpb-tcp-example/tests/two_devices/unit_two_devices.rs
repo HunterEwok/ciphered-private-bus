@@ -6,6 +6,7 @@
 //! started again.
 
 use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
@@ -21,6 +22,15 @@ const ANY_PORT: &str = "127.0.0.1:0";
 const PATIENCE: Duration = Duration::from_secs(60);
 /// The shortest line that is taken for a bootstrapping code.
 const SHORTEST_CODE: usize = 200;
+/// The directory of the next owner key.
+const NEXT_OWNER: &str = "next-owner";
+
+/// Where the program printed a line.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stream {
+    Output,
+    Error,
+}
 
 /// The directories of one test.
 struct Place(PathBuf);
@@ -43,16 +53,20 @@ impl Place {
             .spawn()
             .unwrap();
         let (sender, lines) = channel();
-        send_lines(child.stdout.take().unwrap(), sender.clone());
-        send_lines(child.stderr.take().unwrap(), sender);
+        send_lines(child.stdout.take().unwrap(), Stream::Output, sender.clone());
+        send_lines(child.stderr.take().unwrap(), Stream::Error, sender);
         let input = child.stdin.take();
         Program { child, input, lines, seen: Vec::new() }
     }
 
-    /// Makes a group whose host is the device in `host`.
+    /// Makes a group whose host is the device in `host`. The next owner key is not there from then on, as
+    /// if the group owner had put it into a safe.
     fn make_group(&self) {
-        let made = self.start(&["init-host", "--data", "host", "--owner", "owner", "--name", "Server"]);
-        assert!(made.end().0.success());
+        assert!(self.start(&INIT_HOST).end().status.success());
+        let next_owner = self.0.join(NEXT_OWNER);
+        assert!(next_owner.join("next-owner.private-key").exists());
+        assert!(!self.0.join("owner").join("next-owner.private-key").exists());
+        std::fs::remove_dir_all(next_owner).unwrap();
     }
 
     fn log(&self, device: &str) -> String {
@@ -60,10 +74,14 @@ impl Place {
     }
 }
 
-fn send_lines(from: impl Read + Send + 'static, to: Sender<String>) {
+const INIT_HOST: [&str; 9] =
+    ["init-host", "--data", "host", "--owner", "owner", "--next-owner", NEXT_OWNER, "--name", "Server"];
+const ISSUE_CODE: [&str; 7] = ["issue-code", "--data", "host", "--owner", "owner", "--listen", ANY_PORT];
+
+fn send_lines(from: impl Read + Send + 'static, stream: Stream, to: Sender<(Stream, String)>) {
     thread::spawn(move || {
         for line in BufReader::new(from).lines().map_while(Result::ok) {
-            if to.send(line).is_err() {
+            if to.send((stream, line)).is_err() {
                 return;
             }
         }
@@ -74,19 +92,32 @@ fn send_lines(from: impl Read + Send + 'static, to: Sender<String>) {
 struct Program {
     child: Child,
     input: Option<ChildStdin>,
-    lines: Receiver<String>,
-    seen: Vec<String>,
+    lines: Receiver<(Stream, String)>,
+    seen: Vec<(Stream, String)>,
+}
+
+/// What an ended process left.
+struct End {
+    status: ExitStatus,
+    seen: Vec<(Stream, String)>,
+}
+
+impl End {
+    /// The lines of one stream.
+    fn lines(&self, wanted: Stream) -> Vec<&str> {
+        self.seen.iter().filter(|(stream, _)| *stream == wanted).map(|(_, line)| line.as_str()).collect()
+    }
 }
 
 impl Program {
     /// The next line that `wanted` accepts.
-    fn wait_for(&mut self, what: &str, wanted: impl Fn(&str) -> bool) -> String {
+    fn wait_for(&mut self, what: &str, from: Stream, wanted: impl Fn(&str) -> bool) -> String {
         let end = Instant::now().checked_add(PATIENCE).unwrap();
         loop {
             match self.lines.recv_timeout(end.saturating_duration_since(Instant::now())) {
-                Ok(line) => {
-                    self.seen.push(line.clone());
-                    if wanted(&line) {
+                Ok((stream, line)) => {
+                    self.seen.push((stream, line.clone()));
+                    if stream == from && wanted(&line) {
                         return line;
                     }
                 }
@@ -96,7 +127,11 @@ impl Program {
     }
 
     fn hear(&mut self, text: &str) -> String {
-        self.wait_for(text, |line| line.contains(text))
+        self.wait_for(text, Stream::Output, |line| line.contains(text))
+    }
+
+    fn hear_error(&mut self, phrase: &str) {
+        self.wait_for(phrase, Stream::Error, |line| line.starts_with("error: ") && line.contains(phrase));
     }
 
     fn type_line(&mut self, line: &str) {
@@ -112,7 +147,7 @@ impl Program {
 
     fn code(&mut self) -> String {
         let is_digit = |character: char| character.is_ascii_hexdigit();
-        self.wait_for("the code", |line| line.len() > SHORTEST_CODE && line.chars().all(is_digit))
+        self.wait_for("the code", Stream::Output, |line| line.len() > SHORTEST_CODE && line.chars().all(is_digit))
     }
 
     /// Stops the process at once, as a loss of power would stop the device.
@@ -121,8 +156,8 @@ impl Program {
         self.child.wait().unwrap();
     }
 
-    /// Waits for the end of the process. Gives its exit status and all it printed.
-    fn end(mut self) -> (ExitStatus, Vec<String>) {
+    /// Waits for the end of the process.
+    fn end(mut self) -> End {
         let end = Instant::now().checked_add(PATIENCE).unwrap();
         loop {
             match self.lines.recv_timeout(end.saturating_duration_since(Instant::now())) {
@@ -131,14 +166,13 @@ impl Program {
                 Err(RecvTimeoutError::Timeout) => panic!("the program does not end; seen: {:#?}", self.seen),
             }
         }
-        (self.child.wait().unwrap(), core::mem::take(&mut self.seen))
+        End { status: self.child.wait().unwrap(), seen: core::mem::take(&mut self.seen) }
     }
 
-    fn quit(mut self) -> Vec<String> {
+    fn quit(mut self) {
         self.type_line("quit");
-        let (status, seen) = self.end();
+        let End { status, seen } = self.end();
         assert!(status.success(), "{seen:#?}");
-        seen
     }
 }
 
@@ -164,7 +198,7 @@ fn connect(place: &Place, address: &str) -> Program {
 /// Makes a group of the devices in `host` and `phone`.
 fn two_devices(place: &Place) {
     place.make_group();
-    let mut host = place.start(&["issue-code", "--data", "host", "--owner", "owner", "--listen", ANY_PORT]);
+    let mut host = place.start(&ISSUE_CODE);
     let address = host.address();
     let code = host.code();
     let mut phone = place.start(&["join", "--data", "phone", "--name", "Phone", "--peer", &address]);
@@ -172,8 +206,8 @@ fn two_devices(place: &Place) {
     host.hear("It calls itself \"Phone\".");
     host.type_line("yes");
     phone.hear("This device is in the group.");
-    assert!(host.end().0.success());
-    assert!(phone.end().0.success());
+    assert!(host.end().status.success());
+    assert!(phone.end().status.success());
 }
 
 #[test]
@@ -197,11 +231,11 @@ fn two_devices_exchange_messages_and_go_on_after_either_is_killed() {
     host.hear("Note 1 of \"Phone\": \"Good evening\"");
     phone.hear("\"Server\": the note is shown; it is number 1 there");
     phone.type_line("receipt");
-    phone.hear("No text was sent to this device yet.");
+    phone.hear_error("No text was sent to this device yet.");
     phone.type_line("send a text");
     host.hear("\"Phone\" sent a text: \"a text\"");
     phone.type_line("receipt");
-    phone.hear("\"Server\": the last text arrived whole");
+    phone.hear("\"Server\": the text \"a text\" arrived whole");
 
     // The host stops in the middle of the session. An echo that is asked meanwhile is repeated and
     // answered in the next session of the host.
@@ -232,7 +266,7 @@ fn two_devices_exchange_messages_and_go_on_after_either_is_killed() {
 /// address, and the arguments with which the device goes on.
 fn added_while_not_running(place: &Place) -> (Program, String, [&'static str; 6]) {
     place.make_group();
-    let mut host = place.start(&["issue-code", "--data", "host", "--owner", "owner", "--listen", ANY_PORT]);
+    let mut host = place.start(&ISSUE_CODE);
     let address = host.address();
     let code = host.code();
     let join = ["join", "--data", "phone", "--name", "Phone", "--peer"];
@@ -256,11 +290,11 @@ fn a_new_device_that_was_killed_before_the_decision_still_joins() {
     let place = Place::new("late");
     let (mut host, address, join) = added_while_not_running(&place);
     host.hear("The new device is not connected now.");
-    assert!(host.end().0.success());
+    assert!(host.end().status.success());
     let host = listen(&place, &address);
     let mut phone = place.start(&[&join[..], &[&address]].concat());
     phone.hear("This device is in the group.");
-    assert!(phone.end().0.success());
+    assert!(phone.end().status.success());
     host.quit();
 }
 
@@ -270,17 +304,17 @@ fn a_new_device_that_comes_after_the_decision_joins_at_once() {
     let (host, address, join) = added_while_not_running(&place);
     let mut phone = place.start(&[&join[..], &[&address]].concat());
     phone.hear("This device is in the group.");
-    assert!(phone.end().0.success());
-    let (status, seen) = host.end();
-    assert!(status.success());
-    assert!(!seen.iter().any(|line| line.contains("not connected")), "{seen:#?}");
+    assert!(phone.end().status.success());
+    let end = host.end();
+    assert!(end.status.success());
+    assert!(!end.lines(Stream::Output).iter().any(|line| line.contains("not connected")), "{:#?}", end.seen);
 }
 
 #[test]
 fn a_new_device_that_the_group_owner_refuses_is_not_added() {
     let place = Place::new("refused");
     place.make_group();
-    let mut host = place.start(&["issue-code", "--data", "host", "--owner", "owner", "--listen", ANY_PORT]);
+    let mut host = place.start(&ISSUE_CODE);
     let address = host.address();
     let code = host.code();
     let mut phone = place.start(&["join", "--data", "phone", "--name", "Phone", "--peer", &address]);
@@ -288,26 +322,178 @@ fn a_new_device_that_the_group_owner_refuses_is_not_added() {
     host.hear("It calls itself \"Phone\".");
     host.type_line("no");
     host.hear("The device is not added.");
-    assert!(host.end().0.success());
+    assert!(host.end().status.success());
     phone.kill();
+    // The request is gone: the host has a code for another device and no question about this one.
+    let mut host = place.start(&ISSUE_CODE);
+    host.code();
+    assert!(!host.seen.iter().any(|(_, line)| line.contains("asks to join")), "{:#?}", host.seen);
+}
+
+#[test]
+fn a_new_device_that_left_before_the_answer_is_waited_for() {
+    let place = Place::new("left");
+    place.make_group();
+    let mut host = place.start(&ISSUE_CODE);
+    let address = host.address();
+    let code = host.code();
+    let mut phone = place.start(&["join", "--data", "phone", "--name", "Phone", "--peer", &address]);
+    phone.type_line(&code);
+    phone.hear("The host knows this device.");
+    host.hear("It calls itself \"Phone\".");
+    phone.kill();
+    host.hear("closed.");
+    host.type_line("yes");
+    host.hear("Waiting for the new device");
+    host.hear("The new device is not connected now.");
+    assert!(host.end().status.success());
+}
+
+#[test]
+fn an_input_that_ends_before_the_answer_ends_the_command() {
+    let place = Place::new("no-input");
+    place.make_group();
+    let mut host = place.start(&ISSUE_CODE);
+    host.code();
+    host.input = None;
+    host.hear_error("The device is not added, because nobody answered.");
+    assert!(!host.end().status.success());
+}
+
+#[test]
+fn a_full_group_gives_no_code_for_one_more_device() {
+    const OTHER_DEVICES: usize = 7;
+    let place = Place::new("full");
+    place.make_group();
+    for number in 1..=OTHER_DEVICES {
+        let mut host = place.start(&ISSUE_CODE);
+        let address = host.address();
+        let code = host.code();
+        let (data, name) = (format!("lamp{number}"), format!("Lamp {number}"));
+        let mut lamp = place.start(&["join", "--data", &data, "--name", &name, "--peer", &address]);
+        lamp.type_line(&code);
+        host.hear("Type yes or no.");
+        host.type_line("yes");
+        lamp.hear("This device is in the group.");
+        assert!(host.end().status.success());
+        assert!(lamp.end().status.success());
+    }
+    let mut host = place.start(&ISSUE_CODE);
+    host.hear_error("The group has 8 devices already, which is the most this program takes.");
+    let end = host.end();
+    assert!(!end.status.success());
+    assert!(end.lines(Stream::Output).is_empty(), "{:#?}", end.seen);
+}
+
+#[test]
+fn a_device_whose_directory_was_copied_is_told_to_the_others() {
+    let place = Place::new("copied");
+    two_devices(&place);
+    let copy = place.0.join("copy");
+    std::fs::create_dir_all(copy.join("records")).unwrap();
+    for directory in ["", "records"] {
+        for file in std::fs::read_dir(place.0.join("phone").join(directory)).unwrap().map(Result::unwrap) {
+            if file.path().is_file() {
+                std::fs::copy(file.path(), copy.join(directory).join(file.file_name())).unwrap();
+            }
+        }
+        close_to_others(&copy.join(directory));
+    }
+    let mut host = listen(&place, ANY_PORT);
+    let address = host.address();
+    let phone = connect(&place, &address);
+    host.hear("Connected on the bus: \"Phone\".");
+    let copy = place.start(&["run", "--data", "copy", "--peer", &address]);
+    host.hear("Another device uses the key of ");
+    drop((phone, copy));
+    host.quit();
+}
+
+fn close_to_others(directory: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+
+    const OWNER_DIRECTORY: u32 = 0o700;
+    std::fs::set_permissions(directory, std::fs::Permissions::from_mode(OWNER_DIRECTORY)).unwrap();
+}
+
+#[test]
+fn strangers_neither_push_a_device_out_nor_fill_the_log() {
+    const STRANGERS: usize = 12;
+    /// A length and one byte of a message that no device sends.
+    const GARBAGE: [u8; 5] = [0, 0, 0, 1, 0xff];
+    const MANY: usize = 500;
+    /// The most lines of the log that the messages of strangers may take.
+    const MOST_LINES: usize = 200;
+    let place = Place::new("strangers");
+    two_devices(&place);
+    let mut host = listen(&place, ANY_PORT);
+    let address = host.address();
+    let mut phone = connect(&place, &address);
+    phone.hear("Connected on the bus: \"Server\".");
+    phone.type_line("echo");
+    phone.hear("the bytes came back");
+    let mut strangers: Vec<_> = (0..STRANGERS).map(|_| TcpStream::connect(&address).unwrap()).collect();
+    for _ in 0..MANY {
+        for stranger in &mut strangers {
+            // The host closes the connections that are too many.
+            let _ = stranger.write_all(&GARBAGE);
+        }
+    }
+    phone.type_line("echo");
+    phone.hear("the bytes came back");
+    assert!(!phone.seen.iter().any(|(_, line)| line.contains("closed")), "{:#?}", phone.seen);
+    host.type_line("echo");
+    host.hear("the bytes came back");
+    drop(strangers);
+    host.quit();
+    phone.kill();
+    let discarded = place.log("host").matches("CPB_STATUS_DISCARDED").count();
+    assert!((1..=MOST_LINES).contains(&discarded), "{discarded}");
+}
+
+#[test]
+fn a_name_that_cannot_be_used_leaves_no_directory() {
+    let place = Place::new("long-name");
+    let name = "n".repeat(300);
+    let end = place.start(&[&INIT_HOST[..8], &[&name]].concat()).end();
+    assert!(!end.status.success());
+    assert!(end.lines(Stream::Error)[0].contains("must have 1 to 255 bytes"), "{:#?}", end.seen);
+    assert_eq!(std::fs::read_dir(&place.0).unwrap().count(), 0);
+}
+
+/// A file of the system that takes no byte.
+#[cfg(target_os = "linux")]
+#[test]
+fn help_that_cannot_be_printed_is_an_error() {
+    let full = std::fs::OpenOptions::new().write(true).open("/dev/full").unwrap();
+    let output = Command::new(PROGRAM).arg("help").stdout(full).stderr(Stdio::piped()).output().unwrap();
+    assert!(!output.status.success());
+    let errors = String::from_utf8(output.stderr).unwrap();
+    assert!(errors.starts_with("error: The program can no longer print and stops."), "{errors}");
 }
 
 #[test]
 fn a_third_device_joins_while_another_one_is_connected() {
     let place = Place::new("third");
     two_devices(&place);
-    let mut host = place.start(&["issue-code", "--data", "host", "--owner", "owner", "--listen", ANY_PORT]);
+    let mut host = place.start(&ISSUE_CODE);
     let address = host.address();
     let code = host.code();
     let mut phone = connect(&place, &address);
     phone.hear("Connected on the bus: \"Server\".");
+    // The command that lets a device in serves no notes and no texts, and does not say that it does.
+    phone.type_line("describe");
+    phone.hear("Transfer Receipt");
+    phone.type_line("echo");
+    phone.hear("the bytes came back");
+    assert!(!phone.seen.iter().any(|(_, line)| line.contains("com.example")), "{:#?}", phone.seen);
     let mut tablet = place.start(&["join", "--data", "tablet", "--name", "Tablet", "--peer", &address]);
     tablet.type_line(&code);
     host.hear("It calls itself \"Tablet\".");
     host.type_line("yes");
     tablet.hear("This device is in the group.");
-    assert!(host.end().0.success());
-    assert!(tablet.end().0.success());
+    assert!(host.end().status.success());
+    assert!(tablet.end().status.success());
 
     let mut host = listen(&place, &address);
     let mut tablet = place.start(&["run", "--data", "tablet", "--peer", &address]);
@@ -316,7 +502,7 @@ fn a_third_device_joins_while_another_one_is_connected() {
     host.hear("Connected on the bus: ");
     host.hear("Connected on the bus: ");
     host.type_line("echo");
-    host.hear("Several devices are connected.");
+    host.hear_error("Several devices are connected.");
     host.type_line("peers");
     let line = host.hear("\"Tablet\"");
     host.type_line(&format!("use {}", line.split('.').next().unwrap()));
@@ -331,10 +517,11 @@ fn a_third_device_joins_while_another_one_is_connected() {
 
 /// An error that ends the program: the phrase, and whether the cause stands under it.
 fn check_error(place: &Place, arguments: &[&str], phrase: &str, cause: &str, details: bool) {
-    let (status, seen) = place.start(arguments).end();
-    assert!(!status.success());
+    let end = place.start(arguments).end();
+    assert!(!end.status.success());
+    let seen = end.lines(Stream::Error);
     let place_of_phrase =
-        seen.iter().position(|line| line == &format!("error: {phrase}")).expect("the phrase is shown");
+        seen.iter().position(|line| *line == format!("error: {phrase}")).expect("the phrase is shown");
     let shown = seen[place_of_phrase..].iter().any(|line| line.contains(cause));
     assert_eq!(shown, details, "{seen:#?}");
 }
@@ -342,13 +529,12 @@ fn check_error(place: &Place, arguments: &[&str], phrase: &str, cause: &str, det
 #[test]
 fn an_error_shows_its_cause_as_the_build_and_the_option_say() {
     const PHRASE: &str = "This directory holds a device already. Please choose an empty one.";
-    const CAUSE: &str = "the directory holds the record of a device key";
+    const CAUSE: &str = "the directory holds the records of a group";
     let place = Place::new("errors");
     place.make_group();
-    let again = ["init-host", "--data", "host", "--owner", "owner", "--name", "Server"];
-    check_error(&place, &again, PHRASE, CAUSE, cfg!(debug_assertions));
+    check_error(&place, &INIT_HOST, PHRASE, CAUSE, cfg!(debug_assertions));
     assert!(place.log("host").contains(CAUSE));
-    check_error(&place, &[&again[..], &["--error-details"]].concat(), PHRASE, CAUSE, true);
+    check_error(&place, &[&INIT_HOST[..], &["--error-details"]].concat(), PHRASE, CAUSE, true);
     // Nothing takes the cause but the screen while there is no log.
     let nowhere = ["run", "--data", "nowhere", "--peer", ANY_PORT];
     check_error(&place, &nowhere, "There is no directory nowhere.", "kind NotFound", true);
@@ -362,9 +548,10 @@ fn a_refusal_of_the_logical_device_stands_with_its_cause_in_the_log_of_every_bui
     let place = Place::new("wrong-code");
     let mut device = place.start(&["join", "--data", "phone", "--name", "Phone", "--peer", ANY_PORT]);
     device.type_line("00");
-    let (status, seen) = device.end();
-    assert!(!status.success());
-    assert!(seen.contains(&format!("error: {PHRASE}")), "{seen:#?}");
+    let end = device.end();
+    assert!(!end.status.success());
+    let seen = end.lines(Stream::Error);
+    assert!(seen.contains(&format!("error: {PHRASE}").as_str()), "{seen:#?}");
     assert_eq!(seen.iter().any(|line| line.contains(CAUSE)), cfg!(debug_assertions), "{seen:#?}");
     let log = place.log("phone");
     let entry = &log[log.find(PHRASE).expect("the phrase is in the log")..];

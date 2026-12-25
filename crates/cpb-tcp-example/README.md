@@ -20,8 +20,11 @@ for both devices.
 1. On the first computer, make a group. The device becomes its host.
 
    ```sh
-   cpb-tcp-example init-host --data server --owner owner --name Server
+   cpb-tcp-example init-host --data server --owner owner --next-owner next-owner --name Server
    ```
+
+   Then put the directory `next-owner` into a safe place away from this computer: no other command
+   reads it. If the program is stopped before it has made the group, the same command goes on.
 
 2. On the first computer, ask for a code for one new device. The program waits for the device.
 
@@ -58,22 +61,37 @@ While `run` is running, the person types commands:
 Either `run` can be stopped at any time, also with Ctrl-C or by a loss of power, and started
 again: the other one connects again by itself. A code that `issue-code` printed ends with that
 program. A new device that has used it waits for the decision all the same: started again,
-`issue-code` asks about that device, and `join` goes on without a code.
+`issue-code` asks about that device, and `join` goes on without a code. If `issue-code` was stopped
+after the decision, before the group owner had signed it, `run` says so and needs `--owner` once to
+finish it.
+
+What is typed before `issue-code` has shown the new device does not count as an answer.
 
 ## Files
 
 - The directory of `--data` holds the state of one device: a file for each record of the core, and
-  the log `log.txt`. The records hold the private key of the device in the clear. Only the user who
-  runs the program can open the directory, and the program refuses one that is open to others.
-- The directory of `--owner` holds the keys of the group owner and the group copy, from which the
+  the log `log.txt`, whose earlier part is `log.old`. The records hold the private key of the device
+  in the clear.
+- The directory of `--owner` holds the key of the group owner and the group copy, from which the
   group owner can make another device the host. Whoever has it decides who is in the group, so it
   belongs on a medium of its own, not beside the state of a device.
+- The directory of `--next-owner` holds the key that takes the place of the owner key one day. It is
+  the remedy for an owner key that was stolen, so it must not lie where the owner key can be stolen
+  from.
+
+The program makes these directories for the user who runs it alone, and refuses one that is open to
+others, a file in it that is open to others, and a symbolic link in the place of a file. It does
+not check the directories above them: if other users can write there, they can put a directory of
+their own in the place of this one between two runs.
 
 A record is written to a new file, which is forced to the disk and then takes the name of the
 earlier one; the directory is forced to the disk too. Only then does the program confirm the record
-to the core. After that it writes zeros over an earlier record that held a secret. A file system
-that writes to a new place each time, and the controller of a flash disk, may keep the old bytes
-all the same; an encrypted disk is the remedy.
+to the core. After that it writes zeros over an earlier record that held a secret. Until then the
+earlier record has a second name, which ends in `.earlier`: if the program is stopped in between, the
+next one finds the file by that name and erases it. On a file system without hard links there is no
+second name, and an earlier record that was not erased in time stays on the disk without one. A file
+system that writes to a new place each time, and the controller of a flash disk, may keep the old
+bytes in every case; an encrypted disk is the remedy.
 
 The directory of `--data` must not be copied to another computer or come back from a backup: two
 devices with one key look like a copied key to the bus, and both stop. Backup programs have to
@@ -85,6 +103,10 @@ Under every error stands its cause, with its type, its code and its text, if the
 build. A release build shows only a short phrase, and the option `--error-details` shows the cause
 there too. In every build each error that is shown goes into the log with its cause. If there is no
 log yet, or it cannot be written, the cause is shown.
+
+Strangers can make the core refuse as many messages as they like. Of such messages, and of
+connections that fail, the log takes at most 100 of each kind a minute and then says how many it left out. When
+it has 4 MiB, it becomes `log.old` in the place of the one before, and a new one begins.
 
 The same setting chooses the diagnostics mode of the core and of the application protocols: a
 release build does not tell the other device why it refused a request.
@@ -98,11 +120,20 @@ release build does not tell the other device why it refused a request.
   connected, each side sends the announcement of its session again, since a device that was not
   connected before has not got it.
 - **At most 8 connections.** Anyone who reaches the port can connect, and the bus answers a stranger
-  only as the format says. One connection more takes the place of the one that was silent the
-  longest.
+  only as the format says. A connection belongs to a device once a packet that the core accepted came
+  over it, since nobody else can make one. One connection more takes the place of the one that belongs
+  to no device and was silent the longest; if all 8 belong to devices, it is closed.
+- **Where a message goes.** A message for one device goes to the address from which its last message
+  came and over the connection that belongs to it. If neither is open, it goes to another address
+  that this device had, and never to all the connections.
 - **Repeats.** A request without a response is sent again after 2, 4, 8 and 16 seconds. After
-  another 32 seconds the program stops waiting, says that the outcome is unknown, and closes the
-  connection, because TCP may notice only much later that nobody is at the other end.
+  another 32 seconds the program stops waiting and says that the outcome is unknown. If nothing came
+  over the connection since the question, it closes the connection too, because TCP may notice only
+  much later that nobody is at the other end.
+- **A session that has used its numbers** for exchanges takes no more commands that ask for an answer.
+  The program says so; stopped and started again, it begins a new session.
+- **The end.** The program erases the keys in memory first, and then gives all connections together 5
+  seconds to take what was still to be sent.
 - **The code** that a new device needs is printed as hexadecimal digits. Whoever sees it within 10
   minutes can ask to join, so it has to reach the other computer in a way that others cannot read.
   The program that joins reads it from its input, since other users can see a command line.

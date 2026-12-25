@@ -6,9 +6,10 @@
 
 use std::io::{self, Write};
 use std::path::Path;
+use std::time::Instant;
 
 use crate::failure::Failure;
-use crate::log_file::LogFile;
+use crate::log_file::{LogFile, Place, Quota};
 
 /// Whether the cause stands under the phrase on the screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -30,13 +31,30 @@ impl Details {
 #[derive(Debug)]
 pub(crate) struct Errors {
     details: Details,
-    log: Option<LogFile>,
+    log: Option<Box<LogFile>>,
+    quotas: Box<Quotas>,
+}
+
+/// How much of what others can cause the log still takes.
+#[derive(Debug, Default)]
+struct Quotas {
+    discarded: Quota,
+    connections: Quota,
+}
+
+/// What others can cause as often as they like, so that the log takes only so many of each.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Frequent {
+    /// A message that the logical device discarded.
+    DiscardedMessage,
+    /// A connection that began or ended.
+    Connection,
 }
 
 impl Errors {
     /// Shows errors with `details`; there is no log yet.
-    pub(crate) const fn new(details: Details) -> Self {
-        Self { details, log: None }
+    pub(crate) fn new(details: Details) -> Self {
+        Self { details, log: None, quotas: Box::default() }
     }
 
     /// Whether the cause is shown.
@@ -49,7 +67,7 @@ impl Errors {
         let log = LogFile::open(path).map_err(|error| {
             Failure::system("The log of the program cannot be opened.", format!("open {}", path.display()), error)
         })?;
-        self.log = Some(log);
+        self.log = Some(Box::new(log));
         Ok(())
     }
 
@@ -57,6 +75,21 @@ impl Errors {
     pub(crate) fn note(&mut self, entry: &str) {
         // A log that cannot be written is told with the next error that is shown.
         let _ = self.write_log(entry);
+    }
+
+    /// The same for what others can cause; `false` if there were too many of them and `entry` is left
+    /// out.
+    pub(crate) fn note_frequent(&mut self, what: Frequent, entry: &str) -> bool {
+        let quota = match what {
+            Frequent::DiscardedMessage => &mut self.quotas.discarded,
+            Frequent::Connection => &mut self.quotas.connections,
+        };
+        let Place::Taken { left_out_before } = quota.count(Instant::now()) else { return false };
+        if left_out_before > 0 {
+            self.note(&format!("{left_out_before} entries of this kind were left out: {what:?}"));
+        }
+        self.note(entry);
+        true
     }
 
     fn write_log(&mut self, entry: &str) -> io::Result<()> {

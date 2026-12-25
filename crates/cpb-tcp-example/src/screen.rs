@@ -8,6 +8,7 @@ use std::io::{self, Write};
 use cpb::device::log::KeyReference;
 
 use crate::failure::Failure;
+use crate::files::SecretBytes;
 
 /// Bytes of a key reference that are shown where a whole one is too long to read.
 const SHOWN_REFERENCE_BYTES: usize = 8;
@@ -37,15 +38,21 @@ pub(crate) fn hexadecimal(bytes: &[u8]) -> String {
     })
 }
 
-/// The bytes that hexadecimal digits write, blanks left out; `None` for any other text.
-pub(crate) fn from_hexadecimal(text: &str) -> Option<Vec<u8>> {
-    let digits: Vec<u8> = text
-        .chars()
-        .filter(|character| !character.is_whitespace())
-        .map(|character| character.to_digit(HEXADECIMAL).and_then(|digit| u8::try_from(digit).ok()))
-        .collect::<Option<_>>()?;
-    let (pairs, []) = digits.as_chunks::<DIGITS_IN_BYTE>() else { return None };
-    Some(pairs.iter().map(|[high, low]| (high << BITS_IN_DIGIT) | low).collect())
+/// The bytes that hexadecimal digits write, blanks left out; `None` for any other text. They may be a
+/// secret, so no copy of them stays in memory.
+pub(crate) fn from_hexadecimal(text: &str) -> Option<SecretBytes> {
+    let digits = || text.chars().filter(|character| !character.is_whitespace());
+    let count = digits().count();
+    if !count.is_multiple_of(DIGITS_IN_BYTE) {
+        return None;
+    }
+    let mut bytes = SecretBytes::zeroed(count.div_euclid(DIGITS_IN_BYTE));
+    let mut values =
+        digits().map(|character| character.to_digit(HEXADECIMAL).and_then(|digit| u8::try_from(digit).ok()));
+    for byte in bytes.as_mut_slice() {
+        *byte = (values.next()?? << BITS_IN_DIGIT) | values.next()??;
+    }
+    Some(bytes)
 }
 
 /// The base of the hexadecimal digits.

@@ -701,16 +701,16 @@ with it and not yet ended ends as failed. The time a host gives a code is an upp
 carries no expiry time, so closing it earlier changes nothing for the new device but the end of its
 attempt. `CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED` names the code and the reason: used, its time passed,
 a short code failed its checks, revoked, or the owner key updated. The core reports every such code,
-as soon as its queue of events has room. The host keeps its open codes in volatile memory only: a
-restart closes them without an event.
+as soon as its queue of events has room. The host keeps its open codes, and the closings still to be
+reported, in volatile memory only: a restart ends both without an event.
 
 The place of a closed code is free at once, that of a used code once its admission request is
 reported. It stays taken only while a code that closed in it earlier is still to be reported: the
 issue, accept and enter functions may then give `CPB_STATUS_CAPACITY` until the application takes
 events. Closing a code never waits.
 
-A device that is the host no longer has no open codes either, nor has a core that has stopped: they
-end without an event of their own, with `CPB_EVENT_HOST_LOST` or `CPB_EVENT_STOPPED`.
+A device that is the host no longer, or a core that has stopped, loses both as well: it reports only
+`CPB_EVENT_HOST_LOST` or `CPB_EVENT_STOPPED`.
 
 ### 7.3. Short Bootstrapping Code
 

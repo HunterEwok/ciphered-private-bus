@@ -11,12 +11,16 @@ use super::names::Rule;
 use crate::status::Status;
 
 /// The place in the source of the library that makes it, as static text that ends in a NUL
-/// (`api.md` 9.2, `source_location`): the file within the repository and the line, never
-/// personal data.
+/// (`api.md` 9.2, `source_location`): the name of the file and the line, never personal data. The
+/// folders of the file are left out: no two files that name a place have the same name, and the path
+/// a compiler gives begins with the folders of the machine that builds a packaged crate.
 macro_rules! here {
     () => {
         const {
-            match ::core::ffi::CStr::from_bytes_with_nul(concat!(file!(), ":", line!(), "\0").as_bytes()) {
+            const PLACE: &[u8] =
+                $crate::device::failure::without_folders(concat!(file!(), ":", line!(), "\0").as_bytes());
+            const TEXT: [u8; PLACE.len()] = $crate::device::failure::copy_of(PLACE);
+            match ::core::ffi::CStr::from_bytes_with_nul(&TEXT) {
                 Ok(text) => text,
                 Err(_) => c"",
             }
@@ -24,6 +28,38 @@ macro_rules! here {
     };
 }
 pub(crate) use here;
+
+/// The bytes of `place`, a path and what follows it, after the last separator of folders, of either
+/// kind: the name of the file and what follows it.
+#[must_use]
+pub const fn without_folders(place: &[u8]) -> &[u8] {
+    let mut folders = place;
+    while let Some((last, before)) = folders.split_last() {
+        if matches!(*last, b'/' | b'\\') {
+            break;
+        }
+        folders = before;
+    }
+    match place.split_at_checked(folders.len()) {
+        Some((_, name)) => name,
+        None => place,
+    }
+}
+
+/// The first `LENGTH` bytes of `bytes`, and zeros after them if they are fewer: a text of its own,
+/// so that a program holds it and not the longer text it is taken from.
+#[must_use]
+pub const fn copy_of<const LENGTH: usize>(bytes: &[u8]) -> [u8; LENGTH] {
+    let mut copy = [0; LENGTH];
+    let mut places: &mut [u8] = &mut copy;
+    let mut rest = bytes;
+    while let (Some((place, later)), Some((byte, after))) = (places.split_first_mut(), rest.split_first()) {
+        *place = *byte;
+        places = later;
+        rest = after;
+    }
+    copy
+}
 
 /// `api.md` 2.2: the memory of an object.
 pub const SECTION_MEMORY: &CStr = c"api 2.2";

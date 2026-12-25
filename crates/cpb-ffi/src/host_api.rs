@@ -10,20 +10,8 @@ use cpb::device::Core;
 use cpb::device::failure::Failure;
 use cpb::status::Status;
 
-use crate::core_api::{CoreHandle, KeyReferenceFields, boundary, left_out, with_core};
+use crate::core_api::{CoreHandle, KeyReferenceFields, boundary, here, left_out, with_core};
 use crate::fields::given_reference;
-
-/// The place in this file, as `cpb` names its own.
-macro_rules! here {
-    () => {
-        const {
-            match CStr::from_bytes_with_nul(concat!(file!(), ":", line!(), "\0").as_bytes()) {
-                Ok(text) => text,
-                Err(_) => c"",
-            }
-        }
-    };
-}
 
 /// The section of the host functions.
 const SECTION_HOST: &CStr = c"api 7.1";

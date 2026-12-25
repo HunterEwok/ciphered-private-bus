@@ -4,29 +4,17 @@
 //! The functions of the header for the session of a core and the messages it sends (`api.md` 4.2,
 //! 5.1, 5.4).
 
-use core::ffi::{CStr, c_char};
+use core::ffi::c_char;
 
 use cpb::device::session::SignatureRequest;
 use cpb::device::transmit::{Destination, TransmitPart, TransportAddress};
 use cpb::status::Status;
 
 use crate::core_api::{
-    CoreHandle, KeyReferenceFields, LentBytes, TransportAddressFields, boundary, given_bytes, struct_size_of,
+    CoreHandle, KeyReferenceFields, LentBytes, TransportAddressFields, boundary, given_bytes, here, struct_size_of,
     structure_size, with_core, with_core_read,
 };
 use crate::fields::{lent, write_fields};
-
-/// The place in this file, as `cpb` names its own.
-macro_rules! here {
-    () => {
-        const {
-            match CStr::from_bytes_with_nul(concat!(file!(), ":", line!(), "\0").as_bytes()) {
-                Ok(text) => text,
-                Err(_) => c"",
-            }
-        }
-    };
-}
 
 /// `cpb_destination`.
 #[derive(Clone, Copy, Debug)]

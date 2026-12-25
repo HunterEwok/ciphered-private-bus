@@ -198,6 +198,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   tool configuration files, bot identities, and tool-named branches), and limits commit identities to the
   maintainer's only on the maintainer's own pull requests. A pre-push hook checks the
   branch name and the commits before they leave the machine. It has unit tests.
+- The `source_location` of a log record is the name of the source file and the line, such as
+  `receive.rs:230`, without the folders of the file: the text is the same wherever the library is
+  built, and a library for a microcontroller is about 28 KB smaller.
 
 ### Fixed
 

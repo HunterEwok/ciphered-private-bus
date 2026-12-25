@@ -11,22 +11,10 @@ use cpb::device::failure::Failure;
 use cpb::status::Status;
 
 use crate::core_api::{
-    CoreHandle, KeyReferenceFields, LentBytes, boundary, given_bytes, left_out, struct_size_of, with_core,
+    CoreHandle, KeyReferenceFields, LentBytes, boundary, given_bytes, here, left_out, struct_size_of, with_core,
     with_core_read,
 };
 use crate::fields::{given_reference, lent, write_fields};
-
-/// The place in this file, as `cpb` names its own.
-macro_rules! here {
-    () => {
-        const {
-            match CStr::from_bytes_with_nul(concat!(file!(), ":", line!(), "\0").as_bytes()) {
-                Ok(text) => text,
-                Err(_) => c"",
-            }
-        }
-    };
-}
 
 /// The section of the functions for the group owner.
 const SECTION_MANAGEMENT: &CStr = c"api 8";

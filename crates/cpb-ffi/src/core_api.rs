@@ -453,17 +453,20 @@ pub(crate) const fn structure_size(status: Status, location: &'static CStr) -> F
     Failure::new(status, SECTION_STRUCTURE_SIZES, location)
 }
 
-/// The place in this file, as `cpb` names its own.
+/// The place in a file of this crate, as `cpb` names its own: the name of the file and the line.
 macro_rules! here {
     () => {
         const {
-            match CStr::from_bytes_with_nul(concat!(file!(), ":", line!(), "\0").as_bytes()) {
+            const PLACE: &[u8] = cpb::device::failure::without_folders(concat!(file!(), ":", line!(), "\0").as_bytes());
+            const TEXT: [u8; PLACE.len()] = cpb::device::failure::copy_of(PLACE);
+            match ::core::ffi::CStr::from_bytes_with_nul(&TEXT) {
                 Ok(text) => text,
                 Err(_) => c"",
             }
         }
     };
 }
+pub(crate) use here;
 
 /// The bytes of a pointer and a length the caller gives: null only with length 0.
 ///

@@ -4,29 +4,15 @@
 //! The functions of the header for the messages a core takes and the devices whose sessions it
 //! holds (`api.md` 2.6, 4.1, 5.3).
 
-use core::ffi::CStr;
-
 use cpb::device::peers::PeerState;
 use cpb::device::transmit::{MAX_TRANSPORT_ADDRESS_LENGTH, TransportAddress};
 use cpb::status::Status;
 
 use crate::core_api::{
-    CoreHandle, KeyReferenceFields, LentBytes, TransportAddressFields, boundary, given_bytes, struct_size_of,
+    CoreHandle, KeyReferenceFields, LentBytes, TransportAddressFields, boundary, given_bytes, here, struct_size_of,
     with_core, with_core_read,
 };
 use crate::fields::{given_address, given_reference, lent, put, write_fields};
-
-/// The place in this file, as `cpb` names its own.
-macro_rules! here {
-    () => {
-        const {
-            match CStr::from_bytes_with_nul(concat!(file!(), ":", line!(), "\0").as_bytes()) {
-                Ok(text) => text,
-                Err(_) => c"",
-            }
-        }
-    };
-}
 
 /// `cpb_peer_state` of the first minor version, field for field.
 #[derive(Clone, Copy, Debug)]

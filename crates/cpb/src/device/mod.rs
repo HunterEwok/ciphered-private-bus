@@ -130,6 +130,8 @@ mod unit_ending;
 #[cfg(test)]
 mod unit_epoch;
 #[cfg(test)]
+mod unit_failure;
+#[cfg(test)]
 mod unit_former_host;
 #[cfg(test)]
 mod unit_group;

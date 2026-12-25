@@ -240,7 +240,8 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
   one refused both with `CPB_STATUS_INVALID_RECORD` and went no further. That happened when the deletion of
   the first record failed, or the power failed before it, and the next device was bootstrapped meanwhile:
   both records had the same place in the order of bootstrapping. A request now stands after every request
-  the host made or was given back since it started.
+  the host made or was given back since it started. Two records with one place that a host already has
+  are both taken at its start, in the order of their record indexes.
 - A host that had stored its group state certificate gave the application, after a restart, the admission
   request of a device that its group state names, if the record of that request had not been deleted. It
   now has that record deleted at its first session and does not give the request (format 8.5).

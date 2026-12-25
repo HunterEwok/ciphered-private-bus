@@ -60,7 +60,8 @@ enum RequestStage {
 /// One request; its bytes are in the area of admission requests, as its record.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct HeldRequest {
-    /// Its place in the order of bootstrapping.
+    /// Its place in the order of bootstrapping. Records an earlier library wrote can give two requests one
+    /// place: those stand in the order of their slots.
     order: u32,
     /// The key reference of the device.
     device: KeyReference,
@@ -490,6 +491,7 @@ impl Core<'_> {
     /// The slot of the stored request at `position` in the order of bootstrapping, from 0.
     pub(super) fn request_at(&self, position: u32) -> Option<usize> {
         let position = usize::try_from(position).ok()?;
+        // Two records given back can have one place in the order: those stand by their slots.
         let mut last: Option<(u32, usize)> = None;
         for _ in 0..=position.min(self.request_table.len()) {
             let next = self
@@ -497,7 +499,7 @@ impl Core<'_> {
                 .iter()
                 .enumerate()
                 .filter_map(|(slot, entry)| entry.stored().map(|request| (request.order, slot)))
-                .filter(|(order, _)| last.is_none_or(|(last, _)| *order > last))
+                .filter(|next| last.is_none_or(|last| *next > last))
                 .min();
             last = Some(next?);
         }
@@ -598,11 +600,6 @@ impl Core<'_> {
             .and_then(|place| place.get(..length))
             .ok_or(RecordRefusal::invalid("length"))?;
         let read = decode_admission_request(record, &self.config)?;
-        let same_order =
-            self.request_table.iter().any(|entry| entry.request.is_some_and(|request| request.order == read.order));
-        if same_order {
-            return Err(RecordRefusal::invalid("order"));
-        }
         let crypto = crate::crypto::suite_crypto(read.suite).ok_or(RecordRefusal::invalid("cipher_suite"))?;
         let device = super::bootstrap_checks::key_reference(crypto, read.device_key)
             .map_err(|_| RecordRefusal::invalid("device_key"))?;

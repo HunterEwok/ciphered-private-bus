@@ -489,18 +489,54 @@ fn a_request_given_back_without_a_place_among_those_of_the_core_is_refused() {
     assert_eq!(loaded, Err(Status::InvalidRecord));
 }
 
+/// The place in the order of bootstrapping that two records of an earlier library can both have.
+const PLACE_OF_BOTH: u32 = 0;
+
+/// The record `record` of an admission request with the place `order` in the order of bootstrapping.
+fn at_place(record: &[u8], order: u32) -> Vec<u8> {
+    let config = bootstrap_config();
+    let request = AdmissionRequest { order, ..decode_admission_request(record, &config).unwrap() };
+    let mut placed = vec![0; longest_admission_request_record(request.suite)];
+    let length = encode_admission_request(&request, &mut placed).unwrap();
+    placed.truncate(length);
+    placed
+}
+
 #[test]
-fn two_requests_given_back_with_one_place_in_the_order_are_refused() {
-    let mut memories = memories(&bootstrap_config(), PAIR);
-    let mut again = Memory::new(&bootstrap_config(), 0);
-    let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
-    bootstrap_on(&mut nodes, &mut disks);
-    let bytes = disks[HOST].bytes_mut(RecordKind::AdmissionRequest).clone();
-    let length = u64::try_from(bytes.len()).unwrap();
-    let mut core = again.core(bootstrap_config());
-    let mut load = |index| core.load_record(RecordKind::AdmissionRequest.value(), index, length, 0, &bytes);
-    assert_eq!(load(0), Ok(()));
-    assert_eq!(load(1), Err(Status::InvalidRecord));
+fn a_host_starts_with_two_requests_of_one_place_in_the_order_and_takes_them_by_index() {
+    let suite = first_suite();
+    // Which of the two devices has its record under the first index.
+    for devices in [[0, 1], [1, 0]] {
+        let mut memories = memories(&bootstrap_config(), PAIR);
+        let mut again = Memory::new(&bootstrap_config(), 0);
+        let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
+        let records = devices.map(|device| at_place(&request_record(suite, device), PLACE_OF_BOTH));
+        for (index, record) in (0..).zip(&records) {
+            disks[HOST].records.push((RecordKind::AdmissionRequest, index, record.clone()));
+        }
+        nodes[HOST] = disks[HOST].try_restart(&mut again, &nodes[HOST]).unwrap();
+        start_on(&mut nodes[HOST], &mut disks[HOST]).unwrap();
+        settle_on(&mut nodes, &mut disks);
+        for (position, record) in (0..).zip(&records) {
+            let request = decode_admission_request(record, &bootstrap_config()).unwrap();
+            let held = nodes[HOST].core.admission_request(position).unwrap();
+            assert_eq!((held.code_number, held.device_key), (request.code_number, request.device_key), "{devices:?}");
+        }
+        assert_eq!(nodes[HOST].core.admission_request(TEST_REQUESTS), Err(Status::Empty), "{devices:?}");
+        // The group owner refuses the first; the next device bootstrapped stands after the one that stays.
+        let first = nodes[HOST].core.admission_request(0).unwrap().code_number.to_vec();
+        nodes[HOST].core.drop_admission_request(&first).unwrap();
+        settle_on(&mut nodes, &mut disks);
+        let (code, _) = issue(&mut nodes[HOST], None);
+        start(&mut nodes[NEW], &code);
+        settle_on(&mut nodes, &mut disks);
+        let stays = decode_admission_request(&records[1], &bootstrap_config()).unwrap().device_key.to_vec();
+        assert_eq!(nodes[HOST].core.admission_request(0).unwrap().device_key, stays, "{devices:?}");
+        assert_eq!(nodes[HOST].core.admission_request(1).unwrap().device, nodes[NEW].device(), "{devices:?}");
+        let mut orders = orders_on(&disks[HOST]);
+        orders.sort_unstable();
+        assert_eq!(orders, [PLACE_OF_BOTH, PLACE_OF_BOTH + 1], "{devices:?}");
+    }
 }
 
 #[test]
@@ -650,11 +686,7 @@ fn a_host_given_back_the_last_place_in_the_order_takes_no_request_after_it() {
     let mut memories = memories(&bootstrap_config(), PAIR);
     let mut again = Memory::new(&bootstrap_config(), 0);
     let (mut nodes, mut disks, _) = pair_on_disks(&mut memories, SHOWN);
-    let first = request_record(suite, 0);
-    let last = AdmissionRequest { order: u32::MAX, ..decode_admission_request(&first, &bootstrap_config()).unwrap() };
-    let mut record = vec![0; longest_admission_request_record(suite)];
-    let length = encode_admission_request(&last, &mut record).unwrap();
-    record.truncate(length);
+    let record = at_place(&request_record(suite, 0), u32::MAX);
     disks[HOST].records.push((RecordKind::AdmissionRequest, 0, record));
     nodes[HOST] = disks[HOST].restart(&mut again, &nodes[HOST]);
     start_on(&mut nodes[HOST], &mut disks[HOST]).unwrap();

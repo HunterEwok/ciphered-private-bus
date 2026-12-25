@@ -1,0 +1,326 @@
+// SPDX-License-Identifier: MPL-2.0
+// Copyright (C) 2026 HunterEwok
+
+//! A fuzzer of schedules in which storage fails: a group of a host and two group members lives through random
+//! steps, as in `fuzz_schedules.rs`, while the applications answer every store request, a write or a deletion of
+//! any record, as chance has it: most are carried out at once, some fail with `CPB_STATUS_STORAGE_FAILED`, some
+//! wait until a later step, and now and then all of a step fail. The power of a device fails at any moment,
+//! also while requests wait, each of which is then lost or carried out (api.md 5.2), and after a request that
+//! failed and before the core makes it again.
+//!
+//! The oracle of the bus model checks its properties after every step, and every call returns a status the text
+//! gives it (`cpb_conformance::judge::a_group_with_failing_storage_admits`). Above all, a device whose
+//! application did all that api.md 5.2 asks starts again from the records it holds: every call of the startup
+//! returns `CPB_STATUS_OK`. A core that makes a request again at once each time it fails, and is never quiet, ends
+//! the schedule as well.
+//!
+//! After the steps storage and the network fail no more and every device starts once more from its records:
+//! then the group works as after a schedule of `fuzz_schedules.rs`. The change of the host is the one step in
+//! which the storage of the new host does not fail.
+//!
+//! `CPB_FUZZ_INPUTS`, `CPB_FUZZ_SEED` and `CPB_FUZZ_SCHEDULE_SEED` mean what they mean for `fuzz_schedules.rs`.
+
+#![deny(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "a test of the bus fails only through a result line, whose text is at the level of the interface"
+)]
+
+use std::collections::BTreeSet;
+
+use cpb_conformance::fuzz::{self, Watchdog};
+use cpb_conformance::group::{Group, group_with_members, settle_network, state_of};
+use cpb_conformance::judge::a_group_with_failing_storage_admits;
+use cpb_conformance::manage::{Change, approve, last_group_copy, next_owner_keys, owner_goes_back_to};
+use cpb_conformance::observe::supported_suites;
+use cpb_conformance::schedules::{
+    approve_next_name, devices, epoch_of_copy, make_host, pick, powered, send_a_transfer, suspend_or_cancel,
+    tell_the_run, unlawful_calls, works_again,
+};
+use cpb_conformance::{Claim, Failure, Strength, fail_if_any, record};
+use cpb_simulator::world::StorePolicy;
+use cpb_simulator::{Faults, Random, Start, World};
+use cpb_sys::cpb_cipher_suite;
+
+/// The seed of every run in this file, unless `CPB_FUZZ_SEED` gives another; each schedule mixes in its number.
+const SEED: u64 = 0x5354_4F52_4147_4531;
+/// Steps of one schedule.
+const SCHEDULE_STEPS: u64 = 100;
+/// This many schedules in a row are of one cipher suite.
+const SCHEDULES_OF_A_SUITE: u64 = 2;
+/// The signatures of the group owner that one step takes, at most (`fuzz_schedules.rs`).
+const OWNER_SIGNATURES_OF_A_STEP: u32 = 3;
+/// Group members besides the host.
+const MEMBERS: usize = 2;
+/// One message in this many is lost.
+const DROP_ONE_IN: u64 = 20;
+/// One message in this many is delivered twice.
+const DUPLICATE_ONE_IN: u64 = 20;
+/// One store request in this many fails.
+const FAILURE_ONE_IN: u64 = 8;
+/// One store request in this many waits for a later step.
+const WAIT_ONE_IN: u64 = 8;
+/// In one step in this many every store request that is answered fails.
+const STEP_OF_FAILURES_ONE_IN: u64 = 16;
+/// `StorePolicy::failure_one_in` under which every request fails.
+const EVERY_REQUEST: u64 = 1;
+/// The display name that the group owner gives the group after a schedule.
+const NAME_AFTER_THE_SCHEDULE: &[u8] = b"schedule, storage works";
+
+/// One step of a schedule.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Action {
+    /// The network delivers, loses or repeats one message.
+    Deliver,
+    /// The application of a device answers some of the store requests that wait, oldest first.
+    AnswerStores,
+    /// A device opens a transfer to another and sends its data packets.
+    Transfer,
+    /// A device begins a new session.
+    NewSession,
+    /// A device loses its power and starts again.
+    PowerFailure,
+    /// The time moves to the next deadline of a device.
+    NextDeadline,
+    /// The host suspends a group member or cancels its suspension.
+    Suspension,
+    /// The group owner approves a next group state.
+    NextGroupState,
+    /// The group owner moves the group to the next owner key.
+    OwnerKeyUpdate,
+    /// The group owner makes a group member the host with the group copy saved last.
+    NewHost,
+}
+
+/// The steps, weighted.
+const ACTIONS: [Action; 23] = [
+    Action::Deliver,
+    Action::Deliver,
+    Action::Deliver,
+    Action::Deliver,
+    Action::Deliver,
+    Action::Deliver,
+    Action::Deliver,
+    Action::Deliver,
+    Action::AnswerStores,
+    Action::AnswerStores,
+    Action::AnswerStores,
+    Action::Transfer,
+    Action::NewSession,
+    Action::NewSession,
+    Action::PowerFailure,
+    Action::PowerFailure,
+    Action::PowerFailure,
+    Action::NextDeadline,
+    Action::NextDeadline,
+    Action::Suspension,
+    Action::NextGroupState,
+    Action::OwnerKeyUpdate,
+    Action::NewHost,
+];
+
+/// The cipher suite of the schedule with the seed `seed`, which alone says it.
+fn suite_of(seed: u64, suites: &[cpb_cipher_suite]) -> Option<cpb_cipher_suite> {
+    suites.get(fuzz::turn_of(0, SEED ^ seed, SCHEDULES_OF_A_SUITE, suites.len())).copied()
+}
+
+/// The power of `device` fails and it starts again from the records it holds.
+fn starts_again(world: &mut World, device: usize) -> Result<(), String> {
+    world.lose_power(device)?;
+    let records = world.devices.get(device).map(|holder| holder.store.names()).unwrap_or_default();
+    let call = world.start_device(device, Start::default())?;
+    if call.is_ok() {
+        return Ok(());
+    }
+    let named: Vec<String> = records.iter().map(|name| format!("kind {} index {}", name.kind, name.index)).collect();
+    Err(format!(
+        "device {device} did not start from the records it holds (api.md 3.1, 5.2): {} returned {:?}; the records: {}",
+        call.function,
+        call.status,
+        named.join(", ")
+    ))
+}
+
+/// The application of `device` answers the oldest of the store requests that wait, at least one.
+fn answer_the_oldest(world: &mut World, random: &mut Random, device: usize) -> Result<(), String> {
+    let waiting: Vec<u32> = world
+        .devices
+        .get(device)
+        .map(|holder| holder.store.pending().iter().map(|pending| pending.store_id).collect())
+        .unwrap_or_default();
+    if waiting.is_empty() {
+        return Ok(());
+    }
+    let answered = pick(random, waiting.len()).saturating_add(1);
+    let chosen: BTreeSet<u32> = waiting.into_iter().take(answered).collect();
+    world.answer_picked_stores(device, |pending| chosen.contains(&pending.store_id))
+}
+
+/// The group owner updates the owner key on the host. An update that the host has not taken, or that it
+/// dropped, is the same one again: the owner names the keys that follow the epoch the host is in (format 11.4).
+fn update_owner_key(world: &mut World, group: &Group) -> Result<(), Failure> {
+    let host = group.host.device;
+    let epoch = state_of(world, host)?.epoch;
+    owner_goes_back_to(world, group, epoch)?;
+    let (next, after) = next_owner_keys(world, group)?;
+    world.update_owner_key(host, &next, &after)?;
+    Ok(())
+}
+
+/// The group owner makes `device` the host with the group copy saved last, going on from the epoch of the copy
+/// (format 11.6). What waits in the storage of the device is carried out first, and it begins a session, so that
+/// its random seed is stored.
+fn change_host(world: &mut World, test: &str, group: &mut Group, device: usize) -> Result<(), Failure> {
+    let copy = last_group_copy(world, group)?;
+    let epoch = epoch_of_copy(&copy, group.suite).ok_or("the group copy is shorter than its next owner key proof")?;
+    owner_goes_back_to(world, group, epoch)?;
+    let policy = std::mem::take(&mut world.store_policy);
+    world.answer_held_stores(device)?;
+    world.start_session(device)?;
+    make_host(world, test, group, device)?;
+    world.store_policy = policy;
+    Ok(())
+}
+
+/// Takes one step; the statuses of the calls are judged from the history afterwards.
+fn take(
+    world: &mut World,
+    random: &mut Random,
+    (test, group): (&str, &mut Group),
+    action: Action,
+    round: u64,
+) -> Result<(), String> {
+    let told = |failure: Failure| format!("{failure:?}");
+    let members = devices(group);
+    let host = group.host.device;
+    let (device, _) = members.get(pick(random, members.len())).cloned().ok_or("no device")?;
+    let (other, other_reference) = members.get(pick(random, members.len())).cloned().ok_or("no device")?;
+    match action {
+        Action::Deliver => {
+            world.step()?;
+        }
+        Action::AnswerStores => answer_the_oldest(world, random, device)?,
+        Action::Transfer if device != other && powered(world, device) => {
+            send_a_transfer(world, device, &other_reference)?;
+        }
+        Action::NewSession => {
+            world.start_session(device)?;
+        }
+        Action::PowerFailure => starts_again(world, device)?,
+        Action::NextDeadline => {
+            world.advance_to_next_deadline()?;
+        }
+        Action::Suspension if other != host => suspend_or_cancel(world, random, host, &other_reference)?,
+        Action::NextGroupState => approve_next_name(world, host, round)?,
+        Action::OwnerKeyUpdate => update_owner_key(world, group).map_err(told)?,
+        Action::NewHost if device != host => change_host(world, test, group, device).map_err(told)?,
+        _ => {}
+    }
+    world.observe()
+}
+
+/// Storage and the network fail no more, and every device starts once more from the records it holds: the
+/// group works again.
+fn recovers(world: &mut World, test: &str, group: &Group) -> Result<(), Failure> {
+    world.store_policy = StorePolicy::default();
+    world.faults = Faults::default();
+    for (device, _) in devices(group) {
+        starts_again(world, device)?;
+        settle_network(world, test)?;
+    }
+    approve(world, test, group, &[Change::GroupName(NAME_AFTER_THE_SCHEDULE)])?;
+    works_again(world, test, group)
+}
+
+/// Plays the schedule with the seed `seed`: gives what it found, and its account goes into the results if it
+/// was asked for alone.
+fn play(test: &str, seed: u64, is_asked: bool, watchdog: &Watchdog) -> Result<Vec<String>, Failure> {
+    const SECTION: &str = "api.md 3.1, 5.2, 9.1; models/bus/bus.pyv";
+    let suite = suite_of(seed, &supported_suites()).ok_or("no cipher suite has the schedule")?;
+    let schedule = format!("{}={seed}: schedule in suite 0x{:04X}", fuzz::SCHEDULE_SEED_VARIABLE, suite.0);
+    let mut world = World::new(seed);
+    let mut group = group_with_members(&mut world, test, suite, MEMBERS)?;
+    world.faults = Faults { drop_one_in: DROP_ONE_IN, duplicate_one_in: DUPLICATE_ONE_IN, reorder: true };
+    world.store_policy.wait_one_in = WAIT_ONE_IN;
+    let mut random = Random::new(world.seed);
+    let mark = world.mark();
+    let mut steps = Vec::new();
+    let mut found = Vec::new();
+    for round in 0..SCHEDULE_STEPS {
+        let action = ACTIONS.get(pick(&mut random, ACTIONS.len())).copied().unwrap_or(Action::Deliver);
+        let all_fail = random.chance(1, STEP_OF_FAILURES_ONE_IN);
+        world.store_policy.failure_one_in = if all_fail { EVERY_REQUEST } else { FAILURE_ONE_IN };
+        let label = format!("{schedule}, step {round} ({action:?})");
+        steps.push((world.mark(), label.clone()));
+        watchdog.begin(watchdog.too_long(test, SECTION, world.seed, &label));
+        let outcome = take(&mut world, &mut random, (test, &mut group), action, round);
+        watchdog.end();
+        if let Err(error) = outcome {
+            found.push(format!("{label}: {error}"));
+            break;
+        }
+    }
+    let unlawful = unlawful_calls(&world, mark, a_group_with_failing_storage_admits);
+    if !unlawful.is_empty() {
+        found.push(format!("{schedule}: calls that returned a status not given to them: {unlawful:?}"));
+    }
+    steps.push((world.mark(), format!("{schedule}, after its steps")));
+    if world.violations().is_empty() && found.is_empty() {
+        if let Err(failure) = recovers(&mut world, test, &group) {
+            found.push(format!("{schedule}, after its steps, with storage that works: {failure:?}"));
+        }
+    }
+    let answers = devices(&group).iter().fold((0, 0), |(made, failed), (device, _)| {
+        let answers = world.writes_since(cpb_simulator::Participant::Device(*device), mark);
+        let carried_out = answers.iter().filter(|written| **written).count();
+        (carried_out.saturating_add(made), answers.len().saturating_sub(carried_out).saturating_add(failed))
+    });
+    let claim = Claim {
+        test,
+        requirements: &[],
+        section: SECTION,
+        expected: "a group whose applications carry out, fail or delay each write and deletion, and whose devices lose \
+                   their power at any moment, keeps the properties of the bus model; every device starts from the \
+                   records it holds with CPB_STATUS_OK, every call returns a status the text gives it, no core makes \
+                   failed requests again without end, and the group works once storage does",
+        strength: Strength::Required,
+    };
+    let observed = format!(
+        "{schedule}: {} steps; store requests carried out {}, failed {}; findings: {found:?}",
+        steps.len(),
+        answers.0,
+        answers.1
+    );
+    record(&world, claim, &observed, found.is_empty())?;
+    if is_asked && !found.is_empty() {
+        tell_the_run(&mut world, test, &group, &steps)?;
+    }
+    Ok(found)
+}
+
+/// Random schedules of a group whose storage fails and waits as chance has it: every device starts again from
+/// the records it holds, the oracle of the bus model holds after every step, every call returns a status the
+/// text gives it, and the group works again once storage and the network do.
+#[test]
+#[ignore = "needs an implementation of include/cpb.h"]
+fn fuzz_schedules_with_failing_storage() -> Result<(), Failure> {
+    const TEST: &str = "tests/conformance/tests/fuzz_failing_storage.rs::fuzz_schedules_with_failing_storage";
+    if supported_suites().is_empty() {
+        return Err(Failure::from(format!("{TEST}: the library supports no cipher suite (format 4.11)")));
+    }
+    let watchdog = Watchdog::start_for(OWNER_SIGNATURES_OF_A_STEP);
+    let run_seed = fuzz::run_seed(SEED)?;
+    let asked = fuzz::schedule_seed_asked()?;
+    let schedules: Vec<u64> = match asked {
+        Some(seed) => vec![seed],
+        None => (0..fuzz::inputs().div_ceil(SCHEDULE_STEPS).max(1)).map(|schedule| run_seed ^ schedule).collect(),
+    };
+    let all_steps = u64::try_from(schedules.len()).unwrap_or(u64::MAX).saturating_mul(SCHEDULE_STEPS);
+    let mut failed = Vec::new();
+    for (played, seed) in (1_u64..).zip(schedules) {
+        failed.extend(play(TEST, seed, asked.is_some(), &watchdog)?);
+        fuzz::progress(TEST, played.saturating_mul(SCHEDULE_STEPS), all_steps);
+    }
+    fail_if_any(TEST, run_seed, &failed)
+}

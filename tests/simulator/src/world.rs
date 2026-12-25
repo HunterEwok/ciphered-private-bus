@@ -30,9 +30,9 @@ const MOST_RECENT_ADDRESS: u32 = 0;
 pub const DEFAULT_STORAGE_FAILURE_CODE: i32 = -5;
 /// The code given with a write that was made (`cpb.h`, `cpb_core_confirm_store`).
 const NO_PLATFORM_CODE: i32 = 0;
-/// The most deletions of `kept_at_deletion` that fail in one run: a core that asks again each time at once
-/// would never be quiet.
-const MOST_KEPT_DELETIONS: usize = 64;
+/// The most store requests of a device that fail before it is quiet: a core that asks again each time at once
+/// would never be.
+const MOST_FAILURES_WITHOUT_QUIET: usize = 64;
 
 /// What a device did with a message given quietly (`World::inject_quietly`).
 #[derive(Clone, Debug)]
@@ -145,11 +145,13 @@ pub struct StorePolicy {
     /// Whether requests wait for the test to answer them, so that the power can fail between a
     /// request and its confirmation.
     pub hold: bool,
+    /// One request in this many waits as with `hold`, while the others are answered; 0 for none.
+    pub wait_one_in: u64,
 }
 
 impl Default for StorePolicy {
     fn default() -> Self {
-        Self { failure_one_in: 0, underlying_code: DEFAULT_STORAGE_FAILURE_CODE, hold: false }
+        Self { failure_one_in: 0, underlying_code: DEFAULT_STORAGE_FAILURE_CODE, hold: false, wait_one_in: 0 }
     }
 }
 
@@ -271,6 +273,8 @@ pub struct World {
     pub kept_at_deletion: Vec<(usize, cpb_record_kind)>,
     /// How many deletions have failed because of `kept_at_deletion`.
     pub kept_deletions: usize,
+    /// How many store requests failed since the device that asked was last quiet.
+    failures_without_quiet: usize,
     /// What the network does in `run`.
     pub faults: Faults,
     /// The key store outside the library, for every key no group owner of the world holds.
@@ -319,6 +323,7 @@ impl World {
             left_unconfirmed: Vec::new(),
             kept_at_deletion: Vec::new(),
             kept_deletions: 0,
+            failures_without_quiet: 0,
             faults: Faults::default(),
             signer: Box::new(HoldingSigner),
             given_to_application: Vec::new(),
@@ -618,6 +623,7 @@ impl World {
             let mut stores = self.take_device_outputs(position, outputs)?;
             stores.retain(|store| self.is_answered(position, store));
             if stores.is_empty() {
+                self.failures_without_quiet = 0;
                 return Ok(());
             }
             for store in &stores {
@@ -627,8 +633,10 @@ impl World {
     }
 
     /// Whether the application answers a store request of a device at once.
-    fn is_answered(&self, position: usize, store: &StoreRequest) -> bool {
+    fn is_answered(&mut self, position: usize, store: &StoreRequest) -> bool {
+        let wait_one_in = self.store_policy.wait_one_in;
         !self.store_policy.hold
+            && (wait_one_in == 0 || !self.random.chance(1, wait_one_in))
             && !self.left_unconfirmed.iter().any(|(device, kind)| *device == position && kind.0 == store.name.kind)
     }
 
@@ -890,8 +898,8 @@ impl World {
     ///
     /// # Errors
     ///
-    /// The participant does not exist or has no power, the library refused the answer, or it asked for a
-    /// deletion of `kept_at_deletion` too many times.
+    /// The participant does not exist or has no power, the library refused the answer, or it asks again at
+    /// once each time a request fails and is never quiet.
     pub fn answer_store(&mut self, participant: Participant, store: &StoreRequest) -> Result<(), String> {
         let policy = self.store_policy;
         let is_kept = matches!(store.operation, Operation::Delete)
@@ -901,11 +909,18 @@ impl World {
                 .any(|(device, kind)| Participant::Device(*device) == participant && kind.0 == store.name.kind);
         if is_kept {
             self.kept_deletions = self.kept_deletions.saturating_add(1);
-            if self.kept_deletions > MOST_KEPT_DELETIONS {
-                return Err(format!("{participant:?} asked for a deletion again after {MOST_KEPT_DELETIONS} failed"));
-            }
         }
         let written = !is_kept && (policy.failure_one_in == 0 || !self.random.chance(1, policy.failure_one_in));
+        if !written {
+            self.failures_without_quiet = self.failures_without_quiet.saturating_add(1);
+            if self.failures_without_quiet > MOST_FAILURES_WITHOUT_QUIET {
+                return Err(format!(
+                    "{participant:?} asked for a write or a deletion again at once after each of \
+                     {MOST_FAILURES_WITHOUT_QUIET} that failed, the last of record {:?}",
+                    store.name
+                ));
+            }
+        }
         let code = if written { NO_PLATFORM_CODE } else { policy.underlying_code };
         let call = match participant {
             Participant::Device(position) => {
@@ -940,6 +955,7 @@ impl World {
         loop {
             let stores = self.device(position)?.poll_stores()?;
             if stores.is_empty() {
+                self.failures_without_quiet = 0;
                 return Ok(());
             }
             for store in &stores {
@@ -970,10 +986,10 @@ impl World {
         for store in &unconfirmed {
             self.answer_store(participant, store)?;
         }
-        let holding = self.store_policy.hold;
-        self.store_policy.hold = false;
+        let policy = self.store_policy;
+        self.store_policy = StorePolicy { hold: false, wait_one_in: 0, ..policy };
         let settled = self.settle(participant);
-        self.store_policy.hold = holding;
+        self.store_policy = policy;
         settled
     }
 

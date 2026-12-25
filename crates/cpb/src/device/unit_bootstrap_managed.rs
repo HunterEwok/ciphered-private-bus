@@ -52,6 +52,8 @@ const FIRST_EXCHANGE: usize = 0;
 const COPY_PART: usize = 512;
 /// The index of the record with the number of the group state shown.
 const ONLY_INDEX: u32 = 0;
+/// The owner key updates of a test that makes more than one.
+const UPDATES: usize = 2;
 /// More rounds of messages than any test needs.
 const MOST_ROUNDS: usize = 64;
 /// Bytes of a transfer.
@@ -374,6 +376,53 @@ fn an_owner_key_update_closes_the_codes_the_host_issued_and_frees_their_places()
     assert_eq!(settle(&mut nodes, &mut storages), [(HOST, Rule::BootstrappingCode)]);
     assert!(!nodes[NEW].core.is_bootstrapped());
     bootstrap(&mut nodes, &mut storages, NEW);
+}
+
+/// Fills the table of events of `node` but for one place.
+fn leave_room_for_one_event(node: &mut Node<'_>) {
+    while node.core.events.room(node.core.event_table) > 1 {
+        node.core.report(Event::SessionStarted).unwrap();
+    }
+}
+
+#[test]
+fn codes_closed_while_the_events_are_not_taken_free_their_places_and_are_all_told() {
+    let keys = OwnerKeys::new();
+    let mut memories = memories(&config(), PAIR);
+    let (mut nodes, mut storages) = created_group(&mut memories, &keys);
+    let (host, storage) = (&mut nodes[HOST], &mut storages[HOST]);
+    host.take_events();
+    host.events.clear();
+    let mut issued = Vec::new();
+    for after in 0..UPDATES {
+        issued.push((0..TEST_CODES).map(|_| issue(host, None).1).collect::<Vec<_>>());
+        assert!(!has_room_for_a_code(host));
+        if after == 0 {
+            leave_room_for_one_event(host);
+        }
+        update(host, &keys, after);
+        while storage.store_next(&mut host.core).is_some() {}
+    }
+    // The second update waits until the application was told of the codes that the first one closed.
+    assert_eq!(host.core.state().epoch, NEXT_EPOCH);
+    storage.store_all(host);
+    host.take_events();
+    assert_eq!(host.core.state().epoch, NEXT_EPOCH + 1);
+    let told: Vec<_> = host
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            Event::EpochChanged { epoch, .. } => Some((None, u32::from(*epoch))),
+            Event::BootstrappingCodeClosed { reason, code_id, .. } => Some((Some(*reason), *code_id)),
+            _ => None,
+        })
+        .collect();
+    let closed = |code_id| (Some(CodeCloseReason::OwnerKeyUpdated), code_id);
+    let expected: Vec<_> = (NEXT_EPOCH..)
+        .zip(issued)
+        .flat_map(|(epoch, codes)| core::iter::once((None, u32::from(epoch))).chain(codes.into_iter().map(closed)))
+        .collect();
+    assert_eq!(told, expected);
 }
 
 #[test]

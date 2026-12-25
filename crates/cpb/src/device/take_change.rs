@@ -275,6 +275,8 @@ impl Core<'_> {
     /// 11.6, step 2).
     fn take_made_update(&mut self) -> Result<(), Failure> {
         let hosts = self.is_group_host();
+        // The codes that the update before closed are told of first, and take the room until all are.
+        self.report_closed_codes()?;
         if !self.has_room_for_change(hosts) {
             return Ok(());
         }

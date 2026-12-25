@@ -172,6 +172,32 @@ fn only_an_open_code_of_the_two_forms_of_a_host_is_one_it_issued() {
 }
 
 #[test]
+fn a_code_closed_by_an_owner_key_update_frees_its_place_before_it_is_told() {
+    let mut table: Vec<CodeSlot> = vec![CodeSlot::default()];
+    let mut codes = OpenCodes { last_code_id: u32::MAX - 1 };
+    let closed_as = |table: &mut [CodeSlot]| {
+        assert!(OpenCodes::close(table, 0, CodeCloseReason::OwnerKeyUpdated, KeyReference::NONE));
+    };
+    let first = codes.open(&mut table, new_code(1), OPENED, VALID_SECONDS).unwrap();
+    closed_as(&mut table);
+    assert!(OpenCodes::has_room(&table));
+    // The number of a code still to be told is given to no other.
+    let mut codes = OpenCodes { last_code_id: first - 1 };
+    let second = codes.open(&mut table, new_code(2), OPENED, VALID_SECONDS).unwrap();
+    assert_eq!((first, second), (u32::MAX, 1));
+    // A second one keeps the place, and none is lost.
+    closed_as(&mut table);
+    assert!(!OpenCodes::has_room(&table));
+    let told: Vec<u32> = core::iter::from_fn(|| OpenCodes::take_closed(&mut table)).map(|code| code.code_id).collect();
+    assert_eq!(told, [first, second]);
+    assert!(OpenCodes::has_room(&table));
+    codes.open(&mut table, new_code(3), OPENED, VALID_SECONDS).unwrap();
+    closed_as(&mut table);
+    OpenCodes::erase(&mut table);
+    assert!(OpenCodes::take_closed(&mut table).is_none());
+}
+
+#[test]
 fn the_time_of_a_code_does_not_pass_the_end_of_time() {
     let (mut table, mut codes) = (table(), OpenCodes::default());
     codes.open(&mut table, new_code(1), u64::MAX - 1, u32::MAX).unwrap();

@@ -250,7 +250,7 @@ impl Stand {
         };
         let position = self.position(party)?;
         let device = self.world.devices.get_mut(position).ok_or("no such device")?;
-        let config = configuration(setup.limits, setup.max_open_transfers);
+        let config = configuration(setup.limits, &device.config.limits);
         let made = Protocols::make(Some(&mut *device), &config, Offered::Fit);
         let refused = match &made {
             Ok(protocols) => protocols.define(&setup),

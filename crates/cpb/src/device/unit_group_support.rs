@@ -143,12 +143,22 @@ pub(super) struct TestGroup {
     pub(super) lines: Vec<TestLine>,
     /// `group_state_number` of the group state it signs.
     pub(super) group_state_number: u32,
+    /// `application_data_hash` of the group state it signs.
+    pub(super) application_data_hash: Vec<u8>,
     /// A `key_root` signed in place of the root of the key tree, to test its check.
     pub(super) key_root_override: Option<Vec<u8>>,
     /// A `line_count` signed in place of the number of the lines, to test the proofs against it.
     pub(super) line_count_override: Option<u16>,
     /// The signed `GroupState`, whole.
     pub(super) state: Vec<u8>,
+}
+
+/// The first byte of the application data hash of a [`TestGroup`].
+pub(super) const FIRST_DATA_HASH_BYTE: u8 = 0xD0;
+
+/// An application data hash of `suite` that begins with `first`, with another value in each byte.
+pub(super) fn test_data_hash(suite: CipherSuite, first: u8) -> Vec<u8> {
+    core::iter::successors(Some(first), |byte| Some(byte.wrapping_add(1))).take(suite.lengths().hash).collect()
 }
 
 impl TestGroup {
@@ -178,6 +188,7 @@ impl TestGroup {
             owner_private,
             owner_public,
             next_owner_key_hash: vec![UNCHECKED_HASH_BYTE; suite.lengths().hash],
+            application_data_hash: test_data_hash(suite, FIRST_DATA_HASH_BYTE),
             epoch: TEST_EPOCH,
             host,
             lines,
@@ -496,6 +507,7 @@ impl TestGroup {
             host: self.host,
             max_session_lifetime: TEST_SESSION_LIFETIME,
             group_name_hash: &group_name_hash,
+            application_data_hash: &self.application_data_hash,
             line_count: self.line_count_override.unwrap_or_else(|| self.line_count()),
             root: &root,
             key_root: &key_root,

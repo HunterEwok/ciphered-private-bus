@@ -7,7 +7,7 @@
 //!
 //! The logical device takes each packet number of a transfer once and none after the packet marked
 //! last ([format 9.5]). A transfer is therefore whole when as many packets were taken as the number
-//! of the last one says, and no list of packet numbers is needed.
+//! of the last one says. Which packets can still come, its window tells ([`crate::window`]).
 //!
 //! [format 9.5]: https://github.com/HunterEwok/ciphered-private-bus/blob/main/docs/spec/format.md
 
@@ -73,12 +73,15 @@ pub struct IncomingTransfer {
     pub(crate) receive_limit: u32,
     /// Data packets taken.
     pub(crate) taken: u32,
+    /// Every packet number up to it was taken, or left the window of the logical device.
+    pub(crate) passed: u32,
     /// The number of the packet marked last, once taken.
     pub(crate) last: Option<u32>,
     /// Its message is not wanted: the transfer is forgotten if it does not end by itself.
     pub(crate) discarded: bool,
-    /// The logical device was told to forget it.
-    pub(crate) forgotten: bool,
+    /// The logical device was told to forget it, or a new session or group state has ended it since and
+    /// its number belongs to other transfers now: the logical device is told nothing of it any more.
+    pub(crate) released: bool,
     /// It took the place of an open transfer with the same number, whose end is still to be reported.
     pub(crate) replaced_open: bool,
 }
@@ -97,7 +100,7 @@ impl IncomingTransfer {
 
     /// The logical device can take a further packet of it.
     pub(crate) fn is_open(&self) -> bool {
-        self.taken < self.last.unwrap_or(self.max_length).min(self.receive_limit)
+        self.passed < self.last.unwrap_or(self.max_length).min(self.receive_limit)
     }
 }
 
@@ -109,8 +112,8 @@ pub(crate) fn find_open(table: &[Option<IncomingTransfer>], sender: &KeyReferenc
 }
 
 /// Puts `transfer` into the table: in a free place, or that of the oldest transfer whose packets are
-/// all taken, or, in a table with too few places, of the oldest one.
-pub(crate) fn insert(table: &mut [Option<IncomingTransfer>], transfer: IncomingTransfer) {
+/// all taken, or, in a table with too few places, of the oldest one. Gives the place.
+pub(crate) fn insert(table: &mut [Option<IncomingTransfer>], transfer: IncomingTransfer) -> Option<usize> {
     let place = free_place(table).or_else(|| {
         table
             .iter()
@@ -118,10 +121,9 @@ pub(crate) fn insert(table: &mut [Option<IncomingTransfer>], transfer: IncomingT
             .filter_map(|(place, entry)| entry.as_ref().map(|entry| (place, entry)))
             .min_by_key(|(_, entry)| (entry.is_open(), entry.order))
             .map(|(place, _)| place)
-    });
-    if let Some(entry) = place.and_then(|place| table.get_mut(place)) {
-        *entry = Some(transfer);
-    }
+    })?;
+    *table.get_mut(place)? = Some(transfer);
+    Some(place)
 }
 
 /// The next discarded transfer to forget: one that is still open, while no transfer of the same
@@ -131,10 +133,14 @@ pub(crate) fn next_to_forget(table: &[Option<IncomingTransfer>]) -> Option<usize
     table.iter().position(|entry| {
         entry.as_ref().is_some_and(|entry| {
             entry.discarded
-                && !entry.forgotten
+                && !entry.released
                 && entry.is_open()
                 && !table.iter().flatten().any(|other| {
-                    other.sender == entry.sender && other.number < entry.number && other.is_open() && !other.discarded
+                    other.sender == entry.sender
+                        && other.number < entry.number
+                        && other.is_open()
+                        && !other.discarded
+                        && !other.released
                 })
         })
     })

@@ -456,6 +456,7 @@ class Server:
             "boot_count": device.boot_count,
             "epoch": device.epoch,
             "group_state_number": device.group_state["group_state_number"] if device.group_state else None,
+            "application_data_hash": device.group_state["application_data_hash"].hex() if device.group_state else None,
             "host": device.is_host,
             "named": device.own_line is not None,
             "certificate": device.certificate_in_session,

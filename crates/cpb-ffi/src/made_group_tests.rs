@@ -23,6 +23,7 @@ use core::slice;
 
 use cpb::codec::CipherSuite;
 use cpb::crypto::suite_crypto;
+use cpb::device::events::EVENT_KIND_EPOCH_CHANGED;
 use cpb::device::names::Rule;
 use cpb::status::Status;
 
@@ -37,7 +38,8 @@ use crate::session_api::{Transmit, cpb_core_poll_transmit};
 /// The two devices, by their place.
 pub(crate) const HOST: usize = 0;
 pub(crate) const OTHER: usize = 1;
-const HOST_LINE: u16 = 0;
+/// The line of the host in the group.
+pub(crate) const HOST_LINE: u16 = 0;
 const HOST_NAME: &[u8] = b"host";
 const GROUP_NAME: &[u8] = b"home";
 /// The session lifetime of the group, in seconds.
@@ -47,8 +49,6 @@ pub(crate) const TIME: u64 = 1_000;
 /// How long a bootstrapping code stays open, in seconds, and more bytes than it has.
 pub(crate) const VALID_SECONDS: u32 = 60;
 const CODE_ROOM: usize = 16_384;
-/// The first bytes of the candidates of the owner key and of the next owner key.
-const OWNER_KEYS: [u8; 2] = [0x20, 0x28];
 /// The most rounds in which two devices with nothing to wait for take what they have for each other.
 const ROUNDS: usize = 4;
 
@@ -58,8 +58,9 @@ pub(crate) fn ok(value: u32) {
     assert_eq!(status(value), Status::Ok);
 }
 
-/// Polls the events of `core` and writes its records until neither waits.
-pub(crate) fn poll_all(core: *mut CoreHandle) {
+/// Polls the events of `core` and writes its records until neither waits; the epochs it reports.
+pub(crate) fn poll_all(core: *mut CoreHandle) -> Vec<u16> {
+    let mut epochs = Vec::new();
     loop {
         store_all(core);
         // SAFETY: plain data, filled by the call.
@@ -68,9 +69,12 @@ pub(crate) fn poll_all(core: *mut CoreHandle) {
         // SAFETY: the core is live and the structure is the test's.
         let polled = status(unsafe { cpb_core_poll_event(core, &raw mut event) });
         if polled == Status::Empty {
-            return;
+            return epochs;
         }
         assert_eq!(polled, Status::Ok);
+        if event.kind == EVENT_KIND_EPOCH_CHANGED {
+            epochs.push(state_of(core).epoch);
+        }
     }
 }
 
@@ -135,29 +139,52 @@ pub(crate) fn code_number_of_request(host: &Device) -> Vec<u8> {
     unsafe { slice::from_raw_parts(request.code_number.bytes, request.code_number.length) }.to_vec()
 }
 
-/// Makes `host` the host of a group of `suite` that its owner makes on it.
-pub(crate) fn make_group(suite: CipherSuite, host: &Device) {
-    let keys = OWNER_KEYS.map(|first| owner_key(suite_crypto(suite).unwrap(), first));
-    let [(_, owner), (_, next)] = &keys;
+/// The key pairs of the group owner in `suite`, each a private and a public key, from candidates that begin with the
+/// bytes `firsts`.
+pub(crate) fn owner_keys<const KEYS: usize>(suite: CipherSuite, firsts: [u8; KEYS]) -> [(Vec<u8>, Vec<u8>); KEYS] {
+    let crypto = suite_crypto(suite).unwrap();
+    firsts.map(|first| owner_key(crypto, first))
+}
+
+/// Adds the line of the device that `code_number` names, or of the host itself, to the draft of `host`.
+pub(crate) fn add_line(host: &Device, code_number: &[u8], name: &[u8], line: u16) {
+    let mut index = u16::MAX;
+    let number = if code_number.is_empty() { null() } else { code_number.as_ptr() };
+    // SAFETY: the core is live and the pointers are null or to values of the test.
+    ok(unsafe {
+        cpb_core_draft_add_member(host.core, number, code_number.len(), name.as_ptr(), name.len(), &raw mut index)
+    });
+    assert_eq!(index, line);
+}
+
+/// The group owner approves the draft of `host`, and its records are written.
+pub(crate) fn approve(host: &Device, keys: &[(Vec<u8>, Vec<u8>)]) {
+    // SAFETY: the core is live.
+    ok(unsafe { cpb_core_approve_draft(host.core, TIME) });
+    // The random seed of the salts is written before the group owner is asked to sign.
+    store_all(host.core);
+    assert_eq!(sign(host.core, keys).len(), 1);
+    store_all(host.core);
+}
+
+/// Makes `host` the host of a group of `suite` that its owner makes on it: the first of `keys` is the owner key, the
+/// second the next one.
+pub(crate) fn make_group(suite: CipherSuite, host: &Device, keys: &[(Vec<u8>, Vec<u8>)]) {
+    let [(_, owner), (_, next), ..] = keys else { panic!("a group needs an owner key and the next one") };
     let suite = u32::from(suite.value());
     // SAFETY: the core is live and the bytes are the test's, here and below.
     ok(unsafe { cpb_core_create_group(host.core, suite, owner.as_ptr(), owner.len(), next.as_ptr(), next.len()) });
-    assert_eq!(sign(host.core, &keys).len(), 1);
+    assert_eq!(sign(host.core, keys).len(), 1);
     store_all(host.core);
-    let mut line = u16::MAX;
-    // SAFETY: as above; the host itself has no code number.
+    // SAFETY: as above.
+    ok(unsafe { cpb_core_draft_begin(host.core) });
+    add_line(host, &[], HOST_NAME, HOST_LINE);
+    // SAFETY: as above.
     unsafe {
-        ok(cpb_core_draft_begin(host.core));
-        ok(cpb_core_draft_add_member(host.core, null(), 0, HOST_NAME.as_ptr(), HOST_NAME.len(), &raw mut line));
         ok(cpb_core_draft_set_session_lifetime(host.core, LIFETIME));
         ok(cpb_core_draft_set_group_name(host.core, GROUP_NAME.as_ptr(), GROUP_NAME.len()));
-        ok(cpb_core_approve_draft(host.core, TIME));
     }
-    assert_eq!(line, HOST_LINE);
-    // The random seed of the salts is written before the group owner is asked to sign.
-    store_all(host.core);
-    assert_eq!(sign(host.core, &keys).len(), 1);
-    store_all(host.core);
+    approve(host, keys);
 }
 
 /// Begins the bootstrapping of `new` with a code of `host`; `name` is the name it proposes.

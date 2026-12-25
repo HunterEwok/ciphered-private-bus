@@ -150,14 +150,13 @@ here.
 ### 1.2. Terminology
 
 The terms of the bus (group, group member, group owner, host, group state, group state certificate,
-epoch, owner key, owner key update, group closure, session, session announcement, session key
-pair, session lifetime, pipe, boot count, bootstrapping, stop, suspension, key revocation, cipher
-suite, packet, setup packet, transfer, payload, end-of-transfer flag, application protocol,
-display name, specification version, transport) are used as the Glossary [GLOSSARY] defines them.
-The structure `Group` (Section 5) names a group in one
-epoch, by its owner key, its epoch number and the hash of the next owner key; the word group keeps the
-meaning of the Glossary. This
-document adds the following terms for parts of messages.
+epoch, owner key, owner key update, group closure, session, session announcement, session key pair,
+session lifetime, pipe, boot count, bootstrapping, stop, suspension, key revocation, cipher suite,
+packet, setup packet, transfer, payload, end-of-transfer flag, application protocol, application
+data hash, display name, specification version, transport) are used as the Glossary [GLOSSARY]
+defines them. The structure `Group` (Section 5) names a group in one epoch, by its owner key, its
+epoch number and the hash of the next owner key; the word group keeps the meaning of the Glossary.
+This document adds the following terms for parts of messages.
 
 - **Key reference.** The hash of the public key of a device (Section 10.4).
 - **Session reference.** The hash of the public key of a session key pair (Section 10.4).
@@ -456,7 +455,8 @@ Every value of a `uint16` application protocol number is allowed: the bus does n
 (Section 5).
 
 The bus has no error messages: a device that discards a message sends nothing in answer, and the
-sender learns of the discard only through its application, if at all ([GOALS], Outside the Bus).
+sender learns of the discard only through its application, if at all ([GOALS], Outside the Bus). The
+exceptions are the cases for which Sections 7.3, 7.5, 9.9 and 9.11 say what the device then sends.
 
 ### 3.6. Invariants
 
@@ -774,6 +774,10 @@ opaque TreeHash[Nh];               /* a node of the tree of lines, Section 6.2 *
 - **Display name.** UTF-8 [RFC3629], 1 to `max_display_name_length` bytes. The bus neither checks nor interprets it
   ([GLOSSARY], Display name). A SaltedName is a display name with a random salt that the group owner
   chooses for it, so that the name cannot be found by trying candidates against its hash.
+- **Application data hash.** Nh bytes that the application gives the group owner to approve with the
+  group state ([GLOSSARY], Application data hash). The bus neither computes nor interprets them and
+  accepts any value. The application protocol defines what the data is, how it is hashed and how it
+  reaches the devices.
 - **Application protocol.** The number that tells the application how to read the payload of a
   transfer. The bus does not interpret it ([GOALS], goal 3) and takes every value. Values
   0xF000-0xFFFF are for private use within a group; other values are assigned as Section 16.4 says;
@@ -795,6 +799,7 @@ struct {
     LineIndex host;
     uint32 max_session_lifetime;        /* seconds */
     opaque group_name_hash[Nh];
+    opaque application_data_hash[Nh];
     uint16 line_count;                  /* 1 .. max_members */
     opaque root[Nh];
     opaque key_root[Nh];
@@ -807,6 +812,9 @@ struct {
   at least `min_session_lifetime`; a GroupState with a smaller value is malformed (Section 3.5).
 - `group_name_hash` is `RefHash("CPB group name", group_name)` over the SaltedName of the display
   name of the group (Sections 6.3 and 10.4).
+- `application_data_hash` is the hash of the data of the applications that the group owner approves
+  with the group state (Section 5). The bus neither computes nor interprets it: the application
+  gives the value, and a device accepts any. Nh zero bytes mean that there is no such data.
 - `line_count` is the number of lines, the tree size that an inclusion proof needs
   ([RFC9162], Section 2.1.3.2).
 - `root` is the root of the tree of lines (Section 6.2).
@@ -1359,7 +1367,7 @@ and discards a HostLine whose `group_state` names it as host. A host that takes 
 `group_state` names another host, which check 4 lets it do only while it holds no group state of the
 epoch the message reaches, stops being the host at once and goes on as Section 11.6 says of the
 former host. With `default_kept_owner_key_updates` owner key updates, the default number the host
-keeps, and the receiver's line, a HostLine is at most 78 830 bytes in suite 0x0001 and 4 209 597
+keeps, and the receiver's line, a HostLine is at most 78 862 bytes in suite 0x0001 and 4 209 629
 bytes in suite 0x0002.
 
 The host itself sends a HostLine in two cases besides that of Section 7.6, each only once it has
@@ -1580,9 +1588,8 @@ struct {
 `code_secret` is 32 random bytes. The bootstrapping code carries no expiry time: the host keeps the
 code and its time limit in volatile memory only and closes it when the limit passes or when
 bootstrapping succeeds. After a restart the host holds no open code. A code issued by the host names
-the Group of one epoch, so after an owner key update no new device is bootstrapped with it, although
-it stays open until its limit passes; a code issued by the new device names no Group and serves in
-any epoch.
+the Group of one epoch, so the host closes such codes when it takes an owner key update. A code
+issued by the new device names no Group and serves in any epoch.
 
 ### 8.2. New Device Announcement
 
@@ -1971,18 +1978,18 @@ A sender that would need a sequence number above 2^64 - 1 begins a new session.
 
 A sender also counts, for each key, the packets it seals under it, each weighted by its length as a
 failed packet is (Section 9.10), and MUST NOT seal a packet that would bring the count above Nseal
-of the cipher suite; it begins a new session instead, which brings new keys. In suite 0x0005 it
-also begins a new session before the sequence number exceeds 2^42 - 1, SNMAX of
-TLS_GOSTR341112_256_WITH_KUZNYECHIK_MGM_S ([RFC9367], Section 4.1.3). For AES-256-GCM the
-chance of telling q packets of s blocks in all from random data is at most (s + q + 1)^2 / 2^129
+of the cipher suite; it begins a new session instead, which brings new keys. In suite 0x0005 it also
+begins a new session before the sequence number exceeds 2^42 - 1, SNMAX of
+TLS_GOSTR341112_256_WITH_KUZNYECHIK_MGM_S ([RFC9367], Section 4.1.3). For AES-256-GCM the chance of
+telling q packets of s blocks in all from random data is at most (s + q + 1)^2 / 2^129
 ([AEAD-LIMITS], Section 6.2.1); the weighted count is s + q, and Nseal = 2^36 - 1 keeps that chance
 at or below 2^-57, the target of [RFC9001], Appendix B; the same holds for SM4-GCM in suite 0x0006
 (Section 4.8). For MGM in suite 0x0005 the chance is at most 3(s + 4q)^2 / 2^128 for each key of
 TLSTREE ([RFC9058], Section 6), and a key of TLSTREE seals at most 8 packets (Section 4.7). With P
-blocks in the longest packet, 1 889 921 in that suite (a group state update packet), the sum over
-the keys of TLSTREE is at most 3 × (8P + 32) × (s + 4q) / 2^128, where s + 4q now counts every packet
-sealed under the key of the direction; every packet has at least 2 blocks of associated data, so
-s + 4q is at most twice the weighted count, and Nseal = 2^42 keeps that chance at or below 2^-57.
+blocks in the longest packet, 1 889 923 in that suite (a group state update packet), the sum over
+the keys of TLSTREE is at most 3 × (8P + 32) × (s + 4q) / 2^128, where s + 4q now counts every
+packet sealed under the key of the direction; every packet has at least 2 blocks of associated data,
+so s + 4q is at most twice the weighted count, and Nseal = 2^42 keeps that chance at or below 2^-57.
 This is a derivation from the bounds of [RFC9058], not a limit that [RFC9367] states.
 ChaCha20-Poly1305 has no such limit ("CA <= 0", [AEAD-LIMITS], Section 6.3.1), and the suites that
 use it have no Nseal.
@@ -2191,7 +2198,7 @@ struct {
   the packet.
 
 The certificate packet and the group state update packet are two kinds, so that the host does not
-send a GroupState with an owner signature (16 423 bytes in suite 0x0002) in answer to every session
+send a GroupState with an owner signature (16 455 bytes in suite 0x0002) in answer to every session
 announcement (Section 2.3).
 
 ### 9.8. Update Unavailable Packet
@@ -2261,15 +2268,16 @@ group state update packet again beside each certificate packet; the device takes
 and discards the other.
 
 The keys of a bootstrapping exchange belong to the two sessions (Section 10.2), so a new session of
-the host ends an exchange that has not ended yet. The code stays open, and the new device begins the
-bootstrapping again when its application says so. If the new device's answer comes to the host
-again, the host discards it and sends the bootstrap packet again; a new device that has taken the
-bootstrap packet takes nothing from another one of the same exchange but sends its acknowledgement
-again, since the first one may have been lost. If the new device restarts before the host has taken
-the acknowledgement, the exchange is over, the host holds no admission request, and the device,
-which holds the group state it was shown, waits for a group state that names it. Its application
-then erases what the device holds, with its device key and boot count ([GOALS], Assumptions, 4), and
-begins the bootstrapping again as that of a new device.
+the host ends an exchange that has not ended yet. The code stays open, unless an owner key update
+closes it (Section 8.1), and the new device begins the bootstrapping again when its application says
+so. If the new device's answer comes to the host again, the host discards it and sends the bootstrap
+packet again; a new device that has taken the bootstrap packet takes nothing from another one of the
+same exchange but sends its acknowledgement again, since the first one may have been lost. If the
+new device restarts before the host has taken the acknowledgement, the exchange is over, the host
+holds no admission request, and the device, which holds the group state it was shown, waits for a
+group state that names it. Its application then erases what the device holds, with its device key
+and boot count ([GOALS], Assumptions, 4), and begins the bootstrapping again as that of a new
+device.
 
 ### 9.10. Failed Authentication
 
@@ -2295,7 +2303,7 @@ The count is 2^63 there: with at most 2^36 - 1 sealed (Section 9.2) it keeps s +
 and the chance at or below 2^-64; suite 0x0006 takes the same count for SM4-GCM (Section 4.8). For
 MGM in suite 0x0005 one forgery of l blocks under a key of TLSTREE that has sealed s blocks in q
 packets succeeds with chance at most (3(s + 4q + l + 3)^2 + 2) / 2^128 ([RFC9058], Section 6). A
-key of TLSTREE seals at most 8 packets, so with P = 1 889 921 blocks in the longest packet
+key of TLSTREE seals at most 8 packets, so with P = 1 889 923 blocks in the longest packet
 (Section 9.2) each failed packet has a chance of at most 3(9P + 35)^2 / 2^128 + 2^-127, below 2^-78.
 Every failed packet adds at least 3 to the count, so a count of 2^18 allows fewer than 2^16.5 of
 them and keeps the chance at or below 2^-57; a data packet of the largest payload adds 68, so a key
@@ -2553,11 +2561,13 @@ put into a group copy, so the device makes no owner key update before it.
 
 A draft is a group state that the group owner has not approved yet. The host makes it from the group
 state it hosts, and the group owner changes in it the lines, their permissions and display names,
-the maximum session lifetime and the name of the group. The host of a draft is the device that makes
-it, so its own line stays in the draft. A draft can add the devices whose admission requests the
-host holds (Section 8.5), and has no more lines than the device can hold. The approval gives the
-group state its number (Section 6.1) and goes in this order, each step only once what the one before
-it stores is in nonvolatile memory:
+the maximum session lifetime, the name of the group and the application data hash. A draft begins
+with the `application_data_hash` of the group state it is made from, and the draft of the first
+group state with Nh zero bytes. The host of a draft is the device that makes it, so its own line
+stays in the draft. A draft can add the devices whose admission requests the host holds (Section
+8.5), and has no more lines than the device can hold. The approval gives the group state its number
+(Section 6.1) and goes in this order, each step only once what the one before it stores is in
+nonvolatile memory:
 
 1. The host asks for the owner signature of the GroupState, verifies it and stores the group state
    as approved and not yet taken, with its number.
@@ -2626,7 +2636,8 @@ struct {
 - The message has no signature of its own: everything in it is signed by the group owner with an
   owner key or a next owner key, or is covered by such a signature (Section 6.4).
 - It carries no private key, random seed or boot count, no group state certificate, suspension, key
-  revocation or copied key evidence, no group closure and no admission request.
+  revocation or copied key evidence, no group closure, no admission request and none of the data
+  that `application_data_hash` stands for.
 
 The host makes a group copy at each approval of a group state and at each owner key update (Sections
 11.3 and 11.4). A copy that is only on the host is lost with it.
@@ -2795,9 +2806,9 @@ Lists:
 
 `length` is at most 2^32 - 1, so a message other than a packet is at most 2^32 + 6 bytes. The
 largest FullGroupState, 65 535 group members whose permissions are each written as a bitmap, with
-display names of 255 bytes, is 729 141 962 bytes in suite 0x0004 (lines 65 535 × (2592 + 6 + 8192 +
+display names of 255 bytes, is 729 142 010 bytes in suite 0x0004 (lines 65 535 × (2592 + 6 + 8192 +
 48), less the 8192 bytes of the host's line, which has no permissions (Section 6.2); the bitmaps
-alone 536 854 528) and 562 479 303 bytes in suite 0x0001, well within the limit. A GroupCopy adds to
+alone 536 854 528) and 562 479 335 bytes in suite 0x0001, well within the limit. A GroupCopy adds to
 its FullGroupState at most the 65 535 owner key updates of the table above (Section 11.5) and stays
 within the limit too. Where every group member may send to every other, each set of permissions is
 at most two runs, 8 bytes (Section 5).
@@ -2872,7 +2883,7 @@ every epoch from 0 to `max_epoch` keeps 65 536 Groups: 6 488 064, 5 373 952, 172
 
 The host also keeps the FullGroupState of the group state it hosts in nonvolatile memory
 (Section 6.4): the GroupState, every GroupStateLine and the DisplayNames (Section 13.4), at most the
-largest FullGroupState (Section 13.1): 562 479 303 bytes in suite 0x0001 and 729 141 962 bytes in
+largest FullGroupState (Section 13.1): 562 479 335 bytes in suite 0x0001 and 729 142 010 bytes in
 suite 0x0004.
 
 Mbed TLS sizes its input buffer the same way, by a compile-time option with a default
@@ -2889,7 +2900,7 @@ Section 2.1.3).
 
 | Message | Suite 0x0001 | Suite 0x0002 | Suite 0x0003 | Suite 0x0004 | Suite 0x0005 | Suite 0x0006 |
 | --- | --- | --- | --- | --- | --- | --- |
-| GroupState | 280 | 16 423 | 7370 | 7434 | 407 | 280 |
+| GroupState | 312 | 16 455 | 7402 | 7482 | 439 | 312 |
 | GroupStateLine | 103 + min(2p, 4r, ceil(N/8)), at most 8295 | 1350 + min(2p, 4r, ceil(N/8)), at most 9542 | 1990 + min(2p, 4r, ceil(N/8)), at most 10 182 | 2646 + min(2p, 4r, ceil(N/8)), at most 10 838 | 102 + min(2p, 4r, ceil(N/8)), at most 8294 | 103 + min(2p, 4r, ceil(N/8)), at most 8295 |
 | InclusionProof | 4 + 32 · d, at most 516 | the same | the same | 4 + 48 · d, at most 772 | 4 + 32 · d, at most 516 | the same |
 | OwnerKeyUpdate | 271 | 16 397 | 9888 | 9920 | 461 | 271 |
@@ -2899,10 +2910,10 @@ Section 2.1.3).
 | SessionAnnouncement | 174 | 3681 | 4570 | 6256 | 173 | 174 |
 | AddressedSessionAnnouncement | 303 | 4865 | 5754 | 7920 | 301 | 303 |
 | CopiedKeyEvidence | 620 to 878 | 8847 to 11 215 | 16 353 to 18 721 | 20 397 to 23 725 | 743 to 999 | 620 to 878 |
-| HostLine with the receiver's line | 509 + 271 per owner key update + min(2p, 4r, ceil(N/8)) + 64 · d | 19 146 + 16 397 per owner key update + min(2p, 4r, ceil(N/8)) + 64 · d | 11 373 + 9888 per owner key update + min(2p, 4r, ceil(N/8)) + 64 · d | 12 749 + 9920 per owner key update + min(2p, 4r, ceil(N/8)) + 96 · d | 634 + 461 per owner key update + min(2p, 4r, ceil(N/8)) + 64 · d | 509 + 271 per owner key update + min(2p, 4r, ceil(N/8)) + 64 · d |
+| HostLine with the receiver's line | 541 + 271 per owner key update + min(2p, 4r, ceil(N/8)) + 64 · d | 19 178 + 16 397 per owner key update + min(2p, 4r, ceil(N/8)) + 64 · d | 11 405 + 9888 per owner key update + min(2p, 4r, ceil(N/8)) + 64 · d | 12 797 + 9920 per owner key update + min(2p, 4r, ceil(N/8)) + 96 · d | 666 + 461 per owner key update + min(2p, 4r, ceil(N/8)) + 64 · d | 541 + 271 per owner key update + min(2p, 4r, ceil(N/8)) + 64 · d |
 | KeyNotInGroup | 71 | the same | the same | 103 | 71 | the same |
-| AnnouncementWithState with a SessionAnnouncement | 568 + min(2p, 4r, ceil(N/8)) + 32 · d | 21 465 + min(2p, 4r, ceil(N/8)) + 32 · d | 13 941 + min(2p, 4r, ceil(N/8)) + 32 · d | 16 347 + min(2p, 4r, ceil(N/8)) + 48 · d | 693 + min(2p, 4r, ceil(N/8)) + 32 · d | 568 + min(2p, 4r, ceil(N/8)) + 32 · d |
-| HostLine with two neighbors | 474 + 271 per owner key update + 96 · d | 17 864 + 16 397 per owner key update + 96 · d | 9451 + 9888 per owner key update + 96 · d | 10 203 + 9920 per owner key update + 144 · d | 600 + 461 per owner key update + 96 · d | 474 + 271 per owner key update + 96 · d |
+| AnnouncementWithState with a SessionAnnouncement | 600 + min(2p, 4r, ceil(N/8)) + 32 · d | 21 497 + min(2p, 4r, ceil(N/8)) + 32 · d | 13 973 + min(2p, 4r, ceil(N/8)) + 32 · d | 16 395 + min(2p, 4r, ceil(N/8)) + 48 · d | 725 + min(2p, 4r, ceil(N/8)) + 32 · d | 600 + min(2p, 4r, ceil(N/8)) + 32 · d |
+| HostLine with two neighbors | 506 + 271 per owner key update + 96 · d | 17 896 + 16 397 per owner key update + 96 · d | 9483 + 9888 per owner key update + 96 · d | 10 251 + 9920 per owner key update + 144 · d | 632 + 461 per owner key update + 96 · d | 506 + 271 per owner key update + 96 · d |
 | BootstrappingCode | 172 | 155 | 2699 | 2731 | 235 | 172 |
 | BootstrappingCodeNamedDevice | 204 | 187 | 2731 | 2779 | 267 | 204 |
 | BootstrappingCodeFromDevice | 71 | the same | the same | 87 | 71 | the same |
@@ -3017,6 +3028,11 @@ The values each place assigns are kept in the registries of Section 16.
   and in the lines, so a name cannot be found from its hash by trying candidates. A group member
   learns the names of the devices it exchanges packets with, its own and that of the group, and no
   other.
+- **Application data hash.** It is under the owner signature, so it is the same for every device
+  that has taken the same group state, and the host cannot replace it. The bus does not check that
+  the application has compared the data it received with the hash: that is the work of the
+  application protocol. The hash is in the clear wherever a group state is, so data that can be
+  guessed stays hidden only if it is hashed with a random salt, as the display names are.
 - **Code secret.** The binder and the code number are in the clear and allow an offline
   search of the secret; its 256 bits make that search infeasible (Section 13.1).
 - **Short bootstrapping code.** SPAKE2+ derives "a strong shared key with no risk of disclosing the
@@ -3105,7 +3121,7 @@ The values each place assigns are kept in the registries of Section 16.
   issued and of a short code announcement covers (Section 3.4). An attacker therefore cannot make two devices agree on an older version
   or another suite; exchange between different major versions or suites is outside the bus ([GOALS],
   Outside the Bus).
-- **Large messages.** A full group state can be 729 141 962 bytes, and the owner key updates of a
+- **Large messages.** A full group state can be 729 142 010 bytes, and the owner key updates of a
   HostLine or a group state update packet up to 1 074 577 395 bytes (Section 13.1). A device learns
   the length of a message from its header before it reads the rest and checks it against the length
   the transport delivered (Section 3.5). A group member reads the owner key updates of a HostLine or
@@ -3117,9 +3133,9 @@ The values each place assigns are kept in the registries of Section 16.
   answers an unknown key with at most one KeyNotInGroup and one HostLine in each of its sessions and
   keeps only the key references it has answered, in volatile memory (Section 7.6). An announcement
   of a group member without a line in the host's group state draws at most one HostLine for each
-  session of that group member that the host takes (Section 7.4): at most 9725 bytes in suite 0x0001
-  and 28 362 bytes in suite 0x0002 for an announcement of the current epoch, whose
-  SessionAnnouncement is 174 and 3681 bytes, and up to the 78 830 and 4 209 597 bytes of Section 7.4
+  session of that group member that the host takes (Section 7.4): at most 9757 bytes in suite 0x0001
+  and 28 394 bytes in suite 0x0002 for an announcement of the current epoch, whose
+  SessionAnnouncement is 174 and 3681 bytes, and up to the 78 862 and 4 209 629 bytes of Section 7.4
   for one of an earlier epoch. Only the device key signs such an announcement, so an attacker can
   draw a HostLine only by delivering one that the group member made. The host holds at most a build
   parameter's number of admission requests, answering no new device while it holds that many
@@ -3579,7 +3595,7 @@ named in the table.
 
 | Model label | Format | Difference |
 | --- | --- | --- |
-| `'state'` (`ApproveRoot`) | GroupState (0x01) | the format adds `max_session_lifetime`, `line_count` and `key_root`; the model holds the hash of the name of the group as a leaf of the tree of another form than a line (`<'gname', e, h(gn)>`), the format as `group_name_hash` |
+| `'state'` (`ApproveRoot`) | GroupState (0x01) | the format adds `max_session_lifetime`, `application_data_hash`, `line_count` and `key_root`; the model holds the hash of the name of the group as a leaf of the tree of another form than a line (`<'gname', e, h(gn)>`), the format as `group_name_hash` |
 | tree leaf `<e, H, D, h(dn)>` (`Approve`) | GroupStateLine, ProvenLine | number and host are in the signed GroupState, not in the leaf; the line adds the permissions; as in the format, the leaf holds the hash of the display name (`display_name_hash`), and a tree holds one line of a key |
 | `'closure'` (`ApproveClosure`, `LearnClosure`) | GroupClosure (0x04) | the number is implied by the kind; the signature covers the group, the number and the next owner key, which the closure carries (`closing_key`) and with which it is made, where in the model the group holds the hash of that key; as in the model, a device takes it only in its epoch, after it has passed the epochs it missed by owner key updates it takes from anybody (`PassEpoch`; lemmas `group_closure_is_signed_with_the_next_owner_key`, `group_closure_is_taken_only_in_its_own_group`, `group_member_takes_the_group_closure` and `member_behind_passes_an_epoch_and_takes_the_closure`); the host that took the group closure only brings group members that fell behind and tells one it cannot bring that it cannot (`host_of_a_closed_group_still_answers_a_member_behind`; state model `closing` and `closed_from`, properties `only_the_host_goes_on_after_group_closure` and `host_after_group_closure_only_brings_members_that_fell_behind`); state model property `group_is_closed_only_by_the_group_owner_or_a_stolen_next_key`; in the symbolic model the host takes no step at all in the group it closed, not even a session announcement, which Section 6.6 allows so that a group member that fell behind finds it: there a group member of an earlier epoch announces and the host answers, and a group member of the epoch of the closure takes the owner key updates and the closure from anybody (`PassEpoch`, `LearnClosure`) |
 | `'update'` (`ApproveUpdate`) | OwnerKeyUpdate (0x05) | as in the format, it names the group it leaves with its epoch and no new epoch, which a device counts from the epoch it leaves (`next_epoch`); signed with the next owner key that the update reveals; as in the model, it names the hash of the owner key after it; state model property `epoch_begins_only_by_the_group_owner_or_a_stolen_next_key`; a group member that takes an update on its own passes into the next epoch with the group state it holds (Section 6.5; state model `pass_epoch`, property `no_transfer_until_the_group_state_is_of_the_current_epoch`, run `host_and_group_member_pass_to_the_next_epoch`) |
@@ -3685,7 +3701,7 @@ This appendix gives the device as a Mealy machine ([GOALS], goal 6), as USB 2.0 
 | Host without a group state certificate | what a group member holds, and the full group state it hosts, every line of it, in nonvolatile memory, the owner key updates it keeps, the Group of every epoch it serves, the evidence it keeps, the admission requests it holds, the next owner key proof of its Group and what the group owner approved and it has not yet taken, with no group state certificate of that group state yet (Sections 6.4, 6.7, 7.5, 8.5, 11.3 and 13.3) | taking a group state that names it as host, by an approval of the group owner on it, until the first group state certificate of it is stored (Sections 6.7 and 11.3) |
 | Host | in addition, the last group state certificate it issued for that group state, with its host number, in nonvolatile memory (Section 6.7) | issuing a group state certificate of the group state it hosts (Section 6.7) |
 | Host after the group closure | that it took the group closure, the owner key updates it keeps and the Group of every epoch it serves, in nonvolatile memory (Sections 6.6 and 13.3) | taking the group closure as the host of the group state it holds (Section 6.6) |
-| Stopped | in nonvolatile memory, that it stopped (Sections 6.6, 7.3 and 7.6) | a group state that the group owner approved without its key (Sections 7.6 and 9.7), the group closure as a group member (Section 6.6), evidence that its own key is copied (Section 7.3), or the end of a session under the largest boot count (Section 13.2) |
+| Stopped | in nonvolatile memory, that it stopped (Sections 6.6, 7.3 and 7.6) | a group state that the group owner approved without its key (Sections 7.6 and 9.7), the group closure as a group member or as a device that has been bootstrapped (Section 6.6), evidence that its own key is copied (Section 7.3), or the end of a session under the largest boot count (Section 13.2) |
 
 ### C.2. Inputs
 
@@ -3744,6 +3760,7 @@ An input of kind `carried` reaches a device only inside another message or outsi
 | `cpb_core_draft_set_permissions` | event | command: change permissions in the draft (Section 11.3) |
 | `cpb_core_draft_set_session_lifetime` | event | command: change the maximum session lifetime in the draft (Section 11.3) |
 | `cpb_core_draft_set_group_name` | event | command: change the display name of the group in the draft (Section 11.3) |
+| `cpb_core_draft_set_application_data_hash` | event | command: change the application data hash in the draft (Section 11.3) |
 | `cpb_core_approve_draft` | event | command: the group owner approves the draft (Section 11.3) |
 | `cpb_core_drop_admission_request` | event | command: the group owner refuses a new device (Section 8.5) |
 | `cpb_core_update_owner_key` | event | command: update the owner key (Section 11.4) |
@@ -3851,25 +3868,25 @@ An input of kind `carried` reaches a device only inside another message or outsi
 | New device, Bootstrapped, Group member without a group state certificate, Group member | `bootstrapping_code_end` | changes nothing: only the host keeps the time limit of a code | the same | 8.1 |
 | Stopped | `session_lifetime_end`, `packet_key_limit`, `failed_packet_limit`, `short_code_window_end`, `bootstrapping_code_end` | changes nothing: it holds no session | the same | 6.6, 7.3, 7.6 |
 | Host without a group state | `session_lifetime_end`, `packet_key_limit`, `failed_packet_limit`, `short_code_window_end`, `bootstrapping_code_end` | changes nothing: it holds no session | the same | 11.2, 11.5 |
-| Stopped | `cpb_core_create_group`, `cpb_core_take_group_copy`, `cpb_core_draft_begin`, `cpb_core_draft_add_member`, `cpb_core_draft_remove_member`, `cpb_core_draft_set_permissions`, `cpb_core_draft_set_session_lifetime`, `cpb_core_draft_set_group_name`, `cpb_core_approve_draft`, `cpb_core_drop_admission_request`, `cpb_core_update_owner_key`, `cpb_core_sign_group_closure`, `cpb_core_start_session`, `cpb_core_set_session_lifetime`, `cpb_core_open_transfer`, `cpb_core_send_data`, `cpb_core_set_receive_limit`, `cpb_core_forget_transfers`, `cpb_core_forget_packets`, `cpb_core_suspend_member`, `cpb_core_cancel_suspension`, `cpb_core_certify_group_state`, `cpb_core_issue_bootstrapping_code`, `cpb_core_accept_bootstrapping_code`, `cpb_core_enter_short_code`, `cpb_core_issue_device_bootstrapping_code`, `cpb_core_start_bootstrapping`, `cpb_core_issue_short_code`, `cpb_core_open_short_code_window` | refuses it: it takes no further step of the bus in that group | the same | 6.6, 7.3, 7.6, 13.2 |
+| Stopped | `cpb_core_create_group`, `cpb_core_take_group_copy`, `cpb_core_draft_begin`, `cpb_core_draft_add_member`, `cpb_core_draft_remove_member`, `cpb_core_draft_set_permissions`, `cpb_core_draft_set_session_lifetime`, `cpb_core_draft_set_group_name`, `cpb_core_draft_set_application_data_hash`, `cpb_core_approve_draft`, `cpb_core_drop_admission_request`, `cpb_core_update_owner_key`, `cpb_core_sign_group_closure`, `cpb_core_start_session`, `cpb_core_set_session_lifetime`, `cpb_core_open_transfer`, `cpb_core_send_data`, `cpb_core_set_receive_limit`, `cpb_core_forget_transfers`, `cpb_core_forget_packets`, `cpb_core_suspend_member`, `cpb_core_cancel_suspension`, `cpb_core_certify_group_state`, `cpb_core_issue_bootstrapping_code`, `cpb_core_accept_bootstrapping_code`, `cpb_core_enter_short_code`, `cpb_core_issue_device_bootstrapping_code`, `cpb_core_start_bootstrapping`, `cpb_core_issue_short_code`, `cpb_core_open_short_code_window` | refuses it: it takes no further step of the bus in that group | the same | 6.6, 7.3, 7.6, 13.2 |
 | New device | `cpb_core_create_group` | makes the Group of epoch 0 from the cipher suite and the two public keys, asks for the signature of the next owner key proof and, once it verifies, keeps the cipher suite, the Group and the proof in nonvolatile memory, ends a session it has and deletes the registration of a short code and its count of failed attempts (Section 8.6); without that signature it keeps nothing | Host without a group state, the same | 6.9, 8.6, 11.1, 11.2 |
 | New device | `cpb_core_take_group_copy` | checks it as Section 11.5 says, with the public next owner key given with it; if every check passes, it keeps in nonvolatile memory the latest Group of the copy with its next owner key proof, the full group state and the owner key updates, ends a session it has and deletes the registration of a short code and its count of failed attempts (Section 8.6); otherwise it refuses it | Host without a group state, the same | 6.9, 8.6, 11.5, 11.6 |
-| New device | `cpb_core_draft_begin`, `cpb_core_draft_add_member`, `cpb_core_draft_remove_member`, `cpb_core_draft_set_permissions`, `cpb_core_draft_set_session_lifetime`, `cpb_core_draft_set_group_name`, `cpb_core_approve_draft`, `cpb_core_drop_admission_request`, `cpb_core_update_owner_key`, `cpb_core_sign_group_closure` | refuses it: it holds no group | the same | 11 |
+| New device | `cpb_core_draft_begin`, `cpb_core_draft_add_member`, `cpb_core_draft_remove_member`, `cpb_core_draft_set_permissions`, `cpb_core_draft_set_session_lifetime`, `cpb_core_draft_set_group_name`, `cpb_core_draft_set_application_data_hash`, `cpb_core_approve_draft`, `cpb_core_drop_admission_request`, `cpb_core_update_owner_key`, `cpb_core_sign_group_closure` | refuses it: it holds no group | the same | 11 |
 | Host without a group state, Host without a group state certificate, Host, Host after the group closure | `cpb_core_take_group_copy` | refuses it: it already continues a group or is the host, or its group is closed | the same | 6.6, 11.5 |
 | Bootstrapped, Group member without a group state certificate, Group member | `cpb_core_take_group_copy` | checks it as Section 11.5 says, with the public next owner key given with it; if every check passes, it takes the owner key updates that lead from its Group as the row of `owner_key_update` says, and keeps in nonvolatile memory the full group state of the copy, its next owner key proof and its owner key updates; otherwise it refuses it. A device that holds something approved and not yet taken refuses it (Section 11.5) | Group member without a group state certificate, the same | 6.5, 6.9, 7.1, 11.5, 11.6 |
-| Host without a group state | `cpb_core_draft_begin`, `cpb_core_draft_add_member`, `cpb_core_draft_remove_member`, `cpb_core_draft_set_permissions`, `cpb_core_draft_set_session_lifetime`, `cpb_core_draft_set_group_name` | changes its draft of the group state it is to host; one that holds the full group state of a group copy refuses it until it has updated the owner key (Section 11.6); it refuses to remove its own line. A device that holds something approved and not yet taken refuses it (Section 11.3) | the same | 11.2, 11.3, 11.6 |
-| Host without a group state certificate, Host | `cpb_core_draft_begin`, `cpb_core_draft_add_member`, `cpb_core_draft_remove_member`, `cpb_core_draft_set_permissions`, `cpb_core_draft_set_session_lifetime`, `cpb_core_draft_set_group_name` | begins a draft from the group state it hosts, or changes the draft it has begun; it adds only a device whose admission request it holds, and refuses to remove its own line. A device that holds something approved and not yet taken refuses it (Section 11.3) | the same | 8.5, 11.3 |
+| Host without a group state | `cpb_core_draft_begin`, `cpb_core_draft_add_member`, `cpb_core_draft_remove_member`, `cpb_core_draft_set_permissions`, `cpb_core_draft_set_session_lifetime`, `cpb_core_draft_set_group_name`, `cpb_core_draft_set_application_data_hash` | changes its draft of the group state it is to host; one that holds the full group state of a group copy refuses it until it has updated the owner key (Section 11.6); it refuses to remove its own line. A device that holds something approved and not yet taken refuses it (Section 11.3) | the same | 11.2, 11.3, 11.6 |
+| Host without a group state certificate, Host | `cpb_core_draft_begin`, `cpb_core_draft_add_member`, `cpb_core_draft_remove_member`, `cpb_core_draft_set_permissions`, `cpb_core_draft_set_session_lifetime`, `cpb_core_draft_set_group_name`, `cpb_core_draft_set_application_data_hash` | begins a draft from the group state it hosts, or changes the draft it has begun; it adds only a device whose admission request it holds, and refuses to remove its own line. A device that holds something approved and not yet taken refuses it (Section 11.3) | the same | 8.5, 11.3 |
 | Host without a group state | `cpb_core_approve_draft` | asks for the owner signature, stores the group state as approved, gives the application the group copy and, once it is saved, takes the group state as its host: it begins a session, issues the first group state certificate at once (Section 6.7), reports `CPB_EVENT_GROUP_STATE_ACCEPTED` and sends each other group member a HostLine (Section 7.4); a draft that has no line of it it refuses; without the signature or a confirmed copy it takes nothing. A device that holds something approved and not yet taken refuses it (Section 11.3) | Host, Host without a group state certificate, the same | 6.7, 7.1, 7.4, 11.2, 11.3, 11.5, 11.6 |
 | Host without a group state certificate, Host | `cpb_core_approve_draft` | asks for the owner signature, stores the group state as approved and gives the application the group copy; once the copy is saved, it takes the group state, ends its transfers, reports `CPB_EVENT_GROUP_STATE_ACCEPTED`, issues the first group state certificate of it at once (Section 6.7) and deletes the admission requests of the devices it names, and then sends each HostLine it owes to a group member that can now check it (Section 7.4); without the signature or a confirmed copy it takes nothing. A device that holds something approved and not yet taken refuses it (Section 11.3) | Host, Host without a group state certificate, the same | 6.1, 6.7, 7.4, 8.5, 11.3, 11.5 |
-| Host without a group state | `cpb_core_update_owner_key` | with the full group state of a group copy, asks for the two signatures, stores the owner key update and the next owner key proof as approved, gives the application the group copy and, once it is saved, holds the Group of the next epoch and keeps the update; without a full group state it refuses it, since it has none to put into a group copy. A device that holds something approved and not yet taken refuses it (Section 11.3) | the same | 6.5, 6.9, 11.2, 11.4, 11.6 |
-| Host without a group state certificate, Host | `cpb_core_update_owner_key` | asks for the two signatures, stores the owner key update and the next owner key proof as approved, gives the application the group copy and, once it is saved, takes the update, keeps it among the owner key updates it holds, dropping the earliest beyond the number its build allows (Section 13.3), holds the Group of the next epoch, ends its session and begins a new one in that epoch (Section 7.1), reports `CPB_EVENT_EPOCH_CHANGED` and sends the update to all devices. A device that holds something approved and not yet taken refuses it (Section 11.3) | the same | 6.5, 6.9, 7.1, 11.3, 11.4, 13.3 |
+| Host without a group state | `cpb_core_update_owner_key` | with the full group state of a group copy, asks for the two signatures, stores the owner key update and the next owner key proof as approved, gives the application the group copy and, once it is saved, holds the Group of the next epoch, keeps the update and reports `CPB_EVENT_EPOCH_CHANGED`; without a full group state it refuses it, since it has none to put into a group copy. A device that holds something approved and not yet taken refuses it (Section 11.3) | the same | 6.5, 6.9, 11.2, 11.4, 11.6 |
+| Host without a group state certificate, Host | `cpb_core_update_owner_key` | asks for the two signatures, stores the owner key update and the next owner key proof as approved, gives the application the group copy and, once it is saved, takes the update, keeps it among the owner key updates it holds, dropping the earliest beyond the number its build allows (Section 13.3), holds the Group of the next epoch, ends its session and begins a new one in that epoch (Section 7.1), closes the open bootstrapping codes that it has issued (Section 8.1), reports `CPB_EVENT_EPOCH_CHANGED` and, for each code it closed, `CPB_EVENT_BOOTSTRAPPING_CODE_CLOSED`, and sends the update to all devices. A device that holds something approved and not yet taken refuses it (Section 11.3) | the same | 6.5, 6.9, 7.1, 8.1, 11.3, 11.4, 13.3 |
 | Host without a group state, Host without a group state certificate, Host | `cpb_core_sign_group_closure` | asks for the signature of the group closure of the current epoch with the next owner key, gives the application the finished message, and neither keeps it nor takes it. A device that holds something approved and not yet taken refuses it (Section 11.3) | the same | 6.6, 11.1 |
-| Host without a group state certificate, Host | `cpb_core_drop_admission_request` | deletes the admission request | the same | 8.5 |
+| Host without a group state certificate, Host | `cpb_core_drop_admission_request` | deletes the admission request; the request of a device named by a group state approved and not yet taken it keeps, and refuses the call (Section 11.3) | the same | 8.5, 11.3 |
 | Host without a group state | `cpb_core_drop_admission_request` | refuses it: it holds no admission request | the same | 8.5 |
 | Bootstrapped, Group member without a group state certificate, Group member | `cpb_core_update_owner_key` | with a group copy, asks for the two signatures, stores the owner key update and the next owner key proof as approved, gives the application the group copy and, once it is saved, holds the Group of the next epoch, keeps the update, reports `CPB_EVENT_EPOCH_CHANGED`, ends its session and its transfers, erases its session private key and the keys of its pipes and drops the group state it held, keeping the copied key evidence and the key references; without such a copy it refuses it. A device that holds something approved and not yet taken refuses it (Section 11.3) | Host without a group state, the same | 6.5, 6.9, 7.1, 7.3, 11.3, 11.4, 11.6 |
 | Bootstrapped, Group member without a group state certificate, Group member | `cpb_core_sign_group_closure` | with a group copy, asks for the signature of the group closure of the current epoch with the next owner key, gives the application the finished message, and neither keeps it nor takes it; without such a copy it refuses it. A device that holds something approved and not yet taken refuses it (Section 11.3) | the same | 6.6, 11.1, 11.6 |
-| Bootstrapped, Group member without a group state certificate, Group member | `cpb_core_draft_begin`, `cpb_core_draft_add_member`, `cpb_core_draft_remove_member`, `cpb_core_draft_set_permissions`, `cpb_core_draft_set_session_lifetime`, `cpb_core_draft_set_group_name`, `cpb_core_approve_draft`, `cpb_core_drop_admission_request` | refuses it: the group owner approves a group state only on the host, or on a host without a group state after an owner key update | the same | 11.3, 11.6 |
-| Host after the group closure | `cpb_core_draft_begin`, `cpb_core_draft_add_member`, `cpb_core_draft_remove_member`, `cpb_core_draft_set_permissions`, `cpb_core_draft_set_session_lifetime`, `cpb_core_draft_set_group_name`, `cpb_core_approve_draft`, `cpb_core_drop_admission_request`, `cpb_core_update_owner_key`, `cpb_core_sign_group_closure` | refuses it: the group is closed | the same | 6.6 |
+| Bootstrapped, Group member without a group state certificate, Group member | `cpb_core_draft_begin`, `cpb_core_draft_add_member`, `cpb_core_draft_remove_member`, `cpb_core_draft_set_permissions`, `cpb_core_draft_set_session_lifetime`, `cpb_core_draft_set_group_name`, `cpb_core_draft_set_application_data_hash`, `cpb_core_approve_draft`, `cpb_core_drop_admission_request` | refuses it: the group owner approves a group state only on the host, or on a host without a group state after an owner key update | the same | 11.3, 11.6 |
+| Host after the group closure | `cpb_core_draft_begin`, `cpb_core_draft_add_member`, `cpb_core_draft_remove_member`, `cpb_core_draft_set_permissions`, `cpb_core_draft_set_session_lifetime`, `cpb_core_draft_set_group_name`, `cpb_core_draft_set_application_data_hash`, `cpb_core_approve_draft`, `cpb_core_drop_admission_request`, `cpb_core_update_owner_key`, `cpb_core_sign_group_closure` | refuses it: the group is closed | the same | 6.6 |
 | Host without a group state, Bootstrapped, Group member without a group state certificate, Group member, Host without a group state certificate, Host, Host after the group closure | `cpb_core_create_group` | refuses it: only a new device, which holds no group, creates one | the same | 11.2 |
 | New device | `cpb_core_start_session` | raises its boot count in nonvolatile memory and begins a session; it announces it only within bootstrapping (Sections 8.2 and 8.6); at the largest boot count it begins no further session (Section 13.2) | the same | 7.1, 13.2 |
 | Host without a group state | `cpb_core_start_session` | refuses it: it begins its first session when it takes a group state as its host | the same | 11.2, 11.5 |

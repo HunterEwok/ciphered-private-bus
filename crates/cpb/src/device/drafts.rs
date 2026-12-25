@@ -4,11 +4,11 @@
 //! The draft of the next group state, which the group owner changes on the host and then approves
 //! (format 11.3; `api.md` 8.3), and the full group state made from it.
 //!
-//! A draft is only in memory: an entry for each line, of one length, with the device key, the display
-//! name and the receivers as the bits of a bitmap, so that a permission changes in place whatever form
-//! the group state will write the set in (format 5). A name that comes from the group state before
-//! keeps its salt, so its hash stays; a name the group owner sets gets a new salt from the generator
-//! when the draft is approved.
+//! A draft is only in memory: the display name of the group, the application data hash, and an entry
+//! for each line, of one length, with the device key, the display name and the receivers as the bits of
+//! a bitmap, so that a permission changes in place whatever form the group state will write the set in
+//! (format 5). A name that comes from the group state before keeps its salt, so its hash stays; a name
+//! the group owner sets gets a new salt from the generator when the draft is approved.
 
 use super::Core;
 use super::failure::{Failure, SECTION_LIMITS, SECTION_RANDOMNESS, here};
@@ -57,14 +57,20 @@ fn entry_length(suite: CipherSuite, members: u16) -> usize {
     NAME_ROOM.saturating_add(suite.lengths().device_key).saturating_add(bitmap_length(members))
 }
 
-/// Bytes of the area of a draft of up to `members` lines of `suite`: the display name of the group and
-/// the entries; 0 for a device that never hosts.
+/// Where the application data hash of a draft of `suite` lies in its area: after the display name of the
+/// group, before the entries.
+fn data_hash_range(suite: CipherSuite) -> core::ops::Range<usize> {
+    NAME_ROOM..NAME_ROOM.saturating_add(suite.lengths().hash)
+}
+
+/// Bytes of the area of a draft of up to `members` lines of `suite`: the display name of the group, the
+/// application data hash and the entries; 0 for a device that never hosts.
 #[must_use]
 pub(super) fn draft_length(suite: CipherSuite, members: u16) -> usize {
     if members == 0 {
         return 0;
     }
-    entry_length(suite, members).saturating_mul(usize::from(members)).saturating_add(NAME_ROOM)
+    entry_length(suite, members).saturating_mul(usize::from(members)).saturating_add(data_hash_range(suite).end)
 }
 
 /// What the core keeps of a draft beside its area.
@@ -72,6 +78,9 @@ pub(super) fn draft_length(suite: CipherSuite, members: u16) -> usize {
 pub(super) struct Draft {
     /// The number of lines.
     line_count: u16,
+    /// How many of them, from the first one on, the draft began with: each line after them is that of a
+    /// new device, or of this device itself.
+    begun_with: u16,
     /// The maximum session lifetime, once set.
     lifetime: Option<u32>,
 }
@@ -93,7 +102,8 @@ struct Entries<'a> {
 impl<'a> Entries<'a> {
     /// The display name of the group and the entries of a draft in `area`.
     fn split(area: &'a mut [u8], suite: CipherSuite, members: u16) -> Option<(&'a mut [u8], Self)> {
-        let (group_name, bytes) = area.split_at_mut_checked(NAME_ROOM)?;
+        let (head, bytes) = area.split_at_mut_checked(data_hash_range(suite).end)?;
+        let group_name = head.get_mut(..NAME_ROOM)?;
         Some((group_name, Self { bytes, suite, length: entry_length(suite, members) }))
     }
 
@@ -137,7 +147,7 @@ struct Lines<'a> {
 impl<'a> Lines<'a> {
     /// The lines of the draft in `area`.
     fn split(area: &'a [u8], suite: CipherSuite, members: u16) -> Option<Self> {
-        Some(Self { bytes: area.get(NAME_ROOM..)?, suite, length: entry_length(suite, members) })
+        Some(Self { bytes: area.get(data_hash_range(suite).end..)?, suite, length: entry_length(suite, members) })
     }
 
     /// The line of index `line`.
@@ -199,8 +209,9 @@ impl Core<'_> {
     // The calls (`api.md` 8.3).
 
     /// Begins a draft of the next group state (`cpb_core_draft_begin`): the lines, permissions, display
-    /// names and session lifetime of the group state the core hosts, or of the one in the group copy it
-    /// took; empty on a device that created the group. A draft begun before is dropped.
+    /// names, session lifetime and application data hash of the group state the core hosts, or of the one
+    /// in the group copy it took; empty on a device that created the group, with zeros for the application
+    /// data hash. A draft begun before is dropped.
     ///
     /// # Errors
     ///
@@ -243,7 +254,12 @@ impl Core<'_> {
                     set_bit(entry.receivers, receiver, true).ok_or_else(|| internal(here!()))?;
                 }
             }
-            draft = Draft { line_count, lifetime: Some(full.group_state.max_session_lifetime) };
+            self.areas
+                .draft
+                .get_mut(data_hash_range(suite))
+                .ok_or_else(|| internal(here!()))?
+                .copy_from_slice(full.group_state.application_data_hash);
+            draft = Draft { line_count, begun_with: line_count, lifetime: Some(full.group_state.max_session_lifetime) };
         }
         self.management.draft = Some(draft);
         self.step(SECTION_DRAFT, here!());
@@ -325,16 +341,47 @@ impl Core<'_> {
     }
 
     fn remove_draft_line(&mut self, device: &[u8]) -> Result<(), Failure> {
-        let internal = |location| Failure::new(Status::Internal, SECTION_DRAFT, location);
-        let (suite, mut draft) = self.open_draft()?;
+        let (suite, draft) = self.open_draft()?;
         let line = self.draft_line_of(device)?;
         if self.device_reference() == KeyReference::new(device) {
             return Err(Failure::new(Status::InvalidArgument, SECTION_DRAFT, here!()));
         }
+        self.take_line_out(suite, draft, line)
+    }
+
+    /// Removes from the draft, if there is one, the line of the new device `device`, whom the group owner
+    /// refuses: such a line stands in a draft only while the core holds the admission request of its device
+    /// (`cpb_core_drop_admission_request`). It does so also while an owner key update is being approved.
+    pub(super) fn remove_refused_device(&mut self, device: &KeyReference) -> Result<(), Failure> {
+        match self.line_added_for(device)? {
+            Some((suite, draft, line)) => self.take_line_out(suite, draft, line),
+            None => Ok(()),
+        }
+    }
+
+    /// Whether the draft, open or being approved, adds a line for the new device `device`.
+    pub(super) fn draft_adds(&self, device: &KeyReference) -> Result<bool, Failure> {
+        Ok(self.line_added_for(device)?.is_some())
+    }
+
+    /// The draft and the line it adds for the new device `device`, if there is one.
+    fn line_added_for(&self, device: &KeyReference) -> Result<Option<(CipherSuite, Draft, u16)>, Failure> {
+        let Some(draft) = self.management.draft else { return Ok(None) };
+        let suite = self.managed_suite().ok_or_else(|| Failure::new(Status::Internal, SECTION_DRAFT, here!()))?;
+        let line = self.line_in_draft(suite, draft, device.as_bytes())?;
+        Ok(line.filter(|line| *line >= draft.begun_with).map(|line| (suite, draft, line)))
+    }
+
+    /// Takes `line` out of `draft`, with every permission to it and from it.
+    fn take_line_out(&mut self, suite: CipherSuite, mut draft: Draft, line: u16) -> Result<(), Failure> {
+        let internal = |location| Failure::new(Status::Internal, SECTION_DRAFT, location);
         let members = hosted_members(self.config.limits());
         let (_, mut entries) = Entries::split(self.areas.draft, suite, members).ok_or_else(|| internal(here!()))?;
         entries.remove(line, draft.line_count).ok_or_else(|| internal(here!()))?;
         draft.line_count = draft.line_count.saturating_sub(1);
+        if line < draft.begun_with {
+            draft.begun_with = draft.begun_with.saturating_sub(1);
+        }
         self.management.draft = Some(draft);
         self.step(SECTION_DRAFT, here!());
         Ok(())
@@ -430,6 +477,29 @@ impl Core<'_> {
         Ok(())
     }
 
+    /// Sets the application data hash of the group state (`cpb_core_draft_set_application_data_hash`;
+    /// format 5): any value, Nh zero bytes for no such data.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::draft_add_member`]; `CPB_STATUS_INVALID_ARGUMENT` for a length other than Nh of the
+    /// cipher suite of the group.
+    pub fn draft_set_application_data_hash(&mut self, hash: &[u8]) -> Result<(), Status> {
+        let result = self.open_draft().and_then(|(suite, _)| {
+            if hash.len() != suite.lengths().hash {
+                return Err(Failure::new(Status::InvalidArgument, SECTION_DRAFT, here!()));
+            }
+            self.areas
+                .draft
+                .get_mut(data_hash_range(suite))
+                .map(|room| room.copy_from_slice(hash))
+                .ok_or_else(|| Failure::new(Status::Internal, SECTION_DRAFT, here!()))
+        });
+        self.finish(result)?;
+        self.step(SECTION_DRAFT, here!());
+        Ok(())
+    }
+
     // ---------------------------------------------------------------------------------------
     // The draft and the full group state made from it.
 
@@ -457,8 +527,14 @@ impl Core<'_> {
 
     /// The line of `device` in the draft.
     fn draft_line_of(&self, device: &[u8]) -> Result<u16, Failure> {
-        let internal = |location| Failure::new(Status::Internal, SECTION_DRAFT, location);
         let (suite, draft) = self.open_draft()?;
+        let line = self.line_in_draft(suite, draft, device)?;
+        line.ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_DRAFT, here!()))
+    }
+
+    /// The line of `device` in `draft`, if it has one.
+    fn line_in_draft(&self, suite: CipherSuite, draft: Draft, device: &[u8]) -> Result<Option<u16>, Failure> {
+        let internal = |location| Failure::new(Status::Internal, SECTION_DRAFT, location);
         let crypto = suite_crypto(suite).ok_or_else(|| internal(here!()))?;
         let members = hosted_members(self.config.limits());
         let lines = Lines::split(self.areas.draft, suite, members).ok_or_else(|| internal(here!()))?;
@@ -467,10 +543,10 @@ impl Core<'_> {
             let mut hash = [0; MAX_HASH_LENGTH];
             reference(crypto, label::KEY_REFERENCE, RefHashValue::Bytes(key), &mut hash)?;
             if hash.get(..suite.lengths().hash) == Some(device) {
-                return Ok(line);
+                return Ok(Some(line));
             }
         }
-        Err(Failure::new(Status::InvalidArgument, SECTION_DRAFT, here!()))
+        Ok(None)
     }
 
     /// Checks that the draft can be approved (`cpb_core_approve_draft`): it has a line of this device, a
@@ -556,6 +632,7 @@ impl Core<'_> {
             host,
             max_session_lifetime,
             group_name_hash: name_hash.get(..lengths.hash).ok_or_else(|| internal(here!()))?,
+            application_data_hash: areas.draft.get(data_hash_range(suite)).ok_or_else(|| internal(here!()))?,
             line_count: draft.line_count,
             root: no_hash,
             key_root: no_hash,

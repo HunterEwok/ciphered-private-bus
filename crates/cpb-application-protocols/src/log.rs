@@ -41,7 +41,8 @@ pub enum LogCause {
     PacketNotFull,
     /// The body does not follow the specification of the protocol.
     MalformedBody,
-    /// The description of this device is longer than [`crate::Limits::longest_message_sent`].
+    /// The description of this device is longer than [`crate::Limits::longest_message_sent`], or its
+    /// list of protocols is longer than a description can hold.
     DescriptionTooLong,
     /// The response is longer than the requester takes.
     ResponseTooLong,

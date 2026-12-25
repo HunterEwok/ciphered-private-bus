@@ -143,7 +143,7 @@ fn host_calls(world: &mut World, device: usize, suite: cpb_cipher_suite) -> Resu
     let digits = short_code_of(usize::try_from(lengths.short_code_digits).map_err(|error| error.to_string())?);
     let zeros = |length: u32| usize::try_from(length).map(|length| vec![0; length]);
     let no_key = zeros(lengths.owner_public_key).map_err(|error| error.to_string())?;
-    let no_code_number = zeros(lengths.hash).map_err(|error| error.to_string())?;
+    let zero_hash = zeros(lengths.hash).map_err(|error| error.to_string())?;
     Ok(vec![
         world.suspend_member(device, &NO_DEVICE)?,
         world.cancel_suspension(device, &NO_DEVICE)?,
@@ -155,7 +155,7 @@ fn host_calls(world: &mut World, device: usize, suite: cpb_cipher_suite) -> Resu
         world.create_group(device, suite, &no_key, &no_key)?,
         world.take_group_copy(device, &NOT_A_COPY, NOT_A_COPY.len(), &no_key)?,
         world.admission_request(device, FIRST_PLACE)?.0,
-        world.drop_admission_request(device, &no_code_number)?,
+        world.drop_admission_request(device, &zero_hash)?,
         world.draft_begin(device)?,
         world.draft_add_member(device, None, HOST_NAME)?.0,
         world.draft_remove_member(device, &NO_DEVICE)?,
@@ -163,6 +163,7 @@ fn host_calls(world: &mut World, device: usize, suite: cpb_cipher_suite) -> Resu
         world.draft_set_permissions(device, HOST_LINE, HOST_LINE, ONE_LINE, true)?,
         world.draft_set_session_lifetime(device, GROUP_SESSION_LIFETIME_SECONDS)?,
         world.draft_set_group_name(device, GROUP_NAME)?,
+        world.draft_set_application_data_hash(device, &zero_hash)?,
         world.approve_draft(device)?,
         world.update_owner_key(device, &no_key, &no_key)?,
         world.sign_group_closure(device, &no_key)?,

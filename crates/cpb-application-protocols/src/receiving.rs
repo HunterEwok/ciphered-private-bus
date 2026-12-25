@@ -6,19 +6,20 @@
 //! them.
 
 use cpb::codec::{MAX_PAYLOAD_LENGTH, MIN_PACKET_NUMBER};
-use cpb::device::events::{Event, PayloadPlace};
+use cpb::device::events::Event;
 use cpb::device::log::KeyReference;
 use cpb::device::transfers::{Direction, EndReason, TransferId};
 
 use crate::description::DeviceDescription;
-use crate::limits::free_place;
+use crate::limits::{free_place, slot_range};
 use crate::log::LogCause;
 use crate::logical_device::LogicalDevice;
-use crate::message::{EXCHANGE_HEADER_LENGTH, ExchangeId, Execution, FirstPacket, offset_of, read_first_packet};
+use crate::message::{EXCHANGE_HEADER_LENGTH, Execution, FirstPacket, offset_of, read_first_packet};
 use crate::message::{ErrorCode, REQUEST_HEADER_LENGTH};
 use crate::refusal::Cause;
 use crate::slots::{BodyPlace, Decision, Exchange, Incoming, IncomingStage, OutgoingStage};
 use crate::transfers::{IncomingTransfer, TransferName, find_open, insert};
+use crate::window::{Window, window_length};
 use crate::{ApplicationProtocols, DEVICE_DESCRIPTION, Handled, Lent, Outcome, ProtocolEvent, RequestHandle};
 
 /// What to do with a message after its packet 1.
@@ -32,10 +33,20 @@ pub(crate) enum Next {
     Discard,
 }
 
+impl Next {
+    /// After an answer that was given a place, or was not.
+    pub(crate) const fn of_answer(place: Option<usize>) -> Self {
+        if place.is_some() { Self::Done } else { Self::Discard }
+    }
+}
+
 impl ApplicationProtocols<'_> {
     /// Takes one event that the logical device gave, with the number of the event (`state_version` of
-    /// `poll_event`), before the logical device is given any further input. The payload of a packet is
-    /// read from the logical device, which lends it until its next call.
+    /// `poll_event`), before the logical device is given any further input.
+    ///
+    /// The logical device lends the bytes of an event until its next call (`api.md` 2.6), and this
+    /// function calls it. An application that wants the bytes of an event for itself therefore copies
+    /// them before it passes the event on.
     pub fn handle_event<D: LogicalDevice>(
         &mut self,
         device: &mut D,
@@ -43,6 +54,10 @@ impl ApplicationProtocols<'_> {
         event: &Event,
         state_version: u64,
     ) -> Handled {
+        // Before any other call.
+        let mut packet = [0; MAX_PAYLOAD_LENGTH];
+        let length = self.read_payload(device, event, &mut packet);
+        self.last_event = self.last_event.max(state_version);
         self.follow(now, &device.state());
         let handled = match *event {
             Event::TransferOpened { transfer, max_transfer_length, receive_limit, application_protocol } => {
@@ -56,7 +71,8 @@ impl ApplicationProtocols<'_> {
                 );
                 self.whose(application_protocol)
             }
-            Event::PacketAccepted { transfer, packet_number, end_of_transfer, payload } => {
+            Event::PacketAccepted { transfer, packet_number, end_of_transfer, .. } => {
+                let payload = packet.get(..length).unwrap_or(&[]);
                 self.packet_accepted(device, now, transfer, packet_number, end_of_transfer, payload)
             }
             Event::TransferEnded { transfer, reason } if transfer.direction == Direction::Incoming => {
@@ -71,8 +87,28 @@ impl ApplicationProtocols<'_> {
                 Handled::ForApplication
             }
         };
+        cpb::device::erase(&mut packet);
         self.advance(device, now);
         handled
+    }
+
+    /// Copies the payload of a packet of a message that is wanted, and gives its length.
+    fn read_payload<D: LogicalDevice>(
+        &self,
+        device: &D,
+        event: &Event,
+        packet: &mut [u8; MAX_PAYLOAD_LENGTH],
+    ) -> usize {
+        let Event::PacketAccepted { transfer: id, payload, .. } = event else { return 0 };
+        let place = find_open(self.tables.transfers, &id.device, id.transfer_number);
+        let Some(transfer) = place.and_then(|place| self.tables.transfers.get(place)?.as_ref()) else { return 0 };
+        if transfer.discarded || self.form(transfer.protocol).is_none() {
+            return 0;
+        }
+        let payload = device.event_bytes(*payload);
+        let Some(copy) = packet.get_mut(..payload.len()) else { return 0 };
+        copy.copy_from_slice(payload);
+        payload.len()
     }
 
     /// Whose a transfer of `protocol` is.
@@ -114,7 +150,7 @@ impl ApplicationProtocols<'_> {
             transfer_number: id.transfer_number,
         });
         let order = self.next_order();
-        insert(
+        let place = insert(
             self.tables.transfers,
             IncomingTransfer {
                 order,
@@ -127,12 +163,24 @@ impl ApplicationProtocols<'_> {
                 max_length,
                 receive_limit,
                 taken: 0,
+                passed: 0,
                 last: None,
                 discarded: false,
-                forgotten: false,
+                released: false,
                 replaced_open: replaced.is_some(),
             },
         );
+        if let Some(place) = place {
+            self.window_bits(place).fill(0);
+        }
+    }
+
+    /// The bits of the window of the transfer at `place`.
+    fn window_bits(&mut self, place: usize) -> &mut [u8] {
+        window_length(self.receive_window)
+            .and_then(|length| slot_range(place, length))
+            .and_then(|range| self.tables.windows.get_mut(range))
+            .unwrap_or(&mut [])
     }
 
     /// Forgets the transfer at `place` and what was put together of its message.
@@ -163,12 +211,13 @@ impl ApplicationProtocols<'_> {
             return self.whose(protocol);
         }
         let order = transfer.order;
-        let exchange = self
+        let answered = self
             .assembling(order)
             .and_then(|slot| self.tables.incoming.get(slot))
-            .and_then(|entry| entry.as_ref().and_then(|message| message.exchange));
+            .and_then(|entry| entry.as_ref().filter(|message| message.is_answer)?.exchange);
         for own in self.tables.exchanges.iter_mut().flatten() {
-            if own.device == id.device && Some(own.id) == exchange && own.outcome.is_none() {
+            if own.device == id.device && own.protocol == protocol && Some(own.id) == answered && own.outcome.is_none()
+            {
                 own.cause = Some(Cause::ResponseCut(reason));
             }
         }
@@ -215,13 +264,13 @@ impl ApplicationProtocols<'_> {
             Event::SuspensionChanged { device, suspended: true } => (Some(device), Cause::PeerSuspended),
             Event::Stopped { .. } => (None, Cause::Stopped),
             Event::GroupStateAccepted { .. } | Event::EpochChanged { .. } | Event::SessionStarted => {
-                self.names_uncertain(None, at);
+                self.numbers_begin_again(None, at);
                 return;
             }
             _ => return,
         };
         if cause == Cause::PeerRestarted {
-            self.names_uncertain(changed, at);
+            self.numbers_begin_again(changed, at);
         }
         for exchange in self.tables.exchanges.iter_mut().flatten() {
             if exchange.outcome.is_none() && changed.is_none_or(|device| device == exchange.device) {
@@ -230,15 +279,16 @@ impl ApplicationProtocols<'_> {
         }
     }
 
-    /// The state that names transfers changed with the event numbered `at`. A transfer opened before
-    /// it and named after it has a name that may not be its own, and is reported to nobody.
-    fn names_uncertain(&mut self, sender: Option<KeyReference>, at: u64) {
+    /// With the event numbered `at` the transfer numbers of `sender`, or of every device, begin again.
+    /// A transfer opened before it is over. If it was named after it, its name may not be its own, and
+    /// it is reported to nobody.
+    fn numbers_begin_again(&mut self, sender: Option<KeyReference>, at: u64) {
         for transfer in self.tables.transfers.iter_mut().flatten() {
-            if sender.is_none_or(|sender| sender == transfer.sender)
-                && transfer.opened_at < at
-                && transfer.named_at >= at
-            {
-                transfer.name = None;
+            if sender.is_none_or(|sender| sender == transfer.sender) && transfer.opened_at < at {
+                transfer.released = true;
+                if transfer.named_at >= at {
+                    transfer.name = None;
+                }
             }
         }
     }
@@ -253,12 +303,20 @@ impl ApplicationProtocols<'_> {
         id: TransferId,
         number: u32,
         last: bool,
-        payload: PayloadPlace,
+        payload: &[u8],
     ) -> Handled {
         let Some(place) = find_open(self.tables.transfers, &id.device, id.transfer_number) else {
             return Handled::ForApplication;
         };
+        let Some(Some(IncomingTransfer { passed, .. })) = self.tables.transfers.get(place) else {
+            return Handled::ForApplication;
+        };
+        let (passed, width) = (*passed, self.receive_window);
+        let mut window = Window { passed, bits: self.window_bits(place), width };
+        window.take(number);
+        let passed = window.passed;
         let Some(Some(entry)) = self.tables.transfers.get_mut(place) else { return Handled::ForApplication };
+        entry.passed = passed;
         entry.taken = entry.taken.saturating_add(1);
         if last {
             entry.last = Some(number);
@@ -270,7 +328,6 @@ impl ApplicationProtocols<'_> {
         if transfer.discarded {
             return Handled::Taken;
         }
-        let payload = device.event_bytes(payload);
         let next = if number == MIN_PACKET_NUMBER {
             self.first_packet(device, now, &transfer, payload)
         } else if self.fits(&transfer) {
@@ -345,10 +402,14 @@ impl ApplicationProtocols<'_> {
         let Some(place) = self.incoming_bytes_mut(slot).get_mut(start..end) else { return false };
         place.copy_from_slice(payload);
         let step = self.next_order();
-        let exchange = (number == MIN_PACKET_NUMBER).then(|| exchange_of(payload)).flatten();
         let Some(Some(message)) = self.tables.incoming.get_mut(slot) else { return false };
         message.last_step = step;
-        message.exchange = message.exchange.or(exchange);
+        if number == MIN_PACKET_NUMBER {
+            let first = read_first_packet(payload);
+            message.exchange = first.map(FirstPacket::exchange);
+            message.is_answer = first.is_some_and(FirstPacket::is_answer);
+            message.first_length = payload.len();
+        }
         if last {
             message.length = end;
         } else if payload.len() < MAX_PAYLOAD_LENGTH {
@@ -367,6 +428,8 @@ impl ApplicationProtocols<'_> {
             sender: transfer.sender,
             protocol: transfer.protocol,
             exchange: None,
+            is_answer: false,
+            first_length: 0,
             last_step,
             length: 0,
             has_short_packet: false,
@@ -448,6 +511,7 @@ impl ApplicationProtocols<'_> {
         };
         if !stays {
             self.free_incoming(slot);
+            self.mark_discarded(transfer.order);
         }
     }
 
@@ -556,17 +620,5 @@ impl ApplicationProtocols<'_> {
             return Some(ProtocolEvent::Description { device, exchange, description });
         }
         Some(ProtocolEvent::Notification { device, protocol, exchange, body })
-    }
-}
-
-/// The exchange that packet 1 of a message names.
-fn exchange_of(payload: &[u8]) -> Option<ExchangeId> {
-    match read_first_packet(payload)? {
-        FirstPacket::Request { header, .. } => Some(header.exchange),
-        FirstPacket::ShortRequest { exchange }
-        | FirstPacket::Response { exchange, .. }
-        | FirstPacket::Error { exchange, .. }
-        | FirstPacket::ShortError { exchange }
-        | FirstPacket::Notification { exchange, .. } => Some(exchange),
     }
 }

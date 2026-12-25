@@ -344,6 +344,29 @@ pub unsafe extern "C" fn cpb_core_draft_set_group_name(
     }
 }
 
+/// `cpb_core_draft_set_application_data_hash`.
+///
+/// # Safety
+///
+/// `core` is null or a handle of `cpb_core_init`, and no other call uses it meanwhile;
+/// `hash` is null or points to `hash_length` bytes.
+#[allow(unsafe_code, reason = "the name is the one the header declares, and it reads caller memory")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn cpb_core_draft_set_application_data_hash(
+    core: *mut CoreHandle,
+    hash: *const u8,
+    hash_length: usize,
+) -> u32 {
+    // SAFETY: the caller keeps the contract of `# Safety`.
+    unsafe {
+        manage(core, None, |core| {
+            let hash = given_bytes(hash, hash_length);
+            let hash = hash.map_err(|status| refused(core, None, status, here!()))?;
+            core.draft_set_application_data_hash(hash)
+        })
+    }
+}
+
 /// `cpb_core_approve_draft`.
 ///
 /// # Safety

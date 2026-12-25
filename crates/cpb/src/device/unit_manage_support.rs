@@ -381,12 +381,15 @@ pub(super) fn lose_power_at_every_record(
                 storage.store_next(&mut node.core).is_some()
             })
             .count();
-        let saved = storage.copy.clone().filter(|_| storage.copy != before.copy);
+        // The change goes on after the start and gives the copy again, though it was saved before.
+        let goes_on = node.core.management.has_change();
+        let saved = storage.copy.take().filter(|saved| before.copy.as_ref() != Some(saved));
         let mut memory = Memory::new(config, u8::MAX);
         let mut node = storage.start(&mut memory, *config);
         storage.store_all(&mut node);
         // A copy given again is the same one.
-        assert!(saved.is_none() || saved == storage.copy);
+        let given_again = storage.copy.is_some();
+        assert!(saved.is_none() || storage.copy == saved || !(goes_on || given_again), "after {written} records");
         reached.push(held(&node.core, &storage));
         if written < records {
             return reached;

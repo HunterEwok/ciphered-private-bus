@@ -34,7 +34,7 @@ use super::bootstrap_exchange::{
 };
 use super::bootstrap_host::refusal;
 use super::events::Event;
-use super::failure::{Failure, SECTION_ARGUMENTS, SECTION_RANDOMNESS, SECTION_START, here};
+use super::failure::{Failure, SECTION_ARGUMENTS, SECTION_LIMITS, SECTION_RANDOMNESS, SECTION_START, here};
 use super::group::{encode_group_record, encode_group_state_record, encode_host_line_record};
 use super::log::{KeyReference, MAX_HASH_LENGTH};
 use super::names::{RecordKind, Rule};
@@ -44,7 +44,7 @@ use super::receive::{Discard, LineFacts, Refusal};
 use super::session::{Announcing, held_group};
 use super::store::{RecordPlace, StoreContent};
 use super::transmit::TransportAddress;
-use super::{Core, Phase, TakenGroup};
+use super::{Core, Phase};
 use crate::codec::{
     AnyMessage, BootstrapAckPacketContent, BootstrapHostAnnouncement, BootstrapPacketContent, CODE_SECRET_LENGTH,
     CipherSuite, Counter, DisplayName, Element, MAX_DISPLAY_NAME_LENGTH, NewDeviceAnnouncement, OWN_MINOR_VERSION,
@@ -166,17 +166,9 @@ impl Core<'_> {
         if self.removed_by.is_some() {
             return Err(refuse(Status::WrongState, here!()));
         }
-        let holds_group = match (self.phase, self.group_taken) {
-            (Phase::Loading, TakenGroup::NotYet) => {
-                let taken = self.take_group_records(key)?;
-                self.group_taken = TakenGroup::Taken(taken);
-                taken.is_some()
-            }
-            (Phase::Loading, TakenGroup::Taken(taken)) => taken.is_some(),
-            _ => self.group.is_some(),
-        };
+        let group = if self.phase == Phase::Loading { self.take_given_group(key)? } else { self.group };
         // A host without a group state holds the Group it continues (format 11.2, 11.6).
-        if holds_group || self.management.without_state.is_some() {
+        if group.is_some() || self.management.without_state.is_some() {
             return Err(refuse(Status::WrongState, here!()));
         }
         let device = self.device_reference().ok_or_else(|| internal(here!()))?;
@@ -236,6 +228,8 @@ impl Core<'_> {
     ///   holds a group: only a new device is bootstrapped; `CPB_STATUS_STOPPED` on a stopped core.
     /// - `CPB_STATUS_INVALID_ARGUMENT` for bytes that are no bootstrapping code in the cipher suite of
     ///   the device key, a code that names another device, or a name of no or too many bytes.
+    /// - `CPB_STATUS_CAPACITY` for a code of a later minor version that is longer than those of this one, if
+    ///   the core has no room for it beside a name of this length.
     /// - The errors of [`Self::start_session`].
     pub fn start_bootstrapping(&mut self, now: u64, code: &[u8], name: &[u8]) -> Result<(), Status> {
         if self.phase != Phase::Wiped {
@@ -262,8 +256,10 @@ impl Core<'_> {
         if read.names.new_device().is_some_and(|named| named != device.as_bytes()) {
             return Err(invalid(here!()).with_rule(Rule::BootstrappingCode));
         }
+        // The place is that of the longest code of this minor version: one of a later version may be longer.
         if self.areas.own_code.len() < code.len().saturating_add(name.len()) {
-            return Err(internal(here!()));
+            let longer = Failure::new(Status::Capacity, SECTION_LIMITS, here!());
+            return Err(longer.with_rule(Rule::Capacity));
         }
         self.begin_session()?;
         let (place, rest) = self.areas.own_code.split_at_mut_checked(code.len()).ok_or_else(|| internal(here!()))?;

@@ -9,7 +9,8 @@ use cpb::device::log::KeyReference;
 use crate::log::LogCause;
 use crate::logical_device::LogicalDevice;
 use crate::message::{ErrorCode, ExchangeId, Reader, Writer, write_response};
-use crate::protocols::ONE_PACKET;
+use crate::protocols::{ONE_PACKET, is_standard};
+use crate::receiving::Next;
 use crate::refusal::Refusal;
 use crate::transfers::{IncomingTransfer, TransferName, find_open};
 use crate::{ApplicationProtocols, TRANSFER_RECEIPT};
@@ -80,8 +81,8 @@ impl ApplicationProtocols<'_> {
     ///
     /// # Errors
     ///
-    /// [`Refusal::UnknownProtocol`] for a protocol of Request and Response; the refusal of the
-    /// logical device.
+    /// [`Refusal::UnknownProtocol`] for a protocol of Request and Response, also for a standard one
+    /// that is not defined; the refusal of the logical device.
     pub fn open_transfer<D: LogicalDevice>(
         &mut self,
         device: &mut D,
@@ -90,7 +91,7 @@ impl ApplicationProtocols<'_> {
         max_transfer_length: u32,
         protocol: u16,
     ) -> Result<TransferName, Refusal> {
-        if self.form(protocol).is_some() {
+        if is_standard(protocol) || self.form(protocol).is_some() {
             return Err(Refusal::UnknownProtocol);
         }
         let state = device.state();
@@ -100,7 +101,8 @@ impl ApplicationProtocols<'_> {
     }
 
     /// The transfer in which a notification was sent last, for [`Self::request_receipt`]. `None`
-    /// before its first packet is sent and once another message has taken its place.
+    /// before the logical device has taken a packet of it, and once another message has taken its
+    /// place.
     #[must_use]
     pub fn notification_transfer(&self, notification: ExchangeId) -> Option<TransferName> {
         self.tables
@@ -161,11 +163,11 @@ impl ApplicationProtocols<'_> {
         transfer: &IncomingTransfer,
         exchange: ExchangeId,
         body: &[u8],
-    ) {
+    ) -> Next {
         let Some(name) = TransferName::read(body) else {
             let code = ErrorCode::MALFORMED_REQUEST;
             self.refuse_with(device, now, transfer, exchange, code, LogCause::MalformedBody);
-            return;
+            return Next::Discard;
         };
         let asked = self.tables.transfers.iter().flatten();
         let receipt = asked
@@ -178,6 +180,7 @@ impl ApplicationProtocols<'_> {
                 }
             })
             .unwrap_or(TransferReceipt::Unknown);
-        self.answer(device, now, transfer, exchange, |place| write_response(place, exchange, &[receipt.value()]));
+        let write = |place: &mut [u8]| write_response(place, exchange, &[receipt.value()]);
+        Next::of_answer(self.answer(device, now, transfer, exchange, write))
     }
 }

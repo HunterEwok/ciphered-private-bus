@@ -8,8 +8,8 @@
 select = WPS432, WPS118
 max-name-length = 64
 # The model scripts in models/ are kept unchanged while the models are being verified; they are
-# checked again once that work ends.
-extend-exclude = models
+# checked again once that work ends. Cargo builds in target, and cargo-semver-checks copies the last release there.
+extend-exclude = models, target
 # A test writes the values it expects literally, so that the reader sees what is checked.
 per-file-ignores =
     .github/scripts/test_*.py: WPS432

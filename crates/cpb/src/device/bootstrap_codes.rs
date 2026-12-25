@@ -317,11 +317,14 @@ pub enum CodeCloseReason {
     FailedChecks,
     /// `CPB_CODE_REVOKED`: the application closed it before its time.
     Revoked,
+    /// `CPB_CODE_OWNER_KEY_UPDATED`: the owner key was updated on this host, which had issued it (format
+    /// 8.1).
+    OwnerKeyUpdated,
 }
 
 impl CodeCloseReason {
     /// Every value, in the order of the header.
-    pub const ALL: [Self; 4] = [Self::Used, Self::TimePassed, Self::FailedChecks, Self::Revoked];
+    pub const ALL: [Self; 5] = [Self::Used, Self::TimePassed, Self::FailedChecks, Self::Revoked, Self::OwnerKeyUpdated];
 
     /// Its value of `cpb_code_close_reason`.
     #[must_use]
@@ -331,6 +334,7 @@ impl CodeCloseReason {
             Self::TimePassed => 1,
             Self::FailedChecks => 2,
             Self::Revoked => 3,
+            Self::OwnerKeyUpdated => 4,
         }
     }
 }
@@ -362,10 +366,17 @@ enum CodeEntry {
     Closed(ClosedCode),
 }
 
+/// The codes one entry of the table holds at most: one open or closed, and one that an owner key update
+/// closed before it.
+const CODES_OF_A_SLOT: usize = 2;
+
 /// One entry of the table of codes.
 #[derive(Debug, Default)]
 pub struct CodeSlot {
     entry: CodeEntry,
+    /// A code that an owner key update closed here, until the application is told: the entry itself is
+    /// free for another code meanwhile.
+    ended: Option<ClosedCode>,
 }
 
 impl CodeSlot {
@@ -377,16 +388,17 @@ impl CodeSlot {
         }
     }
 
-    /// The number of the code it holds, open or closed.
-    const fn code_id(&self) -> Option<u32> {
-        match &self.entry {
+    /// Whether `code_id` is the number of a code it holds, open or closed.
+    fn holds(&self, code_id: u32) -> bool {
+        let held = match &self.entry {
             CodeEntry::Open(code) => Some(code.code_id),
             CodeEntry::Closed(code) => Some(code.code_id),
             CodeEntry::Free => None,
-        }
+        };
+        held == Some(code_id) || self.ended.is_some_and(|code| code.code_id == code_id)
     }
 
-    /// Whether it holds nothing.
+    /// Whether it has room for a code.
     pub(super) const fn is_free(&self) -> bool {
         matches!(self.entry, CodeEntry::Free)
     }
@@ -461,10 +473,10 @@ impl OpenCodes {
     /// also after the numbers begin again.
     fn next_code_id(&self, table: &[CodeSlot]) -> u32 {
         let mut next = self.last_code_id;
-        // Of one number more than there are entries, one at least is free; 0 takes one more.
-        for _ in 0..=table.len().saturating_add(1) {
+        // Of one number more than the codes the entries hold, one at least is free; 0 takes one more.
+        for _ in 0..=table.len().saturating_mul(CODES_OF_A_SLOT).saturating_add(1) {
             next = next.wrapping_add(1);
-            if next != 0 && table.iter().all(|slot| slot.code_id() != Some(next)) {
+            if next != 0 && !table.iter().any(|slot| slot.holds(next)) {
                 break;
             }
         }
@@ -535,15 +547,31 @@ impl OpenCodes {
             .map(|(_, slot)| slot)
     }
 
+    /// The slot of an open code that the host itself issued, if any is open: it names the Group of the
+    /// epoch it was issued in (format 8.1).
+    #[must_use]
+    pub fn issued_by_host(table: &[CodeSlot]) -> Option<usize> {
+        table.iter().position(|slot| {
+            slot.open().is_some_and(|code| matches!(code.form, CodeForm::ByHost | CodeForm::ByHostNamed))
+        })
+    }
+
     /// Closes the open code of slot `slot` for `reason` and erases its secret; the application is still
     /// to be told. `device` is the new device that was answered with it, or none. `false` if that code
-    /// is not open.
+    /// is not open. The place of a code that an owner key update closes is free at once; that of any other
+    /// once the application is told.
     pub fn close(table: &mut [CodeSlot], slot: usize, reason: CodeCloseReason, device: KeyReference) -> bool {
         let Some(entry) = table.get_mut(slot) else { return false };
         let Some((code_id, code_number)) = entry.open().map(|code| (code.code_id, code.number)) else { return false };
         // A code that was used is told after the admission request it brought (format 8.5).
         let waits_for_request = reason == CodeCloseReason::Used;
-        entry.entry = CodeEntry::Closed(ClosedCode { code_id, code_number, device, reason, waits_for_request });
+        let closed = ClosedCode { code_id, code_number, device, reason, waits_for_request };
+        if reason == CodeCloseReason::OwnerKeyUpdated && entry.ended.is_none() {
+            entry.ended = Some(closed);
+            entry.entry = CodeEntry::Free;
+        } else {
+            entry.entry = CodeEntry::Closed(closed);
+        }
         true
     }
 
@@ -555,10 +583,11 @@ impl OpenCodes {
         }
     }
 
-    /// Takes a closed code to tell the application of, if one is to be told now; its entry is free
-    /// then.
+    /// Takes a closed code to tell the application of, if one is to be told now; its place is free then.
+    /// Of one entry the code that an owner key update closed is the earlier one.
     pub fn take_closed(table: &mut [CodeSlot]) -> Option<ClosedCode> {
         table.iter_mut().find_map(|slot| match slot.entry {
+            _ if slot.ended.is_some() => slot.ended.take(),
             CodeEntry::Closed(code) if !code.waits_for_request => {
                 slot.entry = CodeEntry::Free;
                 Some(code)
@@ -570,7 +599,7 @@ impl OpenCodes {
     /// Forgets every code and erases its secret, without a word to the application.
     pub fn erase(table: &mut [CodeSlot]) {
         for slot in table {
-            slot.entry = CodeEntry::Free;
+            *slot = CodeSlot::default();
         }
     }
 }

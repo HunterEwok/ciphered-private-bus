@@ -33,7 +33,8 @@ them comes only with a new major version of the release.
 
 Release 1.0.0 and every later one have C interfaces of version 1.0.0 or higher. A new function, value or field
 raises the minor version of its interface and of the release. CI compares both interfaces with those of the last
-release (`.github/scripts/check_versions.py`) and fails if a change lacks the version it needs.
+release (`.github/scripts/check_versions.py`) and fails if a change lacks the version it needs. It does the same
+with the public interface of the crates (`.github/scripts/check_rust_interface.py`).
 
 ## Stored records
 

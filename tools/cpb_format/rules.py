@@ -110,7 +110,7 @@ WEIGHT_BEYOND_PLAINTEXT = 2
 WEIGHT_BLOCK_LENGTH = 16
 # P, the weight of the longest packet in suite 0x0005, a group state update packet (Section 9.2): a
 # heavier packet of that suite is malformed and is not opened (Sections 9.1 and 9.10).
-LONGEST_PACKET_WEIGHT_SESPAKE = 1_889_921
+LONGEST_PACKET_WEIGHT_SESPAKE = 1_889_923
 SESPAKE_ITERATIONS = 2000
 # A proof of absence between two leaves (Section 6.8).
 TWO_NEIGHBORS = 2

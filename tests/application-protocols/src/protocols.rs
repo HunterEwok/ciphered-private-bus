@@ -20,7 +20,7 @@ use cpb_application_protocols_sys::{
 use cpb_simulator::device::{Device, Layer, struct_size};
 use cpb_simulator::interface::{Violation, copy_bytes, key_reference_bytes};
 use cpb_simulator::memory::Memory;
-use cpb_sys::{cpb_core, cpb_diagnostics_mode, cpb_event, cpb_status, cpb_transfer_end_reason};
+use cpb_sys::{cpb_core, cpb_core_limits, cpb_diagnostics_mode, cpb_event, cpb_status, cpb_transfer_end_reason};
 
 use crate::messages::{Description, Entry, ExchangeId, MAX_DIAGNOSTIC_LENGTH};
 
@@ -416,10 +416,15 @@ pub enum Offered {
 /// One byte, by which offered memory is too small or off its alignment.
 const ONE_BYTE: usize = 1;
 
-/// The configuration of `limits` and the places for transfers of the core.
+/// The configuration of `limits` above a core made with the limits `core`.
 #[must_use]
-pub fn configuration(limits: cpb_protocols_limits, max_open_transfers: u32) -> cpb_protocols_config {
-    cpb_protocols_config { struct_size: struct_size::<cpb_protocols_config>(), limits, max_open_transfers }
+pub fn configuration(limits: cpb_protocols_limits, core: &cpb_core_limits) -> cpb_protocols_config {
+    cpb_protocols_config {
+        struct_size: struct_size::<cpb_protocols_config>(),
+        limits,
+        max_open_transfers: core.max_open_transfers,
+        receive_window: core.receive_window,
+    }
 }
 
 impl Protocols {

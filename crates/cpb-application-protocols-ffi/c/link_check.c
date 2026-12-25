@@ -16,6 +16,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#ifdef _WIN32
+#include <malloc.h>
+#endif
+
 #include "cpb.h"
 #include "cpb_application_protocols.h"
 
@@ -152,11 +156,26 @@ static uint32_t network_number(const uint8_t *bytes, size_t count)
     return value;
 }
 
-/* Memory of at least size bytes with the alignment the core and the protocols ask for. */
+/* Memory of at least size bytes with the alignment the core and the protocols ask for.
+   The C library of Windows has no aligned_alloc; there its own pair of functions is used. */
 static void *aligned_memory(size_t size)
 {
     size_t rounded = (size + CPB_MEMORY_ALIGNMENT - 1u) / CPB_MEMORY_ALIGNMENT * CPB_MEMORY_ALIGNMENT;
+#ifdef _WIN32
+    return _aligned_malloc(rounded, CPB_MEMORY_ALIGNMENT);
+#else
     return aligned_alloc(CPB_MEMORY_ALIGNMENT, rounded);
+#endif
+}
+
+/* Frees memory that aligned_memory gave; NULL is allowed. */
+static void free_aligned_memory(void *memory)
+{
+#ifdef _WIN32
+    _aligned_free(memory);
+#else
+    free(memory);
+#endif
 }
 
 /* Confirms every record a core has waiting, as if it were stored. */
@@ -256,6 +275,7 @@ static int make_protocols(device *made)
     memset(&config, 0, sizeof config);
     config.struct_size = (uint32_t)sizeof config;
     config.max_open_transfers = OPEN_TRANSFERS;
+    config.receive_window = RECEIVE_WINDOW;
     config.limits.max_exchanges = MESSAGES;
     config.limits.longest_request_sent = LONGEST_MESSAGE;
     config.limits.max_outgoing_messages = MESSAGES;
@@ -551,8 +571,8 @@ static void check_group(const uint8_t *file, size_t length)
         if (devices[line].core != NULL) {
             expect(cpb_core_wipe(devices[line].core) == CPB_STATUS_OK, "cpb_core_wipe erases a core");
         }
-        free(devices[line].protocols_memory);
-        free(devices[line].core_memory);
+        free_aligned_memory(devices[line].protocols_memory);
+        free_aligned_memory(devices[line].core_memory);
     }
 }
 

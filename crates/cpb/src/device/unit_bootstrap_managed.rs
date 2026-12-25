@@ -14,12 +14,13 @@
     feature = "suite-0x0006"
 ))]
 
+use super::bootstrap_codes::CodeCloseReason;
 use super::config::{Config, Limits};
 use super::events::{EVENT_KIND_BOOTSTRAPPED, EVENT_KIND_HOST_LOST, Event};
 use super::names::{KeyLocation, RecordKind, Role, Rule};
 use super::short_code_records::MAX_SHORT_CODE_DIGITS;
 use super::unit_bootstrap_support::{
-    HOST, HOST_LINE, NEW, OTHER, TEST_CODES, TEST_REQUESTS, deliver_all, issue, issue_own, sent, start,
+    HOST, HOST_LINE, NEW, OTHER, TEST_CODES, TEST_REQUESTS, closed_codes, deliver_all, issue, issue_own, sent, start,
 };
 use super::unit_manage_support::*;
 use super::unit_pipes_support::{Node, memories};
@@ -51,6 +52,8 @@ const FIRST_EXCHANGE: usize = 0;
 const COPY_PART: usize = 512;
 /// The index of the record with the number of the group state shown.
 const ONLY_INDEX: u32 = 0;
+/// The owner key updates of a test that makes more than one.
+const UPDATES: usize = 2;
 /// More rounds of messages than any test needs.
 const MOST_ROUNDS: usize = 64;
 /// Bytes of a transfer.
@@ -195,6 +198,158 @@ fn a_draft_takes_only_a_device_whose_request_the_host_holds_and_only_once() {
 }
 
 #[test]
+fn a_device_refused_is_in_no_group_state_made_of_the_draft_that_added_it() {
+    let keys = OwnerKeys::new();
+    let mut memories = memories(&config(), DEVICES);
+    let (mut nodes, mut storages) = created_group(&mut memories, &keys);
+    bootstrap(&mut nodes, &mut storages, NEW);
+    bootstrap(&mut nodes, &mut storages, OTHER);
+    let (refused, admitted) = (nodes[NEW].device(), nodes[OTHER].device());
+    let numbers = [NEW, OTHER].map(|node| request_number(&nodes, node));
+    let core = &mut nodes[HOST].core;
+    core.draft_begin().unwrap();
+    for (number, line) in numbers.iter().zip([NEW_LINE, OTHER_LINE]) {
+        assert_eq!(core.draft_add_member(Some(number), GIVEN_NAME), Ok(line));
+    }
+    core.draft_set_permissions(NEW_LINE, HOST_LINE, OTHER_LINE + 1, true).unwrap();
+    core.draft_set_permissions(OTHER_LINE, HOST_LINE, OTHER_LINE + 1, true).unwrap();
+    core.drop_admission_request(&numbers[0]).unwrap();
+    assert_eq!(core.draft_find_member(refused.as_bytes()), Err(Status::InvalidArgument));
+    assert_eq!(core.draft_find_member(admitted.as_bytes()), Ok(NEW_LINE));
+    approve_drafted(&mut nodes[HOST], &mut storages[HOST], &keys);
+    let full = nodes[HOST].core.hosted_full_group_state().unwrap().unwrap();
+    let lines: Vec<_> = full.lines.iter().map(Result::unwrap).collect();
+    let keys_named: Vec<&[u8]> = lines.iter().map(|line| line.member_key).collect();
+    assert_eq!(keys_named, [&nodes[HOST].public[..], &nodes[OTHER].public]);
+    // The permission to the device refused went with its line.
+    let receivers: Vec<u16> = lines[usize::from(NEW_LINE)].permissions.indexes().collect();
+    assert_eq!(receivers, [HOST_LINE]);
+    settle(&mut nodes, &mut storages);
+    assert_eq!([NEW, OTHER].map(|node| nodes[node].core.state().role), [Role::NewDevice, Role::Member]);
+}
+
+/// A host with one device bootstrapped, whose approval of the group state that adds it waits for the
+/// signature; the code number of the request.
+fn approval_that_adds<'m>(memories: &'m mut [Memory], keys: &OwnerKeys) -> (Vec<Node<'m>>, Vec<Storage>, Vec<u8>) {
+    let (mut nodes, mut storages) = created_group(memories, keys);
+    bootstrap(&mut nodes, &mut storages, NEW);
+    let number = request_number(&nodes, NEW);
+    let core = &mut nodes[HOST].core;
+    core.draft_begin().unwrap();
+    core.draft_add_member(Some(&number), GIVEN_NAME).unwrap();
+    core.approve_draft(START).unwrap();
+    (nodes, storages, number)
+}
+
+/// The refusal of the device with the request `number` gives `CPB_STATUS_WRONG_STATE` and changes nothing.
+fn assert_not_refused(host: &mut Node<'_>, number: &[u8]) {
+    let device = host.core.admission_request(0).unwrap().device;
+    let has_session = host.core.peer_slot(device.as_bytes()).is_some();
+    assert_eq!(host.core.drop_admission_request(number), Err(Status::WrongState));
+    assert_eq!(host.core.admission_request(0).unwrap().code_number, number);
+    assert_eq!(host.core.peer_slot(device.as_bytes()).is_some(), has_session);
+}
+
+#[test]
+fn a_device_is_not_refused_between_the_approval_that_adds_it_and_its_group_state() {
+    let keys = OwnerKeys::new();
+    let mut memories = memories(&config(), PAIR);
+    let mut again = Memory::new(&config(), 0);
+    let (mut nodes, mut storages, number) = approval_that_adds(&mut memories, &keys);
+    // The approval waits for the signature, for the record of what was approved and for the group copy.
+    assert_not_refused(&mut nodes[HOST], &number);
+    assert_eq!(keys.answer(&mut nodes[HOST].core).len(), 1);
+    assert_not_refused(&mut nodes[HOST], &number);
+    assert!(storages[HOST].store_next(&mut nodes[HOST].core).is_some());
+    assert_not_refused(&mut nodes[HOST], &number);
+    // The same after a restart, where the draft is lost.
+    let mut restarted = storages[HOST].start(&mut again, config());
+    assert_not_refused(&mut restarted, &number);
+    settle(&mut nodes, &mut storages);
+    assert_eq!(nodes[NEW].core.state().role, Role::Member);
+}
+
+#[test]
+fn a_device_is_not_refused_while_the_approval_that_adds_it_waits_for_random_bytes() {
+    let keys = OwnerKeys::new();
+    let mut memories = memories(&config(), PAIR);
+    let mut again = Memory::new(&config(), 0);
+    let (mut nodes, mut storages) = created_group(&mut memories, &keys);
+    bootstrap(&mut nodes, &mut storages, NEW);
+    let number = request_number(&nodes, NEW);
+    // The seed of the next startup is not stored yet, so the names have no salts.
+    let mut host = storages[HOST].start(&mut again, config());
+    host.core.draft_begin().unwrap();
+    host.core.draft_add_member(Some(&number), GIVEN_NAME).unwrap();
+    host.core.approve_draft(START).unwrap();
+    assert!(host.core.poll_signature_request().unwrap().is_none());
+    assert_not_refused(&mut host, &number);
+    storages[HOST].store_all(&mut host);
+    assert_eq!(keys.answer(&mut host.core).len(), 1);
+    storages[HOST].store_all(&mut host);
+    assert_eq!(host.core.group.unwrap().line_count, NEW_LINE + 1);
+}
+
+#[test]
+fn a_device_is_refused_after_the_signature_of_the_approval_that_adds_it_is_cancelled() {
+    let keys = OwnerKeys::new();
+    let mut memories = memories(&config(), PAIR);
+    let (mut nodes, mut storages, number) = approval_that_adds(&mut memories, &keys);
+    let (device, own) = (nodes[NEW].device(), nodes[HOST].device());
+    let core = &mut nodes[HOST].core;
+    let asked = core.poll_signature_request().unwrap().unwrap().request_id;
+    core.cancel_signature_request(asked).unwrap();
+    core.drop_admission_request(&number).unwrap();
+    assert_eq!(core.draft_find_member(device.as_bytes()), Err(Status::InvalidArgument));
+    assert_eq!(core.draft_find_member(own.as_bytes()), Ok(HOST_LINE));
+    approve_drafted(&mut nodes[HOST], &mut storages[HOST], &keys);
+    assert_eq!(nodes[HOST].core.group.unwrap().line_count, NEW_LINE);
+}
+
+#[test]
+fn a_device_refused_while_the_owner_key_is_updated_leaves_the_draft() {
+    let keys = OwnerKeys::new();
+    let mut memories = memories(&config(), PAIR);
+    let (mut nodes, mut storages) = created_group(&mut memories, &keys);
+    bootstrap(&mut nodes, &mut storages, NEW);
+    let (device, number) = (nodes[NEW].device(), request_number(&nodes, NEW));
+    let core = &mut nodes[HOST].core;
+    core.draft_begin().unwrap();
+    core.draft_add_member(Some(&number), GIVEN_NAME).unwrap();
+    core.update_owner_key(START, keys.next(0), keys.next(1)).unwrap();
+    core.drop_admission_request(&number).unwrap();
+    let asked = core.poll_signature_request().unwrap().unwrap().request_id;
+    core.cancel_signature_request(asked).unwrap();
+    assert_eq!(core.draft_find_member(device.as_bytes()), Err(Status::InvalidArgument));
+}
+
+#[test]
+fn a_new_device_in_the_place_of_a_member_removed_has_none_of_its_permissions() {
+    let keys = OwnerKeys::new();
+    let mut memories = memories(&config(), DEVICES + 1);
+    let (mut nodes, mut storages) = created_group(&mut memories, &keys);
+    for new in [NEW, OTHER] {
+        bootstrap(&mut nodes, &mut storages, new);
+        admit(&mut nodes, &mut storages, &keys, new);
+        settle(&mut nodes, &mut storages);
+    }
+    bootstrap(&mut nodes, &mut storages, DEVICES);
+    let (removed, number) = (nodes[OTHER].device(), request_number(&nodes, DEVICES));
+    let core = &mut nodes[HOST].core;
+    core.draft_begin().unwrap();
+    // The last line may send to every other, and every other to it.
+    core.draft_set_permissions(OTHER_LINE, HOST_LINE, OTHER_LINE, true).unwrap();
+    core.draft_set_permissions(NEW_LINE, OTHER_LINE, 1, true).unwrap();
+    core.draft_remove_member(removed.as_bytes()).unwrap();
+    assert_eq!(core.draft_add_member(Some(&number), GIVEN_NAME), Ok(OTHER_LINE));
+    approve_drafted(&mut nodes[HOST], &mut storages[HOST], &keys);
+    let full = nodes[HOST].core.hosted_full_group_state().unwrap().unwrap();
+    let receivers: Vec<Vec<u16>> =
+        full.lines.iter().map(|line| line.unwrap().permissions.indexes().collect()).collect();
+    assert_eq!(receivers, [vec![], vec![HOST_LINE], vec![]]);
+}
+
+#[test]
 fn a_device_not_admitted_yet_keeps_its_request_and_its_session() {
     let keys = OwnerKeys::new();
     let mut memories = memories(&config(), DEVICES);
@@ -324,6 +479,174 @@ fn an_owner_key_update_in_a_bootstrapping_ends_it_until_the_epoch_has_a_group_st
         settle(&mut nodes, &mut storages);
         assert_eq!(nodes[NEW].core.state().role, Role::Member);
     }
+}
+
+/// Whether the host `node` has room for one more code.
+fn has_room_for_a_code(node: &mut Node<'_>) -> bool {
+    let mut code = vec![0; node.core.issued_code_length(false).unwrap()];
+    match node.core.issue_bootstrapping_code(START, VALID_SECONDS, None, &mut code) {
+        Ok((_, code_id)) => node.core.revoke_bootstrapping_code(START, code_id).is_ok(),
+        Err(refusal) => {
+            assert_eq!(refusal, Status::Capacity);
+            false
+        }
+    }
+}
+
+#[test]
+fn an_owner_key_update_closes_the_codes_the_host_issued_and_frees_their_places() {
+    let keys = OwnerKeys::new();
+    let mut memories = memories(&config(), PAIR);
+    let (mut nodes, mut storages) = created_group(&mut memories, &keys);
+    let device = nodes[NEW].device();
+    let (_, any_device) = issue(&mut nodes[HOST], None);
+    let (code, named) = issue(&mut nodes[HOST], Some(&device));
+    assert!(!has_room_for_a_code(&mut nodes[HOST]));
+    nodes[HOST].take_events();
+    nodes[HOST].events.clear();
+    update(&mut nodes[HOST], &keys, 0);
+    // Nothing closes before the update is stored.
+    assert_eq!(nodes[HOST].core.state().epoch, FIRST_EPOCH);
+    assert!(!has_room_for_a_code(&mut nodes[HOST]));
+    storages[HOST].store_all(&mut nodes[HOST]);
+    nodes[HOST].take_events();
+    assert_eq!(stands(&nodes[HOST]), (Role::Host, NEXT_EPOCH, FIRST_GROUP_STATE_NUMBER));
+    // The application learns of the epoch first.
+    let place = |sought: &dyn Fn(&Event) -> bool| nodes[HOST].events.iter().position(sought).unwrap();
+    let changed = place(&|event| matches!(event, Event::EpochChanged { epoch: NEXT_EPOCH, .. }));
+    assert!(changed < place(&|event| matches!(event, Event::BootstrappingCodeClosed { .. })));
+    let expected = [any_device, named].map(|code_id| (code_id, CodeCloseReason::OwnerKeyUpdated));
+    assert_eq!(closed_codes(&mut nodes[HOST]), expected);
+    for code_id in [any_device, named] {
+        let revoked = nodes[HOST].core.revoke_bootstrapping_code(START, code_id);
+        assert_eq!(revoked, Err(Status::InvalidArgument));
+    }
+    // With the group state of the new epoch the closed code gets no answer, and a third one serves.
+    approve_state(&mut nodes[HOST], &mut storages[HOST], &keys);
+    settle(&mut nodes, &mut storages);
+    start(&mut nodes[NEW], &code);
+    assert_eq!(settle(&mut nodes, &mut storages), [(HOST, Rule::BootstrappingCode)]);
+    assert!(!nodes[NEW].core.is_bootstrapped());
+    bootstrap(&mut nodes, &mut storages, NEW);
+}
+
+/// Fills the table of events of `node` but for one place.
+fn leave_room_for_one_event(node: &mut Node<'_>) {
+    while node.core.events.room(node.core.event_table) > 1 {
+        node.core.report(Event::SessionStarted).unwrap();
+    }
+}
+
+#[test]
+fn codes_closed_while_the_events_are_not_taken_free_their_places_and_are_all_told() {
+    let keys = OwnerKeys::new();
+    let mut memories = memories(&config(), PAIR);
+    let (mut nodes, mut storages) = created_group(&mut memories, &keys);
+    let (host, storage) = (&mut nodes[HOST], &mut storages[HOST]);
+    host.take_events();
+    host.events.clear();
+    let mut issued = Vec::new();
+    for after in 0..UPDATES {
+        issued.push((0..TEST_CODES).map(|_| issue(host, None).1).collect::<Vec<_>>());
+        assert!(!has_room_for_a_code(host));
+        if after == 0 {
+            leave_room_for_one_event(host);
+        }
+        update(host, &keys, after);
+        while storage.store_next(&mut host.core).is_some() {}
+    }
+    // The second update waits until the application was told of the codes that the first one closed.
+    assert_eq!(host.core.state().epoch, NEXT_EPOCH);
+    storage.store_all(host);
+    host.take_events();
+    assert_eq!(host.core.state().epoch, NEXT_EPOCH + 1);
+    let told: Vec<_> = host
+        .events
+        .iter()
+        .filter_map(|event| match event {
+            Event::EpochChanged { epoch, .. } => Some((None, u32::from(*epoch))),
+            Event::BootstrappingCodeClosed { reason, code_id, .. } => Some((Some(*reason), *code_id)),
+            _ => None,
+        })
+        .collect();
+    let closed = |code_id| (Some(CodeCloseReason::OwnerKeyUpdated), code_id);
+    let expected: Vec<_> = (NEXT_EPOCH..)
+        .zip(issued)
+        .flat_map(|(epoch, codes)| core::iter::once((None, u32::from(epoch))).chain(codes.into_iter().map(closed)))
+        .collect();
+    assert_eq!(told, expected);
+}
+
+#[test]
+fn an_owner_key_update_leaves_a_code_of_a_new_device_and_a_short_code_open() {
+    let keys = OwnerKeys::new();
+    let mut memories = memories(&config(), PAIR);
+    let (mut nodes, mut storages) = created_group(&mut memories, &keys);
+    let code = issue_own(&mut nodes[NEW]);
+    let mut open = vec![nodes[HOST].core.accept_bootstrapping_code(START, VALID_SECONDS, &code).unwrap()];
+    if first_suite().lengths().short_code_digits.is_some() {
+        let mut digits = [0; MAX_SHORT_CODE_DIGITS];
+        let count = nodes[NEW].core.issue_short_code(MIN_PBKDF_ITERATIONS, &mut digits).unwrap();
+        open.push(nodes[HOST].core.enter_short_code(START, VALID_SECONDS, &digits[..count]).unwrap());
+    }
+    update(&mut nodes[HOST], &keys, 0);
+    settle(&mut nodes, &mut storages);
+    assert_eq!(nodes[HOST].core.state().epoch, NEXT_EPOCH);
+    assert_eq!(closed_codes(&mut nodes[HOST]), []);
+    for code_id in open {
+        nodes[HOST].core.revoke_bootstrapping_code(START, code_id).unwrap();
+        assert_eq!(closed_codes(&mut nodes[HOST]), [(code_id, CodeCloseReason::Revoked)]);
+    }
+}
+
+#[test]
+fn an_owner_key_update_that_is_undone_leaves_the_codes_open() {
+    let keys = OwnerKeys::new();
+    let mut memories = memories(&config(), PAIR);
+    let (mut nodes, mut storages) = created_group(&mut memories, &keys);
+    let (code, _) = issue(&mut nodes[HOST], None);
+    // The signatures do not come.
+    nodes[HOST].core.update_owner_key(START, keys.next(0), keys.next(1)).unwrap();
+    let request = nodes[HOST].core.poll_signature_request().unwrap().unwrap().request_id;
+    nodes[HOST].core.cancel_signature_request(request).unwrap();
+    // One of its records is not written: what was approved, or the group copy.
+    for failing in [RecordKind::ApprovedChange, RecordKind::GroupCopy] {
+        update(&mut nodes[HOST], &keys, 0);
+        if failing == RecordKind::GroupCopy {
+            let written = storages[HOST].store_next(&mut nodes[HOST].core);
+            assert_eq!(written.map(|(kind, ..)| kind), Some(RecordKind::ApprovedChange));
+        }
+        assert_eq!(Storage::fail_next(&mut nodes[HOST].core), Some(failing));
+        settle(&mut nodes, &mut storages);
+    }
+    assert_eq!(nodes[HOST].core.state().epoch, FIRST_EPOCH);
+    assert_eq!(closed_codes(&mut nodes[HOST]), []);
+    start(&mut nodes[NEW], &code);
+    settle(&mut nodes, &mut storages);
+    assert!(nodes[NEW].core.is_bootstrapped());
+}
+
+#[test]
+fn an_owner_key_update_ends_the_exchange_begun_with_a_code_the_host_issued() {
+    let keys = OwnerKeys::new();
+    let mut memories = memories(&config(), PAIR);
+    let (mut nodes, mut storages) = created_group(&mut memories, &keys);
+    let device = nodes[NEW].device();
+    let (code, _) = issue(&mut nodes[HOST], None);
+    start(&mut nodes[NEW], &code);
+    let messages = sent(&mut nodes);
+    deliver_all(&mut nodes, &messages);
+    assert!(nodes[HOST].core.exchange(FIRST_EXCHANGE).is_some());
+    update(&mut nodes[HOST], &keys, 0);
+    storages[HOST].store_all(&mut nodes[HOST]);
+    assert!(nodes[HOST].core.exchange_slots().all(|slot| nodes[HOST].core.exchange(slot).is_none()));
+    nodes[HOST].take_events();
+    // The event names the new device that was answered with the code.
+    let names_it = |event: &Event| {
+        matches!(event, Event::BootstrappingCodeClosed { device: named, reason: CodeCloseReason::OwnerKeyUpdated, .. }
+            if *named == device)
+    };
+    assert_eq!(nodes[HOST].events.iter().filter(|event| names_it(event)).count(), 1);
 }
 
 #[test]

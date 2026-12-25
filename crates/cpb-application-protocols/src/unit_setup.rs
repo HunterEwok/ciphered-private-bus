@@ -4,6 +4,7 @@
 //! The memory, the definitions and what the application says about other devices.
 
 use cpb::device::names::DiagnosticsMode;
+use cpb::status::Status;
 
 use crate::unit_scripted::*;
 use crate::unit_support::*;
@@ -17,8 +18,8 @@ fn take(bench: &mut Bench, sender: u8, protocol: u16, exchange_number: u32) -> b
 #[test]
 fn a_table_that_is_too_small_is_refused() {
     let bench = Bench::new(limits());
-    let plan = limits().plan(bench.device.max_open_transfers()).unwrap();
-    let sizes: [fn(&mut Plan) -> &mut usize; 12] = [
+    let plan = limits().plan(bench.device.max_open_transfers(), bench.device.receive_window()).unwrap();
+    let sizes: [fn(&mut Plan) -> &mut usize; 13] = [
         |plan| &mut plan.exchanges,
         |plan| &mut plan.outgoing,
         |plan| &mut plan.incoming,
@@ -31,6 +32,7 @@ fn a_table_that_is_too_small_is_refused() {
         |plan| &mut plan.request_bytes,
         |plan| &mut plan.outgoing_bytes,
         |plan| &mut plan.incoming_bytes,
+        |plan| &mut plan.window_bytes,
     ];
     for size in sizes {
         let mut smaller = plan;
@@ -39,13 +41,13 @@ fn a_table_that_is_too_small_is_refused() {
         assert_eq!(made.err(), Some(Refusal::NoRoom), "{smaller:?}");
     }
     let too_long = Limits { longest_message_taken: u32::MAX, max_incoming_messages: usize::MAX, ..limits() };
-    assert_eq!(too_long.plan(1), None);
+    assert_eq!(too_long.plan(1, 1), None);
 }
 
 #[test]
 fn the_memory_given_is_emptied_first() {
     let bench = Bench::new(limits());
-    let plan = limits().plan(bench.device.max_open_transfers()).unwrap();
+    let plan = limits().plan(bench.device.max_open_transfers(), bench.device.receive_window()).unwrap();
     let tables = tables_of(&plan);
     tables.protocols[0] = Some(ProtocolDefinition::echo(true));
     tables.exceptions[0] = Some(Exception { device: device(FIRST), protocol: ECHO });
@@ -59,7 +61,7 @@ fn the_memory_given_is_emptied_first() {
 #[test]
 fn the_messages_are_erased_with_the_protocols() {
     let mut bench = Bench::new(limits());
-    let plan = limits().plan(bench.device.max_open_transfers()).unwrap();
+    let plan = limits().plan(bench.device.max_open_transfers(), bench.device.receive_window()).unwrap();
     let mut requests = vec![1; plan.request_bytes];
     {
         // The memory outlives the protocols.
@@ -135,6 +137,46 @@ fn the_receive_limit_is_the_longest_message_of_any_kind() {
         bench.protocols.define_protocol(&mut bench.device, definition).unwrap();
         assert_eq!(core::mem::take(&mut bench.device.calls), [Call::Limit { protocol: LOCK, length }]);
     }
+}
+
+/// Every copy of a request says how long a response its sender takes.
+#[test]
+fn a_new_definition_takes_the_responses_that_were_asked_for() {
+    let mut bench = Bench::new(limits());
+    let lock = |longest_response| ProtocolDefinition {
+        number: LOCK,
+        private_name: "com.example.lock",
+        form: Form::RequestResponse(RequestResponse {
+            longest_request: 1,
+            longest_response,
+            modes: RequestModes::All(RequestMode::Idempotent),
+            notifications: Notifications::NotTaken,
+        }),
+    };
+    let ask = |bench: &mut Bench, protocol, length| {
+        bench.protocols.send_request(&mut bench.device, NOW, &device(FIRST), protocol, length, &[READ]).unwrap()
+    };
+    ask(&mut bench, MIXED, 3);
+    let waiting = ask(&mut bench, LOCK, 2);
+    let define = |bench: &mut Bench, longest_response| {
+        bench.device.calls.clear();
+        bench.protocols.define_protocol(&mut bench.device, lock(longest_response)).unwrap();
+        core::mem::take(&mut bench.device.calls)
+    };
+    assert_eq!(define(&mut bench, 1), [Call::Limit { protocol: LOCK, length: 2 }]);
+    assert_eq!(define(&mut bench, 3), [Call::Limit { protocol: LOCK, length: 3 }]);
+    bench.protocols.stop_waiting(&mut bench.device, NOW, waiting).unwrap();
+    assert_eq!(define(&mut bench, 1), [Call::Limit { protocol: LOCK, length: 1 }]);
+}
+
+/// The logical device holds a limit for each protocol, and none of them goes by itself.
+#[test]
+fn a_definition_the_logical_device_has_no_room_for_does_not_pass_later() {
+    let mut bench = Bench::new(limits());
+    bench.device.limit_results.push_back(Status::Capacity);
+    let refused = bench.protocols.define_protocol(&mut bench.device, ProtocolDefinition::echo(true));
+    assert_eq!(refused, Err(Refusal::LogicalDevice(Status::Capacity)));
+    assert!(!Refusal::LogicalDevice(Status::Capacity).may_pass());
 }
 
 #[test]

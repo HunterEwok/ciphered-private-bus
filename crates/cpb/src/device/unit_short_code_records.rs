@@ -232,7 +232,7 @@ fn a_new_device_takes_its_records_of_the_short_code_once_and_at_their_place() {
             changed[FORM_AT] += 1;
             let mut memory = Memory::new(&config, 0);
             let refused = load_at(&mut memory.core(config), *kind, 0, &changed, SESSION_LOAD_PART);
-            assert!(refused.is_err(), "{kind:?}");
+            assert_eq!(refused, Err(Status::RecordTooNew), "{kind:?}");
         }
         assert_eq!(count, PAIR);
     }

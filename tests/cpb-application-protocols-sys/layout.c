@@ -46,6 +46,7 @@ int main(void) {
     OFFSET(cpb_protocols_config, struct_size);
     OFFSET(cpb_protocols_config, limits);
     OFFSET(cpb_protocols_config, max_open_transfers);
+    OFFSET(cpb_protocols_config, receive_window);
     SIZE(cpb_protocol_definition);
     ALIGN(cpb_protocol_definition);
     OFFSET(cpb_protocol_definition, struct_size);

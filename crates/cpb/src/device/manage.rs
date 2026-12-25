@@ -478,7 +478,8 @@ impl Core<'_> {
     }
 
     /// The group owner moves the group to the next owner key, `next`, and names `new_next` as the one
-    /// after it (`cpb_core_update_owner_key`; format 6.5, 11.4).
+    /// after it (`cpb_core_update_owner_key`; format 6.5, 11.4). A host that takes the update closes the
+    /// bootstrapping codes it issued (format 8.1).
     ///
     /// # Errors
     ///

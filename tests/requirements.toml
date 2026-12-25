@@ -342,7 +342,7 @@ document = "format"
 section = "11.1"
 phrase = "The device MUST verify each signature it asked for before it stores or sends anything made with it; a signature that does not verify, or that the group owner does not give, changes nothing."
 party = "core"
-tests = ["tests/conformance/tests/owner_signatures.rs::a_cancelled_owner_signature_undoes_the_call", "tests/conformance/tests/owner_signatures.rs::a_wrong_owner_signature_changes_nothing"]
+tests = ["tests/conformance/tests/code_closing.rs::a_cancelled_owner_key_update_closes_no_code", "tests/conformance/tests/owner_signatures.rs::a_cancelled_owner_signature_undoes_the_call", "tests/conformance/tests/owner_signatures.rs::a_wrong_owner_signature_changes_nothing"]
 
 [[keyword]]
 id = "F-042"
@@ -701,7 +701,7 @@ tests = ["tests/conformance/tests/received_messages.rs::discarded_message_vector
 id = "R-026"
 section = "7.4"
 phrase = "The receiver checks it in this order, and discards the whole message at the first check that fails:"
-tests = ["tests/conformance/tests/captured_group_states.rs::member_discards_host_lines_whose_host_line_proof_fails", "tests/conformance/tests/captured_group_states.rs::member_takes_no_group_state_signed_for_another_group"]
+tests = ["tests/conformance/tests/application_data.rs::a_member_takes_any_signed_hash_and_no_changed_one", "tests/conformance/tests/captured_group_states.rs::member_discards_host_lines_whose_host_line_proof_fails", "tests/conformance/tests/captured_group_states.rs::member_takes_no_group_state_signed_for_another_group"]
 
 [[receiver_check]]
 id = "R-027"
@@ -869,7 +869,7 @@ tests = ["tests/conformance/tests/captured_group_states.rs::new_device_discards_
 id = "R-054"
 section = "9.7"
 phrase = "The receiver takes the packet only if `owner_key_updates`, `group_state`, `host_line`, `own_line` and `own_absence` pass the checks 1, 2, 4 and 5 of a HostLine (Section 7.4), and discards the whole packet otherwise; in place of check 3, the last item below says what it takes when `group_state` is not later than the group state it holds."
-tests = ["tests/conformance/tests/captured_group_states.rs::member_takes_no_group_state_signed_for_another_group", "tests/conformance/tests/captured_host_lines.rs::an_update_packet_that_fails_a_check_moves_the_member_nowhere", "tests/conformance/tests/failed_packets.rs::an_update_packet_in_parts_with_a_broken_tag_leaves_no_trace", "tests/conformance/tests/failed_packets.rs::an_update_packet_with_a_broken_tag_leaves_the_epoch"]
+tests = ["tests/conformance/tests/application_data.rs::a_member_takes_any_signed_hash_and_no_changed_one", "tests/conformance/tests/captured_group_states.rs::member_takes_no_group_state_signed_for_another_group", "tests/conformance/tests/captured_host_lines.rs::an_update_packet_that_fails_a_check_moves_the_member_nowhere", "tests/conformance/tests/failed_packets.rs::an_update_packet_in_parts_with_a_broken_tag_leaves_no_trace", "tests/conformance/tests/failed_packets.rs::an_update_packet_with_a_broken_tag_leaves_the_epoch"]
 
 [[receiver_check]]
 id = "R-055"
@@ -996,7 +996,7 @@ tests = ["tests/conformance/tests/group_copy_checks.rs::a_group_copy_that_fails_
 id = "R-079"
 section = "11.5"
 phrase = "The owner signature of the GroupState in `full_group_state` verifies over its Group, and the lines and the display names agree with it (Sections 6.3 and 6.4)."
-tests = ["tests/conformance/tests/captured_group_states.rs::a_group_copy_whose_display_names_do_not_match_is_not_taken", "tests/conformance/tests/group_copy_checks.rs::a_group_copy_that_fails_a_check_is_not_taken"]
+tests = ["tests/conformance/tests/application_data.rs::a_new_host_goes_on_with_the_hash_of_the_group_copy", "tests/conformance/tests/captured_group_states.rs::a_group_copy_whose_display_names_do_not_match_is_not_taken", "tests/conformance/tests/group_copy_checks.rs::a_group_copy_that_fails_a_check_is_not_taken"]
 
 [[receiver_check]]
 id = "R-080"
@@ -1272,7 +1272,7 @@ tests = ["tests/conformance/tests/codes.rs::a_lost_bootstrap_acknowledgement_is_
 id = "T-036"
 state = "Host without a group state certificate, Host"
 input = "`short_code_announcement`"
-tests = ["tests/conformance/tests/short_codes.rs::a_host_answers_a_repeated_short_code_announcement", "tests/conformance/tests/short_codes.rs::a_host_discards_a_changed_repeat_of_a_short_code_announcement", "tests/conformance/tests/short_codes.rs::short_code_exchange_goes_step_by_step", "tests/conformance/tests/short_codes.rs::short_code_messages_out_of_turn_are_discarded"]
+tests = ["tests/conformance/tests/codes.rs::a_full_host_discards_a_short_code_announcement_for_want_of_room", "tests/conformance/tests/short_codes.rs::a_host_answers_a_repeated_short_code_announcement", "tests/conformance/tests/short_codes.rs::a_host_discards_a_changed_repeat_of_a_short_code_announcement", "tests/conformance/tests/short_codes.rs::short_code_exchange_goes_step_by_step", "tests/conformance/tests/short_codes.rs::short_code_messages_out_of_turn_are_discarded"]
 
 [[transition]]
 id = "T-037"
@@ -1476,19 +1476,19 @@ tests = ["tests/conformance/tests/events.rs::startup_keeps_what_the_state_keeps"
 id = "T-077"
 state = "Host without a group state"
 input = "`startup`"
-tests = ["tests/conformance/tests/events.rs::startup_keeps_what_the_state_keeps"]
+tests = ["tests/conformance/tests/events.rs::startup_keeps_what_the_state_keeps", "tests/conformance/tests/new_hosts.rs::an_update_on_a_new_host_outlasts_a_loss_of_power"]
 
 [[transition]]
 id = "T-078"
 state = "Bootstrapped"
 input = "`startup`"
-tests = ["tests/conformance/tests/events.rs::startup_keeps_what_the_state_keeps"]
+tests = ["tests/conformance/tests/events.rs::startup_keeps_what_the_state_keeps", "tests/conformance/tests/new_hosts.rs::an_update_on_a_new_host_outlasts_a_loss_of_power"]
 
 [[transition]]
 id = "T-079"
 state = "Group member without a group state certificate, Group member"
 input = "`startup`"
-tests = ["tests/conformance/tests/events.rs::startup_keeps_what_the_state_keeps"]
+tests = ["tests/conformance/tests/events.rs::startup_keeps_what_the_state_keeps", "tests/conformance/tests/new_hosts.rs::an_update_on_a_new_host_outlasts_a_loss_of_power"]
 
 [[transition]]
 id = "T-080"
@@ -1559,7 +1559,7 @@ tests = ["tests/conformance/tests/events.rs::sessions_end_at_their_lifetime"]
 [[transition]]
 id = "T-091"
 state = "Stopped"
-input = "`cpb_core_create_group`, `cpb_core_take_group_copy`, `cpb_core_draft_begin`, `cpb_core_draft_add_member`, `cpb_core_draft_remove_member`, `cpb_core_draft_set_permissions`, `cpb_core_draft_set_session_lifetime`, `cpb_core_draft_set_group_name`, `cpb_core_approve_draft`, `cpb_core_drop_admission_request`, `cpb_core_update_owner_key`, `cpb_core_sign_group_closure`, `cpb_core_start_session`, `cpb_core_set_session_lifetime`, `cpb_core_open_transfer`, `cpb_core_send_data`, `cpb_core_set_receive_limit`, `cpb_core_forget_transfers`, `cpb_core_forget_packets`, `cpb_core_suspend_member`, `cpb_core_cancel_suspension`, `cpb_core_certify_group_state`, `cpb_core_issue_bootstrapping_code`, `cpb_core_accept_bootstrapping_code`, `cpb_core_enter_short_code`, `cpb_core_issue_device_bootstrapping_code`, `cpb_core_start_bootstrapping`, `cpb_core_issue_short_code`, `cpb_core_open_short_code_window`"
+input = "`cpb_core_create_group`, `cpb_core_take_group_copy`, `cpb_core_draft_begin`, `cpb_core_draft_add_member`, `cpb_core_draft_remove_member`, `cpb_core_draft_set_permissions`, `cpb_core_draft_set_session_lifetime`, `cpb_core_draft_set_group_name`, `cpb_core_draft_set_application_data_hash`, `cpb_core_approve_draft`, `cpb_core_drop_admission_request`, `cpb_core_update_owner_key`, `cpb_core_sign_group_closure`, `cpb_core_start_session`, `cpb_core_set_session_lifetime`, `cpb_core_open_transfer`, `cpb_core_send_data`, `cpb_core_set_receive_limit`, `cpb_core_forget_transfers`, `cpb_core_forget_packets`, `cpb_core_suspend_member`, `cpb_core_cancel_suspension`, `cpb_core_certify_group_state`, `cpb_core_issue_bootstrapping_code`, `cpb_core_accept_bootstrapping_code`, `cpb_core_enter_short_code`, `cpb_core_issue_device_bootstrapping_code`, `cpb_core_start_bootstrapping`, `cpb_core_issue_short_code`, `cpb_core_open_short_code_window`"
 tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
 
 [[transition]]
@@ -1668,7 +1668,7 @@ tests = ["tests/conformance/tests/commands.rs::devices_take_the_codes_of_bootstr
 id = "T-111"
 state = "New device"
 input = "`cpb_core_start_bootstrapping`"
-tests = ["tests/conformance/tests/commands.rs::devices_take_the_codes_of_bootstrapping"]
+tests = ["tests/conformance/tests/codes.rs::a_code_of_a_later_minor_version_is_taken_or_has_no_room", "tests/conformance/tests/commands.rs::devices_take_the_codes_of_bootstrapping"]
 
 [[transition]]
 id = "T-112"
@@ -1721,7 +1721,7 @@ tests = ["tests/conformance/tests/group_copy_checks.rs::a_group_copy_that_fails_
 [[transition]]
 id = "T-120"
 state = "New device"
-input = "`cpb_core_draft_begin`, `cpb_core_draft_add_member`, `cpb_core_draft_remove_member`, `cpb_core_draft_set_permissions`, `cpb_core_draft_set_session_lifetime`, `cpb_core_draft_set_group_name`, `cpb_core_approve_draft`, `cpb_core_drop_admission_request`, `cpb_core_update_owner_key`, `cpb_core_sign_group_closure`"
+input = "`cpb_core_draft_begin`, `cpb_core_draft_add_member`, `cpb_core_draft_remove_member`, `cpb_core_draft_set_permissions`, `cpb_core_draft_set_session_lifetime`, `cpb_core_draft_set_group_name`, `cpb_core_draft_set_application_data_hash`, `cpb_core_approve_draft`, `cpb_core_drop_admission_request`, `cpb_core_update_owner_key`, `cpb_core_sign_group_closure`"
 tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
 
 [[transition]]
@@ -1739,14 +1739,14 @@ tests = ["tests/conformance/tests/captured_group_states.rs::a_group_copy_whose_d
 [[transition]]
 id = "T-123"
 state = "Host without a group state"
-input = "`cpb_core_draft_begin`, `cpb_core_draft_add_member`, `cpb_core_draft_remove_member`, `cpb_core_draft_set_permissions`, `cpb_core_draft_set_session_lifetime`, `cpb_core_draft_set_group_name`"
-tests = ["tests/conformance/tests/life_cycle.rs::the_creator_hosts_the_first_group_state_and_certifies_it"]
+input = "`cpb_core_draft_begin`, `cpb_core_draft_add_member`, `cpb_core_draft_remove_member`, `cpb_core_draft_set_permissions`, `cpb_core_draft_set_session_lifetime`, `cpb_core_draft_set_group_name`, `cpb_core_draft_set_application_data_hash`"
+tests = ["tests/conformance/tests/application_data.rs::a_new_host_goes_on_with_the_hash_of_the_group_copy", "tests/conformance/tests/application_data.rs::the_first_group_state_has_the_hash_its_draft_was_given", "tests/conformance/tests/life_cycle.rs::the_creator_hosts_the_first_group_state_and_certifies_it"]
 
 [[transition]]
 id = "T-124"
 state = "Host without a group state certificate, Host"
-input = "`cpb_core_draft_begin`, `cpb_core_draft_add_member`, `cpb_core_draft_remove_member`, `cpb_core_draft_set_permissions`, `cpb_core_draft_set_session_lifetime`, `cpb_core_draft_set_group_name`"
-tests = ["tests/conformance/tests/drafts.rs::a_draft_keeps_the_line_of_the_host_and_the_limit_of_the_core", "tests/conformance/tests/life_cycle.rs::a_draft_takes_no_second_line_of_one_key", "tests/conformance/tests/life_cycle.rs::bootstrapped_device_becomes_a_group_member"]
+input = "`cpb_core_draft_begin`, `cpb_core_draft_add_member`, `cpb_core_draft_remove_member`, `cpb_core_draft_set_permissions`, `cpb_core_draft_set_session_lifetime`, `cpb_core_draft_set_group_name`, `cpb_core_draft_set_application_data_hash`"
+tests = ["tests/conformance/tests/application_data.rs::a_draft_keeps_the_application_data_hash_until_it_is_changed", "tests/conformance/tests/drafts.rs::a_draft_keeps_the_line_of_the_host_and_the_limit_of_the_core", "tests/conformance/tests/life_cycle.rs::a_draft_takes_no_second_line_of_one_key", "tests/conformance/tests/life_cycle.rs::bootstrapped_device_becomes_a_group_member"]
 
 [[transition]]
 id = "T-125"
@@ -1764,13 +1764,13 @@ tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_sta
 id = "T-127"
 state = "Host without a group state"
 input = "`cpb_core_update_owner_key`"
-tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
+tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take", "tests/conformance/tests/new_hosts.rs::an_update_on_a_new_host_outlasts_a_loss_of_power"]
 
 [[transition]]
 id = "T-128"
 state = "Host without a group state certificate, Host"
 input = "`cpb_core_update_owner_key`"
-tests = ["tests/conformance/tests/closure_and_epochs.rs::owner_key_update_moves_devices_to_the_next_epoch", "tests/conformance/tests/owner_key_and_closure.rs::an_owner_key_update_asks_two_keys_and_begins_an_epoch"]
+tests = ["tests/conformance/tests/closure_and_epochs.rs::owner_key_update_moves_devices_to_the_next_epoch", "tests/conformance/tests/code_closing.rs::a_host_reports_every_code_an_owner_key_update_closes", "tests/conformance/tests/code_closing.rs::an_owner_key_update_closes_a_code_the_host_issued_and_no_other", "tests/conformance/tests/code_closing.rs::an_owner_key_update_frees_the_places_of_the_codes_it_closes", "tests/conformance/tests/owner_key_and_closure.rs::an_owner_key_update_asks_two_keys_and_begins_an_epoch"]
 
 [[transition]]
 id = "T-129"
@@ -1782,7 +1782,7 @@ tests = ["tests/conformance/tests/life_cycle.rs::the_whole_life_of_a_group", "te
 id = "T-130"
 state = "Host without a group state certificate, Host"
 input = "`cpb_core_drop_admission_request`"
-tests = ["tests/conformance/tests/drafts.rs::the_host_drops_the_admission_request_of_a_refused_device"]
+tests = ["tests/conformance/tests/drafts.rs::a_device_of_an_approved_group_state_is_not_refused", "tests/conformance/tests/drafts.rs::a_refused_device_loses_its_line_in_the_draft", "tests/conformance/tests/drafts.rs::the_host_drops_the_admission_request_of_a_refused_device"]
 
 [[transition]]
 id = "T-131"
@@ -1794,7 +1794,7 @@ tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_sta
 id = "T-132"
 state = "Bootstrapped, Group member without a group state certificate, Group member"
 input = "`cpb_core_update_owner_key`"
-tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
+tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take", "tests/conformance/tests/new_hosts.rs::an_update_on_a_new_host_outlasts_a_loss_of_power"]
 
 [[transition]]
 id = "T-133"
@@ -1805,13 +1805,13 @@ tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_sta
 [[transition]]
 id = "T-134"
 state = "Bootstrapped, Group member without a group state certificate, Group member"
-input = "`cpb_core_draft_begin`, `cpb_core_draft_add_member`, `cpb_core_draft_remove_member`, `cpb_core_draft_set_permissions`, `cpb_core_draft_set_session_lifetime`, `cpb_core_draft_set_group_name`, `cpb_core_approve_draft`, `cpb_core_drop_admission_request`"
+input = "`cpb_core_draft_begin`, `cpb_core_draft_add_member`, `cpb_core_draft_remove_member`, `cpb_core_draft_set_permissions`, `cpb_core_draft_set_session_lifetime`, `cpb_core_draft_set_group_name`, `cpb_core_draft_set_application_data_hash`, `cpb_core_approve_draft`, `cpb_core_drop_admission_request`"
 tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
 
 [[transition]]
 id = "T-135"
 state = "Host after the group closure"
-input = "`cpb_core_draft_begin`, `cpb_core_draft_add_member`, `cpb_core_draft_remove_member`, `cpb_core_draft_set_permissions`, `cpb_core_draft_set_session_lifetime`, `cpb_core_draft_set_group_name`, `cpb_core_approve_draft`, `cpb_core_drop_admission_request`, `cpb_core_update_owner_key`, `cpb_core_sign_group_closure`"
+input = "`cpb_core_draft_begin`, `cpb_core_draft_add_member`, `cpb_core_draft_remove_member`, `cpb_core_draft_set_permissions`, `cpb_core_draft_set_session_lifetime`, `cpb_core_draft_set_group_name`, `cpb_core_draft_set_application_data_hash`, `cpb_core_approve_draft`, `cpb_core_drop_admission_request`, `cpb_core_update_owner_key`, `cpb_core_sign_group_closure`"
 tests = ["tests/conformance/tests/commands.rs::devices_refuse_commands_their_state_does_not_take"]
 
 [[transition]]

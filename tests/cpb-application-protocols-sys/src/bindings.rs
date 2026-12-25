@@ -776,6 +776,7 @@ pub struct cpb_protocols_config {
     pub struct_size: u32,
     pub limits: cpb_protocols_limits,
     pub max_open_transfers: u32,
+    pub receive_window: u32,
 }
 
 impl Default for cpb_protocols_config {

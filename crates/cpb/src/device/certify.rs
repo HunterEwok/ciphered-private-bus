@@ -34,6 +34,7 @@ use super::events::Event;
 use super::failure::{Failure, SECTION_NUMBERS, SECTION_SIGNATURES, here};
 use super::group::{encode_group_record, state_group, with_header};
 use super::host::{Draft, FIRST_HOST_NUMBER, Hosted, IssuedCertificate, Signing, bit_of, set_bit, split_marks};
+use super::host_part::HostPart;
 use super::log::{KeyReference, LogRecord};
 use super::names::{KeyLocation, LogLevel, RecordKind};
 use super::session::{sign_in_library, write_signature_content};
@@ -125,6 +126,7 @@ impl Core<'_> {
     }
 
     fn change_and_certify(&mut self, change: Change<'_>) -> Result<(), Failure> {
+        HostPart::required(here!())?;
         let refuse = |status, location| Failure::new(status, SECTION_HOST, location);
         self.check_not_wiped()?;
         match self.phase {

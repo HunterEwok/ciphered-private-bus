@@ -28,6 +28,7 @@ use super::bootstrap_exchange::{exchange_view, internal};
 use super::bootstrap_requests::{AdmissionRequest, decode_admission_request, encode_admission_request};
 use super::events::{Event, lay_in_event_place};
 use super::failure::{Failure, SECTION_RECORDS, here};
+use super::host_part::HostPart;
 use super::log::KeyReference;
 use super::names::Rule;
 use super::peers::PeerLink;
@@ -68,6 +69,8 @@ struct HeldRequest {
     /// The slot of its code and its exchange, until the application is told of the request.
     code_slot: Option<usize>,
     stage: RequestStage,
+    /// Only a host holds requests.
+    _part: HostPart,
 }
 
 impl HeldRequest {
@@ -194,6 +197,7 @@ impl Core<'_> {
     /// Takes the first bootstrap acknowledgement that came in the exchange of slot `slot`, with the display
     /// name `name`: it makes the admission request and closes the code (format 9.9).
     pub(super) fn take_bootstrap_ack(&mut self, slot: usize, name: DisplayName<'_>) -> Result<(), Refusal> {
+        let part = HostPart::required(here!())?;
         let (suite, _) = self.group_crypto()?;
         let exchange = self.exchange(slot).ok_or_else(|| internal(here!()))?;
         let (device, code_number) = (exchange.device, exchange.code_number);
@@ -213,8 +217,14 @@ impl Core<'_> {
         };
         let length = encode_admission_request(&request, area).map_err(|_| internal(here!()))?;
         let entry = self.request_table.get_mut(free).ok_or_else(|| internal(here!()))?;
-        entry.request =
-            Some(HeldRequest { order, device, length, code_slot: Some(slot), stage: RequestStage::WriteOwed });
+        entry.request = Some(HeldRequest {
+            order,
+            device,
+            length,
+            code_slot: Some(slot),
+            stage: RequestStage::WriteOwed,
+            _part: part,
+        });
         // The code served its one bootstrapping; the exchange goes on until the record is written.
         if !OpenCodes::close(self.code_table, slot, CodeCloseReason::Used, device) {
             return Err(internal(here!()).into());
@@ -566,6 +576,7 @@ impl Core<'_> {
     /// Takes the record of an admission request of `length` bytes given back under `index`, which is
     /// in the place of its slot.
     pub(super) fn load_admission_request(&mut self, index: u32, length: usize) -> Result<(), RecordRefusal> {
+        let part = HostPart::OF_THIS_BUILD.ok_or(RecordRefusal { status: Status::NotBuilt, field: "kind" })?;
         let slot = self.loading_request(index).ok_or(RecordRefusal::invalid("index"))?;
         let record = place(self.areas.request_stride, slot)
             .and_then(|place| self.areas.admission_requests.get(place))
@@ -580,7 +591,14 @@ impl Core<'_> {
         let crypto = crate::crypto::suite_crypto(read.suite).ok_or(RecordRefusal::invalid("cipher_suite"))?;
         let device = super::bootstrap_checks::key_reference(crypto, read.device_key)
             .map_err(|_| RecordRefusal::invalid("device_key"))?;
-        let request = HeldRequest { order: read.order, device, length, code_slot: None, stage: RequestStage::Reported };
+        let request = HeldRequest {
+            order: read.order,
+            device,
+            length,
+            code_slot: None,
+            stage: RequestStage::Reported,
+            _part: part,
+        };
         let entry = self.request_table.get_mut(slot).ok_or(RecordRefusal::invalid("index"))?;
         entry.request = Some(request);
         Ok(())

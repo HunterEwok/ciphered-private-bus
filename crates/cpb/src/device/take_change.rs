@@ -14,6 +14,7 @@ use super::failure::{Failure, here};
 use super::former_host::FormerHost;
 use super::group::{HeldGroup, encode_group_record};
 use super::host::{HostAreas, HostRecords, Hosted, take_hosted_group};
+use super::host_part::HostPart;
 use super::kept::Epochs;
 use super::manage::{Change, ProofHeld, Subject, WithoutState};
 use super::manage_records::Leftover;
@@ -101,7 +102,7 @@ impl Core<'_> {
     fn hold_without_state(&mut self, epoch: u16) -> Result<(), Failure> {
         let suite = self.managed_or_created_suite()?;
         self.end_own_session();
-        self.management.without_state = Some(WithoutState { suite, epoch });
+        self.management.without_state = Some(WithoutState { suite, epoch, part: HostPart::required(here!())? });
         self.phase = Phase::Started;
         self.group_taken = TakenGroup::Taken(None);
         Ok(())
@@ -350,7 +351,8 @@ impl Core<'_> {
     /// Forgets the group state a group member held, with what waits to be sent or written of it.
     fn drop_member_group(&mut self) {
         let suite = self.managed_suite();
-        self.management.without_state = suite.map(|suite| WithoutState { suite, epoch: 0 });
+        self.management.without_state =
+            suite.zip(HostPart::OF_THIS_BUILD).map(|(suite, part)| WithoutState { suite, epoch: 0, part });
         self.group = None;
         self.certificate = CertificateHeld::default();
         self.missing_updates = MissingUpdates::None;

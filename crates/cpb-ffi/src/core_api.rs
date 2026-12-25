@@ -845,7 +845,7 @@ pub unsafe extern "C" fn cpb_core_load_record(
     // SAFETY: the caller keeps the contract of `# Safety`.
     unsafe {
         with_core(core, |core| {
-            if !cfg!(feature = "host") && HOST_RECORDS.iter().any(|kind| kind.value() == record_kind) {
+            if !cfg!(feature = "host") && RecordKind::from_value(record_kind).is_some_and(RecordKind::is_kept_by_host) {
                 return Err(core.refuse(Failure::new(Status::NotBuilt, SECTION_BUILDS, here!())));
             }
             match given_bytes(bytes, length) {
@@ -858,19 +858,6 @@ pub unsafe extern "C" fn cpb_core_load_record(
 
 /// `api.md` 2.7: the parts a build may leave out.
 const SECTION_BUILDS: &CStr = c"api 2.7";
-
-/// The records only a host keeps: a build without the host part takes none of them (`api.md` 2.7,
-/// Appendix A.4).
-const HOST_RECORDS: [RecordKind; 8] = [
-    RecordKind::FullGroupState,
-    RecordKind::GroupStateCertificate,
-    RecordKind::OwnerKeyUpdate,
-    RecordKind::OldestKeptEpoch,
-    RecordKind::HostedGroup,
-    RecordKind::AdmissionRequest,
-    RecordKind::NextOwnerKeyProof,
-    RecordKind::ApprovedChange,
-];
 
 /// `cpb_core_generate_device_key`; `CPB_STATUS_NOT_BUILT` in a build without private keys in the
 /// library.

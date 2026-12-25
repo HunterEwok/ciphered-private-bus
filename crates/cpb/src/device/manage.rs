@@ -29,6 +29,7 @@ use super::epoch::next_owner_key_hash;
 use super::failure::{Failure, SECTION_LIMITS, SECTION_NUMBERS, SECTION_SIGNATURES, here};
 use super::group::{encode_group_record, with_header};
 use super::host::hosted_members;
+use super::host_part::HostPart;
 use super::kept::Epochs;
 use super::log::LogRecord;
 use super::manage_records::{Leftover, Leftovers, ManagedRecord, MemberRecords};
@@ -127,17 +128,19 @@ pub(super) struct Change {
     /// Bytes of the record of what was approved, of the full group state of a group copy, or of the next
     /// owner key proof of a group created.
     pub(super) length: usize,
+    /// Only a device that hosts a group, or is to host it, changes it.
+    _part: HostPart,
 }
 
 impl Change {
     /// A change that stands at `step`.
-    pub(super) const fn at(subject: Subject, step: Step, length: usize) -> Self {
-        Self { subject, step, signatures: [OwnerSignature::Done; CHANGE_SIGNATURES], length }
+    pub(super) const fn at(part: HostPart, subject: Subject, step: Step, length: usize) -> Self {
+        Self { subject, step, signatures: [OwnerSignature::Done; CHANGE_SIGNATURES], length, _part: part }
     }
 
     /// A change that waits for its first `count` signatures.
-    pub(super) fn signing(subject: Subject, length: usize, count: usize) -> Self {
-        let mut change = Self::at(subject, Step::Signing, length);
+    pub(super) fn signing(part: HostPart, subject: Subject, length: usize, count: usize) -> Self {
+        let mut change = Self::at(part, subject, Step::Signing, length);
         change.signatures.iter_mut().take(count).for_each(|signature| *signature = OwnerSignature::Needed);
         change
     }
@@ -173,6 +176,8 @@ pub(super) struct WithoutState {
     pub(super) suite: CipherSuite,
     /// The epoch of the Group it holds.
     pub(super) epoch: u16,
+    /// The part of the build that hosts.
+    pub(super) part: HostPart,
 }
 
 /// Which owner signature a request is for.
@@ -335,6 +340,7 @@ impl Core<'_> {
 
     /// Who manages the group on this device, for a call of the group owner.
     pub(super) fn manager(&mut self, section: &'static core::ffi::CStr) -> Result<Manager, Failure> {
+        HostPart::required(here!())?;
         self.check_going(section)?;
         self.take_records_without_state()?;
         self.manager_now(section)
@@ -342,6 +348,7 @@ impl Core<'_> {
 
     /// Who manages the group on this device, as the records taken so far say.
     pub(super) fn manager_now(&self, section: &'static core::ffi::CStr) -> Result<Manager, Failure> {
+        HostPart::required(here!())?;
         self.check_going(section)?;
         if let Some(WithoutState { suite, .. }) = self.management.without_state {
             let own_epoch = self.management.proof.is_some_and(|proof| proof.made_here);
@@ -399,6 +406,7 @@ impl Core<'_> {
 
     fn begin_creation(&mut self, cipher_suite: u32, owner_key: &[u8], next_owner_key: &[u8]) -> Result<(), Failure> {
         let refuse = |status, location| Failure::new(status, SECTION_CREATION, location);
+        let part = HostPart::required(here!())?;
         self.check_going(SECTION_CREATION)?;
         self.check_outside_group(SECTION_CREATION)?;
         let key = self.device_key.ok_or_else(|| refuse(Status::WrongState, here!()))?;
@@ -431,7 +439,7 @@ impl Core<'_> {
             .get_mut(..next_owner_key.len())
             .ok_or_else(|| internal(here!()))?
             .copy_from_slice(next_owner_key);
-        self.management.change = Some(Change::signing(Subject::Creation, length, 1));
+        self.management.change = Some(Change::signing(part, Subject::Creation, length, 1));
         self.step(SECTION_CREATION, here!());
         Ok(())
     }
@@ -472,7 +480,7 @@ impl Core<'_> {
             Err(failure) if failure.status != Status::SeedNotStored => return Err(failure),
             _ => {}
         }
-        self.management.change = Some(Change::at(Subject::GroupState, Step::Salting, 0));
+        self.management.change = Some(Change::at(HostPart::required(here!())?, Subject::GroupState, Step::Salting, 0));
         self.step(SECTION_MANAGEMENT, here!());
         Ok(())
     }
@@ -541,7 +549,8 @@ impl Core<'_> {
         let length = encode_group_record(RecordKind::ApprovedChange, suite, &write, areas.approved)
             .map_err(|_| internal(here!()))?;
         areas.next_owner_key.get_mut(..new_next.len()).ok_or_else(|| internal(here!()))?.copy_from_slice(new_next);
-        self.management.change = Some(Change::signing(Subject::OwnerKeyUpdate, length, CHANGE_SIGNATURES));
+        self.management.change =
+            Some(Change::signing(HostPart::required(here!())?, Subject::OwnerKeyUpdate, length, CHANGE_SIGNATURES));
         self.step(SECTION_OWNER_KEY_UPDATE, here!());
         Ok(())
     }

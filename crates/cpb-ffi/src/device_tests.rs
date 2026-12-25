@@ -27,14 +27,11 @@ use core::ptr::null_mut;
 
 use cpb::codec::CipherSuite;
 use cpb::device::names::KeyLocation;
-#[cfg(feature = "host")]
 use cpb::device::transmit::{DESTINATION_ALL_DEVICES, DESTINATION_DEVICE, DESTINATION_REPLY};
 use cpb::status::Status;
 
 use crate::core_api::*;
-#[cfg(feature = "host")]
 use crate::peer_api::cpb_core_receive;
-#[cfg(feature = "host")]
 use crate::session_api::{Transmit, cpb_core_poll_transmit};
 
 /// The suite of the group of four.
@@ -76,7 +73,6 @@ pub(crate) const GROUP_LIMITS: CoreLimits = CoreLimits {
 /// The transport address of each device is one byte, its line.
 pub(crate) const ADDRESS_LENGTH: u8 = 1;
 /// The most rounds of carrying messages before the group is taken as settled.
-#[cfg(feature = "host")]
 const MOST_ROUNDS: usize = 16;
 /// The code of the storage under a store that succeeded.
 const NO_UNDERLYING_CODE: i32 = 0;
@@ -90,9 +86,7 @@ struct Block([u8; MEMORY_ALIGNMENT]);
 pub(crate) struct Device {
     _memory: Vec<Block>,
     pub(crate) core: *mut CoreHandle,
-    #[cfg_attr(not(feature = "host"), expect(dead_code, reason = "only a device beside a host sends messages"))]
     pub(crate) address: TransportAddressFields,
-    #[cfg_attr(not(feature = "host"), expect(dead_code, reason = "only a device beside a host sends messages"))]
     pub(crate) reference: KeyReferenceFields,
 }
 
@@ -192,66 +186,108 @@ pub(crate) fn state_of(core: *mut CoreHandle) -> CoreStateFields {
 }
 
 /// Whether two key references name the same device.
-#[cfg(feature = "host")]
 pub(crate) fn same_device(first: &KeyReferenceFields, second: &KeyReferenceFields) -> bool {
     first.length == second.length
         && first.bytes[..usize::from(first.length)] == second.bytes[..usize::from(first.length)]
 }
 
+/// One part of a message on its way.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct CarriedPart {
+    /// The round of carrying in which it was sent.
+    pub(crate) round: usize,
+    /// The place of the device that sent it.
+    pub(crate) sender: usize,
+    /// The places of the devices it reaches.
+    pub(crate) receivers: Vec<usize>,
+    pub(crate) message_length: u64,
+    pub(crate) offset: u64,
+    pub(crate) bytes: Vec<u8>,
+}
+
 /// Carries the messages of every device to the devices they are for until none sends more, and
-/// confirms the records each writes; the number of parts carried.
+/// confirms the records each writes; the parts carried.
 #[cfg(feature = "host")]
-pub(crate) fn settle(devices: &[Device], now: u64) -> usize {
-    let mut carried = 0_usize;
-    for _ in 0..MOST_ROUNDS {
-        let mut moved = false;
-        for (from, sender) in devices.iter().enumerate() {
-            loop {
-                // SAFETY: plain data, filled by the call.
-                let mut transmit: Transmit = unsafe { core::mem::zeroed() };
-                transmit.struct_size = u32::try_from(size_of::<Transmit>()).unwrap();
-                // SAFETY: the core is live and the structure is the test's.
-                let polled = status(unsafe { cpb_core_poll_transmit(sender.core, &raw mut transmit) });
-                if polled == Status::Empty {
-                    break;
-                }
-                assert_eq!(polled, Status::Ok);
-                moved = true;
-                carried = carried.checked_add(1).unwrap();
-                let destination = transmit.destination;
-                for (_, receiver) in devices.iter().enumerate().filter(|(to, _)| *to != from) {
-                    let reaches = match destination.kind {
-                        DESTINATION_ALL_DEVICES => true,
-                        DESTINATION_DEVICE => same_device(&destination.device, &receiver.reference),
-                        DESTINATION_REPLY => {
-                            destination.transport_address.length == receiver.address.length
-                                && destination.transport_address.bytes == receiver.address.bytes
-                        }
-                        other => panic!("destination kind {other}"),
-                    };
-                    if reaches {
-                        // SAFETY: the core is live; the part is lent until the next call of the sender.
-                        let _ = unsafe {
-                            cpb_core_receive(
-                                receiver.core,
-                                now,
-                                &raw const sender.address,
-                                transmit.message_length,
-                                transmit.offset,
-                                transmit.part.bytes,
-                                transmit.part.length,
-                            )
-                        };
-                    }
-                }
+pub(crate) fn settle(devices: &[Device], now: u64) -> Vec<CarriedPart> {
+    settle_with(devices, &[], now)
+}
+
+/// Carries the messages of every device, and the parts `sent` each at the beginning of its round, to the
+/// devices they are for until none sends more, and confirms the records each writes; the parts of the devices.
+pub(crate) fn settle_with(devices: &[Device], sent: &[CarriedPart], now: u64) -> Vec<CarriedPart> {
+    let mut carried = Vec::new();
+    for round in 0..MOST_ROUNDS {
+        sent.iter().filter(|part| part.round == round).for_each(|part| give_part(part, devices, now));
+        let before = carried.len();
+        for sender in 0..devices.len() {
+            while let Some(part) = next_part(devices, sender, round) {
+                give_part(&part, devices, now);
+                carried.push(part);
             }
         }
         for device in devices {
             store_all(device.core);
         }
-        if !moved {
+        if carried.len() == before && sent.iter().all(|part| part.round <= round) {
             return carried;
         }
     }
     panic!("the group does not settle");
+}
+
+/// The next part `sender` has to send in `round`, if any, with the devices its destination names.
+fn next_part(devices: &[Device], sender: usize, round: usize) -> Option<CarriedPart> {
+    // SAFETY: plain data, filled by the call.
+    let mut transmit: Transmit = unsafe { core::mem::zeroed() };
+    transmit.struct_size = u32::try_from(size_of::<Transmit>()).unwrap();
+    // SAFETY: the core is live and the structure is the test's.
+    let polled = status(unsafe { cpb_core_poll_transmit(devices[sender].core, &raw mut transmit) });
+    if polled == Status::Empty {
+        return None;
+    }
+    assert_eq!(polled, Status::Ok);
+    let destination = transmit.destination;
+    let reaches = |receiver: &Device| match destination.kind {
+        DESTINATION_ALL_DEVICES => true,
+        DESTINATION_DEVICE => same_device(&destination.device, &receiver.reference),
+        DESTINATION_REPLY => {
+            destination.transport_address.length == receiver.address.length
+                && destination.transport_address.bytes == receiver.address.bytes
+        }
+        other => panic!("destination kind {other}"),
+    };
+    let others = devices.iter().enumerate().filter(|(place, _)| *place != sender);
+    let bytes = if transmit.part.length == 0 {
+        Vec::new()
+    } else {
+        // SAFETY: the part is lent until the next call of the sender, and has bytes.
+        unsafe { core::slice::from_raw_parts(transmit.part.bytes, transmit.part.length) }.to_vec()
+    };
+    Some(CarriedPart {
+        round,
+        sender,
+        receivers: others.filter(|(_, device)| reaches(device)).map(|(place, _)| place).collect(),
+        message_length: transmit.message_length,
+        offset: transmit.offset,
+        bytes,
+    })
+}
+
+/// Gives `part` to the devices it reaches, whatever each answers.
+fn give_part(part: &CarriedPart, devices: &[Device], now: u64) {
+    let from = devices[part.sender].address;
+    for receiver in &part.receivers {
+        // SAFETY: the core is live and the pointers are to values of the test.
+        let _ = unsafe {
+            cpb_core_receive(
+                devices[*receiver].core,
+                now,
+                &raw const from,
+                part.message_length,
+                part.offset,
+                part.bytes.as_ptr(),
+                part.bytes.len(),
+            )
+        };
+    }
 }

@@ -31,6 +31,7 @@ use super::bootstrap_exchange::{
 use super::events::Event;
 use super::failure::{Failure, SECTION_ARGUMENTS, SECTION_RANDOMNESS, here};
 use super::host::{LONGEST_PATH, LinePath, proven_line_at};
+use super::host_part::HostPart;
 use super::log::KeyReference;
 use super::names::Rule;
 use super::packets::seal_into;
@@ -91,7 +92,8 @@ impl Core<'_> {
 
     /// Refuses a function of a host on a core that is none, or no longer hosts a group that goes on
     /// (`api.md` 7).
-    pub(super) fn check_bootstraps(&self) -> Result<(), Failure> {
+    pub(super) fn check_bootstraps(&self) -> Result<HostPart, Failure> {
+        let part = HostPart::required(here!())?;
         let refuse = |status, location| Failure::new(status, SECTION_FUNCTIONS, location);
         self.check_not_wiped()?;
         match self.phase {
@@ -109,7 +111,7 @@ impl Core<'_> {
         if self.hosted.is_none() {
             return Err(refuse(Status::Capacity, here!()));
         }
-        Ok(())
+        Ok(part)
     }
 
     /// Makes a bootstrapping code for one new device, that of the key reference `new_device` if it is
@@ -147,7 +149,7 @@ impl Core<'_> {
         out: &mut [u8],
     ) -> Result<(usize, u32), Failure> {
         let invalid = |location| Failure::new(Status::InvalidArgument, SECTION_ARGUMENTS, location);
-        self.check_bootstraps()?;
+        let part = self.check_bootstraps()?;
         self.close_passed_codes();
         let (suite, crypto) = self.group_crypto()?;
         if valid_seconds == 0 || new_device.is_some_and(|device| device.len() != suite.lengths().hash) {
@@ -176,7 +178,7 @@ impl Core<'_> {
         let new_device = new_device.and_then(KeyReference::new).unwrap_or(KeyReference::NONE);
         let opened = self.codes.open(
             self.code_table,
-            NewCode { form, new_device, number, secret: OpenSecret::Long(secret) },
+            NewCode { form, new_device, number, secret: OpenSecret::Long(secret), part },
             self.time,
             valid_seconds,
         );
@@ -227,7 +229,7 @@ impl Core<'_> {
 
     fn keep_code(&mut self, valid_seconds: u32, code: &[u8]) -> Result<u32, Failure> {
         let invalid = |location| Failure::new(Status::InvalidArgument, SECTION_ARGUMENTS, location);
-        self.check_bootstraps()?;
+        let part = self.check_bootstraps()?;
         self.close_passed_codes();
         let (suite, crypto) = self.group_crypto()?;
         if valid_seconds == 0 {
@@ -243,6 +245,7 @@ impl Core<'_> {
             new_device: KeyReference::new(new_device).ok_or_else(|| internal(here!()))?,
             number,
             secret: OpenSecret::Long(CodeSecret::new(read.secret).ok_or_else(|| internal(here!()))?),
+            part,
         };
         let code_id = self
             .codes
@@ -262,7 +265,7 @@ impl Core<'_> {
         if self.phase != Phase::Wiped {
             self.time = now;
         }
-        let result = self.check_bootstraps().and_then(|()| {
+        let result = self.check_bootstraps().and_then(|_| {
             self.close_passed_codes();
             let slot = OpenCodes::by_id(self.code_table, code_id)
                 .ok_or_else(|| Failure::new(Status::InvalidArgument, SECTION_ARGUMENTS, here!()))?;

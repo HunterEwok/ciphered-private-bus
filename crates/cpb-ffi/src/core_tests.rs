@@ -586,6 +586,71 @@ fn a_build_without_the_host_takes_no_record_of_a_host() {
     drop(memory);
 }
 
+/// The functions of the core for a host, each with arguments of the test; what each answers.
+fn answers_of_the_host_functions(core: &mut cpb::device::Core<'_>) -> Vec<Status> {
+    const ONE: u32 = 1;
+    let key = [EXTERNAL_KEY_BYTE; ENTROPY_LENGTH];
+    let mut out = [0; ENTROPY_LENGTH];
+    vec![
+        core.create_group(suite_values()[0], &key, &key).unwrap_err(),
+        core.take_group_copy(START_TIME, u64::from(ONE), 0, &[], &key).unwrap_err(),
+        core.update_owner_key(START_TIME, &key, &key).unwrap_err(),
+        core.sign_group_closure(&key).unwrap_err(),
+        core.draft_begin().unwrap_err(),
+        core.draft_add_member(None, &key).unwrap_err(),
+        core.draft_remove_member(&key).unwrap_err(),
+        core.draft_find_member(&key).unwrap_err(),
+        core.draft_set_permissions(0, 0, 0, true).unwrap_err(),
+        core.draft_set_session_lifetime(ONE).unwrap_err(),
+        core.draft_set_group_name(&key).unwrap_err(),
+        core.approve_draft(START_TIME).unwrap_err(),
+        core.admission_request(0).unwrap_err(),
+        core.drop_admission_request(&key).unwrap_err(),
+        core.suspend_member(START_TIME, &key).unwrap_err(),
+        core.cancel_suspension(START_TIME, &key).unwrap_err(),
+        core.certify_group_state(START_TIME).unwrap_err(),
+        core.issue_bootstrapping_code(START_TIME, ONE, None, &mut out).unwrap_err(),
+        core.accept_bootstrapping_code(START_TIME, ONE, &key).unwrap_err(),
+        core.revoke_bootstrapping_code(START_TIME, ONE).unwrap_err(),
+        core.enter_short_code(START_TIME, ONE, &key).unwrap_err(),
+    ]
+}
+
+#[test]
+fn the_core_itself_leaves_out_the_host_in_a_build_without_it() {
+    let suites = suite_values();
+    let (memory, handle) = make_core(&config(&suites, KeyLocation::External));
+    // SAFETY: a live core, which nothing else uses during the call.
+    let ran = unsafe {
+        with_core(handle, |core| {
+            // The answer is that of the build whatever the state of the core: also after the wipe, which
+            // every function of a build with the host part refuses first.
+            for wiped in [false, true] {
+                if wiped {
+                    core.wipe()?;
+                }
+                for (place, answer) in answers_of_the_host_functions(core).into_iter().enumerate() {
+                    let left_out = !cfg!(feature = "host");
+                    assert_eq!(answer == Status::NotBuilt, left_out, "function {place}, wiped {wiped}: {answer:?}");
+                }
+                // Its own check of the records of a host, beside that of `cpb_core_load_record`.
+                let record = [0; LOAD_PART];
+                let length = u64::try_from(record.len()).unwrap();
+                for kind in RecordKind::ALL {
+                    let left_out = kind.is_kept_by_host() && !cfg!(feature = "host");
+                    let answer = core.load_record(kind.value(), 0, length, 0, &record).unwrap_err();
+                    assert_eq!(answer == Status::NotBuilt, left_out, "{kind:?}, wiped {wiped}");
+                }
+            }
+            Ok(())
+        })
+    };
+    assert_eq!(ran, Status::Ok.value());
+    // SAFETY: a live core.
+    assert_eq!(unsafe { cpb_core_wipe(handle) }, Status::Ok.value());
+    drop(memory);
+}
+
 #[test]
 fn a_failed_call_is_a_log_record_the_last_error_and_a_description() {
     let suites = suite_values();

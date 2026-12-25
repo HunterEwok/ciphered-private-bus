@@ -17,6 +17,7 @@ use super::Core;
 use super::approved::{encode_next_owner_key_proof, proof_place};
 use super::failure::{Failure, here};
 use super::group::{NEXT_INDEX, encode_group_record, mark_record};
+use super::host_part::HostPart;
 use super::kept::{encode_kept_update, update_record};
 use super::manage::{Change, Step, Subject};
 use super::names::RecordKind;
@@ -192,7 +193,8 @@ impl Core<'_> {
     pub(super) fn advance_management(&mut self) -> Result<(), Failure> {
         if self.management.change.is_some_and(|change| change.step == Step::Salting) && self.random.can_fill() {
             let length = self.write_drafted_state()?;
-            self.management.change = Some(Change::signing(Subject::GroupState, length, 1));
+            self.management.change =
+                Some(Change::signing(HostPart::required(here!())?, Subject::GroupState, length, 1));
             self.step(SECTION_ORDER, here!());
         }
         if self.management.waits

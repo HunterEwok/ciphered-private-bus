@@ -22,6 +22,7 @@ use super::failure::{Failure, here};
 use super::former_host::FormerHost;
 use super::group::{HeldGroup, decode_group_state, refused_set};
 use super::host::decode_full_group_state;
+use super::host_part::HostPart;
 use super::manage::{Change, ProofHeld, Step, Subject, WithoutState};
 use super::manage_records::Leftover;
 use super::names::{Rule, StopReason};
@@ -237,6 +238,7 @@ impl Core<'_> {
 
     /// Takes the records of a host without a group state.
     fn take_without_state(&mut self, key: DeviceKey) -> Result<(), Failure> {
+        let part = HostPart::required(here!())?;
         let group = self.group_records.group.and_then(|length| self.areas.group.get(..length));
         let (suite, group) = super::group::decode_group(group.ok_or_else(|| internal(here!()))?, &self.config)
             .map_err(|_| internal(here!()))?;
@@ -249,7 +251,7 @@ impl Core<'_> {
         }
         self.take_kept_epochs(suite, epoch, None)?;
         self.check_given_full_state(suite)?;
-        self.management.without_state = Some(WithoutState { suite, epoch });
+        self.management.without_state = Some(WithoutState { suite, epoch, part });
         self.take_given_proof()?;
         self.take_given_change()?;
         if self.management.has_member_records() {
@@ -341,7 +343,7 @@ impl Core<'_> {
         let Some(length) = self.group_records.approved_change.take() else { return Ok(()) };
         match stands {
             Some(GivenChange::Follows(subject)) => {
-                self.management.change = Some(Change::at(subject, Step::Copying, length));
+                self.management.change = Some(Change::at(HostPart::required(here!())?, subject, Step::Copying, length));
             }
             _ => self.management.leftovers.add(Leftover::Approved, true),
         }

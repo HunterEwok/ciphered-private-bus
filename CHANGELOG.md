@@ -69,6 +69,9 @@ follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions f
 - Second implementation of ML-DSA for devices with little memory, chosen when the library is built:
   the C library mldsa-native v2.0.0, unchanged, in `crates/cpb-mldsa-native`. The default stays the
   crate `ml-dsa`. `crates/cpb/README.md` says how to build with it, and CI tests and measures it.
+- Cargo feature `host` of the package `ciphered-private-bus`, on by default: a build without it holds
+  no code of a host. The feature `host` of `cpb-ffi` switches it on, so a static library without the
+  host part is about a fifth smaller on a microcontroller.
 - Second, independent model of the rules of the bus in Ivy, `models/bus-ivy/`, written from the
   specification: its properties are proved for any number of devices, sessions and transfers,
   each fails when a rule it rests on is taken away, and runs from the creation of the group show

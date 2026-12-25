@@ -5,8 +5,19 @@
 //! the records of `crates/cpb-ffi/testdata/group-of-four.bin` given back, the messages of each
 //! core carried to the others, and then the functions of sessions, peers, transfers and the host,
 //! each with an answer that fills its structures.
+//!
+//! A build without the host part runs the same group without its host: the three group members are
+//! given what the host sent in a build with that part (`crates/cpb-ffi/testdata/host-of-four.bin`),
+//! which every device answers with the same bytes, because the random bytes of each are those of the
+//! test. A build with the host part compares the file with what the host sends; with the environment
+//! variable `CPB_WRITE_HOST_OF_FOUR` set it writes the file instead.
+//!
+//! That file is a list of entries, one for each part of a message of the host: the exchange of the test
+//! it belongs to (1 byte), its round (1 byte), the lines of the devices it reaches as a set of bits
+//! (1 byte), the length of the message, the offset of the part and the length of the part (4 bytes
+//! each), then the part; numbers in network byte order.
 
-#![cfg(all(feature = "suite-0x0001", feature = "key-in-library", feature = "host"))]
+#![cfg(all(feature = "suite-0x0001", feature = "key-in-library"))]
 #![allow(unsafe_code, reason = "each test calls the exported functions with the pointers it makes")]
 
 use core::ffi::CStr;
@@ -31,6 +42,11 @@ use crate::transfer_api::{
 
 /// The records of the group, as `cpb` writes them (`crates/cpb/src/device/unit_interface_group.rs`).
 const GROUP_FILE: &[u8] = include_bytes!("../testdata/group-of-four.bin");
+/// What the host sends to the group members of the test.
+const HOST_FILE: &[u8] = include_bytes!("../testdata/host-of-four.bin");
+const HOST_FILE_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/host-of-four.bin");
+/// The environment variable that has the test write that file.
+const WRITE_VARIABLE: &str = "CPB_WRITE_HOST_OF_FOUR";
 /// The devices, by their line.
 pub(crate) const HOST: usize = 0;
 const FIRST_MEMBER: usize = 1;
@@ -47,6 +63,15 @@ const ENTRY_KIND: core::ops::Range<usize> = 2..4;
 const ENTRY_INDEX: core::ops::Range<usize> = 4..8;
 const ENTRY_LENGTH: core::ops::Range<usize> = 8..12;
 const ENTRY_HEADER: usize = ENTRY_LENGTH.end;
+/// The fields of an entry of the file of the host before its bytes: exchange, round, receivers, length of
+/// the message, offset, length.
+const PART_EXCHANGE: usize = 0;
+const PART_ROUND: usize = 1;
+const PART_RECEIVERS: usize = 2;
+const PART_MESSAGE: core::ops::Range<usize> = 3..7;
+const PART_OFFSET: core::ops::Range<usize> = 7..11;
+const PART_LENGTH: core::ops::Range<usize> = 11..15;
+const PART_HEADER: usize = PART_LENGTH.end;
 /// The boot count of the first session of a device.
 const FIRST_BOOT_COUNT: u32 = 1;
 /// Each peer has sent from one address.
@@ -73,15 +98,18 @@ struct Entry {
     bytes: &'static [u8],
 }
 
+/// The number in the bytes `range` of `header`.
+fn number_of(header: &[u8], range: core::ops::Range<usize>) -> u32 {
+    header[range].iter().fold(0_u32, |value, byte| value.checked_shl(u8::BITS).unwrap() | u32::from(*byte))
+}
+
 /// The entries of the file.
 fn entries() -> Vec<Entry> {
     let mut entries = Vec::new();
     let mut rest = GROUP_FILE;
     while !rest.is_empty() {
         let (header, after) = rest.split_at(ENTRY_HEADER);
-        let number = |range: core::ops::Range<usize>| {
-            header[range].iter().fold(0_u32, |value, byte| value.checked_shl(u8::BITS).unwrap() | u32::from(*byte))
-        };
+        let number = |range| number_of(header, range);
         let length = usize::try_from(number(ENTRY_LENGTH)).unwrap();
         let (bytes, after) = after.split_at(length);
         entries.push(Entry {
@@ -96,9 +124,74 @@ fn entries() -> Vec<Entry> {
     entries
 }
 
-/// The four devices of the group, each with its records given back and its session started.
+/// The four devices of the group, each with its records given back and its session started. In a build
+/// without the host part a core without any record is in the place of the host, and sends nothing.
 fn group() -> Vec<Device> {
-    (0..DEVICES).map(|device| device_of_group(device, GROUP_LIMITS)).collect()
+    let device = |line| match line {
+        HOST if !cfg!(feature = "host") => fresh_device(SUITE, HOST, KeyLocation::InLibrary, GROUP_LIMITS),
+        _ => device_of_group(line, GROUP_LIMITS),
+    };
+    (0..DEVICES).map(device).collect()
+}
+
+/// The group and what its host sends.
+struct Group {
+    devices: Vec<Device>,
+    /// How often the messages of the devices were carried.
+    exchanges: u8,
+    /// The entries of the file of the host, as this run makes them.
+    sent_by_host: Vec<u8>,
+}
+
+impl Group {
+    /// Carries the messages of the devices until none sends more, with those of the host; how many parts.
+    fn settle(&mut self, now: u64) -> usize {
+        let from_file = if cfg!(feature = "host") { Vec::new() } else { parts_of_host(self.exchanges) };
+        let carried = settle_with(&self.devices, &from_file, now);
+        for part in carried.iter().filter(|part| part.sender == HOST) {
+            self.keep(part);
+        }
+        self.exchanges = self.exchanges.checked_add(1).unwrap();
+        carried.len()
+    }
+
+    /// Adds the entry of `part`, which the host sent, to those of the file.
+    fn keep(&mut self, part: &CarriedPart) {
+        let receivers = part.receivers.iter().fold(0_u8, |set, line| set | line_bit(*line));
+        let length = |bytes: u64| u32::try_from(bytes).unwrap().to_be_bytes();
+        self.sent_by_host.extend([self.exchanges, u8::try_from(part.round).unwrap(), receivers]);
+        self.sent_by_host.extend(length(part.message_length));
+        self.sent_by_host.extend(length(part.offset));
+        self.sent_by_host.extend(length(u64::try_from(part.bytes.len()).unwrap()));
+        self.sent_by_host.extend(&part.bytes);
+    }
+}
+
+/// The bit of `line` in a set of lines.
+fn line_bit(line: usize) -> u8 {
+    1_u8.checked_shl(u32::try_from(line).unwrap()).unwrap()
+}
+
+/// The parts the host sent in `exchange`, from its file.
+fn parts_of_host(exchange: u8) -> Vec<CarriedPart> {
+    let mut parts = Vec::new();
+    let mut rest = HOST_FILE;
+    while !rest.is_empty() {
+        let (header, after) = rest.split_at(PART_HEADER);
+        let (bytes, after) = after.split_at(usize::try_from(number_of(header, PART_LENGTH)).unwrap());
+        if header[PART_EXCHANGE] == exchange {
+            parts.push(CarriedPart {
+                round: usize::from(header[PART_ROUND]),
+                sender: HOST,
+                receivers: (0..DEVICES).filter(|line| header[PART_RECEIVERS] & line_bit(*line) != 0).collect(),
+                message_length: u64::from(number_of(header, PART_MESSAGE)),
+                offset: u64::from(number_of(header, PART_OFFSET)),
+                bytes: bytes.to_vec(),
+            });
+        }
+        rest = after;
+    }
+    parts
 }
 
 /// The device of line `device` of the group, with `limits`, with its records given back and its session
@@ -195,7 +288,9 @@ fn check_the_peers_of_the_first_member(devices: &[Device]) {
         peer.struct_size = u32::try_from(size_of::<PeerStateFields>()).unwrap();
         // SAFETY: the core is live and the structure is the test's.
         assert_eq!(status(unsafe { cpb_core_get_peer(first, slot, &raw mut peer) }), Status::Ok);
-        let device = devices.iter().position(|device| same_device(&device.reference, &peer.device)).unwrap();
+        let known = devices.iter().position(|device| same_device(&device.reference, &peer.device));
+        // The core in the place of the host has no key in a build without the host part.
+        let device = if cfg!(feature = "host") { known.unwrap() } else { known.unwrap_or(HOST) };
         assert_eq!(peer.is_host, device == HOST);
         // Every line of the group may send to every other, and the host to each.
         assert_eq!((peer.may_send_to, peer.may_receive_from), (true, true));
@@ -222,7 +317,8 @@ fn check_the_peers_of_the_first_member(devices: &[Device]) {
 }
 
 /// A transfer of the first member to the second, with one data packet.
-fn send_a_transfer_to_the_second_member(devices: &[Device]) {
+fn send_a_transfer_to_the_second_member(group: &mut Group) {
+    let devices = &group.devices;
     let first = devices[FIRST_MEMBER].core;
     let second = devices[SECOND_MEMBER].core;
     let to_second = devices[SECOND_MEMBER].reference;
@@ -250,7 +346,7 @@ fn send_a_transfer_to_the_second_member(devices: &[Device]) {
         )
     };
     assert_eq!(status(sent), Status::Ok);
-    settle(devices, LATER_TIME);
+    group.settle(LATER_TIME);
     let events = event_kinds(second);
     let (_, opened, _) = events.iter().find(|(kind, _, _)| *kind == EVENT_KIND_TRANSFER_OPENED).unwrap();
     // SAFETY: the kind names the member of the union the core wrote.
@@ -293,23 +389,24 @@ fn send_a_transfer_to_the_second_member(devices: &[Device]) {
 }
 
 /// The host suspends the first member, lifts the suspension and certifies again.
-fn suspend_and_lift_the_first_member(devices: &[Device]) {
-    let first = devices[FIRST_MEMBER].core;
-    let from_first = devices[FIRST_MEMBER].reference;
-    let host = devices[HOST].core;
+fn suspend_and_lift_the_first_member(group: &mut Group) {
+    let first = group.devices[FIRST_MEMBER].core;
+    let from_first = group.devices[FIRST_MEMBER].reference;
+    let host = group.devices[HOST].core;
+    let done = if cfg!(feature = "host") { Status::Ok } else { Status::NotBuilt };
     // SAFETY: the core is live and the pointer is to a value of the test.
-    assert_eq!(status(unsafe { cpb_core_suspend_member(host, LATER_TIME, &raw const from_first) }), Status::Ok);
+    assert_eq!(status(unsafe { cpb_core_suspend_member(host, LATER_TIME, &raw const from_first) }), done);
     store_all(host);
-    settle(devices, LATER_TIME);
+    group.settle(LATER_TIME);
     let kinds: Vec<u32> = event_kinds(first).into_iter().map(|(kind, _, _)| kind).collect();
     assert!(kinds.contains(&EVENT_KIND_SUSPENSION_CHANGED), "{kinds:?}");
     assert!(state_of(first).suspended);
     // SAFETY: as above.
-    assert_eq!(status(unsafe { cpb_core_cancel_suspension(host, LATER_TIME, &raw const from_first) }), Status::Ok);
+    assert_eq!(status(unsafe { cpb_core_cancel_suspension(host, LATER_TIME, &raw const from_first) }), done);
     // SAFETY: the core is live.
-    assert_eq!(status(unsafe { cpb_core_certify_group_state(host, LATER_TIME) }), Status::Ok);
+    assert_eq!(status(unsafe { cpb_core_certify_group_state(host, LATER_TIME) }), done);
     store_all(host);
-    settle(devices, LATER_TIME);
+    group.settle(LATER_TIME);
     assert!(!state_of(first).suspended);
 }
 
@@ -320,14 +417,21 @@ fn suspend_and_lift_the_first_member(devices: &[Device]) {
               under ASan and UBSan in crates/cpb-ffi/c/link_check.c"
 )]
 fn a_group_lives_through_the_exported_functions() {
-    let devices = group();
-    cancel_the_signature_request(&devices);
-    assert!(settle(&devices, START_TIME) > 0);
+    let mut group = Group { devices: group(), exchanges: 0, sent_by_host: Vec::new() };
+    cancel_the_signature_request(&group.devices);
+    assert!(group.settle(START_TIME) > 0);
     for member in [FIRST_MEMBER, SECOND_MEMBER] {
-        let kinds: Vec<u32> = event_kinds(devices[member].core).into_iter().map(|(kind, _, _)| kind).collect();
+        let kinds: Vec<u32> = event_kinds(group.devices[member].core).into_iter().map(|(kind, _, _)| kind).collect();
         assert!(kinds.contains(&EVENT_KIND_READY), "member {member}: {kinds:?}");
     }
-    check_the_peers_of_the_first_member(&devices);
-    send_a_transfer_to_the_second_member(&devices);
-    suspend_and_lift_the_first_member(&devices);
+    check_the_peers_of_the_first_member(&group.devices);
+    send_a_transfer_to_the_second_member(&mut group);
+    suspend_and_lift_the_first_member(&mut group);
+    if !cfg!(feature = "host") {
+        assert!(group.sent_by_host.is_empty(), "the core in the place of the host sends nothing");
+    } else if std::env::var_os(WRITE_VARIABLE).is_some() {
+        std::fs::write(HOST_FILE_PATH, &group.sent_by_host).unwrap();
+    } else {
+        assert!(group.sent_by_host == HOST_FILE, "run the test with {WRITE_VARIABLE} set to write the file");
+    }
 }

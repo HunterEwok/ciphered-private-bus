@@ -46,6 +46,7 @@ mod former_host;
 pub mod group;
 mod group_copy;
 pub mod host;
+mod host_part;
 pub mod kept;
 mod load_managed;
 pub mod log;
@@ -237,6 +238,7 @@ use self::failure::{
 };
 use self::group::HeldGroup;
 use self::group::NEXT_INDEX;
+use self::host_part::HostPart;
 use self::log::{KeyReference, LogQueue, LogRecord};
 use self::manage_records::ManagedRecord;
 use self::names::{DiagnosticsMode, KeyLocation, LogLevel, RecordKind, Role, StopReason, StoreOperation};
@@ -846,7 +848,8 @@ pub struct CoreState {
     pub peer_count: u32,
 }
 
-/// The core of one device (`cpb_core`).
+/// The core of one device (`cpb_core`). In a build without the feature `host` every function of a host, or of
+/// a group owner who manages the group, refuses with `CPB_STATUS_NOT_BUILT` (`api.md` 2.7).
 #[derive(Debug)]
 pub struct Core<'m> {
     config: Config,
@@ -1264,6 +1267,9 @@ impl<'m> Core<'m> {
         offset: u64,
         bytes: &[u8],
     ) -> Result<(), Failure> {
+        if RecordKind::from_value(record_kind).is_some_and(RecordKind::is_kept_by_host) {
+            HostPart::required(here!())?;
+        }
         self.check_not_wiped()?;
         // A start of a session that failed took the records given back.
         if self.phase != Phase::Loading || self.group_taken != TakenGroup::NotYet {

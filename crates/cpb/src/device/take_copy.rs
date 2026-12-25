@@ -18,6 +18,7 @@ use super::failure::{Failure, SECTION_LIMITS, SECTION_PARTS, here};
 use super::group::{encode_group_record, line_count_place, with_header};
 use super::group_copy::COPY_PREFIX_LENGTH;
 use super::host::{check_lines, decode_full_group_state, hosted_keys_length, hosted_members, longest_full_group_state};
+use super::host_part::HostPart;
 use super::kept::{Epochs, longest_kept_update, put_update, update_message};
 use super::manage::{Change, Step, Subject};
 use super::manage_records::Leftover;
@@ -221,6 +222,7 @@ impl Core<'_> {
         bytes: &[u8],
         next_owner_key: &[u8],
     ) -> Result<(), Failure> {
+        HostPart::required(here!())?;
         let invalid = |location| Failure::new(Status::InvalidArgument, SECTION_PARTS, location);
         let suite = self.check_takes_copy()?;
         if next_owner_key.len() != suite.lengths().owner_key {
@@ -525,6 +527,7 @@ impl Core<'_> {
 
     /// Makes the change of the whole `copy`, once it passes the checks of format 11.5 that are left.
     fn take_whole_copy(&mut self, copy: &IncomingCopy, suite: CipherSuite) -> Result<(), Failure> {
+        let part = HostPart::required(here!())?;
         // The index of keys is built while the copy is read from the areas of the core.
         let keys = core::mem::take(&mut self.areas.owner_scratch);
         let checked = self.check_copy(copy, suite, keys);
@@ -534,7 +537,7 @@ impl Core<'_> {
         let kept = self.config.limits().kept_owner_key_updates;
         let updates = Epochs { from: copy.links.from.max(copy.links.end.saturating_sub(kept)), end: copy.links.end };
         let subject = Subject::Copy { updates, moves, proof_length: copy.proof_length };
-        self.management.change = Some(Change::at(subject, Step::Taking(0), copy.state_length));
+        self.management.change = Some(Change::at(part, subject, Step::Taking(0), copy.state_length));
         self.step(SECTION_COPY, here!());
         Ok(())
     }

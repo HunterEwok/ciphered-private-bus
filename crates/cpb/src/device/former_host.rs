@@ -214,7 +214,7 @@ impl Core<'_> {
     pub(super) fn begin_deletions_before_stop(&mut self) {
         self.former_host.stage = Stage::Deleting;
         if let Some(held) = self.group.as_mut() {
-            held.hosts = false;
+            held.hosts = None;
         }
         self.end_own_session();
         self.forget_peers();

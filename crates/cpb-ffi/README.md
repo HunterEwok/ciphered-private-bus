@@ -12,7 +12,8 @@ of the interface a build has (`cpb_build_features`).
 
 The host part is the functions of a device that hosts a group, with which the group owner manages
 it: the functions of [`docs/spec/api.md`](https://github.com/HunterEwok/ciphered-private-bus/blob/main/docs/spec/api.md)
-that are marked there as the part of the host. The key-in-library part is
+that are marked there as the part of the host. A build without it holds none of their code: on a
+Cortex-M4F with the cipher suite 0x0001 the library is about a fifth smaller. The key-in-library part is
 `cpb_core_generate_device_key`, `cpb_make_owner_key_pair` and `cpb_sign_with_owner_key`.
 
 On a device without an operating system the panic handler waits in a loop until the device

@@ -39,6 +39,7 @@ use super::group::{
     EMPTY_LINE_SET, HeldGroup, LONGEST_SALTED_NAME, TAIL_ALLOWANCE, close, encode_group_state_record,
     encode_own_line_record, group_state_length, internal, open, reference, refused, refused_set, with_header,
 };
+use super::host_part::HostPart;
 use super::log::MAX_HASH_LENGTH;
 use super::messages::longest_certificate;
 use super::names::Rule;
@@ -294,6 +295,8 @@ pub struct Hosted {
     /// The line from which on the group members are still to be told so, each with a `HostLine`
     /// (format 7.4, 11.6); none before and after.
     pub untold_from: Option<u16>,
+    /// The part of the build that hosts.
+    pub part: HostPart,
 }
 
 /// The records of the group a host holds as given back.
@@ -591,6 +594,7 @@ pub fn take_hosted_group(
     device_public: &[u8],
     areas: &mut HostAreas<'_>,
 ) -> Result<TakenHostGroup, Failure> {
+    let part = HostPart::required(here!())?;
     let refusal = |refusal: RecordRefusal| Failure::new(refusal.status, super::failure::SECTION_RECORDS, here!());
     let (suite, group) = super::group::decode_group(records.group, config).map_err(refusal)?;
     let (full_suite, full, state_bytes) = decode_full_group_state(records.full_group_state, config).map_err(refusal)?;
@@ -651,7 +655,7 @@ pub fn take_hosted_group(
         generation: HOSTED_GENERATION,
         names: true,
         own_name: true,
-        hosts: true,
+        hosts: Some(part),
     };
     Ok(TakenHostGroup {
         held,
@@ -667,6 +671,7 @@ pub fn take_hosted_group(
             next_owed: false,
             became_host: false,
             untold_from: None,
+            part,
         },
     })
 }

@@ -324,7 +324,7 @@ impl Core<'_> {
         }
         let held = self.group.as_mut().ok_or_else(|| internal(here!()))?;
         held.epoch = pending.epoch;
-        held.hosts = false;
+        held.hosts = None;
         let held = *held;
         self.take_next_group();
         if !pending.by_copy {

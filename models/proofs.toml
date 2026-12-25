@@ -8,15 +8,15 @@
 
 [bus]
 checks = "sh check_bus.sh"
-code_sha256 = "f63f84b04e27fe5d367bc7209d0c0d865575f7c68ce9781b58f70c8431c6ff5f"
+code_sha256 = "6bf27ba1bc8f8b85d05dcd1077854eb07c883c0152b017dcc591d855dc9d91d1"
 tools = [
   "mypyvy, commit cd80557",
   "Z3 5.5.0",
   "CVC4 1.8",
 ]
 proved = [
-  "10123 obligations, 47 steps",
-  "1104 checks",
+  "11368 obligations, 50 steps",
+  "1155 checks",
   "both solvers agree",
 ]
 

@@ -78,8 +78,8 @@
 #     (`owner_key_used_again_is_not_cured_by_an_update`). The next owner key of an epoch approves one owner key update
 #     record at most: an epoch here has one record, so a second record, approved by a thief of a next owner key after
 #     the record of the group owner, and the group of the thief it opens are not expressed here; they are in the model
-#     of the keys (`../keys/keys.spthy`, `stolen_owner_key_of_a_past_epoch_leads_a_member_away`). The group closure of
-#     an epoch has the greatest number of the epoch, which no other group state takes: the group owner may approve it in
+#     of the keys (`../keys/keys.spthy`, `used_next_owner_key_of_a_past_epoch_leads_a_member_away`). The group closure
+#     of an epoch has the greatest number of the epoch, which no other group state takes: the group owner may approve it in
 #     advance, and whoever holds it may make it public. It carries no owner key update record: a device reaches its
 #     epoch by the records, as any later epoch. Every approval of a group owner carries the number of its epoch, so a
 #     key that is the owner key again in a later epoch gives that epoch nothing it approved before (a signature names

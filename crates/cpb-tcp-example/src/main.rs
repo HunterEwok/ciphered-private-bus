@@ -36,6 +36,8 @@ mod screen;
 mod session;
 #[cfg(unix)]
 mod storage;
+#[cfg(unix)]
+mod system;
 #[cfg(test)]
 #[cfg(unix)]
 mod unit_support;

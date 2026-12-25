@@ -227,6 +227,8 @@ fn two_devices_exchange_messages_and_go_on_after_either_is_killed() {
     phone.type_line("describe");
     phone.hear("\"Server\": the device says of itself:");
     phone.hear("model \"TCP example\"");
+    phone.hear("kind of device computer");
+    phone.hear("operating system \"");
     phone.type_line("request Good evening");
     host.hear("Note 1 of \"Phone\": \"Good evening\"");
     phone.hear("\"Server\": the note is shown; it is number 1 there");

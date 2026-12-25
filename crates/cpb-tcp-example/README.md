@@ -51,7 +51,7 @@ While `run` is running, the person types commands:
 | Command | What it does | Application protocol |
 | --- | --- | --- |
 | `echo` | Asks the other device to send some bytes back | Echo |
-| `describe` | Asks it what it is | Device Description |
+| `describe` | Asks it what it is and which operating system it runs | Device Description |
 | `request TEXT` | Asks it to show a note, at most once; it answers with the number of notes it has shown | one of the program, in the form Request and Response |
 | `send TEXT` | Sends it a text without an answer | one of the program, a transfer |
 | `receipt` | Asks whether the last text arrived | Transfer Receipt |
@@ -132,6 +132,13 @@ release build does not tell the other device why it refused a request.
   much later that nobody is at the other end.
 - **A session that has used its numbers** for exchanges takes no more commands that ask for an answer.
   The program says so; stopped and started again, it begins a new session.
+- **What a device says of itself.** To every device of the group that asks, the program names itself,
+  the kind of device and the operating system with its version. It cannot tell a laptop from another
+  computer, so it states only that it runs on a computer. The name and the version of the system come
+  from the file os-release on Linux, where a distribution has a name of its own, and from
+  `SystemVersion.plist` on macOS. What cannot be read is not stated, and the log says why. The version
+  of a system helps to choose a known vulnerability, so an application for devices that do not trust
+  each other leaves it out.
 - **The end.** The program erases the keys in memory first, and then gives all connections together 5
   seconds to take what was still to be sent.
 - **The code** that a new device needs is printed as hexadecimal digits. Whoever sees it within 10

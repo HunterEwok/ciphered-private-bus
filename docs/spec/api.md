@@ -709,8 +709,8 @@ reported. It stays taken only while a code that closed in it earlier is still to
 issue, accept and enter functions may then give `CPB_STATUS_CAPACITY` until the application takes
 events. Closing a code never waits.
 
-A device that is the host no longer, or a core that has stopped, loses both as well: it reports only
-`CPB_EVENT_HOST_LOST` or `CPB_EVENT_STOPPED`.
+A device that is the host no longer, or a core that has stopped, loses its open codes and the
+closings still to be reported too: it reports `CPB_EVENT_HOST_LOST` or `CPB_EVENT_STOPPED` instead.
 
 ### 7.3. Short Bootstrapping Code
 

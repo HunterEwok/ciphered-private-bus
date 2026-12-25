@@ -83,7 +83,7 @@ impl Core<'_> {
             return self.draft_adds(device);
         }
         let ApprovedChange::GroupState { full, .. } = self.approved_change()? else { return Ok(false) };
-        for line in full.lines.iter() {
+        for line in &full.lines {
             let line = line.map_err(|_| Failure::new(Status::Internal, SECTION_REQUESTS, here!()))?;
             if self.reference(label::KEY_REFERENCE, line.member_key)? == *device {
                 return Ok(true);

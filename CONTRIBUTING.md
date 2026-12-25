@@ -107,8 +107,9 @@ The rest of this file records the conventions the maintainer follows.
   `vale <file>` to check one file.
 - **Fuzz targets.** `tools/fuzz/` gives the crate `cpb` any bytes as messages, packet contents and stored
   records. CI runs them every night; `python3 tools/run_fuzzers.py SECONDS FOLDER` runs them here
-  ([tools/fuzz/README.md](tools/fuzz/README.md)). An input at which a target failed becomes a test in the
-  change that corrects the fault.
+  ([tools/fuzz/README.md](tools/fuzz/README.md)). The fuzzers of the conformance suite run every night too,
+  with new inputs; `tools/run_suite_fuzzers.py` says how to run them here. An input at which a fuzzer failed
+  becomes a test in the change that corrects the fault.
 - **Pull requests & branch protection.** Changes go into `main` through pull requests.
 - **Commit messages.** Short summary line in the imperative mood (e.g., `"Add packet header
   parser"`), followed by a blank line and details if needed.

@@ -14,7 +14,7 @@ In `messages` and `packet_contents` the first byte of an input names the cipher 
 the registered ones, and the rest are the bytes the receiver is given. An input of `records` is the record.
 
 The conformance suite has fuzzers too (`tests/README.md`): they give the messages, records and codes of
-a whole group to a core through the C interface, and are slower.
+a whole group to a core through the C interface, and are slower. `tools/run_suite_fuzzers.py` runs those.
 
 ## Running them
 

@@ -316,6 +316,9 @@ pub struct Device {
     pub layer: Option<Box<dyn Layer>>,
     /// The time its layer is told: that of the world when its outputs are polled.
     pub now: u64,
+    /// Its application takes every output of the core but the events, which stay queued there until it
+    /// takes them again (api.md 5.3).
+    pub leaves_events: bool,
     powered: Option<Powered>,
 }
 
@@ -354,6 +357,7 @@ impl Device {
             key_references: BTreeSet::new(),
             layer: None,
             now: 0,
+            leaves_events: false,
             powered: None,
         }
     }
@@ -728,8 +732,10 @@ impl Device {
         while let Some(transmit) = self.poll_transmit()? {
             outputs.transmits.push(transmit);
         }
-        while let Some(event) = self.poll_event()? {
-            outputs.events.push(event);
+        if !self.leaves_events {
+            while let Some(event) = self.poll_event()? {
+                outputs.events.push(event);
+            }
         }
         if let Some(polled) = self.layer.as_mut().map(|layer| layer.poll()) {
             outputs.layer = polled.map_err(|violation| self.record(violation))?;

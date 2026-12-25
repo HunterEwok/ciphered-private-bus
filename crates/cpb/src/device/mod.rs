@@ -220,6 +220,8 @@ mod unit_waiting;
 #[cfg(test)]
 mod unit_window;
 
+use core::mem::MaybeUninit;
+
 use zeroize::Zeroize;
 
 use self::bootstrap_admission::RequestSlot;
@@ -2703,6 +2705,12 @@ impl<'m> Core<'m> {
 /// `zeroize` crate does.
 pub fn erase(bytes: &mut [u8]) {
     bytes.zeroize();
+}
+
+/// Overwrites `memory` with zeros as [`erase`] does, where no one may have written some of its bytes yet,
+/// such as the memory a caller gave for a core.
+pub fn erase_memory(memory: &mut [MaybeUninit<u8>]) {
+    memory.zeroize();
 }
 
 impl Drop for Core<'_> {

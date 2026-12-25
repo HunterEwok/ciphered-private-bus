@@ -47,8 +47,10 @@ impl Core<'_> {
         self.request_state(self.request_by_number(code_number)?)
     }
 
-    /// Refuses a new device: deletes the admission request with `code_number` and forgets the session of
-    /// the device (`cpb_core_drop_admission_request`).
+    /// Refuses a new device: takes its line out of the draft, if the draft adds it, deletes the admission
+    /// request with `code_number` and forgets the session of the device
+    /// (`cpb_core_drop_admission_request`). A group state approved before and not yet taken stays as it was
+    /// approved.
     ///
     /// # Errors
     ///
@@ -58,6 +60,8 @@ impl Core<'_> {
         let result = self.check_admitting().and_then(|()| {
             let unknown = || Failure::new(Status::InvalidArgument, SECTION_REQUESTS, here!());
             let slot = self.request_by_number(code_number).ok_or_else(unknown)?;
+            let device = self.request_state(slot).map(|request| request.device).ok_or_else(unknown)?;
+            self.remove_refused_device(&device)?;
             self.delete_request(slot, true);
             self.step(SECTION_REQUESTS, here!());
             Ok(())

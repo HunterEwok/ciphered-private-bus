@@ -17,7 +17,7 @@
 use super::Core;
 use super::bootstrap_exchange::{OWN_EXCHANGE, OtherSide};
 use super::log::KeyReference;
-use super::names::{RecordKind, Role, Rule};
+use super::names::{RecordKind, Rule};
 use super::store::RecordPlace;
 use super::unit_bootstrap_support::*;
 use super::unit_group_support::Bytes;
@@ -301,7 +301,8 @@ fn a_refused_admission_request_leaves_nothing_in_its_place_and_no_session_begins
     let length = u64::try_from(record.len()).unwrap();
     assert!(core.load_record(RecordKind::AdmissionRequest.value(), FIRST_REQUEST, length, 0, &record).is_err());
     assert!(core.areas.admission_requests.iter().all(|byte| *byte == 0));
-    assert_eq!(nodes[NEW].core.state().role, Role::NewDevice);
+    assert!(core.loading_request(FIRST_REQUEST).is_some(), "the place is free");
+    assert_eq!(core.start_session(START), Err(Status::WrongState));
 }
 
 #[test]

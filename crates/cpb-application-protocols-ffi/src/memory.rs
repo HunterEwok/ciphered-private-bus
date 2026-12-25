@@ -335,7 +335,9 @@ pub(crate) unsafe fn wipe(handle: *mut ProtocolsHandle) -> Result<(), Failure> {
         let object = live_object(handle)?;
         let memory_length = (*object).memory_length;
         core::ptr::drop_in_place(&raw mut (*object).protocols);
-        cpb::device::erase(core::slice::from_raw_parts_mut(object.cast::<u8>(), memory_length));
+        // The caller may never have written the bytes between the tables and after the last one.
+        let memory = core::slice::from_raw_parts_mut(object.cast::<MaybeUninit<u8>>(), memory_length);
+        cpb::device::erase_memory(memory);
         object.cast::<u32>().write(WIPED_MARK);
     }
     Ok(())

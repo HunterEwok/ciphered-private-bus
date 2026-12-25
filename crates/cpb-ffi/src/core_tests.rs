@@ -1303,3 +1303,45 @@ fn no_length_or_size_passes_the_largest_object_of_the_platform() {
     assert_eq!(unsafe { cpb_core_wipe(handle) }, Status::Ok.value());
     drop(memory);
 }
+
+#[test]
+fn the_memory_of_a_core_and_the_buffers_for_what_it_gives_need_no_byte_written_before() {
+    let suites = suite_values();
+    let config = config(&suites, KeyLocation::External);
+    let size = memory_size(&config).unwrap();
+    let mut memory = vec![MaybeUninit::<Block>::uninit(); size.div_ceil(MEMORY_ALIGNMENT)];
+    let start: *mut c_void = memory.as_mut_ptr().cast();
+    let mut handle = null_mut();
+    // SAFETY: the memory is aligned, has `size` bytes and outlives the core.
+    let status = unsafe { cpb_core_init(&raw mut handle, start, size, &raw const config) };
+    assert_eq!(status, Status::Ok.value());
+
+    let key = set_external_key(handle);
+    let mut given = vec![MaybeUninit::<u8>::uninit(); key.len()];
+    let mut length = 0;
+    // SAFETY: a live core, a buffer of the key's length.
+    let status = unsafe { cpb_core_get_device_key(handle, given.as_mut_ptr().cast(), given.len(), &raw mut length) };
+    assert_eq!((status, length), (Status::Ok.value(), key.len()));
+    // SAFETY: the library wrote every byte of the buffer.
+    let given: Vec<u8> = given.iter().map(|byte| unsafe { byte.assume_init() }).collect();
+    assert_eq!(given, key);
+
+    // SAFETY: a live core; the store names no record.
+    let status = unsafe { cpb_core_confirm_store(handle, NO_SUCH_STORE, Status::Ok.value(), 0) };
+    assert_eq!(status, Status::InvalidArgument.value());
+    let record = last_error(handle);
+    let mut text = [MaybeUninit::<c_char>::uninit(); DESCRIPTION_CAPACITY];
+    // SAFETY: a record the library filled, a buffer of the test of the capacity given.
+    let status =
+        unsafe { cpb_describe_log_record(&raw const record, text.as_mut_ptr().cast(), text.len(), &raw mut length) };
+    assert_eq!(status, Status::Ok.value());
+    // SAFETY: the library wrote a NUL-terminated text into the buffer.
+    let described = unsafe { CStr::from_ptr(text.as_ptr().cast()) };
+    assert_eq!((described.to_str().unwrap(), described.count_bytes()), (describe(&record).as_str(), length));
+
+    // SAFETY: a live core.
+    assert_eq!(unsafe { cpb_core_wipe(handle) }, Status::Ok.value());
+    // SAFETY: the wipe wrote every byte of the `size` bytes given.
+    let wiped = unsafe { core::slice::from_raw_parts(start.cast::<u8>(), size) };
+    assert!(wiped[size_of_val(&WIPED_MARK)..].iter().all(|byte| *byte == 0));
+}
